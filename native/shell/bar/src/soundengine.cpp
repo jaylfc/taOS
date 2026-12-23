@@ -98,14 +98,14 @@ QString SoundEngine::soundPathUncached(const QString &event) const {
     return p;
 }
 
-QString SoundEngine::blockedReason(const QString &event) const {
+QString SoundEngine::blockedReason(const QString &event, bool justUnmuted) const {
     if (!SoundEvents::find(event)) return QStringLiteral("unknown event");
     if (!m_s->eventEnabled(event)) return QStringLiteral("off");
     if (event == QLatin1String("volume") && !m_s->volumeFeedback()) return QStringLiteral("off");
     const AudioState &st = m_b->state();
     const AudioDevice *sink = st.defaultSinkDevice();
     if (!st.connected || !sink) return QStringLiteral("no output");
-    if (sink->mute) return QStringLiteral("muted");
+    if (sink->mute && !justUnmuted) return QStringLiteral("muted");
     if (m_locked && m_locked() && !m_s->allowOnLock()) return QStringLiteral("lock screen");
     if (m_dnd && m_dnd() && m_s->respectDnd()) return QStringLiteral("do not disturb");
     const quint32 self = quint32(QCoreApplication::applicationPid());
@@ -144,8 +144,10 @@ bool SoundEngine::start(const QString &path, int gain, bool cut) {
     return m_b->playSample(sample, pcm, sink->index, gain, cut);
 }
 
-QString SoundEngine::playEvent(const QString &event) {
-    const QString why = blockedReason(event);
+QString SoundEngine::playEvent(const QString &event) { return play(event, false); }
+
+QString SoundEngine::play(const QString &event, bool justUnmuted) {
+    const QString why = blockedReason(event, justUnmuted);
     if (!why.isEmpty()) return why;
     const int gain = event == QLatin1String("volume") ? 100 : m_s->alertVolume();
     if (gain <= 0) return QStringLiteral("alert volume is zero");
@@ -182,7 +184,7 @@ void SoundEngine::settleTimeout() {
 
 void SoundEngine::playFeedback() {
     m_lastFeedback.restart();
-    playEvent(QStringLiteral("volume"));
+    play(QStringLiteral("volume"), true);  // only reached when the person left the output unmuted
 }
 
 void SoundEngine::onBackendState() {

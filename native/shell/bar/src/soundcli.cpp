@@ -2,6 +2,7 @@
 // taos-sound: the command line to the system sounds. The settings page, the shell and an agent all end up in the same
 // code (SoundSettings, SoundCatalog, SoundEngine); this is the way to it from a terminal or a script.
 #include <QCoreApplication>
+#include <QElapsedTimer>
 #include <QEventLoop>
 #include <QJsonArray>
 #include <QJsonDocument>
@@ -144,7 +145,16 @@ int main(int argc, char **argv) {
             engine.preview(a.at(0));
             if (!engine.errorText().isEmpty()) return fail(engine.errorText());
         }
-        QTimer::singleShot(200, &app, &QCoreApplication::quit);  // let the server take the sound before the connection goes
+        // Leave once the sound is on its way (its upload done, at most 3 s), and the server has had time to take it.
+        QElapsedTimer waited;
+        waited.start();
+        QTimer sent;
+        QObject::connect(&sent, &QTimer::timeout, &app, [&] {
+            if (pulse.samplePending() && waited.elapsed() < 3000) return;
+            sent.stop();
+            QTimer::singleShot(200, &app, &QCoreApplication::quit);
+        });
+        sent.start(20);
         return app.exec();
     }
     return fail(QStringLiteral("unknown command; try taos-sound help"));

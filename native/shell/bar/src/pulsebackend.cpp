@@ -167,6 +167,7 @@ PulseBackend::~PulseBackend() {
     if (m_loop) {
         {
             Lock l(m_loop);
+            m_samples.forget();
             if (m_ctx) {
                 pa_context_set_state_callback(m_ctx, nullptr, nullptr);
                 pa_context_set_subscribe_callback(m_ctx, nullptr, nullptr);
@@ -182,14 +183,14 @@ PulseBackend::~PulseBackend() {
 
 void PulseBackend::connectToServer() {
     Lock l(m_loop);
+    m_samples.forget();
     if (m_ctx) { pa_context_unref(m_ctx); m_ctx = nullptr; }
-    m_uploaded.clear();  // a new connection has an empty sample cache
-    m_lastPlayed = kNoIndex;
     pa_proplist *pl = pa_proplist_new();
     pa_proplist_sets(pl, PA_PROP_APPLICATION_NAME, "taos-bar");
     pa_proplist_sets(pl, PA_PROP_APPLICATION_ID, "my.taos.bar");
     m_ctx = pa_context_new_with_proplist(pa_threaded_mainloop_get_api(m_loop), "taos-bar", pl);
     pa_proplist_free(pl);
+    m_samples.attach(m_ctx);  // a new connection has an empty sample cache
     pa_context_set_state_callback(m_ctx, [](pa_context *c, void *u) {
         auto *self = static_cast<PulseBackend *>(u);
         const pa_context_state_t st = pa_context_get_state(c);
@@ -202,8 +203,10 @@ void PulseBackend::connectToServer() {
             pa_operation *o = pa_context_subscribe(c, pa_subscription_mask_t(PA_SUBSCRIPTION_MASK_SINK | PA_SUBSCRIPTION_MASK_SOURCE | PA_SUBSCRIPTION_MASK_CARD
                                                                               | PA_SUBSCRIPTION_MASK_SINK_INPUT | PA_SUBSCRIPTION_MASK_SOURCE_OUTPUT | PA_SUBSCRIPTION_MASK_SERVER), nullptr, nullptr);
             if (o) pa_operation_unref(o);
+            self->m_samples.ready();
             QMetaObject::invokeMethod(self, [self] { self->scheduleRefresh(); }, Qt::QueuedConnection);
         } else if (st == PA_CONTEXT_FAILED || st == PA_CONTEXT_TERMINATED) {
+            self->m_samples.forget();
             QMetaObject::invokeMethod(self, [guard] { if (guard) guard->connectionLost(); }, Qt::QueuedConnection);
         }
     }, this);
@@ -386,58 +389,23 @@ void PulseBackend::stopMeter() {
     m_meter = nullptr;
 }
 
-bool PulseBackend::uploadLocked(const QString &key, const QVector<qint16> &pcm) {
-    if (m_uploaded.value(key)) return true;
-    // Upload once: the server then starts the sound by itself, with no audio data on the way.
-    pa_sample_spec ss;
-    ss.format = PA_SAMPLE_S16LE;
-    ss.rate = 48000;
-    ss.channels = 1;
-    const size_t bytes = size_t(pcm.size()) * sizeof(qint16);
-    const QByteArray cname = (QStringLiteral("taos-sound-") + key).toUtf8();
-    pa_proplist *pl = pa_proplist_new();
-    pa_proplist_sets(pl, PA_PROP_MEDIA_ROLE, "event");
-    pa_stream *up = pa_stream_new_with_proplist(m_ctx, cname.constData(), &ss, nullptr, pl);
-    pa_proplist_free(pl);
-    if (!up) return false;
-    if (pa_stream_connect_upload(up, bytes) < 0) { pa_stream_unref(up); return false; }
-    if (pa_stream_write(up, pcm.constData(), bytes, nullptr, 0, PA_SEEK_RELATIVE) < 0 || pa_stream_finish_upload(up) < 0) {
-        pa_stream_unref(up);
-        return false;
-    }
-    pa_stream_unref(up);  // the server keeps the sample
-    m_uploaded.insert(key, true);
-    return true;
-}
-
 void PulseBackend::prepareSample(const QString &key, const QVector<qint16> &pcm) {
     if (!m_loop || pcm.isEmpty()) return;
     Lock l(m_loop);
-    if (m_ctx && pa_context_get_state(m_ctx) == PA_CONTEXT_READY) uploadLocked(key, pcm);
+    m_samples.prepare(key, pcm);  // kept: uploaded now, or when the connection is ready
 }
 
 bool PulseBackend::playSample(const QString &key, const QVector<qint16> &pcm, quint32 sinkIndex, int percent, bool cutPrevious) {
     if (!m_loop || pcm.isEmpty()) return false;
     Lock l(m_loop);
     if (!m_ctx || pa_context_get_state(m_ctx) != PA_CONTEXT_READY) return false;
-    if (!uploadLocked(key, pcm)) return false;
-    const QByteArray cname = (QStringLiteral("taos-sound-") + key).toUtf8();
-    if (cutPrevious && m_lastPlayed != kNoIndex) {
-        pa_operation *k = pa_context_kill_sink_input(m_ctx, m_lastPlayed, nullptr, nullptr);
-        if (k) pa_operation_unref(k);
-        m_lastPlayed = kNoIndex;
-    }
     QByteArray sink;
     for (const AudioDevice &d : m_state.sinks)
         if (d.index == sinkIndex) sink = d.name.toUtf8();
-    pa_proplist *pl = pa_proplist_new();
-    pa_proplist_sets(pl, PA_PROP_MEDIA_ROLE, "event");
-    pa_proplist_sets(pl, PA_PROP_EVENT_ID, cname.constData());
-    const pa_volume_t vol = pa_volume_t(double(std::max(0, std::min(100, percent))) * double(PA_VOLUME_NORM) / 100.0);
-    pa_operation *o = pa_context_play_sample_with_proplist(m_ctx, cname.constData(), sink.isEmpty() ? nullptr : sink.constData(), vol, pl,
-        [](pa_context *, uint32_t idx, void *u) { if (idx != PA_INVALID_INDEX) static_cast<PulseBackend *>(u)->m_lastPlayed = idx; }, this);
-    pa_proplist_free(pl);
-    if (!o) return false;
-    pa_operation_unref(o);
-    return true;
+    return m_samples.play(key, pcm, sink, percent, cutPrevious);
+}
+
+bool PulseBackend::samplePending() const {
+    Lock l(m_loop);
+    return m_samples.waiting();
 }

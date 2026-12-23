@@ -50,8 +50,9 @@ public:
     // The person changed the volume (key, wheel or slider). `percent` is the new level. Keys and the wheel (immediate)
     // play at once and cut the sound before; the slider plays once it stops moving.
     void volumeChangedByPerson(int percent, bool muted, bool immediate);
-    // Why an event would be silent right now: "" means it would play.
-    QString blockedReason(const QString &event) const;
+    // Why an event would be silent right now: "" means it would play. `justUnmuted`: the person's own change has just
+    // left the output unmuted, which the server's state here may not show yet.
+    QString blockedReason(const QString &event, bool justUnmuted = false) const;
     // Plays an event if the rules allow; returns the reason it did not ("" when started).
     Q_INVOKABLE QString playEvent(const QString &event);
 
@@ -75,6 +76,7 @@ signals:
     void played(const QString &what);  // an event or alert that was started
 
 private:
+    QString play(const QString &event, bool justUnmuted);
     QString soundPathFor(const QString &event) const;
     QString soundPathUncached(const QString &event) const;
     QString keyFor(const QString &path);
