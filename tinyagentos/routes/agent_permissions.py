@@ -24,7 +24,6 @@ from pydantic import ValidationError
 from tinyagentos.agent_db import find_agent
 from tinyagentos.agent_permissions import validate_permissions
 from tinyagentos.auth_context import CurrentUser, current_user, require_agent_owner_or_admin
-from tinyagentos.config import save_config_locked
 
 logger = logging.getLogger(__name__)
 
@@ -74,6 +73,9 @@ async def update_declared_permissions(
             {"error": "invalid permissions declaration", "detail": str(exc)},
             status_code=400,
         )
+    # Looked up here: this module is first imported inside create_app, so a
+    # name bound at import would keep whatever stood there at that moment.
+    from tinyagentos.config import save_config_locked
     agent["permissions"] = perms.to_dict()
     await save_config_locked(config, config.config_path)
     return {"status": "updated", "name": name, "permissions": agent["permissions"]}
