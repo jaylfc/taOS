@@ -17,7 +17,7 @@ def run(tmp_path, args, offer=A, state="available", installed=None, unit=True):
     check = {"state": state, "message": "", "offer": {"commit": offer} if state == "available" else None}
     tools = {
         "id": "echo 0",
-        "apt-get": f'echo "apt-get $*" >>{log}',
+        "apt-get": f'echo "apt-get $*" >>{log}\ncase " $* " in *" -s "*) echo "Inst pulled-in-too (1 Debian)";; esac',
         "dpkg-query": "exit 1",
         "systemd-run": f'echo "systemd-run $*" >>{log}',
         "program": f'echo "program $*" >>{log}\ncase $1 in\ncheck) echo \'{json.dumps(check)}\';;\n'
@@ -47,7 +47,7 @@ def test_another_commit_than_the_expected_one_is_refused(tmp_path):
     done, log = run(tmp_path, [A], offer=B)
     assert done.returncode != 0 and "program install" not in log
     assert done.stdout.strip().splitlines()[-1].startswith("RESULT: failed")
-    assert "apt-get remove -y taos-update" in log
+    assert any(x.startswith("apt-get remove ") and x.endswith(" taos-update") for x in log.splitlines())
 
 
 def test_the_expected_commit_is_installed(tmp_path):
@@ -65,3 +65,17 @@ def test_already_up_to_date_only_counts_for_the_expected_commit(tmp_path, instal
 def test_the_commit_goes_with_it_into_its_own_unit(tmp_path):
     done, log = run(tmp_path, [A], unit=False)
     assert done.returncode == 0 and log.startswith("systemd-run ") and log.strip().endswith(A)
+
+
+def test_apt_shows_its_plan_and_adds_only_what_is_needed(tmp_path):
+    done, log = run(tmp_path, [A])
+    installs = [line for line in log.splitlines() if line.startswith("apt-get ") and " install " in line]
+    assert len(installs) == 2 and " -s " in installs[0] and " -s " not in installs[1]
+    for line in installs:
+        assert "--no-remove" in line and "--no-install-recommends" in line and "DPkg::Lock::Timeout=" in line
+    assert "pulled-in-too" in done.stdout and done.stdout.index("pulled-in-too") < done.stdout.index("installing ")
+
+
+def test_a_failure_says_what_stays_behind(tmp_path):
+    done, _ = run(tmp_path, [A], offer=B)
+    assert "stay installed" in done.stdout

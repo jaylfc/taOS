@@ -3,7 +3,8 @@
 # first-install.sh <taos-update.deb> <commit>: put the updater on a desktop that lacks it and run its normal,
 # verified install once, of exactly that commit (all 40 characters) and no other. Run as root (for example over ssh).
 # Asks nothing. The last line is "RESULT: ...".
-# When it fails the desktop is left as it was, and the taos-update package is removed again if this run added it.
+# When it fails the desktop runs what it ran before, and the taos-update package is removed again if this run added
+# it. Packages apt added for it (cosign, a password window and what those need) stay installed.
 set -u
 deb=${1:-}
 expected=${2:-}
@@ -33,11 +34,18 @@ undo() {
         say "taos-update is kept: it is needed to finish putting the desktop back (it does so at the next start)"
     else
         say "removing taos-update again"
-        apt-get remove -y taos-update </dev/null >/dev/null 2>&1
+        apt-get remove -y -o DPkg::Lock::Timeout=120 taos-update </dev/null >/dev/null 2>&1
+        say "the desktop runs what it ran before; packages apt added for taos-update stay installed"
     fi
 }
+apt_install() {
+    apt-get "$@" install -y --no-remove --no-install-recommends -o DPkg::Lock::Timeout=120 \
+        -o Dpkg::Options::=--force-confold "$deb" </dev/null
+}
 apt-get update </dev/null >/dev/null 2>&1 || say "the package lists could not be refreshed; trying with the ones there are"
-apt-get install -y --no-remove -o Dpkg::Options::=--force-confold "$deb" </dev/null || fail "the taos-update package did not install"
+say "what apt means to do:"
+apt_install -s || fail "apt cannot install the taos-update package; nothing was changed"
+apt_install -q || fail "the taos-update package did not install"
 offer=$("$program" check) || { undo; fail "the check did not run; the desktop is unchanged"; }
 set -- $(printf '%s' "$offer" | python3 -I -c 'import json,sys
 a = json.load(sys.stdin)

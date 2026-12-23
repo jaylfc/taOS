@@ -14,6 +14,8 @@ from . import components, files
 from .config import Config, UpdateError
 
 PACKAGE = "taos-desktop-session"
+# never remove, never pull in what is only recommended, wait for another apt instead of failing at once
+APT_FLAGS = ["-y", "--no-remove", "--no-install-recommends", "-o", "DPkg::Lock::Timeout=120"]
 SIGN_IN = "opt/taos/kwin/bin/taos-kwin-session"   # says "a sign-in started the desktop" (the boot guard waits for it)
 SAYS_SO = b"TAOS_UPDATE_CONFIRM_DIR"
 
@@ -181,7 +183,8 @@ class Restore:
 class Install:
     def __init__(self, cfg: Config, deb: Path, previous_components: list | None, apt="apt-get"):
         self.cfg, self.deb, self.previous, self.apt = cfg, deb, previous_components, apt
-        plan = _run([apt, "-s", "install", "-y", "--no-remove", str(deb)], "Checking the session package")
+        plan = _run([apt, "-s", "install", *APT_FLAGS, str(deb)], "Checking the session package")
+        print(f"apt plans:\n{plan}", flush=True)      # in the journal of the update's own unit
         for line in plan.splitlines():
             words = line.split()
             upgrade = words[:1] == ["Inst"] and len(words) > 2 and words[2].startswith("[")
@@ -199,7 +202,7 @@ class Install:
         save_tree(self.cfg, undo, self.deb, {"opt/taos/kwin/shell.env.shipped"})
 
     def apply(self, undo: Path) -> None:
-        _run([self.apt, "install", "-y", "--no-remove", "--reinstall", "-o", "Dpkg::Options::=--force-confold",
+        _run([self.apt, "install", *APT_FLAGS, "--reinstall", "-o", "Dpkg::Options::=--force-confold",
               "-o", "Dpkg::Options::=--force-confdef", str(self.deb)], "Installing the session package")
         shell_env = self.cfg.opt / "kwin/shell.env"
         kept = undo / "session/opt/taos/kwin/shell.env"

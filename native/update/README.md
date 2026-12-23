@@ -62,7 +62,9 @@ anyone else. There is no other verb that changes anything except `recover`, whic
 
 The ISO and `distro/setup.sh` install the `taos-update` package. For a hand-installed desktop, once, as root:
 `sh first-install.sh taos-update_*_all.deb <commit>`, naming the build you mean to install (40 characters). It
-installs the package and runs the same verified `install` of that commit and no other; there is no second route. Over ssh there is no seat: the shell pieces to restart are found by the supervisors' pid
+installs the package and runs the same verified `install` of that commit and no other; there is no second route.
+Both show apt's plan first, never remove a package, skip Recommends and wait for another apt. A failed first install
+takes `taos-update` out again, but the packages apt added for it stay installed. Over ssh there is no seat: the shell pieces to restart are found by the supervisors' pid
 files under `/run/user/*/taos-shell` (the only user running them, else the owner of the seat0 session).
 A "Set up updates" button for other machines is designed and not built.
 
