@@ -68,6 +68,14 @@ class Server:
         path.mkdir(exist_ok=True)
         return path
 
+    def republish(self, manifest: dict):
+        """A correctly signed release with this manifest (a hostile archive our own CI might have built)."""
+        data = json.dumps(manifest).encode()
+        (self.dir / "update-manifest.json").write_bytes(data)
+        statement = {"predicateType": "https://slsa.dev/provenance/v1", "subject": [{"digest": {"sha256": sha(data)}}]}
+        (self.dir / "update-manifest.sigstore.json").write_text(json.dumps(
+            {"dsseEnvelope": {"payload": base64.b64encode(json.dumps(statement).encode()).decode()}}))
+
     def publish(self, commit: str, build: int, tag: str, files=None, refuse=False, changes=None,
                 predicate="https://slsa.dev/provenance/v1", tamper_bundle=False, qt="6.12.1"):
         name = f"taos-native-{commit[:7]}-amd64.tar.zst"
@@ -126,7 +134,7 @@ def hand_install(root: Path, tag="old"):
 def view(root: Path) -> dict:
     """What the running desktop sees: every file under the live paths, through the links."""
     out = {}
-    for top in ("opt/taos/shell", "opt/taos/apps", "opt/taos/qt", "usr/local/bin", "usr/share/taos",
+    for top in ("opt/taos/shell", "opt/taos/apps", "opt/taos/qt", "usr/local/bin", "usr/local/share", "usr/share/taos",
                 "etc/taos", "opt/taos/kwin"):
         base = root / top
         for dirpath, _, names in os.walk(os.path.realpath(base)):

@@ -1,0 +1,122 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+"""/opt/taos/versions/<id>/{shell,apps,qt}, /opt/taos/current -> one of them, /opt/taos/<name> -> current/<name>."""
+import ctypes
+import os
+import re
+import shutil
+import time
+from pathlib import Path
+
+from . import files
+from .config import VERSIONED, Config, UpdateError
+
+ADOPTED = "adopted"
+_JUNK = re.compile(r"\.(prev|bak|rolledback)|\.rb-|\.part$|\.taos-new$")
+
+
+def version_dir(cfg: Config, vid: str) -> Path:
+    return cfg.opt / "versions" / vid
+
+
+def current_id(cfg: Config) -> str | None:
+    link = cfg.opt / "current"
+    return os.path.basename(os.readlink(link)) if link.is_symlink() else None
+
+
+def point_current(cfg: Config, vid: str) -> None:
+    files.symlink_atomic(f"versions/{vid}", cfg.opt / "current")
+
+
+def _link_tree(source: Path, dest: Path, skip_junk: bool = True) -> None:
+    """A copy that writes no file data: folders, hard links and symlinks."""
+    dest.mkdir(parents=True, exist_ok=True)
+    for entry in os.scandir(source):
+        if skip_junk and _JUNK.search(entry.name):
+            continue
+        target = dest / entry.name
+        if entry.is_symlink():
+            os.symlink(os.readlink(entry.path), target)
+        elif entry.is_dir():
+            _link_tree(Path(entry.path), target, skip_junk)
+        else:
+            os.link(entry.path, target)
+
+
+def _exchange(a: Path, b: Path) -> None:
+    """Swap two names in one step (renameat2 RENAME_EXCHANGE): there is no moment without /opt/taos/<name>."""
+    libc = ctypes.CDLL(None, use_errno=True)
+    if libc.renameat2(-100, os.fsencode(a), -100, os.fsencode(b), 2) != 0:
+        raise OSError(ctypes.get_errno(), "renameat2 failed", str(a))
+    files.fsync_dir(a.parent)
+
+
+def adopt(cfg: Config, at=lambda step: None) -> None:
+    """Move a hand or package installed desktop into the layout. Safe to run again after any interruption."""
+    real = [n for n in VERSIONED if (cfg.opt / n).is_dir() and not (cfg.opt / n).is_symlink()]
+    (cfg.opt / "versions").mkdir(parents=True, exist_ok=True)
+    if current_id(cfg) is None and real:
+        part = version_dir(cfg, f"{ADOPTED}.part")
+        shutil.rmtree(part, ignore_errors=True)
+        for name in real:
+            _link_tree(cfg.opt / name, part / name)
+        os.sync()
+        shutil.rmtree(version_dir(cfg, ADOPTED), ignore_errors=True)   # from a run that stopped here (links only)
+        os.replace(part, version_dir(cfg, ADOPTED))
+        at("adopted-copy")
+        point_current(cfg, ADOPTED)
+        at("adopted-current")
+    keep = cfg.opt / "pre-update"
+    for name in VERSIONED:
+        spare = cfg.opt / f".{name}.swap"
+        if name in real:
+            spare.unlink(missing_ok=True) if spare.is_symlink() else None
+            os.symlink(f"current/{name}", spare)
+            _exchange(spare, cfg.opt / name)
+            at(f"adopted-{name}")
+        if spare.is_dir() and not spare.is_symlink():   # the original folder, kept whole
+            keep.mkdir(exist_ok=True)
+            os.replace(spare, keep / f"{name}-{time.time_ns()}")
+
+
+def carry(old: Path, new: Path, old_shipped: list | None) -> list:
+    """Link into `new` what the running version has that no release shipped: local pieces."""
+    carried, known = [], set(old_shipped or ())
+    for top in VERSIONED:
+        for folder, dirs, names in os.walk(old / top):
+            rel_folder = Path(folder).relative_to(old)
+            links = [d for d in dirs if os.path.islink(os.path.join(folder, d))]
+            dirs[:] = [d for d in dirs if d not in links and not _JUNK.search(d)]
+            for name in names + links:
+                rel = str(rel_folder / name)
+                target = new / rel
+                if rel in known or _JUNK.search(name) or os.path.lexists(target):
+                    continue
+                try:
+                    target.parent.mkdir(parents=True, exist_ok=True)
+                except FileExistsError as exc:
+                    raise UpdateError(f"A local file is in the way of the new version: {rel}") from exc
+                source = Path(folder, name)
+                if source.is_symlink():
+                    os.symlink(os.readlink(source), target)
+                else:
+                    os.link(source, target)
+                carried.append(rel)
+    return carried
+
+
+def in_use(cfg: Config, path: Path) -> bool:
+    needle = str(path) + "/"
+    for maps in cfg.proc_dir.glob("[0-9]*/maps"):
+        try:
+            if needle in maps.read_text(errors="replace"):
+                return True
+        except OSError:
+            continue
+    return False
+
+
+def prune(cfg: Config, keep: set) -> None:
+    """Old version folders nobody runs from. Only folders this updater made."""
+    for entry in (cfg.opt / "versions").glob("*"):
+        if entry.name not in keep and entry.is_dir() and not in_use(cfg, entry):
+            shutil.rmtree(entry)

@@ -18,5 +18,24 @@ is never offered or installed. There is no unsigned install.
 | `config.py` | fixed origin and paths; no caller or environment variable changes them |
 | `manifest.py`, `verify.py`, `fetch.py` | what is offered, whether it is ours, downloading it |
 | `check.py`, `status.py` | the read-only verbs, `installed.json`, `state.json`, `history.jsonl` |
+| `apply.py`, `switch.py` | install and go back as one journalled transaction; `recover` at boot |
+| `layout.py`, `unpack.py` | version folders, adoption, local pieces; the safe unpacker |
+| `temperature.py` | pacing against the drive's own warning temperature |
+| `restart.py`, `prove.py` | restart only the shell pieces and check them; try local pieces first |
+| `session.py`, `components.py` | the session package (dpkg's `/opt/taos/kwin`) and the component list |
+| `caller.py`, `cli.py`, `polkit/`, `systemd/` | who may call, the verbs, the recovery unit |
+
+## Disk and layout
+
+`/opt/taos/versions/<sha7>/{shell,apps,qt}`, `/opt/taos/current` points at one, `/opt/taos/{shell,apps,qt}` point
+into `current`. The first update moves a hand or package install into this shape without writing file data; the
+original folders are kept in `/opt/taos/pre-update`. Files a release never shipped (local pieces) are carried
+into the next version. `/etc/taos`, home folders and anything dpkg lists are never written file by file.
+
+## Who may call
+
+`pkexec taos-desktop-update install <commit>` and `... back`: no password for a member of `sudo` whose session
+is the active one on seat0 (`polkit/49-taos-update.rules`, asking `owns-seat`); an administrator password for
+anyone else. There is no other verb that changes anything except `recover`, which the boot unit runs.
 
 Tests: `python3 -m pytest native/update/tests` (fake root, fake release server, fake cosign).
