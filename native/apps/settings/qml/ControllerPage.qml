@@ -86,7 +86,8 @@ PageBase {
                 anchors { left: parent.left; right: parent.right; verticalCenter: parent.verticalCenter }
                 anchors.leftMargin: 16
                 anchors.rightMargin: 16
-                spacing: 8
+                // on a phone each field has its 44 px reach; how tall a field is depends on the font
+                spacing: TaosStyle.phoneRoom(Window.width) ? Math.max(12, TaosStyle.minHit - addr.implicitHeight) : 8
                 Txt {
                     Layout.fillWidth: true
                     text: Settings.catalog.title("controller.switch")
@@ -105,6 +106,7 @@ PageBase {
                 }
                 C.TextField {
                     id: addr
+                    TouchTarget {}
                     Layout.fillWidth: true
                     placeholderText: qsTr("http://controller:6969")
                     color: TaosStyle.text
@@ -125,6 +127,7 @@ PageBase {
                 }
                 C.TextField {
                     id: user
+                    TouchTarget {}
                     Layout.fillWidth: true
                     placeholderText: qsTr("Username (optional)")
                     color: TaosStyle.text
@@ -145,6 +148,7 @@ PageBase {
                 }
                 C.TextField {
                     id: pass
+                    TouchTarget {}
                     Layout.fillWidth: true
                     echoMode: TextInput.Password
                     placeholderText: page.username.trim().length ? qsTr("Password") : qsTr("No account: leave blank")

@@ -49,8 +49,11 @@ C.Popup {
         }
         RowLayout {
             Layout.fillWidth: true
+            // on a phone the reaches of the labels field and of the buttons under it share no point
+            Layout.topMargin: Look.phoneRoom(Window.width)
+                              ? Math.max(0, Math.ceil(Look.minHit - (labelField.implicitHeight + cancel.implicitHeight) / 2 - parent.spacing) + 1) : 0
             Item { Layout.fillWidth: true }
-            TaosButton { text: qsTr("Cancel"); variant: "ghost"; onClicked: root.close() }
+            TaosButton { id: cancel; text: qsTr("Cancel"); variant: "ghost"; onClicked: root.close() }
             TaosButton { objectName: "createCard"; text: qsTr("Create"); variant: "primary"; enabled: titleField.text.trim() !== ""; onClicked: root.create() }
         }
     }

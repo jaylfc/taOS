@@ -168,10 +168,13 @@ Group {
                 anchors { left: parent.left; right: parent.right; verticalCenter: parent.verticalCenter; leftMargin: 16; rightMargin: 16 }
                 columns: g.narrow ? 1 : 3
                 columnSpacing: 8
-                rowSpacing: 8
+                // stacked on a phone, the field and the button each keep their own 44 px reach
+                rowSpacing: TaosStyle.phoneRoom(Window.width)
+                            ? Math.max(8, Math.ceil(TaosStyle.minHit - (nameField.implicitHeight + renameButton.implicitHeight) / 2)) : 8
                 Txt { Layout.fillWidth: true; text: rr.spec.label || qsTr("Name") }
                 C.TextField {
                     id: nameField
+                    TouchTarget {}
                     Layout.preferredWidth: g.narrow ? -1 : 200
                     Layout.fillWidth: g.narrow
                     text: g.rev >= 0 ? g.face.str(rr.spec.bind) : ""
@@ -189,6 +192,7 @@ Group {
                     onAccepted: if (text.trim().length > 0 && text.trim() !== g.face.str(rr.spec.bind)) g.face.invoke(rr.spec.action, text.trim())
                 }
                 Btn {
+                    id: renameButton
                     text: qsTr("Rename")
                     kind: enabled ? "accent" : "normal"
                     enabled: nameField.text.trim().length > 0 && g.rev >= 0 && nameField.text.trim() !== g.face.str(rr.spec.bind)

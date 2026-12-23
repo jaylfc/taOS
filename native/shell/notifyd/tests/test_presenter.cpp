@@ -261,6 +261,58 @@ private Q_SLOTS:
         QCOMPARE(r.svc.hub()->liveCount(), 0);
     }
 
+    void an_app_cannot_close_what_is_not_its_own()
+    {
+        Rig r;
+        Three t{connect(), connect(), connect(), {}, {}};
+        three(r, t);
+        QDBusConnection other = connect();
+        const uint id = notify(t.app, u"A"_s, 0, u"mine"_s);
+        r.svc.hub()->showExternal(0x40000001u, {{u"id"_s, qint64(0x40000001u)}, {u"summary"_s, u"Decision needed"_s}});
+        QTRY_COMPARE(t.presL.count(u"Show"_s), 2);
+        fd(other, u"CloseNotification"_s, {id});
+        fd(other, u"CloseNotification"_s, {0x40000001u});
+        fd(t.app, u"CloseNotification"_s, {0x40000001u});
+        QTest::qWait(200);
+        QCOMPARE(t.presL.count(u"Hide"_s), 0);
+        QCOMPARE(r.svc.hub()->liveCount(), 2);
+        fd(t.app, u"CloseNotification"_s, {id}); // its own: closed
+        QTRY_COMPARE(t.presL.count(u"Hide"_s), 1);
+        QCOMPARE(t.presL.last(u"Hide"_s), (QVariantList{id, 3u}));
+    }
+
+    void a_controller_items_answers_go_to_the_feed_until_it_closes_it()
+    {
+        Rig r;
+        Three t{connect(), connect(), connect(), {}, {}};
+        three(r, t);
+        PresenterHub *hub = r.svc.hub();
+        QSignalSpy actions(hub, &PresenterHub::externalAction), replies(hub, &PresenterHub::externalReply);
+        const uint id = 0x40000002u;
+        const QJsonObject json{{u"id"_s, qint64(id)}, {u"summary"_s, u"Decision needed"_s}, {u"has_default"_s, true},
+                               {u"inline_reply"_s, true},
+                               {u"actions"_s, QJsonArray{QJsonObject{{u"key"_s, u"approve"_s}, {u"label"_s, u"Approve"_s}}}}};
+        hub->showExternal(id, json);
+        QTRY_COMPARE(t.presL.count(u"Show"_s), 1);
+        QCOMPARE(pr(t.pres, u"InvokeAction"_s, {id, u"approve"_s}).type(), QDBusMessage::ReplyMessage);
+        QCOMPARE(pr(t.pres, u"Reply"_s, {id, u"ok"_s}).type(), QDBusMessage::ReplyMessage);
+        QCOMPARE(pr(t.pres, u"InvokeAction"_s, {id, u"nope"_s}).type(), QDBusMessage::ErrorMessage);
+        QTRY_COMPARE(actions.size(), 1);
+        QCOMPARE(actions.first(), (QVariantList{id, u"approve"_s}));
+        QTRY_COMPARE(replies.size(), 1);
+        QTest::qWait(200);
+        QCOMPARE(t.presL.count(u"Hide"_s), 0);                     // waits for the controller's answer
+        QCOMPARE(t.appL.count(u"ActionInvoked"_s), 0);              // no app hears it
+        QCOMPARE(t.appL.count(u"NotificationClosed"_s), 0);
+        hub->showExternal(id, json);                                // refused: shown again, same id
+        QTRY_COMPARE(t.presL.count(u"Show"_s), 2);
+        QCOMPARE(hub->liveCount(), 1);
+        hub->closeExternal(id, 2);                                  // taken: closed
+        QTRY_COMPARE(t.presL.count(u"Hide"_s), 1);
+        QCOMPARE(t.presL.last(u"Hide"_s), (QVariantList{id, 2u}));
+        QCOMPARE(t.appL.count(u"NotificationClosed"_s), 0);
+    }
+
     void replace_updates_the_same_toast()
     {
         Rig r;

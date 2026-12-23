@@ -176,8 +176,13 @@ void Service::failCall(const QString &message)
 
 void Service::close(quint32 id)
 {
+    // Only the app that raised it may close it: never another app's, nor a controller item (which has no app).
+    const QString caller = calledFromDBus() ? message().service() : QString();
+    if (!caller.isEmpty() && m_fd.contains(id) && m_fd.value(id).sender != caller)
+        return;
+    if (!m_hub.appClosed(caller, id))
+        return;
     Q_EMIT notificationClosed(id, 3); // closed by a call to CloseNotification
-    m_hub.appClosed(id);
 }
 
 NotificationsAdaptor::NotificationsAdaptor(Service *svc) : QDBusAbstractAdaptor(svc), m_svc(svc)

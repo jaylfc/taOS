@@ -107,9 +107,34 @@ void PresenterHub::show(const QString &sender, const Notification &n, const QVar
     l.inlineReply = l.json[u"inline_reply"_s].toBool();
     for (const auto &a : n.actions)
         l.actionKeys << a.first;
-    if (!m_live.contains(n.fdId))
-        m_order.append(n.fdId);
-    m_live.insert(n.fdId, l);
+    insert(n.fdId, l);
+}
+
+void PresenterHub::showExternal(quint32 id, const QJsonObject &json)
+{
+    Live l;
+    l.external = true;
+    l.json = json;
+    l.critical = json[u"urgency"_s].toString() == u"critical"_s;
+    l.inlineReply = json[u"inline_reply"_s].toBool();
+    for (const QJsonValue &a : json[u"actions"_s].toArray())
+        l.actionKeys << a[u"key"_s].toString();
+    if (json[u"has_default"_s].toBool())
+        l.actionKeys << kDefault;
+    insert(id, l);
+}
+
+void PresenterHub::closeExternal(quint32 id, quint32 reason)
+{
+    if (m_live.contains(id))
+        close(id, reason);
+}
+
+void PresenterHub::insert(quint32 id, const Live &l)
+{
+    if (!m_live.contains(id))
+        m_order.append(id);
+    m_live.insert(id, l);
     // Bounded: the oldest non-critical entry goes first (its row is in the buffer, so the history keeps it).
     while (m_live.size() > kMaxLive) {
         qsizetype victim = -1;
@@ -120,16 +145,24 @@ void PresenterHub::show(const QString &sender, const Notification &n, const QVar
         const quint32 gone = m_order.takeAt(victim);
         m_live.remove(gone);
         toPresenter(u"Hide"_s, {gone, 2u});
+        Q_EMIT hidden(gone, 2u);
     }
     toPresenter(u"Show"_s, {QString::fromUtf8(QJsonDocument(l.json).toJson(QJsonDocument::Compact))});
+    Q_EMIT shown(l.json);
 }
 
-void PresenterHub::appClosed(quint32 id)
+bool PresenterHub::appClosed(const QString &sender, quint32 id)
 {
-    if (!m_live.remove(id))
-        return;
+    const auto it = m_live.constFind(id);
+    if (it == m_live.constEnd())
+        return true; // not on screen (expired, dismissed, or never shown): the close is still the app's to report
+    if (it->external || (!sender.isEmpty() && it->sender != sender))
+        return false;
+    m_live.erase(it);
     m_order.removeAll(id);
     toPresenter(u"Hide"_s, {id, 3u});
+    Q_EMIT hidden(id, 3u);
+    return true;
 }
 
 void PresenterHub::close(quint32 id, quint32 reason)
@@ -138,6 +171,7 @@ void PresenterHub::close(quint32 id, quint32 reason)
     m_order.removeAll(id);
     toApp(l.sender, u"NotificationClosed"_s, {id, reason});
     toPresenter(u"Hide"_s, {id, reason});
+    Q_EMIT hidden(id, reason);
 }
 
 QString PresenterHub::registerPresenter()
@@ -173,6 +207,10 @@ void PresenterHub::invokeAction(quint32 id, const QString &key)
         return;
     }
     const Live l = *it;
+    if (l.external) { // the feed answers the controller and closes it once the answer is taken
+        Q_EMIT externalAction(id, key);
+        return;
+    }
     toApp(l.sender, u"ActionInvoked"_s, {id, key});
     if (!l.resident)
         close(id, 2);
@@ -186,6 +224,10 @@ void PresenterHub::reply(quint32 id, const QString &text)
     if (it == m_live.constEnd() || !it->inlineReply || text.trimmed().isEmpty()) {
         if (calledFromDBus())
             sendErrorReply(QDBusError::InvalidArgs, u"this notification takes no reply"_s);
+        return;
+    }
+    if (it->external) {
+        Q_EMIT externalReply(id, text.left(4096));
         return;
     }
     toApp(it->sender, u"NotificationReplied"_s, {id, text.left(4096)});

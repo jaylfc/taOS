@@ -32,3 +32,5 @@ endfunction()
 
 taos_store_test(tst_store_logic)
 taos_store_test(tst_store_ui)
+taos_store_test(tst_store_touch)
+taos_store_test(tst_store_pills)

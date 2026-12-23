@@ -29,6 +29,7 @@ struct Rig {
         qputenv("TAOS_APPEARANCE_MIRROR_DIR", (root + "/mirror").toUtf8());
         qputenv("TAOS_SYSTEM_APPEARANCE", (root + "/etc-appearance.json").toUtf8());
         qputenv("TAOS_SYSTEM_THEME_DIR", (root + "/system-themes").toUtf8());
+        qputenv("TAOS_INPUT_DEVICES", (root + "/input-devices").toUtf8());   // never the machine's own /proc
         qunsetenv("SWAYSOCK");
         QDir().mkpath(root + "/run");
     }

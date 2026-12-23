@@ -178,9 +178,13 @@ TaosWindow {
                     background: Rectangle { radius: 9; color: Look.field; border.width: 1; border.color: Look.hairline }
                     spacing: 2
                     padding: 2
+                    topInset: Look.phoneRoom(Window.width) ? (Look.minHit - 28) / 2 : 0
+                    bottomInset: topInset
                     component SegTab: C.TabButton {
                         id: seg
-                        implicitHeight: 28
+                        readonly property real padY: Look.phoneRoom(Window.width) ? (Look.minHit - 28) / 2 : 0
+                        implicitHeight: 28 + 2 * padY
+                        topInset: padY; bottomInset: padY
                         hoverEnabled: true
                         focusPolicy: Qt.StrongFocus
                         Accessible.role: Accessible.PageTab

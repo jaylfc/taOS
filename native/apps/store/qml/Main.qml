@@ -209,10 +209,52 @@ TaosWindow {
                 Glyph { x: 11; anchors.verticalCenter: parent.verticalCenter; name: "search"; size: 15; stroke: 2; color: Look.textTertiary }
             }
             Flickable {
-                Layout.fillWidth: true; Layout.preferredHeight: 30
+                id: pillFlick
+                objectName: "sectionPills"
+                readonly property bool onPhone: Look.phoneRoom(Window.width)
+                Layout.fillWidth: true; Layout.preferredHeight: onPhone ? Look.minHit : 30
                 contentWidth: pillRow.implicitWidth; clip: true; flickableDirection: Flickable.HorizontalFlick
+
+                function pillsOf(row) { return Array.from(row.children).filter(c => c.checkable === true) }
+                // On a phone the row has to say there is more: the gap is opened just far enough that the pill cut by
+                // the right edge shows 40 to 60 percent of itself. From the pills' own widths, whatever the font.
+                function gap(row, room) {
+                    const base = 6
+                    const w = pillsOf(row).map(p => p.width)
+                    if (!onPhone || w.reduce((a, b) => a + b + base, -base) <= room) return base
+                    let best = 0, before = 0
+                    for (let k = 1; k < w.length; ++k) {
+                        before += w[k - 1]
+                        const least = Math.max(base, (room - 0.6 * w[k] - before) / k)
+                        if (least <= (room - 0.4 * w[k] - before) / k && (best === 0 || least < best)) best = least
+                    }
+                    return best || base
+                }
+                // On a phone the selected pill is brought fully into view, with a part of its neighbour beyond it. Once a
+                // finger has moved the row it stays where it was put, until another section is chosen.
+                property bool moved: false
+                onDragStarted: moved = true
+                function reveal() {
+                    if (!onPhone || moved) return
+                    pillRow.forceLayout()
+                    const all = pillsOf(pillRow)
+                    const i = all.findIndex(p => p.checked)
+                    if (i < 0) return
+                    const p = all[i], end = Math.max(0, pillRow.implicitWidth - width)
+                    const peek = (n) => all[n] ? pillRow.spacing + all[n].width / 2 : 0
+                    if (p.x + p.width > contentX + width)
+                        contentX = Math.min(end, p.x, p.x + p.width + peek(i + 1) - width)
+                    else if (p.x < contentX)
+                        contentX = Math.max(0, p.x + p.width - width, p.x - peek(i - 1))
+                }
+                // later, so that the row has its new pills and widths: at start the catalogue brings the pills, and the
+                // selected one is wider than it was
+                onContentWidthChanged: Qt.callLater(reveal)
+                onWidthChanged: Qt.callLater(reveal)
+                Connections { target: win; function onSectionChanged() { pillFlick.moved = false; Qt.callLater(pillFlick.reveal) } }
+
                 Row {
-                    id: pillRow; spacing: 6
+                    id: pillRow; spacing: pillFlick.gap(pillRow, pillFlick.width)
                     Repeater {
                         model: win.sectionDefs
                         delegate: Pill { required property var modelData; text: modelData.title; checked: win.section === modelData.id

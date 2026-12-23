@@ -45,6 +45,7 @@ Item {
             Txt { text: qsTr("Username"); font.pixelSize: TaosStyle.smallSize; color: TaosStyle.textSecondary }
             C.TextField {
                 id: userField
+                TouchTarget {}
                 Layout.fillWidth: true
                 Layout.preferredHeight: 40
                 placeholderText: qsTr("Choose a username")
@@ -73,6 +74,7 @@ Item {
             Txt { text: qsTr("Password"); font.pixelSize: TaosStyle.smallSize; color: TaosStyle.textSecondary }
             C.TextField {
                 id: passField
+                TouchTarget {}
                 Layout.fillWidth: true
                 Layout.preferredHeight: 40
                 placeholderText: qsTr("Choose a password (8 characters or more)")
@@ -102,6 +104,7 @@ Item {
             Txt { text: qsTr("Confirm password"); font.pixelSize: TaosStyle.smallSize; color: TaosStyle.textSecondary }
             C.TextField {
                 id: confirmField
+                TouchTarget {}
                 Layout.fillWidth: true
                 Layout.preferredHeight: 40
                 placeholderText: qsTr("Type it again")

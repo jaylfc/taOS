@@ -51,6 +51,9 @@ QString Catalog::component(const QString &id) const
 
 QString Catalog::sectionOf(const QString &settingId) const
 {
+    // a setting that is not shown is as unknown as one that does not exist: a jump to it goes nowhere
+    if (settingId == u"desktop.shortcuts"_s && !shortcutsApply())
+        return {};
     for (const SettingEntry &s : m_settings)
         if (s.id == settingId)
             return s.section;
@@ -97,14 +100,21 @@ QVariantList Catalog::search(const QString &query) const
         return total;
     };
     int order = 0;
+    const bool shortcuts = shortcutsApply();
     for (const SectionEntry &s : m_sections) {
-        const int sc = score(s.title, s.keywords.join(u' '));
+        QStringList keywords = s.keywords;
+        if (!shortcuts && s.id == u"desktop"_s)
+            for (const QString &word : {tr("keyboard"), tr("shortcuts"), tr("keys")})
+                keywords.removeAll(word);
+        const int sc = score(s.title, keywords.join(u' '));
         if (sc >= 0)
             hits.append({sc - 1, order, QVariantMap{{u"kind"_s, u"section"_s}, {u"id"_s, s.id}, {u"section"_s, s.id},
                                                    {u"sectionTitle"_s, s.title}, {u"title"_s, s.title}, {u"description"_s, QString()}}});
         ++order;
     }
     for (const SettingEntry &s : m_settings) {
+        if (!shortcuts && s.id == u"desktop.shortcuts"_s)
+            continue;
         const QString st = sectionTitle(s.section);
         const int sc = score(s.title, s.description + u' ' + s.keywords.join(u' ') + u' ' + st);
         if (sc >= 0)

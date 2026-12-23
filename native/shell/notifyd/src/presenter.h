@@ -49,8 +49,8 @@ public:
     /// A notification was accepted (or a transient one is to be shown): add or replace it and show it.
     void show(const QString &sender, const Notification &n, const QVariantMap &hints);
     /// The app closed it (CloseNotification): hide it, no signal back to the app beyond the one the
-    /// service already sends.
-    void appClosed(quint32 id);
+    /// service already sends. False when it is on screen but not `sender`'s (another app's, or a controller item).
+    bool appClosed(const QString &sender, quint32 id);
 
     // Called through the adaptor.
     QString registerPresenter();
@@ -58,8 +58,19 @@ public:
     void reply(quint32 id, const QString &text);
     void dismiss(quint32 id, quint32 reason);
 
+    /// A controller item (taos-notifyd's controller feed): shown like any other, but its answers go to the feed
+    /// (externalAction, externalReply) instead of an app, and it stays until the feed closes it.
+    void showExternal(quint32 id, const QJsonObject &json);
+    void closeExternal(quint32 id, quint32 reason);
+    bool isLive(quint32 id) const { return m_live.contains(id); }
+
 Q_SIGNALS:
     void presenterChanged();
+    /// What the presenter is sent, for in-process observers (the tests).
+    void shown(const QJsonObject &json);
+    void hidden(quint32 id, quint32 reason);
+    void externalAction(quint32 id, const QString &key);
+    void externalReply(quint32 id, const QString &text);
 
 private:
     struct Live
@@ -68,7 +79,9 @@ private:
         QJsonObject json;    ///< what the presenter was shown
         QStringList actionKeys;
         bool critical = false, resident = false, inlineReply = false;
+        bool external = false; ///< a controller item: answers go to the feed, not to an app
     };
+    void insert(quint32 id, const Live &l);
     bool callerIsPresenter();
     void toApp(const QString &sender, const QString &signal, const QVariantList &args);
     void toPresenter(const QString &signal, const QVariantList &args);

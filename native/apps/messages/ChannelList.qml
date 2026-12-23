@@ -3,6 +3,7 @@ import QtQuick
 import QtQuick.Controls.Basic as C
 import QtQuick.Layouts
 import Taos.Apps 1.0
+import Taos.Style 1.0
 
 // The left pane: sections (Channels, Agents-DMs, Direct Messages, Remote) with
 // unread counts. Headers and rows are one flat model so a section can collapse.
@@ -24,7 +25,8 @@ Item {
         RowLayout {
             Layout.fillWidth: true
             Layout.margins: 12
-            Layout.bottomMargin: 6
+            // on a phone the search button's 44 px reach stops above the list
+            Layout.bottomMargin: Look.phoneRoom(Window.width) ? 14 : 6
             spacing: 8
             TaosText {
                 text: qsTr("Messages")
@@ -46,6 +48,7 @@ Item {
             }
             C.AbstractButton {
                 id: switchBtn
+                TouchTarget {}
                 objectName: "switcherButton"
                 implicitWidth: 28; implicitHeight: 28
                 focusPolicy: Qt.StrongFocus
@@ -133,7 +136,7 @@ Item {
                 required property var model
                 required property int index
                 width: list.width
-                height: model.isHeader ? 30 : 46
+                height: model.isHeader ? (Look.phoneRoom(Window.width) ? Look.minHit : 30) : 46
                 C.AbstractButton {
                     id: btn
                     anchors.fill: parent

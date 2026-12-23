@@ -24,6 +24,9 @@ FocusScope {
     // Whether this toast's reply field is open, kept on the model (a role, so it updates live) and not only the
     // typed text, so an open-but-empty field survives a new toast of the same app and its card stays on screen.
     required property bool replyOpen
+    // A controller item that is waiting for its answer: its buttons dim and its clock stops until notifyd
+    // hides it or shows it again.
+    required property bool busy
 
     readonly property bool hovered: hover.hovered || toast.activeFocus || replyOpen
     readonly property string accessibleName: app + ": " + summary
@@ -100,7 +103,7 @@ FocusScope {
         }
         HoverHandler { id: hover }
         TapHandler {
-            enabled: toast.hasDefault
+            enabled: toast.hasDefault && !toast.busy
             cursorShape: Qt.PointingHandCursor
             onTapped: Toasts.model.activate(toast.key)
         }
@@ -275,12 +278,14 @@ FocusScope {
                             required property var modelData
                             text: modelData.label
                             style: modelData.style || ""
+                            enabled: !toast.busy
                             onActivated: Toasts.model.invoke(toast.key, modelData.key)
                         }
                     }
                     ToastButton {
                         objectName: "replyOpen"
                         visible: toast.inlineReply
+                        enabled: !toast.busy
                         text: qsTr("Reply")
                         onActivated: toast.openReplyField()
                     }

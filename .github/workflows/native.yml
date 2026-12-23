@@ -398,6 +398,10 @@ jobs:
         run: python3 native/ci/check-bundle-libs.py "$RUNNER_TEMP"/bundle/taos-native-*-amd64.tar.zst
       - name: Publish step, dry run (every source archive the bundle names must be here)
         run: PUBLISH_DRY_RUN=1 sh native/ci/publish-native-bundle.sh "$RUNNER_TEMP/bundle"
+      - name: Build the session package (the desktop update installs it with the bundle)
+        run: |
+          TAOS_DEB_VERSION_SUFFIX="+r$GITHUB_RUN_NUMBER" sh distro/build-debs.sh \
+            --only taos-desktop-session --out "$RUNNER_TEMP/bundle"
       - name: Upload the bundle as an artifact
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7
         with:
@@ -407,6 +411,7 @@ jobs:
             ${{ runner.temp }}/bundle/taos-native-*-amd64.tar.zst.sha256
             ${{ runner.temp }}/bundle/sources/*
             ${{ runner.temp }}/bundle/manifest.tsv
+            ${{ runner.temp }}/bundle/taos-desktop-session_*.deb
           if-no-files-found: error
 
   # Pull requests build and check the bundle; only the native branch publishes it, and only this job may write.
@@ -417,12 +422,37 @@ jobs:
     timeout-minutes: 15
     permissions:
       contents: write
+      id-token: write      # the attestation is signed with this run's own identity; no key is stored anywhere
+      attestations: write
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7
+        with:
+          fetch-depth: 0   # the merge check and the change list read the history
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333  # v8
         with:
           name: native-bundle
           path: ${{ runner.temp }}/bundle
+      - name: Write the update manifest and decide whether it may be attested
+        id: guard
+        run: |
+          deb=$(ls "$RUNNER_TEMP"/bundle/taos-desktop-session_*.deb)
+          version=$(dpkg-deb -f "$deb" Version)
+          python3 native/ci/update_manifest.py manifest --bundle-dir "$RUNNER_TEMP/bundle" --repo . \
+            --commit "$GITHUB_SHA" --build "$GITHUB_RUN_NUMBER" --deb-version "$version"
+          python3 native/ci/update_manifest.py attestable --repo . --commit "$GITHUB_SHA" \
+            --event "$GITHUB_EVENT_NAME" --ref "$GITHUB_REF" >>"$GITHUB_OUTPUT"
+      # Desktops install only what this attests (workflow native.yml at refs/heads/native, trigger push).
+      - name: Attest the update manifest
+        id: attest
+        if: steps.guard.outputs.attest == 'true'
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8  # v4.2.2
+        with:
+          subject-path: ${{ runner.temp }}/bundle/update-manifest.json
+      - name: Keep the attestation beside the manifest
+        if: steps.guard.outputs.attest == 'true'
+        env:
+          BUNDLE_PATH: ${{ steps.attest.outputs.bundle-path }}
+        run: cp "$BUNDLE_PATH" "$RUNNER_TEMP/bundle/update-manifest.sigstore.json"
       - name: Publish to the rolling native-latest prerelease (and keep the dated asset)
         env:
           GH_TOKEN: ${{ github.token }}

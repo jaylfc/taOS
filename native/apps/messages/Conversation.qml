@@ -3,6 +3,7 @@ import QtQuick
 import QtQuick.Controls.Basic as C
 import QtQuick.Layouts
 import Taos.Apps 1.0
+import Taos.Style 1.0
 
 // The right pane: header, transcript, typing and stall lines, composer.
 Item {
@@ -46,6 +47,7 @@ Item {
                 spacing: 10
                 C.AbstractButton {
                     id: backBtn
+                    TouchTarget {}
                     visible: root.narrow
                     implicitWidth: 28; implicitHeight: 28
                     focusPolicy: Qt.StrongFocus; hoverEnabled: true
@@ -213,6 +215,7 @@ Item {
             // new messages while reading earlier ones
             C.AbstractButton {
                 id: jump
+                TouchTarget {}
                 visible: !root.atBottom && view.count > 0
                 objectName: "jumpToLatest"
                 anchors { horizontalCenter: parent.horizontalCenter; bottom: parent.bottom; bottomMargin: 10 }
@@ -223,7 +226,7 @@ Item {
                 onClicked: { view.toEnd(); root.newCount = 0 }
                 background: Rectangle { radius: 14; color: Look.raised; border.width: jump.visualFocus ? 2 : 1
                     border.color: jump.visualFocus ? Look.focusRing : Look.hairline }
-                contentItem: TaosText { id: jt; anchors.centerIn: parent; font.weight: Font.Medium; font.pixelSize: Look.small
+                contentItem: TaosText { id: jt; horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignVCenter; font.weight: Font.Medium; font.pixelSize: Look.small
                     text: root.newCount > 0 ? qsTr("%n new", "", root.newCount) : qsTr("Latest") }
             }
         }

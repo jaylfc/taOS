@@ -69,3 +69,13 @@ qt_add_resources(tst_scroll "tst_scroll_qml" PREFIX "/my.taos.messages" BASE ${C
 add_test(NAME apps_tst_scroll COMMAND ${CMAKE_COMMAND} -E env XDG_RUNTIME_DIR=${CMAKE_CURRENT_BINARY_DIR}/rt_scroll
          QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software $<TARGET_FILE:tst_scroll>)
 set_tests_properties(apps_tst_scroll PROPERTIES TIMEOUT 300)
+
+add_executable(tst_messages_touch tests/tst_messages_touch.cpp)
+target_link_libraries(tst_messages_touch PRIVATE taos_messages_engine taosqt Qt6::Test Qt6::Quick Qt6::QuickControls2 Qt6::Qml)
+target_include_directories(tst_messages_touch PRIVATE ${CMAKE_CURRENT_SOURCE_DIR} ${CMAKE_CURRENT_SOURCE_DIR}/../tests)
+target_compile_definitions(tst_messages_touch PRIVATE FAKE_APPS_PY="${CMAKE_CURRENT_SOURCE_DIR}/tests/fake_chat_controller.py")
+taos_apps_use_common(tst_messages_touch)
+qt_add_resources(tst_messages_touch "tst_messages_touch_qml" PREFIX "/my.taos.messages" BASE ${CMAKE_CURRENT_SOURCE_DIR} FILES ${_abs})
+add_test(NAME apps_tst_messages_touch COMMAND ${CMAKE_COMMAND} -E env XDG_RUNTIME_DIR=${CMAKE_CURRENT_BINARY_DIR}/rt_touch
+         $<TARGET_FILE:tst_messages_touch>)
+set_tests_properties(apps_tst_messages_touch PROPERTIES TIMEOUT 300)

@@ -3,6 +3,7 @@ import QtQuick
 import QtQuick.Controls.Basic as C
 import QtQuick.Layouts
 import Taos.Apps 1.0
+import Taos.Style 1.0
 
 // The one button of the native apps. `variant`: default | primary | success |
 // danger | ghost. The accessible name defaults to the text; give `accessibleName`

@@ -44,6 +44,16 @@ add_test(NAME settings_updatepage COMMAND ${CMAKE_COMMAND} -E env QT_QPA_PLATFOR
 set_tests_properties(settings_updatepage PROPERTIES TIMEOUT 100)
 # Its pictures, with the normal (OpenGL) renderer: xvfb-run -a update_shots <outdir>
 taos_settings_test(update_shots)
+# Keyboard shortcuts on a phone: the /proc/bus/input/devices parser, then the page, search and jump.
+taos_settings_test(tst_inputdevices)
+add_test(NAME settings_inputdevices COMMAND $<TARGET_FILE:tst_inputdevices>)
+set_tests_properties(settings_inputdevices PROPERTIES TIMEOUT 120)
+taos_settings_test(tst_keyboardshortcuts)
+target_include_directories(tst_keyboardshortcuts PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../../tests)
+target_compile_definitions(tst_keyboardshortcuts PRIVATE FAKE_APPS_PY="${CMAKE_CURRENT_SOURCE_DIR}/fake_gpu_controller.py")
+add_test(NAME settings_keyboardshortcuts COMMAND ${CMAKE_COMMAND} -E env XDG_RUNTIME_DIR=${CMAKE_CURRENT_BINARY_DIR}/rt_keys
+         $<TARGET_FILE:tst_keyboardshortcuts>)
+set_tests_properties(settings_keyboardshortcuts PROPERTIES TIMEOUT 200)
 
 # Renders every first-cut page against fake engines and temporary folders: settings-shots <outdir>
 taos_settings_test(settings_shots)
@@ -61,3 +71,16 @@ target_compile_definitions(tst_networkpage PRIVATE FAKE_APPS_PY="${CMAKE_CURRENT
 add_test(NAME settings_networkpage COMMAND ${CMAKE_COMMAND} -E env QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software
          XDG_RUNTIME_DIR=${CMAKE_CURRENT_BINARY_DIR}/rt_network $<TARGET_FILE:tst_networkpage>)
 set_tests_properties(settings_networkpage PROPERTIES TIMEOUT 200)
+
+# Every pressable has a 44 px touch reach on a phone (../../tests/touchwalk.h). Settings does not ship the kit: the
+# test carries it for the walk's controls and for Look, which says what a phone is.
+taos_settings_test(tst_settings_touch)
+target_include_directories(tst_settings_touch PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../../tests)
+target_compile_definitions(tst_settings_touch PRIVATE FAKE_APPS_PY="${CMAKE_CURRENT_SOURCE_DIR}/fake_gpu_controller.py"
+                           FAKE_APPGROUPS="${CMAKE_CURRENT_SOURCE_DIR}/fake-taos-appgroups.sh")
+set(KIT_DIR ${CMAKE_CURRENT_SOURCE_DIR}/../../common/qml)
+file(GLOB KIT_QML CONFIGURE_DEPENDS ${KIT_DIR}/Taos/Apps/*)
+qt_add_resources(tst_settings_touch "tst_settings_touch_kit" PREFIX "/taos/qml" BASE ${KIT_DIR} FILES ${KIT_QML})
+add_test(NAME settings_touch COMMAND ${CMAKE_COMMAND} -E env XDG_RUNTIME_DIR=${CMAKE_CURRENT_BINARY_DIR}/rt_touch
+         $<TARGET_FILE:tst_settings_touch>)
+set_tests_properties(settings_touch PROPERTIES TIMEOUT 300)
