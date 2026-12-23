@@ -433,7 +433,7 @@ On a fresh taOS install, go to **Settings > Back up settings > Restore**, upload
 
 If you want a complete backup of the taOS data directory, with its memories, chats, files, and the secrets store, stop taOS first and copy the whole directory. This copy does not include agent containers. Incus keeps their filesystems in its own storage pool (by default under `/var/lib/incus/storage-pools/`), so an agent's own memory, workspace, and home folder, which live inside its container, are not in this copy either.
 
-taOS runs in one of three ways. Find yours, and use only the commands for that one.
+taOS runs in one of four ways. Find yours, and use only the commands for that one.
 
 **1. As a system service** (the normal install). This prints the install directory:
 
@@ -447,32 +447,54 @@ systemctl show tinyagentos -p WorkingDirectory --value
 systemctl --user show tinyagentos -p WorkingDirectory --value
 ```
 
-**3. Started by hand** with `python -m uvicorn ...`. Both commands print nothing. The install directory is the folder you installed taOS in, for example `~/tinyagentos`.
+**3. Started by the installer without systemd** (for example WSL without systemd, or a small container). Both commands print nothing or an error, and the install directory has the file `scripts/taos-run.sh`. taOS then runs in the background, and not in a terminal.
 
-Now name the data directory and a new folder for the copy. If you set `TAOS_DATA_DIR` for taOS, use that directory as `SOURCE`. `readlink -f` makes sure that the files are copied, and not only a link to them. The time in the name gives every attempt its own folder:
+**4. Started by hand** with `python -m uvicorn ...`. Both commands print nothing. The install directory is the folder you installed taOS in, for example `~/tinyagentos`.
+
+Now name the data directory and a new folder for the copy. If you set `TAOS_DATA_DIR` for taOS, use that directory as `SOURCE`. `readlink -f` makes sure that the files are copied, and not only a link to them. The time in the name gives every attempt its own folder. `sudo` is needed when only the taOS user or root can open the install directory; leave it out if taOS runs as your own user:
 
 ```bash
-SOURCE="$(readlink -f "/your/install/directory/data")"
+SOURCE="$(sudo readlink -f "/your/install/directory/data")"
 TARGET="/your/backup/location/tinyagentos-data-$(date +%Y%m%d-%H%M%S)"
 ```
 
-Stop taOS, make the copy, and start taOS again. `cp -a` keeps owners and modes.
+Stop taOS, make the copy, and start taOS again. `cp -a` keeps owners and modes. The `&&` makes sure that nothing is copied when taOS could not be stopped, because a copy of a running taOS can be damaged.
 
 For a system service, `sudo` is needed because some files can only be read by the taOS user or root:
 
 ```bash
-sudo systemctl stop tinyagentos
-sudo cp -aT "$SOURCE" "$TARGET" && echo "Backup finished"
+sudo systemctl stop tinyagentos && sudo cp -aT "$SOURCE" "$TARGET" && echo "Backup finished"
 sudo systemctl start tinyagentos
 ```
 
 For a service of your own user:
 
 ```bash
-systemctl --user stop tinyagentos
-cp -aT "$SOURCE" "$TARGET" && echo "Backup finished"
+systemctl --user stop tinyagentos && cp -aT "$SOURCE" "$TARGET" && echo "Backup finished"
 systemctl --user start tinyagentos
 ```
+
+If the installer started taOS without systemd, find its process first. This prints the process number and the command:
+
+```bash
+pgrep -af -- "-m tinyagentos"
+```
+
+Stop the process that starts with your install directory, with its number in place of `12345`. Run the second line again until that process is no longer in the list, which means that taOS has stopped:
+
+```bash
+sudo kill 12345
+pgrep -af -- "-m tinyagentos"
+```
+
+Then make the copy, and start taOS again with the installer's helper. If you are root and have no `sudo`, leave `sudo` out of all these commands:
+
+```bash
+sudo cp -aT "$SOURCE" "$TARGET" && echo "Backup finished"
+sudo nohup bash "/your/install/directory/scripts/taos-run.sh" >/dev/null 2>&1 &
+```
+
+If you installed taOS as your own user, leave out `sudo` here too, so that taOS keeps running as you.
 
 If you started taOS by hand, press Ctrl+C in the terminal where it runs, make the copy, and then run the same start command again:
 
