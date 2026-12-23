@@ -12,10 +12,40 @@ target_link_libraries(tst_projects_logic PRIVATE taos_projects_logic Qt6::Test Q
 add_test(NAME apps_tst_projects_logic COMMAND tst_projects_logic)
 set_tests_properties(apps_tst_projects_logic PROPERTIES TIMEOUT 120)
 
+# ---- the tabs: one folder each --------------------------------------------------------------------
+# A tab's <tab>/tab.cmake appends its QML to PROJECTS_QML and its C++ to PROJECTS_TAB_SOURCES (full paths:
+# ${CMAKE_CURRENT_LIST_DIR}/src/...), and names its test with taos_projects_tab_test(<name> <source>).
+# A tab card therefore never edits this file.
+set(PROJECTS_QML Main.qml DesktopLayout.qml PhoneLayout.qml Sidebar.qml Toolbar.qml FilterPanel.qml Board.qml Lanes.qml
+    BoardTile.qml AttentionStrip.qml StateCard.qml CardInspector.qml NewCard.qml JumpPalette.qml TrayPanel.qml
+    MembersPanel.qml MembersList.qml InviteForm.qml InviteResult.qml TabStrip.qml TabRegistry.qml
+    ProjectSheet.qml)
+set(PROJECTS_TAB_SOURCES)
+# tst_projects_<name>, run as apps_tst_projects_<name>, with the app's QML. <source> is relative to the caller.
+# The target is made below, once every tab has added its files.
+function(taos_projects_tab_test name source)
+  get_filename_component(_src ${source} ABSOLUTE BASE_DIR ${CMAKE_CURRENT_LIST_DIR})
+  set_property(GLOBAL APPEND PROPERTY TAOS_PROJECTS_TESTS ${name})
+  set_property(GLOBAL PROPERTY TAOS_PROJECTS_TEST_${name} ${_src})
+endfunction()
+set(PROJECTS_TABS overview messages files canvas lists notes routines decisions activity timeline members settings)
+# The folders with a tab.cmake: the tabs, and `create` (the new project form, which is not a tab).
+set(PROJECTS_PARTS ${PROJECTS_TABS} create)
+foreach(part ${PROJECTS_PARTS})
+  include(${part}/tab.cmake)
+endforeach()
+taos_projects_tab_test(shell tests/tst_projects_shell.cpp)
+
 # The engine, its models and the read cache, linked into the app and into the tests.
 add_library(taos_projects_engine OBJECT src/boardmodels.cpp src/boardmodels.h src/boardcache.cpp src/boardcache.h
-            src/boardengine.cpp src/boardengine.h src/membersengine.cpp src/membersengine.h)
+            src/boardengine.cpp src/boardengine.h src/membersengine.cpp src/membersengine.h
+            src/projectcontext.cpp src/projectcontext.h ${PROJECTS_TAB_SOURCES})
 target_include_directories(taos_projects_engine PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/src)
+foreach(part ${PROJECTS_PARTS})
+  if(IS_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}/${part}/src)
+    target_include_directories(taos_projects_engine PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/${part}/src)
+  endif()
+endforeach()
 target_link_libraries(taos_projects_engine PUBLIC taos_projects_logic taosqt Qt6::Core Qt6::Gui Qt6::Qml)
 set_target_properties(taos_projects_engine PROPERTIES POSITION_INDEPENDENT_CODE ON)
 
@@ -30,9 +60,6 @@ add_test(NAME apps_tst_projects_engine COMMAND ${CMAKE_COMMAND} -E env XDG_RUNTI
 set_tests_properties(apps_tst_projects_engine PROPERTIES TIMEOUT 300)
 
 # ---- the app -------------------------------------------------------------------------------------
-set(PROJECTS_QML Main.qml DesktopLayout.qml PhoneLayout.qml Sidebar.qml Toolbar.qml FilterPanel.qml Board.qml Lanes.qml
-    BoardTile.qml AttentionStrip.qml StateCard.qml CardInspector.qml NewCard.qml JumpPalette.qml TrayPanel.qml
-    MembersPanel.qml MembersList.qml InviteForm.qml InviteResult.qml)
 taos_add_native_app(
   APP_ID my.taos.projects
   DISPLAY_NAME "Projects"
@@ -70,3 +97,18 @@ qt_add_resources(tst_projects_members "tst_projects_members_qml" PREFIX "/my.tao
 add_test(NAME apps_tst_projects_members COMMAND ${CMAKE_COMMAND} -E env XDG_RUNTIME_DIR=${CMAKE_CURRENT_BINARY_DIR}/rt_members
          QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software $<TARGET_FILE:tst_projects_members>)
 set_tests_properties(apps_tst_projects_members PROPERTIES TIMEOUT 300)
+
+# ---- the shell and tab tests ----------------------------------------------------------------------
+get_property(_tests GLOBAL PROPERTY TAOS_PROJECTS_TESTS)
+foreach(name ${_tests})
+  get_property(_src GLOBAL PROPERTY TAOS_PROJECTS_TEST_${name})
+  add_executable(tst_projects_${name} ${_src})
+  target_link_libraries(tst_projects_${name} PRIVATE taos_projects_engine taos_projects_logic taosqt Qt6::Test Qt6::Quick Qt6::QuickControls2 Qt6::Qml)
+  target_include_directories(tst_projects_${name} PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../tests)
+  target_compile_definitions(tst_projects_${name} PRIVATE FAKE_APPS_PY="${CMAKE_CURRENT_SOURCE_DIR}/tests/fake_projects_controller.py")
+  taos_apps_use_common(tst_projects_${name})
+  qt_add_resources(tst_projects_${name} "tst_projects_${name}_qml" PREFIX "/my.taos.projects" BASE ${CMAKE_CURRENT_SOURCE_DIR} FILES ${_abs})
+  add_test(NAME apps_tst_projects_${name} COMMAND ${CMAKE_COMMAND} -E env XDG_RUNTIME_DIR=${CMAKE_CURRENT_BINARY_DIR}/rt_${name}
+           QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software $<TARGET_FILE:tst_projects_${name}>)
+  set_tests_properties(apps_tst_projects_${name} PROPERTIES TIMEOUT 600)
+endforeach()

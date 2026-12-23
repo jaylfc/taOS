@@ -103,4 +103,16 @@ inline LocationInfo locationFrom(const QString &location, const QString &appGrou
     return i;
 }
 
+// The same four fields as one raw X-taOS-Location value, for code that carries the location as a string
+// (the dock's items, the corner-mark letter, window-to-entry matching). Same precedence as locationFrom, so
+// locationFromRaw(locationRawFrom(...)) == locationFrom(...): an explicit X-taOS-Location wins, then
+// "app-group:<g>", "container:<c>", "web:<id>", and "host" for an entry with none of them.
+inline QString locationRawFrom(const QString &location, const QString &appGroup, const QString &containerApp, const QString &webApp) {
+    if (!location.isEmpty()) return location;
+    if (!appGroup.isEmpty()) return QStringLiteral("app-group:") + appGroup;
+    if (!containerApp.isEmpty()) return QStringLiteral("container:") + containerApp;
+    if (!webApp.isEmpty()) return QStringLiteral("web:") + webApp;
+    return QStringLiteral("host");
+}
+
 }  // namespace taos

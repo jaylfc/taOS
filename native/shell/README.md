@@ -11,8 +11,10 @@ untouched by this directory.
 | `overview/` : `taos-overview`, the Alt+Tab window switcher and the workspace overview | version 0 (section below) |
 | `weather/` : `taos-weather-cache` and its systemd units | opt-in weather for the login screen |
 | `notifyd/` : `taos-notifyd`, the freedesktop notification server | version 0 (section below) |
+| `desktop-icons/` : `taos-desktop-icons`, Home, Trash and `~/Desktop` on the desktop with the rich menu | version 0 ([its README](desktop-icons/README.md): keys, menus, settings, CLI); started by the KWin profile; hidden while the desktop view (`common/desktopview.h`) is the overview; Properties shows sizes as "347 kB" |
 | `toasts/` : `taos-toasts`, the toast surface (interactive notification popups) | version 0 (section below) |
 | `common/` | theme loader, glass style and the shared app location model (`location.h`) used by the bar, the greeter, the overview, the launcher and the dock |
+| `common/menu/` | `taos_menu_core`: DBusMenu client, model, caps and private-bus fake server. Its tests reuse the bar's D-Bus test fakes (`bar/tests/fakebus.h`), so they compile `bar/src/dbusutil.cpp` and add `bar/src` to the include path rather than linking the whole bar core. |
 | `protocols/` | vendored Wayland protocol XML (ext-foreign-toplevel-list, ext-image-capture-source, ext-image-copy-capture) |
 | `taos-shell-session` | session entry point and supervisor |
 | `appgroups/` : `taos-appgroups`, app groups over Incus containers | version 0 (section below); the session-start health check never creates the host session directory |
@@ -43,15 +45,15 @@ Data classes (C++, exposed to QML as singletons in module `Taos.Bar`):
 | `Audio` | PipeWire through libpulse (`pipewire-pulse`), subscribed to server events; output picker lists live sinks and filters unplugged card ports/profiles | on events only, never on a timer |
 | `Battery` | `/sys/class/power_supply/BAT*`; hidden when none | every 30 s |
 | `Theme` | `<themes dir>/<id>/theme.json`, see below | once |
-| `Launcher` | the command of the taOS button | on click |
+| `Launcher` | the command of the taOS button (on the phone `taos-home`, with `taos-launcher daemon --home` as the home screen under the apps) | on click |
 
 ### Theme
 
 The person's choice is `~/.config/taos/appearance.json` (`{"theme","mode"}`, mode
 dark, light or auto), changed live from the Appearance section of the Display
 menu or with `taos-theme`; the bar, menus, overview, greeter and native apps
-follow without restarting. Themes: the shipped graphite, graphite-ice and
-graphite-warm, plus any in `~/.local/share/taos/themes` and
+follow without restarting. Themes: the shipped graphite, graphite-ice,
+graphite-mono and graphite-warm, plus any in `~/.local/share/taos/themes` and
 `/usr/share/taos/themes`. Format, validation and the greeter's rules:
 `common/THEMES.md`. `--theme` and `--variant` (or `TAOS_THEME`,
 `TAOS_THEME_VARIANT`) override the file for that process. Colour changes
@@ -452,13 +454,20 @@ daemon (re)appears, so either can start first.
 Cards are 360 px wide at most and narrower on a narrow screen (on a phone-width screen of 360 they are 312), so
 the stack always fits with its margins. Each toast: the app's icon (a theme icon name or an image path; the app's initial when there is none), the app's name
 and where it runs, the title, the text (plain text always), up to three action buttons and, when the app takes one, an
-inline reply (Reply opens a field; Enter sends, Escape gives up; the surface asks for the keyboard only while the
-field is open, otherwise it never takes focus). A click opens the source (the `default` action). The pointer over a
+inline reply (Reply opens a field; Enter sends, Escape gives up and clears what was typed). The surface asks the
+compositor for the keyboard only when it holds it: a reply field is open, or the keyboard way has been asked for --
+`taos-toasts focus`, its key (Meta+Shift+N on KWin), or an agent running the command. The newest card then takes the
+focus (Tab walks the cards, Enter activates, Escape leaves), and leaving gives the keyboard back; while no reply is
+open and nobody asked, the surface asks for nothing, so it never competes with what is being typed into. The reply
+state (open, and what is typed in it) lives on the model per toast, so a new toast of the same app cannot wipe it or
+replace the card being answered, and a card with an open reply stays on screen even when more apps arrive than fit.
+A click opens the source (the `default` action). The pointer over a
 toast, or keyboard focus in it, stops its clock (at least 1.5 s are left once it moves away). A sideways swipe, the
 close button or Escape dismisses it. A critical toast is marked, always shows its close button and stays until it is
 handled; an app's own timeout (at least 1 s) wins over the person's, `0` means until handled. Toasts of one app stack
 into one card with a `+N` count; past the on-screen limit a line says how many more wait and opens the Notifications
-app. Screen readers get each toast as an alert named "<app>: <title>".
+app. Screen readers get each toast as an alert named "<app>: <title>", and the close and send buttons work through
+the standard accessibility press action.
 
 **Settings** live in `~/.config/taos/notifications.json` (or `$TAOS_TOASTS_CONFIG`); a running `taos-toasts`
 follows the file live, and Settings > Notifications writes it.
@@ -475,7 +484,8 @@ follows the file live, and Settings > Notifications writes it.
 
 Do Not Disturb and muting decide only what is drawn: the notification is already in `taos-notifyd`'s buffer, on
 its way to the Notifications history. `taos-toasts get [key] | set <key> <value> | mute <app> | unmute <app> |
-dnd [on|off] | apps` is the same thing from a terminal or an agent.
+dnd [on|off] | apps` is the same thing from a terminal or an agent. `taos-toasts focus` sends the keyboard way to a
+running surface (the key, an agent, or a script): it takes the keyboard for the cards and focuses the newest one.
 
 Tests: `test_toastsettings`, `test_toastmodel`, `test_toastqml` (the real QML), `test_toastmanager` (the surface
 manager), `test_toasts_e2e` (with a real taos-notifyd on a private bus), all offscreen in ctest; and
@@ -515,6 +525,45 @@ within 5 minutes the supervisor stops, logs that it gave up and leaves a
 prefix sets `LD_LIBRARY_PATH` and friends. `TAOS_SHELL_BIN_DIR` says where the
 component binaries are (default: next to the script, then `PATH`);
 `TAOS_SHELL_ARGS_TAOS_BAR="--height 48"` passes arguments to a component.
+
+## Pairing a small device (`shell/pairing`)
+
+When a small device asks to pair with your controller, `taos-bar` shows "Pair a new device" on the main screen: the
+name the device gave, its type and address, and a large QR code. Scan the code with the device, then click
+**Approve**. Approve stays inactive until the controller has seen the scan. **Deny** refuses the request; Esc closes the window, and the controller may show the request again
+after a minute. A newer request takes the place of the one shown.
+
+- After the scan two switches appear above Approve under "What this device may do", both off: "See your coding
+  sessions" and "See your tasks". Approve sends the ones switched on as `device_rights`
+  (`sessions:read`, `tasks:read`), and no field when none is on. Like Approve they can be read but not switched
+  through the accessibility tree.
+- A device without a camera gets a PIN instead: the dialog shows it large in place of the code ("Type this PIN on
+  <name>"), then "PIN entered. Allow <name>?". Approve, Deny, lock and timeout work the same. Screen readers
+  read the PIN out; it is the only number on screen.
+- Answered somewhere else (the web, another desktop) it goes away by itself, with no message; only the place
+  where the person pressed shows a result. Too many wrong tries, or a state this desktop does not know, show
+  "Start again on the device." with one button, Done.
+- After the window has gone, however it went, the bar keeps asking every ten seconds, so the next request
+  appears even if its event is lost.
+- Signed out, unlinked or refused: the window goes. The phone profile has no such window
+  (`TAOS_DEVICE_PAIRING=off`).
+- Nothing to set up: the bar uses the desktop's sign-in. It listens to the controller's event stream
+  (`/api/events/stream`) and asks `GET /api/devices/pair-requests/active` when told of a request, at session start and
+  after a reconnect. It answers with `POST /api/devices/pair-requests/{id}/decision`.
+- Nothing is shown, fetched or sent while the desktop is locked (`org.freedesktop.ScreenSaver` on the session bus);
+  it asks again after unlock.
+- The dialog appears without the keyboard, so what you are typing stays in your window. Click it, or press
+  **Super+Alt+P**, to use the keyboard: Tab moves between the switches, Deny and Approve, Return or Space presses,
+  Esc closes. Deny has the focus first.
+- Screen readers and agents can read every line and the state of both buttons. Approve has no press action in the
+  accessibility tree and there is no command or IPC verb for it: approving is a person's own act. The text inside the
+  QR code is not readable from the tree, the log or the clipboard.
+- A desktop that reaches its controller over a connection it may not show the code on gets a sentence saying where to
+  open taOS instead.
+- Install into a running desktop: `sudo native/kwin/install-pairing-dialog.sh <built taos-bar>`; back with
+  `sudo native/kwin/install-pairing-dialog.sh back`.
+- Test: `ctest -R test_pairing` (with `zbar-tools` installed it also decodes the drawn code at scales 1, 1.25, 1.5
+  and 2 in dark and light), and `pairing/tests/test_pairing_kwin.py` runs the built bar in a real KWin.
 
 ## Sound menu and volume keys
 
@@ -560,6 +609,9 @@ pipewire-pulse in a temporary runtime directory and is skipped when those
 tools are not on PATH. `tests/qmlshot.cpp` renders the bar and both menus with
 fake data to a PNG (offscreen, software renderer; no shadows there).
 
+A screen that reports no physical size (a phone panel) has no recommended scale: `taos-bar` and `taos-display` keep the
+scale the compositor chose (sway only: on KWin the bar leaves the scale alone, and KWin keeps its own).
+
 ## Bluetooth headphones and speakers (`shell/bluetooth`)
 
 The sound menu has a "Bluetooth devices" part under the wired outputs: the
@@ -593,6 +645,18 @@ Tests: `bluetooth/tests/test_btcli` (the command run as a program against a
 scripted BlueZ on a private bus) and `test_audiomenu` (the sound menu driven
 with the mouse and keyboard); `bar/tests/test_bluezclient` and `test_audio`
 for the engines underneath.
+
+### Error messages in the bar menus
+
+A failed action is explained in a note at the menu (`ErrorNote.qml`, the same in
+the sound, network, display and plugin sections). Its close button ("Dismiss",
+reachable with Tab; Enter or Space) or a click on the note removes it. A note
+about connecting also goes by itself once the thing works: a Bluetooth device
+connects, NetworkManager joins the network, or the device can play sound. A
+Bluetooth Connect that BlueZ answers with an error keeps the row on "Working…"
+for 2.5 seconds and looks again before saying anything, because the device often
+connects by itself in that time; "already connected" counts as connected. Notes
+about other devices or other actions stay.
 
 ## Network menu (Wi-Fi, Ethernet, Bluetooth)
 
@@ -713,9 +777,22 @@ runs it at start (`taos-kwin-session`), so a reboot heals the groups without a p
 
 The application dock: a layer-shell strip with pinned apps, running apps and minimised windows. Settings
 live in `~/.config/taos/dock.json` (`position` bottom|left|right, `attached`, `autohide`, `size`
-small|medium|large, `magnify`, `hideInTiling` (default true), `pinned`, `outputs` primary|all) and a running dock follows the file live.
+small|medium|large, `magnify`, `hideInTiling` (default true), `pinned`, `outputs` primary|all, `gap`, `zones`,
+`zoneStyle`) and a running dock follows the file live.
 `taos-dock get|set <key> <value>|pin <id>|unpin <id>|list` edits it. Apps come from `.desktop` files; a window
-belongs to an app by its app_id (file id or StartupWMClass). Minimised state lives in the compositor (the sway
+belongs to an app by its app_id (file id or StartupWMClass). Every item knows where its app runs, derived from all
+four X-taOS keys exactly as the launcher does (`taos::locationRawFrom` in `common/location.h`: X-taOS-Location, else
+X-taOS-AppGroup, X-taOS-ContainerApp, X-taOS-WebApp, else the host). The tooltip and the accessible name always name it.
+The tooltip is two lines: the app's name, with the location below it, smaller and in the theme's secondary text colour
+("Chromium" over "internet-apps", "Files" over "This computer", "Mail" over "Web"; a minimised cell is its title over the
+location; the taskbar button its "Name: Title" over the location). The models carry the two lines as the `tooltip` and
+`tooltipDetail` roles; a tip with no location (unknown, or the Apps cell) stays one line. The accessible name keeps one
+string ("Chromium (internet-apps), not running"), and a non-host item, or one whose name another item shares, carries a corner letter
+(G group, C container, V vm, R remote, W web, H host). A window that matches no entry and whose engine reports no
+location shows its bare name: the location is unknown, never assumed to be the host. The KWin bridge reports no
+location per window today, so a running app-group window pairs with its entry through StartupWMClass and
+`X-taOS-AppId` (`DesktopIndex::matchWindow`). `dockshot --scene tip --app <key> [--apps dir]` renders a hovered tip.
+Minimised state lives in the compositor (the sway
 mark `taos_min_<conid>`); the dock keeps none, so a restarted dock rebuilds from the window list. The window
 engine behind it is `SwayEngine` (a fallback to be replaced by `taos_window_core`) or, with
 `TAOS_DOCK_ENGINE=cli`, the `taos-window` tool. Include `sway/47-taos-dock.conf`. The six native apps (Activity, Notifications, Decisions, Settings, Agents, Messages) are
@@ -742,6 +819,70 @@ the menu of the focused item; Up and Down move, Right or Enter on a row with a c
 closes it, Escape from the first panel closes the menu), Enter runs a row. Labels match the title bar buttons and the
 frame's window menu: Maximise, Full screen. `dockshot` (`--scene menu|taskbar-menu`, `--windows single|several`, `--sub`, `--light`)
 renders them offscreen.
+
+**Zones.** The dock is four zones on one layer surface per output, in an order the person chooses:
+
+| Zone | Holds | Items |
+| --- | --- | --- |
+| `system` | the desktop's own controls | `apps` (the app menu, `taos-launcher toggle`), `search` (`taos-launcher show`), `overview` (KWin's Overview through kglobalaccel, else `taos-overview overview`; `TAOS_DOCK_OVERVIEW_CMD` overrides), `notifications` (opens Notifications, with an unread badge) |
+| `pinned` | the pinned apps (`taos-dock pin`/`unpin`) | the `pinned` list |
+| `open` | running apps that are not pinned, then minimised windows | the window list |
+| `custom` | widgets | `downloads` (opens the Downloads folder; the tooltip shows the count and the newest file, no badge: a count of every file would sit there for good), `clock` |
+
+`dock.json` keeps them as `"zones": [{"id": "system", "show": true, "items": [...]}, ...]`. With no `zones` key the
+dock shows the four defaults (System with all four items, Custom with Downloads) and writes nothing; the first zone edit
+writes the key. A hidden zone is not drawn, and an empty zone (Custom with no items, Open with nothing running) is not
+drawn either. A hidden Pinned zone sends running pinned apps to Open, so no window loses its icon. A pinned
+Notifications app (`my.taos.notifications`) is the bell: it carries the unread badge and count, and the System zone's
+Notifications item steps aside, so there are never two bells (with the Pinned zone hidden the System item returns).
+
+`zoneStyle` is how the zones look: `pills` (each zone its own glass pill, the default), `dividers` (one strip, a
+hairline between zones) or `gaps` (one strip, a gap). `theme` (the default value) means the theme's
+`layout.dockZones` decides (THEME-FORMAT.md), and pills when the theme says nothing; a value of the person's own wins.
+A theme's cells mode keeps its cells and splits the zones by a gap. On a left or right dock the pills stack.
+
+Agent and terminal paths, one per action:
+
+```
+taos-dock zones [--json]              # each zone: id, on/off, items (JSON adds labels and the items it can take)
+taos-dock zone show|hide <zone>
+taos-dock zone move <zone> <position>  # 0 = first
+taos-dock zone add <zone> <item> [position]   # system: apps search overview notifications; custom: downloads clock
+taos-dock zone remove <zone> <item>
+taos-dock set zoneStyle theme|pills|dividers|gaps
+taos-dock set zones "system pinned -open custom"   # order and on/off in one line, what `get zones` prints (- hides)
+taos-dock activate <key>               # runs an item: system:search, custom:downloads, my.taos.files, ...
+taos-dock menu                         # opens the dock's own menu (below)
+```
+
+Pinned and Open take no `zone add`: pin and unpin apps instead. `activate` and `menu` go to the running dock through
+its socket (`$XDG_RUNTIME_DIR/taos-shell/dock.sock`, which also takes `reveal`, `hide`, `toggle`, `focus`).
+
+**Two menus.** A right click on an app icon gives that app's menu: its windows, window controls, New window, Pin or
+Unpin, Quit. New window shows when the app's launcher file has a New Window action (running or not, whatever else the
+file says), and otherwise only while the app is running and its launcher file does not say SingleMainWindow (kitty,
+foot: the dock starts it again from its launcher line). A container app marked single-window in its manifest, such as
+ComfyUI, gets that line. The app menu never carries dock options. The dock's own menu is on a right click of empty dock
+space or the gap between two zones, on Ctrl+Menu (or Ctrl+Shift+F10) while the dock has the keyboard, and on
+`taos-dock menu`: Zones (a switch per zone), Zone style, Position, Size, Magnify icons, Hide automatically, Dock
+settings. A System or Custom item's own menu is Open and Remove from Dock.
+
+**Keyboard.** Super+D gives the dock the keyboard (`taos-dock focus` over the socket). Left and Right (Up and Down on a
+side dock) move through every item and cross zones; Ctrl with an arrow, or Page Up and Page Down, jumps to the first
+item of the previous or next zone; Home and End go to the ends; Enter or Space runs the item; Menu or Shift+F10 opens
+its menu; Escape gives the keyboard back. Every item has an accessible name ("Notifications, 3 unread", "Downloads,
+4 items, newest report.pdf", "Overview, show all windows and desktops"), the button role (the clock is static text
+with the time), its zone as the description, and a stable `objectName` (`dock-item:<key>`; pills are
+`dock-zone:<id>`).
+
+**Live readouts.** The Downloads item watches the XDG download folder (QFileSystemWatcher, debounced). The
+notification badge polls `GET /api/notifications/count` on the controller every 30 s with the desktop's session file
+(`$XDG_RUNTIME_DIR/taos/session`, owner-only, never a symlink); with no session the count is unknown and no badge shows.
+`TAOS_DOCK_NOTIFY_COUNT=off` turns the poll off.
+
+**Fit.** A dock longer than its screen shrinks its icons two pixels at a time until it fits (never below 28 px).
+`dockshot` renders every look offscreen: `--zone-style`, `--clock`, `--notify N`, `--downloads N`,
+`--pinned-from <dock.json>`, `--scene strip-menu [--sub]`.
 
 The dock follows the desktop/tiling mode: `~/.config/taos/desktop.json` (written by the window engine) and the
 focused sway workspace decide it. On a tiling workspace the dock behaves as auto-hide (no reserved space)

@@ -62,6 +62,33 @@ private slots:
         m_sender->opened.clear(); m_sender->lastIds.clear(); m_sender->lastText.clear();
         m_cfg->setMentionOpensChat(false);
     }
+    // the home screen of a phone: nothing closes it, everything that would puts it back to its start
+    void homeStaysOpen() {
+        m_c->setHome(true);
+        m_c->show();
+        QSignalSpy show(m_c.get(), &Controller::showWindow), hide(m_c.get(), &Controller::hideWindow), open(m_c.get(), &Controller::openChanged);
+        for (const QString &cmd : { QString("toggle"), QString("hide"), QString("show") }) {
+            m_c->setQuery("fire");
+            m_c->handleCommand({ cmd });
+            QVERIFY2(m_c->isOpen(), qPrintable(cmd));
+            QCOMPARE(m_c->query(), QString());
+        }
+        m_c->escape();
+        QVERIFY(m_c->isOpen());
+        QTest::qWait(450);   // past the time in which a deactivation is ignored anyway
+        m_c->setQuery("fire");
+        m_c->windowDeactivated();
+        QVERIFY(m_c->isOpen());
+        QCOMPARE(m_c->query(), QString("fire"));
+        m_c->closeFinished();
+        QCOMPARE(hide.size(), 0);
+        QCOMPARE(open.size(), 0);
+        QVERIFY(show.size() >= 4);
+        m_c->setHome(false);
+        m_c->windowDeactivated();
+        QVERIFY(!m_c->isOpen());   // control: without home mode it closes
+        m_c->closeFinished();
+    }
     void toggleShowsAndHides() {
         QSignalSpy show(m_c.get(), &Controller::showWindow), hide(m_c.get(), &Controller::hideWindow);
         QCOMPARE(m_c->handleCommand({ "toggle" }), QString("ok shown"));

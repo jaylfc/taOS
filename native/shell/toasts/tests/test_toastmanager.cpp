@@ -9,6 +9,8 @@
 #include <QtQml>
 #include <QtTest>
 
+#include <LayerShellQt/Window>
+
 #include "theme.h"
 #include "thememanager.h"
 #include "toastcontroller.h"
@@ -86,6 +88,22 @@ private Q_SLOTS:
         const int one = view()->height();
         m_model->add(mk(u"fd:3"_s, u"Slack"_s, u"Standup"_s));
         QTRY_VERIFY_WITH_TIMEOUT(view()->height() > one + 50, 3000);
+    }
+
+    // The surface asks the compositor for the keyboard only when it holds it: a reply field is open, or the keyboard
+    // way (`taos-toasts focus`) was asked for. A mapped surface with neither asks for nothing, so it never competes
+    // with what the person is typing into. Pinned here through the seam the layer-shell wiring reads, because the
+    // offscreen platform has no layer surface to query.
+    void the_surface_asks_for_the_keyboard_only_while_it_holds_it()
+    {
+        QCOMPARE(m_mgr->keyboardInteractivity(), LayerShellQt::Window::KeyboardInteractivityNone);
+        m_model->add(mk(u"fd:9"_s, u"Mail"_s, u"Invoice"_s));
+        QTRY_VERIFY_WITH_TIMEOUT(view()->isVisible(), 3000);
+        QCOMPARE(m_mgr->keyboardInteractivity(), LayerShellQt::Window::KeyboardInteractivityNone); // mapped, but no reply open
+        m_ctl->requestKeyboard(true); // a reply opened, or the keyboard way asked for it
+        QCOMPARE(m_mgr->keyboardInteractivity(), LayerShellQt::Window::KeyboardInteractivityOnDemand);
+        m_ctl->requestKeyboard(false);
+        QCOMPARE(m_mgr->keyboardInteractivity(), LayerShellQt::Window::KeyboardInteractivityNone);
     }
 };
 

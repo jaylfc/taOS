@@ -14,7 +14,7 @@ target_include_directories(taostoasts_core PUBLIC src)
 target_link_libraries(taostoasts_core PUBLIC taos_common Qt6::Core Qt6::Gui Qt6::DBus Qt6::Quick Qt6::Qml)
 target_compile_definitions(taostoasts_core PUBLIC TAOS_TOASTS_VERSION="${PROJECT_VERSION}")
 
-qt_add_executable(taos-toasts src/main.cpp src/toastmanager.cpp src/toastmanager.h)
+qt_add_executable(taos-toasts src/main.cpp src/toastmanager.cpp src/toastmanager.h src/toastipc.cpp src/toastipc.h)
 qt_add_resources(taos-toasts toasts_resources
     PREFIX /taos/toasts
     BASE ${CMAKE_CURRENT_SOURCE_DIR}

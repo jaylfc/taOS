@@ -116,6 +116,51 @@ FocusScope {
             Choice { label: "Magnify icons under the pointer"; key: "magnify"; options: [{text: "Off", value: "false"}, {text: "On", value: "true"}] }
             Choice { label: "Hide while tiling"; key: "hideInTiling"; options: [{text: "Off", value: "false"}, {text: "On", value: "true"}] }
             Choice { label: "Show on"; key: "outputs"; options: [{text: "Main display", value: "primary"}, {text: "All displays", value: "all"}] }
+            Choice { label: "Zone style"; key: "zoneStyle"; options: [{text: "Theme", value: "theme"}, {text: "Pills", value: "pills"}, {text: "Dividers", value: "dividers"}, {text: "Gaps", value: "gaps"}] }
+            // the four zones: each a switch (several can be on)
+            Item {
+                id: zonesRow
+                width: parent.width
+                height: 52
+                readonly property var zones: [{id: "system", text: "System"}, {id: "pinned", text: "Pinned"}, {id: "open", text: "Open"}, {id: "custom", text: "Custom"}]
+                Text { text: "Zones"; color: Theme.textSecondary; font.family: root.fontFamily; font.pixelSize: 12; x: 4 }
+                Row {
+                    y: 20
+                    spacing: 4
+                    Repeater {
+                        model: zonesRow.zones
+                        delegate: Rectangle {
+                            required property var modelData
+                            readonly property bool on: DockSettings.zonesShown[modelData.id] === true
+                            width: (zonesRow.width - 12) / 4
+                            height: 28
+                            radius: 8
+                            color: on ? Theme.selection : (zm.containsMouse ? Theme.hover : Theme.raised)
+                            border.width: activeFocus ? 2 : 1
+                            border.color: activeFocus ? Theme.focusRing : Theme.hairline
+                            activeFocusOnTab: true
+                            objectName: "dock-settings-zone:" + modelData.id
+                            Accessible.role: Accessible.CheckBox
+                            Accessible.name: "Show the " + modelData.text + " zone"
+                            Accessible.checkable: true
+                            Accessible.checked: on
+                            Accessible.onToggleAction: DockSettings.setZoneShown(modelData.id, !on)
+                            Accessible.onPressAction: DockSettings.setZoneShown(modelData.id, !on)
+                            Keys.onReturnPressed: DockSettings.setZoneShown(modelData.id, !on)
+                            Keys.onSpacePressed: DockSettings.setZoneShown(modelData.id, !on)
+                            Text {
+                                anchors.centerIn: parent
+                                text: modelData.text
+                                color: Theme.text
+                                font.family: root.fontFamily
+                                font.pixelSize: 13
+                                font.weight: parent.on ? Font.DemiBold : Font.Normal
+                            }
+                            MouseArea { id: zm; anchors.fill: parent; hoverEnabled: true; onClicked: DockSettings.setZoneShown(modelData.id, !parent.on) }
+                        }
+                    }
+                }
+            }
         }
     }
 }

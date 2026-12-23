@@ -1,0 +1,37 @@
+# Shared libraries the native bundle does NOT carry: the installer requires the Debian 13 package that
+# provides each one (distro/packages/taos-desktop-session/DEBIAN/control, Depends). A library a bundle
+# file needs must either be found through that file's RUNPATH inside the bundle or be listed here;
+# native/ci/check-bundle-libs.py fails otherwise. One "<soname> <Debian package>" pair per line.
+ld-linux-x86-64.so.2    libc6
+libc.so.6               libc6
+libdl.so.2              libc6
+libm.so.6               libc6
+libpthread.so.0         libc6
+libresolv.so.2          libc6
+libgcc_s.so.1           libgcc-s1
+libstdc++.so.6          libstdc++6
+libbrotlicommon.so.1    libbrotli1
+libbrotlidec.so.1       libbrotli1
+libdbus-1.so.3          libdbus-1-3
+libEGL.so.1             libegl1
+libfontconfig.so.1      libfontconfig1
+libfreetype.so.6        libfreetype6
+libGL.so.1              libgl1
+libGLX.so.0             libglx0
+libOpenGL.so.0          libopengl0
+libglib-2.0.so.0        libglib2.0-0t64
+libgthread-2.0.so.0     libglib2.0-0t64
+libgssapi_krb5.so.2     libgssapi-krb5-2
+liblzma.so.5            liblzma5
+libpulse.so.0           libpulse0
+# not in any NEEDED entry: Qt opens it at run time for TLS
+libssl.so.3             libssl3t64
+libuuid.so.1            libuuid1
+libwayland-client.so.0  libwayland-client0
+libwayland-cursor.so.0  libwayland-cursor0
+libwayland-egl.so.1     libwayland-egl1
+libX11.so.6             libx11-6
+libxapian.so.30         libxapian30
+libxkbcommon.so.0       libxkbcommon0
+libz.so.1               zlib1g
+libzstd.so.1            libzstd1

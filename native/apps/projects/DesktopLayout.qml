@@ -4,20 +4,27 @@ import QtQuick.Controls.Basic as C
 import QtQuick.Layouts
 import Taos.Apps 1.0
 
-// Windows 700 px and wider: the sidebar of projects, the board, and the card inspector beside it. Between 700 and
-// 900 px the sidebar folds to icons and the inspector overlays the board from the right.
+// Windows 700 px and wider: the sidebar of projects, the project's tabs, and the board with the card inspector
+// beside it. Between 700 and 900 px the sidebar folds to icons and the inspector overlays the board from the right.
+// On another tab the board's toolbar, strip and inspector step aside and `pageSlot` holds that tab's page.
 FocusScope {
     id: root
     required property var engine
+    required property var registry
+    readonly property bool onBoard: registry.currentId === "board"
+    readonly property bool stripFocused: strip.activeFocus
+    property alias pageSlot: pageArea
     property bool mid: false
     property string cursorId: ""
     property string dropColumn: ""
     property string dragId: ""
     objectName: "desktopLayout"
     signal membersRequested()
+    signal newProjectRequested()
     focus: true
 
     readonly property bool hasBoard: engine.state === "ready" || engine.state === "loading"
+    readonly property bool noProjects: engine.state === "noprojects"
     readonly property bool inspectorOpen: engine.selectedCardId !== ""
     readonly property var activeView: engine.viewMode === "lanes" && !engine.myWork ? lanesView : kanbanView
 
@@ -44,6 +51,7 @@ FocusScope {
         anchors.fill: parent
         focus: true
         Keys.onPressed: (e) => {
+            if (!root.onBoard) return   // the board's keys stay quiet behind another tab
             const none = !(e.modifiers & (Qt.ControlModifier | Qt.AltModifier | Qt.MetaModifier))
             if (e.key === Qt.Key_Left) root.moveCursor("left")
             else if (e.key === Qt.Key_Right) root.moveCursor("right")
@@ -77,6 +85,7 @@ FocusScope {
                 engine: root.engine
                 compact: root.mid
                 onChosen: root.cursorId = ""
+                onNewProjectRequested: root.newProjectRequested()
             }
             ColumnLayout {
                 Layout.fillWidth: true
@@ -85,16 +94,48 @@ FocusScope {
                 Toolbar {
                     id: toolbar
                     Layout.fillWidth: true
+                    visible: root.onBoard && !root.noProjects   // no project, so no board to have tools for
                     engine: root.engine
                     onNewCardRequested: root.openNew()
                     onMembersRequested: root.membersRequested()
+                }
+                // the same title bar without the board's tools, for the other tabs
+                RowLayout {
+                    visible: !root.onBoard
+                    Layout.fillWidth: true
+                    Layout.preferredHeight: toolbar.implicitHeight
+                    Layout.leftMargin: 16
+                    Layout.rightMargin: 14
+                    TaosText {
+                        Layout.fillWidth: true
+                        text: root.engine.selectedProjectName
+                        font.pixelSize: Look.heading
+                        font.weight: Font.DemiBold
+                        elide: Text.ElideRight
+                        Accessible.ignored: false
+                        Accessible.role: Accessible.Heading
+                        Accessible.name: text
+                    }
+                    TaosButton {
+                        objectName: "membersButton"
+                        text: qsTr("Members")
+                        glyph: "users"
+                        accessibleName: qsTr("Members and invites")
+                        onClicked: root.membersRequested()
+                    }
+                }
+                TabStrip {
+                    id: strip
+                    Layout.fillWidth: true
+                    visible: !root.engine.myWork && root.engine.selectedProjectId !== ""
+                    registry: root.registry
                 }
                 StatusBanner {
                     Layout.fillWidth: true
                     objectName: "staleBanner"
                     tone: "warning"
                     glyph: "wifi-off"
-                    text: root.engine.stale ? qsTr("Your home device is out of reach. This is the board as of %1. Changes are off until it is back.").arg(root.engine.staleSince) : ""
+                    text: root.onBoard && root.engine.stale ? qsTr("Your home device is out of reach. This is the board as of %1. Changes are off until it is back.").arg(root.engine.staleSince) : ""
                     actionText: qsTr("Try again")
                     onAction: root.engine.refresh()
                 }
@@ -103,7 +144,7 @@ FocusScope {
                     objectName: "awayBanner"
                     tone: "accent"
                     glyph: "info"
-                    text: root.engine.changedAway > 0 ? qsTr("%n card(s) changed while you were away.", "", root.engine.changedAway) : ""
+                    text: root.onBoard && root.engine.changedAway > 0 ? qsTr("%n card(s) changed while you were away.", "", root.engine.changedAway) : ""
                     actionText: qsTr("Dismiss")
                     onAction: root.engine.dismissChangedAway()
                 }
@@ -112,11 +153,18 @@ FocusScope {
                     objectName: "actionBanner"
                     tone: "danger"
                     glyph: "alert"
-                    text: root.engine.actionError
+                    text: root.onBoard ? root.engine.actionError : ""
                     actionText: qsTr("Dismiss")
                     onAction: root.engine.clearActionError()
                 }
                 Item {
+                    id: pageArea
+                    visible: !root.onBoard
+                    Layout.fillWidth: true
+                    Layout.fillHeight: true
+                }
+                Item {
+                    visible: root.onBoard
                     Layout.fillWidth: true
                     Layout.fillHeight: true
                     Board {
@@ -153,6 +201,7 @@ FocusScope {
                         engine: root.engine
                         onRetry: root.engine.refresh()
                         onNewCard: root.openNew()
+                        onNewProject: root.newProjectRequested()
                     }
                     // an empty filter result in the lanes view says so too
                     EmptyState {
@@ -175,8 +224,8 @@ FocusScope {
             CardInspector {
                 id: inspector
                 Layout.fillHeight: true
-                Layout.preferredWidth: root.inspectorOpen && !root.mid ? 400 : 0
-                visible: root.inspectorOpen && !root.mid
+                Layout.preferredWidth: root.onBoard && root.inspectorOpen && !root.mid ? 400 : 0
+                visible: root.onBoard && root.inspectorOpen && !root.mid
                 engine: root.engine
                 onMoveMenuRequested: (id, item) => root.openMenu(id, item)
                 onOpenCard: (id) => { root.cursorId = id; root.engine.selectCard(id) }
@@ -186,7 +235,7 @@ FocusScope {
 
         // the inspector as an overlay on a middle-width window
         Item {
-            visible: root.mid && root.inspectorOpen
+            visible: root.onBoard && root.mid && root.inspectorOpen
             anchors { top: parent.top; bottom: parent.bottom; right: parent.right }
             width: Math.min(400, parent.width - 90)
             CardInspector {
@@ -270,7 +319,7 @@ FocusScope {
     TrayPanel { id: tray; parent: C.Overlay.overlay; engine: root.engine; cursorId: root.cursorId
                 onMenuAt: (id, item) => root.openMenu(id, item) }
     JumpPalette { id: palette; parent: C.Overlay.overlay; engine: root.engine
-                  onChosen: (id) => { root.cursorId = id; root.engine.selectCard(id) } onClosed: root.focusBoard() }
+                  onChosen: (id) => { root.registry.show("board"); root.cursorId = id; root.engine.selectCard(id) } onClosed: root.focusBoard() }
     Shortcut { sequences: ["Ctrl+K"]; onActivated: palette.open() }
     Connections {
         target: root.engine

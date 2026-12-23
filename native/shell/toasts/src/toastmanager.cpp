@@ -6,10 +6,12 @@
 #include <QGuiApplication>
 #include <QQuickItem>
 #include <QQuickView>
+#include <QQuickWindow>
 #include <QScreen>
 #include <cstdio>
 
 #include "toastcontroller.h"
+#include "toastmodel.h"
 #include "toastsettings.h"
 
 using namespace Qt::StringLiterals;
@@ -81,6 +83,16 @@ void ToastManager::addScreen(QScreen *s)
     QQuickItem *root = v->rootObject();
     connect(root, &QQuickItem::implicitHeightChanged, v, [this, v] { fit(v); });
     connect(root, &QQuickItem::implicitWidthChanged, v, [this, v] { fit(v); });
+    // Leaving gives the keyboard back: when the focus leaves this surface (nothing in it holds it any more) and no
+    // reply is open, the surface stops asking for the keyboard.
+    if (auto *win = qobject_cast<QQuickWindow *>(v)) {
+        connect(win, &QQuickWindow::activeFocusItemChanged, this, [this, win] {
+            if (win->activeFocusItem())
+                return;
+            if (auto *model = qobject_cast<ToastModel *>(m_ctl->modelObject()); model && !model->anyReplyOpen())
+                m_ctl->requestKeyboard(false);
+        });
+    }
     fit(v);
     fprintf(stderr, "taos-toasts: toasts on output %s\n", qPrintable(s->name()));
 }
@@ -92,6 +104,15 @@ void ToastManager::removeScreen(QScreen *s)
         return;
     v->destroy();
     delete v;
+}
+
+LayerShellQt::Window::KeyboardInteractivity ToastManager::keyboardInteractivity() const
+{
+    // None unless the surface actually holds the keyboard: a reply field is open, or the keyboard way was asked for
+    // (`taos-toasts focus`). A mapped surface with neither asks for nothing, so it never competes with what the
+    // person is typing into (and configure() may run before show(); the state, not the map, is what counts).
+    return m_ctl->keyboard() ? LayerShellQt::Window::KeyboardInteractivityOnDemand
+                             : LayerShellQt::Window::KeyboardInteractivityNone;
 }
 
 void ToastManager::configure(QQuickView *v, QScreen *s)
@@ -113,8 +134,7 @@ void ToastManager::configure(QQuickView *v, QScreen *s)
     w->setAnchors(a);
     w->setMargins(QMargins(kEdgeMargin, kEdgeMargin, kEdgeMargin, kEdgeMargin));
     w->setExclusiveZone(0); // keeps clear of the bar and the dock, reserves nothing itself
-    w->setKeyboardInteractivity(m_ctl->keyboard() ? LayerShellQt::Window::KeyboardInteractivityOnDemand
-                                                  : LayerShellQt::Window::KeyboardInteractivityNone);
+    w->setKeyboardInteractivity(keyboardInteractivity());
 #ifdef TAOS_LSQ_NEW_WINDOW_API
     w->setDesiredSize(v->size());
 #endif

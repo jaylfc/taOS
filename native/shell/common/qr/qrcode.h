@@ -6,7 +6,7 @@
 #include <QByteArray>
 #include <QStringList>
 
-namespace Taos::Survival {
+namespace Taos::Qr {
 
 struct QrResult
 {
@@ -22,4 +22,4 @@ QrResult qrEncode(const QByteArray &data, bool eccHigh = false);
 /// One string of '0' and '1' per row, for the tests and for QML.
 QStringList qrRows(const QrResult &r);
 
-} // namespace Taos::Survival
+} // namespace Taos::Qr

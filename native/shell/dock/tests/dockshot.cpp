@@ -6,7 +6,13 @@
 //            [--windows single|several]   Activity with one window or with two (default several)
 //            [--sub]                open the "Move to space" submenu beside its row
 //   taskbar-menu: the Workbench taskbar (use --theme workbench) and the menu of the Activity window button
+//   tip: the hover tooltip of the --app item, placed as the dock places it (Tip.qml above the strip)
+//   --apps dir             an extra applications directory, searched before the fixtures (tests/fixtures/appgroup-applications)
+//   --zone-style pills|dividers|gaps   the dock.json zoneStyle (default: the theme's)
+//   --clock                the clock widget in the Custom zone too;  --notify N  the unread count;  --downloads N  the folder
+//   strip-menu             the dock's own menu (right click on empty dock space), --sub opens its Zones submenu
 #include <QGuiApplication>
+#include <QFileInfo>
 #include <QIcon>
 #include <QImage>
 #include <QQmlContext>
@@ -56,16 +62,21 @@ int main(int argc, char **argv) {
     if (!themes.start(&err)) { fprintf(stderr, "theme: %s\n", qPrintable(err)); return 1; }
 
     DockConfig cfg;
+    // --pinned-from <dock.json>: someone's own pins (a copy of their file), to check a long dock fits
+    if (const QString from = opt("--pinned-from", QString()); !from.isEmpty()) DockConfigFile::read(from, &cfg);
     cfg.position = opt("--position", QStringLiteral("bottom"));
     cfg.attached = a.contains(QLatin1String("--attached"));
     cfg.size = opt("--size", QStringLiteral("medium"));
     cfg.magnify = a.contains(QLatin1String("--magnify"));
+    if (const QString zs = opt("--zone-style", QString()); !zs.isEmpty()) cfg.zoneStyle = zs;
+    if (a.contains(QLatin1String("--clock"))) { DockZones::addItem(&cfg.zones, QStringLiteral("custom"), QStringLiteral("clock"), -1, nullptr); cfg.zonesSet = true; }
     DockConfigFile::write(tmp.path() + QStringLiteral("/dock.json"), cfg);
 
     DockController::Options o;
     o.configPath = tmp.path() + QStringLiteral("/dock.json");
     o.modePath = tmp.path() + QStringLiteral("/desktop.json");
     o.appDirs = {QStringLiteral(TAOS_DOCK_FIXTURES "/applications")};
+    if (const QString extra = opt("--apps", QString()); !extra.isEmpty()) o.appDirs.prepend(QFileInfo(extra).absoluteFilePath());
     o.watch = false;
     o.swaySocket = tmp.path() + QStringLiteral("/none");
     o.engine = QStringLiteral("sway");   // never the installed taos-window: a screenshot tool must not reach any compositor
@@ -85,6 +96,9 @@ int main(int argc, char **argv) {
     dock.taskbar()->setWindows(wins);
     dock.model()->setSpaces({{QStringLiteral("1"), true, true, 3}, {QStringLiteral("2"), false, false, 1}, {QStringLiteral("3"), false, false, 0}});
     dock.setOutputSize(size);
+    dock.setThemeStyle(theme.dockZones(), theme.dockMode() == QLatin1String("cells"));
+    if (const QString n = opt("--notify", QString()); !n.isEmpty()) dock.model()->setNotificationCount(n.toInt());
+    if (const QString n = opt("--downloads", QString()); !n.isEmpty()) dock.model()->setDownloads(n.toInt(), QStringLiteral("quarterly-report.pdf"));
 
     qmlRegisterSingletonInstance("Taos.Dock", 1, 0, "Theme", &theme);
     qmlRegisterSingletonInstance("Taos.Dock", 1, 0, "Dock", &dock);
@@ -105,9 +119,16 @@ int main(int argc, char **argv) {
         const QVariantList rows = dock.menuRows();
         for (int i = 0; i < rows.size(); ++i) if (rows[i].toMap().value(QStringLiteral("id")).toString().startsWith(QLatin1String("window-spaces:"))) subRow = i;
     }
+    QString tipText, tipDetail;
+    const int tipRow = scene == QLatin1String("tip") ? dock.model()->rowForKey(opt("--app", QStringLiteral("my.taos.dashboard"))) : -1;
+    if (tipRow >= 0) {
+        anchor = QPointF(l.strip.center().x(), l.strip.y());   // the strip's top edge; x follows the live item once laid out
+        tipText = dock.model()->data(dock.model()->index(tipRow), DockModel::TooltipRole).toString();
+        tipDetail = dock.model()->data(dock.model()->index(tipRow), DockModel::TooltipDetailRole).toString();
+    }
     if (scene == QLatin1String("menu")) {
         const int row = dock.model()->rowForKey(opt("--app", QStringLiteral("my.taos.dashboard")));
-        const qreal along = l.padding + dock.cell() * (row + 0.5);
+        const qreal along = row >= 0 && row < l.itemSlots.size() ? l.itemSlots[row].x() + l.itemSlots[row].y() / 2.0 : l.stripMain / 2.0;
         anchor = l.vertical ? QPointF(l.strip.center().x(), l.strip.y() + along) : QPointF(l.strip.x() + along, l.strip.center().y());
         dock.openMenu(row, anchor.x(), anchor.y());
         const QVariantList rows = dock.menuRows();
@@ -116,7 +137,16 @@ int main(int argc, char **argv) {
             if (id.startsWith(QLatin1String("window-spaces:")) || (several && id == QLatin1String("window:1"))) subRow = i;   // several windows: the first window's controls
         }
     }
-    v.setInitialProperties({{QStringLiteral("overlay"), scene == QLatin1String("dock") ? QString() : scene},
+    if (scene == QLatin1String("strip-menu")) {
+        // a right click on the gap between the System and Pinned zones
+        const int gapAt = l.zoneRects.size() > 1 ? (l.zoneRects[0].x() + l.zoneRects[0].width() + l.zoneRects[1].x()) / 2 : l.stripMain / 2;
+        anchor = l.vertical ? QPointF(l.strip.center().x(), l.strip.y() + (l.zoneRects.size() > 1 ? (l.zoneRects[0].bottom() + l.zoneRects[1].y()) / 2 : l.stripMain / 2))
+                            : QPointF(l.strip.x() + gapAt, l.strip.center().y());
+        dock.openStripMenu(anchor.x(), anchor.y());
+        subRow = 0;   // Zones
+    }
+    v.setInitialProperties({{QStringLiteral("overlay"), scene == QLatin1String("dock") ? QString() : scene == QLatin1String("strip-menu") ? QStringLiteral("menu") : scene},
+                            {QStringLiteral("tipText"), tipText}, {QStringLiteral("tipDetail"), tipDetail},
                             {QStringLiteral("subRow"), a.contains(QLatin1String("--sub")) ? subRow : -1},
                             {QStringLiteral("sx"), pos.x()}, {QStringLiteral("sy"), pos.y()},
                             {QStringLiteral("sw"), l.surface.width()}, {QStringLiteral("sh"), l.surface.height()},
@@ -128,6 +158,17 @@ int main(int argc, char **argv) {
         return 1;
     }
     v.show();
+    if (tipRow >= 0) {   // centre the tip on the item's delegate, as DockItem.qml asks for it (slot.centre())
+        QTimer::singleShot(400, [&] {
+            std::function<QQuickItem *(QQuickItem *)> find = [&](QQuickItem *i) -> QQuickItem * {
+                if (i->metaObject()->indexOfProperty("locationLetter") >= 0 && i->property("index").toInt() == tipRow) return i;
+                for (QQuickItem *c : i->childItems()) if (QQuickItem *f = find(c)) return f;
+                return nullptr;
+            };
+            if (QQuickItem *it = find(v.rootObject()))
+                v.rootObject()->setProperty("ax", it->mapToItem(v.rootObject(), QPointF(it->width() / 2, 0)).x());
+        });
+    }
     QTimer::singleShot(900, [&] {
         const QImage img = v.grabWindow();
         if (!img.save(a.at(1))) { fprintf(stderr, "cannot save %s\n", qPrintable(a.at(1))); app.exit(1); return; }

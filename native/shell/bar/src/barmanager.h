@@ -16,6 +16,7 @@ class Theme;
 class BarManager : public QObject {
     Q_OBJECT
 public:
+    QQmlEngine *engine() { return &m_engine; }  // for other windows of this process (singletons belong to one engine)
     struct Options {
         int height = 40;          // used when heightPinned (--height), else the theme's layout.barHeight
         bool heightPinned = false;

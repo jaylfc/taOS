@@ -4,6 +4,7 @@ singleton Format 1.0 Format.qml
 TaosText 1.0 TaosText.qml
 GlassPanel 1.0 GlassPanel.qml
 Glyph 1.0 Glyph.qml
+TouchTarget 1.0 TouchTarget.qml
 Chip 1.0 Chip.qml
 TaosButton 1.0 TaosButton.qml
 TaosField 1.0 TaosField.qml
@@ -42,3 +43,5 @@ MoveMenu 1.0 MoveMenu.qml
 Inspector 1.0 Inspector.qml
 PlacementEditor 1.0 PlacementEditor.qml
 CopyField 1.0 CopyField.qml
+FormField 1.0 FormField.qml
+TaosScrollBar 1.0 TaosScrollBar.qml

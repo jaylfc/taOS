@@ -53,6 +53,8 @@ pub enum Error {
     Conflict {
         /// Message from the server.
         message: String,
+        /// The body's other keys, when it had any (which field was taken, values that are free).
+        details: Option<Box<Value>>,
     },
     /// HTTP 429.
     #[error("rate limited: {message}")]
@@ -173,7 +175,10 @@ impl Error {
                 Self::Forbidden { message, csrf }
             }
             404 => Self::NotFound { message },
-            409 => Self::Conflict { message },
+            409 => Self::Conflict {
+                message,
+                details: parsed.as_ref().and_then(other_keys),
+            },
             429 => {
                 let from_body = parsed
                     .as_ref()
@@ -218,6 +223,15 @@ impl Error {
             body: truncate(body, 300),
         }
     }
+}
+
+/// The keys of a refusal body besides the sentence itself, or `None` when there are none.
+fn other_keys(v: &Value) -> Option<Box<Value>> {
+    let mut rest = v.as_object()?.clone();
+    for key in ["error", "detail", "message"] {
+        rest.remove(key);
+    }
+    (!rest.is_empty()).then(|| Box::new(Value::Object(rest)))
 }
 
 /// Lossy, length-limited rendering of a body for error messages.
@@ -301,10 +315,29 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_conflict_keeps_what_else_it_said() {
+        let e = Error::from_response(
+            409,
+            None,
+            br#"{"error":"slug already used: a","field":"slug","suggestions":["a-2"]}"#,
+        );
+        let Error::Conflict { message, details } = e else {
+            panic!("not a conflict");
+        };
+        assert_eq!(message, "slug already used: a");
+        assert_eq!(
+            details.as_deref(),
+            Some(&serde_json::json!({"field": "slug", "suggestions": ["a-2"]}))
+        );
+        let bare = Error::from_response(409, None, br#"{"error":"taken"}"#);
+        assert!(matches!(bare, Error::Conflict { details: None, .. }));
+    }
+
+    #[test]
     fn detail_and_error_envelopes() {
         let e = Error::from_response(409, None, br#"{"error":"already answered or not pending"}"#);
         assert!(
-            matches!(e, Error::Conflict { ref message } if message == "already answered or not pending")
+            matches!(e, Error::Conflict { ref message, .. } if message == "already answered or not pending")
         );
         let e = Error::from_response(404, None, br#"{"detail":"notification not found"}"#);
         assert!(

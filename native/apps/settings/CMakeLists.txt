@@ -28,6 +28,7 @@ set(ENGINE_SOURCES
   ${TAOS_SHELL_DIR}/display/src/outputwatcher.cpp ${TAOS_SHELL_DIR}/display/src/displaycontroller.h
   ${TAOS_SHELL_DIR}/display/src/outputwatcher.h ${TAOS_SHELL_DIR}/display/src/swayrunner.h
   ${TAOS_SHELL_DIR}/bar/src/dbusutil.cpp ${TAOS_SHELL_DIR}/bar/src/nmclient.cpp ${TAOS_SHELL_DIR}/bar/src/bluezclient.cpp
+  ${TAOS_SHELL_DIR}/bar/src/wifimodel.cpp ${TAOS_SHELL_DIR}/bar/src/btmodel.cpp
   ${TAOS_SHELL_DIR}/bar/src/audiostate.cpp ${TAOS_SHELL_DIR}/bar/src/audio.cpp ${TAOS_SHELL_DIR}/bar/src/pulsebackend.cpp
   ${TAOS_SHELL_DIR}/bar/src/audiobackend.h ${TAOS_SHELL_DIR}/bar/src/pulsebackend.h
   ${TAOS_SHELL_DIR}/toasts/src/toastsettings.cpp ${TAOS_SHELL_DIR}/toasts/src/toastsettings.h)

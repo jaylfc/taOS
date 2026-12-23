@@ -190,7 +190,8 @@ private Q_SLOTS:
     void model_orders_groups_and_marks_days()
     {
         MessageModel m;
-        const double t = double(QDateTime::currentSecsSinceEpoch()) - 3600;
+        // local noon of today: "an hour ago" is yesterday in the first hour of a day
+        const double t = double(QDateTime(QDate::currentDate(), QTime(12, 0)).toSecsSinceEpoch());
         m.setAll({msg(u"c"_s, u"alpha"_s, t + 400), msg(u"a"_s, u"alpha"_s, t), msg(u"b"_s, u"alpha"_s, t + 60),
                   msg(u"d"_s, u"bob"_s, t + 410)}, 0);
         QCOMPARE(ids(m), (QStringList{u"a"_s, u"b"_s, u"c"_s, u"d"_s}));

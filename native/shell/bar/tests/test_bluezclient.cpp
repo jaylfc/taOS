@@ -29,6 +29,22 @@ class TestBluez : public QObject {
         bz.reset(new FakeBluez(fake, adapter));
         QVERIFY(fake.registerService(BZ));
     }
+    QString pairedDevice() {
+        bz->addDevice("05", "AirPods", true, false);
+        startClient();
+        [this] { QTRY_VERIFY(client->switchVisible()); }();
+        return HCI + "/dev_05";
+    }
+    // Connect answers with an error; after connectsAfterMs (if given) the device connects all the same.
+    void connectFails(int connectsAfterMs = -1) {
+        bz->methods[DV + ".Connect"] = [this, connectsAfterMs](const QDBusMessage &m) {
+            const QString p = m.path();
+            bz->error(m, "org.bluez.Error.Failed");
+            if (connectsAfterMs >= 0)
+                QTimer::singleShot(connectsAfterMs, bz.get(), [this, p] { bz->setProp(p, DV, "Connected", true); });
+        };
+    }
+    bool busy(const QString &p) const { return client->devices()->entry(p)->busy; }
 private slots:
     void initTestCase() { QVERIFY2(bus.start(), "dbus-daemon"); }
     void init() { ++n; clientBus = bus.connect(QStringLiteral("client%1").arg(n)); }
@@ -158,6 +174,118 @@ private slots:
         QTRY_VERIFY(!client->paired()->index(0, 0).data(BtModel::ConnectedRole).toBool());
         client->forget(p);
         QTRY_COMPARE(client->paired()->rowCount(), 0);
+    }
+    // BlueZ can answer Connect with an error while the device connects by itself a moment later.
+    void failedConnectThatConnectsAnywayIsNeverAnError() {
+        makeFake();
+        const QString p = pairedDevice();
+        connectFails(1000);
+        QSignalSpy errors(client.get(), &BluezClient::errorChanged);
+        QSignalSpy said(client.get(), &BluezClient::announcement);
+        client->connectDevice(p);
+        QTest::qWait(1700);
+        QVERIFY(busy(p));  // still "Working"
+        QTRY_VERIFY_WITH_TIMEOUT(!busy(p), 5000);
+        QVERIFY(client->errorText().isEmpty());
+        QCOMPARE(errors.count(), 0);
+        QCOMPARE(said.count(), 1);
+        QCOMPARE(said.at(0).at(0).toString(), QString::fromUtf8("Connected to “AirPods”"));
+    }
+    void errorClearsWhenThatDeviceConnectsLater() {
+        makeFake();
+        const QString p = pairedDevice();
+        connectFails();
+        client->connectDevice(p);
+        QTRY_VERIFY_WITH_TIMEOUT(!client->errorText().isEmpty(), 6000);
+        bz->setProp(p, DV, "Connected", true);
+        QTRY_VERIFY(client->errorText().isEmpty());
+    }
+    void errorStaysWhenAnotherDeviceConnects() {
+        makeFake();
+        bz->addDevice("06", "Keyboard", true, false);
+        const QString p = pairedDevice();
+        connectFails();
+        client->connectDevice(p);
+        QTRY_VERIFY_WITH_TIMEOUT(!client->errorText().isEmpty(), 6000);
+        bz->setProp(HCI + "/dev_06", DV, "Connected", true);
+        QTRY_VERIFY(client->devices()->entry(HCI + "/dev_06")->connected);
+        QCOMPARE(client->errorText(), QString::fromUtf8("Could not reach “AirPods”. Make sure it is on and close by."));
+    }
+    // Connected for a moment and dropped again before the second look: still a failure.
+    void briefConnectionThenDropStillShowsTheError() {
+        makeFake();
+        const QString p = pairedDevice();
+        connectFails(500);
+        QTimer::singleShot(1500, bz.get(), [this, p] { bz->setProp(p, DV, "Connected", false); });
+        client->connectDevice(p);
+        QTRY_VERIFY_WITH_TIMEOUT(!client->errorText().isEmpty(), 6000);
+        QVERIFY(!busy(p));
+    }
+    void alreadyConnectedIsNoError() {
+        makeFake();
+        const QString p = pairedDevice();
+        bz->methods[DV + ".Connect"] = [this](const QDBusMessage &m) { bz->error(m, "org.bluez.Error.AlreadyConnected"); };
+        QSignalSpy said(client.get(), &BluezClient::announcement);
+        client->connectDevice(p);
+        QTRY_COMPARE(said.count(), 1);
+        QCOMPARE(said.at(0).at(0).toString(), QString::fromUtf8("Connected to “AirPods”"));
+        QVERIFY(client->errorText().isEmpty());
+        QVERIFY(!busy(p));
+    }
+    // Only a connect error goes on connect: a refused pairing is another kind (the link also comes up while pairing).
+    void pairErrorStaysWhenTheLinkComesUp() {
+        makeFake();
+        const QString p = pairedDevice();
+        bz->methods[DV + ".Pair"] = [this](const QDBusMessage &m) { bz->error(m, "org.bluez.Error.AuthenticationFailed"); };
+        client->pair(p);
+        QTRY_VERIFY(!client->errorText().isEmpty());
+        bz->setProp(p, DV, "Connected", true);
+        QTRY_VERIFY(client->devices()->entry(p)->connected);
+        QVERIFY(!client->errorText().isEmpty());
+    }
+    void deviceGoneDuringTheWaitIsStillReported() {
+        makeFake();
+        const QString p = pairedDevice();
+        connectFails();
+        client->connectDevice(p);
+        QTRY_VERIFY(bz->called(DV + ".Connect"));
+        bz->emitSignal("/", "org.freedesktop.DBus.ObjectManager", "InterfacesRemoved", {opath(p), QVariant(QStringList{DV})});
+        QTRY_COMPARE(client->paired()->rowCount(), 0);
+        QTRY_VERIFY_WITH_TIMEOUT(!client->errorText().isEmpty(), 6000);
+    }
+    void forgottenDeviceLeavesNoError() {
+        makeFake();
+        const QString p = pairedDevice();
+        connectFails();
+        client->connectDevice(p);
+        QTRY_VERIFY(bz->called(DV + ".Connect"));
+        client->forget(p);
+        QTRY_COMPARE(client->paired()->rowCount(), 0);
+        QTest::qWait(3200);
+        QVERIFY(client->errorText().isEmpty());
+    }
+    // A newer action on the same device: the older second look says nothing.
+    void laterDisconnectDropsThePendingSecondLook() {
+        makeFake();
+        const QString p = pairedDevice();
+        connectFails();
+        client->connectDevice(p);
+        QTRY_VERIFY(bz->called(DV + ".Connect"));
+        QTest::qWait(300);
+        client->disconnectDevice(p);
+        QTest::qWait(3200);
+        QVERIFY(client->errorText().isEmpty());
+        QVERIFY(!busy(p));
+    }
+    void clientDestroyedDuringTheWait() {
+        makeFake();
+        const QString p = pairedDevice();
+        connectFails();
+        client->connectDevice(p);
+        QTRY_VERIFY(bz->called(DV + ".Connect"));
+        QTest::qWait(300);
+        client.reset();
+        QTest::qWait(3000);
     }
     void devicesAppearAndDisappearLive() {
         makeFake();

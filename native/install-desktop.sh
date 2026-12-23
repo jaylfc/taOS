@@ -92,9 +92,10 @@ if [ "$with_notifyd" -eq 0 ] && [ -r "$shell_env" ] &&
 fi
 [ "$with_notifyd" -ne 1 ] || components="$components taos-notifyd"
 pieces="taos-bar taos-dock taos-window taos-display taos-theme taos-launcher taos-search taos-notifyd taos-appgroups"
-# Installed when the shell build has them: the Bluetooth command, the plugin host, and the overview and frame
-# (sway-only pieces that no KWin session starts; they go with the sway code).
-optional_pieces="taos-overview taos-frame taos-bluetooth taos-plugins taos-toasts"
+# Installed when the shell build has them: the Bluetooth command, the plugin host, the desktop icons (the KWin profile
+# starts them), the toasts (taos-toasts, the popups of taos-notifyd), and the overview and frame (sway-only pieces that
+# no KWin session starts; they go with the sway code).
+optional_pieces="taos-overview taos-frame taos-bluetooth taos-plugins taos-desktop-icons taos-toasts"
 
 stage=$(mktemp -d "${TMPDIR:-/tmp}/taos-install-stage.XXXXXX")
 trap 'rm -rf "$stage"' EXIT
@@ -240,7 +241,9 @@ if [ -n "$qt_prefix" ]; then
     done
     for f in "$stage"/bin/*; do setrp "$f" "$shell_runpath"; done
     for f in "$stage"/appsbin/*; do setrp "$f" "$apps_runpath"; done
-    apps_libs="$apps_libs $rt/apps-lib"
+    # one directory per line, like --apps-lib: joined with a space the path began with one and nothing was copied
+    apps_libs="$apps_libs
+$rt/apps-lib"
     runtime_staged=1
 else
     runtime_staged=0
@@ -260,7 +263,9 @@ if [ "$runtime_staged" -eq 1 ]; then
     cp "$stage"/bin/* "$lay/shell/bin/"
     cp "$stage"/appsbin/* "$lay/apps/bin/"
     cp -a "$rt/apps-lib"/. "$lay/apps/lib/"
-    for d in $apps_libs; do cp -a "$d"/lib*.so* "$lay/apps/lib/" 2>/dev/null || true; done
+    while IFS= read -r d; do [ -z "$d" ] || cp -a "$d"/lib*.so* "$lay/apps/lib/" || die "no library to copy in $d"; done <<EOF
+$apps_libs
+EOF
     cp -a "$rt/qt"/. "$lay/qt/"
     for need in qt/plugins/platforms/libqwayland.so qt/plugins/wayland-shell-integration/liblayer-shell.so \
                 qt/lib/libLayerShellQtInterface.so.6 qt/qml/QtQml qt/qml/QtQuick/Controls qt/qml/QtQuick/Layouts \
@@ -268,7 +273,7 @@ if [ "$runtime_staged" -eq 1 ]; then
         [ -e "$lay/$need" ] || die "the runtime lacks $need (the shell and the apps need it)"
     done
     gate_fail=""
-    for f in "$lay"/shell/bin/* "$lay"/apps/bin/* "$lay"/apps/lib/libtaosqt* $(find "$lay/qt" -type f -name '*.so*'); do
+    for f in "$lay"/shell/bin/* "$lay"/apps/bin/* "$lay"/apps/lib/*.so* $(find "$lay/qt" -type f -name '*.so*'); do
         is_elf "$f" || continue
         rp=$(readelf -d "$f" 2>/dev/null | sed -n 's/.*\(RUNPATH\|RPATH\).*\[\(.*\)\].*/\2/p')
         case "$rp" in *"/home/"*|*"/tmp/"*|*"$stage"*) gate_fail="$gate_fail\n  $f: RUNPATH $rp" ;; esac
@@ -338,7 +343,7 @@ done
 themes_shipped=""
 for t in "$here"/shell/common/resources/themes/*/ "$here"/shell/themes/*/; do [ -d "$t" ] && themes_shipped="$themes_shipped $(basename "$t")"; done
 backup_paths="$shell_bin $apps_dir/bin $apps_dir/lib $R/opt/taos/qt $kwin_dir $shell_env $R/etc/fonts/conf.d/60-taos-theme-fonts.conf $R/etc/taos/owner-linux-user"
-for n in taos-bar taos-overview taos-dock taos-window taos-display taos-theme taos-launcher taos-search taos-frame taos-notifyd taos-toasts taos-appgroups taos-shell-session taos-window-session-hook $app_names; do
+for n in taos-bar taos-overview taos-dock taos-window taos-display taos-theme taos-launcher taos-search taos-frame taos-notifyd taos-appgroups taos-desktop-icons taos-toasts taos-shell-session taos-window-session-hook $app_names; do
     backup_paths="$backup_paths $local_bin/$n"
 done
 for d in "$R"/usr/local/share/applications/my.taos.*.desktop; do [ -e "$d" ] && backup_paths="$backup_paths $d"; done
@@ -447,6 +452,8 @@ while IFS= read -r d; do [ -z "$d" ] || set -- "$@" --lib-dir "$d"; done <<EOF
 $apps_libs
 EOF
 sh "$here/apps/install-apps.sh" "$@"
+# the layout checked above is a copy of its own: prove the library reached the tree that is installed
+[ "$runtime_staged" -eq 0 ] || [ -e "$apps_dir/lib/libtaosqt.so.0" ] || die "libtaosqt.so.0 did not reach $apps_dir/lib; run $rb to roll back"
 
 ( cd "$apps_dir/bin" 2>/dev/null && md5sum -- * 2>/dev/null ) >"$stage/apps-after" || true
 mkdir -p "$themes_dir"
@@ -482,6 +489,12 @@ if [ -n "$built_pkgs" ]; then
         n=$(basename "$p")
         rm -rf "$plugin_pkgs/$n.new"
         cp -Rp "$p" "$plugin_pkgs/$n.new"
+        # a package is copied again for each person who installs it, so only the installed path of the Qt runtime works
+        if [ "$runtime_staged" -eq 1 ]; then
+            for f in "$plugin_pkgs/$n.new"/bin/*; do
+                ! is_elf "$f" || setrp "$f" /opt/taos/qt/lib
+            done
+        fi
         rm -rf "$plugin_pkgs/$n"
         mv "$plugin_pkgs/$n.new" "$plugin_pkgs/$n"
         echo "offered plugin package $n in $plugin_pkgs"
@@ -500,6 +513,23 @@ cat >"$stage/fc.conf" <<'FC'
 </fontconfig>
 FC
 put "$stage/fc.conf" "$fc_dir/60-taos-theme-fonts.conf" 0644
+# JetBrainsMono Nerd Font is the default monospace for taOS terminals (foot today, taOSterm later):
+# fontconfig prepends it to monospace family requests, so any terminal shows Nerd glyphs, and falls
+# back through it (and then the rest of the stack) for glyphs it lacks.
+cat >"$stage/fc.conf" <<'FC'
+<?xml version="1.0"?>
+<!DOCTYPE fontconfig SYSTEM "fonts.dtd">
+<!-- Installed by native/install-desktop.sh: JetBrainsMono Nerd Font (bundled by the parallax theme,
+     OFL 1.1, fonts/OFL-JetBrainsMonoNerdFont.txt) is the default monospace for taOS terminals, with
+     fontconfig fallback so any terminal gets the Nerd glyphs. -->
+<fontconfig>
+  <match target="pattern">
+    <test name="family"><string>monospace</string></test>
+    <edit name="family" mode="prepend" binding="strong"><string>JetBrainsMono Nerd Font</string></edit>
+  </match>
+</fontconfig>
+FC
+put "$stage/fc.conf" "$fc_dir/61-taos-nerd-monospace.conf" 0644
 if [ -z "$root" ] && command -v fc-cache >/dev/null 2>&1; then
     fc-cache -s "$themes_dir" 2>/dev/null && echo "fontconfig cache refreshed for $themes_dir"
 fi

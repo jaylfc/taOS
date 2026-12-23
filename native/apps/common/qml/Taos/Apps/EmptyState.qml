@@ -21,7 +21,10 @@ ColumnLayout {
                 color: root.tone === "neutral" ? Look.textTertiary : Look.tone(root.tone) }
     }
     TaosText {
-        Layout.alignment: Qt.AlignHCenter
+        // fills the column, so a stretched empty state centres in the whole width, not in its widest part
+        Layout.fillWidth: true
+        horizontalAlignment: Text.AlignHCenter
+        wrapMode: Text.Wrap
         text: root.title
         font.pixelSize: Look.title
         font.weight: Font.DemiBold

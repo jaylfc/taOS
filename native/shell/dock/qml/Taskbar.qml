@@ -129,6 +129,7 @@ Item {
             required property bool minimised
             required property string accessibleText
             required property string tooltip
+            required property string tooltipDetail
             readonly property int pos: index
             readonly property int winId: windowId
             readonly property int slot: index - root.plan.first
@@ -146,7 +147,7 @@ Item {
             function openMenuHere() { var c = wb.mapToItem(root, width / 2, height / 2); Dock.hideTip(); Dock.taskbarMenu(windowId, c.x, c.y) }
             onActivated: Dock.taskbarActivate(windowId)
             onContext: openMenuHere()
-            onHoveredChanged: { if (hovered) tipTimer.restart(wb, tooltip); else Dock.hideTip() }
+            onHoveredChanged: { if (hovered) tipTimer.restart(wb, tooltip, tooltipDetail); else Dock.hideTip() }
         }
     }
     // more windows than fit
@@ -172,7 +173,8 @@ Item {
         interval: 500
         property Item target
         property string text
-        function restart(t, s) { target = t; text = s; start() }
-        onTriggered: if (target) { var c = target.mapToItem(root, target.width / 2, target.height / 2); Dock.showTip(text, c.x, c.y) }
+        property string detail
+        function restart(t, s, d) { target = t; text = s; detail = d || ""; start() }
+        onTriggered: if (target) { var c = target.mapToItem(root, target.width / 2, target.height / 2); Dock.showTip(text, c.x, c.y, detail) }
     }
 }

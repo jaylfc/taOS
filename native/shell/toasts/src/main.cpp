@@ -15,6 +15,7 @@
 #include "thememanager.h"
 #include "toastcli.h"
 #include "toastcontroller.h"
+#include "toastipc.h"
 #include "toastmanager.h"
 #include "toastmodel.h"
 #include "toastsettings.h"
@@ -35,9 +36,16 @@ int main(int argc, char **argv)
     if (first == QLatin1String("--help") || first == QLatin1String("-h")) {
         printf("usage: taos-toasts [run]\n"
                "       taos-toasts get [key] | set <key> <value> | mute <app> | unmute <app> | dnd [on|off] | apps\n"
+               "       taos-toasts focus                             (to the running surface: keyboard and the newest card)\n"
                "keys: position (top-right|top-left|bottom-right|bottom-left) timeout (2-60 s) maxVisible (1-8) dnd (on|off)\n"
                "      outputs (primary|all)\n"
                "The setting is ~/.config/taos/notifications.json ($TAOS_TOASTS_CONFIG); a running taos-toasts follows it.\n");
+        return 0;
+    }
+    if (ToastIpc::isCommand(first)) {   // focus: to the running surface (the key, an agent, or a script)
+        QCoreApplication cli(argc, argv);
+        QString e;
+        if (!ToastIpc::send(first, &e)) { fprintf(stderr, "taos-toasts: %s\n", qPrintable(e)); return 1; }
         return 0;
     }
     if (ToastCli::isCommand(first)) {
@@ -103,6 +111,11 @@ int main(int argc, char **argv)
     link.start();
     ToastManager mgr(&ctl, &settings, &engine);
     mgr.start();
+    // The keyboard way (`taos-toasts focus`, its key, or an agent): a running instance listens and focuses the cards.
+    ToastIpc ipc;
+    if (!ipc.listen())
+        fprintf(stderr, "taos-toasts: cannot listen on %s: the focus key will not work\n", qPrintable(ToastIpc::socketPath()));
+    QObject::connect(&ipc, &ToastIpc::command, &ctl, [&ctl](const QString &) { ctl.requestFocus(); });
     fprintf(stderr, "taos-toasts %s config=%s\n", TAOS_TOASTS_VERSION, qPrintable(settings.path()));
     return app.exec();
 }

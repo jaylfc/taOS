@@ -51,7 +51,8 @@
       "IBMPlexMono-Regular.ttf",
       "IBMPlexMono-Medium.ttf",
       "Barlow-Regular.ttf",
-      "Barlow-Medium.ttf"
+      "Barlow-Medium.ttf",
+      "JetBrainsMonoNerdFont-Regular.ttf"
     ],
     "fontSize": 13,
     "iconStroke": 1.5,

@@ -5,12 +5,23 @@
 #include <QVector>
 
 #include "desktopentry.h"
+#include "dockzones.h"
 #include "windowinfo.h"
 
+// The Notifications app's desktop id: pinned, it stands in for the System zone's Notifications item.
+constexpr const char *kNotificationsApp = "my.taos.notifications";
+
 struct DockItem {
-    enum Kind { App, Separator, Minimised };
+    // Apps: the app chooser (a system item of its own kind, so faces can draw it as the way in). System: search,
+    // overview, notifications. Widget: a Custom zone item (downloads, clock).
+    enum Kind { App, Minimised, Apps, System, Widget };
     Kind kind = App;
-    QString key;              // desktop id; "app:<app_id>" for a window without an entry; "win:<id>" for a minimised window
+    QString zone;             // system | pinned | open | custom
+    QString itemId;           // Apps, System, Widget: the item id ("search", "downloads", ...)
+    int badge = -1;           // a count to show (notifications, downloads); -1 when unknown, never shown as 0
+    QString detail;           // Widget/System: a second tip line (the newest download, "3 unread")
+    QString key;              // desktop id; "app:<app_id>" for a window without an entry; "win:<id>" for a minimised window;
+                              // "system:<id>" and "custom:<id>" for the zone items
     QString desktopId;        // empty when there is no .desktop entry
     QString location;         // X-taOS-Location of this item's app ("host", "app-group:<name>", ...); empty when there is none
     bool showLocationMark = false;   // the corner mark is worth showing: a duplicated name or a non-host item
@@ -25,38 +36,51 @@ struct DockItem {
 
 // What a click decided.
 struct DockAction {
-    enum Type { None, Launch, Focus, Restore, Minimise, NewWindow, CloseAll, CloseWindow } type = None;
+    enum Type { None, Launch, Focus, Restore, Minimise, NewWindow, CloseAll, CloseWindow, System } type = None;
     int windowId = 0;
     QString desktopId, key;
-    bool operator==(const DockAction &o) const { return type == o.type && windowId == o.windowId && desktopId == o.desktopId; }
+    QString item;             // System: the zone item to run (apps, search, overview, notifications, downloads, clock)
+    bool operator==(const DockAction &o) const { return type == o.type && windowId == o.windowId && desktopId == o.desktopId && item == o.item; }
 };
 
 struct DockMenuRow {
     enum Kind { Entry, Separator } kind = Entry;
     QString id;               // window:<id> window-min:<id> window-full:<id> window-fs:<id> window-bring:<id> window-reset:<id> window-spaces:<id>
-                              // window-space:<id>:<space> window-newspace:<id> window-close:<id> minimise-all new-window pin unpin quit settings restore close
+                              // window-space:<id>:<space> window-newspace:<id> window-close:<id> minimise-all new-window pin unpin quit restore close
+                              // item-open zone-remove (a zone item); the strip's own menu: see dockstripmenu.h
     QString text;
     QString accessible;       // the name a screen reader gets (defaults to text)
     QVector<DockMenuRow> children;   // a submenu: a window's controls (several windows), the spaces to move it to
     int windowId = 0;
     bool enabled = true, danger = false, minimised = false;
-    bool current = false;     // a space: this is where the window is now (shown ticked)
+    bool current = false;     // a space: this is where the window is now (shown ticked); a switch or choice: on
+    bool checkable = false;   // a switch or a choice: `current` is its state, the row stays in the normal text colour
 };
 
-// The dock's content, derived ONLY from three inputs: the pinned list, the installed applications
-// and the compositor's window list (minimised windows included). Nothing about minimised windows is
+// The dock's content, derived ONLY from four inputs: the zone setting, the pinned list, the installed applications
+// and the compositor's window list (minimised windows included). Rows run zone by zone in the setting's order (a hidden
+// or empty zone has no rows): System, then Pinned, then Open (running apps that are not pinned, then minimised
+// windows), then Custom. Two live readouts come from outside (the notification count, the downloads folder). Nothing about minimised windows is
 // kept here, so a restarted dock shows exactly what the compositor says. The only memory is cosmetic:
 // the focus order (which window "most recent" means) and the launch pulse.
 class DockModel : public QAbstractListModel {
     Q_OBJECT
     Q_PROPERTY(int count READ rowCount NOTIFY countChanged)
     Q_PROPERTY(int pinnedCount READ pinnedCount NOTIFY countChanged)
-    Q_PROPERTY(int separators READ separatorCount NOTIFY countChanged)
+    Q_PROPERTY(int pinnedStart READ pinnedStart NOTIFY countChanged)
 public:
     enum Role { KindRole = Qt::UserRole + 1, KeyRole, NameRole, IconRole, PinnedRole, RunningRole, FocusedRole, LaunchingRole,
                 WindowCountRole, MinimisedCountRole, AccessibleRole, TooltipRole, WindowIdRole, TitleRole, LocationRole,
-                ShowLocationMarkRole };
+                ShowLocationMarkRole, TooltipDetailRole,   // TooltipDetailRole: the tip's second line, the location
+                ZoneRole, ItemIdRole, BadgeRole, RowRole, ZoneLabelRole };
+    struct ZoneRun { QString zone; int first = 0; int count = 0; };
     explicit DockModel(QObject *parent = nullptr);
+
+    void setZones(const QVector<DockZone> &zones);
+    void setNotificationCount(int n);                       // -1: unknown
+    void setDownloads(int count, const QString &newest);   // count -1: unknown
+    QVector<ZoneRun> zoneRuns() const;                     // the zones that have rows, in order
+    int pinnedStart() const;                               // the first pinned row; -1 when none is shown
 
     void setIndex(const DesktopIndex *idx);
     void setPinned(const QStringList &ids);
@@ -74,14 +98,13 @@ public:
     const QVector<DockItem> &items() const { return m_items; }
     const QVector<WindowInfo> &windows() const { return m_windows; }
     const WindowInfo *window(int id) const;
-    int separatorCount() const;
     int pinnedCount() const;                   // pinned rows shown
     int rowForKey(const QString &key) const;
 
     // Click semantics (the state machine). `middle` is the middle button.
     DockAction primaryAction(int row) const;
     DockAction middleAction(int row) const;
-    QVector<DockMenuRow> menuFor(int row) const;        // right click; row -1 is the strip itself
+    QVector<DockMenuRow> menuFor(int row) const;        // right click on an item (the strip's own menu: DockStripMenu)
     QVector<DockMenuRow> windowListFor(int row) const;  // long press
     // The window controls, one list for every menu: the single-window menu, the submenu of each window of an app with
     // several, and the Workbench taskbar button's menu. Minimise or Restore, Maximise or Restore size, Full screen or
@@ -102,6 +125,7 @@ signals:
 
 private:
     void rebuild();
+    QVector<DockItem> byZone(QVector<DockItem> pinned, QVector<DockItem> open, QVector<DockItem> mins) const;
     QVector<int> mruOf(const DockItem &it) const;
     QStringList m_pinned;
     const DesktopIndex *m_idx = nullptr;
@@ -111,4 +135,8 @@ private:
     QVector<int> m_mru;                         // window ids, most recent first (cosmetic memory only)
     QSet<QString> m_launching;
     QVector<SpaceInfo> m_spaces;
+    QVector<DockZone> m_zones = DockZones::defaults();
+    int m_notifications = -1;
+    int m_downloads = -1;
+    QString m_newestDownload;
 };

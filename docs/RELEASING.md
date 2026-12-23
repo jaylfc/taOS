@@ -133,8 +133,16 @@ toolchain, installs them into a fake root with `native/install-desktop.sh` (the
 relocatable `/opt/taos` runtime and the relative RUNPATH), packs the result with
 `native/ci/build-native-bundle.sh` into `taos-native-<version>-amd64.tar.zst`
 plus a `.sha256` and a `manifest.tsv`, and publishes it to the `native-latest`
-prerelease (plus a dated `native-<sha>` tag). The netinst ISO first boot
+prerelease (plus a dated `native-<sha>` tag). The archive stores entries as
+`root:root` (numeric 0/0); verify with `tar --numeric-owner -tvf <bundle>.tar.zst`
+and confirm every owner/group is `0/0`. The netinst ISO first boot
 downloads `native-latest`, verifies the sha256, and unpacks it into `/`.
+
+The job also runs on pull requests (without publishing), and fails when a program, library or plugin in the archive
+needs a library that is neither in the bundle nor required by the installer (`native/ci/check-bundle-libs.py`, see
+`native/ci/README.md`). Publishing is the separate `native-bundle-publish` job, on the `native` branch only
+(`native/ci/publish-native-bundle.sh`). It also attaches the source archives of the GPL libraries the bundle carries,
+and publishes nothing if one is missing or does not match its checksum.
 
 `tests/test_distro_native_bundle.py` is the acceptance test: it is RED until the
 bundle job exists, then unpacks the bundle and checks every installed ELF resolves

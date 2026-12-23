@@ -7,7 +7,7 @@ distribution's own `kwin-wayland` package (GPL-2.0-or-later, a dependency, never
 | Directory | What it is |
 |---|---|
 | `session/` | `taos-kwin-session` (starts KWin, then the shell), its inner program, the defaults seeder, the display apply script, the monitor wake script, the login entry |
-| `bridge/` | the window bridge (`taos-kwin-bridge` daemon, `bridge.js` KWin script) and the `swaymsg` stand-in for old callers. The screenshot verbs refuse a locked session with a clear "screen is locked" answer instead of calling Spectacle, which hangs on KWin's refused capture request |
+| `bridge/` | the window bridge (`taos-kwin-bridge` daemon, `bridge.js` KWin script), the window rule (`window-fit.js`, see below) and the `swaymsg` stand-in for old callers. The keys live in `bridge.js`: the table maps a key to a fixed taOS command (Meta+Space the launcher, Meta+Return the terminal, Meta+D the dock's keyboard, Meta+Shift+N the notifications' keyboard, Meta+L the lock, Meta+Shift+E the sign out); the daemon maps the command to its argv, so nothing from the script is ever run as text. The screenshot verbs refuse a locked session with a clear "screen is locked" answer instead of calling Spectacle, which hangs on KWin's refused capture request |
 | `profiles/desktop/` | KWin defaults (seeded into the person's config, missing keys only), the key table, the shell component list |
 | `decoration/` | the taOS title bar (plain QML for KWin's Aurorae loader) |
 | `lock/` | the taOS lock screen, in the path kscreenlocker reads (it borrows a Plasma shell package name), plus its Qt Quick Test (`lock/tests/`, registered as the `lockscreen-unlock-order` ctest) that pins the Plasma 6 unlock order |
@@ -18,6 +18,59 @@ distribution's own `kwin-wayland` package (GPL-2.0-or-later, a dependency, never
 | `manifest/` | `host-listing.tsv`: the read-only listing (mode, sha256, link targets) of the hand-placed tree; `deliberate-differences.tsv`: every way the repo install differs, with the reason |
 | `layout.tsv`, `install.sh`, `check-static.sh` | repo path to install path; `install.sh --destdir DIR` installs into `DIR/opt/taos/kwin`; `check-static.sh` is the check `native/install-desktop.sh` runs before installing |
 | `tests/` | the manifest test, the grants test, the hygiene test |
+
+## Phone session (`--profile mobile`)
+
+`taos-kwin-session --profile mobile` is the phone's session. It starts locked, opens every app maximised with no title
+bar, and keeps the launcher on screen under the apps as the home screen (`taos-launcher daemon --home`). The bar's taOS
+button runs `taos-home`: `taos-window home` puts the open apps away (they keep running), then the launcher goes back to
+its start. A swipe up from the bottom edge opens KWin's overview. Its KDE defaults
+(`profiles/mobile/`) are read through `XDG_CONFIG_DIRS` and never copied into `~/.config`, because Plasma Mobile uses
+the same account. `taos-screen-guard.service` owns screen off. Any end nobody asked for exits with a failure, so the
+unit that runs it can bring the previous shell back. Only TERM (`systemctl stop`) asks for an end: a hangup of the
+terminal or an interrupt is a failure too.
+
+The session looks every 20 s and ends itself when the panel could stay lit unattended:
+
+- the guard is not running, or has restarted more than three times within an hour;
+- three looks in a row: the guard's health file (`$XDG_RUNTIME_DIR/taos-screen-guard.health`, written by taOSmobile's
+  guard) is missing, stands still, or says anything but `ok`;
+- three looks in a row: KWin does not answer a call to the lock, which its own event loop has to answer.
+
+KWin is then killed if it does not quit by itself, also when a stop was asked for: the login moves the session out of the
+unit's cgroup, so systemd cannot be relied on for that. A guard that writes no health file ends the session after a minute. The
+watcher only ever ends its own KWin: once that is gone it leaves and stops nothing, because a newer session may be running.
+
+## Window rule: a new window fits the usable area (`bridge/window-fit.js`)
+
+A new window never opens behind the dock or under the bar. If it is larger than the usable area of its screen, or
+partly outside it, it is shrunk to fit and moved inside. A window that already fits is not touched. KWin only tells a
+window how much room there is (`xdg_toplevel.configure_bounds`); Chromium and Electron do not read that, which is why
+the desktop enforces it, for every app, with nothing set per app.
+
+- **Area:** KWin's own area for a maximised window on that window's screen (`clientArea(MaximizeArea, window)`), so
+  the reserved space of the dock and bar, several monitors and scaling are KWin's business. A dock set to hide
+  itself reserves nothing, and new windows may then use the full height.
+- **When:** from the moment a window appears until it has settled, followed through the window's own signals (no
+  timer, no polling). It has settled when you start to move or resize it, when it goes full screen, maximised or tiled,
+  when the rule's own change has taken effect, when its geometry next changes and fits, or when you switch away from
+  it. After that it is yours: put it anywhere. So a window that already fits and has done none of these, and then grows
+  past the area by itself, is fitted once.
+- **Never touched:** full screen, maximised and tiled windows, dialogs no larger than the area, popups and menus,
+  panels, the dock, the desktop, notifications, the lock screen, the on-screen keyboard, X11 override-redirect windows
+  and a window being dragged. Windows already open when the script loads are left as they are.
+- **Minimum size:** an app's minimum size is respected; if it cannot fit, it starts at the top left of the area so its
+  title bar can be reached. An app that ignores the size it is given is asked once, and its title bar is kept in reach.
+- **Phone:** not loaded by the phone session (`TAOS_KWIN_PROFILE=mobile`), where every window is maximised.
+- **Restarting the bridge** (after a crash, or `restart-desktop-pieces.sh`) unloads both of its scripts, loads the
+  window list first and then the rule, starts them with `org.kde.kwin.Scripting.start`, and waits for `bridge.js` to
+  report; if it does not, it loads again and logs an error. `/Scripting/Script<n>` is never used: KWin numbers a
+  script by how many are loaded, so that path can belong to another script. A rule that is missing or broken does not
+  stop the window list or the taOS keys.
+- **Install or remove on a running desktop** (no sign-out), from a checkout, in the desktop user's own session:
+  `sudo native/kwin/install-window-fit.sh`, and `sudo native/kwin/install-window-fit.sh back` to undo. It changes
+  `bin/taos-kwin-bridge` and `share/kwin-scripts/window-fit.js` (keeping the old bridge beside it) and has the
+  session's supervisor restart the bridge. Windows already open are not changed.
 
 ## Display sleep, lock and sleep (`power/`)
 
@@ -61,6 +114,35 @@ nothing in the repo started; `taos-kwin-session` now only stops that old unit at
 - **Not covered**: an app inside an app group container (not a site app) talks to that container's own session bus
   (`appgroups.cpp` starts one per group), so its inhibit does not reach this service until that bus is bridged.
 
+## Phone lock screen (`lock/mobile/`)
+
+`lock/mobile/org.taos.mobileshell/` is the taOS lock screen for phones: clock, tabs and a PIN keypad, drawn in plain
+QtQuick. `kscreenlocker` takes its lock screen from a Plasma shell package, so this is a shell package that carries only
+the lock screen; every other shell file falls back to `org.kde.plasma.mobileshell`.
+
+- **Turning it on:** `install.sh` installs the package and `share/profiles/mobile/plasmashellrc`, which names it under
+  `[Shell] ShellPackage`. The desktop session never seeds that file; the phone session has to apply it. To go back, remove
+  that key from the session's `plasmashellrc`.
+- **Unlocking:** only the greeter's authenticator (PAM) reporting success unlocks. The PIN is passed to it and cleared
+  from the keypad after every attempt; nothing typed is sent over the network. A success from a PAM stack that never asked
+  for anything (an account with a blank password) does not unlock: the keypad says "No PIN is set."
+- **Widgets:** weather, agents, alerts, stats and the torch are asked of the controller at `127.0.0.1:6969`. From its source the real
+  greeter refuses `http` requests, so on a phone those widgets stay hidden for now; a local data source is planned. The
+  clock, keypad and unlock do not depend on them.
+- **After a wrong PIN** the next attempt starts when PAM's own delay is over (3 s when it names none); digits can be typed
+  meanwhile, Unlock waits. PAM is not asked before the keypad is open.
+- **Typed digits** are dropped and the keypad closes after 15 s without a key, and at once when KWin is asked to lock
+  again: before sleep (with `LockOnResume=true`) and when whatever turns the panel off calls
+  `org.freedesktop.ScreenSaver.Lock` first.
+- **Focus:** a plain item holds the focus so the on-screen keyboard does not open over the lock. Focus changes are logged
+  as `taos-lock-focus:` in the greeter's journal.
+- **Tests:** `tests/lock-mobile/run-lock-tests.sh` (needs `qmltestrunner` and `python3`; not part of `ctest`).
+  `LOCK_SKELETON=1` and `LOCK_MUTATE=<name>` are runs that must fail. Exit 3 means the stub controller did not start.
+
+## Display attach
+
+While a remote attach (Pocket Commander, later taos-stream/taos-cast) holds a KWin virtual output that replaces a physical output, the holder writes $XDG_RUNTIME_DIR/taos/display-attached: one JSON object with the holder pid, the virtual output name and the physical output it replaces, removed on exit. Until the outputs engine has its own attached state, `session/taos-display-attached` reports whether that file exists, parses and names a live pid (exit 0 when attached, exit 1 otherwise; with -v it prints the replaced output, no side effects), and `session/taos-display-wake` skips powering the outputs off and on and logs one line to the journal when attached. A file whose pid is not alive, or whose JSON is unreadable, means not attached: a crashed holder never blocks sleep or wake. The host sleep stopgap and the outputs engine adopt the same file once the engine carries attached state (see native/specs/unified-kwin-platform-20261206.md).
+
 ## Tests
 
     native/kwin/tests/check-manifest.sh     install into an empty root; must equal the host listing minus the written differences
@@ -68,9 +150,15 @@ nothing in the repo started; `taos-kwin-session` now only stops that old unit at
     native/kwin/tests/test_repo_hygiene.sh  no compiled binary, backup, home path, address or private name in the tree
     tests/session/test_taos_power.py        (python3 -m pytest) the power service: mapping, re-read, inhibit, never
     native/kwin/tests/test_static_check.sh  the static check the desktop installer runs (native/kwin/check-static.sh)
+    native/kwin/tests/test_mobile_session.sh the phone session end to end with stub programs: locked start, no guard no session, exit codes
+    tests/test_distro_kwin_bridge_home.py   (python3 -m pytest) the home button: which windows it puts away
     native/kwin/tests/test_session_close.sh verifies taos-kwin-session asks open windows to close before tearing down the session
 
-Not here yet (spec tasks T1 and T5): the headless KWin harness and the session smoke test that needs it.
+    node native/kwin/tests/test_window_fit.js   the window rule against a stub of KWin's script API
+    native/kwin/tests/window-fit/test_window_fit_kwin.py   the same rule in a real KWin 6 on virtual outputs, with
+                                             Chromium when installed (skipped without kwin_wayland; CI requires it)
+
+Not here yet (spec tasks T1 and T5): the session smoke test.
 
 ## Not imported on purpose
 

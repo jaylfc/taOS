@@ -23,6 +23,7 @@ FocusScope {
     function beginClose() {
         if (closing) return
         closing = true
+        hidPass.clear()
         if (Theme.reduceMotion) MenuHost.finishClose()
         else closeAnim.start()
     }
@@ -166,7 +167,8 @@ FocusScope {
                             visible: Wifi.passwordSsid === wd.ssid
                             width: parent.width
                             height: visible ? 42 : 0
-                            onVisibleChanged: if (visible) { pw.clear(); Qt.callLater(function () { pw.focusInput() }); if (Wifi.passwordRetry) pw.fail() }
+                            onVisibleChanged: { pw.clear(); if (visible) { Qt.callLater(function () { pw.focusInput() }); if (Wifi.passwordRetry) pw.fail() } }
+                            Connections { target: root; function onClosingChanged() { pw.clear() } }
                             PillField {
                                 id: pw
                                 anchors.left: parent.left; anchors.right: parent.right
@@ -175,7 +177,7 @@ FocusScope {
                                 secret: true
                                 placeholder: qsTr("Password for %1").arg(wd.ssid)
                                 onSubmitted: function (t) { var s = wd.ssid; pw.clear(); Wifi.submitPassword(s, t) }
-                                onEscaped: { Wifi.cancelPassword(); root.forceActiveFocus() }
+                                onEscaped: { pw.clear(); Wifi.cancelPassword(); root.forceActiveFocus() }
                             }
                         }
                     }
@@ -200,13 +202,14 @@ FocusScope {
                     width: parent.width
                     spacing: 6
                     topPadding: 2; bottomPadding: 6
+                    onVisibleChanged: if (!visible) hidPass.clear()
                     PillField {
                         id: hidName
                         x: 8; width: parent.width - 16
                         placeholder: qsTr("Network name")
                         actionName: qsTr("Next")
                         onSubmitted: hidPass.focusInput()
-                        onEscaped: { hiddenRow.expanded = false; root.forceActiveFocus() }
+                        onEscaped: { hidPass.clear(); hiddenRow.expanded = false; root.forceActiveFocus() }
                     }
                     PillField {
                         id: hidPass
@@ -216,7 +219,7 @@ FocusScope {
                         actionName: qsTr("Join")
                         placeholder: qsTr("Password, if it has one")
                         onSubmitted: function (t) { if (hidName.text.length === 0) { hidName.focusInput(); return } Wifi.connectHidden(hidName.text, t); hidName.clear(); hidPass.clear(); hiddenRow.expanded = false }
-                        onEscaped: { hiddenRow.expanded = false; root.forceActiveFocus() }
+                        onEscaped: { hidPass.clear(); hiddenRow.expanded = false; root.forceActiveFocus() }
                     }
                 }
 
@@ -336,26 +339,10 @@ FocusScope {
                 }
 
                 // ---- Errors, in plain words ----
-                Rectangle {
-                    id: errBox
-                    readonly property string text: Bluetooth.errorText.length > 0 ? Bluetooth.errorText : Wifi.errorText
-                    visible: text.length > 0
+                ErrorNote {
                     width: parent.width
-                    height: visible ? errLabel.implicitHeight + 16 : 0
-                    radius: 8
-                    color: Qt.rgba(Theme.danger.r, Theme.danger.g, Theme.danger.b, 0.14)
-                    Accessible.role: Accessible.AlertMessage
-                    Accessible.name: text
-                    Text {
-                        id: errLabel
-                        anchors.fill: parent
-                        anchors.margins: 8
-                        wrapMode: Text.WordWrap
-                        text: errBox.text
-                        color: Theme.text
-                        font.family: root.fontFamily; font.pixelSize: 12
-                    }
-                    MouseArea { anchors.fill: parent; onClicked: { Wifi.clearError(); Bluetooth.clearError() } }
+                    text: Bluetooth.errorText.length > 0 ? Bluetooth.errorText : Wifi.errorText
+                    onDismissed: { Wifi.clearError(); Bluetooth.clearError() }
                 }
                 Item { width: 1; height: 2 }
             }

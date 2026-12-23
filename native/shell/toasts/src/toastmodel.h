@@ -24,7 +24,7 @@ public:
     enum Role {
         KeyRole = Qt::UserRole + 1, SourceRole, AppRole, AppKeyRole, IconRole, SummaryRole, BodyRole, LocationRole,
         UrgencyRole, CriticalRole, ActionsRole, HasDefaultRole, InlineReplyRole, ReplyPlaceholderRole, StackCountRole,
-        BusyRole
+        OpenReplyRole, BusyRole
     };
     static constexpr int kMaxButtons = 3;
 
@@ -51,6 +51,16 @@ public:
     Q_INVOKABLE void invoke(const QString &key, const QString &actionKey);
     /// A click on the toast: its default action when it has one.
     Q_INVOKABLE void activate(const QString &key);
+    /// The reply the person has typed into a toast's field (empty when there is none). The draft lives here, keyed
+    /// by the toast, so a new toast of the same app cannot wipe it and the grouping can keep this toast on screen.
+    Q_INVOKABLE QString draft(const QString &key) const;
+    Q_INVOKABLE void setDraft(const QString &key, const QString &text);
+    /// Whether the reply field of this toast is open (even while nothing is typed in it). The model keeps this, not
+    /// only the text, so an open field survives a new toast of the same app and the grouping keeps the card on screen.
+    Q_INVOKABLE bool replyOpen(const QString &key) const;
+    Q_INVOKABLE void setReplyOpen(const QString &key, bool on);
+    /// Whether any held toast has its reply field open (the surface keeps the keyboard while one is).
+    Q_INVOKABLE bool anyReplyOpen() const;
     Q_INVOKABLE void reply(const QString &key, const QString &text);
     Q_INVOKABLE void dismiss(const QString &key);
     /// Pointer over it or keyboard focus in it: its time stops.
@@ -76,6 +86,8 @@ private:
         qint64 remaining = -1;
         bool hovered = false;
         bool armed = false;   ///< its time was set when it first came on screen
+        bool openReply = false; ///< its reply field is open (even with nothing typed in it)
+        QString draft;        ///< reply text the person typed (kept while the toast is held)
         bool busy = false;    ///< answered, waiting for notifyd (a controller answer can take seconds): no second answer
     };
     /// Marks a toast that awaits its answer as answered (busy, clock stopped); false when it already was or is gone.

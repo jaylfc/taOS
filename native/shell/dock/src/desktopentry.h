@@ -18,6 +18,9 @@ struct DesktopEntry {
     QString appGroup;         // X-taOS-AppGroup: the app group this entry belongs to (empty for a host app)
     QString webApp;           // X-taOS-WebApp: id of a web app this entry launches
     QString location;         // X-taOS-Location: "host", "app-group:<name>", "container:<id>", "vm:<name>", "remote:<cluster>", "web:<origin>"
+    // Where this app runs, from all four X-taOS keys (taos::locationRawFrom, the launcher's rule): the explicit
+    // X-taOS-Location, else the app group, container app or web app, else "host". Never empty.
+    QString effectiveLocation() const;
     bool noDisplay = false, hidden = false, terminal = false, singleMainWindow = false;
     QVector<DesktopAction> actions;
     // The action that opens a new window (new-window / NewWindow / a name "New Window"), or null.

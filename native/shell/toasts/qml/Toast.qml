@@ -21,11 +21,15 @@ FocusScope {
     required property bool inlineReply
     required property string replyPlaceholder
     required property int stackCount
+    // Whether this toast's reply field is open, kept on the model (a role, so it updates live) and not only the
+    // typed text, so an open-but-empty field survives a new toast of the same app and its card stays on screen.
+    required property bool replyOpen
+    // A controller item that is waiting for its answer: its buttons dim and its clock stops until notifyd
+    // hides it or shows it again.
     required property bool busy
 
-    readonly property bool hovered: hover.hovered || toast.activeFocus || replying
+    readonly property bool hovered: hover.hovered || toast.activeFocus || replyOpen
     readonly property string accessibleName: app + ": " + summary
-    property bool replying: false
     readonly property int pad: 14
     readonly property int peek: stackCount > 1 ? 8 : 0
 
@@ -38,16 +42,17 @@ FocusScope {
     Accessible.focusable: true
 
     onHoveredChanged: Toasts.model.setHovered(key, hovered)
-    Keys.onEscapePressed: toast.replying ? toast.closeReply() : Toasts.model.dismiss(key)
+    Keys.onEscapePressed: toast.replyOpen ? toast.closeReply() : Toasts.model.dismiss(key)
     Keys.onReturnPressed: Toasts.model.activate(key)
     Keys.onEnterPressed: Toasts.model.activate(key)
 
-    function openReply() {
-        toast.replying = true
+    function openReplyField() {
+        Toasts.model.setReplyOpen(toast.key, true) // the model records it; replyOpen follows and the field opens
         Toasts.requestKeyboard(true)
     }
     function closeReply() {
-        toast.replying = false
+        Toasts.model.setReplyOpen(toast.key, false)
+        Toasts.model.setDraft(toast.key, "") // Escape also clears the draft, so the old card cannot stay in front
         Toasts.requestKeyboard(false)
         toast.forceActiveFocus()
     }
@@ -228,6 +233,7 @@ FocusScope {
                         border.color: Theme.hairline
                         Accessible.role: Accessible.Button
                         Accessible.name: qsTr("Dismiss")
+                        Accessible.onPressAction: Toasts.model.dismiss(toast.key)
                         Rectangle { anchors.centerIn: parent; width: 10; height: 1.6; radius: 0.8; rotation: 45; color: Theme.textSecondary }
                         Rectangle { anchors.centerIn: parent; width: 10; height: 1.6; radius: 0.8; rotation: -45; color: Theme.textSecondary }
                         MouseArea { id: closeTap; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor; onClicked: Toasts.model.dismiss(toast.key) }
@@ -264,7 +270,7 @@ FocusScope {
                     id: buttons
                     width: parent.width
                     spacing: 8
-                    visible: !toast.replying && (toast.actions.length > 0 || toast.inlineReply)
+                    visible: !toast.replyOpen && (toast.actions.length > 0 || toast.inlineReply)
                     Repeater {
                         model: toast.actions
                         delegate: ToastButton {
@@ -281,19 +287,22 @@ FocusScope {
                         visible: toast.inlineReply
                         enabled: !toast.busy
                         text: qsTr("Reply")
-                        onActivated: toast.openReply()
+                        onActivated: toast.openReplyField()
                     }
                 }
                 Loader {
                     id: reply
                     width: parent.width
-                    active: toast.replying
+                    active: toast.replyOpen
                     visible: active
+                    // No key on the Loader: the delegate is the toast itself, and the field is rebuilt with the
+                    // delegate whenever the model says the reply is open (the open state lives on the model).
                     sourceComponent: ReplyField {
                         objectName: "replyField"
                         width: reply.width
+                        toastKey: toast.key
                         placeholder: toast.replyPlaceholder
-                        onSent: (text) => { Toasts.model.reply(toast.key, text); toast.replying = false; Toasts.requestKeyboard(false) }
+                        onSent: (text) => { Toasts.model.reply(toast.key, text); Toasts.requestKeyboard(false) }
                         onCancelled: toast.closeReply()
                     }
                 }

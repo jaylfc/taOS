@@ -4,13 +4,14 @@
 #include <algorithm>
 #include <QMap>
 
+#include "dockzoneitems.h"
 #include "location.h"
 
 bool DockItem::operator==(const DockItem &o) const {
     return kind == o.kind && key == o.key && desktopId == o.desktopId && location == o.location && name == o.name && icon == o.icon && title == o.title
         && pinned == o.pinned && running == o.running && focused == o.focused && launching == o.launching
         && canNewWindow == o.canNewWindow && windows == o.windows && minimisedCount == o.minimisedCount && windowId == o.windowId
-        && showLocationMark == o.showLocationMark;
+        && showLocationMark == o.showLocationMark && zone == o.zone && itemId == o.itemId && badge == o.badge && detail == o.detail;
 }
 
 DockModel::DockModel(QObject *parent) : QAbstractListModel(parent) {}
@@ -59,7 +60,7 @@ void DockModel::rebuild() {
     QMap<QString, Group> groups;
     for (const WindowInfo &w : std::as_const(m_windows)) {
         const DesktopEntry *e = m_idx ? m_idx->matchWindowWithSandbox(w.appId, w.location) : nullptr;
-        const QString location = e ? e->location : w.location;
+        const QString location = e ? e->effectiveLocation() : w.location;
         // An unmatched window keeps its own location in the key, so two of them from different
         // locations do not fold together. An empty location keeps the plain "app:<id>" key.
         const QString key = e ? e->id
@@ -89,7 +90,7 @@ void DockModel::rebuild() {
         used.insert(e->id);
         DockItem it;
         it.key = it.desktopId = e->id;
-        it.location = e->location;
+        it.location = e->effectiveLocation();
         it.name = e->name;
         it.icon = e->icon;
         it.pinned = true;
@@ -104,7 +105,7 @@ void DockModel::rebuild() {
         it.key = g.key();
         if (g->e) {
             it.desktopId = g->e->id;
-            it.location = g->e->location;
+            it.location = g->e->effectiveLocation();
             it.name = g->e->name;
             it.icon = g->e->icon;
             it.canNewWindow = g->e->newWindowAction() || !g->e->singleMainWindow;
@@ -117,6 +118,7 @@ void DockModel::rebuild() {
         extra << it;
     }
     std::sort(extra.begin(), extra.end(), [](const DockItem &a, const DockItem &b) { return a.windows.first() < b.windows.first(); });
+    const int pinnedN = out.size();
     out += extra;
     // The corner mark only when it disambiguates: an item whose name is shared by 2+ dock items
     // (host + app-group copies), or any non-host item. A solo host app gets no mark.
@@ -152,20 +154,14 @@ void DockModel::rebuild() {
         it.name = e ? e->name : w.appId;
         it.icon = e ? e->icon : w.appId;
         it.desktopId = e ? e->id : QString();
-        it.location = e ? e->location : QString();
+        it.location = e ? e->effectiveLocation() : w.location;
         it.windows << w.id;
         it.running = true;
         it.minimisedCount = 1;
         mins << it;
     }
     std::sort(mins.begin(), mins.end(), [](const DockItem &a, const DockItem &b) { return a.windowId < b.windowId; });
-    if (!mins.isEmpty()) {
-        DockItem sep;
-        sep.kind = DockItem::Separator;
-        sep.key = QStringLiteral("separator");
-        out << sep;
-        out += mins;
-    }
+    out = byZone(out.mid(0, pinnedN), out.mid(pinnedN), mins);
 
     bool sameKeys = out.size() == m_items.size();
     for (int i = 0; sameKeys && i < out.size(); ++i) sameKeys = out[i].key == m_items[i].key;
@@ -182,19 +178,76 @@ void DockModel::rebuild() {
         endResetModel();
     }
     const int pc = pinnedCount();
-    if (oldCount != m_items.size() || pc != m_lastPinned) { m_lastPinned = pc; emit countChanged(); }
+    if (!sameKeys || oldCount != m_items.size() || pc != m_lastPinned) { m_lastPinned = pc; emit countChanged(); }
     for (const QString &k : std::as_const(cleared)) emit launchCleared(k);
 }
 
-int DockModel::separatorCount() const {
-    int n = 0;
-    for (const DockItem &i : m_items) if (i.kind == DockItem::Separator) ++n;
-    return n;
+// The rows zone by zone, in the setting's order. A hidden Pinned zone sends its running apps to Open (they are still
+// open); a hidden Open zone hides what only it would show.
+QVector<DockItem> DockModel::byZone(QVector<DockItem> pinned, QVector<DockItem> open, QVector<DockItem> mins) const {
+    const int p = DockZones::indexOf(m_zones, QStringLiteral("pinned"));
+    const bool pinnedShown = p >= 0 && m_zones[p].show;
+    // Notifications pinned as an app: that icon is the bell (it carries the badge) and the System item steps aside, so
+    // the dock never shows two bells. With the Pinned zone hidden the System item is the only way in and stays.
+    bool bellPinned = false;
+    if (pinnedShown)
+        for (DockItem &it : pinned)
+            if (it.key == QLatin1String(kNotificationsApp)) { it.itemId = QStringLiteral("notifications"); it.badge = m_notifications; bellPinned = true; }
+    QVector<DockItem> out;
+    for (const DockZone &z : m_zones) {
+        if (!z.show) continue;
+        if (z.id == QLatin1String("pinned")) {
+            for (DockItem &it : pinned) { it.zone = z.id; out << it; }
+        } else if (z.id == QLatin1String("open")) {
+            if (!pinnedShown)
+                for (DockItem &it : pinned) if (it.running) { it.zone = z.id; out << it; }
+            for (DockItem &it : open) { it.zone = z.id; out << it; }
+            for (DockItem &it : mins) { it.zone = z.id; out << it; }
+        } else {
+            for (const QString &id : z.items)
+                if (!(bellPinned && id == QLatin1String("notifications")))
+                    out << DockZoneItems::make(z.id, id, m_notifications, m_downloads, m_newestDownload);
+        }
+    }
+    return out;
+}
+
+void DockModel::setZones(const QVector<DockZone> &z) {
+    if (z == m_zones) return;
+    m_zones = z;
+    rebuild();
+}
+
+void DockModel::setNotificationCount(int n) {
+    if (n == m_notifications) return;
+    m_notifications = n;
+    rebuild();
+}
+
+void DockModel::setDownloads(int count, const QString &newest) {
+    if (count == m_downloads && newest == m_newestDownload) return;
+    m_downloads = count;
+    m_newestDownload = newest;
+    rebuild();
+}
+
+QVector<DockModel::ZoneRun> DockModel::zoneRuns() const {
+    QVector<ZoneRun> runs;
+    for (int i = 0; i < m_items.size(); ++i) {
+        if (runs.isEmpty() || runs.last().zone != m_items[i].zone) runs << ZoneRun{m_items[i].zone, i, 0};
+        ++runs.last().count;
+    }
+    return runs;
+}
+
+int DockModel::pinnedStart() const {
+    for (int i = 0; i < m_items.size(); ++i) if (m_items[i].zone == QLatin1String("pinned")) return i;
+    return -1;
 }
 
 int DockModel::pinnedCount() const {
     int n = 0;
-    for (const DockItem &i : m_items) if (i.kind == DockItem::App && i.pinned) ++n;
+    for (const DockItem &i : m_items) if (i.zone == QLatin1String("pinned")) ++n;
     return n;
 }
 
@@ -203,12 +256,21 @@ int DockModel::rowForKey(const QString &key) const {
     return -1;
 }
 
+// The location's label ("This computer", the group, "Web", ...). Empty only when the location is unknown: a
+// window that matches no entry and for which the engine reports none. Unknown is never shown as the host.
+static QString locationLabel(const DockItem &it) {
+    return it.location.isEmpty() ? QString() : taos::locationFromRaw(it.location).label;
+}
+static QString withLabel(const QString &s, const QString &label, const QString &format) {
+    return label.isEmpty() ? s : s + format.arg(label);
+}
+
 QString DockModel::accessibleName(const DockItem &it) {
-    if (it.kind == DockItem::Separator) return {};
+    if (it.kind == DockItem::Apps || it.kind == DockItem::System || it.kind == DockItem::Widget) return DockZoneItems::accessibleName(it);
+    const QString label = locationLabel(it);
     if (it.kind == DockItem::Minimised)
-        return QStringLiteral("%1, minimised window of %2").arg(it.title.isEmpty() ? it.name : it.title, it.name);
-    QString s = it.name;
-    if (!it.location.isEmpty()) s += QStringLiteral(" (%1)").arg(taos::locationFrom(it.location, QString(), QString(), QString()).label);
+        return QStringLiteral("%1, minimised window of %2").arg(it.title.isEmpty() ? it.name : it.title, withLabel(it.name, label, QStringLiteral(" (%1)")));
+    QString s = withLabel(it.name, label, QStringLiteral(" (%1)"));
     if (!it.running) {
         s += it.launching ? QStringLiteral(", opening") : QStringLiteral(", not running");
     } else {
@@ -217,6 +279,8 @@ QString DockModel::accessibleName(const DockItem &it) {
         if (it.minimisedCount > 0) s += QStringLiteral(", %1 minimised").arg(it.minimisedCount);
         if (it.focused) s += QStringLiteral(", focused");
     }
+    if (it.itemId == QLatin1String("notifications") && it.badge >= 0)   // the pinned Notifications app is the bell
+        s += it.badge == 0 ? QStringLiteral(", none unread") : QStringLiteral(", %1 unread").arg(it.badge);
     return s;
 }
 
@@ -224,7 +288,15 @@ QVariant DockModel::data(const QModelIndex &i, int role) const {
     if (!i.isValid() || i.row() < 0 || i.row() >= m_items.size()) return {};
     const DockItem &it = m_items[i.row()];
     switch (role) {
-    case KindRole: return it.kind == DockItem::App ? QStringLiteral("app") : it.kind == DockItem::Separator ? QStringLiteral("separator") : QStringLiteral("minimised");
+    case KindRole:
+        switch (it.kind) {
+        case DockItem::App: return QStringLiteral("app");
+        case DockItem::Minimised: return QStringLiteral("minimised");
+        case DockItem::Apps: return QStringLiteral("apps");
+        case DockItem::System: return QStringLiteral("system");
+        case DockItem::Widget: return QStringLiteral("widget");
+        }
+        return {};
     case KeyRole: return it.key;
     case NameRole: return it.name;
     case IconRole: return it.icon;
@@ -235,16 +307,19 @@ QVariant DockModel::data(const QModelIndex &i, int role) const {
     case WindowCountRole: return it.windows.size();
     case MinimisedCountRole: return it.minimisedCount;
     case AccessibleRole: return accessibleName(it);
-    case TooltipRole: {
-        if (it.kind == DockItem::Minimised) return it.title.isEmpty() ? it.name : it.title;
-        if (it.location.isEmpty()) return it.name;
-        const QString label = taos::locationFrom(it.location, QString(), QString(), QString()).label;
-        return it.name + QStringLiteral(" - ") + label;
-    }
+    // The tip is two lines: the name (a minimised cell keeps its title), then where the app runs below it,
+    // as the launcher pill names it. The location is empty only when unknown, and the tip is then one line.
+    case TooltipRole: return it.kind == DockItem::Minimised && !it.title.isEmpty() ? it.title : it.name;
+    case TooltipDetailRole: return it.kind == DockItem::App || it.kind == DockItem::Minimised ? locationLabel(it) : it.detail;
     case WindowIdRole: return it.windowId;
     case TitleRole: return it.title;
     case LocationRole: return it.location;
     case ShowLocationMarkRole: return it.showLocationMark;
+    case ZoneRole: return it.zone;
+    case ItemIdRole: return it.itemId;
+    case BadgeRole: return it.badge;
+    case RowRole: return i.row();
+    case ZoneLabelRole: return DockZones::label(it.zone);
     default: return {};
     }
 }
@@ -254,7 +329,8 @@ QHash<int, QByteArray> DockModel::roleNames() const {
             {RunningRole, "running"}, {FocusedRole, "focused"}, {LaunchingRole, "launching"},
             {WindowCountRole, "windowCount"}, {MinimisedCountRole, "minimisedCount"}, {AccessibleRole, "accessibleText"},
             {TooltipRole, "tooltip"}, {WindowIdRole, "windowId"}, {TitleRole, "title"}, {LocationRole, "location"},
-            {ShowLocationMarkRole, "showLocationMark"}};
+            {ShowLocationMarkRole, "showLocationMark"}, {TooltipDetailRole, "tooltipDetail"}, {ZoneRole, "zone"},
+            {ItemIdRole, "itemId"}, {BadgeRole, "badge"}, {RowRole, "row"}, {ZoneLabelRole, "zoneLabel"}};
 }
 
 DockAction DockModel::primaryAction(int row) const {
@@ -263,7 +339,10 @@ DockAction DockModel::primaryAction(int row) const {
     const DockItem &it = m_items[row];
     a.key = it.key;
     a.desktopId = it.desktopId;
-    if (it.kind == DockItem::Separator) return a;
+    if (it.kind == DockItem::Apps || it.kind == DockItem::System || it.kind == DockItem::Widget) {
+        if (!DockZoneItems::actionText(it.itemId).isEmpty()) { a.type = DockAction::System; a.item = it.itemId; }
+        return a;
+    }
     if (it.kind == DockItem::Minimised) { a.type = DockAction::Restore; a.windowId = it.windowId; return a; }
     if (it.windows.isEmpty()) {
         if (!it.desktopId.isEmpty() && !it.launching) a.type = DockAction::Launch;
@@ -298,125 +377,9 @@ DockAction DockModel::middleAction(int row) const {
     return a;
 }
 
-static DockMenuRow sep() { DockMenuRow r; r.kind = DockMenuRow::Separator; return r; }
-static DockMenuRow entry(const QString &id, const QString &text, bool enabled = true, bool danger = false) {
-    DockMenuRow r; r.id = id; r.text = text; r.enabled = enabled; r.danger = danger; return r;
-}
-
-// "1" is Space 1; a space the person named keeps its name.
-static QString spaceLabel(const QString &name) {
-    bool digits = !name.isEmpty();
-    for (const QChar c : name) digits &= c.isDigit();
-    return digits ? QObject::tr("Space %1").arg(name) : name;
-}
-
-QVector<DockMenuRow> DockModel::windowControlRows(int windowId) const {
-    QVector<DockMenuRow> v;
-    const WindowInfo *w = window(windowId);
-    if (!w) return v;
-    QString title = w->title;
-    if (title.isEmpty())
-        for (const DockItem &it : m_items) if (it.windows.contains(w->id) || it.windowId == w->id) { title = it.name; break; }
-    const QString idn = QString::number(w->id);
-    const bool maximised = w->fullSize;
-    const bool canSize = !w->minimised;
-    auto add = [&](const QString &id, const QString &text, const QString &verb, bool enabled = true, bool danger = false) -> DockMenuRow & {
-        DockMenuRow r = entry(id + idn, text, enabled, danger);
-        r.windowId = w->id;
-        r.accessible = verb + QLatin1Char(' ') + title;
-        v << r;
-        return v.last();
-    };
-    add(QStringLiteral("window-min:"), w->minimised ? QObject::tr("Restore") : QObject::tr("Minimise"), w->minimised ? QStringLiteral("Restore") : QStringLiteral("Minimise"));
-    add(QStringLiteral("window-full:"), maximised ? QObject::tr("Restore size") : QObject::tr("Maximise"), maximised ? QStringLiteral("Restore size of") : QStringLiteral("Maximise"), canSize);
-    add(QStringLiteral("window-fs:"), w->fullscreen ? QObject::tr("Exit full screen") : QObject::tr("Full screen"), w->fullscreen ? QStringLiteral("Exit full screen of") : QStringLiteral("Full screen"), canSize);
-    v << sep();
-    add(QStringLiteral("window-bring:"), QObject::tr("Bring here"), QStringLiteral("Bring"));
-    v.last().accessible = QStringLiteral("Bring ") + title + QStringLiteral(" here");
-    // Tiled windows are sized by the layout; only a floating or full screen window has a size of its own to reset.
-    add(QStringLiteral("window-reset:"), QObject::tr("Reset size"), QStringLiteral("Reset size of"), canSize && (w->floating || w->fullscreen));
-    DockMenuRow &spaces = add(QStringLiteral("window-spaces:"), QObject::tr("Move to space"), QStringLiteral("Move to space"));
-    spaces.accessible = QStringLiteral("Move ") + title + QStringLiteral(" to a space");
-    for (const SpaceInfo &s : m_spaces) {
-        DockMenuRow c = entry(QStringLiteral("window-space:%1:%2").arg(w->id).arg(s.name), spaceLabel(s.name), s.name != w->workspace);
-        c.windowId = w->id;
-        c.current = s.name == w->workspace;
-        c.accessible = QStringLiteral("Move %1 to space %2").arg(title, s.name);
-        spaces.children << c;
-    }
-    if (!spaces.children.isEmpty()) spaces.children << sep();
-    DockMenuRow n = entry(QStringLiteral("window-newspace:") + idn, QObject::tr("New space"));
-    n.windowId = w->id;
-    n.accessible = QStringLiteral("Move ") + title + QStringLiteral(" to a new space");
-    spaces.children << n;
-    v << sep();
-    add(QStringLiteral("window-close:"), QObject::tr("Close"), QStringLiteral("Close"), true, true);
-    return v;
-}
-
-// Window rows: a title that focuses (or restores) the window, with the three actions inline.
-QVector<DockMenuRow> DockModel::windowListFor(int row) const {
-    QVector<DockMenuRow> rows;
-    if (row < 0 || row >= m_items.size()) return rows;
-    const DockItem &it = m_items[row];
-    if (it.kind == DockItem::Separator) return rows;
-    for (int id : it.windows) {
-        const WindowInfo *w = window(id);
-        if (!w) continue;
-        const QString title = w->title.isEmpty() ? it.name : w->title;
-        DockMenuRow r = entry(QStringLiteral("window:%1").arg(id), title);
-        r.windowId = id;
-        r.minimised = w->minimised;
-        r.accessible = (w->minimised ? QStringLiteral("Restore ") : QStringLiteral("Show ")) + title;
-        r.children = windowControlRows(id);
-        rows << r;
-    }
-    return rows;
-}
-
-QVector<DockMenuRow> DockModel::menuFor(int row) const {
-    QVector<DockMenuRow> rows;
-    const bool onItem = row >= 0 && row < m_items.size() && m_items[row].kind != DockItem::Separator;
-    if (onItem) {
-        const DockItem &it = m_items[row];
-        if (it.kind == DockItem::Minimised) {
-            rows << entry(QStringLiteral("restore"), QStringLiteral("Restore"));
-            rows.last().windowId = it.windowId;
-            rows.last().accessible = QStringLiteral("Restore ") + it.name;
-            rows << entry(QStringLiteral("close"), QStringLiteral("Close window"), true, true);
-            rows.last().windowId = it.windowId;
-            rows.last().accessible = QStringLiteral("Close ") + it.name;
-        } else {
-            if (it.windows.size() == 1) {
-                // One window: its controls go straight at the top of the menu (and a title for a screen reader).
-                rows += windowControlRows(it.windows.first());
-            } else if (it.windows.size() > 1) {
-                rows += windowListFor(row);
-                bool anyUp = false;
-                for (int id : it.windows) if (const WindowInfo *w = window(id)) anyUp |= !w->minimised;
-                rows << sep();
-                rows << entry(QStringLiteral("minimise-all"), QStringLiteral("Minimise all"), anyUp);
-                rows.last().accessible = QStringLiteral("Minimise all ") + it.name;
-            }
-            if (!it.windows.isEmpty()) rows << sep();
-            const DesktopEntry *e = m_idx && !it.desktopId.isEmpty() ? m_idx->byId(it.desktopId) : nullptr;
-            if (e && e->newWindowAction()) rows << entry(QStringLiteral("new-window"), QStringLiteral("New window"));
-            if (it.pinned) rows << entry(QStringLiteral("unpin"), QStringLiteral("Remove from Dock"));
-            else rows << entry(QStringLiteral("pin"), QStringLiteral("Keep in Dock"), !it.desktopId.isEmpty());
-            if (it.windows.size() > 1) {
-                rows << entry(QStringLiteral("quit"), QStringLiteral("Close all (%1 windows)").arg(it.windows.size()), true, true);
-                rows.last().accessible = QStringLiteral("Close all windows of ") + it.name;
-            }
-        }
-        rows << sep();
-    }
-    rows << entry(QStringLiteral("settings"), QStringLiteral("Dock settings"));
-    return rows;
-}
-
 QStringList DockModel::pinnedAfterMove(int from, int to) const {
     QStringList shown;
-    for (const DockItem &i : m_items) if (i.kind == DockItem::App && i.pinned) shown << i.key;
+    for (const DockItem &i : m_items) if (i.zone == QLatin1String("pinned")) shown << i.key;
     if (from < 0 || to < 0 || from >= shown.size() || to >= shown.size() || from == to) return m_pinned;
     shown.move(from, to);
     QStringList result = shown;

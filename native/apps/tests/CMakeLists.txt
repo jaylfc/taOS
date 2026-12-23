@@ -23,9 +23,11 @@ function(taos_apps_test name)
   set_tests_properties(apps_${name} PROPERTIES TIMEOUT 300)
 endfunction()
 
-foreach(t tst_apps_logic tst_apps_ui tst_apps_real)
+foreach(t tst_apps_logic tst_apps_ui tst_apps_real tst_scrollbar tst_taosbutton tst_glyphs tst_kit tst_signinform)
   taos_apps_test(${t})
 endforeach()
+# the glyph test reads every app's source for the names it asks for
+target_compile_definitions(tst_glyphs PRIVATE APPS_SRC_DIR="${APPS_DIR}")
 
 add_executable(taos-apps-seed-session seed_session.cpp)
 target_link_libraries(taos-apps-seed-session PRIVATE taosqt)

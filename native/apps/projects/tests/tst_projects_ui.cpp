@@ -37,6 +37,19 @@ QQuickItem *byName(QQuickWindow *w, const QString &name)
 }
 QPoint centre(QQuickItem *i) { return i->mapToScene(QPointF(i->width() / 2, i->height() / 2)).toPoint(); }
 void clickItem(QQuickWindow *w, QQuickItem *i) { QTest::mouseClick(w, Qt::LeftButton, {}, centre(i)); }
+// The inspector slides in and a banner grows above its buttons: click only what has stopped moving.
+void clickWhenStill(QQuickWindow *w, QQuickItem *i)
+{
+    QPoint last(-1, -1);
+    waitFor([&] {
+        const bool still = centre(i) == last;
+        last = centre(i);
+        if (!still)
+            QTest::qWait(100);
+        return still;
+    });
+    clickItem(w, i);
+}
 } // namespace
 
 class TstProjectsUi : public QObject
@@ -56,6 +69,9 @@ class TstProjectsUi : public QObject
         QQuickWindow *win = m_host->load(u"qrc:/my.taos.projects/Main.qml"_s);
         if (!win)
             return nullptr;
+        // these tests are about the board: no other tab, whichever are ready by now
+        if (QObject *tabs = win->property("tabRegistry").value<QObject *>())
+            tabs->setProperty("all", QVariantList());
         win->resize(w, h);
         win->requestActivate();
         return win;
@@ -227,7 +243,7 @@ private Q_SLOTS:
         QMetaObject::invokeMethod(e, "selectCard", Q_ARG(QString, id));
         QQuickItem *edit = nullptr;
         QVERIFY(waitFor([&] { edit = byName(w, u"editButton"_s); return edit && edit->isVisible(); }));
-        clickItem(w, edit);
+        clickWhenStill(w, edit);
         auto *titleEdit = byName(w, u"titleEdit"_s);
         QVERIFY(waitFor([&] { return titleEdit->isVisible(); }));
         titleEdit->setProperty("text", u"My own title"_s);
@@ -239,7 +255,7 @@ private Q_SLOTS:
         // keep mine: the notice goes, the text stays
         auto *keep = byName(w, u"keepMine"_s);
         QVERIFY(keep && keep->isVisible());
-        clickItem(w, keep);
+        clickWhenStill(w, keep);
         QVERIFY(waitFor([&] { return !banner->property("shown").toBool(); }));
         QCOMPARE(titleEdit->property("text").toString(), u"My own title"_s);
         // a second change shows the notice again; "Show theirs" takes their text
@@ -247,7 +263,7 @@ private Q_SLOTS:
         QVERIFY(waitFor([&] { return banner->property("shown").toBool() && banner->height() >= 34; }));
         auto *theirs = findItem(banner, [](QQuickItem *i) { return i->property("text").toString() == u"Show theirs"_s && i->isVisible(); });
         QVERIFY(theirs);
-        clickItem(w, theirs);
+        clickWhenStill(w, theirs);
         QVERIFY(waitFor([&] { return titleEdit->property("text").toString() == u"Their second title"_s; }));
     }
 
@@ -295,17 +311,25 @@ private Q_SLOTS:
 
     void no_hard_coded_colours_in_the_app_or_its_shared_components()
     {
-        const QStringList dirs{QStringLiteral(PROJECTS_SRC_DIR), QStringLiteral(COMMON_QML_DIR)};
+        QStringList dirs{QStringLiteral(PROJECTS_SRC_DIR), QStringLiteral(COMMON_QML_DIR)};
+        // every QML file of every tab folder, whatever it is called
+        QStringList tabDirs;
+        for (const QString &d : QDir(QStringLiteral(PROJECTS_SRC_DIR)).entryList(QDir::Dirs | QDir::NoDotAndDotDot))
+            if (QFile::exists(QStringLiteral(PROJECTS_SRC_DIR) + u'/' + d + u"/tab.cmake"_s))
+                tabDirs << QStringLiteral(PROJECTS_SRC_DIR) + u'/' + d;
+        QVERIFY(tabDirs.size() >= 12);
+        dirs += tabDirs;
         const QStringList only{u"BoardTile"_s, u"Board"_s, u"Lanes"_s, u"Sidebar"_s, u"Toolbar"_s, u"FilterPanel"_s, u"AttentionStrip"_s,
                                u"StateCard"_s, u"CardInspector"_s, u"NewCard"_s, u"JumpPalette"_s, u"TrayPanel"_s, u"DesktopLayout"_s,
                                u"PhoneLayout"_s, u"Main"_s, u"Avatar"_s, u"StatusBanner"_s, u"CardTile"_s, u"BoardColumn"_s, u"MoveMenu"_s,
-                               u"Inspector"_s, u"MembersPanel"_s, u"MembersList"_s, u"InviteForm"_s, u"InviteResult"_s, u"CopyField"_s};
+                               u"Inspector"_s, u"MembersPanel"_s, u"MembersList"_s, u"InviteForm"_s, u"InviteResult"_s, u"CopyField"_s,
+                               u"TabStrip"_s, u"TabRegistry"_s};
         const QRegularExpression hex(u"[\"']#[0-9a-fA-F]{3,8}[\"']"_s);
         const QRegularExpression named(u"(color|border\\.color)\\s*:\\s*\"(white|black|red|green|blue|gray|grey|yellow|orange)\""_s);
         int files = 0;
         for (const QString &d : dirs)
             for (const QString &f : QDir(d).entryList({u"*.qml"_s}, QDir::Files)) {
-                if (!only.contains(f.chopped(4)))
+                if (!tabDirs.contains(d) && !only.contains(f.chopped(4)))
                     continue;
                 QFile file(d + u'/' + f);
                 QVERIFY(file.open(QIODevice::ReadOnly));

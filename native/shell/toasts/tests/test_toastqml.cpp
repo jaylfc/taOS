@@ -3,6 +3,7 @@
 // model, the reply field sends, Escape dismisses, the pointer stops the clock, and every toast has an accessible
 // name a screen reader can say.
 #include <QQmlEngine>
+#include <QAccessible>
 #include <QQuickItem>
 #include <QQuickView>
 #include <QSignalSpy>
@@ -60,6 +61,7 @@ class TestToastQml : public QObject
 private Q_SLOTS:
     void initTestCase()
     {
+        QAccessible::setActive(true);
         m_theme = new Theme;
         ThemeManager::Options to;
         to.watch = false; to.transitionMs = 0; to.appearancePath = m_tmp.path() + u"/appearance.json"_s;
@@ -180,6 +182,122 @@ private Q_SLOTS:
         m_model->dismiss(u"fd:8"_s);
         QTRY_COMPARE(find(u"stackBadge"_s).size(), 1); // the Chat row stands for two
         QVERIFY(m_settings->set(u"maxVisible"_s, 4));
+    }
+
+    // A new toast from the same app must not replace the one a person is typing a reply in and lose the text: the
+    // open state lives on the model (not only the typed text), and the grouping keeps that card on screen with its
+    // field and its text.
+    void a_new_toast_of_the_same_app_keeps_the_open_reply_and_its_text()
+    {
+        Toast a = mk(u"fd:9"_s, u"Chat"_s, u"Ana: lunch?"_s);
+        a.inlineReply = true;
+        m_model->add(a);
+        QTRY_COMPARE(find(u"toast"_s).size(), 1);
+        click(find(u"replyOpen"_s).first());
+        QTRY_COMPARE(find(u"replyField"_s).size(), 1);
+        QTest::sendKeyEvent(QTest::Click, m_view, Qt::Key_unknown, u"1pm works"_s, Qt::NoModifier);
+        Toast b = mk(u"fd:10"_s, u"Chat"_s, u"Ana: later?"_s);
+        b.inlineReply = true;
+        m_model->add(b);
+        QTRY_COMPARE(find(u"toast"_s).size(), 1);          // still one row for the app
+        const auto fields = find(u"replyField"_s);
+        QCOMPARE(fields.size(), 1);                        // the open field is still there ...
+        QQuickItem *input = nullptr;                      // ... still holding the typed text
+        std::function<void(QQuickItem *)> walk = [&](QQuickItem *i) {
+            if (i->objectName() == u"replyText"_s)
+                input = i;
+            for (QQuickItem *c : i->childItems())
+                walk(c);
+        };
+        walk(fields.first());
+        QVERIFY2(input, "the reply field has a text input");
+        QCOMPARE(input->property("text").toString(), u"1pm works"_s);
+        m_model->dismiss(u"fd:9"_s);
+        m_model->dismiss(u"fd:10"_s);
+    }
+
+    // Dismiss and Send work through accessibility tools: both buttons expose the standard press action, which an
+    // assistive technology can trigger.
+    void dismiss_and_send_work_through_accessibility_tools()
+    {
+        Toast t = mk(u"fd:11"_s, u"Chat"_s, u"Ana: lunch?"_s);
+        t.inlineReply = true;
+        m_model->add(t);
+        QTRY_COMPARE(find(u"toast"_s).size(), 1);
+        click(find(u"replyOpen"_s).first());
+        QTRY_COMPARE(find(u"replyField"_s).size(), 1);
+        QTest::sendKeyEvent(QTest::Click, m_view, Qt::Key_unknown, u"1pm works"_s, Qt::NoModifier);
+
+        QSignalSpy rep(m_model, &ToastModel::replyRequested);
+        QSignalSpy gone(m_model, &ToastModel::dismissRequested);
+        // Send, through the accessibility action interface
+        QQuickItem *send = nullptr;
+        {
+            std::function<void(QQuickItem *)> walk = [&](QQuickItem *i) {
+                if (i->objectName() == u"replySend"_s)
+                    send = i;
+                for (QQuickItem *c : i->childItems())
+                    walk(c);
+            };
+            walk(m_view->rootObject());
+        }
+        QVERIFY2(send, "the send button is there");
+        auto *iface = QAccessible::queryAccessibleInterface(send);
+        QVERIFY2(iface && iface->isValid(), "the send button has an accessible interface");
+        auto *act = iface->actionInterface();
+        QVERIFY2(act, "the send button offers an accessibility action");
+        QVERIFY(act->actionNames().contains(u"Press"_s));
+        act->doAction(u"Press"_s);
+        QTRY_COMPARE(rep.size(), 1);
+        QCOMPARE(rep[0][1].toString(), u"1pm works"_s);
+
+        // Dismiss, through the accessibility action interface
+        QQuickItem *close = nullptr;
+        {
+            std::function<void(QQuickItem *)> walk = [&](QQuickItem *i) {
+                if (i->objectName() == u"toastClose"_s)
+                    close = i;
+                for (QQuickItem *c : i->childItems())
+                    walk(c);
+            };
+            walk(m_view->rootObject());
+        }
+        QVERIFY2(close, "the dismiss button is there");
+        auto *ciface = QAccessible::queryAccessibleInterface(close);
+        QVERIFY2(ciface && ciface->isValid(), "the dismiss button has an accessible interface");
+        auto *cact = ciface->actionInterface();
+        QVERIFY2(cact, "the dismiss button offers an accessibility action");
+        QVERIFY(cact->actionNames().contains(u"Press"_s));
+        cact->doAction(u"Press"_s);
+        QTRY_COMPARE(gone.size(), 1);
+        QCOMPARE(gone[0][1].toInt(), 2);
+    }
+
+    // The keyboard way (`taos-toasts focus`): the surface takes the keyboard and the newest card gets it, so Tab,
+    // Enter and Escape work from there. With no toast there is nothing to focus and the keyboard is not taken.
+    void the_focus_way_takes_the_keyboard_and_the_newest_card()
+    {
+        m_ctl->requestFocus(); // nothing to focus yet
+        QVERIFY(!m_ctl->keyboard());
+        m_model->add(mk(u"fd:12"_s, u"Mail"_s, u"first"_s));
+        m_model->add(mk(u"fd:13"_s, u"Chat"_s, u"second"_s)); // the newest
+        QTRY_COMPARE(find(u"toast"_s).size(), 2);
+        m_ctl->requestFocus();
+        QVERIFY(m_ctl->keyboard()); // the surface asked for the keyboard
+        QQuickItem *focused = nullptr;
+        {
+            std::function<void(QQuickItem *)> walk = [&](QQuickItem *i) {
+                if (i->property("activeFocus").toBool())
+                    focused = i;
+                for (QQuickItem *c : i->childItems())
+                    walk(c);
+            };
+            walk(m_view->rootObject());
+        }
+        QVERIFY2(focused, "a card holds the focus");
+        QCOMPARE(focused->property("key").toString(), u"fd:13"_s); // the newest card
+        m_model->dismiss(u"fd:12"_s);
+        m_model->dismiss(u"fd:13"_s);
     }
 };
 

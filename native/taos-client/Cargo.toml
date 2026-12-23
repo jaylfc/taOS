@@ -16,15 +16,24 @@ bytes = "1"
 fastrand = "2"
 futures-util = { version = "0.3", default-features = false, features = ["std"] }
 reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "stream", "multipart"] }
+# TLS for the chat socket: the same rustls (ring provider) and webpki-roots trust
+# store reqwest uses above, so the socket trusts exactly what the REST calls trust.
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
 serde = { version = "1", features = ["derive"] }
-serde_json = "1"
+# float_roundtrip: the default float parser can be one step out, and a message
+# time is sent back as the history cursor (`before`).
+serde_json = { version = "1", features = ["float_roundtrip"] }
 serde_path_to_error = "0.1"
 thiserror = "2"
 tokio = { version = "1", features = ["rt", "macros", "time", "sync", "fs", "net", "io-util"] }
+tokio-rustls = { version = "0.26", default-features = false, features = ["ring", "tls12"] }
 tokio-util = { version = "0.7", features = ["io"] }
 url = "2"
+webpki-roots = "1"
 
 [dev-dependencies]
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "time", "sync", "fs", "net", "io-util", "test-util"] }
 # 0.6.5 uses let-chains and needs Rust 1.88; keep the dev build on the 1.85 MSRV.
 wiremock = ">=0.6.0, <0.6.5"
+# Test-only certificate authority and server certificates for the TLS socket tests.
+rcgen = { version = "0.13", default-features = false, features = ["ring", "pem"] }

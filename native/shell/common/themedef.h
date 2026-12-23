@@ -81,12 +81,13 @@ struct LayoutSpec {
     QString barStyle = QStringLiteral("bar"); // bar | strip: the top bar as a thin instrument strip (marks, workspace ticks, tick meter volume)
     QString dock = QStringLiteral("dock");    // dock (floating, centred) | taskbar (full-width strip with start button, windows, tray) | cells (a row of shaped cells)
     QString cellShape = QStringLiteral("hex");     // hex | square: the cells of dock "cells"
+    QString dockZones = QStringLiteral("pills");   // pills | dividers | gaps: how the floating dock draws its zones (a person's dock.json zoneStyle wins)
     int taskbarHeight = 40;                   // 28..64 px
     QString dockEdge = QStringLiteral("bottom");   // top | bottom (the taskbar; the floating dock keeps dock.json)
     QString launcher = QStringLiteral("centered"); // centered | anchored (a compact two pane menu at the taskbar start button) | ring (a ring of pinned apps over a wide field) | text (a calm list of names in large type, no icons)
     QString startLabel = QStringLiteral("taOS");   // text of the taskbar's start button, up to 16 letters, digits and spaces
     bool operator==(const LayoutSpec &o) const {
-        return barStyle == o.barStyle && cellShape == o.cellShape && topBar == o.topBar && barHeight == o.barHeight && barEdge == o.barEdge && clock == o.clock && dock == o.dock
+        return barStyle == o.barStyle && cellShape == o.cellShape && dockZones == o.dockZones && topBar == o.topBar && barHeight == o.barHeight && barEdge == o.barEdge && clock == o.clock && dock == o.dock
             && taskbarHeight == o.taskbarHeight && dockEdge == o.dockEdge && launcher == o.launcher && startLabel == o.startLabel;
     }
 };

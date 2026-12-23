@@ -74,6 +74,7 @@ both with different values is an error. The person's own choice (`taos-theme set
 | `clock` | `left`, `center`, `right` (right) | clock and date in the standard top bar |
 | `dock` | `dock`, `taskbar`, `cells` (dock) | `taos-dock`: floating dock, full width taskbar (start button, one labelled button per window, tray at the end), or a centred row of shaped cells |
 | `cellShape` | `hex`, `square` (hex) | cells of dock `cells` |
+| `dockZones` | `pills`, `dividers`, `gaps` (pills) | how the floating dock draws its four zones (System, Pinned, Open, Custom): separate pills, one strip with hairline dividers, or one strip with wider gaps. A person's own `zoneStyle` in dock.json wins; dock `cells` always uses gaps |
 | `taskbarHeight` | 28 to 64 px (40) | taskbar and tray |
 | `dockEdge` | `top`, `bottom` (bottom) | taskbar and tray |
 | `startLabel` | 1 to 16 letters, digits, spaces (taOS) | text of the taskbar's start button |

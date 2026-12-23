@@ -13,7 +13,6 @@
 #include "cliengine.h"
 #include "swayengine.h"
 
-static QVariantList toVariant(const QVector<DockMenuRow> &rows);
 
 QStringList DockController::defaultPinned(const DesktopIndex &idx) {
     // Files, Terminal, Browser, Activity, Notifications, Decisions, Agents, Messages, Settings: first existing candidate of each slot.
@@ -56,7 +55,7 @@ DockController::DockController(const Options &o, QObject *parent)
     connect(&m_shrinkTimer, &QTimer::timeout, this, [this] {
         if (!m_revealed && !m_shrunk) { m_shrunk = true; emit shrunkChanged(); }
     });
-    connect(&m_settings, &DockSettings::changed, this, &DockController::relayout);
+    connect(&m_settings, &DockSettings::changed, this, [this] { m_model.setZones(m_settings.config().zones); relayout(); });
     connect(&m_modes, &DesktopModeWatcher::changed, this, &DockController::relayout);
     connect(m_engine, &WindowEngine::focusedWorkspaceChanged, this, &DockController::relayout);
     connect(&m_settings, &DockSettings::pinnedChanged, this, &DockController::refreshModel);
@@ -119,6 +118,7 @@ void DockController::start() { m_engine->start(); }
 
 void DockController::refreshModel() {
     const DockConfig &c = m_settings.config();
+    m_model.setZones(c.zones);
     m_model.setPinned(c.pinnedSet ? c.pinned : defaultPinned(m_index));
 }
 
@@ -145,10 +145,8 @@ void DockController::relayout() {
     in.autohide = effectiveAutohide();
     in.magnify = m_settings.magnify();
     in.gap = DockLayout::resolveGap(m_settings.gap());
-    in.items = 1;   // the apps cell
-    for (const DockItem &i : m_model.items()) if (i.kind != DockItem::Separator) ++in.items;
-    in.separators = m_model.separatorCount();
     in.output = m_output;
+    zoneInput(&in);
     m_layout = DockLayout::compute(in);
     emit layoutChanged();
     updateReveal();
@@ -174,7 +172,7 @@ void DockController::setPointerInside(bool inside) {
     else m_hideTimer.start();
 }
 
-void DockController::showTip(const QString &text, qreal x, qreal y) { emit tipRequested(text, x, y); }
+void DockController::showTip(const QString &text, qreal x, qreal y, const QString &detail) { emit tipRequested(text, x, y, detail); }
 void DockController::hideTip() { emit tipHidden(); }
 
 void DockController::grabKeyboard() {
@@ -196,6 +194,8 @@ void DockController::handleCommand(const QString &w) {
     else if (w == QLatin1String("hide")) { releaseKeyboard(); hideNow(); }
     else if (w == QLatin1String("toggle")) { if (m_revealed && effectiveAutohide()) { releaseKeyboard(); hideNow(); } else reveal(); }
     else if (w == QLatin1String("focus")) { if (m_kbd) releaseKeyboard(); else grabKeyboard(); }
+    else if (w == QLatin1String("menu")) { reveal(); const QRect r = m_layout.strip; openStripMenu(r.center().x(), r.center().y()); }
+    else if (w.startsWith(QLatin1String("activate "))) activateKey(w.mid(9).trimmed());
 }
 
 void DockController::reveal() { m_inside = true; updateReveal(); m_hideTimer.stop(); }
@@ -229,6 +229,7 @@ void DockController::perform(const DockAction &a) {
     case DockAction::Restore: m_engine->restore(a.windowId); break;
     case DockAction::Minimise: m_engine->minimise(a.windowId); break;
     case DockAction::CloseWindow: m_engine->close(a.windowId); break;
+    case DockAction::System: runSystemItem(a.item); break;
     case DockAction::CloseAll: {
         const int r = m_model.rowForKey(a.key);
         if (r >= 0) for (int id : m_model.items()[r].windows) m_engine->close(id);
@@ -266,7 +267,7 @@ void DockController::windowAction(const QString &id) {
     else if (verb == QLatin1String("window-close")) m_engine->close(win);
 }
 
-static QVariantList toVariant(const QVector<DockMenuRow> &rows) {
+QVariantList DockController::toVariant(const QVector<DockMenuRow> &rows) {
     QVariantList l;
     for (const DockMenuRow &r : rows) {
         QVariantMap m;
@@ -277,6 +278,7 @@ static QVariantList toVariant(const QVector<DockMenuRow> &rows) {
         m[QStringLiteral("danger")] = r.danger;
         m[QStringLiteral("minimised")] = r.minimised;
         m[QStringLiteral("current")] = r.current;
+        m[QStringLiteral("checkable")] = r.checkable;
         m[QStringLiteral("accessible")] = r.accessible.isEmpty() ? r.text : r.accessible;
         m[QStringLiteral("children")] = toVariant(r.children);
         // Enter or a click on this row opens its submenu (the window rows of an app with several windows run: they focus it)
@@ -356,6 +358,7 @@ void DockController::invokeRow(const DockMenuRow &r, int row) {
         m_settings.setPinned(m_model.pinnedWith(it->desktopId));
     } else if (r.id == QLatin1String("unpin") && it) {
         m_settings.setPinned(m_model.pinnedWithout(it->desktopId));
+    } else if (invokeZoneRow(r, row)) {
     } else if (r.id.startsWith(QLatin1String("window-"))) {
         windowAction(r.id);
     } else if (r.id == QLatin1String("minimise-all") && it) {
@@ -373,69 +376,4 @@ void DockController::invokeRow(const DockMenuRow &r, int row) {
 void DockController::movePinned(int from, int to) {
     const QStringList l = m_model.pinnedAfterMove(from, to);
     if (l != m_model.pinnedList()) m_settings.setPinned(l);
-}
-
-// ---------------------------------------------------------------------------------------------------- taskbar
-
-void DockController::taskbarStart() {
-    m_spawn(qEnvironmentVariable("TAOS_LAUNCHER_CMD", QStringLiteral("taos-launcher")), {QStringLiteral("toggle")});
-}
-
-void DockController::taskbarActivate(int id) {
-    const int p = m_taskbar.positionOf(id);
-    if (p < 0) return;
-    const TaskbarButton &b = m_taskbar.buttons()[p];
-    if (b.minimised) m_engine->restore(id);
-    else if (b.focused) m_engine->minimise(id);
-    else m_engine->focus(id);
-}
-
-static DockMenuRow windowRow(const QString &id, const QString &text, int win, bool danger = false) {
-    DockMenuRow r;
-    r.id = id;
-    r.text = text;
-    r.windowId = win;
-    r.danger = danger;
-    return r;
-}
-
-void DockController::taskbarMenu(int id, qreal x, qreal y) {
-    const int p = m_taskbar.positionOf(id);
-    if (p < 0) return;
-    // The same window controls as the dock's menu (one builder), after a Show for a window that is up.
-    showMenu([this, id] {
-        QVector<DockMenuRow> rows;
-        const int p = m_taskbar.positionOf(id);
-        if (p >= 0 && !m_taskbar.buttons()[p].minimised) {
-            rows << windowRow(QStringLiteral("window:%1").arg(id), tr("Show"), id);
-            DockMenuRow sep;
-            sep.kind = DockMenuRow::Separator;
-            rows << sep;
-        }
-        return rows + m_model.windowControlRows(id);
-    }, x, y, -1);
-}
-
-void DockController::taskbarOverflowMenu(int first, int visible, qreal x, qreal y) {
-    m_menu.clear();
-    const auto &bs = m_taskbar.buttons();
-    for (int i = 0; i < bs.size(); ++i) {
-        if (i >= first && i < first + visible) continue;
-        DockMenuRow r = windowRow(QStringLiteral("window:%1").arg(bs[i].id), bs[i].title, bs[i].id);
-        r.minimised = bs[i].minimised;
-        m_menu << r;
-    }
-    if (m_menu.isEmpty()) return;
-    m_menuBuild = nullptr;
-    m_menuRow = -1;
-    m_menuRows = toVariant(m_menu);
-    m_menuOpen = true;
-    emit menuRowsChanged();
-    emit menuRequested(x, y, -1);
-}
-
-QVariantMap DockController::taskbarLayout(int available, int minW, int maxW, int gap, int moreW) const {
-    const TaskbarLayout::Result r = TaskbarLayout::compute(available, m_taskbar.rowCount(), m_taskbar.focusedPosition(), minW, maxW, gap, moreW);
-    return {{QStringLiteral("buttonWidth"), r.buttonWidth}, {QStringLiteral("first"), r.first},
-            {QStringLiteral("visible"), r.visible}, {QStringLiteral("hidden"), r.hidden}};
 }

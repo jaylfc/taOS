@@ -47,8 +47,17 @@ Domains: `client.notifications()`, `.decisions()`, `.files()`, `.models()`,
 updates are in `taos_client::events` (`os_events`, `event_stream`, the
 generic `Client::sse`, and `PollWhileVisible`).
 
+The chat socket follows the controller's scheme: an `http` controller gets
+`ws://`, and an `https` controller gets `wss://` over rustls with the
+`webpki-roots` trust store, the same one the REST calls use. A bad certificate
+(wrong CA, wrong name) is a fatal `Protocol` error with no fallback or
+downgrade to `ws://`, and there is no private-CA support yet.
+
 ### Sessions
 
+* The sign-in form (`Taos.Apps` `SignInForm`, and Activity's own `SignIn`) holds nothing of the last person: the
+  password leaves the field as it is sent, and both fields are empty after a sign-in, when the session ends for any
+  reason, and when the form is put away. A new form that takes a password does the same.
 * Sign-in is the web UI's cookie path: `POST /auth/login` (JSON) sets
   `taos_session` and `csrf_token`. The client keeps them in a private jar and
   copies `csrf_token` into `X-CSRF-Token` on every POST, PUT, PATCH and
@@ -77,7 +86,8 @@ generic `Client::sse`, and `PollWhileVisible`).
 
 One `Error` enum. A 401 anywhere is `Error::Unauthenticated` (`is_unauthenticated()`),
 so a UI can drop to the lock screen. 403 is `Forbidden { csrf }`, then
-`NotFound`, `Conflict`, `RateLimited { retry_after }`, `Validation { fields }`
+`NotFound`, `Conflict { details }` (the body's other keys, such as which field was taken and free values for it;
+Qt reads them with `Error::fields()`), `RateLimited { retry_after }`, `Validation { fields }`
 (422), `BadRequest`, `Http { status }` (other 4xx, for example 410), `Server`
 (5xx), `Transport`, and `Decode { path, body }` with a truncated body. The
 controller mixes `{"detail": ...}` and `{"error": ...}` (and OpenAI-shaped
@@ -145,6 +155,36 @@ TAOS_URL=http://127.0.0.1:6969 TAOS_USER=alex TAOS_PASS=... cargo run --example 
 controller source (`tinyagentos/routes/*.py`), including the places where the
 source and the port specs disagree.
 
+## Messages: history and the reader's place across a reload
+
+A reload (reconnect or refresh) fetches the newest page of 50. Every reconnect
+reloads the open conversation, also an empty one and one whose first page was
+still on its way (the unread count is then asked again, so the "New" line counts
+what was missed).
+
+What reaches the conversation while a page is on its way is newer than the page
+and is applied on top of it (`apps/messages/chathistory.cpp`): live messages,
+own sends that were confirmed, edits, state changes, deletions, reactions and
+the text streamed so far.
+
+Older pages already shown are kept only when the newest page's oldest message is
+on screen and did not arrive after the socket dropped; otherwise the history
+restarts from the page. One case can still leave a gap: messages are lost
+without the client noticing that the socket was down, and the one message that
+did reach the screen afterwards turns out to be exactly the oldest of the newest
+page (for example one gets through and exactly 49 more are lost). The lost ones
+then stay missing until the conversation is opened again.
+
+A kept history is updated row by row (`messagemerge.cpp`), not by resetting the
+model, so the view stays on the message being read, or at the end if the reader
+was there. Kept older rows are not refetched: edits and deletions made while
+offline show there only after the conversation is opened again.
+
+The view follows the newest message after a load until row heights stop
+changing (`Conversation.qml`). Its own scrolling never counts as the reader
+leaving the end. Covered by `apps_tst_history`, `apps_tst_inflight` and
+`apps_tst_scroll`.
+
 ## Controller behaviours the typed API accounts for
 
 * `GET /api/notifications` returns every pinned grant row plus at most 20
@@ -207,6 +247,12 @@ core, so its built RUNPATH is short), the script falls back to `patchelf --set-r
 `kwin-component` jobs install it); without it the script fails loudly rather than leaving a file pointing into a build
 directory.
 
+The bundle also carries, or the installer requires, every library those files need: `libtaosqt` and the libraries
+Debian 13 has no package for (today `libzim.so.8` and its ICU) are in `/opt/taos/apps/lib`, with licence texts in
+`/opt/taos/apps/licenses`; the rest come from the packages `taos-desktop-session` depends on. CI fails the bundle
+otherwise (see `ci/README.md`, "Libraries in the bundle"). Plugin package programs get the absolute RUNPATH
+`/opt/taos/qt/lib`, because a package is copied again for each person who installs it.
+
 ## taOS Setup (the first-run wizard)
 
 `native/apps/setup/` is the taOS Setup app: the first-run wizard a person (or an
@@ -235,6 +281,11 @@ registers the machine as a worker (`POST /api/cluster/workers`, HMAC). A
 restart resumes the pending pairing: `/api/setup/first-run` reports it and the
 wizard returns to the join page. `taos-setup --tui` walks the same steps.
 
+**Passwords are held only until handed over.** The wizard's account step, Settings > Network and the bar's network
+menu empty a password field as soon as it is sent, and also on Cancel, Escape, Back, leaving the page, hiding or
+closing. After a failure the person types it again. A new password field follows the same rule and gets a test
+(`tst_account`, `tst_networkpage`, `test_netmenu`).
+
 ### taOStask (`native/apps/taostask`, `taos-task`, `my.taos.task`)
 
 Native live monitor and controller for graphics card work, queues, priorities,
@@ -245,8 +296,48 @@ and `TaskEngine` over `/api/gpu/devices`, `/api/gpu/jobs`, `/api/gpu/stream`
 `/api/gpu/placement`, and `/api/gpu/queue/config`. All lanes, engines, labels,
 and defaults come strictly from the controller API. The shared
 `PlacementEditor` lives in `Taos.Apps 1.0` (`native/apps/common/qml/Taos/Apps/PlacementEditor.qml`)
-for reuse across apps. Run `taos-task --sample` (or `--sample=cpu|amd|mixed|swap`)
+for reuse across apps, as is the shared smooth `TaosScrollBar` (themed handle,
+eased fade that honours reduced motion) for any list or flickable. Run `taos-task --sample` (or `--sample=cpu|amd|mixed|swap`)
 to replay bundled sample scenarios without a controller.
+
+### Projects tabs
+
+In `native/apps/projects`, with one folder per tab. A project has tabs: a row under the project's name on a desktop (what does not fit goes into **More**), a row of pills
+that scrolls sideways on a phone. **Board** is always there and first, unless **Overview** is ready. A tab shows only
+once its `TabInfo.ready` is true; today none is, so the app shows Board alone.
+
+- Keys: `Ctrl+PageUp` / `Ctrl+PageDown` move between tabs, `Ctrl+1` to `Ctrl+9` pick one, Left and Right move along the row.
+- Flags: `--tab <id>`, `--file <path>` (opens Files), `--members` (the Members dialog). With `--card` or `--view` the
+  default is Board. An unknown or unready tab opens the default tab and logs one line. A second launch forwards the
+  same flags to the running window. The tab last chosen is remembered per project (`tabs.ini` beside the board cache).
+- **One folder per tab.** `projects/<tab>/` holds `TabInfo.qml`, `<Tab>Tab.qml`, `tab.cmake`, `README.md`, and later
+  `src/` (the engine) and `tests/` (`tst_projects_<tab>.cpp`, `fake_<name>.py`). `tab.cmake` appends to `PROJECTS_QML`
+  and `PROJECTS_TAB_SOURCES` and calls `taos_projects_tab_test(<tab> tests/...)`, which builds `tst_projects_<tab>`
+  (`apps_tst_projects_<tab>`). A card that builds a tab edits nothing outside its folder.
+- A page is loaded the first time it is shown and gets `context` (`ProjectContext`: `projectId`, `slug`, `name`,
+  `description`, `status`, `createdAt`, `leadMemberId`, `elementId` and `elementSlug` (both empty until elements
+  exist), `state`, `errorText`, `refresh()`), `board`, `narrow`, `mid`, `active` and `startupArgs`. A page may
+  declare `signal tabRequested(string id)` to move to another tab.
+- `active` is true only while the page is really on screen: signed in, its tab chosen and, on a phone, the bottom
+  bar not on **Search** or **My work**. Do no work while it is false. A page can be created with it false. From
+  Search, the bottom bar's **Board** returns to the tab that was left; pressed again it goes to the board.
+- Sign-out, or a session that ends by itself, forgets the project: the board engine, `ProjectContext`, the Members
+  panel and the disk cache are emptied and every tab page is destroyed. A page's engine therefore belongs to the
+  page (created by it, gone with it); never keep a person's data in a singleton.
+- A tab has to allow for two things. A session that ends by itself (a 401) destroys its page even when the desktop
+  signs the same person in again a moment later, so a page with text being written saves its own draft as it is typed
+  (kept per person, gone at sign-out) or accepts the loss. And `active` does not look at the window: it stays true
+  while the window is minimised or behind another one, so a page that polls or plays something also checks
+  `Window.visibility` and, if it matters, `Window.active`.
+- The board engine counts every change to a card (`m_cardRev`). A read, of one card or of the whole board, that was
+  asked before the latest change does not replace the card: it keeps what is on screen and is read again. Anything new
+  that writes to the engine's cards bumps the count.
+- `create/` holds the new project form (`create/README.md`). It is included like a tab folder but is not a tab. "New
+  project" (sidebar, a phone's project list, the screen with no project), `Ctrl+Shift+N` and `--new-project` open
+  it; `POST /api/projects` (a person's session only) creates, and the new project opens on its board.
+- The fake controller loads every `<tab>/tests/fake_*.py` (module names unique across tabs); see the top of
+  `tests/fake_projects_controller.py`. `tests/shots.sh <build> <out> tab <id>` takes that tab's screenshots
+  (desktop, 3840x1200, mid and phone, dark and light; `THEMES="parallax workbench"` repeats them per theme).
 
 ### Projects > Members (`native/apps/projects`, `MembersPanel.qml`)
 
@@ -270,13 +361,14 @@ cards chosen) and a memory limit under Advanced. Cards, names and live memory us
 the `/api/gpu/stream` `devices` frames while the page shows); stored choices from `/api/gpu/placement`. A change is
 applied with `PUT`/`DELETE /api/gpu/placement/{kind}/{id}`. Apps in this computer's app groups are listed from
 `taos-appgroups groups|list|placement get --json` and set per app with `taos-appgroups placement set <app-id>
-[--gpu auto | --gpu <pci> ...] --memory none|<n>MiB --json` (reset: `placement clear <app-id> --json`); see
+[--gpu auto | --gpu <pci> ...] --memory default|none|<n>MiB --json` (reset: `placement clear <app-id> --json`); see
 `native/shell/appgroups/README.md`. The controller names a card by uuid and the CLI takes a PCI address: they are
 matched through the `cards` list `placement get --json` returns (uuid from this computer's NVIDIA driver). The
 card list itself is the controller's, which is right only when the controller is this computer; a card this
 computer cannot hand to an app shows "Not available to apps on this computer" and is never guessed. "Any card" for
 such an app is the CLI's automatic card (the one with the most graphics memory), and its memory limit is its app
-group's (a group holds the largest limit of its apps). An app without the `gpu-compute` grant gets the memory limit
+group's (a group holds the largest limit of its apps; with no setting the page shows the app's or the group's default,
+8 GB in a new group, and only switching the limit off sends `none`). An app without the `gpu-compute` grant gets the memory limit
 only. The page asks first, says what the change does, and never restarts anything (it passes on the CLI's
 `restart_needed`). A memory limit is offered for models and apps in app groups only (the controller applies a
 model's cap; an engine's or app's is not applied yet). Graphics memory budget and Combine memory are shown but not
@@ -285,6 +377,25 @@ for one app in an app group, and `appgroup:<group>`, which opens the group's app
 its apps). Engine: `src/gpupage.*` and `src/gpupagegroups.cpp`; rules: `src/gpuplacement.*` and
 `src/gpugroupapp.*`; tests: `tests/tst_gpuplacementpage.cpp` (`ctest -R gpuplacementpage`, with a fake
 taos-appgroups that answers only the real CLI's forms); screenshots: `gpu_shots <outdir>`.
+
+## Shared app kit (`native/apps/common`, QML module `Taos.Apps`)
+
+Every first-party app draws from the same parts, so a fix here reaches all of them.
+
+* **Icons** are `Glyph { name: "..." }`. The names are the keys of `paths` in
+  `Glyph.qml`. A name that is not there draws nothing and logs a warning, and
+  `apps_tst_glyphs` fails for any name an app's QML or C++ asks for that does not
+  exist. Add the path (24 unit grid, stroke only) in the same change that first
+  uses it. A glyph stays in the middle of its item when a control stretches it.
+* **Touch targets.** In a compact window (narrower than `Look.compactWidth`,
+  720 px) the small controls answer to a tap anywhere in at least `Look.minHit`
+  (44 px) around their middle, and look the same. A new small control gets this
+  with one line inside it, `TouchTarget {}`. Stacked rows
+  cannot borrow space from each other, so `SidebarItem` grows to 44 px there and
+  keeps its 34 px pill. Test it with a real click just outside the visible edge
+  (`apps_tst_kit`).
+* **Empty and error states** are `EmptyState`; it centres in whatever width its
+  layout gives it.
 
 ### Settings > Notifications (`native/apps/settings`, section `notifications`)
 

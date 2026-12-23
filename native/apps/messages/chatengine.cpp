@@ -153,7 +153,7 @@ void ChatEngine::fetchUnread()
         // a conversation opened before the counts were known: they place its "New" divider
         if (m_awaitUnread) {
             m_awaitUnread = false;
-            m_unreadAtOpen = u.value(m_selected);
+            m_unreadAtOpen = std::max(m_unreadAtOpen, u.value(m_selected));
             fetchMessages();
         }
         // the open conversation is being read: it stays at zero
@@ -214,13 +214,14 @@ void ChatEngine::openStream()
         joinSelected();
         fetchChannels();
         fetchUnread();
-        if (!m_selected.isEmpty() && m_messageModel.count() > 0)
-            reloadMessages();
+        resync();
     });
     connect(m_stream, &Taos::EventStream::stateChanged, this, [this] {
         const bool live = m_stream && m_stream->state() == Taos::EventStream::Live;
         if (live != m_live) {
             m_live = live;
+            if (!live)
+                markGap();
             Q_EMIT liveChanged();
         }
     });
@@ -438,9 +439,11 @@ void ChatEngine::openChannel(const QString &id)
     m_selected = id;
     ++m_openSeq;
     m_unreadAtOpen = m_unread.value(id);
+    m_pageShown = false;
     m_messageModel.clear();
     m_typing.clear();
     m_hasOlder = false;
+    m_loadingOlder = false; // the reply for the conversation left behind is dropped
     m_messagesError.clear();
     m_watchAgent.clear();
     updateTyping();
@@ -455,82 +458,6 @@ void ChatEngine::openChannel(const QString &id)
     else
         fetchMessages();
     rebuildChannels();
-}
-
-void ChatEngine::fetchMessages()
-{
-    const int seq = m_openSeq;
-    const QString id = m_selected;
-    m_messagesLoading = true;
-    m_messagesError.clear();
-    Q_EMIT messagesStateChanged();
-    client()->call(u"chat.messages"_s, {{u"channel_id"_s, id}, {u"limit"_s, 50}})
-        ->then(this, [this, seq, id](const Taos::Result &r) {
-            if (seq != m_openSeq)
-                return;
-            m_messagesLoading = false;
-            if (!r.ok()) {
-                m_messagesError = r.error.userMessage();
-                Q_EMIT messagesStateChanged();
-                return;
-            }
-            const QJsonArray arr = r.value.toArray();
-            QList<Msg> msgs;
-            for (const QJsonValue &v : arr)
-                msgs.append(MessageModel::fromJson(v.toObject(), m_userId));
-            // keep optimistic rows that are still in flight
-            QList<Msg> locals;
-            for (const Msg &m : m_messageModel.msgs())
-                if (!m.localId.isEmpty())
-                    locals.append(m);
-            m_messageModel.setAll(msgs, m_unreadAtOpen);
-            for (const Msg &l : std::as_const(locals))
-                m_messageModel.add(l);
-            m_unreadAtOpen = 0;
-            m_hasOlder = arr.size() >= 50;
-            Q_EMIT messagesStateChanged();
-            Q_EMIT conversationLoaded();
-            markRead();
-        });
-}
-
-void ChatEngine::reloadMessages()
-{
-    if (m_selected.isEmpty())
-        return;
-    const int seq = ++m_openSeq;
-    Q_UNUSED(seq)
-    m_unreadAtOpen = 0;
-    fetchMessages();
-}
-
-void ChatEngine::loadOlder()
-{
-    if (m_loadingOlder || !m_hasOlder || m_selected.isEmpty())
-        return;
-    const double before = m_messageModel.oldestServerTime();
-    if (before <= 0)
-        return;
-    m_loadingOlder = true;
-    Q_EMIT messagesStateChanged();
-    const int seq = m_openSeq;
-    client()->call(u"chat.messages"_s, {{u"channel_id"_s, m_selected}, {u"limit"_s, 50}, {u"before"_s, before}})
-        ->then(this, [this, seq](const Taos::Result &r) {
-            if (seq != m_openSeq)
-                return;
-            m_loadingOlder = false;
-            if (r.ok()) {
-                const QJsonArray arr = r.value.toArray();
-                QList<Msg> msgs;
-                for (const QJsonValue &v : arr)
-                    msgs.append(MessageModel::fromJson(v.toObject(), m_userId));
-                m_hasOlder = arr.size() >= 50;
-                const int before = m_messageModel.count();
-                m_messageModel.prepend(msgs);
-                Q_EMIT olderLoaded(m_messageModel.count() - before);
-            }
-            Q_EMIT messagesStateChanged();
-        });
 }
 
 void ChatEngine::refresh()
@@ -634,9 +561,12 @@ void ChatEngine::sendLocal(const QString &localId, const QString &text)
                 const QJsonObject sys = o.value(u"system_message"_s).toObject();
                 if (!sys.isEmpty())
                     m_messageModel.add(MessageModel::fromJson(sys, m_userId));
+                noteArrival(sys.value(u"id"_s).toString());
                 return;
             }
-            m_messageModel.replaceLocal(localId, MessageModel::fromJson(o.value(u"message"_s).toObject(), m_userId));
+            const Msg stored = MessageModel::fromJson(o.value(u"message"_s).toObject(), m_userId);
+            m_messageModel.replaceLocal(localId, stored);
+            noteArrival(stored.id);
             // the conversation list's preview
             fetchChannels();
         });
@@ -662,6 +592,7 @@ void ChatEngine::discard(const QString &localId)
 void ChatEngine::onFrame(const QJsonObject &f)
 {
     const QString type = f.value(u"type"_s).toString();
+    noteChange(f);
     if (type == u"message"_s) {
         const QString ch = f.value(u"channel_id"_s).toString();
         Msg m = MessageModel::fromJson(f, m_userId);
@@ -683,11 +614,13 @@ void ChatEngine::onFrame(const QJsonObject &f)
         }
         // our own optimistic row for the same text: the POST result will merge it, drop duplicates by id
         const int row = m_messageModel.add(m);
+        noteArrival(m.id);
         if (row >= 0) {
             Q_EMIT messageAppended(m.own);
             if (!m.own) {
                 Q_EMIT incomingMessage(agentDisplayName(m.authorId), m.content.left(300));
-                markRead();
+                if (m_pageShown) // else the page marks it, and a re-asked count still includes it
+                    markRead();
             }
         }
         // the waited-on agent's reply is activity (index.tsx:1257)

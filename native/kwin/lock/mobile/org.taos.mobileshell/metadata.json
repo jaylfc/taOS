@@ -1,0 +1,16 @@
+{
+    "KPackageStructure": "Plasma/Shell",
+    "KPlugin": {
+        "Authors": [
+            {
+                "Name": "taOS"
+            }
+        ],
+        "Description": "taOS phone lock screen for kscreenlocker. Carries only the lock screen; every other file of the shell comes from the stock Plasma Mobile shell package named in X-Plasma-FallbackPackage.",
+        "Id": "org.taos.mobileshell",
+        "License": "AGPL-3.0-or-later",
+        "Name": "taOS phone"
+    },
+    "X-Plasma-APIVersion": "2",
+    "X-Plasma-FallbackPackage": "org.kde.plasma.mobileshell"
+}

@@ -1,72 +1,80 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 import QtQuick
-import QtQuick.Effects
 import Taos.Dock
 
-// The dock strip. The surface is exactly the strip (plus magnification headroom when that is on); the strip
-// slides along its cross axis to hide. Shadow and blur come from the compositor (layer_effects). Colours come from Theme only.
+// The dock strip: four zones (System, Pinned, Open, Custom) on one surface, drawn as separate pills, one strip with
+// dividers, or one strip with gaps (Dock.zoneStyle; the theme decides unless the person did). The surface is exactly
+// the strip (plus magnification headroom when that is on); the strip slides along its cross axis to hide. All geometry
+// comes from the controller (Dock.zoneRects, Dock.itemSlots); colours come from Theme only.
 Item {
     id: root
     readonly property string fontFamily: Theme.fontStack
     readonly property bool dark: Theme.variant !== "light"
     readonly property bool hidden: Dock.autohide && !Dock.revealed
     readonly property bool cells: Theme.dockMode === "cells"
-    readonly property int cellsWidth: (Dock.model.count - Dock.model.separators + 1) * 52 + Dock.model.separators * 10   // +1: the apps cell
+    readonly property bool pills: Dock.zoneStyle === "pills" && !cells
 
     Accessible.role: Accessible.ToolBar
-    Accessible.name: "Dock"
+    Accessible.name: qsTr("Dock")
+    objectName: "dock"
 
-    // Pointer position along the strip (in the item flow's coordinates), for magnification.
+    // Pointer position along the strip (in the strip's coordinates), for magnification.
     property real ptrMain: -10000
     HoverHandler {
         id: hover
         onHoveredChanged: { Dock.setPointerInside(hovered); if (!hovered) root.ptrMain = -10000 }
         onPointChanged: {
             if (!hovered) return
-            var p = flow.mapFromItem(root, point.position.x, point.position.y)
+            var p = strip.mapFromItem(root, point.position.x, point.position.y)
             root.ptrMain = Dock.vertical ? p.y : p.x
         }
     }
 
-    // Keyboard (Super+D gives the dock the keyboard): arrows move, Enter activates, Menu opens the menu, Escape leaves.
+    // Keyboard (Super+D gives the dock the keyboard): arrows move through every item, across zones; Ctrl+arrows (or
+    // Page Up and Page Down) jump to the next zone; Home and End; Enter or Space activates; Menu (or Shift+F10) opens
+    // the item's menu, Ctrl+Menu (or Ctrl+Shift+F10) the dock's own menu; Escape leaves.
     property int focusIndex: -1
     focus: Dock.keyboardActive
-    function usable(i) { var it = items.itemAt(i); return it && !it.isSep }
-    function moveItems(d) {
-        var n = items.count
-        if (n === 0) return
-        var i = focusIndex
-        for (var k = 0; k < n; ++k) {
-            i = (i + d + n) % n
-            if (usable(i)) { focusIndex = i; return }
-        }
-    }
-    // focusIndex -2 is the apps cell at the start: Home, or Left past the first item, lands on it; Right leaves it
     function move(d) {
-        if (focusIndex === -2) { focusIndex = d > 0 ? -1 : 0; moveItems(d > 0 ? 1 : -1); return }
-        var prev = focusIndex
-        moveItems(d)
-        if (d < 0 && prev >= 0 && focusIndex > prev) focusIndex = -2
-        else if (d > 0 && prev >= 0 && focusIndex < prev) focusIndex = -2
+        var n = Dock.model.count
+        if (n === 0) return
+        focusIndex = focusIndex < 0 ? (d > 0 ? 0 : n - 1) : (focusIndex + d + n) % n
+    }
+    function jumpZone(d) {
+        var z = Dock.zoneRects
+        if (z.length === 0) return
+        var cur = 0
+        for (var i = 0; i < z.length; ++i) if (focusIndex >= z[i].first && focusIndex < z[i].first + z[i].count) cur = i
+        focusIndex = z[(cur + d + z.length) % z.length].first
+    }
+    function stripMenu() {
+        var c = strip.mapToItem(root, strip.width / 2, strip.height / 2)
+        Dock.hideTip()
+        Dock.openStripMenu(c.x, c.y)
     }
     Connections {
         target: Dock
         function onKeyboardActiveChanged() {
-            if (Dock.keyboardActive) { root.forceActiveFocus(); root.focusIndex = -1; root.move(1) }
+            if (Dock.keyboardActive) { root.forceActiveFocus(); root.focusIndex = 0 }
             else root.focusIndex = -1
         }
     }
-    Keys.onLeftPressed: if (!Dock.vertical) move(-1)
-    Keys.onRightPressed: if (!Dock.vertical) move(1)
-    Keys.onUpPressed: if (Dock.vertical) move(-1)
-    Keys.onDownPressed: if (Dock.vertical) move(1)
-    Keys.onTabPressed: move(1)
-    Keys.onBacktabPressed: move(-1)
     Keys.onPressed: (e) => {
-        if (e.key === Qt.Key_Home) { focusIndex = -2; e.accepted = true }
-        else if (e.key === Qt.Key_End) { focusIndex = 0; moveItems(-1); e.accepted = true }
-        else if (e.key === Qt.Key_Return || e.key === Qt.Key_Enter || e.key === Qt.Key_Space) { if (focusIndex >= 0 || focusIndex === -2) Dock.activate(focusIndex); e.accepted = true }
-        else if (e.key === Qt.Key_Menu) { var it = items.itemAt(focusIndex); if (it) it.openMenuHere(false); e.accepted = true }
+        var ctrl = e.modifiers & Qt.ControlModifier
+        var back = Dock.vertical ? Qt.Key_Up : Qt.Key_Left
+        var fwd = Dock.vertical ? Qt.Key_Down : Qt.Key_Right
+        if (e.key === back || e.key === fwd) { if (ctrl) jumpZone(e.key === fwd ? 1 : -1); else move(e.key === fwd ? 1 : -1); e.accepted = true }
+        else if (e.key === Qt.Key_PageDown || e.key === Qt.Key_PageUp) { jumpZone(e.key === Qt.Key_PageDown ? 1 : -1); e.accepted = true }
+        else if (e.key === Qt.Key_Tab) { move(1); e.accepted = true }
+        else if (e.key === Qt.Key_Backtab) { move(-1); e.accepted = true }
+        else if (e.key === Qt.Key_Home) { focusIndex = 0; e.accepted = true }
+        else if (e.key === Qt.Key_End) { focusIndex = Dock.model.count - 1; e.accepted = true }
+        else if (e.key === Qt.Key_Return || e.key === Qt.Key_Enter || e.key === Qt.Key_Space) { if (focusIndex >= 0) Dock.activate(focusIndex); e.accepted = true }
+        else if (e.key === Qt.Key_Menu || (e.key === Qt.Key_F10 && (e.modifiers & Qt.ShiftModifier))) {
+            if (ctrl) stripMenu()
+            else { var it = items.itemAt(focusIndex); if (it) it.openMenuHere(false) }
+            e.accepted = true
+        }
         else if (e.key === Qt.Key_Escape) { Dock.releaseKeyboard(); e.accepted = true }
     }
 
@@ -84,64 +92,48 @@ Item {
         }
         opacity: root.hidden && Theme.reduceMotion ? 0 : 1
 
-        // Glass: tint, veil, hairline (the bar menus' recipe; the compositor adds blur and shadow).
-        Rectangle {
-            id: tint
-            visible: !root.cells
+        // empty dock space and the gaps between zones: a right click opens the dock's own menu
+        MouseArea {
             anchors.fill: parent
-            radius: Math.round((Dock.radius) * Theme.radiusScale)
-            readonly property bool flatBottom: Dock.attached && Dock.position === "bottom"
-            readonly property bool flatLeft: Dock.attached && Dock.position === "left"
-            readonly property bool flatRight: Dock.attached && Dock.position === "right"
-            topLeftRadius: flatLeft ? 0 : Math.round((Dock.radius) * Theme.radiusScale)
-            bottomLeftRadius: flatLeft || flatBottom ? 0 : Math.round((Dock.radius) * Theme.radiusScale)
-            topRightRadius: flatRight ? 0 : Math.round((Dock.radius) * Theme.radiusScale)
-            bottomRightRadius: flatRight || flatBottom ? 0 : Math.round((Dock.radius) * Theme.radiusScale)
-            color: Theme.dockSurface === "solid" ? Theme.ground : Theme.dockSurface === "raised" ? Theme.surface
-                   : Qt.rgba(Theme.ground.r, Theme.ground.g, Theme.ground.b, root.dark ? 0.86 : 0.90)
-            border.width: Theme.borderWidth
-            border.color: Theme.dockSurface === "raised" ? Theme.bevelDark : Theme.glassStroke
+            acceptedButtons: Qt.RightButton
+            onClicked: (m) => { var c = mapToItem(root, m.x, m.y); Dock.hideTip(); Dock.openStripMenu(c.x, c.y) }
+            Accessible.ignored: true
         }
-        Rectangle {
-            visible: Theme.dockSurface === "translucent" && !root.cells
-            anchors.fill: parent
-            radius: Math.round((Dock.radius) * Theme.radiusScale)
-            gradient: Gradient {
-                GradientStop { position: 0.0; color: Theme.glassVeil }
-                GradientStop { position: 1.0; color: Qt.rgba(Theme.glassVeil.r, Theme.glassVeil.g, Theme.glassVeil.b, Theme.glassVeil.a * 0.22) }
+        // one strip (dividers, gaps)
+        DockGlass { visible: !root.pills && !root.cells; anchors.fill: parent }
+        // one pill per zone
+        Repeater {
+            model: root.pills ? Dock.zoneRects : []
+            delegate: DockGlass {
+                required property var modelData
+                objectName: "dock-zone:" + modelData.zone
+                x: modelData.x; y: modelData.y; width: modelData.width; height: modelData.height
+            }
+        }
+        // dividers: a hairline across the strip between two zones
+        Repeater {
+            model: Dock.zoneStyle === "dividers" && !root.cells ? Dock.dividers : []
+            delegate: Rectangle {
+                required property var modelData
+                readonly property real len: Dock.iconSize * 0.6
+                x: Dock.vertical ? (strip.width - len) / 2 : modelData
+                y: Dock.vertical ? modelData : (strip.height - len) / 2
+                width: Dock.vertical ? len : 1
+                height: Dock.vertical ? 1 : len
+                color: Theme.hairline
             }
         }
 
-        Flow {
-            id: flow
+        Item {
+            id: itemsLayer
             z: 1
-            flow: Dock.vertical ? Flow.TopToBottom : Flow.LeftToRight
-            x: Dock.vertical ? 0 : (root.cells ? Math.max(0, (parent.width - root.cellsWidth) / 2) : Dock.padding)
-            y: Dock.vertical ? Dock.padding : 0
-            width: Dock.vertical ? parent.width : (root.cells ? root.cellsWidth + 2 : parent.width - 2 * Dock.padding)
-            height: Dock.vertical ? parent.height - 2 * Dock.padding : parent.height
-            // the apps cell: always the first slot, in the dock and in cells; it is not in the model, so pinning and drag never see it
-            DockItem {
-                id: appsCell
-                host: root
-                flowItem: flow
-                index: -2
-                kind: "apps"
-                name: qsTr("Apps")
-                icon: ""
-                running: false; focused: false; launching: false; pinned: false
-                accessibleText: qsTr("Apps: open the app menu")
-                tooltip: qsTr("Apps")
-                minimisedCount: 0
-                location: ""
-                showLocationMark: false
-            }
+            anchors.fill: parent
             Repeater {
                 id: items
                 model: Dock.model
                 delegate: DockItem {
                     host: root
-                    flowItem: flow
+                    flowItem: itemsLayer
                 }
             }
         }

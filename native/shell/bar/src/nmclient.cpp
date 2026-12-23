@@ -30,70 +30,6 @@ QString q(const QString &ssid) { return QStringLiteral("“") + ssid + QStringLi
 bool authReason(uint r) { return r >= 7 && r <= 11; }
 }  // namespace
 
-// ---- model ---------------------------------------------------------------
-
-QString WifiModel::strengthWord(int s) {
-    if (s >= 67) return tr("strong");
-    if (s >= 34) return tr("fair");
-    return tr("weak");
-}
-
-QString WifiModel::describe(const WifiEntry &e) {
-    QStringList p;
-    p << e.ssid;
-    if (e.active) p << tr("connected");
-    else if (e.connecting) p << tr("connecting");
-    else if (e.known) p << tr("saved");
-    p << tr("signal %1").arg(strengthWord(e.strength));
-    if (e.secured) p << tr("secured");
-    if (!e.supported) p << tr("needs a work or school sign-in, not supported here");
-    return p.join(QStringLiteral(", "));
-}
-
-QHash<int, QByteArray> WifiModel::roleNames() const {
-    return {{SsidRole, "ssid"}, {StrengthRole, "strength"}, {SecuredRole, "secured"}, {ActiveRole, "active"},
-            {KnownRole, "known"}, {ConnectingRole, "connecting"}, {SupportedRole, "supported"},
-            {DescriptionRole, "description"}};
-}
-
-QVariant WifiModel::data(const QModelIndex &i, int role) const {
-    if (!i.isValid() || i.row() < 0 || i.row() >= m_rows.size()) return {};
-    const WifiEntry &e = m_rows.at(i.row());
-    switch (role) {
-    case SsidRole: case Qt::DisplayRole: return e.ssid;
-    case StrengthRole: return e.strength;
-    case SecuredRole: return e.secured;
-    case ActiveRole: return e.active;
-    case KnownRole: return e.known;
-    case ConnectingRole: return e.connecting;
-    case SupportedRole: return e.supported;
-    case DescriptionRole: return describe(e);
-    }
-    return {};
-}
-
-void WifiModel::setRows(const QList<WifiEntry> &rows) {
-    bool same = rows.size() == m_rows.size();
-    for (int i = 0; same && i < rows.size(); ++i) same = rows.at(i).ssid == m_rows.at(i).ssid;
-    if (!same) {
-        beginResetModel();
-        m_rows = rows;
-        endResetModel();
-        return;
-    }
-    // Same networks in the same order: update in place so focus and hover survive.
-    for (int i = 0; i < rows.size(); ++i) {
-        const WifiEntry &a = m_rows.at(i), &b = rows.at(i);
-        if (a.strength != b.strength || a.secured != b.secured || a.active != b.active || a.known != b.known
-            || a.connecting != b.connecting || a.supported != b.supported) {
-            m_rows[i] = b;
-            emit dataChanged(index(i), index(i));
-        } else {
-            m_rows[i].apPath = b.apPath;
-        }
-    }
-}
-
 // ---- client --------------------------------------------------------------
 
 NmClient::NmClient(const QDBusConnection &bus, QObject *parent)
@@ -333,7 +269,7 @@ void NmClient::fail(QString ssid, uint reason) {
     if (!conn.isEmpty() && (reprompt || m_attemptCreated))
         call(m_bus, m_service, conn, QString::fromLatin1(kConn), QStringLiteral("Delete"), {}, this, [this](const QDBusMessage &) { loadKnown(); });
     m_attemptSsid.clear(); m_attemptConn.clear(); m_attemptCreated = false;
-    setError(text);
+    setError(text, ssid);
     if (reprompt) {
         m_passwordSsid = ssid;
         m_passwordRetry = true;
@@ -341,14 +277,16 @@ void NmClient::fail(QString ssid, uint reason) {
     }
 }
 
-void NmClient::setError(const QString &t) {
+void NmClient::setError(const QString &t, const QString &ssid) {
     m_error = t;
+    m_errorSsid = ssid;
     emit errorChanged();
     if (!t.isEmpty()) announce(t);
     scheduleRebuild();
 }
 
 void NmClient::clearError() {
+    m_errorSsid.clear();
     if (m_error.isEmpty()) return;
     m_error.clear();
     emit errorChanged();
@@ -427,6 +365,7 @@ void NmClient::rebuild() {
         return a.ssid.compare(b.ssid, Qt::CaseInsensitive) < 0;
     });
     m_model.setRows(rows);
+    if (!m_errorSsid.isEmpty() && act == m_errorSsid) clearError();  // NetworkManager joined it after all
     emit changed();
 }
 
@@ -468,7 +407,7 @@ void NmClient::connectTo(const QString &ssid) {
         if (e.active || e.connecting) return;
         clearError();
         if (!e.supported) {
-            setError(tr("%1 needs a work or school sign-in, which this menu cannot do yet.").arg(q(ssid)));
+            setError(tr("%1 needs a work or school sign-in, which this menu cannot do yet.").arg(q(ssid)), ssid);
             return;
         }
         if (e.known) {
@@ -480,7 +419,7 @@ void NmClient::connectTo(const QString &ssid) {
                  {QVariant::fromValue(QDBusObjectPath(m_attemptConn)), QVariant::fromValue(QDBusObjectPath(m_wifiDev)),
                   QVariant::fromValue(QDBusObjectPath(e.apPath))},
                  this, [this, ssid](const QDBusMessage &r) {
-                     if (isError(r)) { m_attemptSsid.clear(); setError(tr("Could not connect to %1.").arg(q(ssid))); }
+                     if (isError(r)) { m_attemptSsid.clear(); setError(tr("Could not connect to %1.").arg(q(ssid)), ssid); }
                      scheduleRebuild();
                  });
             scheduleRebuild();
@@ -558,9 +497,9 @@ void NmClient::addAndActivate(const QString &ssid, const QString &password, bool
                  m_attemptSsid.clear();
                  m_attemptCreated = false;
                  if (r.errorName().contains(QLatin1String("PermissionDenied")) || r.errorName().contains(QLatin1String("AccessDenied")))
-                     setError(tr("This account is not allowed to join Wi-Fi networks on this computer."));
+                     setError(tr("This account is not allowed to join Wi-Fi networks on this computer."), ssid);
                  else
-                     setError(tr("Could not connect to %1.").arg(q(ssid)));
+                     setError(tr("Could not connect to %1.").arg(q(ssid)), ssid);
                  return;
              }
              m_attemptConn = toPaths(r.arguments().value(0)).value(0);

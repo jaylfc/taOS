@@ -98,6 +98,7 @@ void BoardEngine::setWindowActive(bool on)
 
 void BoardEngine::start()
 {
+    setState(u"loading"_s);   // "signedout" is left from the last person
     m_clock.start();
     m_retry.start();
     if (client())
@@ -142,11 +143,42 @@ void BoardEngine::loadProjectCache()
     fetchProjects();
 }
 
+// The session is over, by sign-out or by a 401: nothing of this person stays, in memory or on the disk.
 void BoardEngine::stop()
 {
     m_clock.stop();
     m_retry.stop();
     closeStream();
+    ++m_session;
+    ++m_gen;
+    ++m_loadSeq;
+    ++m_detailSeq;
+    BoardCache::clear();
+    m_cards.clear();
+    m_pending.clear();
+    m_cardRev.clear();
+    m_ownTouch.clear();
+    m_projects.setRows({});
+    for (QString *s : {&m_projectId, &m_lastProject, &m_selected, &m_userId, &m_wantProject, &m_wantCard, &m_editing, &m_actionError, &m_error})
+        s->clear();
+    for (QVariantList *l : {&m_comments, &m_checklist, &m_activity, &m_ancestry})
+        l->clear();
+    m_flags.clear();
+    m_filters = {};
+    m_mine = m_loading = m_loaded = m_stale = false;
+    m_detailLoading = m_changedAway = 0;
+    m_doneLimit = 50;
+    m_cacheTime = 0;
+    setState(u"loading"_s);
+    rebuild();
+    Q_EMIT projectChanged();
+    Q_EMIT selectedChanged();
+    Q_EMIT detailChanged();
+    Q_EMIT filtersChanged();
+    Q_EMIT userChanged();
+    Q_EMIT editingChanged();
+    Q_EMIT actionErrorChanged();
+    Q_EMIT changedAwayChanged();
 }
 
 void BoardEngine::closeStream()
@@ -163,8 +195,8 @@ void BoardEngine::closeStream()
 
 void BoardEngine::fetchUser()
 {
-    client()->call(u"auth.me"_s)->then(this, [this](const Taos::Result &r) {
-        if (!r.ok())
+    client()->call(u"auth.me"_s)->then(this, [this, session = m_session](const Taos::Result &r) {
+        if (session != m_session || !r.ok())
             return;
         const QString id = r.value.toObject().value(u"id"_s).toString();
         if (id != m_userId) {
@@ -189,7 +221,9 @@ QString BoardEngine::selectedProjectName() const
 
 void BoardEngine::fetchProjects()
 {
-    Taos::Projects(client()).list(u"active"_s)->then(this, [this](const Taos::Result &r) {
+    Taos::Projects(client()).list(u"active"_s)->then(this, [this, session = m_session](const Taos::Result &r) {
+        if (session != m_session)
+            return;
         if (!r.ok()) {
             if (m_projectId.isEmpty())
                 failFetch(r.error);
@@ -236,11 +270,13 @@ void BoardEngine::fetchCounts()
         }
         return true;
     };
-    Taos::Projects(client()).aggregate(u"open"_s)->then(this, [this, apply](const Taos::Result &r) {
+    Taos::Projects(client()).aggregate(u"open"_s)->then(this, [this, apply, session = m_session](const Taos::Result &r) {
         auto ready = std::make_shared<QHash<QString, int>>();
-        if (!apply(u"open"_s, r, ready.get()))
+        if (session != m_session || !apply(u"open"_s, r, ready.get()))
             return;
-        Taos::Projects(client()).aggregate(u"claimed"_s)->then(this, [this, apply, ready](const Taos::Result &r2) {
+        Taos::Projects(client()).aggregate(u"claimed"_s)->then(this, [this, apply, ready, session](const Taos::Result &r2) {
+            if (session != m_session)
+                return;
             QHash<QString, int> prog;
             if (apply(u"claimed"_s, r2, &prog))
                 for (const ProjectModel::Row &row : m_projects.rows())
@@ -250,13 +286,20 @@ void BoardEngine::fetchCounts()
     });
 }
 
-void BoardEngine::selectProject(const QString &id)
+void BoardEngine::selectProject(const QString &wanted)
 {
+    // "" is leaving My work: back to the project that was open before it, or the first one of the list
+    const QString id = !wanted.isEmpty() ? wanted
+                       : !m_lastProject.isEmpty() ? m_lastProject
+                       : m_projects.rows().isEmpty() ? QString() : m_projects.rows().first().id;
+    if (id.isEmpty())
+        return;
     if (id == m_projectId && (!m_cards.isEmpty() || m_loading))
         return;
     closeStream();
     m_cards.clear();
     m_pending.clear();
+    m_cardRev.clear(); // the reads they stood for are dropped by m_gen
     m_selected.clear();
     m_comments.clear();
     m_checklist.clear();
@@ -274,8 +317,10 @@ void BoardEngine::selectProject(const QString &id)
     m_loaded = false;
     m_mine = id == u"__mine__"_s;
     m_projectId = id;
-    if (!m_mine)
+    if (!m_mine) {
+        m_lastProject = id;
         BoardCache::write(u"_last"_s, QJsonArray{QJsonObject{{u"id"_s, id}}}, nowSecs());
+    }
     ++m_loadSeq;
     Q_EMIT projectChanged();
     Q_EMIT selectedChanged();
@@ -319,14 +364,15 @@ void BoardEngine::fetchBoard(bool reconnect)
         m_loading = true;
         Q_EMIT stateChanged();
     }
-    Taos::Projects(client()).tasks(pid)->then(this, [this, seq, pid, reconnect](const Taos::Result &r) {
+    const auto asked = m_cardRev;
+    Taos::Projects(client()).tasks(pid)->then(this, [this, seq, pid, reconnect, asked](const Taos::Result &r) {
         if (seq != m_loadSeq || pid != m_projectId)
             return;
         if (!r.ok()) {
             failFetch(r.error);
             return;
         }
-        applyFetched(r.value.toArray(), reconnect);
+        applyFetched(r.value.toArray(), reconnect, asked);
     });
 }
 
@@ -334,6 +380,7 @@ void BoardEngine::fetchMine()
 {
     const int seq = ++m_loadSeq;
     auto rows = std::make_shared<QJsonArray>();
+    const auto asked = m_cardRev; // as it was before the first of the two reads
     auto collect = [this](const Taos::Result &r, QJsonArray *into) {
         if (!r.ok())
             return false;
@@ -345,39 +392,59 @@ void BoardEngine::fetchMine()
             }
         return true;
     };
-    Taos::Projects(client()).aggregate(u"open"_s)->then(this, [this, seq, rows, collect](const Taos::Result &r) {
+    Taos::Projects(client()).aggregate(u"open"_s)->then(this, [this, seq, rows, collect, asked](const Taos::Result &r) {
         if (!collect(r, rows.get())) {
             const Taos::Error e = r.error;
             if (seq == m_loadSeq)
                 failFetch(e);
             return;
         }
-        Taos::Projects(client()).aggregate(u"claimed"_s)->then(this, [this, seq, rows, collect](const Taos::Result &r2) {
+        Taos::Projects(client()).aggregate(u"claimed"_s)->then(this, [this, seq, rows, collect, asked](const Taos::Result &r2) {
             const bool ok = collect(r2, rows.get());
             const Taos::Error e = r2.error;
             const QJsonArray all = *rows;
             if (seq != m_loadSeq)
                 return;
-            ok ? applyFetched(all, false) : failFetch(e);
+            ok ? applyFetched(all, false, asked) : failFetch(e);
         });
     });
 }
 
-void BoardEngine::applyFetched(const QJsonArray &rows, bool reconnect)
+void BoardEngine::applyFetched(const QJsonArray &rows, bool reconnect, const QHash<QString, int> &asked)
 {
+    // A card changed since this read was asked, or with a change on its way, stays as it is on screen: the answer
+    // may be older than that. One that was removed meanwhile stays removed.
+    const auto moved = [this, &asked](const QString &id) { return m_cardRev.value(id) != asked.value(id); };
     QHash<QString, Card> next;
     next.reserve(rows.size());
+    QJsonArray saved; // for the disk cache
     for (const QJsonValue &v : rows) {
         const Card c = Card::fromJson(v.toObject());
         if (c.id.isEmpty())
             continue;
-        next.insert(c.id, m_pending.contains(c.id) && m_cards.contains(c.id) ? m_cards.value(c.id) : c);
+        if (m_pending.contains(c.id)) {
+            saved.append(v); // what the controller last said, never a change it has not confirmed
+        } else if (!moved(c.id)) {
+            next.insert(c.id, c);
+            saved.append(v);
+        }
+    }
+    QStringList again;
+    for (auto it = m_cards.constBegin(); it != m_cards.constEnd(); ++it) {
+        if (m_pending.contains(it.key())) {
+            next.insert(it.key(), it.value());
+        } else if (moved(it.key())) {
+            next.insert(it.key(), it.value());
+            saved.append(it->toJson());
+            again << it.key();
+        }
     }
     int changed = 0;
     if ((reconnect || m_stale) && !m_cards.isEmpty())
         for (auto it = next.constBegin(); it != next.constEnd(); ++it) {
             const auto old = m_cards.constFind(it.key());
-            if (old == m_cards.constEnd() || old->updatedAt != it->updatedAt || old->status != it->status)
+            // only newer counts: what an event told is stamped a moment after the card's own time
+            if (old == m_cards.constEnd() || it->updatedAt > old->updatedAt || old->status != it->status)
                 ++changed;
         }
     if (changed > 0) {
@@ -394,9 +461,11 @@ void BoardEngine::applyFetched(const QJsonArray &rows, bool reconnect)
     m_loaded = true;
     m_cacheTime = nowSecs();
     if (!m_mine)
-        BoardCache::write(m_projectId, rows, m_cacheTime);
+        BoardCache::write(m_projectId, saved, m_cacheTime);
     setState(m_cards.isEmpty() ? u"empty"_s : u"ready"_s);
     rebuild();
+    for (const QString &id : std::as_const(again))
+        fetchCard(id);
     if (!m_wantCard.isEmpty() && m_cards.contains(m_wantCard)) {
         selectCard(m_wantCard);
         m_wantCard.clear();
@@ -484,6 +553,8 @@ void BoardEngine::onEvent(const QJsonObject &ev)
     if (m_mine)
         return;
     const EventEffect fx = applyEvent(m_cards, ev, m_pending);
+    for (const QString &id : fx.changed + fx.added)
+        ++m_cardRev[id];
     for (const QString &id : fx.refetch)
         fetchCard(id);
     if (fx.refetchAll)
@@ -513,11 +584,19 @@ void BoardEngine::fetchCard(const QString &id, int refusedStatus, const QString 
 {
     const QString pid = m_cards.contains(id) ? m_cards[id].projectId : m_projectId;
     const int gen = m_gen;
-    Taos::Projects(client()).task(pid, id)->then(this, [this, id, refusedStatus, refusedMessage, gen](const Taos::Result &r) {
+    const int rev = m_cardRev.value(id);
+    Taos::Projects(client()).task(pid, id)->then(this, [this, id, refusedStatus, refusedMessage, gen, rev](const Taos::Result &r) {
         if (gen != m_gen)
             return;
+        // the card moved on while this was on its way: what it says may be older than what is shown
+        if (rev != m_cardRev.value(id)) {
+            if (!m_pending.contains(id))
+                fetchCard(id);
+            return;
+        }
         if (!r.ok()) {
             if (r.error.kind() == Taos::Error::NotFound && m_cards.remove(id)) {
+                ++m_cardRev[id];
                 if (m_selected == id)
                     selectCard(QString());
                 scheduleRebuild();
@@ -529,9 +608,10 @@ void BoardEngine::fetchCard(const QString &id, int refusedStatus, const QString 
             return;
         if (!m_mine && c.projectId != m_projectId)
             return;
-        if (refusedStatus >= 0)
-            c.error = refusalText(refusedStatus, refusedMessage, display(c.holder()));
         const Card before = m_cards.value(id);
+        // a plain read keeps the words of a refusal that is still on the tile
+        c.error = refusedStatus >= 0 ? refusalText(refusedStatus, refusedMessage, display(c.holder())) : before.error;
+        ++m_cardRev[id];
         m_cards.insert(id, c);
         if (!before.id.isEmpty())
             noteRemoteEdit(before, c);
@@ -1025,6 +1105,7 @@ void BoardEngine::moveCard(const QString &id, const QString &columnId)
         return;
     }
     m_pending.insert(id);
+    ++m_cardRev[id];
     Card &w = m_cards[id];
     w.pending = true;
     w.pendingText = r.pendingText;
@@ -1066,6 +1147,7 @@ void BoardEngine::runOps(const QString &id, const QList<Op> &ops, int at, const 
             return;
         }
         m_pending.remove(id);
+        ++m_cardRev[id]; // a read asked while this was on its way is out of date too
         Card c = now;
         c.pending = false;
         c.pendingText.clear();
@@ -1081,6 +1163,7 @@ void BoardEngine::runOps(const QString &id, const QList<Op> &ops, int at, const 
 void BoardEngine::rollback(const QString &id, const Card &original, const Taos::Error &e)
 {
     m_pending.remove(id);
+    ++m_cardRev[id];
     Card c = original;
     c.pending = false;
     c.pendingText.clear();
@@ -1122,6 +1205,7 @@ void BoardEngine::createCard(const QString &title, const QString &body, const QS
         if (c.id.isEmpty())
             return;
         c.isNew = true;
+        ++m_cardRev[c.id];
         m_cards.insert(c.id, c);
         rebuild();
         Q_EMIT cardCreated(c.id);
@@ -1153,6 +1237,7 @@ void BoardEngine::updateCard(const QString &id, const QVariantMap &patch)
         else if (k == u"assignee_id"_s) { w.assignee = it->toString(); body.insert(k, it->toString().isEmpty() ? QJsonValue(QJsonValue::Null) : QJsonValue(it->toString())); }
     }
     m_pending.insert(id);
+    ++m_cardRev[id];
     m_ownTouch[id] = nowMs();
     rebuild();
     if (id == m_selected)
@@ -1161,6 +1246,7 @@ void BoardEngine::updateCard(const QString &id, const QVariantMap &patch)
         if (gen != m_gen)
             return;
         m_pending.remove(id);
+        ++m_cardRev[id];
         m_ownTouch[id] = nowMs();
         if (!r.ok()) {
             m_cards.insert(id, original);
@@ -1186,7 +1272,9 @@ void BoardEngine::addComment(const QString &text)
     }
     const QString id = m_selected;
     Taos::Projects(client()).addComment(m_cards[id].projectId, id, m_userId.isEmpty() ? u"user"_s : m_userId, text.trimmed())
-        ->then(this, [this, id](const Taos::Result &r) {
+        ->then(this, [this, id, session = m_session](const Taos::Result &r) {
+            if (session != m_session)
+                return;
             if (!r.ok()) {
                 setActionError(refusalText(r.error.kind() == Taos::Error::Network ? 0 : r.error.httpStatus(), r.error.message()));
                 return;
@@ -1205,7 +1293,9 @@ void BoardEngine::addChecklistItem(const QString &text)
         return;
     }
     const QString id = m_selected;
-    Taos::Projects(client()).addChecklistItem(m_cards[id].projectId, id, text.trimmed())->then(this, [this, id](const Taos::Result &r) {
+    Taos::Projects(client()).addChecklistItem(m_cards[id].projectId, id, text.trimmed())->then(this, [this, id, session = m_session](const Taos::Result &r) {
+        if (session != m_session)
+            return;
         if (!r.ok()) {
             setActionError(refusalText(r.error.kind() == Taos::Error::Network ? 0 : r.error.httpStatus(), r.error.message()));
             return;

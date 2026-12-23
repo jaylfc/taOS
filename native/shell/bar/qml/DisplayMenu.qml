@@ -208,24 +208,7 @@ MenuFrame {
     AppearanceSection { visible: !Display.trialActive }
 
     // ---- Errors, in plain words ----
-    Rectangle {
-        visible: Display.errorText.length > 0
-        width: parent.width
-        height: visible ? errLabel.implicitHeight + 16 : 0
-        radius: 8
-        color: Qt.rgba(Theme.danger.r, Theme.danger.g, Theme.danger.b, 0.14)
-        Accessible.role: Accessible.AlertMessage
-        Accessible.name: Display.errorText
-        Text {
-            id: errLabel
-            anchors.fill: parent; anchors.margins: 8
-            wrapMode: Text.WordWrap
-            text: Display.errorText
-            color: Theme.text
-            font.family: root.fontFamily; font.pixelSize: 12
-        }
-        MouseArea { anchors.fill: parent; onClicked: Display.clearError() }
-    }
+    ErrorNote { width: parent.width; text: Display.errorText; onDismissed: Display.clearError() }
     Item { width: 1; height: 2 }
 
     // Spoken, not shown.

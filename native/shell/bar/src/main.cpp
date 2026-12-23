@@ -4,6 +4,8 @@
 #include <QGuiApplication>
 #include <QQmlContext>
 #include <QQmlEngine>
+#include <QQuickItem>
+#include <QQuickView>
 #include <QDBusConnection>
 #include <QSocketNotifier>
 #include <QScreen>
@@ -24,6 +26,10 @@
 #include "outputwatcher.h"
 #include "bluezclient.h"
 #include "pluginfaces.h"
+#include "dialoghost.h"
+#include "focuskey.h"
+#include "lockwatch.h"
+#include "pairingcontroller.h"
 #include "launcher.h"
 #include "menuhost.h"
 #include "nmclient.h"
@@ -226,6 +232,53 @@ int main(int argc, char **argv) {
         display.refresh();
         applyNow();
         outputWatcher.start();
+    }
+    // A small device asking to pair: its QR code appears on the main screen (native/shell/pairing). Nothing is
+    // shown while the desktop is locked, and there is no IPC verb for it.
+    Taos::Pairing::PairingController::Options pairOpts;
+    pairOpts.runtimeDir = qEnvironmentVariable("XDG_RUNTIME_DIR");
+    Taos::Pairing::PairingController pairing(pairOpts);
+    Taos::Pairing::LockWatch lockWatch(QDBusConnection::sessionBus());
+    Taos::Pairing::registerQmlTypes();
+    Taos::Pairing::DialogHost pairDialog(&pairing, mgr.engine(), [](QQuickView *v, QScreen *s) {
+        auto *w = LayerShellQt::Window::get(v);
+        if (!w) return;
+#ifdef TAOS_LSQ_NEW_WINDOW_API
+        w->setScreen(s);
+        w->setDesiredSize(v->size());
+#else
+        Q_UNUSED(s)
+#endif
+        w->setLayer(LayerShellQt::Window::LayerOverlay);
+        w->setScope(QStringLiteral("taos-pairing"));
+        w->setAnchors({});  // no edge: the compositor centres it
+        w->setExclusiveZone(0);
+        // KWin hands an on-demand surface the keyboard as soon as it appears, so it starts with none.
+        w->setKeyboardInteractivity(LayerShellQt::Window::KeyboardInteractivityNone);
+#ifdef TAOS_LSQ_NEW_WINDOW_API
+        // The card changes height (scanned, approved, expired): say so, or it stays off centre.
+        if (QQuickItem *card = v->rootObject()) {
+            auto resize = [v, w, card] {
+                w->setDesiredSize(QSizeF(card->width(), card->height()).toSize());
+                v->requestUpdate();
+            };
+            QObject::connect(card, &QQuickItem::widthChanged, v, resize);
+            QObject::connect(card, &QQuickItem::heightChanged, v, resize);
+        }
+#endif
+    }, [](QQuickView *v) {
+        if (auto *w = LayerShellQt::Window::get(v))
+            w->setKeyboardInteractivity(LayerShellQt::Window::KeyboardInteractivityOnDemand);
+        v->requestUpdate();  // the change goes out with the next frame
+    });
+    Taos::Pairing::FocusKey focusKey(QDBusConnection::sessionBus());
+    QObject::connect(&focusKey, &Taos::Pairing::FocusKey::pressed, &pairDialog, &Taos::Pairing::DialogHost::takeKeyboard);
+    QObject::connect(&lockWatch, &Taos::Pairing::LockWatch::lockedChanged, &pairing, &Taos::Pairing::PairingController::setLocked);
+    // The phone profile switches it off: nothing is asked, shown or bound.
+    if (qEnvironmentVariable("TAOS_DEVICE_PAIRING") != QLatin1String("off")) {
+        focusKey.start();
+        lockWatch.start();
+        pairing.start();
     }
     // Screenshots and demos: TAOS_BAR_OPEN_MENU=network|audio opens that menu once the bar is up (no pointer needed).
     const QString openMenu = qEnvironmentVariable("TAOS_BAR_OPEN_MENU");

@@ -59,8 +59,25 @@ for p in opt/taos usr/local/bin usr/local/share usr/share/taos etc/taos; do
 done
 [ -n "$paths" ] || { echo "build-native-bundle: nothing to pack under $root" >&2; exit 2; }
 
+# refuse group/world-writable entries (symlinks excepted): they would land with unsafe permissions
+bad_perm=""
+for p in $paths; do
+    while IFS= read -r f; do
+        [ -n "$f" ] || continue
+        bad_perm="$bad_perm${bad_perm:+
+}$f"
+    done <<EOF
+$(cd "$root" && find "$p" -not -type l \( -perm -020 -o -perm -002 \) -print)
+EOF
+done
+if [ -n "$bad_perm" ]; then
+    echo "build-native-bundle: refusing to pack group/world-writable entries:" >&2
+    printf '%s\n' "$bad_perm" >&2
+    exit 1
+fi
+
 # pack: one tar.zst of the relocatable paths, relative to the root so unpacking into / lands them there
-tar --zstd -cf "$archive" -C "$root" $paths
+tar --zstd --owner=0 --group=0 --numeric-owner -cf "$archive" -C "$root" $paths
 
 # the checksum beside it, and the manifest
 ( cd "$out" && sha256sum "$name.tar.zst" > "$name.tar.zst.sha256" )

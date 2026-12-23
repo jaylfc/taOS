@@ -137,10 +137,12 @@ public:
     QString editingCardId() const { return m_editing; }
     void setEditingCardId(const QString &id);
 
-    Q_INVOKABLE void selectProject(const QString &id);   ///< a project id, or "__mine__" for My work
+    Q_INVOKABLE void selectProject(const QString &id);   ///< a project id, "__mine__" for My work, "" to leave My work
     Q_INVOKABLE void selectCard(const QString &id);
     Q_INVOKABLE void clearSelection() { selectCard(QString()); }
     Q_INVOKABLE void refresh();
+    /// A project this person has just made (the controller's row): into the list, and open (create/src).
+    Q_INVOKABLE void adoptProject(const QVariantMap &project);
     Q_INVOKABLE void loadMoreDone();
     Q_INVOKABLE QString neighbor(const QString &id, const QString &direction) const;
     Q_INVOKABLE QString firstCardId() const;
@@ -220,7 +222,7 @@ private:
     void openStream();
     void closeStream();
     void onEvent(const QJsonObject &ev);
-    void applyFetched(const QJsonArray &rows, bool reconnect);
+    void applyFetched(const QJsonArray &rows, bool reconnect, const QHash<QString, int> &asked);
     void loadFromCache();
     void failFetch(const Taos::Error &e);
     void setState(const QString &s, const QString &err = {});
@@ -261,6 +263,8 @@ private:
     QVariantList m_assigneeChoices, m_labelChoices;
     QString m_userId;
     QSet<QString> m_pending;
+    QHash<QString, int> m_cardRev; ///< counts changes per card, so that a late read is known for one
+    QString m_lastProject;         ///< the project open before My work
     QPointer<Taos::EventStream> m_stream;
     int m_connects = 0;
     int m_loadSeq = 0;
@@ -276,6 +280,7 @@ private:
     QStringList m_flags;
     bool m_loaded = false;
     int m_gen = 0;   ///< bumped on every project switch: replies of an older project are dropped
+    int m_session = 0;   ///< bumped on sign-out: replies asked for the previous person are dropped
 };
 
 } // namespace Taos::ProjectsApp

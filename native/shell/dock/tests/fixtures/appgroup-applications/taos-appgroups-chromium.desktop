@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=Chromium
+Exec=taos-appgroups run chromium %U
+Icon=chromium
+StartupWMClass=chromium
+X-taOS-AppId=chromium
+X-taOS-ContainerApp=chromium
+X-taOS-AppGroup=internet-apps

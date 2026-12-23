@@ -29,6 +29,19 @@ Item {
         "clock": "M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20z M12 6v6l4 2",
         "chevron-down": "m6 9 6 6 6-6",
         "chevron-right": "m9 18 6-6-6-6",
+        "chevron-left": "m15 18-6-6 6-6",
+        "send": "M21 3 10 14 M21 3l-7 18-4-7-7-4z",
+        "stop": "M6 5h12a1 1 0 0 1 1 1v12a1 1 0 0 1-1 1H6a1 1 0 0 1-1-1V6a1 1 0 0 1 1-1z",
+        "pause": "M7 4h3v16H7z M14 4h3v16h-3z",
+        "restart": "M5 9a8 8 0 1 1-1 5 M4 4v5h5",
+        "folder": "M4 20h16a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.93a2 2 0 0 1-1.66-.9l-.82-1.2A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2z",
+        "file": "M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7z M14 2v4a2 2 0 0 0 2 2h4",
+        "upload": "M12 3v12 M7 8l5-5 5 5 M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4",
+        "image": "M5 3h14a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2z M9 7a2 2 0 1 0 0 4 2 2 0 0 0 0-4z M21 15l-3.09-3.09a2 2 0 0 0-2.82 0L6 21",
+        "calendar": "M5 4h14a2 2 0 0 1 2 2v13a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2z M3 10h18 M8 2v4 M16 2v4",
+        "list": "M9 6h11 M9 12h11 M9 18h11 M4.5 6h.01 M4.5 12h.01 M4.5 18h.01",
+        "pin": "M8 3h8 M9 3v7l-3 4v1h12v-1l-3-4V3 M12 15v6",
+        "repeat": "M16 3l4 4-4 4 M4 11a4 4 0 0 1 4-4h12 M8 21l-4-4 4-4 M20 13a4 4 0 0 1-4 4H4",
         "alert": "m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3 M12 9v4 M12 17h.01",
         "info": "M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20z M12 16v-4 M12 8h.01",
         "plus": "M5 12h14 M12 5v14",
@@ -84,7 +97,16 @@ Item {
         "shuffle": "M16 3h5v5 M4 20 21 3 M21 16v5h-5 M15 15l6 6 M4 4l5 5",
         "usb": "M12 2v14 M8 6l4-4 4 4 M12 12h5v-2 M12 16H7v-3 M7 11a1.5 1.5 0 1 0 0 3 M17 8a1.5 1.5 0 1 0 0 3 M12 19a2 2 0 1 0 0 4"
     })
+    // a name nobody drew is a blank button: say so where a developer will see it
+    function lookup(n) {
+        const d = paths[n]
+        if (d === undefined && n !== "") console.warn("Glyph: no glyph named \"" + n + "\"")
+        return d || ""
+    }
     Shape {
+        // a control may stretch this item (a button's contentItem does): the drawing stays in the middle
+        x: Math.round((root.width - root.size) / 2)
+        y: Math.round((root.height - root.size) / 2)
         width: 24; height: 24
         scale: root.size / 24
         transformOrigin: Item.TopLeft
@@ -95,7 +117,7 @@ Item {
             fillColor: "transparent"
             capStyle: ShapePath.RoundCap
             joinStyle: ShapePath.RoundJoin
-            PathSvg { path: root.paths[root.name] || "" }
+            PathSvg { path: root.lookup(root.name) }
         }
     }
 }

@@ -8,6 +8,7 @@ add_library(taosnotifyd_core STATIC
     src/buffer.cpp src/buffer.h
     src/forwarder.cpp src/forwarder.h
     src/lockgate.cpp src/lockgate.h
+    ../common/session/desktopcreds.cpp ../common/session/desktopcreds.h
     src/presenter.cpp src/presenter.h
     src/controllerfeed.cpp src/controllerfeed.h src/controllerchat.cpp
     src/controllerhttp.cpp src/controllerhttp.h
@@ -16,7 +17,8 @@ add_library(taosnotifyd_core STATIC
     ../common/applaunch.cpp ../common/applaunch.h
     src/service.cpp src/service.h)
 # applaunch (QtCore only): the one way a shell component starts an app (clean environment, its own scope).
-target_include_directories(taosnotifyd_core PUBLIC src ../common)
+# Both include roots: ../common for applaunch.h, ../common/session for desktopcreds.h.
+target_include_directories(taosnotifyd_core PUBLIC src ../common ../common/session)
 target_link_libraries(taosnotifyd_core PUBLIC Qt6::Core Qt6::Network Qt6::DBus)
 target_compile_definitions(taosnotifyd_core PUBLIC TAOS_NOTIFYD_VERSION="${PROJECT_VERSION}")
 

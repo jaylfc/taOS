@@ -35,6 +35,14 @@ void ToastController::requestKeyboard(bool on)
     Q_EMIT keyboardChanged();
 }
 
+void ToastController::requestFocus()
+{
+    if (!m_model->rowCount())
+        return; // nothing to focus
+    requestKeyboard(true);
+    Q_EMIT focusRequested();
+}
+
 void ToastController::openHistory() { m_launch(u"taos-notifications"_s); }
 
 QPixmap ToastIconProvider::requestPixmap(const QString &rawId, QSize *size, const QSize &requested)

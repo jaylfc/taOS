@@ -23,13 +23,20 @@ public:
     /// Tests replace how an app is started.
     void setLauncher(std::function<bool(const QString &program)> launch) { m_launch = std::move(launch); }
 
-    /// A reply field opened (on) or closed (off): the surface asks the compositor for the keyboard only then.
+    /// A reply field opened (on) or closed (off), or the keyboard way asked for it (`taos-toasts focus`): the
+    /// surface asks the compositor for the keyboard only then. Nothing else takes it: while no reply is open and no
+    /// one asked, the surface asks for None, so it never competes with what the person is typing into.
     Q_INVOKABLE void requestKeyboard(bool on);
+    /// `taos-toasts focus` (the key, or an agent): take the keyboard for the cards; focusRequested tells the QML to
+    /// focus the newest one. Nothing happens when there is no toast to focus.
+    Q_INVOKABLE void requestFocus();
     /// The overflow line: the Notifications app holds everything.
     Q_INVOKABLE void openHistory();
 
 Q_SIGNALS:
     void keyboardChanged();
+    /// The keyboard way was asked for: the QML focuses the newest card (Tab, Enter and Escape work from there).
+    void focusRequested();
 
 private:
     ToastModel *m_model;

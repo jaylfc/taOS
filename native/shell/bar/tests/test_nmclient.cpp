@@ -27,6 +27,22 @@ class TestNmClient : public QObject {
         for (const WifiEntry &e : client->networks()->rows()) if (e.ssid == s) return &e;
         return nullptr;
     }
+    QString failedJoinOfHome() {
+        nm->addWifi();
+        const QString ap = nm->addAp("Home", 70, true);
+        nm->addSaved("Home");
+        nm->methods[NM + ".ActivateConnection"] = [this](const QDBusMessage &m) { nm->error(m, NM + ".Failed"); };
+        startClient();
+        [this] { QTRY_VERIFY(row("Home") && row("Home")->known); }();
+        client->connectTo("Home");
+        [this] { QTRY_VERIFY(!client->errorText().isEmpty()); }();
+        return ap;
+    }
+    void nmConnects(const QString &ap) {
+        nm->setProp(WIFIDEV, WL, "ActiveAccessPoint", opath(ap));
+        nm->emitSignal(WIFIDEV, DEV, "StateChanged", {100u, 40u, 0u});
+        nm->setProp(WIFIDEV, DEV, "State", 100u);
+    }
 private slots:
     void initTestCase() {
         QVERIFY2(bus.start(), "dbus-daemon");
@@ -187,6 +203,21 @@ private slots:
         client->connectTo("Cafe");
         QTRY_VERIFY(!client->errorText().isEmpty());
         QCOMPARE(client->errorText(), QStringLiteral("This account is not allowed to join Wi-Fi networks on this computer."));
+    }
+    // NetworkManager may join by itself after our own call failed: the message must go then.
+    void errorClearsWhenThatNetworkConnectsLater() {
+        const QString ap = failedJoinOfHome();
+        nmConnects(ap);
+        QTRY_COMPARE(client->kind(), QStringLiteral("wifi"));
+        QTRY_VERIFY(client->errorText().isEmpty());
+    }
+    void errorStaysWhenAnotherNetworkConnects() {
+        const QString other = nm->addAp("Cafe", 40, false);
+        failedJoinOfHome();
+        nmConnects(other);
+        QTRY_COMPARE(client->activeSsid(), QStringLiteral("Cafe"));
+        QTest::qWait(200);
+        QCOMPARE(client->errorText(), QString::fromUtf8("Could not connect to “Home”."));
     }
     void hiddenNetwork() {
         nm->addWifi();

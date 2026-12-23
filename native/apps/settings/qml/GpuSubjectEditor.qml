@@ -27,11 +27,13 @@ Column {
     property bool limitOn: false
     property string ramGb: ""
     property string localError: ""
+    // The field shows GB with one decimal, the limit itself is in MiB: 12345 MiB is shown as 12.1.
+    function gbText(mib) { return String(Math.round(mib / 1024 * 10) / 10) }
     function load() {
         draftAny = subj.anyCard !== false
         draftGpus = (subj.gpus || []).slice()
         limitOn = (subj.ramLimitMib || -1) > 0
-        ramGb = limitOn ? String(Math.round(subj.ramLimitMib / 1024 * 10) / 10) : ""
+        ramGb = limitOn ? gbText(subj.ramLimitMib) : ""
         localError = ""
     }
     onSubjChanged: load()
@@ -39,6 +41,9 @@ Column {
 
     readonly property int ramMib: {
         if (!limitOn || !subj.ramCapApplies) return -1
+        // still the limit that holds, or the default, as shown: that exact one, not the rounded number
+        const shown = [subj.ramLimitMib, subj.ramDefaultMib].find(m => m > 0 && gbText(m) === ramGb.trim())
+        if (shown !== undefined) return shown
         const v = Number(ramGb.trim())
         return isFinite(v) && v > 0 ? Math.round(v * 1024) : 0   // 0: not a valid number yet
     }
@@ -157,7 +162,9 @@ Column {
     }
     Group {
         visible: ed.advancedOpen
-        footnote: qsTr("None is the default: no limit beyond what the computer has.")
+        footnote: ed.subj.ramDefaultMib > 0
+            ? qsTr("%1 GB is the default. Switch the limit off to let the app group use all the memory the computer has.").arg(ed.gbText(ed.subj.ramDefaultMib))
+            : qsTr("None is the default: no limit beyond what the computer has.")
         SRow {
             settingId: "gpu.memory"
             unavailable: !ed.subj.ramCapApplies
@@ -167,7 +174,11 @@ Column {
             Toggle {
                 label: qsTr("Limit memory")
                 checked: ed.limitOn
-                onFlipped: (on) => { ed.limitOn = on; ed.localError = "" }
+                onFlipped: (on) => {
+                    ed.limitOn = on
+                    ed.localError = ""
+                    if (on && ed.ramGb === "" && ed.subj.ramDefaultMib > 0) ed.ramGb = ed.gbText(ed.subj.ramDefaultMib)
+                }
             }
             GpuField {
                 visible: ed.limitOn
@@ -211,7 +222,7 @@ Column {
         }
         Btn {
             text: qsTr("Reset to any card")
-            enabled: !ed.gpu.busy && (ed.subj.anyCard === false || (ed.subj.ramLimitMib || -1) > 0)
+            enabled: !ed.gpu.busy && (ed.subj.anyCard === false || ed.subj.ramIsSet === true)
             onClicked: ed.confirmRequested("reset", ed.gpu.resetEffect())
         }
     }
