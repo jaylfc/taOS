@@ -24,7 +24,9 @@ _DEVICE_PORT = 6974
 
 
 async def ask(http: httpx.AsyncClient, controller: str, machine: str, credential_file: Path,
-              sleep=asyncio.sleep) -> int:
+              sleep=asyncio.sleep, *, pinned: bool = True) -> int:
+    """Without ``pinned`` the controller was known by a publicly signed
+    certificate, a proxy's perhaps: only the credential is kept."""
     secret = secrets.token_urlsafe(32)
     try:
         made = await http.post(f"{controller}{_PATH}", json={
@@ -51,8 +53,8 @@ async def ask(http: httpx.AsyncClient, controller: str, machine: str, credential
             print("the credential was already collected or could not be made; run this again"
                   if body["status"] == "accepted" else f"not allowed ({body['status']})")
             return 1
-        write_credential(credential_file, body["credential"],
-                         body["server_cert_fingerprint"], body["tls_port"])
+        keep = (body["server_cert_fingerprint"], body["tls_port"]) if pinned else ()
+        write_credential(credential_file, body["credential"], *keep)
         print("allowed")
         return 0
     print("no answer in time")
@@ -75,7 +77,8 @@ def main(argv: list[str] | None = None) -> None:
     async def run() -> int:
         async with httpx.AsyncClient(timeout=15.0, trust_env=False, follow_redirects=False,
                                      verify=pinned_context(pin) if pin else True) as http:
-            return await ask(http, address(), args.machine, args.credential_file)
+            return await ask(http, address(), args.machine, args.credential_file,
+                             pinned=pin is not None)
 
     raise SystemExit(asyncio.run(run()))
 
