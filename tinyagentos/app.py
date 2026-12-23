@@ -63,6 +63,8 @@ from tinyagentos.agent_image import is_prefetch_enabled as _is_prefetch_enabled
 from tinyagentos.agent_image import register_prefetch_endpoint
 from tinyagentos.agent_messages import AgentMessageStore
 from tinyagentos.app_containers import AppContainersStore
+from tinyagentos.container_record import recorder
+from tinyagentos.containers import set_creation_recorder
 from tinyagentos.app_orchestrator import AppOrchestrator
 from tinyagentos.auth import AuthManager
 from tinyagentos.auth_context import current_user, require_owner_or_admin
@@ -582,6 +584,8 @@ def create_app(data_dir: Path | None = None, catalog_dir: Path | None = None) ->
     from tinyagentos.coding_sessions.launcher import CodingSessionLauncher
     from tinyagentos.coding_sessions.store import CodingSessionStore
     coding_session_store = CodingSessionStore(data_dir / "coding_sessions.db")
+    from tinyagentos.coding_live.store import CodingLiveStore
+    coding_live_store = CodingLiveStore(data_dir / "coding_sessions.db")
     coding_launcher = CodingSessionLauncher()
 
     from tinyagentos.container_requests_store import ContainerRequestStore
@@ -594,6 +598,7 @@ def create_app(data_dir: Path | None = None, catalog_dir: Path | None = None) ->
     taos_agent_actions = TaosAgentActionStore(data_dir / "taos_agent_actions.db")
     from tinyagentos.device_stores import LockFeedTokenStore, open_device_stores  # noqa: F401 (store-wiring gate names LockFeedTokenStore here)
     device_stores = open_device_stores(data_dir)
+    from tinyagentos.device_removal import forget_removed_devices
     from tinyagentos.device_pair_requests_store import DevicePairRequestsStore
     device_pair_requests_store = DevicePairRequestsStore(data_dir / "device_pair_requests.db")
     from tinyagentos.push.apns import apns_sender_from_env
@@ -893,7 +898,7 @@ def create_app(data_dir: Path | None = None, catalog_dir: Path | None = None) ->
             doc_review_store, project_notes_store, project_lists_store,
             project_list_entries_store, decision_store,
             execution_policy_store, shared_docs_store, todo_store,
-            coding_session_store, container_request_store, canvas_store,
+            coding_session_store, coding_live_store, container_request_store, canvas_store,
             desktop_settings, taos_agent_actions, device_stores.device, device_stores.lock_feed,
             device_pair_requests_store, user_memory, installed_apps,
             feedback_store, client_log_store, userspace_apps,
@@ -902,7 +907,9 @@ def create_app(data_dir: Path | None = None, catalog_dir: Path | None = None) ->
             install_registry_store, app_containers_store, store_submissions,
             skills, themes, knowledge_store, mcp_store,
         ])
+        set_creation_recorder(recorder(app_containers_store, cluster_pairing_store, app.state))
         await guest_outbox.prune()
+        await forget_removed_devices(device_stores.device, device_pair_requests_store)
         app.state.mail_store = mail_store
         app.state.todo_store = todo_store
         app.state.coding_launcher = coding_launcher
@@ -1115,6 +1122,8 @@ def create_app(data_dir: Path | None = None, catalog_dir: Path | None = None) ->
                 await _asyncio.sleep(300)
 
         _create_supervised_task(_ephemeral_sweep_loop(app), app.state._background_tasks)
+        from tinyagentos.request_sweep import request_sweep_loop
+        _create_supervised_task(request_sweep_loop(app), app.state._background_tasks)
 
         async def _browser_reap_loop(app: FastAPI) -> None:
             import asyncio as _asyncio
@@ -2021,6 +2030,7 @@ def create_app(data_dir: Path | None = None, catalog_dir: Path | None = None) ->
         await contacts_store.close()
         await coding_workspaces_store.close()
         await install_registry_store.close()
+        set_creation_recorder(None)
         await app_containers_store.close()
         await user_memory.close()
         await desktop_settings.close()
@@ -2335,6 +2345,7 @@ def create_app(data_dir: Path | None = None, catalog_dir: Path | None = None) ->
     app.state.shared_docs_store = shared_docs_store
     app.state.todo_store = todo_store
     app.state.coding_session_store = coding_session_store
+    app.state.coding_live_store = coding_live_store
     app.state.container_request_store = container_request_store
     from tinyagentos.containers.provisioning_policy import PolicyConfig, ProvisioningPolicy
     app.state.provisioning_policy = ProvisioningPolicy(

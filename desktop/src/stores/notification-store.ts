@@ -41,6 +41,8 @@ interface NotificationStore {
   markRead: (id: string) => void;
   markAllRead: () => void;
   dismiss: (id: string) => void;
+  /** Drops the notification of a pairing request that is over. */
+  dropPairing: (pairRef: string) => void;
   archiveRead: (id: string) => void;
   clearAll: () => void;
   toggleCentre: () => void;
@@ -75,6 +77,10 @@ export function isPinned(n: Notification): boolean {
 // just-archived item is not briefly re-shown as active.
 const dismissedServerIds = new Set<string>();
 
+// Pairing requests that are over: a fetch that left before one ended must not
+// bring its entry back.
+const finishedPairRefs = new Set<unknown>();
+
 export const useNotificationStore = create<NotificationStore>((set, get) => ({
   notifications: [],
   centreOpen: false,
@@ -100,7 +106,7 @@ export const useNotificationStore = create<NotificationStore>((set, get) => ({
         if (n.id.startsWith("srv-") && n.read) priorRead.set(n.id, true);
       }
       const merged = items
-        .filter((n) => !dismissedServerIds.has(n.id))
+        .filter((n) => !dismissedServerIds.has(n.id) && !finishedPairRefs.has(n.data?.pair_ref))
         .map((n) => (priorRead.get(n.id) ? { ...n, read: true } : n));
       // Keep every client-origin item ("notif-N") untouched, plus any archived
       // server items (they must survive polls). Drop the old unarchived server
@@ -141,6 +147,13 @@ export const useNotificationStore = create<NotificationStore>((set, get) => ({
 
   markAllRead() {
     set((s) => ({ notifications: s.notifications.map((n) => ({ ...n, read: true })) }));
+  },
+
+  dropPairing(pairRef) {
+    finishedPairRefs.add(pairRef);
+    set((s) => ({
+      notifications: s.notifications.filter((n) => n.data?.pair_ref !== pairRef),
+    }));
   },
 
   dismiss(id) {
