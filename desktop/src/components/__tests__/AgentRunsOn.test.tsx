@@ -145,4 +145,22 @@ describe("AgentRunsOn", () => {
     await act(async () => void (await vi.advanceTimersByTimeAsync(9_000)));
     expect(slow).toHaveBeenCalledTimes(2);
   });
+
+  it("gives up on a read that never answers, and asks again", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    // The signal's own clock is not faked: hand out one that the test ends.
+    const end = new AbortController();
+    const timeout = vi.spyOn(AbortSignal, "timeout").mockReturnValue(end.signal);
+    const hangs = vi.fn(
+      (_url: string, init?: RequestInit) =>
+        new Promise((_, reject) => init?.signal?.addEventListener("abort", () => reject(new Error("timeout")))),
+    );
+    vi.stubGlobal("fetch", hangs);
+    render(<AgentRunsOn />);
+    expect(timeout).toHaveBeenCalledWith(30_000);
+    await act(async () => end.abort());
+    await act(async () => void (await vi.advanceTimersByTimeAsync(10_000)));
+    expect(hangs).toHaveBeenCalledTimes(2);
+    timeout.mockRestore();
+  });
 });

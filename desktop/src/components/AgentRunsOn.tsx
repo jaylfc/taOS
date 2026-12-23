@@ -51,7 +51,8 @@ export function AgentRunsOn() {
 
   const read = useCallback(() => {
     const mine = ++latest.current; // only the newest read may change the page
-    fetch(URL)
+    // A read that never answers would stop the next ones: it ends after half a minute.
+    fetch(URL, { signal: AbortSignal.timeout(30_000) })
       .then((res) => (res.ok ? res.json() : Promise.reject()))
       .then((body) => {
         if (mine !== latest.current) return;
