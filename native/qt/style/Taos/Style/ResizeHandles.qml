@@ -3,8 +3,9 @@ import QtQuick
 import QtQuick.Templates as T
 
 // The resize strips of a window that draws its own title bar: the compositor gives such a window no frame, so no
-// edges to take hold of. All inside the window (a Wayland client gets no input outside it): 6 px along each edge,
-// and at each corner two bars of 16 x 6 px, not a square, which would eat into the title bar buttons. Where a
+// edges to take hold of. All inside the window (a Wayland client gets no input outside it): 6 px along the sides and
+// the bottom, only 3 px along the top, where the title bar moves the window (the same as KWin's own title bar),
+// and at each corner two bars of 16 px along the edges, not a square, which would eat into the title bar buttons. Where a
 // scroll bar lies under an edge strip, only the outermost 2 px resize there and the rest belongs to the scroll bar;
 // the corners never give way.
 Item {
@@ -12,6 +13,7 @@ Item {
     objectName: "resizeHandles"
     required property var window
     readonly property int edge: 6
+    readonly property int topEdge: 3
     readonly property int corner: 16
     readonly property int overScrollBar: 2
     // A direction in which the window has one size only is not offered.
@@ -63,17 +65,17 @@ Item {
     }
 
     // edges, between the corners
-    Strip { side: Qt.TopEdge; x: handles.corner; width: handles.width - 2 * handles.corner; height: handles.edge }
+    Strip { side: Qt.TopEdge; x: handles.corner; width: handles.width - 2 * handles.corner; height: handles.topEdge }
     Strip { side: Qt.BottomEdge; x: handles.corner; y: handles.height - handles.edge
             width: handles.width - 2 * handles.corner; height: handles.edge }
     Strip { side: Qt.LeftEdge; y: handles.corner; width: handles.edge; height: handles.height - 2 * handles.corner }
     Strip { side: Qt.RightEdge; x: handles.width - handles.edge; y: handles.corner
             width: handles.edge; height: handles.height - 2 * handles.corner }
     // corners: one bar along each of the two edges
-    Strip { side: Qt.TopEdge | Qt.LeftEdge; width: handles.corner; height: handles.edge }
-    Strip { side: Qt.TopEdge | Qt.LeftEdge; width: handles.edge; height: handles.corner }
-    Strip { side: Qt.TopEdge | Qt.RightEdge; x: handles.width - handles.corner; width: handles.corner; height: handles.edge }
-    Strip { side: Qt.TopEdge | Qt.RightEdge; x: handles.width - handles.edge; width: handles.edge; height: handles.corner }
+    Strip { side: Qt.TopEdge | Qt.LeftEdge; width: handles.corner; height: handles.topEdge }
+    Strip { side: Qt.TopEdge | Qt.LeftEdge; width: handles.topEdge; height: handles.corner }
+    Strip { side: Qt.TopEdge | Qt.RightEdge; x: handles.width - handles.corner; width: handles.corner; height: handles.topEdge }
+    Strip { side: Qt.TopEdge | Qt.RightEdge; x: handles.width - handles.topEdge; width: handles.topEdge; height: handles.corner }
     Strip { side: Qt.BottomEdge | Qt.LeftEdge; y: handles.height - handles.edge; width: handles.corner; height: handles.edge }
     Strip { side: Qt.BottomEdge | Qt.LeftEdge; y: handles.height - handles.corner; width: handles.edge; height: handles.corner }
     Strip { side: Qt.BottomEdge | Qt.RightEdge; x: handles.width - handles.corner; y: handles.height - handles.edge

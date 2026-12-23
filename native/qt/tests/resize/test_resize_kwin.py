@@ -185,7 +185,7 @@ DRAGS = [
     ("bottom edge", lambda g: (g["x"] + g["w"] / 2, g["y"] + g["h"] - 3), (0, 70), (0, 70)),
     ("top edge", lambda g: (g["x"] + g["w"] / 2, g["y"] + 2), (0, -50), (0, 50)),
     ("bottom right corner", lambda g: (g["x"] + g["w"] - 3, g["y"] + g["h"] - 3), (50, 40), (50, 40)),
-    ("top left corner", lambda g: (g["x"] + 3, g["y"] + 3), (-40, -30), (40, 30)),
+    ("top left corner", lambda g: (g["x"] + 2, g["y"] + 2), (-40, -30), (40, 30)),
     ("top right corner", lambda g: (g["x"] + g["w"] - 12, g["y"] + 2), (40, -30), (40, 30)),
     ("bottom left corner", lambda g: (g["x"] + 2, g["y"] + g["h"] - 12), (-40, 30), (40, 30)),
 ]
@@ -203,10 +203,12 @@ def run(desk):
     after = desk.drag(g["x"] + g["w"] - 2, g["y"] + g["h"] / 2, -600, 0)
     check(after["w"] == 300, "right edge past the minimum: %s -> %s (minimum 300)" % (size(g), size(after)))
 
-    g = desk.start()
-    after = desk.drag(g["x"] + g["w"] / 2, g["y"] + 18, 90, 60)
-    check(size(after) == size(g) and after["x"] - g["x"] > 50,
-          "title bar below the strip moves: %d,%d -> %d,%d, %s" % (g["x"], g["y"], after["x"], after["y"], size(after)))
+    # every row below the 3 px strip moves, as on KWin's own title bar (kwin/tests/window-fit/test_window_feel_kwin.py)
+    for row in (3, 5, 10, 18):
+        g = desk.start()
+        after = desk.drag(g["x"] + g["w"] / 2, g["y"] + row, 90, 60)
+        check(size(after) == size(g) and after["x"] - g["x"] > 50,
+              "title bar row %d moves: %d,%d -> %d,%d, %s" % (row, g["x"], g["y"], after["x"], after["y"], size(after)))
 
     g = desk.start()
     after = desk.drag(g["x"] + g["w"] - 5, g["y"] + 40, 0, 60)   # the scroll bar's handle, 2 to 8 px in

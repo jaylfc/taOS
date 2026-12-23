@@ -13,6 +13,7 @@ app options:
   --min WxH       set_min_size
   --fullscreen    ask for fullscreen before the first commit
   --maximized     ask for maximised before the first commit
+  --decorated     ask for the compositor's title bar and frame, as Chromium does
 """
 import array
 import mmap
@@ -214,6 +215,11 @@ def app(appid, first, args):
     wl.send(xs, 1, struct.pack("=I", top))
     wl.send(top, 3, string(appid))
     wl.send(top, 2, string(appid))
+    if "--decorated" in args:
+        manager = wl.bind("zxdg_decoration_manager_v1", 1)
+        deco = wl.new()
+        wl.send(manager, 1, struct.pack("=II", deco, top))
+        wl.send(deco, 1, struct.pack("=I", 2))   # server side
     if "--min" in args:
         wl.send(top, 8, struct.pack("=ii", *size(args[args.index("--min") + 1])))
     if "--fullscreen" in args:

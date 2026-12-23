@@ -80,7 +80,8 @@ draws window chrome; the phone shell shows apps full screen with its own switche
 
 **Resizing.** A `TaosWindow` with its own title bar is frameless, so the compositor gives it no edges; `ResizeHandles`
 (in `TaosWindow`, nothing to add in an app) calls `Window.startSystemResize` from strips inside the window: 6 px along
-each edge and, at each corner, two 16 x 6 px bars. Where a scroll bar lies under an edge strip only the outermost 2 px
+the sides and the bottom but 3 px along the top, so the title bar moves the window from every other row, and at each
+corner two 16 px bars along the edges. Where a scroll bar lies under an edge strip only the outermost 2 px
 resize, so keep a scroll bar's handle 2 px in from the edge (the Basic style does) and put nothing to click within 6 px
 of an edge. No strips when maximised, full screen or on a phone, nor in a direction with `minimumWidth ==
 maximumWidth` (or height). Qt does not say when a window is tiled, so a tiled window keeps its strips. The minimum size

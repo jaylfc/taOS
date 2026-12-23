@@ -41,6 +41,12 @@ KWin is then killed if it does not quit by itself, also when a stop was asked fo
 unit's cgroup, so systemd cannot be relied on for that. A guard that writes no health file ends the session after a minute. The
 watcher only ever ends its own KWin: once that is gone it leaves and stops nothing, because a newer session may be running.
 
+## Title bar: move and resize (`decoration/`)
+
+A drag anywhere on the taOS title bar moves the window. Only the top 3 px of the bar resize it from the top (with the
+corners there). The sides, the bottom and the corners are also grabbed just outside the window (7 px). Aurorae passes
+no grab area above a window on to KWin, so the top strip is inside the bar.
+
 ## Window rule: a new window fits the usable area (`bridge/window-fit.js`)
 
 A new window never opens behind the dock or under the bar. If it is larger than the usable area of its screen, or
@@ -157,6 +163,8 @@ While a remote attach (Pocket Commander, later taos-stream/taos-cast) holds a KW
     node native/kwin/tests/test_window_fit.js   the window rule against a stub of KWin's script API
     native/kwin/tests/window-fit/test_window_fit_kwin.py   the same rule in a real KWin 6 on virtual outputs, with
                                              Chromium when installed (skipped without kwin_wayland; CI requires it)
+    native/kwin/tests/window-fit/test_window_feel_kwin.py  the title bar under a real pointer in that KWin: which rows
+                                             move and which resize, and the buttons (needs the Aurorae plugin)
 
 Not here yet (spec tasks T1 and T5): the session smoke test.
 
