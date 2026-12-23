@@ -109,6 +109,11 @@ jobs:
           sudo apt-get install -y --no-install-recommends patchelf
           native/tests/check-install-desktop.sh
           sh native/shell/notifyd/tests/check-installer-notifyd.sh
+      - name: "Software update (fake root; the kill and restart tests run here, on a throwaway runner)"
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends python3-pytest zstd
+          TAOS_UPDATE_PROCESS_TESTS=1 python3 -m pytest native/update/tests -q -p no:cacheprovider
       - name: "Session package (real dpkg into a private root: fresh, upgrade from sway, hand-restored)"
         run: |
           sudo apt-get update
