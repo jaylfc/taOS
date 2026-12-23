@@ -64,7 +64,7 @@ Any kind the controller logs that is not in the table reads as its name with dot
 | Load more (steps 20→50→100→250→500) | Implemented | Says when the limit of 500 is reached |
 | Refetch on board events, at most every 2s | Engine polls at 2s while active | Scroll position preserved on refetch |
 | Unknown kind → plain words | Implemented | Dots → spaces, never raw JSON |
-| Names from the registry | Falls back to actor id | The project member registry is not exposed to this slice yet |
+| Names from the registry | Falls back to "Unknown", never an id | The project member registry is not exposed to this slice yet |
 
 ## Known limits
 

@@ -114,3 +114,9 @@ foreach(name ${_tests})
            QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software $<TARGET_FILE:tst_projects_${name}>)
   set_tests_properties(apps_tst_projects_${name} PROPERTIES TIMEOUT 600)
 endforeach()
+
+# The Activity tab test loads ActivityTab.qml, which imports Taos.Apps / Taos.Style
+# from the source tree and instantiates ActivityEngine (registered Taos.Projects 1.0).
+target_compile_definitions(tst_projects_activity PRIVATE
+  TAOS_APPS_QML_DIR="${CMAKE_CURRENT_SOURCE_DIR}/../common/qml"
+  TAOS_QT_STYLE_DIR="${CMAKE_CURRENT_SOURCE_DIR}/../../qt/style")

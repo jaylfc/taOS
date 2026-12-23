@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 import QtQuick
 import QtQuick.Layouts
+import Taos.Projects 1.0
 import Taos.Apps 1.0
 import Taos.Style 1.0
 
@@ -27,7 +28,6 @@ Item {
         id: engine
         active: active
     }
-    Component.onCompleted: engine.setProjectId(context.projectId)
 
     // ---- Title ------------------------------------------------------------
     TaosText {
@@ -160,7 +160,7 @@ Item {
             Accessible.name: qsTr("Load more activity")
         }
         TaosText {
-            visible: engine.limit >= engine.maxLimit
+            visible: engine.limit >= engine.maxLimit && engine.rows.length > 0
             text: qsTr("No more activity -- reached the limit of %1.").arg(engine.limit)
             font.pixelSize: Look.small
             color: Look.textTertiary
@@ -172,6 +172,7 @@ Item {
     property real savedScrollY: -1
 
     Component.onCompleted: {
+        engine.setProjectId(context.projectId);
         // remember where the list was whenever a fetch starts, and put it back
         // once the grouped model lands (the separators stay in the same places)
         engine.loadingChanged.connect(function () {

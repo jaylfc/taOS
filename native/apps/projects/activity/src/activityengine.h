@@ -15,7 +15,8 @@ namespace Taos::ProjectsApp::Activity {
 /// One activity entry after the engine has named the person and the kind.
 struct Entry {
     QDateTime day;        ///< Local day this entry belongs to (midnight)
-    QString person;       ///< Friendly person name (actor id when the registry is not in reach)
+    QDateTime time;       ///< Full timestamp of the event, newest-first within a day
+    QString person;       ///< Friendly person name ("Unknown" when the registry cannot resolve it; never an id)
     QString kindWord;     ///< Plain word for the kind (e.g. "Task created")
     QString maybeId;      ///< Plain identifier shown beside the words
     QString cardId;       ///< Card id this event opens on the board, if any
@@ -44,6 +45,10 @@ public:
 
     explicit ActivityEngine(QObject *parent = nullptr);
     ~ActivityEngine() override;
+
+    /// Register ActivityEngine as a QML type (Taos.Projects 1.0) so the Activity
+    // tab page can instantiate it. Called once via Q_COREAPP_STARTUP_FUNCTION.
+    static void registerTypes();
 
     bool active() const { return m_active; }
     bool loading() const { return m_inFlight; }

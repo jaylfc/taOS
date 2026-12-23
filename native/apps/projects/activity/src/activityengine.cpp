@@ -3,8 +3,11 @@
 
 #include <QJsonArray>
 #include <QJsonObject>
+#include <QCoreApplication>
 #include <QSet>
+#include <QtQml/qqml.h>
 
+#include "activityengine.h"
 #include "activitywords.h"
 #include "taosqt/api.h"
 #include "taosqt/client.h"
@@ -33,32 +36,6 @@ int nextStep(int current)
     return ActivityEngine::MaxLimit;
 }
 
-/// Turn unknown kind dots into spaces (shared fallback; plain words, never raw data).
-QString kindFallback(QStringView kind)
-{
-    QString s = kind.toString();
-    s.replace(QLatin1String("."), QLatin1String(" "));
-    QString result;
-    bool lastWasSpace = false;
-    for (const QChar &ch : s) {
-        if (ch == QLatin1Char(' ')) {
-            if (!lastWasSpace) {
-                result.append(QLatin1Char(' '));
-                lastWasSpace = true;
-            }
-        } else {
-            result.append(ch);
-            lastWasSpace = false;
-        }
-    }
-    int start = 0;
-    while (start < result.size() && result[start] == QLatin1Char(' ')) ++start;
-    int end = result.size() - 1;
-    while (end >= start && result[end] == QLatin1Char(' ')) --end;
-    if (start > end) return {};
-    return result.mid(start, end - start + 1);
-}
-
 } // anonymous namespace
 
 ActivityEngine::ActivityEngine(QObject *parent) : QObject(parent)
@@ -72,9 +49,23 @@ ActivityEngine::ActivityEngine(QObject *parent) : QObject(parent)
 
 ActivityEngine::~ActivityEngine() = default;
 
+void ActivityEngine::registerTypes()
+{
+    qmlRegisterType<ActivityEngine>("Taos.Projects", 1, 0, "ActivityEngine");
+}
+
+namespace {
+void registerActivityTypes() { Taos::ProjectsApp::Activity::ActivityEngine::registerTypes(); }
+} // namespace
+Q_COREAPP_STARTUP_FUNCTION(registerActivityTypes)
+
 QVariantList ActivityEngine::buildKindModel()
 {
     QVariantList out;
+    QVariantMap all;
+    all[QString::fromLatin1("kind")] = QString{};
+    all[QString::fromLatin1("word")] = tr("All");
+    out.append(all);
     const QMap<QString, QString> &map = kindMap();
     for (auto it = map.constBegin(); it != map.constEnd(); ++it) {
         QVariantMap pair;
@@ -174,8 +165,9 @@ void ActivityEngine::fetch()
     Client *c = m_client ? m_client.data() : defaultClient();
     if (!c) {
         m_inFlight = false;
+        setErrorText(tr("Activity is not available right now."));
         Q_EMIT loadingChanged();
-        return;
+        return; // refused / offline / error: the QML shows "Try again"
     }
 
     Taos::Projects projects(c);
@@ -208,7 +200,9 @@ void ActivityEngine::onReply(const QVariantMap &reply)
         QVariantMap m = v.toMap();
         Entry e;
         double ts = m.value(QString::fromLatin1("created_at")).toDouble();
-        e.day = QDateTime::fromSecsSinceEpoch(qint64(ts));
+        QDateTime when = QDateTime::fromSecsSinceEpoch(qint64(ts));
+        e.time = when;                       ///< full timestamp: newest-first within a day
+        e.day = when;
         e.day = e.day.addSecs(-(e.day.time().msecsSinceStartOfDay() / 1000)); // local midnight
 
         e.person = personName(m);
@@ -227,6 +221,10 @@ void ActivityEngine::buildPersonModel(const QList<Entry> &entries)
 {
     QSet<QString> seen;
     QVariantList out;
+    QVariantMap all;
+    all[QString::fromLatin1("id")] = QString{};
+    all[QString::fromLatin1("name")] = tr("All");
+    out.append(all);
     for (const Entry &e : entries) {
         if (e.person.isEmpty() || seen.contains(e.person))
             continue;
@@ -236,6 +234,8 @@ void ActivityEngine::buildPersonModel(const QList<Entry> &entries)
         pair[QString::fromLatin1("name")] = e.person;
         out.append(pair);
     }
+    if (out == m_personModel)
+        return;                     // unchanged: do not reset the combobox while the person browses
     m_personModel = out;
     Q_EMIT personModelChanged();
 }
@@ -256,10 +256,10 @@ void ActivityEngine::onTimeout()
 
 QString ActivityEngine::personName(const QVariantMap &entry) const
 {
-    QString id = entry.value(QString::fromLatin1("actor_id")).toString();
-    if (id.isEmpty())
-        return tr("unknown");
-    return id; // names from the registry when the registry is exposed to this slice
+    // Names come from the project member registry, which is not exposed to this
+    // slice yet. Never render an actor id as a label.
+    Q_UNUSED(entry);
+    return tr("Unknown");
 }
 
 QString ActivityEngine::kindToWord(QStringView kind) const
@@ -295,23 +295,19 @@ void ActivityEngine::groupByDay(const QList<Entry> &entries)
         filtered.append(e);
     }
 
-    // Newest day first; within a day, keep fetch order (newest items first from the controller).
+    // Newest day first; within a day, newest event first. The full timestamp is
+    // stored so the order is deterministic even when the input is not sorted.
     std::sort(filtered.begin(), filtered.end(), [](const Entry &a, const Entry &b) {
-        return a.day > b.day;
+        if (a.day != b.day)
+            return a.day > b.day;
+        return a.time > b.time;
     });
 
     m_rows.clear();
     if (filtered.isEmpty()) {
-        QVariantMap emptyRow;
-        emptyRow[QString::fromLatin1("day")] = QString{};
-        emptyRow[QString::fromLatin1("person")] = QString{};
-        emptyRow[QString::fromLatin1("kindWord")] = tr("No activity yet");
-        emptyRow[QString::fromLatin1("maybeId")] = QString{};
-        emptyRow[QString::fromLatin1("cardId")] = QString{};
-        m_rows.append(emptyRow);
         Q_EMIT rowsChanged();
         Q_EMIT emptyChanged();
-        return;
+        return;               // leave m_rows empty: empty() is true, the QML shows EmptyState
     }
 
     QMap<QDateTime, QList<Entry>> byDay; // ascending; iterate reverse for newest first
