@@ -193,6 +193,16 @@ python -m tinyagentos.session_collector.ask \
   --credential-file ~/.config/taos/collector-credential --machine NAME
 ```
 
+A controller with its own (self-signed) certificate needs `--fingerprint`, and
+that one value is copied by hand. Read it on the controller itself, in its data
+folder, and use the part after the `=`:
+
+```sh
+openssl x509 -in DATA_DIR/device_tls.crt -noout -fingerprint -sha256
+```
+
+Leave `--fingerprint` out only for a certificate that a public authority signed.
+
 **A controller that moves.** `--controller-file PATH` (in place of
 `--controller`) names a file holding the address, read before each message. It
 needs the fingerprint and an `https` address. The file must be a regular file of
@@ -235,7 +245,7 @@ minutes from one address or five open ones.
 
 `GET /api/coding-sessions/collector/requests/{request_id}` with header
 `X-Taos-Poll-Secret` answers `{"status": "pending" | "denied" | "expired" |
-"accepted"}`, and `404` without the right secret. The first poll after Allow
+"replaced" | "accepted"}`, and `404` without the right secret. The first poll after Allow
 also carries `credential`: it is made then, approved, and never shown again. A
 machine that asks again under the same name replaces its old credential.
 
