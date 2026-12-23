@@ -10,7 +10,7 @@ Item {
     property string text: ""
     property bool checked: false
     property string accessibleName: text
-    readonly property string fontFamily: "Inter, Noto Sans, DejaVu Sans, sans-serif"
+    readonly property string fontFamily: Theme.fontStack
     signal activated()
 
     implicitWidth: label.implicitWidth + 18

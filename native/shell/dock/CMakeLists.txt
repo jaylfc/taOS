@@ -86,7 +86,7 @@ qt_add_executable(test_docklocation tests/test_docklocation.cpp)
 target_link_libraries(test_docklocation PRIVATE taosdock_core Qt6::Test Qt6::Quick Qt6::Qml)
 target_compile_definitions(test_docklocation PRIVATE TAOS_DOCK_QML_DIR="${CMAKE_CURRENT_SOURCE_DIR}/qml")
 add_test(NAME test_docklocation COMMAND test_docklocation)
-set_tests_properties(test_docklocation PROPERTIES ENVIRONMENT "LC_ALL=C" TIMEOUT 120)
+set_tests_properties(test_docklocation PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen;LC_ALL=C" TIMEOUT 120)
 qt_add_executable(test_dockmenuqml tests/test_dockmenuqml.cpp)
 target_link_libraries(test_dockmenuqml PRIVATE taosdock_core Qt6::Test Qt6::Quick Qt6::Qml)
 target_compile_definitions(test_dockmenuqml PRIVATE TAOS_DOCK_FIXTURES="${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures"

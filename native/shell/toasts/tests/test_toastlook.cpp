@@ -440,15 +440,24 @@ private Q_SLOTS:
         QVERIFY(!note->property("truncated").toBool());
     }
 
-    void only_a_full_square_picture_is_cut_round()
+    void a_tile_is_cut_round_and_a_shape_is_kept()
     {
         ToastIconProvider p;
         QImage square(64, 64, QImage::Format_ARGB32_Premultiplied);
         square.fill(Qt::red);
+        QImage tile(64, 64, QImage::Format_ARGB32_Premultiplied); // as most app icons: rounded, with air around it
+        tile.fill(Qt::transparent);
+        QPainter g(&tile);
+        g.setBrush(Qt::red);
+        g.setPen(Qt::NoPen);
+        g.drawRoundedRect(8, 8, 48, 48, 10, 10);
+        g.end();
         QImage glyph(64, 64, QImage::Format_ARGB32_Premultiplied);
         glyph.fill(Qt::transparent);
-        QPainter g(&glyph);
-        g.fillRect(8, 8, 48, 48, Qt::red);
+        g.begin(&glyph);
+        g.setBrush(Qt::red);
+        g.setPen(Qt::NoPen);
+        g.drawPolygon(QPolygonF{QPointF(8, 56), QPointF(56, 56), QPointF(32, 8)});
         g.end();
         QImage wide(64, 32, QImage::Format_ARGB32_Premultiplied);
         wide.fill(Qt::red);
@@ -461,7 +470,10 @@ private Q_SLOTS:
         const QImage a = through(square, u"square.png"_s);
         QCOMPARE(a.pixelColor(0, 0).alpha(), 0);
         QCOMPARE(a.pixelColor(32, 32).alpha(), 255);
-        QCOMPARE(through(glyph, u"glyph.png"_s).pixelColor(8, 8).alpha(), 255); // its own shape is kept
+        const QImage t = through(tile, u"tile.png"_s);
+        QCOMPARE(t.pixelColor(2, 32).alpha(), 255); // the tile fills the whole circle, its air is gone
+        QCOMPARE(t.pixelColor(6, 6).alpha(), 0); // outside the circle
+        QCOMPARE(through(glyph, u"glyph.png"_s).pixelColor(10, 54).alpha(), 255); // its own shape is kept
         const QImage w = through(wide, u"wide.png"_s);
         QCOMPARE(w.width(), 2 * w.height()); // never stretched
         QCOMPARE(w.pixelColor(0, 0).alpha(), 255);

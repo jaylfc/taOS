@@ -18,7 +18,7 @@ FocusScope {
     property alias text: input.text
     property real shakeX: 0
     readonly property real btn: height - 8
-    readonly property string fontFamily: "Inter, Noto Sans, DejaVu Sans, sans-serif"
+    readonly property string fontFamily: Theme.fontStack
     signal submitted(string text)
     signal escaped()
 

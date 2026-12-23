@@ -5,6 +5,7 @@
 #include <QIcon>
 #include <QPainter>
 #include <QUrl>
+#include <cmath>
 #include <cstdio>
 
 #include "applaunch.h"
@@ -49,25 +50,41 @@ void ToastController::requestFocus()
 void ToastController::openHistory() { m_launch(u"taos-notifications"_s); }
 
 namespace {
-// A picture that fills its square to the corners (a photo, a full bleed tile) is cut round, like the circle it sits
-// in. Anything with a shape of its own (most icons) is left as it is.
-QPixmap roundedIfFullSquare(const QPixmap &pm)
+// Every picture on a toast is round. A tile (a photo, or an app icon on a filled square, rounded or not) is cut to the
+// largest circle inside it. Told by its pixels: that circle lies wholly on filled ones. Anything with a shape of its
+// own is left as it is (null).
+QPixmap roundTile(const QImage &img, const QSize &want)
 {
-    const QImage img = pm.toImage();
-    const int w = img.width() - 1, h = img.height() - 1;
-    if (img.width() < 8 || img.width() != img.height())
-        return pm;
-    for (const QPoint &p : {QPoint(0, 0), QPoint(w, 0), QPoint(0, h), QPoint(w, h), QPoint(w / 2, 0), QPoint(0, h / 2),
-                            QPoint(w, h / 2), QPoint(w / 2, h)})
-        if (img.pixelColor(p).alpha() < 250)
-            return pm;
-    QImage out(img.size(), QImage::Format_ARGB32_Premultiplied);
+    int l = img.width(), t = img.height(), r = -1, b = -1;
+    for (int y = 0; y < img.height(); ++y)
+        for (int x = 0; x < img.width(); ++x)
+            if (img.pixelColor(x, y).alpha() >= 128) {
+                l = qMin(l, x); r = qMax(r, x);
+                t = qMin(t, y); b = qMax(b, y);
+            }
+    const int w = r - l + 1, h = b - t + 1;
+    if (w < 8 || w * 10 < img.width() * 6 || qAbs(w - h) * 25 > w)
+        return {};
+    const QPointF mid(l + w / 2.0, t + h / 2.0);
+    const double rad = qMin(w, h) / 2.0;
+    for (int i = 0; i < 72; ++i) {
+        const double a = i * M_PI / 36;
+        const QPoint at(int(mid.x() + (rad - 1.5) * std::cos(a)), int(mid.y() + (rad - 1.5) * std::sin(a)));
+        if (img.pixelColor(at).alpha() < 250)
+            return {};
+    }
+    const int side = qMin(want.width(), want.height());
+    QImage out(side, side, QImage::Format_ARGB32_Premultiplied);
     out.fill(Qt::transparent);
     QPainter g(&out);
-    g.setRenderHint(QPainter::Antialiasing);
+    g.setRenderHints(QPainter::Antialiasing | QPainter::SmoothPixmapTransform);
+    const double scale = side / (2 * rad);
+    QBrush brush(img);
+    brush.setTransform(QTransform::fromTranslate(-mid.x(), -mid.y()) * QTransform::fromScale(scale, scale)
+                       * QTransform::fromTranslate(side / 2.0, side / 2.0));
     g.setPen(Qt::NoPen);
-    g.setBrush(QBrush(img));
-    g.drawEllipse(QRectF(QPointF(0, 0), QSizeF(img.size())));
+    g.setBrush(brush);
+    g.drawEllipse(QRectF(0, 0, side, side));
     g.end();
     return QPixmap::fromImage(out);
 }
@@ -94,7 +111,14 @@ QPixmap ToastIconProvider::requestPixmap(const QString &rawId, QSize *size, cons
                 if (QFileInfo::exists(f)) { ic = QIcon(f); break; }
             }
     }
-    QPixmap pm = ic.isNull() ? QPixmap() : roundedIfFullSquare(ic.pixmap(want));
+    QPixmap pm;
+    if (!ic.isNull()) {
+        QImage big = ic.pixmap(want * 2).toImage(); // twice the size, so a cut tile stays sharp
+        big.setDevicePixelRatio(1);
+        pm = roundTile(big, want);
+        if (pm.isNull())
+            pm = ic.pixmap(want);
+    }
     if (pm.isNull()) {
         pm = QPixmap(1, 1); // "no icon": the QML draws the app's initial
         pm.fill(Qt::transparent);
