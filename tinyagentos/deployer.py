@@ -25,6 +25,8 @@ from typing import TYPE_CHECKING
 if TYPE_CHECKING:
     from tinyagentos.secrets import SecretsStore
 
+from tinyagentos.idmap_subid import _idmap_subid_range_ok, hermes_pin_env, idmap_preflight_error  # noqa: F401
+
 # Per-framework AGENTS.md path inside the agent's container. Frameworks read
 # this file on every turn to pick up agent rules (per the taosmd contract —
 # see issue #378). It is defined in ``agent_git`` because the versioned scope
@@ -89,6 +91,7 @@ def _explain_container_failure(raw_error: object) -> str:
             f"Underlying error: {text}"
         )
     return f"Container creation failed: {text}"
+
 
 def _secret_env_name(name: str) -> str:
     """Sanitize a secret name into a valid POSIX env identifier.
@@ -183,6 +186,8 @@ class DeployRequest:
     # When non-empty, injected as TAOS_AGENT_TOKEN into the container env.
     # Additive: TAOS_LOCAL_TOKEN is unchanged.
     agent_token: str = ""
+    hermes_tag: str | None = None
+    hermes_commit: str | None = None
     # Non-reusable registry identity for this agent. When set, the minted
     # per-agent local token is bound to it so a surviving token cannot fence
     # onto a later agent that reuses the same name.
@@ -331,6 +336,11 @@ async def deploy_agent(req: DeployRequest) -> dict:
         logger.error("deploy %s: %s", req.name, msg)
         return {"success": False, "error": msg, "steps": steps}
 
+    preflight_error = idmap_preflight_error(req.remote, os.getuid(), _idmap_subid_range_ok)
+    if preflight_error is not None:
+        logger.error("deploy %s: %s", req.name, preflight_error)
+        return {"success": False, "error": preflight_error, "steps": steps}
+
     # Trace directory on the host — the only host-side path this deployer
     # creates. Layout matches the target for Phase 2.C trace_store migration:
     # {data_dir}/trace/{slug}/ → /root/.taos/trace/ inside container.
@@ -454,6 +464,8 @@ async def deploy_agent(req: DeployRequest) -> dict:
         env["OPENAI_API_KEY"] = ""
     if "LITELLM_API_KEY" not in env:
         env["LITELLM_API_KEY"] = ""
+
+    env.update(hermes_pin_env(req.framework, req.hermes_tag, req.hermes_commit))
 
     # Agent-granted secrets — injected as env vars so frameworks pick them up
     # at startup (e.g. OPENROUTER_API_KEY for Hermes). Each secret name is

@@ -15,7 +15,7 @@ import pytest_asyncio
 import yaml
 from httpx import ASGITransport, AsyncClient
 
-from tinyagentos.app import create_app, PROJECT_DIR
+from tinyagentos.app import create_app
 from tinyagentos.routes.desktop import SPA_DIR
 
 # Data-dir mutation guard: defined in tests/_data_guard_plugin.py (shared with
@@ -72,6 +72,41 @@ def _forbid_real_opencode_spawn(request):
     #    since we patch the function directly, this is defensive.
     with patch.object(ocr, "resolve_opencode_binary", lambda: fake_path), patch.dict(os.environ, {"TAOS_OPENCODE_BIN": fake_path}):
         yield
+
+
+# ---------------------------------------------------------------------------
+# idmap subid preflight — ALLOWED by default, opted OUT explicitly.
+#
+# The deployer's idmap preflight reads /etc/subuid and /etc/subgid to verify
+# that the host UID has a granted range (required for raw.idmap). CI runs as
+# non-root with no matching subuid/subgid line, so the real check would block
+# every deploy_agent call. This autouse fixture stubs the check to allowed so
+# deploy tests exercise the deploy path. Install-time subid provisioning is
+# covered by tests/test_install_server_subid.py; the preflight itself is
+# unit-tested directly in tests/test_deployer.py::TestIdmapSubidPreflight.
+#
+# Tests that exercise the REAL preflight (missing range -> clear error, no
+# container created; covering range -> deploy proceeds) opt out with the
+# `no_idmap_preflight_stub` marker.
+# ---------------------------------------------------------------------------
+
+IDMAP_PREF_STUB_MARKER = "no_idmap_preflight_stub"
+
+
+@pytest.fixture(autouse=True)
+def _idmap_preflight_ok(request, monkeypatch):
+    """Stub the idmap subid preflight to allowed in all tests.
+
+    Opt out with ``@pytest.mark.no_idmap_preflight_stub`` on the test, its
+    class, or the module (``pytestmark``). ``get_closest_marker`` sees all
+    three.
+    """
+    if request.node.get_closest_marker(IDMAP_PREF_STUB_MARKER) is not None:
+        yield
+        return
+
+    monkeypatch.setattr("tinyagentos.deployer._idmap_subid_range_ok", lambda *a, **k: True)
+    yield
 
 
 # ---------------------------------------------------------------------------
@@ -212,9 +247,9 @@ def _noop_verify_csrf(conn: _HTTPConnection) -> None:
 # first (card `tsk-xplzqy`).  Re-exported here under the old private names so
 # the shared `client` fixture below reads unchanged.
 from taos_test_csrf import (  # noqa: E402
-    TEST_CSRF_TOKEN as _TEST_CSRF_TOKEN,
+    TEST_CSRF_TOKEN as _TEST_CSRF_TOKEN,  # noqa: F401 -- re-export, see above
     csrf_event_hooks,
-    echo_csrf_cookie_into_header as _echo_csrf_cookie_into_header,
+    echo_csrf_cookie_into_header as _echo_csrf_cookie_into_header,  # noqa: F401 -- re-export, see above
 )
 
 
@@ -375,7 +410,6 @@ def _patch_aiosqlite_daemon_threads():
     normal teardown still sends the stop sentinel via the queue.
     """
     import aiosqlite.core as _core
-    from threading import Thread
 
     _STOP = _core._STOP_RUNNING_SENTINEL
 
