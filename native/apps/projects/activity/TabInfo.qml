@@ -7,6 +7,6 @@ QtObject {
     property string title: qsTr("Activity")
     property string glyph: "history"
     property int order: 90
-    property bool ready: false
+    property bool ready: true
     property url page: Qt.resolvedUrl("ActivityTab.qml")
 }

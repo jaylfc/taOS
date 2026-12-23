@@ -106,7 +106,8 @@ foreach(name ${_tests})
   add_executable(tst_projects_${name} ${_src})
   target_link_libraries(tst_projects_${name} PRIVATE taos_projects_engine taos_projects_logic taosqt Qt6::Test Qt6::Quick Qt6::QuickControls2 Qt6::Qml)
   target_include_directories(tst_projects_${name} PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../tests)
-  target_compile_definitions(tst_projects_${name} PRIVATE FAKE_APPS_PY="${CMAKE_CURRENT_SOURCE_DIR}/tests/fake_projects_controller.py")
+  target_compile_definitions(tst_projects_${name} PRIVATE FAKE_APPS_PY="${CMAKE_CURRENT_SOURCE_DIR}/tests/fake_projects_controller.py"
+                            FAKE_ACT_PY="${CMAKE_CURRENT_SOURCE_DIR}/tests/fake_activity.py")
   taos_apps_use_common(tst_projects_${name})
   qt_add_resources(tst_projects_${name} "tst_projects_${name}_qml" PREFIX "/my.taos.projects" BASE ${CMAKE_CURRENT_SOURCE_DIR} FILES ${_abs})
   add_test(NAME apps_tst_projects_${name} COMMAND ${CMAKE_COMMAND} -E env XDG_RUNTIME_DIR=${CMAKE_CURRENT_BINARY_DIR}/rt_${name}
