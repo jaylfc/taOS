@@ -8,6 +8,7 @@ function(taos_settings_test name)
   find_program(TAOS_DBUS_DAEMON dbus-daemon)
   target_link_libraries(${name} PRIVATE Qt6::DBus)
   target_compile_definitions(${name} PRIVATE TAOS_DBUS_DAEMON="${TAOS_DBUS_DAEMON}" TAOS_DISPLAY_FIXTURES="${SHELL_TESTS}/display/tests/fixtures"
+                             TAOS_SOUND_THEME_DIR="${SHELL_TESTS}/sounds/theme/taos"
                              SETTINGS_QML_DIR="${CMAKE_CURRENT_SOURCE_DIR}/../qml")
   qt_add_resources(${name} "${name}_qml" PREFIX "/my.taos.settings" BASE ${SETTINGS_RES_BASE} FILES ${SETTINGS_QML_ABS})
 endfunction()

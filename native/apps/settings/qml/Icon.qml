@@ -26,7 +26,10 @@ Item {
         updates: "M20 12a8 8 0 1 1-2.5-5.8 M20 4v5h-5",
         check: "M5 12.5l4.5 4.5L19 7.5",
         search: "M11 4a7 7 0 1 0 0 14a7 7 0 0 0 0-14z M16 16l5 5",
-        back: "M15 5l-7 7l7 7"
+        back: "M15 5l-7 7l7 7",
+        check: "M5 12.5l4.5 4.5L19 7.5",
+        play: "M8 5.5v13l10.5-6.5z",
+        remove: "M6 6l12 12 M18 6L6 18"
     })
     Shape {
         anchors.centerIn: parent

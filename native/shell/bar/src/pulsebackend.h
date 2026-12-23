@@ -33,6 +33,8 @@ public:
     void setCardProfile(quint32 card, const QString &profile) override;
     void startMeter(const QString &sourceName) override;
     void stopMeter() override;
+    void prepareSample(const QString &key, const QVector<qint16> &pcm) override;
+    bool playSample(const QString &key, const QVector<qint16> &pcm, quint32 sinkIndex, int percent, bool cutPrevious) override;
 
     struct Gather;  // one refresh in flight (defined in the .cpp)
 
@@ -42,6 +44,7 @@ private slots:
 
 private:
     friend struct PulseCallbacks;
+    bool uploadLocked(const QString &key, const QVector<qint16> &pcm);
     void scheduleRefresh();
     void applyGathered(Gather *g);
     void connectionLost();
@@ -55,6 +58,8 @@ private:
     QTimer m_refresh, m_retry;
     QMutex m_volMutex;
     QHash<quint64, QByteArray> m_cvol;              // raw pa_cvolume per device
+    QHash<QString, bool> m_uploaded;  // sample cache names the server holds (libpulse thread, under the lock)
+    quint32 m_lastPlayed = 0xFFFFFFFFu;
     int m_queries = 0;
     bool m_tearingDown = false;
 };

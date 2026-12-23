@@ -17,6 +17,7 @@
 #include "pluginfaces.h"
 #include "powersettings.h"
 #include "pulsebackend.h"
+#include "soundengine.h"
 #include "theme.h"
 #include "thememanager.h"
 #include "toastsettings.h"
@@ -41,6 +42,9 @@ struct Options {
     bool watchOutputs = true;              // follow monitor events (swaymsg subscribe)
     AudioBackend *audioBackend = nullptr;  // borrowed; null: PulseBackend on the user's server
     QString pulseServer;
+    QString soundSettingsPath;             // empty: ~/.config/taos/sounds.json
+    QStringList soundRoots;                // folders that hold sounds/<theme>; empty: the installed ones
+    QString soundDataHome, soundCacheHome; // imported sounds and decoded copies; empty: the person's XDG folders
     QString dbusAddress;                   // empty: the system bus
     QString sessionBusAddress;             // empty: the session bus (plugin engines and the plugin host)
     PluginRegistry::Paths plugins = PluginRegistry::Paths::defaults();  // the person's plugins
@@ -61,6 +65,7 @@ class SettingsContext : public QObject {
     Q_PROPERTY(QObject *power READ powerObject CONSTANT)
     Q_PROPERTY(QObject *display READ displayObject CONSTANT)
     Q_PROPERTY(QObject *audio READ audioObject CONSTANT)
+    Q_PROPERTY(QObject *sounds READ soundsObject CONSTANT)
     Q_PROPERTY(QObject *wifi READ wifiObject CONSTANT)
     Q_PROPERTY(QObject *bluetooth READ bluetoothObject CONSTANT)
     Q_PROPERTY(QObject *plugins READ pluginsObject CONSTANT)
@@ -101,6 +106,8 @@ public:
     QObject *powerObject() { return &m_power; }
     QObject *displayObject() { return m_display.get(); }
     QObject *audioObject() { return m_audio.get(); }
+    QObject *soundsObject() { return m_sounds.get(); }
+    SoundEngine *sounds() { return m_sounds.get(); }
     QObject *wifiObject() { return m_nm.get(); }
     QObject *bluetoothObject() { return m_bluez.get(); }
     QObject *pluginsObject() { return m_plugins.get(); }
@@ -129,6 +136,9 @@ private:
     std::unique_ptr<DisplayPage> m_display;
     std::unique_ptr<AudioBackend> m_ownAudio;
     std::unique_ptr<Audio> m_audio;
+    std::unique_ptr<SoundSettings> m_soundSettings;
+    std::unique_ptr<SoundCatalog> m_soundCatalog;
+    std::unique_ptr<SoundEngine> m_sounds;
     QDBusConnection m_bus;
     std::unique_ptr<NmClient> m_nm;
     std::unique_ptr<BluezClient> m_bluez;
