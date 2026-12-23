@@ -15,6 +15,8 @@ using namespace Qt::StringLiterals;
 ToastController::ToastController(ToastModel *model, ToastSettings *settings, QObject *parent)
     : QObject(parent), m_model(model), m_settings(settings)
 {
+    auto *icons = new taos::IconWatch({}, this);
+    connect(icons, &taos::IconWatch::changed, this, &ToastController::iconsChanged);
     m_launch = [](const QString &program) {
         QString err;
         if (taos::launchApp(program, {}, &err))
@@ -49,7 +51,7 @@ QPixmap ToastIconProvider::requestPixmap(const QString &rawId, QSize *size, cons
 {
     const QSize want = requested.isValid() && requested.width() > 0 ? requested : QSize(64, 64);
     // The id arrives percent-encoded from QML (a path has slashes and maybe spaces).
-    QString id = QUrl::fromPercentEncoding(rawId.toUtf8());
+    QString id = QUrl::fromPercentEncoding(taos::IconWatch::plainId(rawId).toUtf8());
     if (id.startsWith(u"file://"_s))
         id = QUrl(id).toLocalFile();
     QIcon ic;

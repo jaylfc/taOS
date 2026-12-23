@@ -15,7 +15,7 @@ tmp=$(mktemp -d "${TMPDIR:-/tmp}/taos-install-desktop.XXXXXX")
 trap '[ -n "${KEEP:-}" ] || rm -rf "$tmp"' EXIT
 mkdir -p "$tmp/shell" "$tmp/apps with space" "$tmp/second apps" "$tmp/root/usr/bin"
 # the pieces the installer needs; taos-overview and taos-frame (sway only) are deliberately not built
-for p in taos-bar taos-dock taos-window taos-display taos-theme taos-launcher taos-search taos-notifyd taos-appgroups taos-overview-desktop; do
+for p in taos-bar taos-dock taos-window taos-display taos-theme taos-launcher taos-search taos-notifyd taos-appgroups taos-overview-desktop taos-sound; do
     printf '#!/bin/sh\nexit 0\n' >"$tmp/shell/$p"; chmod 755 "$tmp/shell/$p"
 done
 for a in taos-dashboard taos-notifications taos-decisions taos-settings taos-agents; do
@@ -77,6 +77,15 @@ overview_desktop_is_installed() {
     [ -x "$tmp/root/opt/taos/shell/bin/taos-overview-desktop" ] || { echo "taos-overview-desktop not installed"; cat "$tmp/out"; return 1; }
     [ -x "$tmp/root/usr/local/bin/taos-overview-desktop" ] || { echo "taos-overview-desktop wrapper not installed"; return 1; }
 }
+system_sounds_are_installed() {
+    # the volume sound needs the theme where the bar and Settings look for it (/usr/local/share, which the native
+    # bundle carries), and the taos-sound command line beside the other pieces
+    [ -x "$tmp/root/opt/taos/shell/bin/taos-sound" ] || { echo "taos-sound not installed"; cat "$tmp/out"; return 1; }
+    [ -x "$tmp/root/usr/local/bin/taos-sound" ] || { echo "taos-sound wrapper not installed"; return 1; }
+    local t="$tmp/root/usr/local/share/sounds/taos"
+    [ -f "$t/index.theme" ] && [ -f "$t/stereo/audio-volume-change.wav" ] || { echo "the sound theme is not in $t"; return 1; }
+    cmp -s "$native/shell/sounds/theme/taos/stereo/audio-volume-change.wav" "$t/stereo/audio-volume-change.wav"
+}
 update_script_dry_run_needs_no_sway() {
     local r="$tmp/upd"; mkdir -p "$r/usr/bin"; cp "$tmp/root/usr/bin/spectacle" "$r/usr/bin/"
     sh "$updater" --root "$r" --shell-build "$tmp/shell" --apps-build "$tmp/apps with space" --apps-build "$tmp/second apps" >"$tmp/out5" 2>&1 || { cat "$tmp/out5"; return 1; }
@@ -102,6 +111,7 @@ check a_failing_static_check_stops_the_install a_failing_static_check_stops_the_
 check check_only_installs_nothing check_only_installs_nothing
 check kwin_component_is_installed_and_reported kwin_component_is_installed_and_reported
 check overview_desktop_is_installed overview_desktop_is_installed
+check system_sounds_are_installed system_sounds_are_installed
 check update_script_dry_run_needs_no_sway update_script_dry_run_needs_no_sway
 check restart_script_does_not_need_sway restart_script_does_not_need_sway
 check apps_installer_keeps_directories_whole apps_installer_keeps_directories_whole

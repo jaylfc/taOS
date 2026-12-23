@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 #include "controller.h"
 
+#include "iconprovider.h"
+#include "iconwatch.h"
+
 #include <QAccessible>
 #include <QClipboard>
 #include <QDateTime>
@@ -22,6 +25,13 @@ Controller::Controller(SearchEngine *engine, std::shared_ptr<Frecency> frec, QOb
     m_noticeTimer.setSingleShot(true);
     m_noticeTimer.setInterval(2600);
     connect(&m_noticeTimer, &QTimer::timeout, this, [this] { setNotice({}); });
+    auto *icons = new taos::IconWatch({}, this);
+    connect(icons, &taos::IconWatch::changed, this, [this] {
+        clearIconCache();   // "there is no such icon" was remembered too
+        m_model.refreshIcons();
+        if (m_menuCtl) m_menuCtl->iconsChanged();
+        emit currentChanged();
+    });
 }
 
 void Controller::setMenu(std::shared_ptr<AppMenu> apps, std::shared_ptr<ActionMenu> actions) {

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 #pragma once
 #include <QObject>
+#include <QVector>
 
 #include "audiotypes.h"
 
@@ -18,6 +19,15 @@ public:
     virtual void setMute(bool sink, quint32 index, bool mute) = 0;
     virtual void setPort(bool sink, quint32 index, const QString &port) = 0;
     virtual void setCardProfile(quint32 card, const QString &profile) = 0;
+    // Play a short sound once on a sink. `key` names the sound (the backend may keep it ready for next time),
+    // `percent` is its own gain (0..100) on top of the sink's volume, `cutPrevious` stops the sound this call played
+    // before. Returns false when nothing could be started. A sound with no sink plays on the default one.
+    virtual bool playSample(const QString &key, const QVector<qint16> &pcm48k, quint32 sinkIndex, int percent, bool cutPrevious) {
+        Q_UNUSED(key) Q_UNUSED(pcm48k) Q_UNUSED(sinkIndex) Q_UNUSED(percent) Q_UNUSED(cutPrevious)
+        return false;
+    }
+    // Get a sound ready on the server before it is needed (so the first play has nothing left to do).
+    virtual void prepareSample(const QString &key, const QVector<qint16> &pcm48k) { Q_UNUSED(key) Q_UNUSED(pcm48k) }
     // Live input level, only while asked for (the menu is open).
     virtual void startMeter(const QString &sourceName) = 0;
     virtual void stopMeter() = 0;

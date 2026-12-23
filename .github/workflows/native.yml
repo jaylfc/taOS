@@ -133,8 +133,8 @@ jobs:
       - name: KWin, Chromium and the bridge's Python packages
         run: |
           apt-get update
-          apt-get install -y --no-install-recommends kwin-wayland dbus-daemon dbus-bin python3-dbus python3-gi \
-            chromium fonts-dejavu-core
+          apt-get install -y --no-install-recommends kwin-wayland kwin-common dbus-daemon dbus-bin python3-dbus \
+            python3-gi chromium fonts-dejavu-core
       - name: window-fit in a real KWin
         # as an ordinary user, as a session runs. Docker's seccomp profile leaves no namespaces for Chromium's
         # sandbox, so this test run alone starts Chromium without it.
@@ -143,6 +143,10 @@ jobs:
           chmod -R a+rX .
           su tester -c 'TAOS_TEST_REQUIRE_KWIN=1 TAOS_TEST_REQUIRE_CHROMIUM=1 TAOS_TEST_CHROMIUM_ARGS=--no-sandbox \
             python3 native/kwin/tests/window-fit/test_window_fit_kwin.py'
+      - name: the title bar under a real pointer
+        run: |
+          su tester -c 'TAOS_TEST_REQUIRE_KWIN=1 TAOS_TEST_REQUIRE_CHROMIUM=1 TAOS_TEST_CHROMIUM_ARGS=--no-sandbox \
+            python3 native/kwin/tests/window-fit/test_window_feel_kwin.py'
 
   rust:
     runs-on: ubuntu-24.04

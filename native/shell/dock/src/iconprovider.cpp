@@ -4,7 +4,10 @@
 #include <QFileInfo>
 #include <QIcon>
 
-QPixmap DockIconProvider::requestPixmap(const QString &id, QSize *size, const QSize &requested) {
+#include "iconwatch.h"
+
+QPixmap DockIconProvider::requestPixmap(const QString &rawId, QSize *size, const QSize &requested) {
+    const QString id = taos::IconWatch::plainId(rawId);
     const QSize want = requested.isValid() && requested.width() > 0 ? requested : QSize(64, 64);
     QIcon ic;
     if (id.startsWith(QLatin1Char('/'))) { if (QFileInfo::exists(id)) ic = QIcon(id); }
