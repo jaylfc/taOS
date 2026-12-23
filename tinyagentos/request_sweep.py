@@ -129,12 +129,37 @@ async def _cards_of(app_state, request_id: str, decision_id: str) -> list[str]:
     return [c["id"] for c in await store.find_by_metadata("collector_request_id", request_id)]
 
 
+async def _note_lost_cards(app_state, collectors, now: float) -> None:
+    """A replaced request can have a card that was never noted on it. Note it, so
+    that it is ended like any other. One card per request: once it is there and
+    not waiting, or cannot appear any more, the request is not looked at again."""
+    decisions = getattr(app_state, "decision_store", None)
+    if decisions is None:
+        return
+    if (settled := getattr(app_state, "collector_cards_settled", None)) is None:
+        settled = app_state.collector_cards_settled = set()
+    for request_id, expires_at in await collectors.replaced_without_card():
+        if request_id in settled:
+            continue
+        try:
+            cards = [await decisions.get(c)
+                     for c in await _cards_of(app_state, request_id, "")]
+            waiting = [c["id"] for c in cards if c and c.get("status") == "pending"]
+            if waiting:
+                await collectors.set_request_decision(request_id, waiting[0])
+            elif cards or expires_at <= now:
+                settled.add(request_id)
+        except Exception:
+            logger.warning("could not look for a collector card", exc_info=True)
+
+
 async def sweep_requests(app) -> None:
     state = app.state
     collectors = getattr(state, "coding_live_store", None)
     if collectors is not None and collectors._db is not None:
         now = live_store._clock()
         hold = await _apply_stored_answers(state, collectors, now)
+        await _note_lost_cards(state, collectors, now)
         for _, decision_id in await collectors.replaced_requests():
             await end_replaced_card(state, decision_id)
         for request_id, owner, decision_id in await collectors.due_requests(now):

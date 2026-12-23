@@ -111,8 +111,9 @@ async def poll(request_id: str, request: Request):
     if (pin := _pin(request)) is None:
         return _no_port()
     made = await store.collect_request(request_id)
-    if made is None:  # another poll has it, or it was taken back just now
-        return {"status": "accepted"}
+    if made is None:  # another poll has it, it ran out, or it was taken back just now
+        state = await store.request_state(request_id, _now())
+        return {"status": "accepted" if state == "collected" else state}
     if not made:
         return JSONResponse({"error": "too many machines"}, status_code=409)
     await announce(request.app.state, found["owner_id"], CHANGED, "")

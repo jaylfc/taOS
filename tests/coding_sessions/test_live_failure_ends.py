@@ -30,7 +30,7 @@ async def test_a_card_never_noted_is_ended_after_its_account_is_removed(live, cl
     _fail_once(monkeypatch, live.app.state.decision_store, "supersede_if_pending")
     await _sweep(live)
     await _sweep(live)
-    assert await _status(live, card["id"]) == "superseded"
+    assert await _status(live, card) == "superseded"
 
 
 @pytest.mark.asyncio
@@ -45,7 +45,7 @@ async def test_a_card_that_appears_after_the_first_look_is_still_ended(live, clo
         metadata={"_server_raised": True, "kind": "coding-collector-request",
                   "collector_request_id": request_id})
     await _sweep(live)
-    assert await _status(live, card["id"]) == "superseded"
+    assert await _status(live, card) == "superseded"
 
 
 @pytest.mark.asyncio

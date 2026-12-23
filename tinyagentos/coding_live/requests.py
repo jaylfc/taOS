@@ -199,6 +199,13 @@ class CollectorRequests:
             "WHERE status = 'replaced' AND decision_id != ''")
         return [(r[0], r[1]) for r in rows]
 
+    async def replaced_without_card(self) -> list[tuple[str, float]]:
+        """Replaced with no card noted: ``(request_id, expires_at)``."""
+        rows = await self._read(
+            "SELECT request_id, expires_at FROM coding_live_requests "
+            "WHERE status = 'replaced' AND decision_id = ''")
+        return [(r[0], r[1]) for r in rows]
+
     async def card_ended(self, decision_id: str) -> None:
         async def work():
             await self._db.execute(
