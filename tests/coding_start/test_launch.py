@@ -201,9 +201,10 @@ def test_the_newest_tested_one_of_those_installed(place, home, tmp_path, old_is_
 
 def test_it_runs_under_the_name_of_the_tool(place, home, tmp_path):
     """Its file is only called 2.1.356, and tuiui goes by the name. A program that
-    does not know our flags names itself when it says so."""
+    does not know our flags names itself when it says so. The shell does; sleep does not
+    everywhere (on Ubuntu 26.04 it looks at its file's name instead)."""
     tool = home / ".local/share/claude/versions" / VERSION
-    shutil.copy("/usr/bin/sleep", tool)
+    shutil.copy("/bin/sh", tool)
     failed, _done = start(place, home, tmp_path)
     assert failed.stderr.startswith("claude: ")
 
