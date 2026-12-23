@@ -88,7 +88,12 @@ async def settle_all(app_state, *, worker: str | None = None, user_id: str | Non
     store = getattr(app_state, "session_order_store", None)
     if store is None or store._db is None:
         return
-    for line in await store.lines(worker=worker, user_id=user_id):
+    try:
+        lines = await store.lines(worker=worker, user_id=user_id)
+    except Exception:  # what called this is done and must not fail; the sweep comes again
+        logger.warning("could not look for the places to settle", exc_info=True)
+        return
+    for line in lines:
         try:
             await settle(app_state, line["place_id"])
         except Exception:
@@ -108,15 +113,21 @@ async def may_have_line(app_state, record: dict | None, key: bytes | None, devic
 
 async def files_for(app_state, worker: str, key: bytes) -> list[dict]:
     """The containers whose start credential this worker looks after. Also those
-    that only wait for an End: a new certificate has to reach them."""
+    that only wait for an End: a new certificate has to reach them. One that cannot
+    be looked at is left out, which tells the worker nothing: this goes out with
+    the list for the collectors, and trouble here must not hold that up."""
     store = getattr(app_state, "session_order_store", None)
     if store is None or store._db is None:
         return []
     out = []
     for r in await app_state.app_containers.list(node=worker, runtime="lxc"):
-        state = await settle(app_state, r["id"])
-        if state in ("none", "dropped"):
-            state = "open" if await may_have_line(app_state, r, key, await store.ticked_on(r["id"], r["owner_id"])) else ""
+        try:
+            state = await settle(app_state, r["id"])
+            if state in ("none", "dropped"):
+                state = "open" if await may_have_line(app_state, r, key, await store.ticked_on(r["id"], r["owner_id"])) else ""
+        except Exception:
+            logger.warning("could not look at the place %s", r["id"], exc_info=True)
+            continue
         if state in ("open", "ending"):
             out.append({"id": r["id"], "project": r["project"], "name": r["backend_ref"], "instance_uuid": r["instance_uuid"],
                         "uid": r["uid"], "gid": r["gid"], "purposes": ["session-start"]})
