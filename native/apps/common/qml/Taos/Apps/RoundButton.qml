@@ -47,8 +47,19 @@ C.AbstractButton {
         stroke: root.glyph === "more" ? 3 : 2
         color: !root.enabled ? Look.disabledText : root.primary ? Look.accentText : Look.text
     }
-    C.ToolTip.visible: hovered && accessibleName !== ""
-    C.ToolTip.delay: 600
-    C.ToolTip.text: accessibleName
+    // the name on hover, in the theme's colours, as the title bar's buttons show theirs
+    C.ToolTip {
+        id: tip
+        objectName: "roundTip"
+        visible: root.hovered && root.accessibleName !== ""
+        delay: 600
+        text: root.accessibleName
+        y: root.height + 4
+        padding: 5
+        leftPadding: 8
+        rightPadding: 8
+        contentItem: TaosText { text: tip.text; font.pixelSize: Look.small }
+        background: Rectangle { radius: 6; color: Look.raised; border.width: 1; border.color: Look.hairline }
+    }
     HoverHandler { cursorShape: Qt.PointingHandCursor }
 }

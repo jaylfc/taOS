@@ -2,7 +2,6 @@
 import QtQuick
 import QtQuick.Controls.Basic as C
 import Taos.Apps 1.0
-import Taos.Style 1.0
 
 // One person or agent in a list: avatar, name, one status line, the time, a new-count badge or a dot, and
 // optional labels [{text, tone}]. A long name or status ends in "..."; a label that does not fit is left out
