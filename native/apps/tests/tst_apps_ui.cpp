@@ -106,32 +106,6 @@ private Q_SLOTS:
     }
     void cleanup() { m_host->unload(); m_win = nullptr; }
 
-    // ---------------------------------------------------------------- wide windows
-    // forms, tabs and feeds keep a reading width in the middle of a wide window, they do not stretch across it
-    void a_wide_window_keeps_a_reading_width_data()
-    {
-        QTest::addColumn<QString>("app");
-        QTest::addColumn<QString>("name");
-        QTest::newRow("decisions tabs") << u"decisions"_s << u"tabBar"_s;
-        QTest::newRow("decisions pending") << u"decisions"_s << u"pendingColumn"_s;
-        QTest::newRow("notifications list") << u"notifications"_s << u"notificationStack"_s;
-        QTest::newRow("notifications footer") << u"notifications"_s << u"footerRow"_s;
-        QTest::newRow("notifications filters") << u"notifications"_s << u"filterColumn"_s;
-    }
-    void a_wide_window_keeps_a_reading_width()
-    {
-        QFETCH(QString, app);
-        QFETCH(QString, name);
-        openApp(app);
-        m_win->resize(1600, 900);
-        QVERIFY(waitFor([&] { return byObjectName(m_win, name) && byObjectName(m_win, name)->width() > 0; }));
-        QTest::qWait(100);
-        QQuickItem *part = byObjectName(m_win, name);
-        QVERIFY2(part->width() <= 720, qPrintable(QString::number(part->width())));
-        const qreal centre = part->mapToScene(QPointF(part->width() / 2, 0)).x();
-        QVERIFY2(qAbs(centre - 800) <= 1, qPrintable(QString::number(centre)));
-    }
-
     // ---------------------------------------------------------------- Notifications
     void notifications_list_orders_pinned_first_and_counts_unread()
     {

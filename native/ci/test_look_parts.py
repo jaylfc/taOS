@@ -16,7 +16,7 @@ import pytest
 
 NATIVE = Path(__file__).resolve().parents[1]
 # the programs that hold the shared parts to their behaviour
-PROGRAMS = ["tst_look_parts", "tst_kit", "tst_glyphs", "tst_touch_kit", "tst_taosbutton", "tst_text_figures"]
+PROGRAMS = ["tst_look_parts", "tst_kit", "tst_glyphs", "tst_touch_kit", "tst_taosbutton", "tst_text_figures", "tst_apps_wide"]
 
 
 def _run(*args, **kw):
