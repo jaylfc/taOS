@@ -447,8 +447,9 @@ writes `idle` and the reason to `$XDG_STATE_HOME/taos/notifyd/status` and exits 
     `mentions` without an @-mention) are kept. A conversation open in Messages gets no tick, so no toast.
   * A controller item closes when the controller has taken the answer; refused or unreachable, the toast comes back
     with the reason under its text, and stays answerable (even if it was dismissed while the answer was on its way).
-    One decision is one toast, however many rows announce it. A click opens Decisions, `taos-messages --channel <id>`,
-    or Notifications (through `launchApp`, as the dock does). Controller items never go to the buffer or back to
+    One decision is one toast, however many rows announce it. A click opens Decisions at that item
+    (`taos-decisions --item=<id>`; a pairing request's row as `--kind=device_pairing`, an access request's row too),
+    `taos-messages --channel <id>`, or Notifications (through `launchApp`, as the dock does). Controller items never go to the buffer or back to
     the controller. `TAOS_NOTIFYD_CONTROLLER_FEED=0` turns the feed off.
   * Tested by `test_controllerfeed` and `test_controlleraccount` against the shared fake controller (`native/testing/fake_controller.py` with the
     chat routes of `native/apps/messages/tests/fake_chat_controller.py`), which enforces the cookie, the User-Agent
@@ -547,7 +548,9 @@ component binaries are (default: next to the script, then `PATH`);
 When a small device asks to pair with your controller, `taos-bar` shows "Pair a new device" on the main screen: the
 name the device gave, its type and address, and a large QR code. Scan the code with the device, then click
 **Approve**. Approve stays inactive until the controller has seen the scan. **Deny** refuses the request; Esc closes the window, and the controller may show the request again
-after a minute. A newer request takes the place of the one shown.
+after a minute. A newer request takes the place of the one shown: the same device (name and address) asking again
+just gets a new code, another device is announced with "This is a new request. The earlier one has ended.", and
+Deny and Approve ignore presses for 0.8 s after the swap, so that a click aimed at the earlier request does nothing.
 
 - After the scan two switches appear above Approve under "What this device may do", both off: "See your coding
   sessions" and "See your tasks". Approve sends the ones switched on as `device_rights`
@@ -576,7 +579,7 @@ after a minute. A newer request takes the place of the one shown.
   QR code is not readable from the tree, the log or the clipboard.
 - A desktop that reaches its controller over a connection it may not show the code on gets a sentence saying where to
   open taOS instead.
-- Install into a running desktop: `sudo native/kwin/install-pairing-dialog.sh <built taos-bar>`; back with
+- The normal desktop install (`install-desktop.sh`) includes the dialog, which is part of `taos-bar`; only to swap the bar without signing out: `sudo native/kwin/install-pairing-dialog.sh <built taos-bar>`; back with
   `sudo native/kwin/install-pairing-dialog.sh back`.
 - Test: `ctest -R test_pairing` (with `zbar-tools` installed it also decodes the drawn code at scales 1, 1.25, 1.5
   and 2 in dark and light), and `pairing/tests/test_pairing_kwin.py` runs the built bar in a real KWin.
@@ -896,8 +899,15 @@ notification badge polls `GET /api/notifications/count` on the controller every 
 (`$XDG_RUNTIME_DIR/taos/session`, owner-only, never a symlink); with no session the count is unknown and no badge shows.
 `TAOS_DOCK_NOTIFY_COUNT=off` turns the poll off.
 
+**Decisions number.** The Decisions icon (pinned or running) carries the number of things waiting, the same things the
+Pending tab of Decisions lists: questions (a request to pair a device is one), agent access requests and scope
+requests. The dock reads those lists with the desktop's session, again whenever the controller's event stream says
+something changed and every 30 s, so an answer given on the web, a device or another desktop takes the number away.
+The icon's accessible name says it ("Decisions, running, 1 window, 2 waiting"). With no session or no answer the number
+is unknown and no badge shows. `TAOS_DOCK_NOTIFY_COUNT=off` turns this off too.
+
 **Fit.** A dock longer than its screen shrinks its icons two pixels at a time until it fits (never below 28 px).
-`dockshot` renders every look offscreen: `--zone-style`, `--clock`, `--notify N`, `--downloads N`,
+`dockshot` renders every look offscreen: `--zone-style`, `--clock`, `--notify N`, `--decisions N`, `--downloads N`,
 `--pinned-from <dock.json>`, `--scene strip-menu [--sub]`.
 
 The dock follows the desktop/tiling mode: `~/.config/taos/desktop.json` (written by the window engine) and the

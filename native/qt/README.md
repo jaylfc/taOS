@@ -67,6 +67,12 @@ default client, the `Taos` QML module and `Taos.Style`. In QML: `Taos.session`,
 `LiveQuery { op: ...; running: Taos.session.state === Session.SignedIn }`.
 All `LiveQuery` objects of an app share ONE `/api/os/events` connection and
 refetch on every (re)connection of it, so no event is lost in a gap.
+A second launch hands its arguments to the running app (`Taos.activated(args)`) and
+exits; the running app shows its window and asks the window engine (`taos-window
+focus`, by process id) to bring it forward, because KWin does not let a window raise
+itself without an activation token. Decisions takes `--tab=pending|archive|withdrawn`,
+`--item=<decision id>` and `--kind=<metadata kind>` (for example `device_pairing`),
+on a first launch and on a second one.
 On a phone (`TAOS_PHONE_CHROME=1`, exactly `1`, set in `/etc/taos/shell.env`),
 `runQmlApp` (and Settings' own `main()`) calls `Taos::applyPhoneChrome` after loading: a
 `TaosWindow` loses its taOS title bar and stays frameless, so neither it nor the compositor

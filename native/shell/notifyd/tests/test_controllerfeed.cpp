@@ -80,7 +80,7 @@ private Q_SLOTS:
         QVERIFY(t[u"has_default"_s].toBool());
         r.hub.invokeAction(quint32(t[u"id"_s].toInteger()), u"approve"_s); // refused: not offered
         r.hub.invokeAction(quint32(t[u"id"_s].toInteger()), u"default"_s);
-        QTRY_COMPARE_WITH_TIMEOUT(r.launched, QStringList{u"taos-decisions"_s}, 3000);
+        QTRY_COMPARE_WITH_TIMEOUT(r.launched, QStringList{u"taos-decisions --item=dec_t2"_s}, 3000);
         QCOMPARE(r.fake.get(u"/api/decisions/dec_t2"_s)[u"status"_s].toString(), u"pending"_s);
     }
 
@@ -150,6 +150,23 @@ private Q_SLOTS:
         QTRY_COMPARE_WITH_TIMEOUT(r.count(u"Ship the release"_s), 2, 5000);
         QCOMPARE(r.shown->at(0).first().toJsonObject()[u"id"_s], r.shown->at(1).first().toJsonObject()[u"id"_s]);
         QVERIFY(r.shown->at(0).first().toJsonObject()[u"awaits_answer"_s].toBool());
+    }
+
+    // The pairing request's bell row is not a "decisions" row, but Decisions is where it is answered.
+    void a_click_on_a_pairing_toast_opens_decisions_at_the_pairing()
+    {
+        Rig r;
+        QVERIFY(r.up());
+        QTRY_VERIFY_WITH_TIMEOUT(r.feed->streaming(), 5000);
+        r.fake.push(notificationFrame(u"tr-p"_s, {{u"id"_s, 920}, {u"title"_s, u"Pair request"_s}, {u"message"_s, u"Slate wants to connect"_s},
+            {u"level"_s, u"warning"_s}, {u"source"_s, u"pair_requests"_s},
+            {u"data"_s, QJsonObject{{u"platform"_s, u"embedded"_s}, {u"pair_ref"_s, u"ab12"_s}}}}));
+        QTRY_VERIFY_WITH_TIMEOUT(!r.find(u"Slate wants to connect"_s).isEmpty(), 5000);
+        const QJsonObject t = r.find(u"Slate wants to connect"_s);
+        QCOMPARE(t[u"desktop_entry"_s].toString(), u"my.taos.decisions"_s);
+        QVERIFY(keys(t).isEmpty());                    // never approved from a toast
+        r.hub.invokeAction(quint32(t[u"id"_s].toInteger()), u"default"_s);
+        QTRY_COMPARE_WITH_TIMEOUT(r.launched, QStringList{u"taos-decisions --kind=device_pairing"_s}, 3000);
     }
 
     void echoes_replays_and_answered_decisions_are_not_shown()

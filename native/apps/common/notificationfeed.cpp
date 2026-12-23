@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 #include "notificationfeed.h"
+#include "applaunch.h"
+#include "decisionstarget.h"
 
 #include <QCoreApplication>
 #include <QJsonDocument>
@@ -50,8 +52,8 @@ OpenTarget routeFor(const QString &source, const QJsonObject &data)
         return make(u"agents"_s);
     if (source == u"app.installed"_s || source == u"app.failed"_s)
         return make(u"store"_s);
-    if (source == u"decisions"_s || source == u"auth_requests"_s)
-        return make(u"decisions"_s);
+    if (QVariantMap props; taos::decisionsTarget(source, data, &props))
+        return make(u"decisions"_s, props);
     return {};
 }
 
@@ -485,6 +487,10 @@ void NotificationFeed::requestOpen(const QString &appId, const QVariantMap &prop
     qInfo().noquote() << "taos: open-app request" << appId
                       << QJsonDocument(QJsonObject::fromVariantMap(props)).toJson(QJsonDocument::Compact);
     Q_EMIT openAppRequested(appId, props);
+    // There is no shell service that opens apps for another app: Decisions is started here (a running one is told
+    // where to go and comes forward).
+    if (appId == u"my.taos.decisions"_s && !taos::launchApp(u"taos-decisions"_s, taos::decisionsArgs(props)))
+        Q_EMIT actionFailed(u"Could not open Decisions."_s);
 }
 
 void NotificationFeed::activate(qint64 id)

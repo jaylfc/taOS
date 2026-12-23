@@ -11,7 +11,7 @@ target_include_directories(taos_common PUBLIC ${CMAKE_CURRENT_SOURCE_DIR} ${CMAK
 target_link_libraries(taos_common PUBLIC Qt6::Core Qt6::Gui)
 
 # The one way a shell component starts an application: clean environment, own systemd scope. Qt Core only.
-add_library(taos_applaunch STATIC applaunch.cpp applaunch.h)
+add_library(taos_applaunch STATIC applaunch.cpp applaunch.h decisionstarget.cpp decisionstarget.h)
 target_include_directories(taos_applaunch PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
 target_link_libraries(taos_applaunch PUBLIC Qt6::Core)
 set_target_properties(taos_applaunch PROPERTIES POSITION_INDEPENDENT_CODE ON)
