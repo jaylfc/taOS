@@ -16,7 +16,7 @@ Graphics & memory; `appgroup:<group>` opens the group's app, or lists its apps w
 | Backup and restore | planned | not started |
 | Updates | planned (status, check; install via controller route) | not started |
 | Advanced | omitted (web text only) | n/a |
-| Keyboard shortcuts | Desktop and windows (read only table) | working |
+| Keyboard shortcuts | Desktop and windows (read only table; not shown on a phone with no typing keyboard) | working |
 | Accessibility | reduce motion shown disabled (no per person store yet) | disabled |
 | Desktop and dock | Dock (dock.json) and Desktop and windows (desktop.json default mode) | working |
 | Users | planned | not started |

@@ -5,6 +5,7 @@
 #include <QAccessible>
 #include <QStandardPaths>
 
+#include "inputdevices.h"
 #include "shortcuts.h"
 
 using namespace Qt::StringLiterals;
@@ -29,6 +30,7 @@ SettingsContext::SettingsContext(const Options &o, QObject *parent)
         for (const SettingEntry &s : built->settingList())
             m_catalog.addSetting(s);
     }
+    m_catalog.setShortcutsApply(keyboardShortcutsApply);
     m_nav.navigate(m_catalog.sectionList().first().id);
     connect(&m_nav, &Navigator::subjectRequested, &m_gpu, &GpuPage::selectToken);
 
