@@ -247,7 +247,8 @@ class TestCallSiteGuard:
 
     def test_every_dec_caller_records_a_read(self):
         """Any SecretsStore method that decrypts via _dec must also
-        record the read via _record_read in the same method."""
+        record the read in the same method, via _record_read or via
+        _audit_read (the source-policy wrapper around it)."""
         tree = ast.parse((_PKG / "secrets.py").read_text("utf-8"))
         decrypting = {}
         for node in ast.walk(tree):
@@ -265,7 +266,7 @@ class TestCallSiteGuard:
             "get_agent_github_installations",
         }
         for name, calls in decrypting.items():
-            assert "_record_read" in calls, (
+            assert "_record_read" in calls or "_audit_read" in calls, (
                 f"SecretsStore.{name} decrypts without recording a read"
             )
 

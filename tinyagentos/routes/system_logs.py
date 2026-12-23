@@ -157,7 +157,7 @@ async def _known_secret_values(request: Request) -> "list[str] | None":
             name = entry.get("name")
             if not name:
                 continue
-            full = await store.get(name, source="system-logs")
+            full = await store.get(name, source="system-logs", once_per_process=True)
             if full and full.get("value"):
                 values.append(full["value"])
         return values or None

@@ -7,16 +7,12 @@ path name is never used for authorization.
 """
 from __future__ import annotations
 
-from unittest.mock import AsyncMock
 
 import pytest
 import pytest_asyncio
 from httpx import ASGITransport, AsyncClient
 
 from tinyagentos.agent_registry_store import mint_registry_token
-from tinyagentos.agent_token_auth import check_agent_scope
-from tinyagentos.auth_context import CurrentUser, current_user
-from tinyagentos.routes.secrets import get_agent_secrets
 from taos_test_csrf import csrf_event_hooks
 
 SECRETS_SELF = "/api/agents/self/secrets"
@@ -89,7 +85,6 @@ class TestSecretsSelfReadGranted:
         )
 
         # Create a secret granted to this agent
-        from tinyagentos.secrets import SecretsStore
         store = secrets_app.state.secrets
         await store.add(
             name="mysecret",
@@ -224,7 +219,7 @@ class TestSecretsSelfReadGranted:
 
         # The same token on GET /api/secrets/{name} and GET /api/secrets is still refused
         async with _bare(secrets_app) as c:
-            r1 = await c.get(f"/api/secrets/mysecret", headers=_hdr(token))
+            r1 = await c.get("/api/secrets/mysecret", headers=_hdr(token))
             r2 = await c.get("/api/secrets", headers=_hdr(token))
         assert r1.status_code in (401, 404)
         assert r2.status_code in (401, 403)
@@ -329,7 +324,6 @@ async def test_no_agent_token_for_config_agent_without_canonical_id_returns_401(
 
     # Use a session client with taos_session cookie but NO Authorization header
     # This mirrors the 'client' fixture pattern from tests/conftest.py
-    from tinyagentos.auth import AuthManager
     auth_mgr = secrets_app.state.auth
     _record = auth_mgr.find_user("admin")
     _uid = _record["id"] if _record else ""

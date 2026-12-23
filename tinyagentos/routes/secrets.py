@@ -111,11 +111,15 @@ async def get_secret(request: Request, name: str):
     store = request.app.state.secrets
     # Attribute the read to the person who made it (#121): the audit row's
     # agent_name carries the signed-in user's id, so a multi-user box shows
-    # which person read the secret.  A request on the host local token has
-    # no user session; record it as "local-token" rather than unattributed.
-    reader = getattr(request.state, "user_id", None)
-    if not reader and getattr(request.state, "via", None) == "local_token":
+    # which person read the secret.  A request on the host local token is
+    # recorded as "local-token": the middleware stamps such a request with
+    # BOTH the primary user's id and via="local_token"
+    # (_stamp_local_token_identity), so the marker is selected from `via`,
+    # not from the absence of a user id.
+    if getattr(request.state, "via", None) == "local_token":
         reader = "local-token"
+    else:
+        reader = getattr(request.state, "user_id", None)
     secret = await store.get(name, source="admin", agent_name=reader)
     if not secret:
         return JSONResponse({"error": "Secret not found"}, status_code=404)

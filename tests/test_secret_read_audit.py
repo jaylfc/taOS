@@ -83,7 +83,7 @@ class TestSecretReadAudit:
         assert len(rows) == 1
         assert rows[0]["source"] == "admin"
 
-    async def test_admin_route_get_attributes_the_reading_user(self, client):
+    async def test_admin_route_get_attributes_the_reading_user(self, app, client):
         """Jay's review on #4881, item 3: an admin read through the route
         must record WHO read the secret (the signed-in user's id, or the
         local-token marker), not a NULL agent_name."""
@@ -103,7 +103,8 @@ class TestSecretReadAudit:
         rows = resp.json()
         assert len(rows) == 1
         assert rows[0]["source"] == "admin"
-        assert rows[0]["agent_name"], "admin read recorded with no user attribution"
+        admin_id = app.state.auth.find_user("admin")["id"]
+        assert rows[0]["agent_name"] == admin_id
 
     async def test_internal_get_without_source_uses_default_source(self, store):
         """Audit-by-default (#4881 blocking 1): a get() whose caller
@@ -149,3 +150,77 @@ class TestSecretReadAudit:
         ) as cursor:
             (count,) = await cursor.fetchone()
         assert count == 0
+
+
+    async def test_locked_database_system_read_still_returns_value(self, store):
+        """Jay's review on #4881 (2026-12-22), blocking 1: with the
+        database write-locked by a second connection, a system read
+        (gateway) must still return the secret, quickly -- a failed
+        audit write must not fail or stall the read.  No row is written
+        while the lock is held, so a later read retries the audit."""
+        import sqlite3
+        import time
+
+        secret_id = await store.add("LOCKED_GATEWAY_KEY", "gateway-value")
+        locker = sqlite3.connect(str(store.db_path))
+        locker.execute("BEGIN IMMEDIATE")
+        try:
+            start = time.monotonic()
+            got = await store.get("LOCKED_GATEWAY_KEY", source="gateway")
+            elapsed = time.monotonic() - start
+        finally:
+            locker.execute("ROLLBACK")
+            locker.close()
+        assert got is not None and got["value"] == "gateway-value"
+        assert elapsed < 4.0, f"system read stalled {elapsed:.1f}s on a locked db"
+        assert await store.get_read_audit(secret_id) == []
+
+    async def test_locked_database_admin_read_is_strict(self, store):
+        """The other half of Jay's split: for `admin` (and `self`) reads,
+        no audit row means no value -- the read fails rather than
+        returning plaintext unrecorded."""
+        import sqlite3
+
+        await store.add("LOCKED_ADMIN_KEY", "admin-value")
+        locker = sqlite3.connect(str(store.db_path))
+        locker.execute("BEGIN IMMEDIATE")
+        try:
+            with pytest.raises(Exception):
+                await store.get("LOCKED_ADMIN_KEY", source="admin")
+        finally:
+            locker.execute("ROLLBACK")
+            locker.close()
+
+    async def test_locked_database_self_read_is_strict(self, store):
+        import sqlite3
+
+        await store.add("LOCKED_SELF_KEY", "self-value", agents=["agent-a"])
+        locker = sqlite3.connect(str(store.db_path))
+        locker.execute("BEGIN IMMEDIATE")
+        try:
+            with pytest.raises(Exception):
+                await store.get_agent_secrets("agent-a", source="self")
+        finally:
+            locker.execute("ROLLBACK")
+            locker.close()
+
+    async def test_admin_route_local_token_records_marker_despite_user_id(self, store):
+        """CodeRabbit on #4881: after onboarding the middleware stamps a
+        host-local-token request with BOTH the primary user's id and
+        via="local_token" (auth_middleware._stamp_local_token_identity),
+        so the route must select the "local-token" marker from `via`,
+        not from the absence of a user id."""
+        from types import SimpleNamespace
+
+        from tinyagentos.routes.secrets import get_secret
+
+        secret_id = await store.add("TOKEN_MARKER_KEY", "v")
+        request = SimpleNamespace(
+            state=SimpleNamespace(user_id="primary-user-id", via="local_token"),
+            app=SimpleNamespace(state=SimpleNamespace(secrets=store)),
+        )
+        resp = await get_secret(request, "TOKEN_MARKER_KEY")
+        assert resp["value"] == "v"
+        rows = await store.get_read_audit(secret_id)
+        assert len(rows) == 1
+        assert rows[0]["agent_name"] == "local-token"

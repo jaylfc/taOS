@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import base64
 import hashlib
 import json
@@ -229,6 +230,27 @@ class WriteOnceError(Exception):
     """
 
 
+# Sources whose reads hand plaintext to a person or an agent: the audit
+# row is part of the read, so a failed audit write fails the read (no row,
+# no value).  Every other source is a system read (gateway, runtimes,
+# broker, backup, logs, internal callers): a failed audit write must not
+# fail or stall the read -- Jay's ruling on #4881 (2026-12-22), after a
+# write-locked database took the model gateway down for the full SQLite
+# busy timeout and the model call went out without a key.
+_STRICT_AUDIT_SOURCES = frozenset({"admin", "self"})
+
+# How long a system read's audit write waits on a locked database before
+# giving up and continuing without a row.  Deliberately far below the
+# connection's normal 5 s busy timeout: the gateway resolves a key on the
+# model-call path and must not stall it.  A skipped row is retried by the
+# next read (a once-per-process marker is only set after a row lands).
+_SYSTEM_AUDIT_BUSY_TIMEOUT_MS = 250
+
+# The connection's normal busy timeout, restored after a system read's
+# bounded audit attempt (aiosqlite's connect default is 5 s).
+_DEFAULT_BUSY_TIMEOUT_MS = 5000
+
+
 class SecretsStore(BaseStore):
     SCHEMA = SECRETS_SCHEMA
 
@@ -242,6 +264,10 @@ class SecretsStore(BaseStore):
         # process lifetime.  Keeps a hot read path (the gateway) from
         # growing the audit table by one row per request.
         self._once_per_process_seen: set[tuple[int, str]] = set()
+        # Serialises the once-per-process check/record/mark sequence so
+        # two concurrent first reads of the same key cannot both pass
+        # the membership check and write two rows.
+        self._once_per_process_lock = asyncio.Lock()
 
     async def _post_init(self) -> None:
         await self._db.execute("PRAGMA foreign_keys = ON")
@@ -339,6 +365,12 @@ class SecretsStore(BaseStore):
         secret under this source for this store instance's lifetime:
         the gateway resolves a provider key on every request and must
         not grow the table by one row per request.
+
+        Audit-write failures split by source (Jay, #4881): ``admin``
+        and ``self`` reads are strict -- a failed audit write fails the
+        read.  System reads are not: the write is attempted with a
+        short busy timeout and, on failure, the read still returns the
+        secret (a warning is logged; never the name or the value).
         """
         async with self._db.execute(
             "SELECT id, name, category, value, description, write_once, created_at, updated_at FROM secrets WHERE name = ?",
@@ -352,10 +384,12 @@ class SecretsStore(BaseStore):
         if once_per_process:
             marker = (row[0], source)
             if marker not in self._once_per_process_seen:
-                await self._record_read(row[0], agent_name, source)
-                self._once_per_process_seen.add(marker)
+                async with self._once_per_process_lock:
+                    if marker not in self._once_per_process_seen:
+                        if await self._audit_read(row[0], agent_name, source):
+                            self._once_per_process_seen.add(marker)
         else:
-            await self._record_read(row[0], agent_name, source)
+            await self._audit_read(row[0], agent_name, source)
         return {
             "id": row[0],
             "name": row[1],
@@ -478,7 +512,7 @@ class SecretsStore(BaseStore):
                 "value": await self._dec(r[3], name=r[1], secret_id=r[0]),
                 "description": r[4],
             })
-            await self._record_read(r[0], agent_name, source)
+            await self._audit_read(r[0], agent_name, source)
         return result
 
     async def get_agent_github_installations(self, agent_name: str, source: str = "agent") -> list[dict]:
@@ -504,7 +538,7 @@ class SecretsStore(BaseStore):
         result = []
         for r in rows:
             plaintext = await self._dec(r[2], name=r[1], secret_id=r[0])
-            await self._record_read(r[0], agent_name, source)
+            await self._audit_read(r[0], agent_name, source)
             try:
                 meta = json.loads(plaintext)
             except (json.JSONDecodeError, TypeError):
@@ -518,6 +552,39 @@ class SecretsStore(BaseStore):
                 "description": r[3],
             })
         return result
+
+    async def _audit_read(
+        self, secret_id: int, agent_name: str | None, source: str
+    ) -> bool:
+        """Record one read, applying the audit-failure split by source.
+
+        Strict sources (``admin``, ``self``): the audit write is part of
+        the read -- a failure raises and no value is returned.  System
+        sources: the write is attempted under a short busy timeout and
+        a failure only logs a warning (never the secret's name or value)
+        and returns False, so the caller still returns the secret and a
+        once-per-process marker stays unset for the next read to retry.
+        Returns True when a row was written.
+        """
+        if source in _STRICT_AUDIT_SOURCES:
+            await self._record_read(secret_id, agent_name, source)
+            return True
+        await self._db.execute(
+            f"PRAGMA busy_timeout = {_SYSTEM_AUDIT_BUSY_TIMEOUT_MS}"
+        )
+        try:
+            await self._record_read(secret_id, agent_name, source)
+            return True
+        except Exception:
+            logger.warning(
+                "secret-read audit write failed; continuing without an "
+                "audit row for this system read"
+            )
+            return False
+        finally:
+            await self._db.execute(
+                f"PRAGMA busy_timeout = {_DEFAULT_BUSY_TIMEOUT_MS}"
+            )
 
     async def _record_read(
         self, secret_id: int, agent_name: str | None, source: str

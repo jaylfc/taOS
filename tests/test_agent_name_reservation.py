@@ -4,16 +4,12 @@ deploy, import, and restore create paths.
 import asyncio
 import io
 import tarfile
-from unittest.mock import AsyncMock, patch
 
 import pytest
-from httpx import ASGITransport, AsyncClient
 
 from tinyagentos.config import (
-    AppConfig,
     release_agent_slug,
     reserve_agent_slug,
-    unique_agent_slug,
     _reserved_agent_slugs,
 )
 
