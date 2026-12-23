@@ -18,6 +18,17 @@
 | native-bundle | Builds the desktop bundle, adds the build machine's libraries Debian 13 has no package for (`bundle-distro-libs.sh`) and runs `check-bundle-libs.py` on the archive. Runs on pull requests too and uploads the archive as the `native-bundle` artifact. |
 | native-bundle-publish | Only on the `native` branch: `publish-native-bundle.sh` publishes that artifact, with the source archives it names, to `native-latest` and `native-<sha>`. |
 
+## The attested release (what a desktop will install)
+
+`native-bundle` also builds `taos-desktop-session` with a per-run version (`+r<run number>`).
+`native-bundle-publish` writes `update-manifest.json` (`update_manifest.py`: commit, run number, release tag,
+Qt version, SHA-256 of the bundle and of the session package, the changes in plain words from `changelog.d`)
+and, for a merge commit pushed to `native` only, attests it with `actions/attest-build-provenance` (a GitHub
+build attestation; no key is stored). The attestation is published as `update-manifest.sigstore.json`. A
+direct push or a manual run publishes the bundle but no attestation, and leaves the previous verified manifest
+on `native-latest`. This guard is against accidents: someone who can push to `native` can also edit the
+workflow. Branch protection with required checks is what narrows that.
+
 ## Libraries in the bundle
 
 Every library a bundle file needs is either found through that file's RUNPATH inside the bundle, or listed in
