@@ -324,7 +324,8 @@ time, so patching the module attribute AFTER `create_app` does nothing.
   merge result lacks any Python symbol (def/class/test name) that the target branch has now,
   however old it is. It exists for branches cut before other work landed: git merges those
   cleanly and the newer code is gone. Deleting on purpose needs a
-  `Removes-Intentionally: <symbol>, ...` trailer in the PR body. Also unlisted elsewhere:
+  `Removes-Intentionally: path/file.py:qualified_name, ...` trailer in the PR body (the path is
+  part of the name; a bare function or class name waives nothing). Also unlisted elsewhere:
   `pr-base-guard.yml` (one-time comment on PRs opened against `master`) and `fork-audit.yml`
   (daily fork-vs-upstream drift scan).
 - **Install E2E** (`.github/workflows/install-e2e.yml`): runs the real
