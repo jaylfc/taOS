@@ -64,7 +64,15 @@ def save_tree(cfg: Config, undo: Path, deb: Path | None = None, also: set | None
     files.write_json(undo / "session.json", record)
 
 
+def _stale(cfg: Config) -> Path:
+    """There while dpkg's version number is newer than the files: a restore puts files back, not the number."""
+    return cfg.state_dir / "session-files-restored"
+
+
 def restore_tree(cfg: Config, undo: Path) -> None:
+    if (undo / "session.json").is_file():
+        cfg.state_dir.mkdir(parents=True, exist_ok=True)
+        _stale(cfg).touch()
     for rel, existed in files.read_json(undo / "session.json", {}).items():
         source, target = undo / "session" / rel, cfg.root / rel
         if not existed:
@@ -139,7 +147,7 @@ class Install:
         save_tree(self.cfg, undo, self.deb, {"opt/taos/kwin/shell.env.shipped"})
 
     def apply(self, undo: Path) -> None:
-        _run([self.apt, "install", "-y", "--no-remove", "-o", "Dpkg::Options::=--force-confold",
+        _run([self.apt, "install", "-y", "--no-remove", "--reinstall", "-o", "Dpkg::Options::=--force-confold",
               "-o", "Dpkg::Options::=--force-confdef", str(self.deb)], "Installing the session package")
         shell_env = self.cfg.opt / "kwin/shell.env"
         kept = undo / "session/opt/taos/kwin/shell.env"
@@ -150,6 +158,7 @@ class Install:
             merged = components.merge(kept.read_text() if kept.is_file() else None, new, self.previous, off)
             files.write_atomic(shell_env.with_name("shell.env.shipped"), new.encode())
             files.write_atomic(shell_env, merged.encode())
+        _stale(self.cfg).unlink(missing_ok=True)
 
 
 # added by taos-shell-session itself when installed, whatever the list says
@@ -177,7 +186,8 @@ def step(cfg: Config, manifest: dict, downloads: Path, pace, previous_components
     """The session step this update needs, or None. The package is downloaded and checked before anything changes."""
     from . import fetch
     deb = manifest.get("session_deb")
-    if not deb or installed_version(cfg) in (None, deb["version"]):
+    have = installed_version(cfg) if deb else None
+    if have is None or (have == deb["version"] and not _stale(cfg).exists()):
         return None
     path = downloads / "session.deb"
     fetch.large(cfg.release_url(manifest["release"], deb["name"]), path, deb["sha256"], pace)

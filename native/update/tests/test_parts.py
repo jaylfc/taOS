@@ -189,3 +189,17 @@ def test_a_saved_copy_beside_a_program_is_not_tried_but_a_local_program_is(cfg):
     prove.prove(cfg, [folder / "taos-bar.before-pairing"], as_nobody=broken)
     with pytest.raises(UpdateError, match="taos-mine"):
         prove.prove(cfg, [folder / "taos-mine"], as_nobody=broken)
+
+
+def test_after_a_restore_the_same_package_version_is_installed_again(cfg, monkeypatch):
+    """dpkg still says the new version after the files were put back: found in the container run."""
+    from taos_update import fetch
+    monkeypatch.setattr(session, "installed_version", lambda c: "0.2.1+r9")
+    monkeypatch.setattr(fetch, "large", lambda url, path, sha, pace: None)
+    monkeypatch.setattr(session, "_run", lambda command, what:
+                        "Package: taos-desktop-session\nVersion: 0.2.1+r9\n" if "-f" in command else "")
+    manifest = {"release": "native-x", "session_deb": {"name": "s.deb", "sha256": "0", "version": "0.2.1+r9"}}
+    assert session.step(cfg, manifest, cfg.root, None) is None
+    session.save_tree(cfg, cfg.state_dir / "undo/9")
+    session.restore_tree(cfg, cfg.state_dir / "undo/9")
+    assert isinstance(session.step(cfg, manifest, cfg.root, None), session.Install)

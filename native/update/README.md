@@ -50,7 +50,7 @@ A "Set up updates" button for other machines is designed and not built.
 ## Way back and limits
 
 "Go back" goes one version. A new session package applies at the next sign-in; if nobody's desktop starts in the
-two boots after it, every file the old or new package lists (and all of `/opt/taos/kwin`) is put back. Going back restores files, not dpkg's version number.
+two boots after it, every file the old or new package lists (and all of `/opt/taos/kwin`) is put back. Going back restores files, not dpkg's version number; the next update therefore installs the session package again even when the number matches.
 Windows open during an update keep their version (wrappers and `taos-shell-session` fix the Qt folder at start);
 ones opened before the first update were not pinned and should be reopened.
 
