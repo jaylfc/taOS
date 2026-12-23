@@ -218,24 +218,21 @@ class TestDeclarationSave:
 
         def slow(write):
             entered.set()
-            release.wait(5)
+            release.wait(2)
             write()
 
         _on_config_write(monkeypatch, config, slow)
-        # A timer releases the writer, so code that writes on the loop cannot hang.
-        timer = threading.Timer(1.0, release.set)
-        timer.start()
         try:
             put = asyncio.create_task(client.put(_URL, json=_NEW))
             assert await asyncio.to_thread(entered.wait, 5)
             put.cancel()
             await asyncio.wait({put}, timeout=0.2)
             assert lock.locked(), "the lock was released while the write still ran"
+            release.set()
             with pytest.raises(asyncio.CancelledError):
                 await put
         finally:
             release.set()
-            timer.cancel()
         assert not lock.locked()
         assert _record(load_config(config.config_path))["permissions"] == _NEW
         assert _record(config)["permissions"] == _NEW

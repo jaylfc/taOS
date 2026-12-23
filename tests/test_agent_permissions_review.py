@@ -111,11 +111,7 @@ def test_manifest_schema_has_no_grant_defaults():
 def test_manifest_schema_accepts_null_like_the_runtime(field):
     """The runtime takes an explicit None for every field, so the published
     schema must take the JSON null."""
-    import jsonschema
-
     schema = json.loads((_REPO / "scripts/manifest.schema.json").read_text())
-    permissions = {
-        "$ref": "#/$defs/AgentPermissions", "$defs": schema["$defs"],
-    }
+    spec = schema["$defs"]["AgentPermissions"]["properties"][field]
     validate_permissions({field: None})
-    jsonschema.validate({field: None}, permissions)
+    assert {"type": "null"} in spec.get("anyOf", [])
