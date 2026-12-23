@@ -1534,6 +1534,41 @@ the cleanup that closes the PTY handle never ran and the PTY leaked.
 Still open from #617: the settings-screen running-terminals UI, tmux in
 the agent container images (#4574), and orphan TTL/cap values.
 
+## Declared per-agent permissions (recorded, not enforced, #133)
+
+Agents can now declare a permissions section (`routes/agent_permissions.py`,
+owner-or-admin like the neighbouring agent routes). It is RECORDED ONLY: the
+declaration is validated and persisted on the agent record, but nothing in taOS
+decides "may this agent do X" from it. Enforcement is an explicitly later card
+with its own lead decision (Jay, 2026-12-09); the schema and the recording seam
+exist so enforcement can be layered on later without a migration.
+
+- Schema (`tinyagentos/agent_permissions.py`): `filesystem` read|write|none,
+  `network` allow|deny|allowlist (with an optional `network_allowlist`),
+  `clipboard` / `camera` / `audio` yes|no. An unknown key or an out-of-enum
+  value is rejected at the boundary, so a bad declaration is never recorded and
+  silently trusted later. Every field is optional and defaults to None: only
+  the fields actually sent are stored (`exclude_unset`), so a partial
+  declaration never invents the missing grants. The same shape is published in
+  `scripts/manifest.schema.json` (no defaults there either) and accepted on
+  catalog manifests (`AppManifest.permissions`), so a manifest can declare its
+  grants too.
+- `PUT /api/agents/{name}/declared-permissions` (owner-or-admin) validates the
+  body against the schema and records the grants on `agent["permissions"]`;
+  an invalid declaration answers 400 and leaves the record untouched. The
+  record is what the OWNER grants, not what an agent declares, so an agent
+  credential never writes it: a bound local token is refused with 403 by the
+  route before the handler runs (as the memory-read opt-in refuses one), and a
+  registry token on its own is refused with 401 by the auth middleware, because
+  this path is not on the registry-token allowlist. The record changes and is
+  written to disk under one config lock; if the write fails before the file is
+  replaced, the previous declaration stays. `null` is accepted for any field.
+  `GET /api/agents` already returns the recorded grants (the public agent
+  projection passes the whole record through).
+- There is deliberately NO enforcement decision function in the route module or
+  the schema module, and the test suite pins that absence. Do not add one
+  without a lead decision and its own tests.
+
 ## Device bearer self-service (second, narrower passthrough)
 
 Beyond the `EXEMPT_PATHS` entry for `GET /api/share/destinations`, a paired

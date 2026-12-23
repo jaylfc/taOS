@@ -1,11 +1,12 @@
 import { useState, useEffect, useRef, useCallback } from "react";
-import { Bot, Box, ScrollText, X, Wrench, MessageSquare, Archive, Terminal, ExternalLink, Stethoscope, Play, Zap } from "lucide-react";
+import { Bot, Box, ScrollText, X, Wrench, MessageSquare, Archive, Terminal, ExternalLink, Stethoscope, Play, Zap, ShieldCheck } from "lucide-react";
 import { AgentSkillsPanel } from "../AgentSkillsPanel";
 import { AgentMessagesPanel } from "../AgentMessagesPanel";
 import { AgentTracesPanel } from "./AgentTracesPanel";
 import { PersonaTab } from "@/components/agent-settings/PersonaTab";
 import { MemoryTab } from "@/components/agent-settings/MemoryTab";
 import { FrameworkTab } from "@/components/agent-settings/FrameworkTab";
+import { PermissionsTab } from "@/components/agent-settings/PermissionsTab";
 import { resolveAgentEmoji } from "@/lib/agent-emoji";
 import {
   Button,
@@ -29,7 +30,7 @@ const SHORTCUT_ICON: Record<ShortcutIcon, React.ComponentType<{ size?: number }>
 /*  AgentDetailPanel (Logs + Skills tabs)                              */
 /* ------------------------------------------------------------------ */
 
-export type DetailTab = "logs" | "traces" | "persona" | "memory" | "framework" | "skills" | "messages" | "shortcuts";
+export type DetailTab = "logs" | "traces" | "persona" | "memory" | "framework" | "permissions" | "skills" | "messages" | "shortcuts";
 
 export function AgentDetailPanel({
   agent,
@@ -113,8 +114,8 @@ export function AgentDetailPanel({
       style={fullHeight ? undefined : { height: "22rem" }}
     >
       <div className="flex items-center justify-between px-4 py-2 border-b border-white/5 shrink-0">
-        <div className="flex items-center gap-3">
-          <div className="flex items-center gap-1.5 text-sm">
+        <div className="flex items-center gap-3 min-w-0 flex-1">
+          <div className="flex items-center gap-1.5 text-sm shrink-0">
             <span
               className="w-2 h-2 rounded-full"
               style={{ backgroundColor: agent.color }}
@@ -125,7 +126,7 @@ export function AgentDetailPanel({
             </span>
             <span className="font-medium">{agentName}</span>
           </div>
-          <TabsList aria-label="Agent detail tabs">
+          <TabsList aria-label="Agent detail tabs" className="overflow-x-auto max-w-full min-w-0">
             <TabsTrigger value="logs">
               <ScrollText size={13} className="mr-1.5" />
               Logs
@@ -146,6 +147,10 @@ export function AgentDetailPanel({
               <Box size={13} className="mr-1.5" />
               Framework
             </TabsTrigger>
+            <TabsTrigger value="permissions">
+              <ShieldCheck size={13} className="mr-1.5" />
+              Permissions
+            </TabsTrigger>
             <TabsTrigger value="skills">
               <Wrench size={13} className="mr-1.5" />
               Skills
@@ -163,7 +168,7 @@ export function AgentDetailPanel({
         <Button
           variant="ghost"
           size="icon"
-          className="h-7 w-7"
+          className="h-7 w-7 shrink-0"
           onClick={onClose}
           aria-label="Close detail panel"
         >
@@ -190,6 +195,9 @@ export function AgentDetailPanel({
         </TabsContent>
         <TabsContent value="framework" className="h-full mt-0">
           <FrameworkTab agent={agent} onUpdated={onAgentUpdated} />
+        </TabsContent>
+        <TabsContent value="permissions" className="h-full mt-0">
+          <PermissionsTab key={agent.name} agent={agent} onUpdated={onAgentUpdated} />
         </TabsContent>
         <TabsContent value="skills" className="h-full mt-0">
           <AgentSkillsPanel
