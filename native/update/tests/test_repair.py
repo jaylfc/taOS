@@ -146,3 +146,20 @@ def test_apt_failing_without_touching_ours_is_still_a_failure(cfg, tmp_path):
     apt.chmod(0o755)
     with pytest.raises(UpdateError, match="Installing the session package"):
         session.Install(cfg, tmp_path / f"{P}_2.deb", None, apt=str(apt)).apply(cfg.state_dir / "undo/1")
+
+
+def test_a_half_set_up_package_of_the_same_version_can_be_installed_again(cfg, tmp_path):
+    """apt 3.0 stops with "No file name for" when asked to reinstall over its own half configured copy."""
+    flag = tmp_path / "failing"
+    flag.write_text("")
+    deb = package(tmp_path, P, "2", postinst=f"[ ! -e {flag} ]")
+    dpkg(cfg, "-i", str(deb), check=False)
+    assert state(cfg) == "half-configured"
+    flag.unlink()
+    apt = tmp_path / "apt"
+    apt.write_text(f"#!/bin/sh\ncase \" $* \" in *\" -s \"*) exit 0;; esac\n"
+                   f"[ \"$(dpkg-query --admindir={cfg.root}/var/lib/dpkg -W -f='${{db:Status-Status}}' {P})\" = installed ]"
+                   " || { echo 'E: Internal Error, No file name for it' >&2; exit 100; }\n")
+    apt.chmod(0o755)
+    session.Install(cfg, deb, None, apt=str(apt)).apply(cfg.state_dir / "undo/1")
+    assert state(cfg) == "installed"

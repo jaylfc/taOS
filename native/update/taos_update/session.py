@@ -220,7 +220,17 @@ class Install:
         version = _run(["dpkg-deb", "-f", str(self.deb), "Version"], "Reading the session package").strip()
         return f"Setting up {PACKAGE} ({version})" in output and repair.show(self.cfg, PACKAGE)[0] == "installed"
 
+    def _set_up_again(self) -> None:
+        """apt cannot reinstall over a half set up copy of the same version ("No file name for"): dpkg can."""
+        if repair.show(self.cfg, PACKAGE)[0] not in ("half-configured", "half-installed", "unpacked"):
+            return
+        version = _run(["dpkg-deb", "-f", str(self.deb), "Version"], "Reading the session package").strip()
+        if installed_version(self.cfg) == version:
+            _run(["dpkg", f"--root={self.cfg.root}", *repair.DPKG_FLAGS, "--force-confold", "--force-confdef",
+                  "-i", str(self.deb)], "Installing the session package")
+
     def apply(self, undo: Path) -> None:
+        self._set_up_again()
         try:
             _run([self.apt, "install", *APT_FLAGS, "--reinstall", "-o", "Dpkg::Options::=--force-confold",
                   "-o", "Dpkg::Options::=--force-confdef", str(self.deb)], "Installing the session package")

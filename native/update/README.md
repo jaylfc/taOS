@@ -77,7 +77,7 @@ or cannot find the running desktop. `first-install.sh` refreshes the package lis
 A cut-off package step is finished with `dpkg --configure` of `taos-desktop-session` (and what it was waiting for)
 only, keeping changed config files and asking nothing; another broken package on the machine blocks nothing. If the
 session package itself cannot be configured, everything else is put back, the run fails and the history says so; the
-next update installs it anew.
+next update installs it anew (over a half set up copy of the same version with `dpkg -i`, which apt cannot do).
 
 Going back after a failure puts `current` back first, leaves alone what already matches, and tries every other step
 even when one fails (full disk, `dpkg` timing out). The journal stays until all are done; `recover` at the next start,
