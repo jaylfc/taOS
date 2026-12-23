@@ -114,8 +114,8 @@ TaosWindow {
                 Glyph { x: 11; anchors.verticalCenter: parent.verticalCenter; name: "search"; size: 15; stroke: 2; color: Look.textTertiary }
             }
             C.ScrollView {
-                C.ScrollBar.vertical.interactive: Look.isCompact(Window.width) ? false : undefined
-                C.ScrollBar.horizontal.interactive: Look.isCompact(Window.width) ? false : undefined
+                C.ScrollBar.vertical.interactive: Look.phoneRoom(Window.width) ? false : undefined
+                C.ScrollBar.horizontal.interactive: Look.phoneRoom(Window.width) ? false : undefined
                 Layout.fillWidth: true; Layout.fillHeight: true
                 contentWidth: availableWidth
                 clip: true

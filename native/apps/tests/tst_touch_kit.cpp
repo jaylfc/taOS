@@ -554,21 +554,31 @@ private Q_SLOTS:
         QCOMPARE(rowFor(r.phone.rows, u"row"_s) == nullptr, reaches);
     }
 
-    // With the bar not interactive, as every page binds it in a compact window, a finger still flicks the list, also
-    // one that starts where the bar is drawn. A wide window is reset to the style's own behaviour.
-    void aListUnderABarThatTakesNoFingerStillFlicks_data()
+    // The bars as the pages bind them. On a phone a bar takes no finger and a finger still flicks the list, also one
+    // that starts where the bar is drawn. A narrow desktop window keeps the style's bar: interactive, 6 px wide.
+    void aScrollBarTakesNoFingerOnAPhoneOnly_data()
     {
         QTest::addColumn<QString>("view");
-        const QString bound = u"C.ScrollBar.vertical.interactive: TaosStyle.isCompact(Window.width) ? false : undefined"_s;
-        QTest::newRow("an attached bar") << u"Flickable { objectName: \"view\"; anchors.fill: parent; contentHeight: 4000\n"
-                                            "C.ScrollBar.vertical: C.ScrollBar { objectName: \"bar\"; interactive: TaosStyle.isCompact(Window.width) ? false : undefined } }"_s;
-        QTest::newRow("a ScrollView") << u"C.ScrollView { objectName: \"view\"; anchors.fill: parent; %1\n"
-                                         "Item { implicitWidth: 100; implicitHeight: 4000 } }"_s.arg(bound);
+        QTest::addColumn<bool>("phone");
+        const QString attached = u"Flickable { objectName: \"view\"; anchors.fill: parent; contentHeight: 4000\n"
+                                 "C.ScrollBar.vertical: C.ScrollBar { interactive: Look.phoneRoom(Window.width) ? false : undefined } }"_s;
+        const QString scrollView = u"C.ScrollView { objectName: \"view\"; anchors.fill: parent\n"
+                                   "C.ScrollBar.vertical.interactive: TaosStyle.phoneRoom(Window.width) ? false : undefined\n"
+                                   "Item { implicitWidth: 100; implicitHeight: 4000 } }"_s;
+        QTest::newRow("an attached bar, phone") << attached << true;
+        QTest::newRow("an attached bar, narrow desktop") << attached << false;
+        QTest::newRow("a ScrollView, phone") << scrollView << true;
+        QTest::newRow("a ScrollView, narrow desktop") << scrollView << false;
     }
-    void aListUnderABarThatTakesNoFingerStillFlicks()
+    void aScrollBarTakesNoFingerOnAPhoneOnly()
     {
         QFETCH(QString, view);
-        KitProbe k;
+        QFETCH(bool, phone);
+        const auto restore = qScopeGuard([] { qputenv("TAOS_PHONE_CHROME", "1"); });
+        if (!phone)
+            qunsetenv("TAOS_PHONE_CHROME");
+        Taos::registerQmlTypes();
+        KitProbe k;   // a new engine: the style asks again
         std::unique_ptr<QObject> root = k.make(u"import QtQuick.Controls.Basic as C\nimport Taos.Style 1.0\n"
                                                "Window { width: 540; height: 1200; color: \"white\"\n%1 }"_s.arg(view));
         auto *w = qobject_cast<QQuickWindow *>(root.get());
@@ -589,7 +599,12 @@ private Q_SLOTS:
                 bar = i;
         }
         QVERIFY(bar);
-        QCOMPARE(bar->property("interactive").toBool(), false);
+        auto *handle = bar->property("contentItem").value<QQuickItem *>();
+        QVERIFY(handle);
+        QCOMPARE(bar->property("interactive").toBool(), !phone);
+        QCOMPARE(handle->implicitWidth(), phone ? 2.0 : 6.0);
+        if (!phone)
+            return;
         QTest::touchEvent(w, m_finger.get()).press(1, QPoint(537, 900), w);
         for (int y = 860; y >= 300; y -= 40) {
             QTest::qWait(16);
@@ -599,6 +614,27 @@ private Q_SLOTS:
         QTRY_VERIFY2(flick->property("contentY").toReal() > 200, qPrintable(QString::number(flick->property("contentY").toReal())));
         w->resize(1440, 900);
         QTRY_COMPARE(bar->property("interactive").toBool(), true);
+    }
+
+    // A bar's `interactive` follows the phone, not the width: keyed on the width it would take a narrow desktop
+    // window's mouse drag away.
+    void noInteractiveBindingFollowsTheWidth()
+    {
+        static const QRegularExpression byWidth(u"\\binteractive\\s*:[^;}\\n]*isCompact"_s);
+        static const QRegularExpression byPhone(u"\\binteractive\\s*:[^;}\\n]*phoneRoom"_s);
+        QStringList bad;
+        int good = 0;
+        QDirIterator it(QStringLiteral(APPS_SRC_DIR), {u"*.qml"_s}, QDir::Files, QDirIterator::Subdirectories);
+        while (it.hasNext()) {
+            QFile f(it.next());
+            QVERIFY2(f.open(QIODevice::ReadOnly), qPrintable(f.fileName()));
+            const QString text = QString::fromUtf8(f.readAll());
+            if (byWidth.match(text).hasMatch())
+                bad << f.fileName();
+            good += byPhone.match(text).hasMatch();
+        }
+        QVERIFY2(good > 0, "no binding found: nothing was looked at");
+        QVERIFY2(bad.isEmpty(), qPrintable(bad.join(u", "_s)));
     }
 
     // Two strips lost to the same neighbour are two losses: one box round both would name neither.

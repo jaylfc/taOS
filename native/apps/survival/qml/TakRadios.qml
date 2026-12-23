@@ -11,8 +11,8 @@ import Taos.Survival 1.0
 // has its own page.
 C.ScrollView {
     id: root
-    C.ScrollBar.vertical.interactive: Look.isCompact(Window.width) ? false : undefined
-    C.ScrollBar.horizontal.interactive: Look.isCompact(Window.width) ? false : undefined
+    C.ScrollBar.vertical.interactive: Look.phoneRoom(Window.width) ? false : undefined
+    C.ScrollBar.horizontal.interactive: Look.phoneRoom(Window.width) ? false : undefined
     property var nav
     readonly property var tak: Survival.tak
     readonly property var fw: Survival.firmware

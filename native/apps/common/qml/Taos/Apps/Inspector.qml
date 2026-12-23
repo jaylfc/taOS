@@ -59,8 +59,8 @@ Item {
         }
         C.ScrollView {
             id: scroll
-            C.ScrollBar.vertical.interactive: Look.isCompact(Window.width) ? false : undefined
-            C.ScrollBar.horizontal.interactive: Look.isCompact(Window.width) ? false : undefined
+            C.ScrollBar.vertical.interactive: Look.phoneRoom(Window.width) ? false : undefined
+            C.ScrollBar.horizontal.interactive: Look.phoneRoom(Window.width) ? false : undefined
             Layout.fillWidth: true
             Layout.fillHeight: true
             contentWidth: availableWidth

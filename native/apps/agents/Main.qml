@@ -252,7 +252,7 @@ TaosWindow {
                     activeFocusOnTab: true
                     Accessible.role: Accessible.List
                     Accessible.name: qsTr("Agents")
-                    C.ScrollBar.vertical: C.ScrollBar { interactive: Look.isCompact(Window.width) ? false : undefined; policy: C.ScrollBar.AsNeeded }
+                    C.ScrollBar.vertical: C.ScrollBar { interactive: Look.phoneRoom(Window.width) ? false : undefined; policy: C.ScrollBar.AsNeeded }
                     section.property: dir.groupByDevice ? "deviceName" : ""
                     section.criteria: ViewSection.FullString
                     section.delegate: Item {

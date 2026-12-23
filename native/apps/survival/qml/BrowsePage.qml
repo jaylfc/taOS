@@ -57,8 +57,8 @@ ColumnLayout {
         PillButton { compact: true; text: qsTr("Next"); enabled: page.catalog.start + 30 < page.catalog.total && !page.catalog.loading; onClicked: page.run(page.catalog.start + 30) }
     }
     C.ScrollView {
-        C.ScrollBar.vertical.interactive: Look.isCompact(Window.width) ? false : undefined
-        C.ScrollBar.horizontal.interactive: Look.isCompact(Window.width) ? false : undefined
+        C.ScrollBar.vertical.interactive: Look.phoneRoom(Window.width) ? false : undefined
+        C.ScrollBar.horizontal.interactive: Look.phoneRoom(Window.width) ? false : undefined
         Layout.fillWidth: true; Layout.fillHeight: true
         contentWidth: availableWidth
         clip: true

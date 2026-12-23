@@ -9,8 +9,8 @@ import Taos.Survival 1.0
 // before). One button queues every pack of a tier that is not installed yet, one after another.
 C.ScrollView {
     id: page
-    C.ScrollBar.vertical.interactive: Look.isCompact(Window.width) ? false : undefined
-    C.ScrollBar.horizontal.interactive: Look.isCompact(Window.width) ? false : undefined
+    C.ScrollBar.vertical.interactive: Look.phoneRoom(Window.width) ? false : undefined
+    C.ScrollBar.horizontal.interactive: Look.phoneRoom(Window.width) ? false : undefined
     property bool narrow: false
     contentWidth: availableWidth
     clip: true

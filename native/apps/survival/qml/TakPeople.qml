@@ -9,8 +9,8 @@ import Taos.Survival 1.0
 // notes kept on this device (the contacts that were here before the mesh engine).
 C.ScrollView {
     id: root
-    C.ScrollBar.vertical.interactive: Look.isCompact(Window.width) ? false : undefined
-    C.ScrollBar.horizontal.interactive: Look.isCompact(Window.width) ? false : undefined
+    C.ScrollBar.vertical.interactive: Look.phoneRoom(Window.width) ? false : undefined
+    C.ScrollBar.horizontal.interactive: Look.phoneRoom(Window.width) ? false : undefined
     property var nav
     readonly property var tak: Survival.tak
     readonly property var map: Survival.map

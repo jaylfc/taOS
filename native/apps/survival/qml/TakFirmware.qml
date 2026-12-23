@@ -10,8 +10,8 @@ import Taos.Survival 1.0
 // radio's settings and reconnects it afterwards), opened from here or from the Radios page.
 C.ScrollView {
     id: root
-    C.ScrollBar.vertical.interactive: Look.isCompact(Window.width) ? false : undefined
-    C.ScrollBar.horizontal.interactive: Look.isCompact(Window.width) ? false : undefined
+    C.ScrollBar.vertical.interactive: Look.phoneRoom(Window.width) ? false : undefined
+    C.ScrollBar.horizontal.interactive: Look.phoneRoom(Window.width) ? false : undefined
     property var nav
     readonly property var fw: Survival.firmware
     contentWidth: availableWidth

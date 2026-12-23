@@ -436,12 +436,12 @@ Every first-party app draws from the same parts, so a fix here reaches all of th
   The consent card's Allow and Deny take the same room from whatever stands right above them,
   scope tick boxes included. In Settings a drop down's list stays inside the window, and on a
   phone it is as tall as its rows, up to what the window has room for.
-  In a compact window a scroll bar takes no finger: the list still flicks, and a tap at a row's end is the
-  row's. It does not look the same: the Basic style draws a bar that is not interactive with a 2 px handle instead
-  of 6 px while it shows (a bar with its own `contentItem` keeps its width), and a mouse cannot drag it. This
-  goes by width, so a narrow desktop window has it too. Bind it where the bar or the `ScrollView` is declared, as
-  `interactive: <compact> ? false : undefined` (`undefined` keeps the style's own behaviour; a plain `true`
-  would stop a `ScrollView` standing its bars down for a touch on a wide window).
+  On a phone (`phoneRoom(width)`) a scroll bar takes no finger: the list still flicks, and a tap at a row's end
+  is the row's. While it shows, the Basic style draws such a bar with a 2 px handle instead of 6 px (a bar with
+  its own `contentItem` keeps its width). A narrow desktop window keeps its bar, 6 px and draggable with the
+  mouse, so a finger on such a window can still lose the end of a row to the bar. Bind it where the bar or the
+  `ScrollView` is declared, as `interactive: <phoneRoom> ? false : undefined` (`undefined` keeps the style's own
+  behaviour; a plain `true` would stop a `ScrollView` standing its bars down for a touch elsewhere).
   A full screen `Inspector` takes every press, so nothing under it can be tapped. Test a control with a real press just
   outside the visible edge (`apps_tst_kit`).
   The touch tests (`*_touch`, sharing `apps/tests/touchwalk.h`) walk every app's pages in a

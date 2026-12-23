@@ -77,7 +77,7 @@ Item {
                 boundsBehavior: Flickable.StopAtBounds
                 contentWidth: width
                 contentHeight: pageItem.implicitHeight
-                C.ScrollBar.vertical: C.ScrollBar { interactive: Look.isCompact(Window.width) ? false : undefined }
+                C.ScrollBar.vertical: C.ScrollBar { interactive: Look.phoneRoom(Window.width) ? false : undefined }
                 // a new page starts at the top
                 Connections { target: root.lib; function onArticleChanged() { flick.contentY = 0 } }
                 Item {
