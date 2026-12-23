@@ -919,6 +919,17 @@ The dock follows the desktop/tiling mode: `~/.config/taos/desktop.json` (written
 focused sway workspace decide it. On a tiling workspace the dock behaves as auto-hide (no reserved space)
 whatever `autohide` says, unless `hideInTiling` is false; in desktop mode `autohide` from dock.json applies.
 
+## App icons installed while the shell runs (`shell/common/iconwatch`)
+
+The dock (and its taskbar), the app menu and search, the overview and window switcher, the desktop icons and the
+notification pop-ups show the icon of an app installed or updated while they run, without a restart. Three things
+remember an icon, or that there was none, and `taos::IconWatch` clears each: Qt's icon loader (its theme folders and
+their `icon-theme.cache`, dropped by setting the search paths again), the QML picture cache (every `image://` icon
+URL gets `?r=N`; providers strip it with `plainId`) and a part's own cache (cleared on `changed()`). It listens for
+folder changes in the icon theme folders, `pixmaps` and the application folders, never polls, and reloads nothing
+unless one of those folders changed. Limit: a picture overwritten in place (not renamed into place) with no cache
+renewal is not noticed. A new part that draws app icons uses the same class.
+
 ## Installing the whole desktop
 
 `native/install-desktop.sh --shell-build <dir> --apps-build <dir>... [--root <fake root>]`

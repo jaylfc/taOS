@@ -21,7 +21,7 @@ add_library(taosdock_core STATIC
     src/decisioncount.cpp src/decisioncount.h
     ../common/session/desktopcreds.cpp ../common/session/desktopcreds.h)
 target_include_directories(taosdock_core PUBLIC src ../common/session)
-target_link_libraries(taosdock_core PUBLIC taos_common Qt6::Core Qt6::Gui Qt6::Network Qt6::DBus Qt6::Quick Qt6::Qml)
+target_link_libraries(taosdock_core PUBLIC taos_common taos_iconwatch Qt6::Core Qt6::Gui Qt6::Network Qt6::DBus Qt6::Quick Qt6::Qml)
 target_compile_definitions(taosdock_core PUBLIC TAOS_DOCK_VERSION="${PROJECT_VERSION}")
 
 qt_add_executable(taos-dock src/main.cpp src/dockmanager.cpp src/dockmanager.h)
@@ -77,6 +77,11 @@ target_compile_definitions(test_dockqml PRIVATE TAOS_DOCK_FIXTURES="${CMAKE_CURR
     TAOS_DOCK_QML_DIR="${CMAKE_CURRENT_SOURCE_DIR}/qml")
 add_test(NAME test_dockqml COMMAND test_dockqml)
 set_tests_properties(test_dockqml PROPERTIES ENVIRONMENT "LC_ALL=C" TIMEOUT 120)
+qt_add_executable(test_iconrefresh tests/test_iconrefresh.cpp)
+target_link_libraries(test_iconrefresh PRIVATE taosdock_core Qt6::Test Qt6::Quick Qt6::Qml)
+target_compile_definitions(test_iconrefresh PRIVATE TAOS_DOCK_QML_DIR="${CMAKE_CURRENT_SOURCE_DIR}/qml")
+add_test(NAME test_iconrefresh COMMAND test_iconrefresh)
+set_tests_properties(test_iconrefresh PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_QUICK_BACKEND=software;LC_ALL=C" TIMEOUT 120)
 qt_add_executable(test_docklocation tests/test_docklocation.cpp)
 target_link_libraries(test_docklocation PRIVATE taosdock_core Qt6::Test Qt6::Quick Qt6::Qml)
 target_compile_definitions(test_docklocation PRIVATE TAOS_DOCK_QML_DIR="${CMAKE_CURRENT_SOURCE_DIR}/qml")

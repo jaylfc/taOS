@@ -24,7 +24,7 @@ install(TARGETS taos-search RUNTIME DESTINATION bin)
 add_library(taos_launcher_ui STATIC src/menunav.cpp src/menunav.h src/menucontroller.cpp src/menucontroller.h src/controller.cpp src/controller.h src/rowmodel.cpp src/rowmodel.h
     src/iconprovider.cpp src/iconprovider.h)
 target_include_directories(taos_launcher_ui PUBLIC src)
-target_link_libraries(taos_launcher_ui PUBLIC taos_search_core Qt6::Gui Qt6::Quick)
+target_link_libraries(taos_launcher_ui PUBLIC taos_search_core taos_iconwatch Qt6::Gui Qt6::Quick)
 
 qt_add_executable(taos-launcher src/main.cpp src/host.cpp src/host.h)
 qt_add_resources(taos-launcher launcher_resources

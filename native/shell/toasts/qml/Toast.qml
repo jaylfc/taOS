@@ -132,7 +132,7 @@ FocusScope {
                 Image {
                     id: img
                     anchors.fill: parent
-                    source: toast.icon.length ? "image://toasticon/" + encodeURIComponent(toast.icon) : ""
+                    source: toast.icon.length ? "image://toasticon/" + encodeURIComponent(toast.icon) + (Toasts.iconRevision ? "?r=" + Toasts.iconRevision : "") : ""
                     sourceSize: Qt.size(72, 72)
                     fillMode: Image.PreserveAspectFit
                     smooth: true
