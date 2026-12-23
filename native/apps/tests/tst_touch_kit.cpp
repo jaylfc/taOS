@@ -437,6 +437,81 @@ private Q_SLOTS:
         QCOMPARE(o->property("look").toBool(), yes);
     }
 
+    // The whole target is tried, not the square in its middle: a loss at one end, along one side or at one corner
+    // of a big control is a loss, and the row names the side.
+    void aLossAwayFromTheMiddleIsListed_data()
+    {
+        QTest::addColumn<QString>("body");
+        QTest::addColumn<QString>("side");
+        const auto with = [](const char *control, const char *neighbour) {
+            return u"MouseArea { objectName: \"mine\"; %1 }\nMouseArea { %2 }"_s.arg(QString::fromLatin1(control), QString::fromLatin1(neighbour));
+        };
+        const char *wide = "x: 100; y: 300; width: 300; height: 44", *tall = "x: 100; y: 300; width: 60; height: 300";
+        QTest::newRow("right end") << with(wide, "x: 390; y: 300; width: 60; height: 44") << u"right end 10 px"_s;
+        QTest::newRow("left end") << with(wide, "x: 50; y: 300; width: 60; height: 44") << u"left end 10 px"_s;
+        QTest::newRow("bottom") << with(tall, "x: 100; y: 590; width: 60; height: 60") << u"bottom 10 px"_s;
+        QTest::newRow("one corner") << with("x: 100; y: 300; width: 300; height: 100", "x: 390; y: 250; width: 60; height: 60")
+                                    << u"top-right corner 10x10 px"_s;
+    }
+    void aLossAwayFromTheMiddleIsListed()
+    {
+        QFETCH(QString, body);
+        QFETCH(QString, side);
+        KitProbe k;
+        auto w = k.window(540, 1200, body);
+        QVERIFY(w);
+        const touch::Result r = touch::walk(w.get(), u"(kit)"_s, u"edges"_s);
+        QVERIFY2(r.error.isEmpty(), qPrintable(r.error));
+        const touch::Row *row = rowFor(r.phone.rows, u"mine"_s);
+        QVERIFY2(row, "not listed");
+        QCOMPARE(row->group, u"covered"_s);
+        QVERIFY2(row->by.contains(side), qPrintable(row->by));
+        QCOMPARE(r.phone.rows.size(), 1);
+    }
+
+    // What is not a loss: a small control inside a big one, with its own reach; and targets that only touch.
+    void whatIsNotALoss_data()
+    {
+        QTest::addColumn<QString>("body");
+        QTest::newRow("a button inside a row")
+            << u"MouseArea { x: 100; y: 300; width: 300; height: 44\n"
+               "MouseArea { x: 270; y: 7; width: 30; height: 30; TouchTarget {} } }"_s;
+        QTest::newRow("a button over a row")
+            << u"MouseArea { x: 100; y: 300; width: 300; height: 44 }\n"
+               "MouseArea { x: 370; y: 307; width: 30; height: 30; TouchTarget {} }"_s;
+        QTest::newRow("two targets that touch")
+            << u"MouseArea { x: 100; y: 300; width: 100; height: 26; TouchTarget {} }\n"
+               "MouseArea { x: 100; y: 344; width: 100; height: 26; TouchTarget {} }"_s;
+    }
+    void whatIsNotALoss()
+    {
+        QFETCH(QString, body);
+        KitProbe k;
+        // made through make(), so that TouchTarget can be imported
+        std::unique_ptr<QObject> root = k.make(u"import Taos.Style 1.0\nWindow { width: 540; height: 1200; color: \"white\"\n%1\n}"_s.arg(body));
+        auto *w = qobject_cast<QQuickWindow *>(root.get());
+        QVERIFY(w);
+        w->show();
+        QVERIFY(QTest::qWaitForWindowExposed(w));
+        const touch::Result r = touch::walk(w, u"(kit)"_s, u"no-loss"_s);
+        QVERIFY2(r.error.isEmpty(), qPrintable(r.error));
+        QCOMPARE(r.phone.pressables, 2);
+        QVERIFY2(r.phone.rows.isEmpty(), r.phone.rows.isEmpty() ? "" : qPrintable(r.phone.rows.first().by));
+    }
+
+    // Content below the fold of a list can be scrolled to: that is no loss, whatever its size.
+    void whatCanBeScrolledToIsNotALoss()
+    {
+        KitProbe k;
+        auto w = k.window(540, 1200,
+                          u"Flickable { x: 0; y: 0; width: 540; height: 400; clip: true; contentWidth: 540; contentHeight: 1400\n"
+                          "MouseArea { objectName: \"mine\"; x: 100; y: 100; width: 300; height: 900 } }"_s);
+        QVERIFY(w);
+        const touch::Result r = touch::walk(w.get(), u"(kit)"_s, u"scrolled"_s);
+        QVERIFY2(r.phone.rows.isEmpty(), r.phone.rows.isEmpty() ? "" : qPrintable(r.phone.rows.first().by));
+        QCOMPARE(r.phone.pressables, 1);
+    }
+
     void aClipAncestorIsListedAsClipped()
     {
         KitProbe k;
