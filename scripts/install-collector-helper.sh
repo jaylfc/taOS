@@ -14,7 +14,7 @@ set -euo pipefail
 PATH=/usr/sbin:/usr/bin:/sbin:/bin
 
 HELPER_SHA256=4db4a7e5a0759dc03cabaa2c02d72fa69164834144da7a8338e26cb6949057a0
-PROGRAM_SHA256=4c087d2a57cb627354e740630d41b53c7da935866157cf11512666fd04ee33aa
+PROGRAM_SHA256=9a47ed6b0667726c58897e58901f82e993616fa3d152c1a4920cf92cf4720217
 VERSION=2  # the same as in the helper; tells the worker what it can ask for
 die() { echo "install-collector-helper: $*" >&2; exit 1; }
 

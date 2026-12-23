@@ -71,6 +71,12 @@ def test_long_names_fit(server):
     assert server.got[-1][2] == body and server.length < 64 * 1024
 
 
+def test_a_text_that_cannot_be_encoded_is_sent_all_the_same(server):
+    line = Line(GOOD[0], server.pin, server.server_port, "p", "u")
+    assert post(line, ("127.0.0.1", server.server_port), "/x", {"error": "a\ud800b"}, 5.0)[0] == 200
+    assert server.got[-1][2] == {"error": "a?b"}
+
+
 @pytest.mark.parametrize("says, want", [
     ((204, b""), (204, None)), ((302, b""), (302, None)), ((200, b"[1]"), (200, None)), ((200, b"{" * 9), (200, None)),
     ((200, b"[" * 100_000), (200, None)), ((200, b'{"a": "' + b"x" * 200_000 + b'"}'), (200, None))])

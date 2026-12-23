@@ -32,14 +32,14 @@ print(json.dumps({'app': 7, 'name': a[cut - 1], 'pid': 1}))
 
 
 def scopes_of_this_test():
-    found, sure = person_scopes()
     """Never the ones of another test run or of real sessions on this machine."""
+    found, sure = person_scopes()
     return {i: path for i, path in found.items() if int(i, 16) // 1000 == os.getpid()}, sure
 
 
 def service_of(place, state, **kw):
     s = Service(place, state, Limits(), place_id="p", owner="u", verify=lambda raw, sig: sig == "good",
-                **{"scopes": scopes_of_this_test, **kw})
+                **{"scopes": scopes_of_this_test, "env": lambda home: {"HOME": home}, **kw})
     s.do = lambda o: s.accept(json.dumps(o), "good")
     return s
 

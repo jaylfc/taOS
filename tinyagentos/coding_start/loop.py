@@ -174,6 +174,11 @@ class Loop:
         except (OSError, ValueError):
             before = None
         if before != pair or self._pair is not None:
+            # Away first: with the old note left, a way back to that owner would end nothing.
+            try:
+                note.unlink(missing_ok=True)
+            except OSError as exc:
+                logger.error("%s cannot be removed: %s", note, exc)
             sure = True
             for old in (self._service, service):  # the old one may have a start on its way
                 if old is None:
@@ -186,10 +191,8 @@ class Loop:
                 sure = sure and how == "ended"
             # If it is not written we go on: ending has to work. Started again
             # without it, everything is ended once more.
-            self._not_noted = not sure
-            if sure:
-                _keep(note, pair)
-            else:
+            self._not_noted = not (sure and _keep(note, pair))
+            if not sure:
                 logger.warning("it is not certain that every session of another place or owner ended")
         with self._guard:
             self._answers.clear()
@@ -218,8 +221,10 @@ class Loop:
         # Only here are starts taken in, so none can come while we look.
         if self._not_noted and self._service.nothing_left():
             self._not_noted = not _keep(self._state / "pair.json", self._pair)
-        running = [r["id"] for r in self._service.runs()]
-        self._look_for_restart(set(running))
+        runs, sure = self._service.seen()
+        running = [r["id"] for r in runs]
+        if sure:  # one that is only not seen is not gone
+            self._look_for_restart(set(running))
         with self._guard:
             ended = dict(self._ended)
         body = {"running": running[:500], "version": VERSION,

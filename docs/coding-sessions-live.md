@@ -386,8 +386,9 @@ outlive it, and needs openssl 3 and tuiui. It reads:
 - When the place or owner in the file is another one, or it cannot tell under
   whom its sessions were started, it ends all of them before it asks for orders.
 - When tuiui's server does not run, it runs `tuiui start` in the person's own
-  systemd. That would also open their saved seats, so with an enabled seat it
-  does not, and the start fails with a reason.
+  systemd. That would also open their saved seats and the `apps` of tuiui's
+  `config.toml`. So with an enabled seat or an entry in `apps`, or when either
+  cannot be read, it does not, and the start fails with a reason.
 - Only one is meant to run at a time for a person. One that finds another waits
   ten seconds, then goes on, and answers "unknown" where the other may know more.
 - Restarting the person's own systemd (`user@UID.service`) ends the sessions and

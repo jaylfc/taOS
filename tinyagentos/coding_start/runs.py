@@ -7,6 +7,7 @@ Only the standard library: this runs on the machine where the session starts.
 """
 from __future__ import annotations
 
+import errno
 import os
 import re
 import signal
@@ -58,14 +59,46 @@ def _scope(run: dict) -> Path | None:
     if not path.endswith(f"/taos-session-{run['id']}.scope") or ".." in path.split("/"):
         return None
     folder = _CGROUPS / path.lstrip("/")
-    return folder if run["boot"] == BOOT and folder.is_dir() else None
+    if run["boot"] != BOOT:
+        return None
+    try:
+        folder.stat()
+    except ValueError:
+        return None
+    except OSError as exc:
+        return None if _is_gone(exc) else folder
+    return folder
+
+
+def _is_gone(exc: OSError) -> bool:
+    """A cgroup goes with its last program. A session may also close its own to us,
+    and then it still runs. One with too long a name was never there."""
+    return exc.errno in (errno.ENOENT, errno.ENODEV, errno.ENAMETOOLONG)
 
 
 def _populated(folder: Path) -> bool:
     try:
         return "populated 1" in (folder / "cgroup.events").read_text()
+    except OSError as exc:
+        return not _is_gone(exc)
+
+
+def _open(scope: Path) -> None:
+    """The session may have closed its cgroup, or the slices around it."""
+    for path, mode in ((scope.parent.parent, 0o755), (scope.parent, 0o755), (scope, 0o755),
+                       (scope / "cgroup.events", 0o444), (scope / "cgroup.kill", 0o200)):
+        try:
+            path.chmod(mode)
+        except OSError:
+            pass  # not the person's, or gone
+
+
+def _kill(scope: Path) -> None:
+    _open(scope)
+    try:
+        (scope / "cgroup.kill").write_text("1")
     except OSError:
-        return False  # gone with its last program
+        pass
 
 
 def left_over(run: dict) -> bool:
@@ -139,6 +172,9 @@ def end_runs(runs: list[dict], *, grace_s: float = 5.0) -> list[bool]:
     """End these sessions and everything in their cgroups. For each: is it gone?
     All get the signal before the first wait, and trouble with one holds up no other."""
     handles = {}
+    for run in runs:
+        if (scope := _scope(run)) is not None:
+            _open(scope)  # before the first signal: the person's systemd has to see too that it got empty
     for n, run in enumerate(runs):
         try:
             handles[n] = os.pidfd_open(run["pid"])
@@ -169,9 +205,6 @@ def end_runs(runs: list[dict], *, grace_s: float = 5.0) -> list[bool]:
     for run in runs:
         scope = _scope(run)
         if scope is not None and _populated(scope):
-            try:
-                (scope / "cgroup.kill").write_text("1")
-            except OSError:
-                pass
+            _kill(scope)
     wait_for(grace_s, lambda: gone() and not any(left_over(run) for run in runs))
     return [not run_alive(run) and not left_over(run) for run in runs]

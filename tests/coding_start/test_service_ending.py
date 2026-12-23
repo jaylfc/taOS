@@ -4,11 +4,13 @@ from __future__ import annotations
 
 import json
 import os
+import stat
 import subprocess
 import time
 
 import pytest
 
+from tinyagentos.coding_start import runs as runs_mod
 from tinyagentos.coding_start.launch import BOOT, started_at
 from tinyagentos.coding_start.orders import NotAccepted
 from tinyagentos.coding_start.service import end_runs, person_scopes, run_alive
@@ -46,7 +48,6 @@ def test_a_forged_note_does_not_stop_end_all(world, what):  # noqa: F811
 
 
 def test_one_that_cannot_be_ended_holds_up_no_other(monkeypatch):
-    from tinyagentos.coding_start import runs as runs_mod
     procs = [subprocess.Popen(["sleep", "61"]) for _ in range(2)]
     runs = [{"id": f"{n:032x}", "pid": p.pid, "start": started_at(p.pid), "boot": BOOT, "scope": ""} for n, p in enumerate(procs)]
     real = runs_mod.signal.pidfd_send_signal
@@ -113,6 +114,48 @@ def test_a_session_without_its_note_is_found_by_its_cgroup(world):  # noqa: F811
     assert service.do(order("end", run=o["id"])) == {"result": "ended"} and not run_alive(real)
     assert service.do(order("end-all")) == {"result": "ended", "count": 1}
     assert service.runs() == []
+
+
+@pytest.mark.parametrize("known", [True, False])
+@pytest.mark.parametrize("closed", ["events", "scope"])  # the slice is not only ours: see test_loop_trouble
+def test_a_session_that_closes_its_cgroup_is_not_called_ended(world, monkeypatch, closed, known):  # noqa: F811
+    """The cgroup is the person's own, so a session can do that. It says "ended"
+    only when it is, and it does get there."""
+    if os.getuid() == 0:
+        pytest.skip("root reads everything")
+    o = start()
+    with_scope(world, o)
+    [real] = world.runs()
+    scope = runs_mod._CGROUPS / real["scope"].lstrip("/")
+    what = {"events": scope / "cgroup.events", "scope": scope}[closed]
+    service = world
+    if not known:
+        (world.t / "state/runs" / o["id"]).unlink()
+        service = again(world)
+    mode = stat.S_IMODE(what.stat().st_mode)
+    try:
+        what.chmod(0)
+        assert [r["id"] for r in service.runs()] == [o["id"]] and not service.nothing_left()
+        with monkeypatch.context() as m:
+            m.setattr(runs_mod, "_open", lambda _scope: None)
+            m.setattr(runs_mod, "_kill", lambda _scope: None)
+            m.setattr(runs_mod, "run_alive", lambda _run: False)  # what it started is all that is left
+            m.setattr(runs_mod.signal, "pidfd_send_signal", lambda *_: None)
+            m.setattr(runs_mod, "wait_for", lambda _s, done: done())
+            assert service.do(order("end", run=o["id"]))["result"] == "still-running"
+            assert run_alive(real)
+        assert service.do(order("end", run=o["id"]))["result"] == "ended" and not run_alive(real)
+        assert service.do(order("end-all")) == {"result": "ended", "count": 0}
+        assert runs_mod.wait_for(5, lambda: not scope.exists())  # the person's systemd has cleaned up
+    finally:
+        if what.exists():
+            what.chmod(mode)
+
+
+@pytest.mark.parametrize("path", ["/\0", "/a" * 3000, "/not/there"])
+def test_a_note_with_a_cgroup_that_cannot_be(path):
+    run = {"id": "a" * 32, "boot": BOOT, "scope": f"{path}/taos-session-{'a' * 32}.scope"}
+    assert not runs_mod.left_over(run)
 
 
 def test_a_note_with_another_cgroup_does_not_help(world):  # noqa: F811

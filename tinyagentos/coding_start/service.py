@@ -17,7 +17,6 @@ Only the standard library: this runs on the machine where the session starts.
 """
 from __future__ import annotations
 
-import json
 import logging
 import os
 import select
@@ -35,6 +34,7 @@ from tinyagentos.coding_start.orders import MAX_AGE_S, Book, Limits, NotAccepted
 from tinyagentos.coding_start.runs import (
     became, end_runs, is_ours, is_run, left_over, person_scopes, run_alive, terminal_times, unchecked, wait_for,
 )
+from tinyagentos.coding_start.tuiui import opens_more, tuiui_env, wake_tuiui
 
 logger = logging.getLogger(__name__)
 
@@ -49,38 +49,12 @@ _MADE_FOR_S = 600  # so long a folder made here counts as the new one of this or
 _ID = re.compile(r"[0-9a-f]{32}")
 
 
-def wake_tuiui(tuiui: str, home: str) -> None:
-    """Start tuiui's own server, which ``tuiui launch`` does not do. ``tuiui start``
-    makes only one, however often it is asked. It opens the person's saved seats too:
-    ask ``opens_seats`` first. The server stays behind in this unit of the
-    person's systemd, not in ours: it holds their terminals too."""
-    env = {"HOME": home, "PATH": f"{home}/.local/bin:/usr/local/bin:/usr/bin:/bin", "LANG": "C.UTF-8", "TERM": "xterm-256color",
-           "XDG_RUNTIME_DIR": os.environ.get("XDG_RUNTIME_DIR") or f"/run/user/{os.getuid()}"}
-    try:
-        subprocess.run(["/usr/bin/systemd-run", "--user", "--quiet", "--collect", f"--unit=taos-tuiui-{os.urandom(4).hex()}",
-                        "--property=KillMode=process", *(f"--setenv={k}={v}" for k, v in env.items()), tuiui, "start", "--json"],
-                       stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=10, env=env, check=True)
-    except (OSError, subprocess.SubprocessError) as exc:
-        logger.error("tuiui's server could not be started: %s", type(exc).__name__)
-
-
-def opens_seats(tuiui: str) -> bool:
-    """Would starting tuiui open sessions the person has saved, perhaps ones without
-    checks? A careful start asks for no PIN, so it must not. In doubt: yes."""
-    try:
-        got = subprocess.run([tuiui, "seat", "list", "--json"], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
-                             stderr=subprocess.DEVNULL, timeout=10)
-        seats = json.loads(got.stdout)
-        return got.returncode != 0 or any(seat["enabled"] is not False for seat in seats)
-    except (OSError, subprocess.SubprocessError, ValueError, KeyError, TypeError, RecursionError):
-        return True
-
-
 class Service:
     def __init__(self, place: Place, state: Path, limits: Limits, *, place_id: str, owner: str,
                  verify: Callable[[bytes, str], bool], tuiui: str, launcher: list[str],
                  scopes: Callable[[], tuple[dict[str, str], bool]] = person_scopes, launch_s: float = 30.0, done_s: float = 10.0,
-                 wake: Callable[[str, str], None] = wake_tuiui):
+                 wake: Callable[[str, dict[str, str]], None] = wake_tuiui,
+                 env: Callable[[str], dict[str, str] | None] = tuiui_env):
         self._place = place
         self._place_id, self._owner, self._verify = place_id, owner, verify
         self.place_home = Path(place.home)
@@ -94,7 +68,7 @@ class Service:
         self._scopes = scopes
         self._book = Book(state / "book.json", limits)
         self._tuiui, self._launcher = tuiui, launcher
-        self._launch_s, self._done_s, self._wake = launch_s, done_s, wake
+        self._launch_s, self._done_s, self._wake, self._env = launch_s, done_s, wake, env
         self.alone: Callable[[], bool] = lambda: True  # if not, another program may know of a start that we do not
         self._made: dict[tuple[str, str], tuple[tuple[int, int], float]] = {}
         self._starting = threading.Lock()  # one start after the other; ending never waits for it
@@ -170,8 +144,12 @@ class Service:
 
     def runs(self) -> list[dict]:
         """The sessions started here that still run, oldest first."""
-        self._look()
-        return [run for run in self._all() if run_alive(run) or left_over(run)]
+        return self.seen()[0]
+
+    def seen(self) -> tuple[list[dict], bool]:
+        """The same, and whether that is certain to be all of them."""
+        unread, sure = self._look()
+        return [run for run in self._all() if run_alive(run) or left_over(run)], sure and not unread
 
     def last_scope(self, run_id: str) -> str:
         with self._guard:
@@ -286,9 +264,10 @@ class Service:
         except OSError:
             return {"result": "failed", "error": "it could not be noted"}
         code, asleep = self._ask_tuiui(order)
-        seats = asleep and opens_seats(self._tuiui)
-        if asleep and not seats:  # nobody has opened it since the machine started
-            self._wake(self._tuiui, self._place.home)
+        env = self._env(self._place.home) if asleep else None
+        more = asleep and opens_more(self._tuiui, env)
+        if asleep and not more:  # nobody has opened it since the machine started
+            self._wake(self._tuiui, env)
             until = time.monotonic() + _WAKE_S
             while asleep and time.monotonic() < until:
                 time.sleep(0.2)
@@ -296,7 +275,7 @@ class Service:
         done = self._done(order_id, self._done_s if code == 0 else 0)
         try:
             waiting.unlink()  # still there: nobody took it, and now nobody can
-            return {"result": "failed", "error": "tuiui is not running there, start it on that computer first" if seats
+            return {"result": "failed", "error": "tuiui is not running there, start it on that computer first" if more
                     else "tuiui did not start it"}
         except FileNotFoundError:
             pass
@@ -338,7 +317,7 @@ class Service:
                     select.select([errors], [], [], 0.05)
                     part = errors.read(65536)
                     said += (part or b"")[:_MOST_SAID - len(said)]
-                    if over and not part:
+                    if over:  # that was all of its own; what it left behind may go on for ever
                         break
                     if time.monotonic() >= until:
                         return None, False
@@ -435,6 +414,8 @@ class Service:
         with self._guard:
             if self._on_their_way:
                 return False
+        if not self.alone():  # ending all would take away a start of the other program
+            return False
         return not self.runs() and self.end_everything()[1] == "ended"
 
     def end_unchecked(self) -> tuple[list[str], bool]:
