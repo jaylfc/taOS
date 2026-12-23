@@ -1,6 +1,7 @@
 """Answers for pages of a session's text. Runs only when the person who starts
-the collector says so (``--session-text``): the controller cannot switch it on.
-The controller names an app of the list; which file that is stays here."""
+the collector says so (``--session-text``); on a machine that a person joined, the
+controller cannot switch it on. The controller names an app of the list; which
+file that is stays here."""
 from __future__ import annotations
 
 import asyncio
@@ -24,6 +25,7 @@ class TextAnswers:
     def __init__(self, collector: Collector, *, home: str | None = None):
         self.collector = collector
         self.home = home or os.environ.get("HOME") or "/nonexistent"
+        self._why: str | None = None  # said last; the same again is no news
 
     async def run(self) -> None:
         said = None
@@ -72,5 +74,10 @@ class TextAnswers:
                                       before=ask.get("before"), after=ask.get("after"))}
         except Moved:
             return {"error": "moved"}
-        except (CannotRead, OSError):
+        except (CannotRead, OSError) as exc:
+            # The reader's own words never name a path; those of the system do.
+            why = str(exc) if isinstance(exc, CannotRead) else type(exc).__name__
+            if why != self._why:
+                logger.warning("a session cannot be shown: %s", why)
+            self._why = why
             return {"error": "cannot_show"}

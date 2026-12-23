@@ -163,15 +163,25 @@ async def test_a_removed_machine_answers_no_more(desk):
 
 
 @pytest.mark.asyncio
-async def test_other_tools_and_a_missing_file_say_so(desk):
+async def test_other_tools_and_a_missing_file_say_so(desk, caplog):
     desk.fake.say(app_line(2, tool="codex", claude=None))
     desk.start()
     device = await desk.device("sessions:read", "sessions:content")
     await desk.session(device, 2)
     rows = {r["tool"]: r["id"] for r in (await desk.get(device, "")).json()["sessions"]}
     assert (await desk.until(device, rows["codex"], 409)).json() == {"error": "cannot_show"}
+    # A session that was moved to another folder leaves a second file. The log on the machine says it, once, without the path.
+    second = desk.file.parent.parent / "-moved" / desk.file.name
+    second.parent.mkdir()
+    second.write_bytes(desk.file.read_bytes())
+    for _ in range(2):
+        assert (await desk.get(device, f"/{rows['claude']}/messages")).json() == {"error": "cannot_show"}
+    second.unlink()
     desk.file.unlink()
     assert (await desk.get(device, f"/{rows['claude']}/messages")).json() == {"error": "cannot_show"}
+    said = [r.getMessage() for r in caplog.records if r.name == "tinyagentos.session_collector.text"]
+    assert said == [f"a session cannot be shown: {why}" for why in (
+        "no reader", "the session has more than one file", "the session's file was not found")]
 
 
 @pytest.mark.asyncio

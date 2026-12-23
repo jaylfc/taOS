@@ -152,8 +152,11 @@ the right off stops them on a running stream.
 Two switches, both off until somebody turns them on: the device needs the right
 `sessions:content` (separate from `sessions:read`; its owner switches it under
 Cluster, Devices, or with `PUT /api/devices/{device_id}/rights`), and the
-machine's collector must have been started with `--session-text`. The
-controller cannot switch the second one on. A collector without it never asks
+machine's collector must have been started with `--session-text`. On
+a machine that a person joined, the controller cannot switch the second one on.
+In a container that taOS created or manages it is no protection: taOS has root
+there and installs the collector itself, so there the device right decides. A
+collector without the switch never asks
 for work, so its sessions answer `504`.
 
 `GET /api/device/v1/coding-sessions/{id}/messages`, optionally with `before` or

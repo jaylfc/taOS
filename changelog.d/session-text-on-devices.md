@@ -9,5 +9,7 @@
 - Two switches, both off until you turn them on: the new device right
   `sessions:content` (Cluster, Devices, or the pairing card), and
   `--session-text` where the collector runs on the machine. taOS cannot turn the
-  second one on.
+  second one on for a machine that you joined; in containers it manages, the
+  device right decides.
+- The switch for the new right says that session text can include passwords.
 - Pages pass through the controller's memory only; nothing is stored or logged.
