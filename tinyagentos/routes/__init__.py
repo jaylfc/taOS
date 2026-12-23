@@ -450,6 +450,8 @@ def register_all_routers(app):
 
     _mount(app, 'tinyagentos.routes.themes', _csrf)
 
+    _mount(app, 'tinyagentos.routes.ports', _csrf)
+
     _mount(app, 'tinyagentos.routes.framework', _csrf)
 
     # Lobby demo (internal only - not included in public builds)

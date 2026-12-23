@@ -9,6 +9,11 @@ from pathlib import Path
 import httpx
 import yaml
 
+from tinyagentos.installers.port_allocator import (
+    _write_ip_local_reserved_ports_dropin,
+    _POOL_START,
+    _POOL_END,
+)
 import tinyagentos
 
 logger = logging.getLogger(__name__)
@@ -692,6 +697,7 @@ def create_app(data_dir: Path | None = None, catalog_dir: Path | None = None) ->
             app.state.auth.revoke_console_sessions()
         except Exception:  # noqa: BLE001
             logger.exception("could not end console sessions at startup")
+        _write_ip_local_reserved_ports_dropin(_POOL_START, _POOL_END)
         await _store_registry.init_all([
             agent_registry_store, auth_requests_store, password_reset_store,
             agent_scope_requests_store, agent_grants_store, x_watch_store,
@@ -699,6 +705,11 @@ def create_app(data_dir: Path | None = None, catalog_dir: Path | None = None) ->
         app.state.agent_grants = agent_grants_store
         app.state.x_watch_store = x_watch_store
 
+        # Persistent port registry: tracks app/service ID -> port, owner, purpose,
+        # created. The idempotent migration lives in port_allocator (file-size ratchet).
+        from tinyagentos.installers.port_allocator import init_port_registry
+
+        app.state.port_registry_db = await init_port_registry(data_dir)
         # user_personas is NOT a BaseStore (plain class, own sync init()); keep
         # its init explicit and AFTER the registry block, the device_link_store
         # convention from #4688: a bad user-persona db degrades this store's

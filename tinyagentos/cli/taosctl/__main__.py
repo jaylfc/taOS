@@ -9,6 +9,7 @@ Exit codes (per the agent-friendliness design):
 from __future__ import annotations
 
 import argparse
+import asyncio
 import sys
 from typing import Optional
 
@@ -41,6 +42,8 @@ def main(argv: Optional[list] = None) -> int:
     client = TaosClient(url=args.url, token=args.token)
     try:
         result = args.func(args, client)
+        if asyncio.iscoroutine(result):
+            result = asyncio.run(result)
     except ApiError as exc:
         output.error(f"API error ({exc.status}): {exc.message}")
         return 2
