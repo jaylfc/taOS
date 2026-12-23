@@ -20,6 +20,12 @@ WAITING_S = 60  # an order nobody fetched by then is not carried out any more
 ANSWER_S = 120
 _SETTLE_S = 60  # so old an answer must be before a missing session counts as ended
 OVER = ("failed", "ended")
+# Why a place ended a session by itself, as the owner reads it.
+ENDED_BECAUSE = {
+    "refused": "ended at the machine: taOS had refused it for ten minutes",
+    "other-owner": "ended at the machine: it belongs to another place or person now",
+    "unused": "ended at the machine: it ran without checks and nobody used it",
+}
 _clock = time.time  # replaced in tests
 
 _COLS = ("id", "device_id", "device_name", "user_id", "place_id", "place_name", "tool", "mode", "risky",
@@ -244,6 +250,22 @@ class SessionOrderStore(PlaceLines, BaseStore):
                                            (user_id, place_id, start_id))
             await self._drop_if_over(user_id, place_id)
         await self._write(work, what="note running sessions")
+
+    async def ended_there(self, user_id: str, place_id: str, why: dict[str, str]) -> None:
+        """What the place ended without an order, and its reason. Only for the rows
+        of this owner: others may have been there before."""
+        async def work():
+            for start_id, reason in why.items():
+                if reason not in ENDED_BECAUSE:
+                    continue
+                await self._db.execute(
+                    "UPDATE session_starts SET state = 'ended', error = ?, changed_at = ? WHERE id = ? AND user_id = ? AND place_id = ? "
+                    "AND state NOT IN ('waiting', 'failed') AND NOT (state = 'ended' AND error != '')",
+                    (ENDED_BECAUSE[reason], _clock(), start_id, user_id, place_id))
+                await self._db.execute("DELETE FROM session_ends WHERE user_id = ? AND place_id = ? AND run_id = ? AND EXISTS "
+                                       "(SELECT 1 FROM session_starts WHERE id = run_id AND state = 'ended')", (user_id, place_id, start_id))
+            await self._drop_if_over(user_id, place_id)
+        await self._write(work, what="note what a place ended")
 
     async def list_starts(self, user_id: str, limit: int = 100) -> list[dict]:
         """The newest, and every one that may still run however old it is."""

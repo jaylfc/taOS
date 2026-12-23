@@ -305,6 +305,36 @@ async def test_one_without_checks_that_comes_late_while_the_list_is_off(real):
     assert (o["kind"], o["run"]) == ("end", late)
 
 
+# -- what a place ended by itself ------------------------------------------------------
+
+
+async def test_the_owner_reads_why_a_place_ended_a_session(real):
+    rid, other = await real.container(), await real.container("other")
+    d, cred, careful, risky = await both(real, rid)
+    d2, cred2 = await real.ready(other)
+    theirs = await real.risky(d2, cred2, other)
+    await real.w.admin.post(f"/api/session-starts/{risky}/end")  # asked, and then it ended it for its own reason
+    ended = [{"id": risky, "why": "unused"}, {"id": theirs, "why": "refused"}, {"id": careful, "why": "something"}, {"id": "../x", "why": "unused"}]
+    r = await real.post(cred, NEXT, {"running": [careful], "ended": ended})
+    assert r.status_code == 204  # taken in, and no End for one that is gone
+    shown = {s["id"]: (s["state"], s["error"]) for s in (await real.w.admin.get("/api/session-starts")).json()["starts"]}
+    assert shown[risky] == ("ended", "ended at the machine: it ran without checks and nobody used it")
+    assert shown[careful] == ("started", "") and shown[theirs] == ("started", "")  # another place's is not its to say
+    for bad in ("x", [{"id": risky}], [{"id": risky, "why": 7}], [{"id": risky, "why": "unused"}] * 101):
+        assert (await real.post(cred, NEXT, {"running": [], "ended": bad})).status_code == 400
+
+
+async def test_the_reason_is_kept_when_it_had_vanished_from_the_list_before(real):
+    rid = await real.container()
+    d, cred = await real.ready(rid)
+    run = await real.risky(d, cred, rid)
+    real.w.clock.off = 70
+    await real.poll(cred)
+    assert (await real.store.get(run))["state"] == "ended"
+    await real.post(cred, NEXT, {"running": [], "ended": [{"id": run, "why": "refused"}]})
+    assert (await real.store.get(run))["error"].startswith("ended at the machine: taOS had refused")
+
+
 # -- "dropped" is only said when it is so (6) -----------------------------------------
 
 

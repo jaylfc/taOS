@@ -33,6 +33,7 @@ WAIT_S = 25.0
 LOOK_S = 5.0  # so often a waiting poll checks again by itself
 _MAX_BODY = 128 * 1024  # a list of 200 folder names
 _MAX_RUNNING = 500
+_MAX_ENDED = 100
 _ID = re.compile(r"[0-9a-f]{32}")
 
 
@@ -77,8 +78,12 @@ async def next_order(request: Request):
         return line
     body = await _object(request)
     # The version is the place's own claim. Nothing is decided by it.
-    running = body.get("running") if body is not None and {"running"} <= body.keys() <= {"running", "version"} else None
+    running = body.get("running") if body is not None and {"running"} <= body.keys() <= {"running", "version", "ended"} else None
     if not isinstance(running, list) or len(running) > _MAX_RUNNING or not all(isinstance(r, str) and _ID.fullmatch(r) for r in running):
+        return _refuse("the request body is not as expected", 400)
+    ended = body.get("ended", [])
+    if not isinstance(ended, list) or len(ended) > _MAX_ENDED or not all(
+            isinstance(e, dict) and e.keys() == {"id", "why"} and all(isinstance(v, str) for v in e.values()) for e in ended):
         return _refuse("the request body is not as expected", 400)
     state, place_id = request.app.state, line["place_id"]
     store, know, mine = state.session_order_store, seen(state), object()
@@ -98,6 +103,8 @@ async def next_order(request: Request):
                 now = await settle(state, place_id)
                 if now in ("none", "dropped"):
                     return await _line_gone(request)
+                if first and ended:  # confirmed to the place by any 200 or 204
+                    await store.ended_there(line["user_id"], place_id, {e["id"]: e["why"] for e in ended})
                 if not line["stale"]:
                     know.polled[place_id] = places._now()
                 if await request.is_disconnected():
