@@ -20,6 +20,7 @@
 #include "theme.h"
 #include "thememanager.h"
 #include "toastsettings.h"
+#include "updatepage.h"
 
 namespace TaosSettings {
 
@@ -44,6 +45,7 @@ struct Options {
     QString sessionBusAddress;             // empty: the session bus (plugin engines and the plugin host)
     PluginRegistry::Paths plugins = PluginRegistry::Paths::defaults();  // the person's plugins
     QString osRoot, storagePath;
+    UpdatePage::Programs updates;          // tests: a stand-in program, never pkexec
     bool useDbus = true;                   // false: no BlueZ and no NetworkManager
 };
 
@@ -64,6 +66,7 @@ class SettingsContext : public QObject {
     Q_PROPERTY(QObject *plugins READ pluginsObject CONSTANT)
     Q_PROPERTY(QObject *about READ aboutObject CONSTANT)
     Q_PROPERTY(QObject *gpu READ gpuObject CONSTANT)
+    Q_PROPERTY(QObject *updates READ updatesObject CONSTANT)
     Q_PROPERTY(QVariantList shortcuts READ shortcuts CONSTANT)
 public:
     explicit SettingsContext(const Options &o, QObject *parent = nullptr);
@@ -84,6 +87,7 @@ public:
     PluginFaces *plugins() { return m_plugins.get(); }
     AboutInfo *about() { return &m_about; }
     GpuPage *gpu() { return &m_gpu; }
+    UpdatePage *updates() { return &m_updates; }
     Theme *theme() { return &m_theme; }
     Style *style() { return &m_style; }
     QVariantList shortcuts() const;
@@ -102,6 +106,7 @@ public:
     QObject *pluginsObject() { return m_plugins.get(); }
     QObject *aboutObject() { return &m_about; }
     QObject *gpuObject() { return &m_gpu; }
+    QObject *updatesObject() { return &m_updates; }
 
     // The page that is showing asks for the engines it needs, and lets go when it is hidden.
     Q_INVOKABLE void setNetworkActive(bool on);
@@ -130,6 +135,7 @@ private:
     std::unique_ptr<PluginFaces> m_plugins;
     AboutInfo m_about;
     GpuPage m_gpu;   // Graphics cards & memory (its client is the app's default one)
+    UpdatePage m_updates;
     bool m_dbus;
 };
 

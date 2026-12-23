@@ -37,6 +37,14 @@ add_test(NAME settings_controllerpage COMMAND ${CMAKE_COMMAND} -E env QT_QPA_PLA
          XDG_RUNTIME_DIR=${CMAKE_CURRENT_BINARY_DIR}/rt_controller $<TARGET_FILE:tst_controllerpage>)
 set_tests_properties(settings_controllerpage PROPERTIES TIMEOUT 200)
 
+# Software update: the page's states and actions against a stand-in engine (never pkexec).
+taos_settings_test(tst_updatepage)
+add_test(NAME settings_updatepage COMMAND ${CMAKE_COMMAND} -E env QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software
+         XDG_RUNTIME_DIR=${CMAKE_CURRENT_BINARY_DIR}/rt_update $<TARGET_FILE:tst_updatepage>)
+set_tests_properties(settings_updatepage PROPERTIES TIMEOUT 100)
+# Its pictures, with the normal (OpenGL) renderer: xvfb-run -a update_shots <outdir>
+taos_settings_test(update_shots)
+
 # Renders every first-cut page against fake engines and temporary folders: settings-shots <outdir>
 taos_settings_test(settings_shots)
 

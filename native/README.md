@@ -445,3 +445,6 @@ install over it. See `native/update/README.md`.
 
 The session supervisor also runs `taos-polkit-agent`, which starts the installed polkit password window at
 sign-in (KWin reads no autostart files). `TAOS_SHELL_NO_AGENT=1` turns it off.
+
+Settings > Software update (`native/apps/settings`) is its face: it runs `taos-desktop-update status` and `check`
+as the person and `install`/`back` through pkexec. Agents use the same command.

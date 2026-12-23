@@ -64,6 +64,9 @@ struct Rig {
         QDir().mkpath(path("power_supply/BAT0"));
         QFile bat(path("power_supply/BAT0/type"));
         if (bat.open(QIODevice::WriteOnly)) bat.write("Battery\n");
+        o.updates.program = path("taos-desktop-update");   // absent unless a test writes one
+        o.updates.elevate = path("elevate");
+        o.updates.pollMs = 50;
         o.sway = &sway;
         o.displayConf = path("config/taos/sway.d/20-display.conf");
         o.drmRoot = drm;
