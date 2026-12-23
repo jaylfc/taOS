@@ -10,6 +10,7 @@
 # FAKE_APPGROUPS_REFUSE=<text>: placement set refuses with that error (exit 2 with a JSON answer, as a real usage error).
 # FAKE_APPGROUPS_NO_CARDS: placement get lists no cards (the driver named none). FAKE_APPGROUPS_BUSY: the group's
 # device lock is held after the setting was written (exit 7).
+# FAKE_APPGROUPS_COMFY_MEMORY=<limit>: the limit set for comfy (8GiB).
 # FAKE_APPGROUPS_RESTART: placement set answers restart_needed. FAKE_APPGROUPS_INCUS_DOWN: saved, not applied (exit 4).
 [ -n "$FAKE_APPGROUPS_LOG" ] && printf '%s\n' "$*" >> "$FAKE_APPGROUPS_LOG"
 usage() { printf '%s\n' 'usage: taos-appgroups <command> [--json]' >&2; exit 2; }
@@ -34,7 +35,7 @@ case "$1" in
           printf '%s\n' '{"event":"done","ok":true,"apps":{},"cards":[]}'; exit 0
         fi
         # this computer's NVIDIA cards: the two-mixed fixture's NVIDIA card and the one-NVIDIA fixture's card
-        printf '%s\n' '{"event":"done","ok":true,"apps":{"comfy":{"gpus":["0000:01:00.0"],"memory":"8GiB"}},"cards":[{"pci":"0000:01:00.0","uuid":"GPU-9f8e7d6c-0000-4000-8000-00000000b002","name":"NVIDIA RTX A4000","memory_mib":16376},{"pci":"0000:02:00.0","uuid":"GPU-1a2b3c4d-0000-4000-8000-00000000a001","name":"NVIDIA GeForce RTX 3060","memory_mib":12288}]}'
+        printf '%s\n' '{"event":"done","ok":true,"apps":{"comfy":{"gpus":["0000:01:00.0"],"memory":"'"${FAKE_APPGROUPS_COMFY_MEMORY:-8GiB}"'"}},"cards":[{"pci":"0000:01:00.0","uuid":"GPU-9f8e7d6c-0000-4000-8000-00000000b002","name":"NVIDIA RTX A4000","memory_mib":16376},{"pci":"0000:02:00.0","uuid":"GPU-1a2b3c4d-0000-4000-8000-00000000a001","name":"NVIDIA GeForce RTX 3060","memory_mib":12288}]}'
         exit 0 ;;
       clear)
         [ $# -eq 4 ] && [ "$4" = "--json" ] || usage

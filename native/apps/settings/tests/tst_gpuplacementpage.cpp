@@ -553,6 +553,52 @@ private Q_SLOTS:
         QVERIFY(findItem(w->contentItem(), u"vramBudget"_s));
         QCOMPARE(findItem(w->contentItem(), u"vramBudget"_s)->property("enabled").toBool(), false);
     }
+    // The field shows 12345 MiB as 12.1 GB. Leaving it alone while changing the card must keep 12345.
+    void aRoundedLimitIsNotChangedByAnotherChange()
+    {
+        qputenv("FAKE_APPGROUPS_COMFY_MEMORY", "12345MiB");
+        const auto unset = qScopeGuard([] { qunsetenv("FAKE_APPGROUPS_COMFY_MEMORY"); });
+        Rig rig;
+        Taos::Client client(hostOptions(m_fake->url()));
+        client.setBearerToken(u"test-token"_s);
+        TaosSettings::GpuPage *gpu = rig.ctx->gpu();
+        gpu->setClient(&client);
+        gpu->setAppGroupsProgram(QStringLiteral(FAKE_APPGROUPS));
+        QQmlApplicationEngine engine;
+        qmlRegisterSingletonInstance("Taos.Settings", 1, 0, "Settings", rig.ctx);
+        engine.addImportPath(u"qrc:/taos/qml"_s);
+        Taos::Session session{Taos::ClientOptions()};
+        Taos::registerQmlTypes();
+        Taos::AppContext context(&session, u"my.taos.settings"_s);
+        context.setStyle(rig.ctx->style());
+        context.setEngine(&engine);
+        qmlRegisterSingletonInstance("Taos", 1, 0, "Taos", &context);
+        engine.load(QUrl(u"qrc:/my.taos.settings/Main.qml"_s));
+        QVERIFY(!engine.rootObjects().isEmpty());
+        auto *w = qobject_cast<QQuickWindow *>(engine.rootObjects().first());
+        w->show();
+        QVERIFY(rig.ctx->nav()->navigate(u"gpu"_s));
+        QTRY_COMPARE_WITH_TIMEOUT(gpu->phase(), u"ready"_s, 8000);
+        gpu->select(GP::kGroupApp, u"comfy"_s);
+        QTRY_COMPARE_WITH_TIMEOUT(gpu->subject().value(u"ramLimitMib"_s).toInt(), 12345, 8000);
+        QTRY_VERIFY_WITH_TIMEOUT(findItem(w->contentItem(), u"gpuApply"_s), 4000);
+        QQuickItem *apply = findItem(w->contentItem(), u"gpuApply"_s);
+        QQuickItem *ed = apply;
+        while (ed && !ed->property("draftAny").isValid()) ed = ed->parentItem();
+        QVERIFY(ed);
+        QCOMPARE(ed->property("ramGb").toString(), u"12.1"_s);
+        QCOMPARE(ed->property("ramMib").toInt(), 12345);
+        QCOMPARE(apply->isEnabled(), false);   // nothing was changed yet
+
+        ed->setProperty("draftAny", true);
+        QCOMPARE(apply->isEnabled(), true);
+        QVERIFY2(applyAndWait(gpu, true, {}, ed->property("ramMib").toInt()), qPrintable(gpu->applyError()));
+        QCOMPARE(lastCall(), u"placement set comfy --gpu auto --memory 12345MiB --json"_s);
+
+        // another number is the number typed
+        ed->setProperty("ramGb", u"12"_s);
+        QCOMPARE(ed->property("ramMib").toInt(), 12288);
+    }
 };
 
 QTEST_MAIN(TstGpuPlacementPage)
