@@ -55,6 +55,9 @@ downgrade to `ws://`, and there is no private-CA support yet.
 
 ### Sessions
 
+* The sign-in form (`Taos.Apps` `SignInForm`, and Activity's own `SignIn`) holds nothing of the last person: the
+  password leaves the field as it is sent, and both fields are empty after a sign-in, when the session ends for any
+  reason, and when the form is put away. A new form that takes a password does the same.
 * Sign-in is the web UI's cookie path: `POST /auth/login` (JSON) sets
   `taos_session` and `csrf_token`. The client keeps them in a private jar and
   copies `csrf_token` into `X-CSRF-Token` on every POST, PUT, PATCH and
@@ -83,7 +86,8 @@ downgrade to `ws://`, and there is no private-CA support yet.
 
 One `Error` enum. A 401 anywhere is `Error::Unauthenticated` (`is_unauthenticated()`),
 so a UI can drop to the lock screen. 403 is `Forbidden { csrf }`, then
-`NotFound`, `Conflict`, `RateLimited { retry_after }`, `Validation { fields }`
+`NotFound`, `Conflict { details }` (the body's other keys, such as which field was taken and free values for it;
+Qt reads them with `Error::fields()`), `RateLimited { retry_after }`, `Validation { fields }`
 (422), `BadRequest`, `Http { status }` (other 4xx, for example 410), `Server`
 (5xx), `Transport`, and `Decode { path, body }` with a truncated body. The
 controller mixes `{"detail": ...}` and `{"error": ...}` (and OpenAI-shaped
@@ -151,6 +155,36 @@ TAOS_URL=http://127.0.0.1:6969 TAOS_USER=alex TAOS_PASS=... cargo run --example 
 controller source (`tinyagentos/routes/*.py`), including the places where the
 source and the port specs disagree.
 
+## Messages: history and the reader's place across a reload
+
+A reload (reconnect or refresh) fetches the newest page of 50. Every reconnect
+reloads the open conversation, also an empty one and one whose first page was
+still on its way (the unread count is then asked again, so the "New" line counts
+what was missed).
+
+What reaches the conversation while a page is on its way is newer than the page
+and is applied on top of it (`apps/messages/chathistory.cpp`): live messages,
+own sends that were confirmed, edits, state changes, deletions, reactions and
+the text streamed so far.
+
+Older pages already shown are kept only when the newest page's oldest message is
+on screen and did not arrive after the socket dropped; otherwise the history
+restarts from the page. One case can still leave a gap: messages are lost
+without the client noticing that the socket was down, and the one message that
+did reach the screen afterwards turns out to be exactly the oldest of the newest
+page (for example one gets through and exactly 49 more are lost). The lost ones
+then stay missing until the conversation is opened again.
+
+A kept history is updated row by row (`messagemerge.cpp`), not by resetting the
+model, so the view stays on the message being read, or at the end if the reader
+was there. Kept older rows are not refetched: edits and deletions made while
+offline show there only after the conversation is opened again.
+
+The view follows the newest message after a load until row heights stop
+changing (`Conversation.qml`). Its own scrolling never counts as the reader
+leaving the end. Covered by `apps_tst_history`, `apps_tst_inflight` and
+`apps_tst_scroll`.
+
 ## Controller behaviours the typed API accounts for
 
 * `GET /api/notifications` returns every pinned grant row plus at most 20
@@ -213,6 +247,12 @@ core, so its built RUNPATH is short), the script falls back to `patchelf --set-r
 `kwin-component` jobs install it); without it the script fails loudly rather than leaving a file pointing into a build
 directory.
 
+The bundle also carries, or the installer requires, every library those files need: `libtaosqt` and the libraries
+Debian 13 has no package for (today `libzim.so.8` and its ICU) are in `/opt/taos/apps/lib`, with licence texts in
+`/opt/taos/apps/licenses`; the rest come from the packages `taos-desktop-session` depends on. CI fails the bundle
+otherwise (see `ci/README.md`, "Libraries in the bundle"). Plugin package programs get the absolute RUNPATH
+`/opt/taos/qt/lib`, because a package is copied again for each person who installs it.
+
 ## taOS Setup (the first-run wizard)
 
 `native/apps/setup/` is the taOS Setup app: the first-run wizard a person (or an
@@ -240,6 +280,11 @@ signing key once the owner approves, persists it to the worker state dir, and
 registers the machine as a worker (`POST /api/cluster/workers`, HMAC). A
 restart resumes the pending pairing: `/api/setup/first-run` reports it and the
 wizard returns to the join page. `taos-setup --tui` walks the same steps.
+
+**Passwords are held only until handed over.** The wizard's account step, Settings > Network and the bar's network
+menu empty a password field as soon as it is sent, and also on Cancel, Escape, Back, leaving the page, hiding or
+closing. After a failure the person types it again. A new password field follows the same rule and gets a test
+(`tst_account`, `tst_networkpage`, `test_netmenu`).
 
 ### taOStask (`native/apps/taostask`, `taos-task`, `my.taos.task`)
 
@@ -270,11 +315,29 @@ once its `TabInfo.ready` is true; today none is, so the app shows Board alone.
   and `PROJECTS_TAB_SOURCES` and calls `taos_projects_tab_test(<tab> tests/...)`, which builds `tst_projects_<tab>`
   (`apps_tst_projects_<tab>`). A card that builds a tab edits nothing outside its folder.
 - A page is loaded the first time it is shown and gets `context` (`ProjectContext`: `projectId`, `slug`, `name`,
-  `description`, `status`, `createdAt`, `leadMemberId`, `elementId`, `state`, `errorText`, `refresh()`), `board`,
-  `narrow`, `mid`, `active` (false while another tab shows: stop polling) and `startupArgs`. A page may declare
-  `signal tabRequested(string id)` to move to another tab.
+  `description`, `status`, `createdAt`, `leadMemberId`, `elementId` and `elementSlug` (both empty until elements
+  exist), `state`, `errorText`, `refresh()`), `board`, `narrow`, `mid`, `active` and `startupArgs`. A page may
+  declare `signal tabRequested(string id)` to move to another tab.
+- `active` is true only while the page is really on screen: signed in, its tab chosen and, on a phone, the bottom
+  bar not on **Search** or **My work**. Do no work while it is false. A page can be created with it false. From
+  Search, the bottom bar's **Board** returns to the tab that was left; pressed again it goes to the board.
+- Sign-out, or a session that ends by itself, forgets the project: the board engine, `ProjectContext`, the Members
+  panel and the disk cache are emptied and every tab page is destroyed. A page's engine therefore belongs to the
+  page (created by it, gone with it); never keep a person's data in a singleton.
+- A tab has to allow for two things. A session that ends by itself (a 401) destroys its page even when the desktop
+  signs the same person in again a moment later, so a page with text being written saves its own draft as it is typed
+  (kept per person, gone at sign-out) or accepts the loss. And `active` does not look at the window: it stays true
+  while the window is minimised or behind another one, so a page that polls or plays something also checks
+  `Window.visibility` and, if it matters, `Window.active`.
+- The board engine counts every change to a card (`m_cardRev`). A read, of one card or of the whole board, that was
+  asked before the latest change does not replace the card: it keeps what is on screen and is read again. Anything new
+  that writes to the engine's cards bumps the count.
+- `create/` holds the new project form (`create/README.md`). It is included like a tab folder but is not a tab. "New
+  project" (sidebar, a phone's project list, the screen with no project), `Ctrl+Shift+N` and `--new-project` open
+  it; `POST /api/projects` (a person's session only) creates, and the new project opens on its board.
 - The fake controller loads every `<tab>/tests/fake_*.py` (module names unique across tabs); see the top of
-  `tests/fake_projects_controller.py`. `tests/shots.sh <build> <out> tab <id>` takes that tab's screenshots.
+  `tests/fake_projects_controller.py`. `tests/shots.sh <build> <out> tab <id>` takes that tab's screenshots
+  (desktop, 3840x1200, mid and phone, dark and light; `THEMES="parallax workbench"` repeats them per theme).
 
 ### Projects > Members (`native/apps/projects`, `MembersPanel.qml`)
 

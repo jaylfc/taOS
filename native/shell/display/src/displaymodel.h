@@ -66,8 +66,9 @@ QList<int> ratesAt(const DisplayOutput &o, const QSize &res);
 QList<double> scalePresets();
 // Scale for a panel of this physical size: aim for about 125 logical dpi
 // (inside 110 to 140), rounded to the nearest preset, never below 100%.
-// Unknown or implausible physical size gives 1.0.
-double recommendedScale(int pxWidth, int pxHeight, double mmWidth, double mmHeight);
+// Unknown or implausible physical size gives `unknown`; for an output that is the scale it has now (a phone
+// panel has no EDID, and the compositor chose its scale).
+double recommendedScale(int pxWidth, int pxHeight, double mmWidth, double mmHeight, double unknown = 1.0);
 double recommendedScale(const DisplayOutput &o, const QSize &res);
 // 125 for 1.25, rounding to the nearest percent.
 int scalePercent(double scale);

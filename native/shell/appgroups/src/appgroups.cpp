@@ -2,6 +2,7 @@
 #include "appgroups.h"
 #include "placement.h"
 #include "callbackbroker.h"
+#include "singlewindow.h"
 
 #include <QCoreApplication>
 #include <QCryptographicHash>
@@ -1120,6 +1121,8 @@ bool writeLauncher(const Manifest &m, const QString &group, QString *err)
     if (!mimes.isEmpty())
         t += u"MimeType=%1;\n"_s.arg(mimes.join(u';'));
     t += u"X-taOS-AppId=%1\nX-taOS-ContainerApp=%2\nX-taOS-AppGroup=%3\n"_s.arg(m.windowAppId, m.id, group);
+    if (isSingleWindow(m))
+        t += u"SingleMainWindow=true\n"_s;
     QSaveFile f(desktopPath(m.id));
     if (!f.open(QIODevice::WriteOnly) || f.write(t.toUtf8()) < 0 || !f.commit()) {
         *err = u"cannot write the launcher entry"_s;
@@ -2140,6 +2143,8 @@ Result Engine::run(const QString &appId, const QStringList &extra)
     QString err;
     if (!parseManifest(QJsonDocument(rec.value(u"manifest"_s).toObject()).toJson(), &m, &err))
         return Result::fail(ExitRefused, err);
+    if (isSingleWindow(m))   // before anything can fail: this is what brings an older install's launcher up to date
+        markSingleWindowLauncher(desktopPath(m.id));
     Session s;
     if (!findSession(&s))
         return Result::fail(ExitNoSession, u"there is no desktop session to show %1 in (XDG_RUNTIME_DIR and WAYLAND_DISPLAY must name a Wayland socket)"_s.arg(m.name));

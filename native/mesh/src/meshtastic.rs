@@ -153,8 +153,8 @@ impl PositionMsg {
             .filter(|t| *t != 0)
             .or(self.timestamp.filter(|t| *t != 0));
         Position {
-            lat: self.latitude_i.map(|v| f64::from(v) * 1e-7),
-            lon: self.longitude_i.map(|v| f64::from(v) * 1e-7),
+            lat: self.latitude_i.map(|v| f64::from(v) / 1e7),
+            lon: self.longitude_i.map(|v| f64::from(v) / 1e7),
             alt_m: self.altitude,
             time: t.map(u64::from),
             accuracy_m: None,

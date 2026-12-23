@@ -12,121 +12,9 @@ const char *kAdapter = "org.bluez.Adapter1";
 const char *kDevice = "org.bluez.Device1";
 const char *kBattery = "org.bluez.Battery1";
 const char *kAgentMgr = "org.bluez.AgentManager1";
+constexpr int kSecondLookMs = 2500;
 QString q(const QString &s) { return QStringLiteral("“") + s + QStringLiteral("”"); }
 }  // namespace
-
-// ---- models --------------------------------------------------------------
-
-namespace {
-// Audio sink, headset and hands-free service classes (the 16-bit Bluetooth SIG numbers).
-bool hasAudioUuid(const QStringList &uuids) {
-    for (const QString &u : uuids) {
-        const QString s = u.left(8).toLower();
-        if (s == QLatin1String("0000110b") || s == QLatin1String("0000110d") || s == QLatin1String("00001108")
-            || s == QLatin1String("0000111e") || s == QLatin1String("00001131"))
-            return true;
-    }
-    return false;
-}
-}  // namespace
-
-bool BtEntry::isAudio() const {
-    if (icon.startsWith(QLatin1String("audio-"))) return true;
-    return hasAudioUuid(uuids);
-}
-
-QString BtModel::describe(const BtEntry &e) {
-    QStringList p;
-    p << e.name;
-    if (e.busy) p << QObject::tr("working");
-    else if (e.paired) p << (e.connected ? QObject::tr("connected") : QObject::tr("not connected"));
-    else p << QObject::tr("nearby, not paired");
-    if (e.battery >= 0) p << QObject::tr("battery %1 percent").arg(e.battery);
-    return p.join(QStringLiteral(", "));
-}
-
-QHash<int, QByteArray> BtModel::roleNames() const {
-    return {{PathRole, "path"}, {NameRole, "name"}, {PairedRole, "paired"}, {ConnectedRole, "connected"},
-            {BatteryRole, "battery"}, {BusyRole, "busy"}, {RssiRole, "rssi"}, {DescriptionRole, "description"},
-            {IconRole, "icon"}, {AddressRole, "address"}, {AudioRole, "audio"}, {UuidsRole, "uuids"}, {ModaliasRole, "modalias"}};
-}
-
-QVariant BtModel::data(const QModelIndex &i, int role) const {
-    if (!i.isValid() || i.row() < 0 || i.row() >= m_rows.size()) return {};
-    const BtEntry &e = m_rows.at(i.row());
-    switch (role) {
-    case PathRole: return e.path;
-    case NameRole: case Qt::DisplayRole: return e.name;
-    case PairedRole: return e.paired;
-    case ConnectedRole: return e.connected;
-    case BatteryRole: return e.battery;
-    case BusyRole: return e.busy;
-    case RssiRole: return e.rssi;
-    case DescriptionRole: return describe(e);
-    case IconRole: return e.icon;
-    case AddressRole: return e.address;
-    case AudioRole: return e.isAudio();
-    case UuidsRole: return e.uuids;
-    case ModaliasRole: return e.modalias;
-    case Qt::UserRole + 100: return e.hasName;
-    }
-    return {};
-}
-
-int BtModel::find(const QString &path) const {
-    for (int i = 0; i < m_rows.size(); ++i)
-        if (m_rows.at(i).path == path) return i;
-    return -1;
-}
-
-const BtEntry *BtModel::entry(const QString &path) const {
-    const int i = find(path);
-    return i < 0 ? nullptr : &m_rows.at(i);
-}
-
-void BtModel::upsert(const BtEntry &e) {
-    const int i = find(e.path);
-    if (i < 0) {
-        beginInsertRows({}, int(m_rows.size()), int(m_rows.size()));
-        m_rows.append(e);
-        endInsertRows();
-    } else {
-        m_rows[i] = e;
-        emit dataChanged(index(i), index(i));
-    }
-}
-
-void BtModel::remove(const QString &path) {
-    const int i = find(path);
-    if (i < 0) return;
-    beginRemoveRows({}, i, i);
-    m_rows.removeAt(i);
-    endRemoveRows();
-}
-
-void BtModel::clear() {
-    beginResetModel();
-    m_rows.clear();
-    endResetModel();
-}
-
-bool BtFilterModel::filterAcceptsRow(int row, const QModelIndex &parent) const {
-    const QModelIndex i = sourceModel()->index(row, 0, parent);
-    const bool paired = i.data(BtModel::PairedRole).toBool();
-    if (m_paired) return paired && (!m_audio || i.data(BtModel::AudioRole).toBool());
-    return !paired && i.data(Qt::UserRole + 100).toBool();  // nearby: only devices that gave a name
-}
-
-bool BtFilterModel::lessThan(const QModelIndex &a, const QModelIndex &b) const {
-    if (m_paired) {
-        const bool ca = a.data(BtModel::ConnectedRole).toBool(), cb = b.data(BtModel::ConnectedRole).toBool();
-        if (ca != cb) return ca;
-    } else {
-        const int ra = a.data(BtModel::RssiRole).toInt() / 10, rb = b.data(BtModel::RssiRole).toInt() / 10;
-        if (ra != rb) return ra > rb;
-    }
-    return a.data(BtModel::NameRole).toString().compare(b.data(BtModel::NameRole).toString(), Qt::CaseInsensitive) < 0;
-}
 
 // ---- agent ---------------------------------------------------------------
 
@@ -294,6 +182,7 @@ void BluezClient::applyInterfaces(const QString &path, const DBusSettings &iface
         if (b.contains(QStringLiteral("Percentage"))) e.battery = b.value(QStringLiteral("Percentage")).toInt();
         if (e.name.isEmpty()) e.name = e.address;
         m_model.upsert(e);
+        if (path == m_errorPath && d.contains(QStringLiteral("Connected")) && e.connected) clearError();
     }
 }
 
@@ -364,12 +253,16 @@ QString BluezClient::errorWords(const QString &n, const QString &dev) {
     return tr("Could not finish with %1.").arg(d);
 }
 
-void BluezClient::setError(const QString &t) {
+void BluezClient::setError(const QString &t, const QString &devicePath) {
     m_error = t;
+    m_errorPath = devicePath;
     emit errorChanged();
     if (!t.isEmpty()) emit announcement(t);
 }
-void BluezClient::clearError() { if (!m_error.isEmpty()) { m_error.clear(); emit errorChanged(); } }
+void BluezClient::clearError() {
+    m_errorPath.clear();
+    if (!m_error.isEmpty()) { m_error.clear(); emit errorChanged(); }
+}
 
 // ---- actions -------------------------------------------------------------
 
@@ -468,16 +361,32 @@ void BluezClient::connectDevice(const QString &path) {
     const QString name = nameOf(path);
     clearError();
     setBusy(&m_model, path, true);
-    call(m_bus, m_service, path, QString::fromLatin1(kDevice), QStringLiteral("Connect"), {}, this, [this, path, name](const QDBusMessage &r) {
-        setBusy(&m_model, path, false);
-        if (isError(r)) setError(errorWords(r.errorName(), name));
-        else emit announcement(tr("Connected to %1").arg(q(name)));
+    const int attempt = ++m_attempt[path];
+    call(m_bus, m_service, path, QString::fromLatin1(kDevice), QStringLiteral("Connect"), {}, this, [this, path, name, attempt](const QDBusMessage &r) {
+        if (m_attempt.value(path) != attempt) return;
+        if (!isError(r) || r.errorName().endsWith(QLatin1String("AlreadyConnected"))) {
+            setBusy(&m_model, path, false);
+            emit announcement(tr("Connected to %1").arg(q(name)));
+            return;
+        }
+        // The device may connect by itself while our call fails (and may drop again at once), so wait, then look.
+        const QString errName = r.errorName();
+        QTimer::singleShot(kSecondLookMs, this, [this, path, name, errName, attempt] { secondLook(path, name, errName, attempt); });
     }, 40000);
+}
+
+void BluezClient::secondLook(const QString &path, const QString &name, const QString &errName, int attempt) {
+    if (m_attempt.value(path) != attempt) return;
+    setBusy(&m_model, path, false);
+    const BtEntry *e = m_model.entry(path);
+    if (e && e->connected) emit announcement(tr("Connected to %1").arg(q(name)));
+    else setError(errorWords(errName, name), path);
 }
 
 void BluezClient::disconnectDevice(const QString &path) {
     const QString name = nameOf(path);
     setBusy(&m_model, path, true);
+    ++m_attempt[path];
     call(m_bus, m_service, path, QString::fromLatin1(kDevice), QStringLiteral("Disconnect"), {}, this, [this, path, name](const QDBusMessage &r) {
         setBusy(&m_model, path, false);
         if (isError(r)) setError(errorWords(r.errorName(), name));
@@ -489,9 +398,11 @@ void BluezClient::forget(const QString &path) {
     if (m_adapter.isEmpty()) return;
     const QString name = nameOf(path);
     call(m_bus, m_service, m_adapter, QString::fromLatin1(kAdapter), QStringLiteral("RemoveDevice"),
-         {QVariant::fromValue(QDBusObjectPath(path))}, this, [this, name](const QDBusMessage &r) {
-             if (isError(r)) setError(errorWords(r.errorName(), name));
-             else emit announcement(tr("Forgot %1").arg(q(name)));
+         {QVariant::fromValue(QDBusObjectPath(path))}, this, [this, path, name](const QDBusMessage &r) {
+             if (isError(r)) { setError(errorWords(r.errorName(), name)); return; }
+             ++m_attempt[path];  // nothing more to say about a device the person removed
+             if (path == m_errorPath) clearError();
+             emit announcement(tr("Forgot %1").arg(q(name)));
          });
 }
 

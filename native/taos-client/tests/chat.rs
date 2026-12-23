@@ -192,3 +192,30 @@ async fn unauthenticated_is_reported_as_such() {
         .unwrap_err()
         .is_unauthenticated());
 }
+
+/// The history cursor makes the round trip the desktop app makes: `created_at`
+/// is parsed from the controller, handed to the app as JSON, and comes back as
+/// the `before` argument of the next page. It must reach the controller bit for
+/// bit: one step up and the oldest message already shown is sent again.
+#[tokio::test]
+async fn messages_before_cursor_survives_the_json_round_trip() {
+    // Epoch seconds the controller writes, which an inexact float parser moves.
+    for oldest in ["1797849581.2241383", "1797885994.6528795"] {
+        let (server, client) = signed_in().await;
+        let page =
+            format!(r#"{{"messages":[{{"id":"a","created_at":{oldest},"channel_id":"ch2"}}]}}"#);
+        mount(&server, "GET", "/api/chat/channels/ch2/messages", &page).await;
+
+        let chat = client.chat();
+        let args = serde_json::from_str(r#"{"channel_id":"ch2"}"#).unwrap();
+        let first = chat.run("chat.messages", args).await.unwrap();
+        let cursor = first[0]["created_at"].to_string();
+        let args =
+            serde_json::from_str(&format!(r#"{{"channel_id":"ch2","before":{cursor}}}"#)).unwrap();
+        chat.run("chat.messages", args).await.unwrap();
+
+        let sent = find(&server, "GET", "/api/chat/channels/ch2/messages").await;
+        let before = sent[1].url.query_pairs().find(|(k, _)| k == "before");
+        assert_eq!(before.map(|(_, v)| v.into_owned()).as_deref(), Some(oldest));
+    }
+}

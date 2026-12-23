@@ -91,6 +91,9 @@ public:
     void clear();
     void setAll(QList<Msg> msgs, int unreadAtOpen);
     void prepend(QList<Msg> older);
+    /// A reload of what is already shown: rows are added, removed and updated in place.
+    /// `locals` are the optimistic rows to keep. The unread divider stays where it was.
+    void merge(QList<Msg> msgs, const QList<Msg> &locals);
     /// Insert (by time) or, when the id exists, ignore. Returns the row, or -1 when it existed.
     int add(const Msg &m);
     bool has(const QString &id) const { return indexOfId(id) >= 0; }
@@ -115,6 +118,9 @@ public:
 
     static QVariantList partsFor(const QString &content, const QJsonArray &blocks);
     static Msg fromJson(const QJsonObject &o, const QString &currentUser);
+
+Q_SIGNALS:
+    void aboutToMerge(); // for a view that follows the newest message
 
 private:
     bool startsRun(int row) const;

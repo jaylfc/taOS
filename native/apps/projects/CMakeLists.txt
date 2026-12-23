@@ -18,7 +18,8 @@ set_tests_properties(apps_tst_projects_logic PROPERTIES TIMEOUT 120)
 # A tab card therefore never edits this file.
 set(PROJECTS_QML Main.qml DesktopLayout.qml PhoneLayout.qml Sidebar.qml Toolbar.qml FilterPanel.qml Board.qml Lanes.qml
     BoardTile.qml AttentionStrip.qml StateCard.qml CardInspector.qml NewCard.qml JumpPalette.qml TrayPanel.qml
-    MembersPanel.qml MembersList.qml InviteForm.qml InviteResult.qml TabStrip.qml TabRegistry.qml)
+    MembersPanel.qml MembersList.qml InviteForm.qml InviteResult.qml TabStrip.qml TabRegistry.qml
+    ProjectSheet.qml)
 set(PROJECTS_TAB_SOURCES)
 # tst_projects_<name>, run as apps_tst_projects_<name>, with the app's QML. <source> is relative to the caller.
 # The target is made below, once every tab has added its files.
@@ -28,8 +29,10 @@ function(taos_projects_tab_test name source)
   set_property(GLOBAL PROPERTY TAOS_PROJECTS_TEST_${name} ${_src})
 endfunction()
 set(PROJECTS_TABS overview messages files canvas lists notes routines decisions activity timeline members settings)
-foreach(tab ${PROJECTS_TABS})
-  include(${tab}/tab.cmake)
+# The folders with a tab.cmake: the tabs, and `create` (the new project form, which is not a tab).
+set(PROJECTS_PARTS ${PROJECTS_TABS} create)
+foreach(part ${PROJECTS_PARTS})
+  include(${part}/tab.cmake)
 endforeach()
 taos_projects_tab_test(shell tests/tst_projects_shell.cpp)
 
@@ -38,9 +41,9 @@ add_library(taos_projects_engine OBJECT src/boardmodels.cpp src/boardmodels.h sr
             src/boardengine.cpp src/boardengine.h src/membersengine.cpp src/membersengine.h
             src/projectcontext.cpp src/projectcontext.h ${PROJECTS_TAB_SOURCES})
 target_include_directories(taos_projects_engine PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/src)
-foreach(tab ${PROJECTS_TABS})
-  if(IS_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}/${tab}/src)
-    target_include_directories(taos_projects_engine PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/${tab}/src)
+foreach(part ${PROJECTS_PARTS})
+  if(IS_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}/${part}/src)
+    target_include_directories(taos_projects_engine PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/${part}/src)
   endif()
 endforeach()
 target_link_libraries(taos_projects_engine PUBLIC taos_projects_logic taosqt Qt6::Core Qt6::Gui Qt6::Qml)

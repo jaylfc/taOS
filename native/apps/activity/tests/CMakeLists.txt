@@ -16,6 +16,9 @@ endfunction()
 
 activity_test(tst_fmt)
 activity_test(tst_engine)
+activity_test(tst_signin)
+target_link_libraries(tst_signin PRIVATE Qt6::Quick)
+target_compile_definitions(tst_signin PRIVATE ACTIVITY_QML_DIR="${CMAKE_CURRENT_SOURCE_DIR}/../qml")
 
 add_executable(tst_activity_real tst_activity_real.cpp)
 target_link_libraries(tst_activity_real PRIVATE activity_core Qt6::Test)

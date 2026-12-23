@@ -24,6 +24,7 @@ Run `python3 scripts/build-agent-manual.py` to compile these into `docs/taos-age
 | `13-memory-mode-framework.md` | Memory mode `framework`: native memory only, no taOSmd calls, redeploy clears all |
 | `14-memory-mode-taosmd.md` | Memory mode `taosmd`: taOSmd only, for frameworks with no native memory, single source of truth |
 | `mobile/15-mobile.md` | The taOS phone: lock screen, home screen, Launchpad, nav bar, volume keys, on-screen keyboard, battery, location, weather, demo mode. NOT compiled into the agent manual: `mobile/` is outside the build glob (the compiled manual is at its size limit), so read it in the repo. |
+| `projects/README.md` | The native Projects app: how to start it on a tab, what refuses agent tokens, one page per tab as they are built. NOT compiled into the agent manual, like `mobile/`: read it in the repo. |
 
 ## Companion skills
 

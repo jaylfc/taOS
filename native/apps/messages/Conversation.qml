@@ -15,7 +15,7 @@ Item {
     objectName: "conversation"
 
     property int newCount: 0
-    readonly property bool atBottom: view.contentHeight - view.contentY - view.height < 60
+    readonly property bool atBottom: view.originY + view.contentHeight - view.contentY - view.height < 60
 
     Rectangle { anchors.fill: parent; color: Look.ground }
 
@@ -105,19 +105,58 @@ Item {
                 footer: Item { width: view.width; height: 8 }
                 delegate: MessageRow { engine: root.engine }
                 property real heightBefore: 0
-                onContentYChanged: if (contentY < 40 && !root.engine.loadingOlder && root.engine.hasOlder && moving) { heightBefore = contentHeight; root.engine.loadOlder() }
+                // Where the reader last put the view. Rows that grow as they are laid out
+                // move the end away without moving contentY, so it cannot be measured later.
+                property bool stick: true
+                // Go to the newest after a load? Yes for a fresh history; for a reload
+                // applied in place, only if the reader was already there.
+                property bool follow: true
+                // After going to the end, keep it in view until rows stop settling. The
+                // moment counts from the last change, not from the load: on a slow machine
+                // building the rows alone can take longer than it. Going to the end also
+                // starts it anew, because the view's own reset after a load moves contentY
+                // to the start, which ends it just before we go to the end.
+                Timer { id: settling; interval: 1500 }
+                // Our own scrolling to the end. Row heights are estimates until a row is
+                // built, so contentY passes through positions that look like "not at the
+                // end" on the way. That is not the reader leaving: it must not clear stick
+                // (which ends settling, and then nothing puts the view back).
+                property bool toEndRunning: false
+                function toEnd() { toEndRunning = true; positionViewAtEnd(); toEndRunning = false; stick = true }
+                // decided once the event is over: a jump elsewhere changes these sizes before contentY
+                function holdEnd() { if (settling.running) { settling.restart(); Qt.callLater(pin) } }
+                function pin() { if (settling.running && stick && !moving) toEnd() }
+                onStickChanged: if (!stick) settling.stop()
+                Connections {
+                    target: root.engine.messages
+                    function onModelAboutToBeReset() { view.follow = true }
+                    function onAboutToMerge() { view.follow = view.stick }
+                }
+                onContentHeightChanged: holdEnd()
+                onOriginYChanged: holdEnd()
+                onMovingChanged: if (moving) settling.stop()
+                onContentYChanged: {
+                    if (!toEndRunning) stick = originY + contentHeight - contentY - height < 60
+                    if (contentY < 40 && !root.engine.loadingOlder && root.engine.hasOlder && moving) { heightBefore = contentHeight; root.engine.loadOlder() }
+                }
                 onAtYEndChanged: if (atYEnd) root.newCount = 0
 
                 Connections {
                     target: root.engine
-                    function onConversationLoaded() { root.newCount = 0; snap.restart() }
+                    function onConversationLoaded() {
+                        if (!view.follow) return
+                        root.newCount = 0
+                        view.stick = true
+                        settling.restart()
+                        snap.restart()
+                    }
                     function onMessageAppended(own) {
                         if (own || root.atBottom) snap.restart()
                         else root.newCount += 1
                     }
                     function onOlderLoaded(count) { Qt.callLater(() => { view.contentY += view.contentHeight - view.heightBefore }) }
                 }
-                Timer { id: snap; interval: 30; onTriggered: { view.positionViewAtEnd(); view.positionViewAtEnd() } }
+                Timer { id: snap; interval: 30; onTriggered: { view.toEnd(); view.toEnd(); settling.restart() } }
             }
 
             // loading skeleton
@@ -181,7 +220,7 @@ Item {
                 focusPolicy: Qt.StrongFocus; hoverEnabled: true
                 Accessible.role: Accessible.Button
                 Accessible.name: root.newCount > 0 ? qsTr("Jump to latest, %1 new messages").arg(root.newCount) : qsTr("Jump to latest")
-                onClicked: { view.positionViewAtEnd(); root.newCount = 0 }
+                onClicked: { view.toEnd(); root.newCount = 0 }
                 background: Rectangle { radius: 14; color: Look.raised; border.width: jump.visualFocus ? 2 : 1
                     border.color: jump.visualFocus ? Look.focusRing : Look.hairline }
                 contentItem: TaosText { id: jt; anchors.centerIn: parent; font.weight: Font.Medium; font.pixelSize: Look.small

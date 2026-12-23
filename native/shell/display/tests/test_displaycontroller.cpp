@@ -156,6 +156,17 @@ private slots:
         QVERIFY(all.contains("LGD 0x05F1 Unknown"));
         QCOMPARE(r.dc->outputs().size(), 2);
     }
+    // A phone panel has no EDID, so no size: nothing to recommend from, and the compositor's own scale must stay.
+    void unknownSizeKeepsTheCompositorsScale() {
+        Rig r("owner.json", false);
+        QJsonObject o = r.sway.out("HDMI-A-1");
+        o["scale"] = 2.0;
+        r.sway.put("HDMI-A-1", o);
+        r.dc->applyAll();
+        QCOMPARE(r.sway.count(" scale "), 0);
+        QCOMPARE(r.sway.out("HDMI-A-1").value("scale").toDouble(), 2.0);
+        for (const auto &e : r.cfg().read()) QCOMPARE(e.scale, 2.0);
+    }
     void noPreferredInfoKeepsTheResolution() {
         Rig r("nopref.json");
         Opt o; o.unsaved = Opt::Immediate;

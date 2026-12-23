@@ -45,6 +45,7 @@ struct Manifest {
     QStringList categories, arch, mimeTypes, launchArgv;
     QJsonObject launchEnv;
     QString windowAppId;
+    bool singleWindow = false;   // optional window.single: a second start only raises the first window
     QString binary;      // the command the install must leave on PATH (checked after the recipe)
     QVector<Step> recipe;
     Grants grants;

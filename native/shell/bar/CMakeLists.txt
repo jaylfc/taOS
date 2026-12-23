@@ -8,8 +8,8 @@ add_library(taosbar_core STATIC
     src/clock.cpp src/clock.h
     src/network.cpp src/network.h
     src/dbusutil.cpp src/dbusutil.h
-    src/nmclient.cpp src/nmclient.h
-    src/bluezclient.cpp src/bluezclient.h
+    src/nmclient.cpp src/wifimodel.cpp src/nmclient.h
+    src/bluezclient.cpp src/btmodel.cpp src/bluezclient.h
     src/audiostate.cpp src/audiotypes.h src/audiobackend.h
     src/audio.cpp src/audio.h
     src/pulsebackend.cpp src/pulsebackend.h
@@ -72,7 +72,7 @@ qt_add_resources(taos-bar bar_resources
         qml/PluginButton.qml
         qml/MuteButton.qml
         qml/Osd.qml)
-target_link_libraries(taos-bar PRIVATE taosbar_core taosplugins_core Qt6::Quick Qt6::Qml LayerShellQt::Interface)
+target_link_libraries(taos-bar PRIVATE taosbar_core taospairing taosplugins_core Qt6::Quick Qt6::Qml LayerShellQt::Interface)
 install(TARGETS taos-bar RUNTIME DESTINATION bin)
 
 function(taos_bar_test name)
@@ -97,6 +97,13 @@ foreach(t test_nmclient test_bluezclient)
     target_compile_definitions(${t} PRIVATE TAOS_DBUS_DAEMON="${TAOS_DBUS_DAEMON}")
 endforeach()
 target_compile_definitions(test_theme PRIVATE TAOS_BAR_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}" TAOS_COMMON_DIR="${TAOS_COMMON_DIR}" TAOS_DISPLAY_FIXTURES="${CMAKE_CURRENT_SOURCE_DIR}/../display/tests/fixtures")
+
+# The network menu keeps no Wi-Fi password.
+qt_add_executable(test_netmenu tests/test_netmenu.cpp src/menuhost.cpp src/menuhost.h)
+target_link_libraries(test_netmenu PRIVATE taosbar_core taosplugins_core Qt6::Quick Qt6::Qml Qt6::Test Qt6::DBus)
+target_compile_definitions(test_netmenu PRIVATE TAOS_DBUS_DAEMON="${TAOS_DBUS_DAEMON}" TAOS_BAR_QML_DIR="${CMAKE_CURRENT_SOURCE_DIR}/qml")
+add_test(NAME test_netmenu COMMAND test_netmenu)
+set_tests_properties(test_netmenu PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_QUICK_BACKEND=software;LC_ALL=C" TIMEOUT 200)
 
 # Dev tool: renders the bar and its menus with fake data to a PNG (see tests/qmlshot.cpp).
 qt_add_executable(qmlshot tests/qmlshot.cpp tests/fakeaudio.h src/menuhost.cpp src/menuhost.h)

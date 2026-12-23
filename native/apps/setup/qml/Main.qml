@@ -57,6 +57,14 @@ TaosWindow {
     property string workerName: ""
     property string workerUrl: ""
 
+    // The owner's password stays only until it is handed to the controller. It also goes on leaving the account step,
+    // on Escape and when the window is hidden or closed; after a failure it is typed again.
+    function forgetPassword() { win.password = ""; win.confirm = "" }
+    onPageChanged: forgetPassword()
+    onVisibleChanged: if (!visible) forgetPassword()
+    onClosing: forgetPassword()
+    Shortcut { sequences: ["Escape"]; enabled: win.page === "account"; onActivated: win.forgetPassword() }
+
     // A phone-width window (narrower than the step rail can sit beside the page).
     readonly property bool narrow: width < 640
 
@@ -268,12 +276,17 @@ TaosWindow {
             onConfirmEdited: function (v) { win.confirm = v; win.errorText = "" }
             onBack: function () { win.page = win.role === "join" ? "join" : "role" }
             onFinish: function () {
-                if (win.password !== win.confirm) { win.errorText = qsTr("The two passwords do not match."); return }
+                if (win.password !== win.confirm) {
+                    win.forgetPassword()
+                    win.errorText = qsTr("The two passwords do not match.")
+                    return
+                }
                 win.api("POST", "/api/setup/first-run/complete",
                         { username: win.username, password: win.password }, function () {
                     win.page = "done"
                     win.statusText = qsTr("This machine is set up.")
                 })
+                win.forgetPassword()
             }
         }
     }

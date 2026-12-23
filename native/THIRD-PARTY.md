@@ -33,6 +33,16 @@ Qt 6 and LayerShellQt (LGPL-3.0, dynamically linked), libwayland (MIT), GStreame
 `Cargo.lock` (each under its own licence; none is vendored here). No library source is copied
 into the tree.
 
+## Libraries copied into the desktop bundle
+
+The CI-built desktop bundle links Survival Studio against the build runner's libzim (`libzim.so.8`), which Debian 13 does
+not package, so it carries that library and the ICU it uses (`libicu74`, Unicode licence) in `/opt/taos/apps/lib`,
+unmodified apart from the RUNPATH. libzim is GPL-2.0-or-later with some files GPL-3.0-or-later (upstream source headers),
+so as a whole GPL-3.0-or-later. Its source package (exact version, with Ubuntu's patches) and our build scripts are
+attached to every release that carries the bundle; `/opt/taos/apps/licenses` holds the copyright files, the GPL texts
+and `SOURCES.txt`, which names those archives. libxapian (GPL-2.0-or-later), libzstd and liblzma come from Debian's own
+packages: they are not carried and not linked in statically.
+
 ## Artwork, fonts, sounds, wallpapers
 
 * Icons: the SVG application icons under `apps/icons/` and `apps/settings/icons/` were drawn for taOS from

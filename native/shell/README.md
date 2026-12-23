@@ -44,7 +44,7 @@ Data classes (C++, exposed to QML as singletons in module `Taos.Bar`):
 | `Audio` | PipeWire through libpulse (`pipewire-pulse`), subscribed to server events; output picker lists live sinks and filters unplugged card ports/profiles | on events only, never on a timer |
 | `Battery` | `/sys/class/power_supply/BAT*`; hidden when none | every 30 s |
 | `Theme` | `<themes dir>/<id>/theme.json`, see below | once |
-| `Launcher` | the command of the taOS button | on click |
+| `Launcher` | the command of the taOS button (on the phone `taos-home`, with `taos-launcher daemon --home` as the home screen under the apps) | on click |
 
 ### Theme
 
@@ -419,6 +419,45 @@ prefix sets `LD_LIBRARY_PATH` and friends. `TAOS_SHELL_BIN_DIR` says where the
 component binaries are (default: next to the script, then `PATH`);
 `TAOS_SHELL_ARGS_TAOS_BAR="--height 48"` passes arguments to a component.
 
+## Pairing a small device (`shell/pairing`)
+
+When a small device asks to pair with your controller, `taos-bar` shows "Pair a new device" on the main screen: the
+name the device gave, its type and address, and a large QR code. Scan the code with the device, then click
+**Approve**. Approve stays inactive until the controller has seen the scan. **Deny** refuses the request; Esc closes the window, and the controller may show the request again
+after a minute. A newer request takes the place of the one shown.
+
+- After the scan two switches appear above Approve under "What this device may do", both off: "See your coding
+  sessions" and "See your tasks". Approve sends the ones switched on as `device_rights`
+  (`sessions:read`, `tasks:read`), and no field when none is on. Like Approve they can be read but not switched
+  through the accessibility tree.
+- A device without a camera gets a PIN instead: the dialog shows it large in place of the code ("Type this PIN on
+  <name>"), then "PIN entered. Allow <name>?". Approve, Deny, lock and timeout work the same. Screen readers
+  read the PIN out; it is the only number on screen.
+- Answered somewhere else (the web, another desktop) it goes away by itself, with no message; only the place
+  where the person pressed shows a result. Too many wrong tries, or a state this desktop does not know, show
+  "Start again on the device." with one button, Done.
+- After the window has gone, however it went, the bar keeps asking every ten seconds, so the next request
+  appears even if its event is lost.
+- Signed out, unlinked or refused: the window goes. The phone profile has no such window
+  (`TAOS_DEVICE_PAIRING=off`).
+- Nothing to set up: the bar uses the desktop's sign-in. It listens to the controller's event stream
+  (`/api/events/stream`) and asks `GET /api/devices/pair-requests/active` when told of a request, at session start and
+  after a reconnect. It answers with `POST /api/devices/pair-requests/{id}/decision`.
+- Nothing is shown, fetched or sent while the desktop is locked (`org.freedesktop.ScreenSaver` on the session bus);
+  it asks again after unlock.
+- The dialog appears without the keyboard, so what you are typing stays in your window. Click it, or press
+  **Super+Alt+P**, to use the keyboard: Tab moves between the switches, Deny and Approve, Return or Space presses,
+  Esc closes. Deny has the focus first.
+- Screen readers and agents can read every line and the state of both buttons. Approve has no press action in the
+  accessibility tree and there is no command or IPC verb for it: approving is a person's own act. The text inside the
+  QR code is not readable from the tree, the log or the clipboard.
+- A desktop that reaches its controller over a connection it may not show the code on gets a sentence saying where to
+  open taOS instead.
+- Install into a running desktop: `sudo native/kwin/install-pairing-dialog.sh <built taos-bar>`; back with
+  `sudo native/kwin/install-pairing-dialog.sh back`.
+- Test: `ctest -R test_pairing` (with `zbar-tools` installed it also decodes the drawn code at scales 1, 1.25, 1.5
+  and 2 in dark and light), and `pairing/tests/test_pairing_kwin.py` runs the built bar in a real KWin.
+
 ## Sound menu and volume keys
 
 The volume icon opens a panel under it (same window kind, look and keys as the
@@ -463,6 +502,9 @@ pipewire-pulse in a temporary runtime directory and is skipped when those
 tools are not on PATH. `tests/qmlshot.cpp` renders the bar and both menus with
 fake data to a PNG (offscreen, software renderer; no shadows there).
 
+A screen that reports no physical size (a phone panel) has no recommended scale: `taos-bar` and `taos-display` keep the
+scale the compositor chose (sway only: on KWin the bar leaves the scale alone, and KWin keeps its own).
+
 ## Bluetooth headphones and speakers (`shell/bluetooth`)
 
 The sound menu has a "Bluetooth devices" part under the wired outputs: the
@@ -496,6 +538,18 @@ Tests: `bluetooth/tests/test_btcli` (the command run as a program against a
 scripted BlueZ on a private bus) and `test_audiomenu` (the sound menu driven
 with the mouse and keyboard); `bar/tests/test_bluezclient` and `test_audio`
 for the engines underneath.
+
+### Error messages in the bar menus
+
+A failed action is explained in a note at the menu (`ErrorNote.qml`, the same in
+the sound, network, display and plugin sections). Its close button ("Dismiss",
+reachable with Tab; Enter or Space) or a click on the note removes it. A note
+about connecting also goes by itself once the thing works: a Bluetooth device
+connects, NetworkManager joins the network, or the device can play sound. A
+Bluetooth Connect that BlueZ answers with an error keeps the row on "Working…"
+for 2.5 seconds and looks again before saying anything, because the device often
+connects by itself in that time; "already connected" counts as connected. Notes
+about other devices or other actions stay.
 
 ## Network menu (Wi-Fi, Ethernet, Bluetooth)
 
@@ -699,10 +753,13 @@ Pinned and Open take no `zone add`: pin and unpin apps instead. `activate` and `
 its socket (`$XDG_RUNTIME_DIR/taos-shell/dock.sock`, which also takes `reveal`, `hide`, `toggle`, `focus`).
 
 **Two menus.** A right click on an app icon gives that app's menu: its windows, window controls, New window, Pin or
-Unpin, Quit. It never carries dock options. The dock's own menu is on a right click of empty dock space or the gap
-between two zones, on Ctrl+Menu (or Ctrl+Shift+F10) while the dock has the keyboard, and on `taos-dock menu`: Zones
-(a switch per zone), Zone style, Position, Size, Magnify icons, Hide automatically, Dock settings. A System or Custom
-item's own menu is Open and Remove from Dock.
+Unpin, Quit. New window shows when the app's launcher file has a New Window action (running or not, whatever else the
+file says), and otherwise only while the app is running and its launcher file does not say SingleMainWindow (kitty,
+foot: the dock starts it again from its launcher line). A container app marked single-window in its manifest, such as
+ComfyUI, gets that line. The app menu never carries dock options. The dock's own menu is on a right click of empty dock
+space or the gap between two zones, on Ctrl+Menu (or Ctrl+Shift+F10) while the dock has the keyboard, and on
+`taos-dock menu`: Zones (a switch per zone), Zone style, Position, Size, Magnify icons, Hide automatically, Dock
+settings. A System or Custom item's own menu is Open and Remove from Dock.
 
 **Keyboard.** Super+D gives the dock the keyboard (`taos-dock focus` over the socket). Left and Right (Up and Down on a
 side dock) move through every item and cross zones; Ctrl with an arrow, or Page Up and Page Down, jumps to the first

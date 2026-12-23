@@ -237,7 +237,9 @@ if [ -n "$qt_prefix" ]; then
     done
     for f in "$stage"/bin/*; do setrp "$f" "$shell_runpath"; done
     for f in "$stage"/appsbin/*; do setrp "$f" "$apps_runpath"; done
-    apps_libs="$apps_libs $rt/apps-lib"
+    # one directory per line, like --apps-lib: joined with a space the path began with one and nothing was copied
+    apps_libs="$apps_libs
+$rt/apps-lib"
     runtime_staged=1
 else
     runtime_staged=0
@@ -257,7 +259,9 @@ if [ "$runtime_staged" -eq 1 ]; then
     cp "$stage"/bin/* "$lay/shell/bin/"
     cp "$stage"/appsbin/* "$lay/apps/bin/"
     cp -a "$rt/apps-lib"/. "$lay/apps/lib/"
-    for d in $apps_libs; do cp -a "$d"/lib*.so* "$lay/apps/lib/" 2>/dev/null || true; done
+    while IFS= read -r d; do [ -z "$d" ] || cp -a "$d"/lib*.so* "$lay/apps/lib/" || die "no library to copy in $d"; done <<EOF
+$apps_libs
+EOF
     cp -a "$rt/qt"/. "$lay/qt/"
     for need in qt/plugins/platforms/libqwayland.so qt/plugins/wayland-shell-integration/liblayer-shell.so \
                 qt/lib/libLayerShellQtInterface.so.6 qt/qml/QtQml qt/qml/QtQuick/Controls qt/qml/QtQuick/Layouts \
@@ -265,7 +269,7 @@ if [ "$runtime_staged" -eq 1 ]; then
         [ -e "$lay/$need" ] || die "the runtime lacks $need (the shell and the apps need it)"
     done
     gate_fail=""
-    for f in "$lay"/shell/bin/* "$lay"/apps/bin/* "$lay"/apps/lib/libtaosqt* $(find "$lay/qt" -type f -name '*.so*'); do
+    for f in "$lay"/shell/bin/* "$lay"/apps/bin/* "$lay"/apps/lib/*.so* $(find "$lay/qt" -type f -name '*.so*'); do
         is_elf "$f" || continue
         rp=$(readelf -d "$f" 2>/dev/null | sed -n 's/.*\(RUNPATH\|RPATH\).*\[\(.*\)\].*/\2/p')
         case "$rp" in *"/home/"*|*"/tmp/"*|*"$stage"*) gate_fail="$gate_fail\n  $f: RUNPATH $rp" ;; esac
@@ -444,6 +448,8 @@ while IFS= read -r d; do [ -z "$d" ] || set -- "$@" --lib-dir "$d"; done <<EOF
 $apps_libs
 EOF
 sh "$here/apps/install-apps.sh" "$@"
+# the layout checked above is a copy of its own: prove the library reached the tree that is installed
+[ "$runtime_staged" -eq 0 ] || [ -e "$apps_dir/lib/libtaosqt.so.0" ] || die "libtaosqt.so.0 did not reach $apps_dir/lib; run $rb to roll back"
 
 ( cd "$apps_dir/bin" 2>/dev/null && md5sum -- * 2>/dev/null ) >"$stage/apps-after" || true
 mkdir -p "$themes_dir"
@@ -479,6 +485,12 @@ if [ -n "$built_pkgs" ]; then
         n=$(basename "$p")
         rm -rf "$plugin_pkgs/$n.new"
         cp -Rp "$p" "$plugin_pkgs/$n.new"
+        # a package is copied again for each person who installs it, so only the installed path of the Qt runtime works
+        if [ "$runtime_staged" -eq 1 ]; then
+            for f in "$plugin_pkgs/$n.new"/bin/*; do
+                ! is_elf "$f" || setrp "$f" /opt/taos/qt/lib
+            done
+        fi
         rm -rf "$plugin_pkgs/$n"
         mv "$plugin_pkgs/$n.new" "$plugin_pkgs/$n"
         echo "offered plugin package $n in $plugin_pkgs"

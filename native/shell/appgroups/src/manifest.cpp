@@ -270,6 +270,7 @@ bool parseManifest(const QByteArray &json, Manifest *out, QString *error)
     m.windowAppId = o.value(u"window"_s).toObject().value(u"app_id"_s).toString();
     if (m.windowAppId.isEmpty() || !okToken(m.windowAppId))
         return fail(error, u"window.app_id is required"_s);
+    m.singleWindow = o.value(u"window"_s).toObject().value(u"single"_s).toBool();
     m.binary = o.value(u"binary"_s).toString();
     if (!m.binary.startsWith(u'/'))
         return fail(error, u"binary must be an absolute path the install leaves behind"_s);

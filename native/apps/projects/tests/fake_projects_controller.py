@@ -12,13 +12,16 @@ prj-locked (every route 403s). The signed-in user is usr_1.
 Control: POST /__fake/projects with any of
   {"seed": true}                      back to the seeded state, no recorded requests
   {"project_id": p, "event": {kind, payload}}   publish an event as the controller would
-  {"act": "claim|release|close|reopen|update|comment|create|quarantine", "project_id", "task_id",
+  {"act": "claim|release|close|reopen|update|comment|create|quarantine|delete", "project_id", "task_id",
    "actor", "patch", "body", "fields"}          change a card as another actor (state and event)
   {"drop": true}                      close every project event stream
   {"fail_next": {"status": 409, "error": "text", "path": "/claim"}}   refuse the next matching request
   {"forbid": ["prj-x"]}               403 on those projects
   {"unreachable": true}               reset every connection: stop answering (until false)
   {"delay_ms": n}                     delay every project route
+  {"hold": {"path": "/x", "ms": n}}   answer the next GET (or "times" GETs) whose path and query contain "path" n ms late, with what it
+                                      held when it was asked (only routes that answer outside the lock: one card,
+                                      the aggregate)
   {"members": {...}}                  members and invites knobs (see fake_members.py)
 GET /__fake/projects -> {"reqs": [{method, path, query, body}], "streams": n, "stream_total": n,
 "last_event_ids": [..]}.
@@ -100,7 +103,7 @@ def seed():
                      user_id="usr_2", lead_member_id=None),
             ],
             tasks={}, comments={}, checklist={}, rels={}, activity={}, reqs=[], forbid=set(), fail=None,
-            delay_ms=0, unreachable=False, seq=1000)
+            delay_ms=0, unreachable=False, hold=None, seq=1000)
         for t in board_gen.big_board("prj-taos") + board_gen.small_board("prj-site"):
             P["tasks"][t["id"]] = t
         mine = [t for t in P["tasks"].values() if t["project_id"] == "prj-taos" and t["status"] == "open"][:4]
@@ -263,16 +266,31 @@ class H(fc.H):
             return self.projects("POST", path, q)
         return fc.H.r_POST(self, path, q)
 
+    def send_json(self, obj, status=200, headers=()):
+        with lk:
+            hold = P.get("hold")
+            if hold and self.command == "GET" and hold["path"] in self.path:
+                hold["times"] = hold.get("times", 1) - 1
+                if hold["times"] <= 0:
+                    P["hold"] = None
+            else:
+                hold = None
+        if hold:
+            obj = json.dumps(obj)  # the picture is taken now, and sent late
+            time.sleep(hold["ms"] / 1000.0)
+        return super().send_json(obj, status, headers)
+
     # ---- the project routes -------------------------------------------------------------------
     def projects(self, verb, path, q):
         body = self.body() if verb != "GET" else {}
+        refuse = None
         with lk:
             P["reqs"].append(dict(method=verb, path=path, query=q, body=body))
             delay, fail, unreachable = P["delay_ms"], P["fail"], P["unreachable"]
             if fail and fail.get("path", "") in path and not (path.endswith("/events") and not fail.get("events")):
                 if fail.get("times", 1) > 0:
                     fail["times"] = fail.get("times", 1) - 1
-                    return self.send_json({"error": fail.get("error", "injected failure")}, fail.get("status", 500))
+                    refuse = fail
         if unreachable:
             self.close_connection = True
             try:
@@ -282,6 +300,8 @@ class H(fc.H):
             return
         if delay:
             time.sleep(delay / 1000.0)
+        if refuse:
+            return self.send_json({"error": refuse.get("error", "injected failure")}, refuse.get("status", 500))
         parts = [p for p in path.split("/") if p][2:]   # after api/projects
         pid = parts[0] if parts else None
         if not parts:
@@ -497,12 +517,15 @@ class H(fc.H):
                                  element_id=None, created_by=actor, created_at=now(), updated_at=now())
                         P["tasks"][tid] = t
                     publish(pid, "task.created", {"id": tid, "task": dict(t)})
+                elif a == "delete":  # gone without a word
+                    with lk:
+                        P["tasks"].pop(b["task_id"], None)
                 else:
                     do(a, pid, b["task_id"], actor, b.get("patch"), silent=bool(b.get("silent")))
             if b.get("drop"):
                 with lk:
                     meta["epoch"] += 1
-            for k in ("delay_ms", "unreachable"):
+            for k in ("delay_ms", "unreachable", "hold"):
                 if k in b:
                     with lk:
                         P[k] = b[k]

@@ -58,15 +58,16 @@ void Host::show() {
 #ifdef TAOS_LSQ_NEW_WINDOW_API
         if (s) w->setScreen(s);
 #endif
-        w->setLayer(LayerShellQt::Window::LayerOverlay);
+        const bool home = m_c->home();   // the home screen lies under the apps, beside the bar, and never grabs the keyboard
+        w->setLayer(home ? LayerShellQt::Window::LayerBottom : LayerShellQt::Window::LayerOverlay);
         w->setScope(QStringLiteral("taos-launcher"));
         w->setAnchors(LayerShellQt::Window::Anchors(LayerShellQt::Window::AnchorTop | LayerShellQt::Window::AnchorBottom
                                                     | LayerShellQt::Window::AnchorLeft | LayerShellQt::Window::AnchorRight));
-        w->setExclusiveZone(-1);
+        w->setExclusiveZone(home ? 0 : -1);
 #ifdef TAOS_LSQ_NEW_WINDOW_API
         w->setDesiredSize(QSize(0, 0));
 #endif
-        w->setKeyboardInteractivity(LayerShellQt::Window::KeyboardInteractivityExclusive);
+        w->setKeyboardInteractivity(home ? LayerShellQt::Window::KeyboardInteractivityOnDemand : LayerShellQt::Window::KeyboardInteractivityExclusive);
     }
     m_view->show();
 }

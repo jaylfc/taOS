@@ -91,6 +91,11 @@ recipe removes both, so updates arrive only through the catalogue. The app manag
 server at first run and needs the network. Its models stay inside the container (in the app's home); a grant for a
 models folder on a storage area the person chooses is not built yet.
 
+ComfyUI only ever has one window: a second start raises the first. Its manifest says so with `window.single: true`
+(optional, default false, for any app like that), so its launcher entry carries `SingleMainWindow=true` and the dock
+offers no New window. An app installed before the flag existed gets the line at its next start, or with
+`taos-appgroups launchers sync`; the bundled catalogue decides, since the saved manifest predates the flag.
+
 ## Incus path
 
 If `/var/lib/incus/unix.socket.user` is usable the engine uses it (the person's own restricted project, set up by

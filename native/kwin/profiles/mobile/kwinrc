@@ -1,0 +1,41 @@
+# taOS phone defaults for KWin. Read through XDG_CONFIG_DIRS by the phone session only (taos-kwin-session
+# --profile mobile) and never copied into ~/.config, so Plasma Mobile on the same account is not changed.
+[org.kde.kdecoration2]
+library=org.kde.kwin.aurorae
+theme=taos
+BorderSize=None
+
+[Windows]
+# One app at a time: every normal window opens maximised, and a maximised window has no title bar.
+Placement=Maximizing
+BorderlessMaximizedWindows=true
+FocusPolicy=ClickToFocus
+ElectricBorderMaximize=false
+ElectricBorderTiling=false
+
+[Desktops]
+Number=1
+Rows=1
+
+[ElectricBorders]
+TopLeft=None
+TopRight=None
+BottomLeft=None
+BottomRight=None
+
+[Effect-overview]
+# Swipe up from the bottom edge (4): the open apps, to switch or close them. 9 is no edge.
+BorderActivate=9
+BorderActivateAll=9
+TouchBorderActivate=4
+
+[Plugins]
+# Blur is left off: it costs battery on every frame behind a full-width bar.
+blurEnabled=false
+contrastEnabled=false
+overviewEnabled=true
+desktopchangeosdEnabled=false
+
+[Wayland]
+InputMethod[$e]=/usr/share/applications/org.kde.plasma.keyboard.desktop
+VirtualKeyboardEnabled=true
