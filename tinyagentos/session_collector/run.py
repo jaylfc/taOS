@@ -37,6 +37,7 @@ class Collector:
         self.min_gap = min_gap
         self.retry_after = retry_after
         self._news = asyncio.Event()
+        self._fresh = asyncio.Event()  # a new credential: a back-off ends
         self.instances = [
             Instance(d, tuiui=tuiui, home=home or os.environ.get("HOME"), retry_after=retry_after,
                      restart_after=restart_after, silence=silence, changed=self._news.set)
@@ -52,7 +53,11 @@ class Collector:
                 self._news.clear()
                 wait, wake_on_news = await self._send_once()
                 if not wake_on_news:  # backing off: changes do not shorten it
-                    await asyncio.sleep(wait)
+                    try:
+                        await asyncio.wait_for(self._fresh.wait(), wait)
+                    except TimeoutError:
+                        pass
+                    self._fresh.clear()
                     continue
                 await asyncio.sleep(min(self.min_gap, wait))
                 try:
@@ -78,6 +83,17 @@ class Collector:
             "sessions": [r for k, r in now.items() if self._sent.get(k) != r],
             "gone": [dict(zip(("instance", "run", "id"), k)) for k in self._sent if k not in now],
         }, now
+
+    def renewed(self, http: httpx.AsyncClient | None = None) -> None:
+        """The credential changed. The watchers and their rows stay; *http* is
+        a new client, for a changed certificate."""
+        if http is not None:
+            if self._url is not None:
+                http.base_url = self._url
+            self.http = http
+        self._sent = None
+        self._fresh.set()
+        self._news.set()
 
     async def _move_to(self, url: str) -> None:
         """Take a changed address, unless it is shown not to be our controller."""

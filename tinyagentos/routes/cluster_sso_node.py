@@ -26,6 +26,7 @@ import re
 from fastapi import APIRouter, Request
 from fastapi.responses import JSONResponse
 
+from tinyagentos.routes.auth import _require_admin
 from tinyagentos.cluster.worker_auth import _HMACError, require_worker_hmac
 from tinyagentos.coding_live.containers import end_worker
 from tinyagentos.device_link_policy import require_owner_session
@@ -235,8 +236,8 @@ def install_node_revoke_hook(app) -> None:
     ``worker:<name>:`` so it works even after the key row is gone. Decided by
     state, not status code: after the call, if the name no longer holds a live
     pairing key the sessions end (unregister revokes the key and may still
-    answer 404 for a worker that never registered); a refused call leaves the
-    key, and the sessions, alone.
+    answer 404 for a worker that never registered). Only for an admin's call
+    that was not refused: this runs outside the sign-in check.
     """
 
     @app.middleware("http")
@@ -246,7 +247,7 @@ def install_node_revoke_hook(app) -> None:
             (request.method == "POST" and m.group(2)) or (request.method == "DELETE" and not m.group(2))
         )
         response = await call_next(request)
-        if hit:
+        if hit and response.status_code not in (401, 403) and _require_admin(request)[0]:
             pairing = getattr(request.app.state, "cluster_pairing", None)
             if pairing is not None and getattr(pairing, "_db", None) is not None \
                     and await pairing.get_signing_key(m.group(1)) is None:

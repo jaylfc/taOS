@@ -288,3 +288,7 @@ Credentials always travel encrypted. The list of container names is signed but
 travels unencrypted on your network. Switching a container off works at once,
 even if the machine cannot be reached. If you no longer trust a machine, remove
 it in Cluster > Devices and pair it again: that ends all its credentials.
+
+A renewed credential is taken up while the collector runs: the rows it holds and
+the last good controller address stay. Switching off is possible also while a
+container is set aside; only an admin can continue one.

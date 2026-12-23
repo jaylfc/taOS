@@ -67,6 +67,7 @@ async def with_containers(app_state, user_id: str, lines: list[dict]) -> list[di
         return lines
     store = app_state.coding_live_store
     by_container = {c["container_id"]: c for c in lines if c.get("container_id")}
+    admin = bool((app_state.auth.get_user_by_id(user_id) or {}).get("is_admin"))
     for r in await records.list():
         if owner_of(app_state, r) != user_id or r["node"] == "local":
             continue
@@ -108,11 +109,23 @@ async def with_containers(app_state, user_id: str, lines: list[dict]) -> list[di
             "collector_id": r["id"], "container_id": r["id"], "worker": r["node"],
             "machine": f"{r['backend_ref']} on {r['node']}", "status": status, "reason": reason,
             "created_at": None, "last_seen_at": None}
+        if status == "suspended":
+            shown["can_resume"] = admin
         if r["id"] in by_container:
             by_container[r["id"]].update(status=status, reason=reason)
+            if status == "suspended":
+                by_container[r["id"]]["can_resume"] = admin
         else:
             lines.append(shown)
     return lines
+
+
+async def end_container(app_state, container_id: str) -> None:
+    """End a container's line and tell its owner."""
+    store = getattr(app_state, "coding_live_store", None)
+    if store is not None and store._db is not None:
+        for owner in await store.end_where("container_id", container_id):
+            await announce(app_state, owner, CHANGED, "")
 
 
 async def end_worker(app_state, name: str, *, forget: bool) -> None:

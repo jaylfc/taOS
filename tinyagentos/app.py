@@ -907,7 +907,7 @@ def create_app(data_dir: Path | None = None, catalog_dir: Path | None = None) ->
             install_registry_store, app_containers_store, store_submissions,
             skills, themes, knowledge_store, mcp_store,
         ])
-        set_creation_recorder(recorder(app_containers_store, cluster_pairing_store))
+        set_creation_recorder(recorder(app_containers_store, cluster_pairing_store, app.state))
         await guest_outbox.prune()
         await forget_removed_devices(device_stores.device, device_pair_requests_store)
         app.state.mail_store = mail_store

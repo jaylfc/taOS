@@ -14,7 +14,9 @@ from pydantic import BaseModel, ConfigDict, Field
 from tinyagentos.cluster.worker_auth import _HMACError, require_worker_hmac
 from tinyagentos.coding_live import orders
 from tinyagentos.coding_live import store as live_store
-from tinyagentos.coding_live.containers import key_fingerprint, owner_of, suspended
+from tinyagentos.coding_live.containers import (
+    end_container, key_fingerprint, owner_of, suspended,
+)
 from tinyagentos.coding_live.container_lines import RENEW_S
 from tinyagentos.device_removal import CHANGED, announce
 from tinyagentos.routes.auth import _require_admin
@@ -138,6 +140,8 @@ async def worker_credential(request: Request):
     digest = hashlib.sha256(content.encode()).hexdigest()
     serial = await records.next_serial(body.id)
     record = await records.get(body.id)
+    if serial is None or record is None:  # removed while this was being made
+        return _refuse("not a container to serve", 404)
     order = orders.signed(orders.ORDER, "order", {
         "purpose": "collector-list", "worker": name, "pairing": key_fingerprint(key),
         "project": record["project"], "container": record["backend_ref"],
@@ -153,7 +157,7 @@ async def worker_credential(request: Request):
 
     if renewal:  # the file is one this controller wrote: it works until the new one does
         outcome = await store.renew(line["collector_id"], credential, digest, pinned,
-                                    keep_previous=not current, allowed=allowed)
+                                    held=body.file_sha256, allowed=allowed)
     else:
         outcome = await store.issue_container(
             owner, body.id, worker=name, key_fp=key_fingerprint(key),
@@ -199,7 +203,11 @@ async def take_over(
             if (r["project"], r["backend_ref"]) == (body.project, body.name):
                 if r["owner_id"]:
                     return _refuse("already under taOS", 409)
-                await records.claim(r["id"], user_id, key_fingerprint(key))
+                given = body.model_fields_set
+                await records.claim(r["id"], user_id, key_fingerprint(key),
+                                    uid=body.uid if "uid" in given else None,
+                                    gid=body.gid if "gid" in given else None,
+                                    instance_uuid=body.instance_uuid)
                 return await records.get(r["id"])
         return await records.create(
             name=body.name, runtime="lxc", node=name, backend_ref=body.name,
@@ -227,8 +235,7 @@ async def give_back(
         return record
     # The record first: an issue under way then finds nothing, or is ended here.
     await request.app.state.app_containers.delete(container_id)
-    for owner in await request.app.state.coding_live_store.end_where("container_id", container_id):
-        await announce(request.app.state, owner, CHANGED, "")
+    await end_container(request.app.state, container_id)
     return {"removed": True}
 
 

@@ -5,7 +5,6 @@ from __future__ import annotations
 import secrets
 import uuid
 
-from tinyagentos.coding_live import store as core
 
 MAX_CONTAINERS_PER_USER = 50
 # A container's credential is replaced after RENEW_S and dead after LIFE_S, so
@@ -15,16 +14,16 @@ LIFE_S = 24 * 3600
 
 
 class ContainerLines:
-    """Mixed into ``CodingLiveStore``, which holds the database."""
+    """Mixed into ``CodingLiveStore``, which holds the database and gives
+    ``_now()``, ``_digest()`` and ``_prefix``."""
 
     async def container_line(self, container_id: str) -> dict | None:
         async with self._tx_lock:
             return await self._collector(
                 "container_id = ? AND revoked_at IS NULL", (container_id,))
 
-    @staticmethod
-    def new_credential() -> str:
-        return core.CREDENTIAL_PREFIX + secrets.token_urlsafe(32)
+    def new_credential(self) -> str:
+        return self._prefix + secrets.token_urlsafe(32)
 
     async def issue_container(
         self, owner: str, container_id: str, *, worker: str, key_fp: str, container: str,
@@ -45,39 +44,39 @@ class ContainerLines:
             for user_id, collector_id, of in [tuple(r) for r in held]:
                 if of == container_id:
                     await self._revoke_in_write(user_id, collector_id)
-            now = core._clock()
+            now = self._now()
             await self._db.execute(
                 "INSERT INTO coding_live_collectors "
                 "(collector_id, user_id, machine, token_hash, created_at, approved_at, "
                 "container_id, worker, key_fp, container, file_sha, pin, issued_at) "
                 "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-                (uuid.uuid4().hex, owner, container_id, core._hash(credential), now, now,
+                # ":" is not allowed in a name a person gives, so never a clash.
+                (uuid.uuid4().hex, owner, f":{container_id}", self._digest(credential), now, now,
                  container_id, worker, key_fp, container, file_sha, pin, now))
             return "issued"
 
         return await self._write(work, what="issue container collector")
 
     async def renew(self, collector_id: str, credential: str, file_sha: str, pin: str,
-                    *, keep_previous: bool, allowed) -> str:
+                    *, held: str, allowed) -> str:
         """A new credential on the same line, in one write. The one before works
-        until the new one is used. *keep_previous*: the last renewal never
-        arrived, so the file still holds the one before that."""
-        kept = 1 if keep_previous else 0
-
+        until the new one is used. *held* is the digest of the worker's file:
+        when it is not the current one, the last renewal never arrived and the
+        credential before that stays."""
         async def work():
             if not await allowed():
                 return "withdrawn"
             cur = await self._db.execute(
                 "UPDATE coding_live_collectors SET "
-                "prev_token_hash = CASE WHEN ? AND prev_token_hash != '' "
+                "prev_token_hash = CASE WHEN file_sha != ? AND prev_token_hash != '' "
                 "THEN prev_token_hash ELSE token_hash END, "
-                "prev_issued_at = CASE WHEN ? AND prev_token_hash != '' "
+                "prev_issued_at = CASE WHEN file_sha != ? AND prev_token_hash != '' "
                 "THEN prev_issued_at ELSE issued_at END, "
-                "prev_file_sha = CASE WHEN ? AND prev_token_hash != '' "
+                "prev_file_sha = CASE WHEN file_sha != ? AND prev_token_hash != '' "
                 "THEN prev_file_sha ELSE file_sha END, "
                 "token_hash = ?, issued_at = ?, file_sha = ?, pin = ? "
                 "WHERE collector_id = ? AND revoked_at IS NULL",
-                (kept, kept, kept, core._hash(credential), core._clock(), file_sha, pin, collector_id))
+                (held, held, held, self._digest(credential), self._now(), file_sha, pin, collector_id))
             return "issued" if cur.rowcount else "withdrawn"
 
         return await self._write(work, what="renew container collector")
@@ -99,7 +98,7 @@ class ContainerLines:
     async def use_nonce(self, worker: str, nonce: str) -> bool:
         """False when this worker's request was seen in the last ten minutes."""
         async def work():
-            now = core._clock()
+            now = self._now()
             await self._db.execute("DELETE FROM coding_live_nonces WHERE seen_at < ?", (now - 600,))
             cur = await self._db.execute(
                 "INSERT OR IGNORE INTO coding_live_nonces (worker, nonce, seen_at) "
@@ -112,7 +111,7 @@ class ContainerLines:
         """Whether this worker has asked for anything in the last ten minutes."""
         return bool(await self._read(
             "SELECT 1 FROM coding_live_nonces WHERE worker = ? AND seen_at >= ? LIMIT 1",
-            (worker, core._clock() - 600)))
+            (worker, self._now() - 600)))
 
     async def end_where(self, column: str, value: str) -> list[str]:
         """Revoke the live lines of one worker or container, in one write;

@@ -56,37 +56,37 @@ def check_url(url: str, allow_http: bool, *, pinned: bool = False,
     return url.rstrip("/")
 
 
-def _read(path: Path, allow_http: bool, pinned: bool, tls_port: int | None) -> str:
-    try:
-        text = read_private(path, forbidden=0o022)
-    except SystemExit as exc:
-        raise SystemExit(f"the controller address file {exc}") from None
-    return check_url(text, allow_http, pinned=pinned, tls_port=tls_port)
-
-
 def controller_address(url: str | None, path: Path | None, allow_http: bool, *,
                        pinned: bool = False,
-                       tls_port: int | None = None) -> Callable[[], str | None]:
+                       tls_port: int | None | Callable[[], int | None] = None
+                       ) -> Callable[[], str | None]:
     """A function giving the present address: a fixed ``url``, or ``path``
     read on every call. A file that goes bad keeps the last good address; None
-    until there has been one. Each new trouble is logged once."""
+    until there has been one. Each new trouble is logged once. ``tls_port`` may
+    be a function, for a port that changes with the credential file."""
+    port = tls_port if callable(tls_port) else lambda: tls_port
     if path is None:
-        fixed = check_url(url or "", allow_http, pinned=pinned, tls_port=tls_port)
-        return lambda: fixed
-    last: str | None = None
+        check_url(url or "", allow_http, pinned=pinned, tls_port=port())
+        return lambda: check_url(url or "", allow_http, pinned=pinned, tls_port=port())
+    last: str | None = None  # as written, so a new port applies to it too
     trouble: str | None = None
 
     def current() -> str | None:
         nonlocal last, trouble
         try:
-            last = _read(path, allow_http, pinned, tls_port)
+            try:
+                text = read_private(path, forbidden=0o022)
+            except SystemExit as exc:
+                raise SystemExit(f"the controller address file {exc}") from None
+            check_url(text, allow_http, pinned=pinned, tls_port=port())
+            last = text
             trouble = None
         except SystemExit as exc:
             if str(exc) != trouble:
                 trouble = str(exc)
                 logger.warning("%s; %s", trouble, "still using the last address" if last
                                else "waiting for a usable one")
-        return last
+        return check_url(last, allow_http, pinned=pinned, tls_port=port()) if last else None
 
     current()  # read now, so that a later bad edit has an address to fall back on
     return current

@@ -200,6 +200,19 @@ def test_it_waits_for_its_credential_and_takes_a_new_one(world):
     first, second = _CREDENTIAL, _CREDENTIAL[:-4] + "zzzz"
     write_credential(where, first, home.pin)
     world.until(lambda: home.got)
-    world.tuiui.say(hello(), app_line(1), READY, run=2)  # it watches tuiui anew
     write_credential(where, second, home.pin)
     world.until(lambda: any(auth == f"Bearer {second}" for auth, _ in home.got), seconds=40)
+
+
+def test_a_renewed_credential_keeps_the_watchers_and_the_last_address(world):
+    home = world.server()
+    address = world.file("address", home.url + "\n")
+    where = world.file("later", "x")
+    write_credential(where, _CREDENTIAL, home.pin)
+    world.start("--controller-file", str(address), "--credential-file", str(where))
+    world.until(lambda: home.got)
+    address.unlink()
+    second = _CREDENTIAL[:-4] + "zzzz"
+    write_credential(where, second, home.pin)
+    world.until(lambda: any(auth == f"Bearer {second}" for auth, _ in home.got), seconds=30)
+    assert world.tuiui.starts() == 1

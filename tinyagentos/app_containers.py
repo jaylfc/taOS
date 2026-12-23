@@ -245,11 +245,15 @@ class AppContainersStore(BaseStore):
             (pairing_fp, container_id))
         await self._db.commit()
 
-    async def claim(self, container_id: str, owner_id: str, pairing_fp: str) -> None:
-        """A record nobody owns, taken over by an admin."""
+    async def claim(self, container_id: str, owner_id: str, pairing_fp: str, *,
+                    uid: int | None, gid: int | None, instance_uuid: str) -> None:
+        """A record nobody owns, taken over by an admin, with what they gave.
+        What they left out stays as recorded."""
         await self._db.execute(
             "UPDATE app_containers SET owner_id = ?, pairing_fp = ?, created_by = 'takeover', "
-            "suspended = '' WHERE id = ? AND owner_id = ''", (owner_id, pairing_fp, container_id))
+            "uid = COALESCE(?, uid), gid = COALESCE(?, gid), instance_uuid = COALESCE(NULLIF(?, ''), instance_uuid), "
+            "suspended = '' WHERE id = ? AND owner_id = ''",
+            (owner_id, pairing_fp, uid, gid, instance_uuid, container_id))
         await self._db.commit()
 
     async def next_serial(self, container_id: str) -> int:
@@ -258,7 +262,7 @@ class AppContainersStore(BaseStore):
             "RETURNING order_serial", (int(time.time()), container_id)) as cur:
             row = await cur.fetchone()
         await self._db.commit()
-        return row[0]
+        return row[0] if row else None
 
     async def set_node(self, container_id: str, node: str) -> dict | None:
         now = int(time.time())

@@ -98,7 +98,7 @@ describe("CollectorList", () => {
 
   it("continues with a container after its machine was paired again", async () => {
     let items = [{ collector_id: "ac-1", container_id: "ac-1", worker: "box",
-      machine: "leads on box", status: "suspended" }];
+      machine: "leads on box", status: "suspended", can_resume: true }];
     const fetch = vi.fn(async (url: string, init?: RequestInit) => {
       if (url === "/api/cluster/workers") return { ok: true, json: async () => [] };
       if (init?.method === "POST") items = [];
@@ -131,5 +131,19 @@ describe("CollectorList", () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+
+  it("lets anyone switch a set-aside container off, and only an admin continue it", async () => {
+    const fetch = vi.fn(async (url: string) => ({
+      ok: true,
+      json: async () => url === "/api/cluster/workers" ? [] : ({ collectors: [{
+        collector_id: "ac-1", container_id: "ac-1", worker: "box", machine: "leads on box",
+        status: "suspended", can_resume: false }] }),
+    }));
+    vi.stubGlobal("fetch", fetch);
+    render(<CollectorList />);
+    expect(await screen.findByRole("button", { name: "Switch off leads on box" })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Continue with leads on box" })).toBeNull();
+    expect(screen.getByText("An admin has to continue it.")).toBeTruthy();
   });
 });

@@ -11,6 +11,7 @@ interface Collector {
   container_id?: string;
   worker?: string;
   reason?: string;
+  can_resume?: boolean;
 }
 
 const URL = "/api/coding-sessions/collector/credentials";
@@ -93,20 +94,24 @@ export function CollectorList() {
               {c.reason && (
                 <span className="block text-shell-text-tertiary">{c.reason}</span>
               )}
+              {c.status === "suspended" && !c.can_resume && (
+                <span className="block text-shell-text-tertiary">An admin has to continue it.</span>
+              )}
             </span>
+            {c.status === "suspended" && c.can_resume && (
+              <Button variant="secondary" size="sm" aria-label={`Continue with ${c.machine}`}
+                onClick={() => post(
+                  `/api/cluster/workers/${encodeURIComponent(c.worker ?? "")}/containers/${encodeURIComponent(c.container_id ?? c.collector_id)}/resume`,
+                  "Could not continue with the container.")}>
+                Continue
+              </Button>
+            )}
             {c.status === "off" ? (
               <Button variant="secondary" size="sm" aria-label={`Switch on ${c.machine}`}
                 onClick={() => post(
                   `/api/coding-sessions/collector/containers/${encodeURIComponent(c.container_id ?? c.collector_id)}/on`,
                   "Could not switch the machine on.")}>
                 Switch on
-              </Button>
-            ) : c.status === "suspended" ? (
-              <Button variant="secondary" size="sm" aria-label={`Continue with ${c.machine}`}
-                onClick={() => post(
-                  `/api/cluster/workers/${encodeURIComponent(c.worker ?? "")}/containers/${encodeURIComponent(c.container_id ?? c.collector_id)}/resume`,
-                  "Could not continue with the container.")}>
-                Continue
               </Button>
             ) : (
               <Button variant="secondary" size="sm" onClick={() => remove(c.collector_id)}

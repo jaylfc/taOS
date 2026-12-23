@@ -111,6 +111,13 @@ class CodingLiveStore(CollectorRequests, ContainerLines, BaseStore):
     SCHEMA = _SCHEMA + REQUESTS_SCHEMA
     AUTOCOMMIT = True  # every write goes through _immediate_write
 
+    _prefix = CREDENTIAL_PREFIX
+    _digest = staticmethod(_hash)
+
+    @staticmethod
+    def _now() -> float:
+        return _clock()
+
     async def _post_init(self) -> None:
         cur = await self._db.execute("PRAGMA table_info(coding_live_sessions)")
         if "reported_since" not in {row[1] for row in await cur.fetchall()}:
@@ -276,7 +283,7 @@ class CodingLiveStore(CollectorRequests, ContainerLines, BaseStore):
             async def work():
                 await self._db.execute(
                     "UPDATE coding_live_collectors SET prev_token_hash = '', prev_file_sha = '' "
-                    "WHERE collector_id = ?", (who["collector_id"],))
+                    "WHERE collector_id = ? AND token_hash = ?", (who["collector_id"], digest))
 
             await self._write(work, what="confirm collector credential")
         return who
@@ -319,8 +326,6 @@ class CodingLiveStore(CollectorRequests, ContainerLines, BaseStore):
                 raise SyncRefused(401, "invalid_collector_credential")
             if who["approved_at"] is None:
                 raise SyncRefused(403, "waiting_for_approval")
-            if who["container_id"]:  # its `machine` is the record's id; rows show the name
-                who["machine"] = f"{who['container']} on {who['worker']}"
             if not message.full and not _online(who["last_sync_at"], who["refused"], now):
                 raise SyncRefused(409, "full_list_required")
             await self._forget_expired(now)
@@ -386,12 +391,14 @@ class CodingLiveStore(CollectorRequests, ContainerLines, BaseStore):
         async with self._tx_lock:  # the time and the rows belong together
             now = _clock()
             rows = await self._all(
-                "SELECT s.id, s.machine, s.tool, s.project, s.state, s.state_since, "
+                # Rows are kept per line; a container's is shown by its names.
+                "SELECT s.id, CASE WHEN c.container_id != '' THEN c.container || ' on ' || "
+                "c.worker ELSE s.machine END AS shown, s.tool, s.project, s.state, s.state_since, "
                 "c.last_sync_at, c.refused FROM coding_live_sessions s "
                 "JOIN coding_live_collectors c USING (collector_id) "
                 "WHERE s.user_id = ? AND c.user_id = ? AND c.revoked_at IS NULL "
                 "AND c.last_sync_at >= ? "  # expired rows are deleted by a sync, not here
-                "ORDER BY s.machine, s.rowid", (user_id, user_id, now - FORGET_S))
+                "ORDER BY shown, s.rowid", (user_id, user_id, now - FORGET_S))
         return [
             {
                 "id": sid, "machine": machine, "tool": tool, "project": project,

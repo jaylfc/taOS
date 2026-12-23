@@ -1,6 +1,8 @@
 """Every container taOS creates is written into the controller's record."""
 from __future__ import annotations
 
+from types import SimpleNamespace
+
 import pytest
 import pytest_asyncio
 
@@ -32,7 +34,7 @@ async def store(tmp_path, monkeypatch):
 
     monkeypatch.setattr(containers, "_run", run)
     monkeypatch.setattr(lxc, "_run", run)
-    monkeypatch.setattr(created, "_on_created", recorder(s, _Pairing()))
+    monkeypatch.setattr(created, "_on_created", recorder(s, _Pairing(), SimpleNamespace()))
     yield s
     await s.close()
 
