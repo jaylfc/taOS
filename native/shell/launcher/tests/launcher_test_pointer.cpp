@@ -6,7 +6,6 @@
 #include <QQmlEngine>
 #include <QQuickItem>
 #include <QQuickView>
-#include <QSemaphore>
 #include <QtQml>
 #include <QtTest>
 #include <memory>
@@ -16,81 +15,16 @@
 #include "controller.h"
 #include "glass.h"
 #include "iconprovider.h"
+#include "launcher_test_pointer_support.h"
 #include "menucontroller.h"
 #include "theme.h"
 #include "thememanager.h"
 
+using namespace pointertest;
 using namespace taos;
 using namespace taos::search;
 using taos::launcher::Controller;
 
-namespace {
-// Six rows for any word, titled after the word, so every letter typed replaces the whole list.
-// Their actions only copy text: nothing is ever started.
-class ListProvider : public Provider {
-public:
-    QString id() const override { return "list"; }
-    QString name() const override { return "list"; }
-    QList<Result> query(const QString &text, const CancelToken &) override {
-        QList<Result> out;
-        if (!text.startsWith("q") && !text.startsWith("w") && !text.startsWith("e")) return out;
-        for (int i = 0; i < 6; ++i) {
-            Result r;
-            r.id = QStringLiteral("cmd:%1-%2").arg(text).arg(i);
-            r.kind = "command";
-            r.title = QStringLiteral("%1-%2").arg(text).arg(i);
-            r.score = 1.0 - i * 0.01;
-            for (int a = 0; a < 4; ++a) {
-                Action act;
-                act.id = QStringLiteral("a%1").arg(a);
-                act.label = QStringLiteral("Action %1").arg(a);
-                act.verb = "copy";
-                act.data = r.title + QStringLiteral("/%1").arg(a);
-                r.actions << act;
-            }
-            out << r;
-        }
-        return out;
-    }
-};
-
-// Answers only when the test says so: after "w" with one result that outranks everything (all rows move
-// down), after "e" with nothing (the same list is delivered again).
-class LateProvider : public Provider {
-public:
-    mutable QSemaphore go;
-    QString id() const override { return "late"; }
-    QString name() const override { return "late"; }
-    int timeBudgetMs() const override { return 20000; }
-    QList<Result> query(const QString &text, const CancelToken &token) override {
-        if (!text.startsWith("w") && !text.startsWith("e")) return {};
-        while (!go.tryAcquire(1, 10))
-            if (token.cancelled()) return {};
-        if (text.startsWith("e")) return {};
-        Result r;
-        r.id = "cmd:late";
-        r.kind = "command";
-        r.title = "late";
-        r.score = 2.0;
-        Action a;
-        a.id = "a0";
-        a.label = "Copy";
-        a.verb = "copy";
-        a.data = "late";
-        r.actions << a;
-        return { r };
-    }
-};
-
-template <typename F> QQuickItem *findItem(QQuickItem *at, const F &match) {
-    if (!at->isVisible()) return nullptr;
-    if (match(at)) return at;
-    for (QQuickItem *c : at->childItems())
-        if (QQuickItem *hit = findItem(c, match)) return hit;
-    return nullptr;
-}
-bool has(QQuickItem *i, const char *name) { return i->metaObject()->indexOfProperty(name) >= 0; }
-}  // namespace
 
 class TestPointer : public QObject {
     Q_OBJECT
@@ -528,6 +462,30 @@ private slots:
         QCOMPARE(mc()->actionIndex(), 1);
         movePointer(p + QPoint(10, 0));
         QCOMPARE(mc()->actionIndex(), 2);
+    }
+    // keep last: it records use and moves a pin. The anchored list shows a used app twice (Recent, then its
+    // category); a reload must leave the cursor on the copy it was on.
+    void aReloadKeepsTheCursorOnTheSameCopyOfAnApp() {
+        load("anchored");
+        reopen();
+        mc()->setSort("category");         // the text style tests leave A-Z, which has no Recent group
+        QVERIFY(m_menu->unpin("delta"));   // Recent never shows a pinned app
+        for (int i = 0; i < 3; ++i) m_frec->record("app:delta.desktop");
+        m_menu->refresh();
+        QTest::qWait(120);
+        auto &all = mc()->allList();
+        QList<int> copies;
+        for (int i = 0; i < all.count(); ++i)
+            if (all.at(i)->id == "delta.desktop") copies << i;
+        QCOMPARE(copies.size(), 2);
+        QVERIFY(mc()->nav().select("all", copies.last()));
+        QVERIFY(m_menu->unpin("alpha"));
+        QTest::qWait(120);
+        QCOMPARE(mc()->index(), copies.last());
+        QVERIFY(mc()->nav().select("all", copies.first()));
+        QVERIFY(m_menu->pin("alpha"));
+        QTest::qWait(120);
+        QCOMPARE(mc()->index(), copies.first());
     }
 };
 

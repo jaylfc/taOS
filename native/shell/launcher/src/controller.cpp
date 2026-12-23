@@ -35,16 +35,16 @@ void Controller::setMenu(std::shared_ptr<AppMenu> apps, std::shared_ptr<ActionMe
     for (QObject *l : { m->actionModel(), m->powerModel() })
         m_pointer.follow(static_cast<ActionListModel *>(l), { ActionListModel::IdRole });
     // the cursor is a place in a list: when the lists are read again it stays on the same app, not the same place
-    connect(&m->pinnedList(), &QAbstractItemModel::modelAboutToBeReset, this, [this, m] { m_keptApp = m->currentApp().id; });
+    connect(&m->pinnedList(), &QAbstractItemModel::modelAboutToBeReset, this, [this, m] { m_keptApp = m->currentApp().id; m_keptRow = m->index(); });
     connect(m, &MenuController::modelsChanged, this, [this, m] {
         const QString zone = m->zone();
         const AppListModel *l = zone == QLatin1String("pinned") ? &m->pinnedList() : zone == QLatin1String("recent") ? &m->recentList()
                               : zone == QLatin1String("all") ? &m->allList() : nullptr;
-        for (int i = 0; l && !m_keptApp.isEmpty() && i < l->count(); ++i) {
-            if (l->at(i)->id != m_keptApp) continue;
-            if (m->nav().select(zone, i)) emit m->cursorChanged();
-            return;
-        }
+        // an app can be listed twice (Recent, then its category): take the copy nearest to where the cursor was
+        int best = -1;
+        for (int i = 0; l && !m_keptApp.isEmpty() && i < l->count(); ++i)
+            if (l->at(i)->id == m_keptApp && (best < 0 || qAbs(i - m_keptRow) < qAbs(best - m_keptRow))) best = i;
+        if (best >= 0 && m->nav().select(zone, best)) emit m->cursorChanged();
     });
 }
 

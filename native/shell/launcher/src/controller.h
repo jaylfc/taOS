@@ -136,6 +136,7 @@ private:
     int m_cur = -1, m_actionIdx = 0, m_gen = 0;
     QString m_confirmId;      // result id waiting for a second Enter
     QString m_keptApp;        // the menu cursor's app while the lists are read again
+    int m_keptRow = 0;        // and the row it was on
     QString m_notice;
     QObject *m_a11y = nullptr;
     std::shared_ptr<taos::search::LauncherConfig> m_cfg;
