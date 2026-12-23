@@ -3460,6 +3460,14 @@ verify_hardware_capabilities() {
     local local_token=""
     if [[ -r "$local_token_path" ]]; then
         local_token=$(cat "$local_token_path" 2>/dev/null || true)
+    else
+        # A non-root run has already tightened data/ to 0700 under the service
+        # user. Read as that owner, not as root: data/ is writable by it.
+        local data_owner
+        data_owner=$(stat -c %U "$INSTALL_DIR/data" 2>/dev/null || true)
+        if [[ -n "$data_owner" && "$data_owner" != "$(id -un)" ]]; then
+            local_token=$(sudo -u "$data_owner" cat -- "$local_token_path" 2>/dev/null || true)
+        fi
     fi
     if [[ -z "$local_token" ]]; then
         warn "local auth token not found at $local_token_path"
