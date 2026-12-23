@@ -6,7 +6,7 @@ The files routes take the project **slug**, not its id.
 
     taos-projects --project <id> --file reports/weekly.md
 
-Opens the Files tab in that file's folder with the file selected. A second launch sends the flags to the running app.
+Opens the Files tab in that file's folder, selects the file and opens it (documents open in the reader). A second launch sends the flags to the running app.
 
     GET /api/projects/{slug}/files?path=<folder>        [{name, path, is_dir, size, modified}]
     GET /api/projects/{slug}/files/watch?path=<folder>  server-sent events: the complete listing on each change,
@@ -40,7 +40,12 @@ Not in the native app yet.
 
 ## Reader
 
-Not in the native app yet.
+    taos-projects --project <id> --file reports/weekly.md
+
+Markdown and text files up to 2 MB open in the reader. Write reports as markdown with headings: they become the
+outline. Pictures in a document are not shown (their description is), diagrams are shown as source, raw HTML is not
+rendered, and only `http`/`https` links open. On screen: the document (role Document, named after the file), the
+buttons "Back to the files" and "Outline", and the list "On this page".
 
 ## Review
 

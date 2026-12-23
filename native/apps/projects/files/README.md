@@ -12,7 +12,7 @@ The rules every tab follows are in [native/README.md](../../../README.md#project
   place scrolled to. A folder that vanishes moves you to the nearest one left, and says so. Nothing is asked or
   watched while another tab shows.
 - **Keys:** arrows, `Home`, `End`, `PageUp`, `PageDown` move; `Return` opens; `Backspace` or `Alt+Up` goes up.
-- `--file <path>` (relative to the project's files) starts in that file's folder with it selected.
+- `--file <path>` (relative to the project's files) opens that file's folder, selects it and opens it (a folder is entered).
 - Routes: `GET /api/projects/{slug}/files`, `.../files/watch`, `.../stats`.
 - A file name is checked before use (one path segment, never `.` or `..`); the server's `path` field is not used.
 
@@ -28,7 +28,7 @@ opens files also has `handles(entry)`, `open(entry)` and `shown`, and covers the
 | New folder, delete, trash, rename | no | Actions card |
 | Upload, drag and drop | no | Upload card |
 | Download, open picture | no | Download card |
-| Read documents | see Reader | |
+| Read documents | yes | text and markdown; pictures not yet |
 | Review state badges | no | Review card |
 
 Tests: `tests/tst_projects_files.cpp` (`ctest -R apps_tst_projects_files`) against `tests/fake_files.py`.
@@ -52,7 +52,20 @@ Not built yet.
 
 ## Reader
 
-Not built yet.
+Opening a document (click, `Return`, or `--file <path>`) covers the page with the reader. `src/docengine.*` fetches,
+checks and saves; `src/docstyle.*` parses and styles; `DocView.qml` and `DocOutline.qml` show it.
+
+- Markdown (`md`, `markdown`, `mdown`): headings, lists, task lists, tables, code, quotes, links. A diagram block is
+  shown as its source under "Diagram source". Text files (and files with no ending) are shown as written.
+- **Outline:** beside the text in a wide window, a sheet on a phone or narrow window; the heading being read is marked.
+- Text can be selected and copied. **Keys:** arrows, `Page Up`/`Page Down`, `Space`, `Home`, `End` scroll; `Escape` goes back.
+- Over 2 MB, or not text: offered as a download into the Downloads folder (never overwrites).
+- Pictures and other files are not opened yet.
+
+**Untrusted content** (project files are written by agents): raw HTML is not read as HTML, every picture is replaced
+by its words so nothing is loaded from anywhere, only `http` and `https` links open and only on a click, the fetched
+copy gets a name of the app's own in a private temporary folder, and a download is named by the last part of the
+file name with control characters and leading dots removed.
 
 ## Review
 

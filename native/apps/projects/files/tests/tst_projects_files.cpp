@@ -199,7 +199,7 @@ private Q_SLOTS:
         QVERIFY(waitFor([&] { return str(w, "path").isEmpty() && names(w).contains(u"logs"_s); }));
         QVERIFY(str(w, "notice").contains(u"archive"_s));
         QCOMPARE(str(w, "state"), u"ready"_s);
-        QVERIFY(shown(w, u"filesNotice"_s));
+        QVERIFY(waitFor([&] { return shown(w, u"filesNotice"_s) != nullptr; }));   // it slides in
         shot(w, u"vanished"_s);
         QTest::qWait(500);
         const int total = watchTotal();
