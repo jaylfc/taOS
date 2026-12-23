@@ -149,5 +149,5 @@ async def test_remove_also_ends_an_answered_request_still_pending(live, monkeypa
             await _answer(live.admin, await _card(live, rid), "approve")
         assert (await live.admin.delete(f"{_LIST}/{target}")).status_code == 200
         await _sweep(live)
-        assert (await _poll(machine, rid, "b" * 43)).json() == {"status": "denied"}
+        assert (await _poll(machine, rid, "b" * 43)).json() == {"status": "replaced"}
     assert (await live.admin.get(_LIST)).json()["collectors"] == []

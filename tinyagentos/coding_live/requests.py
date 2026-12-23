@@ -157,11 +157,12 @@ class CollectorRequests:
             if not name:
                 return False
             machine = name[0][0]
-            # Answered and still to be told: taken back with the rest.
+            # Answered and still to be told (or unreadable): taken back with the
+            # rest, as replaced, so that the sweep ends a card still open.
             late = 0
             for request_id in answered or []:
                 cur = await self._db.execute(
-                    "UPDATE coding_live_requests SET status = 'denied' WHERE request_id = ? "
+                    "UPDATE coding_live_requests SET status = 'replaced' WHERE request_id = ? "
                     "AND owner_id = ? AND machine = ? AND status = 'pending'",
                     (request_id, owner_id, machine))
                 late += cur.rowcount

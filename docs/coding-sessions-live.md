@@ -253,7 +253,8 @@ same time takes effect wholly before or after it. An answer that could not be
 applied at once is applied by the same check; if it still cannot be before the
 request runs out, a note on the card says so. An
 Allow takes the place of any other open or allowed request for that machine
-name, and Remove also takes back an answered request that is still on its way (or one whose card cannot be read).
+name, and Remove also takes back an answered request that is still on its way (or one whose card cannot be read),
+which then reads as replaced; a card still open for it is ended.
 A card is retried until it has left every surface. Pairing cards and notifications that
 run out are cleared by the same check.
 

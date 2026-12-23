@@ -117,7 +117,7 @@ async def collector_refusal(app_state, decision: dict, value) -> str | None:
     if state not in ("expired", "replaced"):
         return None
     await end_card(app_state, decision.get("id"))
-    return ("this request was replaced by a newer one" if state == "replaced" else
+    return ("this request was replaced by a newer one or removed" if state == "replaced" else
             "this request has expired; run the command on the machine again")
 
 
