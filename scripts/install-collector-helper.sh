@@ -11,7 +11,7 @@
 set -euo pipefail
 PATH=/usr/sbin:/usr/bin:/sbin:/bin
 
-HELPER_SHA256=8e7ae610a572ea4a64699537be4814b993f7c612a5576b0f49fa15c8292c2c41
+HELPER_SHA256=ca9a1654f4be231e3c1a168ab8e74fbf7d6de2c49a21a1adba1b635150160bba
 die() { echo "install-collector-helper: $*" >&2; exit 1; }
 
 hub_key="" worker="" source="" remove=0 user=taos root=""
@@ -95,4 +95,4 @@ if [[ -z "$root" ]]; then
     runuser -u "$user" -- test -r "$etc/hub.pub" \
         || die "$user cannot read $etc/hub.pub: check the mode of /etc/taos (0755) and run this again"
 fi
-echo "installed: the worker picks it up within a minute, no restart needed"
+echo "installed: a worker running this release picks it up within a minute; one running older code must be updated and its service restarted first"

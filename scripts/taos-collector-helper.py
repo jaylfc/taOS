@@ -34,6 +34,7 @@ ANSWER_PREFIX = b"taos-collector-answer-v1\n"
 MAX_INPUT = 64 * 1024
 MAX_LIFETIME = 600  # an order or list claiming to live longer is not ours
 TIMEOUT = 30
+LOCK_WAIT = 30  # with four steps of TIMEOUT, less than the worker waits for us
 MAX_OUTPUT = 4096  # a uuid or a checksum; anything longer is not an answer
 
 _NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9-]{0,62}")
@@ -241,6 +242,19 @@ def _newer(uuid: str, serial: int) -> None:
     _keep(path, serial)
 
 
+def _lock(file) -> None:
+    """One ``put`` at a time, without waiting for ever behind a stuck one."""
+    deadline = time.monotonic() + LOCK_WAIT
+    while True:
+        try:
+            fcntl.flock(file, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            return
+        except BlockingIOError:
+            if time.monotonic() >= deadline:
+                raise Refused("another write is still going on") from None
+            time.sleep(0.1)
+
+
 def put(request: dict) -> dict:
     order = _signed(ORDER_PREFIX, request.get("order"), request.get("signature"))
     if set(order) != _ORDER_KEYS or order["purpose"] != "collector-list":
@@ -256,9 +270,10 @@ def put(request: dict) -> dict:
         raise Refused("the content is not the signed one")
     STATE_DIR.mkdir(mode=0o700, parents=True, exist_ok=True)
     with open(STATE_DIR / "lock", "w") as lock:
-        fcntl.flock(lock, fcntl.LOCK_EX)
+        _lock(lock)
         if instance_uuid(project, name) != uuid:
             raise Refused("this is not the recorded container")
+        _current(order)  # it may have run out while waiting
         _newer(uuid, serial)
         _inside(project, name, uid, gid, _WRITE, content.encode())
         if instance_uuid(project, name) != uuid:

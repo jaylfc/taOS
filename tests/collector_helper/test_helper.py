@@ -7,6 +7,8 @@ import importlib.util
 import json
 import os
 import stat
+import subprocess
+import sys
 import time
 from pathlib import Path
 
@@ -346,3 +348,58 @@ def test_a_damaged_serial_record_reopens_nothing_and_recovers(world, left):
     later = NOW + world.helper.MAX_LIFETIME + 5
     world.helper.now = lambda: later
     assert world.helper.put(world.order(serial=later, expires=later + 300))["ok"]
+
+
+def _hold_lock(world, seconds):
+    """Another process holding the helper's lock for ``seconds``."""
+    world.helper.STATE_DIR.mkdir(mode=0o700, exist_ok=True)
+    holder = subprocess.Popen(
+        [sys.executable, "-c",
+         "import fcntl, sys, time\n"
+         "lock = open(sys.argv[1], 'w')\n"
+         "fcntl.flock(lock, fcntl.LOCK_EX)\n"
+         "print('held', flush=True)\n"
+         "time.sleep(float(sys.argv[2]))\n",
+         str(world.helper.STATE_DIR / "lock"), str(seconds)],
+        stdout=subprocess.PIPE, text=True)
+    assert holder.stdout.readline() == "held\n"
+    return holder
+
+
+def test_the_wait_for_the_lock_is_bounded(world, monkeypatch):
+    monkeypatch.setattr(world.helper, "LOCK_WAIT", 0.5, raising=False)
+    holder = _hold_lock(world, 8)
+    try:
+        started = time.monotonic()
+        _refused(world, world.helper.put, world.order())
+        assert time.monotonic() - started < 4
+    finally:
+        holder.kill()
+        holder.wait()
+    _wrote_nothing(world)
+    assert not (world.helper.STATE_DIR / "serial" / UUID).exists()
+
+
+def test_an_order_that_expires_during_the_wait_is_not_used(world, monkeypatch):
+    world.helper.put(world.order())
+    written = [c for c in world.calls() if c[0] == "exec"]
+    clock = [NOW]
+    world.helper.now = lambda: clock[0]
+    real = world.helper.fcntl.flock
+
+    def slow_flock(*args):
+        real(*args)
+        clock[0] = NOW + 301
+
+    monkeypatch.setattr(world.helper.fcntl, "flock", slow_flock)
+    _refused(world, world.helper.put, world.order(serial=2))
+    assert (world.helper.STATE_DIR / "serial" / UUID).read_text() == "1"
+    assert [c for c in world.calls() if c[0] == "exec"] == written
+
+
+def test_every_step_of_a_put_ends_before_the_worker_gives_up(world):
+    from tinyagentos.worker import collector_provision
+
+    # the signature check, the lock, and three calls of incus
+    longest = world.helper.LOCK_WAIT + 4 * world.helper.TIMEOUT
+    assert longest < collector_provision._HELPER_TIMEOUT_S

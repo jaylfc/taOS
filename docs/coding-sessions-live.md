@@ -298,7 +298,9 @@ container is set aside; only an admin can continue one.
 
 A worker installed to run as `taos` cannot reach the containers beside it. One
 small root-owned program closes that gap, and is installed once per worker by
-someone with root (a lead or an agent, not the person using taOS):
+someone with root (a lead or an agent, not the person using taOS). On a worker
+that joined in place, first update its code to this release and restart its
+service: the loop that uses the program only exists in the new code.
 
     install-collector-helper.sh --hub-key HEX --worker NAME --source FILE_OR_URL
 

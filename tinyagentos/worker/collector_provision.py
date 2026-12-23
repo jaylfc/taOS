@@ -58,6 +58,12 @@ async def run_helper(action: str, payload: dict) -> dict:
             process.communicate(json.dumps(payload).encode()), _HELPER_TIMEOUT_S)
     except TimeoutError:
         raise HelperError(f"{action}: no answer from the helper") from None
+    finally:
+        # No kill: the helper runs as root under sudo and this user may not
+        # signal it. Every step of it is bounded, so it ends by itself and the
+        # event loop reaps it. It must still see the end of its input, which
+        # communicate() leaves open when cancelled while still sending.
+        process.stdin.close()
     if process.returncode != 0:
         raise HelperError(f"{action}: {err.decode(errors='replace').strip()[-200:]}")
     return json.loads(out)
