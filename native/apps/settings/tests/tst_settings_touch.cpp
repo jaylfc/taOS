@@ -229,6 +229,20 @@ private Q_SLOTS:
         QTest::qWait(200);
         TOUCH_PAGE(win, "settings", u"plugin-rename"_s);
     }
+    // Switch is off until an address is typed
+    void controller_typed()
+    {
+        show(u"controller"_s);
+        QQuickItem *address = item([](QQuickItem *i) {
+            return i->isVisible() && i->property("placeholderText").toString().startsWith(u"http://controller"_s);
+        });
+        QVERIFY(address);
+        address->setProperty("text", u"http://127.0.0.1:1"_s);
+        const auto reset = qScopeGuard([address] { address->setProperty("text", QString()); });
+        QTRY_VERIFY(item([](QQuickItem *i) { return i->isVisible() && i->isEnabled() && i->property("text").toString() == u"Switch"_s
+                                                    && i->property("pressed").isValid(); }));
+        TOUCH_PAGE(m_win, "settings", u"controller-typed"_s);
+    }
     void wifi_password()
     {
         QDBusConnection bus = m_bus.connect(QStringLiteral("fakenm"));

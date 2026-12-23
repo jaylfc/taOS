@@ -223,6 +223,38 @@ private Q_SLOTS:
         page(u"move-to-group"_s);
         QVERIFY2(failed.isEmpty(), qPrintable(failed.join(u"; "_s)));
     }
+    // a web app of one's own: its strip open, then the row that renames it, then the row that asks before removing
+    void web_app_instance()
+    {
+        open();
+        m_win->setProperty("section", u"webapps"_s);
+        QTest::qWait(900);
+        press(byAccessible(u"Add YouTube as a web app"_s));
+        const auto own = [this] {
+            return findItem(m_win->contentItem(), [](QQuickItem *i) { return i->objectName().startsWith(u"instance-"_s) && i->isVisible(); });
+        };
+        QVERIFY(waitFor([&] { return own() != nullptr; }, 10000));
+        press(own());
+        QVERIFY(waitFor([this] { return visibleByName(u"renameButton"_s) != nullptr; }));
+        QStringList failed;
+        const auto page = [&](const QString &name) {
+            const QString error = touch::check(m_win, u"store"_s, name);
+            if (!error.isEmpty())
+                failed << name + u": "_s + error;
+        };
+        page(u"web-app-open"_s);
+        press(visibleByName(u"renameButton"_s));
+        QVERIFY(waitFor([this] { return visibleByName(u"renameSave"_s) != nullptr; }));
+        page(u"web-app-rename"_s);
+        press(findItem(m_win->contentItem(), [](QQuickItem *b) {
+            return b->isVisible() && b->property("pressed").isValid() && b->property("text").toString() == u"Cancel"_s;
+        }));
+        QVERIFY(waitFor([this] { return visibleByName(u"removeButton"_s) != nullptr; }));
+        press(visibleByName(u"removeButton"_s));
+        QVERIFY(waitFor([this] { return visibleByName(u"confirmButton"_s) != nullptr; }));
+        page(u"web-app-remove"_s);
+        QVERIFY2(failed.isEmpty(), qPrintable(failed.join(u"; "_s)));
+    }
 };
 
 TOUCH_MAIN(TstStoreTouch)
