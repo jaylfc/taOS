@@ -260,6 +260,8 @@ Two further gates run on PRs: the file-size ratchet (see "File size gate" below)
 
 When adding a feature, add tests that cover the new behaviour. When fixing a bug, add a regression test.
 
+Tests that open a unix socket make its folder with `short_socket_dir` (`tests/_short_socket_dir.py`), not under `tmp_path`: a long `TMPDIR` overflows the roughly 107 byte limit on socket paths.
+
 ---
 
 ## Verifying your work

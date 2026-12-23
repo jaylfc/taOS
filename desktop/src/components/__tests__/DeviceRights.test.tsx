@@ -1,6 +1,6 @@
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { DeviceRights } from "../DeviceRights";
+import { DeviceRights, PairingRights } from "../DeviceRights";
 import { DEVICES_CHANGED } from "@/lib/devices-changed";
 
 const rights = (tasks: boolean) => [
@@ -32,6 +32,24 @@ describe("DeviceRights", () => {
     expect(fetch.mock.calls[1][0]).toBe("/api/devices/d%201/rights");
     expect(fetch.mock.calls[1][1].method).toBe("PUT");
     expect(JSON.parse(fetch.mock.calls[1][1].body)).toEqual({ right: "tasks:read", enabled: true });
+  });
+
+  it("warns beside the switch that session text can hold passwords", async () => {
+    const all = [...rights(false), { right: "sessions:content", on: false }];
+    vi.stubGlobal("fetch", vi.fn().mockImplementation(() => reply({ rights: all })));
+    const name = "Read what is written in your coding sessions";
+    const page = render(<DeviceRights deviceId="d1" />);
+    const warned = async () => {
+      const id = (await screen.findByRole("switch", { name })).getAttribute("aria-describedby");
+      expect(document.getElementById(id ?? "")?.textContent).toBe(
+        "Shows what you and your agents wrote. That can include passwords.",
+      );
+      expect(screen.getByRole("switch", { name: "See your tasks" }).getAttribute("aria-describedby")).toBeNull();
+    };
+    await warned();
+    page.unmount();
+    render(<PairingRights chosen={[]} onChange={() => {}} />);
+    await warned();
   });
 
   it("says so when a change is not saved, and keeps the switch as it was", async () => {

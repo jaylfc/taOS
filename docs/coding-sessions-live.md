@@ -1,8 +1,9 @@
 # Coding sessions: live list
 
 The CLI coding sessions running on a person's own machines, read only. A
-collector on each machine reports them; a paired device lists them. No session
-text, no answers and no control. Separate from `/api/coding-sessions`, which
+collector on each machine reports them; a paired device lists them. No answers
+and no control. The text of a session is read only where the machine and the
+device were both allowed to (see "The text of a session"). Separate from `/api/coding-sessions`, which
 records sessions taOS launches itself.
 
 Everything is per person. An admin sees only their own machines and sessions.
@@ -38,7 +39,7 @@ another's.
 ### POST /api/coding-sessions/collector/sync
 
 `Authorization: Bearer taoscol_...`. That credential is valid on this route and
-no other. Owner and machine name come from the credential.
+the two for session text below, and no other. Owner and machine name come from the credential.
 
 ```json
 {"full": true, "sessions": [
@@ -146,6 +147,62 @@ device holds `sessions:read`:
 These frames have no `id:` line, so they do not move `Last-Event-ID`. Switching
 the right off stops them on a running stream.
 
+### The text of a session
+
+Two switches, both off until somebody turns them on: the device needs the right
+`sessions:content` (separate from `sessions:read`; its owner switches it under
+Cluster, Devices, or with `PUT /api/devices/{device_id}/rights`), and the
+machine's collector must have been started with `--session-text`. On
+a machine that a person joined, the controller cannot switch the second one on.
+A collector in a container needs `--session-text` too, but there it is no
+protection against taOS, which has root in the containers it manages. A
+collector without the switch never asks for work, so its sessions answer `504`.
+
+`GET /api/device/v1/coding-sessions/{id}/messages`, optionally with `before` or
+`after` (not both), answers one page, oldest entry first:
+
+```json
+{"entries": [
+   {"id": "5120.0", "kind": "user", "text": "Fix the door", "at": "2026-12-23T15:00:00+00:00"},
+   {"id": "5377.0", "kind": "agent", "text": "On it."},
+   {"id": "5377.1", "kind": "tool", "tool": "Bash", "title": "Open the door", "call": "t1", "ok": true}],
+ "older": "1f3a-5120", "newest": "1f3a-9001", "gap": false, "finished": {}, "left_out": 0}
+```
+
+- `older` as `before` gives the page before this one; `null` is the beginning.
+- `newest` as `after` gives only what has come since. `gap` true: more came than
+  fits, the rest is behind `older`.
+- `kind` is `user` (typed by a person), `agent`, `tool` or `note`. `cut` marks a
+  text that was longer than 4 KB. `ok` is missing while a tool still runs;
+  `finished` tells how calls of earlier pages ended.
+- `left_out` counts entries of a kind the reader does not know, and messages of
+  an older Claude Code that did not mark who wrote them.
+- The rest of a text that was cut cannot be asked for yet.
+- At most 40 entries, 40 names in `finished` and 32 KB for the whole page. More
+  calls ended than fit: `gap` is true and the rest is behind `older`. The places are opaque: nothing in them names a file.
+
+What is not sent: the arguments of a tool call (so its command and paths), its
+output, the contents of files, thinking, and the tool's own session id. Mail from
+other agents, notes of the program and summaries are not shown as typed. **What a
+person typed, what an agent wrote and the description it gave a tool call are sent
+as they are. They can contain a path, a command or a password: no filter finds that.**
+
+| Status | `error` | Meaning |
+|---|---|---|
+| 403 | `device_scope_missing` | The device has no `sessions:content`. |
+| 404 | `not_found` | Not a session of this person. |
+| 409 | `moved` | The place is gone; ask again without one. |
+| 409 | `cannot_show` | No reader for this tool, or no file. Claude Code only so far. |
+| 429 | `rate_limited` | Over 240 pages a minute for one person. |
+| 504 | `not_reachable` | No answer within 2 s, or the machine does not share text. |
+
+Pages pass through the controller's memory only: not stored, not logged,
+`Cache-Control: no-store`. The collector keeps a request open at
+`POST /api/coding-sessions/collector/pages/next` (10 s; `{"ask": null}` or the
+key of an app and a place) and answers with
+`POST /api/coding-sessions/collector/pages/answer`. Both check the collector
+credential like the sync, and only the collector asked can answer.
+
 ### Running the collector
 
 One per OS user on each machine or container. It needs a tuiui that has
@@ -217,7 +274,8 @@ collector does not discover the controller by itself yet.
 
 It only watches tuiui: it never stops it or types into it. For each app with a
 coding tool it sends the fields listed above and nothing else: no titles,
-commands, arguments, paths, session ids or questions. Any state it does not know
+commands, arguments, paths, session ids or questions. With `--session-text` it
+also answers for pages of session text, as described above. Any state it does not know
 is sent as `unknown`. The project is empty when the tool works in a home
 directory, and the tuiui instance is sent as a digest, not as its path. A line
 from tuiui that cannot be read is dropped and counted in the log. When tuiui

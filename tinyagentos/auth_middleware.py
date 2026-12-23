@@ -31,6 +31,7 @@ from tinyagentos.device_scopes import (
     FILES_UPLOAD,
     LIBRARY_INGEST,
     PUSH_REGISTER,
+    SESSIONS_CONTENT,
     SESSIONS_READ,
     TASKS_READ,
     VOICE_STT,
@@ -439,6 +440,8 @@ _DEVICE_BEARER_PATHS = (
     ("GET", re.compile(r"^/api/device/v1/events$"), AGENTS_READ),
     # Coding sessions live list. Off until the owner grants sessions:read.
     ("GET", re.compile(r"^/api/device/v1/coding-sessions$"), SESSIONS_READ),
+    # Text of one session. Off until the owner grants sessions:content.
+    ("GET", re.compile(r"^/api/device/v1/coding-sessions/[^/]+/messages$"), SESSIONS_CONTENT),
     # Read-only task list. Off until the owner grants tasks:read.
     ("GET", re.compile(r"^/api/device/v1/tasks$"), TASKS_READ),
     # S2b/S3: device avatar (agents read). Device-bearer only; the route names
@@ -1013,7 +1016,9 @@ def _is_exempt(method: str, path: str) -> bool:
         return True
     # Coding sessions collector: the route checks the collector credential
     # itself. That credential passes no other gate.
-    if method == "POST" and path == "/api/coding-sessions/collector/sync":
+    if method == "POST" and path in ("/api/coding-sessions/collector/sync",
+                                     "/api/coding-sessions/collector/pages/next",
+                                     "/api/coding-sessions/collector/pages/answer"):
         return True
     # POST /api/agents/auth-requests (exact) — external agent creates a request.
     if method == "POST" and path == _AUTH_REQUEST_BASE:

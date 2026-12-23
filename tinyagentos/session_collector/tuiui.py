@@ -39,7 +39,12 @@ class Instance:
         self.generation = 0  # one per hello: the sender then sends a full list
         self._name = self._run = ""
         self._pending: dict[str, dict] = {}
+        self._sessions: dict[str, str] = {}  # the tool's own ids; they never leave this machine
         self._listing = False
+
+    def session(self, app: str) -> str | None:
+        row = self.rows.get(app)
+        return self._sessions.get(app) if row is not None and row["run"] == self._run else None
 
     async def watch(self) -> None:
         while True:
@@ -129,11 +134,17 @@ class Instance:
             pid, started = server.get("pid"), server.get("started")
             self._run = (f"{pid}.{started}" if type(pid) is int and type(started) is int
                          else secrets.token_hex(8))
-            self._pending, self._listing = {}, True
+            self._pending, self._listing, self._sessions = {}, True, {}
             self._ready = False
         elif event == "app":
             app = msg["app"]
             key = str(app.get("id"))
+            told = app.get("claude")
+            session = told.get("session_id") if isinstance(told, dict) else None
+            if isinstance(session, str) and app.get("alive") is True:
+                self._sessions[key] = session
+            else:
+                self._sessions.pop(key, None)
             row = wire_row(app, self._name, self._run, home=self.home)
             target = self._pending if self._listing else self.rows
             if row is None and app.get("tool") and app.get("alive") is True \
@@ -148,6 +159,7 @@ class Instance:
             if not self._listing:
                 self.changed()
         elif event == "gone":
+            self._sessions.pop(str(msg.get("id")), None)
             target = self._pending if self._listing else self.rows
             if target.pop(str(msg.get("id")), None) is not None and not self._listing:
                 self.changed()

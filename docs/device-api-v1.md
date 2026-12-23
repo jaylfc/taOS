@@ -330,6 +330,15 @@ the list answers `403` `{"detail": {"error": "device_scope_missing", "scope":
 "sessions:read"}}`. Request and response shapes are in
 [coding-sessions-live.md](coding-sessions-live.md).
 
+`GET /api/device/v1/coding-sessions/{id}/messages` reads the text of one session
+page by page. It needs a right of its own, `sessions:content`, off for every
+device until its owner switches it on, and a machine that shares text.
+
+An entry's `id` is `P.n`. A device that dropped its oldest entries to save memory
+gets them back with `before` set to the part of `newest` up to and including its
+`-`, followed by `P` of the first entry it kept. That entry must have `n` 0: the
+entries of one `P` always come together.
+
 ## The agent list: `GET /api/device/v1/state` and `/events`
 
 The list holds the device owner's deployed agents (all of them) and the agents
@@ -396,7 +405,7 @@ The signed-in owner sees and changes them under Cluster, Devices, or with:
 
 - `GET /api/devices/{device_id}/rights` returns `{"device_id", "platform",
   "last_seen", "rights": [{"right", "on"}]}` for `agents:read`,
-  `decisions:answer`, `sessions:read` and `tasks:read`.
+  `decisions:answer`, `sessions:read`, `sessions:content` and `tasks:read`.
 - `PUT /api/devices/{device_id}/rights` `{"right", "enabled"}` changes one and
   returns the same shape. An open event stream follows the change at once.
 - `PUT /api/devices/{device_id}/sessions-read` and `.../tasks-read`
@@ -404,11 +413,11 @@ The signed-in owner sees and changes them under Cluster, Devices, or with:
 
 Each change alters one right and keeps the rest, also when two arrive at once.
 Session cookie and CSRF token only; the host token, agents and devices are
-refused, and another person's device is `404`. `sessions:read` and `tasks:read`
-are off by default.
+refused, and another person's device is `404`. `sessions:read`,
+`sessions:content` and `tasks:read` are off by default.
 
 The card that approves a pairing request says what the device will get, and
-offers `sessions:read` and `tasks:read`, both off. The answer may carry them as
+offers `sessions:read`, `sessions:content` and `tasks:read`, all off. The answer may carry them as
 `device_rights`; only the signed-in person the request was addressed to can add
 them, and nothing else can be added there.
 

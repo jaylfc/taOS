@@ -428,3 +428,18 @@ class CodingLiveStore(CollectorRequests, ContainerLines, BaseStore):
             }
             for sid, machine, tool, project, state, since, last, refused in rows
         ]
+
+    async def where_is(self, user_id: str, session_id: str) -> tuple[dict, bool, dict] | None:
+        """This person's session: its collector, whether that one is online,
+        and the app's key there. None: not theirs, or not there."""
+        async with self._tx_lock:
+            rows = await self._all(
+                "SELECT collector_id, instance, run, tuiui_id FROM coding_live_sessions "
+                "WHERE id = ? AND user_id = ?", (session_id, user_id))
+            who = await self._collector(
+                "collector_id = ? AND user_id = ? AND revoked_at IS NULL "
+                "AND approved_at IS NOT NULL", (rows[0][0], user_id)) if rows else None
+            if who is None:
+                return None
+            return (who, _online(who["last_sync_at"], who["refused"], _clock()),
+                    dict(zip(("instance", "run", "id"), rows[0][1:])))

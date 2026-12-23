@@ -11,6 +11,8 @@ from tinyagentos.rate_limit import MovingWindowLimiter, rate_limited_response
 
 SYNCS_PER_MINUTE = 600  # ten collectors at their fastest
 LISTS_PER_MINUTE = 120
+PAGES_PER_MINUTE = 240  # pages a person's devices ask for
+PAGE_WORK_PER_MINUTE = 1200  # two calls of a collector for each, and its waiting
 
 
 def _check(request: Request, attr: str, limit: int, user_id: str) -> JSONResponse | None:
@@ -29,3 +31,11 @@ def sync_limited(request: Request, user_id: str) -> JSONResponse | None:
 
 def list_limited(request: Request, user_id: str) -> JSONResponse | None:
     return _check(request, "coding_list_limiter", LISTS_PER_MINUTE, user_id)
+
+
+def page_limited(request: Request, user_id: str) -> JSONResponse | None:
+    return _check(request, "coding_page_limiter", PAGES_PER_MINUTE, user_id)
+
+
+def page_work_limited(request: Request, user_id: str) -> JSONResponse | None:
+    return _check(request, "coding_page_work_limiter", PAGE_WORK_PER_MINUTE, user_id)
