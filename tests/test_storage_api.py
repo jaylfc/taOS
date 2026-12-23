@@ -163,7 +163,7 @@ def test_set_home_keeps_old_models_resolvable_and_new_ones_land_in_new_root(
 
     old = world["tmp"] / "old-models"
     monkeypatch.setattr(mp, "_default_models_root", lambda: old)
-    existing = mp.backend_model_dir("llama-cpp", "qwen3.5-9b")
+    existing = mp.backend_model_dir("llama-cpp", "example-9b")
     existing.mkdir(parents=True)
     (existing / "m.gguf").write_text("x")
 
@@ -173,8 +173,8 @@ def test_set_home_keeps_old_models_resolvable_and_new_ones_land_in_new_root(
 
     new_home = world["paths"]["ext4a"] / "taos" / "models"
     assert mp.models_root() == new_home
-    assert mp.backend_model_dir("llama-cpp", "qwen3.5-9b") == new_home / "llama-cpp" / "qwen3.5" / "qwen3.5-9b"
-    assert mp.resolve_backend_model_dir("llama-cpp", "qwen3.5-9b") == existing
+    assert mp.backend_model_dir("llama-cpp", "example-9b") == new_home / "llama-cpp" / "example" / "example-9b"
+    assert mp.resolve_backend_model_dir("llama-cpp", "example-9b") == existing
     assert mp.resolve_backend_model_dir("llama-cpp", "fresh-1b") == new_home / "llama-cpp" / "fresh" / "fresh-1b"
     assert mp.model_roots() == [new_home, old]
 
@@ -190,9 +190,9 @@ def test_real_callers_after_the_home_moves(http, admin, world, app, monkeypatch)
 
     old = world["tmp"] / "old-models"
     monkeypatch.setattr(mp, "_default_models_root", lambda: old)
-    held = mp.backend_model_dir("llama-cpp", "qwen3.5-9b")
+    held = mp.backend_model_dir("llama-cpp", "example-9b")
     held.mkdir(parents=True)
-    (held / "qwen.gguf").write_text("x")
+    (held / "example.gguf").write_text("x")
     (old / "loras").mkdir()
     assert _adopt(http, admin, world["ids"]["a"], ["models"]).status_code == 201
     assert http.put("/api/storage/content/models", json={"area_id": world["ids"]["a"]},
@@ -206,7 +206,7 @@ def test_real_callers_after_the_home_moves(http, admin, world, app, monkeypatch)
     assert lora_studio.loras_root() == new_home / "loras"
     assert lora_studio._owning_root(old / "loras" / "x.safetensors") == old / "loras"
     listed = models_routes._scan_all_roots(models_routes._scan_roots(types.SimpleNamespace(app=app)))
-    assert str(held / "qwen.gguf") in {m["path"] for m in listed}
+    assert str(held / "example.gguf") in {m["path"] for m in listed}
 
     fetched = []
 
@@ -218,14 +218,14 @@ def test_real_callers_after_the_home_moves(http, admin, world, app, monkeypatch)
     monkeypatch.setattr(di, "download_file", fake_download)
     inst = di.DownloadInstaller()
     cfg = {"backend": "llama-cpp"}
-    var = {"id": "q4", "format": "gguf", "download_url": "https://example.invalid/qwen.gguf"}
-    again = asyncio.run(inst.install("qwen3.5-9b", cfg, variant=var))
-    assert again["cached"] is True and again["path"] == str(held / "qwen.gguf") and not fetched
+    var = {"id": "q4", "format": "gguf", "download_url": "https://example.invalid/example.gguf"}
+    again = asyncio.run(inst.install("example-9b", cfg, variant=var))
+    assert again["cached"] is True and again["path"] == str(held / "example.gguf") and not fetched
     fresh = asyncio.run(inst.install("fresh-1b", cfg, variant=var))
     assert fresh["path"].startswith(str(new_home)) and fetched
 
-    gone = asyncio.run(inst.uninstall("qwen3.5-9b"))
-    assert gone["deleted"] and not (held / "qwen.gguf").exists()
+    gone = asyncio.run(inst.uninstall("example-9b"))
+    assert gone["deleted"] and not (held / "example.gguf").exists()
 
 
 def test_set_home_refuses_while_an_env_override_would_ignore_it(http, admin, world, monkeypatch):
