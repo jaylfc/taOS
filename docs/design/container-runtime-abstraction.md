@@ -168,13 +168,13 @@ What works in taOS today. "Yes" = implemented; "No" = not implemented; "n/a" = n
 | Agent deploy                       | Yes         | No¹    | No¹    | No¹           | No¹    |
 | Volume bind mounts in the backend  | Yes²        | Yes    | Yes    | Yes           | n/a    |
 | systemd inside container           | Yes         | No     | No     | No            | n/a    |
-| GPU passthrough in the backend     | Yes³        | No⁴    | No⁴    | n/a           | n/a    |
+| GPU passthrough in the backend     | Yes³        | Yes⁴   | Yes⁴   | n/a           | n/a    |
 | Installer default on Linux         | Yes         | No     | No     | n/a           | No     |
 
 ¹ Agent deploy only: `deployer.py` calls the incus-only `create_container`, whatever backend is active. Userspace app deploys and container requests go through the active backend.
 ² Local containers only, attached as incus disk devices; skipped for remote creates.
 ³ incus device passthrough (`nvidia.runtime`, etc.), local containers only.
-⁴ `containers/docker.py` accepts `devices` but ignores it and never passes `--gpus`.
+⁴ Docker and Podman: `containers/docker.py` passes one `--gpus` flag for a GPU device grant (Podman runs the same backend with `binary=podman`).
 
 ### Settings page
 

@@ -84,7 +84,7 @@ def _run_verify(runtime: str, avail: str, pinned: bool = True) -> subprocess.Com
     ``avail`` is the space-separated list of runtimes the stubbed host has.
     ``pinned`` mirrors RUNTIME_PINNED: True = the user explicitly pinned the
     runtime (verify dies when absent); False = default (verify warns and
-    continues when absent, lead msg 10590).
+    continues when absent).
     """
     func = _extract_func("verify_container_runtime_available")
     script = "\n".join([
@@ -130,7 +130,7 @@ def test_runtime_flag_selects_backend_and_defaults_to_lxc():
     # (3) An unavailable runtime produces the clear capability error. The
     # capability check lives in verify_container_runtime_available (AFTER the
     # install attempt), NOT in resolve -- resolve validates the name only so a
-    # fresh host with no flag can still get incus installed (lead msg 10587).
+    # fresh host with no flag can still get incus installed.
     proc = _run_verify("docker", avail="lxc")
     assert proc.returncode != 0, (
         "requesting docker on a host without docker must fail the post-install "
@@ -187,7 +187,7 @@ def test_runtime_flag_equals_form_and_env_fallback():
     assert proc.stdout.strip().splitlines()[-1] == "docker"
 
 
-# --- fresh-host ordering tests (lead msg 10587) ----------------------------
+# --- fresh-host ordering tests ------------------------------------------
 #
 # The resolution function must NOT capability-check: on a fresh host with no
 # flag the default is lxc, but incus is not installed YET (ensure_container_
@@ -282,7 +282,7 @@ def _fresh_host_flow(args: list[str], pm: str, provide: str) -> subprocess.Compl
 
 @pytest.mark.skipif(os.name != "posix", reason="bash-only test")
 def test_fresh_host_no_flag_succeeds_with_lxc(tmp_path):
-    """Lead msg 10587 RED: a fresh host (no incus, no docker on PATH) with NO
+    """RED: a fresh host (no incus, no docker on PATH) with NO
     flag must SUCCEED with lxc -- the install step provides incus, and the
     capability check must run AFTER it, not before."""
     # Point the harness at this test's tmp_path
@@ -295,9 +295,9 @@ def test_fresh_host_no_flag_succeeds_with_lxc(tmp_path):
     assert "RESOLVED=lxc" in proc.stdout, (
         f"fresh host with no flag must resolve lxc; got {proc.stdout!r}"
     )
-    # The install step actually ran and provided incus.
-    assert "incus" in proc.stdout or "incus" in proc.stderr, (
-        f"the install step should have provided incus; stdout={proc.stdout!r}"
+    # The install step actually ran and provided incus (bin/incus exists).
+    assert (b := Path(os.environ["PYTEST_TMPDIR"]) / f"fresh-incus-apt-get" / "bin" / "incus").exists(), (
+        f"the install step must have created bin/incus; stdout={proc.stdout!r} stderr={proc.stderr!r}"
     )
 
 

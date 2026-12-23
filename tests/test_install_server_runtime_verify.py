@@ -12,7 +12,7 @@ from install_server_docker_harness import INSTALL_SCRIPT, _extract_func
 from test_install_server_runtime import _NO_EARLIER_INSTALL
 
 
-# --- pin-vs-default verify semantics (lead msg 10590) ----------------------
+# --- pin-vs-default verify semantics ----------------------------------------
 #
 # verify_container_runtime_available must die ONLY when the runtime was
 # EXPLICITLY pinned (--runtime flag or TAOS_CONTAINER_RUNTIME set by the user).
@@ -91,7 +91,7 @@ def _inline_flow(args: list[str], os_name: str = "Linux", env_extra: dict | None
 
 @pytest.mark.skipif(os.name != "posix", reason="bash-only test")
 def test_no_flag_runtime_absent_after_install_warns_and_continues(tmp_path):
-    """Lead msg 10590: with NO pin (default lxc) and the runtime still absent
+    """With NO pin (default lxc) and the runtime still absent
     after install, the install must CONTINUE with a warning -- NOT die. The
     pre-flag behaviour (warn and continue on hosts where container setup is
     optional) must be preserved for the default."""
@@ -113,7 +113,7 @@ def test_no_flag_runtime_absent_after_install_warns_and_continues(tmp_path):
 
 @pytest.mark.skipif(os.name != "posix", reason="bash-only test")
 def test_pinned_runtime_absent_after_install_dies_clearly(tmp_path):
-    """Lead msg 10590: with an EXPLICIT pin (--runtime docker) and the runtime
+    """With an EXPLICIT pin (--runtime docker) and the runtime
     still absent after install, the verify step dies with a clear capability
     error naming the runtime."""
     os.environ["PYTEST_TMPDIR"] = str(tmp_path)
@@ -129,7 +129,7 @@ def test_pinned_runtime_absent_after_install_dies_clearly(tmp_path):
 
 @pytest.mark.skipif(os.name != "posix", reason="bash-only test")
 def test_darwin_no_flag_continues(tmp_path):
-    """Lead msg 10590: on Darwin (macOS) with no flag, verify is skipped
+    """On Darwin (macOS) with no flag, verify is skipped
     entirely (Apple Containerization, no incus) so a Mac install never breaks --
     the flow continues even though incus is absent."""
     os.environ["PYTEST_TMPDIR"] = str(tmp_path)

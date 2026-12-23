@@ -268,6 +268,12 @@ resolve_container_runtime() {
             lxc|docker) ;;
             *) die "--runtime '$requested' is not valid; expected one of: lxc, docker (LXC stays the default)" ;;
         esac
+        # TAOS_SKIP_DOCKER=1 skips the Docker setup step entirely, so a pinned
+        # docker runtime would install nothing and never start a daemon. Refuse
+        # up front instead of pretending the runtime was set up.
+        if [[ "$requested" == "docker" && "${TAOS_SKIP_DOCKER:-0}" == "1" ]]; then
+            die "--runtime docker with TAOS_SKIP_DOCKER=1: Docker is the chosen runtime but TAOS_SKIP_DOCKER=1 skips its setup, so it would never start. Unset TAOS_SKIP_DOCKER, or pick --runtime lxc."
+        fi
         pin="$requested"
     else
         while IFS= read -r file; do files+=("$file"); done < <(runtime_pin_files)
