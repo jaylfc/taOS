@@ -253,3 +253,45 @@ same time takes effect wholly before or after it. An answer that could not be
 applied at once is applied by the same check; if it still cannot be before the
 request runs out, a note on the card says so. Pairing cards and notifications that
 run out are cleared by the same check.
+
+## Containers on a paired worker
+
+The pairing is the consent. The controller keeps a record of each container
+(`app_containers`): made when taOS creates one, or by a signed-in admin for a
+hand-made one with `POST /api/cluster/workers/{name}/containers`
+(`{"name", "project"}`; `GET` lists, `DELETE .../{id}` gives it back). Nothing a
+container says about itself adds it.
+
+A paired worker (requests signed with its key, each with a `nonce` used once)
+asks `POST /api/cluster/coding-collector/containers` which containers to serve.
+The answer (`body`, `signature`, `hub_pubkey`) is signed with the controller's
+hub key over `taos-collector-answer-v1\n` + body and holds the certificate
+fingerprint and device port. `POST /api/cluster/coding-collector/credential`
+(`{"id", "instance_uuid", "nonce", "file_sha256"}`, device port, https only)
+returns `{"unchanged": true}` when the file there is the right one, else a signed
+`order` (`taos-collector-order-v1\n` + order: purpose `collector-list`, worker,
+pairing, project, container, uuid, uid, gid, content hash, serial, expiry) and
+the file `content`.
+
+A record holds its owner and the pairing it was made under. After a new pairing
+it is suspended until an admin resumes it (`POST .../containers/{id}/resume`);
+another instance of the same name suspends it too. A person switches a container
+off in Cluster > Devices and it stays off until "Switch on". Revoking, blocking
+or removing the worker ends its collectors.
+
+A container's credential is renewed after 20 hours and is dead after 24, so a
+copy of the container or of the file does not last; the old one works until the
+new one is used. A new certificate or port is written to the container too. A
+container that sends nothing for 10 minutes shows as "not sending" in the list.
+
+Pair only machines you trust, on a network you trust. A paired machine passes on
+the credentials of its own containers. Such a credential can only send entries
+for the coding sessions list; it cannot read your sessions or type into them.
+Credentials always travel encrypted. The list of container names is signed but
+travels unencrypted on your network. Switching a container off works at once,
+even if the machine cannot be reached. If you no longer trust a machine, remove
+it in Cluster > Devices and pair it again: that ends all its credentials.
+
+A renewed credential is taken up while the collector runs: the rows it holds and
+the last good controller address stay. Switching off is possible also while a
+container is set aside; only an admin can continue one.

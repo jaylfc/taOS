@@ -16,6 +16,7 @@ from pathlib import Path
 import pytest
 
 from tinyagentos.device_tls import load_or_create_device_tls_cert
+from tinyagentos.session_collector.credential import write_credential
 
 from .conftest import READY, app_line, hello
 
@@ -187,3 +188,31 @@ def test_without_a_pin_a_self_signed_controller_gets_nothing_and_says_why(world)
     child = world.start("--controller", home.url)
     world.until(lambda: "fingerprint" in world.log())
     assert home.got == [] and child.poll() is None
+
+
+def test_it_waits_for_its_credential_and_takes_a_new_one(world):
+    home = world.server()
+    where = world.file("later", "x")
+    where.unlink()
+    child = world.start("--controller", home.url, "--credential-file", str(where))
+    time.sleep(1.5)
+    assert child.poll() is None and home.got == []
+    first, second = _CREDENTIAL, _CREDENTIAL[:-4] + "zzzz"
+    write_credential(where, first, home.pin)
+    world.until(lambda: home.got)
+    write_credential(where, second, home.pin)
+    world.until(lambda: any(auth == f"Bearer {second}" for auth, _ in home.got), seconds=40)
+
+
+def test_a_renewed_credential_keeps_the_watchers_and_the_last_address(world):
+    home = world.server()
+    address = world.file("address", home.url + "\n")
+    where = world.file("later", "x")
+    write_credential(where, _CREDENTIAL, home.pin)
+    world.start("--controller-file", str(address), "--credential-file", str(where))
+    world.until(lambda: home.got)
+    address.unlink()
+    second = _CREDENTIAL[:-4] + "zzzz"
+    write_credential(where, second, home.pin)
+    world.until(lambda: any(auth == f"Bearer {second}" for auth, _ in home.got), seconds=30)
+    assert world.tuiui.starts() == 1

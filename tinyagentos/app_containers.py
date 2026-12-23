@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import asyncio
+
 import json
 import secrets
 import time
@@ -10,7 +12,13 @@ _ALPHABET = "abcdefghijklmnopqrstuvwxyz234567"
 
 RUNTIMES = ("lxc", "docker")
 SHARING = ("shareable", "own", "suite-only")
-CREATED_BY = ("install", "suite", "user")
+#: "takeover": a container made by hand, put under taOS by a signed-in admin.
+CREATED_BY = ("install", "suite", "user", "takeover")
+_COLS = ("id", "name", "runtime", "node", "backend_ref", "base_image", "limits_json", "sharing",
+         "ports_json", "origin_port", "moving", "created_by", "created_at", "updated_at",
+         "project", "instance_uuid", "owner_id", "collector_off", "pairing_fp", "purpose",
+         "suspended", "uid", "gid", "order_serial")
+_SELECT = f"SELECT {', '.join(_COLS)} FROM app_containers"
 
 APP_CONTAINERS_SCHEMA = """
 CREATE TABLE IF NOT EXISTS app_containers (
@@ -27,9 +35,40 @@ CREATE TABLE IF NOT EXISTS app_containers (
     moving INTEGER NOT NULL DEFAULT 0,
     created_by TEXT NOT NULL,
     created_at INTEGER NOT NULL,
-    updated_at INTEGER NOT NULL
+    updated_at INTEGER NOT NULL,
+    project TEXT NOT NULL DEFAULT '',
+    instance_uuid TEXT NOT NULL DEFAULT '',
+    owner_id TEXT NOT NULL DEFAULT '',
+    collector_off INTEGER NOT NULL DEFAULT 0,
+    pairing_fp TEXT NOT NULL DEFAULT '',
+    purpose TEXT NOT NULL DEFAULT 'list',
+    suspended TEXT NOT NULL DEFAULT '',
+    uid INTEGER NOT NULL DEFAULT 1000,
+    gid INTEGER NOT NULL DEFAULT 1000,
+    order_serial INTEGER NOT NULL DEFAULT 0
 );
 """
+
+
+def _as_dict(row) -> dict:
+    d = dict(zip(_COLS, row))
+    for column, name in (("limits_json", "limits"), ("ports_json", "ports")):
+        try:
+            value = json.loads(d.pop(column) or "{}")
+        except ValueError:
+            value = {}
+        d[name] = value if isinstance(value, dict) else {}
+    ports = {}
+    for key, port in d["ports"].items():
+        try:
+            ports[str(key)] = int(port)
+        except (TypeError, ValueError):
+            pass
+    d["ports"] = ports
+    d["moving"], d["collector_off"] = bool(d["moving"]), bool(d["collector_off"])
+    for name in ("origin_port", "created_at", "updated_at"):
+        d[name] = int(d[name])
+    return d
 
 
 def _new_id() -> str:
@@ -38,7 +77,51 @@ def _new_id() -> str:
 
 
 class AppContainersStore(BaseStore):
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        # Held while a name's record is looked up and written.
+        self.record_lock = asyncio.Lock()
     SCHEMA = APP_CONTAINERS_SCHEMA
+
+    async def _post_init(self) -> None:
+        cur = await self._db.execute("PRAGMA table_info(app_containers)")
+        have = {row[1] for row in await cur.fetchall()}
+        # Written out in full: the schema-column guard reads literal statements only.
+        for column, statement in (
+            ("project",
+             "ALTER TABLE app_containers ADD COLUMN project "
+             "TEXT NOT NULL DEFAULT ''"),
+            ("instance_uuid",
+             "ALTER TABLE app_containers ADD COLUMN instance_uuid "
+             "TEXT NOT NULL DEFAULT ''"),
+            ("owner_id",
+             "ALTER TABLE app_containers ADD COLUMN owner_id "
+             "TEXT NOT NULL DEFAULT ''"),
+            ("collector_off",
+             "ALTER TABLE app_containers ADD COLUMN collector_off "
+             "INTEGER NOT NULL DEFAULT 0"),
+            ("pairing_fp",
+             "ALTER TABLE app_containers ADD COLUMN pairing_fp "
+             "TEXT NOT NULL DEFAULT ''"),
+            ("purpose",
+             "ALTER TABLE app_containers ADD COLUMN purpose "
+             "TEXT NOT NULL DEFAULT 'list'"),
+            ("suspended",
+             "ALTER TABLE app_containers ADD COLUMN suspended "
+             "TEXT NOT NULL DEFAULT ''"),
+            ("uid",
+             "ALTER TABLE app_containers ADD COLUMN uid "
+             "INTEGER NOT NULL DEFAULT 1000"),
+            ("gid",
+             "ALTER TABLE app_containers ADD COLUMN gid "
+             "INTEGER NOT NULL DEFAULT 1000"),
+            ("order_serial",
+             "ALTER TABLE app_containers ADD COLUMN order_serial "
+             "INTEGER NOT NULL DEFAULT 0"),
+        ):
+            if column not in have:
+                await self._db.execute(statement)
 
     async def create(
         self,
@@ -51,6 +134,12 @@ class AppContainersStore(BaseStore):
         sharing: str = "shareable",
         created_by: str = "install",
         backend_ref: str | None = None,
+        project: str = "",
+        instance_uuid: str = "",
+        owner_id: str = "",
+        pairing_fp: str = "",
+        uid: int = 1000,
+        gid: int = 1000,
     ) -> dict:
         if runtime not in RUNTIMES:
             raise ValueError("invalid runtime")
@@ -78,8 +167,8 @@ class AppContainersStore(BaseStore):
 
         await self._db.execute(
             """INSERT INTO app_containers
-               (id, name, runtime, node, backend_ref, base_image, limits_json, sharing, ports_json, origin_port, moving, created_by, created_at, updated_at)
-               VALUES (?, ?, ?, ?, ?, ?, ?, ?, '{}', 0, 0, ?, ?, ?)""",
+               (id, name, runtime, node, backend_ref, base_image, limits_json, sharing, ports_json, origin_port, moving, created_by, created_at, updated_at, project, instance_uuid, owner_id, pairing_fp, uid, gid)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?, '{}', 0, 0, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
             (
                 cid,
                 name,
@@ -92,6 +181,12 @@ class AppContainersStore(BaseStore):
                 created_by,
                 now,
                 now,
+                project,
+                instance_uuid,
+                owner_id,
+                pairing_fp,
+                uid,
+                gid,
             ),
         )
         await self._db.commit()
@@ -101,50 +196,12 @@ class AppContainersStore(BaseStore):
         return result
 
     async def get(self, container_id: str) -> dict | None:
-        async with self._db.execute(
-            """SELECT id, name, runtime, node, backend_ref, base_image, limits_json, sharing, ports_json, origin_port, moving, created_by, created_at, updated_at
-               FROM app_containers WHERE id = ?""",
-            (container_id,),
-        ) as cur:
+        async with self._db.execute(f"{_SELECT} WHERE id = ?", (container_id,)) as cur:
             row = await cur.fetchone()
-        if row is None:
-            return None
-        try:
-            limits = json.loads(row[6]) if row[6] else {}
-        except Exception:
-            limits = {}
-        try:
-            ports = json.loads(row[8]) if row[8] else {}
-        except Exception:
-            ports = {}
-        # ensure values are ints for ports values, keys remain strings
-        ports_out = {}
-        if isinstance(ports, dict):
-            for k, v in ports.items():
-                try:
-                    ports_out[str(k)] = int(v)
-                except Exception:
-                    pass
-        return {
-            "id": row[0],
-            "name": row[1],
-            "runtime": row[2],
-            "node": row[3],
-            "backend_ref": row[4],
-            "base_image": row[5],
-            "limits": limits if isinstance(limits, dict) else {},
-            "sharing": row[7],
-            "ports": ports_out,
-            "origin_port": int(row[9]),
-            "moving": bool(row[10]),
-            "created_by": row[11],
-            "created_at": int(row[12]),
-            "updated_at": int(row[13]),
-        }
+        return None if row is None else _as_dict(row)
 
     async def list(self, node: str | None = None, runtime: str | None = None) -> list[dict]:
-        sql = """SELECT id, name, runtime, node, backend_ref, base_image, limits_json, sharing, ports_json, origin_port, moving, created_by, created_at, updated_at
-                 FROM app_containers"""
+        sql = _SELECT
         params: list = []
         clauses: list[str] = []
         if node is not None:
@@ -158,42 +215,54 @@ class AppContainersStore(BaseStore):
         sql += " ORDER BY created_at ASC, id ASC"
         async with self._db.execute(sql, params) as cur:
             rows = await cur.fetchall()
-        result = []
-        for row in rows:
-            try:
-                limits = json.loads(row[6]) if row[6] else {}
-            except Exception:
-                limits = {}
-            try:
-                ports = json.loads(row[8]) if row[8] else {}
-            except Exception:
-                ports = {}
-            ports_out = {}
-            if isinstance(ports, dict):
-                for k, v in ports.items():
-                    try:
-                        ports_out[str(k)] = int(v)
-                    except Exception:
-                        pass
-            result.append(
-                {
-                    "id": row[0],
-                    "name": row[1],
-                    "runtime": row[2],
-                    "node": row[3],
-                    "backend_ref": row[4],
-                    "base_image": row[5],
-                    "limits": limits if isinstance(limits, dict) else {},
-                    "sharing": row[7],
-                    "ports": ports_out,
-                    "origin_port": int(row[9]),
-                    "moving": bool(row[10]),
-                    "created_by": row[11],
-                    "created_at": int(row[12]),
-                    "updated_at": int(row[13]),
-                }
-            )
-        return result
+        return [_as_dict(row) for row in rows]
+
+    async def pin_uuid(self, container_id: str, instance_uuid: str) -> bool:
+        """Note the instance on first sight. False when it is another one."""
+        await self._db.execute(
+            "UPDATE app_containers SET instance_uuid = ? WHERE id = ? AND instance_uuid = ''",
+            (instance_uuid, container_id))
+        await self._db.commit()
+        record = await self.get(container_id)
+        return record is not None and record["instance_uuid"] == instance_uuid
+
+    async def set_collector_off(self, container_id: str, off: bool) -> None:
+        await self._db.execute(
+            "UPDATE app_containers SET collector_off = ?, updated_at = ? WHERE id = ?",
+            (int(off), int(time.time()), container_id))
+        await self._db.commit()
+
+    async def suspend(self, container_id: str, reason: str) -> None:
+        await self._db.execute(
+            "UPDATE app_containers SET suspended = ? WHERE id = ?", (reason, container_id))
+        await self._db.commit()
+
+    async def resume(self, container_id: str, pairing_fp: str) -> None:
+        # Continuing after another instance showed up adopts that one.
+        await self._db.execute(
+            "UPDATE app_containers SET instance_uuid = CASE WHEN suspended = '' "
+            "THEN instance_uuid ELSE '' END, suspended = '', pairing_fp = ? WHERE id = ?",
+            (pairing_fp, container_id))
+        await self._db.commit()
+
+    async def claim(self, container_id: str, owner_id: str, pairing_fp: str, *,
+                    uid: int | None, gid: int | None, instance_uuid: str) -> None:
+        """A record nobody owns, taken over by an admin, with what they gave.
+        What they left out stays as recorded."""
+        await self._db.execute(
+            "UPDATE app_containers SET owner_id = ?, pairing_fp = ?, created_by = 'takeover', "
+            "uid = COALESCE(?, uid), gid = COALESCE(?, gid), instance_uuid = COALESCE(NULLIF(?, ''), instance_uuid), "
+            "suspended = '' WHERE id = ? AND owner_id = ''",
+            (owner_id, pairing_fp, uid, gid, instance_uuid, container_id))
+        await self._db.commit()
+
+    async def next_serial(self, container_id: str) -> int:
+        async with self._db.execute(
+            "UPDATE app_containers SET order_serial = MAX(order_serial + 1, ?) WHERE id = ? "
+            "RETURNING order_serial", (int(time.time()), container_id)) as cur:
+            row = await cur.fetchone()
+        await self._db.commit()
+        return row[0] if row else None
 
     async def set_node(self, container_id: str, node: str) -> dict | None:
         now = int(time.time())

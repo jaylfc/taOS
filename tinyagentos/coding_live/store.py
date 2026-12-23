@@ -14,6 +14,7 @@ import uuid
 from datetime import UTC, datetime
 
 from tinyagentos.base_store import BaseStore
+from tinyagentos.coding_live.container_lines import LIFE_S, ContainerLines
 from tinyagentos.coding_live.requests import SCHEMA as REQUESTS_SCHEMA, CollectorRequests
 from tinyagentos.coding_live.wire import MAX_SESSIONS, Message, Row
 
@@ -36,7 +37,23 @@ CREATE TABLE IF NOT EXISTS coding_live_collectors (
     revoked_at REAL,
     last_sync_at REAL,
     refused INTEGER NOT NULL DEFAULT 0,
-    syncs INTEGER NOT NULL DEFAULT 0
+    syncs INTEGER NOT NULL DEFAULT 0,
+    container_id TEXT NOT NULL DEFAULT '',
+    worker TEXT NOT NULL DEFAULT '',
+    key_fp TEXT NOT NULL DEFAULT '',
+    container TEXT NOT NULL DEFAULT '',
+    file_sha TEXT NOT NULL DEFAULT '',
+    pin TEXT NOT NULL DEFAULT '',
+    issued_at REAL NOT NULL DEFAULT 0,
+    prev_token_hash TEXT NOT NULL DEFAULT '',
+    prev_issued_at REAL NOT NULL DEFAULT 0,
+    prev_file_sha TEXT NOT NULL DEFAULT ''
+);
+CREATE TABLE IF NOT EXISTS coding_live_nonces (
+    worker TEXT NOT NULL,
+    nonce TEXT NOT NULL,
+    seen_at REAL NOT NULL,
+    PRIMARY KEY (worker, nonce)
 );
 CREATE UNIQUE INDEX IF NOT EXISTS idx_clc_machine
     ON coding_live_collectors(user_id, machine) WHERE revoked_at IS NULL;
@@ -63,7 +80,8 @@ CREATE INDEX IF NOT EXISTS idx_cls_collector ON coding_live_sessions(collector_i
 
 _COLLECTOR_COLS = (
     "collector_id", "user_id", "machine", "created_at", "approved_at",
-    "revoked_at", "last_sync_at", "refused", "syncs",
+    "revoked_at", "last_sync_at", "refused", "syncs", "container_id", "worker", "key_fp", "container",
+    "file_sha", "pin", "issued_at", "prev_token_hash", "prev_issued_at", "prev_file_sha",
 )
 
 
@@ -89,9 +107,16 @@ def _online(last_sync_at: float | None, refused: int, now: float) -> bool:
     return not refused and last_sync_at is not None and 0 <= now - last_sync_at <= ONLINE_S
 
 
-class CodingLiveStore(CollectorRequests, BaseStore):
+class CodingLiveStore(CollectorRequests, ContainerLines, BaseStore):
     SCHEMA = _SCHEMA + REQUESTS_SCHEMA
     AUTOCOMMIT = True  # every write goes through _immediate_write
+
+    _prefix = CREDENTIAL_PREFIX
+    _digest = staticmethod(_hash)
+
+    @staticmethod
+    def _now() -> float:
+        return _clock()
 
     async def _post_init(self) -> None:
         cur = await self._db.execute("PRAGMA table_info(coding_live_sessions)")
@@ -99,9 +124,21 @@ class CodingLiveStore(CollectorRequests, BaseStore):
             await self._db.execute(
                 "ALTER TABLE coding_live_sessions ADD COLUMN reported_since REAL")
         cur = await self._db.execute("PRAGMA table_info(coding_live_collectors)")
-        if "syncs" not in {row[1] for row in await cur.fetchall()}:
-            await self._db.execute(
-                "ALTER TABLE coding_live_collectors ADD COLUMN syncs INTEGER NOT NULL DEFAULT 0")
+        have = {row[1] for row in await cur.fetchall()}
+        for column, kind in (("syncs", "INTEGER NOT NULL DEFAULT 0"),
+                             ("container_id", "TEXT NOT NULL DEFAULT ''"),
+                             ("worker", "TEXT NOT NULL DEFAULT ''"),
+                             ("key_fp", "TEXT NOT NULL DEFAULT ''"),
+                             ("container", "TEXT NOT NULL DEFAULT ''"),
+                             ("file_sha", "TEXT NOT NULL DEFAULT ''"),
+                             ("pin", "TEXT NOT NULL DEFAULT ''"),
+                             ("issued_at", "REAL NOT NULL DEFAULT 0"),
+                             ("prev_token_hash", "TEXT NOT NULL DEFAULT ''"),
+                             ("prev_issued_at", "REAL NOT NULL DEFAULT 0"),
+                             ("prev_file_sha", "TEXT NOT NULL DEFAULT ''")):
+            if column not in have:
+                await self._db.execute(
+                    f"ALTER TABLE coding_live_collectors ADD COLUMN {column} {kind}")
 
     async def _write(self, work, *, what: str):
         """A write that runs to its end. A caller cancelled while SQLite makes
@@ -142,7 +179,7 @@ class CodingLiveStore(CollectorRequests, BaseStore):
         """``create_collector`` inside a write that is already open."""
         live = await self._all(
             "SELECT machine FROM coding_live_collectors "
-            "WHERE user_id = ? AND revoked_at IS NULL", (user_id,))
+            "WHERE user_id = ? AND revoked_at IS NULL AND container_id = ''", (user_id,))
         if len(live) >= MAX_COLLECTORS_PER_USER or (machine,) in [tuple(r) for r in live]:
             return None
         credential = CREDENTIAL_PREFIX + secrets.token_urlsafe(32)
@@ -171,7 +208,7 @@ class CodingLiveStore(CollectorRequests, BaseStore):
             owner, machine = found[0]
             held = await self._all(
                 "SELECT collector_id, machine FROM coding_live_collectors "
-                "WHERE user_id = ? AND revoked_at IS NULL", (owner,))
+                "WHERE user_id = ? AND revoked_at IS NULL AND container_id = ''", (owner,))
             old = [cid for cid, name in held if name == machine]
             if len(held) - len(old) >= MAX_COLLECTORS_PER_USER:
                 return {}
@@ -189,17 +226,19 @@ class CodingLiveStore(CollectorRequests, BaseStore):
         async with self._tx_lock:  # the time and the rows belong together
             now = _clock()
             rows = await self._all(
-                "SELECT collector_id, machine, created_at, approved_at, last_sync_at, refused "
-                "FROM coding_live_collectors WHERE user_id = ? AND revoked_at IS NULL "
+                "SELECT collector_id, machine, created_at, approved_at, last_sync_at, refused, "
+                "container_id, worker, container FROM coding_live_collectors WHERE user_id = ? AND revoked_at IS NULL "
                 "ORDER BY machine, created_at", (user_id,))
         return [
             {
-                "collector_id": cid, "machine": machine,
+                "collector_id": cid,
+                "machine": f"{name} on {worker}" if container_id else machine,
                 "status": "waiting_approval" if approved is None
                 else "online" if _online(last, refused, now) else "offline",
                 "created_at": _iso(created), "last_seen_at": _iso(last),
+                "container_id": container_id, "worker": worker,
             }
-            for cid, machine, created, approved, last, refused in rows
+            for cid, machine, created, approved, last, refused, container_id, worker, name in rows
         ]
 
     async def approve(self, user_id: str, collector_id: str) -> bool:
@@ -229,10 +268,25 @@ class CodingLiveStore(CollectorRequests, BaseStore):
             "DELETE FROM coding_live_sessions WHERE collector_id = ?", (collector_id,))
         return True
 
+
     async def by_credential(self, credential: str) -> dict | None:
+        digest, now = _hash(credential), _clock()
         async with self._tx_lock:
-            return await self._collector(
-                "token_hash = ? AND revoked_at IS NULL", (_hash(credential),))
+            who = await self._collector(
+                "(token_hash = ? OR prev_token_hash = ?) AND revoked_at IS NULL", (digest, digest))
+        if who is None or not who["container_id"]:
+            return who  # a credential a person added by hand does not expire
+        previous = who["prev_token_hash"] == digest
+        if now - who["prev_issued_at" if previous else "issued_at"] > LIFE_S:
+            return None
+        if not previous and who["prev_token_hash"]:  # the new one arrived
+            async def work():
+                await self._db.execute(
+                    "UPDATE coding_live_collectors SET prev_token_hash = '', prev_file_sha = '' "
+                    "WHERE collector_id = ? AND token_hash = ?", (who["collector_id"], digest))
+
+            await self._write(work, what="confirm collector credential")
+        return who
 
     async def remove_user(self, user_id: str) -> None:
         """A person who is removed keeps no rows and no working credential."""
@@ -337,12 +391,14 @@ class CodingLiveStore(CollectorRequests, BaseStore):
         async with self._tx_lock:  # the time and the rows belong together
             now = _clock()
             rows = await self._all(
-                "SELECT s.id, s.machine, s.tool, s.project, s.state, s.state_since, "
+                # Rows are kept per line; a container's is shown by its names.
+                "SELECT s.id, CASE WHEN c.container_id != '' THEN c.container || ' on ' || "
+                "c.worker ELSE s.machine END AS shown, s.tool, s.project, s.state, s.state_since, "
                 "c.last_sync_at, c.refused FROM coding_live_sessions s "
                 "JOIN coding_live_collectors c USING (collector_id) "
                 "WHERE s.user_id = ? AND c.user_id = ? AND c.revoked_at IS NULL "
                 "AND c.last_sync_at >= ? "  # expired rows are deleted by a sync, not here
-                "ORDER BY s.machine, s.rowid", (user_id, user_id, now - FORGET_S))
+                "ORDER BY shown, s.rowid", (user_id, user_id, now - FORGET_S))
         return [
             {
                 "id": sid, "machine": machine, "tool": tool, "project": project,

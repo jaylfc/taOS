@@ -1,5 +1,6 @@
 /** The machines that send their coding sessions, one line each, with Remove. */
 import { useCallback, useEffect, useRef, useState } from "react";
+import { AddContainer } from "./AddContainer";
 import { Button } from "@/components/ui";
 import { useDevicesChanged } from "@/lib/devices-changed";
 
@@ -7,6 +8,10 @@ interface Collector {
   collector_id: string;
   machine: string;
   status: string;
+  container_id?: string;
+  worker?: string;
+  reason?: string;
+  can_resume?: boolean;
 }
 
 const URL = "/api/coding-sessions/collector/credentials";
@@ -50,10 +55,21 @@ export function CollectorList() {
     read();
   }
 
-  if (items.length === 0 && !loadFailed) return null;
+  async function post(url: string, failed: string) {
+    setError(null);
+    try {
+      const res = await fetch(url, { method: "POST" });
+      if (!res.ok) throw new Error();
+    } catch {
+      setError(failed);
+    }
+    read();
+  }
   return (
     <section aria-label="Machines sending coding sessions" className="pt-3 space-y-1">
-      <h3 className="text-xs font-semibold text-shell-text">Coding sessions from</h3>
+      {(items.length > 0 || loadFailed) && (
+        <h3 className="text-xs font-semibold text-shell-text">Coding sessions from</h3>
+      )}
       {loadFailed && (
         <div className="flex items-center justify-between gap-3">
           <p role="alert" className="text-xs text-red-300">
@@ -72,16 +88,41 @@ export function CollectorList() {
       <ul className="space-y-1">
         {items.map((c) => (
           <li key={c.collector_id} className="flex items-center justify-between gap-3 min-h-9">
-            <span className="text-xs text-shell-text truncate">
-              {c.machine} <span className="text-shell-text-tertiary">{c.status.replace("_", " ")}</span>
+            <span className="min-w-0 text-xs text-shell-text break-words">
+              {c.machine}{" "}
+              <span className="text-shell-text-tertiary">{c.status.replace("_", " ")}</span>
+              {c.reason && (
+                <span className="block text-shell-text-tertiary">{c.reason}</span>
+              )}
+              {c.status === "suspended" && !c.can_resume && (
+                <span className="block text-shell-text-tertiary">An admin has to continue it.</span>
+              )}
             </span>
-            <Button variant="secondary" size="sm" onClick={() => remove(c.collector_id)}
-              aria-label={`Remove ${c.machine}`}>
-              Remove
-            </Button>
+            {c.status === "suspended" && c.can_resume && (
+              <Button variant="secondary" size="sm" aria-label={`Continue with ${c.machine}`}
+                onClick={() => post(
+                  `/api/cluster/workers/${encodeURIComponent(c.worker ?? "")}/containers/${encodeURIComponent(c.container_id ?? c.collector_id)}/resume`,
+                  "Could not continue with the container.")}>
+                Continue
+              </Button>
+            )}
+            {c.status === "off" ? (
+              <Button variant="secondary" size="sm" aria-label={`Switch on ${c.machine}`}
+                onClick={() => post(
+                  `/api/coding-sessions/collector/containers/${encodeURIComponent(c.container_id ?? c.collector_id)}/on`,
+                  "Could not switch the machine on.")}>
+                Switch on
+              </Button>
+            ) : (
+              <Button variant="secondary" size="sm" onClick={() => remove(c.collector_id)}
+                aria-label={`${c.container_id ? "Switch off" : "Remove"} ${c.machine}`}>
+                {c.container_id ? "Switch off" : "Remove"}
+              </Button>
+            )}
           </li>
         ))}
       </ul>
+      <AddContainer onAdded={read} />
     </section>
   );
 }
