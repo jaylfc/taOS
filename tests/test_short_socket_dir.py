@@ -72,21 +72,24 @@ def test_a_prefix_too_long_for_any_folder_fails_with_a_clear_message(tmp_path, m
     """
     from _short_socket_dir import short_socket_dir
 
+    made = []
+    real_mkdtemp = tempfile.mkdtemp
+
+    def recording_mkdtemp(*args, **kwargs):
+        made.append(real_mkdtemp(*args, **kwargs))
+        return made[-1]
+
+    monkeypatch.setattr(tempfile, "mkdtemp", recording_mkdtemp)
     deep = tmp_path / ("x" * max(1, 130 - len(str(tmp_path)) - 1))
     deep.mkdir()
     monkeypatch.setattr(tempfile, "tempdir", str(deep))
-    prefix = "p" * 60  # /tmp + prefix + 8-char tail = 73 bytes; + 40 room > 107
-    before = set(os.listdir("/tmp"))
     try:
-        with pytest.raises(ValueError, match="short enough"):
-            short_socket_dir(prefix)
+        # 60: /tmp/ + prefix + 8 random characters = 73 bytes, + 40 room > 107.
+        # 300: longer than a file name may be, so mkdtemp itself would fail.
+        for length in (60, 300):
+            with pytest.raises(ValueError, match="short enough"):
+                short_socket_dir("p" * length)
+        assert [p for p in made if os.path.exists(p)] == []
     finally:
-        # In the broken state an unusable folder exists under /tmp; remove only
-        # what this test created (a name carrying the prefix), so nothing is
-        # left behind and no other process's folder is touched.
-        for name in set(os.listdir("/tmp")) - before:
-            if not name.startswith(prefix):
-                continue
-            full = os.path.join("/tmp", name)
-            if os.path.isdir(full) and not os.path.islink(full):
-                shutil.rmtree(full, ignore_errors=True)
+        for path in made:
+            shutil.rmtree(path, ignore_errors=True)
