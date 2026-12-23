@@ -394,8 +394,8 @@ Every first-party app draws from the same parts, so a fix here reaches all of th
   The invisible reach follows the width alone (`isCompact`: a window narrower
   than `TaosStyle.compactWidth`, 720 px). A new small control gets it with one
   line inside it, `TouchTarget {}`, and looks the same. Reach cannot be borrowed
-  from a neighbour: stacked rows, wrapping pills and close pairs need room, so
-  there the item itself grows to 44 px and keeps its drawn part (insets, as
+  from a neighbour: stacked rows, wrapping pills, short choices side by side and
+  close pairs need room, so there the item itself grows to 44 px and keeps its drawn part (insets, as
   `SidebarItem` and `Pill` do) or the layout's spacing widens. Take that spacing
   from the item's `implicitHeight`, not from a number, where the font decides the
   height (a plain `TextField`). Anything you can
