@@ -439,8 +439,9 @@ writes `idle` and the reason to `$XDG_STATE_HOME/taos/notifyd/status` and exits 
     `mentions` without an @-mention) are kept. A conversation open in Messages gets no tick, so no toast.
   * A controller item closes when the controller has taken the answer; refused or unreachable, the toast comes back
     with the reason under its text, and stays answerable (even if it was dismissed while the answer was on its way).
-    One decision is one toast, however many rows announce it. A click opens Decisions, `taos-messages --channel <id>`,
-    or Notifications (through `launchApp`, as the dock does). Controller items never go to the buffer or back to
+    One decision is one toast, however many rows announce it. A click opens Decisions at that item
+    (`taos-decisions --item=<id>`; a pairing request's row as `--kind=device_pairing`, an access request's row too),
+    `taos-messages --channel <id>`, or Notifications (through `launchApp`, as the dock does). Controller items never go to the buffer or back to
     the controller. `TAOS_NOTIFYD_CONTROLLER_FEED=0` turns the feed off.
   * Tested by `test_controllerfeed` and `test_controlleraccount` against the shared fake controller (`native/testing/fake_controller.py` with the
     chat routes of `native/apps/messages/tests/fake_chat_controller.py`), which enforces the cookie, the User-Agent

@@ -7,6 +7,7 @@
 #include <QUrl>
 
 #include "applaunch.h"
+#include "decisionstarget.h"
 #include "controllerhttp.h"
 #include "presenter.h"
 #include "ssestream.h"
@@ -150,8 +151,18 @@ void ControllerFeed::onNotification(const QJsonObject &row)
         const QString app = source.isEmpty() ? u"taOS"_s : source.left(1).toUpper() + source.mid(1);
         json[u"app"_s] = app;
         json[u"app_key"_s] = source.isEmpty() ? u"taos"_s : source.toLower();
-        json[u"desktop_entry"_s] = u"my.taos.notifications"_s;
-        show(Item{Item::Plain, {}, {}, json});
+        QVariantMap target;
+        Item item{Item::Plain, {}, {}, json, {}};
+        // A row that is answered in Decisions (a pairing request, an access request) opens it there, not the list.
+        if (taos::decisionsTarget(source, data, &target)) {
+            item.kind = Item::OpenOnly;
+            item.openArgs = taos::decisionsArgs(target);
+            item.json[u"app"_s] = u"Decisions"_s;
+            item.json[u"desktop_entry"_s] = u"my.taos.decisions"_s;
+        } else {
+            item.json[u"desktop_entry"_s] = u"my.taos.notifications"_s;
+        }
+        show(item);
         return;
     }
     json[u"app"_s] = u"Decisions"_s;
@@ -198,7 +209,10 @@ void ControllerFeed::launch(const Item &item)
 {
     switch (item.kind) {
     case Item::Decision:
-    case Item::OpenOnly: m_o.launcher(u"taos-decisions"_s, {}); break;
+    case Item::OpenOnly:
+        m_o.launcher(u"taos-decisions"_s,
+                     item.decisionId.isEmpty() ? item.openArgs : taos::decisionsArgs({{u"item"_s, item.decisionId}}));
+        break;
     case Item::Dm: m_o.launcher(u"taos-messages"_s, {u"--channel"_s, item.channelId}); break;
     case Item::Plain: m_o.launcher(u"taos-notifications"_s, {}); break;
     }
