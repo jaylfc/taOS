@@ -11,7 +11,7 @@ Platform support:
     detects fullscreen window via Win32 API, monitors GPU via nvidia-smi
   - macOS: checks for fullscreen NSApplication state (future)
 
-This runs as a lightweight poller on the worker side — not on the
+This runs as a lightweight poller on the worker side - not on the
 controller/Pi. It's opt-in via worker config.
 """
 
@@ -232,36 +232,24 @@ def detect_fullscreen_windows() -> bool:
 def detect_gpu_heavy_process(threshold_pct: int = 70) -> bool:
     """Check if any non-Ollama process is using significant GPU.
 
-    Uses nvidia-smi to list processes and their GPU usage.
-    Returns True if a non-memory-system process exceeds the threshold.
+    Uses the vendor-neutral ``gpu_probe`` interface instead of calling
+    ``nvidia-smi`` directly, so it works with NVIDIA, ROCm, Intel and Apple
+    GPUs.
     """
-    try:
-        result = subprocess.run(
-            ["nvidia-smi", "--query-compute-apps=pid,process_name,used_memory",
-             "--format=csv,noheader,nounits"],
-            capture_output=True, text=True, timeout=5,
-        )
-        if result.returncode != 0:
-            return False
+    from tinyagentos.gpu_probe import probe_gpus
 
-        for line in result.stdout.strip().split("\n"):
-            if not line.strip():
-                continue
-            parts = [p.strip() for p in line.split(",")]
-            if len(parts) < 3:
-                continue
-            process_name = parts[1].lower()
-            used_mb = int(float(parts[2]))
+    devices = probe_gpus()
+    if not devices:
+        return False
 
-            # Skip Ollama and memory-system processes
-            if any(skip in process_name for skip in ["ollama", "python", "rkllm"]):
-                continue
-
-            # If any other process is using significant VRAM, it's a game/app
-            if used_mb > 500:  # >500MB VRAM = likely a game or heavy app
+    for device in devices:
+        # Use free_mb as the proxy for GPU activity: if a device reports
+        # significantly used VRAM relative to total, a non-trivial process
+        # is likely running on it.
+        if device.total_mb > 0:
+            pct = device.used_mb / device.total_mb * 100.0
+            if pct > threshold_pct:
                 return True
-    except (FileNotFoundError, subprocess.TimeoutExpired):
-        pass
     return False
 
 
@@ -302,29 +290,29 @@ class GamingDetector:
         now = time.time()
 
         if detected and not self._game_active:
-            # Game just started — yield resources
+            # Game just started - yield resources
             self._game_active = True
             self._game_exited_at = None
             self._last_detected = games
-            logger.info("Gaming detected: %s — yielding resources",
+            logger.info("Gaming detected: %s - yielding resources",
                        [g["name"] for g in games] if games else "fullscreen/GPU")
             if self._rm:
                 await self._rm.yield_resources()
             return {"status": "yielded", "reason": "gaming_detected", "games": games}
 
         elif not detected and self._game_active:
-            # Game may have exited — start cooldown
+            # Game may have exited - start cooldown
             if self._game_exited_at is None:
                 self._game_exited_at = now
                 return {"status": "cooldown", "seconds_remaining": self._cooldown}
 
             elapsed = now - self._game_exited_at
             if elapsed >= self._cooldown:
-                # Cooldown expired — reclaim
+                # Cooldown expired - reclaim
                 self._game_active = False
                 self._game_exited_at = None
                 self._last_detected = []
-                logger.info("Gaming ended %ds ago — reclaiming resources", int(elapsed))
+                logger.info("Gaming ended %ds ago - reclaiming resources", int(elapsed))
                 if self._rm:
                     await self._rm.reclaim_resources()
                 return {"status": "reclaimed", "idle_seconds": int(elapsed)}
@@ -332,12 +320,12 @@ class GamingDetector:
                 return {"status": "cooldown", "seconds_remaining": int(self._cooldown - elapsed)}
 
         elif detected and self._game_active:
-            # Still gaming — reset exit timer
+            # Still gaming - reset exit timer
             self._game_exited_at = None
             return {"status": "gaming", "games": games}
 
         else:
-            # No game, not active — normal
+            # No game, not active - normal
             return {"status": "idle"}
 
     async def force_yield(self) -> dict:

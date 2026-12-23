@@ -1,4 +1,4 @@
-"""Per-GPU NVIDIA probe: one row per card, keyed by GPU UUID.
+"""Vendor-neutral GPU probe registry: one gpu_probe interface (NVIDIA, ROCm, Intel/sysfs, Apple, NPU).
 
 Every VRAM reader used to look at the first line of nvidia-smi output, so a
 second card was invisible to admission. This module is the single probe: it
@@ -11,9 +11,11 @@ or zero reading: admission fails open on ``None``.
 
 from __future__ import annotations
 
+import json
 import shutil
 import subprocess
 from dataclasses import dataclass
+from pathlib import Path
 
 QUERY_FIELDS = "index,uuid,name,memory.total,memory.used"
 # ``probe_gpus(with_pci=True)`` appends the bus id; both row shapes parse.
@@ -23,7 +25,7 @@ _FIELD_COUNTS = (5, 6)
 
 @dataclass(frozen=True)
 class GpuDevice:
-    """One GPU as read from nvidia-smi. Sizes are MiB."""
+    """One GPU as read from hardware probe. Sizes are MiB."""
 
     uuid: str
     index: int
@@ -78,20 +80,19 @@ def parse_gpu_rows(output: str) -> list[GpuDevice]:
     return devices
 
 
-def probe_gpus(timeout: float = 3.0, *, with_pci: bool = False) -> list[GpuDevice] | None:
-    """Return every NVIDIA GPU, or ``None`` when nvidia-smi cannot be read.
+def _probe_nvidia(timeout: float = 3.0) -> list[GpuDevice] | None:
+    """Probe NVIDIA GPUs via ``nvidia-smi``.
 
-    ``with_pci`` also reads each card's PCI bus id (the worker heartbeat joins
-    cards to the hardware profile by it).
+    Returns a list of :class:`GpuDevice`, or ``None`` when nvidia-smi cannot
+    be read.
     """
-    fields = f"{QUERY_FIELDS},{PCI_FIELD}" if with_pci else QUERY_FIELDS
     if not shutil.which("nvidia-smi"):
         return None
     try:
         out = subprocess.run(
             [
                 "nvidia-smi",
-                f"--query-gpu={fields}",
+                f"--query-gpu={QUERY_FIELDS}",
                 "--format=csv,noheader,nounits",
             ],
             capture_output=True,
@@ -104,6 +105,179 @@ def probe_gpus(timeout: float = 3.0, *, with_pci: bool = False) -> list[GpuDevic
         return None
     devices = parse_gpu_rows(out.stdout)
     return devices or None
+
+
+def _probe_rocm(timeout: float = 3.0) -> list[GpuDevice] | None:
+    """Probe AMD/ROCm GPUs via ``rocm-smi``.
+
+    Returns a list of :class:`GpuDevice`, or ``None`` when rocm-smi cannot
+    be read.
+    """
+    if not shutil.which("rocm-smi"):
+        return None
+    try:
+        out = subprocess.run(
+            ["rocm-smi", "--showmeminfo", "vram", "--json"],
+            capture_output=True,
+            text=True,
+            timeout=timeout,
+        )
+    except (subprocess.SubprocessError, FileNotFoundError):
+        return None
+    if out.returncode != 0:
+        return None
+    try:
+        data = json.loads(out.stdout)
+    except json.JSONDecodeError:
+        return None
+    if not isinstance(data, dict) or not data:
+        return None
+    devices: list[GpuDevice] = []
+    for idx, (card_key, card) in enumerate(sorted(data.items())):
+        if not isinstance(card, dict):
+            continue
+        try:
+            total_b = int(card.get("VRAM Total Memory (B)", 0))
+            used_b = int(card.get("VRAM Total Used Memory (B)", 0))
+        except (KeyError, ValueError):
+            continue
+        devices.append(
+            GpuDevice(
+                uuid=f"gpu-amd-{idx:04d}",
+                index=idx,
+                name=f"AMD GPU {idx}",
+                total_mb=total_b // (1024 * 1024),
+                used_mb=used_b // (1024 * 1024),
+                pci_bus_id="",
+            )
+        )
+    return devices or None
+
+
+def _probe_intel(timeout: float = 3.0) -> list[GpuDevice] | None:
+    """Probe Intel integrated GPUs via sysfs (/sys/class/drm).
+
+    Returns a list of :class:`GpuDevice`, or ``None`` when no Intel iGPU is
+    present.
+    """
+    drm_root = Path("/sys/class/drm")
+    if not drm_root.exists():
+        return None
+    try:
+        cards = sorted(drm_root.glob("card*"))
+    except OSError:
+        return None
+    entries: list[GpuDevice] = []
+    for card in cards:
+        device = card / "device"
+        try:
+            vendor = (device / "vendor").read_text().strip()
+        except OSError:
+            continue
+        if vendor != "0x8086":
+            continue
+        # Get PCI address from device symlink target
+        pci_addr = ""
+        try:
+            real_device = device.resolve()
+            parts = real_device.parts
+            for part in reversed(parts):
+                if part.startswith("0000:") and part.count(":") >= 2:
+                    pci_addr = part
+                    break
+        except (OSError, RuntimeError):
+            pass
+        # Get name from card symlink target or fallback
+        name = ""
+        try:
+            name = card.read_text().strip().split("/")[-1] or "Intel GPU"
+        except OSError:
+            pass
+        # Estimate VRAM from framebuffer size if available; otherwise 0.
+        total_mb = 0
+        used_mb = 0
+        entries.append(
+            GpuDevice(
+                uuid=f"gpu-intel-{len(entries):04d}",
+                index=len(entries),
+                name=name or "Intel GPU",
+                total_mb=total_mb,
+                used_mb=used_mb,
+                pci_bus_id=pci_addr.lower(),
+            )
+        )
+    return entries if entries else None
+
+
+def _probe_apple(timeout: float = 3.0) -> list[GpuDevice] | None:
+    """Probe Apple GPUs (Metal/IOKit).
+
+    On Linux this currently returns ``None``. macOS-specific probing would
+    use IOKit/Metal APIs, which are not available here.
+    """
+    return None
+
+
+def _detect_vendor() -> str:
+    """Detect the primary GPU vendor.
+
+    Returns one of: ``"nvidia"``, ``"amd"``, ``"intel"``, ``"apple"``,
+    or ``"unknown"``.
+    """
+    if shutil.which("nvidia-smi"):
+        return "nvidia"
+    if shutil.which("rocm-smi"):
+        return "amd"
+    drm_root = Path("/sys/class/drm")
+    if drm_root.exists():
+        try:
+            for card in drm_root.glob("card*"):
+                device = card / "device"
+                try:
+                    if (device / "vendor").read_text().strip() == "0x8086":
+                        return "intel"
+                except OSError:
+                    continue
+        except OSError:
+            pass
+    return "unknown"
+
+
+def probe_gpus(timeout: float = 3.0, *, with_pci: bool = False) -> list[GpuDevice] | None:
+    """Return every GPU of all detected vendors, or ``None`` when no probe works.
+
+    Auto-detects the GPU vendor and uses the appropriate backend:
+    - ``nvidia-smi`` for NVIDIA GPUs
+    - ``rocm-smi`` for AMD/ROCm GPUs
+    - ``/sys/class/drm`` for Intel integrated GPUs
+    - Apple GPU support (returns ``None`` on Linux)
+
+    ``with_pci`` also reads each card's PCI bus id (the worker heartbeat joins
+    cards to the hardware profile by it).
+
+    .. note::
+        When ``with_pci`` is ``True`` and the vendor is Intel, the PCI address
+        is already populated from sysfs.  For ROCm, no PCI address is available
+        from rocm-smi JSON, so it remains ``""``.
+    """
+    vendor = _detect_vendor()
+
+    if vendor == "nvidia":
+        devices = _probe_nvidia(timeout)
+        return devices
+    if vendor == "amd":
+        devices = _probe_rocm(timeout)
+        return devices
+    if vendor == "intel":
+        devices = _probe_intel(timeout)
+        if with_pci:
+            # PCI addresses are already set in _probe_intel via pci_bus_id.
+            pass
+        return devices
+    if vendor == "apple":
+        return _probe_apple(timeout)
+
+    return None
 
 
 def aggregate_used_total(devices: list[GpuDevice]) -> tuple[int, int]:

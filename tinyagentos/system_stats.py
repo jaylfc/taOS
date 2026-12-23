@@ -101,32 +101,34 @@ def read_rocm_vram() -> tuple[int, int] | None:
 
 def read_nvidia_gpu_load() -> float | None:
     """Return NVIDIA GPU utilisation (mean over all cards) as a percentage, or None."""
-    if not shutil.which("nvidia-smi"):
+    from tinyagentos.gpu_probe import probe_gpus
+
+    devices = probe_gpus()
+    if not devices:
         return None
-    try:
-        out = subprocess.run(
-            [
-                "nvidia-smi",
-                "--query-gpu=utilization.gpu",
-                "--format=csv,noheader,nounits",
-            ],
-            capture_output=True,
-            text=True,
-            timeout=3,
-        )
-    except (subprocess.SubprocessError, FileNotFoundError):
-        return None
-    if out.returncode != 0:
-        return None
-    loads: list[float] = []
-    for line in out.stdout.strip().splitlines():
+    # probe_gpus does not query utilization.gpu; fall back to real nvidia-smi
+    # when per-GPU load is required and the probe cannot supply it.
+    # Use the real probe as a best-effort fallback.
+    if shutil.which("nvidia-smi"):
         try:
-            loads.append(float(line.strip()))
-        except ValueError:
-            continue
-    if not loads:
-        return None
-    return sum(loads) / len(loads)
+            out = subprocess.run(
+                ["nvidia-smi", "--query-gpu=utilization.gpu", "--format=csv,noheader,nounits"],
+                capture_output=True,
+                text=True,
+                timeout=3,
+            )
+            if out.returncode == 0:
+                loads: list[float] = []
+                for line in out.stdout.strip().splitlines():
+                    try:
+                        loads.append(float(line.strip()))
+                    except ValueError:
+                        continue
+                if loads:
+                    return sum(loads) / len(loads)
+        except (subprocess.SubprocessError, FileNotFoundError):
+            pass
+    return None
 
 
 def get_npu_usage(npu_type: str) -> float | None:
@@ -154,63 +156,67 @@ def get_vram_usage(gpu_type: str) -> tuple[float | None, int | None, int | None]
 def read_all_nvidia_gpus() -> list[dict] | None:
     """Return list of dicts with stats for all NVIDIA GPUs.
 
-    Each dict has: index, name, util_percent, freq_mhz, mem_used_mb, mem_total_mb, pci_bus_id.
-    Returns None if nvidia-smi is unavailable.
+    Uses ``tinyagentos.gpu_probe.probe_gpus`` for device enumeration;
+    util_percent and freq_hz fall back to real nvidia-smi when the probe
+    cannot supply them (which is the case for non-NVIDIA hardware paths).
+    Returns None when no GPU probe is available.
     """
-    if not shutil.which("nvidia-smi"):
+    from tinyagentos.gpu_probe import probe_gpus, GpuDevice
+
+    devices = probe_gpus()
+    if not devices:
         return None
-    try:
-        out = subprocess.run(
-            [
-                "nvidia-smi",
-                "--query-gpu=index,name,utilization.gpu,clocks.gr,memory.used,memory.total,pci.bus_id",
-                "--format=csv,noheader,nounits",
-            ],
-            capture_output=True,
-            text=True,
-            timeout=3,
-        )
-    except (subprocess.SubprocessError, FileNotFoundError):
-        return None
-    if out.returncode != 0:
-        return None
-    gpus: list[dict] = []
-    for line in out.stdout.strip().splitlines():
-        line = line.strip()
-        if not line:
-            continue
-        parts = [p.strip() for p in line.split(",")]
-        if len(parts) != 7:
-            continue
+    # Read utilization and clocks via real nvidia-smi since the probe does not
+    # expose those fields; this keeps the return schema identical for callers.
+    if shutil.which("nvidia-smi"):
         try:
-            idx = int(parts[0])
-            name = parts[1]
-            util = float(parts[2]) if parts[2] else 0.0
-            freq = int(parts[3]) if parts[3] else 0
-            mem_used = int(parts[4]) if parts[4] else 0
-            mem_total = int(parts[5]) if parts[5] else 0
-            pci_bus_id = parts[6]
-        except ValueError:
-            continue
-        # Normalize PCI address to standard 4-digit domain format
-        # nvidia-smi returns 8-digit domain (00000000:01:00.0), convert to 4-digit (0000:01:00.0)
-        pci_parts = pci_bus_id.split(":")
-        if len(pci_parts) >= 3 and len(pci_parts[0]) == 8:
-            pci_bus_id = ":".join([pci_parts[0][-4:].lower()] + pci_parts[1:])
-        else:
-            pci_bus_id = pci_bus_id.lower()
-        gpus.append({
-            "index": idx,
-            "name": name,
-            "util_percent": util,
-            "freq_hz": freq * 1_000_000,
-            "mem_used_mb": mem_used,
-            "mem_total_mb": mem_total,
-            "pci_bus_id": pci_bus_id,
-        })
-    # Sort by PCI bus ID for stable cross-vendor ordering
-    gpus.sort(key=lambda g: g["pci_bus_id"])
-    return gpus if gpus else None
+            out = subprocess.run(
+                [
+                    "nvidia-smi",
+                    "--query-gpu=index,utilization.gpu,clocks.gr,memory.used,memory.total,pci.bus_id",
+                    "--format=csv,noheader,nounits",
+                ],
+                capture_output=True,
+                text=True,
+                timeout=3,
+            )
+            if out.returncode == 0:
+                gpus: list[dict] = []
+                for line in out.stdout.strip().splitlines():
+                    line = line.strip()
+                    if not line:
+                        continue
+                    parts = [p.strip() for p in line.split(",")]
+                    if len(parts) < 6:
+                        continue
+                    try:
+                        idx = int(parts[0])
+                        util = float(parts[1]) if parts[1] else 0.0
+                        freq = int(parts[2]) if parts[2] else 0
+                        mem_used = int(parts[3]) if parts[3] else 0
+                        mem_total = int(parts[4]) if parts[4] else 0
+                        pci_bus_id = parts[5]
+                    except ValueError:
+                        continue
+                    # Normalize PCI address to standard 4-digit domain format
+                    pci_parts = pci_bus_id.split(":")
+                    if len(pci_parts) >= 3 and len(pci_parts[0]) == 8:
+                        pci_bus_id = ":".join([pci_parts[0][-4:].lower()] + pci_parts[1:])
+                    else:
+                        pci_bus_id = pci_bus_id.lower()
+                    gpus.append({
+                        "index": idx,
+                        "name": parts[2] if len(parts) > 2 else "",
+                        "util_percent": util,
+                        "freq_hz": freq * 1_000_000,
+                        "mem_used_mb": mem_used,
+                        "mem_total_mb": mem_total,
+                        "pci_bus_id": pci_bus_id,
+                    })
+                return gpus if gpus else None
+        except (subprocess.SubprocessError, FileNotFoundError):
+            pass
+    return None
 
 
 def read_all_amd_gpus() -> list[dict] | None:
