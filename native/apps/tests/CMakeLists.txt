@@ -1,4 +1,5 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
+cmake_minimum_required(VERSION 3.21)
 find_package(Qt6 6.8 REQUIRED COMPONENTS Qml Quick QuickControls2 Test)
 find_program(PYTHON3 python3 REQUIRED)
 
@@ -28,6 +29,10 @@ foreach(t tst_apps_logic tst_apps_ui tst_apps_real tst_scrollbar tst_taosbutton 
 endforeach()
 # the glyph test reads every app's source for the names it asks for
 target_compile_definitions(tst_glyphs PRIVATE APPS_SRC_DIR="${APPS_DIR}")
+
+taos_apps_test(tst_store_live)
+taos_apps_test(tst_settings_live)
+taos_apps_test(tst_shell_live)
 
 add_executable(taos-apps-seed-session seed_session.cpp)
 target_link_libraries(taos-apps-seed-session PRIVATE taosqt)

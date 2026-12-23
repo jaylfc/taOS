@@ -552,6 +552,98 @@ private Q_SLOTS:
         QCOMPARE(e.searchChannels(u"gn"_s).size(), 1);
         QVERIFY(e.searchChannels(u""_s).size() >= 6);
     }
+    // ---- changes made while the window is open -------------------------------------------------
+    // The list follows /api/os/events (LiveQuery on chat.channels.changed, agents.status.changed).
+    // An event that arrives mid-flight must show up without a reload, no duplicates and no gap.
+    void engine_channels_change_from_another_device_shows_in_the_open_window()
+    {
+        ChatEngine e;
+        e.setRunning(true);
+        QVERIFY(waitFor([&] { return e.channelsLoaded(); }));
+        const int before = e.channelModel()->rowCount();
+        // another device (the CLI) adds a channel and starts it
+        // the list the controller holds now (read over HTTP, as another device would read it)
+        const QJsonArray now = QJsonDocument::fromJson(httpRaw(m_port, "GET", "/api/chat/channels", {})).object().value(u"channels"_s).toArray();
+        QJsonArray rows = now;
+        int beforeChannels = 0;
+        for (const QJsonValue &v : now)
+            if (!v.toObject().value(u"id"_s).toString().isEmpty())
+                ++beforeChannels;
+        QJsonObject ch;
+        ch.insert(u"id"_s, QStringLiteral("ch-new"));
+        ch.insert(u"name"_s, QStringLiteral("from-cli"));
+        ch.insert(u"type"_s, QStringLiteral("topic"));
+        QJsonArray members; members.append(QStringLiteral("user")); ch.insert(u"members"_s, members);
+        ch.insert(u"created_at"_s, double(QDateTime::currentSecsSinceEpoch()));
+        ch.insert(u"last_message_at"_s, double(QDateTime::currentSecsSinceEpoch()));
+        ch.insert(u"last_preview"_s, QStringLiteral("a new channel"));
+        ch.insert(u"last_preview_author"_s, QStringLiteral("usr_1"));
+        ch.insert(u"settings"_s, QJsonObject());
+        rows.append(ch);
+        QVERIFY(rows.size() == beforeChannels + 1);
+        // the event says the list changed; the controller answers with the new list
+        m_fake->post("/__fake/chat", {{u"channels"_s, rows}});
+        control({{u"events"_s, QJsonObject{{u"kind"_s, u"chat.channels.changed"_s}}}});
+        QVERIFY(waitFor([&] {
+            for (const ChannelRow &r : e.channelModel()->rows())
+                if (!r.header && r.id == u"ch-new"_s)
+                    return true;
+            return false;
+        }, 15000));
+        // and it is there exactly once
+        int seen = 0;
+        for (const ChannelRow &r : e.channelModel()->rows())
+            if (!r.header && r.id == u"ch-new"_s)
+                ++seen;
+        QCOMPARE(seen, 1);
+    }
+    void engine_agents_status_change_shows_in_the_open_window()
+    {
+        ChatEngine e;
+        e.setRunning(true);
+        QVERIFY(waitFor([&] { return e.channelsLoaded(); }));
+        e.openChannel(u"ch-alpha"_s);
+        QVERIFY(waitFor([&] { return e.messageModel()->count() == 4; }));
+        const int rows = e.messageModel()->count();
+        // the agent goes from paused to running; a status event must be picked up
+        QJsonObject a1{{u"name"_s, QStringLiteral("alpha")}, {u"display_name"_s, QStringLiteral("Alpha")}, {u"status"_s, QStringLiteral("running")}};
+        QJsonObject a2{{u"name"_s, QStringLiteral("beta")}, {u"display_name"_s, QStringLiteral("Beta")}, {u"status"_s, QStringLiteral("running")}};
+        QJsonArray agents{a1, a2};
+        control({{u"agents"_s, agents}});
+        control({{u"events"_s, QJsonObject{{u"kind"_s, u"agents.status.changed"_s}}}});
+        QVERIFY(waitFor([&] { return e.channelModel()->rowCount() == rows; }, 15000));
+        const ChannelRow *alpha = nullptr;
+        for (const ChannelRow &r : e.channelModel()->rows())
+            if (r.id == u"ch-alpha"_s)
+                alpha = &r;
+        QVERIFY(alpha);
+        QCOMPARE(alpha->presence, u"live"_s);
+        // the open conversation is not refetched into duplicates: still the same four rows
+        QCOMPARE(e.messageModel()->count(), rows);
+    }
+    void engine_drop_and_return_fills_the_open_chat_without_duplicates()
+    {
+        ChatEngine e;
+        e.setRunning(true);
+        QVERIFY(waitFor([&] { return e.channelsLoaded(); }));
+        e.openChannel(u"ch-general"_s);
+        QVERIFY(waitFor([&] { return e.messageModel()->count() == 6 && e.live(); }));
+        control({{u"drop"_s, true}});
+        // while the socket is down the controller still serves the conversation (another device posts)
+        m_fake->post("/__fake/chat", {{u"arrive"_s, u"while-down"_s}, {u"channel_id"_s, u"ch-general"_s}});
+        QVERIFY(waitFor([&] { return countPosts(u"ch-general"_s, u"join"_s) >= 1; }, 15000));
+        // the socket is back: the engine re-joins and takes the page again, once
+        QVERIFY(waitFor([&] { return e.live(); }, 15000));
+        QVERIFY(waitFor([&] { return e.messageModel()->msgs().last().content.contains(u"while-down"_s); }, 15000));
+        const int count = e.messageModel()->count();
+        // exactly one row for the missed message, not a duplicate
+        int missed = 0;
+        for (const Msg &m : e.messageModel()->msgs())
+            if (m.content == u"while-down"_s)
+                ++missed;
+        QCOMPARE(missed, 1);
+        QCOMPARE(e.messageModel()->count(), count);
+    }
 
     // ---- the QML app ---------------------------------------------------------------------------
     void ui_loads_lists_conversation_and_sends()

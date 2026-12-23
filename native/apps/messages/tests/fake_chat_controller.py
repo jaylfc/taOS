@@ -295,6 +295,13 @@ class H(fc.H):
                         except Exception:
                             pass
                     socks.clear()
+            if "events" in b:  # an /api/os/events frame from the controller (another device, the CLI, an agent)
+                with lk:
+                    for q2 in list(fc.state["sse_queues"]):
+                        try:
+                            q2.put(("data", b["events"]))
+                        except Exception:
+                            pass
             if "unread" in b:
                 with lk:
                     chat["unread"] = b["unread"]

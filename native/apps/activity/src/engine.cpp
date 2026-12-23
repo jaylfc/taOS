@@ -38,9 +38,9 @@ constexpr int kWorkersMs = 10000;
 ActivityEngine::ActivityEngine(QObject *parent) : QObject(parent)
 {
     m_poll.setInterval(kPollMs);
-    m_workersTimer.setInterval(kWorkersMs);
-    connect(&m_poll, &QTimer::timeout, this, &ActivityEngine::fetchBatch);
-    connect(&m_workersTimer, &QTimer::timeout, this, &ActivityEngine::refreshWorkers);
+    // m_workersTimer removed: /api/cluster/workers is now kept fresh via LiveQuery
+    // with cluster.workers.changed event kind (tsk-t67734). The timer only refetched
+    // the same data unnecessarily.
 }
 
 ActivityEngine::~ActivityEngine() = default;
@@ -77,11 +77,9 @@ void ActivityEngine::setActive(bool on)
     m_active = on;
     if (on) {
         m_poll.start();
-        m_workersTimer.start();
         refresh(); // visible again (or first show): do not wait a full interval
     } else {
         m_poll.stop();
-        m_workersTimer.stop();
     }
     Q_EMIT activeChanged();
 }

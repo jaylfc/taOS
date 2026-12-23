@@ -41,6 +41,33 @@ ChatEngine::ChatEngine(QObject *parent) : QObject(parent)
             fetchChannels();
         }
     });
+    // LiveQuery keeps the chat list and agent status fresh from /api/os/events.
+    m_channelsLiveQuery = new Taos::LiveQuery(client(), u"chat.channels"_s, {}, {u"chat.channels.changed"_s, u"agents.status.changed"_s},
+                                              {}, this);
+    connect(m_channelsLiveQuery, &Taos::LiveQuery::loaded, this, [this] {
+        m_channelsLive = m_channelsLiveQuery->live();
+        Q_EMIT channelsLiveChanged();
+        rebuildChannels();
+    });
+    connect(m_channelsLiveQuery, &Taos::LiveQuery::failed, this, [this](const Taos::Error &error) {
+        m_channelsLive = false;
+        Q_EMIT channelsLiveChanged();
+    });
+    connect(m_channelsLiveQuery, &Taos::LiveQuery::loadingChanged, this, [this] { Q_EMIT channelsLiveChanged(); });
+    connect(m_channelsLiveQuery, &Taos::LiveQuery::liveChanged, this, [this] { Q_EMIT channelsLiveChanged(); });
+    m_agentsLiveQuery = new Taos::LiveQuery(client(), u"agents.list"_s, {}, {u"agents.status.changed"_s},
+                                            {}, this);
+    connect(m_agentsLiveQuery, &Taos::LiveQuery::loaded, this, [this] {
+        m_agentsLive = m_agentsLiveQuery->live();
+        Q_EMIT agentsLiveChanged();
+        fetchAgents();
+    });
+    connect(m_agentsLiveQuery, &Taos::LiveQuery::failed, this, [this](const Taos::Error &error) {
+        m_agentsLive = false;
+        Q_EMIT agentsLiveChanged();
+    });
+    connect(m_agentsLiveQuery, &Taos::LiveQuery::loadingChanged, this, [this] { Q_EMIT agentsLiveChanged(); });
+    connect(m_agentsLiveQuery, &Taos::LiveQuery::liveChanged, this, [this] { Q_EMIT agentsLiveChanged(); });
 }
 
 ChatEngine::~ChatEngine() = default;

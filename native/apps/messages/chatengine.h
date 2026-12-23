@@ -12,8 +12,9 @@
 
 #include "chatlogic.h"
 #include "chatmodels.h"
-#include "taosqt/client.h"
-#include "taosqt/eventstream.h"
+#include <taosqt/client.h>
+#include <taosqt/eventstream.h>
+#include <taosqt/livequery.h>
 
 namespace Taos::Messages {
 
@@ -37,12 +38,16 @@ class ChatEngine : public QObject
     Q_PROPERTY(bool hasOlder READ hasOlder NOTIFY messagesStateChanged)
     Q_PROPERTY(bool loadingOlder READ loadingOlder NOTIFY messagesStateChanged)
     Q_PROPERTY(bool live READ live NOTIFY liveChanged)
+    Q_PROPERTY(bool channelsLive READ channelsLive NOTIFY channelsLiveChanged)  // LiveQuery connection status
+    Q_PROPERTY(bool agentsLive READ agentsLive NOTIFY agentsLiveChanged)      // LiveQuery connection status
     Q_PROPERTY(QString typingText READ typingText NOTIFY typingChanged)
     Q_PROPERTY(QString sendError READ sendError NOTIFY sendErrorChanged)
     Q_PROPERTY(int totalUnread READ totalUnread NOTIFY channelsChanged)
     Q_PROPERTY(QString currentUserId READ currentUserId NOTIFY userChanged)
     Q_PROPERTY(QString stallText READ stallText NOTIFY stallChanged)
     Q_PROPERTY(bool stalled READ stalled NOTIFY stallChanged)
+    Q_PROPERTY(bool channelsLive READ channelsLive NOTIFY channelsLiveChanged)  // LiveQuery connection status
+    Q_PROPERTY(bool agentsLive READ agentsLive NOTIFY agentsLiveChanged)      // LiveQuery connection status
 public:
     explicit ChatEngine(QObject *parent = nullptr);
     ~ChatEngine() override;
@@ -180,7 +185,7 @@ private:
     QString m_messagesError;
     bool m_hasOlder = false;
     bool m_loadingOlder = false;
-    bool m_live = false;
+bool m_live = false;
     QString m_typingText;
     QString m_sendError;
     QHash<QString, QString> m_drafts;
@@ -205,6 +210,8 @@ private:
     int m_unreadAtOpen = 0;
     bool m_unreadLoaded = false;
     bool m_awaitUnread = false;
+    Taos::LiveQuery *m_channelsLiveQuery = nullptr;
+    Taos::LiveQuery *m_agentsLiveQuery = nullptr;
     friend class TstMessages;
 };
 

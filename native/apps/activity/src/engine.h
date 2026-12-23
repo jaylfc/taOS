@@ -40,7 +40,6 @@ class ActivityEngine : public QObject
     Q_PROPERTY(QVariantMap restartResult READ restartResult NOTIFY restartChanged)
     Q_PROPERTY(QString restartError READ restartError NOTIFY restartChanged)
     Q_PROPERTY(int pollIntervalMs READ pollIntervalMs WRITE setPollIntervalMs NOTIFY intervalsChanged)
-    Q_PROPERTY(int workersIntervalMs READ workersIntervalMs WRITE setWorkersIntervalMs NOTIFY intervalsChanged)
 public:
     enum Phase { Loading, Ready, Unavailable };
     Q_ENUM(Phase)
@@ -114,7 +113,6 @@ private:
 
     QPointer<Client> m_client;
     QTimer m_poll;
-    QTimer m_workersTimer;
     bool m_active = false;
     Phase m_phase = Loading;
     QString m_error;

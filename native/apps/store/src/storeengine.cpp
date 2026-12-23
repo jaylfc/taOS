@@ -88,17 +88,17 @@ StoreEngine::StoreEngine(QObject *parent) : QObject(parent)
 {
     m_web = new WebAppsService(TaosWebapp::Options::fromEnvironment(), this);
     m_themes = std::make_unique<ThemesService>();
-    connect(m_web, &WebAppsService::instancesChanged, this, [this] {
-        m_cat.setInstanceCounts(m_web->instanceCounts());
+    m_liveQuery = new Taos::LiveQuery(client(), u"store.catalog"_s, {}, {u"store.apps.changed"_s},
+                                  {}, this);
+    connect(m_liveQuery, &Taos::LiveQuery::loaded, this, [this] {
         bump();
     });
-    connect(m_web, &WebAppsService::browserChanged, this, [this] { bump(); });
-    connect(m_web, &WebAppsService::finished, this, [this](const QString &op, bool ok, const QString &, const QString &text, const QString &) {
-        Q_EMIT toast(text);
-        if (op == u"add"_s && ok)
-            bump();
+    connect(m_liveQuery, &Taos::LiveQuery::failed, this, [this](const Taos::Error &error) {
+        m_errorText = error.userMessage();
+        Q_EMIT stateChanged();
     });
-    connect(m_themes.get(), &ThemesService::changed, this, [this] { bump(); });
+    connect(m_liveQuery, &Taos::LiveQuery::loadingChanged, this, [this] { Q_EMIT stateChanged(); });
+    connect(m_liveQuery, &Taos::LiveQuery::liveChanged, this, [this] { Q_EMIT stateChanged(); });
     m_plugins = std::make_unique<PluginRegistry>();
     m_plugins->watch();
     connect(m_plugins.get(), &PluginRegistry::changed, this, &StoreEngine::refreshDesktopPlugins);

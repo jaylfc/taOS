@@ -9,9 +9,9 @@
 #include <QVariantList>
 #include <QVariantMap>
 #include <memory>
-
 #include "storecatalog.h"
 #include "taosqt/client.h"
+#include "taosqt/livequery.h"
 #include "taosqt/session.h"
 #include "containerappsservice.h"
 #include "pluginregistry.h"
@@ -72,6 +72,8 @@ class StoreEngine : public QObject {
     Q_PROPERTY(QString statusText READ statusText NOTIFY stateChanged)
     /// Creating an app group (a new container, so it takes a while): {state: idle|creating|failed, name, text}.
     Q_PROPERTY(QVariantMap groupWork READ groupWork NOTIFY revisionChanged)
+    /// Live query keeps installed apps, updates and progress fresh from /api/os/events.
+    Q_PROPERTY(QObject *liveQuery READ liveQuery CONSTANT)
 public:
     explicit StoreEngine(QObject *parent = nullptr);
     ~StoreEngine() override;
@@ -141,6 +143,8 @@ public:
     /// Reads the groups again from the engine (a short call); the picker does this when it opens.
     Q_INVOKABLE void refreshGroups();
     QVariantMap groupWork() const { return m_groupWork; }
+    /// Live query keeps installed apps, updates and progress fresh from /api/os/events.
+    QObject *liveQuery() const { return m_liveQuery; }
     /// Creates a group named by what the person typed ("Dev apps" becomes the group dev-apps) and calls it that.
     Q_INVOKABLE void createAppGroup(const QString &displayName);
     /// The group a person made or used last (kept between runs); "" when none. Pickers preselect it.
@@ -223,6 +227,7 @@ private:
     QHash<QString, QVariantMap> m_runtime;         ///< installed-v2 rows by app id
     QHash<QString, QJsonObject> m_modelRows;       ///< /api/models rows by id
     QTimer m_poll;
+    Taos::LiveQuery *m_liveQuery;
     QString m_errorText, m_errorKind, m_profile;
     bool m_running = false, m_loaded = false, m_haveBuiltin = false, m_haveBundled = false;
     int m_loading = 0;

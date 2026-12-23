@@ -5,6 +5,7 @@
 
 #include "displaycontroller.h"
 #include "outputwatcher.h"
+#include <taosqt/livequery.h>
 
 namespace TaosSettings {
 
@@ -16,6 +17,7 @@ class DisplayPage : public QObject {
     Q_PROPERTY(QObject *controller READ controllerObject CONSTANT)
     Q_PROPERTY(QString state READ state NOTIFY stateChanged)       // "loading" | "ready" | "empty" | "error"
     Q_PROPERTY(QString message READ message NOTIFY stateChanged)
+    Q_PROPERTY(bool live READ live NOTIFY liveChanged)             // LiveQuery connection status
 public:
     // `sway` is borrowed when given (tests); else the real swaymsg is used. `watch`: follow monitor events.
     DisplayPage(SwayRunner *sway, const DisplayConfigFile &cfg, const QString &drmRoot, std::function<qint64()> nowMs,
@@ -33,6 +35,8 @@ private:
     DisplayController m_ctl;
     std::unique_ptr<OutputWatcher> m_watcher;
     QString m_state = QStringLiteral("loading"), m_message;
+    bool m_live = false;
+    Taos::LiveQuery *m_liveQuery;
 };
 
 } // namespace TaosSettings

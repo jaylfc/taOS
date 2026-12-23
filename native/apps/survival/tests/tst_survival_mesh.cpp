@@ -20,9 +20,6 @@
 #include "meshformat.h"
 #include "meshprefs.h"
 #include "qrcode.h"
-using Taos::Qr::QrResult;
-using Taos::Qr::qrEncode;
-using Taos::Qr::qrRows;
 #include "socketmeshbackend.h"
 #include "statestore.h"
 #include "takengine.h"

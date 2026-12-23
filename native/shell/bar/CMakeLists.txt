@@ -72,7 +72,7 @@ qt_add_resources(taos-bar bar_resources
         qml/PluginButton.qml
         qml/MuteButton.qml
         qml/Osd.qml)
-target_link_libraries(taos-bar PRIVATE taosbar_core taospairing taosplugins_core Qt6::Quick Qt6::Qml LayerShellQt::Interface)
+target_link_libraries(taos-bar PRIVATE taosbar_core taosplugins_core Qt6::Quick Qt6::Qml LayerShellQt::Interface)
 install(TARGETS taos-bar RUNTIME DESTINATION bin)
 
 function(taos_bar_test name)

@@ -13,9 +13,6 @@
 
 #include "meshformat.h"
 #include "qrcode.h"
-using Taos::Qr::QrResult;
-using Taos::Qr::qrEncode;
-using Taos::Qr::qrRows;
 
 using namespace Qt::StringLiterals;
 
