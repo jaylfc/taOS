@@ -288,15 +288,29 @@ class CodingLiveStore(CollectorRequests, ContainerLines, BaseStore):
             await self._write(work, what="confirm collector credential")
         return who
 
-    async def remove_user(self, user_id: str) -> None:
-        """A person who is removed keeps no rows and no working credential."""
+    async def remove_user(self, user_id: str) -> list[str]:
+        """A person who is removed keeps no rows and no working credential.
+        Returns the Decision ids of their open requests, whose cards to end."""
         async def work():
             await self._db.execute("DELETE FROM coding_live_sessions WHERE user_id = ?", (user_id,))
             await self._db.execute(
                 "UPDATE coding_live_collectors SET revoked_at = ? "
                 "WHERE user_id = ? AND revoked_at IS NULL", (_clock(), user_id))
+            # an allowed request must hand out no credential any more
+            await self._db.execute(
+                "UPDATE coding_live_requests SET status = 'denied' "
+                "WHERE owner_id = ? AND status = 'accepted'", (user_id,))
+            # An open one still has its card: as replaced, so that the sweep
+            # ends it and tries again when that fails.
+            rows = await self._all(
+                "SELECT decision_id FROM coding_live_requests "
+                "WHERE owner_id = ? AND status = 'pending'", (user_id,))
+            await self._db.execute(
+                "UPDATE coding_live_requests SET status = 'replaced' "
+                "WHERE owner_id = ? AND status = 'pending'", (user_id,))
+            return [r[0] for r in rows if r[0]]
 
-        await self._write(work, what="remove user")
+        return await self._write(work, what="remove user")
 
     # -- sync -------------------------------------------------------------
 

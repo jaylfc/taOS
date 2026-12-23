@@ -13883,14 +13883,27 @@ async def delete_user(username: str, request: Request):
         return err
     auth_mgr = request.app.state.auth
     token = request.cookies.get("taos_session", "")
-    caller = auth_mgr.session_user(token, user_agent=request.headers.get("user-agent", ""))
-    caller_username = caller["username"] if caller else ""
-    record = auth_mgr.find_user(username)
+    from tinyagentos.request_sweep import end_replaced_card  # imports the routes
+
+    # One deletion at a time: what is checked has to hold until the account is
+    # gone, and the clean up in between waits on the database. (No await between
+    # looking for the lock and setting it.)
+    lock = getattr(request.app.state, "user_delete_lock", None)
+    if lock is None:
+        lock = request.app.state.user_delete_lock = asyncio.Lock()
     try:
-        auth_mgr.delete_user(username, caller_username)
+        async with lock:
+            caller = auth_mgr.session_user(
+                token, user_agent=request.headers.get("user-agent", ""))
+            caller_username = caller["username"] if caller else ""
+            record = auth_mgr.check_delete_user(username, caller_username)
+            # First: if this fails the account is still there to delete again.
+            cards = await request.app.state.coding_live_store.remove_user(record["id"])
+            for card in cards:
+                await end_replaced_card(request.app.state, card)
+            auth_mgr.delete_user(username, caller_username)
     except ValueError as exc:
         return JSONResponse({"error": str(exc)}, status_code=400)
-    await request.app.state.coding_live_store.remove_user(record["id"])
     return JSONResponse({"ok": True})
 
 

@@ -234,3 +234,37 @@ async def test_the_bus_names_a_sender_by_the_full_registry_id(vapp):
     assert [(a["name"], a["status"]) for a in await _state(vapp)] == [
         ("seat-lead", "running")
     ]
+
+
+@pytest.mark.asyncio
+async def test_the_cursor_moves_on_after_a_full_answer_too(vapp, monkeypatch):
+    """The bus returns the newest rows of a window, so asking for the same
+    window again would only repeat them."""
+    from tinyagentos import device_agents
+
+    asked = []
+
+    async def fetch(since):
+        asked.append(since)
+        return [{"from": "a", "ts": since + 10}, {"from": "b", "ts": since + 20}]
+
+    monkeypatch.setattr(device_agents, "_fetch_bus", fetch)
+    monkeypatch.setattr(device_agents, "_BUS_LIMIT", 2)
+    vapp.state.device_agent_seen = None
+    await _agent(vapp, "seat")
+    await _state(vapp)
+    await _state(vapp)
+    assert asked[1] == asked[0] + 20
+
+
+@pytest.mark.asyncio
+async def test_a_row_that_links_two_names_joins_them(vapp):
+    from tinyagentos.device_agents import owned_registry_agents
+
+    # registered oldest first; the oldest row shares a name with both others
+    await _agent(vapp, "other", name="Shared")
+    await _agent(vapp, "beta", name="Other")
+    await _agent(vapp, "alpha", name="Shared")
+    agents = await owned_registry_agents(vapp.state, "u1")
+    assert [a["name"] for a in agents] == ["alpha"]
+    assert {"alpha", "beta", "other", "shared"} <= agents[0]["names"]

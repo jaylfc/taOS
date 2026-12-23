@@ -80,14 +80,21 @@ async def with_session_events(request, owner_id: str, inner, *, poll: float, ste
     """``inner``'s frames, unchanged, with session frames between them. Ends
     when ``inner`` ends (revoked device, lost scope, disconnect)."""
     feed = _SessionFeed(request, owner_id)
-    pending = None
+    pending = reading = None
     due = time.monotonic()
     try:
         while True:
             if pending is None:
                 pending = asyncio.ensure_future(anext(inner))
-            done, _ = await asyncio.wait({pending}, timeout=step)
-            if done:
+            # Read in its own task: a list that waits on the database must not
+            # hold the agent events, or hide that they ended.
+            if reading is None and time.monotonic() >= due:
+                due = time.monotonic() + poll
+                reading = asyncio.ensure_future(feed.frames())
+            done, _ = await asyncio.wait(
+                {t for t in (pending, reading) if t is not None},
+                timeout=step, return_when=asyncio.FIRST_COMPLETED)
+            if pending in done:
                 task, pending = pending, None
                 try:
                     chunk = task.result()
@@ -96,10 +103,10 @@ async def with_session_events(request, owner_id: str, inner, *, poll: float, ste
                 if not await feed.may_pass():
                     return
                 yield chunk
-            if time.monotonic() >= due:
-                due = time.monotonic() + poll
+            if reading in done:
+                task, reading = reading, None
                 try:
-                    frames = await feed.frames()
+                    frames = task.result()
                 except Exception:
                     # The agent events on this stream do not depend on this list.
                     logger.warning("coding sessions could not be read for the stream", exc_info=True)
@@ -110,7 +117,8 @@ async def with_session_events(request, owner_id: str, inner, *, poll: float, ste
                         break
                     yield frame
     finally:
-        if pending is not None:
-            pending.cancel()
-            await asyncio.gather(pending, return_exceptions=True)
+        left = [t for t in (pending, reading) if t is not None]
+        for task in left:
+            task.cancel()
+        await asyncio.gather(*left, return_exceptions=True)
         await inner.aclose()

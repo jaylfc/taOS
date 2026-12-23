@@ -12,6 +12,7 @@ import time
 import httpx
 from fastapi import Request
 
+from tinyagentos.agent_avatars import _avatar_slug
 from tinyagentos.routes.a2a_bus import _bus_url
 from tinyagentos.routes.auth import _demo_value, assemble_lock_agents
 
@@ -53,8 +54,10 @@ async def _fetch_bus(since: float) -> list[dict] | None:
 async def _last_seen(app_state) -> dict[str, float]:
     """{sender: newest message time}, read from the bus at most every TTL.
 
-    Only newer messages are asked for after the first read. A failed read
-    keeps what is already known.
+    Only newer messages are asked for after the first read. The bus returns the
+    newest ``_BUS_LIMIT`` of a window, so a sender older than those is not
+    seen; asking again would not bring it. A failed read keeps what is already
+    known.
     """
     cache = getattr(app_state, "device_agent_seen", None)
     if cache is None:
@@ -96,10 +99,16 @@ async def owned_registry_agents(app_state, owner_id: str | None) -> list[dict]:
         if not names:
             continue
         keys = names | {_key(row.get("canonical_id"))}
-        same = next((a for a in merged if a["names"] & names), None)
-        if same is not None:
-            same["names"] |= names
-            same["keys"] |= keys
+        same = [a for a in merged if a["names"] & names]
+        if same:
+            # One row can link groups that were apart: the newest keeps all.
+            first = same[0]
+            for other in same[1:]:
+                first["names"] |= other["names"]
+                first["keys"] |= other["keys"]
+                merged.remove(other)
+            first["names"] |= names
+            first["keys"] |= keys
             continue
         name = str(row.get("handle") or "").strip().lstrip("@") or row["display_name"]
         merged.append({
@@ -110,6 +119,30 @@ async def owned_registry_agents(app_state, owner_id: str | None) -> list[dict]:
             "keys": keys,
         })
     return merged
+
+
+async def name_is_anothers(app_state, owner_id: str, name: str,
+                           *, registry_rows: bool = True) -> bool:
+    """True when another owner's agent goes by a name with the same picture.
+
+    Pictures are stored by name, so such a name proves nothing about whose
+    picture it is. Without ``registry_rows`` only configured agents are looked
+    at: a shared agent's own registry row is under whoever set it up.
+    """
+    slug = _avatar_slug(name)
+    others = (None, "", owner_id)
+    for agent in getattr(getattr(app_state, "config", None), "agents", None) or []:
+        if agent.get("user_id") not in others and _avatar_slug(agent.get("name") or "") == slug:
+            return True
+    registry = getattr(app_state, "agent_registry", None)
+    if not registry_rows or getattr(registry, "_db", None) is None:
+        return False
+    for row in await registry.list_all():
+        if row.get("user_id") not in others and slug in {
+            _avatar_slug(row.get("handle") or ""), _avatar_slug(row.get("display_name") or "")
+        }:
+            return True
+    return False
 
 
 def _status(age: float) -> str:
