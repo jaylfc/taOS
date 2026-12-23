@@ -16,6 +16,7 @@
 #include <cstdio>
 #include <unistd.h>
 
+#include "desktopview.h"
 #include "barmanager.h"
 #include "audio.h"
 #include "baripc.h"
@@ -167,6 +168,8 @@ int main(int argc, char **argv) {
     const bool haveSway = !qEnvironmentVariableIsEmpty("SWAYSOCK");
     Workspaces workspaces(&swayMsg);
     if (haveSway) workspaces.start();
+    DesktopView desktopView;   // the shared desktop view setting (icons or overview), see common/desktopview.h
+    qmlRegisterSingletonInstance("Taos.Bar", 1, 0, "DesktopView", &desktopView);
     qmlRegisterSingletonInstance("Taos.Bar", 1, 0, "Workspaces", &workspaces);
     qmlRegisterSingletonInstance("Taos.Bar", 1, 0, "Display", &display);
     qmlRegisterSingletonInstance("Taos.Bar", 1, 0, "Theme", &theme);

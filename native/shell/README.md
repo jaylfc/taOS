@@ -329,6 +329,14 @@ runs a release binding only when no other key went down meanwhile). Not covered:
 alternative if that bothers. `tests/e2e-overview.sh` drives all of it under a headless sway (see its
 header); the unit tests (`test_swaytree`, `test_windowlist`, `test_packing`, `test_ipc`) run in `ctest`.
 
+## Overview desktop (`taos-overview-desktop`)
+
+The desktop's second view: a board of live widgets (time and weather, what needs you, this computer, agents,
+cluster, running apps, storage and backup, quick actions) on the desktop layer. The view (icons or overview)
+is the top-level key `mode` of `~/.config/taos/desktop.json`, shared with the desktop icons layer and the
+window engine. Switch with the bar's desktop view item, Meta+Alt+O, or `taos-overview-desktop toggle`.
+Details, the file contract and the command line: [overview-desktop/README.md](overview-desktop/README.md).
+
 ## Building against a Qt prefix
 
 ```

@@ -92,10 +92,10 @@ if [ "$with_notifyd" -eq 0 ] && [ -r "$shell_env" ] &&
 fi
 [ "$with_notifyd" -ne 1 ] || components="$components taos-notifyd"
 pieces="taos-bar taos-dock taos-window taos-display taos-theme taos-launcher taos-search taos-notifyd taos-appgroups"
-# Installed when the shell build has them: the Bluetooth command, the plugin host, the desktop icons (the KWin profile
-# starts them), the toasts (taos-toasts, the popups of taos-notifyd), and the overview and frame (sway-only pieces that
-# no KWin session starts; they go with the sway code).
-optional_pieces="taos-overview taos-frame taos-bluetooth taos-plugins taos-desktop-icons taos-toasts"
+# Installed when the shell build has them: the Bluetooth command, the plugin host, the desktop icons and the overview
+# desktop (the KWin profile starts both), the toasts (taos-toasts, the popups of taos-notifyd), and the overview and
+# frame (sway-only pieces that no KWin session starts; they go with the sway code).
+optional_pieces="taos-overview taos-frame taos-bluetooth taos-plugins taos-desktop-icons taos-overview-desktop taos-toasts"
 
 stage=$(mktemp -d "${TMPDIR:-/tmp}/taos-install-stage.XXXXXX")
 trap 'rm -rf "$stage"' EXIT
@@ -343,7 +343,7 @@ done
 themes_shipped=""
 for t in "$here"/shell/common/resources/themes/*/ "$here"/shell/themes/*/; do [ -d "$t" ] && themes_shipped="$themes_shipped $(basename "$t")"; done
 backup_paths="$shell_bin $apps_dir/bin $apps_dir/lib $R/opt/taos/qt $kwin_dir $shell_env $R/etc/fonts/conf.d/60-taos-theme-fonts.conf $R/etc/taos/owner-linux-user"
-for n in taos-bar taos-overview taos-dock taos-window taos-display taos-theme taos-launcher taos-search taos-frame taos-notifyd taos-appgroups taos-desktop-icons taos-toasts taos-shell-session taos-window-session-hook $app_names; do
+for n in taos-bar taos-overview taos-dock taos-window taos-display taos-theme taos-launcher taos-search taos-frame taos-notifyd taos-appgroups taos-desktop-icons taos-overview-desktop taos-toasts taos-shell-session taos-window-session-hook $app_names; do
     backup_paths="$backup_paths $local_bin/$n"
 done
 for d in "$R"/usr/local/share/applications/my.taos.*.desktop; do [ -e "$d" ] && backup_paths="$backup_paths $d"; done
