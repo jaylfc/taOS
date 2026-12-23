@@ -7,11 +7,8 @@ stand-in scripts, so no Qt is needed.
 """
 from __future__ import annotations
 
-import shutil
 import subprocess
 from pathlib import Path
-
-import pytest
 
 REPO = Path(__file__).resolve().parents[1]
 NATIVE = REPO / "native"
@@ -25,9 +22,6 @@ APPS = (
     "taos-dashboard taos-notifications taos-decisions taos-settings taos-agents taos-messages "
     "taos-projects taos-task taos-store taos-setup"
 ).split()
-
-pytestmark = pytest.mark.skipif(not shutil.which("zstd"), reason="zstd is not available")
-
 
 def _stand_in(path: Path) -> None:
     path.write_text("#!/bin/sh\nexit 0\n")
