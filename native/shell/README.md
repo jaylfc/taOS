@@ -540,7 +540,9 @@ component binaries are (default: next to the script, then `PATH`);
 When a small device asks to pair with your controller, `taos-bar` shows "Pair a new device" on the main screen: the
 name the device gave, its type and address, and a large QR code. Scan the code with the device, then click
 **Approve**. Approve stays inactive until the controller has seen the scan. **Deny** refuses the request; Esc closes the window, and the controller may show the request again
-after a minute. A newer request takes the place of the one shown.
+after a minute. A newer request takes the place of the one shown: the same device (name and address) asking again
+just gets a new code, another device is announced with "This is a new request. The earlier one has ended.", and
+Deny and Approve ignore presses for 0.8 s after the swap, so that a click aimed at the earlier request does nothing.
 
 - After the scan two switches appear above Approve under "What this device may do", both off: "See your coding
   sessions" and "See your tasks". Approve sends the ones switched on as `device_rights`
@@ -569,7 +571,7 @@ after a minute. A newer request takes the place of the one shown.
   QR code is not readable from the tree, the log or the clipboard.
 - A desktop that reaches its controller over a connection it may not show the code on gets a sentence saying where to
   open taOS instead.
-- Install into a running desktop: `sudo native/kwin/install-pairing-dialog.sh <built taos-bar>`; back with
+- The normal desktop install (`install-desktop.sh`) includes the dialog, which is part of `taos-bar`; only to swap the bar without signing out: `sudo native/kwin/install-pairing-dialog.sh <built taos-bar>`; back with
   `sudo native/kwin/install-pairing-dialog.sh back`.
 - Test: `ctest -R test_pairing` (with `zbar-tools` installed it also decodes the drawn code at scales 1, 1.25, 1.5
   and 2 in dark and light), and `pairing/tests/test_pairing_kwin.py` runs the built bar in a real KWin.
