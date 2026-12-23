@@ -28,23 +28,31 @@ class CollectorRequests:
     """Mixed into CodingLiveStore."""
 
     async def add_request(self, owner_id: str, machine: str, secret_sha256: str,
-                          now: float, requester_ip: str = "") -> str | None:
-        """None when too many are open."""
+                          now: float, requester_ip: str = "") -> tuple[str | None, list[str]]:
+        """``(request_id, replaced_decision_ids)``. It takes the place of the open
+        requests for *machine* from the same address, in one write, so two asks
+        leave one. ``(None, [])``: too many are open, and nothing was touched."""
         request_id = uuid.uuid4().hex
+        same = "status = 'pending' AND owner_id = ? AND machine = ? AND requester_ip = ?"
+        which = (owner_id, machine, requester_ip)
 
         async def work():
             await self._db.execute(
                 "DELETE FROM coding_live_requests WHERE expires_at <= ?", (now - 86400,))
             open_ = await self._all(
                 "SELECT COUNT(*) FROM coding_live_requests "
-                "WHERE status = 'pending' AND expires_at > ?", (now,))
+                f"WHERE status = 'pending' AND expires_at > ? AND NOT ({same})", (now, *which))
             if open_[0][0] >= MAX_OPEN:
-                return None
+                return None, []
+            replaced = await self._all(
+                f"SELECT decision_id FROM coding_live_requests WHERE {same}", which)
+            await self._db.execute(
+                f"UPDATE coding_live_requests SET status = 'replaced' WHERE {same}", which)
             await self._db.execute(
                 "INSERT INTO coding_live_requests (request_id, machine, secret_sha256, "
                 "owner_id, requester_ip, expires_at) VALUES (?, ?, ?, ?, ?, ?)",
                 (request_id, machine, secret_sha256, owner_id, requester_ip, now + LIFETIME))
-            return request_id
+            return request_id, [r[0] for r in replaced if r[0]]
 
         return await self._write(work, what="collector request")
 
@@ -60,24 +68,6 @@ class CollectorRequests:
                 "WHERE request_id = ? AND status = 'pending'", (request_id,)))
 
         return await self._write(work, what="collector request card")
-
-    async def replace_requests(self, owner_id: str, machine: str,
-                               requester_ip: str | None = None) -> list[str]:
-        """End the open requests for *machine* (from one address, when given);
-        returns their Decision ids."""
-        where = "status = 'pending' AND owner_id = ? AND machine = ?"
-        params: tuple = (owner_id, machine)
-        if requester_ip is not None:
-            where, params = where + " AND requester_ip = ?", (*params, requester_ip)
-
-        async def work():
-            rows = await self._all(
-                f"SELECT decision_id FROM coding_live_requests WHERE {where}", params)
-            await self._db.execute(
-                f"UPDATE coding_live_requests SET status = 'replaced' WHERE {where}", params)
-            return [r[0] for r in rows if r[0]]
-
-        return await self._write(work, what="replace collector requests")
 
     async def due_requests(self, now: float) -> list[tuple[str, str, str]]:
         """What ran out: ``(request_id, owner_id, decision_id)`` of each."""

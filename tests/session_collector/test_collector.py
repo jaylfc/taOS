@@ -157,12 +157,15 @@ async def test_two_instances_make_one_full_list(rig, tmp_path):
 @pytest.mark.asyncio
 async def test_after_a_refusal_the_next_message_is_full(rig):
     rig.tuiui.say(hello(), app_line(1), READY)
-    rig.start()
+    rig.start(heartbeat=60)  # nothing is sent unless the list changes
     await rig.until(lambda r: len(r) == 1)
     await rig.store.mark_refused(
-        rig.collector_id, (await rig.store.by_credential(rig.created["credential"]))["syncs"])  # the controller now wants a full list
-    rows = await rig.until(lambda r: r and r[0]["online"])
-    assert len(rows) == 1
+        rig.collector_id, (await rig.store.by_credential(rig.created["credential"]))["syncs"])
+    assert [r["online"] for r in await rig.rows()] == [False]  # it was refused
+    before = len(rig.sent)
+    rig.tuiui.say(app_line(1, state="idle"))
+    await rig.until(lambda r: r and r[0]["online"] and r[0]["state"] == "idle")
+    assert [b["full"] for b in rig.sent[before:]] == [False, True]
 
 
 def test_credential_file_and_plain_http_are_checked(tmp_path):

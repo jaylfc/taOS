@@ -9,3 +9,5 @@
 - The machine list can no longer show a machine twice while it is collecting,
   sessions stored before an update keep their start time, and an address with
   non-ASCII letters is checked at the same host the collector sends to.
+- Two asks from one machine at the same moment leave one question, and an ask
+  that is refused leaves the earlier one in place.

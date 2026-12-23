@@ -58,13 +58,13 @@ async def ask(body: AskIn, request: Request):
                             headers={"Retry-After": str(limiter.retry_after(key))})
     store = request.app.state.coding_live_store
     address = _requester_ip(request)
-    # Asking again from the same place takes the older card away.
-    for old in await store.replace_requests(owner, body.machine, address):
-        await end_replaced_card(request.app.state, old)
-    request_id = await store.add_request(
+    request_id, replaced = await store.add_request(
         owner, body.machine, body.poll_secret_sha256, _now(), address)
     if request_id is None:
         return JSONResponse({"error": "too many open requests"}, status_code=429)
+    # Asking again from the same place takes the older card away.
+    for old in replaced:
+        await end_replaced_card(request.app.state, old)
     question = f"Show coding sessions from {body.machine} on your devices?"
     for held in await store.list_collectors(owner):
         if held["machine"] == body.machine and not held["container_id"]:
