@@ -32,6 +32,8 @@ class Seen:
         self.polls: dict[str, object] = {}  # by place, the one that waits
         self.asked: dict[str, float] = {}  # by worker: it knows how to supply places
         self.waits: dict[str, float] = {}  # by place: ticked, without a credential since
+        self.setups: dict[tuple[str, str], float] = {}  # by place and what: when an order was signed
+        self.missing: dict[str, str] = {}  # by place: why its last setup could not be done
         self.no_room: dict[str, set[str]] = {}  # by worker: places its list had no room for
 
 
@@ -170,7 +172,8 @@ class Places:
         state, out = self._state, []
         for r in await state.app_containers.list(runtime="lxc"):
             if is_place(r) and owner_of(state, r) == user_id:
-                out.append({"id": r["id"], "name": f"{r['backend_ref']} on {r['node']}", "state": await self._state_of(r, user_id)})
+                out.append({"id": r["id"], "name": f"{r['backend_ref']} on {r['node']}", "state": (now := await self._state_of(r, user_id)),
+                            **({"missing": seen(state).missing[r["id"]]} if now == "setup-refused" else {})})
         return out
 
     async def _state_of(self, r: dict, user_id: str) -> str:
@@ -185,6 +188,8 @@ class Places:
         if line is not None and now - know.polled.get(r["id"], -READY_S) < READY_S:
             know.waits.pop(r["id"], None)
             return "ready"
+        if r["id"] in know.missing and now - know.asked.get(r["node"], -ASKED_S) < ASKED_S:
+            return "setup-refused"
         if r["id"] in know.no_room.get(r["node"], ()):
             return "no-room"
         since = know.waits.setdefault(r["id"], now)

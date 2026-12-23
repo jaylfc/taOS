@@ -8,6 +8,9 @@ from tinyagentos.hub import identity
 
 ANSWER = b"taos-collector-answer-v1\n"
 ORDER = b"taos-collector-order-v1\n"
+# For what the helper does as root inside a container; the same texts stand there.
+SETUP = b"taos-container-setup-v1\n"
+ADDRESS = b"taos-container-address-v1\n"
 
 
 def signed(context: bytes, field: str, payload: dict) -> dict:
