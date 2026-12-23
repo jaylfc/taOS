@@ -20,7 +20,7 @@ SettingsContext::SettingsContext(const Options &o, QObject *parent)
       m_notifications(o.notificationsPath.isEmpty() ? ToastSettings::defaultPath() : o.notificationsPath, o.watch),
       m_desktop(o.desktopPath.isEmpty() ? DesktopSettings::defaultPath() : o.desktopPath, o.watch),
       m_power(o.powerPath.isEmpty() ? PowerSettings::defaultPath() : o.powerPath, o.watch, o.supplyRoot, o.lockCommand),
-      m_bus(QDBusConnection::systemBus()), m_about(o.osRoot, o.storagePath), m_dbus(o.useDbus)
+      m_bus(QDBusConnection::systemBus()), m_about(o.osRoot, o.storagePath), m_updates(o.updates), m_dbus(o.useDbus)
 {
     // Catalog: the first-party sections and settings.
     {

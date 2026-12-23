@@ -1,0 +1,141 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+"""The root verbs: install the offered verified version, go back, recover."""
+import contextlib
+import fcntl
+import os
+import shutil
+from dataclasses import dataclass, field
+
+from . import check, fetch, files, layout, session, status, switch, unpack
+from .config import Config, UpdateError
+from .switch import at as _at
+
+SPACE_NEEDED = 2 << 30
+at = _at
+
+
+@dataclass
+class Hooks:
+    """What touches the running system, so the tests can stand in for it."""
+    health: object          # (cfg) -> (ok, why): restart the pieces and see that they stay up
+    prove: object           # (cfg, [carried files]) raises UpdateError when a local piece cannot start
+    session: object         # (cfg, manifest, folder) -> a session step, or None
+    pace: object            # (bytes) -> None
+    who: dict = field(default_factory=dict)
+    repair: object = lambda: None      # finish a cut-off package install
+    lost: object = lambda cfg, step: []   # running pieces the new version would not start (first install)
+
+
+@contextlib.contextmanager
+def _locked(cfg: Config):
+    cfg.state_dir.mkdir(parents=True, exist_ok=True)
+    with open(cfg.state_dir / "lock", "w") as fh:
+        try:
+            fcntl.flock(fh, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError as exc:
+            raise UpdateError("An update is already running.") from exc
+        yield
+
+
+@contextlib.contextmanager
+def _reported(cfg: Config):
+    """One run at a time; the interrupted one is put right first; the outcome is written where the page reads it."""
+    switch.at = at
+    with _locked(cfg):
+        try:
+            yield
+        except UpdateError as exc:
+            status.progress(cfg, "failed", message=str(exc))
+            raise
+        except Exception:
+            status.progress(cfg, "failed", message="The update stopped unexpectedly. Nothing is half installed "
+                                                   "after the next start or the next try.")
+            raise
+
+
+def recover(cfg: Config, hooks: Hooks) -> None:
+    switch.at = at
+    with _locked(cfg):
+        switch.recover(cfg, hooks)
+
+
+def install(cfg: Config, commit: str, hooks: Hooks) -> None:
+    with _reported(cfg):
+        status.progress(cfg, "working", "check", 2)
+        switch.recover(cfg, hooks)
+        m = check.newest(cfg)                       # verified; these bytes are the only ones used below
+        if m["commit"] != commit:
+            raise UpdateError("A newer version appeared since you looked. Check again.")
+        current = status.read_installed(cfg).get("current")
+        if current and m["build"] <= current["build"]:
+            raise UpdateError("That version is not newer than the one installed.")
+        if shutil.disk_usage(cfg.opt if cfg.opt.exists() else cfg.root).free < SPACE_NEEDED:
+            raise UpdateError("There is not enough free disk space (2 GB needed). Nothing was changed.")
+        hooks.pace(0) if hooks.pace else None
+        downloads = cfg.state_dir / "download"
+        shutil.rmtree(downloads, ignore_errors=True)
+        downloads.mkdir(mode=0o700)
+        try:
+            _install(cfg, m, downloads, hooks, current)
+        except BaseException:
+            switch.recover(cfg, hooks)      # also undoes a first adoption the switch never got to
+            raise
+        finally:
+            shutil.rmtree(downloads, ignore_errors=True)
+        status.progress(cfg, "done", percent=100, message="Update installed.")
+
+
+def _install(cfg, m, downloads, hooks, current):
+    status.progress(cfg, "working", "download", 10)
+    bundle = downloads / "bundle.tar.zst"
+    fetch.large(cfg.release_url(m["release"], m["bundle"]["name"]), bundle, m["bundle"]["sha256"], hooks.pace)
+    session_step = hooks.session(cfg, m, downloads) if hooks.session else None
+    if not current and (lost := hooks.lost(cfg, session_step)):
+        raise UpdateError(f"The new version would no longer start {', '.join(lost)}, which runs on this computer "
+                          "now, so nothing was changed.")
+    at("downloaded")
+    status.progress(cfg, "working", "unpack", 40)
+    old_id = layout.current_id(cfg)
+    # before adoption the running trees ARE the old version: nothing is moved until the new one is complete
+    old = layout.version_dir(cfg, old_id) if old_id else cfg.opt
+    vid = m["commit"][:7]
+    part = layout.version_dir(cfg, f"{vid}.part")
+    shutil.rmtree(part, ignore_errors=True)
+    layout.version_dir(cfg, "").mkdir(parents=True, exist_ok=True)
+    shipped = unpack.unpack(bundle, part, old, hooks.pace)
+    at("unpacked")
+    carried = layout.carry(old, part, files.read_json(old / "shipped.json"))
+    files.write_json(part / "shipped.json", shipped)
+    status.progress(cfg, "working", "check", 70)
+    hooks.prove(cfg, [part / c for c in carried])
+    os.sync()
+    final = layout.version_dir(cfg, vid)
+    shutil.rmtree(final, ignore_errors=True)     # an earlier try that never became current
+    os.replace(part, final)
+    at("prepared")
+    status.progress(cfg, "working", "switch", 80)
+    layout.adopt(cfg, at)
+    old_id = layout.current_id(cfg)
+    previous = dict(current or {"commit": None, "build": 0}, id=old_id) if old_id else None
+    new = {"id": vid, "commit": m["commit"], "build": m["build"], "changes": [c["id"] for c in m["changes"]]}
+    switch.switch(cfg, vid, switch.desired_from(cfg, final / "files"), {"current": new, "previous": previous},
+                  "installed", hooks, session_step)
+    layout.prune(cfg, {vid, old_id})
+
+
+def back(cfg: Config, hooks: Hooks) -> None:
+    with _reported(cfg):
+        switch.recover(cfg, hooks)
+        installed = status.read_installed(cfg)
+        previous, current = installed.get("previous"), installed.get("current")
+        if not previous or not layout.version_dir(cfg, previous["id"]).is_dir():
+            raise UpdateError("There is no earlier version to go back to.")
+        status.progress(cfg, "working", "switch", 50)
+        undo = cfg.state_dir / "undo" / previous["undo"] / "files"
+        record = files.read_json(cfg.state_dir / "undo" / previous["undo"] / "outside.json", {})
+        desired = {rel: (undo / rel if existed else None) for rel, existed in record.items()}
+        saved = cfg.state_dir / "undo" / previous["undo"]
+        session_step = session.Restore(cfg, saved) if (saved / "session.json").is_file() else None
+        switch.switch(cfg, previous["id"], desired, {"current": previous, "previous": None}, "went back", hooks,
+                      session_step)
+        status.progress(cfg, "done", percent=100, message="Back on the version you had before.")

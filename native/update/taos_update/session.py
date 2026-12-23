@@ -1,0 +1,199 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+"""The session package (/opt/taos/kwin) is dpkg's: a new one is installed with apt, never file by file.
+
+Nothing is restarted: its maintainer scripts only move old sway config and reload systemd units, so greetd,
+KWin and the login stay as they are and the new files apply at the next sign-in. The whole kwin folder is saved
+first, so going back and recovery do not depend on having the old package."""
+import os
+import shutil
+import subprocess
+from pathlib import Path
+
+from . import components, files
+from .config import Config, UpdateError
+
+PACKAGE = "taos-desktop-session"
+
+
+def _run(command: list, what: str) -> str:
+    env = {"PATH": "/usr/sbin:/usr/bin:/sbin:/bin", "DEBIAN_FRONTEND": "noninteractive", "LC_ALL": "C"}
+    try:
+        done = subprocess.run(command, capture_output=True, text=True, env=env, timeout=600)
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        raise UpdateError(f"{what} did not finish.") from exc
+    if done.returncode != 0:
+        raise UpdateError(f"{what} failed: {(done.stderr.strip().splitlines() or ['no message'])[-1][:200]}")
+    return done.stdout
+
+
+def installed_version(cfg: Config) -> str | None:
+    try:
+        done = subprocess.run(["dpkg-query", f"--admindir={cfg.root}/var/lib/dpkg", "-W", "-f=${Version}", PACKAGE],
+                              capture_output=True, text=True, timeout=30)
+    except OSError:
+        return None
+    return done.stdout.strip() if done.returncode == 0 and done.stdout.strip() else None
+
+
+def _packaged(cfg: Config, deb: Path | None) -> set:
+    """Every file the installed session package lists, plus every file the new one brings: not all of it is
+    under /opt/taos/kwin (the session entry, the greeter wrapper, /etc/taos/greetd)."""
+    names = set()
+    listing = cfg.root / f"var/lib/dpkg/info/{PACKAGE}.list"
+    if listing.is_file():
+        names.update(line.lstrip("/") for line in listing.read_text().splitlines())
+    if deb and deb.is_file():
+        tar = subprocess.run(["dpkg-deb", "--fsys-tarfile", str(deb)], capture_output=True, check=True).stdout
+        listed = subprocess.run(["tar", "-t"], input=tar, capture_output=True, check=True).stdout.decode()
+        names.update(line.removeprefix("./") for line in listed.splitlines() if not line.endswith("/"))
+    for folder, dirs, found in os.walk(cfg.opt / "kwin"):
+        for name in found + [d for d in dirs if os.path.islink(os.path.join(folder, d))]:
+            names.add(str(Path(folder, name).relative_to(cfg.root)))
+    parts = {n for n in names if n not in ("", ".") and ".." not in Path(n).parts}
+    return {n for n in parts if not ((cfg.root / n).is_dir() and not (cfg.root / n).is_symlink())}
+
+
+def save_tree(cfg: Config, undo: Path, deb: Path | None = None, also: set | None = None) -> None:
+    record = {}
+    for rel in sorted(_packaged(cfg, deb) | (also or set())):
+        source, kept = cfg.root / rel, undo / "session" / rel
+        record[rel] = os.path.lexists(source)
+        if record[rel]:
+            kept.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(source, kept, follow_symlinks=False)
+    files.write_json(undo / "session.json", record)
+
+
+def _stale(cfg: Config) -> Path:
+    """There while dpkg's version number is newer than the files: a restore puts files back, not the number."""
+    return cfg.state_dir / "session-files-restored"
+
+
+def restore_tree(cfg: Config, undo: Path) -> None:
+    if (undo / "session.json").is_file():
+        cfg.state_dir.mkdir(parents=True, exist_ok=True)
+        _stale(cfg).touch()
+    for rel, existed in files.read_json(undo / "session.json", {}).items():
+        source, target = undo / "session" / rel, cfg.root / rel
+        if not existed:
+            target.unlink(missing_ok=True)
+        elif source.is_symlink():
+            target.parent.mkdir(parents=True, exist_ok=True)
+            files.symlink_atomic(os.readlink(source), target)
+        elif not (target.is_file() and not target.is_symlink() and target.read_bytes() == source.read_bytes()):
+            files.write_atomic(target, source.read_bytes(), source.stat().st_mode & 0o777)
+
+
+CONFIRM_BOOTS = 3   # the second boot after it was installed, with nobody signed in since
+
+
+def installed_boot_guard(cfg: Config, txn: str) -> None:
+    """A new session package applies at the next sign-in, so the restart check cannot see it. Watch for one."""
+    confirm = cfg.state_dir / "confirm"
+    shutil.rmtree(confirm, ignore_errors=True)
+    confirm.mkdir(parents=True)
+    confirm.chmod(0o1777)      # any signed-in person's shell may say "I started"; nothing is read from the files
+    files.write_json(cfg.state_dir / "unconfirmed.json", {"txn": txn, "boots": 0})
+
+
+def boot_check(cfg: Config) -> bool:
+    """At boot: True when an unconfirmed session package was put back to what was there before."""
+    marker = cfg.state_dir / "unconfirmed.json"
+    state = files.read_json(marker)
+    if state is None:
+        return False
+    if any((cfg.state_dir / "confirm").glob("*")):
+        marker.unlink()
+        return False
+    state["boots"] += 1
+    if state["boots"] < CONFIRM_BOOTS:
+        files.write_json(marker, state)
+        return False
+    restore_tree(cfg, cfg.state_dir / "undo" / state["txn"])
+    marker.unlink()
+    return True
+
+
+class Restore:
+    """"Go back": put the kwin folder as it was before the update being undone."""
+
+    def __init__(self, cfg: Config, source: Path):
+        self.cfg, self.source = cfg, source
+
+    def save(self, undo: Path) -> None:
+        save_tree(self.cfg, undo, also=set(files.read_json(self.source / "session.json", {})))
+
+    def apply(self, undo: Path) -> None:
+        restore_tree(self.cfg, self.source)
+
+
+class Install:
+    def __init__(self, cfg: Config, deb: Path, previous_components: list | None, apt="apt-get"):
+        self.cfg, self.deb, self.previous, self.apt = cfg, deb, previous_components, apt
+        plan = _run([apt, "-s", "install", "-y", "--no-remove", str(deb)], "Checking the session package")
+        for line in plan.splitlines():
+            words = line.split()
+            upgrade = words[:1] == ["Inst"] and len(words) > 2 and words[2].startswith("[")
+            if words[:1] == ["Remv"] or (upgrade and words[1] != PACKAGE):
+                raise UpdateError(f"The session package would change {words[1]}, so nothing was installed.")
+
+    def new_shell_env(self) -> str:
+        """The component list the package brings, read from the package before anything is installed."""
+        tar = subprocess.run(["dpkg-deb", "--fsys-tarfile", str(self.deb)], capture_output=True, check=True).stdout
+        out = subprocess.run(["tar", "-xO", "./opt/taos/kwin/shell.env"], input=tar, capture_output=True)
+        if out.returncode != 0 or not components.listed(out.stdout.decode(errors="replace")):
+            raise UpdateError("The new version's list of desktop parts cannot be read, so nothing was changed.")
+        return out.stdout.decode()
+
+    def save(self, undo: Path) -> None:
+        save_tree(self.cfg, undo, self.deb, {"opt/taos/kwin/shell.env.shipped"})
+
+    def apply(self, undo: Path) -> None:
+        _run([self.apt, "install", "-y", "--no-remove", "--reinstall", "-o", "Dpkg::Options::=--force-confold",
+              "-o", "Dpkg::Options::=--force-confdef", str(self.deb)], "Installing the session package")
+        shell_env = self.cfg.opt / "kwin/shell.env"
+        kept = undo / "session/opt/taos/kwin/shell.env"
+        if shell_env.is_file():
+            new = shell_env.read_text()
+            off_file = self.cfg.root / "etc/taos/components-off"
+            off = set(off_file.read_text().split()) if off_file.is_file() else set()
+            merged = components.merge(kept.read_text() if kept.is_file() else None, new, self.previous, off)
+            files.write_atomic(shell_env.with_name("shell.env.shipped"), new.encode())
+            files.write_atomic(shell_env, merged.encode())
+        _stale(self.cfg).unlink(missing_ok=True)
+
+
+# added by taos-shell-session itself when installed, whatever the list says
+AUTOMATIC = {"taos-session", "taos-plugins", "taos-setup", "taos-polkit-agent"}
+
+
+def lost_components(cfg: Config, step_, uid: int | None) -> list:
+    """Pieces supervised on this desktop now that the new version's list would not start."""
+    if uid is None:
+        raise UpdateError("The running desktop cannot be found, so nothing was changed. Sign in and try again.")
+    state = cfg.root / f"run/user/{uid}/taos-shell"
+    now = {p.name.removeprefix("supervisor-").removesuffix(".pid") for p in state.glob("supervisor-*.pid")}
+    env = cfg.opt / "kwin/shell.env"
+    old = env.read_text() if env.is_file() else None
+    new = step_.new_shell_env() if isinstance(step_, Install) else old
+    if new is None:
+        return []
+    off_file = cfg.root / "etc/taos/components-off"
+    off = set(off_file.read_text().split()) if off_file.is_file() else set()
+    after = set(components.listed(components.merge(old, new, None, off)))
+    return sorted(now - after - AUTOMATIC - off)
+
+
+def step(cfg: Config, manifest: dict, downloads: Path, pace, previous_components=None):
+    """The session step this update needs, or None. The package is downloaded and checked before anything changes."""
+    from . import fetch
+    deb = manifest.get("session_deb")
+    have = installed_version(cfg) if deb else None
+    if have is None or (have == deb["version"] and not _stale(cfg).exists()):
+        return None
+    path = downloads / "session.deb"
+    fetch.large(cfg.release_url(manifest["release"], deb["name"]), path, deb["sha256"], pace)
+    fields = _run(["dpkg-deb", "-f", str(path), "Package", "Version"], "Reading the session package")
+    if f"Package: {PACKAGE}\n" not in fields or f"Version: {deb['version']}\n" not in fields:
+        raise UpdateError("The session package is not the one the update names.")
+    return Install(cfg, path, previous_components)

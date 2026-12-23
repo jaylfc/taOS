@@ -1,0 +1,61 @@
+# The native desktop updater (`taos-desktop-update`)
+
+What Settings > Software update drives. Python standard library only; installed in `/usr/lib/taos/update`
+by the `taos-update` package. It is the desktop provider of the planned updates engine.
+
+## What may be installed
+
+Only a build our CI attested: `update-manifest.json` with a GitHub build attestation of
+`.github/workflows/native.yml` at `refs/heads/native`, trigger `push`, checked with cosign against
+`trusted_root.json` (the public Sigstore roots; works offline). The predicate type and subject are checked by
+`verify.py` itself because cosign 2.5.0 does not enforce `--type`. A build number at or below the installed one
+is never offered or installed. There is no unsigned install.
+
+## Modules
+
+| File | Job |
+|---|---|
+| `config.py` | fixed origin and paths; no caller or environment variable changes them |
+| `manifest.py`, `verify.py`, `fetch.py` | what is offered, whether it is ours, downloading it |
+| `check.py`, `status.py` | the read-only verbs, `installed.json`, `state.json`, `history.jsonl` |
+| `apply.py`, `switch.py` | install and go back as one journalled transaction; `recover` at boot |
+| `layout.py`, `unpack.py` | version folders, adoption, local pieces; the safe unpacker |
+| `temperature.py` | pacing against the drive's own warning temperature |
+| `restart.py`, `prove.py` | restart only the shell pieces and check them; try local pieces first |
+| `session.py`, `components.py` | the session package (dpkg's `/opt/taos/kwin`) and the component list |
+| `caller.py`, `cli.py`, `polkit/`, `systemd/` | who may call, the verbs, the recovery unit |
+
+## Disk and layout
+
+`/opt/taos/versions/<sha7>/{shell,apps,qt}`, `/opt/taos/current` points at one, `/opt/taos/{shell,apps,qt}` point
+into `current`. The first update moves a hand or package install into this shape without writing file data; the
+original folders are kept in `/opt/taos/pre-update`. A first install that does not go through (failed check,
+full disk, pieces that do not start, power cut) puts those folders back under their own names. A saved copy beside a program (`taos-bar.before-pairing`) is carried and never run. Files a release never shipped (local pieces) are carried
+into the next version. `/etc/taos`, home folders and anything dpkg lists are never written file by file.
+
+## Who may call
+
+`pkexec taos-desktop-update install <commit>` and `... back`: no password for a member of `sudo` whose session
+is the active one on seat0 (`polkit/49-taos-update.rules`, asking `owns-seat`); an administrator password for
+anyone else. There is no other verb that changes anything except `recover`, which the boot unit runs.
+
+## A desktop that does not have it yet
+
+The ISO and `distro/setup.sh` install the `taos-update` package. For a hand-installed desktop, once, as root:
+`sh first-install.sh taos-update_*_all.deb`. It installs the package and runs the same verified `install`; there
+is no second route. Over ssh there is no seat: the shell pieces to restart are found by the supervisors' pid
+files under `/run/user/*/taos-shell` (the only user running them, else the owner of the seat0 session).
+A "Set up updates" button for other machines is designed and not built.
+
+`taos-polkit-agent` starts the password window without the taOS Qt variables and, on Wayland, names the Wayland
+platform (ukui-polkit otherwise asks for X11). A first install refuses when it cannot read the new component list
+or cannot find the running desktop. `first-install.sh` refreshes the package lists before it installs.
+
+## Way back and limits
+
+"Go back" goes one version. A new session package applies at the next sign-in; if nobody's desktop starts in the
+two boots after it, every file the old or new package lists (and all of `/opt/taos/kwin`) is put back. Going back restores files, not dpkg's version number; the next update therefore installs the session package again even when the number matches.
+Windows open during an update keep their version (wrappers and `taos-shell-session` fix the Qt folder at start);
+ones opened before the first update were not pinned and should be reopened.
+
+Tests: `python3 -m pytest native/update/tests` (add `TAOS_UPDATE_PROCESS_TESTS=1` in a throwaway container) (fake root, fake release server, fake cosign).

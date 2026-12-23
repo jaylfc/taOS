@@ -72,6 +72,7 @@ while IFS= read -r d; do
 done <<EOF
 $apps_builds
 EOF
+[ ! -L "$root/opt/taos/current" ] || die "this desktop is updated by taos-desktop-update (Settings > Software update); installing over it by hand is not supported"
 if [ -z "$root" ] && [ "$(id -u)" -ne 0 ]; then die "run as root (or use --root DIR for a fake root)"; fi
 if [ -n "$root" ]; then mkdir -p "$root"; root=$(cd "$root" && pwd); fi
 shell_build=$(cd "$shell_build" && pwd)
@@ -123,6 +124,7 @@ done
 case " $pieces " in *" taos-toasts "*) [ "$with_notifyd" -ne 1 ] || components="$components taos-toasts" ;; esac
 cp "$here/shell/taos-shell-session" "$stage/bin/taos-shell-session"
 cp "$here/shell/window/session/taos-window-session-hook" "$stage/bin/taos-window-session-hook"
+cp "$here/shell/taos-polkit-agent" "$stage/bin/taos-polkit-agent"
 chmod 0755 "$stage"/bin/*
 for a in taos-dashboard taos-notifications taos-decisions taos-settings taos-agents taos-messages taos-projects; do
     ok=0
@@ -343,7 +345,7 @@ done
 themes_shipped=""
 for t in "$here"/shell/common/resources/themes/*/ "$here"/shell/themes/*/; do [ -d "$t" ] && themes_shipped="$themes_shipped $(basename "$t")"; done
 backup_paths="$shell_bin $apps_dir/bin $apps_dir/lib $R/opt/taos/qt $kwin_dir $shell_env $R/etc/fonts/conf.d/60-taos-theme-fonts.conf $R/etc/taos/owner-linux-user"
-for n in taos-bar taos-overview taos-dock taos-window taos-display taos-theme taos-launcher taos-search taos-frame taos-notifyd taos-appgroups taos-desktop-icons taos-overview-desktop taos-toasts taos-shell-session taos-window-session-hook $app_names; do
+for n in taos-bar taos-overview taos-dock taos-window taos-display taos-theme taos-launcher taos-search taos-frame taos-notifyd taos-appgroups taos-desktop-icons taos-overview-desktop taos-toasts taos-shell-session taos-window-session-hook taos-polkit-agent $app_names; do
     backup_paths="$backup_paths $local_bin/$n"
 done
 for d in "$R"/usr/local/share/applications/my.taos.*.desktop; do [ -e "$d" ] && backup_paths="$backup_paths $d"; done

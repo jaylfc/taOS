@@ -156,6 +156,8 @@ Catalog *Catalog::withBuiltins(QObject *parent)
         {tr("web apps"), tr("applications"), tr("programs"), tr("install"), tr("remove"), tr("storage"), tr("sign in"), tr("pwa")});
     sec(u"gpu", tr("Graphics & memory"), u"gpu", u"GpuPage.qml",
         {tr("gpu"), tr("graphics card"), tr("vram"), tr("ram"), tr("memory limit"), tr("engine"), tr("model"), tr("app group"), tr("placement")});
+    sec(u"updates", tr("Software update"), u"updates", u"UpdatesPage.qml",
+        {tr("update"), tr("upgrade"), tr("new version"), tr("release"), tr("go back"), tr("roll back")});
     sec(u"about", tr("About"), u"about", u"AboutPage.qml",
         {tr("version"), tr("device"), tr("name"), tr("storage"), tr("memory"), tr("processor"), tr("hardware")});
 
@@ -170,6 +172,10 @@ Catalog *Catalog::withBuiltins(QObject *parent)
         {tr("close"), tr("minimise"), tr("title bar"), tr("left"), tr("right")});
     set(u"appearance.reduceMotion", u"appearance", tr("Reduce motion"), tr("Fewer animations."),
         {tr("animation"), tr("accessibility"), tr("transitions")});
+    set(u"updates.version", u"updates", tr("Installed version"), tr("The version of the desktop on this computer."),
+        {tr("software"), tr("release"), tr("current")});
+    set(u"updates.goBack", u"updates", tr("Previous version"), tr("Undo the last update."),
+        {tr("go back"), tr("undo"), tr("roll back"), tr("downgrade")});
     set(u"display.screen", u"display", tr("Screen"), tr("Resolution, refresh rate and size of what is shown."),
         {tr("resolution"), tr("monitor"), tr("native")});
     set(u"display.scale", u"display", tr("Size of text and icons"), tr("Make everything larger or smaller on this screen."),
