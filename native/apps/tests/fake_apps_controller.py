@@ -130,6 +130,52 @@ class H(fc.H):
             return self.send_json(dict(items=[dict(id="d-0", from_agent="agent-alpha", question="First draft",
                                                    status="superseded", type="single_select", options=[],
                                                    created_at=now() - 20000, answer=None, notes=[])]))
+        if path == "/api/notifications/history":
+            # Get pagination params
+            before = q.get("before", "")
+            levelFilter = q.get("level", "")
+            sourceFilter = q.get("source", "")
+            stateFilter = q.get("state", "")
+            search = q.get("q", "")
+            limit = int(q.get("limit", 50))
+            # Filter seeded notifications
+            rows = st.get("notifications", [])
+            # Apply level filter
+            if levelFilter:
+                rows = [r for r in rows if r.get("level") == levelFilter]
+            # Apply source filter
+            if sourceFilter:
+                rows = [r for r in rows if r.get("source") == sourceFilter]
+            # Apply state filter
+            if stateFilter == "unread":
+                rows = [r for r in rows if not r.get("read", True)]
+            elif stateFilter == "archived":
+                rows = [r for r in rows if r.get("archived", False)]
+            # Apply search filter (case-insensitive title/message match)
+            if search:
+                searchLower = search.lower()
+                rows = [r for r in rows if searchLower in (r.get("title", "") or "").lower() or searchLower in (r.get("message", "") or "").lower()]
+            # Apply before pagination
+            if before:
+                rows = [r for r in rows if r.get("timestamp", 0) < float(before)]
+            # Sort by timestamp descending (newest first)
+            rows.sort(key=lambda r: r.get("timestamp", 0), reverse=True)
+            # Apply limit
+            rows = rows[:limit]
+            # Calculate next_before for pagination
+            next_before = ""
+            if len(rows) >= limit:
+                next_before = str(rows[-1].get("timestamp", 0))
+                rows = rows[:limit]  # exact limit
+            return self.send_json(dict(items=rows, next_before=next_before))
+        if path == "/api/notifications/history/sources":
+            # Return unique sources from seeded notifications
+            sources = list(set(r.get("source", "") for r in st.get("notifications", [])))
+            # Remove empty strings
+            sources = [s for s in sources if s]
+            # Sort for deterministic order
+            sources.sort()
+            return self.send_json(dict(sources=["All sources"] + sources))
         return super().r_GET(path, q)
 
     def r_POST(self, path, q):

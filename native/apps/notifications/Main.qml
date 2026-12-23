@@ -24,6 +24,7 @@ TaosWindow {
     property alias feed: feed
     property string toastText: ""
     property bool toastIsError: false
+    property string historyMode: "inbox"
     connectionText: Taos.client.connectionState === Client.Reconnecting ? qsTr("Can't reach the controller. Retrying.") : ""
 
     NotificationFeed {
@@ -31,7 +32,13 @@ TaosWindow {
         objectName: "feed"
         running: win.signedIn
         onActionFailed: (text) => win.showToast(text, true)
-        onOpenAppRequested: (appId, props) => win.showToast(qsTr("Opening %1").arg(appId.replace("my.taos.", "")), false)
+        onOpenAppRequested: (appId, props) => {
+            if (appId === "my.taos.notification-history") {
+                win.historyMode = "history"
+            } else {
+                win.showToast(qsTr("Opening %1").arg(appId.replace("my.taos.", "")), false)
+            }
+        }
     }
 
     function showToast(text, isError) {
@@ -44,6 +51,16 @@ TaosWindow {
     Backdrop { anchors.fill: parent }
 
     SignInForm { anchors.fill: parent; visible: !win.signedIn; appName: qsTr("Notifications") }
+
+    // History page component - shown when historyMode is "history"
+    Component {
+        id: historyPageComponent
+        HistoryPage {
+            id: historyPage
+            feed: feed
+            onBackRequested: { win.historyMode = "inbox" }
+        }
+    }
 
     ColumnLayout {
         anchors.fill: parent
@@ -164,98 +181,120 @@ TaosWindow {
 
         // ---- list ------------------------------------------------------------------
         Item {
-            Layout.fillWidth: true
-            Layout.fillHeight: true
+            anchors { left: parent.left; right: parent.right; top: header.bottom; topMargin: 8; bottom: parent.bottom; bottomMargin: 8 }
+            visible: win.historyMode !== "history"
+            
+            // Inbox view (original content)
+            Item {
+                Layout.fillWidth: true
+                Layout.fillHeight: true
 
-            // A plain column of rows (at most the pinned requests plus 100): rows change height
-            // as consent blocks load, and a virtualised list does not lay that out reliably.
-            Flickable {
-                id: list
-                objectName: "notificationList"
-                anchors.fill: parent
-                readonly property int count: rowRepeater.count
-                visible: count > 0
-                clip: true
-                contentWidth: width
-                contentHeight: stack.height + 20
-                boundsBehavior: Flickable.StopAtBounds
-                Accessible.role: Accessible.List
-                Accessible.name: qsTr("Notifications")
-                C.ScrollBar.vertical: C.ScrollBar {
-                    active: true
-                    policy: C.ScrollBar.AsNeeded
-                    contentItem: Rectangle {
-                        implicitWidth: 6; radius: 3; color: Look.scrollbar
-                        opacity: parent.active ? 1 : 0
-                        Behavior on opacity { NumberAnimation { duration: Look.base } }
+                // A plain column of rows (at most the pinned requests plus 100): rows change height
+                // as consent blocks load, and a virtualised list does not lay that out reliably.
+                Flickable {
+                    id: list
+                    objectName: "notificationList"
+                    anchors.fill: parent
+                    readonly property int count: rowRepeater.count
+                    visible: count > 0
+                    clip: true
+                    contentWidth: width
+                    contentHeight: stack.height + 20
+                    boundsBehavior: Flickable.StopAtBounds
+                    Accessible.role: Accessible.List
+                    Accessible.name: qsTr("Notifications")
+                    C.ScrollBar.vertical: C.ScrollBar {
+                        active: true
+                        policy: C.ScrollBar.AsNeeded
+                        contentItem: Rectangle {
+                            implicitWidth: 6; radius: 3; color: Look.scrollbar
+                            opacity: parent.active ? 1 : 0
+                            Behavior on opacity { NumberAnimation { duration: Look.base } }
+                        }
                     }
-                }
-                function ensureVisible(item) {
-                    const top = item.y + stack.y, bottom = top + item.height
-                    if (top < contentY) contentY = Math.max(0, top - 8)
-                    else if (bottom > contentY + height) contentY = Math.min(contentHeight - height, bottom - height + 8)
-                }
-                Column {
-                    id: stack
-                    y: 10
-                    width: list.width
-                    move: Transition { NumberAnimation { properties: "y"; duration: Look.base; easing.type: Easing.OutCubic } }
-                    Repeater {
-                        id: rowRepeater
-                        model: feed.model
-                        delegate: NotificationRow {
-                            store: feed
-                            onFocusNeighbour: (delta) => {
-                                const it = rowRepeater.itemAt(index + delta)
-                                if (!it) return
-                                list.ensureVisible(it)
-                                it.focusHeader()
+                    function ensureVisible(item) {
+                        const top = item.y + stack.y, bottom = top + item.height
+                        if (top < contentY) contentY = Math.max(0, top - 8)
+                        else if (bottom > contentY + height) contentY = Math.min(contentHeight - height, bottom - height + 8)
+                    }
+                    Column {
+                        id: stack
+                        y: 10
+                        width: list.width
+                        move: Transition { NumberAnimation { properties: "y"; duration: Look.base; easing.type: Easing.OutCubic } }
+                        Repeater {
+                            id: rowRepeater
+                            model: feed.model
+                            delegate: NotificationRow {
+                                store: feed
+                                onFocusNeighbour: (delta) => {
+                                    const it = rowRepeater.itemAt(index + delta)
+                                    if (!it) return
+                                    list.ensureVisible(it)
+                                    it.focusHeader()
+                                }
                             }
                         }
                     }
+
+                    TaosText {
+                        visible: list.count === 0 && !feed.loaded && feed.errorText === ""
+                        anchors.centerIn: parent
+                        text: qsTr("Loading...")
+                        color: Look.textTertiary
+                    }
+                    EmptyState {
+                        objectName: "emptyState"
+                        anchors.centerIn: parent
+                        visible: list.count === 0 && feed.loaded && feed.totalCount === 0 && feed.errorText === ""
+                        glyph: "bell"
+                        title: qsTr("No notifications")
+                        detail: qsTr("Agent requests, updates and alerts show up here.")
+                    }
+                    ColumnLayout {
+                        anchors.centerIn: parent
+                        spacing: 12
+                        visible: list.count === 0 && feed.loaded && feed.totalCount > 0
+                        EmptyState { glyph: "filter"; title: qsTr("Nothing matches"); detail: qsTr("No notification fits these filters.")
+                                     Layout.alignment: Qt.AlignHCenter }
+                        TaosButton { Layout.alignment: Qt.AlignHCenter; text: qsTr("Clear filters")
+                                     onClicked: { feed.levelFilter = ""; feed.sourceFilter = ""; feed.unreadOnly = false } }
+                    }
+                    ColumnLayout {
+                        objectName: "errorState"
+                        anchors.centerIn: parent
+                        spacing: 12
+                        visible: list.count === 0 && feed.errorText !== ""
+                        EmptyState { glyph: "alert"; tone: "error"; title: qsTr("Can't load notifications"); detail: feed.errorText
+                                     Layout.alignment: Qt.AlignHCenter }
+                        TaosButton { Layout.alignment: Qt.AlignHCenter; text: qsTr("Try again"); glyph: "history"; onClicked: feed.refresh() }
+                    }
+                    // A failed refresh with rows on screen: keep the rows, say so.
+                    Rectangle {
+                        visible: list.count > 0 && feed.errorText !== ""
+                        anchors { top: parent.top; horizontalCenter: parent.horizontalCenter; topMargin: 8 }
+                        radius: 12; height: 24; width: staleText.implicitWidth + 24
+                        color: Look.tint(Look.warning, 0.2); border.width: 1; border.color: Look.tint(Look.warning, 0.4)
+                        TaosText { id: staleText; anchors.centerIn: parent; text: qsTr("Could not refresh. Showing the last list.")
+                                   font.pixelSize: Look.caption; color: Look.warning }
+                    }
+                }
+
+                TaosText {
+                    visible: list.count === 0 && !feed.loaded && feed.errorText === ""
+                    anchors.centerIn: parent
+                    text: qsTr("Loading...")
+                    color: Look.textTertiary
                 }
             }
 
-            TaosText {
-                visible: list.count === 0 && !feed.loaded && feed.errorText === ""
-                anchors.centerIn: parent
-                text: qsTr("Loading...")
-                color: Look.textTertiary
-            }
-            EmptyState {
-                objectName: "emptyState"
-                anchors.centerIn: parent
-                visible: list.count === 0 && feed.loaded && feed.totalCount === 0 && feed.errorText === ""
-                glyph: "bell"
-                title: qsTr("No notifications")
-                detail: qsTr("Agent requests, updates and alerts show up here.")
-            }
-            ColumnLayout {
-                anchors.centerIn: parent
-                spacing: 12
-                visible: list.count === 0 && feed.loaded && feed.totalCount > 0
-                EmptyState { glyph: "filter"; title: qsTr("Nothing matches"); detail: qsTr("No notification fits these filters.")
-                             Layout.alignment: Qt.AlignHCenter }
-                TaosButton { Layout.alignment: Qt.AlignHCenter; text: qsTr("Clear filters")
-                             onClicked: { feed.levelFilter = ""; feed.sourceFilter = ""; feed.unreadOnly = false } }
-            }
-            ColumnLayout {
-                objectName: "errorState"
-                anchors.centerIn: parent
-                spacing: 12
-                visible: list.count === 0 && feed.errorText !== ""
-                EmptyState { glyph: "alert"; tone: "error"; title: qsTr("Can't load notifications"); detail: feed.errorText
-                             Layout.alignment: Qt.AlignHCenter }
-                TaosButton { Layout.alignment: Qt.AlignHCenter; text: qsTr("Try again"); glyph: "history"; onClicked: feed.refresh() }
-            }
-            // A failed refresh with rows on screen: keep the rows, say so.
-            Rectangle {
-                visible: list.count > 0 && feed.errorText !== ""
-                anchors { top: parent.top; horizontalCenter: parent.horizontalCenter; topMargin: 8 }
-                radius: 12; height: 24; width: staleText.implicitWidth + 24
-                color: Look.tint(Look.warning, 0.2); border.width: 1; border.color: Look.tint(Look.warning, 0.4)
-                TaosText { id: staleText; anchors.centerIn: parent; text: qsTr("Could not refresh. Showing the last list.")
-                           font.pixelSize: Look.caption; color: Look.warning }
+            // History page shown when historyMode is "history"
+            HistoryPage {
+                id: historyPage
+                feed: feed
+                anchors.fill: parent
+                visible: win.historyMode === "history"
+                onBackRequested: { win.historyMode = "inbox" }
             }
         }
 
@@ -272,14 +311,14 @@ TaosWindow {
                 spacing: 8
                 TaosButton {
                     objectName: "markAllRead"
-                    visible: feed.totalCount > 0
+                    visible: feed.totalCount > 0 && win.historyMode !== "history"
                     glyph: "checks"; text: qsTr("Mark all read")
                     enabled: feed.unreadCount > 0
                     onClicked: feed.markAllRead()
                 }
                 TaosButton {
                     objectName: "clearAll"
-                    visible: feed.totalCount > 0
+                    visible: feed.totalCount > 0 && win.historyMode !== "history"
                     glyph: "trash"; text: qsTr("Clear all")
                     onClicked: feed.clearAll()
                 }

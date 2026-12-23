@@ -1,13 +1,13 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 find_package(Qt6 6.8 REQUIRED COMPONENTS Qml Quick QuickControls2)
 
-set(NOTIF_QML Main.qml NotificationRow.qml)
+set(NOTIF_QML Main.qml HistoryPage.qml HistoryRow.qml)
 taos_add_native_app(
   APP_ID my.taos.notifications
   DISPLAY_NAME "Notifications"
   COMMENT "Server notifications, consent requests and sign-in codes"
   QML_MAIN Main.qml
-  QML_FILES NotificationRow.qml
+  QML_FILES Main.qml HistoryPage.qml HistoryRow.qml
   LIBS Qt6::Quick Qt6::QuickControls2)
 taos_apps_use_common(taos-notifications)
 # The same QML list, for the tests that load the app against a fake controller.
