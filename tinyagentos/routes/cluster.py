@@ -1392,42 +1392,22 @@ async def promote_archived_models(request: Request):
     workers = cluster.get_workers()
     online = [w for w in workers if w.status == "online"]
 
-    from tinyagentos.cluster.model_archive import (
-        find_promotable,
-        promote_model,
-    )
+    from tinyagentos.cluster.model_archive import promote_compatible_models
 
     promoted_by_worker: dict[str, list[str]] = {}
-    total = 0
-
+    refused: dict[str, str] = {}
     for w in online:
-        promotable = find_promotable(
-            worker_hardware=w.hardware,
-            worker_name=w.name,
+        promoted = await promote_compatible_models(
+            w.hardware, w.name, notifications=notifications, refused=refused,
         )
-        for model in promotable:
-            model_id = model.get("model_id", "?")
-            if promote_model(model):
-                promoted_by_worker.setdefault(w.name, []).append(model_id)
-                total += 1
-                if notifications:
-                    try:
-                        await notifications.emit_event(
-                            "model.promoted",
-                            f"Archived model '{model_id}' promoted",
-                            f"Worker '{w.name}' can now run '{model_id}'. "
-                            f"Moved from archive to active models.",
-                            level="info",
-                        )
-                    except Exception:
-                        logger.exception(
-                            "notification emit failed for model promotion %s",
-                            model_id,
-                        )
+        if promoted:
+            promoted_by_worker.setdefault(w.name, []).extend(promoted)
+    total = sum(len(ids) for ids in promoted_by_worker.values())
 
     return {
         "promoted": total,
         "by_worker": promoted_by_worker,
+        "refused": refused,
         "workers_scanned": len(online),
     }
 

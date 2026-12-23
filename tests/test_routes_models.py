@@ -264,7 +264,7 @@ class TestModelsDelete:
         resp = await models_client.delete("/api/models/test-model")
         assert resp.status_code == 200
         data = resp.json()
-        assert data["status"] == "deleted"
+        assert data["status"] == "not_found"
         assert data["deleted_files"] == []
 
     async def test_delete_using_model_id_surfaced_in_list(self, models_app, models_client):
@@ -872,3 +872,44 @@ class TestDeleteModel:
         assert not (models_dir / "test-model.safetensors").exists()
         assert not (models_dir / "test-model.onnx").exists()
         assert (models_dir / "test-model.txt").exists()
+
+
+@pytest.mark.asyncio
+class TestDownloadLandsInTheHome:
+    """A single-file download (POST /api/models/download) lands in the chosen
+    home behind the drive-connected check, not the legacy data/models folder.
+    Listing keeps the old folder."""
+
+    async def test_single_file_download_lands_in_the_home_not_the_legacy_folder(
+        self, models_app, models_client
+    ):
+        home = models_app.state.models_root  # TAOS_MODELS_ROOT (the models_app fixture)
+        legacy = models_app.state.models_dir
+        resp = await models_client.post(
+            "/api/models/download",
+            json={"app_id": "test-model", "variant_id": "small"},
+        )
+        assert resp.status_code == 200, resp.text
+        download_id = resp.json()["download_id"]
+        task = models_app.state.download_manager.get_progress(download_id)
+        assert task.dest is not None
+        assert task.dest.resolve().is_relative_to(home.resolve()), \
+            "the download must target the home, not the legacy folder"
+        assert not task.dest.resolve().is_relative_to(legacy.resolve()), \
+            "the download must not target the legacy data/models folder"
+
+    async def test_download_is_refused_while_the_homes_file_is_damaged(
+        self, models_app, models_client, tmp_path, monkeypatch
+    ):
+        """A damaged storage-homes file refuses writes to homes instead of
+        sending the download to the silent system-disk fallback."""
+        broken = tmp_path / "storage-homes.json"
+        broken.write_text("{ this is not valid json")
+        monkeypatch.setenv("TAOS_STORAGE_HOMES_FILE", str(broken))
+        resp = await models_client.post(
+            "/api/models/download",
+            json={"app_id": "test-model", "variant_id": "small"},
+        )
+        assert resp.status_code == 409, resp.text
+        assert "storage homes" in resp.json()["error"].lower() or \
+            "cannot read" in resp.json()["error"].lower()

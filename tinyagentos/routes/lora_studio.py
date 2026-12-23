@@ -18,25 +18,33 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
-import re
 import shutil
 from pathlib import Path, PurePosixPath
-from urllib.parse import parse_qs, urlparse
+from urllib.parse import urlparse
 
 import httpx
 from fastapi import APIRouter, Form, Request
 from fastapi.responses import FileResponse, JSONResponse
 
 from tinyagentos.installers.download_installer import download_file
-from tinyagentos.installers.model_paths import models_root
+from tinyagentos.installers.model_paths import models_root, model_roots
+from tinyagentos.lora_civitai_urls import (  # noqa: F401  (re-exported)
+    ALLOWED_CIVITAI_HOSTS,
+    _slugify,
+    CivitaiUrlError,
+    is_civitai_url,
+    lora_slug,
+    parse_civitai_url,
+    slug_from_lora_id,
+)
 from tinyagentos.lora_store import LoraStore
+from tinyagentos.storage import connected
 from tinyagentos.task_utils import _create_supervised_task
 
 logger = logging.getLogger(__name__)
 
 router = APIRouter()
 
-ALLOWED_CIVITAI_HOSTS = frozenset({"civitai.com", "civitai.red"})
 LORA_MODEL_TYPES = frozenset({"LORA", "LoCon", "DoRA"})
 MAX_PREVIEW_IMAGES = 4
 
@@ -66,96 +74,27 @@ def _schedule(request: Request, coro) -> None:
 
 
 # ---------------------------------------------------------------------------
-# URL parsing / slugging
-# ---------------------------------------------------------------------------
-
-
-class CivitaiUrlError(ValueError):
-    """A Civitai URL failed the host allowlist or the /models/<id> shape."""
-
-
-_SLUG_RE = re.compile(r"[^a-z0-9]+")
-
-
-def _slugify(text: str) -> str:
-    return _SLUG_RE.sub("-", text.lower().strip()).strip("-")
-
-
-def lora_slug(url_slug: str | None, model_id: int) -> str:
-    """Return the directory/id slug for a Civitai model.
-
-    Prefers the human-readable slug already present in the model URL
-    (``/models/<id>/<slug>``); always appends the numeric model id so the
-    slug is guaranteed unique even without one.
-    """
-    base = _slugify(url_slug) if url_slug else ""
-    return f"{base}-{model_id}" if base else str(model_id)
-
-
-def slug_from_lora_id(lora_id: str) -> str:
-    return lora_id[len("lora-"):] if lora_id.startswith("lora-") else lora_id
-
-
-def parse_civitai_url(url: str) -> tuple[int, str | None, int | None]:
-    """Parse a Civitai model URL into (model_id, url_slug, version_id).
-
-    Accepts ``/models/<id>`` and ``/models/<id>/<slug>``, with an optional
-    ``?modelVersionId=`` query param. Raises CivitaiUrlError for any other
-    host or shape.
-    """
-    try:
-        parsed = urlparse(url)
-    except ValueError as e:
-        raise CivitaiUrlError(f"Could not parse URL {url!r}: {e}") from e
-
-    host = (parsed.hostname or "").lower()
-    if host.startswith("www."):
-        host = host[4:]
-    if host not in ALLOWED_CIVITAI_HOSTS:
-        raise CivitaiUrlError(
-            f"Unsupported host {host!r}; only {sorted(ALLOWED_CIVITAI_HOSTS)} are allowed"
-        )
-
-    parts = [p for p in parsed.path.split("/") if p]
-    if len(parts) < 2 or parts[0] != "models":
-        raise CivitaiUrlError(f"Could not find a model id in {url!r} (expected /models/<id>)")
-    try:
-        model_id = int(parts[1])
-    except ValueError:
-        raise CivitaiUrlError(f"Model id {parts[1]!r} in {url!r} is not numeric") from None
-
-    url_slug = parts[2] if len(parts) > 2 else None
-
-    version_id: int | None = None
-    qs = parse_qs(parsed.query)
-    if "modelVersionId" in qs:
-        try:
-            version_id = int(qs["modelVersionId"][0])
-        except (ValueError, IndexError):
-            version_id = None
-
-    return model_id, url_slug, version_id
-
-
-def is_civitai_url(url: str) -> bool:
-    """True if *url*'s host is on the Civitai allowlist (used by detect_kind)."""
-    try:
-        host = (urlparse(url).hostname or "").lower()
-    except ValueError:
-        return False
-    if host.startswith("www."):
-        host = host[4:]
-    return host in ALLOWED_CIVITAI_HOSTS
-
-
-# ---------------------------------------------------------------------------
 # Paths
 # ---------------------------------------------------------------------------
 
 
 def loras_root() -> Path:
-    """LoRA Studio owns models_root()/loras/ -- routes/models.py excludes it."""
+    """Where NEW LoRAs are written: the home's ``loras/`` folder.
+
+    New adapters go to the chosen home, NOT the old root that happens to already
+    have a ``loras/`` folder. The old folders stay readable -- ``_owning_root``
+    searches every models root for that.
+    """
     return models_root() / "loras"
+
+
+def _owning_root(path: str | Path) -> Path:
+    """The ``loras`` folder, in any models root, that a stored file belongs to."""
+    resolved = Path(path).resolve()
+    for root in model_roots():
+        if resolved.is_relative_to((root / "loras").resolve()):
+            return root / "loras"
+    return loras_root()
 
 
 # ---------------------------------------------------------------------------
@@ -280,8 +219,25 @@ async def run_civitai_ingest(store: LoraStore, lora_id: str, proxy_url: str) -> 
     if not row:
         return
 
+    # A damaged homes file refuses writes to the home: loras_root() would
+    # otherwise fall back to the system disk, and connected.require does not
+    # check a root that is not on a stored drive.
+    from tinyagentos.storage import homes
+
+    broken = homes.fault()
+    if broken is not None:
+        await store.update(lora_id, status="failed", error=broken)
+        raise CivitaiIngestError(broken)
+
     slug = slug_from_lora_id(lora_id)
     lora_dir = loras_root() / slug
+
+    try:
+        # Outside the cleanup below: nothing was written, so nothing to remove.
+        await asyncio.to_thread(connected.require, lora_dir)
+    except connected.DriveNotConnected as exc:
+        await store.update(lora_id, status="failed", error=str(exc))
+        raise CivitaiIngestError(str(exc)) from exc
 
     try:
         await store.update(lora_id, status="downloading", error="")
@@ -455,7 +411,7 @@ async def get_lora_preview(request: Request, lora_id: str, n: int):
         return JSONResponse({"error": "Preview not found"}, status_code=404)
 
     path = Path(previews[n])
-    root = loras_root().resolve()
+    root = _owning_root(path).resolve()
     try:
         resolved = path.resolve()
         resolved.relative_to(root)
@@ -473,11 +429,16 @@ async def delete_lora(request: Request, lora_id: str):
     if not row:
         return JSONResponse({"error": f"LoRA {lora_id!r} not found"}, status_code=404)
 
-    root = loras_root().resolve()
-    lora_dir = loras_root() / slug_from_lora_id(lora_id)
+    file_path = row.get("file_path") or ""
+    owner = _owning_root(file_path) if file_path else loras_root()
+    root = owner.resolve()
+    lora_dir = owner / slug_from_lora_id(lora_id)
+    try:
+        await asyncio.to_thread(connected.require, lora_dir)
+    except connected.DriveNotConnected as exc:
+        return JSONResponse({"error": str(exc)}, status_code=409)
 
     paths_to_check: list[Path] = [lora_dir]
-    file_path = row.get("file_path") or ""
     if file_path:
         paths_to_check.append(Path(file_path))
 

@@ -7,9 +7,11 @@ patch ``tinyagentos.installers.docker_installer.DockerInstaller`` and
 
 from __future__ import annotations
 
+import asyncio
 import logging
 from pathlib import Path
 
+from fastapi import HTTPException, Request
 from fastapi.responses import JSONResponse
 
 logger = logging.getLogger(__name__)
@@ -25,6 +27,28 @@ def apps_dir_for(request) -> Path | None:
         if data_dir is not None:
             apps_dir = Path(data_dir) / "apps"
     return apps_dir
+
+
+async def require_model_drives(request: Request) -> None:
+    """Refuse (409) to uninstall a model while a models drive is missing.
+
+    A route dependency, so it stops the Store before it marks anything
+    uninstalled: copies may be on the missing drive.
+    """
+    from tinyagentos.installers.model_paths import model_roots
+    from tinyagentos.storage import connected
+
+    try:
+        app_id = (await request.json()).get("app_id")
+    except (ValueError, AttributeError):
+        return  # the route's own validation answers a bad body
+    manifest = request.app.state.registry.get(app_id) if app_id else None
+    if getattr(manifest, "type", None) != "model":
+        return
+    try:
+        await asyncio.to_thread(connected.require, *model_roots())
+    except connected.DriveNotConnected as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
 
 
 def installer_kwargs(request, method: str) -> dict:

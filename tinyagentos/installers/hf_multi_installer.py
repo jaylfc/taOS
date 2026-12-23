@@ -29,6 +29,7 @@ care which path applies.
 """
 from __future__ import annotations
 
+import asyncio
 import fnmatch
 import hashlib
 import logging
@@ -42,8 +43,9 @@ from tinyagentos.installers.download_installer import download_file
 from tinyagentos.installers.model_paths import (
     backend_model_dir,
     family_from_manifest,
-    models_root,
+    model_roots,
 )
+from tinyagentos.storage import connected
 
 logger = logging.getLogger(__name__)
 
@@ -201,6 +203,10 @@ class HFMultiInstaller(AppInstaller):
         revision = variant.get("hf_revision", "main")
         backend_id = self._backend_id(install_config or {})
         target_dir = self._target_dir(backend_id, app_id)
+        try:
+            await asyncio.to_thread(connected.require, target_dir)
+        except connected.DriveNotConnected as exc:
+            return {"success": False, "error": str(exc)}
         target_dir.mkdir(parents=True, exist_ok=True)
 
         on_progress = kwargs.get("on_progress")
@@ -404,13 +410,19 @@ class HFMultiInstaller(AppInstaller):
         # registry inconsistent. Surface failures in the result so the
         # caller can decide whether to retry or escalate.
         family = family_from_manifest(app_id)
-        root = self._root_override if self._root_override is not None else models_root()
-        if not root.exists():
+        roots = [self._root_override] if self._root_override is not None else model_roots()
+        try:
+            # A missing drive may hold copies: do not report them as removed.
+            await asyncio.to_thread(connected.require, *roots)
+        except connected.DriveNotConnected as exc:
+            return {"success": False, "error": str(exc), "deleted": [], "failed": []}
+        backend_dirs = [d for r in roots if r.exists() for d in sorted(r.iterdir())]
+        if not backend_dirs:
             return {"success": True, "deleted": [], "failed": []}
 
         deleted: list[str] = []
         failed: list[dict] = []
-        for backend_dir in sorted(root.iterdir()):
+        for backend_dir in backend_dirs:
             if not backend_dir.is_dir():
                 continue
             manifest_dir = backend_dir / family / app_id

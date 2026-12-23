@@ -490,3 +490,10 @@ class AppRegistry:
     def mark_uninstalled(self, app_id: str) -> None:
         apps = [a for a in self._read_installed() if a["id"] != app_id]
         self._write_installed(apps)
+        # Remember the uninstall so automatic promotion does not bring a model
+        # back from the archive (best-effort; logged inside, never fatal).
+        try:
+            from tinyagentos.cluster.model_archive import _remember_uninstalled
+            _remember_uninstalled(app_id)
+        except Exception:  # noqa: BLE001
+            logger.warning("could not record the uninstall of %s", app_id, exc_info=True)

@@ -10,9 +10,9 @@ from fastapi import APIRouter, Depends, Query, Request
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel
 
-from tinyagentos import license_gate
 from tinyagentos.auth_context import require_admin
-from tinyagentos.installers.model_paths import models_root
+from tinyagentos.installers.model_paths import models_root, scan_roots
+from tinyagentos.storage import connected
 from tinyagentos.model_sources import (
     estimate_ram_mb,
     get_compatibility,
@@ -103,10 +103,9 @@ def _scan_roots(request: Request) -> list[Path]:
     without needing to regenerate that service (#1548).
     """
     primary = _models_dir(request)
-    extra = getattr(request.app.state, "models_root", None)
-    roots = [primary]
-    if extra is not None and Path(extra) != primary:
-        roots.append(Path(extra))
+    # Includes every stored models root, read live, so models installed before
+    # the home moved are still listed.
+    roots = scan_roots(primary, getattr(request.app.state, "models_root", None))
     from tinyagentos.installers.rkllama_installer import rkllama_service_models_dir
     rkllama_dir = rkllama_service_models_dir()
     if rkllama_dir is not None and rkllama_dir not in roots:
@@ -160,22 +159,10 @@ def _is_service_installed(variant: dict) -> bool:
     return False
 
 
-def _estimated_vram_mb(variant: dict) -> int:
-    """VRAM floor for the pull TOCTOU gate (#1706 / #1766).
-
-    Every rkllm variant in the catalog has variant-level ``min_ram_mb: 0``;
-    the real requirement (e.g. 2048) lives under
-    ``requires.backends[].min_ram_mb``. Take the max across required
-    backends, falling back to the variant-level key.
-    """
-    backend_reqs = (variant.get("requires") or {}).get("backends") or []
-    candidates = [
-        int(b.get("min_ram_mb", 0) or 0)
-        for b in backend_reqs
-        if isinstance(b, dict)
-    ]
-    candidates.append(int(variant.get("min_ram_mb", 0) or 0))
-    return max(candidates) if candidates else 0
+# Re-exported from routes/model_download.py (the download logic moved there to
+# keep this module under its file-size baseline). Tests and any other callers
+# keep importing it from here.
+from tinyagentos.routes.model_download import _estimated_vram_mb  # noqa: F401
 
 
 def _variant_compatibility(variant: dict, hardware_profile) -> str:
@@ -373,162 +360,13 @@ async def list_models(request: Request):
 @router.post("/api/models/download", dependencies=[Depends(require_admin)])
 async def download_model(request: Request, body: DownloadRequest):
     """Start a background download for a specific model variant."""
-    registry = request.app.state.registry
-    manifest = registry.get(body.app_id)
-    if not manifest or manifest.type != "model":
-        return JSONResponse({"error": f"Model '{body.app_id}' not found"}, status_code=404)
+    from tinyagentos.routes.model_download import start_download
 
-    variant = next((v for v in manifest.variants if v["id"] == body.variant_id), None)
-    if not variant:
-        return JSONResponse({"error": f"Variant '{body.variant_id}' not found"}, status_code=404)
-
-    refused = await license_gate.enforce(
-        request, manifest, {"accepted": body.accepted, "country": body.country},
+    return await start_download(
+        request, body,
+        registry=request.app.state.registry,
+        download_manager=request.app.state.download_manager,
     )
-    if refused is not None:
-        return refused
-
-    url = variant.get("download_url", "")
-    if not url:
-        return JSONResponse({"error": "No download URL for variant"}, status_code=400)
-
-    download_id = f"{body.app_id}-{body.variant_id}"
-    dm = request.app.state.download_manager
-
-    # Variants that declare requires.backends: [{id: rkllama, ...}] must be
-    # installed through rkllama's own /api/pull so the weight is registered
-    # with the running rkllama server (and shows up in its /api/tags). A raw
-    # HTTP download to disk here would leave the file invisible to rkllama —
-    # it never loads, so it can neither be selected as an agent model nor
-    # deployed (see #1599 / #1600).
-    backend_deps = (variant.get("requires") or {}).get("backends") or []
-    backend_ids = {b.get("id") for b in backend_deps if isinstance(b, dict)}
-    if "rkllama" in backend_ids:
-        from tinyagentos.installers.rkllama_installer import (
-            RkllamaInstaller,
-            resolve_rkllama_url,
-        )
-
-        installer = RkllamaInstaller(rkllama_url=resolve_rkllama_url(None))
-        catalog = getattr(request.app.state, "backend_catalog", None)
-
-        # Atomic VRAM check-and-reserve (TOCTOU fix, taOS #1706).
-        # rkllama pulls the model into its backend, which loads it
-        # into VRAM — two concurrent pulls could both pass the VRAM
-        # check and OOM.
-        vram_mgr = getattr(request.app.state, "vram_reservation", None)
-        reservation = None
-        # TODO(#1725): replace min_ram_mb heuristic with a real per-model VRAM
-        # estimate.  On CUDA GGUF the host-RAM floor over-reserves and causes
-        # occasional false 503s in multi-model setups.
-        estimated_vram = _estimated_vram_mb(variant)
-        if vram_mgr is not None and estimated_vram > 0:
-            reservation = await vram_mgr.reserve(
-                estimated_vram, caller=f"rkllama-pull:{body.app_id}",
-            )
-            if reservation is None:
-                effective_free, _total = vram_mgr.available_vram()
-                return JSONResponse(
-                    {
-                        "error": (
-                            f"Insufficient VRAM: need ~{estimated_vram} MiB, "
-                            f"have {effective_free} MiB available. "
-                            f"Try a smaller model or free VRAM first."
-                        ),
-                    },
-                    status_code=503,
-                )
-
-        async def _install_and_record(on_progress):
-            try:
-                result = await installer.install(
-                    body.app_id, {}, variant=variant, on_progress=on_progress
-                )
-                if result.get("success"):
-                    # rkllama pulls the weight into its own model store, not
-                    # models_dir, so the disk scan in list_models() never sees it.
-                    # Record the install as a registry breadcrumb (corroborated by
-                    # live-backend evidence, see _model_to_dict) and force an
-                    # immediate catalog refresh so the newly pulled model shows up
-                    # in all_models() right away instead of waiting for the next
-                    # poll tick.
-                    try:
-                        registry.mark_installed(
-                            body.app_id, variant.get("id") or "latest", state="installed"
-                        )
-                    except Exception:
-                        logger.warning(
-                            "Failed to record rkllama install for %s in registry",
-                            body.app_id, exc_info=True,
-                        )
-                    if catalog is not None:
-                        try:
-                            await catalog.refresh()
-                        except Exception:
-                            logger.warning(
-                                "Backend catalog refresh after rkllama install failed for %s",
-                                body.app_id, exc_info=True,
-                            )
-                return result
-            finally:
-                if vram_mgr is not None and reservation is not None:
-                    vram_mgr.release(reservation.reservation_id)
-
-        dm.start_installer_task(download_id, _install_and_record)
-        return {
-            "status": "started",
-            "download_id": download_id,
-            "app_id": body.app_id,
-            "variant_id": body.variant_id,
-        }
-
-    # Variants that declare multi_file: true must be installed through
-    # HFMultiInstaller so the full shard set is fetched from the HF repo.
-    # Routing them through the generic single-file download path would only
-    # pull the shard named in download_url and then fail the metadata hash
-    # check (file_set_hash is not a content SHA256).
-    if variant.get("multi_file") is True:
-        from tinyagentos.installers.hf_multi_installer import HFMultiInstaller
-
-        async def _install_and_record(on_progress):
-            return await HFMultiInstaller().install(
-                body.app_id, {}, variant=variant, on_progress=on_progress
-            )
-
-        dm.start_installer_task(download_id, _install_and_record)
-        return {
-            "status": "started",
-            "download_id": download_id,
-            "app_id": body.app_id,
-            "variant_id": body.variant_id,
-        }
-
-    models_dir = _models_dir(request)
-    fmt = variant.get("format", "bin")
-    filename = f"{body.app_id}-{body.variant_id}.{fmt}"
-    dest = models_dir / filename
-    # Hybrid download: DownloadManager tries the torrent swarm first if
-    # the variant declares a magnet URI and the catalog publisher has
-    # marked its licence as allowing redistribution. Failures fall back
-    # transparently to HTTP — the user never has to know which
-    # transport ran.
-    dm.start_download(
-        download_id=download_id,
-        url=url,
-        dest=dest,
-        expected_sha256=variant.get("sha256"),
-        magnet=variant.get("magnet"),
-        license_allows_redistribution=bool(
-            variant.get("license_allows_redistribution", False)
-        ),
-    )
-
-    return {
-        "status": "started",
-        "download_id": download_id,
-        "app_id": body.app_id,
-        "variant_id": body.variant_id,
-    }
 
 
 @router.get("/api/models/downloads")
@@ -954,24 +792,59 @@ async def get_model(request: Request, model_id: str):
 
 @router.delete("/api/models/{model_id}", dependencies=[Depends(require_admin)])
 async def delete_model(request: Request, model_id: str):
-    """Delete all downloaded files for a model."""
-    registry = request.app.state.registry
-    models_dir = _models_dir(request)
+    """Delete all downloaded files for a model, across every models root.
 
+    The old version globbed ``{model_id}*`` in the legacy ``data/models``
+    folder only, so a model downloaded by the web app (which lands in the
+    chosen home, not the legacy folder) answered "deleted" while the file
+    stayed on disk. It now walks every root the listing walks, matches a file
+    to the model exactly (the ``{model_id}*`` prefix also caught a different
+    model whose id begins with this one), checks the drive is connected before
+    deleting anything, and answers honestly when there was nothing to delete.
+    """
+    registry = request.app.state.registry
     manifest = registry.get(model_id)
     if not manifest or manifest.type != "model":
         return JSONResponse({"error": f"Model '{model_id}' not found"}, status_code=404)
 
+    # Every root the listing walks: legacy data/models, the shared layout
+    # root, every stored models home, and the installed rkllama service dir.
+    roots = _scan_roots(request)
+
+    # A file belongs to this model when its name is exactly the model id plus
+    # a model-suffix extension ({model_id}.gguf, {model_id}-<variant>.gguf).
+    # The bare ``{model_id}*`` prefix also matched a DIFFERENT model whose id
+    # begins with this one (test-model vs test-model-extra), so match exactly.
+    own_files: list[Path] = []
+    for root in roots:
+        if not root.exists():
+            continue
+        for f in sorted(root.rglob(f"{model_id}.*")):
+            if not f.is_file():
+                continue
+            if f.suffix.lower() not in _MODEL_FILE_SUFFIXES:
+                continue
+            stem = f.name[: -len(f.suffix)]  # strip the (case-preserving) extension
+            if stem == model_id or stem.startswith(f"{model_id}-"):
+                own_files.append(f)
+
+    if not own_files:
+        # Honest answer: nothing was deleted. The old code returned "deleted"
+        # with an empty list, which read as success for a file still on disk.
+        return {"status": "not_found", "model_id": model_id, "deleted_files": []}
+
+    # The drive holding any of these files must be connected: deleting through
+    # an unplugged drive would act on an empty folder on the system disk.
+    for f in own_files:
+        try:
+            await asyncio.to_thread(connected.require, f.parent)
+        except connected.DriveNotConnected as exc:
+            return JSONResponse({"error": str(exc)}, status_code=409)
+
     deleted = []
-    for f in models_dir.glob(f"{model_id}*"):
-        # Use the same canonical suffix set (case-insensitive) the scan uses,
-        # so .safetensors/.onnx models aren't left orphaned on disk after a
-        # "delete" — the narrower hardcoded list missed them.
-        if f.is_file() and f.suffix.lower() in _MODEL_FILE_SUFFIXES:
-            f.unlink()
-            deleted.append(f.name)
+    for f in own_files:
+        f.unlink()
+        deleted.append(f.name)
 
-    if deleted:
-        registry.mark_uninstalled(model_id)
-
+    registry.mark_uninstalled(model_id)
     return {"status": "deleted", "model_id": model_id, "deleted_files": deleted}

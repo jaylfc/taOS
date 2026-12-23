@@ -2495,6 +2495,29 @@ member-visible view of what is loaded.
 - Telemetry is best-effort at every hook: a feed failure is logged and never
   fails a model load or an inference request.
 
+## Model download and delete (admin session)
+
+Route modules `tinyagentos/routes/models.py` (the listing, load and delete
+routes) and `tinyagentos/routes/model_download.py` (the background download,
+split out to keep the models router under its file-size baseline; the endpoint
+stays on the models router as a thin delegate). Admin session only; a member
+gets `403`, an agent token `401`.
+
+- `POST /api/models/download` `{model_id, variant_id, ...}`: starts a
+  background download and answers `202`. The file lands in the chosen models
+  home (`models_root()`) behind the "drive is connected" check, not the legacy
+  `data/models` folder; with the drive missing it answers `409` and writes
+  nothing. The download logic lives in `model_download.start_download`.
+- `DELETE /api/models/{model_id}`: deletes the model's own files across every
+  models root (the legacy folder, the shared layout root, every stored home and
+  the installed service dir), matching the model's files exactly so a model
+  whose id is a prefix of another's is not caught. It checks the drive is
+  connected before deleting (`409` when it is missing) and answers
+  `{"status": "not_found", "deleted_files": []}` when there was nothing to
+  delete, never `"deleted"` with an empty list. A successful delete remembers
+  the uninstall, so automatic archive promotion on a later worker join does not
+  bring the model back.
+
 ## LoRA Studio routes (session-only, no agent scope)
 
 Route module `tinyagentos/routes/lora_studio.py`. These are OWNER routes: they
@@ -2512,7 +2535,9 @@ same posture as `/api/memory`.
   are re-checked against the archive root before the file is served.
 - `DELETE /api/loras/{id}` -- removes the row, the safetensors file, and the
   LoRA directory. Refuses with `400` if a stored path resolves outside the
-  archive root rather than deleting it.
+  archive root rather than deleting it. Answers `409` ("drive <name> is not
+  connected") and keeps the row when the drive holding the files is missing;
+  an ingest onto a missing drive ends `failed` with the same message.
 - `POST /api/loras/{id}/retry` -- re-runs a `failed` ingest. The `failed →
   pending` transition is a single atomic UPDATE, so concurrent retries get one
   `202` and one `409`, never two download jobs in one directory.

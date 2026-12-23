@@ -2,14 +2,12 @@
 from __future__ import annotations
 
 import json
-import shutil
 from pathlib import Path
 
 import pytest
 
 from tinyagentos.cluster.model_archive import (
     _archive_root,
-    _active_models_root,
     _worker_can_run,
     find_promotable,
     list_archived_models,
@@ -46,7 +44,7 @@ def _write_archive_manifest(
     requirements: dict | None = None,
     files: list[str] | None = None,
     backend: str = "llama-cpp",
-    family: str = "qwen3",
+    family: str = "example",
 ) -> dict:
     """Write a manifest AND create a dummy model-files dir so
     :func:`promote_model` has something to move.
@@ -217,10 +215,10 @@ class TestListArchivedModels:
         assert list_archived_models(tmp_path / "nonexistent") == []
 
     def test_single_manifest(self, tmp_path: Path):
-        _write_archive_manifest(tmp_path, "qwen3.5-4b")
+        _write_archive_manifest(tmp_path, "example-4b")
         result = list_archived_models(tmp_path)
         assert len(result) == 1
-        assert result[0]["model_id"] == "qwen3.5-4b"
+        assert result[0]["model_id"] == "example-4b"
         assert "manifest_path" in result[0]
 
     def test_skips_corrupt_manifest(self, tmp_path: Path):
@@ -233,7 +231,7 @@ class TestListArchivedModels:
     def test_multiple_manifests_sorted(self, tmp_path: Path):
         _write_archive_manifest(tmp_path, "llama3-8b")
         _write_archive_manifest(tmp_path, "gemma-4-e2b")
-        _write_archive_manifest(tmp_path, "qwen3.5-4b")
+        _write_archive_manifest(tmp_path, "example-4b")
         result = list_archived_models(tmp_path)
         ids = [m["model_id"] for m in result]
         # Sorted alphabetically by filename
@@ -261,18 +259,18 @@ class TestFindPromotable:
 
     def test_compatible_found(self, tmp_path: Path):
         _write_archive_manifest(
-            tmp_path, "qwen3.5-4b",
+            tmp_path, "example-4b",
             requirements={"min_vram_mb": 4096, "gpu_accel": "cuda"},
         )
         worker = _make_worker_hw(vram_mb=8192)
         result = find_promotable(worker, "test-worker", tmp_path)
         assert len(result) == 1
-        assert result[0]["model_id"] == "qwen3.5-4b"
+        assert result[0]["model_id"] == "example-4b"
         assert result[0]["worker_name"] == "test-worker"
 
     def test_mixed_compatible_and_incompatible(self, tmp_path: Path):
         _write_archive_manifest(
-            tmp_path, "qwen3.5-4b",
+            tmp_path, "example-4b",
             requirements={"min_vram_mb": 4096},
         )
         _write_archive_manifest(
@@ -282,7 +280,7 @@ class TestFindPromotable:
         worker = _make_worker_hw(vram_mb=8192)
         result = find_promotable(worker, "test-worker", tmp_path)
         assert len(result) == 1
-        assert result[0]["model_id"] == "qwen3.5-4b"
+        assert result[0]["model_id"] == "example-4b"
 
     def test_no_requirements_always_promotable(self, tmp_path: Path):
         _write_archive_manifest(tmp_path, "no-reqs-model", requirements={})
@@ -297,7 +295,9 @@ class TestFindPromotable:
 
 
 class TestPromoteModel:
-    def test_promote_moves_files_and_removes_manifest(self, tmp_path: Path, monkeypatch):
+    def test_promote_copies_files_and_keeps_the_archive(self, tmp_path: Path, monkeypatch):
+        # Promotion copies into the home and KEEPS the archive copy; removing the
+        # archive copy happens only when a person asks.
         archive_dir = tmp_path / "archive"
         active_dir = tmp_path / "active"
         archive_dir.mkdir(parents=True, exist_ok=True)
@@ -314,10 +314,10 @@ class TestPromoteModel:
         )
 
         _write_archive_manifest(
-            archive_dir, "qwen3.5-4b",
+            archive_dir, "example-4b",
             requirements={"min_vram_mb": 4096},
             backend="llama-cpp",
-            family="qwen3.5",
+            family="example",
         )
         models = list_archived_models(archive_dir)
         assert len(models) == 1
@@ -325,13 +325,14 @@ class TestPromoteModel:
         ok = promote_model(models[0])
         assert ok is True
 
-        # Manifest removed
-        assert not (archive_dir / "qwen3.5-4b.json").exists()
-        # Files dir moved
-        assert not (archive_dir / "qwen3.5-4b").is_dir()
-        target = active_dir / "llama-cpp" / "qwen3.5" / "qwen3.5-4b"
+        # The model is copied into the home ...
+        target = active_dir / "llama-cpp" / "example" / "example-4b"
         assert target.is_dir()
-        assert (target / "qwen3.5-4b-Q4_K_M.gguf").read_text() == "fake-model-data"
+        assert (target / "example-4b-Q4_K_M.gguf").read_text() == "fake-model-data"
+        # ... and the archive copy stays (manifest AND files).
+        assert (archive_dir / "example-4b.json").exists()
+        assert (archive_dir / "example-4b").is_dir()
+        assert (archive_dir / "example-4b" / "example-4b-Q4_K_M.gguf").exists()
 
     def test_promote_skips_when_target_exists(self, tmp_path: Path, monkeypatch):
         archive_dir = tmp_path / "archive"
@@ -349,21 +350,23 @@ class TestPromoteModel:
         )
 
         _write_archive_manifest(
-            archive_dir, "qwen3.5-4b",
+            archive_dir, "example-4b",
             backend="llama-cpp",
-            family="qwen3.5",
+            family="example",
         )
         # Pre-create target dir
-        target_dir = active_dir / "llama-cpp" / "qwen3.5" / "qwen3.5-4b"
+        target_dir = active_dir / "llama-cpp" / "example" / "example-4b"
         target_dir.mkdir(parents=True, exist_ok=True)
         (target_dir / "existing.gguf").write_text("preexisting")
 
         models = list_archived_models(archive_dir)
         ok = promote_model(models[0])
         assert ok is True
-        # Manifest removed, but existing target untouched
-        assert not (archive_dir / "qwen3.5-4b.json").exists()
+        # A model already in the home is not copied again, and the archive copy
+        # stays (removal only when a person asks); existing target untouched.
+        assert (archive_dir / "example-4b.json").exists()
         assert (target_dir / "existing.gguf").read_text() == "preexisting"
+        assert not (target_dir / "example-4b-Q4_K_M.gguf").exists()
 
     def test_promote_fails_without_files_dir(self, tmp_path: Path, monkeypatch):
         archive_dir = tmp_path / "archive"
@@ -424,7 +427,7 @@ class TestPromoteModel:
         manifest = {
             "model_id": "../../../etc/passwd",
             "backend": "llama-cpp",
-            "family": "qwen3",
+            "family": "example",
             "files": ["model.gguf"],
             "requirements": {},
             "archived_at": 1700000000.0,
@@ -460,12 +463,12 @@ class TestPromoteModel:
         )
 
         # model_id="../victim" makes target_dir resolve inside active_root
-        # (active/llama-cpp/qwen3/../victim -> active/llama-cpp/victim),
+        # (active/llama-cpp/example/../victim -> active/llama-cpp/victim),
         # but model_files_dir = archive/../victim = sibling/victim escapes archive.
         manifest = {
             "model_id": "../victim",
             "backend": "llama-cpp",
-            "family": "qwen3",
+            "family": "example",
             "files": ["model.gguf"],
             "requirements": {},
             "archived_at": 1700000000.0,
@@ -517,17 +520,17 @@ class TestPromoteModel:
         # segments in the chosen component walk it out to tmp_path/outside/...,
         # which is outside the active models root.
         manifest = {
-            "model_id": "qwen3-4b",
+            "model_id": "example-4b",
             "backend": "llama-cpp",
-            "family": "qwen3",
+            "family": "example",
             "files": ["model.gguf"],
             "requirements": {},
             "archived_at": 1700000000.0,
         }
         manifest[traversal_field] = traversal_value
-        manifest_path = archive_dir / "qwen3-4b.json"
+        manifest_path = archive_dir / "example-4b.json"
         manifest_path.write_text(json.dumps(manifest))
-        files_dir = archive_dir / "qwen3-4b"
+        files_dir = archive_dir / "example-4b"
         files_dir.mkdir(parents=True, exist_ok=True)
         (files_dir / "model.gguf").write_text("fake")
 

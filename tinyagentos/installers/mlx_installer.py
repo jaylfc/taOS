@@ -88,7 +88,6 @@ import shutil
 import socket
 import sys
 import urllib.request
-import weakref
 import xml.etree.ElementTree as ET
 from pathlib import Path
 from typing import Any
@@ -97,11 +96,14 @@ from tinyagentos.hardware import is_apple_silicon
 from tinyagentos.installers.base import AppInstaller, run_cmd
 from tinyagentos.installers.download_installer import DownloadInstaller
 from tinyagentos.installers.hf_multi_installer import HFMultiInstaller
+from tinyagentos.installers.mlx_guards import _is_safe_app_id, _serve_lock
 from tinyagentos.installers.model_paths import (
     family_from_manifest,
+    model_roots,
     models_root,
 )
 from tinyagentos.installers.port_allocator import allocate_host_port
+from tinyagentos.storage import connected
 
 logger = logging.getLogger(__name__)
 
@@ -308,31 +310,6 @@ def _pins_model(plist: Path, model_dir: Path) -> bool:
     return os.path.normpath(pinned) == os.path.normpath(str(model_dir))
 
 
-#: One serving lock per running event loop. ``_serve_port`` chooses a port from
-#: the agents already on disk, and this model's agent only appears once the
-#: shipped script has run -- so two Store installs awaited together would read
-#: the same (empty) set and both pick the default port. The second server cannot
-#: bind a port the first holds, yet its ``GET /v1/models`` probe would still see
-#: the FIRST model answering there, i.e. an endpoint reported for a server that
-#: serves another model. The controller runs a single process
-#: (``uvicorn.run`` with no ``--workers``); the per-loop mapping exists because
-#: tests run each case on its own event loop, and an asyncio primitive is bound
-#: to the loop that first awaits it.
-_serve_locks: weakref.WeakKeyDictionary[asyncio.AbstractEventLoop, asyncio.Lock] = (
-    weakref.WeakKeyDictionary()
-)
-
-
-def _serve_lock() -> asyncio.Lock:
-    """The MLX serving lock for the running event loop."""
-    loop = asyncio.get_running_loop()
-    lock = _serve_locks.get(loop)
-    if lock is None:
-        lock = asyncio.Lock()
-        _serve_locks[loop] = lock
-    return lock
-
-
 def requirements_file(python_version: str) -> Path | None:
     """Vendored hash-pinned lock for a ``"3.12"``-style interpreter version."""
     if python_version not in SUPPORTED_PYTHONS:
@@ -340,17 +317,6 @@ def requirements_file(python_version: str) -> Path | None:
     tag = python_version.replace(".", "")
     path = Path(__file__).with_name(f"{_REQUIREMENTS_PREFIX}{tag}.txt")
     return path if path.exists() else None
-
-
-def _is_safe_app_id(app_id: str) -> bool:
-    """True when *app_id* is a single, plain path segment.
-
-    ``app_id`` reaches us from a catalog manifest but names a directory this
-    installer creates and later ``rmtree``s, so ``/``, ``\\`` or ``..`` -- which
-    could point that delete at a sibling, an ancestor, or the whole ``mlx`` tree
-    -- are rejected outright.
-    """
-    return bool(app_id) and not any(part in app_id for part in ("/", "\\", ".."))
 
 
 class MLXInstaller(AppInstaller):
@@ -711,6 +677,11 @@ class MLXInstaller(AppInstaller):
                 "error": f"refusing to install {app_id!r}: target {target} is outside the mlx root",
             }
 
+        try:
+            await asyncio.to_thread(connected.require, target)
+        except connected.DriveNotConnected as exc:
+            return {"success": False, "error": str(exc)}
+
         ok, err = await self._ensure_mlx_lm()
         if not ok:
             return {"success": False, "error": err}
@@ -809,6 +780,10 @@ class MLXInstaller(AppInstaller):
         on several backends keeps its copies for the others. The shared runtime
         venv is deliberately left alone.
         """
+        try:
+            await asyncio.to_thread(connected.require, self._root() / BACKEND_ID)
+        except connected.DriveNotConnected as exc:
+            return {"success": False, "error": str(exc)}
         backend_root = (self._root() / BACKEND_ID).resolve()
         target = (
             self._contained(self._target_dir(app_id))
@@ -825,6 +800,21 @@ class MLXInstaller(AppInstaller):
                     f"outside {backend_root}"
                 ),
             }
+        if not target.exists():
+            # The manifest may sit on an older root (the home moved since it was
+            # installed): check those too instead of answering success with
+            # nothing deleted.
+            for older_root in model_roots():
+                if older_root == backend_root:
+                    continue
+                older_target = (
+                    older_root / BACKEND_ID / family_from_manifest(app_id) / app_id
+                ).resolve()
+                if older_target.parent.parent != (older_root / BACKEND_ID).resolve():
+                    continue
+                if older_target.exists():
+                    target, backend_root = older_target, older_root.resolve()
+                    break
         if not target.exists():
             return {"success": True, "deleted": 0, "target_dir": str(target)}
         try:

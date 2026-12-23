@@ -47,7 +47,11 @@ from tinyagentos.installers.base import AppInstaller, run_cmd
 from tinyagentos.installers.model_paths import (
     backend_model_dir,
     filename_from_url,
+    find_installed,
+    model_roots,
+    models_root,
 )
+from tinyagentos.storage import connected
 
 BACKEND_ID = "rk-llama.cpp"
 
@@ -149,11 +153,17 @@ class RkLlamaCppInstaller(AppInstaller):
         # original filename from the URL — preserves what the user
         # actually got from HF and lets a manifest dir hold multiple
         # variants over time.
-        target_dir = backend_model_dir(BACKEND_ID, app_id)
-        target_dir.mkdir(parents=True, exist_ok=True)
         fallback = f"{app_id}-{variant.get('id', 'model')}.gguf"
         filename = filename_from_url(url, fallback)
-        target = target_dir / filename
+        # Reuse this exact file from any root; a missing one goes to the home.
+        found = find_installed(BACKEND_ID, app_id, filename)
+        target = found or backend_model_dir(BACKEND_ID, app_id) / filename
+        if found is None:
+            try:
+                await asyncio.to_thread(connected.require, target)
+            except connected.DriveNotConnected as exc:
+                return {"success": False, "error": str(exc)}
+            target.parent.mkdir(parents=True, exist_ok=True)
         # active.gguf is a service-state pointer, not a model artefact —
         # keep it next to the binary in install_dir, never inside the
         # shared models tree.
@@ -244,21 +254,28 @@ class RkLlamaCppInstaller(AppInstaller):
         }
 
     async def uninstall(self, app_id: str) -> dict:
-        target_dir = backend_model_dir(BACKEND_ID, app_id)
+        roots = model_roots()
+        try:
+            # A missing drive may hold copies: do not report them as removed.
+            await asyncio.to_thread(connected.require, *roots)
+        except connected.DriveNotConnected as exc:
+            return {"success": False, "error": str(exc)}
+        rel = backend_model_dir(BACKEND_ID, app_id).relative_to(models_root())
+        target_dirs = [root / rel for root in roots if (root / rel).exists()]
         active_link = self.install_dir / "active.gguf"
 
         was_active = False
         if active_link.is_symlink():
             try:
                 active_target = active_link.resolve(strict=False)
-                # Active points inside this manifest's dir → it's serving
-                # one of this manifest's variants right now.
-                was_active = target_dir in active_target.parents
+                # Active points inside one of this manifest's dirs → it's
+                # serving one of this manifest's variants right now.
+                was_active = any(d.resolve() in active_target.parents for d in target_dirs)
             except OSError:
                 was_active = False
 
         deleted: list[str] = []
-        if target_dir.exists():
+        for target_dir in target_dirs:
             for f in sorted(target_dir.glob("*")):
                 if f.is_file():
                     f.unlink()
