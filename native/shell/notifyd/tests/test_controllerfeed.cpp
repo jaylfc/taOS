@@ -101,6 +101,8 @@ private Q_SLOTS:
         const QJsonObject again = r.shown->last().first().toJsonObject();
         QCOMPARE(quint32(again[u"id"_s].toInteger()), id);
         QVERIFY2(again[u"body"_s].toString().contains(u"Could not send your answer"_s), qPrintable(again[u"body"_s].toString()));
+        QVERIFY(again[u"error"_s].toString().startsWith(u"Could not send your answer"_s));
+        QVERIFY(again[u"body"_s].toString().endsWith(u"\n\n"_s + again[u"error"_s].toString()));
         QVERIFY(!r.wasHidden(id, 2));
         QCOMPARE(r.fake.get(u"/api/decisions/dec_t3"_s)[u"status"_s].toString(), u"pending"_s);
     }

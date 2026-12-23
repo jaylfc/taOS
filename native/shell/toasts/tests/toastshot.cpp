@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // toastshot: renders toasts offscreen over the wallpaper, for screenshots and design review.
-//   toastshot <out.png> [--scene default|reply|critical|grouped|decision|decision-sent|dm-reply|board|board-reply|long|focus] [--size WxH] [--theme id] [--light]
+//   toastshot <out.png> [--scene default|reply|critical|grouped|decision|decision-sent|dm-reply|board|board-reply|long|focus|refused] [--size WxH] [--theme id] [--light]
 //             [--position top-right|top-left|bottom-right|bottom-left] [--wallpaper file|none]
 // board is every card of the design board (newest first, so added in reverse); long is a decision too long to
 // approve; focus puts the keyboard on a tick, which shows Hide and a tooltip.
@@ -167,6 +167,12 @@ int main(int argc, char **argv)
         q.insert(u"body"_s, u"research needs a decision: Publish the summary of the three papers to the shared project, "
                             "replace the old draft, mail it to every member of the project and then delete the working "
                             "files, the notes and the source PDFs from the shared folder?"_s);
+        model.add(toastFromPresenter(q));
+    } else if (scene == u"refused"_s) {
+        QJsonObject q = decisionJson;
+        const QString why = u"Could not send your answer (the controller did not answer). Try again, or open Decisions."_s;
+        q.insert(u"body"_s, q.value(u"body"_s).toString() + u"\n\n"_s + why);
+        q.insert(u"error"_s, why);
         model.add(toastFromPresenter(q));
     } else if (scene == u"focus"_s) {
         model.add(toastFromPresenter(decisionJson));

@@ -14,6 +14,7 @@ Rectangle {
     property real maxWidth: 220
     property bool tipOnLeftEdge: false // the tooltip lines up with the left edge (a button at the left of the card)
     property bool shown: true          // false: not drawn and no pointer, but still there for keyboard and screen reader
+    property bool dim: false           // nothing to do yet: drawn faint, and it still takes its press
     signal activated()
 
     readonly property bool primary: style === "primary"
@@ -26,7 +27,7 @@ Rectangle {
     // (the accent is tinted, not swapped: accentDim is pale in a light theme and would swallow the mark)
     color: primary ? Qt.tint(Theme.accent, tap.pressed ? Theme.pressed : hot ? Theme.hover : "transparent")
                    : tap.pressed || hot ? Theme.pressed : Theme.hover
-    opacity: !shown ? 0 : enabled ? 1 : 0.5 // disabled while its answer is on the way (the model refuses a second one too)
+    opacity: !shown ? 0 : enabled && !dim ? 1 : 0.5 // disabled while its answer is on the way (the model refuses a second one too)
     activeFocusOnTab: true
     Accessible.role: Accessible.Button
     Accessible.name: accessibleName

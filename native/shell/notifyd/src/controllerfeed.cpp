@@ -304,6 +304,7 @@ void ControllerFeed::failed(quint32 id, const QString &why)
         return;
     QJsonObject json = it->json; // the toast as first shown, with the reason under it (never stacked up)
     json[u"body"_s] = json[u"body"_s].toString() + u"\n\n"_s + why;
+    json[u"error"_s] = why;
     m_hub->showExternal(id, json);
 }
 

@@ -26,6 +26,7 @@ FocusScope {
     required property string approveKey
     required property string rejectKey
     required property bool decision
+    required property string error // why the last answer was not taken
     required property var postedAt
     // Whether this toast's reply field is open, kept on the model (a role, so it updates live) and not only the
     // typed text, so an open-but-empty field survives a new toast of the same app and its card stays on screen.
@@ -45,7 +46,7 @@ FocusScope {
     activeFocusOnTab: true
     Accessible.role: Accessible.AlertMessage
     Accessible.name: accessibleName
-    Accessible.description: location.length ? body + " (" + location + ")" : body
+    Accessible.description: (error.length ? body + " " + error : body) + (location.length ? " (" + location + ")" : "")
     Accessible.focusable: true
 
     onHoveredChanged: Toasts.model.setHovered(key, hovered)
@@ -107,7 +108,8 @@ FocusScope {
         readonly property real rowHeight: Math.max(40, texts.height, twoRows ? 0 : buttons.height)
         readonly property real rowsBottom: twoRows ? buttons.y + buttons.height : pad + rowHeight
 
-        x: drag.active ? drag.translation.x : 0
+        property real swiped: 0 // how far the last swipe went (the handler forgets it as it ends)
+        x: drag.active ? swiped : 0
         width: parent.width
         height: reply.active ? reply.y + reply.height + pad : Math.max(60, rowsBottom + pad)
         opacity: 1 - Math.min(0.6, Math.abs(x) / (width * 1.2))
@@ -125,18 +127,19 @@ FocusScope {
         HoverHandler { id: hover; margin: 8 } // the Hide button sits a little outside the corner
         MouseArea { // under the buttons, so a press on one of them is never also a click on the card
             anchors.fill: parent
-            enabled: toast.hasDefault && !toast.busy
-            cursorShape: enabled ? Qt.PointingHandCursor : Qt.ArrowCursor
-            onClicked: Toasts.model.activate(toast.key)
-        }
-        DragHandler {
-            id: drag
-            xAxis.enabled: true
-            yAxis.enabled: false
-            target: null
-            onActiveChanged: {
-                if (!active && Math.abs(translation.x) > card.width * 0.3)
-                    Toasts.model.dismiss(toast.key)
+            cursorShape: toast.hasDefault && !toast.busy ? Qt.PointingHandCursor : Qt.ArrowCursor
+            onClicked: if (toast.hasDefault && !toast.busy) Toasts.model.activate(toast.key)
+            // the swipe lives on this area: a handler on the card would never see a press the area has taken
+            DragHandler {
+                id: drag
+                xAxis.enabled: true
+                yAxis.enabled: false
+                target: null
+                onActiveChanged: {
+                    if (!active && Math.abs(card.swiped) > card.width * 0.3)
+                        Toasts.model.dismiss(toast.key)
+                }
+                onActiveTranslationChanged: if (active) card.swiped = activeTranslation.x
             }
         }
 
@@ -187,6 +190,13 @@ FocusScope {
                 width: parent.width
                 visible: text.length > 0
                 text: toast.body
+            }
+            Body { // outside the measure above: a reason must not take the answers away
+                objectName: "toastError"
+                width: parent.width
+                visible: text.length > 0
+                text: toast.error
+                color: Theme.danger
             }
         }
         // The same texts at the width they have beside a decision's buttons: does everything fit?

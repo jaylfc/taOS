@@ -24,7 +24,7 @@ public:
     enum Role {
         KeyRole = Qt::UserRole + 1, SourceRole, AppRole, AppKeyRole, IconRole, SummaryRole, BodyRole, LocationRole,
         UrgencyRole, CriticalRole, ActionsRole, HasDefaultRole, InlineReplyRole, ReplyPlaceholderRole, StackCountRole,
-        OpenReplyRole, BusyRole, ApproveKeyRole, RejectKeyRole, DecisionRole, PostedAtRole
+        OpenReplyRole, BusyRole, ApproveKeyRole, RejectKeyRole, DecisionRole, ErrorRole, PostedAtRole
     };
     static constexpr int kMaxButtons = 3;
 

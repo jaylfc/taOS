@@ -18,6 +18,7 @@ struct Toast
     QString key;     ///< unique across sources: "fd:<id>" (taos-notifyd) or "c:<id>" (the controller)
     QString source;  ///< "fd" | "controller"
     QString app, appKey, icon, summary, body, location;
+    QString error;                              ///< why the last answer was not taken (shown under the body)
     QString urgency = QStringLiteral("normal"); ///< low | normal | critical
     QList<ToastAction> actions;                 ///< buttons, in order (the surface shows up to 3)
     bool hasDefault = false;   ///< a click on the toast is an action of its own

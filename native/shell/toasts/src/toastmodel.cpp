@@ -27,7 +27,7 @@ QHash<int, QByteArray> ToastModel::roleNames() const
             {SummaryRole, "summary"}, {BodyRole, "body"}, {LocationRole, "location"}, {UrgencyRole, "urgency"},
             {CriticalRole, "critical"}, {ActionsRole, "actions"}, {HasDefaultRole, "hasDefault"},
             {InlineReplyRole, "inlineReply"}, {ReplyPlaceholderRole, "replyPlaceholder"}, {StackCountRole, "stackCount"},
-            {OpenReplyRole, "replyOpen"}, {BusyRole, "busy"}, {ApproveKeyRole, "approveKey"}, {RejectKeyRole, "rejectKey"}, {DecisionRole, "decision"},
+            {OpenReplyRole, "replyOpen"}, {BusyRole, "busy"}, {ApproveKeyRole, "approveKey"}, {RejectKeyRole, "rejectKey"}, {DecisionRole, "decision"}, {ErrorRole, "error"},
             {PostedAtRole, "postedAt"}};
 }
 
@@ -74,6 +74,7 @@ QVariant ToastModel::data(const QModelIndex &index, int role) const
     case ApproveKeyRole: return approvalPair(t).approve;
     case RejectKeyRole: return approvalPair(t).reject;
     case DecisionRole: return t.awaitsAnswer && !t.actions.isEmpty(); // its buttons answer the controller
+    case ErrorRole: return t.error;
     case PostedAtRole: return t.postedAt;
     }
     return {};

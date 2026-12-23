@@ -447,7 +447,8 @@ writes `idle` and the reason to `$XDG_STATE_HOME/taos/notifyd/status` and exits 
     with `POST /api/chat/messages`. The person's own messages and their per-conversation level (`muted`, or
     `mentions` without an @-mention) are kept. A conversation open in Messages gets no tick, so no toast.
   * A controller item closes when the controller has taken the answer; refused or unreachable, the toast comes back
-    with the reason under its text, and stays answerable (even if it was dismissed while the answer was on its way).
+    with the reason under its text (in the danger colour, named `error` in the presenter JSON so it does not count against
+    the room the question is measured in), and stays answerable (even if it was dismissed while the answer was on its way).
     One decision is one toast, however many rows announce it. A click opens Decisions at that item
     (`taos-decisions --item=<id>`; a pairing request's row as `--kind=device_pairing`, an access request's row too),
     `taos-messages --channel <id>`, or Notifications (through `launchApp`, as the dock does). Controller items never go to the buffer or back to
@@ -537,7 +538,7 @@ A controller item (`awaits_answer` in its JSON) that was answered (a button, a c
 controller can take a few seconds). An app's toast is never held: notifyd closes it after an action, or a resident one
 stays answerable.
 
-`toastshot <out.png> [--scene default|reply|critical|grouped|decision|decision-sent|dm-reply|board|board-reply|long|focus] [--size WxH] [--theme id] [--light] [--position p]
+`toastshot <out.png> [--scene default|reply|critical|grouped|decision|decision-sent|dm-reply|board|board-reply|long|focus|refused] [--size WxH] [--theme id] [--light] [--position p]
 [--wallpaper file]` (a build tool) renders toasts offscreen for design review.
 
 **Not built yet:** a Do Not Disturb schedule, sounds, a right-click menu (it waits for the shared rich menu),

@@ -85,7 +85,7 @@ FocusScope {
         size: 40
         glyph: "send"
         accessibleName: qsTr("Send")
-        enabled: input.text.trim().length > 0
+        dim: input.text.trim().length === 0 // send() does nothing then; the press must not reach the card
         onActivated: f.send()
     }
 }

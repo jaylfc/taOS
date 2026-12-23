@@ -385,6 +385,61 @@ private Q_SLOTS:
         QVERIFY(r.theme->load(u"graphite"_s, u"dark"_s, {dir}, dir + u"/graphite/theme.json"_s, true));
     }
 
+    void a_swipe_hides_and_neither_answers_nor_opens()
+    {
+        show(QmlRig::decision(1, u"Publish it?"_s, QmlRig::pair()));
+        QSignalSpy act(r.model, &ToastModel::actionRequested);
+        QSignalSpy gone(r.model, &ToastModel::dismissRequested);
+        QQuickItem *body = r.one(u"toastBody"_s);
+        QVERIFY(body);
+        const QPoint from = QmlRig::rectOf(body).center().toPoint();
+        QTest::mousePress(r.view, Qt::LeftButton, {}, from);
+        for (int dx = 20; dx <= 220; dx += 20)
+            QTest::mouseMove(r.view, from - QPoint(dx, 0));
+        QTest::mouseRelease(r.view, Qt::LeftButton, {}, from - QPoint(220, 0));
+        QTRY_COMPARE(gone.size(), 1);
+        QCOMPARE(gone[0][1].toInt(), 2);
+        QTest::qWait(50);
+        QCOMPARE(act.size(), 0);
+    }
+
+    // The dimmed Send of an empty reply takes its own press: it must not fall through to the card and open it.
+    void a_press_on_the_dimmed_send_does_not_open_the_source()
+    {
+        show(QmlRig::decision(1, u"Lunch?"_s, {}, true));
+        QTRY_VERIFY(r.one(u"replyOpen"_s));
+        r.click(r.one(u"replyOpen"_s));
+        QTRY_COMPARE(r.find(u"replyField"_s).size(), 1);
+        QTest::qWait(30);
+        QSignalSpy act(r.model, &ToastModel::actionRequested);
+        QSignalSpy rep(r.model, &ToastModel::replyRequested);
+        QQuickItem *send = r.one(u"replySend"_s);
+        QVERIFY(send);
+        r.click(send);
+        QTest::qWait(50);
+        QCOMPARE(act.size(), 0);
+        QCOMPARE(rep.size(), 0);
+    }
+
+    // A refused answer comes back with the reason. The reason stands on its own: it must not push the question out of
+    // the room it is measured in and take the answers away with it.
+    void a_refused_answer_shows_why_and_can_be_given_again()
+    {
+        const QString question = u"alpha needs a decision: Publish the summary of the three papers to the shared project?"_s;
+        const QString why = u"Could not send your answer (the controller did not answer). Try again, or open Decisions."_s;
+        const QJsonObject j{{u"id"_s, 1}, {u"app"_s, u"Decisions"_s}, {u"summary"_s, u"Decision needed"_s},
+            {u"body"_s, question + u"\n\n"_s + why}, {u"error"_s, why}, {u"has_default"_s, true}, {u"awaits_answer"_s, true},
+            {u"actions"_s, QJsonArray{QJsonObject{{u"key"_s, u"approve"_s}, {u"label"_s, u"Approve"_s}},
+                                      QJsonObject{{u"key"_s, u"deny"_s}, {u"label"_s, u"Deny"_s}}}}};
+        show(toastFromPresenter(j));
+        QVERIFY(r.one(u"toastApprove"_s));
+        QCOMPARE(r.one(u"toastBody"_s)->property("text").toString(), question);
+        QQuickItem *note = r.one(u"toastError"_s);
+        QVERIFY(note);
+        QCOMPARE(note->property("text").toString(), why);
+        QVERIFY(!note->property("truncated").toBool());
+    }
+
     void only_a_full_square_picture_is_cut_round()
     {
         ToastIconProvider p;
