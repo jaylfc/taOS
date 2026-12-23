@@ -8,7 +8,8 @@ import tracemalloc
 import pytest
 
 from tinyagentos.session_collector import read_claude_code as claude
-from tinyagentos.session_collector.read_session import MAX_ENTRIES, MAX_LINE, MAX_PAGE_BYTES, CannotRead, Moved, read_page
+from tinyagentos.coding_live.pages import MAX_BODY_BYTES, MAX_ENTRIES, MAX_PAGE_BYTES, parse_answer
+from tinyagentos.session_collector.read_session import MAX_LINE, CannotRead, Moved, read_page
 
 ID = "12345678-1234-1234-1234-123456789abc"
 AT = "2026-12-23T15:00:00+00:00"
@@ -38,7 +39,11 @@ def write(path, *lines, end="\n"):
 
 
 def page(path, **where):
-    return read_page(path, claude.understand, **where)
+    got = read_page(path, claude.understand, **where)
+    body = json.dumps({"ask": "0" * 32, "page": got}).encode()
+    parse_answer(body)  # whatever the file holds, the controller takes the page
+    assert len(body) < MAX_BODY_BYTES
+    return got
 
 
 def texts(got):
@@ -92,6 +97,16 @@ def test_what_nobody_typed_is_not_shown_as_typed(tmp_path, line):
     assert page(write(tmp_path / "s", line))["entries"] == []
 
 
+@pytest.mark.parametrize("words", [
+    "<bash-input>mysql -psecret</bash-input>", "<bash-stdout>secret</bash-stdout><bash-stderr></bash-stderr>",
+    "\n<local-command-stdout>secret</local-command-stdout>", "<command-name>/x</command-name><command-args>secret</command-args>",
+    "<system-reminder>secret</system-reminder>"])
+def test_a_command_marked_as_typed_stays_too(tmp_path, words):
+    for content in (words, [{"type": "text", "text": words}]):
+        got = page(write(tmp_path / "s", typed(content), typed("what does <b> mean?")))
+        assert "secret" not in json.dumps(got) and [e["kind"] for e in got["entries"]] == ["note", "user"]
+
+
 def test_a_message_sent_while_it_worked(tmp_path):
     note = {"type": "queued_command", "commandMode": "prompt", "origin": {"kind": "human"},
             "prompt": [{"type": "text", "text": "wait"}, {"type": "image", "source": {"data": "AAAA"}}]}
@@ -118,6 +133,26 @@ def test_scrolling_back_shows_every_entry_once(tmp_path):
         assert len(got["entries"]) <= MAX_ENTRIES and len(json.dumps(got["entries"])) <= MAX_PAGE_BYTES + 200
         seen, pages = texts(got) + seen, pages + 1
     assert [s.split()[1] for s in seen] == [str(i) for i in range(500)] and pages > 10
+
+
+def test_the_id_of_a_first_entry_is_a_place(tmp_path):
+    # Devices build this place when they dropped their oldest entries (docs/device-api-v1.md).
+    path = write(tmp_path / "s", *[said(f"a{i}", f"b{i}", f"c{i}") for i in range(10)])
+    got = page(path)
+    whole = [e["id"] for e in got["entries"]]
+    for at, name in enumerate(whole):
+        line, n = name.split(".")
+        if n != "0":
+            continue
+        before = got["newest"][:got["newest"].index("-") + 1] + line
+        assert [e["id"] for e in page(path, before=before)["entries"]] == whole[:at]
+
+
+def test_one_line_never_fills_more_than_a_page(tmp_path):
+    got = page(write(tmp_path / "s", said(*(f"{i} " + "\U0001f600" * 900 for i in range(60))), said(*"abc" * 20)))
+    assert len(got["entries"]) == 40 and got["left_out"] == 20
+    got = page(str(tmp_path / "s"), before=got["older"])
+    assert 1 <= len(got["entries"]) < 10 and got["left_out"] == 60 - len(got["entries"]) and got["older"] is None
 
 
 def test_only_what_is_new(tmp_path):

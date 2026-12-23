@@ -84,6 +84,19 @@ class Collector:
             "gone": [dict(zip(("instance", "run", "id"), k)) for k in self._sent if k not in now],
         }, now
 
+    @property
+    def connected(self) -> bool:
+        """The controller took the last message, so it is known and the right one."""
+        return self._sent is not None
+
+    def session_of(self, instance: object, run: object, app: object) -> tuple[str | None, str | None]:
+        """The tool and its own session id, of an app that is in the list now."""
+        for i in self.instances:
+            row = i.rows.get(app) if isinstance(app, str) else None
+            if row is not None and (row["instance"], row["run"]) == (instance, run):
+                return row["tool"], i.session(app)
+        return None, None
+
     def renewed(self, http: httpx.AsyncClient | None = None) -> None:
         """The credential changed. The watchers and their rows stay; *http* is
         a new client, for a changed certificate."""

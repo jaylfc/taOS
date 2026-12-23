@@ -11,13 +11,18 @@ import os
 import re
 from datetime import datetime
 
-from tinyagentos.session_collector.read_session import MAX_TITLE, CannotRead, Line, clean
+from tinyagentos.coding_live.pages import MAX_TITLE, clean
+from tinyagentos.session_collector.read_session import CannotRead, Line
 
 _ID = re.compile(r"[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}", re.ASCII)
 _NAME = re.compile(r"[A-Za-z0-9_.:-]{1,64}", re.ASCII)
 _CALL = re.compile(r"[A-Za-z0-9_-]{1,80}", re.ASCII)
 # Their "description" is a label for the person. In any other tool it can be content.
 _LABELLED = {"Agent", "Bash", "Monitor", "Task"}
+# The program wraps a command typed with "!" or "/" and its output in these. Never seen
+# marked as typed by a person; if it ever is, the words still stay here.
+_WRAPPED = re.compile(r"\s*<(bash-(input|stdout|stderr)|local-command-[a-z]+|command-[a-z]+|system-reminder|"
+                      r"task-notification|channel|tool_result)\b", re.ASCII)
 _NOT_SHOWN = {"thinking", "redacted_thinking", "tool_result", "image", "document"}
 # Bookkeeping of the program. A type that is not here and not read below is counted.
 _BOOKS = {
@@ -92,6 +97,10 @@ def _typed(marks: dict, content: object, when: dict) -> Line:
         return Line(unknown=1)
     out = Line()
     for block in blocks:
+        words = block.get("text") if isinstance(block, dict) else None
+        if isinstance(words, str) and _WRAPPED.match(words):
+            out.entries.append({"kind": "note", "text": "A command or a note of the program", **when})
+            continue
         _text(out, "user", block, when)
         if isinstance(block, dict) and block.get("type") == "image":
             out.entries.append({"kind": "note", "text": "A picture", **when})

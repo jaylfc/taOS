@@ -14,6 +14,7 @@ const LABELS: Record<string, string> = {
   "agents:read": "See your agents",
   "decisions:answer": "Answer questions",
   "sessions:read": "See your coding sessions",
+  "sessions:content": "Read what is written in your coding sessions",
   "tasks:read": "See your tasks",
 };
 
@@ -120,7 +121,7 @@ export function DeviceRights({ deviceId }: { deviceId: string }) {
 }
 
 /** Rights a person may add while approving a pairing request. */
-const ASKABLE = ["sessions:read", "tasks:read"];
+const ASKABLE = ["sessions:read", "sessions:content", "tasks:read"];
 
 export function PairingRights({
   chosen,

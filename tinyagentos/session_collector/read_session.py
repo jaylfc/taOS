@@ -11,14 +11,11 @@ import json
 import os
 import re
 import stat
-import unicodedata
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass, field
 
-MAX_ENTRIES = 40
-MAX_PAGE_BYTES = 32 * 1024
-MAX_TEXT_BYTES = 4 * 1024
-MAX_TITLE = 160
+from tinyagentos.coding_live.pages import MAX_ENTRIES, MAX_PAGE_BYTES
+
 MAX_LINE = 4 * 1024 * 1024  # a longer line is passed over
 MAX_SCAN = 16 * 1024 * 1024  # a page may stay short; the next one goes on from there
 _BLOCK = 64 * 1024
@@ -40,15 +37,6 @@ class Line:
     entries: list[dict] = field(default_factory=list)
     finished: dict[str, bool] = field(default_factory=dict)  # tool call: went well
     unknown: int = 0
-
-
-def clean(text: str, limit: int = MAX_TEXT_BYTES) -> tuple[str, bool]:
-    """Without characters that steer a screen; whether something was cut."""
-    raw = text.encode("utf-8", "ignore")
-    cut = len(raw) > limit
-    text = raw[:limit].decode("utf-8", "ignore").replace("\r\n", "\n")
-    return "".join(c for c in text if c in "\n\t" or unicodedata.category(c) not in ("Cc", "Cf", "Co", "Cs")
-                   or c == "\u200d"), cut
 
 
 def open_own(path: str) -> int:
@@ -138,10 +126,15 @@ def read_page(path: str, understand: Callable[[dict], Line], *,
                 line = Line(unknown=1)
             else:
                 line = _understand(raw, understand)
-            here = []
+            here, size = [], 0
             for n, entry in enumerate(line.entries):
-                here.append({"id": f"{start}.{n}", **entry})
-            size = sum(len(json.dumps(e).encode()) for e in here)
+                entry = {"id": f"{start}.{n}", **entry}
+                more = len(json.dumps(entry)) + 16  # what is added to it below
+                if len(here) == MAX_ENTRIES or size + more > MAX_PAGE_BYTES:
+                    line.unknown += len(line.entries) - n  # one line never fills more than a page
+                    break
+                here.append(entry)
+                size += more
             if entries and (len(entries) + len(here) > MAX_ENTRIES or used + size > MAX_PAGE_BYTES):
                 full = True
                 break

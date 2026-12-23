@@ -58,6 +58,7 @@ async def test_the_toast_says_which_request_it_is_for_without_its_id(client, app
 @pytest.mark.asyncio
 @pytest.mark.parametrize("asked,extra", [
     (["sessions:read"], {"sessions:read"}),
+    (["sessions:read", "sessions:content"], {"sessions:read", "sessions:content"}),
     (["sessions:read", "tasks:read", "agents:write"], {"sessions:read", "tasks:read"}),
     (None, set()),
 ])
@@ -68,7 +69,7 @@ async def test_an_approval_grants_the_defaults_and_what_was_switched_on(
 
     pid = await _ask(device)
     view = await _view(client, pid)
-    assert view["ask_rights"] == ["sessions:read", "tasks:read"]
+    assert view["ask_rights"] == ["sessions:content", "sessions:read", "tasks:read"]
     await _scan(device, pid, _secret_of(view))
     body = {"approve": True} if asked is None else {"approve": True, "device_rights": asked}
     r = await client.post(f"{_BASE}/{pid}/decision", json=body)
