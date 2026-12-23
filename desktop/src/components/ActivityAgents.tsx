@@ -2,7 +2,7 @@
  * Which of a person's agents their devices may show at work with each other.
  * One choice for all devices. Every agent is off until its owner says so.
  */
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { Switch } from "@/components/ui/switch";
 
 interface Agent {
@@ -18,39 +18,48 @@ export function ActivityAgents() {
   const [agents, setAgents] = useState<Agent[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const latest = useRef(0);
 
   async function toggle() {
     setOpen(!open);
     if (open) return;
     setError(null);
+    const mine = ++latest.current; // only the newest read or saved switch may change the list
     try {
       const res = await fetch(URL);
       if (!res.ok) throw new Error(String(res.status));
-      setAgents(((await res.json()) as { agents: Agent[] }).agents);
+      const read = ((await res.json()) as { agents: Agent[] }).agents;
+      if (mine === latest.current) setAgents(read);
     } catch {
+      if (mine !== latest.current) return;
       setAgents(null);
       setError("Could not load your agents.");
     }
   }
 
-  async function change(id: string, shown: boolean) {
+  async function change(ids: string[], shown: boolean) {
     setBusy(true);
     setError(null);
     try {
-      const res = await fetch(`${URL}/${encodeURIComponent(id)}`, {
-        method: "PUT",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ shown }),
-      });
-      if (!res.ok) throw new Error(String(res.status));
-      const next = (await res.json()) as Agent;
-      setAgents((all) => (all ?? []).map((a) => (a.canonical_id === id ? { ...a, shown: next.shown } : a)));
+      for (const id of ids) {
+        const res = await fetch(`${URL}/${encodeURIComponent(id)}`, {
+          method: "PUT",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ shown }),
+        });
+        if (!res.ok) throw new Error(String(res.status));
+        const next = (await res.json()) as Agent;
+        latest.current++; // a list that was asked for before this is older
+        setAgents((all) => (all ?? []).map((a) => (a.canonical_id === id ? { ...a, shown: next.shown } : a)));
+      }
     } catch {
       setError("Could not save the change. Nothing was altered on screen.");
     } finally {
       setBusy(false);
     }
   }
+
+  const allShown = !!agents?.length && agents.every((a) => a.shown);
 
   return (
     <div className="pt-2 border-t border-shell-border">
@@ -75,6 +84,19 @@ export function ActivityAgents() {
           )}
           {agents === null && !error && <p className="text-xs text-shell-text-tertiary">Loading…</p>}
           {agents?.length === 0 && <p className="text-xs text-shell-text-tertiary">You have no agents yet.</p>}
+          {!!agents?.length && (
+            <div className="flex items-center justify-between gap-3 min-h-9">
+              <span className="text-xs text-shell-text truncate">All agents</span>
+              <Switch
+                checked={allShown}
+                disabled={busy}
+                onCheckedChange={(on: boolean) =>
+                  change(agents.filter((a) => a.shown !== on).map((a) => a.canonical_id), on)
+                }
+                aria-label="Show all agents"
+              />
+            </div>
+          )}
           <ul className="space-y-1">
             {(agents ?? []).map((a) => (
               <li key={a.canonical_id} className="flex items-center justify-between gap-3 min-h-9">
@@ -82,7 +104,7 @@ export function ActivityAgents() {
                 <Switch
                   checked={a.shown}
                   disabled={busy}
-                  onCheckedChange={(on: boolean) => change(a.canonical_id, on)}
+                  onCheckedChange={(on: boolean) => change([a.canonical_id], on)}
                   aria-label={`Show ${a.name}`}
                 />
               </li>
