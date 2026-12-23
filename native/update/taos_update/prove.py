@@ -16,6 +16,9 @@ def prove(cfg: Config, carried: list, as_nobody=NOBODY, seconds=5) -> None:
     for path in carried:
         if path.parent.name != "bin" or path.is_symlink() or path.read_bytes()[:4] != b"\x7fELF":
             continue
+        stem = path.name.split(".")[0]
+        if stem != path.name and (path.parent / stem).is_file():
+            continue      # a saved copy beside a program (taos-bar.before-pairing): kept, never run
         with tempfile.TemporaryDirectory(prefix="taos-prove-") as tmp:
             Path(tmp).chmod(0o777)
             env = {"QT_QPA_PLATFORM": "offscreen", "HOME": tmp, "XDG_RUNTIME_DIR": tmp, "PATH": "/usr/bin:/bin"}

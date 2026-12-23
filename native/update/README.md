@@ -30,7 +30,7 @@ is never offered or installed. There is no unsigned install.
 `/opt/taos/versions/<sha7>/{shell,apps,qt}`, `/opt/taos/current` points at one, `/opt/taos/{shell,apps,qt}` point
 into `current`. The first update moves a hand or package install into this shape without writing file data; the
 original folders are kept in `/opt/taos/pre-update`. A first install that does not go through (failed check,
-full disk, pieces that do not start, power cut) puts those folders back under their own names. Files a release never shipped (local pieces) are carried
+full disk, pieces that do not start, power cut) puts those folders back under their own names. A saved copy beside a program (`taos-bar.before-pairing`) is carried and never run. Files a release never shipped (local pieces) are carried
 into the next version. `/etc/taos`, home folders and anything dpkg lists are never written file by file.
 
 ## Who may call

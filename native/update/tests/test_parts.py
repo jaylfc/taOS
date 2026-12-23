@@ -7,7 +7,7 @@ from pathlib import Path
 
 import pytest
 
-from taos_update import caller, cli, components, session, temperature
+from taos_update import caller, cli, components, prove, session, temperature
 from taos_update.config import UpdateError
 
 HERE = Path(__file__).parent
@@ -178,3 +178,14 @@ def test_the_session_files_outside_kwin_are_put_back_too(cfg):
     added.write_text("new file")
     session.restore_tree(cfg, cfg.state_dir / "undo/8")
     assert entry.read_text() == "old" and not added.exists()
+
+
+def test_a_saved_copy_beside_a_program_is_not_tried_but_a_local_program_is(cfg):
+    folder = cfg.root / "v/shell/bin"
+    folder.mkdir(parents=True)
+    for name in ("taos-bar", "taos-bar.before-pairing", "taos-mine"):
+        (folder / name).write_bytes(b"\x7fELF")
+    broken = ["sh", "-c", "echo 'error while loading shared libraries' >&2; exit 127", "--"]
+    prove.prove(cfg, [folder / "taos-bar.before-pairing"], as_nobody=broken)
+    with pytest.raises(UpdateError, match="taos-mine"):
+        prove.prove(cfg, [folder / "taos-mine"], as_nobody=broken)

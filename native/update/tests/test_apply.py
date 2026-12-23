@@ -244,3 +244,24 @@ def test_a_full_disk_after_adopting_undoes_the_adoption(cfg, old, monkeypatch):
     with pytest.raises(OSError):
         apply.install(cfg, A, HEALTHY)
     assert view(cfg.root) == old and not (cfg.opt / "current").is_symlink()
+
+
+def test_a_bar_replaced_by_hand_and_its_saved_copy_survive_install_and_go_back(cfg, old):
+    """native/kwin/install-pairing-dialog.sh: a newer taos-bar, the old one and a hash file beside it."""
+    bin_ = cfg.opt / "shell/bin"
+    (bin_ / "taos-bar").write_bytes(b"bar with the pairing dialog")
+    (bin_ / "taos-bar.before-pairing").write_bytes(b"bar old")
+    (bin_ / "taos-bar.pairing-sha").write_bytes(b"d9b69ff9")
+    before = view(cfg.root)
+    with pytest.raises(UpdateError):
+        apply.install(cfg, A, hooks(health=lambda c: (False, "no")))
+    assert view(cfg.root) == before
+    apply.install(cfg, A, HEALTHY)
+    after = view(cfg.root)
+    assert after["opt/taos/shell/bin/taos-bar"] == b"bar new"
+    for name in ("taos-bar.before-pairing", "taos-bar.pairing-sha"):
+        assert after[f"opt/taos/shell/bin/{name}"] == before[f"opt/taos/shell/bin/{name}"]
+    apply.back(cfg, HEALTHY)
+    back = view(cfg.root)
+    for name in ("taos-bar", "taos-bar.before-pairing", "taos-bar.pairing-sha"):
+        assert back[f"opt/taos/shell/bin/{name}"] == before[f"opt/taos/shell/bin/{name}"]
