@@ -2,8 +2,6 @@
 service of a place. Only the source of places and tuiui are stand-ins."""
 from __future__ import annotations
 
-import asyncio
-import json
 import time
 
 import pytest_asyncio

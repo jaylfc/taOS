@@ -18,7 +18,6 @@ import logging
 import re
 import time
 from dataclasses import dataclass
-from pathlib import Path
 
 from tinyagentos.auth import hash_password, verify_password
 from tinyagentos.base_store import BaseStore
