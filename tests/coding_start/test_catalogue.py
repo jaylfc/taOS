@@ -18,8 +18,9 @@ def ids(modes):
     return [m.id for m in modes]
 
 
-def test_claude_code_in_the_tested_version():
-    assert ids(offer("claude-code", "2.1.356 (Claude Code)", HELP)) == ["plan", "ask", "edits", "auto", "no-checks"]
+@pytest.mark.parametrize("version", ["2.1.356", "2.1.357"])
+def test_claude_code_in_a_tested_version(version):
+    assert ids(offer("claude-code", f"{version} (Claude Code)", HELP)) == ["plan", "ask", "edits", "auto", "no-checks"]
 
 
 def test_every_mode_is_an_explicit_flag():
@@ -49,7 +50,7 @@ def test_only_without_checks_needs_the_pin():
     assert modes["ask"].args == ("--permission-mode", "manual")
 
 
-@pytest.mark.parametrize("version", ["2.1.355", "2.1.357", "2.2.0", "3.0.0", "", "unknown", "2.1", "12.1.356", "2.1.3560", "2.1.356-beta.1"])
+@pytest.mark.parametrize("version", ["2.1.355", "2.1.358", "2.2.0", "3.0.0", "", "unknown", "2.1", "12.1.356", "2.1.3560", "2.1.356-beta.1"])
 def test_another_version_is_not_offered(version):
     assert offer("claude-code", version, HELP) == ()
 
@@ -82,5 +83,5 @@ def test_all_fourteen_are_known_and_only_tried_ones_are_offered():
 
 def test_the_upstream_check_says_what_is_missing(capsys):
     assert catalogue.report("claude-code", "2.1.356", HELP) == []
-    assert catalogue.report("claude-code", "2.1.400", HELP) == ["version 2.1.400 is not tested (tested: 2.1.356)"]
+    assert catalogue.report("claude-code", "2.1.400", HELP) == ["version 2.1.400 is not tested (tested: 2.1.356, 2.1.357)"]
     assert catalogue.report("claude-code", "2.1.356", HELP.replace('"manual"', "")) == ["mode ask: --permission-mode manual is not in --help"]

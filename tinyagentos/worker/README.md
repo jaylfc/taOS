@@ -442,3 +442,14 @@ See `android_setup.sh` for the full setup script.
 iOS does not support background inference servers. See `ios_guide.md` for
 options including using LLM apps with Shortcuts automation and using an
 iPad/iPhone as a dashboard client via the PWA web interface.
+
+## Coding sessions in this worker's containers
+
+Once the root step has run (`scripts/install-collector-helper.sh`, see
+`docs/coding-sessions-live.md`), two loops look after the containers the
+controller lists for this worker, through that root-owned helper only:
+`collector_provision.py` writes the credential for the list of sessions, and
+`session_places.py` installs the program that starts sessions in the containers
+ticked for a device, and renews its credential and address. What they cannot do
+is in `collector-status.json` and `session-places-status.json` in the worker's
+state folder.

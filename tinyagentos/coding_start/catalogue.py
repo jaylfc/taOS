@@ -45,7 +45,7 @@ class Harness:
 
 
 _ALL = (
-    Harness("claude-code", "Claude Code", ("2.1.356",), ".local/share/claude/versions/{version}", (
+    Harness("claude-code", "Claude Code", ("2.1.356", "2.1.357"), ".local/share/claude/versions/{version}", (
         Mode("plan", "Plan", "Looks and plans, changes nothing", ("--permission-mode", "plan")),
         Mode("ask", "Ask", "Asks before each risky step", ("--permission-mode", "manual")),
         Mode("edits", "Accept edits", "Changes files, asks for the rest", ("--permission-mode", "acceptEdits")),

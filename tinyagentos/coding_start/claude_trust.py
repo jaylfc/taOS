@@ -1,6 +1,6 @@
 """Claude Code's own setting that says a folder is trusted.
 
-Measured with 2.1.356: the setting is ``projects[<folder>].hasTrustDialogAccepted``
+Measured with 2.1.356 and 2.1.357: the setting is ``projects[<folder>].hasTrustDialogAccepted``
 in ``~/.claude.json``. The folder is the real path, and inside a git project the
 top of that project. Its sessions take the folder ``.claude.json.lock`` as a
 lock, write a new file and rename it. A lock that is older than about ten

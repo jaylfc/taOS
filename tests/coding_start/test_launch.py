@@ -186,6 +186,19 @@ def test_becomes_the_tool_in_the_folder(place, home, tmp_path):
     assert done == {"trust": "computer"} and trusted(home) == set()  # no yes came with it: the question waits there
 
 
+@pytest.mark.parametrize("old_is_there", [True, False])
+def test_the_newest_tested_one_of_those_installed(place, home, tmp_path, old_is_there):
+    """The tool puts new versions beside the old one and removes the old one later."""
+    old = home / ".local/share/claude/versions" / VERSION
+    for version in ("2.1.357", "2.1.999"):
+        new = old.with_name(version)
+        new.write_text(old.read_text().replace('{"args"', f'{{"version": "{version}", "args"'))
+        new.chmod(0o755)
+    if not old_is_there:
+        old.unlink()
+    assert start(place, home, tmp_path)[0]["version"] == "2.1.357"
+
+
 def test_it_runs_under_the_name_of_the_tool(place, home, tmp_path):
     """Its file is only called 2.1.356, and tuiui goes by the name. A program that
     does not know our flags names itself when it says so."""
