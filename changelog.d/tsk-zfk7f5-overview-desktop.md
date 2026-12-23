@@ -12,10 +12,11 @@
 
 - The window engine's writer of `~/.config/taos/desktop.json` now keeps keys it does not own. Before, switching a workspace between desktop and tiling style rewrote the file with only its own keys and would have dropped the desktop view setting.
 - The KWin desktop profile starts `taos-overview-desktop` with the rest of the shell. It stays hidden and costs only a file watch while the desktop shows icons.
+- The native bundle build now stops if anything the desktop session starts is missing from the bundle, so an update cannot silently take the overview desktop (or another piece) away.
 
 ### Upgrade and rollback
 
-- No action needed: the desktop keeps showing icons until you switch. To go back to a build without the overview, remove `taos-overview-desktop` from `TAOS_SHELL_COMPONENTS` in the shell environment file; the `mode` key left in `desktop.json` is ignored by older builds.
+- No action needed: the desktop keeps showing icons until you switch. To go back to a build without the overview, remove `taos-overview-desktop` from `TAOS_SHELL_COMPONENTS` in the session profile `/opt/taos/kwin/shell.env` (an update writes it again); the `mode` key left in `desktop.json` is ignored by older builds.
 
 ### Known limitations
 

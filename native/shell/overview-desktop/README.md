@@ -81,7 +81,15 @@ The same summaries and rows are written (throttled, at most once a second) to
 * `test_ovd_cli`: the view round trip, widgets, the board before the first show, usage.
 * `ovd-qml-loads` (`ovdshot --check`): loads the board offscreen with fixture data and fails on any QML
   warning or a missing widget. `ovdshot --size WxH --theme id --variant dark|light --out file.png` renders it.
+* `tests/test_distro_native_bundle_components.py`: the installer, the bundle packer and
+  `native/ci/check-bundle-components.py` with stand-in binaries: a bundle without `taos-overview-desktop` fails.
+  The `native-bundle` CI job runs the same check on the real archive.
 * `common/test_desktopview`, `window/test_windowcore` (`modesWriteKeepsOtherKeys`): the shared file.
+
+## Install
+
+The KWin session profile (`/opt/taos/kwin/shell.env`) starts `taos-overview-desktop`; `native/install-desktop.sh`
+installs the binary into `/opt/taos/shell/bin` with a wrapper in `/usr/local/bin` when the shell build has it.
 
 ## Not done yet (phase 2)
 

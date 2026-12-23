@@ -61,7 +61,8 @@ FocusScope {
         visible: false
         layer.enabled: true
         width: frostBox.width; height: frostBox.height
-        Rectangle { x: card.bleed; y: card.bleed; width: card.width; height: card.height; radius: card.radius; color: "black" }
+        // The mask reads only the alpha, so any opaque colour does: the theme's ground at full strength.
+        Rectangle { x: card.bleed; y: card.bleed; width: card.width; height: card.height; radius: card.radius; color: Qt.rgba(Style.ground.r, Style.ground.g, Style.ground.b, 1) }
     }
     MultiEffect {
         x: -card.bleed; y: -card.bleed

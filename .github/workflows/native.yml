@@ -391,6 +391,8 @@ jobs:
           sh native/ci/build-native-bundle.sh --root "$stage" --out "$RUNNER_TEMP/bundle"
       - name: Every library the bundle needs is in it or required by the installer
         run: python3 native/ci/check-bundle-libs.py "$RUNNER_TEMP"/bundle/taos-native-*-amd64.tar.zst
+      - name: Every component the desktop session starts is in the bundle
+        run: python3 native/ci/check-bundle-components.py "$RUNNER_TEMP"/bundle/taos-native-*-amd64.tar.zst
       - name: Publish step, dry run (every source archive the bundle names must be here)
         run: PUBLISH_DRY_RUN=1 sh native/ci/publish-native-bundle.sh "$RUNNER_TEMP/bundle"
       - name: Build the session package (the desktop update installs it with the bundle)
