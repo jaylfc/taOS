@@ -193,7 +193,9 @@ void NotesEngine::createNote(const QString &title, const QString &body)
         return;
     setBusy(true);
     setActionError({});
-    const int gen = m_gen;
+    // Bump generation so an in-flight list refresh cannot overwrite this mutation's
+    // optimistic result; the late-answer guard below drops stale responses.
+    const int gen = ++m_gen;
     const QJsonObject payload{{u"title"_s, title}, {u"body"_s, body}};
     client()->http(u"POST"_s, u"/api/projects/%1/notes"_s.arg(enc(m_projectId)), {}, payload)
         ->then(this, [this, gen](const Taos::Result &r) {
@@ -233,7 +235,8 @@ void NotesEngine::deleteNote(const QString &noteId)
         return;
     setBusy(true);
     setActionError({});
-    const int gen = m_gen;
+    // Bump generation so an in-flight list refresh cannot resurrect the deleted row.
+    const int gen = ++m_gen;
     client()->http(u"DELETE"_s, u"/api/projects/%1/notes/%2"_s.arg(enc(m_projectId), enc(noteId)))
         ->then(this, [this, gen, noteId](const Taos::Result &r) {
             setBusy(false);

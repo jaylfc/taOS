@@ -262,10 +262,8 @@ private Q_SLOTS:
         QVERIFY(view);
         const QString rendered = view->property("text").toString();
         // raw HTML must appear as escaped text, not interpreted as tags
-        QVERIFY2(rendered.contains(u"&lt;b&gt;"_s) || rendered.contains(u"<b>bold</b>"_s),
-                 qPrintable(rendered));
-        QVERIFY2(!rendered.contains(u"<img"_s) || rendered.contains(u"&lt;img"_s),
-                 qPrintable(rendered));
+        QVERIFY2(rendered.contains(u"&lt;b&gt;"_s), qPrintable(rendered));
+        QVERIFY2(!rendered.contains(u"<img"_s), qPrintable(rendered));
         // the text content should be visible
         QVERIFY2(rendered.contains(u"bold"_s), qPrintable(rendered));
     }

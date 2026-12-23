@@ -8,7 +8,6 @@ import Taos.Apps 1.0
 ListView {
     id: root
     property string selectedId: ""
-    property string filterText: ""
     signal selected(string noteId)
 
     clip: true
