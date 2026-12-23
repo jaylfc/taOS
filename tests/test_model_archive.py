@@ -2,14 +2,12 @@
 from __future__ import annotations
 
 import json
-import shutil
 from pathlib import Path
 
 import pytest
 
 from tinyagentos.cluster.model_archive import (
     _archive_root,
-    _active_models_root,
     _worker_can_run,
     find_promotable,
     list_archived_models,

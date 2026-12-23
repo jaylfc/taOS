@@ -2,7 +2,6 @@
 import asyncio
 import errno
 import json
-import os
 
 import pytest
 
@@ -58,6 +57,36 @@ def test_two_concurrent_adopts_do_not_lose_one(tmp_path):
     names, ids = asyncio.run(run())
     assert "AlreadyAdopted" not in names, f"a concurrent adopt was refused: {names}"
     assert ids == ["x", "y"], f"one of the two adopts was lost: {ids}"
+
+
+def test_two_concurrent_adopts_of_the_same_area_keep_exactly_one(tmp_path):
+    """Two adopts of the SAME area at the same moment: one wins, the loser gets
+    a clean AlreadyAdopted, and exactly one row lands.
+
+    The round-2 hollow test adopted two DIFFERENT areas (x and y), so both
+    landed and it passed even without the write-lock fix. This one races the
+    SAME area_id: without the lock both could pass a pre-check and one row is
+    silently dropped; with it the loser is refused cleanly.
+    """
+    async def run():
+        store = StorageAreaStore(tmp_path / "areas.db")
+        await store.init()
+        kw = dict(area_id="same", name="n", mount_point="/m", fstype="ext4",
+                  encrypted=False, content=["models"])
+        try:
+            results = await asyncio.gather(
+                store.adopt(**kw), store.adopt(**kw), return_exceptions=True,
+            )
+            rows = await store.list()
+            return [type(r).__name__ for r in results], [r["id"] for r in rows]
+        finally:
+            await store.close()
+
+    names, ids = asyncio.run(run())
+    # Exactly one adopted, exactly one refused with a clean AlreadyAdopted.
+    assert names.count("dict") == 1, f"expected one adopt to win: {names}"
+    assert names.count("AlreadyAdopted") == 1, f"the loser must be refused cleanly: {names}"
+    assert ids == ["same"], f"exactly one row must land: {ids}"
 
 
 def _two_roots(machine, backend="rk-llama.cpp"):

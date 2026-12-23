@@ -722,6 +722,11 @@ async def _legacy_install(request: Request, body: dict, app_id: str | None, targ
     if registry is not None:
         version = body.get("version") or (getattr(manifest, "version", "") if manifest else "")
         registry.mark_installed(app_id, version)
+    # A model install clears the uninstall memory: the person asked for this
+    # model again, so automatic promotion may bring it back.
+    if manifest is not None and getattr(manifest, "type", "") == "model":
+        from tinyagentos.cluster.model_archive import _forget_uninstalled
+        _forget_uninstalled(app_id)
     # download / huggingface / ollama install models and assets, not running
     # apps -- they get no install_registry row (the model's own backend owns
     # "where it lives"). See #4132 follow-up.

@@ -264,7 +264,7 @@ class TestModelsDelete:
         resp = await models_client.delete("/api/models/test-model")
         assert resp.status_code == 200
         data = resp.json()
-        assert data["status"] == "deleted"
+        assert data["status"] == "not_found"
         assert data["deleted_files"] == []
 
     async def test_delete_using_model_id_surfaced_in_list(self, models_app, models_client):

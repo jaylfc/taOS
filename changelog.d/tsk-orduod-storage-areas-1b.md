@@ -8,3 +8,8 @@
 - connected: a link inside a home that points at another disk is resolved before the drive check, so it cannot carry data onto a drive nobody asked to write to.
 - StorageAreaStore.adopt takes the write lock up front (BEGIN IMMEDIATE), so two adopts at the same moment queue instead of one silently losing the row.
 - Uninstalling an mlx model now searches the older roots too, so a manifest installed before the home moved is found instead of answering success with 0 files deleted.
+- Deleting a model now searches every models root (the legacy folder, the shared layout root, every stored home and the installed service dir) and matches the model's own files exactly, so a web-app download in the chosen home is really removed instead of answering "deleted" while the file stays. A model whose id is a prefix of another's is no longer caught by the old `{model_id}*` glob. When nothing was deleted the answer is `not_found`, not `deleted`.
+- A worker rejoining the cluster announces only the archived models it really copied into the home; a model already there is not announced again on every join.
+- Uninstalling a model is remembered, so automatic promotion on a later worker join does not bring it back from the archive; installing it again clears that memory.
+- Two concurrent durable moves of the same target now queue behind a per-target lock and each stages under a unique name, so one mover can no longer delete the other's in-flight staging folder; a crash just before the final rename is cleaned up on the next run, and the drive is re-checked right before the rename.
+- A damaged storage-homes file no longer breaks reads either: the models listing and the model list fall back to the install default instead of a 500, while every writer still refuses.

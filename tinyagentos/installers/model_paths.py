@@ -66,10 +66,18 @@ def model_roots() -> list[Path]:
     READ sites use this (or ``resolve_backend_model_dir``) so models installed
     before the home moved still resolve; WRITE sites keep using
     ``models_root()`` / ``backend_model_dir()``.
+
+    Like ``models_root()``, a damaged storage-homes file must not stop reads:
+    the extra roots come from the stored file, so when it cannot be read the
+    listing falls back to the install default instead of raising.
     """
     from tinyagentos.storage import homes
 
-    roots = [models_root(), *homes.roots_for("models")]
+    try:
+        extra_roots = homes.roots_for("models")
+    except homes.HomesFileError:
+        extra_roots = []
+    roots = [models_root(), *extra_roots]
     seen: set[str] = set()
     return [r for r in roots if not (str(r) in seen or seen.add(str(r)))]
 

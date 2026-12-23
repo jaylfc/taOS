@@ -96,7 +96,6 @@ def test_a_copy_that_does_not_fit_is_refused_before_it_starts(dirs, monkeypatch)
     """A promotion that would not fit is refused with a plain reason, before any copy."""
     archive_dir, active_dir = dirs
     _write_manifest(archive_dir, "example-4b")
-    model = list_archived_models(archive_dir)[0]
 
     # The free space on the home drive is smaller than the model.
     monkeypatch.setattr(

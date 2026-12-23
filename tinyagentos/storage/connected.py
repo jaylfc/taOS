@@ -73,10 +73,17 @@ def require(*paths: Path | str) -> None:
 
 
 def mkdir_if_connected(path: Path) -> None:
-    """Start-up form of :func:`require`: create ``path``, or warn and leave it."""
+    """Start-up form of :func:`require`: create ``path``, or warn and leave it.
+
+    A damaged storage-homes file must not stop the controller from starting:
+    ``require`` reads the stored drives through ``homes``, which raises
+    ``HomesFileError`` when the file cannot be read. That is a read-time fault,
+    so it is warned about and skipped here (writes refuse separately via
+    ``homes.fault()``), exactly like a drive that is not connected.
+    """
     try:
         require(path)
-    except DriveNotConnected as exc:
+    except (DriveNotConnected, homes.HomesFileError) as exc:
         logger.warning("not creating %s: %s", path, exc)
         return
     path.mkdir(parents=True, exist_ok=True)

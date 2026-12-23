@@ -12,7 +12,7 @@ import subprocess
 from typing import Callable
 
 LSBLK_COLUMNS = (
-    "NAME,PATH,SIZE,FSTYPE,LABEL,UUID,PTUUID,MODEL,SERIAL,TRAN,ROTA,RM,RO,MOUNTPOINTS,TYPE"
+    "NAME,PATH,SIZE,FSTYPE,LABEL,UUID,PARTUUID,MODEL,SERIAL,TRAN,ROTA,RM,RO,MOUNTPOINTS,TYPE"
 )
 LSBLK_ARGV = ["lsblk", "--json", "-b", "-o", LSBLK_COLUMNS]
 
@@ -159,7 +159,7 @@ def _area(row: dict, ctx: dict, mounts: dict, system_disks: dict, statvfs: Calla
     shown = next((m for m in live if m["root"] == "/"), live[0] if live else None)
     mount_point = shown["mount_point"] if shown else (real[0] if real else None)
     read_only = row["ro_dev"] or bool(shown and shown["read_only"])
-    uuid, partuuid, serial = node.get("uuid"), node.get("ptuuid"), ctx.get("serial")
+    uuid, partuuid, serial = node.get("uuid"), node.get("partuuid"), ctx.get("serial")
     # The partition's own UUID (PARTUUID) is the stable identity; a serial alone is not
     # (two partitions on one disk share it, and a kernel name in the id changes after a
     # reboot), so a serial-only drive is listed but never adoptable. Never a kernel name

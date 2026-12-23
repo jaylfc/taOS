@@ -8,9 +8,6 @@ Written red first; not run on this host (CI runs them). See work/orduod-plan.md.
 from __future__ import annotations
 
 import os
-from pathlib import Path
-
-import pytest
 
 from tinyagentos.storage import durable_move
 

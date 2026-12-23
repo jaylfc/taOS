@@ -301,3 +301,47 @@ def test_non_admin_gets_403_on_every_storage_route(http, member, world):
     ]
     assert [c.status_code for c in calls] == [403, 403, 403, 403]
     assert all(c.json() == {"detail": "forbidden"} for c in calls)
+
+
+# (g) the controller STARTS with a damaged homes file already on disk ---------
+
+def test_the_real_app_starts_with_a_damaged_homes_file_already_present(world):
+    """A damaged storage-homes.json must not stop the controller from starting.
+
+    The damaged file is written BEFORE the app is created and booted, so the
+    start-up path (``mkdir_if_connected`` -> ``require`` -> ``drive_for`` ->
+    ``root_drives`` -> ``all_entries``) runs against it. The controller must
+    still boot, reads must keep answering (degrading to the install default,
+    never a bare 500), and writes must refuse rather than send data to the
+    silent system-disk fallback.
+    """
+    tmp = world["tmp"]
+    # The damaged file sits where homes_path() looks (TAOS_DATA_DIR=tmp).
+    broken = tmp / "storage-homes.json"
+    broken.write_text("{ this is not valid json")
+
+    # Boot the REAL app with the damaged file already on disk.
+    app = create_app(data_dir=tmp)
+    with TestClient(app, raise_server_exceptions=False) as http:
+        mgr = app.state.auth
+        if not mgr.is_configured():
+            mgr.setup_user("admin", "Admin", "", "adminpass")
+        token = mgr.create_session(user_id=mgr.find_user("admin")["id"], long_lived=True)
+        headers = _headers(app, token)
+
+        # Reads answer: the storage API reports the fault instead of 500ing.
+        r = http.get("/api/storage/content", headers=headers)
+        assert r.status_code == 503, r.text
+        assert "storage homes" in r.json()["detail"].lower()
+
+        # The models listing keeps answering (it degrades to the install
+        # default instead of raising through the damaged file).
+        r = http.get("/api/models")
+        assert r.status_code == 200, r.text
+
+        # set-home refuses to write over the damaged file (it cannot see the
+        # entries a write would clobber).
+        aid = world["ids"]["a"]
+        http.post(f"/api/storage/areas/{aid}/adopt", json={"name": "Data", "content": ["models"]}, headers=headers)
+        r = http.put("/api/storage/content/models", json={"area_id": aid}, headers=headers)
+        assert r.status_code == 500, r.text

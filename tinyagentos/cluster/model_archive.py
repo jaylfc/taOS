@@ -69,6 +69,47 @@ def _active_models_root() -> Path:
     return models_root()
 
 
+def _uninstalled_marker(archive_root: Path, model_id: str) -> Path:
+    """The marker file that remembers a person uninstalled this model.
+
+    Automatic promotion must not bring back a model a person removed: when the
+    model's uninstall route runs it writes this marker, and :func:`find_promotable`
+    skips any model carrying one. A later explicit install clears it.
+    """
+    return archive_root / ".uninstalled" / model_id
+
+
+def _remember_uninstalled(model_id: str, archive_root: Path | None = None) -> None:
+    """Record that ``model_id`` was uninstalled, so promotion leaves it alone.
+
+    Called from the model uninstall route. Best-effort: a marker that cannot be
+    written is logged, never fatal (the uninstall itself already succeeded).
+    """
+    if not model_id:
+        return
+    root = archive_root if archive_root is not None else _archive_root()
+    try:
+        from tinyagentos.atomic_io import atomic_write_text
+
+        marker = _uninstalled_marker(root, model_id)
+        marker.parent.mkdir(parents=True, exist_ok=True)
+        atomic_write_text(marker, "uninstalled\n")
+    except Exception:  # noqa: BLE001
+        logger.warning("model_archive: could not record the uninstall of %s", model_id,
+                       exc_info=True)
+
+
+def _forget_uninstalled(model_id: str, archive_root: Path | None = None) -> None:
+    """Clear the uninstall memory for ``model_id`` (a later install wants it)."""
+    if not model_id:
+        return
+    root = archive_root if archive_root is not None else _archive_root()
+    try:
+        _uninstalled_marker(root, model_id).unlink(missing_ok=True)
+    except OSError:
+        pass
+
+
 def list_archived_models(archive_dir: Path | None = None) -> list[dict]:
     """Scan the archive directory and return every archived model's manifest.
 
@@ -171,6 +212,18 @@ def _worker_can_run(worker_hardware: dict, requirements: dict) -> bool:
     return True
 
 
+def _is_uninstalled(model: dict, roots: list[Path]) -> bool:
+    """True when a person uninstalled this model (a marker exists in any root).
+
+    The marker is checked in every archive root, not only the one the manifest
+    came from: an uninstall recorded before the archive moved still counts.
+    """
+    model_id = model.get("model_id", "")
+    if not model_id:
+        return False
+    return any(_uninstalled_marker(r, model_id).exists() for r in roots)
+
+
 def find_promotable(
     worker_hardware: dict,
     worker_name: str,
@@ -180,9 +233,18 @@ def find_promotable(
 
     Each entry is the model manifest dict with an extra ``worker_name`` key.
     Does NOT move files — call :func:`promote_model` for each.
+
+    A model a person uninstalled is skipped: automatic promotion must not bring
+    back a model that was deliberately removed (the uninstall route records it
+    with :func:`_remember_uninstalled`).
     """
     promotable: list[dict] = []
+    roots = [archive_dir] if archive_dir else _archive_roots()
     for model in list_archived_models(archive_dir):
+        if _is_uninstalled(model, roots):
+            logger.info("model_archive: %s stays archived: it was uninstalled",
+                        model.get("model_id", "?"))
+            continue
         reqs = model.get("requirements") or {}
         if _worker_can_run(worker_hardware, reqs):
             model["worker_name"] = worker_name
@@ -210,7 +272,7 @@ def _free_bytes(path: Path) -> int:
     return st.f_frsize * st.f_bavail
 
 
-def promote_model(model: dict) -> bool:
+def promote_model(model: dict) -> str | bool:
     """Copy one archived model into the active models tree, KEEPING the archive copy.
 
     Automatic promotion copies; removing the archive copy happens only when a
@@ -220,7 +282,11 @@ def promote_model(model: dict) -> bool:
     Args:
         model: A manifest dict from :func:`list_archived_models`.
 
-    Returns True on success, False if the copy fails (model stays archived).
+    Returns ``"copied"`` when something was really copied into the home,
+    ``"present"`` when the model was already there (nothing copied), or ``False``
+    when the copy was refused or failed (model stays archived). The caller uses
+    the distinction to announce only models that were really copied: a worker
+    re-joining must not re-announce a model that is already in the home.
     Raises :class:`~tinyagentos.storage.connected.DriveNotConnected`, having
     changed nothing, when a drive it would write to or copy from is missing.
     """
@@ -283,7 +349,7 @@ def promote_model(model: dict) -> bool:
     if target_dir.exists():
         logger.info("model_archive: %s already in the home at %s; nothing to copy",
                     model_id, target_dir)
-        return True
+        return "present"
 
     # A copy that does not fit is refused with a plain reason BEFORE it starts.
     need = _tree_bytes(model_files_dir)
@@ -299,7 +365,7 @@ def promote_model(model: dict) -> bool:
     try:
         copy_into(model_files_dir, target_dir)
         logger.info("model_archive: copied %s -> %s (archive copy kept)", model_id, target_dir)
-        return True
+        return "copied"
     except (OSError, shutil.Error) as exc:
         logger.error("model_archive: failed to promote %s: %s", model_id, exc)
         return False
@@ -327,7 +393,7 @@ async def promote_compatible_models(
         model_id = model.get("model_id", "?")
         try:
             # The full copy runs off the event loop (a worker join must not block).
-            moved = await asyncio.to_thread(promote_model, model)
+            result = await asyncio.to_thread(promote_model, model)
         except connected.DriveNotConnected as exc:
             logger.warning("model_archive: %s stays archived: %s", model_id, exc)
             blocked.setdefault(str(exc), []).append(model_id)
@@ -340,7 +406,9 @@ async def promote_compatible_models(
             if refused is not None:
                 refused[model_id] = str(exc)
             continue
-        if moved:
+        if result == "copied":
+            # Announce ONLY models that were really copied: a worker re-joining
+            # must not re-announce a model already in the home ("present").
             promoted.append(model_id)
             if notifications:
                 try:
@@ -357,6 +425,9 @@ async def promote_compatible_models(
                         "model_archive: notification emit failed for promoted model '%s'",
                         model_id,
                     )
+        elif result == "present":
+            logger.info("model_archive: %s is already in the home; not re-announced",
+                        model_id)
     if not blocked:
         _notified_refusals.clear()
     if notifications:

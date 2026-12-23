@@ -234,8 +234,8 @@ def test_mlx_uninstall_finds_the_manifest_on_an_older_root(machine, monkeypatch)
     success and 0 files deleted while it still sits on an older root."""
     from tinyagentos.installers import mlx_installer as mlx
 
-    home = machine.set_home("models", A_ID, machine.mount_a,
-                            seed=machine.default_models)
+    machine.set_home("models", A_ID, machine.mount_a,
+                     seed=machine.default_models)
     older = machine.default_models / "mlx" / "fresh" / "fresh-1b"
     older.mkdir(parents=True)
     (older / "m.safetensors").write_text("x")
