@@ -10,6 +10,7 @@ from taos_update.config import UpdateError
 from test_running import pretend
 
 A, B = "a" * 40, "b" * 40
+ME = os.getuid()         # the pretend desktop user: the sign-in trial gives its proof folder to them
 SAID = "Back on the version you had before. Nobody was signed in, so it starts at the next sign-in."
 HEALTHY = apply.Hooks(health=lambda c: (True, ""), prove=lambda c, f: None, session=None, pace=lambda n: None, who={})
 
@@ -52,8 +53,11 @@ def desktop(cfg, monkeypatch):
     cfg.proc_dir.mkdir(exist_ok=True)
     monkeypatch.setattr(restart.restart, "__defaults__", (1, 0.05))
     monkeypatch.setattr(restart, "STEP", 0.01)
-    monkeypatch.setattr(os, "geteuid", lambda: 0)
     monkeypatch.delenv("PKEXEC_UID", raising=False)
+
+
+def as_root(monkeypatch):
+    monkeypatch.setattr(os, "geteuid", lambda: 0)     # only for cli.main, which refuses anyone else
 
 
 def is_back(cfg):
@@ -64,19 +68,20 @@ def is_back(cfg):
 
 
 # ---- B1: nobody signed in
-def test_go_back_over_ssh_with_nothing_running(cfg, server, desktop, capsys):
+def test_go_back_over_ssh_with_nothing_running(cfg, server, desktop, monkeypatch, capsys):
     updated(cfg, server)
+    as_root(monkeypatch)
     assert cli.main(["back"], cfg) == 0
     is_back(cfg)
     assert capsys.readouterr().out.strip().endswith(SAID)
     assert status.status(cfg)["progress"]["message"] == SAID
 
 
-@pytest.mark.parametrize("uid", [None, "1000"])
+@pytest.mark.parametrize("uid", [None, str(ME)])
 def test_go_back_with_only_one_shot_pieces_running(cfg, server, desktop, monkeypatch, uid):
     """Asked by the person (pkexec) or by root over ssh: a sign-in service alone is nothing to try the version with."""
     updated(cfg, server)
-    pretend(cfg, 1000, "taos-session", 30)
+    pretend(cfg, ME, "taos-session", 30)
     if uid:
         monkeypatch.setenv("PKEXEC_UID", uid)
     apply.back(cfg, cli.hooks(cfg))
@@ -97,6 +102,7 @@ def test_a_go_back_cut_half_way_is_finished_not_undone(cfg, server, desktop, mon
         with pytest.raises(Cut):
             apply.back(cfg, cli.hooks(cfg))
     apply.at = apply._at
+    as_root(monkeypatch)
     assert cli.main(["recover"], cfg) == 0
     is_back(cfg)
 
@@ -121,7 +127,7 @@ def supervisors(cfg, monkeypatch, dead=()):
 
 def run(cfg, *names):
     for number, name in enumerate(names, 11):
-        pretend(cfg, 1000, name, number, exe=f"{cfg.opt}/versions/{layout.current_id(cfg)}/shell/bin/{name}")
+        pretend(cfg, ME, name, number, exe=f"{cfg.opt}/versions/{layout.current_id(cfg)}/shell/bin/{name}")
 
 
 def test_go_back_does_not_wait_for_a_piece_the_earlier_version_lacks(cfg, server, desktop, monkeypatch):
