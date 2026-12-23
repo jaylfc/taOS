@@ -444,13 +444,14 @@ Every first-party app draws from the same parts, so a fix here reaches all of th
   (points at most 4 px apart, so a loss of 4 x 4 px, or one 4 px long at an edge, cannot slip through).
   A part is lost when the control does not reach it, when a clip or the window edge leaves less than 44 px
   and no scrolling brings it in, or when a press there goes to another pressable. A smaller pressable
-  inside the control's own box is not another one, and a control wholly under a sheet or scrim is not
-  part of the page. A disabled neighbour takes nothing; the walk names what it would take. A disabled control takes no press and is not measured;
+  inside the control's own box is not another one, as far as its own 44 px go and only while those do
+  not take nine tenths of the control; a control wholly under a sheet or scrim is not part of the page. A disabled neighbour takes nothing; the walk names what it would take. A disabled control takes no press and is not measured;
   like one off screen or behind a layer it is printed by name. A state with a list, a row or a button
   that only shows after an action (typing, joining a network, opening a list) needs its own page in
   the test. `TOUCH_SHOTS=<folder>` saves a picture of each page.
   Delegates a `ListView` has put away for reuse are left out: Qt culls them, so no press reaches one
-  (`tst_touch_kit` holds that with a real touch).
+  (`tst_touch_kit` holds that with a real touch). The same test holds with a real touch that a scroll bar takes the
+  end of a row also while it is not drawn, on a list that fits as well.
 * **Empty and error states** are `EmptyState`; it centres in whatever width its
   layout gives it.
 

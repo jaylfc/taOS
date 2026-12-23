@@ -6,9 +6,10 @@
 //   small    lost: contains() says no there
 //   clipped  lost: a clip:true ancestor (or the window edge) cuts it off and no scrolling brings it into view
 //   covered  lost: a press there goes to another pressable
-// Not lost: a press that goes to something inside the item (a child, or a smaller pressable whose drawn box lies
-// inside the item's: the x at the end of a row, with that control's own reach). An item that a sheet or scrim covers
-// completely is not part of the page.
+// Not lost: a press that goes to something inside the item (a part of it, or a smaller pressable whose drawn box lies
+// inside the item's: the x at the end of a row, within that control's own 44 px and no further, and not where that
+// control or its 44 px is nine tenths of the item). An item that a sheet or scrim covers completely is not part of
+// the page. Each connected patch of lost points is named on its own.
 //
 // Only what is in view counts: a point cut off by a clip or the window edge is lost only where that leaves less than
 // minHit of the target in that direction and no scrolling brings the point in.
@@ -22,6 +23,7 @@
 // walk's output (TOUCHOFF ... would lose to a disabled control): it would take that part once enabled.
 #include <QDir>
 #include <QGuiApplication>
+#include <QHash>
 #include <QPainter>
 #include <QPointer>
 #include <QQmlComponent>
@@ -299,6 +301,16 @@ struct Walker {
         return x.width() * x.height() >= 0.9 * o.width() * o.height();
     }
 
+    /// True when the taker is a child of t that collect() counts as t itself, not as a target of its own.
+    static bool isPartOf(const QQuickItem *t, const QQuickItem *taker)
+    {
+        const QQuickItem *q = taker;
+        for (; q && q != t; q = q->parentItem())
+            if (!pressableKind(q).isEmpty() && !isOwnPart(q, t))
+                return false;
+        return q == t;
+    }
+
     static bool isAncestor(const QQuickItem *a, const QQuickItem *of)
     {
         for (const QQuickItem *p = of->parentItem(); p; p = p->parentItem())
@@ -451,15 +463,17 @@ struct Walker {
         return nullptr;
     }
 
-    /// True when the taker is, or is part of, a smaller pressable whose drawn box lies inside t's. One that covers t
-    /// (nine tenths of it, as in isOwnPart) is not inside it.
-    static bool isInside(const QQuickItem *t, const QQuickItem *taker)
+    /// True when the taker is, or is part of, a smaller pressable whose drawn box lies inside t's, and p is within
+    /// that control's own 44 px. One that covers t (nine tenths of it, as in isOwnPart), drawn or with its 44 px, is
+    /// not inside it, and a reach past the 44 px is excused no more than a neighbour's.
+    bool isInside(const QQuickItem *t, const QQuickItem *taker, const QPointF &p) const
     {
         const QRectF box = sceneRect(t);
+        const auto most = [&box](const QRectF &r) { return r.width() * r.height() >= 0.9 * box.width() * box.height(); };
         for (const QQuickItem *q = taker; q && q != t && !isAncestor(q, t); q = q->parentItem()) {
-            const QRectF r = sceneRect(q);
-            if (takesPress(q) && box.adjusted(-0.5, -0.5, 0.5, 0.5).contains(r)
-                && r.width() * r.height() < 0.9 * box.width() * box.height())
+            const QRectF r = sceneRect(q), own = targetOf(q);
+            if (takesPress(q) && box.adjusted(-0.5, -0.5, 0.5, 0.5).contains(r) && !most(r) && !most(own & box)
+                && own.adjusted(-0.5, -0.5, 0.5, 0.5).contains(p))
                 return true;
         }
         return false;
@@ -524,7 +538,7 @@ struct Walker {
             return {QStringLiteral("clipped"), clip};
         }
         const QQuickItem *taker = takerAt(hits, p);
-        if (taker && (taker == t || isAncestor(t, taker) || isInside(t, taker)))
+        if (taker && (isPartOf(t, taker) || isInside(t, taker, p)))
             return {};
         if (!containsScene(t, p))
             return {QStringLiteral("small"), taker};
@@ -545,6 +559,35 @@ struct Walker {
         for (const qreal x : xs)
             for (const qreal y : ys)
                 out << QPointF(x, y);
+        return out;
+    }
+
+    /// The points in patches that touch: two strips lost to one neighbour are named one by one. Points are at most
+    /// 1 px apart here, so neighbours round to the same or the next pixel.
+    static QList<QList<QPointF>> connected(const QList<QPointF> &at, const QPointF &origin)
+    {
+        QHash<QPair<int, int>, QList<QPointF>> cells;
+        for (const QPointF &p : at)
+            cells[{qRound(p.x() - origin.x()), qRound(p.y() - origin.y())}] << p;
+        QList<QList<QPointF>> out;
+        for (const QPointF &first : at) {
+            QList<QPair<int, int>> open{{qRound(first.x() - origin.x()), qRound(first.y() - origin.y())}};
+            if (!cells.contains(open.first()))
+                continue;
+            QList<QPointF> patch = cells.take(open.first());
+            while (!open.isEmpty()) {
+                const auto c = open.takeLast();
+                for (int dx = -1; dx <= 1; ++dx)
+                    for (int dy = -1; dy <= 1; ++dy) {
+                        const QPair<int, int> n{c.first + dx, c.second + dy};
+                        if (!cells.contains(n))
+                            continue;
+                        patch << cells.take(n);
+                        open << n;
+                    }
+            }
+            out << patch;
+        }
         return out;
     }
 
@@ -611,8 +654,8 @@ struct Walker {
             if (!anyDisabled || !windowRect().contains(p) || clipAt(t, p))
                 continue;
             const QQuickItem *would = takerAt(hits, p, true);
-            if (would && would != takerAt(hits, p) && would != t && !isAncestor(t, would) && !isAncestor(would, t)
-                && !isInside(t, would) && !latent.contains(would))
+            if (would && would != takerAt(hits, p) && !isPartOf(t, would) && !isAncestor(would, t)
+                && !isInside(t, would, p) && !latent.contains(would))
                 latent << would;
         }
         for (const QQuickItem *would : std::as_const(latent))
@@ -639,6 +682,12 @@ struct Walker {
                 part = parts.insert(parts.end(), Part{loss.group, loss.who, {}});
             part->at << p;
         }
+
+        QList<Part> patches;
+        for (const Part &part : std::as_const(parts))
+            for (const QList<QPointF> &at : connected(part.at, target.topLeft()))
+                patches << Part{part.group, part.who, at};
+        parts = patches;
 
         Row r;
         QStringList by;

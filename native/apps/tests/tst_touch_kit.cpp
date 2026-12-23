@@ -482,6 +482,92 @@ private Q_SLOTS:
         QCOMPARE(r.phone.rows.size(), 1);
     }
 
+    // "Inside" excuses the 44 px of the inner control and no more: a reach that takes its whole parent is a loss.
+    void aReachThatSwallowsItsParentIsListed_data()
+    {
+        QTest::addColumn<QString>("body");
+        QTest::newRow("a mask far past 44 px")
+            << u"MouseArea { objectName: \"mine\"; x: 100; y: 300; width: 300; height: 100\n"
+               "MouseArea { x: 135; y: 35; width: 30; height: 30\n"
+               "containmentMask: QtObject { function contains(p: point) : bool { return p.x > -200 && p.x < 230 && p.y > -100 && p.y < 130 } } } }"_s;
+        QTest::newRow("44 px that is the whole parent")
+            << u"MouseArea { objectName: \"mine\"; x: 100; y: 300; width: 44; height: 44\n"
+               "MouseArea { x: 14; y: 14; width: 16; height: 16; TouchTarget {} } }"_s;
+    }
+    void aReachThatSwallowsItsParentIsListed()
+    {
+        QFETCH(QString, body);
+        KitProbe k;
+        std::unique_ptr<QObject> root = k.make(u"import Taos.Style 1.0\nWindow { width: 540; height: 1200; color: \"white\"\n%1\n}"_s.arg(body));
+        auto *w = qobject_cast<QQuickWindow *>(root.get());
+        QVERIFY(w);
+        w->show();
+        QVERIFY(QTest::qWaitForWindowExposed(w));
+        const touch::Result r = touch::walk(w, u"(kit)"_s, u"swallowed"_s);
+        QVERIFY2(r.error.isEmpty(), qPrintable(r.error));
+        QCOMPARE(r.phone.pressables, 2);
+        const touch::Row *row = rowFor(r.phone.rows, u"mine"_s);
+        QVERIFY2(row, "not listed");
+        QCOMPARE(row->group, u"covered"_s);
+    }
+
+    // A scroll bar takes a touch at the end of a row also while it is not drawn, on a list that fits as well. The
+    // finger and the walk have to agree. A bar that is not interactive takes nothing (QQuickScrollBar clears the
+    // accepted buttons and touch events), and there is no bar in the last row.
+    void aFingerAtTheEdgeUnderAScrollBarThatIsNotShown_data()
+    {
+        QTest::addColumn<QString>("list");
+        QTest::addColumn<bool>("reaches");
+        QTest::newRow("a list that scrolls") << u"contentHeight: 4000; C.ScrollBar.vertical: C.ScrollBar { objectName: \"bar\" }"_s << false;
+        QTest::newRow("a list that fits") << u"contentHeight: 800; C.ScrollBar.vertical: C.ScrollBar { objectName: \"bar\"; policy: C.ScrollBar.AsNeeded }"_s << false;
+        QTest::newRow("a bar that is not interactive") << u"contentHeight: 4000; C.ScrollBar.vertical: C.ScrollBar { objectName: \"bar\"; interactive: false }"_s << true;
+        QTest::newRow("no bar") << u"contentHeight: 4000"_s << true;
+    }
+    void aFingerAtTheEdgeUnderAScrollBarThatIsNotShown()
+    {
+        QFETCH(QString, list);
+        QFETCH(bool, reaches);
+        KitProbe k;
+        std::unique_ptr<QObject> root = k.make(u"import QtQuick.Controls.Basic as C\nWindow { width: 540; height: 1200; color: \"white\"\n"
+                                               "Flickable { width: 540; height: 1200; boundsBehavior: Flickable.StopAtBounds; %1\n"
+                                               "MouseArea { objectName: \"row\"; y: 100; width: 540; height: 60; property int n: 0; onClicked: n++ } } }"_s.arg(list));
+        auto *w = qobject_cast<QQuickWindow *>(root.get());
+        QVERIFY(w);
+        w->show();
+        QVERIFY(QTest::qWaitForWindowExposed(w));
+        QTest::qWait(100);
+        auto *row = itemNamed(w->contentItem(), u"row"_s);
+        QVERIFY(row);
+        if (QQuickItem *bar = itemNamed(w->contentItem(), u"bar"_s)) {
+            QVERIFY2(!bar->property("active").toBool(), "the bar is shown");
+            auto *handle = bar->property("contentItem").value<QQuickItem *>();
+            QVERIFY(handle);
+            QCOMPARE(handle->opacity(), 0.0);
+        }
+        finger(w, QPoint(270, 130));
+        QCOMPARE(row->property("n").toInt(), 1);   // the finger arrives at all
+        QTest::qWait(500);                         // not a double tap
+        finger(w, QPoint(537, 130));
+        QCOMPARE(row->property("n").toInt(), reaches ? 2 : 1);
+        const touch::Result r = touch::walk(w, u"(kit)"_s, u"scroll-bar"_s);
+        QVERIFY2(r.error.isEmpty(), qPrintable(r.error));
+        QCOMPARE(rowFor(r.phone.rows, u"row"_s) == nullptr, reaches);
+    }
+
+    // Two strips lost to the same neighbour are two losses: one box round both would name neither.
+    void twoStripsLostToOneNeighbourAreNamedApart()
+    {
+        KitProbe k;
+        auto w = k.window(540, 1200,
+                          u"MouseArea { x: 50; y: 250; width: 400; height: 130 }\n"
+                          "MouseArea { objectName: \"mine\"; x: 100; y: 300; width: 300; height: 30 }"_s);
+        QVERIFY(w);
+        const touch::Result r = touch::walk(w.get(), u"(kit)"_s, u"two-strips"_s);
+        const touch::Row *row = rowFor(r.phone.rows, u"mine"_s);
+        QVERIFY2(row, "not listed");
+        QVERIFY2(row->by.contains(u"top 7 px"_s) && row->by.contains(u"bottom 7 px"_s), qPrintable(row->by));
+    }
+
     // What is not a loss: a small control inside a big one, with its own reach; and targets that only touch.
     void whatIsNotALoss_data()
     {
