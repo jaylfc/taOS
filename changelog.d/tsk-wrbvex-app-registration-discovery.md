@@ -1,0 +1,2 @@
+### Added
+- Native app registration is now discovered from app folders and desktop files: the apps build adds every direct app subdirectory that provides a CMake file (sorted, with common first and tests last, keeping the separately built activity and settings projects excluded), the installer derives app binaries and ids from `native/apps/desktop/my.taos.*.desktop`, and CI runs each app screenshot script it finds (with the projects quick matrix). A short `native/apps/README.md` documents how to add an app.
