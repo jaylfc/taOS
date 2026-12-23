@@ -121,6 +121,30 @@ private Q_SLOTS:
         TOUCH_PAGE(m_win, "decisions", u"questions-answered"_s);
     }
 
+    // "Other" picked on every question card: its answer box is in view, and typed into, so Submit is on
+    void decisions_other_answer()
+    {
+        m_fake->config({{u"seed"_s, true}, {u"requests"_s, false}});
+        open(u"decisions"_s);
+        QVERIFY(waitFor([&] { return m_win->property("pendingLoaded").toBool() && m_win->property("pendingCount").toInt() > 0; }));
+        QTest::qWait(400);
+        const auto others = findItems(m_win->contentItem(), [](QQuickItem *i) {
+            return isType(i, "OptionRow") && i->isVisible() && i->property("label").toString() == u"Other"_s;
+        });
+        QVERIFY(!others.isEmpty());
+        for (QQuickItem *other : others)
+            QVERIFY(QMetaObject::invokeMethod(other, "toggled"));
+        QTest::qWait(400);
+        const auto boxes = findItems(m_win->contentItem(), [](QQuickItem *i) {
+            return i->isVisible() && i->inherits("QQuickTextArea") && i->property("placeholderText").toString() == u"Type your answer..."_s;
+        });
+        QVERIFY2(!boxes.isEmpty(), "no Other answer box opened");
+        for (QQuickItem *box : boxes)
+            box->setProperty("text", u"Something else"_s);
+        QTest::qWait(400);
+        TOUCH_PAGE(m_win, "decisions", u"questions-other"_s);
+    }
+
     // Off a phone (no TAOS_PHONE_CHROME) these two open narrower than 720 on the desktop, and look there as they
     // did before the touch fix: the reach is invisible, the room it needs is the phone's. The numbers are those of
     // the items before the fix; none depends on a font.

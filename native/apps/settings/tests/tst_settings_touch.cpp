@@ -229,6 +229,32 @@ private Q_SLOTS:
         QTest::qWait(200);
         TOUCH_PAGE(win, "settings", u"plugin-rename"_s);
     }
+    // a web app's row in Settings > Apps, opened and then renaming; a stand-in for the overview is enough to draw it
+    void web_app_row_data()
+    {
+        QTest::addColumn<bool>("renaming");
+        QTest::newRow("web-app-open") << false;
+        QTest::newRow("web-app-rename") << true;
+    }
+    void web_app_row()
+    {
+        QFETCH(bool, renaming);
+        QQmlComponent c(m_engine.get());
+        c.setData(u"import QtQuick\nimport \".\"\nWindow { width: 540; height: 1200; visible: true\n"
+                  "  QtObject { id: fake; property int revision: 1; function webapps() { return { isBusy: function(id) { return false } } } }\n"
+                  "  Group { x: 16; y: 100; width: 508; heading: \"Web apps\"\n"
+                  "    WebAppRow { overview: fake; open: true; renaming: %1\n"
+                  "                inst: ({id: \"a\", name: \"Video\", host: \"example.org\", sizeText: \"2 MB\", lastUsedText: \"today\", app_id: \"web.a\", letter: \"V\"}) }\n"
+                  "    WebAppRow { overview: fake; inst: ({id: \"b\", name: \"Mail\", host: \"example.net\", sizeText: \"1 MB\", lastUsedText: \"today\", letter: \"M\"}) }\n"
+                  "  } }\n"_s.arg(renaming ? u"true"_s : u"false"_s).toUtf8(),
+                  QUrl(u"qrc:/my.taos.settings/probe.qml"_s));
+        std::unique_ptr<QObject> o(c.create());
+        auto *win = qobject_cast<QQuickWindow *>(o.get());
+        QVERIFY2(win, qPrintable(c.errorString()));
+        QVERIFY(QTest::qWaitForWindowExposed(win));
+        QTest::qWait(400);
+        TOUCH_PAGE(win, "settings", QString::fromLatin1(QTest::currentDataTag()));
+    }
     // Switch is off until an address is typed
     void controller_typed()
     {
