@@ -74,19 +74,27 @@ def left_over(run: dict) -> bool:
     return scope is not None and _populated(scope)
 
 
-def person_scopes() -> dict[str, str]:
+def person_scopes() -> tuple[dict[str, str], bool]:
     """The cgroups of sessions in which something runs, by the id of the session.
-    No session can take its own away, whatever it does to the notes."""
+    No session can take its own away, whatever it does to the notes. And whether we
+    could look everywhere: a slice that cannot be read hides none of the others."""
     top = _CGROUPS / f"user.slice/user-{os.getuid()}.slice/user@{os.getuid()}.service"
     if not top.is_dir():
-        return {}
-    found = {}
-    for folder in (top, *(f for f in top.iterdir() if f.name.endswith(".slice"))):
-        for scope in folder.iterdir():
+        return {}, True
+    found, sure, folders = {}, True, [top]
+    for folder in folders:
+        try:
+            inside = list(folder.iterdir())
+        except OSError:
+            sure = False
+            continue
+        if folder is top:
+            folders += [f for f in inside if f.name.endswith(".slice")]
+        for scope in inside:
             name = _SCOPE.fullmatch(scope.name)
             if name and _populated(scope):
                 found[name[1]] = f"/{scope.relative_to(_CGROUPS)}"
-    return found
+    return found, sure
 
 
 def terminal_times(run: dict) -> tuple[float, float] | None:

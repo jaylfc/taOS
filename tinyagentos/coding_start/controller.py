@@ -101,7 +101,7 @@ def post(line: Line, address: tuple[str, int], path: str, body: dict, timeout: f
     """One request on a connection of its own. No redirect is followed, no proxy asked."""
     connection = http.client.HTTPSConnection(*address, timeout=timeout, context=pinned_context(line.fingerprint))
     try:
-        connection.request("POST", path, body=json.dumps(body).encode(), headers={
+        connection.request("POST", path, body=json.dumps(body, ensure_ascii=False).encode(), headers={
             "Authorization": f"Bearer {line.credential}", "Content-Type": "application/json", "Connection": "close"})
         answer = connection.getresponse()
         raw = answer.read(_MAX_ANSWER + 1)

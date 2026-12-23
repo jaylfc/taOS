@@ -39,6 +39,7 @@ ANSWER_S = 15.0
 LOOK_S = 5.0  # so often the credential file is looked at while waiting
 LONGEST_S = 60.0
 REFUSED_S = 600.0
+LOCK_S = 10.0  # so long another program is waited for
 MISSES = 3  # and so often without a usable file: it may just be being replaced
 UNUSED_EVERY_S = 60.0
 _MOST_ANSWERS = 200
@@ -73,7 +74,9 @@ class Loop:
     def __init__(self, state: Path, *, service_for: Callable[[str, str], Service], read_line: Callable[[], Line],
                  post: Callable[[Line, str, dict, float], tuple[int, dict | None]]):
         self._state = state
-        self._service_for, self._read_line, self._post = service_for, read_line, post
+        self._make, self._read_line, self._post = service_for, read_line, post
+        self._lock, self._is_alone = None, False
+        self._not_noted = False  # the pair is in use, but what ran before may not all have ended
         self._line: Line | None = None
         self._service: Service | None = None
         self._pair: dict | None = None  # whom the service is for; None: only to end what is found
@@ -96,6 +99,36 @@ class Loop:
             self._said = text
             if text:
                 logger.warning("%s", text)
+
+    # -- alone or not ----------------------------------------------------------
+
+    def _service_for(self, place: str, owner: str) -> Service:
+        service = self._make(place, owner)
+        service.alone = lambda: self._is_alone
+        return service
+
+    def _try_lock(self) -> bool:
+        """Only the program that took a start in knows that it is on its way. Any
+        session of this person can hold the lock, so nothing waits for it: without
+        it we say "unknown" where another program may know more. It goes with the
+        process that holds it."""
+        if self._is_alone:
+            return True
+        try:
+            if self._lock is None:
+                self._state.mkdir(mode=0o700, parents=True, exist_ok=True)  # the very first start
+                self._lock = os.fdopen(os.open(self._state / "running", os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC, 0o600), "rb")
+            fcntl.flock(self._lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            self._is_alone = True
+        except OSError:
+            pass
+        return self._is_alone
+
+    def let_go(self) -> None:
+        self._is_alone = False
+        if self._lock is not None:
+            self._lock.close()
+            self._lock = None
 
     # -- what is kept ----------------------------------------------------------
 
@@ -138,17 +171,23 @@ class Loop:
         except (OSError, ValueError):
             before = None
         if before != pair or self._pair is not None:
+            sure = True
             for old in (self._service, service):  # the old one may have a start on its way
                 if old is None:
                     continue
-                ran = old.end_everything()
-                if ran is None:
+                ran, how = old.end_everything()
+                self._note_ended(ran, "other-owner")
+                if how == "still-running":
                     self._trouble("sessions of another place or owner cannot be ended yet")
                     return False
-                self._note_ended(ran, "other-owner")
-            # If it cannot be written we go on: ending has to work. Started again
+                sure = sure and how == "ended"
+            # If it is not written we go on: ending has to work. Started again
             # without it, everything is ended once more.
-            _keep(note, pair)
+            self._not_noted = not sure
+            if sure:
+                _keep(note, pair)
+            else:
+                logger.warning("it is not certain that every session of another place or owner ended")
         with self._guard:
             self._answers.clear()
             self._service, self._pair, self._line = service, pair, line
@@ -158,6 +197,7 @@ class Loop:
 
     def turn(self) -> float:
         """Look at the file, ask once. How long to wait before the next turn."""
+        self._try_lock()
         try:
             line = self._read_line()
         except (FileNotFoundError, NotUsable) as exc:
@@ -172,6 +212,9 @@ class Loop:
             if not self._take_up(line):
                 return LOOK_S
             self._back_off = 1.0
+        # Only here are starts taken in, so none can come while we look.
+        if self._not_noted and self._service.nothing_left():
+            self._not_noted = not _keep(self._state / "pair.json", self._pair)
         with self._guard:
             ended = dict(self._ended)
         body = {"running": [r["id"] for r in self._service.runs()][:500], "version": VERSION,
@@ -188,8 +231,7 @@ class Loop:
             self._trouble("")
             self._told(ended)
             if status == 200:
-                self._take(got)
-                return 0.0
+                return 0.0 if self._take(got) else 1.0
             return 0.0 if _now() - began > 1 else 1.0  # it is there to wait, not to be asked in a circle
         if status == 401 and got == {"error": "place_dropped"}:
             self._trouble("the controller has dropped this place")
@@ -215,18 +257,20 @@ class Loop:
         self._note_ended(ended, "refused")
         return all_of_them
 
-    def _take(self, got: dict) -> None:
+    def _take(self, got: dict) -> bool:
+        """True if there was an order that is good."""
         body, signature = got.get("order"), got.get("signature")
         if not isinstance(body, str) or not isinstance(signature, str):
             logger.warning("an answer without an order")
-            return
+            return False
         try:
             order = self._service.take(body, signature)
         except NotAccepted as exc:
             logger.warning("an order is not carried out: %s", exc)
             self._answer_refused(body, exc)
-            return
+            return False
         (self._ends if order["kind"] in ("end", "end-all") else self._others).put((self._service, order))
+        return True
 
     def _answer_refused(self, body: str, why: NotAccepted) -> None:
         try:
@@ -279,7 +323,9 @@ class Loop:
                 status, _ = self._post(line, ANSWER, {"id": order_id, "answer": got}, ANSWER_S)
             except (NoAnswer, NotUsable):
                 return False
-            if status not in (200, 404):  # 404: no such order there, no use to go on
+            if status == 400:
+                logger.warning("the controller does not take the answer to %s", order_id)
+            if status not in (200, 400, 404):  # 404: no such order there; both will not change
                 return False
             with self._guard:
                 self._answers.pop(order_id, None)
@@ -306,6 +352,7 @@ class Loop:
 
     def _answers_step(self) -> None:
         self._to_send.wait(LOOK_S)
+        self._to_send.clear()  # before looking, so that nothing new is missed
         with self._guard:
             if not self._answers:
                 return
@@ -326,30 +373,17 @@ class Loop:
                 if self._line is not None and seconds > LOOK_S:
                     return  # it went away: that counts from now on
 
-    def _alone(self) -> int | None:
-        """Wait until no other program serves this place: only the one that took a
-        start in knows that it is on its way. The lock goes with the process."""
-        try:
-            fd = os.open(self._state / "running", os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC, 0o600)
-        except OSError as exc:  # ending must work all the same
-            logger.error("cannot see whether another one runs: %s", exc)
-            return None
-        while not self.stop.is_set():
-            try:
-                fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
-                break
-            except OSError:
-                self._trouble("another program serves this place, waiting for its end")
-                self.stop.wait(1.0)
-        return fd
-
     def run(self) -> None:
-        lock = self._alone()
+        until = _now() + LOCK_S
+        while not self._try_lock() and not self.stop.is_set():
+            if _now() >= until:
+                logger.warning("another program may serve this place too; going on, but saying \"unknown\" where it may know more")
+                break
+            self.stop.wait(0.5)
         try:
             self._serve()
         finally:
-            if lock is not None:
-                os.close(lock)
+            self.let_go()
 
     def _serve(self) -> None:
         self._for_ever("ending", self._ends_step)

@@ -5,7 +5,6 @@ from __future__ import annotations
 import json
 import os
 import subprocess
-import threading
 import time
 
 import pytest
@@ -85,7 +84,7 @@ def test_notes_that_cannot_be_listed_are_not_no_sessions(world, trouble):  # noq
         runs.write_text("")
     elif trouble == "closed":
         runs.mkdir(0)
-    service = again(world, scopes=dict)
+    service = again(world, scopes=lambda: ({}, True))
     if trouble == "gone":
         runs.rmdir()
     assert service.do(order("end", run=o["id"])) == {"result": "unknown"}
@@ -162,7 +161,7 @@ def test_what_a_session_left_running_is_not_forgotten(world):  # noqa: F811
     time.sleep(2)
     old = time.time() - 2 * 86400
     os.utime(world.t / "state/runs" / o["id"], (old, old))
-    for service in (world, again(world, scopes=dict)):
+    for service in (world, again(world, scopes=lambda: ({}, True))):
         assert [r["id"] for r in service.runs()] == [o["id"]]
         assert (world.t / "state/runs" / o["id"]).exists()
     assert world.do(order("end-all")) == {"result": "ended", "count": 1}
@@ -196,18 +195,5 @@ def test_end_all_counts_even_when_the_book_is_broken(world):  # noqa: F811
 
 
 def test_only_scopes_of_sessions_are_found():
-    for run_id, path in person_scopes().items():
+    for run_id, path in person_scopes()[0].items():
         assert len(run_id) == 32 and path.endswith(f"/taos-session-{run_id}.scope")
-
-
-@pytest.mark.parametrize("wakes", [True, False])
-def test_a_tuiui_that_nobody_has_opened_is_woken(world, monkeypatch, wakes):  # noqa: F811
-    from tinyagentos.coding_start import service
-    monkeypatch.setattr(service, "_WAKE_S", 1.5)
-    (world.t / "how").write_text("asleep")
-    asked = []
-    world._wake = lambda tuiui, home: (asked.append((tuiui, home)), wakes and threading.Timer(0.5, (world.t / "awake").touch).start())
-    got = world.do(start())
-    assert asked == [(world._tuiui, world._place.home)]
-    assert (got["result"], len(world.runs())) == (("at-computer", 1) if wakes else ("failed", 0))
-    assert not list((world.t / "state/pending").iterdir())

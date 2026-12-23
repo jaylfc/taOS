@@ -383,15 +383,17 @@ outlive it, and needs openssl 3 and tuiui. It reads:
 - When the place or owner in the file is another one, or it cannot tell under
   whom its sessions were started, it ends all of them before it asks for orders.
 - When tuiui's server does not run, it runs `tuiui start` in the person's own
-  systemd, which also opens their saved seats.
-- Only one runs at a time for a person; a second one waits for its end.
+  systemd. That would also open their saved seats, so with an enabled seat it
+  does not, and the start fails with a reason.
+- Only one is meant to run at a time for a person. One that finds another waits
+  ten seconds, then goes on, and answers "unknown" where the other may know more.
 - Restarting the person's own systemd (`user@UID.service`) ends the sessions and
   tuiui's server. The program goes on and reports that they are gone.
 
 A session runs as the same person and can change the credential file, or stop
-the program. That gains it no start, but it can keep an End from arriving. Then
-the page goes on saying that the end is not confirmed, and stopping the container
-is the sure way.
+the program, or read the credential and answer in its place. That gains it no
+start, but it can keep an End from arriving or say "ended" when it did not. What
+the page shows then is not certain. Stopping the container is the sure way.
 
 ## The root step on a paired worker
 

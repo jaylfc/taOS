@@ -28,7 +28,8 @@ def server(tmp_path):
 
     class Handler(BaseHTTPRequestHandler):
         def do_POST(self):
-            body = self.rfile.read(int(self.headers["Content-Length"]))
+            web.length = int(self.headers["Content-Length"])
+            body = self.rfile.read(web.length)
             web.got.append((self.path, self.headers["Authorization"], json.loads(body)))
             status, raw = web.says
             self.send_response(status)
@@ -60,6 +61,14 @@ def ask(server, pin=None, timeout=5.0):
 def test_a_request(server):
     assert ask(server) == (200, {"a": 1})
     assert server.got == [("/x", f"Bearer {GOOD[0]}", {"running": []})]
+
+
+def test_long_names_fit(server):
+    """200 of them have to stay below what the route takes."""
+    body = {"folders": ["ü" * 127] * 200}
+    line = Line(GOOD[0], server.pin, server.server_port, "p", "u")
+    assert post(line, ("127.0.0.1", server.server_port), "/x", body, 5.0)[0] == 200
+    assert server.got[-1][2] == body and server.length < 64 * 1024
 
 
 @pytest.mark.parametrize("says, want", [

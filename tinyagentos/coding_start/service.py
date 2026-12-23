@@ -17,8 +17,10 @@ Only the standard library: this runs on the machine where the session starts.
 """
 from __future__ import annotations
 
+import json
 import logging
 import os
+import select
 import re
 import subprocess
 import threading
@@ -42,14 +44,15 @@ _AT_THE_START_S = 60  # the tool asks the terminal things by itself then
 QUIET_S = 10 * 60  # ... and nothing on the screen for so long
 _BECOME_S = 5.0
 _WAKE_S = 10.0
+_MOST_SAID = 4096
 _MADE_FOR_S = 600  # so long a folder made here counts as the new one of this order
 _ID = re.compile(r"[0-9a-f]{32}")
 
 
 def wake_tuiui(tuiui: str, home: str) -> None:
     """Start tuiui's own server, which ``tuiui launch`` does not do. ``tuiui start``
-    makes only one, however often it is asked. It opens the person's saved seats too,
-    as after a restart of the machine. The server stays behind in this unit of the
+    makes only one, however often it is asked. It opens the person's saved seats too:
+    ask ``opens_seats`` first. The server stays behind in this unit of the
     person's systemd, not in ours: it holds their terminals too."""
     env = {"HOME": home, "PATH": f"{home}/.local/bin:/usr/local/bin:/usr/bin:/bin", "LANG": "C.UTF-8", "TERM": "xterm-256color",
            "XDG_RUNTIME_DIR": os.environ.get("XDG_RUNTIME_DIR") or f"/run/user/{os.getuid()}"}
@@ -61,10 +64,22 @@ def wake_tuiui(tuiui: str, home: str) -> None:
         logger.error("tuiui's server could not be started: %s", type(exc).__name__)
 
 
+def opens_seats(tuiui: str) -> bool:
+    """Would starting tuiui open sessions the person has saved, perhaps ones without
+    checks? A careful start asks for no PIN, so it must not. In doubt: yes."""
+    try:
+        got = subprocess.run([tuiui, "seat", "list", "--json"], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                             stderr=subprocess.DEVNULL, timeout=10)
+        seats = json.loads(got.stdout)
+        return got.returncode != 0 or any(seat["enabled"] is not False for seat in seats)
+    except (OSError, subprocess.SubprocessError, ValueError, KeyError, TypeError, RecursionError):
+        return True
+
+
 class Service:
     def __init__(self, place: Place, state: Path, limits: Limits, *, place_id: str, owner: str,
                  verify: Callable[[bytes, str], bool], tuiui: str, launcher: list[str],
-                 scopes: Callable[[], dict[str, str]] = person_scopes, launch_s: float = 30.0, done_s: float = 10.0,
+                 scopes: Callable[[], tuple[dict[str, str], bool]] = person_scopes, launch_s: float = 30.0, done_s: float = 10.0,
                  wake: Callable[[str, str], None] = wake_tuiui):
         self._place = place
         self._place_id, self._owner, self._verify = place_id, owner, verify
@@ -80,6 +95,7 @@ class Service:
         self._book = Book(state / "book.json", limits)
         self._tuiui, self._launcher = tuiui, launcher
         self._launch_s, self._done_s, self._wake = launch_s, done_s, wake
+        self.alone: Callable[[], bool] = lambda: True  # if not, another program may know of a start that we do not
         self._made: dict[tuple[str, str], tuple[tuple[int, int], float]] = {}
         self._starting = threading.Lock()  # one start after the other; ending never waits for it
         self._guard = threading.Lock()  # for the fields below, held only for a moment
@@ -99,7 +115,8 @@ class Service:
         except OSError:
             sure = False
         try:
-            scopes = self._scopes()
+            scopes, everywhere = self._scopes()
+            sure = sure and everywhere
         except OSError:
             sure = False
         for name in names:
@@ -269,7 +286,8 @@ class Service:
         except OSError:
             return {"result": "failed", "error": "it could not be noted"}
         code, asleep = self._ask_tuiui(order)
-        if asleep:  # nobody has opened it since the machine started
+        seats = asleep and opens_seats(self._tuiui)
+        if asleep and not seats:  # nobody has opened it since the machine started
             self._wake(self._tuiui, self._place.home)
             until = time.monotonic() + _WAKE_S
             while asleep and time.monotonic() < until:
@@ -278,7 +296,8 @@ class Service:
         done = self._done(order_id, self._done_s if code == 0 else 0)
         try:
             waiting.unlink()  # still there: nobody took it, and now nobody can
-            return {"result": "failed", "error": "tuiui did not start it"}
+            return {"result": "failed", "error": "tuiui is not running there, start it on that computer first" if seats
+                    else "tuiui did not start it"}
         except FileNotFoundError:
             pass
         except OSError:
@@ -304,13 +323,32 @@ class Service:
     def _ask_tuiui(self, order: dict) -> tuple[int | None, bool]:
         """Its exit code, and whether it did nothing because its server does not run."""
         try:
-            got = subprocess.run(
+            asked = subprocess.Popen(
                 [self._tuiui, "launch", "--json", "--cwd", self._place.home, "--name", f"{order['tool']}-{order['id'][-6:]}",
                  *self._launcher, order["id"]],
-                stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, timeout=self._launch_s)
-        except (OSError, subprocess.TimeoutExpired):
+                stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
+        except OSError:
             return None, False
-        return got.returncode, got.returncode != 0 and b"no daemon running" in got.stderr
+        until, said = time.monotonic() + self._launch_s, b""
+        with asked.stderr as errors:
+            try:
+                os.set_blocking(errors.fileno(), False)
+                while True:  # only the beginning is kept, however much it says
+                    over = asked.poll() is not None
+                    select.select([errors], [], [], 0.05)
+                    part = errors.read(65536)
+                    said += (part or b"")[:_MOST_SAID - len(said)]
+                    if over and not part:
+                        break
+                    if time.monotonic() >= until:
+                        return None, False
+                    if part == b"":  # closed, but it still runs
+                        time.sleep(0.02)
+            finally:
+                if asked.poll() is None:
+                    asked.kill()
+                    asked.wait()
+        return asked.returncode, asked.returncode != 0 and b"no daemon running" in said
 
     def _done(self, order_id: str, seconds: float) -> dict | None:
         """What the start program left behind about its order."""
@@ -358,7 +396,7 @@ class Service:
             return self._ended(run) if end_runs([run])[0] else {"result": "still-running"}
         if coming:
             return {"result": "still-running"}  # its start ends it; asked again we know
-        return {"result": "unknown" if run_id in unread or not (back and sure) else "not-ours"}
+        return {"result": "unknown" if run_id in unread or not (back and sure and self.alone()) else "not-ours"}
 
     def _end_all(self, issued: int) -> dict:
         with self._guard:  # from here on nothing that was ordered before gets through
@@ -377,26 +415,35 @@ class Service:
             coming &= self._on_their_way
         if len(ended) < len(runs) or coming:
             return {"result": "still-running", "count": len(ended)}
-        if unread or not (back and sure):
+        if unread or not (back and sure and self.alone()):
             return {"result": "unknown", "count": len(ended)}
         others = any("others_may_run" in self._ended(run) for run in ended)
         return {"result": "ended", "count": len(ended), **({"others_may_run": True} if others else {})}
 
-    def end_everything(self) -> list[str] | None:
-        """Without an order. The ids of what ran, or None while something still does
-        or a start is on its way."""
+    def end_everything(self) -> tuple[list[str], str]:
+        """Without an order. The ids of what ran and is gone, and the word for all
+        of it: ``ended``, ``still-running`` (also a start on its way) or ``unknown``."""
         ran = [run["id"] for run in self.runs()]
         with self._guard:
             issued = self._ended_until  # an order for a later start stays good
         got = self._end_all(issued)
-        return None if got["result"] == "still-running" or self.runs() else ran
+        left = {run["id"] for run in self.runs()}
+        return [i for i in ran if i not in left], "still-running" if left else got["result"]
+
+    def nothing_left(self) -> bool:
+        """Certain that nothing runs and no start is on its way. Ends nothing."""
+        with self._guard:
+            if self._on_their_way:
+                return False
+        return not self.runs() and self.end_everything()[1] == "ended"
 
     def end_unchecked(self) -> tuple[list[str], bool]:
         """Without an order: the sessions without checks, and those of which only
         the cgroup is known. The ids of those that are gone, and whether all are."""
+        unread, sure = self._look()
         runs = [run for run in self.runs() if unchecked(run)]
         gone = [run["id"] for run, ended in zip(runs, end_runs(runs)) if ended]
-        return gone, len(gone) == len(runs)
+        return gone, len(gone) == len(runs) and sure and not unread
 
     def end_unused(self, now: float | None = None) -> list[str]:
         """End sessions without checks that nobody has used in their first half hour:

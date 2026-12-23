@@ -30,6 +30,8 @@ class Place:
 
     def new(self):
         """The program is started (again)."""
+        if hasattr(self, "loop"):
+            self.loop.let_go()
         self.loop = Loop(self.state, service_for=self.service, read_line=self.read, post=self.post)
 
     def service(self, place_id, owner):
@@ -248,7 +250,7 @@ def test_without_a_file_after_a_restart_the_sessions_are_found(place):
 
 def test_a_session_without_a_note_counts_as_one_without_checks(place):
     careful = place.both()[0]
-    if not place.s.last_scope(careful) and not scopes_of_this_test():
+    if not place.s.last_scope(careful) and not scopes_of_this_test()[0]:
         pytest.skip("no cgroups of the person's own here")
     (place.state / "runs" / careful).unlink()
     place.new()
@@ -396,27 +398,6 @@ def test_killed_before_it_began(place):
     place.new()
     place.loop.turn()
     assert place.asked[-1][1]["running"] == [] and not (place.s.t / "asked").exists()
-
-
-def test_a_second_program_does_nothing_while_the_first_runs(place):
-    """Only the first knows which starts are on their way: the second would call one
-    of them "not-ours", and the controller would take it for ended."""
-    first, asked = place.loop, place.asked
-    threading.Thread(target=first.run, daemon=True).start()
-    until = time.monotonic() + 5
-    while not asked and time.monotonic() < until:
-        time.sleep(0.02)
-    place.new()
-    second, by_second = place.loop, []
-    second._post = lambda *a: (by_second.append(a), (204, None))[1]
-    threading.Thread(target=second.run, daemon=True).start()
-    time.sleep(1.0)
-    assert asked and by_second == []
-    first.stop.set()
-    until = time.monotonic() + 10
-    while not by_second and time.monotonic() < until:
-        time.sleep(0.05)
-    assert by_second
 
 
 def test_an_order_that_is_not_ours_is_refused_and_said(place):

@@ -283,7 +283,7 @@ async def test_all_the_way_through_the_service_of_the_place(world, tmp_path, mon
 
     def service_for(place_id, owner):
         services.append(Service(place, tmp_path / "s", place_orders.Limits(), place_id=place_id, owner=owner,
-                                verify=world.verify, tuiui=str(tuiui), launcher=launcher, scopes=dict))
+                                verify=world.verify, tuiui=str(tuiui), launcher=launcher, scopes=lambda: ({}, True)))
         return services[-1]
 
     d = await world.device()

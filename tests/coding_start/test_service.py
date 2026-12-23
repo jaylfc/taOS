@@ -17,10 +17,11 @@ VERSION = "2.1.356"
 FAKE_TUIUI = """#!%s -I
 import json, os, subprocess, sys, time
 how = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'how')).read()
-a = sys.argv[1:]
+if (a := sys.argv[1:])[:2] == ['seat', 'list']: sys.exit(print(open(os.path.dirname(os.path.abspath(__file__)) + '/seats').read()))
 open(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'asked'), 'a').write(json.dumps(a) + '\\n')
 if how == 'refuse': sys.exit(1)
 if how == 'asleep' and not os.path.exists(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'awake')): sys.exit('tuiui: no daemon running (start it with `tuiui`)')
+if how == 'flood': sys.exit([sys.stderr.write('x' * 100_000) for _ in range(400)] and 1)
 if how == 'hang': time.sleep(60)
 cut = a.index('--name') + 2
 if how != 'lost':
@@ -31,8 +32,9 @@ print(json.dumps({'app': 7, 'name': a[cut - 1], 'pid': 1}))
 
 
 def scopes_of_this_test():
+    found, sure = person_scopes()
     """Never the ones of another test run or of real sessions on this machine."""
-    return {i: path for i, path in person_scopes().items() if int(i, 16) // 1000 == os.getpid()}
+    return {i: path for i, path in found.items() if int(i, 16) // 1000 == os.getpid()}, sure
 
 
 def service_of(place, state, **kw):
@@ -57,7 +59,7 @@ def world(tmp_path):
     tuiui = tmp_path / "tuiui"
     tuiui.write_text(FAKE_TUIUI % sys.executable)
     tuiui.chmod(0o755)
-    (tmp_path / "how").write_text("ok")
+    _ = (tmp_path / "how").write_text("ok"), (tmp_path / "seats").write_text("[]")
     state = tmp_path / "state"
     launcher = [sys.executable, "-c", "import os, sys; sys.path.insert(0, sys.argv[1]); from pathlib import Path; from tinyagentos.coding_start import launch; "
                 "launch.main(sys.argv[4], fixed=Path(sys.argv[2]), pending=Path(sys.argv[3]), owner=os.getuid())", os.getcwd(), str(fixed), str(state / "pending")]
@@ -378,7 +380,7 @@ def test_a_note_nobody_can_read_is_never_called_ended(world):
     o = start()
     world.do(o)
     (world.t / "state/runs" / o["id"]).write_text("{}")
-    again = service_of(world._place, world.t / "state", tuiui="/x", launcher=["/x"], scopes=dict)
+    again = service_of(world._place, world.t / "state", tuiui="/x", launcher=["/x"], scopes=lambda: ({}, True))
     assert again.do(order("end", run=o["id"])) == {"result": "unknown"}
     assert again.do(order("end-all")) == {"result": "unknown", "count": 0}
 
@@ -418,7 +420,7 @@ def test_a_note_from_before_a_restart_of_the_machine(world):
     world.do(o)
     note = world.t / "state/runs" / o["id"]
     note.write_text(json.dumps({**json.loads(note.read_text()), "boot": "another"}))
-    again = service_of(world._place, world.t / "state", tuiui="/x", launcher=["/x"], scopes=dict)  # no cgroup outlives a restart
+    again = service_of(world._place, world.t / "state", tuiui="/x", launcher=["/x"], scopes=lambda: ({}, True))  # no cgroup outlives a restart
     assert again.runs() == [] and ended(again.do(order("end", run=o["id"])))
     assert len(world.runs()) == 1  # not touched: it is a number from another time
 
