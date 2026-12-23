@@ -94,9 +94,11 @@ class ComfyUIAdapter:
     """ComfyUI server driven through ``ComfyUIClient``."""
 
     def __init__(self, spec: EngineSpec, *, poll_s: float = 1.0, run_timeout_s: float = 300.0,
-                 memory_mib: int = DEFAULT_COMFY_MEMORY_MIB, ctl_token: str | None = None):
+                 memory_mib: int | None = None, ctl_token: str | None = None):
         self.spec, self.name = spec, spec.name
-        self._poll_s, self._memory_mib = poll_s, memory_mib
+        # Use specified memory from EngineSpec if given, otherwise fall back to default
+        self._memory_mib = memory_mib if memory_mib is not None else spec.memory_mib or DEFAULT_COMFY_MEMORY_MIB
+        self._poll_s = poll_s
         # comfy-ctl lifecycle: the server exists only inside the job's swap window
         self.ctl = ComfyCtlClient(spec.ctl_url, ctl_token, poll_s=poll_s) if spec.ctl_url and ctl_token else None
         self.client = ComfyUIClient(spec.url, poll_interval=poll_s, poll_timeout=run_timeout_s)

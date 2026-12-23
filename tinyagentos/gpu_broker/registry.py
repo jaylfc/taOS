@@ -55,6 +55,7 @@ class EngineSpec:
     ctl_token_secret: str | None = None
     worker: str | None = None           # cluster worker hosting the engine; None = this controller
     label: str | None = None             # display name; ``display_label`` falls back to the name
+    memory_mib: int | None = None        # VRAM in MiB; None means use default (8192)
 
     @property
     def display_label(self) -> str:
@@ -78,6 +79,7 @@ def parse_engine_specs(server_cfg: dict) -> list[EngineSpec]:
             ctl_token_secret=raw.get("ctl_token_secret"),
             worker=worker.strip() if worker else None,
             label=str(raw["label"]) if raw.get("label") else None,
+            memory_mib=int(raw["memory_mib"]) if raw.get("memory_mib") else None,
         ))
     return specs
 

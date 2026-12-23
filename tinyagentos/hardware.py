@@ -928,6 +928,7 @@ def _detect_gpus() -> list[GpuInfo]:
     a detection tool is missing.
     """
     import subprocess
+    import tinyagentos.gpu_probe as _gpuprobe
     all_gpus: list[tuple[GpuInfo, str]] = []  # (gpu, pci_address)
 
     # Apple Silicon - single unified GPU
@@ -1039,9 +1040,16 @@ def _detect_gpus() -> list[GpuInfo]:
     # Extract just the GpuInfo objects (with pci_address set)
     result = [g for g, _ in all_gpus]
 
-    # If still no GPUs found, return a single "none" GPU for compatibility
+    # Fall back to probe_gpus if no other GPUs were detected.
+    # This allows tests to mock probe_gpus and have detect_hardware()
+    # pick up the mocked GPUs (hardware-agnostic GPU setup).
     if not result:
-        return [GpuInfo()]
+        probed = _gpuprobe.probe_gpus()
+        if probed:
+            result = probed
+
+    if not result:
+        return []
 
     return result
 

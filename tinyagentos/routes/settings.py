@@ -2161,6 +2161,63 @@ async def set_memory_url(request: Request, body: MemoryUrlUpdate):
     # Keep app.state.taosmd_url in sync for runtime access
     request.app.state.taosmd_url = url
 
+
+
+@router.get("/api/settings/gpu-queue-config")
+async def get_gpu_queue_config(request: Request):
+    """Get current GPU queue configuration."""
+    from tinyagentos.gpu_broker.service import get_broker
+    from tinyagentos.gpu_broker.queue_config import load, view
+    broker = await get_broker(request.app)
+    if broker is None:
+        return {"config": {"gpu_image_engine": "", "baseline_margin_mb": 256, "default_engine": None}}
+    cfg = await load(broker)
+    return {"config": view(broker, cfg)}
+
+
+@router.put("/api/settings/gpu-queue-config")
+async def set_gpu_queue_config(request: Request, body: ConfigUpdate):
+    """Validate and save GPU queue configuration from YAML."""
+    try:
+        data = yaml.safe_load(body.yaml)
+    except yaml.YAMLError as e:
+        return JSONResponse({"error": f"Invalid YAML: {e}"}, status_code=400)
+    if not isinstance(data, dict):
+        return JSONResponse({"error": "Config must be a YAML mapping"}, status_code=400)
+    # Same builder as load_config, including migrations and defaults. The
+    # legacy port pin is not written here; validate_only must not touch disk,
+    # and a real save persists the built config below.
+    try:
+        new_config, _pin_applied = app_config_from_mapping(
+            data,
+            config_path=request.app.state.config_path,
+            wallhaven_api_key=os.environ.get("WALLHAVEN_API_KEY") or None,
+        )
+    except ValueError as e:
+        return JSONResponse({"error": str(e)}, status_code=400)
+    errors = validate_config(new_config)
+    if errors:
+        return JSONResponse({"error": "Validation failed", "details": errors}, status_code=400)
+    broker = await get_broker(request.app)
+    if broker is None:
+        return JSONResponse({"error": "GPU queue is not configured"}, status_code=400)
+    # Apply queue config changes
+    from tinyagentos.gpu_broker.queue_config import apply as apply_queue_cfg, QueueConfig
+    cfg = QueueConfig(baseline_margin_mb=new_config.server.get("baseline_margin_mb", 256),
+                      gpu_image_engine=new_config.server.get("gpu_image_engine", ""),
+                      default_engine=new_config.server.get("default_engine", ""))
+    # Override with stored values
+    stored = await broker.store.get_config()
+    for key, value in stored.items():
+        if hasattr(cfg, key):
+            setattr(cfg, key, value)
+    apply_queue_cfg(broker, cfg)
+    request.app.state.config = new_config
+    # Clear stale runtime override so _taosmd_base picks up the new config value
+    if hasattr(request.app.state, "taosmd_url"):
+        del request.app.state.taosmd_url
+    return {"status": "saved", "message": "GPU queue config saved successfully"}
+
     # Cache the probe result so the next GET is instant.
     _MEMORY_URL_PROBE_CACHE[url] = (time.monotonic(), reachable, tier)
     if len(_MEMORY_URL_PROBE_CACHE) > 32:

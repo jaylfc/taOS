@@ -299,7 +299,7 @@ class GpuBroker:
         for b in unloaded:
             await self._status(job_id, "reloading")
             self.ledger.engine(b.name, "loading", job_id)
-            await self._event(job_id, "reloading", {"engine": b.name})
+            await self._event(job_id, "reloading", {"engine": b.spec.display_label})
             try:
                 await b.load(holder=job_id)
                 ok = await b.wait_ready(self.t.ready_timeout_s)
@@ -307,7 +307,7 @@ class GpuBroker:
                 ok, note = False, f"{self.label_for(b.name)} reload failed: {exc}"
             if ok:
                 self.ledger.engine(b.name, "ready")
-                await self._event(job_id, "reloaded", {"engine": b.name})
+                await self._event(job_id, "reloaded", {"engine": b.spec.display_label})
             else:
                 self.ledger.engine(b.name, "failed")
                 note = note or f"{self.label_for(b.name)} not ready after reload"
