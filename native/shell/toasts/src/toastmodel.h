@@ -24,7 +24,7 @@ public:
     enum Role {
         KeyRole = Qt::UserRole + 1, SourceRole, AppRole, AppKeyRole, IconRole, SummaryRole, BodyRole, LocationRole,
         UrgencyRole, CriticalRole, ActionsRole, HasDefaultRole, InlineReplyRole, ReplyPlaceholderRole, StackCountRole,
-        OpenReplyRole, BusyRole
+        OpenReplyRole, BusyRole, ApproveKeyRole, RejectKeyRole, DecisionRole, PostedAtRole
     };
     static constexpr int kMaxButtons = 3;
 
@@ -48,6 +48,8 @@ public:
     int hiddenCount() const;
     int suppressedCount() const { return m_suppressed; }
 
+    /// How long ago a toast was posted ("now", "2 min"), by the model's clock; `postedAt` in seconds (0: unknown).
+    Q_INVOKABLE QString age(qint64 postedAt) const;
     Q_INVOKABLE void invoke(const QString &key, const QString &actionKey);
     /// A click on the toast: its default action when it has one.
     Q_INVOKABLE void activate(const QString &key);

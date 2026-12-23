@@ -78,7 +78,8 @@ notify Mail "Invoice" "Due on the 30th"; sleep 0.8
 grep -q 'set_anchor(6)' "$L" && ok "a live position change moves it (bottom left)" || bad "position change not applied"
 "$CLI" set timeout 30 >/dev/null
 for i in 1 2 3 4 5 6; do notify "App$i" "Note $i" "body $i"; done; sleep 1.2
-[ "$(heights "$L" | tail -n 1)" -gt 400 ] && ok "four cards and the overflow line ($(heights "$L" | tail -n 1))" || bad "stack height $(heights "$L" | tail -n 1)"
+# four one-row cards (60 each, 10 apart), the overflow line and the padding: 342
+[ "$(heights "$L" | tail -n 1)" -gt 300 ] && ok "four cards and the overflow line ($(heights "$L" | tail -n 1))" || bad "stack height $(heights "$L" | tail -n 1)"
 notify Backup "Disk almost full" "2 GB left" 2; sleep 0.8
 if [ -n "${TOASTS_SHOT:-}" ]; then # optional picture of the whole output while the stack is up
     if [ "$COMP" = kwin ] && command -v spectacle >/dev/null 2>&1; then

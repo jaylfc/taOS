@@ -3,6 +3,8 @@
 
 #include <QJsonArray>
 
+#include "approvalkeys.h"
+
 using namespace Qt::StringLiterals;
 
 Toast toastFromPresenter(const QJsonObject &j)
@@ -42,6 +44,20 @@ Toast toastFromPresenter(const QJsonObject &j)
     t.expireMs = j[u"expire_ms"_s].toInt(-1);
     t.postedAt = j[u"posted_at"_s].toInteger();
     return t;
+}
+
+ApprovalPair approvalPair(const Toast &t)
+{
+    ApprovalPair p;
+    if (!t.awaitsAnswer || t.actions.size() != 2)
+        return p;
+    for (const ToastAction &a : t.actions) {
+        if (Taos::approvesKey(a.key))
+            p.approve = a.key;
+        else if (Taos::refusesKey(a.key))
+            p.reject = a.key;
+    }
+    return p.approve.isEmpty() || p.reject.isEmpty() ? ApprovalPair() : p;
 }
 
 Verdict decide(const Toast &t, bool dnd, const QSet<QString> &muted)

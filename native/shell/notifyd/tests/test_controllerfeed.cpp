@@ -169,6 +169,34 @@ private Q_SLOTS:
         QTRY_COMPARE_WITH_TIMEOUT(r.launched, QStringList{u"taos-decisions --kind=device_pairing"_s}, 3000);
     }
 
+    // The bell row carries only the first 120 characters of the question, with no mark of the cut. A toast that
+    // offers Approve must carry all of it; one too long to carry gets no buttons at all.
+    void a_toast_that_can_approve_carries_the_whole_question()
+    {
+        Rig r;
+        QVERIFY(r.up());
+        QTRY_VERIFY_WITH_TIMEOUT(r.feed->streaming(), 5000);
+        const QString question = u"Ship the release? "_s + u"It also removes the old backups of every project. "_s.repeated(3)
+                                 + u"THE END"_s;
+        const QString huge = u"Ship it? "_s + u"And then some more words. "_s.repeated(40);
+        for (const auto &[id, q] : {std::pair{u"dec_l1"_s, question}, std::pair{u"dec_l2"_s, huge}}) {
+            QVERIFY(r.fake.control(u"/__fake/config"_s, {{u"add_decision"_s, QJsonObject{{u"id"_s, id},
+                {u"type"_s, u"approve_deny"_s}, {u"question"_s, q}}}}));
+        }
+        QJsonObject row = decisionRow(930, u"dec_l1"_s);
+        row[u"message"_s] = u"alpha needs a decision: "_s + question.left(120);
+        r.fake.push(notificationFrame(u"tr-l1"_s, row));
+        QTRY_VERIFY_WITH_TIMEOUT(!r.find(u"Ship the release"_s).isEmpty(), 5000);
+        const QJsonObject t = r.find(u"Ship the release"_s);
+        QCOMPARE(t[u"body"_s].toString(), u"alpha needs a decision: "_s + question);
+        QCOMPARE(keys(t), (QStringList{u"approve"_s, u"deny"_s}));
+        QJsonObject big = decisionRow(931, u"dec_l2"_s);
+        big[u"message"_s] = u"alpha needs a decision: "_s + huge.left(120);
+        r.fake.push(notificationFrame(u"tr-l2"_s, big));
+        QTRY_VERIFY_WITH_TIMEOUT(!r.find(u"Ship it?"_s).isEmpty(), 5000);
+        QVERIFY(keys(r.find(u"Ship it?"_s)).isEmpty());
+    }
+
     void echoes_replays_and_answered_decisions_are_not_shown()
     {
         Rig r;

@@ -1,10 +1,13 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // toastshot: renders toasts offscreen over the wallpaper, for screenshots and design review.
-//   toastshot <out.png> [--scene default|reply|critical|grouped|decision|decision-sent|dm-reply] [--size WxH] [--theme id] [--light]
-//             [--position top-right|top-left|bottom-right|bottom-left] [--wallpaper file]
+//   toastshot <out.png> [--scene default|reply|critical|grouped|decision|decision-sent|dm-reply|board|board-reply|long|focus] [--size WxH] [--theme id] [--light]
+//             [--position top-right|top-left|bottom-right|bottom-left] [--wallpaper file|none]
+// board is every card of the design board (newest first, so added in reverse); long is a decision too long to
+// approve; focus puts the keyboard on a tick, which shows Hide and a tooltip.
 // Nothing here reaches a bus or the person's settings: the settings file is a temporary one.
 #include <QGuiApplication>
 #include <QIcon>
+#include <QImage>
 #include <QJsonArray>
 #include <QJsonObject>
 #include <QQmlEngine>
@@ -48,7 +51,7 @@ int main(int argc, char **argv)
     QGuiApplication app(argc, argv);
     const QStringList a = app.arguments();
     if (a.size() < 2) {
-        fprintf(stderr, "usage: toastshot <out.png> [--scene default|reply|critical|grouped|decision|decision-sent|dm-reply] [--size WxH] [--theme id] [--light] [--position p]\n");
+        fprintf(stderr, "usage: toastshot <out.png> [--scene default|reply|critical|grouped|decision|decision-sent|dm-reply|board|board-reply|long|focus] [--size WxH] [--theme id] [--light] [--position p]\n");
         return 2;
     }
     auto opt = [&](const QString &name, const QString &def) {
@@ -65,6 +68,8 @@ int main(int argc, char **argv)
     Theme theme;
     ThemeManager::Options to;
     to.pinnedTheme = opt(u"--theme"_s, u"graphite"_s);
+    // the themes of this tree, so a shot does not depend on what is installed
+    to.themeDirs = {QStringLiteral(TAOS_TOASTS_TESTS_DIR "/../../themes"), QStringLiteral(TAOS_TOASTS_TESTS_DIR "/../../common/resources/themes")};
     to.pinnedVariant = a.contains(u"--light"_s) ? u"light"_s : u"dark"_s;
     to.watch = false;
     to.transitionMs = 0;
@@ -125,6 +130,46 @@ int main(int argc, char **argv)
         model.add(build);
         model.add(mk(u"fd:6"_s, u"Thunderbird"_s, u"mail-unread"_s, u"Two new messages"_s, u"From Ana and the build bot"_s));
         model.add(chat);
+    } else if (scene.startsWith(u"board"_s)) {
+        settings.set(u"maxVisible"_s, 8);
+        // A picture that fills its square, to show the round cut.
+        QImage square(80, 80, QImage::Format_ARGB32_Premultiplied);
+        square.fill(theme.live().rgb());
+        const QString photo = tmp.path() + u"/photo.png"_s;
+        square.save(photo);
+        for (int i = 0; i < 4; ++i)
+            model.add(mk(u"fd:2%1"_s.arg(i), u"Grok Build 1"_s, u"my.taos.agents"_s, u"Grok Build 1"_s,
+                         u"Which folder for the pictures?"_s));
+        Toast lost = mk(u"fd:30"_s, u"Controller"_s, QString(), u"Can't reach the controller"_s, u"Trying again. Local files work."_s);
+        lost.urgency = u"critical"_s;
+        lost.actions = {{u"details"_s, u"Details"_s, QString()}};
+        model.add(lost);
+        QJsonObject slate = decisionJson;
+        slate.insert(u"id"_s, 40);
+        slate.insert(u"app_key"_s, u"slate"_s);
+        slate.insert(u"summary"_s, u"Slate wants to connect"_s);
+        slate.insert(u"body"_s, u"Code on its screen: 482 913"_s);
+        model.add(toastFromPresenter(slate));
+        QJsonObject both = slate;
+        both.insert(u"id"_s, 50);
+        both.insert(u"app_key"_s, u"kilo"_s);
+        both.insert(u"summary"_s, u"Kilo Build 2"_s);
+        both.insert(u"body"_s, u"Can I merge the menu fix?"_s);
+        both.insert(u"inline_reply"_s, true);
+        model.add(toastFromPresenter(both));
+        Toast msg = mk(u"fd:60"_s, u"Messages"_s, u"my.taos.messages"_s, u"taOS-Slate-dev"_s,
+                       u"Your Slate has the new version. Restart it now?"_s);
+        msg.inlineReply = true;
+        model.add(msg);
+        model.add(mk(u"fd:70"_s, u"Photos"_s, photo, u"Kilo Build 2"_s, u"Tests finished, ready to look at"_s));
+    } else if (scene == u"long"_s) {
+        QJsonObject q = decisionJson;
+        q.insert(u"body"_s, u"research needs a decision: Publish the summary of the three papers to the shared project, "
+                            "replace the old draft, mail it to every member of the project and then delete the working "
+                            "files, the notes and the source PDFs from the shared folder?"_s);
+        model.add(toastFromPresenter(q));
+    } else if (scene == u"focus"_s) {
+        model.add(toastFromPresenter(decisionJson));
     } else {
         model.add(build);
         model.add(mail);
@@ -140,24 +185,33 @@ int main(int argc, char **argv)
     v.resize(size);
     const QString wall = opt(u"--wallpaper"_s, QString());
     if (!wall.isEmpty())
-        v.setInitialProperties({{u"wallpaper"_s, wall}});
+        v.setInitialProperties({{u"wallpaper"_s, wall == u"none"_s ? QString() : wall}});
     v.setSource(QUrl::fromLocalFile(QStringLiteral(TAOS_TOASTS_TESTS_DIR "/ShotScene.qml")));
     if (v.status() != QQuickView::Ready) {
         for (const auto &e : v.errors()) fprintf(stderr, "qml: %s\n", qPrintable(e.toString()));
         return 1;
     }
     v.show();
+    // The reply scenes open the field the way a press on Reply does: on the model, with a draft in it.
     QTimer::singleShot(300, &app, [&] {
-        if (scene == u"reply"_s || scene == u"dm-reply"_s) {
-            if (QQuickItem *t = findItem(v.rootObject(), u"toast"_s, scene == u"reply"_s ? u"fd:2"_s : u"fd:1073741825"_s))
-                QMetaObject::invokeMethod(t, "openReply");
-        }
+        const std::pair<QString, std::pair<QString, QString>> replies[] = {
+            {u"reply"_s, {u"fd:2"_s, u"Yes, post it to Research"_s}},
+            {u"dm-reply"_s, {u"fd:1073741825"_s, u"Yes, merge it"_s}},
+            {u"board-reply"_s, {u"fd:50"_s, u"Yes, but wait for the last test"_s}}};
+        for (const auto &[name, what] : replies)
+            if (scene == name) {
+                model.setDraft(what.first, what.second); // this moves the card to the top
+                const QString key = what.first;
+                QTimer::singleShot(200, &app, [&v, key] { // then, laid out, Reply is pressed
+                    if (QQuickItem *t = findItem(v.rootObject(), u"toast"_s, key))
+                        QMetaObject::invokeMethod(t, "openReplyField");
+                });
+            }
+        if (scene == u"focus"_s)
+            if (QQuickItem *yes = findItem(v.rootObject(), u"toastApprove"_s))
+                yes->forceActiveFocus(Qt::TabFocusReason);
     });
     QTimer::singleShot(900, &app, [&] {
-        if (scene == u"reply"_s || scene == u"dm-reply"_s)
-            if (QQuickItem *f = findItem(v.rootObject(), u"replyField"_s))
-                for (QQuickItem *c : f->childItems())
-                    if (c->inherits("QQuickTextInput")) c->setProperty("text", scene == u"reply"_s ? u"Yes, post it to Research"_s : u"Yes, merge it"_s);
         QTimer::singleShot(300, &app, [&] {
             const QImage img = v.grabWindow();
             if (!img.save(a.at(1))) { fprintf(stderr, "cannot save %s\n", qPrintable(a.at(1))); app.exit(1); return; }
