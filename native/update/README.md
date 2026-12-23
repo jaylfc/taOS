@@ -29,7 +29,8 @@ is never offered or installed. There is no unsigned install.
 
 `/opt/taos/versions/<sha7>/{shell,apps,qt}`, `/opt/taos/current` points at one, `/opt/taos/{shell,apps,qt}` point
 into `current`. The first update moves a hand or package install into this shape without writing file data; the
-original folders are kept in `/opt/taos/pre-update`. Files a release never shipped (local pieces) are carried
+original folders are kept in `/opt/taos/pre-update`. A first install that does not go through (failed check,
+full disk, pieces that do not start, power cut) puts those folders back under their own names. Files a release never shipped (local pieces) are carried
 into the next version. `/etc/taos`, home folders and anything dpkg lists are never written file by file.
 
 ## Who may call
@@ -49,7 +50,7 @@ A "Set up updates" button for other machines is designed and not built.
 ## Way back and limits
 
 "Go back" goes one version. A new session package applies at the next sign-in; if nobody's desktop starts in the
-two boots after it, the saved `/opt/taos/kwin` is put back. Going back restores files, not dpkg's version number.
+two boots after it, every file the old or new package lists (and all of `/opt/taos/kwin`) is put back. Going back restores files, not dpkg's version number.
 Windows open during an update keep their version (wrappers and `taos-shell-session` fix the Qt folder at start);
 ones opened before the first update were not pinned and should be reopened.
 

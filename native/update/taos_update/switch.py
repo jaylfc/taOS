@@ -129,15 +129,23 @@ def rollback(cfg: Config, journal: dict, result: str, hooks) -> None:
         hooks.repair()                  # dpkg --configure -a when the package step was cut off
         session.restore_tree(cfg, undo)
     layout.point_current(cfg, journal["from"])
+    unadopt_first(cfg)
     _record(cfg, journal, result)
     journal_path(cfg).unlink()
     files.fsync_dir(cfg.state_dir)
+
+
+def unadopt_first(cfg: Config) -> None:
+    """No version has ever been installed here, so the layout itself is part of what did not happen."""
+    if layout.current_id(cfg) == layout.ADOPTED and not status.read_installed(cfg).get("current"):
+        layout.unadopt(cfg)
 
 
 def recover(cfg: Config, hooks) -> None:
     """Finish or undo whatever a power cut or a kill left behind. Restarts nothing."""
     journal = files.read_json(journal_path(cfg))
     if journal is None:
+        unadopt_first(cfg)              # cut off between adopting the folders and starting the switch
         return
     if journal["stage"] == "commit":
         finish(cfg, journal)

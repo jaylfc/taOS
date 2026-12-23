@@ -106,8 +106,10 @@ def test_first_install_stops_and_names_a_running_piece_the_new_list_lacks(cfg):
         def new_shell_env(self):
             return self.text
 
-    assert session.lost_components(cfg, Step(NATIVE), 1000) == (
-        [] if "taos-overview-desktop" in components.listed(NATIVE) else ["taos-overview-desktop"])
+    with_it = 'TAOS_SHELL_COMPONENTS="taos-bar taos-overview-desktop"\n'
+    assert session.lost_components(cfg, Step(with_it), 1000) == []
+    without = 'TAOS_SHELL_COMPONENTS="taos-bar taos-notifyd"\n'
+    assert session.lost_components(cfg, Step(without), 1000) == ["taos-overview-desktop"]
     assert session.lost_components(cfg, Step('TAOS_SHELL_COMPONENTS="taos-dock"\n'), 1000) == [
         "taos-bar", "taos-overview-desktop"]
 
@@ -160,3 +162,19 @@ def test_one_sign_in_confirms_it(cfg):
     session.installed_boot_guard(cfg, "7")
     (cfg.state_dir / "confirm/1000").write_text("")
     assert session.boot_check(cfg) is False and not (cfg.state_dir / "unconfirmed.json").exists()
+
+
+def test_the_session_files_outside_kwin_are_put_back_too(cfg):
+    entry = cfg.root / "usr/share/wayland-sessions/taos-kwin.desktop"
+    entry.parent.mkdir(parents=True)
+    entry.write_text("old")
+    info = cfg.root / "var/lib/dpkg/info/taos-desktop-session.list"
+    info.parent.mkdir(parents=True, exist_ok=True)
+    info.write_text("/.\n/usr/share\n/usr/share/wayland-sessions/taos-kwin.desktop\n/opt/taos/kwin/added\n")
+    session.save_tree(cfg, cfg.state_dir / "undo/8")
+    entry.write_text("new")
+    added = cfg.opt / "kwin/added"
+    added.parent.mkdir(parents=True)
+    added.write_text("new file")
+    session.restore_tree(cfg, cfg.state_dir / "undo/8")
+    assert entry.read_text() == "old" and not added.exists()

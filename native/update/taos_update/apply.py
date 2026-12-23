@@ -77,6 +77,9 @@ def install(cfg: Config, commit: str, hooks: Hooks) -> None:
         downloads.mkdir(mode=0o700)
         try:
             _install(cfg, m, downloads, hooks, current)
+        except BaseException:
+            switch.recover(cfg, hooks)      # also undoes a first adoption the switch never got to
+            raise
         finally:
             shutil.rmtree(downloads, ignore_errors=True)
         status.progress(cfg, "done", percent=100, message="Update installed.")
@@ -132,7 +135,7 @@ def back(cfg: Config, hooks: Hooks) -> None:
         record = files.read_json(cfg.state_dir / "undo" / previous["undo"] / "outside.json", {})
         desired = {rel: (undo / rel if existed else None) for rel, existed in record.items()}
         saved = cfg.state_dir / "undo" / previous["undo"]
-        session_step = session.Restore(cfg, saved) if (saved / "kwin").is_dir() else None
+        session_step = session.Restore(cfg, saved) if (saved / "session.json").is_file() else None
         switch.switch(cfg, previous["id"], desired, {"current": previous, "previous": None}, "went back", hooks,
                       session_step)
         status.progress(cfg, "done", percent=100, message="Back on the version you had before.")

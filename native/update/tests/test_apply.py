@@ -188,6 +188,7 @@ def live(cfg):
     return {k: v for k, v in view(cfg.root).items() if ".bak" not in k and ".prev" not in k}
 
 
+@pytest.mark.skipif(os.environ.get("TAOS_UPDATE_PROCESS_TESTS") != "1", reason="ends processes: container or CI only")
 @pytest.mark.parametrize("verb", ["install", "back"])
 def test_killed_at_every_step_recovery_leaves_a_whole_version(cfg, server, verb):
     """SIGKILL (a power cut) at each named step, then recover: the live view is exactly old or exactly new."""
@@ -222,3 +223,24 @@ def test_killed_at_every_step_recovery_leaves_a_whole_version(cfg, server, verb)
         if at_new == (verb == "back"):
             apply.install(cfg, A, HEALTHY) if verb == "install" else apply.back(cfg, HEALTHY)
             assert live(cfg) == (new_view if verb == "install" else old_view), step
+
+
+def test_a_first_install_that_fails_leaves_the_folders_as_they_were(cfg, old):
+    inode = os.stat(cfg.opt / "shell").st_ino
+    with pytest.raises(UpdateError):
+        apply.install(cfg, A, hooks(health=lambda c: (False, "taos-bar did not start")))
+    assert os.stat(cfg.opt / "shell").st_ino == inode and view(cfg.root) == old
+    for name in ("shell", "apps", "qt"):
+        assert not (cfg.opt / name).is_symlink()
+    assert not (cfg.opt / "current").is_symlink() and not (cfg.opt / "pre-update").exists()
+    apply.install(cfg, A, HEALTHY)          # and it can be tried again
+    assert_new(cfg, old)
+
+
+def test_a_full_disk_after_adopting_undoes_the_adoption(cfg, old, monkeypatch):
+    def full(*a, **k):
+        raise OSError(28, "No space left on device")
+    monkeypatch.setattr(apply.switch, "desired_from", full)
+    with pytest.raises(OSError):
+        apply.install(cfg, A, HEALTHY)
+    assert view(cfg.root) == old and not (cfg.opt / "current").is_symlink()

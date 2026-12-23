@@ -35,25 +35,45 @@ def installed_version(cfg: Config) -> str | None:
     return done.stdout.strip() if done.returncode == 0 and done.stdout.strip() else None
 
 
-def save_tree(cfg: Config, undo: Path) -> None:
-    tree = cfg.opt / "kwin"
-    if tree.is_dir():
-        shutil.copytree(tree, undo / "kwin", symlinks=True, dirs_exist_ok=True)
+def _packaged(cfg: Config, deb: Path | None) -> set:
+    """Every file the installed session package lists, plus every file the new one brings: not all of it is
+    under /opt/taos/kwin (the session entry, the greeter wrapper, /etc/taos/greetd)."""
+    names = set()
+    listing = cfg.root / f"var/lib/dpkg/info/{PACKAGE}.list"
+    if listing.is_file():
+        names.update(line.lstrip("/") for line in listing.read_text().splitlines())
+    if deb and deb.is_file():
+        tar = subprocess.run(["dpkg-deb", "--fsys-tarfile", str(deb)], capture_output=True, check=True).stdout
+        listed = subprocess.run(["tar", "-t"], input=tar, capture_output=True, check=True).stdout.decode()
+        names.update(line.removeprefix("./") for line in listed.splitlines() if not line.endswith("/"))
+    for folder, dirs, found in os.walk(cfg.opt / "kwin"):
+        for name in found + [d for d in dirs if os.path.islink(os.path.join(folder, d))]:
+            names.add(str(Path(folder, name).relative_to(cfg.root)))
+    parts = {n for n in names if n not in ("", ".") and ".." not in Path(n).parts}
+    return {n for n in parts if not ((cfg.root / n).is_dir() and not (cfg.root / n).is_symlink())}
+
+
+def save_tree(cfg: Config, undo: Path, deb: Path | None = None, also: set | None = None) -> None:
+    record = {}
+    for rel in sorted(_packaged(cfg, deb) | (also or set())):
+        source, kept = cfg.root / rel, undo / "session" / rel
+        record[rel] = os.path.lexists(source)
+        if record[rel]:
+            kept.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(source, kept, follow_symlinks=False)
+    files.write_json(undo / "session.json", record)
 
 
 def restore_tree(cfg: Config, undo: Path) -> None:
-    saved, tree = undo / "kwin", cfg.opt / "kwin"
-    if not saved.is_dir():
-        return
-    for folder, dirs, names in os.walk(saved):
-        for name in names + [d for d in dirs if os.path.islink(os.path.join(folder, d))]:
-            source = Path(folder, name)
-            target = tree / source.relative_to(saved)
-            if source.is_symlink():
-                target.parent.mkdir(parents=True, exist_ok=True)
-                files.symlink_atomic(os.readlink(source), target)
-            else:
-                files.write_atomic(target, source.read_bytes(), source.stat().st_mode & 0o777)
+    for rel, existed in files.read_json(undo / "session.json", {}).items():
+        source, target = undo / "session" / rel, cfg.root / rel
+        if not existed:
+            target.unlink(missing_ok=True)
+        elif source.is_symlink():
+            target.parent.mkdir(parents=True, exist_ok=True)
+            files.symlink_atomic(os.readlink(source), target)
+        elif not (target.is_file() and not target.is_symlink() and target.read_bytes() == source.read_bytes()):
+            files.write_atomic(target, source.read_bytes(), source.stat().st_mode & 0o777)
 
 
 CONFIRM_BOOTS = 3   # the second boot after it was installed, with nobody signed in since
@@ -93,7 +113,7 @@ class Restore:
         self.cfg, self.source = cfg, source
 
     def save(self, undo: Path) -> None:
-        save_tree(self.cfg, undo)
+        save_tree(self.cfg, undo, also=set(files.read_json(self.source / "session.json", {})))
 
     def apply(self, undo: Path) -> None:
         restore_tree(self.cfg, self.source)
@@ -116,13 +136,13 @@ class Install:
         return out.stdout.decode() if out.returncode == 0 else ""
 
     def save(self, undo: Path) -> None:
-        save_tree(self.cfg, undo)
+        save_tree(self.cfg, undo, self.deb, {"opt/taos/kwin/shell.env.shipped"})
 
     def apply(self, undo: Path) -> None:
         _run([self.apt, "install", "-y", "--no-remove", "-o", "Dpkg::Options::=--force-confold",
               "-o", "Dpkg::Options::=--force-confdef", str(self.deb)], "Installing the session package")
         shell_env = self.cfg.opt / "kwin/shell.env"
-        kept = undo / "kwin/shell.env"
+        kept = undo / "session/opt/taos/kwin/shell.env"
         if shell_env.is_file():
             new = shell_env.read_text()
             off_file = self.cfg.root / "etc/taos/components-off"

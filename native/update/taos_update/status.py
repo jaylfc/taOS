@@ -20,7 +20,8 @@ def write_installed(cfg: Config, value: dict) -> None:
 
 def progress(cfg: Config, phase: str, step: str = "", percent: int = 0, message: str = "") -> None:
     files.write_json(cfg.state_dir / "state.json",
-                     {"phase": phase, "step": step, "percent": percent, "message": message, "pid": os.getpid()})
+                     {"phase": phase, "step": step, "percent": percent, "message": message, "pid": os.getpid(),
+                      "time": time.time()})
 
 
 def read_progress(cfg: Config) -> dict:

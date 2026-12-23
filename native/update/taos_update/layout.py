@@ -78,6 +78,29 @@ def adopt(cfg: Config, at=lambda step: None) -> None:
             os.replace(spare, keep / f"{name}-{time.time_ns()}")
 
 
+def unadopt(cfg: Config) -> None:
+    """Put the hand or package installed folders back under their own names: a first install that did not go
+    through leaves the desktop as it found it. Safe to run again after any interruption."""
+    keep = cfg.opt / "pre-update"
+    for name in VERSIONED:
+        path, spare = cfg.opt / name, cfg.opt / f".{name}.swap"
+        originals = [p for p in (spare, *sorted(keep.glob(f"{name}-*"), reverse=True))
+                     if p.is_dir() and not p.is_symlink()]
+        if path.is_symlink() and originals:
+            _exchange(originals[0], path)
+            originals[0].unlink()          # the symlink, now under the folder's old spare name
+        elif spare.is_symlink():
+            spare.unlink()
+    for left in keep.glob("*"):
+        if left.is_symlink():
+            left.unlink()
+    if keep.is_dir() and not any(keep.iterdir()):
+        keep.rmdir()
+    if not any((cfg.opt / name).is_symlink() for name in VERSIONED):
+        (cfg.opt / "current").unlink(missing_ok=True)
+        files.fsync_dir(cfg.opt)
+
+
 def carry(old: Path, new: Path, old_shipped: list | None) -> list:
     """Link into `new` what the running version has that no release shipped: local pieces."""
     carried, known = [], set(old_shipped or ())
