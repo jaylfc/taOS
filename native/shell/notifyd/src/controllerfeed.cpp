@@ -53,14 +53,18 @@ void ControllerFeed::start()
     m_http = std::make_unique<ControllerHttp>(m_o.runtimeDir, m_o.requestTimeoutMs);
     m_sse = std::make_unique<SseStream>(m_http.get(), u"/api/events/stream"_s, m_o.reconnectMinMs, m_o.reconnectMaxMs);
     connect(m_sse.get(), &SseStream::opened, this, [this](double serverNow) {
+        if (sessionChanged())
+            return; // a retry read a newer file before the watcher did: connect again as that change says
         // What is news: on the first connection, what happens from now on; after a lost one, what happened since
         // it was lost (missed while away, shown now). Both on the controller's clock, which stamps the events.
         const double offset = serverNow > 0 ? serverNow - nowS() : 0;
         m_newsSince = (m_lostAt > 0 ? qMax(m_lostAt, nowS() - kMaxGapS) : nowS()) + offset - kReplaySlackS;
         setStreaming(true);
+        withPerson([] {});
     });
     connect(m_sse.get(), &SseStream::closed, this, [this] {
-        m_lostAt = nowS();
+        if (m_streaming)
+            m_lostAt = nowS();
         setStreaming(false);
     });
     connect(m_sse.get(), &SseStream::frame, this, &ControllerFeed::onFrame);
@@ -72,6 +76,8 @@ void ControllerFeed::start()
     });
     m_ws = std::make_unique<WsClient>();
     connect(m_ws.get(), &WsClient::opened, this, [this] {
+        if (sessionChanged())
+            return;
         m_chatBackoff = m_o.reconnectMinMs;
         refreshChannels([this] { setChatting(true); });
     });
@@ -83,10 +89,14 @@ void ControllerFeed::start()
         m_chatBackoff = qMin(m_chatBackoff * 2, m_o.reconnectMaxMs);
     });
     connect(m_ws.get(), &WsClient::textReceived, this, [this](const QString &text) {
-        onChat(QJsonDocument::fromJson(text.toUtf8()).object());
+        if (!sessionChanged())
+            onChat(QJsonDocument::fromJson(text.toUtf8()).object());
     });
-    m_sse->start();
-    connectChat();
+    watchSession();
+    m_session = m_http->credentials();
+    if (!m_session.valid())
+        m_session = {};
+    connectAll();
 }
 
 void ControllerFeed::forget(quint32 id)
@@ -102,7 +112,7 @@ void ControllerFeed::forget(quint32 id)
 
 void ControllerFeed::onFrame(const QJsonObject &frame)
 {
-    if (frame[u"type"_s].toString() != u"notification.added"_s)
+    if (sessionChanged() || frame[u"type"_s].toString() != u"notification.added"_s)
         return;
     const QJsonObject row = frame[u"payload"_s].toObject();
     QString key = frame[u"id"_s].toString();
@@ -148,7 +158,7 @@ void ControllerFeed::onNotification(const QJsonObject &row)
     json[u"app_key"_s] = u"decisions"_s;
     json[u"desktop_entry"_s] = u"my.taos.decisions"_s;
     // Only a decision that is still pending, of a kind a toast may answer, gets buttons; it is read first.
-    m_http->get(u"/api/decisions/"_s + seg(decisionId), [this, json, data, decisionId](int status, const QByteArray &body) {
+    m_http->get(u"/api/decisions/"_s + seg(decisionId), guarded([this, json, data, decisionId](int status, const QByteArray &body) {
         Item item{Item::OpenOnly, decisionId, {}, json};
         if (status == 404)
             return; // gone, or not this person's
@@ -179,7 +189,7 @@ void ControllerFeed::onNotification(const QJsonObject &row)
         // Every path that shows it comes here, buttons or not (not readable now, offline or an error: no buttons, a
         // click opens the Decisions app). One decision is one toast: a second row replaces the first.
         m_byDecision.insert(decisionId, show(item, m_byDecision.value(decisionId)));
-    });
+    }));
 }
 
 // ---- answers --------------------------------------------------------------------------------------------------
@@ -196,6 +206,7 @@ void ControllerFeed::launch(const Item &item)
 
 void ControllerFeed::onAction(quint32 id, const QString &key)
 {
+    sessionChanged(); // an answer only goes out for the person the toast was shown to
     const auto it = m_items.constFind(id);
     if (it == m_items.constEnd())
         return;
@@ -206,9 +217,14 @@ void ControllerFeed::onAction(quint32 id, const QString &key)
     }
     if (it->kind != Item::Decision)
         return;
+    if (m_verifying) {
+        failed(id, tr("Your sign-in changed. Try again."));
+        return;
+    }
     m_pending.insert(id);
     m_http->postJson(u"/api/decisions/"_s + seg(it->decisionId) + u"/answer"_s, {{u"value"_s, key}},
                      [this, id](int status, const QByteArray &body) {
+        sessionChanged(); // of another account by now: the item is gone and neither call shows anything
         m_pending.remove(id);
         if (ok(status))
             done(id);
@@ -219,13 +235,19 @@ void ControllerFeed::onAction(quint32 id, const QString &key)
 
 void ControllerFeed::onReply(quint32 id, const QString &text)
 {
+    sessionChanged();
     const auto it = m_items.constFind(id);
     if (it == m_items.constEnd() || it->kind != Item::Dm)
         return;
+    if (m_verifying) {
+        failed(id, tr("Your sign-in changed. Try again."));
+        return;
+    }
     const QJsonObject msg{{u"channel_id"_s, it->channelId}, {u"author_id"_s, u"user"_s}, {u"author_type"_s, u"user"_s},
                           {u"content"_s, text}, {u"content_type"_s, u"text"_s}};
     m_pending.insert(id);
     m_http->postJson(u"/api/chat/messages"_s, msg, [this, id](int status, const QByteArray &body) {
+        sessionChanged();
         m_pending.remove(id);
         if (ok(status))
             done(id);
@@ -244,6 +266,10 @@ void ControllerFeed::done(quint32 id)
 
 void ControllerFeed::failed(quint32 id, const QString &why)
 {
+    if (m_verifying) { // shown once it is known to be the same person, dropped otherwise
+        m_held.append({id, why});
+        return;
+    }
     const auto it = m_items.constFind(id);
     if (it == m_items.constEnd())
         return;

@@ -25,6 +25,8 @@ public:
     QNetworkAccessManager *net() { return &m_net; }
     void get(const QString &pathAndQuery, Done done);
     void postJson(const QString &path, const QJsonObject &body, Done done);
+    /// The session changed: the re-issued token belonged to the old one.
+    void forgetCsrf() { m_csrf.clear(); }
     /// The reason an answer gives, for a person: the controller's "detail" or "error", else the status.
     static QString reason(int status, const QByteArray &body);
 

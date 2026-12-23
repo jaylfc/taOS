@@ -411,10 +411,16 @@ writes `idle` and the reason to `$XDG_STATE_HOME/taos/notifyd/status` and exits 
   a restarted toast surface picks up where it was. While a presenter
   is registered `GetCapabilities` says `actions body icon-static inline-reply`; without one, only `body`.
   `CloseNotification` closes only the caller's own notification: never another app's, nor a controller item.
-* **Controller feed** (`src/controllerfeed.*`, `controllerhttp.*`, `ssestream.*`, `wsclient.*`): the controller's
+* **Controller feed** (`src/controllerfeed.*`, `controllerhttp.*`, `controllersession.cpp`, `ssestream.*`,
+  `wsclient.*`): the controller's
   own notifications on the toast surface, as the signed-in person (the session file the native apps share, read
   again on every connect, so a new sign-in is picked up; the cookie, the exact User-Agent the session is bound to,
   and the CSRF token on writes, replayed once when the controller re-issues it).
+  * The feed follows a change of account. The session file and its folder are watched (it is replaced by rename).
+    When the session changes, both connections are closed and opened again with the new one. Toasts stay only if
+    `GET /auth/me` gives the same user id on the same controller; otherwise, and on an install without ids, they are
+    taken down with the list of conversations and the CSRF token, and late answers are ignored. With the file gone
+    everything is taken down and nothing reconnects until it is back.
   * `GET /api/events/stream` (server-sent events, reconnecting with a doubling backoff up to a minute):
     `notification.added` rows become toasts that say `taOS controller` where an app's say `This computer`.
     Not shown: this computer's own rows echoed back (source `os:*`), repeats (by event id), and the stream's replay
@@ -424,8 +430,10 @@ writes `idle` and the reason to `$XDG_STATE_HOME/taos/notifyd/status` and exits 
     already, not shown; a pending `approve_deny` gets its options as buttons (Approve filled, Deny outlined in the
     danger colour), and a button answers with `POST /api/decisions/{id}/answer {value}`. The session-only kinds
     (`memory_store_convert`, `node_signin_link`) and every other type get no buttons; a click opens Decisions.
-  * `/ws/chat` (a small RFC 6455 client: Qt WebSockets is not in the Qt the desktop ships): on an `unread_tick` for a
-    direct conversation with an agent (not agent-to-agent ones), the newest message (`GET .../messages?limit=1`)
+  * `/ws/chat` (a small RFC 6455 client: Qt WebSockets is not in the Qt the desktop ships): it shows only chats you
+    take part in (your user id from `GET /auth/me` is a member, or the conversation's `settings.owner_user_id`; an
+    install without ids keeps the `user` member rule; while that is not known, nothing is shown). On an `unread_tick`
+    for such a direct conversation with an agent (not agent-to-agent ones), the newest message (`GET .../messages?limit=1`)
     shows as one toast per conversation, titled with the conversation's name, with an inline reply that is posted
     with `POST /api/chat/messages`. The person's own messages and their per-conversation level (`muted`, or
     `mentions` without an @-mention) are kept. A conversation open in Messages gets no tick, so no toast.

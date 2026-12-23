@@ -27,16 +27,29 @@ SseStream::SseStream(ControllerHttp *http, const QString &path, int backoffMinMs
     });
 }
 
-SseStream::~SseStream()
+SseStream::~SseStream() { drop(); }
+
+void SseStream::start() { connectNow(); }
+
+void SseStream::stop()
+{
+    m_retry.stop();
+    m_silence.stop();
+    drop();
+    m_buf.clear();
+    m_backoff = m_min;
+    setOpen(false);
+}
+
+void SseStream::drop()
 {
     if (m_reply) {
         m_reply->disconnect(this);
         m_reply->abort();
         m_reply->deleteLater();
+        m_reply = nullptr;
     }
 }
-
-void SseStream::start() { connectNow(); }
 
 void SseStream::connectNow()
 {

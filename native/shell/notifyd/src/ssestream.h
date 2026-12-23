@@ -21,6 +21,8 @@ public:
     SseStream(ControllerHttp *http, const QString &path, int backoffMinMs, int backoffMaxMs, QObject *parent = nullptr);
     ~SseStream() override;
     void start();
+    /// Drops the connection and does not reconnect until start().
+    void stop();
     bool isOpen() const { return m_open; }
     /// An HTTP Date header ("Wed, 16 Dec 2026 10:00:00 GMT") in seconds since the epoch; 0 when unreadable.
     static double httpDate(const QByteArray &value);
@@ -34,6 +36,7 @@ Q_SIGNALS:
 
 private:
     void connectNow();
+    void drop(); ///< the reply, silently
     void onData();
     void lost();
     void setOpen(bool on);

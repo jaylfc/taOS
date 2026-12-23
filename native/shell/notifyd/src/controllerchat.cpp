@@ -19,6 +19,15 @@ namespace {
 QString seg(const QString &s) { return QString::fromLatin1(QUrl::toPercentEncoding(s)); }
 QString cut(const QString &s, int n) { return s.size() > n ? s.left(n - 1) + QChar(0x2026) : s; }
 bool ok(int status) { return status >= 200 && status < 300; }
+
+// Whether the person takes part: a member, or the recorded owner. An install without ids has the one "user" member.
+bool takesPart(const QJsonObject &channel, const QString &person)
+{
+    const QJsonArray members = channel[u"members"_s].toArray();
+    if (person.isEmpty())
+        return members.contains(u"user"_s);
+    return members.contains(person) || channel[u"settings"_s][u"owner_user_id"_s].toString() == person;
+}
 } // namespace
 
 // ---- the chat socket ------------------------------------------------------------------------------------------
@@ -43,7 +52,7 @@ void ControllerFeed::connectChat()
 
 void ControllerFeed::refreshChannels(const std::function<void()> &then)
 {
-    m_http->get(u"/api/chat/channels"_s, [this, then](int status, const QByteArray &body) {
+    m_http->get(u"/api/chat/channels"_s, guarded([this, then](int status, const QByteArray &body) {
         if (ok(status)) {
             m_channels.clear();
             const QJsonDocument d = QJsonDocument::fromJson(body);
@@ -52,7 +61,7 @@ void ControllerFeed::refreshChannels(const std::function<void()> &then)
                 m_channels.insert(ch[u"id"_s].toString(), ch.toObject());
         }
         then();
-    });
+    }));
 }
 
 void ControllerFeed::onChat(const QJsonObject &frame)
@@ -70,22 +79,28 @@ void ControllerFeed::onTick(const QString &channelId, bool mention, bool refresh
             refreshChannels([this, channelId, mention] { onTick(channelId, mention, true); });
         return;
     }
+    if (!m_person) {
+        withPerson([this, channelId, mention] { onTick(channelId, mention, false); });
+        return;
+    }
     const QJsonObject ch = m_channels.value(channelId);
     // A direct conversation of the person's with an agent; not agents talking among themselves.
     if (ch[u"type"_s].toString() != u"dm"_s || ch[u"settings"_s].toObject()[u"kind"_s].toString() == u"a2a"_s)
         return;
+    if (!takesPart(ch, *m_person))
+        return; // nothing of it is asked for
     // The person's own setting for this conversation: muted shows nothing, mentions only an @-mention of them.
-    m_http->get(u"/api/chat/channels/"_s + seg(channelId) + u"/notification-level"_s, [this, channelId, mention](int status, const QByteArray &body) {
+    m_http->get(u"/api/chat/channels/"_s + seg(channelId) + u"/notification-level"_s, guarded([this, channelId, mention](int status, const QByteArray &body) {
         const QString level = ok(status) ? QJsonDocument::fromJson(body).object()[u"level"_s].toString() : u"all"_s;
         if (level == u"muted"_s || (level == u"mentions"_s && !mention))
             return;
         fetchNewest(channelId);
-    });
+    }));
 }
 
 void ControllerFeed::fetchNewest(const QString &channelId)
 {
-    m_http->get(u"/api/chat/channels/"_s + seg(channelId) + u"/messages?limit=1"_s, [this, channelId](int status, const QByteArray &body) {
+    m_http->get(u"/api/chat/channels/"_s + seg(channelId) + u"/messages?limit=1"_s, guarded([this, channelId](int status, const QByteArray &body) {
         if (!ok(status))
             return;
         const QJsonArray list = QJsonDocument::fromJson(body).object()[u"messages"_s].toArray();
@@ -99,7 +114,7 @@ void ControllerFeed::fetchNewest(const QString &channelId)
             return;
         m_lastMessage.insert(channelId, mid);
         showDm(channelId, m);
-    });
+    }));
 }
 
 void ControllerFeed::showDm(const QString &channelId, const QJsonObject &message)

@@ -5,6 +5,9 @@
   conversation. Your per-conversation notification level is kept, your own messages and agent-to-agent
   conversations are not shown, and if an answer is refused the toast comes back saying why.
   `TAOS_NOTIFYD_CONTROLLER_FEED=0` turns it off.
+- Native desktop: controller toasts show only chats you take part in, and follow a change of account. When another
+  person signs in or you sign out, the earlier toasts are taken down and the connections are opened again; a renewed
+  sign-in of the same person keeps them.
 
 ### Fixed
 - Native desktop: an app can no longer close another app's notification with `CloseNotification`.

@@ -63,10 +63,11 @@ void ControllerHttp::post(const QString &path, const QByteArray &body, Done done
     req.setHeader(QNetworkRequest::ContentTypeHeader, u"application/json"_s);
     req.setTransferTimeout(m_timeoutMs);
     QNetworkReply *r = m_net.post(req, body);
-    connect(r, &QNetworkReply::finished, this, [this, r, path, body, done, replay] {
+    connect(r, &QNetworkReply::finished, this, [this, r, path, body, done, replay, session = c.session] {
         r->deleteLater();
         const int status = r->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
-        if (status == 403 && !replay) {
+        // Never sent again under another session than the one it was written for.
+        if (status == 403 && !replay && credentials().session == session) {
             for (const QNetworkCookie &c : r->header(QNetworkRequest::SetCookieHeader).value<QList<QNetworkCookie>>()) {
                 if (c.name() != "csrf_token")
                     continue;

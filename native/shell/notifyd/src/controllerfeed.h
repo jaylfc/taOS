@@ -1,16 +1,17 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 #pragma once
 // The controller's own notifications on the toast surface, with the person's session (the shared desktop session
-// file the native apps use, read afresh on every connect):
+// file the native apps use, read afresh on every connect and watched: see controllersession.cpp):
 //   * /api/events/stream (SSE): notification.added rows. Decisions get Approve and Deny when they are approve_deny
 //     and may be answered from here (session-only kinds and other types open the Decisions app instead); everything
 //     else is shown with its source. This computer's own rows (source os:*), the stream's replay of what came
 //     before it connected, and repeats (by event id) are not shown.
-//   * /ws/chat: an unread_tick on a direct conversation with an agent shows its newest message with an inline reply,
+//   * /ws/chat: an unread_tick on a direct conversation the person takes part in, with an agent, shows its newest message with an inline reply,
 //     posted back with POST /api/chat/messages.
 // Controller items are live entries of the presenter hub that never reach the buffer or the forwarder (the
 // controller has them already). They close only when the controller has taken the answer; a refused answer brings
 // the toast back saying why.
+#include <QFileSystemWatcher>
 #include <QHash>
 #include <QJsonObject>
 #include <QObject>
@@ -18,11 +19,13 @@
 #include <QTimer>
 #include <functional>
 #include <memory>
+#include <optional>
+
+#include "controllerhttp.h"
 
 namespace Taos::Notifyd {
 
 class PresenterHub;
-class ControllerHttp;
 class SseStream;
 class WsClient;
 
@@ -64,6 +67,18 @@ private:
     void fetchNewest(const QString &channelId);
     void refreshChannels(const std::function<void()> &then);
     void showDm(const QString &channelId, const QJsonObject &message);
+    void watchSession();
+    void rewatch();
+    /// Applies a change of the session file. True when there was one.
+    bool sessionChanged();
+    /// `done`, dropped when the session it was asked under is gone.
+    ControllerHttp::Done guarded(ControllerHttp::Done done);
+    /// Runs `then` once it is known who is signed in (never when that cannot be told).
+    void withPerson(const std::function<void()> &then);
+    void disconnectAll();
+    void connectAll();
+    /// Takes down every toast and everything remembered about the account.
+    void forgetAccount();
     void launch(const Item &item);
     void onAction(quint32 id, const QString &key);
     void onReply(quint32 id, const QString &text);
@@ -95,6 +110,13 @@ private:
     double m_lostAt = 0;                     ///< local time the stream was last lost (0: never connected)
     quint32 m_nextId = 0x40000000;           ///< far from the freedesktop ids taos-notifyd hands out
     bool m_streaming = false, m_chatting = false;
+    Taos::Shell::Credentials m_session;      ///< the one connected with
+    std::optional<QString> m_person;         ///< whose toasts these are (empty: an install without ids)
+    quint64 m_epoch = 0;                     ///< bumped on every change of session
+    bool m_verifying = false;                ///< a new session, not yet known to be the same person's
+    QList<std::pair<quint32, QString>> m_held; ///< refusals that arrived meanwhile
+    QFileSystemWatcher m_watch;
+    QTimer m_settle;
 };
 
 } // namespace Taos::Notifyd
