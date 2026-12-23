@@ -166,7 +166,13 @@ class CollectorRequests:
                 "UPDATE coding_live_requests SET status = 'denied' "
                 "WHERE owner_id = ? AND status = 'accepted' AND machine = ?",
                 (owner_id, machine))
-            return await self._revoke_in_write(owner_id, target) or late > 0
+            if not await self._revoke_in_write(owner_id, target):
+                return late > 0
+            # Removed by its owner, not replaced: another machine that gets the name later is not it.
+            await self._db.execute(
+                "DELETE FROM coding_live_agent_links WHERE user_id = ? AND machine = ?",
+                (owner_id, machine))
+            return True
 
         return await self._write(work, what="cancel collector requests")
 

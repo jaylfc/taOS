@@ -45,8 +45,12 @@ class Collector:
         ]
         self._sent: dict[tuple, dict] | None = None  # None: the next message is full
         self._generations: list[int] = []
+        self.activity: dict[tuple, dict] = {}  # by row key, of sessions that work
+        self._takes_activity = False  # an older controller refuses a field it does not know
+        self._loop: asyncio.AbstractEventLoop | None = None
 
     async def run(self) -> None:
+        self._loop = asyncio.get_running_loop()
         watchers = [asyncio.ensure_future(i.watch()) for i in self.instances]
         try:
             while True:
@@ -73,6 +77,10 @@ class Collector:
         if not all(i.settled for i in self.instances):
             return None
         now = {(r["instance"], r["run"], r["id"]): r for i in self.instances for r in i.rows.values()}
+        if self._takes_activity:
+            for key, doing in self.activity.items():
+                if key in now and now[key]["state"] == "working":
+                    now[key] = {**now[key], **doing}
         generations = [i.generation for i in self.instances]
         if self._sent is None or generations != self._generations:
             self._generations = generations
@@ -88,6 +96,19 @@ class Collector:
     def connected(self) -> bool:
         """The controller took the last message, so it is known and the right one."""
         return self._sent is not None
+
+    def working(self, tool: str) -> list[tuple[tuple, str]]:
+        """(row key, the tool's own session id) of its sessions that work now."""
+        return [((r["instance"], r["run"], r["id"]), session)
+                for i in self.instances for r in list(i.rows.values())
+                if r["tool"] == tool and r["state"] == "working" and (session := i.session(r["id"]))]
+
+    def set_activity(self, found: dict[tuple, dict]) -> None:
+        """From any thread."""
+        if found != self.activity:
+            self.activity = found
+            if self._loop is not None:
+                self._loop.call_soon_threadsafe(self._news.set)
 
     def session_of(self, instance: object, run: object, app: object) -> tuple[str | None, str | None]:
         """The tool and its own session id, of an app that is in the list now."""
@@ -122,6 +143,7 @@ class Collector:
         self._url = self.http.base_url = url
         self._declined = None
         self._sent = None  # a controller new to us has no list to add to
+        self._takes_activity = False
 
     async def _send_once(self) -> tuple[float, bool]:
         """Send if there is anything to say. Returns the longest wait until the
@@ -150,9 +172,18 @@ class Collector:
         status = response.status_code
         if status == 200:
             self._sent = now
+            try:
+                takes = "activity" in response.json().get("takes", ())
+            except (ValueError, AttributeError, TypeError):
+                takes = False
+            if takes != self._takes_activity:
+                self._takes_activity = takes
+                if self.activity:
+                    self._news.set()
             return self.heartbeat, True
         # Whatever was wrong, the next accepted message has to be a full list.
         self._sent = None
+        self._takes_activity = False  # asked anew: it may be another version now
         if status == 409:
             return self.min_gap, True
         if status == 401:

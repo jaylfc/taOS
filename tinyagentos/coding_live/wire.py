@@ -23,6 +23,9 @@ from pydantic import (
 MAX_BODY_BYTES = 256 * 1024
 MAX_SESSIONS = 200
 KNOWN_STATES = frozenset({"working", "waiting", "idle", "paused", "unknown"})
+#: What a working session does. A fixed list: a word that is not here is dropped.
+KNOWN_ACTIVITIES = frozenset({
+    "command", "edit", "read", "web", "helper", "tool", "thinking", "compacting"})
 _STATE_ALIASES = {"blocked": "waiting"}  # tuiui's word for it
 _TOOL = re.compile(r"[a-z0-9][a-z0-9._-]{0,31}")
 _MAX_PROJECT = 100
@@ -62,11 +65,23 @@ class Key(_Strict):
         return (self.instance, self.run, self.id)
 
 
+def folder_name(v: str) -> str:
+    """*v* when it can be the name of one folder, as a machine reports it."""
+    if (
+        not v or len(v) > _MAX_PROJECT or not v.isprintable()
+        or "/" in v or "\\" in v or v in (".", "..") or v.startswith("~")
+    ):
+        raise ValueError("not a folder name")
+    return v
+
+
 class Row(Key):
     tool: str
     project: str | None = None
     state: str
     state_since: Any = None
+    activity: Any = None
+    activity_since: Any = None
     tool_pid: int | None = Field(default=None, ge=0, le=_MAX_INT)
     tool_started: float | None = Field(default=None, ge=0, le=_MAX_INT, allow_inf_nan=False)
 
@@ -80,14 +95,7 @@ class Row(Key):
     @field_validator("project")
     @classmethod
     def _folder_name_only(cls, v: str | None) -> str | None:
-        if v is None:
-            return None
-        if (
-            not v or len(v) > _MAX_PROJECT or not v.isprintable()
-            or "/" in v or "\\" in v or v in (".", "..") or v.startswith("~")
-        ):
-            raise ValueError("not a folder name")
-        return v
+        return None if v is None else folder_name(v)
 
     @field_validator("state")
     @classmethod
@@ -95,7 +103,12 @@ class Row(Key):
         v = _STATE_ALIASES.get(v, v)
         return v if v in KNOWN_STATES else "unknown"
 
-    @field_validator("state_since")
+    @field_validator("activity")
+    @classmethod
+    def _activity_word(cls, v: Any) -> str | None:
+        return v if isinstance(v, str) and v in KNOWN_ACTIVITIES else None
+
+    @field_validator("state_since", "activity_since")
     @classmethod
     def _utc_time(cls, v: Any) -> float | None:
         """ISO 8601 with a zone -> epoch seconds. ``0`` means not known. Any

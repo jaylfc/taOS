@@ -73,6 +73,10 @@ Rules for a collector:
   with a slash or backslash, `.`, `..` or a leading `~` is refused.
 - `state` is `working`, `waiting`, `idle`, `paused` or `unknown`. `blocked` is
   read as `waiting`; anything else becomes `unknown`.
+- `activity`, `activity_since` (optional, only for a row that works): one word of the list
+  below, never text of the session. Another word is dropped, the row stays. The answer to a
+  sync names the optional fields this controller takes (`"takes": ["activity"]`); a collector
+  sends them only then, because an older controller refuses a field it does not know.
 - `state_since` is UTC as ISO 8601 with a zone, or `null`. `0` is read as
   `null`. Any other number is refused: convert milliseconds first. A time in the
   future is cut to the controller's now.
@@ -114,14 +118,22 @@ Device bearer with `sessions:read`; embedded devices on the TLS listener only.
 {"sessions": [
   {"id": "9f1c...", "machine": "workbench", "tool": "claude", "project": "website",
    "state": "working", "state_since": "2026-12-22T10:00:00Z",
-   "agent_id": null, "online": true}],
+   "agent_id": null, "agents": [], "online": true,
+   "activity": "command", "activity_since": "2026-12-22T10:04:10Z"}],
  "cursor": "1798000000123"}
 ```
 
 - `id` is made by taOS, stays while the app runs and is never reused.
 - `tool`: show an unknown name as it is. `state`: treat an unknown value as
   `unknown`. `project` and `state_since` may be `null`.
-- `agent_id` is `null` for now: nothing yet links a session to a native agent.
+- `activity`: what a working session does now: `command`, `edit`, `read`, `web`, `helper`,
+  `tool` (any other), `thinking` or `compacting` (not sent by any collector yet). `null` when
+  it does not work, its machine is silent, or nothing is known. `activity_since` may be `null`.
+- `agents`: the ids of the agents that run on this session's machine, as their owner or taOS
+  said (below). `agent_id`: the one agent whose session this is, set only where one agent and
+  one session are left; with several nobody guesses, and it is `null`. The same ids stand in
+  `ids` of an agent in `/api/device/v1/state`, which also has `last_seen`: when an agent from
+  outside last posted, or `null`.
 - `online` is `false` once the collector has been silent for 60 s (controller
   clock) or had a message refused. A row leaves when the app is gone, the
   credential is revoked, or after 24 h offline.
@@ -274,7 +286,10 @@ collector does not discover the controller by itself yet.
 
 It only watches tuiui: it never stops it or types into it. For each app with a
 coding tool it sends the fields listed above and nothing else: no titles,
-commands, arguments, paths, session ids or questions. With `--session-text` it
+commands, arguments, paths, session ids or questions. For `activity` it reads the end
+of the tool's own session file, also without `--session-text`. Only the word from the
+list and the time it began leave the machine, never text of the session.
+`--no-activity` switches this off; the file is then not read for it. With `--session-text` it
 also answers for pages of session text, as described above. Any state it does not know
 is sent as `unknown`. The project is empty when the tool works in a home
 directory, and the tuiui instance is sent as a digest, not as its path. A line
@@ -414,3 +429,36 @@ credential file with it: before its collector starts, record the copy or delete
 `collector-status.json` in the worker's state folder and in its log. After a
 failed write it waits longer before trying that container again, up to 15
 minutes.
+
+## Which machine an agent runs on
+
+A device can show an agent's own live session once taOS knows where the agent runs. Nothing
+that a machine or an agent sends sets this, and equal names mean nothing. It is written by
+
+- taOS, when it makes a container for an agent (`/api/containers/requests/{id}/provision`);
+- taOS on the command line, for a managed container made earlier:
+  `python -m tinyagentos.coding_live.link_agent --data-dir DIR [--project NAME] AGENT_ID CONTAINER_ID`.
+  Agent and container must have the same owner;
+- the signed-in owner: `GET /api/coding-sessions/collector/agent-links` lists their agents and
+  machines, `PUT .../agent-links/{agent id}` with `container_id`, or `machine` for a joined
+  machine, or neither for "no machine".
+
+Several agents can share one machine. A link may then also have a `project`: the exact
+`project` of the session's row, the name of the folder the tool works in. Empty is the whole
+machine. `places` in the answer has `projects` to choose from where more than one session runs.
+The machine reports the project, so it only narrows a link that the owner or taOS set and never
+makes one. It keeps the agents on one machine apart; it proves nothing, because whoever controls
+the machine controls all its rows. A session belongs to the project it began in (none, when that was a home folder): when it goes to
+the folder of another agent, it is in `agents` for both and `agent_id` is null, so an agent's page
+never moves to another session by itself. It is the same session while its tool, process and start
+time are the same.
+
+The link of a new container is there at once, a session only when that container sends its list.
+On the controller itself that needs an owner in the container's record. Until then "Agents run on"
+shows "A machine that sends nothing now", and the link counts as soon as the list comes.
+
+What the owner said stays: taOS never sets a link again that its owner changed or removed.
+A link counts only while agent, machine and link have the same owner, the agent is active and
+the machine's credential is valid. It opens nothing: a device still needs `sessions:read` for
+the list and `sessions:content` for the text. A joined machine that its owner removes takes
+its links along.

@@ -1625,6 +1625,11 @@ machine come from the credential. The credential routes under
 token, agent tokens and device tokens are refused. Agents have no access to the
 list. Full reference: [coding-sessions-live.md](coding-sessions-live.md).
 
+A device can show the live session of an agent itself. Only the owner or taOS
+says where an agent runs, never the agent or its machine. Agents that share a
+machine are told apart by the folder they work in, so give each its own folder
+and stay in it: see "Which machine an agent runs on" in the same document.
+
 ## Platform search (`GET /api/search`)
 
 Results are limited to the signed-in person (`tinyagentos/routes/search.py`):

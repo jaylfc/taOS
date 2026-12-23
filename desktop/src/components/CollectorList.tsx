@@ -1,6 +1,7 @@
 /** The machines that send their coding sessions, one line each, with Remove. */
 import { useCallback, useEffect, useRef, useState } from "react";
 import { AddContainer } from "./AddContainer";
+import { AgentRunsOn } from "./AgentRunsOn";
 import { Button } from "@/components/ui";
 import { useDevicesChanged } from "@/lib/devices-changed";
 
@@ -123,6 +124,7 @@ export function CollectorList() {
         ))}
       </ul>
       <AddContainer onAdded={read} />
+      <AgentRunsOn />
     </section>
   );
 }

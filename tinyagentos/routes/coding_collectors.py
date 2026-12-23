@@ -154,7 +154,7 @@ async def collector_sync(request: Request):
     except SyncRefused as exc:
         refusal = exc
     else:
-        return {"ok": True, "sessions": held}
+        return {"ok": True, "sessions": held, "takes": ["activity"]}
     if refusal.status in (413, 422):
         await store.mark_refused(who["collector_id"], who["syncs"])
     return JSONResponse(refusal.body, status_code=refusal.status)

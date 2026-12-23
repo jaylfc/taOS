@@ -9,6 +9,7 @@ from fastapi import APIRouter, Depends, Request
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict
 
+from tinyagentos.coding_live.agent_sessions import sessions_with_agents
 from tinyagentos.coding_live.limits import list_limited
 from tinyagentos.device_auth import device_scope
 from tinyagentos.device_removal import CHANGED, announce
@@ -28,7 +29,7 @@ async def device_coding_sessions(
         return limited
     # Taken before the read, so a resume from it repeats rather than misses.
     cursor = _get_owner_buffer(owner_id)["next_id"] - 1
-    sessions = await request.app.state.coding_live_store.list_sessions(owner_id)
+    sessions = await sessions_with_agents(request.app.state, owner_id)
     return {"sessions": sessions, "cursor": str(cursor)}
 
 

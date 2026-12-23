@@ -130,7 +130,7 @@ async def test_an_error_in_the_session_list_leaves_the_stream_running(live, cloc
         calls.append(owner)
         raise sqlite3.OperationalError("disk I/O error")
 
-    monkeypatch.setattr(live.app.state.coding_live_store, "list_sessions", broken)
+    monkeypatch.setattr(live.app.state.coding_live_store, "sessions_and_links", broken)
     stream = Stream(live, device)
     await stream.settle()
     await stream.settle()
