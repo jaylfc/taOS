@@ -400,8 +400,7 @@ desktop windows keep the 6 px gap and do not scroll by themselves. Code: `apps/s
 
 On a phone the group picker (`GroupPicker.qml`, the install card and Move to group) also leaves room between a
 field or group row and the small button under it, computed from their heights, so their 44 px reaches do not
-overlap. The touch walk tries only the square in the middle of an item, so `group_picker_reaches`
-(`tst_store_touch.cpp`) tries these across their whole width.
+overlap. `group_picker_reaches` (`tst_store_touch.cpp`) holds the gaps and runs the touch walk's measure on the card.
 
 ## Shared app kit (`native/apps/common`, QML module `Taos.Apps`)
 
@@ -440,8 +439,13 @@ Every first-party app draws from the same parts, so a fix here reaches all of th
   A full screen `Inspector` takes every press, so nothing under it can be tapped. Test a control with a real press just
   outside the visible edge (`apps_tst_kit`).
   The touch tests (`*_touch`, sharing `apps/tests/touchwalk.h`) walk every app's pages in a
-  540x1200 window at scale 2, as the phone runs them, and fail on any pressable whose reach is too
-  small, clipped or covered by a neighbour. A disabled control takes no press and is not measured;
+  540x1200 window at scale 2, as the phone runs them, and fail on any pressable that loses part of its
+  target. The target is the drawn box, widened to 44 px where it is smaller, and all of it is tried
+  (points at most 4 px apart, so a loss of 4 x 4 px, or one 4 px long at an edge, cannot slip through).
+  A part is lost when the control does not reach it, when a clip or the window edge leaves less than 44 px
+  and no scrolling brings it in, or when a press there goes to another pressable. A smaller pressable
+  inside the control's own box is not another one, and a control wholly under a sheet or scrim is not
+  part of the page. A disabled neighbour takes nothing; the walk names what it would take. A disabled control takes no press and is not measured;
   like one off screen or behind a layer it is printed by name. A state with a list, a row or a button
   that only shows after an action (typing, joining a network, opening a list) needs its own page in
   the test. `TOUCH_SHOTS=<folder>` saves a picture of each page.

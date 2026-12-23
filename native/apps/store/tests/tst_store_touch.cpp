@@ -64,31 +64,14 @@ class TstStoreTouch : public QObject
         QTest::qWait(900);
     }
 
-    // The walk measures the 44 px square in the middle of an item. Two wide things a few px apart can take each
-    // other's edge away from that middle, so here every pressable is tried across its whole width, at the top and at
-    // the bottom of its reach.
+    // what the touch walk's measure says of the controls in one part of the page, without walking all of it
     QStringList takenReaches(QQuickItem *root)
     {
+        touch::Walker walker(m_win, touch::look(qmlEngine(m_win), u"Look.minHit"_s).toReal());
+        walker.root = root;
         QStringList bad;
-        const auto items = findItems(root, [](QQuickItem *i) {
-            return i->isVisible() && i->isEnabled() && !touch::pressableKind(i).isEmpty() && i->width() > 0;
-        });
-        const auto name = [](QQuickItem *i) { return touch::describeType(i) + u' ' + touch::labelOf(i); };
-        for (QQuickItem *item : items) {
-            const QRectF box = touch::sceneRect(item);
-            QString by;
-            for (qreal at = box.left() + 1; at < box.right() && by.isEmpty(); at += 4)
-                for (const qreal dy : {-21.5, 21.5}) {
-                    const QPointF point(at, box.center().y() + dy);
-                    if (!touch::Walker::containsScene(item, point))
-                        continue;
-                    QQuickItem *taker = touch::topAt(m_win->contentItem(), point);
-                    if (taker && taker != item && !touch::Walker::isAncestor(item, taker))
-                        by = u"%1: %2 px from its left, the %3 edge of its reach goes to %4"_s.arg(name(item)).arg(qRound(at - box.left())).arg(dy < 0 ? u"upper"_s : u"lower"_s, name(taker));
-                }
-            if (!by.isEmpty())
-                bad << by;
-        }
+        for (const touch::Row &row : walker.run().rows)
+            bad << row.type + u' ' + row.label + u": "_s + row.by;
         return bad;
     }
     // the gap between the bottom of one item and the top of the next

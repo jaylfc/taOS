@@ -307,6 +307,19 @@ private Q_SLOTS:
         QVERIFY(touch::check(w.get(), u"(kit)"_s, u"no-sheet"_s).contains(u"no declared sheet"_s));
     }
 
+    // The same where the sheet's own button lies wholly within a covered card: that is not a button of the card.
+    void aSheetsButtonOverACardIsNotTheCardsOwn()
+    {
+        KitProbe k;
+        auto w = k.window(540, 1200,
+                          u"MouseArea { objectName: \"card\"; x: 100; y: 300; width: 300; height: 200 }\n"
+                          "MouseArea { anchors.fill: parent; MouseArea { x: 200; y: 378; width: 100; height: 44 } }"_s);
+        QVERIFY(w);
+        const touch::Result r = touch::walk(w.get(), u"(kit)"_s, u"sheet"_s);
+        QVERIFY2(!rowFor(r.phone.rows, u"card"_s), "listed");
+        QCOMPARE(r.phone.behind.size(), 1);
+    }
+
     // The desktop walk can fail: in a compact window a TouchTarget does reach past its box, and it must say so.
     void theDesktopWalkSeesAReachPastTheBox()
     {
@@ -479,6 +492,11 @@ private Q_SLOTS:
         QTest::newRow("a button over a row")
             << u"MouseArea { x: 100; y: 300; width: 300; height: 44 }\n"
                "MouseArea { x: 370; y: 307; width: 30; height: 30; TouchTarget {} }"_s;
+        // only what is in view counts: a clip that leaves 44 px or more takes nothing a finger needs
+        QTest::newRow("a big control half cut by a clip")
+            << u"Item { x: 100; y: 300; width: 300; height: 60; clip: true\n"
+               "MouseArea { width: 300; height: 120 } }\n"
+               "MouseArea { x: 100; y: 600; width: 100; height: 44 }"_s;
         QTest::newRow("two targets that touch")
             << u"MouseArea { x: 100; y: 300; width: 100; height: 26; TouchTarget {} }\n"
                "MouseArea { x: 100; y: 344; width: 100; height: 26; TouchTarget {} }"_s;
@@ -497,6 +515,19 @@ private Q_SLOTS:
         QVERIFY2(r.error.isEmpty(), qPrintable(r.error));
         QCOMPARE(r.phone.pressables, 2);
         QVERIFY2(r.phone.rows.isEmpty(), r.phone.rows.isEmpty() ? "" : qPrintable(r.phone.rows.first().by));
+    }
+
+    // A disabled control takes no press, so it is no loss now; the walk still names it.
+    void aDisabledNeighbourIsNamedNotFailed()
+    {
+        KitProbe k;
+        auto w = k.window(540, 1200,
+                          u"MouseArea { x: 100; y: 300; width: 300; height: 44 }\n"
+                          "MouseArea { x: 390; y: 300; width: 60; height: 44; enabled: false }"_s);
+        QVERIFY(w);
+        const touch::Result r = touch::walk(w.get(), u"(kit)"_s, u"latent"_s);
+        QVERIFY(r.phone.rows.isEmpty());
+        QCOMPARE(r.phone.latent.size(), 1);
     }
 
     // Content below the fold of a list can be scrolled to: that is no loss, whatever its size.
