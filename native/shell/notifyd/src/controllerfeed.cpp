@@ -7,6 +7,7 @@
 #include <QUrl>
 
 #include "applaunch.h"
+#include "approvalkeys.h"
 #include "decisionstarget.h"
 #include "controllerhttp.h"
 #include "presenter.h"
@@ -30,10 +31,16 @@ QString seg(const QString &s) { return QString::fromLatin1(QUrl::toPercentEncodi
 QString cut(const QString &s, int n) { return s.size() > n ? s.left(n - 1) + QChar(0x2026) : s; }
 QString styleFor(const QString &value)
 {
-    static const QStringList yes = {u"approve"_s, u"allow"_s, u"accept"_s, u"yes"_s};
-    static const QStringList no = {u"deny"_s, u"reject"_s, u"decline"_s, u"block"_s, u"no"_s};
-    const QString v = value.toLower();
-    return yes.contains(v) ? u"primary"_s : no.contains(v) ? u"danger"_s : QString();
+    return Taos::approvesKey(value) ? u"primary"_s : Taos::refusesKey(value) ? u"danger"_s : QString();
+}
+// The longest text a toast is given. A decision whose question does not fit in it whole gets no buttons.
+constexpr int kToastBody = 600;
+// The bell row's message carries only the start of the question ("<who> needs a decision: <first 120>"), with no mark
+// of the cut: what comes before the question, then the question whole.
+QString wholeQuestion(const QString &message, const QString &question)
+{
+    const int at = int(message.indexOf(question.left(40)));
+    return at > 0 ? message.left(at) + question : question;
 }
 bool ok(int status) { return status >= 200 && status < 300; }
 } // namespace
@@ -140,7 +147,7 @@ void ControllerFeed::onNotification(const QJsonObject &row)
     const QString level = row[u"level"_s].toString();
     QJsonObject json{
         {u"summary"_s, cut(row[u"title"_s].toString(), 200)},
-        {u"body"_s, cut(row[u"message"_s].toString(), 600)},
+        {u"body"_s, cut(row[u"message"_s].toString(), kToastBody)},
         {u"urgency"_s, level == u"error"_s || level == u"critical"_s ? u"critical"_s : u"normal"_s},
         {u"actions"_s, QJsonArray()},
         {u"has_default"_s, true},
@@ -169,7 +176,9 @@ void ControllerFeed::onNotification(const QJsonObject &row)
     json[u"app_key"_s] = u"decisions"_s;
     json[u"desktop_entry"_s] = u"my.taos.decisions"_s;
     // Only a decision that is still pending, of a kind a toast may answer, gets buttons; it is read first.
-    m_http->get(u"/api/decisions/"_s + seg(decisionId), guarded([this, json, data, decisionId](int status, const QByteArray &body) {
+    const QString message = row[u"message"_s].toString();
+    m_http->get(u"/api/decisions/"_s + seg(decisionId),
+                guarded([this, json, data, decisionId, message](int status, const QByteArray &body) {
         Item item{Item::OpenOnly, decisionId, {}, json};
         if (status == 404)
             return; // gone, or not this person's
@@ -193,8 +202,14 @@ void ControllerFeed::onNotification(const QJsonObject &row)
                     buttons.append(QJsonObject{{u"key"_s, value}, {u"label"_s, cut(o[u"label"_s].toString(value), 40)},
                                                {u"style"_s, styleFor(value)}});
                 }
-                item.kind = Item::Decision;
-                item.json[u"actions"_s] = buttons;
+                // Nobody may approve what they cannot read: the toast gets the whole question or no buttons.
+                const QString question = d[u"question"_s].toString();
+                const QString whole = question.isEmpty() ? message : wholeQuestion(message, question);
+                item.json[u"body"_s] = cut(whole, kToastBody);
+                if (whole.size() <= kToastBody) {
+                    item.kind = Item::Decision;
+                    item.json[u"actions"_s] = buttons;
+                }
             }
         }
         // Every path that shows it comes here, buttons or not (not readable now, offline or an error: no buttons, a
@@ -289,6 +304,7 @@ void ControllerFeed::failed(quint32 id, const QString &why)
         return;
     QJsonObject json = it->json; // the toast as first shown, with the reason under it (never stacked up)
     json[u"body"_s] = json[u"body"_s].toString() + u"\n\n"_s + why;
+    json[u"error"_s] = why;
     m_hub->showExternal(id, json);
 }
 

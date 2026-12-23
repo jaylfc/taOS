@@ -3,6 +3,7 @@
 
 #include <QFileInfo>
 #include <QIcon>
+#include <QPainter>
 #include <QUrl>
 #include <cstdio>
 
@@ -47,6 +48,31 @@ void ToastController::requestFocus()
 
 void ToastController::openHistory() { m_launch(u"taos-notifications"_s); }
 
+namespace {
+// A picture that fills its square to the corners (a photo, a full bleed tile) is cut round, like the circle it sits
+// in. Anything with a shape of its own (most icons) is left as it is.
+QPixmap roundedIfFullSquare(const QPixmap &pm)
+{
+    const QImage img = pm.toImage();
+    const int w = img.width() - 1, h = img.height() - 1;
+    if (img.width() < 8 || img.width() != img.height())
+        return pm;
+    for (const QPoint &p : {QPoint(0, 0), QPoint(w, 0), QPoint(0, h), QPoint(w, h), QPoint(w / 2, 0), QPoint(0, h / 2),
+                            QPoint(w, h / 2), QPoint(w / 2, h)})
+        if (img.pixelColor(p).alpha() < 250)
+            return pm;
+    QImage out(img.size(), QImage::Format_ARGB32_Premultiplied);
+    out.fill(Qt::transparent);
+    QPainter g(&out);
+    g.setRenderHint(QPainter::Antialiasing);
+    g.setPen(Qt::NoPen);
+    g.setBrush(QBrush(img));
+    g.drawEllipse(QRectF(QPointF(0, 0), QSizeF(img.size())));
+    g.end();
+    return QPixmap::fromImage(out);
+}
+} // namespace
+
 QPixmap ToastIconProvider::requestPixmap(const QString &rawId, QSize *size, const QSize &requested)
 {
     const QSize want = requested.isValid() && requested.width() > 0 ? requested : QSize(64, 64);
@@ -68,7 +94,7 @@ QPixmap ToastIconProvider::requestPixmap(const QString &rawId, QSize *size, cons
                 if (QFileInfo::exists(f)) { ic = QIcon(f); break; }
             }
     }
-    QPixmap pm = ic.isNull() ? QPixmap() : ic.pixmap(want);
+    QPixmap pm = ic.isNull() ? QPixmap() : roundedIfFullSquare(ic.pixmap(want));
     if (pm.isNull()) {
         pm = QPixmap(1, 1); // "no icon": the QML draws the app's initial
         pm.fill(Qt::transparent);

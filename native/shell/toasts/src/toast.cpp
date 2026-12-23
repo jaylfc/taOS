@@ -3,6 +3,8 @@
 
 #include <QJsonArray>
 
+#include "approvalkeys.h"
+
 using namespace Qt::StringLiterals;
 
 Toast toastFromPresenter(const QJsonObject &j)
@@ -21,6 +23,11 @@ Toast toastFromPresenter(const QJsonObject &j)
         t.icon = j[u"desktop_entry"_s].toString(); // an app's icon is usually named after its desktop entry
     t.summary = j[u"summary"_s].toString();
     t.body = j[u"body"_s].toString();
+    // A refused answer: notifyd puts the reason under the text (for any presenter) and names it, so it can be shown
+    // apart from the question.
+    t.error = j[u"error"_s].toString();
+    if (!t.error.isEmpty() && t.body.endsWith(u"\n\n"_s + t.error))
+        t.body.chop(t.error.size() + 2);
     // An app's notification comes from an app running here; a controller item (taos-notifyd's feed) says where from.
     t.location = j[u"location"_s].toString();
     if (t.location.isEmpty())
@@ -42,6 +49,20 @@ Toast toastFromPresenter(const QJsonObject &j)
     t.expireMs = j[u"expire_ms"_s].toInt(-1);
     t.postedAt = j[u"posted_at"_s].toInteger();
     return t;
+}
+
+ApprovalPair approvalPair(const Toast &t)
+{
+    ApprovalPair p;
+    if (!t.awaitsAnswer || t.actions.size() != 2)
+        return p;
+    for (const ToastAction &a : t.actions) {
+        if (Taos::approvesKey(a.key))
+            p.approve = a.key;
+        else if (Taos::refusesKey(a.key))
+            p.reject = a.key;
+    }
+    return p.approve.isEmpty() || p.reject.isEmpty() ? ApprovalPair() : p;
 }
 
 Verdict decide(const Toast &t, bool dnd, const QSet<QString> &muted)

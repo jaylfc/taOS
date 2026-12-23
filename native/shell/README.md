@@ -435,8 +435,9 @@ writes `idle` and the reason to `$XDG_STATE_HOME/taos/notifyd/status` and exits 
     of what came before it connected (on the controller's clock, from its `Date` header; after a lost connection
     what came while it was lost is shown, at most the last 15 minutes of it).
   * A decision (`source` `decisions`, `data.kind` `decision`) is read first (`GET /api/decisions/{id}`): answered
-    already, not shown; a pending `approve_deny` gets its options as buttons (Approve filled, Deny outlined in the
-    danger colour), and a button answers with `POST /api/decisions/{id}/answer {value}`. The session-only kinds
+    already, not shown; a pending `approve_deny` gets its options as buttons (an approving one filled, a refusing one in the
+    danger colour; see the toasts section for the tick and cross), with the whole question as the text (the row
+    carries only its first 120 characters; a text over 600 gets no buttons), and a button answers with `POST /api/decisions/{id}/answer {value}`. The session-only kinds
     (`memory_store_convert`, `node_signin_link`) and every other type get no buttons; a click opens Decisions.
   * `/ws/chat` (a small RFC 6455 client: Qt WebSockets is not in the Qt the desktop ships): it shows only chats you
     take part in (your user id from `GET /auth/me` is a member, or the conversation's `settings.owner_user_id`; an
@@ -446,7 +447,8 @@ writes `idle` and the reason to `$XDG_STATE_HOME/taos/notifyd/status` and exits 
     with `POST /api/chat/messages`. The person's own messages and their per-conversation level (`muted`, or
     `mentions` without an @-mention) are kept. A conversation open in Messages gets no tick, so no toast.
   * A controller item closes when the controller has taken the answer; refused or unreachable, the toast comes back
-    with the reason under its text, and stays answerable (even if it was dismissed while the answer was on its way).
+    with the reason under its text (in the danger colour, named `error` in the presenter JSON so it does not count against
+    the room the question is measured in), and stays answerable (even if it was dismissed while the answer was on its way).
     One decision is one toast, however many rows announce it. A click opens Decisions at that item
     (`taos-decisions --item=<id>`; a pairing request's row as `--kind=device_pairing`, an access request's row too),
     `taos-messages --channel <id>`, or Notifications (through `launchApp`, as the dock does). Controller items never go to the buffer or back to
@@ -468,23 +470,40 @@ clear of the bar and the dock; nothing around the stack is covered or takes clic
 nothing to show. It registers as `taos-notifyd`'s presenter (section above) and registers again whenever the
 daemon (re)appears, so either can start first.
 
-Cards are 360 px wide at most and narrower on a narrow screen (on a phone-width screen of 360 they are 312), so
-the stack always fits with its margins. Each toast: the app's icon (a theme icon name or an image path; the app's initial when there is none), the app's name
-and where it runs, the title, the text (plain text always), up to three action buttons and, when the app takes one, an
-inline reply (Reply opens a field; Enter sends, Escape gives up and clears what was typed). The surface asks the
-compositor for the keyboard only when it holds it: a reply field is open, or the keyboard way has been asked for --
-`taos-toasts focus`, its key (Meta+Shift+N on KWin), or an agent running the command. The newest card then takes the
-focus (Tab walks the cards, Enter activates, Escape leaves), and leaving gives the keyboard back; while no reply is
-open and nobody asked, the surface asks for nothing, so it never competes with what is being typed into. The reply
-state (open, and what is typed in it) lives on the model per toast, so a new toast of the same app cannot wipe it or
-replace the card being answered, and a card with an open reply stays on screen even when more apps arrive than fit.
-A click opens the source (the `default` action). The pointer over a
-toast, or keyboard focus in it, stops its clock (at least 1.5 s are left once it moves away). A sideways swipe, the
-close button or Escape dismisses it. A critical toast is marked, always shows its close button and stays until it is
-handled; an app's own timeout (at least 1 s) wins over the person's, `0` means until handled. Toasts of one app stack
-into one card with a `+N` count; past the on-screen limit a line says how many more wait and opens the Notifications
-app. Screen readers get each toast as an alert named "<app>: <title>", and the close and send buttons work through
-the standard accessibility press action.
+Each toast is one row, 440 px wide with rounded ends: a round 40 px picture, the title over the text (plain text
+always) and what can be done at the right. On a narrow screen the card is the screen less 12 px on each side, and the
+buttons go to a second row when the text would get under 150 px (on any width). The picture is the app's icon (a
+theme icon name or an image path, never stretched; a picture that fills its square is cut round), the app's initial
+when there is none, or "!" on a danger circle for a critical one, whose title is in the danger colour. All colour comes
+from the theme. The app's name and where it runs are not drawn: a screen reader and an agent read them from the
+card's accessible name ("<app>: <title>") and description.
+
+* **Buttons** are 36 px pills with words (up to three of the app's). With nothing to press, the right side says how
+  long ago the toast arrived ("now", "2 min").
+* **Approve and reject.** A controller item whose answers are exactly one approving key (`approve`, `allow`,
+  `accept`, `yes`) and one refusing key (`deny`, `reject`, `decline`, `block`, `no`) gets a round cross and a round
+  tick instead of words, named and tooltipped with the answer's own label. The key decides, never the translated
+  label, and an app's own actions are never drawn this way.
+* **Nothing is approved unread.** A controller decision's answers (cross and tick, or words) show only while the whole
+  title (2 lines) and text (4 lines) are on the card. Otherwise there is only **Open**, which opens the source. `taos-notifyd` gives a decision's toast the
+  whole question, and no buttons at all when it is over 600 characters.
+* **Reply** (when the app takes one) opens a field and a round Send button in a second row; Enter sends, Escape gives
+  up and clears what was typed. The surface asks the compositor for the keyboard only when it holds it: a reply field
+  is open, or the keyboard way has been asked for (`taos-toasts focus`, its key Meta+Shift+N on KWin, or an agent
+  running the command). The newest card then takes the focus (Tab walks the cards and their buttons, Enter activates,
+  Escape leaves), and leaving gives the keyboard back. The reply state (open, and what is typed in it) lives on the
+  model per toast, so a new toast of the same app cannot wipe it or replace the card being answered, and a card with
+  an open reply stays on screen even when more apps arrive than fit.
+* **Hide** is a small round button with a minus at the card's top left corner, shown on hover or keyboard focus. It
+  takes the toast away without answering it, as a sideways swipe and Escape do. (Without a pointer, swipe.)
+* **Several from one app** are one card with a second circle behind the picture and an "N more" pill that opens the
+  Notifications app. Past the on-screen limit a line says how many more wait and opens it too.
+
+A click opens the source (the `default` action). The pointer over a toast, or keyboard focus in it, stops its clock
+(at least 1.5 s are left once it moves away). A critical toast stays until it is handled; an app's own timeout (at
+least 1 s) wins over the person's, `0` means until handled. Screen readers get each toast as an alert, and every
+button works through the standard accessibility press action. Under reduced motion cards appear and leave without
+animation. Not built: a progress ring (the `value` hint does not reach the toast model).
 
 **Settings** live in `~/.config/taos/notifications.json` (or `$TAOS_TOASTS_CONFIG`); a running `taos-toasts`
 follows the file live, and Settings > Notifications writes it.
@@ -504,7 +523,7 @@ its way to the Notifications history. `taos-toasts get [key] | set <key> <value>
 dnd [on|off] | apps` is the same thing from a terminal or an agent. `taos-toasts focus` sends the keyboard way to a
 running surface (the key, an agent, or a script): it takes the keyboard for the cards and focuses the newest one.
 
-Tests: `test_toastsettings`, `test_toastmodel`, `test_toastqml` (the real QML), `test_toastmanager` (the surface
+Tests: `test_toastsettings`, `test_toastmodel`, `test_toastqml` and `test_toastlook` (the real QML), `test_toastmanager` (the surface
 manager), `test_toasts_e2e` (with a real taos-notifyd on a private bus), all offscreen in ctest; and
 `tests/e2e-wayland.sh`, which runs taos-notifyd and taos-toasts under a private headless compositor
 (`TOASTS_COMPOSITOR=sway`, or `kwin` for `kwin_wayland --virtual` with software compositing and private KDE
@@ -519,7 +538,7 @@ A controller item (`awaits_answer` in its JSON) that was answered (a button, a c
 controller can take a few seconds). An app's toast is never held: notifyd closes it after an action, or a resident one
 stays answerable.
 
-`toastshot <out.png> [--scene default|reply|critical|grouped|decision|decision-sent|dm-reply] [--size WxH] [--theme id] [--light] [--position p]
+`toastshot <out.png> [--scene default|reply|critical|grouped|decision|decision-sent|dm-reply|board|board-reply|long|focus|refused] [--size WxH] [--theme id] [--light] [--position p]
 [--wallpaper file]` (a build tool) renders toasts offscreen for design review.
 
 **Not built yet:** a Do Not Disturb schedule, a right-click menu (it waits for the shared rich menu),

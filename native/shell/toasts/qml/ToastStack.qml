@@ -11,20 +11,23 @@ Item {
     readonly property bool atBottom: position.indexOf("bottom") === 0
     readonly property bool onRight: position.indexOf("right") > 0
     readonly property int pad: 16            // room for the shadow around the cards
-    // The screen the surface is on (a phone is about 360 wide): cards are 360 at most and always fit with the
-    // padding and the 8 px edge margins of the layer surface.
+    // The screen the surface is on: cards are 440 wide, and on a narrow one (a phone is about 360) the screen less
+    // 12 on each side, which the stack's own padding then makes up alone (the surface takes no side margin there).
     property int screenWidth: Screen.width > 0 ? Screen.width : 1920
-    readonly property int cardWidth: Math.max(240, Math.min(360, screenWidth - 2 * pad - 16))
+    readonly property bool narrow: screenWidth < 440 + 2 * (pad + 8)
+    readonly property int sidePad: narrow ? 12 : pad
+    readonly property int edgeMargin: narrow ? 0 : 8 // the layer surface's left and right margins (taos-toasts reads it)
+    readonly property int cardWidth: narrow ? Math.max(240, Math.min(440, screenWidth - 2 * sidePad)) : 440
     readonly property int motion: Theme.reduceMotion ? 0 : 180
 
-    implicitWidth: cardWidth + 2 * pad
+    implicitWidth: cardWidth + 2 * sidePad
     implicitHeight: list.count === 0 ? 0 : list.contentHeight + (overflow.visible ? overflow.height + 10 : 0) + 2 * pad
     Accessible.role: Accessible.Pane
     Accessible.name: qsTr("Notifications")
 
     ListView {
         id: list
-        x: stack.pad
+        x: stack.sidePad
         y: stack.atBottom ? stack.height - stack.pad - height : stack.pad
         width: stack.cardWidth
         height: contentHeight
@@ -35,18 +38,21 @@ Item {
         delegate: Toast {}
 
         add: Transition {
+            enabled: stack.motion > 0
             ParallelAnimation {
                 NumberAnimation { property: "opacity"; from: 0; to: 1; duration: stack.motion; easing.type: Easing.OutCubic }
                 NumberAnimation { property: "x"; from: stack.onRight ? 40 : -40; to: 0; duration: stack.motion; easing.type: Easing.OutCubic }
             }
         }
         remove: Transition {
+            enabled: stack.motion > 0
             ParallelAnimation {
                 NumberAnimation { property: "opacity"; to: 0; duration: stack.motion * 0.8; easing.type: Easing.InCubic }
                 NumberAnimation { property: "x"; to: stack.onRight ? 60 : -60; duration: stack.motion * 0.8; easing.type: Easing.InCubic }
             }
         }
         displaced: Transition {
+            enabled: stack.motion > 0
             NumberAnimation { properties: "y"; duration: stack.motion; easing.type: Easing.OutCubic }
         }
     }

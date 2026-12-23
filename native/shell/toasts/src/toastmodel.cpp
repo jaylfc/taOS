@@ -27,7 +27,8 @@ QHash<int, QByteArray> ToastModel::roleNames() const
             {SummaryRole, "summary"}, {BodyRole, "body"}, {LocationRole, "location"}, {UrgencyRole, "urgency"},
             {CriticalRole, "critical"}, {ActionsRole, "actions"}, {HasDefaultRole, "hasDefault"},
             {InlineReplyRole, "inlineReply"}, {ReplyPlaceholderRole, "replyPlaceholder"}, {StackCountRole, "stackCount"},
-            {OpenReplyRole, "replyOpen"}, {BusyRole, "busy"}};
+            {OpenReplyRole, "replyOpen"}, {BusyRole, "busy"}, {ApproveKeyRole, "approveKey"}, {RejectKeyRole, "rejectKey"}, {DecisionRole, "decision"}, {ErrorRole, "error"},
+            {PostedAtRole, "postedAt"}};
 }
 
 int ToastModel::indexOf(const QString &key) const
@@ -70,8 +71,23 @@ QVariant ToastModel::data(const QModelIndex &index, int role) const
     case StackCountRole: return m_stack.value(key, 1);
     case OpenReplyRole: return m_held[i].openReply;
     case BusyRole: return m_held[i].busy;
+    case ApproveKeyRole: return approvalPair(t).approve;
+    case RejectKeyRole: return approvalPair(t).reject;
+    case DecisionRole: return t.awaitsAnswer && !t.actions.isEmpty(); // its buttons answer the controller
+    case ErrorRole: return t.error;
+    case PostedAtRole: return t.postedAt;
     }
     return {};
+}
+
+QString ToastModel::age(qint64 postedAt) const
+{
+    const qint64 s = postedAt > 0 ? now() / 1000 - postedAt : 0;
+    if (s < 60)
+        return tr("now");
+    if (s < 3600)
+        return tr("%1 min").arg(s / 60);
+    return s < 86400 ? tr("%1 h").arg(s / 3600) : tr("%1 d").arg(s / 86400);
 }
 
 Verdict ToastModel::add(const Toast &t)

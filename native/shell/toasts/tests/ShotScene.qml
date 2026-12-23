@@ -22,7 +22,7 @@ Item {
         screenWidth: scene.width
         width: implicitWidth
         height: implicitHeight
-        x: position.indexOf("left") > 0 ? 8 : scene.width - width - 8
+        x: position.indexOf("left") > 0 ? edgeMargin : scene.width - width - edgeMargin
         y: position.indexOf("bottom") === 0 ? scene.height - height - 8 : scene.barHeight + 8
     }
 }
