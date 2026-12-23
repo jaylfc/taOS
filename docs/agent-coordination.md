@@ -2227,7 +2227,8 @@ device has sent back what is shown there (`409`). The owner's two calls,
 session: no agent, host or device token reaches them, and there is no agent path
 to them on purpose. The open `.../{id}/scan` call is for the device, for the QR
 secret and for the PIN. A new request from the same address replaces its open
-one; a Deny silences that address for 10 minutes, closing the dialog for one.
+one; a Deny silences that address for 10 minutes, closing the dialog for one. A
+request made during the pause shows when it ends, if still open.
 Rules in
 `tinyagentos/device_pairing_qr.py`, full contract in `docs/device-api-v1.md`,
 "Pairing by QR code".
