@@ -7,6 +7,6 @@ QtObject {
     property string title: qsTr("Decisions")
     property string glyph: "check-circle"
     property int order: 80
-    property bool ready: false
+    property bool ready: true
     property url page: Qt.resolvedUrl("DecisionsTab.qml")
 }
