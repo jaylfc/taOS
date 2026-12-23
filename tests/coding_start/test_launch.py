@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 import os
+import shutil
 import subprocess
 import sys
 
@@ -183,6 +184,15 @@ def test_becomes_the_tool_in_the_folder(place, home, tmp_path):
     assert set(out["env"]) - {"LC_CTYPE"} == {"HOME", "PATH", "LANG", "TERM", "PWD"} and out["env"]["HOME"] == str(home)
     assert out["fds"] == [0, 1, 2]
     assert done == {"trust": "computer"} and trusted(home) == set()  # no yes came with it: the question waits there
+
+
+def test_it_runs_under_the_name_of_the_tool(place, home, tmp_path):
+    """Its file is only called 2.1.356, and tuiui goes by the name. A program that
+    does not know our flags names itself when it says so."""
+    tool = home / ".local/share/claude/versions" / VERSION
+    shutil.copy("/usr/bin/sleep", tool)
+    failed, _done = start(place, home, tmp_path)
+    assert failed.stderr.startswith("claude: ")
 
 
 def test_a_yes_is_stored_for_what_was_shown(place, home, tmp_path):

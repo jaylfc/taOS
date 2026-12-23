@@ -38,6 +38,11 @@ def test_the_pin_is_the_yes_of_this_one_session():
     assert catalogue.report("claude-code", "2.1.356", gone) == ["mode no-checks: --settings is not in --help"]
 
 
+def test_every_tool_that_can_be_started_has_the_name_tuiui_knows():
+    """From tuiui's own list (src/codetool.rs). Under another one the session is in no list of sessions."""
+    assert {h.id: h.runs_as for h in HARNESSES.values() if h.modes} == {"claude-code": "claude"}
+
+
 def test_only_without_checks_needs_the_pin():
     modes = {m.id: m for m in HARNESSES["claude-code"].modes}
     assert [i for i, m in modes.items() if m.needs_pin] == ["no-checks"]

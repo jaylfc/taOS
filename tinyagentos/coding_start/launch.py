@@ -244,7 +244,7 @@ def main(order_id: str, *, fixed: Path = FIXED, pending: Path | None = None, own
            "TERM": os.environ.get("TERM", "xterm-256color"), "PWD": os.getcwd()}
     for sig in (signal.SIGPIPE, signal.SIGXFSZ):  # Python ignores them, and the tool would inherit that
         signal.signal(sig, signal.SIG_DFL)
-    os.execve(program, [program, *args], env)
+    os.execve(program, [HARNESSES[order["tool"]].runs_as, *args], env)
 
 
 if __name__ == "__main__":

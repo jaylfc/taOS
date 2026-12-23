@@ -41,6 +41,7 @@ class Harness:
     tested: tuple[str, ...] = ()  # exact versions
     program: str = ""  # the file of one version, below home
     modes: tuple[Mode, ...] = ()
+    runs_as: str = ""  # the name it gets when it runs: tuiui knows the tools by it
 
 
 _ALL = (
@@ -51,7 +52,7 @@ _ALL = (
         Mode("auto", "Auto with checks", "Works alone, checks risky steps", ("--permission-mode", "auto")),
         Mode("no-checks", "No checks", "Does everything without asking", ("--dangerously-skip-permissions",), True,
              ("--settings", '{"skipDangerousModePermissionPrompt":true}')),
-    )),
+    ), "claude"),
     Harness("codex", "Codex"),
     Harness("opencode", "OpenCode"),
     Harness("hermes", "Hermes"),
