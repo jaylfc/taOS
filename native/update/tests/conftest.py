@@ -141,5 +141,6 @@ def view(root: Path) -> dict:
         for dirpath, _, names in os.walk(os.path.realpath(base)):
             for n in names:
                 rel = f"{top}/{os.path.relpath(os.path.join(dirpath, n), os.path.realpath(base))}"
-                out[rel] = Path(dirpath, n).read_bytes()
+                if os.path.exists(os.path.join(dirpath, n)):      # not a link that points nowhere
+                    out[rel] = Path(dirpath, n).read_bytes()
     return out

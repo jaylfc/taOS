@@ -86,4 +86,6 @@ committed, and a second update before anyone signs in keeps the copy from before
 Windows open during an update keep their version (wrappers and `taos-shell-session` fix the Qt folder at start);
 ones opened before the first update were not pinned and should be reopened.
 
-Tests: `python3 -m pytest native/update/tests` (add `TAOS_UPDATE_PROCESS_TESTS=1` in a throwaway container) (fake root, fake release server, fake cosign).
+Tests: `python3 -m pytest native/update/tests` (fake root, fake release server, fake cosign). Add
+`TAOS_UPDATE_PROCESS_TESTS=1` only in a throwaway container: those tests end processes. Run as root there to include
+the test with another user's files.
