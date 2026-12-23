@@ -8,7 +8,6 @@ import shutil
 from pathlib import Path
 
 import pytest
-import pytest_asyncio
 
 from _short_socket_dir import short_socket_dir
 from tinyagentos.auth import AuthManager
