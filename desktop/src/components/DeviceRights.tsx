@@ -5,10 +5,33 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Card, CardContent } from "@/components/ui/card";
 import { Switch } from "@/components/ui/switch";
+import { CollectorList } from "@/components/CollectorList";
+import { DevicePin } from "@/components/DevicePin";
+import { SessionPlaces, SessionStarts } from "@/components/SessionStarts";
 import { useDevicesChanged } from "@/lib/devices-changed";
 
 export { useDevicesChanged };
-export { CollectorList } from "@/components/CollectorList";
+
+/** Everything one paired device may do. */
+export function DeviceMay({ deviceId }: { deviceId: string }) {
+  return (
+    <>
+      <DeviceRights deviceId={deviceId} />
+      <SessionPlaces deviceId={deviceId} />
+    </>
+  );
+}
+
+/** What concerns all devices, below the list of them. */
+export function DeviceLists() {
+  return (
+    <>
+      <CollectorList />
+      <DevicePin />
+      <SessionStarts />
+    </>
+  );
+}
 
 const LABELS: Record<string, string> = {
   "agents:read": "See your agents",

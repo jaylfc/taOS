@@ -22,12 +22,15 @@ PUSH_REGISTER = "push:register"
 # In no default set: the owner switches it on per device.
 SESSIONS_READ = "sessions:read"
 TASKS_READ = "tasks:read"
+# Never given by pairing: only together with the machines the owner ticks.
+SESSIONS_START = "sessions:start"
 
 ALL_SCOPES = frozenset({
     AGENTS_READ, DECISIONS_ANSWER, CHAT_SEND, AGENTS_CONTROL,
     VOICE_STT, VOICE_TTS, LIBRARY_INGEST, FILES_UPLOAD, PUSH_REGISTER,
     SESSIONS_READ,
     TASKS_READ,
+    SESSIONS_START,
 })
 
 # Platforms whose tokens shipped before scopes existed. A NULL scope list on
