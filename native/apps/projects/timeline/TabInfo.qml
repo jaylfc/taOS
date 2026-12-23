@@ -7,6 +7,6 @@ QtObject {
     property string title: qsTr("Timeline")
     property string glyph: "clock"
     property int order: 100
-    property bool ready: false
+    property bool ready: true
     property url page: Qt.resolvedUrl("TimelineTab.qml")
 }
