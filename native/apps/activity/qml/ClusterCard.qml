@@ -22,7 +22,7 @@ Card {
         return parts.join(" · ")
     }
     // room for the refresh button's reach inside the header row
-    headerHeight: TaosStyle.isCompact(Window.width) ? TaosStyle.minHit : 24
+    headerHeight: TaosStyle.phoneRoom(Window.width) ? TaosStyle.minHit : 24
     trailing: GlassButton {
         text: "↻"
         implicitWidth: 32

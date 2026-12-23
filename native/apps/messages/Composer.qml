@@ -94,7 +94,7 @@ Item {
             C.ScrollBar.horizontal.interactive: Look.isCompact(Window.width) ? false : undefined
             anchors { left: parent.left; right: sendBtn.left; top: parent.top; bottom: parent.bottom; margins: 1
                       // the send button's reach stops short of the text area
-                      rightMargin: Look.isCompact(Window.width) ? (Look.minHit - sendBtn.width) / 2 : 1 }
+                      rightMargin: Look.phoneRoom(Window.width) ? (Look.minHit - sendBtn.width) / 2 : 1 }
             property real inputHeight: area.implicitHeight
             C.TextArea {
                 id: area

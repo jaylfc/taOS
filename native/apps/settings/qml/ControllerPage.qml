@@ -168,7 +168,7 @@ PageBase {
                     }
                 }
                 RowLayout {
-                    Layout.topMargin: TaosStyle.isCompact(Window.width) ? 1 : 0
+                    Layout.topMargin: TaosStyle.phoneRoom(Window.width) ? 1 : 0
                     spacing: 8
                     Btn {
                         text: qsTr("Switch")
