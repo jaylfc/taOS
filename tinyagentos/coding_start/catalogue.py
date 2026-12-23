@@ -32,11 +32,12 @@ class Harness:
     id: str  # the id in tuiui's store
     name: str
     tested: tuple[str, ...] = ()  # exact versions
+    program: str = ""  # the file of one version, below home
     modes: tuple[Mode, ...] = ()
 
 
 _ALL = (
-    Harness("claude-code", "Claude Code", ("2.1.356",), (
+    Harness("claude-code", "Claude Code", ("2.1.356",), ".local/share/claude/versions/{version}", (
         Mode("plan", "Plan", "Looks and plans, changes nothing", ("--permission-mode", "plan")),
         Mode("ask", "Ask", "Asks before each risky step", ("--permission-mode", "manual")),
         Mode("edits", "Accept edits", "Changes files, asks for the rest", ("--permission-mode", "acceptEdits")),
@@ -58,6 +59,12 @@ _ALL = (
     Harness("github-copilot", "Copilot"),
 )
 HARNESSES = {h.id: h for h in _ALL}
+
+
+def mode_of(harness_id: str, mode_id: str) -> Mode | None:
+    harness = HARNESSES.get(harness_id)
+    return next((m for m in harness.modes if m.id == mode_id), None) if harness else None
+
 
 _VERSION = re.compile(r"\s*([0-9]+\.[0-9]+\.[0-9]+)(?:\s|$)")
 _OPTION = re.compile(r"^ {1,10}-", re.M)
