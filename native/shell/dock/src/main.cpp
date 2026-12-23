@@ -17,6 +17,7 @@
 #include "dockmanager.h"
 #include "iconprovider.h"
 #include "livesources.h"
+#include "decisioncount.h"
 #include "theme.h"
 #include "thememanager.h"
 
@@ -95,6 +96,7 @@ int main(int argc, char **argv) {
     NotifyCountSource notifyCount;
     QObject::connect(&notifyCount, &NotifyCountSource::changed, dock.model(), &DockModel::setNotificationCount);
     if (qEnvironmentVariable("TAOS_DOCK_NOTIFY_COUNT") != QLatin1String("off")) notifyCount.start();
+    if (qEnvironmentVariable("TAOS_DOCK_NOTIFY_COUNT") != QLatin1String("off")) DecisionCountSource::attach(dock.model(), &app);
 
     qmlRegisterSingletonInstance("Taos.Dock", 1, 0, "Theme", &theme);
     qmlRegisterSingletonInstance("Taos.Dock", 1, 0, "Dock", &dock);

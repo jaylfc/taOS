@@ -193,6 +193,10 @@ QVector<DockItem> DockModel::byZone(QVector<DockItem> pinned, QVector<DockItem> 
     if (pinnedShown)
         for (DockItem &it : pinned)
             if (it.key == QLatin1String(kNotificationsApp)) { it.itemId = QStringLiteral("notifications"); it.badge = m_notifications; bellPinned = true; }
+    // The Decisions app says how much waits, pinned or only running.
+    for (QVector<DockItem> *items : {&pinned, &open})
+        for (DockItem &it : *items)
+            if (it.key == QLatin1String(kDecisionsApp)) { it.itemId = QStringLiteral("decisions"); it.badge = m_decisions; }
     QVector<DockItem> out;
     for (const DockZone &z : m_zones) {
         if (!z.show) continue;
@@ -221,6 +225,12 @@ void DockModel::setZones(const QVector<DockZone> &z) {
 void DockModel::setNotificationCount(int n) {
     if (n == m_notifications) return;
     m_notifications = n;
+    rebuild();
+}
+
+void DockModel::setDecisionCount(int n) {
+    if (n == m_decisions) return;
+    m_decisions = n;
     rebuild();
 }
 
@@ -281,6 +291,8 @@ QString DockModel::accessibleName(const DockItem &it) {
     }
     if (it.itemId == QLatin1String("notifications") && it.badge >= 0)   // the pinned Notifications app is the bell
         s += it.badge == 0 ? QStringLiteral(", none unread") : QStringLiteral(", %1 unread").arg(it.badge);
+    if (it.itemId == QLatin1String("decisions") && it.badge >= 0)
+        s += it.badge == 0 ? QStringLiteral(", nothing waiting") : QStringLiteral(", %1 waiting").arg(it.badge);
     return s;
 }
 

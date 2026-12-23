@@ -888,8 +888,15 @@ notification badge polls `GET /api/notifications/count` on the controller every 
 (`$XDG_RUNTIME_DIR/taos/session`, owner-only, never a symlink); with no session the count is unknown and no badge shows.
 `TAOS_DOCK_NOTIFY_COUNT=off` turns the poll off.
 
+**Decisions number.** The Decisions icon (pinned or running) carries the number of things waiting, the same things the
+Pending tab of Decisions lists: questions (a request to pair a device is one), agent access requests and scope
+requests. The dock reads those lists with the desktop's session, again whenever the controller's event stream says
+something changed and every 30 s, so an answer given on the web, a device or another desktop takes the number away.
+The icon's accessible name says it ("Decisions, running, 1 window, 2 waiting"). With no session or no answer the number
+is unknown and no badge shows. `TAOS_DOCK_NOTIFY_COUNT=off` turns this off too.
+
 **Fit.** A dock longer than its screen shrinks its icons two pixels at a time until it fits (never below 28 px).
-`dockshot` renders every look offscreen: `--zone-style`, `--clock`, `--notify N`, `--downloads N`,
+`dockshot` renders every look offscreen: `--zone-style`, `--clock`, `--notify N`, `--decisions N`, `--downloads N`,
 `--pinned-from <dock.json>`, `--scene strip-menu [--sub]`.
 
 The dock follows the desktop/tiling mode: `~/.config/taos/desktop.json` (written by the window engine) and the

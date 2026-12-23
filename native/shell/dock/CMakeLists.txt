@@ -17,8 +17,10 @@ add_library(taosdock_core STATIC
     src/iconprovider.cpp src/iconprovider.h
     src/desktopmode.cpp src/desktopmode.h
     src/dockipc.cpp src/dockipc.h
-    src/livesources.cpp src/livesources.h)
-target_include_directories(taosdock_core PUBLIC src)
+    src/livesources.cpp src/livesources.h
+    src/decisioncount.cpp src/decisioncount.h
+    ../common/session/desktopcreds.cpp ../common/session/desktopcreds.h)
+target_include_directories(taosdock_core PUBLIC src ../common/session)
 target_link_libraries(taosdock_core PUBLIC taos_common Qt6::Core Qt6::Gui Qt6::Network Qt6::DBus Qt6::Quick Qt6::Qml)
 target_compile_definitions(taosdock_core PUBLIC TAOS_DOCK_VERSION="${PROJECT_VERSION}")
 
@@ -61,6 +63,7 @@ taos_dock_test(test_modefollow)
 taos_dock_test(test_dockmenu)
 taos_dock_test(test_taskbarmodel)
 taos_dock_test(test_dockzones)
+taos_dock_test(test_decisioncount)
 
 # Dev tool: renders the dock, its menu and the settings popover offscreen (tests/dockshot.cpp).
 qt_add_executable(dockshot tests/dockshot.cpp)
