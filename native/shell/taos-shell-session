@@ -142,6 +142,23 @@ if [ -z "${TAOS_SHELL_NO_FIRST_RUN:-}" ] && [ -f "$FIRST_RUN_MARKER" ] && [ -n "
     export TAOS_SHELL_ARGS_TAOS_SETUP
 fi
 
+pin_version() {
+    # An update switches /opt/taos/qt under running programs, and Qt loads plugins and QML late. Fix the version
+    # folder once, here, so what starts now keeps loading from the version it started with.
+    taos_qt_link=${TAOS_QT_LINK:-/opt/taos/qt}
+    if [ -L "$taos_qt_link" ] && taos_qt=$(readlink -f "$taos_qt_link"); then
+        case ${QT_PLUGIN_PATH:-} in "$taos_qt_link"/*) QT_PLUGIN_PATH=$taos_qt${QT_PLUGIN_PATH#"$taos_qt_link"}; export QT_PLUGIN_PATH ;; esac
+        case ${QML_IMPORT_PATH:-} in "$taos_qt_link"/*) QML_IMPORT_PATH=$taos_qt${QML_IMPORT_PATH#"$taos_qt_link"}; export QML_IMPORT_PATH ;; esac
+    fi
+}
+
+# The password window of the desktop (polkit). KWin starts no autostart files, so the agent is a component
+# here, started at every sign-in when one is installed.
+if [ -z "${TAOS_SHELL_NO_AGENT:-}" ] && [ -n "$(find_bin taos-polkit-agent)" ]; then
+    case " $COMPONENTS " in *" taos-polkit-agent "*) ;; *) COMPONENTS="$COMPONENTS taos-polkit-agent" ;; esac
+    ONESHOT="$ONESHOT taos-polkit-agent"
+fi
+
 # --- supervisor: runs one component, restarts it on failure -----------------
 
 supervise() {
@@ -177,7 +194,7 @@ supervise() {
         # shellcheck disable=SC2046
         set -f
         # shellcheck disable=SC2086
-        "$bin" $(args_for "$name") &
+        ( pin_version; exec "$bin" $(args_for "$name") ) &
         child=$!
         set +f
         echo "$child" >"$STATE_DIR/$name.pid"
@@ -253,6 +270,9 @@ supervise() {
 cmd_start() {
     mkdir -p "$STATE_DIR" || { log "cannot create $STATE_DIR"; exit 1; }
     chmod 700 "$STATE_DIR" 2>/dev/null
+    # tell the updater the desktop started: a new session package stays on trial until it has (docs: native/update)
+    confirm=${TAOS_UPDATE_CONFIRM_DIR:-/var/lib/taos-update/confirm}
+    [ -d "$confirm" ] && { : >"$confirm/$(id -u)"; } 2>/dev/null
     for c in $COMPONENTS; do
         sp=$(read_pid "$STATE_DIR/supervisor-$c.pid")
         if pid_is "$sp" "_supervise"; then

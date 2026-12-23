@@ -38,4 +38,19 @@ into the next version. `/etc/taos`, home folders and anything dpkg lists are nev
 is the active one on seat0 (`polkit/49-taos-update.rules`, asking `owns-seat`); an administrator password for
 anyone else. There is no other verb that changes anything except `recover`, which the boot unit runs.
 
-Tests: `python3 -m pytest native/update/tests` (fake root, fake release server, fake cosign).
+## A desktop that does not have it yet
+
+The ISO and `distro/setup.sh` install the `taos-update` package. For a hand-installed desktop, once, as root:
+`sh first-install.sh taos-update_*_all.deb`. It installs the package and runs the same verified `install`; there
+is no second route. Over ssh there is no seat: the shell pieces to restart are found by the supervisors' pid
+files under `/run/user/*/taos-shell` (the only user running them, else the owner of the seat0 session).
+A "Set up updates" button for other machines is designed and not built.
+
+## Way back and limits
+
+"Go back" goes one version. A new session package applies at the next sign-in; if nobody's desktop starts in the
+two boots after it, the saved `/opt/taos/kwin` is put back. Going back restores files, not dpkg's version number.
+Windows open during an update keep their version (wrappers and `taos-shell-session` fix the Qt folder at start);
+ones opened before the first update were not pinned and should be reopened.
+
+Tests: `python3 -m pytest native/update/tests` (add `TAOS_UPDATE_PROCESS_TESTS=1` in a throwaway container) (fake root, fake release server, fake cosign).

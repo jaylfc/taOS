@@ -436,3 +436,9 @@ If the screen goes black or a piece does not come back after an update:
 * Ctrl+Alt+Super+G wakes a blanked monitor (`~/.config/taos/sway.d/90-display-wake.conf`); it is not touched by the installer.
 * The greeter loads the runtime in `/opt/taos/qt` before anyone logs in: if that directory is broken the login screen is black. Restore it with the rollback script (it restores `/opt/taos/qt` too).
 * The installer never edits files under a person's home.
+
+## Software update
+
+`native/update` (`taos-desktop-update`, package `taos-update`) updates an installed desktop: signed versions only,
+beside the running one, with a way back. Once a desktop is in that layout, `install-desktop.sh` refuses to
+install over it. See `native/update/README.md`.

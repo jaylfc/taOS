@@ -72,6 +72,7 @@ while IFS= read -r d; do
 done <<EOF
 $apps_builds
 EOF
+[ ! -L "$root/opt/taos/current" ] || die "this desktop is updated by taos-desktop-update (Settings > Software update); installing over it by hand is not supported"
 if [ -z "$root" ] && [ "$(id -u)" -ne 0 ]; then die "run as root (or use --root DIR for a fake root)"; fi
 if [ -n "$root" ]; then mkdir -p "$root"; root=$(cd "$root" && pwd); fi
 shell_build=$(cd "$shell_build" && pwd)
@@ -123,6 +124,7 @@ done
 case " $pieces " in *" taos-toasts "*) [ "$with_notifyd" -ne 1 ] || components="$components taos-toasts" ;; esac
 cp "$here/shell/taos-shell-session" "$stage/bin/taos-shell-session"
 cp "$here/shell/window/session/taos-window-session-hook" "$stage/bin/taos-window-session-hook"
+cp "$here/shell/taos-polkit-agent" "$stage/bin/taos-polkit-agent"
 chmod 0755 "$stage"/bin/*
 for a in taos-dashboard taos-notifications taos-decisions taos-settings taos-agents taos-messages taos-projects; do
     ok=0

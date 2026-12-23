@@ -1,0 +1,12 @@
+#!/bin/sh
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# taos-polkit-agent: start the installed polkit password agent for this session (taos-shell-session runs it).
+# Exits 0 when one of this user's agents already runs or none is installed, so it is not restarted for nothing.
+set -u
+pgrep -u "$(id -u)" -f 'polkit-[a-z-]*authentication-agent-1' >/dev/null 2>&1 && exit 0
+for agent in \
+    /usr/lib/x86_64-linux-gnu/libexec/polkit-kde-authentication-agent-1 \
+    /usr/lib/x86_64-linux-gnu/ukui-polkit/polkit-ukui-authentication-agent-1; do
+    [ -x "$agent" ] && exec "$agent"
+done
+exit 0
