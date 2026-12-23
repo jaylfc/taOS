@@ -9,6 +9,6 @@
 
 ### Fixed
 
-- Native Settings, Setup, Activity and the Agents details no longer put extra space around hyphens ("Wi-Fi", "sign-in"). Numbers in Activity's process list keep figures of one width.
+- Native Settings, Setup and the Agents details no longer put extra space around hyphens ("Wi-Fi", "sign-in").
 
 - No upgrade steps. To go back, install the previous native build.

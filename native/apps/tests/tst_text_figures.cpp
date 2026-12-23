@@ -15,7 +15,7 @@ private Q_SLOTS:
     void anAppsTextSpacesHyphensAsPlainTextDoes_data()
     {
         QTest::addColumn<QString>("file");
-        for (const char *f : {"settings/qml/Txt.qml", "setup/qml/Txt.qml", "activity/qml/Txt.qml"})
+        for (const char *f : {"settings/qml/Txt.qml", "setup/qml/Txt.qml"})
             QTest::newRow(f) << QString::fromLatin1(f);
     }
     void anAppsTextSpacesHyphensAsPlainTextDoes()
@@ -27,11 +27,8 @@ private Q_SLOTS:
         QFile source(dir.filePath(file));
         QVERIFY(source.open(QIODevice::ReadOnly));
         QQmlComponent c(&k.engine);
-        // Activity's text names its folder's palette; the others stand alone (and their folder's qmldir is for qrc)
-        if (file.startsWith(u"activity/"_s))
-            c.loadUrl(QUrl::fromLocalFile(dir.filePath(file)));
-        else
-            c.setData(source.readAll(), QUrl(u"qrc:/probe-txt.qml"_s));
+        // the source, not the file's url: the folder's qmldir is written for the resource paths
+        c.setData(source.readAll(), QUrl(u"qrc:/probe-txt.qml"_s));
         std::unique_ptr<QObject> txt(c.create());
         QVERIFY2(txt, qPrintable(c.errorString()));
         txt->setProperty("text", words);
