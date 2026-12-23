@@ -50,13 +50,15 @@ async def test_a_request_removed_during_the_scan_is_no_500(client, app, device, 
 async def test_the_poll_reads_notifications_only_while_something_is_open(
         client, app, device, monkeypatch):
     reads = []
-    real = app.state.notifications.list
+    from tinyagentos import device_pairing_qr
+
+    real = device_pairing_qr.open_from_source
 
     async def counted(*args, **kwargs):
         reads.append(1)
         return await real(*args, **kwargs)
 
-    monkeypatch.setattr(app.state.notifications, "list", counted)
+    monkeypatch.setattr(device_pairing_qr, "open_from_source", counted)
 
     async def poll():
         before = len(reads)

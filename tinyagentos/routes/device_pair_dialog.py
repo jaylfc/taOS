@@ -99,7 +99,8 @@ async def decide_pair_request(request: Request, pair_request_id: str, body: Pair
         request.app.state, record
     ):
         return JSONResponse({"error": "this request has ended"}, status_code=409)
-    await store.how_refused(pair_request_id, body.closed and not body.approve)
+    # Written with the refusal itself, so only the answer that wins says how.
+    request.state.pair_closed = body.closed
     await _bind_request(request)
     answered = await answer_decision(
         record["decision_id"],

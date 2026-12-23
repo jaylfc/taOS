@@ -182,7 +182,10 @@ write_credential(path, made["credential"],
 ```
 
 The set-up step is one command on the machine; the owner answers one question
-on their taOS and nobody copies or edits anything:
+on their taOS and nobody copies or edits anything. With `--fingerprint` the
+certificate's fingerprint and the device port are kept with the credential;
+without it (a publicly signed certificate, such as a proxy's) only the
+credential is kept, and the collector checks the certificate the usual way:
 
 ```sh
 python -m tinyagentos.session_collector.ask \

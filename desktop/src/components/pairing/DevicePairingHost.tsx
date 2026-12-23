@@ -6,10 +6,11 @@ import { useDevicePairingStore } from "@/stores/device-pairing-store";
 import { DevicePairingDialog, type PairOutcome } from "./DevicePairingDialog";
 
 /** While a dialog is open: notices a timeout and too many wrong codes, which
- *  send no event. */
+ *  send no event. Counted from the end of the last answer. */
 const POLL_MS = 3000;
-/** A closed dialog silences that device for a minute; ask again just after. */
-const AFTER_CLOSE_MS = 61_000;
+/** With none open. A request made while its device is silenced, after a closed
+ *  dialog, never sends an event: every page has to ask. */
+const IDLE_POLL_MS = 30_000;
 /** The longest delay a browser timer takes. */
 const MAX_TIMER_MS = 2 ** 31 - 1;
 
@@ -28,10 +29,14 @@ export function DevicePairingHost() {
   const ended = useDevicePairingStore((s) => s.ended);
   // What the dialog holds now, readable by a fetch that finishes later.
   const shown = useRef({ ...NOTHING });
-  const later = useRef<ReturnType<typeof setTimeout>>(undefined);
+  // One question to the controller at a time; asked again if anything happened meanwhile.
+  const running = useRef<Promise<void>>(undefined);
+  const again = useRef(false);
   // Locked requests the person has read about: the controller keeps them open.
   const seen = useRef(new Set<string>());
   const latest = useRef(0);
+  // The question on its way, so that news can replace it.
+  const asking = useRef<AbortController>(undefined);
 
   /** Time ran out: no event says so, each page sees it for itself. */
   const runOut = useCallback(() => {
@@ -43,9 +48,10 @@ export function DevicePairingHost() {
     void fetchActivePairing(); // has the controller retire its notification
   }, []);
 
-  const load = useCallback(async () => {
-    const turn = ++latest.current;
-    let next = await fetchActivePairing();
+  const ask = useCallback(async () => {
+    const turn = latest.current;
+    asking.current = new AbortController();
+    let next = await fetchActivePairing(asking.current.signal);
     if (next?.state === "locked" && seen.current.has(next.id)) next = null;
     const now = shown.current;
     // An older answer, an unknown one, or an answer being given or shown.
@@ -69,11 +75,25 @@ export function DevicePairingHost() {
     setRequest(next);
   }, [runOut]);
 
+  const load = useCallback(() => {
+    again.current = true;
+    running.current ??= (async () => {
+      try {
+        while (again.current) {
+          again.current = false;
+          await ask();
+        }
+      } finally {
+        running.current = undefined;
+      }
+    })();
+    return running.current;
+  }, [ask]);
+
   useEffect(() => {
+    asking.current?.abort(); // it may be hanging, and is older than this news
     void load();
   }, [load, epoch]);
-
-  useEffect(() => () => clearTimeout(later.current), []);
 
   const open = request !== null && outcome === null;
   const expiresAt = request?.expires_at;
@@ -100,15 +120,26 @@ export function DevicePairingHost() {
   }, [heldRef, outcome, ended]);
 
   useEffect(() => {
-    if (!open) return;
-    const timer = setInterval(() => void load(), POLL_MS);
-    return () => clearInterval(timer);
+    let alive = true;
+    let timer: ReturnType<typeof setTimeout>;
+    const wait = () => {
+      timer = setTimeout(async () => {
+        if (document.visibilityState !== "hidden") await load();
+        if (alive) wait();
+      }, open ? POLL_MS : IDLE_POLL_MS);
+    };
+    wait();
+    return () => {
+      alive = false;
+      clearTimeout(timer);
+    };
   }, [open, load]);
 
-  const decide = useCallback(async (approve: boolean, closed = false) => {
-    const { id } = shown.current;
-    if (!id || shown.current.frozen) return;
+  // `id` is the request on screen: a newer one may be held but not drawn yet.
+  const decide = useCallback(async (id: string, approve: boolean, closed = false) => {
+    if (shown.current.id !== id || shown.current.frozen) return;
     shown.current.frozen = true;
+    latest.current++; // an answer still on its way is out of date
     setBusy(true);
     setError(null);
     const failed = await decidePairing(id, approve, closed, approve ? rights : []);
@@ -128,12 +159,12 @@ export function DevicePairingHost() {
       return;
     }
     setOutcome(approve ? "added" : closed ? "closed" : "refused");
-    if (closed) later.current = setTimeout(() => void load(), AFTER_CLOSE_MS);
   }, [load, rights]);
 
   const done = useCallback(() => {
     if (shown.current.id) seen.current.add(shown.current.id);
     shown.current = { ...NOTHING };
+    latest.current++;
     setRequest(null);
     setOutcome(null);
     setError(null);
@@ -149,9 +180,9 @@ export function DevicePairingHost() {
       error={error}
       rights={rights}
       onRights={setRights}
-      onApprove={() => void decide(true)}
-      onDeny={() => void decide(false)}
-      onClose={() => void decide(false, true)}
+      onApprove={() => void decide(request.id, true)}
+      onDeny={() => void decide(request.id, false)}
+      onClose={() => void decide(request.id, false, true)}
       onDone={done}
     />,
     document.body,

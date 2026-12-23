@@ -22,6 +22,7 @@ from tinyagentos.auth import _FORWARDING_HEADERS, is_console_origin
 from tinyagentos.device_link_policy import TAILNET_V4, TAILNET_V6
 from tinyagentos.device_scopes import device_tls_port
 from tinyagentos.events.bus import SystemEvent
+from tinyagentos.notification_queries import open_from_source
 
 logger = logging.getLogger(__name__)
 
@@ -173,9 +174,9 @@ async def retire_notifications(app_state, owner: str) -> bool:
         return True
     try:
         waiting = {pair_ref(i) for i in await app_state.device_pair_requests.waiting_ids(owner)}
-        for row in await notifs.list(limit=100, user_id=owner):
-            ref = (row.get("data") or {}).get("pair_ref")
-            if row.get("source") == "pair_requests" and ref and ref not in waiting:
+        for row in await open_from_source(notifs, owner, "pair_requests"):
+            ref = row["data"].get("pair_ref")
+            if ref and ref not in waiting:
                 await notifs.archive(row["id"], owner)
     except Exception:
         logger.warning("could not retire pairing notifications", exc_info=True)

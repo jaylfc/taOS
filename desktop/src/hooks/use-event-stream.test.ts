@@ -203,4 +203,14 @@ describe("useEventStream", () => {
     act(() => lastEs?._fire({ type: "device_pair_request", payload: { ref: "first", state: "ended" } }));
     expect(useNotificationStore.getState().notifications.map((n) => n.title)).toEqual(["second"]);
   });
+
+  it("does not let a late fetch bring a finished pairing entry back", () => {
+    const store = useNotificationStore.getState();
+    store.dropPairing("late");
+    act(() => store.mergeServerNotifications([{
+      id: "srv-9", source: "pair_requests", title: "Pair request", body: "", level: "warning",
+      read: false, timestamp: 1, data: { pair_ref: "late" },
+    }]));
+    expect(useNotificationStore.getState().notifications.map((n) => n.id)).not.toContain("srv-9");
+  });
 });

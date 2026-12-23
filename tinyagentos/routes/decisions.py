@@ -1351,7 +1351,9 @@ async def _apply_device_pairing_grant(request: Request, decision: dict, value) -
         if record is None or record["status"] != "pending":
             return True
         if value != "approve":
-            await store.set_decision(pair_request_id, "denied", decided_by=decided_by)
+            await store.set_decision(
+                pair_request_id, "denied", decided_by=decided_by,
+                closed=getattr(request.state, "pair_closed", False))
             await publish_pairing(request.app.state, record, "ended")
             return True
         from tinyagentos.device_pair_requests_store import _live_status

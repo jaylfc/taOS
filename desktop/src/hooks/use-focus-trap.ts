@@ -25,7 +25,8 @@ export function useFocusTrap(ref: RefObject<HTMLElement | null>, active: boolean
       const first = elements[0]!;
       const last = elements[elements.length - 1]!;
 
-      if (e.shiftKey && document.activeElement === first) {
+      // The container itself may hold the focus: it counts as before the first.
+      if (e.shiftKey && (document.activeElement === first || document.activeElement === ref.current)) {
         e.preventDefault();
         last.focus();
       } else if (!e.shiftKey && document.activeElement === last) {
