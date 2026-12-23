@@ -21,7 +21,8 @@ public:
     virtual void setCardProfile(quint32 card, const QString &profile) = 0;
     // Play a short sound once on a sink. `key` names the sound (the backend may keep it ready for next time),
     // `percent` is its own gain (0..100) on top of the sink's volume, `cutPrevious` stops the sound this call played
-    // before. Returns false when nothing could be started. A sound with no sink plays on the default one.
+    // before. Returns true when the sound was started or queued behind its upload, false when nothing could be started.
+    // A sound with no sink plays on the default one.
     virtual bool playSample(const QString &key, const QVector<qint16> &pcm48k, quint32 sinkIndex, int percent, bool cutPrevious) {
         Q_UNUSED(key) Q_UNUSED(pcm48k) Q_UNUSED(sinkIndex) Q_UNUSED(percent) Q_UNUSED(cutPrevious)
         return false;

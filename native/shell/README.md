@@ -649,7 +649,8 @@ Tests: `test_audiostate` (naming, filtering, profile choices, from written-out
 data), `test_audio` (the controller against a recording fake), `test_baripc`,
 and `test_pulsebackend`, which starts a private PipeWire, WirePlumber and
 pipewire-pulse in a temporary runtime directory and is skipped when those
-tools are not on PATH. `tests/qmlshot.cpp` renders the bar and both menus with
+tools are not on PATH; its system sound tests start a private PulseAudio with a
+null sink instead, and are skipped without `pulseaudio`, `pactl` and `parec`. `tests/qmlshot.cpp` renders the bar and both menus with
 fake data to a PNG (offscreen, software renderer; no shadows there).
 
 A screen that reports no physical size (a phone panel) has no recommended scale: `taos-bar` and `taos-display` keep the
