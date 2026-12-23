@@ -419,23 +419,100 @@ taOS stores your configuration, agent data, secrets, and memories in `~/tinyagen
 
 ### Backup via Settings
 
-Go to **Settings** and scroll to the **Backup** section. Click **Create Backup**. The platform bundles your configuration and data into a single archive file and offers it as a download. Store this file somewhere safe — on your laptop, a USB drive, or cloud storage.
+Go to **Settings** and scroll to the **Back up settings** section. Click **Back up settings**. The platform downloads a backup archive containing your configuration file, the installed apps list, the hardware profile, and, in a normal install, the app catalog. Store this file somewhere safe, like your laptop, a USB drive, or cloud storage.
 
-**What's included:** Agent configurations, secrets (encrypted), channel settings, scheduled tasks, system config.
+**What's included:** Configuration file (`config.yaml`), installed apps list (`installed.json`), hardware profile (`hardware.json`), and the app catalog. The app catalog is only in the archive when the `app-catalog` folder lies beside the data directory, as in a normal install. If you moved the data directory with `TAOS_DATA_DIR`, it is left out. A new install brings its own app catalog.
 
-**What's not included:** Downloaded model files (these are large and can be re-downloaded) and LXC container filesystems (agents will need to be re-deployed from your saved config after a restore).
+**What's not included:** Memories, chats, files, the saved Secrets store, downloaded model files, and agent containers (agents will need to be re-deployed from your saved config after a restore). The saved Secrets store is not in the archive, but `config.yaml` goes in raw and can contain provider API keys and other private keys, so keep the download somewhere safe.
 
 ### Restore
 
-On a fresh taOS install, go to **Settings > Backup > Restore**, upload your backup file, and click **Restore**. Your agents, channels, and secrets will be recreated.
+On a fresh taOS install, go to **Settings > Back up settings > Restore**, upload your backup file, and click **Restore**. Your configuration and installed apps list will be restored. Secrets, memories, chats, and files are not included and must be backed up separately.
 
-### Manual Backup
+### Manual Backup (full backup)
 
-If you prefer to do it yourself:
+If you want a complete backup of the taOS data directory, with its memories, chats, files, and the secrets store, stop taOS first and copy the whole directory. This copy does not include agent containers. Incus keeps their filesystems in its own storage pool (by default under `/var/lib/incus/storage-pools/`), so an agent's own memory, workspace, and home folder, which live inside its container, are not in this copy either.
+
+taOS runs in one of four ways. Find yours, and use only the commands for that one.
+
+**1. As a system service** (the normal install). This prints the install directory:
 
 ```bash
-cp -r ~/tinyagentos/data /your/backup/location/tinyagentos-data-$(date +%Y%m%d)
+systemctl show tinyagentos -p WorkingDirectory --value
 ```
+
+**2. As a service of your own user** (installed without `sudo`). If the first command printed nothing, try:
+
+```bash
+systemctl --user show tinyagentos -p WorkingDirectory --value
+```
+
+**3. Started by the installer without systemd** (for example WSL without systemd, or a small container). Both commands print nothing or an error, and the install directory has the file `scripts/taos-run.sh`. taOS then runs in the background, and not in a terminal.
+
+**4. Started by hand** with `python -m uvicorn ...`. Both commands print nothing. The install directory is the folder you installed taOS in, for example `~/tinyagentos`.
+
+Now name the data directory and a new folder for the copy. If you set `TAOS_DATA_DIR` for taOS, use that directory as `SOURCE`. `readlink -f` makes sure that the files are copied, and not only a link to them. The time in the name gives every attempt its own folder. `sudo` is needed when only the taOS user or root can open the install directory; leave it out if taOS runs as your own user:
+
+```bash
+SOURCE="$(sudo readlink -f "/your/install/directory/data")"
+TARGET="/your/backup/location/tinyagentos-data-$(date +%Y%m%d-%H%M%S)"
+```
+
+Stop taOS, make the copy, and start taOS again. `cp -a` keeps owners and modes. The `&&` makes sure that nothing is copied when taOS could not be stopped, because a copy of a running taOS can be damaged.
+
+For a system service, `sudo` is needed because some files can only be read by the taOS user or root:
+
+```bash
+sudo systemctl stop tinyagentos && sudo cp -aT "$SOURCE" "$TARGET" && echo "Backup finished"
+sudo systemctl start tinyagentos
+```
+
+For a service of your own user:
+
+```bash
+systemctl --user stop tinyagentos && cp -aT "$SOURCE" "$TARGET" && echo "Backup finished"
+systemctl --user start tinyagentos
+```
+
+If the installer started taOS without systemd, find its process first. This prints the process number and the command:
+
+```bash
+pgrep -af -- "-m tinyagentos"
+```
+
+Stop the process that starts with your install directory, with its number in place of `12345`. Run the second line again until that process is no longer in the list, which means that taOS has stopped:
+
+```bash
+sudo kill 12345
+pgrep -af -- "-m tinyagentos"
+```
+
+Then make the copy, and start taOS again with the installer's helper. If you are root and have no `sudo`, leave `sudo` out of all these commands:
+
+```bash
+sudo cp -aT "$SOURCE" "$TARGET" && echo "Backup finished"
+sudo nohup bash "/your/install/directory/scripts/taos-run.sh" >/dev/null 2>&1 &
+```
+
+If you installed taOS as your own user, leave out `sudo` here too, so that taOS keeps running as you.
+
+If you use your own `TAOS_DATA_DIR`, do not start taOS with the last line above. The helper does not know that directory, and `sudo` does not pass it on, so taOS would start with a new, empty `data/` directory. Pass it on in the command:
+
+```bash
+sudo env TAOS_DATA_DIR="$SOURCE" nohup bash "/your/install/directory/scripts/taos-run.sh" >/dev/null 2>&1 &
+```
+
+Then open taOS and check that your agents and chats are there. If they are not, stop taOS again before you change anything: your data is still in `$SOURCE`.
+
+If you started taOS by hand, press Ctrl+C in the terminal where it runs, make the copy, and then run the same start command again:
+
+```bash
+cp -aT "$SOURCE" "$TARGET" && echo "Backup finished"
+```
+
+Only trust the copy when you see `Backup finished`. If you see an error instead, start taOS again and fix the cause. Before you repeat the copy, run the `TARGET=` line again, so that the new copy does not mix with the unfinished one.
+
+This manual copy is the only way to get a full backup today. The scheduled automatic backup writes to `data/data-backups` on the **same drive**, so it does not protect against a failed drive. There is no schedule control on the Settings page; set it with `taosctl settings set-backup-schedule daily` (or `weekly`, or `off`), read it with `taosctl settings backup-schedule`, or use the `GET`/`PUT /api/settings/backup-schedule` route.
 
 ### Data directory precedence
 
