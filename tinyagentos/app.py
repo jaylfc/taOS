@@ -588,6 +588,7 @@ def create_app(data_dir: Path | None = None, catalog_dir: Path | None = None) ->
     coding_live_store = CodingLiveStore(data_dir / "coding_sessions.db")
     from tinyagentos.order_pin import OrderPinStore
     order_pin_store = OrderPinStore(data_dir / "order_pin.db")
+    from tinyagentos.session_orders.places import Places
     from tinyagentos.session_orders.store import SessionOrderStore
     session_order_store = SessionOrderStore(data_dir / "session_orders.db")
     coding_launcher = CodingSessionLauncher()
@@ -2353,6 +2354,7 @@ def create_app(data_dir: Path | None = None, catalog_dir: Path | None = None) ->
     app.state.coding_live_store = coding_live_store
     app.state.order_pin_store = order_pin_store
     app.state.session_order_store = session_order_store
+    app.state.session_places = Places(app.state)
     app.state.container_request_store = container_request_store
     from tinyagentos.containers.provisioning_policy import PolicyConfig, ProvisioningPolicy
     app.state.provisioning_policy = ProvisioningPolicy(

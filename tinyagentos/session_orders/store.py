@@ -13,6 +13,7 @@ import time
 import uuid
 
 from tinyagentos.base_store import BaseStore
+from tinyagentos.session_orders.lines import OPEN, PlaceLines
 
 STARTS_PER_HOUR = 10
 WAITING_S = 60  # an order nobody fetched by then is not carried out any more
@@ -38,7 +39,7 @@ def _start(row) -> dict:
     return out
 
 
-class SessionOrderStore(BaseStore):
+class SessionOrderStore(PlaceLines, BaseStore):
     AUTOCOMMIT = True  # every write goes through _immediate_write
     SCHEMA = """
     CREATE TABLE IF NOT EXISTS session_start_places (
@@ -83,7 +84,29 @@ class SessionOrderStore(BaseStore):
         user_id TEXT PRIMARY KEY,
         places TEXT NOT NULL
     );
+    CREATE TABLE IF NOT EXISTS session_place_keys (
+        place_id TEXT PRIMARY KEY,
+        user_id TEXT NOT NULL,
+        worker TEXT NOT NULL,
+        key_fp TEXT NOT NULL,
+        token_hash TEXT NOT NULL,
+        prev_token_hash TEXT NOT NULL DEFAULT '',
+        file_sha TEXT NOT NULL,
+        prev_file_sha TEXT NOT NULL DEFAULT '',
+        pin TEXT NOT NULL,
+        issued_at REAL NOT NULL,
+        prev_issued_at REAL NOT NULL DEFAULT 0,
+        state TEXT NOT NULL DEFAULT 'open'
+    );
+    CREATE TABLE IF NOT EXISTS session_place_gone (
+        token_hash TEXT PRIMARY KEY,
+        gone_at REAL NOT NULL
+    );
     """
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self._bells: dict[str, set[asyncio.Event]] = {}
 
     async def _write(self, work, *, what: str):
         # Runs to its end also when the caller is cancelled.
@@ -104,6 +127,10 @@ class SessionOrderStore(BaseStore):
     async def places_of(self, device_id: str) -> set[str]:
         return {r[0] for r in await self._read(
             "SELECT place_id FROM session_start_places WHERE device_id = ?", (device_id,))}
+
+    async def ticked_on(self, place_id: str, user_id: str) -> set[str]:
+        async with self._tx_lock:
+            return await self._ticks(place_id, user_id)
 
     async def set_places(self, device_id: str, user_id: str, place_ids: set[str]) -> None:
         async def work():
@@ -172,6 +199,7 @@ class SessionOrderStore(BaseStore):
                 "UPDATE session_starts SET state = ?, error = ?, pid = ?, changed_at = ? "
                 "WHERE id = ? AND user_id = ? AND place_id = ? AND state = 'handed'",
                 (state, error, pid, _clock(), start_id, user_id, place_id))
+            await self._drop_if_over(user_id, place_id)
             return cur.rowcount == 1
         return await self._write(work, what="answer session start")
 
@@ -197,9 +225,9 @@ class SessionOrderStore(BaseStore):
                     if state == "waiting" or now - changed <= _SETTLE_S:  # it may have been listed just before
                         continue
                     new = "started"
-                    if risky and not await self._rows(
-                            "SELECT 1 FROM session_start_places WHERE device_id = ? AND place_id = ?", (device_id, place_id)):
-                        await self._ask_end(user_id, place_id, start_id)  # its device went away meanwhile
+                    if risky and (await self._is_ending(user_id, place_id) or not await self._rows(
+                            "SELECT 1 FROM session_start_places WHERE device_id = ? AND place_id = ?", (device_id, place_id))):
+                        await self._ask_end(user_id, place_id, start_id)  # what allowed it went away meanwhile
                 elif start_id in ids and late:
                     new = "started"
                 elif start_id not in ids and state != "handed" and now - changed > _SETTLE_S:
@@ -214,6 +242,7 @@ class SessionOrderStore(BaseStore):
                 if new == "ended":
                     await self._db.execute("DELETE FROM session_ends WHERE user_id = ? AND place_id = ? AND run_id = ?",
                                            (user_id, place_id, start_id))
+            await self._drop_if_over(user_id, place_id)
         await self._write(work, what="note running sessions")
 
     async def list_starts(self, user_id: str, limit: int = 100) -> list[dict]:
@@ -249,6 +278,12 @@ class SessionOrderStore(BaseStore):
             "UPDATE session_starts SET state = 'failed', error = 'stopped before it started', changed_at = ? "
             "WHERE user_id = ? AND place_id = ? AND state = 'waiting' AND (? = '' OR id = ?)",
             (_clock(), user_id, place_id, run_id, run_id))
+        self.ring(place_id)
+
+    async def _wish(self, user_id: str, place_id: str, run_id: str) -> None:
+        """Ask, unless that was asked already."""
+        if not await self._rows("SELECT 1 FROM session_ends WHERE user_id = ? AND place_id = ? AND run_id = ?", (user_id, place_id, run_id)):
+            await self._ask_end(user_id, place_id, run_id)
 
     async def next_end(self, user_id: str, place_id: str, again_after_s: float) -> dict | None:
         """The wish to send now, with a new order id."""
@@ -298,6 +333,7 @@ class SessionOrderStore(BaseStore):
                     "ON CONFLICT (user_id, place_id, run_id) DO UPDATE SET said = excluded.said",
                     (said, _clock(), user_id, place_id, sent))
                 await self._db.execute("DELETE FROM session_ends WHERE user_id = ? AND place_id = ? AND run_id = ''", (user_id, place_id))
+            await self._drop_if_over(user_id, place_id)
             return True
         return await self._write(work, what="answer an end")
 
@@ -326,12 +362,10 @@ class SessionOrderStore(BaseStore):
             if device_id not in paired:
                 await self.forget_device(device_id)
 
-    async def leaving(self, user_id: str, places: set[str]) -> None:
-        """Noted before the account is deleted: who, and the ids of their places,
-        which nobody can tell afterwards."""
+    async def leaving(self, user_id: str) -> None:
+        """Noted before the account is deleted."""
         async def work():
-            await self._db.execute("INSERT OR REPLACE INTO session_people_leaving (user_id, places) VALUES (?, ?)",
-                                   (user_id, json.dumps(sorted(places))))
+            await self._db.execute("INSERT OR REPLACE INTO session_people_leaving (user_id, places) VALUES (?, '[]')", (user_id,))
         await self._write(work, what="note that a person leaves")
 
     async def stays(self, user_id: str) -> None:
@@ -343,19 +377,20 @@ class SessionOrderStore(BaseStore):
         return {r[0] for r in await self._read("SELECT user_id FROM session_people_leaving")}
 
     async def remove_user(self, user_id: str) -> None:
-        """The log goes. One last End all for each of their places outlives the
-        account, with nothing but ids in it, until that place has confirmed it."""
+        """The log goes. One last End all outlives the account, with nothing but
+        ids in it, until the place has confirmed it: for each place that has a
+        credential or where something may run. Nobody else could fetch one."""
         async def work():
-            noted = await self._rows("SELECT places FROM session_people_leaving WHERE user_id = ?", (user_id,))
-            places = set(json.loads(noted[0][0])) if noted else set()
-            known = {r[0] for r in await self._rows(
-                "SELECT place_id FROM session_start_places WHERE user_id = ?1 UNION SELECT place_id FROM session_ends WHERE user_id = ?1 "
-                "UNION SELECT place_id FROM session_starts WHERE user_id = ?1 AND state NOT IN ('failed', 'ended', 'waiting')", (user_id,))}
+            known = [r[0] for r in await self._rows(
+                "SELECT place_id FROM session_place_keys WHERE user_id = ?1 "
+                f"UNION SELECT place_id FROM session_starts WHERE user_id = ?1 AND {OPEN} ORDER BY place_id", (user_id,))]
             for table in ("session_start_places", "session_starts", "session_ends", "session_people_leaving"):
                 await self._db.execute(f"DELETE FROM {table} WHERE user_id = ?", (user_id,))
             await self._db.executemany(
                 "INSERT INTO session_ends (place_id, run_id, user_id, last, asked_at) VALUES (?, '', ?, 1, ?)",
-                [(p, user_id, _clock()) for p in sorted(known | places)])
+                [(p, user_id, _clock()) for p in known])
+            for place_id in known:
+                self.ring(place_id)
         await self._write(work, what="remove a person's sessions")
 
     async def left_behind(self) -> list[dict]:

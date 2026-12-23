@@ -20,6 +20,7 @@ from tinyagentos.device_removal import CHANGED, announce
 from tinyagentos.device_scopes import SESSIONS_START, effective_scopes
 from tinyagentos.routes.coding_collectors import signed_in_person
 from tinyagentos.session_orders.desk import Desk, Refused, places_for
+from tinyagentos.session_orders.places import settle_all
 from tinyagentos.session_orders.store import OVER
 
 router = APIRouter()
@@ -75,7 +76,7 @@ async def device_places(request: Request, device: dict = Depends(_may_start)):
     ticked = await store.places_of(device["device_id"])
     places = await places_for(request.app.state, device["user_id"])
     starts = await store.list_starts(device["user_id"])
-    return {"places": [{"id": i, "name": n} for i, n in places.items() if i in ticked],
+    return {"places": [p for i, p in places.items() if i in ticked],
             "sessions": [_shown(s) for s in starts if s["state"] not in OVER and s["place_id"] in ticked]}
 
 
@@ -109,12 +110,13 @@ class EndIn(BaseModel):
     run: str | None = None  # without one: all of them
 
 
-async def _end_all(app_state, user_id: str) -> None:
-    """Everywhere, also on machines that are not theirs any more."""
+async def _end_all(app_state, user_id: str, among: set[str] | None = None) -> None:
+    """Everywhere, also on machines that are not theirs any more. Not where
+    nothing was ever set up: that End would wait, and end what starts later."""
     store = app_state.session_order_store
-    known = {s["place_id"] for s in await store.list_starts(user_id, 500) if s["state"] not in OVER}
-    for place_id in known | set(await places_for(app_state, user_id)):
-        await store.ask_end(user_id, place_id)
+    for place_id in sorted(await store.reached(user_id)):
+        if among is None or place_id in among:
+            await store.ask_end(user_id, place_id)
 
 
 async def _end_one(app_state, user_id: str, run: str, ticked: set[str] | None = None) -> bool:
@@ -133,8 +135,7 @@ async def device_end(body: EndIn, request: Request, device: dict = Depends(_may_
     store = request.app.state.session_order_store
     ticked = await store.places_of(device["device_id"])
     if body.run is None:
-        for place_id in sorted(ticked):
-            await store.ask_end(device["user_id"], place_id)
+        await _end_all(request.app.state, device["user_id"], ticked)
     elif not await _end_one(request.app.state, device["user_id"], body.run, ticked):
         return _not_found()
     return {"asked": True}
@@ -151,7 +152,7 @@ async def _own(request: Request, device_id: str, user_id: str) -> dict | None:
 async def _ticks(app_state, device: dict) -> dict:
     ticked = await app_state.session_order_store.places_of(device["device_id"]) if SESSIONS_START in effective_scopes(device) else set()
     places = await places_for(app_state, device["user_id"])
-    return {"device_id": device["device_id"], "places": [{"id": i, "name": n, "on": i in ticked} for i, n in places.items()]}
+    return {"device_id": device["device_id"], "places": [{**p, "on": i in ticked} for i, p in places.items()]}
 
 
 @router.get("/api/devices/{device_id}/session-places")
@@ -174,7 +175,9 @@ async def _set_places(app_state, device_id: str, user_id: str, places: set[str])
     device = await app_state.device_store.change_scope(device_id, SESSIONS_START, bool(places))
     if device is None or device["revoked"]:  # removed meanwhile
         await app_state.session_order_store.forget_device(device_id)
+        await settle_all(app_state, user_id=user_id)
         return None
+    await settle_all(app_state, user_id=user_id)
     await announce(app_state, user_id, CHANGED, device_id)
     return device
 
@@ -192,7 +195,11 @@ async def set_places(device_id: str, body: PlacesIn, request: Request, user_id: 
 
 @router.get("/api/session-starts")
 async def list_starts(request: Request, user_id: str = Depends(signed_in_person)):
-    return {"starts": [_shown(s) for s in await request.app.state.session_order_store.list_starts(user_id)]}
+    store = request.app.state.session_order_store
+    lines = {line["place_id"] for line in await store.lines(user_id=user_id)}
+    # Without a line nobody will tell us any more whether it has ended.
+    return {"starts": [{**_shown(s), **({} if s["state"] in OVER or s["place_id"] in lines else {"unreachable": True})}
+                       for s in await store.list_starts(user_id)]}
 
 
 @router.post("/api/session-starts/{run}/end", status_code=202)

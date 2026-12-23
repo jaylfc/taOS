@@ -6,7 +6,7 @@ import hashlib
 
 from tinyagentos.coding_live import store as live_store
 from tinyagentos.coding_live.container_lines import MAX_CONTAINERS_PER_USER
-from tinyagentos.device_removal import CHANGED, announce
+from tinyagentos.device_removal import CHANGED, _settle, announce
 
 _SILENT_S = 600  # how long a container may send nothing before it is said
 
@@ -44,10 +44,12 @@ async def still_stands(app_state, collector: dict) -> bool:
     return False
 
 
-async def remember_off(app_state, user_id: str, collector_id: str) -> str:
+async def remember_off(app_state, user_id: str, collector_id: str, ending: int = 0) -> str | int:
     """A person removes a container's line: no new credential by itself.
     *collector_id* names a line (with or without a credential, even one renewed
-    or replaced meanwhile). Returns the container switched off, or ""."""
+    or replaced meanwhile). Returns the container switched off, or "". Sessions
+    without checks end there with it: with more of them than *ending*, which the
+    person agreed to, nothing is changed and their number is returned."""
     records = getattr(app_state, "app_containers", None)
     if records is None:
         return ""
@@ -55,8 +57,12 @@ async def remember_off(app_state, user_id: str, collector_id: str) -> str:
     record = await records.get(target or collector_id)
     if record is None or owner_of(app_state, record) != user_id:
         return ""
-    await records.set_collector_off(record["id"], True)
-    return record["id"]
+    orders = getattr(app_state, "session_order_store", None)
+    if orders is None or orders._db is None:
+        await records.set_collector_off(record["id"], True)
+        return record["id"]
+    more = await orders.switch_off(record["id"], ending, lambda: records.set_collector_off(record["id"], True))
+    return record["id"] if more is None else more
 
 
 async def with_containers(app_state, user_id: str, lines: list[dict]) -> list[dict]:
@@ -126,6 +132,7 @@ async def end_container(app_state, container_id: str) -> None:
     if store is not None and store._db is not None:
         for owner in await store.end_where("container_id", container_id):
             await announce(app_state, owner, CHANGED, "")
+    await _settle(app_state)
 
 
 async def end_worker(app_state, name: str, *, forget: bool) -> None:
@@ -139,3 +146,4 @@ async def end_worker(app_state, name: str, *, forget: bool) -> None:
     if forget and records is not None and records._db is not None:
         for record in await records.list(node=name):
             await records.delete(record["id"])
+    await _settle(app_state, worker=name)

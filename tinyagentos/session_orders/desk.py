@@ -5,7 +5,7 @@ of folders is neither stored nor logged. After a restart of the controller a
 start that was handed out reads "unknown" and is never given out again.
 
 Where places come from is not decided here. ``app.state.session_places`` has
-``for_owner(user_id) -> [{"id", "name"}]``; while it is missing there are none.
+``for_owner(user_id) -> [{"id", "name", "state"}]``; while it is missing there are none.
 """
 from __future__ import annotations
 
@@ -53,10 +53,10 @@ class Waiting:
     said: asyncio.Event = field(default_factory=asyncio.Event)
 
 
-async def places_for(app_state, user_id: str) -> dict[str, str]:
-    """The person's own places: id -> name."""
+async def places_for(app_state, user_id: str) -> dict[str, dict]:
+    """The person's own places by id: ``name``, and ``state`` where it is known."""
     source = getattr(app_state, "session_places", None)
-    return {p["id"]: p["name"] for p in await source.for_owner(user_id)} if source is not None else {}
+    return {p["id"]: p for p in await source.for_owner(user_id)} if source is not None else {}
 
 
 def _name(device: dict) -> str:
@@ -89,25 +89,32 @@ class Desk:
 
     # -- from a device -------------------------------------------------------
 
-    async def may(self, device: dict, place_id: str) -> str:
-        """The name of the place, or Refused. The same answer for a place of
+    async def may(self, device: dict, place_id: str) -> dict:
+        """The place, or Refused. The same answer for a place of
         somebody else, one that is not ticked and one that does not exist."""
-        name = (await places_for(self._state, device["user_id"])).get(place_id)
-        if name is None or place_id not in await self._store.places_of(device["device_id"]):
+        place = (await places_for(self._state, device["user_id"])).get(place_id)
+        if place is None or place_id not in await self._store.places_of(device["device_id"]):
             raise Refused(404, "no such machine")
-        return name
+        return place
+
+    @staticmethod
+    def _ready(place: dict) -> None:
+        if place.get("state", "ready") != "ready":
+            raise Refused(409, "place_not_ready", state=place["state"])
 
     async def ask(self, device: dict, place_id: str, kind: str, choices: dict) -> str:
         """A list, a new folder or the tools. Returns the id to ask for the answer."""
-        await self.may(device, place_id)
+        place = await self.may(device, place_id)
         self._shape(kind, choices)
+        self._ready(place)
         if not self._lists.check(device["user_id"]):
             raise Refused(429, "too many requests", retry_after=int(self._lists.retry_after(device["user_id"])) + 1)
         self._room(device["user_id"], place_id)
         return self._put(uuid.uuid4().hex, kind, device, place_id, choices)
 
     async def start(self, device: dict, place_id: str, choices: dict, request_key: str, pin: str | None) -> dict:
-        place_name = await self.may(device, place_id)
+        place = await self.may(device, place_id)
+        place_name = place["name"]
         self._shape("start", choices)
         if mode_of(choices["tool"], choices["mode"]) is None:
             raise Refused(422, "this tool or mode is not offered")
@@ -118,6 +125,7 @@ class Desk:
                 return before
             if (failed := self._wrong.get((device_id, request_key))) is not None:
                 raise failed[1]
+            self._ready(place)  # before a PIN is asked or an hour's start is counted for nothing
             self._room(user_id, place_id)
             if not await self._store.room(user_id):
                 raise Refused(429, "too many starts in this hour")
@@ -189,19 +197,22 @@ class Desk:
 
     def _put(self, order_id: str, kind: str, device: dict, place_id: str, choices: dict) -> str:
         self._orders[order_id] = Waiting(order_id, kind, device["device_id"], device["user_id"], place_id, choices, _now())
+        self._store.ring(place_id)
         return order_id
 
     def drop_device(self, device_id: str) -> None:
         self._orders = {k: o for k, o in self._orders.items() if o.device_id != device_id}
 
     # -- to a place ----------------------------------------------------------
-    # Not reachable yet: the route comes with the credential of the place.
 
-    async def next_order(self, place_id: str, owner: str, running: list[str]) -> dict | None:
+    async def next_order(self, place_id: str, owner: str, running: list[str] | None, *, starts: bool = True,
+                         refuse: bool = False) -> dict | None:
         """The next signed order for this place, checked once more. ``owner`` is
-        whose place it is. For a person who was removed only the last End all is
-        left, and it has to reach the place all the same."""
-        await self._store.running(owner, place_id, set(running))
+        whose place it is. ``running``: None when that was said already. Without
+        ``starts`` only an End goes out; ``refuse`` tells those who wait for
+        anything else that nothing will come."""
+        if running is not None:
+            await self._store.running(owner, place_id, set(running))
         end = await self._store.next_end(owner, place_id, AGAIN_S)
         if end is not None:
             choices = {"run": end["run"]} if end["run"] else {}
@@ -213,6 +224,11 @@ class Desk:
         if int(_wall()) <= self._ended_all.get((owner, place_id), 0):
             return None  # what is ordered in the same second counts as before it
         self._tidy()
+        if not starts:
+            for order in self._orders.values():
+                if refuse and (order.user_id, order.place_id, order.handed) == (owner, place_id, False) and order.answer is None:
+                    self._say(order, {"error": "the right was taken away"})
+            return None
         for order in sorted(self._orders.values(), key=lambda o: o.at):
             if (order.user_id, order.place_id) != (owner, place_id) or order.handed or _now() - order.at >= WAITING_S:
                 continue
@@ -221,10 +237,8 @@ class Desk:
             allowed = (device is not None and not device["revoked"] and not device.get("blocked")
                        and device["user_id"] == order.user_id == owner and SESSIONS_START in effective_scopes(device))
             if allowed:
-                try:
-                    await self.may(device, place_id)
-                except Refused:
-                    allowed = False
+                allowed = place_id in await self._store.places_of(device["device_id"]) \
+                    and place_id in await places_for(self._state, owner)
             if not allowed:
                 if order.kind == "start":
                     await self._store.refuse_waiting(order.id, "the right was taken away")

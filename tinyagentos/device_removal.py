@@ -13,6 +13,7 @@ own text and is left as it was.
 """
 from __future__ import annotations
 
+import asyncio
 import logging
 
 from tinyagentos.auth import AuthStoreCorruptError
@@ -48,9 +49,25 @@ async def _forget(app_state, device_id: str) -> None:
     orders = getattr(app_state, "session_order_store", None)
     if orders is not None:
         await orders.forget_device(device_id)
+        await _settle(app_state)
     casts = getattr(app_state, "cast_tokens", None)
     if casts is not None:
         casts.revoke_for_device(device_id)
+
+
+async def _settle(app_state, **which) -> None:
+    from tinyagentos.session_orders.places import settle_all  # imports this module
+
+    await settle_all(app_state, **which)
+
+
+def user_delete_lock(app_state) -> asyncio.Lock:
+    """One deletion at a time, also when an unfinished one is finished later.
+    (No await between looking for the lock and setting it.)"""
+    lock = getattr(app_state, "user_delete_lock", None)
+    if lock is None:
+        lock = app_state.user_delete_lock = asyncio.Lock()
+    return lock
 
 
 async def remove_device(app_state, device: dict) -> None:
@@ -94,7 +111,7 @@ async def forget_removed_devices(device_store, pair_requests, session_orders) ->
 
 
 async def finish_removed_people(auth, session_orders) -> None:
-    """At start: the controller may have stopped while a person was being removed.
+    """At start and in the sweep: a removal may have stopped half way.
 
     Only who was noted as leaving. Being absent from the accounts says nothing:
     a lost, emptied or older restored file looks just the same."""
@@ -107,4 +124,4 @@ async def finish_removed_people(auth, session_orders) -> None:
             else:
                 await session_orders.stays(user_id)
     except AuthStoreCorruptError:
-        logger.warning("the accounts cannot be read, removed people are looked at again at the next start")
+        logger.warning("the accounts cannot be read, removed people are looked at again later")

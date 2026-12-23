@@ -120,10 +120,11 @@ async def test_taking_a_tick_away_ends_only_what_runs_without_checks(world):
 
 async def test_the_last_end_all_outlives_a_removed_person(world):
     uid, bob = world.person("bob")
-    world.places[uid] = [{"id": "p8", "name": "attic"}, {"id": "p9", "name": "bobs"}]
+    world.places[uid] = [{"id": "p7", "name": "never set up"}, {"id": "p8", "name": "attic"}, {"id": "p9", "name": "bobs"}]
+    await world.set_up("p8", uid)
     store = world.state.session_order_store
     async with bob:
-        d = await world.device(places=("p9",), owner=bob, uid=uid)
+        d = await world.device(places=("p8", "p9"), owner=bob, uid=uid)
         run = (await world.start(d, place="p9")).json()["id"]
         await world.say(await world.fetch("p9", owner=uid), "p9", uid, result="started", run=run, pid=7)
         waiting = await world.start(d, place="p9")
@@ -150,9 +151,10 @@ async def test_the_last_end_all_outlives_a_removed_person(world):
 
 async def bob_with_a_session(world):
     uid, bob = world.person("bob")
-    world.places[uid] = [{"id": "p8", "name": "attic"}, {"id": "p9", "name": "bobs"}]
+    world.places[uid] = [{"id": "p7", "name": "never set up"}, {"id": "p8", "name": "attic"}, {"id": "p9", "name": "bobs"}]
+    await world.set_up("p8", uid)
     async with bob:
-        d = await world.device(places=("p9",), owner=bob, uid=uid)
+        d = await world.device(places=("p8", "p9"), owner=bob, uid=uid)
         run = (await world.start(d, place="p9")).json()["id"]
         await world.say(await world.fetch("p9", owner=uid), "p9", uid, result="started", run=run, pid=7)
     return uid, run
@@ -172,7 +174,7 @@ async def test_stopped_between_the_account_and_the_last_end_all(world, monkeypat
     assert world.state.auth.get_user_by_id(uid) is None and await store.left_behind() == []
     del world.places[uid]
     await finish_removed_people(world.state.auth, store)
-    assert [p["place_id"] for p in await store.left_behind()] == ["p8", "p9"]  # also where nothing was started
+    assert [p["place_id"] for p in await store.left_behind()] == ["p8", "p9"]  # also where nothing was started, but not p7
     assert (await world.fetch("p9", owner=uid))["kind"] == "end-all"
     assert (await store.get(mine))["state"] == "started" and await store.people_leaving() == set()
 
@@ -180,7 +182,7 @@ async def test_stopped_between_the_account_and_the_last_end_all(world, monkeypat
 async def test_stopped_before_the_account_went(world):
     uid, run = await bob_with_a_session(world)
     store = world.state.session_order_store
-    await store.leaving(uid, {"p8", "p9"})
+    await store.leaving(uid)
     await finish_removed_people(world.state.auth, store)
     assert await store.people_leaving() == set() and await store.left_behind() == []
     assert (await store.get(run))["state"] == "started"
@@ -216,6 +218,7 @@ async def test_a_refused_removal_leaves_the_note_of_another_one(world, monkeypat
     """Bob, an admin too, tries to delete himself while he is being removed."""
     uid, bob = world.person("bob")
     world.places[uid] = [{"id": "p8", "name": "attic"}]
+    await world.set_up("p8", uid)
     auth = world.state.auth
     accounts = auth._read_users()
     next(u for u in accounts["users"] if u["id"] == uid)["is_admin"] = True
@@ -244,7 +247,7 @@ async def test_lost_accounts_are_not_removed_people(world, accounts, noted):
     uid, run = await bob_with_a_session(world)
     mine = await running_one(world, await world.device())
     if noted and accounts != "older":  # stopped while bob was being removed, and then the file was lost
-        await store.leaving(uid, {"p9"})
+        await store.leaving(uid)
     auth._password_file.write_text("x")
     if accounts == "missing":
         auth._user_file.unlink()

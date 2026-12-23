@@ -12,7 +12,7 @@ from taos_test_csrf import csrf_event_hooks
 from tinyagentos.coding_start import orders as place_orders
 from tinyagentos.hub import identity
 from tinyagentos.routes.session_orders import desk
-from tinyagentos.session_orders import desk as desk_mod, store as store_mod
+from tinyagentos.session_orders import desk as desk_mod, lines as lines_mod, places as places_mod, store as store_mod
 
 TLS = "https://testserver:6974"
 ORDERS = "/api/device/v1/session-orders"
@@ -87,6 +87,15 @@ class World:
     async def say(self, order, place="p1", owner=None, **got):
         return await desk(self.state).answered(place, owner or self.uid, order["id"], got)
 
+    async def set_up(self, place="p1", uid=None):
+        """The place has fetched its credential."""
+        async def yes(_devices):
+            return True
+        cred = lines_mod.new_credential()
+        assert await self.state.session_order_store.issue_place(
+            place, uid or self.uid, worker="box", key_fp="f", credential=cred, file_sha="s", pin="p", allowed=yes) == "issued"
+        return cred
+
     async def told(self, uid=None):
         return [(n["title"], n["level"], n["message"]) for n in await self.state.notifications.list(limit=50, user_id=uid or self.uid)]
 
@@ -95,6 +104,12 @@ class World:
 async def world(app, client, monkeypatch, tmp_path):
     clock = Clock()
     monkeypatch.setattr(store_mod, "_clock", clock.wall)
+    monkeypatch.setattr(lines_mod, "_clock", clock.wall)
+    monkeypatch.setattr(places_mod, "_now", clock.mono)
+
+    async def recorded(_state, line):  # the records themselves: test_places.py
+        return {"owner_id": line["user_id"], "created_by": "user", "collector_off": False}
+    monkeypatch.setattr(places_mod, "_as_recorded", recorded)
     monkeypatch.setattr(desk_mod, "_now", clock.mono)
     monkeypatch.setattr(desk_mod, "_wall", clock.wall)
     monkeypatch.setattr(identity, "_data_dir", lambda: tmp_path / "id")

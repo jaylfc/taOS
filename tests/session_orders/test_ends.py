@@ -64,7 +64,7 @@ async def test_stop_all_takes_the_right_from_every_device(world):
         assert (await world.start(d)).status_code == 403
     o = await world.fetch(running=[run])
     assert o["kind"] == "end-all" and "run" not in o
-    assert (await world.fetch("p2"))["kind"] == "end-all"
+    assert await world.fetch("p2") is None  # nothing ever ran there: that End would end a later session
     await world.say(o, result="ended", count=1)
     assert await world.fetch() is None
     store = world.state.session_order_store
@@ -104,6 +104,8 @@ async def test_a_start_is_dated_after_the_last_end_all(world, monkeypatch):
     now = int(time.time())
     monkeypatch.setattr(desk_mod, "_wall", lambda: now)
     d = await world.device(places=("p1", "p2"))
+    for p in ("p1", "p2"):
+        await world.set_up(p)
     await world.call(d, "POST", "/api/device/v1/session-ends", json={})
     ends = [await world.fetch(place=p) for p in ("p1", "p2")]
     assert {o["kind"] for o in ends} == {"end-all"} and ends[0]["issued"] == now
