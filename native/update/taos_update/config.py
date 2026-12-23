@@ -21,6 +21,7 @@ class Config:
     trusted_root: Path = Path("/usr/lib/taos/update/trusted_root.json")
     sys_dir: Path = Path("/sys")
     proc_dir: Path = Path("/proc")
+    owner: int = 0      # whose files may be shared into a version folder (root)
 
     @property
     def opt(self) -> Path:

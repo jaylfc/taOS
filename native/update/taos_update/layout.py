@@ -6,6 +6,7 @@ import ctypes
 import os
 import re
 import shutil
+import stat
 import time
 from pathlib import Path
 
@@ -39,8 +40,30 @@ def point_current(cfg: Config, vid: str) -> None:
     files.symlink_atomic(f"versions/{vid}", cfg.opt / "current")
 
 
-def _link_tree(source: Path, dest: Path, skip_junk: bool = True) -> None:
-    """A copy that writes no file data: folders, hard links and symlinks."""
+def shareable(found: os.stat_result, owner: int) -> bool:
+    """Only its owner, root, can write it. A link to anyone else's file would let them change a verified version."""
+    return found.st_uid == owner and not found.st_mode & 0o022
+
+
+def _place(cfg: Config, source: Path, dest: Path, pace) -> None:
+    """`source` at `dest`: a hard link when it is shareable, else a copy of our own that nobody else can write."""
+    if shareable(os.lstat(source), cfg.owner):
+        os.link(source, dest)
+        return
+    # the folder may be somebody's: never follow a link swapped in meanwhile, never wait on a pipe
+    with os.fdopen(os.open(source, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK), "rb") as fh:
+        found = os.fstat(fh.fileno())
+        if not stat.S_ISREG(found.st_mode):
+            raise UpdateError(f"{source.name} is not a normal file, so nothing was changed.")
+        pace(found.st_size)
+        data = fh.read()
+    with open(dest, "xb") as out:
+        out.write(data)
+        os.fchmod(out.fileno(), found.st_mode & 0o755)
+
+
+def _link_tree(cfg: Config, source: Path, dest: Path, pace, skip_junk: bool = True) -> None:
+    """Folders, hard links and symlinks; file data is written only for what is not shareable."""
     dest.mkdir(parents=True, exist_ok=True)
     for entry in os.scandir(source):
         if skip_junk and _JUNK.search(entry.name):
@@ -49,9 +72,9 @@ def _link_tree(source: Path, dest: Path, skip_junk: bool = True) -> None:
         if entry.is_symlink():
             os.symlink(os.readlink(entry.path), target)
         elif entry.is_dir():
-            _link_tree(Path(entry.path), target, skip_junk)
+            _link_tree(cfg, Path(entry.path), target, pace, skip_junk)
         else:
-            os.link(entry.path, target)
+            _place(cfg, Path(entry.path), target, pace)
 
 
 def _exchange(a: Path, b: Path) -> None:
@@ -62,7 +85,7 @@ def _exchange(a: Path, b: Path) -> None:
     files.fsync_dir(a.parent)
 
 
-def adopt(cfg: Config, at=lambda step: None) -> None:
+def adopt(cfg: Config, at=lambda step: None, pace=lambda size: None) -> None:
     """Move a hand or package installed desktop into the layout. Safe to run again after any interruption."""
     real = [n for n in VERSIONED if (cfg.opt / n).is_dir() and not (cfg.opt / n).is_symlink()]
     (cfg.opt / "versions").mkdir(parents=True, exist_ok=True)
@@ -70,7 +93,7 @@ def adopt(cfg: Config, at=lambda step: None) -> None:
         part = version_dir(cfg, f"{ADOPTED}.part")
         shutil.rmtree(part, ignore_errors=True)
         for name in real:
-            _link_tree(cfg.opt / name, part / name)
+            _link_tree(cfg, cfg.opt / name, part / name, pace)
         os.sync()
         vid = free_id(cfg, ADOPTED)
         shutil.rmtree(version_dir(cfg, vid), ignore_errors=True)        # from a run that stopped here
@@ -114,8 +137,8 @@ def unadopt(cfg: Config) -> None:
         files.fsync_dir(cfg.opt)
 
 
-def carry(old: Path, new: Path, old_shipped: list | None) -> list:
-    """Link into `new` what the running version has that no release shipped: local pieces."""
+def carry(cfg: Config, old: Path, new: Path, old_shipped: list | None, pace) -> list:
+    """Put into `new` what the running version has that no release shipped: local pieces."""
     carried, known = [], set(old_shipped or ())
     for top in VERSIONED:
         for folder, dirs, names in os.walk(old / top):
@@ -135,7 +158,7 @@ def carry(old: Path, new: Path, old_shipped: list | None) -> list:
                 if source.is_symlink():
                     os.symlink(os.readlink(source), target)
                 else:
-                    os.link(source, target)
+                    _place(cfg, source, target, pace)
                 carried.append(rel)
     return carried
 

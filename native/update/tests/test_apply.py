@@ -157,7 +157,7 @@ from pathlib import Path
 from taos_update import apply
 from taos_update.config import Config
 cfg = Config(root=Path({root!r}), base_url={url!r}, cosign={cosign!r}, trusted_root=Path({tr!r}),
-             sys_dir=Path({root!r}) / "sys", proc_dir=Path({root!r}) / "proc")
+             sys_dir=Path({root!r}) / "sys", proc_dir=Path({root!r}) / "proc", owner=os.geteuid())
 seen = []
 def at(step):
     seen.append(step)

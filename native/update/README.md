@@ -34,7 +34,9 @@ over at the next sign-in. `taos-session sso` stopped by a signal ends by that si
 ## Disk and layout
 
 `/opt/taos/versions/<sha7>-<build>/{shell,apps,qt}`, `/opt/taos/current` points at one, `/opt/taos/{shell,apps,qt}` point
-into `current`. The first update moves a hand or package install into this shape without writing file data; the
+into `current`. The first update moves a hand or package install into this shape; a file is shared (hard linked) only when root
+owns it and nobody else can write it, anything else is copied as root's own, so no user keeps a way into a verified
+version. Links outside the version folders are saved and put back as links; the
 original folders are kept in `/opt/taos/pre-update`. A first install that does not go through (failed check,
 full disk, pieces that do not start, power cut) puts those folders back under their own names. A saved copy beside a program (`taos-bar.before-pairing`) is carried and never run. Files a release never shipped (local pieces) are carried
 into the next version. A version folder that is current, previous or has a program running from it is never removed

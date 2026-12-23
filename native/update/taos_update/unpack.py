@@ -8,6 +8,7 @@ import tarfile
 from pathlib import Path
 
 from .config import VERSIONED, UpdateError
+from .layout import shareable
 
 OUTSIDE = ("usr/local/bin/", "usr/local/share/", "usr/share/taos/")   # installed file by file, from files/
 TOPS = ("opt", "usr", "etc")
@@ -34,8 +35,9 @@ def _checked(member: tarfile.TarInfo) -> str:
     return name
 
 
-def unpack(archive: Path, dest: Path, previous: Path | None, pace) -> list:
-    """Into `dest`; files equal to the ones in `previous` are linked, not written. Returns the versioned paths."""
+def unpack(archive: Path, dest: Path, previous: Path | None, pace, owner: int = 0) -> list:
+    """Into `dest`; files equal to the ones in `previous` are linked, not written, when only `owner` can write them.
+    Returns the versioned paths."""
     shipped = []
     proc = subprocess.Popen(["zstd", "-q", "-dc", str(archive)], stdout=subprocess.PIPE)
     try:
@@ -52,7 +54,7 @@ def unpack(archive: Path, dest: Path, previous: Path | None, pace) -> list:
                     os.symlink(member.linkname, out)
                 else:
                     _write(out, tar.extractfile(member).read(), member.mode & 0o755 | 0o400,
-                           previous / rel if previous else None, pace)
+                           previous / rel if previous else None, pace, owner)
                 if not rel.startswith("files/"):
                     shipped.append(rel)
     except tarfile.TarError as exc:
@@ -65,8 +67,9 @@ def unpack(archive: Path, dest: Path, previous: Path | None, pace) -> list:
     return shipped
 
 
-def _write(out: Path, data: bytes, mode: int, old: Path | None, pace) -> None:
-    if old and old.is_file() and not old.is_symlink() and old.stat().st_size == len(data) \
+def _write(out: Path, data: bytes, mode: int, old: Path | None, pace, owner: int) -> None:
+    if old and old.is_file() and not old.is_symlink() and shareable(old.lstat(), owner) \
+            and old.stat().st_size == len(data) \
             and old.stat().st_mode & 0o777 == mode and old.read_bytes() == data:
         os.link(old, out)
         return

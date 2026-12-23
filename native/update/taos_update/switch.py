@@ -26,6 +26,11 @@ def dpkg_owned(cfg: Config) -> set:
     return owned
 
 
+def _there(path: Path) -> bool:
+    """A file or a link, a link that points nowhere included."""
+    return os.path.lexists(path) and (path.is_symlink() or not path.is_dir())
+
+
 def _same(source: Path, target: Path) -> bool:
     return target.is_file() and target.read_bytes() == source.read_bytes() \
         and target.stat().st_mode & 0o777 == source.stat().st_mode & 0o777
@@ -48,9 +53,13 @@ def desired_from(cfg: Config, tree: Path) -> dict:
 def _put(cfg: Config, rel: str, source: Path | None) -> None:
     target = cfg.root / rel
     if source is None:
-        if os.path.lexists(target):
+        if _there(target):
             target.unlink()              # only ever a file this update added
-    elif not _same(source, target):      # going back needs no room for what never changed
+    elif source.is_symlink():            # what was a link before is a link again, wherever it points
+        if not (target.is_symlink() and os.readlink(target) == os.readlink(source)):
+            target.parent.mkdir(parents=True, exist_ok=True)
+            files.symlink_atomic(os.readlink(source), target)
+    elif target.is_symlink() or not _same(source, target):   # going back needs no room for what never changed
         files.write_atomic(target, source.read_bytes(), source.stat().st_mode & 0o777)
 
 
@@ -62,10 +71,10 @@ def switch(cfg: Config, target: str, desired: dict, installed_after: dict, resul
     saved = {}
     for rel in desired:
         old = cfg.root / rel
-        saved[rel] = old.is_file()
+        saved[rel] = _there(old)
         if saved[rel]:
             (undo / "files" / rel).parent.mkdir(parents=True, exist_ok=True)
-            shutil.copy2(old, undo / "files" / rel)
+            shutil.copy2(old, undo / "files" / rel, follow_symlinks=False)
     if session_step:
         session_step.save(undo)
     files.write_json(undo / "outside.json", saved)   # what "Go back" puts back

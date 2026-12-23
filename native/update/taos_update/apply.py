@@ -104,9 +104,9 @@ def _install(cfg, m, downloads, hooks, current):
     part = layout.version_dir(cfg, f"{name}.part")
     shutil.rmtree(part, ignore_errors=True)
     layout.version_dir(cfg, "").mkdir(parents=True, exist_ok=True)
-    shipped = unpack.unpack(bundle, part, old, hooks.pace)
+    shipped = unpack.unpack(bundle, part, old, hooks.pace, cfg.owner)
     at("unpacked")
-    carried = layout.carry(old, part, files.read_json(old / "shipped.json"))
+    carried = layout.carry(cfg, old, part, files.read_json(old / "shipped.json"), hooks.pace)
     files.write_json(part / "shipped.json", shipped)
     status.progress(cfg, "working", "check", 70)
     hooks.prove(cfg, [part / c for c in carried])
@@ -119,7 +119,7 @@ def _install(cfg, m, downloads, hooks, current):
     os.replace(part, final)
     at("prepared")
     status.progress(cfg, "working", "switch", 80)
-    layout.adopt(cfg, at)
+    layout.adopt(cfg, at, hooks.pace)
     old_id = layout.current_id(cfg)
     previous = dict(current or {"commit": None, "build": 0}, id=old_id) if old_id else None
     new = {"id": vid, "commit": m["commit"], "build": m["build"], "changes": [c["id"] for c in m["changes"]]}

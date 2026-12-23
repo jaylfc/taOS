@@ -110,7 +110,8 @@ def cfg(tmp_path, server):
     root = tmp_path / "root"
     root.mkdir()
     return Config(root=root, base_url=server.dir.as_uri(), cosign=str(cosign),
-                  trusted_root=tmp_path / "trusted_root.json", sys_dir=tmp_path / "sys", proc_dir=tmp_path / "proc")
+                  trusted_root=tmp_path / "trusted_root.json", sys_dir=tmp_path / "sys", proc_dir=tmp_path / "proc",
+                  owner=os.geteuid())
 
 
 def hand_install(root: Path, tag="old"):
