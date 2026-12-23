@@ -209,14 +209,14 @@ async def tell(app_state, user_id: str, title: str, message: str, level: str = "
 
 
 async def check_for(app_state, user_id: str, pin: str, device_name: str) -> PinResult:
-    """``check``, and the person hears of wrong ones: of the first pause, of the
-    fifth in thirty days even with right ones between, and when it goes off."""
+    """``check``, and the person hears of wrong ones: of the first pause, of
+    every fifth in thirty days even with right ones between, and when it goes off."""
     result = await app_state.order_pin_store.check(user_id, pin)
     if result.just_off:
         await tell(app_state, user_id, "Your device PIN is switched off",
                    f"It was typed wrong too often, the last time on {device_name}. If that was not you, "
                    "remove that device. Open the PIN again under Cluster, Devices.", "warning")
-    elif result.reason == "wrong" and (result.wait_s == _PAUSES[min(_PAUSES)] or result.mistakes == TELL_MISTAKES):
+    elif result.reason == "wrong" and (result.wait_s == _PAUSES[min(_PAUSES)] or result.mistakes % TELL_MISTAKES == 0):
         await tell(app_state, user_id, "Wrong device PIN typed",
                    f"{result.mistakes} times in the last thirty days, the last time on {device_name}. If that was not you, remove that device "
                    "under Cluster, Devices.", "warning")

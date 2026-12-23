@@ -285,14 +285,14 @@ async def test_a_few_tries_between_two_uses_are_noticed(opened, app, clock):
         for _ in range(4):
             assert (await order_pin.check_for(app.state, uid, "0002", "Slate")).reason == "wrong"
             wrong += 1
-            assert (await _told(app, uid))[0] == ([] if wrong < 5 else ["Wrong device PIN typed"])
+            assert (await _told(app, uid))[0] == ["Wrong device PIN typed"] * (wrong // 5)
         assert (await order_pin.check_for(app.state, uid, "4071", "Slate")).ok
         clock.t += 86400
     for _ in range(4):
         r = await order_pin.check_for(app.state, uid, "0002", "Slate")
     assert r.reason == "off" and r.just_off and (await store.state(uid))["off"]
     assert (await order_pin.check_for(app.state, uid, "4071", "Slate")).reason == "off"
-    assert (await _told(app, uid))[0] == ["Wrong device PIN typed", "Your device PIN is switched off"]
+    assert (await _told(app, uid))[0] == ["Wrong device PIN typed"] * 3 + ["Your device PIN is switched off"]
     await store.unlock(uid)
     assert (await store.check(uid, "4071")).ok and (await store.state(uid))["left"] == 10
 
