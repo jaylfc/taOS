@@ -52,6 +52,7 @@ describe("SessionPlaces", () => {
     [{ on: true, state: "no-room" }, "Too many containers on that host. Switch off the list of one you do not need"],
     [{ on: false, state: "off" }, "Its list of coding sessions is switched off, so nothing can be started there"],
     [{ on: true, state: "setup-refused", missing: "tuiui" }, "Cannot be set up: tuiui is not installed for this user. taOS tries again by itself"],
+    [{ on: true, state: "setup-refused", missing: "unfinished" }, "Cannot be set up: the setup did not finish. taOS tries again by itself"],
     [{ on: true, state: "setup-refused", missing: "<b>" }, "Cannot be set up: something is missing there. taOS tries again by itself"],
   ])("says why a machine is not ready: %o", async (over, text) => {
     vi.stubGlobal("fetch", vi.fn(() => answer({ places: [{ id: "a", name: "box", ...over }] })));

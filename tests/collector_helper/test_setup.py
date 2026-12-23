@@ -47,7 +47,7 @@ class Box:
         text = self.helper._INSIDE
         for old, new in (('BASE, ROOT = "", 0', f'BASE, ROOT = {str(self.root)!r}, {ME}'), ('"/usr/bin/openssl"', repr(str(self.tools / "openssl"))),
                          ('"/usr/bin/loginctl"', repr(str(self.tools / "loginctl"))), ('"/usr/bin/systemctl"', repr(str(self.tools / "systemctl"))),
-                         ('"/usr/bin/systemd-run"', repr(str(self.tools / "systemd-run"))), ("time.monotonic() + 15", "time.monotonic() + 1"),
+                         ('"/usr/bin/systemd-run"', repr(str(self.tools / "systemd-run"))), ("time.monotonic() + 15", "time.monotonic() + 1"), ("time.monotonic() + 40", "time.monotonic() + 2"),
                          ("time.sleep(1.5)", "pass"), ("pwd.getpwuid(uid)", f"__import__('types').SimpleNamespace(pw_dir={str(self.home)!r}, pw_gid={MINE})")):
             assert text.count(old) == 1, old
             text = text.replace(old, new)
@@ -91,7 +91,7 @@ def box(world, monkeypatch):  # noqa: F811
 def test_everything_is_written_and_started(box):
     assert box.helper.setup(box.order()) == {"ok": True, "serial": 1}
     assert box.files() == [f"etc/systemd/system/{(unit := 'taos-session-start.service')}", f"{PLACE}/controller", f"{PLACE}/hub.pub",
-                           f"{PLACE}/place.json", "opt/taos/session-start/taos-session-start.pyz"]
+                           f"{PLACE}/place.json", "opt/taos/session-start/installed", "opt/taos/session-start/taos-session-start.pyz"]
     assert (box.root / "opt/taos/session-start/taos-session-start.pyz").read_bytes() == PROGRAM
     assert (box.root / PLACE / "hub.pub").read_text() == (box.world.etc / "hub.pub").read_text()
     assert (box.root / PLACE / "controller").read_text() == AT + "\n"
@@ -137,6 +137,60 @@ def test_another_group_than_the_recorded_one(box):
 def test_a_service_that_does_not_come_up_is_said(box):
     box.tool("systemctl", '[ "$1" != is-active ]')
     assert box.helper.setup(box.order())["missing"] == "service"
+
+
+@pytest.mark.parametrize("tool, why", [("loginctl", "user-bus"), ("systemctl", "service")])
+def test_slow_steps_have_an_end_together_and_the_next_setup_repairs_it(box, tool, why):
+    """One slow step would fit, all of them would not."""
+    before = (box.tools / tool).read_text()
+    box.tool(tool, "exec sleep 30")
+    began = time.monotonic()
+    assert box.helper.setup(box.order())["missing"] == why
+    assert time.monotonic() - began < 6
+    (box.tools / tool).write_text(before)
+    assert box.helper.setup(box.order(serial=2)) == {"ok": True, "serial": 2}
+    assert len(box.files()) == 6 and box.ran()[-1].startswith("systemctl is-active")
+
+
+def look(box, monkeypatch):
+    """What the worker's round is told, read from this container."""
+    with monkeypatch.context() as m:
+        m.setattr(box.helper, "_LOOK", box.helper._LOOK.replace("/opt/taos", f"{box.root}/opt/taos").replace("/etc/taos", f"{box.root}/etc/taos"))
+        entry = {"id": "ac-1", "project": "default", "name": "leads", "instance_uuid": UUID, "uid": ME, "gid": MINE, "purposes": ["session-start"]}
+        got = box.helper.state({**box.world.state_request(containers=[], files=[entry]), "purpose": "session-start"})
+    return got["program_sha256"] == got["program_wanted"], got["installed_sha256"] == got["program_wanted"]
+
+
+@pytest.mark.parametrize("step", ["daemon-reload", "enable", "restart", "is-active", "killed"])
+@pytest.mark.parametrize("there", [False, True])
+def test_a_setup_that_was_cut_off_does_not_count(box, monkeypatch, step, there):
+    """Also over one that was finished before."""
+    if there:
+        box.helper.setup(box.order())
+        assert look(box, monkeypatch) == (True, True)
+    before = (box.tools / "systemctl").read_text()
+    with monkeypatch.context() as m:
+        if step == "killed":
+            first = 'write(OPT + "/taos-session-start.pyz", program)\n'
+            assert box.helper._INSIDE.count(first) == 1
+            m.setattr(box.helper, "_INSIDE", box.helper._INSIDE.replace(first, first + "os.kill(os.getpid(), 9)\n"))
+            with pytest.raises(box.helper.Refused):
+                box.helper.setup(box.order(serial=2))
+        else:
+            box.tool("systemctl", f'[ "$1" != {step} ]')
+            assert box.helper.setup(box.order(serial=2))["missing"] == "service"
+    assert look(box, monkeypatch) == (True, False)
+    (box.tools / "systemctl").write_text(before)
+    assert box.helper.setup(box.order(serial=3))["ok"] and look(box, monkeypatch) == (True, True)
+
+
+def test_no_site_folder_is_read(box, monkeypatch):
+    """A .pth file there is run by Python, and others than root may write it."""
+    seen, real = [], box.helper._incus
+    monkeypatch.setattr(box.helper, "_incus", lambda args, *a: (seen.append(args), real(args, *a))[1])
+    box.helper.setup(box.order())
+    [args] = [a for a in seen if "/usr/bin/python3" in a]
+    assert args[args.index("/usr/bin/python3") + 1:-1] == ["-I", "-S", "-c"]
 
 
 def test_without_python(box):
@@ -284,7 +338,7 @@ def test_the_program_has_to_be_roots_and_of_a_size(box, spoil):
 def test_the_whole_setup_ends_before_the_worker_gives_up(box):
     from tinyagentos.worker import collector_provision
     assert box.helper.SETUP_TIMEOUT < collector_provision._HELPER_TIMEOUT_S
-    assert int(re.search(r"signal\.alarm\((\d+)\)", box.helper._INSIDE)[1]) <= box.helper.SETUP_TIMEOUT
+    assert int(re.search(r"signal\.alarm\((\d+)\)", box.helper._INSIDE)[1]) <= box.helper.SETUP_TIMEOUT - 2 * box.helper.TIMEOUT
     ast.parse(box.helper._INSIDE)
 
 

@@ -23,6 +23,7 @@ const LACKS: Record<string, string> = {
   "user-bus": "the user's own services do not run (dbus-user-session)",
   service: "the program was installed but does not start",
   transfer: "the program did not arrive whole",
+  unfinished: "the setup did not finish",
 };
 
 /** Why a ticked machine is not ready, or nothing. */

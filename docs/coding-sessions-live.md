@@ -440,8 +440,13 @@ only what the controller signed with its hub key:
 
 `setup` needs in the container: systemd, Python 3.11 or newer, OpenSSL 3, tuiui,
 the recorded user with a home folder, and folders below `/opt/taos` and
-`/etc/taos` that only root can write. If something is missing, no file is written
-and the page names it. A new version of the program needs the root step again on
+`/etc/taos` that only root can write. If one of these is missing, no file is written
+and the page names it. If only the last step fails, because the service does not
+start, the files are there. A setup that did not get to its end is done again, at
+the earliest ten minutes later. Linger may be on after a setup that failed. When a
+container is not ticked any more, or after `--remove`, the program, its unit and
+linger stay in the container; without a credential file the program starts nothing.
+A new version of the program needs the root step again on
 each worker. Where the person has sudo in the container, files of root protect
 nothing there.
 

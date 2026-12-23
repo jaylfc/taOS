@@ -127,6 +127,8 @@ async def test_the_owner_reads_what_is_missing(real, ticked):
     await ask(real, ticked)
     assert (await real.signed(RESULT, id=ticked, result="<b>x</b>")).status_code == 400
     assert await shown(real, ticked) == ("setting-up", None)
+    assert (await real.signed(RESULT, id=ticked, result="unfinished")).status_code == 200
+    assert await shown(real, ticked) == ("setup-refused", "unfinished")
     assert (await real.signed(RESULT, id=ticked, result="tuiui")).status_code == 200
     assert await shown(real, ticked) == ("setup-refused", "tuiui")
     real.w.clock.off = 700

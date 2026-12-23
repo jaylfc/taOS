@@ -13,7 +13,7 @@
 set -euo pipefail
 PATH=/usr/sbin:/usr/bin:/sbin:/bin
 
-HELPER_SHA256=4db4a7e5a0759dc03cabaa2c02d72fa69164834144da7a8338e26cb6949057a0
+HELPER_SHA256=3d3163410f30d1e88a3d7925152443845125ec10bb854e21f0caa9c0cfe519b5
 PROGRAM_SHA256=9a47ed6b0667726c58897e58901f82e993616fa3d152c1a4920cf92cf4720217
 VERSION=2  # the same as in the helper; tells the worker what it can ask for
 die() { echo "install-collector-helper: $*" >&2; exit 1; }
@@ -58,12 +58,13 @@ if [[ -z "$root" ]]; then
     done
     id -u "$user" >/dev/null 2>&1 || die "there is no user $user: is this a paired worker?"
 fi
-for dir in "$root/etc/taos" "$etc"; do
+# the helper refuses to work below folders others can write, so say it now
+for dir in "$root/etc/taos" "$etc" "$root/usr/local" "$(dirname "$bin")"; do
     [[ ! -L "$dir" ]] || die "$dir is a link"
     if [[ -d "$dir" ]]; then
         owner="$(stat -c %u "$dir")" mode="$(stat -c %a "$dir")"
         [[ "$owner" == "$(id -u)" && $((8#$mode & 8#022)) == 0 ]] \
-            || die "$dir can be written by someone other than root; fix that first"
+            || die "$dir can be written by someone other than root; fix that first (chmod go-w $dir)"
     fi
 done
 

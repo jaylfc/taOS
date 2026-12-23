@@ -37,8 +37,9 @@ class Controller:
 
 
 class Helper:
-    def __init__(self, program="p", address=SUM, **answers):
+    def __init__(self, program="p", address=SUM, installed=None, **answers):
         self.calls, self.program, self.address, self.answers = [], program, address, answers
+        self.installed = program if installed is None else installed
 
     async def __call__(self, action, payload):
         self.calls.append((action, payload))
@@ -46,7 +47,7 @@ class Helper:
         if isinstance(got, Exception):
             raise got
         return got if action != "state" else {"instance_uuid": "u", "file_sha256": "", "helper_version": "2", "program_wanted": "p",
-                                              "program_sha256": self.program, "address_sha256": self.address}
+                                              "program_sha256": self.program, "installed_sha256": self.installed, "address_sha256": self.address}
 
     def did(self):
         return [a for a, _ in self.calls]
@@ -62,6 +63,22 @@ async def test_a_new_container_is_set_up_and_then_supplied():
     assert h.did() == ["state", "setup", "put"] and c.paths() == [sp.SETUP_PATH, sp.RESULT_PATH, sp.CREDENTIAL_PATH]
     assert h.calls[0][1]["purpose"] == "session-start" and set(h.calls[1][1]) == {"order", "signature"}
     assert c.asked[1][1]["address"] == AT and c.asked[2][1]["result"] == "ok"
+
+
+async def test_a_setup_that_was_cut_off_is_done_again_and_what_runs_is_supplied():
+    c, h = Controller("a", says={sp.SETUP_PATH: (429, {})}), Helper(installed="")
+    problems = {}
+    assert await go(c, h, problems=problems) == 0 and problems == {"a": "the controller answered 429"}
+    assert h.did() == ["state", "put"] and c.paths() == [sp.SETUP_PATH, sp.CREDENTIAL_PATH]
+    c.says = {}
+    assert await go(c, h) == 1 and h.did()[2:] == ["state", "setup", "put"]
+
+
+@pytest.mark.parametrize("status", [200, 422])
+async def test_the_controller_hears_of_a_setup_the_helper_did_not_finish(status):
+    c, h, problems = Controller("a", says={sp.RESULT_PATH: (status, {"ok": True})}), Helper(program="", setup=cp.HelperError("took too long")), {}
+    await go(c, h, problems=problems)
+    assert c.asked[2][1]["result"] == "unfinished" and problems == {"a": "took too long"}
 
 
 async def test_one_that_is_in_order_is_left_alone():

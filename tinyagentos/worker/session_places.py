@@ -71,14 +71,21 @@ class Round:
         except httpx.HTTPStatusError as exc:
             raise NotNow(f"the controller answered {exc.response.status_code}") from None
 
-    async def _order(self, entry: dict, found: dict, do: str) -> str:
+    async def _do(self, do: str, order: dict) -> str:
         """What is missing in the container, or ""."""
-        order = await self._ask(SETUP_PATH, id=entry["id"], instance_uuid=found["instance_uuid"], do=do, address=self._secure)
         return (await self._helper(do, {k: order[k] for k in ("order", "signature")})).get("missing", "")
 
     async def _set_up(self, entry: dict, found: dict) -> None:
         self.has_set_up = True
-        missing = await self._order(entry, found, "setup")
+        order = await self._ask(SETUP_PATH, id=entry["id"], instance_uuid=found["instance_uuid"], do="setup", address=self._secure)
+        try:
+            missing = await self._do("setup", order)
+        except HelperError:
+            try:  # so the page has a reason, and the next try is not an hour away
+                await self._ask(RESULT_PATH, id=entry["id"], result="unfinished")
+            except (NotNow, httpx.HTTPError, ValueError) as exc:
+                logger.warning("starting sessions: the controller was not told of a setup that failed: %s", exc)
+            raise
         await self._ask(RESULT_PATH, id=entry["id"], result=missing or "ok")
         if missing:
             raise NotNow(f"it cannot be set up: {missing}")
@@ -87,7 +94,8 @@ class Round:
         """One container. True if something was written there."""
         found = await self._helper("state", {"answer": self._signed, "id": entry["id"], "purpose": PURPOSE})
         wrote, late = False, None
-        if found["program_sha256"] != found["program_wanted"]:
+        # The second is written last, so a setup that was cut off counts as none.
+        if not found["program_sha256"] == found["installed_sha256"] == found["program_wanted"]:
             if self.has_set_up:  # one in a round: the signed list lives five minutes
                 late = NotYet("waits for its turn to be set up")
             else:
@@ -100,7 +108,8 @@ class Round:
                 raise late  # nothing there could use a credential
         elif found["address_sha256"] != hashlib.sha256(f"{self._secure}\n".encode()).hexdigest():
             try:
-                if await self._order(entry, found, "address"):
+                order = await self._ask(SETUP_PATH, id=entry["id"], instance_uuid=found["instance_uuid"], do="address", address=self._secure)
+                if await self._do("address", order):
                     late = NotNow("its address could not be written")
                 wrote = late is None
             except (NotNow, HelperError) as exc:

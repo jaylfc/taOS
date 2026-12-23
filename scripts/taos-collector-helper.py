@@ -83,11 +83,14 @@ _LOOK = _HASH + '''echo --
 sha256sum < /opt/taos/session-start/taos-session-start.pyz || :
 echo --
 sha256sum < /etc/taos/session-start/controller || :
+echo --
+head -c 64 /opt/taos/session-start/installed || :
 '''
 
 # Runs as root inside the container, with the system's own Python. The first line of
 # its input are the values, the rest is the program. Nothing the person there can
-# change is run or followed: absolute names, and only folders that are root's.
+# change is run or followed: absolute names, and only folders that are root's. With
+# -S no .pth file of a site folder is run, which others than root may write.
 _INSIDE = r'''
 import hashlib, json, os, pwd, signal, socket, stat, subprocess, sys, time
 BASE, ROOT = "", 0
@@ -95,6 +98,7 @@ OPENSSL, LOGINCTL, SYSTEMCTL, RUN = "/usr/bin/openssl", "/usr/bin/loginctl", "/u
 ENV = {"PATH": "/usr/sbin:/usr/bin:/sbin:/bin", "LANG": "C"}
 OPT, ETC, UNITS = "/opt/taos/session-start", "/etc/taos/session-start", "/etc/systemd/system"
 UNIT = "taos-session-start.service"
+DONE = OPT + "/installed"  # the last thing written: the program's checksum
 
 def stop(why):
     print(json.dumps({"missing": why}))
@@ -102,7 +106,8 @@ def stop(why):
 
 def ran(*args):
     try:
-        return subprocess.run(args, env=ENV, stdin=subprocess.DEVNULL, capture_output=True, timeout=20)
+        return subprocess.run(args, env=ENV, stdin=subprocess.DEVNULL, capture_output=True,
+            timeout=min(20, max(1, UNTIL - time.monotonic())))
     except (OSError, subprocess.SubprocessError):
         return None
 
@@ -141,6 +146,7 @@ def has_tuiui(home, uid, gid):
     """Only looked at, and as the person."""
     child = os.fork()
     if child == 0:
+        signal.alarm(5)  # their folder may never answer
         found = 1
         try:
             if os.geteuid() != uid:
@@ -154,7 +160,7 @@ def has_tuiui(home, uid, gid):
     return os.waitpid(child, 0)[1] == 0
 
 def bus(uid):
-    until = time.monotonic() + 15
+    until = min(time.monotonic() + 15, UNTIL)
     while time.monotonic() < until:
         try:
             with socket.socket(socket.AF_UNIX) as s:
@@ -165,7 +171,8 @@ def bus(uid):
             time.sleep(0.2)
     return False
 
-signal.alarm(100)
+signal.alarm(55)
+UNTIL = time.monotonic() + 40  # steps after it get a second each and fail; the next setup does it all again
 os.umask(0o022)
 want = json.loads(sys.stdin.buffer.readline())
 program = sys.stdin.buffer.read()
@@ -202,6 +209,12 @@ if (got := ran(LOGINCTL, "enable-linger", str(uid))) is None or got.returncode o
     stop("user-bus")
 for path in (OPT, ETC, UNITS):
     folder(path, True)
+# Away before the first write: whatever stops this in between, it is all done again.
+if os.path.lexists(BASE + DONE):
+    os.unlink(BASE + DONE)
+    fd = os.open(BASE + OPT, os.O_RDONLY)
+    os.fsync(fd)
+    os.close(fd)
 write(OPT + "/taos-session-start.pyz", program)
 write(ETC + "/hub.pub", (want["hub"] + "\n").encode())
 write(ETC + "/place.json", json.dumps({"home": home, "roots": {"home": home}}).encode())
@@ -227,6 +240,7 @@ for args in (("daemon-reload",), ("enable", UNIT), ("restart", UNIT)):
 time.sleep(1.5)
 if (got := ran(SYSTEMCTL, "is-active", UNIT)) is None or got.returncode:
     stop("service")
+write(DONE, (want["sha256"] + "\n").encode())
 print(json.dumps({"ok": True}))
 '''
 # What it may answer; the controller knows the same words. Anything else is no answer.
@@ -529,7 +543,7 @@ def _as_root(request: dict, do: str, prefix: bytes) -> dict:
         left = SETUP_TIMEOUT - TIMEOUT - (time.monotonic() - began)  # the look afterwards needs some too
         try:
             out = _incus(["exec", f"local:{name}", "--project", project, "--user", "0", "--group", "0",
-                          "--cwd", "/", "-T", "--", "/usr/bin/python3", "-I", "-c", _INSIDE],
+                          "--cwd", "/", "-T", "--", "/usr/bin/python3", "-I", "-S", "-c", _INSIDE],
                          json.dumps(values).encode() + b"\n" + program, left)
         except Failed as exc:
             if exc.code in (126, 127):
@@ -580,13 +594,13 @@ def state(request: dict) -> dict:
     uuid = instance_uuid(project, name)
     out = _inside(project, name, uid, gid, _LOOK if kind else _HASH, file).decode("ascii", "replace")
     found = [part.strip()[:64] for part in out.split("--\n")] if kind else [out[:64]]
-    sums = [s if re.fullmatch(r"[0-9a-f]{64}", s) else "" for s in (*found, "", "", "")[:3]]
+    sums = [s if re.fullmatch(r"[0-9a-f]{64}", s) else "" for s in (*found, "", "", "", "")[:4]]
     log(f"state {file} project={project} container={name} uuid={uuid} file={'yes' if sums[0] else 'no'}")
     result = {"instance_uuid": uuid, "file_sha256": sums[0]}
     if kind:
         result["helper_version"] = VERSION
     if purpose == "session-start":
-        result |= {"program_sha256": sums[1], "address_sha256": sums[2],
+        result |= {"program_sha256": sums[1], "address_sha256": sums[2], "installed_sha256": sums[3],
                    "program_wanted": hashlib.sha256(_program()).hexdigest()}
     return result
 

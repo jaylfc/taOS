@@ -27,7 +27,8 @@ SETUP_EVERY_S = 3600.0  # a container can always claim that something is missing
 AGAIN_S = 600.0  # after one that could not be done, and for an address
 _ADDRESS = r"^https://(?:[A-Za-z0-9][A-Za-z0-9.-]{0,252}|\[[0-9A-Fa-f:.]{2,45}\])(?::[0-9]{1,5})?$"
 # The helper's words for what a container lacks. Nothing else of it is ever shown.
-Missing = Literal["systemd", "python3", "openssl", "person", "tuiui", "folders", "user-bus", "service", "transfer"]
+# "unfinished" is the worker's: the helper itself failed or took too long.
+Missing = Literal["systemd", "python3", "openssl", "person", "tuiui", "folders", "user-bus", "service", "transfer", "unfinished"]
 
 
 class Wanted(Ask):
