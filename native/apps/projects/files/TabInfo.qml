@@ -7,6 +7,6 @@ QtObject {
     property string title: qsTr("Files")
     property string glyph: "hard-drive"
     property int order: 30
-    property bool ready: false
+    property bool ready: true
     property url page: Qt.resolvedUrl("FilesTab.qml")
 }
