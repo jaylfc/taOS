@@ -6,7 +6,7 @@ import os
 import shutil
 from dataclasses import dataclass, field
 
-from . import check, fetch, files, layout, session, status, switch, unpack
+from . import check, fetch, files, layout, prove, session, status, switch, unpack
 from .config import Config, UpdateError
 from .switch import at as _at
 
@@ -24,6 +24,7 @@ class Hooks:
     who: dict = field(default_factory=dict)
     repair: object = lambda: None      # finish a cut-off package install
     lost: object = lambda cfg, step: []   # running pieces the new version would not start (first install)
+    greeter: object = prove.greeter       # (cfg, new qt folder) raises UpdateError: the login screen must run on it
 
 
 @contextlib.contextmanager
@@ -108,6 +109,7 @@ def _install(cfg, m, downloads, hooks, current):
     files.write_json(part / "shipped.json", shipped)
     status.progress(cfg, "working", "check", 70)
     hooks.prove(cfg, [part / c for c in carried])
+    hooks.greeter(cfg, part / "qt")
     os.sync()
     final = layout.version_dir(cfg, vid)
     shutil.rmtree(final, ignore_errors=True)     # an earlier try that never became current

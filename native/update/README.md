@@ -21,7 +21,7 @@ is never offered or installed. There is no unsigned install.
 | `apply.py`, `switch.py` | install and go back as one journalled transaction; `recover` at boot |
 | `layout.py`, `unpack.py` | version folders, adoption, local pieces; the safe unpacker |
 | `temperature.py` | pacing against the drive's own warning temperature |
-| `restart.py`, `prove.py` | restart only the shell pieces and check them; try local pieces first |
+| `restart.py`, `prove.py` | restart only the shell pieces and check them; try local pieces and the login screen first |
 | `session.py`, `components.py` | the session package (dpkg's `/opt/taos/kwin`) and the component list |
 | `caller.py`, `cli.py`, `polkit/`, `systemd/` | who may call, the verbs, the recovery unit |
 
@@ -38,6 +38,11 @@ into `current`. The first update moves a hand or package install into this shape
 original folders are kept in `/opt/taos/pre-update`. A first install that does not go through (failed check,
 full disk, pieces that do not start, power cut) puts those folders back under their own names. A saved copy beside a program (`taos-bar.before-pairing`) is carried and never run. Files a release never shipped (local pieces) are carried
 into the next version. `/etc/taos`, home folders and anything dpkg lists are never written file by file.
+
+## Before the switch
+
+The login screen (`/opt/taos/greeter`) is not part of a version but loads `/opt/taos/qt`. Its `--demo` is run
+offscreen against the new Qt, as `nobody`, for 5 seconds; if it ends or logs a Qt error nothing is changed.
 
 ## Who may call
 

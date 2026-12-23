@@ -1,5 +1,7 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
-"""Can the local pieces carried into the new version still start there? Tried as `nobody`, before any switch."""
+"""Can the local pieces carried into the new version, and the login screen, still start there? Tried as `nobody`,
+before any switch."""
+import os
 import re
 import subprocess
 import tempfile
@@ -10,6 +12,10 @@ from .config import Config, UpdateError
 BROKEN = re.compile(r"error while loading shared libraries|symbol lookup error|undefined symbol"
                     r"|version .* not found|cannot open shared object|not found \(required by")
 NOBODY = ["setpriv", "--reuid=65534", "--regid=65534", "--clear-groups"]
+# what native/install-desktop.sh's greeter_smoke looks for
+QML_BROKEN = re.compile(r"is not installed|qml.*error|module .* not|cannot (assign|load)|failed to load"
+                        r"|could not (load|find) the Qt platform plugin|ReferenceError|TypeError|plugin .* cannot", re.I)
+GREETER_SECONDS = 5
 
 
 def prove(cfg: Config, carried: list, as_nobody=NOBODY, seconds=5) -> None:
@@ -31,3 +37,26 @@ def prove(cfg: Config, carried: list, as_nobody=NOBODY, seconds=5) -> None:
         if code == 127 or BROKEN.search(errors.decode(errors="replace")):
             raise UpdateError(f"{path.name}, which is only on this computer, cannot run with the new version, "
                               "so nothing was changed.")
+
+
+def greeter(cfg: Config, qt: Path) -> None:
+    """The login screen is not part of a version but loads /opt/taos/qt, so a Qt it cannot run on would leave nobody
+    able to sign in. Its built-in demo is run offscreen against the new Qt: it has to stay up and log no Qt error.
+    A desktop without the native greeter has nothing to try (greetd starts the package's own login there)."""
+    binary = cfg.opt / "greeter/bin/taos-greeter"
+    if not os.access(binary, os.X_OK):
+        return
+    with tempfile.TemporaryDirectory(prefix="taos-greeter-") as tmp:
+        Path(tmp).chmod(0o777)
+        env = {"QT_QPA_PLATFORM": "offscreen", "QT_FORCE_STDERR_LOGGING": "1", "HOME": tmp, "XDG_RUNTIME_DIR": tmp,
+               "PATH": "/usr/bin:/bin", "LD_LIBRARY_PATH": str(qt / "lib"),     # before the RUNPATH, which is
+               "QT_PLUGIN_PATH": str(qt / "plugins"), "QML_IMPORT_PATH": str(qt / "qml")}   # the running Qt
+        log, stayed = Path(tmp, "log"), False
+        with open(log, "wb") as out:
+            try:
+                subprocess.run([*NOBODY, str(binary), "--demo"], stdout=out, stderr=out, env=env,
+                               timeout=GREETER_SECONDS)
+            except subprocess.TimeoutExpired:
+                stayed = True
+        if not stayed or QML_BROKEN.search(log.read_text(errors="replace")):
+            raise UpdateError("The login screen does not run with the new version, so nothing was changed.")
