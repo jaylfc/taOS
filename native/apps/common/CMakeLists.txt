@@ -4,7 +4,7 @@
 # and the shared QML module `Taos.Apps` (consent card, glass panels, motion).
 add_library(taos_apps_common OBJECT notificationfeed.cpp notificationfeed.h)
 target_include_directories(taos_apps_common PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
-target_link_libraries(taos_apps_common PUBLIC taosqt Qt6::Core Qt6::Gui Qt6::Qml)
+target_link_libraries(taos_apps_common PUBLIC taosqt taos_applaunch Qt6::Core Qt6::Gui Qt6::Qml)
 set_target_properties(taos_apps_common PROPERTIES POSITION_INDEPENDENT_CODE ON)
 
 set(TAOS_APPS_QML_DIR ${CMAKE_CURRENT_SOURCE_DIR}/qml)
