@@ -24,7 +24,7 @@ public:
     enum Role {
         KeyRole = Qt::UserRole + 1, SourceRole, AppRole, AppKeyRole, IconRole, SummaryRole, BodyRole, LocationRole,
         UrgencyRole, CriticalRole, ActionsRole, HasDefaultRole, InlineReplyRole, ReplyPlaceholderRole, StackCountRole,
-        OpenReplyRole
+        OpenReplyRole, BusyRole
     };
     static constexpr int kMaxButtons = 3;
 
@@ -88,7 +88,11 @@ private:
         bool armed = false;   ///< its time was set when it first came on screen
         bool openReply = false; ///< its reply field is open (even with nothing typed in it)
         QString draft;        ///< reply text the person typed (kept while the toast is held)
+        bool busy = false;    ///< answered, waiting for notifyd (a controller answer can take seconds): no second answer
     };
+    /// Marks a toast that awaits its answer as answered (busy, clock stopped); false when it already was or is gone.
+    /// An app's toast is never marked (true): notifyd closes it, or a resident one stays answerable.
+    bool markBusy(const QString &key);
     void rebuild();
     void take(const QString &key);
     void arm(Held &h, qint64 now);
