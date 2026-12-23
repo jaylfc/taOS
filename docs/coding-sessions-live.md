@@ -437,11 +437,21 @@ that a machine or an agent sends sets this, and equal names mean nothing. It is 
 
 - taOS, when it makes a container for an agent (`/api/containers/requests/{id}/provision`);
 - taOS on the command line, for a managed container made earlier:
-  `python -m tinyagentos.coding_live.link_agent --data-dir DIR AGENT_ID CONTAINER_ID`.
+  `python -m tinyagentos.coding_live.link_agent --data-dir DIR [--project NAME] AGENT_ID CONTAINER_ID`.
   Agent and container must have the same owner;
 - the signed-in owner: `GET /api/coding-sessions/collector/agent-links` lists their agents and
   machines, `PUT .../agent-links/{agent id}` with `container_id`, or `machine` for a joined
   machine, or neither for "no machine".
+
+Several agents can share one machine. A link may then also have a `project`: the exact
+`project` of the session's row, the name of the folder the tool works in. Empty is the whole
+machine. `places` in the answer has `projects` to choose from where more than one session runs.
+The machine reports the project, so it only narrows a link that the owner or taOS set and never
+makes one. It keeps the agents on one machine apart; it proves nothing, because whoever controls
+the machine controls all its rows. A session belongs to the project it began in: when it goes to
+the folder of another agent, it is in `agents` for both and `agent_id` is null, so an agent's page
+never moves to another session by itself. It is the same session while its tool, process and start
+time are the same.
 
 What the owner said stays: taOS never sets a link again that its owner changed or removed.
 A link counts only while agent, machine and link have the same owner, the agent is active and

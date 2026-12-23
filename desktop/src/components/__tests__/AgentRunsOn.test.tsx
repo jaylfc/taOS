@@ -46,6 +46,31 @@ describe("AgentRunsOn", () => {
     expect(choice.selectedOptions[0]!.text).toBe("A machine that sends nothing now");
   });
 
+  it("offers the folders of a machine that several agents share", async () => {
+    const all = [{ ...places[0]!, projects: ["taosmd", "tuiui"] }, places[1]!];
+    let now = agent({ container_id: "ac-1", project: "gone" });
+    const fetch = vi.fn(async (_url: string, init?: RequestInit) => {
+      if (init?.method === "PUT") now = agent(JSON.parse(String(init.body)));
+      return { ok: true, json: async () => ({ agents: [now], places: all }) };
+    });
+    vi.stubGlobal("fetch", fetch);
+    render(<AgentRunsOn />);
+    const choice = await screen.findByLabelText<HTMLSelectElement>("builder");
+    // The folder that is chosen stays in the list when no session is in it now.
+    expect(choice.selectedOptions[0]!.text).toBe("leads on box, gone");
+    expect([...choice.options].map((o) => o.text)).toEqual([
+      "No machine", "leads on box", "leads on box, taosmd", "leads on box, tuiui", "leads on box, gone", "laptop",
+    ]);
+    fireEvent.change(choice, { target: { value: "c:ac-1/tuiui" } });
+    await waitFor(() => expect(choice.selectedOptions[0]!.text).toBe("leads on box, tuiui"));
+    fireEvent.change(choice, { target: { value: "c:ac-1" } });
+    await waitFor(() => expect(choice.selectedOptions[0]!.text).toBe("leads on box"));
+    expect(sent(fetch as unknown as ReturnType<typeof serve>)).toEqual([
+      [`${URL}/a1`, { container_id: "ac-1", project: "tuiui" }],
+      [`${URL}/a1`, { container_id: "ac-1" }],
+    ]);
+  });
+
   it("says when it could not be changed", async () => {
     serve(agent(), false);
     render(<AgentRunsOn />);

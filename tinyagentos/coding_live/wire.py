@@ -65,6 +65,16 @@ class Key(_Strict):
         return (self.instance, self.run, self.id)
 
 
+def folder_name(v: str) -> str:
+    """*v* when it can be the name of one folder, as a machine reports it."""
+    if (
+        not v or len(v) > _MAX_PROJECT or not v.isprintable()
+        or "/" in v or "\\" in v or v in (".", "..") or v.startswith("~")
+    ):
+        raise ValueError("not a folder name")
+    return v
+
+
 class Row(Key):
     tool: str
     project: str | None = None
@@ -85,14 +95,7 @@ class Row(Key):
     @field_validator("project")
     @classmethod
     def _folder_name_only(cls, v: str | None) -> str | None:
-        if v is None:
-            return None
-        if (
-            not v or len(v) > _MAX_PROJECT or not v.isprintable()
-            or "/" in v or "\\" in v or v in (".", "..") or v.startswith("~")
-        ):
-            raise ValueError("not a folder name")
-        return v
+        return None if v is None else folder_name(v)
 
     @field_validator("state")
     @classmethod

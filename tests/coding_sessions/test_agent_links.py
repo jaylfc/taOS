@@ -159,7 +159,7 @@ async def test_a_new_container_is_linked_when_taos_makes_it(live, agents):
     assert await link_new_container(state, agent, "taos-agent-y") == "no such container"
     assert await link_new_container(state, agent, "taos-agent-x") == ""
     links = await state.coding_live_store.agent_links(live.admin_id)
-    assert links[agent] == {"container_id": made["id"], "machine": "", "set_by": "taos"}
+    assert links[agent] == {"container_id": made["id"], "machine": "", "project": "", "set_by": "taos"}
     # By hand such a container is nobody's, so nothing can be linked to it.
     assert await link_agent(state, await agents("b"), container_id=made["id"]) == "no such container"
 
@@ -186,7 +186,7 @@ async def test_the_route_that_makes_a_container_links_its_agent(live, monkeypatc
         assert made.status_code == 200, made.text
         record = (await state.app_containers.list(node="local"))[0]
         assert await state.coding_live_store.agent_links(live.admin_id) == {
-            agent: {"container_id": record["id"], "machine": "", "set_by": "taos"}}
+            agent: {"container_id": record["id"], "machine": "", "project": "", "set_by": "taos"}}
     finally:
         await env.close()
 
@@ -199,7 +199,7 @@ async def test_the_owner_sees_agents_machines_and_who_set_what(live, agents):
     await link_agent(live.app.state, agent, container_id=rid)
     body = (await live.admin.get(LINKS)).json()
     assert body["agents"] == [
-        {"id": agent, "name": "builder", "container_id": rid, "machine": "", "set_by": "taos"}]
+        {"id": agent, "name": "builder", "container_id": rid, "machine": "", "project": "", "set_by": "taos"}]
     assert {(p["container_id"], p["machine"]) for p in body["places"]} == {(rid, ""), ("", "workbench")}
     assert (await other.get(LINKS)).json()["places"] == []
 
@@ -259,3 +259,114 @@ async def test_an_agent_with_a_live_session_is_listed_without_a_message(live, ag
         r = await c.get("/api/device/v1/state",
                         headers={"Authorization": f"Bearer {device['scoped_token']}"})
     assert r.status_code == 200
+
+
+_SEATS = ("Work", "omp-strata", "taosmd", "website", "mobile", "tuiui")
+
+
+async def _six(live, agents):
+    """Six agents with a session each in one container, linked by taOS to their folders."""
+    rid, credential, _ = await _container(live)
+    ids = {p: await agents(f"seat-{i}") for i, p in enumerate(_SEATS)}
+    for project, agent in ids.items():
+        assert await link_agent(live.app.state, agent, container_id=rid, project=project) == ""
+    rows = {p: row(str(i), project=p, tool_pid=100 + i, tool_started=5.0) for i, p in enumerate(_SEATS)}
+    await live.sync(credential, full(*rows.values()))
+    return rid, credential, ids, rows
+
+
+async def _whose(live):
+    return {s["project"]: s["agent_id"] for s in await _seen(live)}
+
+
+async def test_six_agents_in_one_container_each_have_their_session(live, agents):
+    rid, _, ids, _ = await _six(live, agents)
+    assert await _whose(live) == ids
+    # One more on the whole machine: now nobody can say.
+    await live.admin.put(f"{LINKS}/{await agents('all')}", json={"container_id": rid})
+    assert set((await _whose(live)).values()) == {None}
+
+
+async def test_a_session_that_goes_to_another_folder_takes_no_page_along(live, agents):
+    _, credential, ids, rows = await _six(live, agents)
+    moved = {**rows["Work"], "project": "taosmd"}
+    others = [r for p, r in rows.items() if p not in ("Work", "taosmd")]
+    await live.sync(credential, full(moved, rows["taosmd"], *others))
+    seen = await _seen(live)
+    assert [s["agent_id"] for s in seen if s["project"] == "taosmd"] == [None, None]
+    assert {s["agent_id"] for s in seen} == {None, *(ids[p] for p in _SEATS if p not in ("Work", "taosmd"))}
+    # Also when the other one has ended, or when both change places.
+    await live.sync(credential, full(moved, *others))
+    assert (await _whose(live))["taosmd"] is None
+    await live.sync(credential, full(moved, rows["taosmd"], *others))
+    await live.sync(credential, full(moved, {**rows["taosmd"], "project": "Work"}, *others))
+    assert (await _whose(live))["taosmd"] is None and (await _whose(live))["Work"] is None
+    # A folder that is nobody's changes nothing, and another process is another session.
+    await live.sync(credential, full({**rows["Work"], "project": "elsewhere"}, rows["taosmd"]))
+    assert await _whose(live) == {"elsewhere": ids["Work"], "taosmd": ids["taosmd"]}
+    await live.sync(credential, full({**moved, "tool_pid": 999}))
+    assert await _whose(live) == {"taosmd": ids["taosmd"]}
+
+
+async def test_a_session_from_nowhere_does_not_become_the_agents(live, agents):
+    _, credential, ids, rows = await _six(live, agents)
+    stranger = row("9", project="other", tool_pid=9, tool_started=5.0)
+    await live.sync(credential, full(stranger))
+    await live.sync(credential, full({**stranger, "project": "Work"}))
+    assert [(s["agent_id"], s["agents"]) for s in await _seen(live)] == [(None, [ids["Work"]])]
+
+
+async def test_a_project_makes_no_link(live, agents):
+    agent = await agents("Work")
+    rid, credential, _ = await _container(live)
+    await live.sync(credential, full(row(project="Work")))
+    assert [(s["agent_id"], s["agents"]) for s in await _seen(live)] == [(None, [])]
+    for body in ({"project": "Work"}, {"container_id": rid, "project": "../x"},
+                 {"container_id": rid, "project": "a" * 500}):
+        assert (await live.admin.put(f"{LINKS}/{agent}", json=body)).status_code == 404, body
+    assert await live.app.state.coding_live_store.agent_links(live.admin_id) == {}
+
+
+async def test_the_owner_chooses_a_folder_where_several_run(live, agents):
+    agent = await agents()
+    made = await live.collector(live.admin)
+    await live.sync(made["credential"], full(row("1", project="b")))
+
+    async def projects():
+        return (await live.admin.get(LINKS)).json()["places"][0]["projects"]
+
+    assert await projects() == []
+    await live.sync(made["credential"], full(
+        row("1", project="b"), row("2", project="a"), row("3", project="a"), row("4", project=None)))
+    assert await projects() == ["a", "b"]
+    r = await live.admin.put(f"{LINKS}/{agent}", json={"machine": "workbench", "project": "b"})
+    assert r.json() == {"linked": True}
+    assert (await live.admin.get(LINKS)).json()["agents"][0]["project"] == "b"
+    assert [s["agent_id"] for s in await _seen(live) if s["project"] == "b"] == [agent]
+    # The whole machine again: the folder is forgotten.
+    await live.admin.put(f"{LINKS}/{agent}", json={"machine": "workbench"})
+    assert (await live.admin.get(LINKS)).json()["agents"][0]["project"] == ""
+
+
+async def test_the_command_takes_a_project(live, agents):
+    agent = await agents()
+    rid, _, _ = await _container(live)
+    data = live.app.state.auth.data_dir
+    assert await command.run(data, agent, rid, "a/b") == "not a folder name"
+    assert await command.run(data, agent, rid, "Work") == ""
+    assert (await live.app.state.coding_live_store.agent_links(live.admin_id))[agent]["project"] == "Work"
+
+
+async def test_links_and_sessions_from_before_stay_as_they_were(live, agents):
+    agent, store = await agents(), live.app.state.coding_live_store
+    made = await live.collector(live.admin)
+    await live.admin.put(f"{LINKS}/{agent}", json={"machine": "workbench"})
+    await live.sync(made["credential"], full(row(project="Work")))
+    await store._db.execute("ALTER TABLE coding_live_agent_links DROP COLUMN project")
+    await store._db.execute("ALTER TABLE coding_live_sessions DROP COLUMN first_project")
+    await store._post_init()
+    await store._post_init()
+    assert [s["agent_id"] for s in await _seen(live)] == [agent]
+    assert (await store.agent_links(live.admin_id))[agent]["project"] == ""
+    await live.admin.put(f"{LINKS}/{agent}", json={"machine": "workbench", "project": "Work"})
+    assert [s["agent_id"] for s in await _seen(live)] == [agent]

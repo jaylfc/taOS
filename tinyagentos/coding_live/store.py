@@ -14,7 +14,7 @@ import uuid
 from datetime import UTC, datetime
 
 from tinyagentos.base_store import BaseStore
-from tinyagentos.coding_live.agent_links import LINKS_SCHEMA, AgentLinks
+from tinyagentos.coding_live.agent_links import KEEP_FIRST_PROJECT, LINKS_SCHEMA, AgentLinks
 from tinyagentos.coding_live.container_lines import LIFE_S, ContainerLines
 from tinyagentos.coding_live.requests import SCHEMA as REQUESTS_SCHEMA, CollectorRequests
 from tinyagentos.coding_live.wire import MAX_SESSIONS, Message, Row
@@ -69,6 +69,7 @@ CREATE TABLE IF NOT EXISTS coding_live_sessions (
     tuiui_id TEXT NOT NULL,
     tool TEXT NOT NULL,
     project TEXT,
+    first_project TEXT,
     state TEXT NOT NULL,
     state_since REAL,
     tool_pid INTEGER,
@@ -131,6 +132,7 @@ class CodingLiveStore(CollectorRequests, ContainerLines, AgentLinks, BaseStore):
         ):
             if column not in have:
                 await self._db.execute(statement)
+        await self._links_post_init(have)
         cur = await self._db.execute("PRAGMA table_info(coding_live_collectors)")
         have = {row[1] for row in await cur.fetchall()}
         for column, kind in (("syncs", "INTEGER NOT NULL DEFAULT 0"),
@@ -403,15 +405,15 @@ class CodingLiveStore(CollectorRequests, ContainerLines, AgentLinks, BaseStore):
             since = now
         await self._db.execute(
             "INSERT INTO coding_live_sessions (id, collector_id, user_id, machine, instance, "
-            "run, tuiui_id, tool, project, state, state_since, tool_pid, tool_started, reported_since, "
-            "activity, activity_since) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) "
+            "run, tuiui_id, tool, project, first_project, state, state_since, tool_pid, tool_started, reported_since, "
+            "activity, activity_since) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) "
             "ON CONFLICT (user_id, machine, instance, run, tuiui_id) DO UPDATE SET "
-            "tool = excluded.tool, project = excluded.project, state = excluded.state, "
+            "tool = excluded.tool, project = excluded.project, " + KEEP_FIRST_PROJECT + "state = excluded.state, "
             "state_since = excluded.state_since, tool_pid = excluded.tool_pid, "
             "tool_started = excluded.tool_started, reported_since = excluded.reported_since, "
             "activity = excluded.activity, activity_since = excluded.activity_since",
             (uuid.uuid4().hex, who["collector_id"], who["user_id"], who["machine"],
-             *row.key, row.tool, row.project, row.state, since,
+             *row.key, row.tool, row.project, row.project, row.state, since,
              row.tool_pid, row.tool_started, reported, activity,
              min(row.activity_since, now) if activity and row.activity_since else None),
         )

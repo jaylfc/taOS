@@ -8,5 +8,7 @@
 - `/api/device/v1/coding-sessions` fills `agent_id` when it is certain, and adds
   `agents`. Agents in `/api/device/v1/state` have `ids` and `last_seen`, and one
   with a live session is listed even when it has not posted for a week.
+- When several agents share one machine, each can be linked to the folder it works
+  in, so that every one of them shows its own session.
 - `python -m tinyagentos.coding_live.link_agent` links an agent to a managed
   container that was made earlier.

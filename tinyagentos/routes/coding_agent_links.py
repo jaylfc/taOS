@@ -22,18 +22,21 @@ class LinkIn(BaseModel):
 
     container_id: str = ""
     machine: str = ""
+    project: str = ""
 
 
 @router.get(_LINKS)
 async def agent_links(request: Request, user_id: str = Depends(signed_in_person)):
     state = request.app.state
     links = await state.coding_live_store.agent_links(user_id)
-    none = {"container_id": "", "machine": "", "set_by": ""}
+    none = {"container_id": "", "machine": "", "project": "", "set_by": ""}
     agents = [{"id": a["canonical_id"], "name": a["name"],
                **next((links[c] for c in a["ids"] if c in links), none)}
               for a in await owned_registry_agents(state, user_id)]
+    projects = await state.coding_live_store.projects_to_choose(user_id)
     places = [{"name": c["machine"], "container_id": c["container_id"],
-               "machine": "" if c["container_id"] else c["machine"]}
+               "machine": "" if c["container_id"] else c["machine"],
+               "projects": projects.get(c["collector_id"], [])}
               for c in await state.coding_live_store.list_collectors(user_id)]
     return {"agents": sorted(agents, key=lambda a: a["name"].lower()), "places": places}
 
@@ -44,7 +47,7 @@ async def set_agent_link(
 ):
     state = request.app.state
     refused = await link_agent(state, canonical_id, container_id=body.container_id,
-                               machine=body.machine, by_user=user_id)
+                               machine=body.machine, project=body.project, by_user=user_id)
     if refused:
         return JSONResponse({"error": refused}, status_code=404)
     # The same agent joined more than once is one line here: its older ids keep no link of their own.

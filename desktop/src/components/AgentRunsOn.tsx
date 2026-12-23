@@ -5,18 +5,38 @@ interface Place {
   name: string;
   container_id: string;
   machine: string;
+  /** The folders to choose from, when several sessions run there. */
+  projects?: string[];
 }
 interface Agent {
   id: string;
   name: string;
   container_id: string;
   machine: string;
+  project?: string;
   set_by: string;
 }
 
 const URL = "/api/coding-sessions/collector/agent-links";
-const key = (p: { container_id: string; machine: string }) =>
+const machineKey = (p: { container_id: string; machine: string }) =>
   p.container_id ? `c:${p.container_id}` : p.machine ? `m:${p.machine}` : "";
+// A folder name has no slash.
+const key = (p: { container_id: string; machine: string; project?: string }) =>
+  machineKey(p) + (p.project ? `/${p.project}` : "");
+interface Choice extends Omit<Place, "projects"> {
+  project: string;
+}
+/** Every machine, and each folder on one where several sessions run. */
+function choices(places: Place[], now: Agent): Choice[] {
+  return places.flatMap(({ projects = [], ...place }) => {
+    const mine = now.project && machineKey(now) === machineKey(place) && !projects.includes(now.project);
+    return ["", ...projects, ...(mine ? [now.project!] : [])].map((project) => ({
+      ...place,
+      project,
+      name: project ? `${place.name}, ${project}` : place.name,
+    }));
+  });
+}
 
 /** Which machine each agent runs on, so that a device can show its live session. */
 export function AgentRunsOn() {
@@ -38,13 +58,16 @@ export function AgentRunsOn() {
 
   async function choose(agent: Agent, value: string) {
     setError(null);
-    const place = places.find((p) => key(p) === value);
+    const place = choices(places, agent).find((p) => key(p) === value);
     try {
       const res = await fetch(`${URL}/${encodeURIComponent(agent.id)}`, {
         method: "PUT",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(place
-          ? place.container_id ? { container_id: place.container_id } : { machine: place.machine }
+          ? {
+              ...(place.container_id ? { container_id: place.container_id } : { machine: place.machine }),
+              ...(place.project ? { project: place.project } : {}),
+            }
           : {}),
       });
       if (!res.ok) throw new Error();
@@ -59,7 +82,8 @@ export function AgentRunsOn() {
     <div className="pt-3 space-y-1">
       <h3 className="text-xs font-semibold text-shell-text">Agents run on</h3>
       <p className="text-xs text-shell-text-tertiary">
-        Your devices then show an agent's own live session.
+        Your devices then show an agent's own live session. When several agents share a machine,
+        choose the folder each one works in.
       </p>
       {error && <p role="alert" className="text-xs text-red-300">{error}</p>}
       <ul className="space-y-1">
@@ -70,10 +94,10 @@ export function AgentRunsOn() {
               <select value={key(a)} onChange={(e) => choose(a, e.target.value)}
                 className="min-h-9 max-w-[60%] rounded-md bg-shell-surface px-2">
                 <option value="">No machine</option>
-                {key(a) && !places.some((p) => key(p) === key(a)) && (
+                {key(a) && !choices(places, a).some((p) => key(p) === key(a)) && (
                   <option value={key(a)}>A machine that sends nothing now</option>
                 )}
-                {places.map((p) => <option key={key(p)} value={key(p)}>{p.name}</option>)}
+                {choices(places, a).map((p) => <option key={key(p)} value={key(p)}>{p.name}</option>)}
               </select>
             </label>
           </li>
