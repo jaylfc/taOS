@@ -72,6 +72,15 @@ On a phone (`TAOS_PHONE_CHROME=1`, exactly `1`, set in `/etc/taos/shell.env`),
 `TaosWindow` loses its taOS title bar and stays frameless, so neither it nor the compositor
 draws window chrome; the phone shell shows apps full screen with its own switcher.
 
+**Resizing.** A `TaosWindow` with its own title bar is frameless, so the compositor gives it no edges; `ResizeHandles`
+(in `TaosWindow`, nothing to add in an app) calls `Window.startSystemResize` from strips inside the window: 6 px along
+each edge and, at each corner, two 16 x 6 px bars. Where a scroll bar lies under an edge strip only the outermost 2 px
+resize, so keep a scroll bar's handle 2 px in from the edge (the Basic style does) and put nothing to click within 6 px
+of an edge. No strips when maximised, full screen or on a phone, nor in a direction with `minimumWidth ==
+maximumWidth` (or height). Qt does not say when a window is tiled, so a tiled window keeps its strips. The minimum size
+is respected. Test: `ctest -R resize-kwin` drags and clicks with a real pointer in a private virtual KWin (needs
+`kwin_wayland` with the Breeze decoration; skipped without it, `TAOS_TEST_REQUIRE_KWIN=1` fails instead).
+
 ## Credentials
 
 Default for desktop apps: `DesktopSessionTokenSource`. One sign-in per desktop
