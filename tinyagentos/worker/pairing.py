@@ -12,6 +12,7 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import hmac
+import logging
 import os
 import secrets
 import sys
@@ -19,6 +20,8 @@ import time
 from pathlib import Path
 
 from tinyagentos.atomic_io import atomic_write_bytes
+
+logger = logging.getLogger(__name__)
 
 # Unambiguous alphabet: strips 0/O/1/I/l to reduce transcription errors.
 _ALPHABET = "23456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghjkmnpqrstuvwxyz"
@@ -198,10 +201,13 @@ async def pin_controller_after_pairing(client, controller_url: str, state_dir: P
             json={"nonce": nonce},
         )
         fp = controller_proof_fingerprint(resp.json(), nonce) if resp.status_code == 200 else None
-    except Exception:  # noqa: BLE001 -- an old controller: pin on the first link instead
+    except Exception as exc:  # noqa: BLE001 -- an old controller: pin on the first link instead
+        logger.warning("controller not pinned at pairing: %s", exc)
         return None
     if fp is not None:
         save_pin(state_dir, fp)
+    else:
+        logger.warning("controller not pinned at pairing: it gave no valid identity proof")
     return fp
 
 

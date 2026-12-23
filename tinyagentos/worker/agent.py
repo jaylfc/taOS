@@ -1517,6 +1517,10 @@ class WorkerAgent:
         )
         await self._update_service.start()
 
+        from tinyagentos.worker import collector_provision
+        collectors = asyncio.create_task(collector_provision.run_forever(
+            self.controller_url, self.name, self._state_dir))
+
         try:
             while self._running:
                 # Register if we aren't (yet, or any more).
@@ -1598,6 +1602,7 @@ class WorkerAgent:
 
                 await asyncio.sleep(WORKER_HEARTBEAT_INTERVAL_S)
         finally:
+            collectors.cancel()
             await self._cancel_post_update_hook()
             if self._link_task is not None:
                 self._link_task.cancel()
