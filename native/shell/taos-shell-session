@@ -271,9 +271,6 @@ supervise() {
 cmd_start() {
     mkdir -p "$STATE_DIR" || { log "cannot create $STATE_DIR"; exit 1; }
     chmod 700 "$STATE_DIR" 2>/dev/null
-    # tell the updater the desktop started: a new session package stays on trial until it has (docs: native/update)
-    confirm=${TAOS_UPDATE_CONFIRM_DIR:-/var/lib/taos-update/confirm}
-    [ -d "$confirm" ] && { : >"$confirm/$(id -u)"; } 2>/dev/null
     for c in $COMPONENTS; do
         sp=$(read_pid "$STATE_DIR/supervisor-$c.pid")
         if pid_is "$sp" "_supervise"; then

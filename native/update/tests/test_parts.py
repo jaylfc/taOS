@@ -195,6 +195,7 @@ def test_after_a_restore_the_same_package_version_is_installed_again(cfg, monkey
     """dpkg still says the new version after the files were put back: found in the container run."""
     from taos_update import fetch
     monkeypatch.setattr(session, "installed_version", lambda c: "0.2.1+r9")
+    monkeypatch.setattr(session, "_member", lambda deb, path: session.SAYS_SO)
     monkeypatch.setattr(fetch, "large", lambda url, path, sha, pace: None)
     monkeypatch.setattr(session, "_run", lambda command, what:
                         "Package: taos-desktop-session\nVersion: 0.2.1+r9\n" if "-f" in command else "")

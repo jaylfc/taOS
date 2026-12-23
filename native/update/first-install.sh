@@ -1,22 +1,26 @@
 #!/bin/sh
 # SPDX-License-Identifier: AGPL-3.0-or-later
-# first-install.sh <taos-update.deb>: put the updater on a desktop that lacks it and run its normal, verified
-# install once. Run as root (for example over ssh). Asks nothing. The last line is "RESULT: ...".
+# first-install.sh <taos-update.deb> <commit>: put the updater on a desktop that lacks it and run its normal,
+# verified install once, of exactly that commit (all 40 characters) and no other. Run as root (for example over ssh).
+# Asks nothing. The last line is "RESULT: ...".
 # When it fails the desktop is left as it was, and the taos-update package is removed again if this run added it.
 set -u
 deb=${1:-}
+expected=${2:-}
 say() { echo "first-install: $*"; }
 done_=0
 result() { done_=1; echo "RESULT: $*"; }
 fail() { result "failed: $*"; exit 1; }
 trap '[ "$done_" -eq 1 ] || echo "RESULT: failed: the installer stopped unexpectedly; run it again"' EXIT
 [ "$(id -u)" -eq 0 ] || fail "run this as root; nothing was changed"
+[ $# -eq 2 ] && [ ${#expected} -eq 40 ] && case $expected in *[!0-9a-f]*) false ;; esac ||
+    fail "usage: first-install.sh <taos-update.deb> <commit of the build to install, 40 characters>; nothing was changed"
 [ -f "$deb" ] || fail "no such package file: '$deb'; nothing was changed"
 # a unit of its own, so a dropped ssh connection cannot stop it half way
 if ! grep -q 'taos-update-first.service' /proc/self/cgroup 2>/dev/null; then
     self=$(readlink -f "$0")
     done_=1     # the run in the unit reports
-    exec systemd-run --unit=taos-update-first --wait --pipe --collect --quiet /bin/sh "$self" "$(readlink -f "$deb")"
+    exec systemd-run --unit=taos-update-first --wait --pipe --collect --quiet /bin/sh "$self" "$(readlink -f "$deb")" "$expected"
 fi
 export DEBIAN_FRONTEND=noninteractive
 program=/usr/lib/taos/update/taos-desktop-update
@@ -41,10 +45,15 @@ print(a["state"], (a["offer"] or {}).get("commit", "-"), a["message"])')
 state=${1:-unreadable} commit=${2:--}
 [ $# -ge 2 ] && shift 2
 case $state in
-    up-to-date) result "already up to date"; exit 0 ;;
+    up-to-date)
+        now=$("$program" status | python3 -I -c 'import json,sys; print(json.load(sys.stdin)["installed"] or "-")')
+        [ "$now" = "$(printf '%.7s' "$expected")" ] && { result "already up to date"; exit 0; }
+        undo; fail "the desktop runs $now and nothing newer is offered, not the expected $expected" ;;
     available) ;;
     *) undo; fail "nothing can be installed ($state: $*); the desktop is unchanged" ;;
 esac
+[ "$commit" = "$expected" ] ||
+    { undo; fail "the build offered is $commit, not the expected $expected; the desktop is unchanged"; }
 say "installing $commit"
 if "$program" install "$commit"; then
     result "installed $commit"

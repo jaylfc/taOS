@@ -48,8 +48,8 @@ anyone else. There is no other verb that changes anything except `recover`, whic
 ## A desktop that does not have it yet
 
 The ISO and `distro/setup.sh` install the `taos-update` package. For a hand-installed desktop, once, as root:
-`sh first-install.sh taos-update_*_all.deb`. It installs the package and runs the same verified `install`; there
-is no second route. Over ssh there is no seat: the shell pieces to restart are found by the supervisors' pid
+`sh first-install.sh taos-update_*_all.deb <commit>`, naming the build you mean to install (40 characters). It
+installs the package and runs the same verified `install` of that commit and no other; there is no second route. Over ssh there is no seat: the shell pieces to restart are found by the supervisors' pid
 files under `/run/user/*/taos-shell` (the only user running them, else the owner of the seat0 session).
 A "Set up updates" button for other machines is designed and not built.
 
@@ -59,7 +59,8 @@ or cannot find the running desktop. `first-install.sh` refreshes the package lis
 
 ## Way back and limits
 
-"Go back" goes one version. A new session package applies at the next sign-in; if nobody's desktop starts in the
+"Go back" goes one version. A new session package applies at the next sign-in; `taos-kwin-session` says when one
+started the desktop, and a package that lacks that line is refused. If nobody's desktop starts in the
 two boots after it, every file the old or new package lists (and all of `/opt/taos/kwin`) is put back. Going back restores files, not dpkg's version number; the next update therefore installs the session package again even when the number matches.
 Windows open during an update keep their version (wrappers and `taos-shell-session` fix the Qt folder at start);
 ones opened before the first update were not pinned and should be reopened.

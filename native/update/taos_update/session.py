@@ -13,6 +13,8 @@ from . import components, files
 from .config import Config, UpdateError
 
 PACKAGE = "taos-desktop-session"
+SIGN_IN = "opt/taos/kwin/bin/taos-kwin-session"   # says "a sign-in started the desktop" (the boot guard waits for it)
+SAYS_SO = b"TAOS_UPDATE_CONFIRM_DIR"
 
 
 def _run(command: list, what: str) -> str:
@@ -114,6 +116,13 @@ def boot_check(cfg: Config) -> bool:
     return True
 
 
+def _member(deb: Path, path: str) -> bytes | None:
+    """One file out of a package, read without installing anything."""
+    tar = subprocess.run(["dpkg-deb", "--fsys-tarfile", str(deb)], capture_output=True, check=True).stdout
+    out = subprocess.run(["tar", "-xO", f"./{path}"], input=tar, capture_output=True)
+    return out.stdout if out.returncode == 0 else None
+
+
 class Restore:
     """"Go back": put the kwin folder as it was before the update being undone."""
 
@@ -139,11 +148,10 @@ class Install:
 
     def new_shell_env(self) -> str:
         """The component list the package brings, read from the package before anything is installed."""
-        tar = subprocess.run(["dpkg-deb", "--fsys-tarfile", str(self.deb)], capture_output=True, check=True).stdout
-        out = subprocess.run(["tar", "-xO", "./opt/taos/kwin/shell.env"], input=tar, capture_output=True)
-        if out.returncode != 0 or not components.listed(out.stdout.decode(errors="replace")):
+        data = _member(self.deb, "opt/taos/kwin/shell.env")
+        if data is None or not components.listed(data.decode(errors="replace")):
             raise UpdateError("The new version's list of desktop parts cannot be read, so nothing was changed.")
-        return out.stdout.decode()
+        return data.decode()
 
     def save(self, undo: Path) -> None:
         save_tree(self.cfg, undo, self.deb, {"opt/taos/kwin/shell.env.shipped"})
@@ -196,4 +204,7 @@ def step(cfg: Config, manifest: dict, downloads: Path, pace, previous_components
     fields = _run(["dpkg-deb", "-f", str(path), "Package", "Version"], "Reading the session package")
     if f"Package: {PACKAGE}\n" not in fields or f"Version: {deb['version']}\n" not in fields:
         raise UpdateError("The session package is not the one the update names.")
+    if SAYS_SO not in (_member(path, SIGN_IN) or b""):
+        raise UpdateError("The new version cannot confirm that a sign-in worked, so it would be undone again. Nothing "
+                          "was changed.")
     return Install(cfg, path, previous_components)
