@@ -198,6 +198,47 @@ private Q_SLOTS:
                      qPrintable(u"both reaches hold y=%1 (field ends %2, button starts %3)"_s.arg(y).arg(a.bottom()).arg(b.top())));
         }
     }
+    // the name and count of a filter chip stand inside its round ends
+    void filter_chips_hold_their_text()
+    {
+        open();
+        call(named(u"filterSheet"_s), "open");
+        QTest::qWait(600);
+        const auto chips = [&] {
+            QList<QQuickItem *> picks, q{m_win->contentItem()};
+            while (!q.isEmpty()) {
+                QQuickItem *i = q.takeFirst();
+                if (i->isVisible() && i->property("note").isValid() && i->property("label").isValid() && i->property("on").isValid())
+                    picks << i;
+                q << i->childItems();
+            }
+            return picks;
+        };
+        QStringList bad;
+        const auto check = [&](const QString &when) {
+            const QList<QQuickItem *> picks = chips();
+            QVERIFY(picks.size() > 5);
+            for (QQuickItem *pick : picks) {
+                auto *chip = pick->property("background").value<QQuickItem *>();
+                auto *row = pick->property("contentItem").value<QQuickItem *>();
+                const QRectF c = touch::sceneRect(chip);
+                QRectF held;
+                for (QQuickItem *part : row->childItems())
+                    if (part->isVisible())
+                        held |= touch::sceneRect(part);
+                const qreal left = held.left() - c.left(), right = c.right() - held.right();
+                if (left < 8 || right < 8 || qAbs(left - right) > 2)
+                    bad << u"%1 %2: %3 px before the text, %4 after (chip %5, row %6 wants %7, parts %8)"_s
+                               .arg(when, pick->property("label").toString()).arg(left).arg(right).arg(c.width())
+                               .arg(row->width()).arg(row->implicitWidth()).arg(held.width());
+            }
+        };
+        check(u"at first"_s);
+        QMetaObject::invokeMethod(chips().constFirst(), "clicked");   // one with its tick, too
+        QTest::qWait(500);
+        check(u"after a choice"_s);
+        QVERIFY2(bad.isEmpty(), qPrintable(u"%1 chips: "_s.arg(bad.size()) + bad.mid(0, 4).join(u"; "_s)));
+    }
     void invite()
     {
         open();

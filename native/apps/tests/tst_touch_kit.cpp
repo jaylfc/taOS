@@ -4,7 +4,9 @@
 #include <QQmlComponent>
 #include <QQmlContext>
 #include <QDirIterator>
+#include <QAccessible>
 #include <QPointingDevice>
+#include <QRegularExpression>
 
 #include <taosqt/qmlregister.h>
 #include "kitprobe.h"
@@ -117,6 +119,43 @@ private Q_SLOTS:
         QVERIFY2(QRectF(0, 0, 540, 1200).contains(shown), qPrintable(u"the list leaves the window: y %1 h %2"_s.arg(shown.y()).arg(shown.height())));
         QVERIFY2(shown.adjusted(-0.5, -0.5, 0.5, 0.5).contains(current), "the current choice is not in view");
         QVERIFY2(row->height() >= 44, qPrintable(u"a row is %1 high"_s.arg(row->height())));
+        QMetaObject::invokeMethod(popup, "close");
+    }
+
+    // every row of an open drop down says what it stands for, whatever the model is made of
+    void aComboRowShowsItsText_data()
+    {
+        QTest::addColumn<QString>("model");
+        QTest::newRow("objects with a text role") << u"textRole: \"name\"; model: [{id: 1, name: \"Alpha\"}, {id: 2, name: \"Beta\"}]"_s;
+        QTest::newRow("strings") << u"model: [\"Alpha\", \"Beta\"]"_s;
+        QTest::newRow("list model with roles") << u"textRole: \"title\"; model: ListModel {\n"
+                                                  "ListElement { title: \"Alpha\"; size: 1 }\nListElement { title: \"Beta\"; size: 2 } }"_s;
+    }
+    void aComboRowShowsItsText()
+    {
+        QFETCH(QString, model);
+        QTest::failOnWarning(QRegularExpression(u"Unable to assign"_s));
+        Taos::registerQmlTypes();
+        KitProbe k;
+        auto win = k.window(540, 1200, u"TaosCombo { x: 100; y: 100; width: 250; %1 }"_s.arg(model));
+        QVERIFY(win);
+        QQuickItem *combo = win->contentItem()->childItems().constFirst();
+        auto *popup = combo->property("popup").value<QObject *>();
+        QMetaObject::invokeMethod(popup, "open");
+        QTest::qWait(400);
+        auto *list = popup->property("contentItem").value<QQuickItem *>();
+        const QStringList want{u"Alpha"_s, u"Beta"_s};
+        for (int i = 0; i < want.size(); ++i) {
+            QQuickItem *row = nullptr;
+            QMetaObject::invokeMethod(list, "itemAtIndex", Q_RETURN_ARG(QQuickItem *, row), Q_ARG(int, i));
+            QVERIFY(row);
+            auto *content = row->property("contentItem").value<QQuickItem *>();
+            QCOMPARE(content->property("text").toString(), want.at(i));
+            QVERIFY(content->isVisible() && content->property("paintedWidth").toReal() > 0);
+            QAccessibleInterface *spoken = QAccessible::queryAccessibleInterface(row);
+            QVERIFY(spoken);
+            QCOMPARE(spoken->text(QAccessible::Name), want.at(i));
+        }
         QMetaObject::invokeMethod(popup, "close");
     }
 

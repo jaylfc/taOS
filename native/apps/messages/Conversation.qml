@@ -226,7 +226,7 @@ Item {
                 onClicked: { view.toEnd(); root.newCount = 0 }
                 background: Rectangle { radius: 14; color: Look.raised; border.width: jump.visualFocus ? 2 : 1
                     border.color: jump.visualFocus ? Look.focusRing : Look.hairline }
-                contentItem: TaosText { id: jt; anchors.centerIn: parent; font.weight: Font.Medium; font.pixelSize: Look.small
+                contentItem: TaosText { id: jt; horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignVCenter; font.weight: Font.Medium; font.pixelSize: Look.small
                     text: root.newCount > 0 ? qsTr("%n new", "", root.newCount) : qsTr("Latest") }
             }
         }

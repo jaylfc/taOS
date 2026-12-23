@@ -32,16 +32,22 @@ C.ComboBox {
     }
     indicator: Glyph { x: root.width - width - 10; y: (root.height - height) / 2; name: "chevron-down"; size: 13; stroke: 2 }
     delegate: C.ItemDelegate {
+        id: entry
+        // Declared as Qt's own delegate does: the view then hands this row its own `model`, with the role of a list of
+        // objects on it. Undeclared, `model[textRole]` found nothing for such a list and the rows came out blank.
+        required property var model
+        required property int index
+        readonly property string choice: String(root.textRole.length ? model[root.textRole] : model.modelData)
         width: root.width - 8
         height: Look.phoneRoom(root.Window.width) ? Look.minHit : 30
         highlighted: root.highlightedIndex === index
-        Accessible.name: model[root.textRole] !== undefined ? String(model[root.textRole]) : String(modelData)
+        Accessible.name: choice
         contentItem: TaosText {
-            text: model[root.textRole] !== undefined ? model[root.textRole] : modelData
+            text: entry.choice
             elide: Text.ElideRight
             verticalAlignment: Text.AlignVCenter
         }
-        background: Rectangle { radius: 6; color: parent.highlighted ? Look.selection : "transparent" }
+        background: Rectangle { radius: 6; color: entry.highlighted ? Look.selection : "transparent" }
     }
     popup: C.Popup {
         y: root.height + 4

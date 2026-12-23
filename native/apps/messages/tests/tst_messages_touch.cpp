@@ -130,6 +130,19 @@ private Q_SLOTS:
         QTRY_VERIFY(named(u"jumpToLatest"_s));
         QTest::qWait(400);
         TOUCH_PAGE(m_win, "messages", u"jump-to-latest"_s);
+        // the label stands in the middle of the pill
+        QQuickItem *pill = named(u"jumpToLatest"_s);
+        auto *label = pill->property("contentItem").value<QQuickItem *>();
+        const qreal pw = label->property("paintedWidth").toReal(), ph = label->property("paintedHeight").toReal();
+        const int h = label->property("horizontalAlignment").toInt(), v = label->property("verticalAlignment").toInt();
+        const qreal x = h == Qt::AlignHCenter ? (label->width() - pw) / 2 : h == Qt::AlignRight ? label->width() - pw : 0;
+        const qreal y = v == Qt::AlignVCenter ? (label->height() - ph) / 2 : v == Qt::AlignBottom ? label->height() - ph : 0;
+        const QRectF text = label->mapRectToItem(pill, QRectF(x, y, pw, ph));
+        const QString where = u"text %1,%2 %3x%4 in a pill %5x%6"_s.arg(text.x()).arg(text.y()).arg(text.width()).arg(text.height())
+                                  .arg(pill->width()).arg(pill->height());
+        QVERIFY2(qAbs(text.center().x() - pill->width() / 2) <= 1.5 && qAbs(text.center().y() - pill->height() / 2) <= 1.5,
+                 qPrintable(u"the label is off centre: "_s + where));
+        QVERIFY2(text.left() >= 8 && pill->width() - text.right() >= 8, qPrintable(u"the label is at the edge: "_s + where));
     }
     // the last result lies wholly inside the box, with one, with six (all of the seed) and with more than fit
     void switcher_results_data()

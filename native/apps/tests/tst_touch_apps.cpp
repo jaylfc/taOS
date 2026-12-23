@@ -5,6 +5,7 @@
 #include <QQmlProperty>
 #include <cmath>
 #include <QScopeGuard>
+#include <QRegularExpression>
 
 #include "apphost.h"
 #include "kitprobe.h"
@@ -179,6 +180,7 @@ private Q_SLOTS:
 
     void combo_list_open()
     {
+        QTest::failOnWarning(QRegularExpression(u"Unable to assign"_s));
         open(u"decisions"_s);
         QVERIFY(waitFor([&] { return m_win->property("accessCount").toInt() > 0; }));
         QTest::qWait(400);
@@ -188,6 +190,16 @@ private Q_SLOTS:
         auto *popup = combo->property("popup").value<QObject *>();
         QMetaObject::invokeMethod(popup, "open");
         QTest::qWait(500);
+        // the open list names the projects: this is where a person chooses which one access is granted to
+        auto *list = popup->property("contentItem").value<QQuickItem *>();
+        QStringList rows;
+        for (int i = 0; i < list->property("count").toInt(); ++i) {
+            QQuickItem *row = nullptr;
+            QMetaObject::invokeMethod(list, "itemAtIndex", Q_RETURN_ARG(QQuickItem *, row), Q_ARG(int, i));
+            if (row)
+                rows << row->property("contentItem").value<QQuickItem *>()->property("text").toString();
+        }
+        QCOMPARE(rows, (QStringList{u"Select a project"_s, u"Alpha"_s, u"Beta"_s}));
         TOUCH_PAGE(m_win, "decisions", u"combo-open"_s);
         QMetaObject::invokeMethod(popup, "close");
     }
@@ -262,7 +274,8 @@ private Q_SLOTS:
         QTest::addColumn<QString>("over");   // what stands right above Allow and Deny
         QTest::addColumn<bool>("room");
         for (const bool room : {true, false})
-            for (const char *over : {"Make project lead", "Grant project access for", "New project name"})
+            for (const char *over : {"Make project lead", "Grant project access for", "New project name", "Scopes to grant",
+                                 "Scopes to grant, none ticked", "Scopes to grant, vocabulary unread"})
                 QTest::addRow("under %s%s", over, room ? "" : ", no phone room") << QString::fromLatin1(over) << room;
     }
     void a_touch_above_the_decision_buttons_sends_nothing()
@@ -276,7 +289,14 @@ private Q_SLOTS:
         open(u"decisions"_s);
         QVERIFY(waitFor([&] { return m_win->property("accessCount").toInt() > 0; }));
         QTest::qWait(400);
-        QQuickItem *card = consent(u"Make project lead"_s);
+        const bool ticks = over.startsWith(u"Scopes to grant"_s);   // a scope request with no project: its tick boxes
+        // With nothing ticked, or the vocabulary not read, the "Grants OS-wide" line is gone and the tick boxes stand
+        // right above the buttons. Allow is off then, so only Deny can send.
+        const bool none = over.endsWith(u"none ticked"_s), unread = over.endsWith(u"unread"_s);
+        QQuickItem *card = ticks ? findItem(m_win->contentItem(), [](QQuickItem *i) {
+                                       return i->property("makeLead").isValid() && i->property("selectable").toBool() && i->isVisible();
+                                   })
+                                 : consent(u"Make project lead"_s);
         while (card && !card->property("makeLead").isValid())
             card = card->parentItem();
         QVERIFY(card);
@@ -286,8 +306,10 @@ private Q_SLOTS:
                        && (i->property("accessibleName").toString() == name || i->property("text").toString() == name);
             });
         };
+        const QStringList asked = ticks ? QStringList{u"memory_read"_s, u"cluster_read"_s}
+                                        : QStringList{u"files_write"_s, u"memory_read"_s};
         if (over != u"Make project lead"_s)   // a project scope that cannot lead: no check box under the rows
-            card->setProperty("scopes", QStringList{u"files_write"_s, u"memory_read"_s});
+            card->setProperty("scopes", asked);
         card->setProperty("selectedProjectId", u"p1"_s);
         if (over == u"New project name"_s) {
             card->setProperty("creating", true);
@@ -295,9 +317,27 @@ private Q_SLOTS:
         }
         QTest::qWait(500);
         QCOMPARE(within(u"Make project lead"_s) != nullptr, over == u"Make project lead"_s);
-        QQuickItem *above = within(over), *allow = within(u"Allow"_s), *deny = within(u"Deny"_s);
+        QQuickItem *allow = within(u"Allow"_s), *deny = within(u"Deny"_s);
+        if (none)
+            card->setProperty("ticked", QStringList());
+        if (unread)
+            card->setProperty("projectScopes", QVariant::fromValue(nullptr));
+        QTest::qWait(300);
+        QCOMPARE(allow->isEnabled(), !none && !unread);
+        QQuickItem *above = ticks ? within(u"Grant memory_read"_s) : within(over);
         QVERIFY(above && allow && deny);
-        QTRY_VERIFY(above->isEnabled() && allow->isEnabled() && deny->isEnabled());
+        QList<QQuickItem *> boxes;
+        if (ticks)
+            boxes = {above, within(u"Grant cluster_read"_s)};
+        QTRY_VERIFY(above->isEnabled() && deny->isEnabled());
+        for (QQuickItem *p = card->parentItem(); p; p = p->parentItem()) {   // scroll the buttons into view
+            const qreal past = touch::sceneRect(allow).bottom() + 40 - m_win->height();
+            if (p->inherits("QQuickFlickable") && past > 0) {
+                p->setProperty("contentY", p->property("contentY").toReal() + past);
+                QTest::qWait(300);
+                break;
+            }
+        }
         const auto sent = [&] {
             QStringList out;
             for (const QJsonValue &v : m_fake->calls()) {
@@ -312,21 +352,39 @@ private Q_SLOTS:
             QTest::touchEvent(m_win, finger.get()).release(0, p.toPoint(), m_win);
             QTest::qWait(250);
         };
-        const QRectF a = touch::sceneRect(above);
         QVERIFY2(QRectF(0, 0, m_win->width(), m_win->height()).contains(touch::sceneRect(allow)), "Allow is not on screen");
         QVERIFY2(sent().isEmpty(), "sent before any touch");
-        for (QQuickItem *button : {allow, deny}) {
+        const QList<QQuickItem *> live = none || unread ? QList<QQuickItem *>{deny} : QList<QQuickItem *>{allow, deny};
+        for (QQuickItem *button : live) {
             const QString which = button->property("text").toString();
             const QRectF b = touch::sceneRect(button);
-            const qreal x = b.center().x();
+            if (ticks) {   // the tick box the button reaches furthest under
+                qreal best = -1e9;
+                for (QQuickItem *box : boxes) {
+                    const QRectF r = touch::sceneRect(box);
+                    const qreal shared = qMin(r.right(), b.right()) - qMax(r.left(), b.left());
+                    if (shared > best) {
+                        best = shared;
+                        above = box;
+                    }
+                }
+                QVERIFY2(best > 0, "no tick box stands above the button");
+            }
+            const QRectF a = touch::sceneRect(above);
+            const qreal x = ticks ? (qMax(a.left(), b.left()) + qMin(a.right(), b.right())) / 2 : b.center().x();
             QVERIFY2(x >= a.left() && x <= a.right(), "the button is not under the control above");
             for (int up = 1; up <= 3; ++up) {
-                tap(QPointF(x, std::floor(a.bottom()) - up));
-                QVERIFY2(sent().isEmpty() && !card->property("busy").toBool() && !card->property("denying").toBool(),
-                         qPrintable(u"a touch %1 px above the bottom of the control above pressed %2 (control %3..%4, button %5..%6)"_s
-                                        .arg(up).arg(which).arg(a.top()).arg(a.bottom()).arg(b.top()).arg(b.bottom())));
+                const QRectF now = touch::sceneRect(above);   // a tap on a tick can move the card's rows
+                tap(QPointF(x, std::floor(now.bottom()) - up));
+                const QString got = u"a touch %1 px above the bottom of the control above, meant for %2: sent [%3], busy %4, denying %5; control %6..%7, button %8..%9"_s
+                                        .arg(up).arg(which, sent().join(u' ')).arg(card->property("busy").toBool())
+                                        .arg(card->property("denying").toBool()).arg(now.top()).arg(now.bottom())
+                                        .arg(touch::sceneRect(button).top()).arg(touch::sceneRect(button).bottom());
+                QVERIFY2(sent().isEmpty() && !card->property("busy").toBool() && !card->property("denying").toBool(), qPrintable(got));
                 QTest::keyClick(m_win, Qt::Key_Escape);
-                QTest::qWait(150);
+                if (ticks)   // the touch ticked or unticked the box itself: put the ticks back
+                    card->setProperty("ticked", none ? QStringList() : asked);
+                QTest::qWait(250);
             }
             // on a phone the two reaches also share no point
             for (qreal y = a.bottom() - 3.75; room && y < b.top() + 4; y += 0.5) {
@@ -335,8 +393,9 @@ private Q_SLOTS:
                          qPrintable(u"the reaches of the control above and of %1 both hold y=%2"_s.arg(which).arg(y)));
             }
         }
-        tap(touch::sceneRect(allow).center());
-        QTRY_VERIFY2(!sent().isEmpty(), "control: a touch on Allow itself sends nothing");
+        tap(touch::sceneRect(live.first()).center());   // Deny may ask for a reason before it sends
+        QTRY_VERIFY2(!sent().isEmpty() || card->property("denying").toBool(),
+                     "control: a touch on the button itself does nothing");
     }
 
     // last: it ends the session

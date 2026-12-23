@@ -366,6 +366,7 @@ Item {
                 Layout.fillWidth: true
                 spacing: 14
                 Repeater {
+                    id: scopeTicks
                     model: root.selectable ? root.scopeList : []
                     TaosCheck {
                         required property string modelData
@@ -387,6 +388,7 @@ Item {
         }
 
         TaosText {
+            id: grokNote
             visible: root.harness === "grok"
             text: "This token will be readable by all bots on this Grok account."
             color: Look.warning
@@ -396,6 +398,7 @@ Item {
         }
         // ConsentActions.tsx:~440 tsk-6ghcrv: say where the grant lands.
         TaosText {
+            id: landsNote
             visible: root.showEffectiveBinding && root.projectScopes !== null && !root.needsProject && root.granted.length > 0
             text: "Grants OS-wide (all projects)"
             color: Look.danger
@@ -485,10 +488,13 @@ Item {
 
         // Decision buttons.
         RowLayout {
-            // Allow grants access: on a phone its reach and Deny's share no point with the project row right above
-            // (the check box, when there is one, stands further off).
-            readonly property real rowAbove: root.creating ? nameRow.implicitHeight : pickRow.implicitHeight
-            Layout.topMargin: Look.phoneRoom(Window.width) && root.needsProject && !root.canLead
+            // Allow grants access: on a phone its reach and Deny's share no point with what stands right above, the
+            // project row, or the scope tick boxes when no note separates them (the lead box stands further off).
+            readonly property Item firstTick: scopeTicks.count > 0 && !landsNote.visible && !grokNote.visible
+                                              ? scopeTicks.itemAt(0) : null
+            readonly property real rowAbove: root.needsProject ? (root.creating ? nameRow.implicitHeight : pickRow.implicitHeight)
+                                           : firstTick ? firstTick.implicitHeight : 0
+            Layout.topMargin: Look.phoneRoom(Window.width) && rowAbove > 0 && !root.canLead
                               ? Math.max(0, Math.ceil(Look.minHit - (rowAbove + allow.implicitHeight) / 2 - col.spacing) + 1) : 0
             visible: !root.leadUnconfirmed
             Layout.fillWidth: true

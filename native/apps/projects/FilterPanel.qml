@@ -20,6 +20,8 @@ ColumnLayout {
         readonly property real padX: compactWindow ? Math.max(0, (Look.minHit - (row.implicitWidth + 20)) / 2) : 0
         readonly property real padY: compactWindow ? (Look.minHit - 28) / 2 : 0
         topInset: padY; bottomInset: padY; leftInset: padX; rightInset: padX
+        // the text keeps clear of the chip's round ends
+        topPadding: padY; bottomPadding: padY; leftPadding: padX + 10; rightPadding: padX + 10
         implicitHeight: 28 + 2 * padY
         implicitWidth: row.implicitWidth + 20 + 2 * padX
         hoverEnabled: true

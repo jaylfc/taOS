@@ -134,6 +134,17 @@ private Q_SLOTS:
         auto *popup = pick->property("popup").value<QObject *>();
         QMetaObject::invokeMethod(popup, "open");
         QTest::qWait(500);
+        // inside the window with a margin, every choice in view (there is room below), rows as wide as the list
+        auto *list = popup->property("contentItem").value<QQuickItem *>();
+        const QRectF box = touch::sceneRect(popup->property("background").value<QQuickItem *>());
+        QVERIFY2(box.left() >= 5.5 && box.right() <= m_win->width() - 5.5,
+                 qPrintable(u"the list spans x %1..%2 in a window %3 wide"_s.arg(box.left()).arg(box.right()).arg(m_win->width())));
+        QVERIFY2(list->height() >= list->property("contentHeight").toReal() - 0.5,
+                 qPrintable(u"the list shows %1 of %2"_s.arg(list->height()).arg(list->property("contentHeight").toReal())));
+        QQuickItem *current = nullptr;
+        QMetaObject::invokeMethod(list, "itemAtIndex", Q_RETURN_ARG(QQuickItem *, current), Q_ARG(int, pick->property("currentIndex").toInt()));
+        QVERIFY(current);
+        QCOMPARE(current->width(), list->width());
         TOUCH_PAGE(m_win, "settings", u"picker-open"_s);
         QMetaObject::invokeMethod(popup, "close");
     }
@@ -141,15 +152,19 @@ private Q_SLOTS:
     void a_long_picker_list_fits_and_shows_the_choice_data()
     {
         QTest::addColumn<int>("y");
-        QTest::newRow("near the top") << 100;
-        QTest::newRow("near the bottom") << 1130;
+        QTest::addColumn<int>("x");
+        QTest::newRow("near the top") << 100 << 100;
+        QTest::newRow("near the bottom") << 1130 << 100;
+        QTest::newRow("near the right edge") << 100 << 330;
+        QTest::newRow("past the left edge") << 100 << -20;
     }
     void a_long_picker_list_fits_and_shows_the_choice()
     {
         QFETCH(int, y);
+        QFETCH(int, x);
         QQmlComponent c(m_engine.get());
         c.setData(u"import QtQuick\nimport \".\"\nWindow { width: 540; height: 1200; visible: true\n"
-                  "Picker { x: 100; y: %1; currentIndex: 25; model: Array.from({length: 30}, (v, i) => \"choice \" + i) } }"_s.arg(y).toUtf8(),
+                  "Picker { x: %2; y: %1; currentIndex: 25; model: Array.from({length: 30}, (v, i) => \"choice \" + i) } }"_s.arg(y).arg(x).toUtf8(),
                   QUrl(u"qrc:/my.taos.settings/probe.qml"_s));
         std::unique_ptr<QObject> o(c.create());
         auto *win = qobject_cast<QQuickWindow *>(o.get());
@@ -168,6 +183,10 @@ private Q_SLOTS:
         QVERIFY2(QRectF(0, 0, 540, 1200).contains(shown), qPrintable(u"the list leaves the window: y %1 h %2"_s.arg(shown.y()).arg(shown.height())));
         QVERIFY2(shown.adjusted(-0.5, -0.5, 0.5, 0.5).contains(current), "the current choice is not in view");
         QVERIFY2(row->height() >= 44, qPrintable(u"a row is %1 high"_s.arg(row->height())));
+        const QRectF box = touch::sceneRect(popup->property("background").value<QQuickItem *>());
+        QVERIFY2(box.left() >= 5.5 && box.right() <= 534.5, qPrintable(u"the list spans x %1..%2"_s.arg(box.left()).arg(box.right())));
+        QVERIFY2(box.height() >= 1100, qPrintable(u"the list takes %1 of the window's 1200"_s.arg(box.height())));
+        QCOMPARE(row->width(), list->width());
     }
     void gpu_limit_field()
     {
