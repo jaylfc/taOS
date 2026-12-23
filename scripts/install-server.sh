@@ -1640,6 +1640,13 @@ _install_docker_engine_as_runtime() {
     if command -v apt-get >/dev/null 2>&1; then
         sudo DEBIAN_FRONTEND=noninteractive apt-get "${APT_RETRY[@]}" install -y -qq docker.io \
             || warn "apt install docker.io failed -- see /var/log/apt/term.log"
+        # A release without a docker.io package can still get Docker from its
+        # own repo. Only when no docker is there: a package that installed but
+        # reported an error stays.
+        if ! command -v docker >/dev/null 2>&1; then
+            _apt_install_docker_official_repo \
+                || warn "Docker's official repo did not provide Docker either"
+        fi
     elif command -v dnf >/dev/null 2>&1; then
         sudo dnf install -y -q moby-engine || warn "dnf install moby-engine failed"
     elif command -v pacman >/dev/null 2>&1; then

@@ -381,3 +381,40 @@ def test_fresh_host_runtime_absent_after_install_dies_clearly(tmp_path):
     assert "docker" in proc.stderr.lower(), (
         f"the capability error must name the unavailable runtime; stderr={proc.stderr!r}"
     )
+
+
+@pytest.mark.skipif(os.name != "posix", reason="bash-only test")
+@pytest.mark.parametrize("apt_leaves_docker,repo_works,asked,installed", [
+    (False, True, True, True),    # no docker.io package: Docker's own repo provides it
+    (True, True, False, True),    # apt reported an error but docker is there: left alone
+    (False, False, True, False),  # neither works: the caller's check then stops the install
+])
+def test_docker_pin_falls_back_to_the_official_repo(
+    tmp_path, apt_leaves_docker, repo_works, asked, installed,
+):
+    b = tmp_path / "bin"
+    b.mkdir()
+    put = f"printf '#!/bin/sh\\n' > {b}/docker; /bin/chmod +x {b}/docker"
+    for name, body in {
+        "sudo": 'eval "$*"',
+        "apt-get": (put if apt_leaves_docker else ":") + "\nexit 100",
+    }.items():
+        (b / name).write_text(f"#!/bin/sh\n{body}\n")
+        (b / name).chmod(0o755)
+    script = "\n".join([
+        "set -uo pipefail",
+        "log(){ :; }",
+        "warn(){ :; }",
+        "APT_RETRY=(-o Acquire::Retries=3)",
+        f"_apt_install_docker_official_repo(){{ echo ASKED; {put if repo_works else 'return 1'}; }}",
+        _extract_func("_install_docker_engine_as_runtime"),
+        "_install_docker_engine_as_runtime",
+        "command -v docker >/dev/null && echo DOCKER",
+        "true",
+    ])
+    proc = subprocess.run(
+        [shutil.which("bash"), "-c", script], env={"PATH": str(b)},
+        capture_output=True, text=True, timeout=60,
+    )
+    assert proc.returncode == 0, proc.stderr
+    assert proc.stdout.split() == ["ASKED"] * asked + ["DOCKER"] * installed
