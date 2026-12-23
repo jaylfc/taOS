@@ -17,7 +17,7 @@ bad() { echo "FAIL: $*"; fails=$((fails + 1)); }
 tmp=$(mktemp -d "${TMPDIR:-/tmp}/taos-installer-test.XXXXXX")
 trap 'rm -rf "$tmp"' EXIT
 mkdir -p "$tmp/shell" "$tmp/apps" "$tmp/root/usr/bin"
-for p in taos-bar taos-overview taos-dock taos-window taos-display taos-theme taos-launcher taos-search taos-frame taos-notifyd taos-appgroups; do
+for p in taos-bar taos-overview taos-dock taos-window taos-display taos-theme taos-launcher taos-search taos-frame taos-notifyd taos-toasts taos-appgroups; do
     printf '#!/bin/sh\nexit 0\n' >"$tmp/shell/$p"; chmod 755 "$tmp/shell/$p"
 done
 for a in taos-dashboard taos-notifications taos-decisions taos-settings taos-agents taos-messages taos-projects taos-store; do
@@ -30,15 +30,21 @@ install() { sh "$installer" --root "$tmp/root" --shell-build "$tmp/shell" \
     --apps-build "$tmp/apps" "$@" >"$tmp/out" 2>&1 || { cat "$tmp/out"; bad "install-desktop.sh $* failed"; }; }
 line() { grep -E '^TAOS_SHELL_COMPONENTS=' "$tmp/root/etc/taos/shell.env" | tail -n 1; }
 has() { line | grep -q 'taos-notifyd'; }
+has_toasts() { line | grep -q 'taos-toasts'; }
 
 install
 has && bad "a fresh plain install added taos-notifyd: $(line)" || ok "fresh plain install does not add taos-notifyd"
+has_toasts && bad "a fresh plain install added taos-toasts: $(line)" || ok "fresh plain install does not add taos-toasts"
 install --with-notifyd
 has && ok "--with-notifyd adds it" || bad "--with-notifyd did not add it: $(line)"
+has_toasts && ok "--with-notifyd adds its popups (taos-toasts)" || bad "--with-notifyd did not add taos-toasts: $(line)"
+test -x "$tmp/root/opt/taos/shell/bin/taos-toasts" && ok "taos-toasts is installed when built" || bad "taos-toasts not installed"
 install
 has && ok "a plain install after opting in keeps it" || bad "a plain install removed the person's choice: $(line)"
+has_toasts && ok "a plain install keeps taos-toasts with it" || bad "a plain install dropped taos-toasts: $(line)"
 install --without-notifyd
 has && bad "--without-notifyd left it in: $(line)" || ok "--without-notifyd removes it"
+has_toasts && bad "--without-notifyd left taos-toasts in: $(line)" || ok "--without-notifyd removes taos-toasts too"
 install
 has && bad "a plain install re-added it after --without-notifyd: $(line)" || ok "a plain install after --without-notifyd keeps it out"
 

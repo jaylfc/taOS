@@ -30,10 +30,11 @@ set(ENGINE_SOURCES
   ${TAOS_SHELL_DIR}/bar/src/dbusutil.cpp ${TAOS_SHELL_DIR}/bar/src/nmclient.cpp ${TAOS_SHELL_DIR}/bar/src/bluezclient.cpp
   ${TAOS_SHELL_DIR}/bar/src/wifimodel.cpp ${TAOS_SHELL_DIR}/bar/src/btmodel.cpp
   ${TAOS_SHELL_DIR}/bar/src/audiostate.cpp ${TAOS_SHELL_DIR}/bar/src/audio.cpp ${TAOS_SHELL_DIR}/bar/src/pulsebackend.cpp
-  ${TAOS_SHELL_DIR}/bar/src/audiobackend.h ${TAOS_SHELL_DIR}/bar/src/pulsebackend.h)
+  ${TAOS_SHELL_DIR}/bar/src/audiobackend.h ${TAOS_SHELL_DIR}/bar/src/pulsebackend.h
+  ${TAOS_SHELL_DIR}/toasts/src/toastsettings.cpp ${TAOS_SHELL_DIR}/toasts/src/toastsettings.h)
 include(${TAOS_SHELL_DIR}/plugins/core.cmake)   # the plugin registry and faces (shared with the Store's core)
 add_library(settings_engines STATIC ${ENGINE_SOURCES})
-target_include_directories(settings_engines PUBLIC ${TAOS_SHELL_DIR}/display/src ${TAOS_SHELL_DIR}/bar/src)
+target_include_directories(settings_engines PUBLIC ${TAOS_SHELL_DIR}/display/src ${TAOS_SHELL_DIR}/bar/src ${TAOS_SHELL_DIR}/toasts/src)
 target_link_libraries(settings_engines PUBLIC Qt6::Core Qt6::Gui Qt6::DBus Qt6::Network PkgConfig::PULSE taos_common taos_window_core taosplugins_core)
 set_target_properties(settings_engines PROPERTIES POSITION_INDEPENDENT_CODE ON)
 
@@ -57,7 +58,7 @@ set(SETTINGS_RES_BASE ${CMAKE_CURRENT_SOURCE_DIR}/qml)
 taos_add_native_app(
   APP_ID my.taos.settings
   DISPLAY_NAME "Settings"
-  COMMENT "System settings: appearance, displays, dock, sound, network and more"
+  COMMENT "System settings: appearance, displays, dock, notifications, sound, network and more"
   CATEGORIES Settings System
   SOURCES src/main.cpp
   LIBS settings_core Qt6::Quick Qt6::QuickControls2 Qt6::QuickShapes)

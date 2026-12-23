@@ -33,6 +33,7 @@ COMMANDS = {
     "shortcuts-help": [os.path.join(PREFIX, "bin/taos-kwin-shortcuts")],
     "display-wake": [os.path.join(PREFIX, "bin/taos-display-wake")],
     "dock-focus": ["taos-dock", "focus"],
+    "toasts-focus": ["taos-toasts", "focus"],
     "screenshot": ["spectacle", "--background", "--nonotify", "--fullscreen"],
     "screenshot-region": ["spectacle", "--background", "--nonotify", "--region"],
     "volume-up": ["taos-bar", "volume", "up"],
