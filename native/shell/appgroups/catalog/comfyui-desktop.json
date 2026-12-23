@@ -28,5 +28,6 @@
   },
   "window": {"app_id": "comfyui-desktop-2", "single": true},
   "mime_types": ["x-scheme-handler/comfy"],
+  "limits": {"memory": "none"},
   "grants": {"network": true, "gpu": true, "gpu-compute": true, "documents": true, "downloads": true}
 }

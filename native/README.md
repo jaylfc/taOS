@@ -361,13 +361,14 @@ cards chosen) and a memory limit under Advanced. Cards, names and live memory us
 the `/api/gpu/stream` `devices` frames while the page shows); stored choices from `/api/gpu/placement`. A change is
 applied with `PUT`/`DELETE /api/gpu/placement/{kind}/{id}`. Apps in this computer's app groups are listed from
 `taos-appgroups groups|list|placement get --json` and set per app with `taos-appgroups placement set <app-id>
-[--gpu auto | --gpu <pci> ...] --memory none|<n>MiB --json` (reset: `placement clear <app-id> --json`); see
+[--gpu auto | --gpu <pci> ...] --memory default|none|<n>MiB --json` (reset: `placement clear <app-id> --json`); see
 `native/shell/appgroups/README.md`. The controller names a card by uuid and the CLI takes a PCI address: they are
 matched through the `cards` list `placement get --json` returns (uuid from this computer's NVIDIA driver). The
 card list itself is the controller's, which is right only when the controller is this computer; a card this
 computer cannot hand to an app shows "Not available to apps on this computer" and is never guessed. "Any card" for
 such an app is the CLI's automatic card (the one with the most graphics memory), and its memory limit is its app
-group's (a group holds the largest limit of its apps). An app without the `gpu-compute` grant gets the memory limit
+group's (a group holds the largest limit of its apps; with no setting the page shows the app's or the group's default,
+8 GB in a new group, and only switching the limit off sends `none`). An app without the `gpu-compute` grant gets the memory limit
 only. The page asks first, says what the change does, and never restarts anything (it passes on the CLI's
 `restart_needed`). A memory limit is offered for models and apps in app groups only (the controller applies a
 model's cap; an engine's or app's is not applied yet). Graphics memory budget and Combine memory are shown but not
