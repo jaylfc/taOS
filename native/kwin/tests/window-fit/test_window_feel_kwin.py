@@ -4,12 +4,14 @@
 kwinrc, the bridge's scripts and a stand-in dock.
 
 The title bar moves a window from every row but the thin strip at the very top, which resizes it. Windows stacked by
-quick tiling get equal heights in the usable area.
+quick tiling get equal heights in the usable area. A resized edge stops at the dock's gap. With TAOS_DOCK_BIN the
+built taos-dock is used too (TAOS_DOCK_ENV: what it needs to run).
 
 Needs what test_window_fit_kwin.py needs, plus KWin's Aurorae decoration plugin.
 
     python3 native/kwin/tests/window-fit/test_window_feel_kwin.py [name...]
 """
+import json
 import os
 import shutil
 import subprocess
@@ -267,19 +269,64 @@ def t_a_window_already_behind_the_dock_is_left_there(d):
 t_a_window_already_behind_the_dock_is_left_there.dock = GAP_DOCK
 
 
-def t_the_real_dock_is_never_snapped_onto(d):
-    # Only where the shell is built: TAOS_DOCK_BIN names taos-dock. Measured with the button still down.
+def real_dock(d):
+    """Start the built taos-dock. False where the shell is not built (TAOS_DOCK_BIN unset)."""
     binary = os.environ.get("TAOS_DOCK_BIN")
     if not binary:
         print("     (no TAOS_DOCK_BIN: the real dock was not tried)")
-        return
-    d.s.spawn(["env", "QT_QPA_PLATFORM=wayland", "TAOS_DOCK_ENGINE=cli", "TAOS_DOCK_GAP=4",
-               *os.environ.get("TAOS_DOCK_ENV", "").split(), binary], "dock.log")
+        return False
+    # a SWAYSOCK left behind by an earlier sway session must not count as sway
+    run = ["env", "QT_QPA_PLATFORM=wayland", "TAOS_DOCK_ENGINE=cli", "TAOS_DOCK_GAP=4",
+           "SWAYSOCK=" + d.s.dir + "/gone.sock", *os.environ.get("TAOS_DOCK_ENV", "").split(), binary]
+    d.s.spawn(run, "dock.log")
     d.window()
     try:
         d.s.until(lambda: edges(d.get())[3] < 1190, "the real dock's reserved strip")
     except Exception:
         raise AssertionError("the real dock did not reserve a strip: %s" % d.s.read("dock.log")[-800:])
+    d.dock_command = run
+    return True
+
+
+def say(d, expression):
+    d.s.seq += 1
+    mark = "SAY%d " % d.s.seq
+    d.s.script('print("%s" + (%s));' % (mark, expression))
+    d.s.until(lambda: mark in d.s.read("kwin.log"), "the script's answer")
+    return d.s.read("kwin.log").split(mark)[1].split("\n")[0]
+
+
+DOCK_WINDOWS = ('JSON.stringify(workspace.windowList().filter(function (v) { return String(v.resourceClass)'
+                '.indexOf("dock") >= 0; }).map(function (v) { var f = v.frameGeometry; '
+                'return [f.x, f.y, f.width, f.height, v.dock]; }))')
+ACTIVE = 'workspace.activeWindow ? String(workspace.activeWindow.resourceClass) : "-"'
+
+
+def t_the_real_dock_still_takes_keys_and_clicks(d):
+    if not real_dock(d):
+        return
+    if say(d, ACTIVE) != "bar":
+        raise AssertionError("the dock took the focus when it started: %s" % say(d, ACTIVE))
+    d.s.spawn(d.dock_command + ["focus"], "dock-focus.log")
+    d.s.until(lambda: "dock" in say(d, ACTIVE), "the keyboard on the dock")
+    d.pointer.key(1, True)          # Escape: the dock lets the keyboard go
+    d.pointer.key(1, False)
+    time.sleep(0.8)
+    before = json.loads(say(d, DOCK_WINDOWS))
+    if len(before) != 1 or not before[0][4]:
+        raise AssertionError("KWin does not take the dock's surface for a dock: %s" % before)
+    x, y, width, height, _ = before[0]
+    d.pointer.click(x + width // 2, y + height // 2, right=True)
+    d.s.until(lambda: len(json.loads(say(d, DOCK_WINDOWS))) > 1, "the dock's menu after a right click")
+
+
+t_the_real_dock_still_takes_keys_and_clicks.dock = False
+
+
+def t_the_real_dock_is_never_snapped_onto(d):
+    # Only where the shell is built: TAOS_DOCK_BIN names taos-dock. Measured with the button still down.
+    if not real_dock(d):
+        return
     limit = edges(d.get())[3]
     wrong = []
     for target in (limit - 6, limit + 4, limit + 7):
@@ -366,7 +413,7 @@ TESTS = [t_stacked_tiles_are_equal_halves_of_the_usable_area, t_a_dragged_split_
          t_a_resized_bottom_edge_stops_above_the_dock, t_a_window_without_a_title_bar_stops_there_too,
          t_the_largest_window_is_the_whole_area, t_a_dock_on_the_left_keeps_its_gap_and_the_other_edges_are_free,
          t_without_a_dock_there_is_no_gap, t_a_window_already_behind_the_dock_is_left_there,
-         t_the_real_dock_is_never_snapped_onto]
+         t_the_real_dock_is_never_snapped_onto, t_the_real_dock_still_takes_keys_and_clicks]
 
 
 def main():

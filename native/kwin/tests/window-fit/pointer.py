@@ -61,10 +61,11 @@ class Pointer:
             self.key(KEY_LEFTMETA, False)
         time.sleep(0.4)
 
-    def click(self, x, y):
+    def click(self, x, y, right=False):
+        which = BTN_RIGHT if right else BTN_LEFT
         self.move(x, y)
         time.sleep(0.15)
-        self.button(True)
+        self.button(True, which)
         time.sleep(0.05)
-        self.button(False)
+        self.button(False, which)
         time.sleep(0.5)

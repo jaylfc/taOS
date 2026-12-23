@@ -2,6 +2,7 @@
 #include "dockmanager.h"
 
 #include <LayerShellQt/Window>
+#include <QFileInfo>
 #include <QGuiApplication>
 #include <QQuickItem>
 #include <QQuickView>
@@ -14,7 +15,8 @@
 // only a "dock" is left out of window snapping: under any other name a window's edge snaps onto the dock itself,
 // over the gap the dock reserves.
 static QString scope(const char *onSway) {
-    return qEnvironmentVariableIsSet("SWAYSOCK") ? QString::fromLatin1(onSway) : QStringLiteral("dock");
+    // A socket that is there, not just the variable: a finished sway session can leave it in the user's environment.
+    return QFileInfo::exists(qEnvironmentVariable("SWAYSOCK")) ? QString::fromLatin1(onSway) : QStringLiteral("dock");
 }
 
 DockManager::DockManager(DockController *c, QQmlEngine *engine, Theme *theme, QObject *parent)

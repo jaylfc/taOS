@@ -79,7 +79,8 @@ the desktop enforces it, for every app, with nothing set per app.
 - **When:** from the moment a window appears until it has settled, followed through the window's own signals (no
   timer, no polling). It has settled when you start to move or resize it, when it goes full screen, maximised or tiled,
   when the rule's own change has taken effect, when its geometry next changes and fits, or when you switch away from
-  it. After that it is yours: put it anywhere. So a window that already fits and has done none of these, and then grows
+  it. After that it is yours: move it anywhere (resizing stops at the
+  gap, see the edge rule below). So a window that already fits and has done none of these, and then grows
   past the area by itself, is fitted once.
 - **Never touched:** full screen, maximised and tiled windows, dialogs no larger than the area, popups and menus,
   panels, the dock, the desktop, notifications, the lock screen, the on-screen keyboard, X11 override-redirect windows
