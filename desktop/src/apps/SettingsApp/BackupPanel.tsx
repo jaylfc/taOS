@@ -127,7 +127,8 @@ export function BackupSection() {
             profile and the app catalog. Memories, chats, files and the saved Secrets store are not in
             the archive, and neither are agent containers. The configuration file is stored as it is,
             so it can contain provider API keys and other private keys. Keep the download somewhere
-            safe. To back up everything, stop taOS and copy its whole data folder to another drive.
+            safe. For a full backup, stop taOS and copy its whole data folder to another drive; agent containers
+            need their own backup.
           </p>
           <Button size="sm" onClick={createBackup} disabled={creating}>
             <Download size={14} className={creating ? "animate-bounce" : ""} />
