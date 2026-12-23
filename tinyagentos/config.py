@@ -5,7 +5,7 @@ import copy
 import logging
 import os as _os
 import re
-from dataclasses import dataclass, field
+from dataclasses import MISSING, dataclass, field, fields
 from pathlib import Path
 
 import yaml
@@ -188,6 +188,20 @@ class AppConfig:
             d["a2a"] = self.a2a
         if self.orb != {"catalog_url": ""}:
             d["orb"] = self.orb
+        # A field with no branch above is still written when it is not at its
+        # default, so a later AppConfig field survives save_config without a
+        # second key list. wallhaven_api_key stays env-only (never in the
+        # yaml). config_path is the file location, not config data.
+        for f in fields(self):
+            if f.name in d or f.name in {"wallhaven_api_key", "config_path"}:
+                continue
+            if f.default_factory is not MISSING:
+                default = f.default_factory()
+            else:
+                default = f.default
+            value = getattr(self, f.name)
+            if value != default:
+                d[f.name] = value
         return d
 
 # rkllama's taOS default port moved from the upstream 8080 to 7833. Installs
@@ -241,7 +255,10 @@ def _migrate_legacy_rkllama_backend_name(backends: list[dict]) -> None:
 def load_config(path: Path) -> AppConfig:
     # Wallhaven API key is env-only (never written to config.yaml).
     # Read it once before any branching so both fresh-install and
-    # existing-config paths pick it up.
+    # existing-config paths pick it up. PUT /api/config passes the same env
+    # value into app_config_from_mapping so a save does not clear it.
+    from tinyagentos.config_from_mapping import app_config_from_mapping
+
     wallhaven_api_key: str | None = _os.environ.get("WALLHAVEN_API_KEY") or None
 
     if not path.exists():
@@ -260,83 +277,15 @@ def load_config(path: Path) -> AppConfig:
         raise ValueError(f"Invalid YAML: {e}")
     if not isinstance(data, dict):
         raise ValueError("Invalid YAML: expected a mapping at top level")
-    agents = data.get("agents", [])
-    # Back-fill fields added in the worker-failure-handling update so old
-    # config files without them get sensible defaults without error.
-    for agent in agents:
-        normalize_agent(agent)
-    archive_raw = data.get("archive", {})
-    archive_cfg = DEFAULT_ARCHIVE_CONFIG.copy()
-    if isinstance(archive_raw, dict):
-        archive_cfg.update(archive_raw)
-    server = data.get("server", DEFAULT_CONFIG["server"].copy())
-    # One-time legacy pin: existing installs that predate #795 have no
-    # litellm_port in their config.  Their incus proxy devices target host
-    # port 4000, so we must pin to 4000 and persist it now.  Fresh installs
-    # (path didn't exist above) get 7834 recorded at creation.
-    _pin_applied = False
-    if "litellm_port" not in server:
-        server["litellm_port"] = _LITELLM_PORT_LEGACY
-        _pin_applied = True
-        log.info(
-            "existing install: pinning LiteLLM host port %d; "
-            "new installs use %d, see #795",
-            _LITELLM_PORT_LEGACY, _LITELLM_PORT_NEW,
-        )
-    backends = data.get("backends", [])
-    _migrate_legacy_rkllama_port(backends)
-    _migrate_legacy_rkllama_backend_name(backends)
-    cfg = AppConfig(
-        server=server,
-        backends=backends,
-        qmd=data.get("qmd", DEFAULT_CONFIG["qmd"].copy()),
-        agents=agents,
-        metrics=data.get("metrics", DEFAULT_CONFIG["metrics"].copy()),
-        wake_budget=copy.deepcopy(
-            data["wake_budget"]
-            if isinstance(data.get("wake_budget"), dict)
-            else DEFAULT_CONFIG["wake_budget"]
-        ),
-        webhooks=data.get("webhooks", []),
-        archived_agents=data.get("archived_agents", []),
-        archive=archive_cfg,
-        memory_url=data.get("memory_url", "http://localhost:7900"),
-        taosmd_dir=str(data.get("taosmd_dir", "") or ""),
-        taosmd_restart_cmd=str(data.get("taosmd_restart_cmd", "") or ""),
-        github_app_id=str(data.get("github_app_id", "") or ""),
-        lora_ingest_proxy_url=str(data.get("lora_ingest_proxy_url", "") or ""),
-        device=dict(data["device"]) if isinstance(data.get("device"), dict) else {"class": "auto"},
-        taos_agent=(
-            dict(data["taos_agent"]) if isinstance(data.get("taos_agent"), dict)
-            else {"framework": "auto"}
-        ),
-        mdns_reflector=(
-            dict(data["mdns_reflector"]) if isinstance(data.get("mdns_reflector"), dict)
-            else {"enabled": False}
-        ),
-        mdns=(
-            dict(data["mdns"]) if isinstance(data.get("mdns"), dict)
-            else {"enabled": True}
-        ),
-        a2a=dict(data["a2a"]) if isinstance(data.get("a2a"), dict) else {},
-        orb=(
-            dict(data["orb"]) if isinstance(data.get("orb"), dict)
-            else {"catalog_url": ""}
-        ),
+    cfg, pin_applied = app_config_from_mapping(
+        data,
         config_path=path,
         wallhaven_api_key=wallhaven_api_key,
     )
-    if "github_app_private_key" in data:
-        global _deprecation_warned_github_key
-        if not _deprecation_warned_github_key:
-            _deprecation_warned_github_key = True
-            log.warning(
-                "config.yaml contains github_app_private_key which is no longer "
-                "stored in config. The key will be migrated to SecretsStore on "
-                "next startup. To configure manually, add a secret named "
-                "'github-app-private-key' in the Secrets page."
-            )
-    if _pin_applied:
+    # Persist the legacy LiteLLM port pin (#795) so the next boot reads a
+    # concrete value. The mapping helper itself does not write, so a
+    # validate-only save can build a config without touching the file.
+    if pin_applied:
         save_config(cfg, path)
     return cfg
 
@@ -638,6 +587,26 @@ def auto_register_from_manifest(
     return True
 
 
+def _validate_nonnegative_int(errors: list[str], where: str, value) -> None:
+    if isinstance(value, bool) or not isinstance(value, int):
+        errors.append(f"{where} must be an integer")
+    elif value < 0:
+        errors.append(f"{where} must be >= 0")
+
+
+def _validate_nonnegative_int_mapping(
+    errors: list[str], where: str, value,
+) -> None:
+    if value is None:
+        errors.append(f"{where} must be a mapping")
+        return
+    if not isinstance(value, dict):
+        errors.append(f"{where} must be a mapping")
+        return
+    for key, val in value.items():
+        _validate_nonnegative_int(errors, f"{where}[{key!r}]", val)
+
+
 def validate_config(config: AppConfig) -> list[str]:
     errors = []
     for i, b in enumerate(config.backends):
@@ -687,4 +656,24 @@ def validate_config(config: AppConfig) -> list[str]:
                 continue
             if val < 0:
                 errors.append(f"wake_budget.{section}[{key!r}] must be >= 0")
+    cp = config.container_provisioning
+    if cp is None:
+        pass
+    elif not isinstance(cp, dict):
+        errors.append("container_provisioning must be a mapping")
+    else:
+        _validate_nonnegative_int(
+            errors, "container_provisioning.quota", cp.get("quota", 2)
+        )
+        _validate_nonnegative_int(
+            errors, "container_provisioning.threshold", cp.get("threshold", 5)
+        )
+        _validate_nonnegative_int_mapping(
+            errors, "container_provisioning.per_agent_quota",
+            cp.get("per_agent_quota", {}),
+        )
+        _validate_nonnegative_int_mapping(
+            errors, "container_provisioning.per_agent_threshold",
+            cp.get("per_agent_threshold", {}),
+        )
     return errors

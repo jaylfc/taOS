@@ -63,6 +63,8 @@ from tinyagentos.agent_image import is_prefetch_enabled as _is_prefetch_enabled
 from tinyagentos.agent_image import register_prefetch_endpoint
 from tinyagentos.agent_messages import AgentMessageStore
 from tinyagentos.app_containers import AppContainersStore
+from tinyagentos.container_record import recorder
+from tinyagentos.containers import set_creation_recorder
 from tinyagentos.app_orchestrator import AppOrchestrator
 from tinyagentos.auth import AuthManager
 from tinyagentos.auth_context import current_user, require_owner_or_admin
@@ -384,6 +386,10 @@ def create_app(data_dir: Path | None = None, catalog_dir: Path | None = None) ->
     license_acceptances_store = LicenseAcceptancesStore(data_dir / "license_acceptances.db")
     from tinyagentos.agent_model_key_store import AgentModelKeyStore
     agent_model_key_store = AgentModelKeyStore(data_dir / "agent_model_keys.db")
+    from tinyagentos.gpu_placement_store import GpuPlacementStore
+    gpu_placement_store = GpuPlacementStore(data_dir / "gpu_placement.db")
+    from tinyagentos.gpu_broker.queue_store import QueueStore
+    gpu_queue_store = QueueStore(data_dir / "gpu_queue.db")
     from tinyagentos.cluster.pairing_store import ClusterPairingStore
     cluster_pairing_store = ClusterPairingStore(data_dir / "cluster_pairing.db")
     from tinyagentos.cluster.capability_map import CapabilityMap
@@ -438,6 +444,11 @@ def create_app(data_dir: Path | None = None, catalog_dir: Path | None = None) ->
     from tinyagentos.council.role_registry import RoleRegistry
     council_role_registry = RoleRegistry(data_dir / "council.db")
     council_member_store = MemberStore(data_dir / "council.db")
+
+    # Choose lazy-proxy ports before anything copies a backend URL (knowledge
+    # ingest, the catalog). A held or out-of-range port is replaced from the
+    # safe range. Binding stays the last startup step.
+    lazy_proxies = build_lazy_proxies(config.backends, controller_port=controller_port)
 
     async def _probe_backend(backend: dict) -> dict:
         # Lazy-wrapped backends (#63) are probed at their real server URL,
@@ -573,6 +584,8 @@ def create_app(data_dir: Path | None = None, catalog_dir: Path | None = None) ->
     from tinyagentos.coding_sessions.launcher import CodingSessionLauncher
     from tinyagentos.coding_sessions.store import CodingSessionStore
     coding_session_store = CodingSessionStore(data_dir / "coding_sessions.db")
+    from tinyagentos.coding_live.store import CodingLiveStore
+    coding_live_store = CodingLiveStore(data_dir / "coding_sessions.db")
     coding_launcher = CodingSessionLauncher()
 
     from tinyagentos.container_requests_store import ContainerRequestStore
@@ -583,14 +596,15 @@ def create_app(data_dir: Path | None = None, catalog_dir: Path | None = None) ->
     desktop_settings = DesktopSettingsStore(data_dir / "desktop.db")
     from tinyagentos.taos_agent_actions import TaosAgentActionStore
     taos_agent_actions = TaosAgentActionStore(data_dir / "taos_agent_actions.db")
-    from tinyagentos.device_store import DeviceStore
-    device_store = DeviceStore(data_dir / "devices.db")
+    from tinyagentos.device_stores import LockFeedTokenStore, open_device_stores  # noqa: F401 (store-wiring gate names LockFeedTokenStore here)
+    device_stores = open_device_stores(data_dir)
+    from tinyagentos.device_removal import forget_removed_devices
     from tinyagentos.device_pair_requests_store import DevicePairRequestsStore
     device_pair_requests_store = DevicePairRequestsStore(data_dir / "device_pair_requests.db")
     from tinyagentos.push.apns import apns_sender_from_env
     apns_sender = apns_sender_from_env()
-    from tinyagentos.push.unifiedpush import NullUnifiedPushSender
-    unifiedpush_sender = NullUnifiedPushSender()
+    from tinyagentos.push.unifiedpush import unifiedpush_sender_from_env
+    unifiedpush_sender = unifiedpush_sender_from_env()
     user_memory = UserMemoryStore(data_dir / "user_memory.db")
     user_memory.set_owner_lookup(lambda: (auth_manager.get_primary_user() or {}).get("id"))
     user_personas = UserPersonaStore(data_dir / "user_personas.db")
@@ -808,7 +822,7 @@ def create_app(data_dir: Path | None = None, catalog_dir: Path | None = None) ->
             logger.error("memory shelf grant backfill failed (%s)", type(exc).__name__)
         await _store_registry.init_all([
             user_shares_store, sharing_grants_store, auth_broker_store,
-            app_grants_store, license_acceptances_store,
+            app_grants_store, license_acceptances_store, gpu_placement_store, gpu_queue_store,
             agent_model_key_store, cluster_pairing_store,
             worker_registry_store, capability_map_store, metrics_store,
             notif_store, notif_push_store, secrets_store, sso_store,
@@ -831,23 +845,10 @@ def create_app(data_dir: Path | None = None, catalog_dir: Path | None = None) ->
             app.state.device_link = None
         await qmd_client.init()
         # The harness decision ran at create_app time, before the Secrets
-        # store was readable; claude_code needs its token secret, so re-decide
-        # now when that is the preferred harness. Hermes needs its key secret
-        # and a reachable API server, so re-decide when that is the preference.
-        _fw_decision = getattr(app.state, "taos_agent_framework_decision", None)
-        if _fw_decision is not None and _fw_decision.preference == "claude_code":
-            from tinyagentos.claude_code_runtime import claude_code_token_present
-            from tinyagentos.taos_agent_runtime import refresh_framework_decision
-            refresh_framework_decision(
-                app.state, claude_code_token_present=await claude_code_token_present(app.state))
-        if _fw_decision is not None and _fw_decision.preference == "hermes":
-            from tinyagentos.hermes_runtime import hermes_api_up, hermes_key_present
-            from tinyagentos.taos_agent_runtime import refresh_framework_decision
-            refresh_framework_decision(
-                app.state,
-                hermes_api_up=await hermes_api_up(app.state),
-                hermes_key_present=await hermes_key_present(app.state),
-            )
+        # store was readable: re-decide now for the harnesses that need a
+        # secret (claude_code, hermes, kilo, grok-build).
+        from tinyagentos.taos_agent_runtime import redecide_after_secrets_open
+        await redecide_after_secrets_open(app.state)
         # -------------------------------------------------------------------
         # Migrate legacy github_app_private_key from config.yaml → SecretsStore.
         # The key was previously stored as plaintext in config and re-serialized
@@ -897,8 +898,8 @@ def create_app(data_dir: Path | None = None, catalog_dir: Path | None = None) ->
             doc_review_store, project_notes_store, project_lists_store,
             project_list_entries_store, decision_store,
             execution_policy_store, shared_docs_store, todo_store,
-            coding_session_store, container_request_store, canvas_store,
-            desktop_settings, taos_agent_actions, device_store,
+            coding_session_store, coding_live_store, container_request_store, canvas_store,
+            desktop_settings, taos_agent_actions, device_stores.device, device_stores.lock_feed,
             device_pair_requests_store, user_memory, installed_apps,
             feedback_store, client_log_store, userspace_apps,
             userspace_data, office_docs, web_sites, song_store, lora_store,
@@ -906,7 +907,9 @@ def create_app(data_dir: Path | None = None, catalog_dir: Path | None = None) ->
             install_registry_store, app_containers_store, store_submissions,
             skills, themes, knowledge_store, mcp_store,
         ])
+        set_creation_recorder(recorder(app_containers_store, cluster_pairing_store, app.state))
         await guest_outbox.prune()
+        await forget_removed_devices(device_stores.device, device_pair_requests_store)
         app.state.mail_store = mail_store
         app.state.todo_store = todo_store
         app.state.coding_launcher = coding_launcher
@@ -1119,6 +1122,8 @@ def create_app(data_dir: Path | None = None, catalog_dir: Path | None = None) ->
                 await _asyncio.sleep(300)
 
         _create_supervised_task(_ephemeral_sweep_loop(app), app.state._background_tasks)
+        from tinyagentos.request_sweep import request_sweep_loop
+        _create_supervised_task(request_sweep_loop(app), app.state._background_tasks)
 
         async def _browser_reap_loop(app: FastAPI) -> None:
             import asyncio as _asyncio
@@ -1374,6 +1379,8 @@ def create_app(data_dir: Path | None = None, catalog_dir: Path | None = None) ->
                 )
                 if _b_conf.get("auto_manage") and _entry.status != "ok":
                     backend_catalog.set_lifecycle_state(_entry.name, "stopped")
+
+        app.state.lazy_backend_proxies = lazy_proxies
 
         # Start the live backend catalog — everything that asks "what's
         # available?" reads from this rather than the filesystem.
@@ -1891,47 +1898,24 @@ def create_app(data_dir: Path | None = None, catalog_dir: Path | None = None) ->
         _create_supervised_task(run_qmd_service_check(app.state), app.state._background_tasks)
 
         app.state._startup_complete = True
-        # Repair the installed graceful-stop script and drop-in on start-up:
-        # a machine that updated onto this code before the in-app refresh
-        # existed is repaired before its next update. It only writes files and
-        # reloads systemd, never restarts anything. A problem is logged and
-        # raised as a notification, not hidden.
-        from tinyagentos.routes.settings import _refresh_stop_artifacts_for_update
+        # Repair the installed stop script when this process can write it.
+        # A service user cannot write /usr/local/bin or /etc; that case logs
+        # once and names the install step that owns the write.
+        from tinyagentos.startup_graceful_stop import refresh_installed_stop_files
 
-        _stop_refresh = await _refresh_stop_artifacts_for_update(PROJECT_DIR)
-        app.state.graceful_stop_refresh = _stop_refresh.as_dict()
-        if _stop_refresh.problems:
-            logger.warning(
-                "startup graceful-stop refresh: %s", " | ".join(_stop_refresh.problems)
-            )
-            _notifs = getattr(app.state, "notifications", None)
-            if _notifs is not None:
-                await _notifs.add(
-                    title="Could not refresh the graceful-stop files",
-                    message=" | ".join(_stop_refresh.problems),
-                    level="warning",
-                    source="system.lifecycle",
-                )
+        app.state.graceful_stop_refresh = await refresh_installed_stop_files(
+            PROJECT_DIR,
+            notifications=getattr(app.state, "notifications", None),
+        )
         logger.info("startup complete — accepting requests")
 
         # Desktop single sign-on socket. Never fatal. The cluster-SSO remote
         # issuer is wired inside the helper (file-size ratchet, tsk-fmz7xa).
         _sso = await start_desktop_sso_socket(app, auth_manager)
 
-        # Lazy lifecycle wrappers (#63) — one LazyBackendProxy per backend
-        # entry that opts in with a `lazy` block. Starting a proxy only
-        # binds its public port; the real backend subprocess starts on the
-        # first inbound connection and stops after the entry's keep-alive
-        # TTL. This runs as the LAST startup step, immediately before the
-        # yield: a startup that fails or is cancelled earlier can then
-        # never strand a bound proxy listener (the shutdown stop below
-        # only runs once the yield is reached). app.state is populated
-        # before the start await so the shutdown path always sees the
-        # proxies, and start_lazy_proxies never raises (a failed bind is
-        # logged).
-        lazy_proxies = build_lazy_proxies(config.backends)
-        app.state.lazy_backend_proxies = lazy_proxies
-        await start_lazy_proxies(lazy_proxies)
+        # Bind lazy proxies last. Ports were chosen earlier so callers
+        # already use them. start_lazy_proxies never raises.
+        await start_lazy_proxies(getattr(app.state, "lazy_backend_proxies", {}))
 
         yield
         if _sso is not None:
@@ -2046,11 +2030,12 @@ def create_app(data_dir: Path | None = None, catalog_dir: Path | None = None) ->
         await contacts_store.close()
         await coding_workspaces_store.close()
         await install_registry_store.close()
+        set_creation_recorder(None)
         await app_containers_store.close()
         await user_memory.close()
         await desktop_settings.close()
         await taos_agent_actions.close()
-        await device_store.close()
+        await device_stores.close()
         await device_pair_requests_store.close()
         # Close the APNs sender's httpx client (self-created by HttpApnsSender);
         # guarded so the Null sender or a missing attribute is a no-op.
@@ -2122,6 +2107,8 @@ def create_app(data_dir: Path | None = None, catalog_dir: Path | None = None) ->
         await x_watch_store.close()
         await app_grants_store.close()
         await license_acceptances_store.close()
+        await gpu_placement_store.close()
+        await gpu_queue_store.close()
         await agent_model_key_store.close()
         await auth_requests_store.close()
         await password_reset_store.close()
@@ -2268,7 +2255,6 @@ def create_app(data_dir: Path | None = None, catalog_dir: Path | None = None) ->
     # read(cap + 1) is too late to stop the spooling.
     from tinyagentos.middleware.upload_body_limit import UploadBodyLimitMiddleware
     app.add_middleware(UploadBodyLimitMiddleware)
-    from tinyagentos.middleware.drain import wire_drain; wire_drain(app)
     # _background_tasks collects all fire-and-forget asyncio.Task handles so
     # they can be cancelled on shutdown and exceptions can be logged.
     # _startup_complete is NOT set here — the lifespan arms the guard (False)
@@ -2359,6 +2345,7 @@ def create_app(data_dir: Path | None = None, catalog_dir: Path | None = None) ->
     app.state.shared_docs_store = shared_docs_store
     app.state.todo_store = todo_store
     app.state.coding_session_store = coding_session_store
+    app.state.coding_live_store = coding_live_store
     app.state.container_request_store = container_request_store
     from tinyagentos.containers.provisioning_policy import PolicyConfig, ProvisioningPolicy
     app.state.provisioning_policy = ProvisioningPolicy(
@@ -2385,7 +2372,7 @@ def create_app(data_dir: Path | None = None, catalog_dir: Path | None = None) ->
     # from before a switch back to opencode is revoked here.
     from tinyagentos.taos_agent_runtime import startup_framework_reconcile
     startup_framework_reconcile(app.state)
-    app.state.device_store = device_store
+    device_stores.attach_to(app)
     app.state.device_pair_requests = device_pair_requests_store
     app.state.apns_sender = apns_sender
     app.state.unifiedpush_sender = unifiedpush_sender
@@ -2447,7 +2434,11 @@ def create_app(data_dir: Path | None = None, catalog_dir: Path | None = None) ->
     app.state.x_watch_store = x_watch_store
     app.state.app_grants = app_grants_store
     app.state.license_acceptances = license_acceptances_store
+    app.state.gpu_placement_store = gpu_placement_store
+    app.state.gpu_queue_store = gpu_queue_store
     app.state.cluster_pairing = cluster_pairing_store
+    from tinyagentos.cluster.worker_link import install_registry
+    app.state.worker_links = install_registry(config.server)
     app.state.ble_pairing = ble_pairing_manager
     app.state.capability_map = capability_map_store
     app.state.council_roles = council_role_registry

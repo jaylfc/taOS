@@ -30,6 +30,46 @@ def _err(code: str, msg: str, status: int) -> JSONResponse:
     return JSONResponse({"error": msg, "code": code}, status_code=status)
 
 
+_NOT_PAIRED = "Worker not paired. Run the worker installer to pair this device with the controller."
+TIMESTAMP_WINDOW_S = 300
+
+
+def verify_worker_hmac_headers(
+    name: str,
+    ts: str,
+    sig: str,
+    method: str,
+    path: str,
+    body_hash: str,
+    key: bytes | None,
+    *,
+    now: float | None = None,
+) -> tuple[str, str] | None:
+    """Pure check of a worker's HMAC headers; None when valid.
+
+    Otherwise returns ``(code, message)``: ``worker_not_paired`` (a header or
+    the key is missing), ``stale_timestamp`` (unparseable or outside the
+    300 s window) or ``bad_signature``. It reads no request, so the worker
+    link's websocket upgrade (which has no body) shares it with
+    :func:`require_worker_hmac`.
+    """
+    if not name or not ts or not sig:
+        return "worker_not_paired", _NOT_PAIRED
+    try:
+        ts_int = int(ts)
+    except ValueError:
+        return "stale_timestamp", "Invalid timestamp"
+    if abs((time.time() if now is None else now) - ts_int) > TIMESTAMP_WINDOW_S:
+        return "stale_timestamp", "Timestamp too far from server time"
+    if key is None:
+        return "worker_not_paired", _NOT_PAIRED
+    message = f"{ts}.{method.upper()}.{path}.{body_hash}".encode()
+    expected = hmac.new(key, message, hashlib.sha256).hexdigest()
+    if not hmac.compare_digest(expected, sig):
+        return "bad_signature", "Signature verification failed"
+    return None
+
+
 async def require_worker_hmac(request: Request) -> None:
     """FastAPI dependency — 401/403 on any auth failure, else None.
 
@@ -39,58 +79,25 @@ async def require_worker_hmac(request: Request) -> None:
     timestamp_str = request.headers.get("x-taos-timestamp", "").strip()
     signature = request.headers.get("x-taos-signature", "").strip()
 
-    if not worker_name or not timestamp_str or not signature:
-        raise _HMACError(
-            _err(
-                "worker_not_paired",
-                "Worker not paired. Run the worker installer to pair this device with the controller.",
-                401,
-            )
-        )
+    # Header and timestamp failures answer before any key lookup.
+    early = verify_worker_hmac_headers(worker_name, timestamp_str, signature, "", "", "", b"")
+    if early is not None and early[0] != "bad_signature":
+        raise _HMACError(_err(early[0], early[1], 401))
 
-    # Timestamp skew check
-    try:
-        ts = int(timestamp_str)
-    except ValueError:
-        raise _HMACError(
-            _err("stale_timestamp", "Invalid timestamp", 401)
-        )
-    if abs(time.time() - ts) > 300:
-        raise _HMACError(
-            _err("stale_timestamp", "Timestamp too far from server time", 401)
-        )
-
-    # Look up signing key
     pairing_store = getattr(request.app.state, "cluster_pairing", None)
-    if pairing_store is None:
-        raise _HMACError(
-            _err(
-                "worker_not_paired",
-                "Worker not paired. Run the worker installer to pair this device with the controller.",
-                401,
-            )
-        )
-    signing_key = await pairing_store.get_signing_key(worker_name)
+    signing_key = None
+    if pairing_store is not None:
+        signing_key = await pairing_store.get_signing_key(worker_name)
     if signing_key is None:
-        raise _HMACError(
-            _err(
-                "worker_not_paired",
-                "Worker not paired. Run the worker installer to pair this device with the controller.",
-                401,
-            )
-        )
+        raise _HMACError(_err("worker_not_paired", _NOT_PAIRED, 401))
 
-    # Verify signature
     raw_body = await request.body()
-    body_hash = hashlib.sha256(raw_body).hexdigest()
-    method = request.method.upper()
-    path = request.url.path
-    message = f"{timestamp_str}.{method}.{path}.{body_hash}".encode()
-    expected = hmac.new(signing_key, message, hashlib.sha256).hexdigest()
-    if not hmac.compare_digest(expected, signature):
-        raise _HMACError(
-            _err("bad_signature", "Signature verification failed", 401)
-        )
+    failure = verify_worker_hmac_headers(
+        worker_name, timestamp_str, signature, request.method, request.url.path,
+        hashlib.sha256(raw_body).hexdigest(), signing_key,
+    )
+    if failure is not None:
+        raise _HMACError(_err(failure[0], failure[1], 401))
 
     # Store for route-level body/header name cross-check
     request.state.hmac_worker_name = worker_name

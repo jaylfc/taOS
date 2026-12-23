@@ -14,3 +14,8 @@
 
 - Any message's overflow menu has **Fork conversation**: it copies the thread up to that message into a new, independent conversation (copy semantics). The fork starts as a copy; later messages in either conversation never touch the other.
 - The forked conversation records a source link (`forked_from`) back to the original.
+
+## Chat: compare and actions
+
+- **Compare agents** (toolbar): one prompt to 2-4 agents side by side, not saved.
+- DM header: **Open terminal**, and **Open desktop** if the agent has one.

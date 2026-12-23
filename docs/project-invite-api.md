@@ -8,8 +8,10 @@
 
 Body: `{invite_id, pin, harness, label?}`
 
+Minting, listing and revoking invites (`/api/projects/{project_id}/invites...`) need a signed-in person's session; an agent token cannot create invites.
+
 - Verifies PIN (wrong/expired/attempt-capped → 403; already redeemed / revoked → 409)
-- Derives agent handle `{project_slug}-{harness}[-{label}]`, de-duped against active registry agents
+- Derives agent handle `{project_slug}-{harness}[-{label}]`, de-duped against active registry agents. A project slug that is or starts with a reserved prefix (`taos-`, `user-`, `human-`, `admin-`) has it stripped first, so the handle never resolves to a reserved prefix (project `taos` + harness `agy` + label `dev` gives `agy-dev`)
 - Auto-approves via `approve_request_record` (decided_by = invite's creator); or leaves the request pending (manual)
 - Returns connection bundle + `{request_id, agent_handle, poll_path}`
 - `project_tasks` is force-included so a successful redeem yields a project member

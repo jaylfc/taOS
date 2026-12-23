@@ -49,6 +49,7 @@ from pathlib import Path
 from urllib.parse import urlparse
 
 from tinyagentos.lazy_backend_proxy import LazyBackendProxy
+from tinyagentos.lazy_proxy_port import allocate_lazy_proxy_port, url_with_port
 
 logger = logging.getLogger(__name__)
 
@@ -70,14 +71,31 @@ def _host_of(url: str) -> str:
     return urlparse(url).hostname or "127.0.0.1"
 
 
-def build_lazy_proxies(backends: list[dict]) -> dict[str, LazyBackendProxy]:
+def build_lazy_proxies(
+    backends: list[dict],
+    *,
+    controller_port: int | None = None,
+) -> dict[str, LazyBackendProxy]:
     """Construct (but do not start) a proxy per opted-in backend entry.
 
     Malformed entries are logged and skipped — one bad lazy block must
     never take down app startup (same posture as auto-register).
     """
     proxies: dict[str, LazyBackendProxy] = {}
+    taken: set[int] = set()
+    # What each enabled entry needs for itself: its public URL port and, when
+    # lazy, the private port of the real server. Read before any URL moves.
+    claims: list[tuple[int | None, int | None]] = []
     for backend in backends:
+        public = private = None
+        if backend.get("enabled", True):
+            public = _port_of(str(backend.get("url") or ""))
+            lazy = backend.get("lazy")
+            if isinstance(lazy, dict):
+                private = _port_of(str(lazy.get("backend_url") or ""))
+        claims.append((public, private))
+
+    for index, backend in enumerate(backends):
         if not backend.get("enabled", True):
             continue
         lazy = backend.get("lazy")
@@ -87,8 +105,20 @@ def build_lazy_proxies(backends: list[dict]) -> dict[str, LazyBackendProxy]:
         if not name:
             logger.warning("lazy wiring: skipping lazy block on a nameless backend entry")
             continue
-        proxy = _build_one(name, backend, lazy)
+        # Never a port another entry, another proxy or the controller needs.
+        # By position, not value: two entries may claim the same port.
+        avoid = set(taken)
+        for other, ports in enumerate(claims):
+            if other != index:
+                avoid.update(p for p in ports if p is not None)
+        own_private = claims[index][1]
+        if own_private is not None:
+            avoid.add(own_private)
+        if controller_port is not None:
+            avoid.add(int(controller_port))
+        proxy = _build_one(name, backend, lazy, avoid)
         if proxy is not None:
+            taken.add(proxy._proxy_port)
             proxies[name] = proxy
     return proxies
 
@@ -140,13 +170,26 @@ def _parse_lazy_entry(backend: dict, lazy: dict) -> tuple[dict | None, str | Non
     }, None
 
 
-def _build_one(name: str, backend: dict, lazy: dict) -> LazyBackendProxy | None:
+def _build_one(
+    name: str,
+    backend: dict,
+    lazy: dict,
+    avoid: set[int],
+) -> LazyBackendProxy | None:
     fields, reason = _parse_lazy_entry(backend, lazy)
     if fields is None:
         logger.warning("lazy wiring: %s skipped — %s", name, reason)
         return None
+    # The manifest port is a preference. Bind a free port in the safe range
+    # and point the backend entry at it so callers do not keep using a
+    # hardcoded low port such as whisper's 9000.
+    port = allocate_lazy_proxy_port(name, fields["proxy_port"], avoid=avoid)
+    if port is None:
+        return None
+    if port != fields["proxy_port"]:
+        backend["url"] = url_with_port(fields["public_url"], port)
     return LazyBackendProxy(
-        proxy_port=fields["proxy_port"],
+        proxy_port=port,
         backend_host=_host_of(fields["backend_url"]),
         backend_port=fields["backend_port"],
         start_cmd=_expand_project_dir(fields["start_cmd"]),

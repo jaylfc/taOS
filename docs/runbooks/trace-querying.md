@@ -146,7 +146,7 @@ Every event is a flat dict with these fields:
 | `duration_ms`  | int?    | Wall time in milliseconds |
 | `tokens_in`    | int?    | Prompt tokens |
 | `tokens_out`   | int?    | Completion tokens |
-| `cost_usd`     | float?  | Cost in USD (from LiteLLM `response_cost`) |
+| `cost_usd`     | float?  | Cost in USD (priced by the in-process LLM gateway) |
 | `error`        | string? | Error message if this event represents a failure |
 | `payload`      | dict    | Kind-specific fields (see below) |
 

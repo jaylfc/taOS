@@ -33,7 +33,7 @@ VALID_TARGETS = {
 }
 
 _RAM_BUCKETS_GB = frozenset({2, 4, 6, 8, 12, 16, 24, 32, 64, 128})
-_KNOWN_METHODS = {"docker", "pip", "script", "lxc", "ollama", "rkllama", "download", "huggingface"}
+_KNOWN_METHODS = {"docker", "pip", "script", "lxc", "ollama", "rkllama", "download", "huggingface", "npm", "remote"}
 
 
 def _load(path: Path) -> dict | None:

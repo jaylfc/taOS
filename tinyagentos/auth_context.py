@@ -90,18 +90,25 @@ def is_cross_site_post(request: Request) -> bool:
     not the host the request was sent to. Requests with neither header (curl,
     scripts, the kiosk) are not judged here.
 
+    ``Origin: null`` is normally refused, but a same-origin form POST carries
+    it when the page's referrer policy (or a browser privacy setting) is
+    no-referrer. ``Sec-Fetch-Site: same-origin`` is a forbidden header the
+    browser sets itself, so it safely distinguishes that case from a
+    sandboxed cross-site form (which sends ``cross-site`` or no signal).
+
     Behind a front proxy that rewrites ``Host``, the browser's Origin names the
     public host, which the proxy passes in ``X-Forwarded-Host``. That header is
     honoured only when its value is one of :func:`trusted_forwarded_hosts`.
     """
-    if request.headers.get("sec-fetch-site", "").lower() == "cross-site":
+    sec_fetch_site = request.headers.get("sec-fetch-site", "").lower()
+    if sec_fetch_site == "cross-site":
         return True
     origin = request.headers.get("origin")
     if origin:
         from urllib.parse import urlparse
 
         if origin == "null":
-            return True
+            return sec_fetch_site != "same-origin"
         origin_host = urlparse(origin).netloc.lower()
         if origin_host == request.headers.get("host", "").lower():
             return False

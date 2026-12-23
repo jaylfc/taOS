@@ -21,10 +21,22 @@ from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field, model_validator
 
 from tinyagentos.auth_context import CurrentUser
+from tinyagentos.project_create_guard import (
+    closed_project_create_reason,
+    closed_project_create_response,
+)
 from tinyagentos.decisions.decision_store import DECISION_TYPES, PRIORITIES
+from tinyagentos import decision_events as _decision_events
+from tinyagentos.agent_request_locks import approve_lock
 from tinyagentos.device_auth import current_user_or_device
+from tinyagentos.device_pairing_qr import pairing_approval_refusal, publish as publish_pairing
+from tinyagentos.device_decisions import REFUSAL as EMBEDDED_REFUSAL, embedded_may_answer, PairIdForSignedInOnly
 from tinyagentos.events.bus import SystemEvent
 from tinyagentos.notification_labels import actor_label
+from tinyagentos.device_scopes import default_scopes
+from tinyagentos.routes.device_rights import pairing_extras
+from tinyagentos.routes.coding_collector_requests import apply_collector_answer
+from tinyagentos.device_removal import device_paired
 
 logger = logging.getLogger(__name__)
 
@@ -40,7 +52,7 @@ async def _bind_request(request: Request) -> None:
     _CURRENT_REQUEST.set(request)
 
 
-router = APIRouter(dependencies=[Depends(_bind_request)])
+router = APIRouter(dependencies=[Depends(_bind_request)], route_class=PairIdForSignedInOnly)
 
 # Answer-routing: when a decision is answered, post the answer back to the
 # asking agent on the A2A bus so off-session agents (taOSmd-dev, owl lanes,
@@ -55,8 +67,10 @@ _ANSWER_THREAD = "decisions"
 # place prevents drift between the two call sites and the applier functions.
 #: Kinds answered only from a signed-in owner or admin session, never a token
 #: and never a paired device key.
-SESSION_ONLY_KINDS = ("memory_store_convert",)
-GATE_DECISION_KINDS = ("execution_gate", "delegation_gate", "app_grant", "collab_delegation_gate", "shell_command", "memory_store_convert")
+SESSION_ONLY_KINDS = ("memory_store_convert", "node_signin_link", "collector_request")
+#: Kinds that only their addressee may answer: another admin gets "not found".
+OWNER_ONLY_KINDS = ("node_signin_link", "collector_request")
+GATE_DECISION_KINDS = ("execution_gate", "delegation_gate", "app_grant", "collab_delegation_gate", "shell_command", "memory_store_convert", "node_signin_link", "collector_request")
 
 # Server-stamped provenance marker for gate decisions (tsk-mul5pa).  The
 # public create path strips this key so an API caller can never self-stamp a
@@ -80,6 +94,7 @@ SERVER_OWNED_KINDS = (
     "project_create",
     "collab_delegation_gate",
     "memory_store_convert",
+    "collector_request",
 )
 
 
@@ -192,40 +207,14 @@ async def _route_note_to_agent(decision: dict, note_text: str, source: str) -> N
     )
 
 
-async def _close_decision_notification(request: Request, decision: dict) -> None:
-    """On answer or withdrawal, archive the Decision's notification (found by
-    its Decision reference) and tell the owner's live channel so the bell, feed
-    and bar dot drop it at once. Idempotent and best-effort.
+async def _close_decision_notification(request: Request, decision: dict) -> bool:
+    """Compatibility wrapper; implementation lives in tinyagentos.decision_events."""
+    return await _decision_events._close_decision_notification(request, decision)
 
-    NOT withdrawn here: a web push already delivered to a device and a desktop
-    toast already on screen. Neither has a server-to-device recall path today
-    (the push payload carries a collapse tag, the service worker has no close
-    handler)."""
-    notifs = getattr(request.app.state, "notifications", None)
-    if notifs is None:
-        return
-    try:
-        hit = await notifs.archive_by_data_ref("decisions", "decision_id", decision.get("id"))
-    except Exception:
-        logger.warning("could not archive notification for decision %s", decision.get("id"), exc_info=True)
-        return
-    bus = getattr(request.app.state, "event_bus", None)
-    if bus is None or not hit:
-        return
-    for uid in sorted({h["user_id"] for h in hit if h.get("user_id")}):
-        try:
-            await bus.publish_to(f"user:{uid}", SystemEvent(
-                kind="notification.archived",
-                source="decisions",
-                targets=["user"],
-                payload={
-                    "decision_id": decision.get("id"),
-                    "source": "decisions",
-                    "ids": [h["id"] for h in hit if h.get("user_id") == uid],
-                },
-            ))
-        except Exception:
-            logger.warning("notification.archived broadcast failed for %s", decision.get("id"), exc_info=True)
+
+async def _publish_answer_event(request: Request, decision: dict) -> None:
+    """Compatibility wrapper; implementation lives in tinyagentos.decision_events."""
+    await _decision_events._publish_answer_event(request, decision)
 
 
 async def _keep_later_answer_as_note(
@@ -248,43 +237,6 @@ async def _keep_later_answer_as_note(
         if value != stored:
             await _route_note_to_agent(updated, text, source)
     return updated
-
-
-async def _publish_answer_event(request: Request, decision: dict) -> None:
-    """Best-effort: push a ``decision.answered`` event to SSE clients so every open
-    surface (the chat thread that rendered the block, plus the Decisions app)
-    updates live without a refresh.
-
-    Published to the owner's ``user:<id>`` channel, NOT broadcast: the payload is
-    the full decision record and the list/get routes scope decisions per user, so
-    a broadcast would hand every connected user (and, via the replay buffer,
-    every late connector) other users' decision content. An ownerless decision
-    is skipped -- live update is best-effort and the apps refetch on focus.
-    It never runs consent side effects and never breaks the answer if the
-    emitter is absent (e.g. on hosts where the event bus has not been started)
-    or fails.
-    """
-    bus = getattr(request.app.state, "event_bus", None)
-    if bus is None:
-        return
-    payload = dict(decision) if isinstance(decision, dict) else {"id": decision.get("id")}
-    payload["decision_id"] = payload.get("id")
-    owner = str(payload.get("user_id") or "").strip()
-    if not owner:
-        return
-    try:
-        await bus.publish_to(f"user:{owner}", SystemEvent(
-            kind="decision.answered",
-            source="decisions",
-            targets=["user"],
-            payload=payload,
-        ))
-    except Exception:
-        logger.warning(
-            "decision.answered SSE broadcast failed for %s",
-            decision.get("id"),
-            exc_info=True,
-        )
 
 
 async def _publish_note_event(request: Request, decision: dict) -> None:
@@ -850,12 +802,13 @@ async def _fanout_decision_state(
     state: str,
     *,
     exclude_peer_did: str | None = None,
-) -> None:
-    """Best-effort: clear mirrored decision cards across all opted-in peers."""
+) -> bool:
+    """Best-effort: clear mirrored decision cards across all opted-in peers.
+    False when the update could not be queued."""
     dl = getattr(request.app.state, "device_link", None)
     dec_id = decision.get("id")
     if dl is None or not dec_id:
-        return
+        return True
     try:
         await dl.enqueue_state_sync(
             origin_did=dl.device_id,
@@ -866,6 +819,8 @@ async def _fanout_decision_state(
         )
     except Exception:
         logger.warning("device_link: decision state fan-out failed for %s", dec_id, exc_info=True)
+        return False
+    return True
 
 
 async def _finalize_answered_decision(
@@ -888,6 +843,7 @@ async def _finalize_answered_decision(
     routed_collab = await _apply_collab_delegation_grant(request, updated, stored_value)
     routed_shell = await _apply_shell_command_grant(request, updated, stored_value)
     routed_memory_store = await _apply_memory_store_convert_grant(request, updated, stored_value)
+    routed_collector = await apply_collector_answer(request, updated, stored_value)
     if answering_did:
         meta = updated.get("metadata") or {}
         kind = meta.get("kind") if isinstance(meta, dict) else None
@@ -910,7 +866,7 @@ async def _finalize_answered_decision(
             except Exception:
                 logger.warning("governance audit failed for device-link gate answer %s", updated.get("id"), exc_info=True)
     if not (
-        routed_app
+        routed_app or routed_collector
         or routed_exec
         or routed_deleg
         or routed_pair
@@ -967,6 +923,9 @@ async def apply_device_link_decision_answer(
                 {"error": "already_answered", "detail": "decision is already answered or not pending"},
                 "already_answered",
             )
+        _closed = await closed_project_create_reason(request, existing)
+        if _closed is not None:
+            return 409, {"error": "linked_request_closed", "detail": _closed[1]}, "linked_request_closed"
         try:
             stored_value, err = _validate_and_normalize_answer(
                 existing, answer, other_value, strict_approve_deny=True
@@ -975,6 +934,8 @@ async def apply_device_link_decision_answer(
             stored_value, err = None, "invalid answer value shape"
         if err is not None:
             return 400, {"error": "invalid_answer", "detail": err}, "invalid_answer"
+        if _why := await pairing_approval_refusal(request.app.state, existing, stored_value):
+            return 409, {"error": "scan_required", "detail": _why}, "scan_required"
 
         updated = await store.answer(
             decision_id,
@@ -1016,15 +977,19 @@ async def answer_decision(
     """
     store = request.app.state.decision_store
     existing = await store.get(decision_id)
-    # Authorization check: humans can answer decisions they own or admins; agents are
-    # covered by the _AGENT_TOKEN_PATHS allowlist so they never reach this route.
-    if existing is None or (not user.is_admin and existing["user_id"] != user.user_id):
+    # Authorization check: humans can answer decisions they own or admins (OWNER_ONLY_KINDS only their addressee);
+    # agents are covered by the _AGENT_TOKEN_PATHS allowlist so they never reach this route.
+    if existing is None or ((not user.is_admin or (existing.get("metadata") or {}).get("kind") in OWNER_ONLY_KINDS) and existing["user_id"] != user.user_id):
         return JSONResponse({"error": "not found"}, status_code=404)
 
-    # A memory store conversion is the owner's explicit act: only a signed-in
+    device = getattr(request.state, "_device", None)
+    if device and device["platform"] == "embedded" and not embedded_may_answer(existing):
+        return JSONResponse({"error": EMBEDDED_REFUSAL}, status_code=403)
+
+    # A session-only card (memory store conversion, node sign-in link): only a signed-in
     # owner or admin session may answer its card, never a token (the local
     # token, an agent or service token, a device) that could also have asked.
-    if (existing.get("metadata") or {}).get("kind") == "memory_store_convert" and not (
+    if (existing.get("metadata") or {}).get("kind") in SESSION_ONLY_KINDS and not (
         getattr(request.state, "via", None) == "session" and getattr(request.state, "is_admin", False)
     ):
         return JSONResponse(
@@ -1045,6 +1010,11 @@ async def answer_decision(
                 status_code=409,
             )
 
+    if existing.get("status") == "pending" and (
+        _closed := await closed_project_create_reason(request, existing)
+    ):
+        return closed_project_create_response(_closed)
+
     stored_value, err = _validate_and_normalize_answer(existing, body.value, body.other_value)
     if err is not None:
         return JSONResponse({"error": err}, status_code=400)
@@ -1059,8 +1029,10 @@ async def answer_decision(
             {"error": "source must not be mirrored_from_chat on this endpoint"},
             status_code=400,
         )
+    if _why := await pairing_approval_refusal(request.app.state, existing, stored_value):
+        return JSONResponse({"error": _why}, status_code=409)
     source = "in_app"
-    answered_by = body.answered_by or user.user_id or "user"
+    answered_by = (None if (existing.get("metadata") or {}).get("kind") in SESSION_ONLY_KINDS else body.answered_by) or user.user_id or "user"
     updated = await store.answer(
         decision_id, stored_value, answered_by, source=source,
         other_value=body.other_value, note=body.note,
@@ -1379,17 +1351,23 @@ async def _apply_device_pairing_grant(request: Request, decision: dict, value) -
     decided_by = decision.get("user_id") or "user"
     try:
         record = await store.get(pair_request_id)
-        if record is None:
+        if record is None or record["status"] != "pending":
             return True
         if value != "approve":
-            await store.set_decision(pair_request_id, "denied", decided_by=decided_by)
+            await store.set_decision(
+                pair_request_id, "denied", decided_by=decided_by,
+                closed=getattr(request.state, "pair_closed", False))
+            await publish_pairing(request.app.state, record, "ended")
             return True
         from tinyagentos.device_pair_requests_store import _live_status
         if _live_status(record) == "expired":
             # F6: an approval of an already-expired request persists the expiry
             # instead of minting.
             await store.set_decision(pair_request_id, "expired", decided_by=decided_by)
+            await publish_pairing(request.app.state, record, "ended")
             return True
+        if record["platform"] == "embedded" and not record["scanned_ts"]:
+            return True  # refused before the answer was recorded; never mint
         device_store = getattr(request.app.state, "device_store", None)
         if device_store is None:
             logger.warning(
@@ -1403,6 +1381,8 @@ async def _apply_device_pairing_grant(request: Request, decision: dict, value) -
             user_id=decided_by,
             platform=record.get("platform") or "",
             display_name=record.get("display_name") or "",
+            scopes=default_scopes(record.get("platform") or "")
+            | await pairing_extras(request, decision),
         )
         updated = await store.set_decision(
             pair_request_id, "accepted",
@@ -1412,6 +1392,10 @@ async def _apply_device_pairing_grant(request: Request, decision: dict, value) -
             # Lost a (should-be-impossible) race: request already decided.
             # Revoke the fresh mint so no orphan credential survives.
             await device_store.revoke(device["device_id"])
+        else:
+            await device_paired(request.app.state, device["user_id"], device["device_id"],
+                                record.get("requester_ip") or "")
+        await publish_pairing(request.app.state, record, "ended")
     except Exception:
         logger.warning(
             "device pairing grant failed for decision %s", decision.get("id"), exc_info=True,
@@ -1643,6 +1627,11 @@ async def answer_decision_as_agent(
     if existing.get("from_agent") != canonical_id:
         return JSONResponse({"error": "not found"}, status_code=404)
 
+    if existing.get("status") == "pending" and (
+        _closed := await closed_project_create_reason(request, existing)
+    ):
+        return closed_project_create_response(_closed)
+
     # Gate-kind decisions must NOT be mirror-approvable by an agent.
     # An agent that creates a privileged gate decision (execution_gate,
     # delegation_gate, app_grant) and then mirrors "approve" through its
@@ -1725,6 +1714,8 @@ async def answer_decision_as_agent(
 
     if existing.get("status") == "answered":
         return await _already_answered(existing)
+    if _why := await pairing_approval_refusal(request.app.state, existing, stored_value):
+        return JSONResponse({"error": _why}, status_code=409)
     updated = await store.answer(
         decision_id, stored_value, answered_by, source=source,
         other_value=body.other_value, note=body.note, reported_by=canonical_id,
@@ -1815,126 +1806,167 @@ async def _apply_project_create_grant(request: Request, decision: dict, value) -
     if auth_store is None:
         return False
 
-    auth_record = await auth_store.get(auth_request_id)
-    if auth_record is None or auth_record.get("status") != "pending":
-        return False
+    _closed = await closed_project_create_reason(request, decision)
+    if _closed is not None:
+        await _route_answer_to_agent(decision, f"project creation request is {_closed[0]}; no project was created")
+        return True
 
-    approved = value == "approve"
-
-    if approved:
-        pstore = getattr(request.app.state, "project_store", None)
-        if pstore is None:
-            logger.warning("project_create: project_store missing for decision %s", decision.get("id"))
-            return False
-
-        requested_name = meta.get("requested_name", "")
-        requested_slug = meta.get("requested_slug", "")
-        from_agent = meta.get("from_agent", "")
-
-        project = None
-        try:
-            project = await pstore.create_project_with_lead(
-                name=requested_name,
-                slug=requested_slug,
-                created_by=from_agent,
-                member_id=from_agent,
-                user_id=decision.get("user_id") or "",
-            )
-        except Exception:
-            logger.warning(
-                "project_create project creation failed for decision %s",
-                decision.get("id"), exc_info=True,
-            )
-            try:
-                await auth_store.set_decision(
-                    auth_request_id,
-                    "refused",
-                    decided_by=decision.get("user_id") or "",
-                )
-            except Exception:
-                logger.warning(
-                    "project_create refusal after project failure failed for decision %s",
-                    decision.get("id"), exc_info=True,
-                )
-            await _route_answer_to_agent(
-                decision,
-                f"project creation failed - auth request {auth_request_id} refused",
-            )
+    async with approve_lock(request, auth_request_id):
+        current = await auth_store.get(auth_request_id)
+        if current is None or current.get("status") != "pending":
+            status = current.get("status") if current else "missing"
+            await _route_answer_to_agent(decision, f"project creation request is {status}; no project was created")
             return True
+        approved = value == "approve"
 
-        granted = False
-        try:
-            grants_store = getattr(request.app.state, "agent_grants", None)
-            if grants_store is not None:
-                await grants_store.add_grant(
-                    from_agent, "project_tasks", tier="once", project_id=project["id"]
-                )
-            granted = True
-        except Exception:
-            logger.warning(
-                "project_create grant write failed for decision %s",
-                decision.get("id"), exc_info=True,
-            )
+        if approved:
+            pstore = getattr(request.app.state, "project_store", None)
+            if pstore is None:
+                logger.warning("project_create: project_store missing for decision %s", decision.get("id"))
+                return False
 
-        if not granted:
+            requested_name = meta.get("requested_name", "")
+            requested_slug = meta.get("requested_slug", "")
+            from_agent = meta.get("from_agent", "")
+
+            project = None
             try:
-                await pstore.set_status(project["id"], "deleted")
-            except Exception:
-                logger.warning(
-                    "project_create project cleanup failed for decision %s",
-                    decision.get("id"), exc_info=True,
-                )
-            try:
-                await auth_store.set_decision(
-                    auth_request_id,
-                    "refused",
-                    decided_by=decision.get("user_id") or "",
+                project = await pstore.create_project_with_lead(
+                    name=requested_name,
+                    slug=requested_slug,
+                    created_by=from_agent,
+                    member_id=from_agent,
+                    user_id=decision.get("user_id") or "",
                 )
             except Exception:
                 logger.warning(
-                    "project_create refusal after grant failure failed for decision %s",
+                    "project_create project creation failed for decision %s",
                     decision.get("id"), exc_info=True,
                 )
-            await _route_answer_to_agent(
-                decision,
-                f"project creation approved, but saving the grant failed - auth request {auth_request_id} refused",
-            )
-            return True
-
-        try:
-            accepted = await auth_store.set_decision(
-                auth_request_id,
-                "accepted",
-                canonical_id=from_agent,
-                granted_scopes=["project_tasks"],
-                decided_by=decision.get("user_id") or "",
-            )
-        except Exception:
-            logger.warning(
-                "project_create acceptance failed for decision %s",
-                decision.get("id"), exc_info=True,
-            )
-            accepted = None
-
-        if not accepted:
-            try:
-                await pstore.set_status(project["id"], "deleted")
-            except Exception:
-                logger.warning(
-                    "project_create project cleanup failed for decision %s",
-                    decision.get("id"), exc_info=True,
-                )
-            grants_store = getattr(request.app.state, "agent_grants", None)
-            if grants_store is not None:
                 try:
-                    await grants_store.revoke_grant(
-                        from_agent, "project_tasks", project_id=project["id"]
+                    await auth_store.set_decision(
+                        auth_request_id,
+                        "refused",
+                        decided_by=decision.get("user_id") or "",
                     )
                 except Exception:
                     logger.warning(
-                        "project_create grant revoke failed for decision %s",
+                        "project_create refusal after project failure failed for decision %s",
                         decision.get("id"), exc_info=True,
                     )
+                await _route_answer_to_agent(
+                    decision,
+                    f"project creation failed - auth request {auth_request_id} refused",
+                )
+                return True
+
+            granted = False
+            try:
+                grants_store = getattr(request.app.state, "agent_grants", None)
+                if grants_store is not None:
+                    await grants_store.add_grant(
+                        from_agent, "project_tasks", tier="once", project_id=project["id"]
+                    )
+                granted = True
+            except Exception:
+                logger.warning(
+                    "project_create grant write failed for decision %s",
+                    decision.get("id"), exc_info=True,
+                )
+
+            if not granted:
+                try:
+                    await pstore.set_status(project["id"], "deleted")
+                except Exception:
+                    logger.warning(
+                        "project_create project cleanup failed for decision %s",
+                        decision.get("id"), exc_info=True,
+                    )
+                try:
+                    await auth_store.set_decision(
+                        auth_request_id,
+                        "refused",
+                        decided_by=decision.get("user_id") or "",
+                    )
+                except Exception:
+                    logger.warning(
+                        "project_create refusal after grant failure failed for decision %s",
+                        decision.get("id"), exc_info=True,
+                    )
+                await _route_answer_to_agent(
+                    decision,
+                    f"project creation approved, but saving the grant failed - auth request {auth_request_id} refused",
+                )
+                return True
+
+            try:
+                accepted = await auth_store.set_decision(
+                    auth_request_id,
+                    "accepted",
+                    canonical_id=from_agent,
+                    granted_scopes=["project_tasks"],
+                    decided_by=decision.get("user_id") or "",
+                )
+            except Exception:
+                logger.warning(
+                    "project_create acceptance failed for decision %s",
+                    decision.get("id"), exc_info=True,
+                )
+                accepted = None
+
+            if not accepted:
+                try:
+                    await pstore.set_status(project["id"], "deleted")
+                except Exception:
+                    logger.warning(
+                        "project_create project cleanup failed for decision %s",
+                        decision.get("id"), exc_info=True,
+                    )
+                grants_store = getattr(request.app.state, "agent_grants", None)
+                if grants_store is not None:
+                    try:
+                        await grants_store.revoke_grant(
+                            from_agent, "project_tasks", project_id=project["id"]
+                        )
+                    except Exception:
+                        logger.warning(
+                            "project_create grant revoke failed for decision %s",
+                            decision.get("id"), exc_info=True,
+                        )
+                try:
+                    await auth_store.set_decision(
+                        auth_request_id,
+                        "refused",
+                        decided_by=decision.get("user_id") or "",
+                    )
+                except Exception:
+                    logger.warning(
+                        "project_create refusal after acceptance failure failed for decision %s",
+                        decision.get("id"), exc_info=True,
+                    )
+                await _route_answer_to_agent(
+                    decision,
+                    f"project creation approved, but acceptance failed - auth request {auth_request_id} refused",
+                )
+                return True
+
+            # Project created and accepted: ensure its A2A channel (taOS #2115).
+            # Best-effort, like the other creation paths; ensure is idempotent.
+            try:
+                from tinyagentos.projects.a2a import ensure_a2a_channel
+
+                await ensure_a2a_channel(
+                    request.app.state.chat_channels,
+                    pstore,
+                    project["id"],
+                    config=getattr(request.app.state, "config", None),
+                    agent_registry=getattr(request.app.state, "agent_registry", None),
+                )
+            except Exception:
+                logger.warning(
+                    "a2a ensure failed for project_create decision %s", decision.get("id"), exc_info=True
+                )
+        else:
             try:
                 await auth_store.set_decision(
                     auth_request_id,
@@ -1943,42 +1975,8 @@ async def _apply_project_create_grant(request: Request, decision: dict, value) -
                 )
             except Exception:
                 logger.warning(
-                    "project_create refusal after acceptance failure failed for decision %s",
+                    "project_create refusal failed for decision %s",
                     decision.get("id"), exc_info=True,
                 )
-            await _route_answer_to_agent(
-                decision,
-                f"project creation approved, but acceptance failed - auth request {auth_request_id} refused",
-            )
-            return True
 
-        # Project created and accepted: ensure its A2A channel (taOS #2115).
-        # Best-effort, like the other creation paths; ensure is idempotent.
-        try:
-            from tinyagentos.projects.a2a import ensure_a2a_channel
-
-            await ensure_a2a_channel(
-                request.app.state.chat_channels,
-                pstore,
-                project["id"],
-                config=getattr(request.app.state, "config", None),
-                agent_registry=getattr(request.app.state, "agent_registry", None),
-            )
-        except Exception:
-            logger.warning(
-                "a2a ensure failed for project_create decision %s", decision.get("id"), exc_info=True
-            )
-    else:
-        try:
-            await auth_store.set_decision(
-                auth_request_id,
-                "refused",
-                decided_by=decision.get("user_id") or "",
-            )
-        except Exception:
-            logger.warning(
-                "project_create refusal failed for decision %s",
-                decision.get("id"), exc_info=True,
-            )
-
-    return True
+        return True

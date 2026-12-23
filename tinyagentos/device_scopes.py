@@ -19,10 +19,15 @@ VOICE_TTS = "voice:tts"
 LIBRARY_INGEST = "library:ingest"
 FILES_UPLOAD = "files:upload"
 PUSH_REGISTER = "push:register"
+# In no default set: the owner switches it on per device.
+SESSIONS_READ = "sessions:read"
+TASKS_READ = "tasks:read"
 
 ALL_SCOPES = frozenset({
     AGENTS_READ, DECISIONS_ANSWER, CHAT_SEND, AGENTS_CONTROL,
     VOICE_STT, VOICE_TTS, LIBRARY_INGEST, FILES_UPLOAD, PUSH_REGISTER,
+    SESSIONS_READ,
+    TASKS_READ,
 })
 
 # Platforms whose tokens shipped before scopes existed. A NULL scope list on

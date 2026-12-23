@@ -1,0 +1,2 @@
+### Added
+- `GET /api/cluster/workers/{name}/instances` (admin or local token) lists the incus containers already running on an enrolled join-in-place worker, each marked `managed` when its name matches a taOS-deployed agent/app container record so the owner can adopt pre-existing containers. Read-only: it issues only `incus list <remote>:` and `incus remote list`, answers `404` for an unknown worker and `409` when the worker has no enrolled incus remote.

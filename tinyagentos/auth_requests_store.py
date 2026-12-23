@@ -7,7 +7,9 @@ Pending requests wait for an admin to accept or deny; accepted requests
 carry the minted canonical_id and signed JWT token so the agent can poll
 and retrieve them.
 
-The state machine is simple: pending → accepted | refused (terminal).
+The state machine is: pending -> accepted | refused, or expired when the
+row is older than the agent-request TTL. Those three are terminal.
+``set_decision`` only moves a pending row to accepted or refused.
 ``set_decision`` is atomic — it uses a conditional UPDATE that only
 matches rows still in ``pending`` status, so two concurrent approve calls
 cannot both win a read-check-then-write race.  ``create`` is atomic the same
@@ -234,6 +236,15 @@ class AuthRequestsStore(BaseStore):
         now = datetime.now(timezone.utc).isoformat()
         granted_json = json.dumps(granted_scopes) if granted_scopes is not None else None
 
+        # Snapshot the row BEFORE the UPDATE so nothing awaits after commit().
+        # A post-commit read failure/cancellation must not propagate as a
+        # failed decision: callers would roll back assignment writes even
+        # though the request is already durably refused.
+        _cursor = await self._db.execute(
+            "SELECT * FROM auth_requests WHERE id = ?", (request_id,)
+        )
+        _row = await _cursor.fetchone()
+        existing = _row_to_dict(_row) if _row is not None else None
         cur = await self._db.execute(
             """
             UPDATE auth_requests
@@ -253,7 +264,18 @@ class AuthRequestsStore(BaseStore):
             # Already decided — caller should treat as conflict.
             return None
 
-        return await self.get(request_id)
+        updated = dict(existing) if existing is not None else {"id": request_id}
+        updated.update(
+            {
+                "status": status,
+                "canonical_id": canonical_id,
+                "token": token,
+                "granted_scopes": list(granted_scopes) if granted_scopes is not None else None,
+                "decided_ts": now,
+                "decided_by": decided_by,
+            }
+        )
+        return updated
 
     # ------------------------------------------------------------------
     # Read
@@ -356,3 +378,14 @@ class AuthRequestsStore(BaseStore):
             )
         ).fetchone()
         return row[0] if row else 0
+
+    async def expire_stale(self) -> list[str]:
+        """Mark pending rows older than the TTL as expired. Returns flipped ids.
+
+        A created_ts that cannot be parsed stays pending.
+        """
+        if self._db is None:
+            raise RuntimeError("AuthRequestsStore not initialised")
+        from tinyagentos.agent_request_expiry import expire_pending
+
+        return await expire_pending(self._db, "auth_requests")
