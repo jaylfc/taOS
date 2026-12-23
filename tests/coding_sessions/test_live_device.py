@@ -125,7 +125,7 @@ async def test_list_shape_and_embedded_needs_the_tls_listener(live, clock):
     assert body["sessions"] == [{
         "id": body["sessions"][0]["id"], "machine": "workbench", "tool": "claude",
         "project": "myproject", "state": "working", "state_since": "2026-12-22T10:00:00Z",
-        "agent_id": None, "online": True,
+        "agent_id": None, "agents": [], "online": True,
     }]
     r = await live.get_list(device, base="http://testserver:6969")
     assert r.status_code == 403

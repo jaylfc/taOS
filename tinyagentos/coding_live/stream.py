@@ -13,6 +13,7 @@ import json
 import logging
 import time
 
+from tinyagentos.coding_live.agent_sessions import sessions_with_agents
 from tinyagentos.device_auth import extract_bearer
 from tinyagentos.device_scopes import AGENTS_READ, SESSIONS_READ, effective_scopes
 
@@ -44,7 +45,7 @@ class _SessionFeed:
         if not await self._allowed():
             self.sent = None
             return []
-        rows = await self.request.app.state.coding_live_store.list_sessions(self.owner_id)
+        rows = await sessions_with_agents(self.request.app.state, self.owner_id)
         now = {r["id"]: r for r in rows}
         before, self.sent = self.sent, now
         if before is None:

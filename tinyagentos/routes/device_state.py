@@ -19,6 +19,7 @@ from fastapi.responses import StreamingResponse
 import tinyagentos
 from tinyagentos.agent_avatars import avatar_hash
 from tinyagentos.atomic_io import atomic_write_text
+from tinyagentos.coding_live.store import _iso
 from tinyagentos.coding_live.stream import with_session_events
 from tinyagentos.device_agents import device_agents
 from tinyagentos.device_auth import device_scope
@@ -185,6 +186,8 @@ async def _transform_agent(agent: dict, agent_messages) -> dict:
             "hue": hue,
             "hash": ahash,
         },
+        "ids": agent.get("ids") or [],
+        "last_seen": _iso(agent.get("last_seen")),
         "attention": bool(agent.get("attention")),
         "last_recap": "" if agent.get("outside") else await _last_recap(agent.get("name", ""), agent_messages),
         "decision": _decision_for_agent(agent),
@@ -200,6 +203,8 @@ def _agent_change_key(agent: dict) -> tuple:
         av.get("hue"),
         av.get("hash"),
         agent.get("attention"),
+        tuple(agent.get("ids") or ()),
+        agent.get("last_seen"),
     )
 
 

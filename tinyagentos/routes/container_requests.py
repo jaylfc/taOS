@@ -24,6 +24,7 @@ from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel
 
 from tinyagentos.agent_token_auth import check_agent_identity
+from tinyagentos.coding_live.agent_sessions import link_new_container
 from tinyagentos.containers.lxc import LXCBackend
 from tinyagentos.containers.provisioning_policy import (
     APPROVE,
@@ -226,6 +227,13 @@ async def provision_container_request(
             raise HTTPException(status_code=500, detail=error_msg)
 
     updated = await store.set_status(id, "provisioned", container_name=container_name)
+    try:  # the container is there either way
+        refused = await link_new_container(request.app.state, canonical_id, container_name)
+    except Exception:
+        logger.warning("could not link the agent to its container %s", container_name, exc_info=True)
+    else:
+        if refused:
+            logger.info("agent not linked to its container %s: %s", container_name, refused)
 
     return {
         "request_id": updated["id"],

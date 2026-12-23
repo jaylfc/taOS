@@ -26,6 +26,7 @@ describe("CollectorList", () => {
     let items = one;
     vi.stubGlobal("fetch", vi.fn((url: string, init?: RequestInit) => {
       if (url === "/api/cluster/workers") return Promise.resolve({ ok: true, json: async () => [] });
+      if (url.endsWith("/agent-links")) return Promise.resolve({ ok: true, json: async () => ({}) });
       if (init?.method === "DELETE") {
         items = [];
         return Promise.resolve({ ok: true, json: async () => ({}) });

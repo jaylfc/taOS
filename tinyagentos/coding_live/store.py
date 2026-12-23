@@ -14,6 +14,7 @@ import uuid
 from datetime import UTC, datetime
 
 from tinyagentos.base_store import BaseStore
+from tinyagentos.coding_live.agent_links import LINKS_SCHEMA, AgentLinks
 from tinyagentos.coding_live.container_lines import LIFE_S, ContainerLines
 from tinyagentos.coding_live.requests import SCHEMA as REQUESTS_SCHEMA, CollectorRequests
 from tinyagentos.coding_live.wire import MAX_SESSIONS, Message, Row
@@ -107,8 +108,8 @@ def _online(last_sync_at: float | None, refused: int, now: float) -> bool:
     return not refused and last_sync_at is not None and 0 <= now - last_sync_at <= ONLINE_S
 
 
-class CodingLiveStore(CollectorRequests, ContainerLines, BaseStore):
-    SCHEMA = _SCHEMA + REQUESTS_SCHEMA
+class CodingLiveStore(CollectorRequests, ContainerLines, AgentLinks, BaseStore):
+    SCHEMA = _SCHEMA + REQUESTS_SCHEMA + LINKS_SCHEMA
     AUTOCOMMIT = True  # every write goes through _immediate_write
 
     _prefix = CREDENTIAL_PREFIX
@@ -295,6 +296,7 @@ class CodingLiveStore(CollectorRequests, ContainerLines, BaseStore):
         Returns the Decision ids of their open requests, whose cards to end."""
         async def work():
             await self._db.execute("DELETE FROM coding_live_sessions WHERE user_id = ?", (user_id,))
+            await self._db.execute("DELETE FROM coding_live_agent_links WHERE user_id = ?", (user_id,))
             await self._db.execute(
                 "UPDATE coding_live_collectors SET revoked_at = ? "
                 "WHERE user_id = ? AND revoked_at IS NULL", (_clock(), user_id))
@@ -423,7 +425,6 @@ class CodingLiveStore(CollectorRequests, ContainerLines, BaseStore):
             {
                 "id": sid, "machine": machine, "tool": tool, "project": project,
                 "state": state, "state_since": _iso(since),
-                "agent_id": None,  # nothing links a session to a native agent yet
                 "online": _online(last, refused, now),
             }
             for sid, machine, tool, project, state, since, last, refused in rows

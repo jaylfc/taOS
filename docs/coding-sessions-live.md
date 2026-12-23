@@ -114,14 +114,18 @@ Device bearer with `sessions:read`; embedded devices on the TLS listener only.
 {"sessions": [
   {"id": "9f1c...", "machine": "workbench", "tool": "claude", "project": "website",
    "state": "working", "state_since": "2026-12-22T10:00:00Z",
-   "agent_id": null, "online": true}],
+   "agent_id": null, "agents": [], "online": true}],
  "cursor": "1798000000123"}
 ```
 
 - `id` is made by taOS, stays while the app runs and is never reused.
 - `tool`: show an unknown name as it is. `state`: treat an unknown value as
   `unknown`. `project` and `state_since` may be `null`.
-- `agent_id` is `null` for now: nothing yet links a session to a native agent.
+- `agents`: the ids of the agents that run on this session's machine, as their owner or taOS
+  said (below). `agent_id`: the one agent whose session this is, set only where one agent and
+  one session are left; with several nobody guesses, and it is `null`. The same ids stand in
+  `ids` of an agent in `/api/device/v1/state`, which also has `last_seen`: when an agent from
+  outside last posted, or `null`.
 - `online` is `false` once the collector has been silent for 60 s (controller
   clock) or had a message refused. A row leaves when the app is gone, the
   credential is revoked, or after 24 h offline.
@@ -414,3 +418,22 @@ credential file with it: before its collector starts, record the copy or delete
 `collector-status.json` in the worker's state folder and in its log. After a
 failed write it waits longer before trying that container again, up to 15
 minutes.
+
+## Which machine an agent runs on
+
+A device can show an agent's own live session once taOS knows where the agent runs. Nothing
+that a machine or an agent sends sets this, and equal names mean nothing. It is written by
+
+- taOS, when it makes a container for an agent (`/api/containers/requests/{id}/provision`);
+- taOS on the command line, for a managed container made earlier:
+  `python -m tinyagentos.coding_live.link_agent --data-dir DIR AGENT_ID CONTAINER_ID`.
+  Agent and container must have the same owner;
+- the signed-in owner: `GET /api/coding-sessions/collector/agent-links` lists their agents and
+  machines, `PUT .../agent-links/{agent id}` with `container_id`, or `machine` for a joined
+  machine, or neither for "no machine".
+
+What the owner said stays: taOS never sets a link again that its owner changed or removed.
+A link counts only while agent, machine and link have the same owner, the agent is active and
+the machine's credential is valid. It opens nothing: a device still needs `sessions:read` for
+the list and `sessions:content` for the text. A joined machine that its owner removes takes
+its links along.

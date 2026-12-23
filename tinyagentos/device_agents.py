@@ -13,6 +13,7 @@ import httpx
 from fastapi import Request
 
 from tinyagentos.agent_avatars import _avatar_slug
+from tinyagentos.coding_live.agent_sessions import agents_with_sessions
 from tinyagentos.routes.a2a_bus import _bus_url
 from tinyagentos.routes.auth import _demo_value, assemble_lock_agents
 
@@ -106,15 +107,18 @@ async def owned_registry_agents(app_state, owner_id: str | None) -> list[dict]:
             for other in same[1:]:
                 first["names"] |= other["names"]
                 first["keys"] |= other["keys"]
+                first["ids"] += other["ids"]
                 merged.remove(other)
             first["names"] |= names
             first["keys"] |= keys
+            first["ids"].append(row.get("canonical_id"))
             continue
         name = str(row.get("handle") or "").strip().lstrip("@") or row["display_name"]
         merged.append({
             "name": name,
             "framework": str(row.get("framework") or "").lower(),
             "canonical_id": row.get("canonical_id"),
+            "ids": [row.get("canonical_id")],
             "names": names,
             "keys": keys,
         })
@@ -175,19 +179,27 @@ async def _outside_agents(request: Request, owner_id: str | None) -> list[dict]:
     taken = (taken_names | taken_ids) - {""}
 
     seen = await _last_seen(state)
+    # One that works in its session need not have posted for days.
+    try:
+        live = await agents_with_sessions(state, owner_id)
+    except Exception:  # the list of agents does not depend on that of sessions
+        logger.warning("device agents: the linked sessions cannot be read", exc_info=True)
+        live = set()
     now = _clock()
     found = []
     for agent in candidates:
         if agent["keys"] & taken:
             continue
         last = max((seen.get(k, 0.0) for k in agent["keys"]), default=0.0)
-        if now - last > _SEEN_WINDOW_S:
+        if now - last > _SEEN_WINDOW_S and not live & set(agent["ids"]):
             continue
         found.append({
             "name": agent["name"],
             "framework": agent["framework"],
             "status": _status(now - last),
             "outside": True,
+            "ids": agent["ids"],
+            "last_seen": last or None,
             # A question may name the agent by id, handle or name.
             "decision_keys": [k for key in agent["keys"] for k in (key, f"@{key}")],
         })
@@ -204,6 +216,14 @@ async def device_agents(request: Request, owner_id: str | None) -> list[dict]:
         a for a in await assemble_lock_agents(request, owner_id=owner_id, extra=extra)
         if not a.get("system")
     ]
+    registered = {
+        str(e.get("name")): e["registry_canonical_id"]
+        for e in getattr(request.app.state.config, "agents", None) or []
+        if isinstance(e, dict) and e.get("registry_canonical_id") and e.get("user_id") in (None, "", owner_id)
+    }
+    for agent in agents:
+        if not agent.get("outside") and agent["name"] in registered:
+            agent["ids"] = [registered[agent["name"]]]
     agents.sort(key=lambda a: (
         not a.get("attention"),
         str(a.get("status") or "").lower() != "running",
