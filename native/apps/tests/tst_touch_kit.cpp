@@ -554,6 +554,53 @@ private Q_SLOTS:
         QCOMPARE(rowFor(r.phone.rows, u"row"_s) == nullptr, reaches);
     }
 
+    // With the bar not interactive, as every page binds it in a compact window, a finger still flicks the list, also
+    // one that starts where the bar is drawn. A wide window is reset to the style's own behaviour.
+    void aListUnderABarThatTakesNoFingerStillFlicks_data()
+    {
+        QTest::addColumn<QString>("view");
+        const QString bound = u"C.ScrollBar.vertical.interactive: TaosStyle.isCompact(Window.width) ? false : undefined"_s;
+        QTest::newRow("an attached bar") << u"Flickable { objectName: \"view\"; anchors.fill: parent; contentHeight: 4000\n"
+                                            "C.ScrollBar.vertical: C.ScrollBar { objectName: \"bar\"; interactive: TaosStyle.isCompact(Window.width) ? false : undefined } }"_s;
+        QTest::newRow("a ScrollView") << u"C.ScrollView { objectName: \"view\"; anchors.fill: parent; %1\n"
+                                         "Item { implicitWidth: 100; implicitHeight: 4000 } }"_s.arg(bound);
+    }
+    void aListUnderABarThatTakesNoFingerStillFlicks()
+    {
+        QFETCH(QString, view);
+        KitProbe k;
+        std::unique_ptr<QObject> root = k.make(u"import QtQuick.Controls.Basic as C\nimport Taos.Style 1.0\n"
+                                               "Window { width: 540; height: 1200; color: \"white\"\n%1 }"_s.arg(view));
+        auto *w = qobject_cast<QQuickWindow *>(root.get());
+        QVERIFY(w);
+        w->show();
+        QVERIFY(QTest::qWaitForWindowExposed(w));
+        QTest::qWait(100);
+        QQuickItem *item = itemNamed(w->contentItem(), u"view"_s);
+        QVERIFY(item);
+        QQuickItem *flick = item->inherits("QQuickFlickable") ? item : item->property("contentItem").value<QQuickItem *>();
+        QVERIFY(flick);
+        QQuickItem *bar = nullptr;
+        QList<QQuickItem *> below{item};
+        while (!bar && !below.isEmpty()) {
+            QQuickItem *i = below.takeFirst();
+            below += i->childItems();
+            if (i->inherits("QQuickScrollBar") && i->property("orientation").toInt() == Qt::Vertical)
+                bar = i;
+        }
+        QVERIFY(bar);
+        QCOMPARE(bar->property("interactive").toBool(), false);
+        QTest::touchEvent(w, m_finger.get()).press(1, QPoint(537, 900), w);
+        for (int y = 860; y >= 300; y -= 40) {
+            QTest::qWait(16);
+            QTest::touchEvent(w, m_finger.get()).move(1, QPoint(537, y), w);
+        }
+        QTest::touchEvent(w, m_finger.get()).release(1, QPoint(537, 300), w);
+        QTRY_VERIFY2(flick->property("contentY").toReal() > 200, qPrintable(QString::number(flick->property("contentY").toReal())));
+        w->resize(1440, 900);
+        QTRY_COMPARE(bar->property("interactive").toBool(), true);
+    }
+
     // Two strips lost to the same neighbour are two losses: one box round both would name neither.
     void twoStripsLostToOneNeighbourAreNamedApart()
     {
