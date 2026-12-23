@@ -521,7 +521,7 @@ async def chat_completion_anthropic(
                 if cost and cost.usd and cost.usd > 0:
                     _record_spend(state, principal, cost.usd)
 
-            _answered(state, principal, route)
+            _answered(state, principal, route, answered="error" not in response)
             return response
 
     response = await _call_with_retry(anthropic_routes, _call_one)
@@ -613,7 +613,7 @@ async def chat_completion_stream_anthropic(
                         _record_spend(state, principal, cost.usd)
 
                 if not upstream_failed:
-                    _answered(state, principal, route)
+                    _answered(state, principal, route, answered=translator.done)
 
             async with httpx.AsyncClient(timeout=httpx.Timeout(connect=10.0, read=120.0, write=30.0, pool=10.0)) as client:
                 req = client.build_request(

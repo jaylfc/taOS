@@ -282,9 +282,12 @@ def _notify_lifecycle(state: Any, backend_name: str) -> None:
         logger.warning("llm_gateway: lifecycle notify failed", exc_info=True)
 
 
-def _answered(state: Any, principal: str, route: Route) -> None:
-    """A model of a provider with a path of its own has answered."""
-    note(state, ANSWER, principal, PREFIX + route.model_name, route.backend_name)
+def _answered(state: Any, principal: str, route: Route, *, answered: bool = True) -> None:
+    """A provider with a path of its own is through with a call.
+
+    ``answered``: a model's answer came, so the activity feed is told."""
+    if answered:
+        note(state, ANSWER, principal, PREFIX + route.model_name, route.backend_name)
     _notify_lifecycle(state, route.backend_name)
 
 
@@ -407,9 +410,12 @@ def _record_request_finish(
     *,
     usage: Usage | None = None,
     reason: str | None = None,
+    answered: bool = True,
 ) -> None:
-    """Record ``request.finish`` with duration, tokens and output token rate."""
-    if reason is None:  # else no answer came
+    """Record ``request.finish`` with duration, tokens and output token rate.
+
+    ``answered`` is for the activity feed alone."""
+    if answered and reason is None:  # else no answer came
         note(state, ANSWER, principal, PREFIX + route.model_name, route.backend_name)
     feed = _activity_feed(state)
     if feed is None:
@@ -603,7 +609,7 @@ async def _chat_completion_one(
                 await _record_trace(state, principal, route.upstream_model, usage, cost, route.backend_name, request_text, response_text, 0, "success", estimated=False)
                 if cost and cost.usd and cost.usd > 0:
                     _record_spend(state, principal, cost.usd)
-            _finish(usage=usage)
+            _finish(usage=usage, answered=not data.get("error"))
             _notify_lifecycle(state, route.backend_name)
         finally:
             # Cancellation, a client disconnect or an error in tracing must
@@ -646,13 +652,14 @@ def _event_stream_for_route(
         started = _record_request_start(state, route, principal)
         finished = False
 
-        def _finish(*, usage=None, reason=None) -> None:
+        def _finish(*, usage=None, reason=None, answered=True) -> None:
             """Record request.finish exactly once, on every exit path."""
             nonlocal finished
             if finished:
                 return
             finished = True
-            _record_request_finish(state, route, principal, started, usage=usage, reason=reason)
+            _record_request_finish(state, route, principal, started, usage=usage, reason=reason,
+                                   answered=answered)
 
         async def _pump():
             if offline:
@@ -666,6 +673,7 @@ def _event_stream_for_route(
             usage_tracker = OpenAIStreamUsage()
             completion_text: list[str] = []
             _buf = b""
+            answered = ndjson  # that path raises when cut off; SSE has to say it finished
             async with make_http_client(timeout=TIMEOUT, follow_redirects=False) as client:
                 try:
                     req = client.build_request("POST", url, json=payload, headers=headers)
@@ -715,11 +723,13 @@ def _event_stream_for_route(
                                     continue
                                 data = msg_str[5:].strip() if msg_str.startswith("data: ") else msg_str
                                 if data == "[DONE]":
+                                    answered = True
                                     yield (msg_str + "\n\n").encode("utf-8")
                                     continue
                                 try:
                                     chunk = json.loads(data)
                                 except ValueError:
+                                    answered = answered or data.removeprefix("data:").strip() == "[DONE]"
                                     yield (msg_str + "\n\n").encode("utf-8")
                                     continue
                                 is_usage_only = isinstance(chunk, dict) and isinstance(chunk.get("usage"), dict) and not chunk.get("choices")
@@ -733,6 +743,7 @@ def _event_stream_for_route(
                                     usage_tracker.feed(chunk)
                                 if not is_usage_only:
                                     for choice in chunk.get("choices", []):
+                                        answered = answered or bool(choice.get("finish_reason"))
                                         delta = choice.get("delta", {})
                                         content = delta.get("content")
                                         if isinstance(content, str):
@@ -753,7 +764,7 @@ def _event_stream_for_route(
                 await _record_trace(state, principal, route.upstream_model, usage, cost, route.backend_name, request_text, response_text, 0, "success", estimated=False)
                 if cost and cost.usd and cost.usd > 0:
                     _record_spend(state, principal, cost.usd)
-            _finish(usage=usage)
+            _finish(usage=usage, answered=answered)
             _notify_lifecycle(state, route.backend_name)
 
         # The in-use count is held by this ``with`` and nothing else: it is
