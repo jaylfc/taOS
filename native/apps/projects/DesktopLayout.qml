@@ -20,9 +20,11 @@ FocusScope {
     property string dragId: ""
     objectName: "desktopLayout"
     signal membersRequested()
+    signal newProjectRequested()
     focus: true
 
     readonly property bool hasBoard: engine.state === "ready" || engine.state === "loading"
+    readonly property bool noProjects: engine.state === "noprojects"
     readonly property bool inspectorOpen: engine.selectedCardId !== ""
     readonly property var activeView: engine.viewMode === "lanes" && !engine.myWork ? lanesView : kanbanView
 
@@ -83,6 +85,7 @@ FocusScope {
                 engine: root.engine
                 compact: root.mid
                 onChosen: root.cursorId = ""
+                onNewProjectRequested: root.newProjectRequested()
             }
             ColumnLayout {
                 Layout.fillWidth: true
@@ -91,7 +94,7 @@ FocusScope {
                 Toolbar {
                     id: toolbar
                     Layout.fillWidth: true
-                    visible: root.onBoard
+                    visible: root.onBoard && !root.noProjects   // no project, so no board to have tools for
                     engine: root.engine
                     onNewCardRequested: root.openNew()
                     onMembersRequested: root.membersRequested()
@@ -198,6 +201,7 @@ FocusScope {
                         engine: root.engine
                         onRetry: root.engine.refresh()
                         onNewCard: root.openNew()
+                        onNewProject: root.newProjectRequested()
                     }
                     // an empty filter result in the lanes view says so too
                     EmptyState {

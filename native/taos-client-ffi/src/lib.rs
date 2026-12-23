@@ -171,7 +171,7 @@ fn error_json(e: &taos_client::Error) -> String {
         E::Unauthenticated { message } => ("unauthenticated", message.clone()),
         E::Forbidden { message, .. } => ("forbidden", message.clone()),
         E::NotFound { message } => ("not_found", message.clone()),
-        E::Conflict { message } => ("conflict", message.clone()),
+        E::Conflict { message, .. } => ("conflict", message.clone()),
         E::RateLimited { message, .. } => ("rate_limited", message.clone()),
         E::Validation { message, .. } => ("validation", message.clone()),
         E::BadRequest { message } => ("bad_request", message.clone()),
@@ -199,6 +199,12 @@ fn error_json(e: &taos_client::Error) -> String {
     } = e
     {
         v["retry_after_ms"] = json!(d.as_millis() as u64);
+    }
+    if let E::Conflict {
+        details: Some(d), ..
+    } = e
+    {
+        v["fields"] = d.as_ref().clone();
     }
     if let E::Validation { fields, .. } = e {
         v["fields"] = fields
