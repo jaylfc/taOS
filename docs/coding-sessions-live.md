@@ -316,8 +316,9 @@ container is set aside; only an admin can continue one.
 ### Places: containers where a device may start sessions
 
 A recorded container on a paired worker is a place its owner can tick for a
-device. The tick is the permission, there is no other switch. Nothing installs
-the program below yet, so nothing polls today.
+device. The tick is the permission, there is no other switch. The worker's root helper
+installs the program below in the container, see "The root step on a paired
+worker".
 
 - The worker's signed list has a second field, `files`: the containers whose
   start credential it looks after, with their `purposes` (`session-start`).
@@ -351,7 +352,8 @@ What a credential may still do, the first that is so:
 `GET /api/devices/{id}/session-places` and the device's own list give each place
 a `state`: `ready` (polled within 60 seconds), `setting-up`, `no-room` (too
 many containers on that worker for one list), `root-step` (the worker is there
-but does not ask for places), `offline`, `off` or `not-ticked`.
+but does not ask for places: run the root step again), `setup-refused` (the
+container lacks something, named in `missing`), `offline`, `off` or `not-ticked`.
 Ordering at one that is not `ready` gives 409 `place_not_ready` with the state.
 
 Switching off a container's list
@@ -403,7 +405,8 @@ someone with root (a lead or an agent, not the person using taOS). On a worker
 that joined in place, first update its code to this release and restart its
 service: the loop that uses the program only exists in the new code.
 
-    install-collector-helper.sh --hub-key HEX --worker NAME --source FILE_OR_URL
+    install-collector-helper.sh --hub-key HEX --worker NAME \
+      --source FILE_OR_URL --program FILE_OR_URL
 
 `HEX` is the controller's hub public key and `NAME` the worker's paired name.
 Read the key on the controller itself, never from the worker or from an answer
@@ -413,12 +416,13 @@ the controller's data folder:
     python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["signing_public"])' DATA/hub/identity.json
 
 (that file also holds private keys: print that one value and nothing else).
-Take the script and `taos-collector-helper.py` from the release, never from the
-worker's own checkout: the script installs the helper only if its checksum
-matches. `--remove` takes it out again. Updating the worker never replaces the
+Take the script, `taos-collector-helper.py` and `taos-session-start.pyz` (built
+by `scripts/build_session_start.py`) from the release, never from the
+worker's own checkout: the script installs both only if their checksums
+match. `--remove` takes it out again. Updating the worker never replaces the
 helper.
 
-The worker's user may run it through sudo for two things only, and it believes
+The worker's user may run it through sudo for four things only, and it believes
 only what the controller signed with its hub key:
 
 - `state`: for a container in the controller's list, its instance uuid and the
@@ -426,6 +430,22 @@ only what the controller signed with its hub key:
 - `put`: write one credential file, as the container's own user, into the
   recorded container. An order works once, expires after five minutes and is
   refused if the container was re-made.
+- `setup`: install the program that starts sessions in a ticked container, as
+  root inside it: the program, the hub key, `place.json`, the controller's address
+  and a system unit, and let the person's services run without a login (linger).
+  taOS orders it at most once an hour for a container.
+- `address`: write a new address of the controller there.
+
+`setup` needs in the container: systemd, Python 3.11 or newer, OpenSSL 3, tuiui,
+the recorded user with a home folder, and folders below `/opt/taos` and
+`/etc/taos` that only root can write. If something is missing, no file is written
+and the page names it. A new version of the program needs the root step again on
+each worker. Where the person has sudo in the container, files of root protect
+nothing there.
+
+The worker must reach the controller at an address its containers can reach too,
+not at `localhost`. What stands in the way of starting sessions is in
+`session-places-status.json` in the worker's state folder.
 
 The root-owned key is what the worker trusts for this, so it needs no pairing
 pin and no extra Python package. A pin it does hold must match the key.

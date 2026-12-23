@@ -3,8 +3,11 @@
 - Recorded containers on paired workers can become places where a paired device
   starts coding sessions. Each gets a credential of its own
   (`POST /api/cluster/session-place/credential`, signed by the worker) that
-  opens only `POST /api/session-place/v1/next` and `.../answer`. Nothing uses
-  this yet: what installs it on a worker and in a container comes later.
+  opens only `POST /api/session-place/v1/next` and `.../answer`.
+  It works on a worker where the root step was run again
+  (`install-collector-helper.sh`, now with `--program`): the root helper then
+  installs the program in each ticked container, and the page names what a
+  container lacks.
 - The program inside the container, as one file for the system's Python
   (`scripts/build_session_start.py`): it fetches orders, starts sessions through
   tuiui and ends them. When taOS has refused it for ten minutes it ends the
