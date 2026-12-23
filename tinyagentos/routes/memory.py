@@ -354,16 +354,15 @@ async def memory_search(request: Request, body: SearchRequest):
     db_path = _agent_db_path(request, body.agent)
     search_fn = _qmd_vsearch if body.mode == "semantic" else _qmd_search
 
-    note(request.app.state, REQUEST, body.agent, MEMORY)
+    asks = body.agent if (bound_agent if is_local else agent_canonical_id) else None  # not a person who looks
+    note(request.app.state, REQUEST, asks, MEMORY)
     try:
-        results = await search_fn(
-            request, body.query, body.collection, body.limit, db_path,
-            conversation_id=body.conversation_id,
-        )
+        results = await search_fn(request, body.query, body.collection, body.limit, db_path,
+                                  conversation_id=body.conversation_id)
     except Exception as exc:
         logger.warning("qmd %s failed: %s", body.mode, exc)
         return JSONResponse({"results": [], "error": str(exc)}, status_code=502)
-    note(request.app.state, ANSWER, body.agent, MEMORY)
+    note(request.app.state, ANSWER, asks, MEMORY)
 
     if body.agent:
         for r in results:
@@ -504,6 +503,7 @@ async def memory_remember(request: Request, body: RememberRequest):
             # c) Human/admin session or unbound host token (no valid scope)
             agent = None
 
+    itself = agent  # None: somebody writes for it
     # c) Human/admin session or unbound host token: body.agent REQUIRED
     if agent is None:
         if not (body.agent or "").strip():
@@ -561,7 +561,7 @@ async def memory_remember(request: Request, body: RememberRequest):
     try:
         resp = await http_client.post(f"{_qmd_base(request)}/ingest", json=payload, timeout=30)
         resp.raise_for_status()
-        note(request.app.state, SAVE, agent, MEMORY)
+        note(request.app.state, SAVE, itself, MEMORY)
         return {"stored": True, "agent": agent}
     except Exception as exc:
         logger.warning("qmd /ingest failed: %s", exc)
