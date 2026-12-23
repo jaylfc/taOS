@@ -34,3 +34,11 @@ def test_no_pin_auto_detects(monkeypatch):
     monkeypatch.delenv("TAOS_CONTAINER_RUNTIME", raising=False)
     monkeypatch.setattr("shutil.which", lambda name: "/x/docker" if name == "docker" else None)
     assert backend_mod.configure_container_runtime(None) == "docker"
+
+
+def test_unknown_pin_is_logged_and_detection_goes_on(monkeypatch, caplog):
+    monkeypatch.setenv("TAOS_CONTAINER_RUNTIME", "rkt")
+    monkeypatch.setattr("shutil.which", lambda name: "/x/docker" if name == "docker" else None)
+    with caplog.at_level(logging.ERROR):
+        assert backend_mod.configure_container_runtime(None) == "docker"
+    assert "Unknown TAOS_CONTAINER_RUNTIME='rkt'" in caplog.text

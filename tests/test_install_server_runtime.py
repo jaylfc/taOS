@@ -296,7 +296,7 @@ def test_fresh_host_no_flag_succeeds_with_lxc(tmp_path):
         f"fresh host with no flag must resolve lxc; got {proc.stdout!r}"
     )
     # The install step actually ran and provided incus (bin/incus exists).
-    assert (b := Path(os.environ["PYTEST_TMPDIR"]) / f"fresh-incus-apt-get" / "bin" / "incus").exists(), (
+    assert (tmp_path / "fresh-incus-apt-get" / "bin" / "incus").exists(), (
         f"the install step must have created bin/incus; stdout={proc.stdout!r} stderr={proc.stderr!r}"
     )
 
