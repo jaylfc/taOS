@@ -26,6 +26,11 @@ def dpkg_owned(cfg: Config) -> set:
     return owned
 
 
+def _same(source: Path, target: Path) -> bool:
+    return target.is_file() and target.read_bytes() == source.read_bytes() \
+        and target.stat().st_mode & 0o777 == source.stat().st_mode & 0o777
+
+
 def desired_from(cfg: Config, tree: Path) -> dict:
     """{path: source file} for every file under `tree` that differs from what is installed."""
     owned, out = dpkg_owned(cfg), {}
@@ -34,10 +39,7 @@ def desired_from(cfg: Config, tree: Path) -> dict:
             source = Path(folder, name)
             rel = str(source.relative_to(tree))
             target = cfg.root / rel
-            if f"/{rel}" in owned or source.is_symlink():
-                continue
-            if target.is_file() and target.read_bytes() == source.read_bytes() \
-                    and target.stat().st_mode & 0o777 == source.stat().st_mode & 0o777:
+            if f"/{rel}" in owned or source.is_symlink() or _same(source, target):
                 continue
             out[rel] = source
     return out
@@ -46,8 +48,9 @@ def desired_from(cfg: Config, tree: Path) -> dict:
 def _put(cfg: Config, rel: str, source: Path | None) -> None:
     target = cfg.root / rel
     if source is None:
-        target.unlink(missing_ok=True)   # only ever a file this update added
-    else:
+        if os.path.lexists(target):
+            target.unlink()              # only ever a file this update added
+    elif not _same(source, target):      # going back needs no room for what never changed
         files.write_atomic(target, source.read_bytes(), source.stat().st_mode & 0o777)
 
 
@@ -96,8 +99,12 @@ def switch(cfg: Config, target: str, desired: dict, installed_after: dict, resul
     except UpdateError as exc:
         why = str(exc)
     if not ok:
-        rollback(cfg, journal, "went back after failure", hooks)
-        hooks.health(cfg)   # start the old pieces again
+        try:
+            rollback(cfg, journal, "went back after failure", hooks)
+        except UpdateError as exc:
+            raise UpdateError(f"The new version did not work ({why}). {exc}") from exc
+        finally:
+            hooks.health(cfg)   # start the old pieces again
         raise UpdateError(f"The new version did not work ({why}), so the desktop went back to what you had.")
     journal["stage"] = "commit"
     files.write_json(journal_path(cfg), journal)
@@ -122,14 +129,28 @@ def finish(cfg: Config, journal: dict) -> None:
 
 
 def rollback(cfg: Config, journal: dict, result: str, hooks) -> None:
+    """Every step is tried, whatever the others did. The journal stays until all of them are done, so the next start
+    or the next try does the rest."""
     undo = cfg.state_dir / "undo" / journal["txn"]
+    failed = []
+
+    def step(what: str, action, *args) -> None:
+        try:
+            action(*args)
+        except Exception as exc:        # a full disk, dpkg timing out: none of them may stop the others
+            failed.append(f"{what}: {getattr(exc, 'strerror', None) or exc}")
+
+    # first what needs no room and matters most: the running version
+    step("the running version", layout.point_current, cfg, journal["from"])
     for rel, existed in journal["outside"].items():
-        _put(cfg, rel, undo / "files" / rel if existed else None)
+        step(rel, _put, cfg, rel, undo / "files" / rel if existed else None)
     if journal["session"]:
-        hooks.repair()                  # dpkg --configure -a when the package step was cut off
-        session.restore_tree(cfg, undo)
-    layout.point_current(cfg, journal["from"])
-    unadopt_first(cfg)
+        step("the package install", hooks.repair)   # dpkg --configure -a when the package step was cut off
+        step("the session files", session.restore_tree, cfg, undo)
+    step("the folders", unadopt_first, cfg)
+    if failed:
+        raise UpdateError(f"Going back did not finish ({failed[0][:200]}). It is tried again at the next start or the "
+                          "next try.")
     _record(cfg, journal, result)
     journal_path(cfg).unlink()
     files.fsync_dir(cfg.state_dir)

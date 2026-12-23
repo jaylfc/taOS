@@ -72,18 +72,29 @@ def _stale(cfg: Config) -> Path:
 
 
 def restore_tree(cfg: Config, undo: Path) -> None:
+    """Every file is tried; raises at the end for the ones that could not be put back."""
+    failed = []
+    for rel, existed in files.read_json(undo / "session.json", {}).items():
+        try:
+            _restore(undo / "session" / rel, cfg.root / rel, existed)
+        except OSError as exc:
+            failed.append(f"{rel}: {exc.strerror}")
     if (undo / "session.json").is_file():
         cfg.state_dir.mkdir(parents=True, exist_ok=True)
         _stale(cfg).touch()
-    for rel, existed in files.read_json(undo / "session.json", {}).items():
-        source, target = undo / "session" / rel, cfg.root / rel
-        if not existed:
-            target.unlink(missing_ok=True)
-        elif source.is_symlink():
-            target.parent.mkdir(parents=True, exist_ok=True)
-            files.symlink_atomic(os.readlink(source), target)
-        elif not (target.is_file() and not target.is_symlink() and target.read_bytes() == source.read_bytes()):
-            files.write_atomic(target, source.read_bytes(), source.stat().st_mode & 0o777)
+    if failed:
+        raise UpdateError(f"Not every file of the session package could be put back ({failed[0][:150]}).")
+
+
+def _restore(source: Path, target: Path, existed: bool) -> None:
+    if not existed:
+        if os.path.lexists(target):
+            target.unlink()
+    elif source.is_symlink():
+        target.parent.mkdir(parents=True, exist_ok=True)
+        files.symlink_atomic(os.readlink(source), target)
+    elif not (target.is_file() and not target.is_symlink() and target.read_bytes() == source.read_bytes()):
+        files.write_atomic(target, source.read_bytes(), source.stat().st_mode & 0o777)
 
 
 CONFIRM_BOOTS = 3   # the second boot after it was installed, with nobody signed in since

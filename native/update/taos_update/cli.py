@@ -53,7 +53,7 @@ def hooks(cfg: Config) -> apply.Hooks:
 
     pacer = temperature.Pacer(cfg)
     return apply.Hooks(health=health, prove=prove.prove, session=session_step, pace=pacer, who=who, lost=lost,
-                       repair=lambda: subprocess.run(["dpkg", "--configure", "-a"], check=False, timeout=600))
+                       repair=lambda: subprocess.run(["dpkg", "--configure", "-a"], check=True, timeout=600))
 
 
 def main(argv: list | None = None, cfg: Config | None = None) -> int:

@@ -64,6 +64,10 @@ or cannot find the running desktop. `first-install.sh` refreshes the package lis
 
 ## Way back and limits
 
+Going back after a failure puts `current` back first, leaves alone what already matches, and tries every other step
+even when one fails (full disk, `dpkg` timing out). The journal stays until all are done; `recover` at the next start,
+or the next try, does the rest.
+
 "Go back" goes one version. A new session package applies at the next sign-in; `taos-kwin-session` says when one
 started the desktop, and a package that lacks that line is refused. If nobody's desktop starts in the
 two boots after it, every file the old or new package lists (and all of `/opt/taos/kwin`) is put back. Going back restores files, not dpkg's version number; the next update therefore installs the session package again even when the number matches.
