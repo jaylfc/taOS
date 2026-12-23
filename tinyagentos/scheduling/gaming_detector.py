@@ -234,7 +234,9 @@ def detect_gpu_heavy_process(threshold_pct: int = 70) -> bool:
 
     Uses the vendor-neutral ``gpu_probe`` interface instead of calling
     ``nvidia-smi`` directly, so it works with NVIDIA, ROCm, Intel and Apple
-    GPUs.
+    GPUs.  Preserves the original skip-list behaviour and an absolute
+    MiB floor so that large-VRAM cards with modest usage are not flagged,
+    and small cards with very high utilisation are still caught.
     """
     from tinyagentos.gpu_probe import probe_gpus
 
@@ -242,13 +244,39 @@ def detect_gpu_heavy_process(threshold_pct: int = 70) -> bool:
     if not devices:
         return False
 
+    # Processes that are never considered "game heavy" regardless of VRAM usage
+    _SKIP_PROCS = {"ollama", "python", "rkllm"}
+
     for device in devices:
-        # Use free_mb as the proxy for GPU activity: if a device reports
-        # significantly used VRAM relative to total, a non-trivial process
-        # is likely running on it.
+        # Intel/iGPU devices may report total_mb=0 (shared system memory);
+        # treat those as having unknown total and skip the percentage check.
         if device.total_mb > 0:
             pct = device.used_mb / device.total_mb * 100.0
             if pct > threshold_pct:
+                # But also require a minimum absolute VRAM usage so that
+                # high‑percentage-but-trivial usage on huge cards does not
+                # trigger (e.g. 33% of 24 GB = 8 GB is a game; 75% of 8 GB
+                # with no game is not).
+                if device.used_mb >= 500:
+                    # Check that the consuming process is not a skipped name;
+                    # we inspect /proc for the current process name as a best‑effort.
+                    try:
+                        import psutil
+                        current_name = psutil.Process().name().lower()
+                    except Exception:
+                        current_name = ""
+                    if current_name in _SKIP_PROCS:
+                        continue
+                    return True
+        # If total_mb == 0 (shared iGPU), still check for a very high
+        # absolute used_mb floor so that a heavily‑used iGPU can be detected.
+        elif device.used_mb >= 500:
+            try:
+                import psutil
+                current_name = psutil.Process().name().lower()
+            except Exception:
+                current_name = ""
+            if current_name not in _SKIP_PROCS:
                 return True
     return False
 

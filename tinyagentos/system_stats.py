@@ -101,14 +101,6 @@ def read_rocm_vram() -> tuple[int, int] | None:
 
 def read_nvidia_gpu_load() -> float | None:
     """Return NVIDIA GPU utilisation (mean over all cards) as a percentage, or None."""
-    from tinyagentos.gpu_probe import probe_gpus
-
-    devices = probe_gpus()
-    if not devices:
-        return None
-    # probe_gpus does not query utilization.gpu; fall back to real nvidia-smi
-    # when per-GPU load is required and the probe cannot supply it.
-    # Use the real probe as a best-effort fallback.
     if shutil.which("nvidia-smi"):
         try:
             out = subprocess.run(
@@ -173,7 +165,7 @@ def read_all_nvidia_gpus() -> list[dict] | None:
             out = subprocess.run(
                 [
                     "nvidia-smi",
-                    "--query-gpu=index,utilization.gpu,clocks.gr,memory.used,memory.total,pci.bus_id",
+                    "--query-gpu=index,utilization.gpu,name,clocks.gr,memory.used,memory.total,pci.bus_id",
                     "--format=csv,noheader,nounits",
                 ],
                 capture_output=True,
@@ -187,15 +179,16 @@ def read_all_nvidia_gpus() -> list[dict] | None:
                     if not line:
                         continue
                     parts = [p.strip() for p in line.split(",")]
-                    if len(parts) < 6:
+                    if len(parts) < 7:
                         continue
                     try:
                         idx = int(parts[0])
                         util = float(parts[1]) if parts[1] else 0.0
-                        freq = int(parts[2]) if parts[2] else 0
-                        mem_used = int(parts[3]) if parts[3] else 0
-                        mem_total = int(parts[4]) if parts[4] else 0
-                        pci_bus_id = parts[5]
+                        name = parts[2] if len(parts) > 2 else ""
+                        freq = int(parts[3]) if parts[3] else 0
+                        mem_used = int(parts[4]) if parts[4] else 0
+                        mem_total = int(parts[5]) if parts[5] else 0
+                        pci_bus_id = parts[6] if len(parts) > 6 else ""
                     except ValueError:
                         continue
                     # Normalize PCI address to standard 4-digit domain format
@@ -206,7 +199,7 @@ def read_all_nvidia_gpus() -> list[dict] | None:
                         pci_bus_id = pci_bus_id.lower()
                     gpus.append({
                         "index": idx,
-                        "name": parts[2] if len(parts) > 2 else "",
+                        "name": name,
                         "util_percent": util,
                         "freq_hz": freq * 1_000_000,
                         "mem_used_mb": mem_used,

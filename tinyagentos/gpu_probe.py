@@ -12,6 +12,7 @@ or zero reading: admission fails open on ``None``.
 from __future__ import annotations
 
 import json
+import platform
 import shutil
 import subprocess
 from dataclasses import dataclass
@@ -80,19 +81,23 @@ def parse_gpu_rows(output: str) -> list[GpuDevice]:
     return devices
 
 
-def _probe_nvidia(timeout: float = 3.0) -> list[GpuDevice] | None:
+def _probe_nvidia(timeout: float = 3.0, *, with_pci: bool = False) -> list[GpuDevice] | None:
     """Probe NVIDIA GPUs via ``nvidia-smi``.
 
     Returns a list of :class:`GpuDevice`, or ``None`` when nvidia-smi cannot
-    be read.
+    be read. When ``with_pci`` is ``True``, the PCI bus id is included in the
+    query.
     """
     if not shutil.which("nvidia-smi"):
         return None
+    query_fields = QUERY_FIELDS
+    if with_pci:
+        query_fields = f"{QUERY_FIELDS},pci.bus_id"
     try:
         out = subprocess.run(
             [
                 "nvidia-smi",
-                f"--query-gpu={QUERY_FIELDS}",
+                f"--query-gpu={query_fields}",
                 "--format=csv,noheader,nounits",
             ],
             capture_output=True,
@@ -107,11 +112,13 @@ def _probe_nvidia(timeout: float = 3.0) -> list[GpuDevice] | None:
     return devices or None
 
 
-def _probe_rocm(timeout: float = 3.0) -> list[GpuDevice] | None:
+def _probe_rocm(timeout: float = 3.0, *, with_pci: bool = False) -> list[GpuDevice] | None:
     """Probe AMD/ROCm GPUs via ``rocm-smi``.
 
     Returns a list of :class:`GpuDevice`, or ``None`` when rocm-smi cannot
-    be read.
+    be read. When ``with_pci`` is ``True``, the PCI bus id is attempted to be
+    sourced from sysfs (falls back to ``""`` since rocm-smi JSON does not
+    provide it).
     """
     if not shutil.which("rocm-smi"):
         return None
@@ -141,6 +148,33 @@ def _probe_rocm(timeout: float = 3.0) -> list[GpuDevice] | None:
             used_b = int(card.get("VRAM Total Used Memory (B)", 0))
         except (KeyError, ValueError):
             continue
+        # Attempt to source PCI bus id from sysfs when with_pci is True
+        pci_bus_id = ""
+        if with_pci:
+            try:
+                drm_root = Path("/sys/class/drm")
+                if drm_root.exists():
+                    for card_node in drm_root.glob("card*"):
+                        device = card_node / "device"
+                        try:
+                            vendor = (device / "vendor").read_text().strip()
+                        except OSError:
+                            continue
+                        if vendor != "0x1002":
+                            continue
+                        try:
+                            real_device = device.resolve()
+                            parts = real_device.parts
+                            for part in reversed(parts):
+                                if part.startswith("0000:") and part.count(":") >= 2:
+                                    pci_bus_id = part
+                                    break
+                        except (OSError, RuntimeError):
+                            pass
+                        if pci_bus_id:
+                            break
+            except OSError:
+                pass
         devices.append(
             GpuDevice(
                 uuid=f"gpu-amd-{idx:04d}",
@@ -148,7 +182,7 @@ def _probe_rocm(timeout: float = 3.0) -> list[GpuDevice] | None:
                 name=f"AMD GPU {idx}",
                 total_mb=total_b // (1024 * 1024),
                 used_mb=used_b // (1024 * 1024),
-                pci_bus_id="",
+                pci_bus_id=pci_bus_id.lower() if pci_bus_id else "",
             )
         )
     return devices or None
@@ -240,44 +274,55 @@ def _detect_vendor() -> str:
                     continue
         except OSError:
             pass
+    if platform.system() == "Darwin":
+        return "apple"
     return "unknown"
 
 
 def probe_gpus(timeout: float = 3.0, *, with_pci: bool = False) -> list[GpuDevice] | None:
     """Return every GPU of all detected vendors, or ``None`` when no probe works.
 
-    Auto-detects the GPU vendor and uses the appropriate backend:
+    Auto-detects GPU vendors and uses the appropriate backends:
     - ``nvidia-smi`` for NVIDIA GPUs
     - ``rocm-smi`` for AMD/ROCm GPUs
     - ``/sys/class/drm`` for Intel integrated GPUs
-    - Apple GPU support (returns ``None`` on Linux)
+    - Apple GPU support (macOS)
 
     ``with_pci`` also reads each card's PCI bus id (the worker heartbeat joins
     cards to the hardware profile by it).
 
     .. note::
-        When ``with_pci`` is ``True`` and the vendor is Intel, the PCI address
-        is already populated from sysfs.  For ROCm, no PCI address is available
-        from rocm-smi JSON, so it remains ``""``.
+        Devices from each vendor are appended in detection order (NVIDIA → AMD → Intel → Apple).
+        Duplicates are not deduplicated by UUID; callers should deduplicate if needed.
     """
-    vendor = _detect_vendor()
+    devices: list[GpuDevice] = []
 
-    if vendor == "nvidia":
-        devices = _probe_nvidia(timeout)
-        return devices
-    if vendor == "amd":
-        devices = _probe_rocm(timeout)
-        return devices
-    if vendor == "intel":
-        devices = _probe_intel(timeout)
-        if with_pci:
-            # PCI addresses are already set in _probe_intel via pci_bus_id.
-            pass
-        return devices
-    if vendor == "apple":
-        return _probe_apple(timeout)
+    # NVIDIA
+    if shutil.which("nvidia-smi"):
+        nv = _probe_nvidia(timeout, with_pci=with_pci)
+        if nv:
+            devices.extend(nv)
 
-    return None
+    # AMD/ROCm
+    if shutil.which("rocm-smi"):
+        am = _probe_rocm(timeout, with_pci=with_pci)
+        if am:
+            devices.extend(am)
+
+    # Intel (sysfs)
+    drm_root = Path("/sys/class/drm")
+    if drm_root.exists():
+        intel = _probe_intel(timeout)
+        if intel:
+            devices.extend(intel)
+
+    # Apple (macOS)
+    if platform.system() == "Darwin":
+        ap = _probe_apple(timeout)
+        if ap:
+            devices.extend(ap)
+
+    return devices or None
 
 
 def aggregate_used_total(devices: list[GpuDevice]) -> tuple[int, int]:

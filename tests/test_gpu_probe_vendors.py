@@ -16,7 +16,7 @@ def _make_gpu_row(index: int, uuid: str, name: str, total_mb: int, used_mb: int)
     return f"{index},{uuid},{name},{total_mb},{used_mb}"
 
 
-# ── AMD-only probe (two cards, index 0 and 1) ────────────────────
+# ── AMD-only probe (two cards, index 0 and 1) ──────────────────────
 
 _AMD_SMI = type(
     "SMI",
@@ -52,7 +52,7 @@ _INTEL_SMI = type(
 )
 
 
-# ── NVIDIA-only probe (original, three cards) ────────────────────
+# ── NVIDIA-only probe (original, three cards) ──────────────────────
 
 _NVIDIA_SMI = type(
     "SMI",
@@ -76,7 +76,10 @@ _NVIDIA_SMI = type(
 class TestAmdOnlyProbe:
     """AMD GPU probe returns devices and VRAM through every reader."""
 
-    @patch("tinyagentos.gpu_probe.shutil.which", return_value="/usr/bin/nvidia-smi")
+    @patch("tinyagentos.gpu_probe.shutil.which", side_effect=lambda name: {
+        "nvidia-smi": "/usr/bin/nvidia-smi",
+        "rocm-smi": "/usr/bin/rocm-smi",
+    }.get(name))
     @patch("tinyagentos.gpu_probe.subprocess.run", return_value=_AMD_SMI)
     def test_amd_devices_returned(self, _, __):
         devices = probe_gpus()
@@ -85,7 +88,10 @@ class TestAmdOnlyProbe:
         assert devices[0].uuid.startswith("gpu-amd-")
         assert devices[1].uuid.startswith("gpu-amd-")
 
-    @patch("tinyagentos.gpu_probe.shutil.which", return_value="/usr/bin/nvidia-smi")
+    @patch("tinyagentos.gpu_probe.shutil.which", side_effect=lambda name: {
+        "nvidia-smi": "/usr/bin/nvidia-smi",
+        "rocm-smi": "/usr/bin/rocm-smi",
+    }.get(name))
     @patch("tinyagentos.gpu_probe.subprocess.run", return_value=_AMD_SMI)
     def test_amd_vram_available(self, _, __):
         devices = probe_gpus()
@@ -97,7 +103,10 @@ class TestAmdOnlyProbe:
         free, _ = aggregate_free_total(devices)
         assert free == 12288  # 2 × (8192-2048)
 
-    @patch("tinyagentos.gpu_probe.shutil.which", return_value="/usr/bin/nvidia-smi")
+    @patch("tinyagentos.gpu_probe.shutil.which", side_effect=lambda name: {
+        "nvidia-smi": "/usr/bin/nvidia-smi",
+        "rocm-smi": "/usr/bin/rocm-smi",
+    }.get(name))
     @patch("tinyagentos.gpu_probe.subprocess.run", return_value=_AMD_SMI)
     def test_amd_card_index_greater_than_zero(self, _, __):
         """Card index > 0 is read, not just card 0."""
@@ -112,7 +121,10 @@ class TestAmdOnlyProbe:
 class TestIntelOnlyProbe:
     """Intel GPU probe returns devices and VRAM through every reader."""
 
-    @patch("tinyagentos.gpu_probe.shutil.which", return_value="/usr/bin/nvidia-smi")
+    @patch("tinyagentos.gpu_probe.shutil.which", side_effect=lambda name: {
+        "nvidia-smi": "/usr/bin/nvidia-smi",
+        "rocm-smi": "/usr/bin/rocm-smi",
+    }.get(name))
     @patch("tinyagentos.gpu_probe.subprocess.run", return_value=_INTEL_SMI)
     def test_intel_devices_returned(self, _, __):
         devices = probe_gpus()
@@ -121,7 +133,10 @@ class TestIntelOnlyProbe:
         assert devices[0].uuid.startswith("gpu-intel-")
         assert devices[1].uuid.startswith("gpu-intel-")
 
-    @patch("tinyagentos.gpu_probe.shutil.which", return_value="/usr/bin/nvidia-smi")
+    @patch("tinyagentos.gpu_probe.shutil.which", side_effect=lambda name: {
+        "nvidia-smi": "/usr/bin/nvidia-smi",
+        "rocm-smi": "/usr/bin/rocm-smi",
+    }.get(name))
     @patch("tinyagentos.gpu_probe.subprocess.run", return_value=_INTEL_SMI)
     def test_intel_vram_available(self, _, __):
         devices = probe_gpus()
@@ -133,7 +148,10 @@ class TestIntelOnlyProbe:
         free, _ = aggregate_free_total(devices)
         assert free == 6144  # 2 × (4096-1024)
 
-    @patch("tinyagentos.gpu_probe.shutil.which", return_value="/usr/bin/nvidia-smi")
+    @patch("tinyagentos.gpu_probe.shutil.which", side_effect=lambda name: {
+        "nvidia-smi": "/usr/bin/nvidia-smi",
+        "rocm-smi": "/usr/bin/rocm-smi",
+    }.get(name))
     @patch("tinyagentos.gpu_probe.subprocess.run", return_value=_INTEL_SMI)
     def test_intel_card_index_greater_than_zero(self, _, __):
         """Card index > 0 is read, not just card 0."""
