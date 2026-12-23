@@ -427,13 +427,16 @@ daemon (re)appears, so either can start first.
 Cards are 360 px wide at most and narrower on a narrow screen (on a phone-width screen of 360 they are 312), so
 the stack always fits with its margins. Each toast: the app's icon (a theme icon name or an image path; the app's initial when there is none), the app's name
 and where it runs, the title, the text (plain text always), up to three action buttons and, when the app takes one, an
-inline reply (Reply opens a field; Enter sends, Escape gives up; the surface asks for the keyboard only while the
-field is open, otherwise it never takes focus). A click opens the source (the `default` action). The pointer over a
+inline reply (Reply opens a field; Enter sends, Escape gives up). The surface asks the compositor for keyboard input
+(OnDemand) whenever it is mapped, so Tab reaches the toasts and their buttons; it takes the focus itself only while
+a reply field is open. The reply the person has typed is kept per toast, so a new toast of the same app cannot wipe
+it and the card being replied to stays on screen. A click opens the source (the `default` action). The pointer over a
 toast, or keyboard focus in it, stops its clock (at least 1.5 s are left once it moves away). A sideways swipe, the
 close button or Escape dismisses it. A critical toast is marked, always shows its close button and stays until it is
 handled; an app's own timeout (at least 1 s) wins over the person's, `0` means until handled. Toasts of one app stack
 into one card with a `+N` count; past the on-screen limit a line says how many more wait and opens the Notifications
-app. Screen readers get each toast as an alert named "<app>: <title>".
+app. Screen readers get each toast as an alert named "<app>: <title>", and the close and send buttons work through
+the standard accessibility press action.
 
 **Settings** live in `~/.config/taos/notifications.json` (or `$TAOS_TOASTS_CONFIG`); a running `taos-toasts`
 follows the file live, and Settings > Notifications writes it.

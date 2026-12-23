@@ -234,6 +234,29 @@ private Q_SLOTS:
         QCOMPARE(seen[0][0].toString(), u"mail"_s);
         QCOMPARE(seen[0][1].toString(), u"Mail"_s);
     }
+
+    // Lead review of #4861 (2026-12-23), finding 4: a new toast from the same app replaced the toast a person
+    // was typing a reply in and the text was lost. The draft lives on the model, keyed by the toast, and the
+    // grouping keeps the replied-to toast as its app's head while the draft is there.
+    void a_draft_survives_a_new_toast_of_the_same_app()
+    {
+        Rig r(fresh(), &m_now);
+        Toast a = mk(u"fd:1"_s, u"Chat"_s, u"Ana: lunch?"_s);
+        a.inlineReply = true;
+        r.model.add(a);
+        r.model.setDraft(u"fd:1"_s, u"1pm works"_s);
+        QCOMPARE(r.model.draft(u"fd:1"_s), u"1pm works"_s);
+        Toast b = mk(u"fd:2"_s, u"Chat"_s, u"Ana: later?"_s);
+        b.inlineReply = true;
+        r.model.add(b);
+        // the draft is still held for the toast it was typed into
+        QCOMPARE(r.model.draft(u"fd:1"_s), u"1pm works"_s);
+        // and the grouping keeps that toast as the head of its app, so the field stays on screen
+        QCOMPARE(rowKey(r.model, 0), u"fd:1"_s);
+        // sending the draft clears it
+        r.model.reply(u"fd:1"_s, r.model.draft(u"fd:1"_s));
+        QCOMPARE(r.model.draft(u"fd:1"_s), QString());
+    }
 };
 
 QTEST_MAIN(TestToastModel)

@@ -9,6 +9,8 @@
 #include <QtQml>
 #include <QtTest>
 
+#include <LayerShellQt/Window>
+
 #include "theme.h"
 #include "thememanager.h"
 #include "toastcontroller.h"
@@ -86,6 +88,23 @@ private Q_SLOTS:
         const int one = view()->height();
         m_model->add(mk(u"fd:3"_s, u"Slack"_s, u"Standup"_s));
         QTRY_VERIFY_WITH_TIMEOUT(view()->height() > one + 50, 3000);
+    }
+
+    // Lead review of #4861 (2026-12-23), finding 3: a toast could not be reached with the keyboard. The surface
+    // asked the compositor for NO keyboard interactivity until a reply was open, so Tab never reached the cards.
+    // It now asks for OnDemand while the surface is mapped (the compositor may grant focus; the surface still
+    // takes the keyboard only for an open reply), so keyboard navigation works. Pinned here through the seam the
+    // layer-shell wiring reads, because the offscreen platform has no layer surface to query.
+    void the_surface_asks_for_the_keyboard_while_it_is_mapped()
+    {
+        QVERIFY(!m_model->rowCount());
+        QCOMPARE(m_mgr->keyboardInteractivity(), LayerShellQt::Window::KeyboardInteractivityNone);
+        m_model->add(mk(u"fd:9"_s, u"Mail"_s, u"Invoice"_s));
+        QTRY_VERIFY_WITH_TIMEOUT(view()->isVisible(), 3000);
+        QCOMPARE(m_mgr->keyboardInteractivity(), LayerShellQt::Window::KeyboardInteractivityOnDemand);
+        m_model->remove(u"fd:9"_s);
+        QTRY_VERIFY_WITH_TIMEOUT(!view()->isVisible(), 3000);
+        QCOMPARE(m_mgr->keyboardInteractivity(), LayerShellQt::Window::KeyboardInteractivityNone);
     }
 };
 

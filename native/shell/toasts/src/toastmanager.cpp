@@ -94,6 +94,17 @@ void ToastManager::removeScreen(QScreen *s)
     delete v;
 }
 
+LayerShellQt::Window::KeyboardInteractivity ToastManager::keyboardInteractivity() const
+{
+    // While any surface is mapped (toasts are showing), the keyboard can reach them: OnDemand. While nothing is
+    // mapped, an empty shell asks for nothing.
+    for (const QQuickView *v : std::as_const(m_views)) {
+        if (v->isVisible())
+            return LayerShellQt::Window::KeyboardInteractivityOnDemand;
+    }
+    return LayerShellQt::Window::KeyboardInteractivityNone;
+}
+
 void ToastManager::configure(QQuickView *v, QScreen *s)
 {
     auto *w = LayerShellQt::Window::get(v);
@@ -113,8 +124,7 @@ void ToastManager::configure(QQuickView *v, QScreen *s)
     w->setAnchors(a);
     w->setMargins(QMargins(kEdgeMargin, kEdgeMargin, kEdgeMargin, kEdgeMargin));
     w->setExclusiveZone(0); // keeps clear of the bar and the dock, reserves nothing itself
-    w->setKeyboardInteractivity(m_ctl->keyboard() ? LayerShellQt::Window::KeyboardInteractivityOnDemand
-                                                  : LayerShellQt::Window::KeyboardInteractivityNone);
+    w->setKeyboardInteractivity(keyboardInteractivity());
 #ifdef TAOS_LSQ_NEW_WINDOW_API
     w->setDesiredSize(v->size());
 #endif

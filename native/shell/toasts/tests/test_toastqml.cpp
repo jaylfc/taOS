@@ -3,6 +3,7 @@
 // model, the reply field sends, Escape dismisses, the pointer stops the clock, and every toast has an accessible
 // name a screen reader can say.
 #include <QQmlEngine>
+#include <QAccessible>
 #include <QQuickItem>
 #include <QQuickView>
 #include <QSignalSpy>
@@ -60,6 +61,7 @@ class TestToastQml : public QObject
 private Q_SLOTS:
     void initTestCase()
     {
+        QAccessible::setActive(true);
         m_theme = new Theme;
         ThemeManager::Options to;
         to.watch = false; to.transitionMs = 0; to.appearancePath = m_tmp.path() + u"/appearance.json"_s;
@@ -180,6 +182,95 @@ private Q_SLOTS:
         m_model->dismiss(u"fd:8"_s);
         QTRY_COMPARE(find(u"stackBadge"_s).size(), 1); // the Chat row stands for two
         QVERIFY(m_settings->set(u"maxVisible"_s, 4));
+    }
+
+    // Lead review of #4861 (2026-12-23), finding 4: a new toast from the same app replaced the one a person was
+    // typing a reply in, and the text was lost. The draft is kept per toast and the grouping keeps the replied-to
+    // toast on screen, so the open field (with its text) survives a new toast of the same app.
+    void a_new_toast_of_the_same_app_keeps_the_open_reply_and_its_text()
+    {
+        Toast a = mk(u"fd:9"_s, u"Chat"_s, u"Ana: lunch?"_s);
+        a.inlineReply = true;
+        m_model->add(a);
+        QTRY_COMPARE(find(u"toast"_s).size(), 1);
+        click(find(u"replyOpen"_s).first());
+        QTRY_COMPARE(find(u"replyField"_s).size(), 1);
+        QTest::sendKeyEvent(QTest::Click, m_view, Qt::Key_unknown, u"1pm works"_s, Qt::NoModifier);
+        Toast b = mk(u"fd:10"_s, u"Chat"_s, u"Ana: later?"_s);
+        b.inlineReply = true;
+        m_model->add(b);
+        QTRY_COMPARE(find(u"toast"_s).size(), 1);          // still one row for the app
+        const auto fields = find(u"replyField"_s);
+        QCOMPARE(fields.size(), 1);                        // the open field is still there ...
+        QQuickItem *input = nullptr;                      // ... still holding the typed text
+        std::function<void(QQuickItem *)> walk = [&](QQuickItem *i) {
+            if (i->objectName() == u"replyText"_s)
+                input = i;
+            for (QQuickItem *c : i->childItems())
+                walk(c);
+        };
+        walk(fields.first());
+        QVERIFY2(input, "the reply field has a text input");
+        QCOMPARE(input->property("text").toString(), u"1pm works"_s);
+        m_model->dismiss(u"fd:9"_s);
+        m_model->dismiss(u"fd:10"_s);
+    }
+
+    // Lead review of #4861 (2026-12-23), finding 5: Dismiss and Send did not work through accessibility tools.
+    // Both buttons now expose the standard press action, which an assistive technology can trigger.
+    void dismiss_and_send_work_through_accessibility_tools()
+    {
+        Toast t = mk(u"fd:11"_s, u"Chat"_s, u"Ana: lunch?"_s);
+        t.inlineReply = true;
+        m_model->add(t);
+        QTRY_COMPARE(find(u"toast"_s).size(), 1);
+        click(find(u"replyOpen"_s).first());
+        QTRY_COMPARE(find(u"replyField"_s).size(), 1);
+        QTest::sendKeyEvent(QTest::Click, m_view, Qt::Key_unknown, u"1pm works"_s, Qt::NoModifier);
+
+        QSignalSpy rep(m_model, &ToastModel::replyRequested);
+        QSignalSpy gone(m_model, &ToastModel::dismissRequested);
+        // Send, through the accessibility action interface
+        QQuickItem *send = nullptr;
+        {
+            std::function<void(QQuickItem *)> walk = [&](QQuickItem *i) {
+                if (i->objectName() == u"replySend"_s)
+                    send = i;
+                for (QQuickItem *c : i->childItems())
+                    walk(c);
+            };
+            walk(m_view->rootObject());
+        }
+        QVERIFY2(send, "the send button is there");
+        auto *iface = QAccessible::queryAccessibleInterface(send);
+        QVERIFY2(iface && iface->isValid(), "the send button has an accessible interface");
+        auto *act = iface->actionInterface();
+        QVERIFY2(act, "the send button offers an accessibility action");
+        QVERIFY(act->actionNames().contains(u"Press"_s));
+        act->doAction(u"Press"_s);
+        QTRY_COMPARE(rep.size(), 1);
+        QCOMPARE(rep[0][1].toString(), u"1pm works"_s);
+
+        // Dismiss, through the accessibility action interface
+        QQuickItem *close = nullptr;
+        {
+            std::function<void(QQuickItem *)> walk = [&](QQuickItem *i) {
+                if (i->objectName() == u"toastClose"_s)
+                    close = i;
+                for (QQuickItem *c : i->childItems())
+                    walk(c);
+            };
+            walk(m_view->rootObject());
+        }
+        QVERIFY2(close, "the dismiss button is there");
+        auto *ciface = QAccessible::queryAccessibleInterface(close);
+        QVERIFY2(ciface && ciface->isValid(), "the dismiss button has an accessible interface");
+        auto *cact = ciface->actionInterface();
+        QVERIFY2(cact, "the dismiss button offers an accessibility action");
+        QVERIFY(cact->actionNames().contains(u"Press"_s));
+        cact->doAction(u"Press"_s);
+        QTRY_COMPARE(gone.size(), 1);
+        QCOMPARE(gone[0][1].toInt(), 2);
     }
 };
 

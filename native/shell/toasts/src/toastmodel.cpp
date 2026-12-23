@@ -146,18 +146,25 @@ int ToastModel::hiddenCount() const { return m_hidden; }
 void ToastModel::rebuild()
 {
     // Group per app; the newest toast of an app stands for the group; the newest groups are shown first.
-    struct Group { QString app; QString head; qint64 newest = 0; int size = 0; };
+    // A toast with an open reply draft stands for its group instead, so a new toast of the same app cannot
+    // replace the one a person is typing into.
+    struct Group { QString app; QString head; qint64 newest = 0; int size = 0; bool drafted = false; };
     QList<Group> groups;
     for (const Held &h : std::as_const(m_held)) {
         auto g = std::find_if(groups.begin(), groups.end(), [&](const Group &x) { return x.app == h.t.appKey; });
         if (g == groups.end()) {
-            groups.append({h.t.appKey, h.t.key, h.seq, 1});
+            groups.append({h.t.appKey, h.t.key, h.seq, 1, !h.draft.isEmpty()});
             continue;
         }
         ++g->size;
-        if (h.seq > g->newest) {
-            g->newest = h.seq;
-            g->head = h.t.key;
+        if (!g->drafted) {
+            if (!h.draft.isEmpty()) {
+                g->head = h.t.key;
+                g->drafted = true;
+            } else if (h.seq > g->newest) {
+                g->newest = h.seq;
+                g->head = h.t.key;
+            }
         }
     }
     std::sort(groups.begin(), groups.end(), [](const Group &a, const Group &b) { return a.newest > b.newest; });
@@ -282,11 +289,31 @@ void ToastModel::activate(const QString &key)
         Q_EMIT actionRequested(key, u"default"_s);
 }
 
+QString ToastModel::draft(const QString &key) const
+{
+    const int i = indexOf(key);
+    return i < 0 ? QString() : m_held[i].draft;
+}
+
+void ToastModel::setDraft(const QString &key, const QString &text)
+{
+    const int i = indexOf(key);
+    if (i < 0)
+        return;
+    if (m_held[i].draft == text)
+        return;
+    m_held[i].draft = text;
+    // A draft keeps its toast on screen (see rebuild): re-group so the row that shows flips to it when needed.
+    rebuild();
+}
+
 void ToastModel::reply(const QString &key, const QString &text)
 {
     const int i = indexOf(key);
     if (i < 0 || !m_held[i].t.inlineReply || text.trimmed().isEmpty())
         return;
+    m_held[i].draft.clear(); // sent: the field closes empty
+    rebuild();
     Q_EMIT replyRequested(key, text);
 }
 

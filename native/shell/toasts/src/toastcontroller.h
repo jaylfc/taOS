@@ -23,7 +23,9 @@ public:
     /// Tests replace how an app is started.
     void setLauncher(std::function<bool(const QString &program)> launch) { m_launch = std::move(launch); }
 
-    /// A reply field opened (on) or closed (off): the surface asks the compositor for the keyboard only then.
+    /// A reply field opened (on) or closed (off): the surface asks the compositor for focus only then. The layer
+    /// shell interactivity itself stays OnDemand while a surface is mapped (a toast can always be reached with
+    /// the keyboard); this only decides when the surface *takes* the keyboard.
     Q_INVOKABLE void requestKeyboard(bool on);
     /// The overflow line: the Notifications app holds everything.
     Q_INVOKABLE void openHistory();

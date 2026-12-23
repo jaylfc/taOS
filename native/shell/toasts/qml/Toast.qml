@@ -227,6 +227,7 @@ FocusScope {
                         border.color: Theme.hairline
                         Accessible.role: Accessible.Button
                         Accessible.name: qsTr("Dismiss")
+                        Accessible.onPressAction: Toasts.model.dismiss(toast.key)
                         Rectangle { anchors.centerIn: parent; width: 10; height: 1.6; radius: 0.8; rotation: 45; color: Theme.textSecondary }
                         Rectangle { anchors.centerIn: parent; width: 10; height: 1.6; radius: 0.8; rotation: -45; color: Theme.textSecondary }
                         MouseArea { id: closeTap; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor; onClicked: Toasts.model.dismiss(toast.key) }
@@ -286,9 +287,13 @@ FocusScope {
                     width: parent.width
                     active: toast.replying
                     visible: active
+                    // Keyed by the toast: a new toast of the same app re-groups around the open draft (see
+                    // ToastModel::rebuild), and a fresh field must never appear over another toast's reply.
+                    key: toast.key
                     sourceComponent: ReplyField {
                         objectName: "replyField"
                         width: reply.width
+                        toastKey: toast.key
                         placeholder: toast.replyPlaceholder
                         onSent: (text) => { Toasts.model.reply(toast.key, text); toast.replying = false; Toasts.requestKeyboard(false) }
                         onCancelled: toast.closeReply()
