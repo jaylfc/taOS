@@ -2,9 +2,11 @@
 from __future__ import annotations
 
 import hashlib
+import re
 import shutil
 import stat
 import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -15,13 +17,20 @@ HELPER = SCRIPTS / "taos-collector-helper.py"
 KEY = "a" * 64
 
 
+@pytest.fixture(scope="module", autouse=True)
+def built(tmp_path_factory):
+    global PROGRAM
+    PROGRAM = tmp_path_factory.mktemp("built") / "taos-session-start.pyz"
+    subprocess.run([sys.executable, str(SCRIPTS / "build_session_start.py"), str(PROGRAM)], check=True, capture_output=True)
+
+
 def _run(root: Path, *args: str) -> subprocess.CompletedProcess:
     return subprocess.run(
         ["bash", str(INSTALLER), "--root", str(root), *args], capture_output=True, text=True)
 
 
-def _install(root, source=HELPER, key=KEY, worker="box"):
-    return _run(root, "--hub-key", key, "--worker", worker, "--source", str(source))
+def _install(root, source=HELPER, key=KEY, worker="box", program=None):
+    return _run(root, "--hub-key", key, "--worker", worker, "--source", str(source), "--program", str(program or PROGRAM))
 
 
 def _files(root: Path) -> list[str]:
@@ -33,19 +42,41 @@ def test_the_checksum_in_the_installer_is_the_helpers():
     assert f"\nHELPER_SHA256={want}\n" in INSTALLER.read_text()
 
 
+def test_the_checksum_in_the_installer_is_the_programs():
+    """After a change in coding_start: build it and put the new sum in the installer."""
+    want = hashlib.sha256(PROGRAM.read_bytes()).hexdigest()
+    assert f"\nPROGRAM_SHA256={want}\n" in INSTALLER.read_text()
+
+
+def test_both_name_the_same_version():
+    in_helper = re.search(r'^VERSION = "(\d+)"$', HELPER.read_text(), re.M)[1]
+    assert re.search(r"^VERSION=(\d+)\b", INSTALLER.read_text(), re.M)[1] == in_helper
+
+
+def test_a_changed_program_is_not_installed(tmp_path):
+    bad = tmp_path / "bad.pyz"
+    bad.write_bytes(PROGRAM.read_bytes() + b"x")
+    root = tmp_path / "root"
+    root.mkdir()
+    done = _install(root, program=bad)
+    assert done.returncode != 0 and "the program does not have the expected checksum" in done.stderr
+    assert _files(root) == []
+
+
 def test_it_installs_the_helper_its_key_and_two_commands(tmp_path):
     done = _install(tmp_path)
     assert done.returncode == 0, done.stderr
     assert _files(tmp_path) == [
         "etc/sudoers.d/taos-collector-helper", "etc/taos/collector/hub.pub",
-        "etc/taos/collector/worker", "usr/local/libexec/taos-collector-helper"]
+        "etc/taos/collector/version", "etc/taos/collector/worker", "usr/local/libexec/taos-collector-helper",
+        "usr/local/libexec/taos-session-start.pyz"]
     helper = tmp_path / "usr/local/libexec/taos-collector-helper"
     assert helper.read_bytes() == HELPER.read_bytes()
     assert stat.S_IMODE(helper.stat().st_mode) == 0o755
     assert (tmp_path / "etc/taos/collector/hub.pub").read_text() == KEY + "\n"
     assert (tmp_path / "etc/sudoers.d/taos-collector-helper").read_text() == (
-        "taos ALL=(root) NOPASSWD: /usr/local/libexec/taos-collector-helper state, "
-        "/usr/local/libexec/taos-collector-helper put\n")
+        "taos ALL=(root) NOPASSWD: " + ", ".join(
+            f"/usr/local/libexec/taos-collector-helper {word}" for word in ("state", "put", "setup", "address")) + "\n")
     assert _install(tmp_path).returncode == 0  # again, over itself
 
 

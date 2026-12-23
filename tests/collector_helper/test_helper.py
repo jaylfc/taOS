@@ -182,7 +182,7 @@ def test_only_a_credential_file_is_written(world, content):
     ("container", "-rf"), ("container", "other:leads"), ("container", "a/b"),
     ("container", "a\nb"), ("container", "a" * 64), ("project", "--debug"),
     ("uid", 0), ("gid", 0), ("uid", True), ("uid", "1000"), ("serial", 0),
-    ("purpose", "type-into"), ("worker", "another-box"), ("uuid", "../../x"),
+    ("purpose", "type_into"), ("worker", "another-box"), ("uuid", "../../x"),
 ])
 def test_names_and_numbers_are_validated(world, field, value):
     _refused(world, world.helper.put, world.order(**{field: value}))
@@ -360,7 +360,7 @@ def _hold_lock(world, seconds):
          "fcntl.flock(lock, fcntl.LOCK_EX)\n"
          "print('held', flush=True)\n"
          "time.sleep(float(sys.argv[2]))\n",
-         str(world.helper.STATE_DIR / "lock"), str(seconds)],
+         str(world.helper.STATE_DIR / f"lock.{UUID}"), str(seconds)],
         stdout=subprocess.PIPE, text=True)
     assert holder.stdout.readline() == "held\n"
     return holder
