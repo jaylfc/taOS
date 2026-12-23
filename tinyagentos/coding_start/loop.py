@@ -7,13 +7,14 @@ thread of their own until the controller has them.
 
 Only two things count as a refusal: the controller, known by its certificate, says
 exactly ``place_dropped``, or there is no credential file that can be used. After
-ten minutes of it the sessions without checks are ended. No answer, or any other,
-ends nothing.
+ten minutes of one of them the sessions without checks are ended. No answer, or any
+other, ends nothing.
 
 Only the standard library: this runs on the machine where the session starts.
 """
 from __future__ import annotations
 
+import fcntl
 import json
 import logging
 import os
@@ -38,6 +39,7 @@ ANSWER_S = 15.0
 LOOK_S = 5.0  # so often the credential file is looked at while waiting
 LONGEST_S = 60.0
 REFUSED_S = 600.0
+MISSES = 3  # and so often without a usable file: it may just be being replaced
 UNUSED_EVERY_S = 60.0
 _MOST_ANSWERS = 200
 _MOST_ENDED = 100
@@ -81,7 +83,8 @@ class Loop:
         self._answers: dict[str, tuple[Service, dict]] = {}
         self._ended: dict[str, str] = self._read_ended()  # what was ended without an order, and why
         self._to_send = threading.Event()
-        self._refused_since: float | None = None
+        self._refused_since: dict[str, float] = {}  # "dropped" and "file", each on its own
+        self._misses = 0
         self._back_off = 1.0
         self._said = ""
         self._looked_at_unused, self._answers_wait = _now(), 1.0
@@ -160,8 +163,11 @@ class Loop:
         except (FileNotFoundError, NotUsable) as exc:
             self._trouble(f"no credential that can be used: {exc}")
             self._line_missing()
-            self._refused()
+            self._misses += 1
+            self._refused("file", self._misses >= MISSES)
             return LOOK_S
+        self._misses = 0
+        self._refused_since.pop("file", None)
         if line != self._line:
             if not self._take_up(line):
                 return LOOK_S
@@ -177,7 +183,8 @@ class Loop:
             self._trouble(f"the controller did not answer: {exc}")
             return self._later()
         if status == 204 or (status == 200 and got is not None):
-            self._refused_since, self._back_off = None, 1.0
+            self._refused_since.clear()
+            self._back_off = 1.0
             self._trouble("")
             self._told(ended)
             if status == 200:
@@ -186,7 +193,7 @@ class Loop:
             return 0.0 if _now() - began > 1 else 1.0  # it is there to wait, not to be asked in a circle
         if status == 401 and got == {"error": "place_dropped"}:
             self._trouble("the controller has dropped this place")
-            return REFUSED_S if self._refused() else LONGEST_S
+            return REFUSED_S if self._refused("dropped") else LONGEST_S
         self._trouble(f"the controller answered {status}")
         return LONGEST_S if status == 409 else self._later()
 
@@ -199,12 +206,10 @@ class Loop:
         if self._service is None:
             self._service = self._service_for("-", "-")
 
-    def _refused(self) -> bool:
+    def _refused(self, how: str, sure: bool = True) -> bool:
         """True once it has lasted long enough, and what it ends is ended."""
         now = _now()
-        if self._refused_since is None:
-            self._refused_since = now
-        if now - self._refused_since < REFUSED_S:
+        if now - self._refused_since.setdefault(how, now) < REFUSED_S or not sure:
             return False
         ended, all_of_them = self._service.end_unchecked()
         self._note_ended(ended, "refused")
@@ -321,7 +326,32 @@ class Loop:
                 if self._line is not None and seconds > LOOK_S:
                     return  # it went away: that counts from now on
 
+    def _alone(self) -> int | None:
+        """Wait until no other program serves this place: only the one that took a
+        start in knows that it is on its way. The lock goes with the process."""
+        try:
+            fd = os.open(self._state / "running", os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC, 0o600)
+        except OSError as exc:  # ending must work all the same
+            logger.error("cannot see whether another one runs: %s", exc)
+            return None
+        while not self.stop.is_set():
+            try:
+                fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                break
+            except OSError:
+                self._trouble("another program serves this place, waiting for its end")
+                self.stop.wait(1.0)
+        return fd
+
     def run(self) -> None:
+        lock = self._alone()
+        try:
+            self._serve()
+        finally:
+            if lock is not None:
+                os.close(lock)
+
+    def _serve(self) -> None:
         self._for_ever("ending", self._ends_step)
         self._for_ever("starting", lambda: self.carry_out(self._others, 1.0))
         self._for_ever("answering", self._answers_step)

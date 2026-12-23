@@ -124,14 +124,21 @@ def test_something_else_in_its_place(tmp_path, what):
 
 
 @pytest.mark.parametrize("text, want", [("https://taos.local\n", ("taos.local", 6974)), ("https://[fd00::1]:7000/", ("fd00::1", 7000)),
-                                        ("http://taos.local", None), ("https://a@b", None), ("https://", None), ("https://x:99999", None), ("", None)])
+                                        ("http://taos.local", None), ("https://a@b", None), ("https://", None), ("https://x:99999", None), ("https://x:0", None), ("", None),
+                                        ("https://a\nhttps://b", None), ("https://a/x", None), ("https://a?", None), ("https://a#b", None), ("https://" + "a" * 64, None),
+                                        (" https://a", None), ("https://a\n\n", None)])
 def test_the_address(tmp_path, text, want):
-    f = put(tmp_path / "a", text)
+    f, me = put(tmp_path / "a", text, 0o644), os.getuid()
     if want:
-        assert read_address(f, 6974) == want
+        assert read_address(6974, path=f, owner=me) == want
+        with pytest.raises(NotUsable):  # one of the person's own does not count
+            read_address(6974, path=f, owner=me + 1)
+        f.chmod(0o666)
+        with pytest.raises(NotUsable):
+            read_address(6974, path=f, owner=me)
     else:
         with pytest.raises(NotUsable):
-            read_address(f, 6974)
+            read_address(6974, path=f, owner=me)
 
 
 def test_the_signature_of_the_hub(tmp_path):

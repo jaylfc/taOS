@@ -181,6 +181,47 @@ def test_refused_for_ten_minutes(place, why):
     assert ended == [[{"id": risky, "why": "refused"}]] * 2 + [None]
 
 
+def test_a_file_that_is_being_replaced_is_no_refusal(place):
+    """Ten minutes without a usable file, seen again and again, not two bad moments."""
+    _careful, risky = place.both()
+    good, bad = place.line, NotUsable("half a file")
+    place.says = NoAnswer("x")  # so that nothing but the file says how things are
+    place.line = bad
+    place.minutes(0)
+    place.line = good
+    place.minutes(5)
+    place.line = bad
+    place.minutes(6)
+    place.minutes(0.1)
+    place.minutes(0.1)
+    assert risky in place.running()
+    place.line = good
+    place.minutes(0)
+    place.line = bad
+    place.minutes(0)
+    place.minutes(11)  # it slept: the second look since it was good
+    assert risky in place.running()
+    place.new()
+    place.minutes(0)
+    place.minutes(11)  # it slept: only the second look
+    assert risky in place.running()
+    place.minutes(0.1)
+    assert risky not in place.running()
+
+
+def test_dropped_and_a_missing_file_are_counted_apart(place):
+    _careful, risky = place.both()
+    good, place.says = place.line, DROPPED
+    place.minutes(0)
+    place.line = FileNotFoundError()
+    for _ in range(4):
+        place.minutes(2)
+    assert risky in place.running()
+    place.line = good
+    place.minutes(3)  # eleven minutes since it was dropped, and nothing accepted since
+    assert risky not in place.running()
+
+
 def test_the_ten_minutes_begin_again_after_an_accepted_poll(place):
     both = set(place.both())
     for _ in range(3):
@@ -196,8 +237,8 @@ def test_without_a_file_after_a_restart_the_sessions_are_found(place):
     careful, risky = place.both()
     place.new()
     place.line = FileNotFoundError()
-    place.minutes(0)
-    place.minutes(10.1)
+    for minutes in (0, 5, 5.1):
+        place.minutes(minutes)
     assert place.running() == {careful}
     place.line = LINE
     place.loop.turn()
@@ -328,6 +369,54 @@ def test_an_answer_is_repeated_until_it_has_arrived(place):
     place.answers = [(404, None)]
     place.do(order("tools"))
     assert place.loop.send_answers() and len(place.answered) == 5  # no such order there: not again
+
+
+# -- the program is killed, or runs twice ----------------------------------------------
+
+
+@pytest.mark.parametrize("kind", ["start", "end"])
+def test_killed_before_its_answer(place, kind):
+    o = start()
+    if kind == "end":
+        assert place.do(o)["result"] == "at-computer"
+        o = order("end", run=o["id"])
+    place.give(o)
+    assert place.loop.carry_out(place.loop._ends if kind == "end" else place.loop._others, 0)
+    place.new()  # what it had to answer went with it
+    ran, answered = place.running(), len(place.answered)
+    assert ran == ({o["id"]} if kind == "start" else set())
+    place.loop.turn()
+    assert set(place.asked[-1][1]["running"]) == ran  # so the controller learns it all the same
+    if kind == "start":
+        assert "twice" in place.do(o)["error"] and place.running() == ran and len(place.answered) == answered + 1
+
+
+def test_killed_before_it_began(place):
+    place.give(start())
+    place.new()
+    place.loop.turn()
+    assert place.asked[-1][1]["running"] == [] and not (place.s.t / "asked").exists()
+
+
+def test_a_second_program_does_nothing_while_the_first_runs(place):
+    """Only the first knows which starts are on their way: the second would call one
+    of them "not-ours", and the controller would take it for ended."""
+    first, asked = place.loop, place.asked
+    threading.Thread(target=first.run, daemon=True).start()
+    until = time.monotonic() + 5
+    while not asked and time.monotonic() < until:
+        time.sleep(0.02)
+    place.new()
+    second, by_second = place.loop, []
+    second._post = lambda *a: (by_second.append(a), (204, None))[1]
+    threading.Thread(target=second.run, daemon=True).start()
+    time.sleep(1.0)
+    assert asked and by_second == []
+    first.stop.set()
+    until = time.monotonic() + 10
+    while not by_second and time.monotonic() < until:
+        time.sleep(0.05)
+    assert by_second
 
 
 def test_an_order_that_is_not_ours_is_refused_and_said(place):

@@ -1,8 +1,8 @@
 """What the service of a place knows about its controller, and how it asks it.
 
-The credential file belongs to the person, so a session can change it, and the
-address too. Neither gains it a start: orders are signed by the hub, whose key is
-root's, and name the place and its owner.
+The credential file belongs to the person, so a session can change it. That gains
+it no start: orders are signed by the hub, whose key is root's like the address,
+and name the place and its owner.
 
 Only the standard library: this runs on the machine where the session starts.
 """
@@ -22,7 +22,7 @@ from urllib.parse import urlsplit
 from tinyagentos.coding_start.pinned import parse_fingerprint, pinned_context
 
 CREDENTIAL = Path("~/.config/taos/session-start-credential")
-ADDRESS = Path("~/.config/taos/controller")
+ADDRESS = Path("/etc/taos/session-start/controller")
 HUB_KEY = Path("/etc/taos/session-start/hub.pub")
 OPENSSL = "/usr/bin/openssl"
 _LIMIT = 4096
@@ -81,15 +81,19 @@ class Line:
         return cls(credential, pin, int(port), place, owner)
 
 
-def read_address(path: Path, port: int) -> tuple[str, int]:
-    """Host and port. Only where to look: who it is the certificate decides."""
+def read_address(port: int, *, path: Path = ADDRESS, owner: int = 0) -> tuple[str, int]:
+    """Host and port, read for each connection: a new address needs no restart. Only
+    where to look; who it is the certificate decides."""
     try:
-        parts = urlsplit(_small(path, 0o022, os.getuid()).strip())
-        host, own = parts.hostname, parts.port
+        text = _small(path, 0o022, owner).removesuffix("\n")
+        parts = urlsplit(text)
+        host, own = parts.hostname or "", parts.port
+        host.encode("idna")  # raises on an empty or over-long label
     except (FileNotFoundError, ValueError) as exc:
-        raise NotUsable("the address of the controller is missing") from exc
-    if parts.scheme != "https" or not host or "@" in parts.netloc or not host.isprintable() or " " in host:
-        raise NotUsable("the address of the controller is not an https address")
+        raise NotUsable("the address of the controller is missing or not valid") from exc
+    if parts.scheme != "https" or not host or text.split() != [text] or not text.isprintable() \
+            or "@" in parts.netloc or parts.path not in ("", "/") or "?" in text or "#" in text or own == 0:
+        raise NotUsable("the address of the controller is not one https address")
     return host, own or port
 
 

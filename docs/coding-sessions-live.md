@@ -371,22 +371,26 @@ outlive it, and needs openssl 3 and tuiui. It reads:
 | `/etc/taos/session-start/place.json` | root | the person's home and the roots a device may choose from |
 | `/etc/taos/session-start/hub.pub` | root | the hub key that signs every order |
 | `~/.config/taos/session-start-credential` | the person | the five lines above |
-| `~/.config/taos/controller` | the person | the controller's `https` address; the port of the credential file is used when it names none. Who answers there is decided by the certificate |
+| `/etc/taos/session-start/controller` | root | the controller's `https` address, one line, read for each connection; the port of the credential file is used when it names none. Who answers there is decided by the certificate |
 
 - Ends are carried out apart from starts, so they never wait behind one, and an
   End that comes right behind its start still ends it. Answers are repeated until
   the controller has them.
-- After ten minutes of `place_dropped`, or without a usable credential file, it
-  ends the sessions without checks. Anything else, also no answer at all, ends
+- After ten minutes of `place_dropped`, or ten minutes without a usable credential
+  file, it ends the sessions without checks. A missing address is no answer. Anything else, also no answer at all, ends
   nothing. A new credential file is used within seconds.
 - When the place or owner in the file is another one, or it cannot tell under
   whom its sessions were started, it ends all of them before it asks for orders.
-- When tuiui's server does not run, it starts it in the person's own systemd.
+- When tuiui's server does not run, it runs `tuiui start` in the person's own
+  systemd, which also opens their saved seats.
+- Only one runs at a time for a person; a second one waits for its end.
+- Restarting the person's own systemd (`user@UID.service`) ends the sessions and
+  tuiui's server. The program goes on and reports that they are gone.
 
-A session runs as the same person and can change these two files of theirs, or
-stop the program. That gains it no start, but it can keep an End from arriving.
-Then the page goes on saying that the end is not confirmed, and stopping the
-container is the sure way.
+A session runs as the same person and can change the credential file, or stop
+the program. That gains it no start, but it can keep an End from arriving. Then
+the page goes on saying that the end is not confirmed, and stopping the container
+is the sure way.
 
 ## The root step on a paired worker
 

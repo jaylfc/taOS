@@ -7,7 +7,7 @@ import os
 import sys
 
 from tinyagentos.coding_start import launch
-from tinyagentos.coding_start.controller import ADDRESS, CREDENTIAL, Line, post, read_address, signed_by_hub
+from tinyagentos.coding_start.controller import CREDENTIAL, Line, post, read_address, signed_by_hub
 from tinyagentos.coding_start.loop import Loop
 from tinyagentos.coding_start.orders import Limits
 from tinyagentos.coding_start.service import Service
@@ -26,12 +26,12 @@ def serve() -> None:
     place = launch.Place.read()
     state = launch.PENDING.expanduser().parent
     launcher = [PYTHON, "-I", os.path.abspath(sys.argv[0]), "launch"]
-    credential, address = CREDENTIAL.expanduser(), ADDRESS.expanduser()
+    credential = CREDENTIAL.expanduser()
     Loop(state,
          service_for=lambda place_id, owner: Service(place, state, Limits(), place_id=place_id, owner=owner,
                                                      verify=signed_by_hub, tuiui=_tuiui(), launcher=launcher),
          read_line=lambda: Line.read(credential),
-         post=lambda line, path, body, timeout: post(line, read_address(address, line.port), path, body, timeout)).run()
+         post=lambda line, path, body, timeout: post(line, read_address(line.port), path, body, timeout)).run()
 
 
 def main(args: list[str]) -> None:

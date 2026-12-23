@@ -47,13 +47,15 @@ _ID = re.compile(r"[0-9a-f]{32}")
 
 
 def wake_tuiui(tuiui: str, home: str) -> None:
-    """Start tuiui's own server, which ``tuiui launch`` does not do. It belongs to
-    the person's systemd, not to this service: it holds their terminals too."""
+    """Start tuiui's own server, which ``tuiui launch`` does not do. ``tuiui start``
+    makes only one, however often it is asked. It opens the person's saved seats too,
+    as after a restart of the machine. The server stays behind in this unit of the
+    person's systemd, not in ours: it holds their terminals too."""
     env = {"HOME": home, "PATH": f"{home}/.local/bin:/usr/local/bin:/usr/bin:/bin", "LANG": "C.UTF-8", "TERM": "xterm-256color",
            "XDG_RUNTIME_DIR": os.environ.get("XDG_RUNTIME_DIR") or f"/run/user/{os.getuid()}"}
     try:
         subprocess.run(["/usr/bin/systemd-run", "--user", "--quiet", "--collect", f"--unit=taos-tuiui-{os.urandom(4).hex()}",
-                        "--property=KillMode=process", *(f"--setenv={k}={v}" for k, v in env.items()), tuiui, "--daemon"],
+                        "--property=KillMode=process", *(f"--setenv={k}={v}" for k, v in env.items()), tuiui, "start", "--json"],
                        stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=10, env=env, check=True)
     except (OSError, subprocess.SubprocessError) as exc:
         logger.error("tuiui's server could not be started: %s", type(exc).__name__)
