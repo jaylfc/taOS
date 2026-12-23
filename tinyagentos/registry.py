@@ -137,6 +137,13 @@ class AppManifest(BaseModel):
     max_context: int = 0
     capabilities: list[Any] = Field(default_factory=list)
     lifecycle: dict[str, Any] = Field(default_factory=dict)
+    # TurboQuant KV cache quantization recommendation (taOS #144, Phase-3).
+    # A model manifest may recommend a KV quantization preset to the deploy
+    # wizard; the wizard preselects it (the user can override). Same vocabulary
+    # as kv_cache_quant_k/v (fp16, q8, q4, q3, q2). "" = none. A RECOMMENDATION
+    # only; runtime quantization is the backend's job. Literal so the published
+    # schema carries the vocabulary and a bad value is rejected at the boundary.
+    recommended_kv_quant: Literal["", "fp16", "q8", "q4", "q3", "q2"] = ""
     manifest_dir: Path | None = None
 
     def container_spec(self) -> "ContainerSpec | None":

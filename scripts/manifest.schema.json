@@ -163,6 +163,13 @@
       "title": "Capabilities",
       "type": "array"
     },
+    "recommended_kv_quant": {
+      "default": "",
+      "title": "Recommended Kv Quant",
+      "type": "string",
+      "description": "TurboQuant KV cache quantization preset recommended to the deploy wizard (taOS #144). Same vocabulary as kv_cache_quant_k/v. A recommendation only; runtime quantization is the backend's job.",
+      "enum": ["", "fp16", "q8", "q4", "q3", "q2"]
+    },
     "lifecycle": {
       "additionalProperties": true,
       "title": "Lifecycle",
