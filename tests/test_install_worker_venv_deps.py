@@ -85,6 +85,12 @@ def test_installer_venv_has_websockets_for_the_worker_link():
     assert "websockets" in _installer_packages()
 
 
+def test_installer_venv_has_cryptography_for_the_controller_pin():
+    """pairing.py and link.py use tinyagentos.hub.identity, which imports it;
+    the scan above does not follow our own modules."""
+    assert "cryptography" in _installer_packages()
+
+
 def test_imports_in_except_blocks_are_still_checked(monkeypatch, tmp_path):
     """Only the try body is optional; an import in an except/else/finally
     block runs on the normal path and must be in the venv list."""

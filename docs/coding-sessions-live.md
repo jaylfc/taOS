@@ -277,7 +277,8 @@ A record holds its owner and the pairing it was made under. After a new pairing
 it is suspended until an admin resumes it (`POST .../containers/{id}/resume`);
 another instance of the same name suspends it too. A person switches a container
 off in Cluster > Devices and it stays off until "Switch on". Revoking, blocking
-or removing the worker ends its collectors.
+or removing the worker ends its collectors. What the worker does with this is
+in the next section.
 
 A container's credential is renewed after 20 hours and is dead after 24, so a
 copy of the container or of the file does not last; the old one works until the
@@ -295,3 +296,47 @@ it in Cluster > Devices and pair it again: that ends all its credentials.
 A renewed credential is taken up while the collector runs: the rows it holds and
 the last good controller address stay. Switching off is possible also while a
 container is set aside; only an admin can continue one.
+
+## The root step on a paired worker
+
+A worker installed to run as `taos` cannot reach the containers beside it. One
+small root-owned program closes that gap, and is installed once per worker by
+someone with root (a lead or an agent, not the person using taOS). On a worker
+that joined in place, first update its code to this release and restart its
+service: the loop that uses the program only exists in the new code.
+
+    install-collector-helper.sh --hub-key HEX --worker NAME --source FILE_OR_URL
+
+`HEX` is the controller's hub public key and `NAME` the worker's paired name.
+Read the key on the controller itself, never from the worker or from an answer
+over plain HTTP. It is the `signing_public` value in `hub/identity.json` under
+the controller's data folder:
+
+    python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["signing_public"])' DATA/hub/identity.json
+
+(that file also holds private keys: print that one value and nothing else).
+Take the script and `taos-collector-helper.py` from the release, never from the
+worker's own checkout: the script installs the helper only if its checksum
+matches. `--remove` takes it out again. Updating the worker never replaces the
+helper.
+
+The worker's user may run it through sudo for two things only, and it believes
+only what the controller signed with its hub key:
+
+- `state`: for a container in the controller's list, its instance uuid and the
+  checksum of its credential file.
+- `put`: write one credential file, as the container's own user, into the
+  recorded container. An order works once, expires after five minutes and is
+  refused if the container was re-made.
+
+The root-owned key is what the worker trusts for this, so it needs no pairing
+pin and no extra Python package. A pin it does hold must match the key.
+
+Every minute the worker asks which containers it serves and repairs any whose
+file is missing or stale, so a restart, a lost file or a restored snapshot of a
+recorded container needs nothing by hand. A copied container brings the
+credential file with it: before its collector starts, record the copy or delete
+`~/.config/taos/collector-credential` in it. What it cannot do, and why, is in
+`collector-status.json` in the worker's state folder and in its log. After a
+failed write it waits longer before trying that container again, up to 15
+minutes.
