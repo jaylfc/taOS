@@ -241,6 +241,7 @@ GlassPanel {
             RowLayout {
                 visible: root.type === "single_select" ? root.selectedSingle !== "" : true
                 Layout.fillWidth: true
+                Layout.topMargin: Look.isCompact(Window.width) ? 6 : 0   // Submit's reach clear of the note's
                 Item { Layout.fillWidth: true }
                 TaosButton {
                     text: root.busy ? qsTr("Saving...") : qsTr("Submit")
