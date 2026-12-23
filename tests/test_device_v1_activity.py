@@ -2,8 +2,10 @@
 only between agents of the owner who asks. The A2A bus is faked."""
 from __future__ import annotations
 
+import asyncio
 import json
 import time
+from types import SimpleNamespace
 
 import pytest
 import pytest_asyncio
@@ -12,6 +14,7 @@ from httpx import ASGITransport, AsyncClient
 from tinyagentos import device_agents
 from tinyagentos.activity import bus as bus_mod
 from tinyagentos.activity import view
+from tinyagentos.activity.feed import MEMORY, REQUEST, note
 
 SECRET = "the launch code is 0000"
 
@@ -227,7 +230,7 @@ async def test_a_bus_that_does_not_answer(rig, caplog):
 async def test_memory_goes_there_and_back(rig):
     device = await rig.device()
     start = await rig.news(device, None)
-    from tinyagentos.activity.feed import ANSWER, MEMORY, REQUEST, SAVE, note
+    from tinyagentos.activity.feed import ANSWER, SAVE
     for kind, who in ((REQUEST, "ann"), (ANSWER, "ann"), (SAVE, "ben"), (REQUEST, "nobody"), (REQUEST, None)):
         note(rig.app.state, kind, who, MEMORY)
     data = await rig.news(device, start)
@@ -250,8 +253,6 @@ async def test_the_gateway_shows_only_with_the_right(rig, monkeypatch):
     device = await rig.device()
     allowed = await rig.device(scopes=("agents:read", "activity:read"))
     start = await rig.news(device, None)
-    from types import SimpleNamespace
-
     from tinyagentos.llm_gateway import forward
     route = SimpleNamespace(model_name="qwen3-4b", backend_name="local")
     for who in (rig.ann, "user:u1"):  # a person is no neuron
@@ -267,3 +268,115 @@ async def test_the_gateway_shows_only_with_the_right(rig, monkeypatch):
         {"label": "", "value": "1 answer in the last hour"}, {"label": "from", "value": "local"}]
     data = await rig.news(device, start)
     assert data["pulses"] == [] and len(data["nodes"]) == 2
+
+
+@pytest.mark.asyncio
+async def test_a_foreign_agent_named_after_many_of_mine_closes_the_message(rig):
+    mine = [await rig.agent(n) for n in ("dee", "eve", "fay")]
+    theirs = await rig.agent("zed", user_id="u2")
+    rig.rooms["work"] += mine
+    device = await rig.device()
+    start = await rig.news(device, None)
+    rig.post(rig.ann, "work", "@ben @cat @dee @eve @fay @zed look")
+    assert (await rig.news(device, start))["pulses"] == [], theirs
+    rig.post(rig.ann, "work", "@ben @cat @dee @eve @fay look")  # all five of mine get it
+    assert [p["to"] for p in (await rig.news(device, start))["pulses"]] == [
+        f"agent:{n}" for n in ("ben", "cat", "dee", "eve", "fay")]
+
+
+@pytest.mark.asyncio
+async def test_a_message_is_not_lost_when_the_channels_cannot_be_read_once(rig, monkeypatch):
+    device = await rig.device()
+    start = await rig.news(device, None)
+    monkeypatch.setattr(bus_mod, "_AFTER_FAILURE", 0.0)
+    failures = [ValueError("once")]
+
+    async def get(path, params=None):
+        if path == "/a2a/channels" and failures:
+            raise failures.pop()
+        return await rig.get(path, params)
+
+    monkeypatch.setattr(bus_mod, "_get", get)
+    first = rig.post(rig.ann, "work", "@ben look")
+    rig.post(rig.ben, "work", "yes", reply_to=first)
+    assert (await rig.news(device, start))["pulses"] == []
+    ways_now = [("agent:ann", "a2a", "agent:ben"), ("agent:ben", "a2a", "agent:ann")]
+    assert ways(await rig.news(device, start)) == ways_now
+    assert ways(await rig.news(device, start)) == ways_now  # and not a second time
+
+
+@pytest.mark.asyncio
+async def test_a_rebuild_begun_before_the_switch_is_not_kept(rig, client, monkeypatch):
+    me = rig.app.state.auth.find_user("admin")["id"]
+    ann = await rig.agent("amy", user_id=me)
+    request = SimpleNamespace(app=rig.app)
+    monkeypatch.setattr(view, "_PEOPLE_TTL", 60.0)
+    built, release, real = asyncio.Event(), asyncio.Event(), view._people
+
+    async def slow(request, owner_id):
+        out = await real(request, owner_id)
+        built.set()
+        await release.wait()
+        return out
+
+    monkeypatch.setattr(view, "_people", slow)
+    first = asyncio.ensure_future(view.people(request, me))
+    await built.wait()
+    assert (await client.put(f"/api/activity/agents/{ann}", json={"shown": False})).status_code == 200
+    release.set()
+    await first
+    assert "amy" not in (await view.people(request, me)).names.values()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("change", ["revoke", "suspend"])
+async def test_an_agent_that_is_stopped_is_forgotten_at_once(rig, client, monkeypatch, change):
+    me = rig.app.state.auth.find_user("admin")["id"]
+    ann = await rig.agent("amy", user_id=me)
+    request = SimpleNamespace(app=rig.app)
+    monkeypatch.setattr(view, "_PEOPLE_TTL", 60.0)
+    assert "amy" in (await view.people(request, me)).names.values()
+    url = f"/api/agents/registry/{ann}"
+    r = await (client.delete(url) if change == "revoke" else client.post(f"{url}/suspend"))
+    assert r.status_code == 200, r.text
+    assert "amy" not in (await view.people(request, me)).names.values()
+
+
+@pytest.mark.asyncio
+async def test_seq_is_of_what_this_device_may_see(rig):
+    await rig.agent("dan", user_id="u2")
+    device = await rig.device()
+    start = await rig.news(device, None)
+    assert start["seq"] == 0
+    note(rig.app.state, REQUEST, "dan", MEMORY)  # another owner's: not my number
+    assert (await rig.news(device, start))["seq"] == 0
+    note(rig.app.state, REQUEST, "ann", MEMORY)
+    note(rig.app.state, REQUEST, "dan", MEMORY)
+    data = await rig.news(device, start)
+    assert [p["seq"] for p in data["pulses"]] == [data["seq"]] == [2]
+    nothing = await rig.news(device, data)
+    assert nothing["pulses"] == [] and nothing["seq"] == 2
+    note(rig.app.state, REQUEST, "ben", MEMORY)  # misses nothing
+    more = await rig.news(device, nothing)
+    assert [p["from"] for p in more["pulses"]] == ["agent:ben"] and more["seq"] == 4
+
+
+@pytest.mark.asyncio
+async def test_seq_never_goes_back_so_nothing_comes_twice(rig):
+    device = await rig.device()
+    start = await rig.news(device, None)
+    note(rig.app.state, REQUEST, "ann", MEMORY)
+    note(rig.app.state, REQUEST, "ben", MEMORY)
+    data = await rig.news(device, start)
+    db = rig.app.state.agent_registry._db
+    for shown in (0, 1):
+        await db.execute("UPDATE agent_registry SET activity_shown = ? WHERE canonical_id = ?", (shown, rig.ben))
+        await db.commit()
+        data = await rig.news(device, data)
+        assert data["pulses"] == [] and data["seq"] == 2
+
+
+@pytest.mark.asyncio
+async def test_a_number_from_before_a_restart_is_not_sent_back(rig):
+    device = await rig.device()
+    assert (await rig.news(device, {"boot": "other", "seq": 900}))["seq"] == 0

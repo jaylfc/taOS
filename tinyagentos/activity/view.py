@@ -40,6 +40,12 @@ class People:
         return len(ids) >= _SMALLEST_THREAD and all(i == OWNER or i in self.names for i in ids)
 
 
+def forget(state, owner_id: str) -> None:
+    """Who may be shown has changed: nothing read before this counts any more."""
+    state.activity_people_generation = getattr(state, "activity_people_generation", 0) + 1
+    getattr(state, "activity_people", {}).pop(owner_id, None)
+
+
 async def people(request, owner_id: str) -> People:
     state = request.app.state
     cache = getattr(state, "activity_people", None)
@@ -48,8 +54,10 @@ async def people(request, owner_id: str) -> People:
     held = cache.get(owner_id)
     if held is not None and time.monotonic() - held[0] < _PEOPLE_TTL:
         return held[1]
+    generation = getattr(state, "activity_people_generation", 0)
     found = await _people(request, owner_id)
-    cache[owner_id] = (time.monotonic(), found)
+    if generation == getattr(state, "activity_people_generation", 0):
+        cache[owner_id] = (time.monotonic(), found)
     return found
 
 
@@ -158,4 +166,8 @@ def answer(feed: ActivityFeed, who: People, owner_id: str, rights: frozenset[str
     nodes += _models(pairs)
     # Without a place to go on from, or after a restart: what was is no news.
     news = [p for p in seen if p["seq"] > after] if after is not None and boot == feed.boot else []
-    return {"boot": feed.boot, "seq": feed.last_seq, "time": time.time(), "nodes": nodes, "pulses": news[-MOST:]}
+    # Of what this device may see, never the feed's own count. It does not go back
+    # when an agent is switched off, or the same pulses would come twice.
+    since = after if after is not None and boot == feed.boot else 0
+    seq = max([since, *(p["seq"] for p in seen)])
+    return {"boot": feed.boot, "seq": seq, "time": time.time(), "nodes": nodes, "pulses": news[-MOST:]}

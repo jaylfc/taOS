@@ -525,6 +525,7 @@ async def _revoke_cloud_agent_identity(
     canonical_id = await _cloud_agent_canonical_id(request, project_id, member_id)
     if canonical_id is None:
         return
+    from tinyagentos.activity.view import forget
     from tinyagentos.routes.agent_registry import _audit_governance, _get_store
 
     registry = _get_store(request)
@@ -542,6 +543,7 @@ async def _revoke_cloud_agent_identity(
             return
         # Re-raise if revoke failed but the identity is still present and not revoked
         raise
+    forget(request.app.state, record["user_id"])
     await _audit_governance(
         request,
         action="revoke",

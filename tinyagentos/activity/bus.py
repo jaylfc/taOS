@@ -10,7 +10,8 @@ from __future__ import annotations
 import asyncio
 import logging
 import time
-from collections import OrderedDict
+from collections import ChainMap, OrderedDict
+from collections.abc import Mapping
 
 import httpx
 
@@ -66,33 +67,38 @@ class BusReader:
     async def _read(self, begin: bool, handles: list[str]) -> None:
         since = time.time() - _START_WINDOW if begin else self._cursor
         data = await _get("/a2a/messages", {"since": since, "limit": _START_LIMIT if begin else _LIMIT})
-        fresh = []
+        # Held aside until the whole read worked, else a failed one loses them.
+        cursor, senders, fresh = self._cursor, {}, []
         for m in data.get("messages") or []:
             if not isinstance(m, dict) or not isinstance(m.get("id"), int) or not isinstance(m.get("ts"), (int, float)):
                 continue
-            if m["id"] in self._senders:
+            if m["id"] in self._senders or m["id"] in senders:
                 continue
-            self._cursor = max(self._cursor, m["ts"])
-            self._senders[m["id"]] = key(m.get("from"))
+            cursor = max(cursor, m["ts"])
+            senders[m["id"]] = key(m.get("from"))
             fresh.append(m)
+        rooms: dict = {}
+        if fresh and not begin:
+            rooms = {
+                c.get("channel"): c.get("members")
+                for c in (await _get("/a2a/channels")).get("channels") or [] if isinstance(c, dict)
+            }
+        self._cursor = cursor
+        if not begin:
+            known = ChainMap(senders, self._senders)
+            for m in fresh:
+                members = rooms.get(m.get("thread"))
+                if isinstance(members, list) and members:  # a thread nobody can describe stays closed
+                    self.feed.record(MESSAGE, m.get("from"), A2A, at=float(m["ts"]),
+                                     to=self._readers(m, handles, known), members=members)
+        self._senders.update(senders)
         while len(self._senders) > _SENDERS:
             self._senders.popitem(last=False)
-        if begin or not fresh:
-            return
-        rooms = {
-            c.get("channel"): c.get("members")
-            for c in (await _get("/a2a/channels")).get("channels") or [] if isinstance(c, dict)
-        }
-        for m in fresh:
-            members = rooms.get(m.get("thread"))
-            if isinstance(members, list) and members:  # a thread nobody can describe stays closed
-                self.feed.record(MESSAGE, m.get("from"), A2A, at=float(m["ts"]),
-                                 to=self._readers(m, handles), members=members)
 
-    def _readers(self, message: dict, handles: list[str]) -> list[str]:
+    def _readers(self, message: dict, handles: list[str], senders: Mapping[int, str]) -> list[str]:
         sender = key(message.get("from"))
-        first = self._senders.get(message.get("reply_to") or -1)
+        first = senders.get(message.get("reply_to") or -1)
         if first and first != sender:
             return [first]
         line = str(message.get("body") or "").lstrip().split("\n", 1)[0]
-        return [h for h in parse_mentions(line, handles).explicit if h != sender][:4]
+        return [h for h in parse_mentions(line, handles).explicit if h != sender]  # all: each one is checked

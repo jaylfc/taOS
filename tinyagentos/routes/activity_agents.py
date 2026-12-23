@@ -10,6 +10,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict
 
+from tinyagentos.activity.view import forget
 from tinyagentos.agent_registry_store import CONTROLLER_ORIGIN
 from tinyagentos.routes.agent_registry import _audit_governance
 from tinyagentos.routes.device_rights import _signed_in_person
@@ -67,7 +68,7 @@ async def set_shown(
         await store._db.commit()
     if not cur.rowcount:  # it changed since it was read
         return JSONResponse({"error": "not found"}, status_code=404)
-    getattr(request.app.state, "activity_people", {}).pop(user_id, None)
+    forget(request.app.state, user_id)
     await _audit_governance(
         request, action="activity-shown", canonical_id=canonical_id, actor_user_id=user_id,
         before_status="active", after_status="active",
