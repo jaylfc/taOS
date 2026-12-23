@@ -6,7 +6,7 @@ import os
 import shutil
 from dataclasses import dataclass, field
 
-from . import check, fetch, files, layout, prove, session, status, switch, unpack
+from . import check, components, fetch, files, layout, prove, session, status, switch, unpack
 from .config import Config, UpdateError
 from .switch import at as _at
 
@@ -123,6 +123,11 @@ def _install(cfg, m, downloads, hooks, current):
     old_id = layout.current_id(cfg)
     previous = dict(current or {"commit": None, "build": 0}, id=old_id) if old_id else None
     new = {"id": vid, "commit": m["commit"], "build": m["build"], "changes": [c["id"] for c in m["changes"]]}
+    # the list this version ships: at the next update a piece the person took out of theirs is not added again
+    if isinstance(session_step, session.Install):
+        new["components"] = components.listed(session_step.new_shell_env())
+    elif current and "components" in current:
+        new["components"] = current["components"]
     switch.switch(cfg, vid, switch.desired_from(cfg, final / "files"), {"current": new, "previous": previous},
                   "installed", hooks, session_step)
     layout.prune(cfg, {vid, old_id})

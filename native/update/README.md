@@ -42,6 +42,11 @@ full disk, pieces that do not start, power cut) puts those folders back under th
 into the next version. A version folder that is current, previous or has a program running from it is never removed
 or written again (a second try takes `-2`); folders named by commit alone, from before, keep working. `/etc/taos`, home folders and anything dpkg lists are never written file by file.
 
+## The component list
+
+`installed.json` keeps the list each version shipped. A list of the person's own is kept at the next update and gets
+only pieces that are new since that list, so one they removed stays removed.
+
 ## Before the switch
 
 The login screen (`/opt/taos/greeter`) is not part of a version but loads `/opt/taos/qt`. Its `--demo` is run
