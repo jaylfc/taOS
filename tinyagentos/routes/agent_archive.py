@@ -14,6 +14,7 @@ from pathlib import Path
 
 from fastapi import Request
 
+from tinyagentos import remote_agent_lifecycle
 from tinyagentos.agent_db import find_agent
 from tinyagentos.config import release_agent_slug, reserve_agent_slug, save_config_locked
 from tinyagentos.containers import SNAPSHOT_TIMEOUT_S
@@ -135,6 +136,8 @@ async def archive_agent_fully(request: Request, name: str) -> dict:
     agent = find_agent(config, name)
     if agent is None:
         return {"error": f"Agent '{name}' not found", "status_code": 404}
+    if agent.get("remote"):
+        return await remote_agent_lifecycle.archive(request, agent, revoke_keys=_revoke_gateway_keys, revoke_shelf_grants=_revoke_shelf_grants)
 
     agent_id = agent.get("id")
     if not agent_id:
@@ -443,7 +446,7 @@ async def archive_agent_fully(request: Request, name: str) -> dict:
 
 async def restore_archived(request: Request, archive_id: str):
     async with _restore_lock:
-        return await _restore_archived(request, archive_id)
+        return remote_agent_lifecycle.restore_refusal(request, archive_id) or await _restore_archived(request, archive_id)
 
 
 async def _restore_archived(request: Request, archive_id: str):
@@ -704,8 +707,6 @@ async def purge_archived(request: Request, archive_id: str):
     """
     import shutil
 
-    from tinyagentos.containers import destroy_container
-
     config = request.app.state.config
     entry = next((a for a in config.archived_agents if a.get("id") == archive_id), None)
     if entry is None:
@@ -722,10 +723,8 @@ async def purge_archived(request: Request, archive_id: str):
     # 1) Destroy container (destroys all snapshots too in incus).
     #    "not found" is fine — container may already be gone.
     if container_name:
-        try:
-            await destroy_container(container_name)
-        except Exception:
-            pass
+        if left := await remote_agent_lifecycle.purge_container(container_name):
+            return left
 
     # 2) Wipe exported archive tarball path if one was recorded.
     export_path = entry.get("export_path")

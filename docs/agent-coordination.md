@@ -2788,6 +2788,50 @@ or drops a bad per-agent entry and logs one warning naming the key.
 when `server` is not a mapping, `backends`/`agents` are not lists, or a list
 item is not a mapping; `PUT /api/config` answers `400` for it, with or without
 `?validate_only=true`.
+## Deploying to another cluster machine (admin-only)
+
+`GET /api/agents/deploy/targets` returns
+`{"targets": [{"id", "name", "free_mb", "total_mb", "unavailable"}], "own_sign_in_frameworks": [...]}`.
+`id` `""` is this controller; an unknown memory figure is `null`, never zero.
+`unavailable` is `null`, or why the worker cannot take a container
+(`not set up for containers`: it is not an incus remote of the controller;
+`not answering`).
+taosctl: `taosctl agents targets`, `taosctl agents deploy <name> --framework <id> [--on <id>]`.
+
+`POST /api/agents/deploy` with `target_worker` works only for a framework marked
+`own_model_sign_in` in `tinyagentos/frameworks.py`. Such a deploy sets no
+`OPENAI_*`, `LITELLM_API_KEY` or `TAOS_EMBEDDING_URL`, ignores cluster model
+routing, and no route (deploy, bootstrap, model or permitted-models change)
+mints a gateway key for the agent. Every other framework is refused.
+
+Inside that container the controller is `http://127.0.0.1:6969`, one incus proxy
+device (`taos-proxy-taos`) connecting from the worker to the controller. The
+message bus itself is not forwarded: the agent uses `/api/a2a/bus/*` on the
+controller with its own token, after the owner approves its bus scopes. The
+deploy fails and removes the container unless the container gets an answer from
+`/api/version`. If the worker's container project does not allow proxy devices,
+the deploy fails and nothing is changed on the worker.
+
+### Which address is used
+
+`TAOS_CONTROLLER_CALLBACK_HOST`, else the controller's Tailscale IP, else its LAN
+IP. It must be an IP address that is not loopback and not public. The traffic is
+plain http: over the tailnet it is encrypted underneath, over a home or office
+network it is not. The deploy steps include a `controller_address:` line saying
+which was used.
+
+### Delete, restore, purge
+
+`DELETE /api/agents/{name}` for an agent on a worker first revokes its local
+token, registry tokens and shelf grants, then stops the container and archives
+the record. The container is kept, and the answer's `warning` says so, or that
+the worker could not be reached and the container may still be running. Restore
+is refused (409). Purge deletes the container and, if the worker cannot delete
+it, answers 502 and keeps the archived entry.
+
+The agent record names `remote` from the start of the deploy, and
+`GET /api/openclaw/bootstrap` answers such an agent without an `llm_key`.
+
 ## Agent memory mode (deploy + `PATCH /api/agents/{slug}/memory`, session-only)
 
 Route module `tinyagentos/routes/agents.py`. Owner routes behind the session
@@ -3593,9 +3637,11 @@ embedding alias to every mint and re-scope, so the key always allows
 embeddings. Chat answers also carry
 `reasoning_content` (same text) wherever the upstream sent `reasoning`, as
 LiteLLM did. A remote agent has no gateway path (no proxy device, loopback
-listener): a remote deploy is REFUSED with "remote agents need the network LLM
-gateway, not built yet" (decision dec-26f4cw), and the cutover skips an
-existing remote agent with the same reason. Every other path is a 404, including
+listener): a remote deploy of a framework that uses the gateway is REFUSED with
+"remote agents need the network LLM gateway, not built yet" (decision
+dec-26f4cw), and the cutover skips an existing remote agent with the same
+reason. A framework with its own model sign-in can be deployed remotely; see
+"Deploying to another cluster machine". Every other path is a 404, including
 LiteLLM's admin API (`/key/generate`, `/model/new`, `/config/update`,
 `/user/new`) and `/v1/messages` / `/v1/responses`. Paths are normalised first
 (a trailing slash cannot route around the gateway) and request bodies are

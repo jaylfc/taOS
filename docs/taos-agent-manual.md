@@ -87,7 +87,7 @@ Old installs keep their old ports automatically. Users never need to change port
 ## The apps (one line each)
 
 - **Messages**: the main chat. Talk to one agent (DM), several (group), or topic channels.
-- **Agents**: deploy or import agents (e.g. Hermes), configure, start, stop. Pick framework, model, and base images.
+- **Agents**: deploy or import agents (e.g. Hermes), configure, start, stop. Pick framework, model, base images, machine.
 - **Projects**: boards/docs; request access via auth-request.
 - **Files**: browse agent workspaces, user workspace, shared folders. Upload and download.
 - **Store**: one-click install of community apps. Each app gets its own container and a safe port.

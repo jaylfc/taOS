@@ -3,6 +3,7 @@ from __future__ import annotations
 
 from typing import Any
 
+from tinyagentos.deploy_remote import own_model_sign_in
 from tinyagentos.config import save_config_locked
 
 
@@ -20,7 +21,9 @@ async def re_mint_agent_key(
     the new plaintext key on success, or None if there is no key service or
     the mint failed.
     """
-    if proxy is None:
+    # An agent on another machine that signs in to its own model cannot reach the
+    # taOS gateway and is never given a key for it, whichever route asks.
+    if proxy is None or (agent.get("remote") and own_model_sign_in(agent.get("framework"))):
         return None
     if models is None:
         models = [m for m in [agent.get("model"), *(agent.get("fallback_models") or [])] if m]

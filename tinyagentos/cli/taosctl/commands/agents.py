@@ -25,6 +25,17 @@ def register(subparsers) -> None:
     ap = verbs.add_parser("archived", help="List archived agents")
     ap.set_defaults(func=_archived)
 
+    tp = verbs.add_parser("targets", help="Machines an agent can run on, with free memory (admin)")
+    tp.set_defaults(func=_targets)
+
+    dp = verbs.add_parser("deploy", help="Deploy a new agent (admin)")
+    dp.add_argument("name", help="Agent name")
+    dp.add_argument("--framework", required=True, help="Agent framework id")
+    dp.add_argument("--model", default=None, help="Model id (not needed with an own sign-in)")
+    dp.add_argument("--on", dest="runs_on", default=None,
+                    help="Worker to run on (default: this controller; see 'agents targets')")
+    dp.set_defaults(func=_deploy)
+
     mp = verbs.add_parser(
         "mint",
         help="Mint (or reuse) an internal agent identity + registry token (admin)",
@@ -57,6 +68,19 @@ def _get(args, client):
 
 def _archived(args, client):
     return client.get("/api/agents/archived")
+
+
+def _targets(args, client):
+    return client.get("/api/agents/deploy/targets")
+
+
+def _deploy(args, client):
+    body = {"name": args.name, "framework": args.framework}
+    if args.model:
+        body["model"] = args.model
+    if args.runs_on:
+        body["target_worker"] = args.runs_on
+    return client.post("/api/agents/deploy", body=body)
 
 
 def _mint(args, client):

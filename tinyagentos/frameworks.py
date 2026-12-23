@@ -264,6 +264,7 @@ FRAMEWORKS: dict[str, dict] = {
         "id": "kilo",
         "name": "Kilo",
         "description": "Kilo CLI agent (kilo/kilo): a per-agent container running the Kilo CLI with its own Kilo account, or the taOS Agent harness signed in with a `kilo_api_key` secret stored in Secrets",
+        "own_model_sign_in": True,  # no gateway key; may run on a worker
         "verification_status": "experimental",
         "slash_commands": [
             {"name": "help", "description": "Show Kilo help"},
@@ -277,6 +278,7 @@ FRAMEWORKS: dict[str, dict] = {
         "id": "grok-build",
         "name": "Grok Build",
         "description": "Grok Build CLI agent (the `grok` command): a per-agent container signed in with the person's own Grok / SuperGrok login (`grok login`) or an optional XAI_API_KEY secret, or the taOS Agent harness signed in with an `xai_api_key` secret stored in Secrets",
+        "own_model_sign_in": True,  # no gateway key; may run on a worker
         "verification_status": "experimental",
         "slash_commands": [
             {"name": "help", "description": "Show Grok Build help"},

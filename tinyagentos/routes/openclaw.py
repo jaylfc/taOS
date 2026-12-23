@@ -26,6 +26,7 @@ from fastapi import APIRouter, Request
 from fastapi.responses import JSONResponse, StreamingResponse
 
 from tinyagentos.config import save_config_locked
+from tinyagentos.deploy_remote import own_model_sign_in
 
 router = APIRouter()
 logger = logging.getLogger(__name__)
@@ -95,7 +96,9 @@ async def bootstrap(request: Request, agent: str | None = None):
         return JSONResponse({"error": f"agent not found: {agent}"}, status_code=404)
 
     llm_key = agent_dict.get("llm_key")
-    if not llm_key:
+    # A remote agent with its own model sign-in has no gateway key and gets none.
+    keyless = bool(agent_dict.get("remote")) and own_model_sign_in(agent_dict.get("framework"))
+    if not llm_key and not keyless:
         from tinyagentos.agent_keys import re_mint_agent_key
 
         proxy = getattr(request.app.state, "llm_proxy", None)
