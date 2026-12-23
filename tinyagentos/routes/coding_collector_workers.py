@@ -21,6 +21,7 @@ from tinyagentos.coding_live.container_lines import RENEW_S
 from tinyagentos.device_removal import CHANGED, announce
 from tinyagentos.routes.auth import _require_admin
 from tinyagentos.routes.coding_collectors import _no_port, _pin, signed_in_person
+from tinyagentos.session_orders.places import files_for, settle_all, with_room
 
 router = APIRouter(tags=["coding-sessions"])
 
@@ -91,13 +92,16 @@ async def worker_containers(request: Request):
     if (pin := _pin(request)) is None:
         return _no_port()
     records = await request.app.state.app_containers.list(node=name, runtime="lxc")
-    return orders.signed(orders.ANSWER, "body", {
+    answer = {
         "worker": name, "nonce": body.nonce, "expires": int(time.time()) + _ORDER_LIVES, **pin,
         "containers": [
             {"id": r["id"], "project": r["project"], "name": r["backend_ref"],
              "instance_uuid": r["instance_uuid"], "uid": r["uid"], "gid": r["gid"]}
             for r in records
-            if not r["collector_off"] and not suspended(r, key) and r["purpose"] == "list"]})
+            if not r["collector_off"] and not suspended(r, key) and r["purpose"] == "list"]}
+    # A field of its own: a worker that does not know it asks for nothing more.
+    answer["files"] = with_room(request.app.state, name, answer, await files_for(request.app.state, name, key))
+    return orders.signed(orders.ANSWER, "body", answer)
 
 
 @router.post(_WORKER + "/credential")
@@ -120,7 +124,7 @@ async def worker_credential(request: Request):
         return _refuse("not a container to serve", 404)
     if not await records.pin_uuid(body.id, body.instance_uuid):
         await records.suspend(body.id, "the instance changed")
-        await store.end_where("container_id", body.id)
+        await end_container(state, body.id)
         return _refuse("not a container to serve", 404)
     owner = owner_of(state, record)
     if not owner:
@@ -253,6 +257,7 @@ async def resume(
     if key is None:
         return _refuse("no paired worker of that name", 404)
     await request.app.state.app_containers.resume(container_id, key_fingerprint(key))
+    await settle_all(request.app.state, worker=name)
     return {"resumed": True}
 
 
@@ -265,5 +270,6 @@ async def switch_on(
     if record is None or owner_of(request.app.state, record) != user_id:
         return _refuse("not found", 404)
     await records.set_collector_off(container_id, False)
+    await settle_all(request.app.state, worker=record["node"])
     await announce(request.app.state, user_id, CHANGED, "")
     return {"on": True}

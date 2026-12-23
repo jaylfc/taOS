@@ -42,6 +42,7 @@ from tinyagentos.auth import (
 )
 from tinyagentos.demo_mode import demo_env
 from tinyagentos.middleware.csrf import session_csrf_ok, verify_csrf
+from tinyagentos.device_removal import user_delete_lock
 from tinyagentos.routes.onscreen_keyboard import OSK_SCRIPT, osk_assets
 from tinyagentos.taos_agent_runtime import system_agent_framework
 
@@ -13885,28 +13886,39 @@ async def delete_user(username: str, request: Request):
     token = request.cookies.get("taos_session", "")
     from tinyagentos.request_sweep import end_replaced_card  # imports the routes
 
-    # One deletion at a time: what is checked has to hold until the account is
-    # gone, and the clean up in between waits on the database. (No await between
-    # looking for the lock and setting it.)
-    lock = getattr(request.app.state, "user_delete_lock", None)
-    if lock is None:
-        lock = request.app.state.user_delete_lock = asyncio.Lock()
+    # What is checked has to hold until the account is gone, and the clean up in
+    # between waits on the database.
     try:
-        async with lock:
+        async with user_delete_lock(request.app.state):
             caller = auth_mgr.session_user(
                 token, user_agent=request.headers.get("user-agent", ""))
             caller_username = caller["username"] if caller else ""
             record = auth_mgr.check_delete_user(username, caller_username)
-            # First: if this fails the account is still there to delete again.
+            orders = request.app.state.session_order_store
+            await orders.leaving(record["id"])
             collectors = request.app.state.coding_live_store
-            for card in await collectors.remove_user(record["id"]):
-                await end_replaced_card(request.app.state, card)
-            auth_mgr.delete_user(username, caller_username)
+            try:
+                # First: if this fails the account is still there to delete again.
+                for card in await collectors.remove_user(record["id"]):
+                    await end_replaced_card(request.app.state, card)
+                auth_mgr.delete_user(username, caller_username)
+            except Exception:
+                if auth_mgr.get_user_by_id(record["id"]) is not None:
+                    await orders.stays(record["id"])
+                raise
+            try:
+                await orders.remove_user(record["id"])
+            except Exception:  # the note stays, the sweep does it
+                logger.warning("could not end a removed account's sessions", exc_info=True)
             try:  # again: a collector made while the cards were being ended
                 for card in await collectors.remove_user(record["id"]):
                     await end_replaced_card(request.app.state, card)
             except Exception:  # the account is gone, and with it what it may send
                 logger.warning("could not clear a removed account's collectors", exc_info=True)
+            try:
+                await request.app.state.order_pin_store.remove(record["id"])
+            except Exception:
+                logger.warning("could not clear a removed account's device PIN", exc_info=True)
     except ValueError as exc:
         return JSONResponse({"error": str(exc)}, status_code=400)
     return JSONResponse({"ok": True})

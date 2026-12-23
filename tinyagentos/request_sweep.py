@@ -9,7 +9,8 @@ from types import SimpleNamespace
 
 from tinyagentos.coding_live import store as live_store
 from tinyagentos.decision_events import _close_decision_notification, _publish_answer_event
-from tinyagentos.device_removal import CHANGED, announce
+from tinyagentos.device_removal import CHANGED, announce, finish_removed_people, user_delete_lock
+from tinyagentos.session_orders.places import settle_all
 
 logger = logging.getLogger(__name__)
 _EVERY = 10  # seconds
@@ -153,8 +154,26 @@ async def _note_lost_cards(app_state, collectors, now: float) -> None:
             logger.warning("could not look for a collector card", exc_info=True)
 
 
+async def _sweep_sessions(state) -> None:
+    """Finish the removal of a person, and bring each place in step."""
+    orders = getattr(state, "session_order_store", None)
+    if orders is None or orders._db is None:
+        return
+    try:
+        if await orders.people_leaving():
+            async with user_delete_lock(state):
+                await finish_removed_people(state.auth, orders)
+    except Exception:
+        logger.warning("could not finish removing a person", exc_info=True)
+    try:
+        await settle_all(state)
+    except Exception:
+        logger.warning("could not settle the places", exc_info=True)
+
+
 async def sweep_requests(app) -> None:
     state = app.state
+    await _sweep_sessions(state)
     collectors = getattr(state, "coding_live_store", None)
     if collectors is not None and collectors._db is not None:
         now = live_store._clock()

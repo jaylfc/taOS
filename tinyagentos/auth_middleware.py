@@ -32,6 +32,7 @@ from tinyagentos.device_scopes import (
     LIBRARY_INGEST,
     PUSH_REGISTER,
     SESSIONS_READ,
+    SESSIONS_START,
     TASKS_READ,
     VOICE_STT,
     VOICE_TTS,
@@ -441,6 +442,11 @@ _DEVICE_BEARER_PATHS = (
     ("GET", re.compile(r"^/api/device/v1/coding-sessions$"), SESSIONS_READ),
     # Read-only task list. Off until the owner grants tasks:read.
     ("GET", re.compile(r"^/api/device/v1/tasks$"), TASKS_READ),
+    # Starting and ending sessions. Off until the owner ticks machines for it.
+    ("GET", re.compile(r"^/api/device/v1/session-places$"), SESSIONS_START),
+    ("POST", re.compile(r"^/api/device/v1/session-orders$"), SESSIONS_START),
+    ("GET", re.compile(r"^/api/device/v1/session-orders/[^/]+$"), SESSIONS_START),
+    ("POST", re.compile(r"^/api/device/v1/session-ends$"), SESSIONS_START),
     # S2b/S3: device avatar (agents read). Device-bearer only; the route names
     # its own scope via device_scope(), this entry lets the Bearer past.
     ("GET", re.compile(r"^/api/device/v1/agents/[^/]+/avatar$"), AGENTS_READ),
@@ -1029,7 +1035,12 @@ def _is_exempt(method: str, path: str) -> bool:
         return True
     # A paired worker about its own containers; signed, checked by the route.
     if method == "POST" and path in ("/api/cluster/coding-collector/containers",
-                                     "/api/cluster/coding-collector/credential"):
+                                     "/api/cluster/coding-collector/credential",
+                                     "/api/cluster/session-place/credential",
+                                     "/api/cluster/session-place/setup", "/api/cluster/session-place/setup-result"):
+        return True
+    # A place about its own orders: the route checks the place's credential.
+    if method == "POST" and path in ("/api/session-place/v1/next", "/api/session-place/v1/answer"):
         return True
     if method == "GET" and re.fullmatch(r"/api/coding-sessions/collector/requests/[0-9a-f]{32}", path):
         return True

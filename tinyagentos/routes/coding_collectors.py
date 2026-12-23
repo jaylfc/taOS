@@ -104,10 +104,13 @@ async def approve_credential(
 
 @router.delete(_CREDENTIALS + "/{collector_id}")
 async def revoke_credential(
-    collector_id: str, request: Request, user_id: str = Depends(signed_in_person)
+    collector_id: str, request: Request, ending: int = 0, user_id: str = Depends(signed_in_person)
 ):
+    """*ending*: how many sessions without checks the person agreed to end."""
     store = request.app.state.coding_live_store
-    switched = await remember_off(request.app.state, user_id, collector_id)
+    switched = await remember_off(request.app.state, user_id, collector_id, ending)
+    if isinstance(switched, int):
+        return JSONResponse({"error": "sessions_would_end", "ending": switched}, status_code=409)
     if switched:  # after the flag: an issue under way sees it or is ended here
         await store.end_where("container_id", switched)
     answered = await answered_requests(request.app.state, user_id)

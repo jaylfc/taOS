@@ -1,0 +1,2 @@
+### Added
+- Device PIN under Cluster, Devices: four digits of your own that a paired device will ask for before something risky. It is separate from the sign-in PIN and never signs anybody in. Wrong tries are counted per person over all devices and survive a restart: after five there is a growing pause, after ten in a row, or twenty in thirty days, the PIN is off until you open it in a signed-in browser. You are told when it is set, changed, opened or removed, at the first pause and when it goes off. No device asks for it yet.

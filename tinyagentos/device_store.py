@@ -5,7 +5,7 @@ import uuid
 from collections.abc import Iterable
 
 from tinyagentos.base_store import BaseStore
-from tinyagentos.device_scopes import default_scopes, effective_scopes, serialize_scopes
+from tinyagentos.device_scopes import SESSIONS_START, default_scopes, effective_scopes, serialize_scopes
 
 DEVICE_TOKEN_PREFIX = "taosdev_"
 
@@ -90,7 +90,8 @@ class DeviceStore(BaseStore):
     ) -> dict:
         assert self._db is not None
         # Every new mint stores an explicit list; None means the platform default.
-        stored = serialize_scopes(default_scopes(platform) if scopes is None else scopes)
+        # Starting sessions is never part of a pairing, whoever asks for it.
+        stored = serialize_scopes(set(default_scopes(platform) if scopes is None else scopes) - {SESSIONS_START})
         device_id = uuid.uuid4().hex
         scoped_token = DEVICE_TOKEN_PREFIX + secrets.token_urlsafe(32)
         await self._db.execute(

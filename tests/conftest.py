@@ -15,7 +15,7 @@ import pytest_asyncio
 import yaml
 from httpx import ASGITransport, AsyncClient
 
-from tinyagentos.app import create_app, PROJECT_DIR
+from tinyagentos.app import create_app
 from tinyagentos.routes.desktop import SPA_DIR
 
 # Data-dir mutation guard: defined in tests/_data_guard_plugin.py (shared with
@@ -212,9 +212,7 @@ def _noop_verify_csrf(conn: _HTTPConnection) -> None:
 # first (card `tsk-xplzqy`).  Re-exported here under the old private names so
 # the shared `client` fixture below reads unchanged.
 from taos_test_csrf import (  # noqa: E402
-    TEST_CSRF_TOKEN as _TEST_CSRF_TOKEN,
     csrf_event_hooks,
-    echo_csrf_cookie_into_header as _echo_csrf_cookie_into_header,
 )
 
 
@@ -375,7 +373,6 @@ def _patch_aiosqlite_daemon_threads():
     normal teardown still sends the stop sentinel via the queue.
     """
     import aiosqlite.core as _core
-    from threading import Thread
 
     _STOP = _core._STOP_RUNNING_SENTINEL
 
@@ -775,9 +772,9 @@ async def client(app, tmp_data_dir):
         await client_log_store.close()
     await client_log_store.init()
     device_store = app.state.device_store
-    if device_store._db is not None:
-        await device_store.close()
-    await device_store.init()
+    for store in (device_store, app.state.session_order_store):
+        await store.close()  # does nothing when it is not open
+        await store.init()
     device_pair_requests = app.state.device_pair_requests
     if device_pair_requests._db is not None:
         await device_pair_requests.close()

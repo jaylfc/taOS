@@ -20,6 +20,10 @@ export function CollectorList() {
   const [items, setItems] = useState<Collector[]>([]);
   const [error, setError] = useState<string | null>(null);
 
+  // Switching this list off would end sessions without checks: how many.
+  const [would, setWould] = useState<{ id: string; ending: number } | null>(null);
+  const [busy, setBusy] = useState(false);
+
   const [loadFailed, setLoadFailed] = useState(false);
   const latest = useRef(0);
 
@@ -44,14 +48,33 @@ export function CollectorList() {
     return () => window.clearInterval(timer);
   }, [read]);
 
-  async function remove(id: string) {
+  /** ``agreed``: so many sessions may end. If there are more by now, it asks again. */
+  async function remove(c: Collector, agreed?: number) {
     setError(null);
+    setBusy(true);
+    let failed: string | null = c.container_id
+      ? "taOS cannot check right now what runs there. Nothing was changed. Try again."
+      : "Could not remove the machine.";
+    let ask: typeof would = null;
     try {
-      const res = await fetch(`${URL}/${encodeURIComponent(id)}`, { method: "DELETE" });
-      if (!res.ok) throw new Error();
+      const res = await fetch(
+        `${URL}/${encodeURIComponent(c.collector_id)}${agreed === undefined ? "" : `?ending=${agreed}`}`,
+        { method: "DELETE" },
+      );
+      if (res.ok) failed = null;
+      else if (res.status === 409) {
+        const body = await res.json();
+        if (body?.error === "sessions_would_end" && typeof body.ending === "number") {
+          ask = { id: c.collector_id, ending: body.ending };
+          failed = null;
+        }
+      } else if (c.container_id && res.status < 500) failed = "Could not switch the machine off.";
     } catch {
-      setError("Could not remove the machine.");
+      if (c.container_id) failed = "Could not reach taOS. Look at the list before you try again.";
     }
+    setWould(ask);
+    setError(failed);
+    setBusy(false);
     read();
   }
 
@@ -87,8 +110,8 @@ export function CollectorList() {
       )}
       <ul className="space-y-1">
         {items.map((c) => (
-          <li key={c.collector_id} className="flex items-center justify-between gap-3 min-h-9">
-            <span className="min-w-0 text-xs text-shell-text break-words">
+          <li key={c.collector_id} className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 min-h-9">
+            <span className="min-w-0 flex-1 text-xs text-shell-text break-words">
               {c.machine}{" "}
               <span className="text-shell-text-tertiary">{c.status.replace("_", " ")}</span>
               {c.reason && (
@@ -106,7 +129,21 @@ export function CollectorList() {
                 Continue
               </Button>
             )}
-            {c.status === "off" ? (
+            {would?.id === c.collector_id ? (
+              <span role="group" aria-label={`Switch off ${c.machine}?`} className="basis-full flex flex-wrap items-center gap-2 pb-1">
+                <span className="basis-full text-xs text-shell-text">
+                  {would.ending === 1
+                    ? "One session without checks runs there and will be ended."
+                    : `${would.ending} sessions without checks run there and will be ended.`}
+                </span>
+                <Button size="sm" disabled={busy} onClick={() => remove(c, would.ending)}>
+                  Switch off
+                </Button>
+                <Button variant="secondary" size="sm" disabled={busy} onClick={() => setWould(null)}>
+                  Cancel
+                </Button>
+              </span>
+            ) : c.status === "off" ? (
               <Button variant="secondary" size="sm" aria-label={`Switch on ${c.machine}`}
                 onClick={() => post(
                   `/api/coding-sessions/collector/containers/${encodeURIComponent(c.container_id ?? c.collector_id)}/on`,
@@ -114,7 +151,7 @@ export function CollectorList() {
                 Switch on
               </Button>
             ) : (
-              <Button variant="secondary" size="sm" onClick={() => remove(c.collector_id)}
+              <Button variant="secondary" size="sm" disabled={busy} onClick={() => remove(c)}
                 aria-label={`${c.container_id ? "Switch off" : "Remove"} ${c.machine}`}>
                 {c.container_id ? "Switch off" : "Remove"}
               </Button>

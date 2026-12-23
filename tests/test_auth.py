@@ -278,15 +278,13 @@ async def auth_client(app):
         await relationship_mgr.close()
     await relationship_mgr.init()
     # Initialise agent registry and grants stores used by auth routes
-    agent_registry = app.state.agent_registry
-    if agent_registry._db is not None:
-        await agent_registry.close()
-    await agent_registry.init()
-    agent_grants = app.state.agent_grants
-    if agent_grants._db is not None:
-        await agent_grants.close()
-    await agent_grants.init()
+    agent_registry, agent_grants = app.state.agent_registry, app.state.agent_grants
+    for auth_store in (agent_registry, agent_grants):
+        if auth_store._db is not None:
+            await auth_store.close()
+        await auth_store.init()
     await app.state.coding_live_store.init()  # removing a person clears it
+    await app.state.order_pin_store.init(), await app.state.session_order_store.init()  # PIN, sessions
     transport = ASGITransport(app=app)
     async with AsyncClient(
         transport=transport,
@@ -295,6 +293,7 @@ async def auth_client(app):
         event_hooks=csrf_event_hooks(),
     ) as c:
         yield c
+    await app.state.order_pin_store.close(), await app.state.session_order_store.close()
     await app.state.coding_live_store.close()
     await relationship_mgr.close()
     await channel_store.close()

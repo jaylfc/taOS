@@ -313,6 +313,92 @@ A renewed credential is taken up while the collector runs: the rows it holds and
 the last good controller address stay. Switching off is possible also while a
 container is set aside; only an admin can continue one.
 
+### Places: containers where a device may start sessions
+
+A recorded container on a paired worker is a place its owner can tick for a
+device. The tick is the permission, there is no other switch. The worker's root helper
+installs the program below in the container, see "The root step on a paired
+worker".
+
+- The worker's signed list has a second field, `files`: the containers whose
+  start credential it looks after, with their `purposes` (`session-start`).
+  A container missing there means "nothing to do", never "remove the file".
+- `POST /api/cluster/session-place/credential` (https, signed by the worker,
+  body as for the collector's credential, optionally `helper_version`) returns
+  a signed `put` order with purpose `session-start`. The file has five lines:
+  credential (`taosplc_...`), certificate fingerprint, port, place id, owner.
+  It is renewed after 20 hours; after 24 it fetches End orders only.
+- `POST /api/session-place/v1/next` (https, the place's credential, body
+  `{"running": [ids]}`, optionally `version` and `ended`) waits up to 25 seconds and returns
+  `{order, signature}` or 204. A newer poll of the same place ends the older
+  one with 409. `ended` is `[{"id", "why"}]`, sessions the place ended without an
+  order: `refused`, `other-owner` or `unused`, or that went with a restart of the
+  person's `services` or of the `machine`. The owner reads the reason. A 200
+  or 204 confirms them.
+- `POST /api/session-place/v1/answer` with `{"id", "answer"}`: 200, or 404 when
+  there is no such order, so that repeating it is of no use.
+- 401 with exactly `{"error": "place_dropped"}` means this credential will never
+  work again. Any other answer, another 401 too, says nothing about the place.
+
+What a credential may still do, the first that is so:
+
+| What is so | What happens |
+|---|---|
+| another instance, set aside, given back, worker paired again or removed | stops working at once |
+| the owner was removed | one last End all, then it stops working |
+| the owner is not in the accounts, or they cannot be read | nothing new: no starts and no new Ends |
+| no tick left, list switched off, owner of a taken-over container no longer an admin | sessions without checks are ended, others run on and can be ended; it stops working when none is left |
+| none of these | everything |
+
+`GET /api/devices/{id}/session-places` and the device's own list give each place
+a `state`: `ready` (polled within 60 seconds), `setting-up`, `no-room` (too
+many containers on that worker for one list), `root-step` (the worker is there
+but does not ask for places: run the root step again), `setup-refused` (the
+container lacks something, named in `missing`), `offline`, `off` or `not-ticked`.
+Ordering at one that is not `ready` gives 409 with that `state` and, as `error`, a sentence for the device.
+
+Switching off a container's list
+(`DELETE /api/coding-sessions/collector/credentials/{id}`) gives 409
+`sessions_would_end` with their number in `ending` while sessions without checks
+run there. Send it again with `?ending=<number>` to agree; if there are more by
+then, it asks again.
+
+### The program at a place
+
+`python3 scripts/build_session_start.py OUT` builds `taos-session-start.pyz`: one
+file for the system's own Python, always the same bytes for the same source. It
+runs as the person, from a system unit with `KillMode=process`, so that sessions
+outlive it, and needs openssl 3 and tuiui. It reads:
+
+| File | Whose | What |
+|---|---|---|
+| `/etc/taos/session-start/place.json` | root | the person's home and the roots a device may choose from |
+| `/etc/taos/session-start/hub.pub` | root | the hub key that signs every order |
+| `~/.config/taos/session-start-credential` | the person | the five lines above |
+| `/etc/taos/session-start/controller` | root | the controller's `https` address, one line, read for each connection; the port of the credential file is used when it names none. Who answers there is decided by the certificate |
+
+- Ends are carried out apart from starts, so they never wait behind one, and an
+  End that comes right behind its start still ends it. Answers are repeated until
+  the controller has them.
+- After ten minutes of `place_dropped`, or ten minutes without a usable credential
+  file, it ends the sessions without checks. A missing address is no answer. Anything else, also no answer at all, ends
+  nothing. A new credential file is used within seconds.
+- When the place or owner in the file is another one, or it cannot tell under
+  whom its sessions were started, it ends all of them before it asks for orders.
+- When tuiui's server does not run, it runs `tuiui start` in the person's own
+  systemd. That would also open their saved seats and the `apps` of tuiui's
+  `config.toml`. So with an enabled seat or an entry in `apps`, or when either
+  cannot be read, it does not, and the start fails with a reason.
+- Only one is meant to run at a time for a person. One that finds another waits
+  ten seconds, then goes on, and answers "unknown" where the other may know more.
+- Restarting the person's own systemd (`user@UID.service`) ends the sessions and
+  tuiui's server. The program goes on and reports that they are gone.
+
+A session runs as the same person and can change the credential file, or stop
+the program, or read the credential and answer in its place. That gains it no
+start, but it can keep an End from arriving or say "ended" when it did not. What
+the page shows then is not certain. Stopping the container is the sure way.
+
 ## The root step on a paired worker
 
 A worker installed to run as `taos` cannot reach the containers beside it. One
@@ -321,7 +407,8 @@ someone with root (a lead or an agent, not the person using taOS). On a worker
 that joined in place, first update its code to this release and restart its
 service: the loop that uses the program only exists in the new code.
 
-    install-collector-helper.sh --hub-key HEX --worker NAME --source FILE_OR_URL
+    install-collector-helper.sh --hub-key HEX --worker NAME \
+      --source FILE_OR_URL --program FILE_OR_URL
 
 `HEX` is the controller's hub public key and `NAME` the worker's paired name.
 Read the key on the controller itself, never from the worker or from an answer
@@ -331,12 +418,13 @@ the controller's data folder:
     python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["signing_public"])' DATA/hub/identity.json
 
 (that file also holds private keys: print that one value and nothing else).
-Take the script and `taos-collector-helper.py` from the release, never from the
-worker's own checkout: the script installs the helper only if its checksum
-matches. `--remove` takes it out again. Updating the worker never replaces the
+Take the script, `taos-collector-helper.py` and `taos-session-start.pyz` (built
+by `scripts/build_session_start.py`) from the release, never from the
+worker's own checkout: the script installs both only if their checksums
+match. `--remove` takes it out again. Updating the worker never replaces the
 helper.
 
-The worker's user may run it through sudo for two things only, and it believes
+The worker's user may run it through sudo for four things only, and it believes
 only what the controller signed with its hub key:
 
 - `state`: for a container in the controller's list, its instance uuid and the
@@ -344,6 +432,27 @@ only what the controller signed with its hub key:
 - `put`: write one credential file, as the container's own user, into the
   recorded container. An order works once, expires after five minutes and is
   refused if the container was re-made.
+- `setup`: install the program that starts sessions in a ticked container, as
+  root inside it: the program, the hub key, `place.json`, the controller's address
+  and a system unit, and let the person's services run without a login (linger).
+  taOS orders it at most once an hour for a container.
+- `address`: write a new address of the controller there.
+
+`setup` needs in the container: systemd, Python 3.11 or newer, OpenSSL 3, tuiui,
+the recorded user with a home folder, and folders below `/opt/taos` and
+`/etc/taos` that only root can write. If one of these is missing, no file is written
+and the page names it. If only the last step fails, because the service does not
+start, the files are there. A setup that did not get to its end is done again, at
+the earliest ten minutes later. Linger may be on after a setup that failed. When a
+container is not ticked any more, or after `--remove`, the program, its unit and
+linger stay in the container; without a credential file the program starts nothing.
+A new version of the program needs the root step again on
+each worker. Where the person has sudo in the container, files of root protect
+nothing there.
+
+The worker must reach the controller at an address its containers can reach too,
+not at `localhost`. What stands in the way of starting sessions is in
+`session-places-status.json` in the worker's state folder.
 
 The root-owned key is what the worker trusts for this, so it needs no pairing
 pin and no extra Python package. A pin it does hold must match the key.
