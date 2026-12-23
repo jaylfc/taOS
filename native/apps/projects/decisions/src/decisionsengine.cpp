@@ -2,11 +2,9 @@
 #include "decisionsengine.h"
 
 #include <QCoreApplication>
-#include <QDateTime>
 #include <QJsonArray>
 #include <QProcess>
 #include <QStandardPaths>
-#include <QUrl>
 #include <QtQml/qqml.h>
 #include <algorithm>
 
@@ -21,7 +19,6 @@ const QStringList kRoles = {u"id"_s, u"fromAgent"_s, u"agentHandle"_s, u"questio
 const QStringList kDecisionKinds = {u"decision.answered"_s, u"decision.note"_s, u"decision.withdrawn"_s,
                                     u"notification.added"_s};
 
-QString enc(const QString &s) { return QString::fromLatin1(QUrl::toPercentEncoding(s)); }
 } // namespace
 
 DecisionsEngine::DecisionsEngine(QObject *parent)
@@ -58,6 +55,8 @@ void DecisionsEngine::setProjectId(const QString &id)
     m_projectId = id;
     ++m_gen;
     m_model->setRows({});
+    ++m_revision;
+    Q_EMIT revisionChanged();
     m_limitReached = false;
     Q_EMIT limitReachedChanged();
     setActionError({});
@@ -240,6 +239,8 @@ void DecisionsEngine::applyRows(const QJsonArray &rows)
     for (const Item &it : items)
         out.append(it.obj);
     m_model->setRows(out);
+    ++m_revision;
+    Q_EMIT revisionChanged();
 
     const bool limited = rows.size() >= 200;
     if (limited != m_limitReached) {
@@ -279,8 +280,9 @@ void DecisionsEngine::detachStream()
 {
     if (!m_stream)
         return;
-    if (m_stream)
-        disconnect(m_stream, nullptr, this, nullptr);
+    disconnect(m_stream, nullptr, this, nullptr);
+    if (m_client)
+        disconnect(m_client, &Taos::Client::credentialsChanged, this, nullptr);
     if (m_client)
         m_client->releaseOsEvents();
     m_stream.clear();

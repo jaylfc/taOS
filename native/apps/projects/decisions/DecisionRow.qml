@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 import QtQuick
 import QtQuick.Layouts
+import Taos 1.0
 import Taos.Apps 1.0
 
 // One decision row in the project Decisions list.
@@ -16,8 +17,12 @@ Rectangle {
     border.width: root.activeFocus ? 2 : 1
     border.color: root.activeFocus ? Look.focusRing : (selected ? Look.accent : Look.hairline)
     implicitHeight: col.implicitHeight + 20
+    objectName: "decisionRow-" + (row && row.id ? row.id : "none")
     Accessible.role: Accessible.ListItem
-    Accessible.name: statusText.text + ". " + who.text + ". " + question.text
+    Accessible.name: (row ? stateLabel(row.status) : "") + ". " + (row && row.agentHandle ? row.agentHandle : qsTr("Unknown")) + ". " + (row && row.question ? row.question : qsTr("No question"))
+    Accessible.description: row && row.answerText ? qsTr("Answer: %1").arg(row.answerText) : qsTr("No answer yet")
+    focusPolicy: Qt.StrongFocus
+    activeFocusOnTab: true
 
     function stateLabel(s) {
         if (s === "pending") return qsTr("Open")
@@ -32,6 +37,10 @@ Rectangle {
         if (s === "answered") return "success"
         return "neutral"
     }
+    function timeLabel(ts) {
+        if (!ts || ts <= 0) return qsTr("Unknown time")
+        return Format.relativeTime(ts, Format.tick)
+    }
 
     ColumnLayout {
         id: col
@@ -41,19 +50,23 @@ Rectangle {
             Layout.fillWidth: true
             spacing: 6
             Chip {
-                id: who
                 text: root.row && root.row.agentHandle ? root.row.agentHandle : qsTr("Unknown")
                 tone: "accent"
+                accessibleName: qsTr("Asked by %1").arg(root.row && root.row.agentHandle ? root.row.agentHandle : qsTr("Unknown"))
             }
             Chip {
-                id: statusText
                 text: root.row ? root.stateLabel(root.row.status) : ""
                 tone: root.row ? root.stateTone(root.row.status) : "neutral"
+                accessibleName: qsTr("State: %1").arg(root.row ? root.stateLabel(root.row.status) : "")
             }
             Item { Layout.fillWidth: true }
+            TaosText {
+                text: root.row ? root.timeLabel(root.row.stamp || root.row.createdAt) : ""
+                font.pixelSize: Look.caption
+                color: Look.textTertiary
+            }
         }
         TaosText {
-            id: question
             Layout.fillWidth: true
             text: root.row && root.row.question ? root.row.question : qsTr("No question")
             wrapMode: Text.Wrap
@@ -72,6 +85,12 @@ Rectangle {
             font.pixelSize: Look.small
             color: Look.textSecondary
         }
+        TaosText {
+            visible: !!(root.row && root.row.status === "pending")
+            text: qsTr("No answer yet")
+            font.pixelSize: Look.small
+            color: Look.textTertiary
+        }
     }
     MouseArea {
         id: mouse
@@ -82,6 +101,4 @@ Rectangle {
     Keys.onReturnPressed: root.opened()
     Keys.onEnterPressed: root.opened()
     Keys.onSpacePressed: root.opened()
-    focusPolicy: Qt.StrongFocus
-    activeFocusOnTab: true
 }

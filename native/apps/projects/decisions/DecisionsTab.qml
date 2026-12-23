@@ -24,6 +24,7 @@ Item {
     property string selectedId: ""
     property string filterState: "all"
     property string searchText: ""
+    property var visibleRowsCache: []
 
     DecisionsEngine {
         id: engine
@@ -43,9 +44,6 @@ Item {
     function stateTone(s) {
         if (s === "pending") return "warning"
         if (s === "answered") return "success"
-        if (s === "expired") return "neutral"
-        if (s === "superseded") return "neutral"
-        if (s === "withdrawn") return "neutral"
         return "neutral"
     }
     function timeLabel(ts) {
@@ -73,42 +71,62 @@ Item {
         const hay = [row.question, row.agentHandle, row.answerText, row.status, notesText(row)].join(" ").toLowerCase()
         return hay.indexOf(needle) >= 0
     }
-    function visibleRows() {
+    function recomputeVisibleRows() {
         const out = []
         const m = engine.model
         for (let i = 0; i < m.count; i++) {
             const row = m.get(i)
             if (matchesFilter(row)) out.push(row)
         }
-        return out
+        visibleRowsCache = out
+        if (selectedId !== "" && !out.some(r => r.id === selectedId))
+            selectedId = ""
     }
     function selectedRow() {
-        const m = engine.model
-        for (let i = 0; i < m.count; i++) {
-            const row = m.get(i)
-            if (row.id === selectedId) return row
+        const v = visibleRowsCache
+        for (let i = 0; i < v.length; i++) {
+            if (v[i].id === selectedId) return v[i]
         }
-        const v = visibleRows()
-        return v.length > 0 ? v[0] : null
+        return null
     }
     function firstVisibleId() {
-        const v = visibleRows()
-        return v.length > 0 ? v[0].id : ""
+        return visibleRowsCache.length > 0 ? visibleRowsCache[0].id : ""
     }
     function openRow(id) { selectedId = id }
     function closeDetail() { selectedId = "" }
     function refresh() { engine.refresh() }
-
-    // Keep selection valid when filter/data changes.
-    onFilterStateChanged: {
-        const v = visibleRows()
-        if (selectedId !== "" && !v.some(r => r.id === selectedId))
-            selectedId = ""
+    function handleEscape() {
+        if (engine.actionError !== "") {
+            engine.clearActionError()
+            return
+        }
+        if (narrow && selectedId !== "") {
+            closeDetail()
+            return
+        }
+        if (searchInput.activeFocus && searchInput.text !== "") {
+            searchInput.text = ""
+            return
+        }
+        if (stateFilter.popup && stateFilter.popup.visible) {
+            stateFilter.popup.close()
+            return
+        }
     }
-    onSearchTextChanged: {
-        const v = visibleRows()
-        if (selectedId !== "" && !v.some(r => r.id === selectedId))
-            selectedId = ""
+
+    onFilterStateChanged: recomputeVisibleRows()
+    onSearchTextChanged: recomputeVisibleRows()
+    Connections {
+        target: engine
+        function onRevisionChanged() { tab.recomputeVisibleRows() }
+        function onStateChanged() { tab.recomputeVisibleRows() }
+    }
+    Component.onCompleted: recomputeVisibleRows()
+
+    Keys.onEscapePressed: function(event) { tab.handleEscape(); event.accepted = true }
+    Shortcut {
+        sequences: [StandardKey.Cancel]
+        onActivated: tab.handleEscape()
     }
 
     ColumnLayout {
@@ -131,17 +149,19 @@ Item {
             Chip {
                 objectName: "decisionsCount"
                 visible: engine.state === "ready"
-                text: qsTr("%1").arg(visibleRows().length)
-                accessibleName: qsTr("%1 decisions").arg(visibleRows().length)
+                text: qsTr("%1").arg(tab.visibleRowsCache.length)
+                accessibleName: qsTr("%1 decisions").arg(tab.visibleRowsCache.length)
             }
             Item { Layout.fillWidth: true }
             TaosButton {
                 objectName: "decisionsRefresh"
-                compact: true
+                compact: !tab.narrow
                 variant: "ghost"
                 glyph: "refresh-cw"
                 text: narrow ? "" : qsTr("Refresh")
                 accessibleName: qsTr("Refresh decisions")
+                Layout.minimumHeight: 44
+                Layout.minimumWidth: narrow ? 44 : 0
                 onClicked: tab.refresh()
             }
         }
@@ -165,8 +185,9 @@ Item {
             C.ComboBox {
                 id: stateFilter
                 objectName: "decisionsStateFilter"
-                Layout.preferredWidth: narrow ? 140 : 180
-                Layout.preferredHeight: 34
+                Layout.preferredWidth: narrow ? 160 : 180
+                Layout.preferredHeight: narrow ? 44 : 34
+                Layout.minimumHeight: 44
                 model: [
                     { value: "all", label: qsTr("All states") },
                     { value: "pending", label: qsTr("Open") },
@@ -181,6 +202,7 @@ Item {
                 Accessible.name: qsTr("Filter by state")
                 onActivated: tab.filterState = currentValue
                 Component.onCompleted: currentIndex = 0
+                Keys.onEscapePressed: function(event) { tab.handleEscape(); event.accepted = true }
                 background: Rectangle {
                     radius: Look.radiusControl
                     color: Look.field
@@ -197,7 +219,8 @@ Item {
             }
             Rectangle {
                 Layout.fillWidth: true
-                Layout.preferredHeight: 34
+                Layout.preferredHeight: narrow ? 44 : 34
+                Layout.minimumHeight: 44
                 radius: Look.radiusControl
                 color: Look.field
                 border.width: searchInput.activeFocus ? 2 : 1
@@ -222,6 +245,7 @@ Item {
                         Accessible.role: Accessible.EditableText
                         Accessible.name: qsTr("Filter decisions")
                         onTextChanged: tab.searchText = text
+                        Keys.onEscapePressed: function(event) { tab.handleEscape(); event.accepted = true }
                     }
                 }
             }
@@ -254,10 +278,12 @@ Item {
                 }
                 TaosButton {
                     objectName: "decisionsActionErrorDismiss"
-                    compact: true
+                    compact: !tab.narrow
                     variant: "ghost"
                     glyph: "x"
                     accessibleName: qsTr("Dismiss message")
+                    Layout.minimumHeight: 44
+                    Layout.minimumWidth: 44
                     onClicked: engine.clearActionError()
                 }
             }
@@ -324,7 +350,7 @@ Item {
             // Empty (filter/search result)
             EmptyState {
                 anchors.centerIn: parent
-                visible: (engine.state === "ready" || (engine.state === "empty" && (searchText !== "" || filterState !== "all"))) && visibleRows().length === 0 && (searchText !== "" || filterState !== "all")
+                visible: (engine.state === "ready" || (engine.state === "empty" && (searchText !== "" || filterState !== "all"))) && tab.visibleRowsCache.length === 0 && (searchText !== "" || filterState !== "all")
                 glyph: "search"
                 title: qsTr("No matching decisions")
                 detail: qsTr("Try a different state or search.")
@@ -334,7 +360,7 @@ Item {
             RowLayout {
                 anchors.fill: parent
                 spacing: 12
-                visible: engine.state === "ready" && visibleRows().length > 0
+                visible: engine.state === "ready" && tab.visibleRowsCache.length > 0
 
                 // List
                 ColumnLayout {
@@ -356,93 +382,19 @@ Item {
                             id: decisionList
                             objectName: "decisionsListView"
                             width: listScroll.availableWidth
-                            model: {
-                                // rebuild on filter/search/model changes
-                                tab.searchText; tab.filterState; engine.model.count; engine.state
-                                return tab.visibleRows()
-                            }
+                            model: tab.visibleRowsCache
                             spacing: 8
                             boundsBehavior: Flickable.StopAtBounds
                             currentIndex: -1
                             Accessible.role: Accessible.List
                             Accessible.name: qsTr("Decisions")
 
-                            delegate: Rectangle {
-                                id: rowDelegate
-                                required property var modelData
-                                required property int index
+                            delegate: DecisionRow {
                                 width: ListView.view ? ListView.view.width : 320
-                                implicitHeight: rowCol.implicitHeight + 20
-                                radius: Look.radiusPanel
-                                color: rowMouse.containsMouse ? Look.hover : (tab.selectedId === modelData.id ? Look.raised : Look.card)
-                                border.width: rowDelegate.activeFocus ? 2 : 1
-                                border.color: rowDelegate.activeFocus ? Look.focusRing : (tab.selectedId === modelData.id ? Look.accent : Look.hairline)
-                                objectName: "decisionRow-" + (modelData.id || index)
-                                Accessible.role: Accessible.ListItem
-                                Accessible.name: tab.stateLabel(modelData.status) + ". " + (modelData.agentHandle || qsTr("Unknown")) + ". " + (modelData.question || qsTr("No question"))
-                                Accessible.description: modelData.answerText ? qsTr("Answer: %1").arg(modelData.answerText) : qsTr("No answer yet")
-                                focusPolicy: Qt.StrongFocus
-                                activeFocusOnTab: true
-                                Keys.onReturnPressed: tab.openRow(modelData.id)
-                                Keys.onEnterPressed: tab.openRow(modelData.id)
-                                Keys.onSpacePressed: tab.openRow(modelData.id)
-
-                                ColumnLayout {
-                                    id: rowCol
-                                    anchors { left: parent.left; right: parent.right; top: parent.top; margins: 10 }
-                                    spacing: 6
-                                    RowLayout {
-                                        Layout.fillWidth: true
-                                        spacing: 6
-                                        Chip {
-                                            text: modelData.agentHandle || qsTr("Unknown")
-                                            tone: "accent"
-                                            accessibleName: qsTr("Asked by %1").arg(modelData.agentHandle || qsTr("Unknown"))
-                                        }
-                                        Chip {
-                                            text: tab.stateLabel(modelData.status)
-                                            tone: tab.stateTone(modelData.status)
-                                            accessibleName: qsTr("State: %1").arg(tab.stateLabel(modelData.status))
-                                        }
-                                        Item { Layout.fillWidth: true }
-                                        TaosText {
-                                            text: tab.timeLabel(modelData.stamp || modelData.createdAt)
-                                            font.pixelSize: Look.caption
-                                            color: Look.textTertiary
-                                        }
-                                    }
-                                    TaosText {
-                                        Layout.fillWidth: true
-                                        text: modelData.question || qsTr("No question")
-                                        wrapMode: Text.Wrap
-                                        maximumLineCount: narrow ? 3 : 2
-                                        elide: Text.ElideRight
-                                        font.pixelSize: Look.body
-                                        font.weight: Font.Medium
-                                    }
-                                    TaosText {
-                                        Layout.fillWidth: true
-                                        visible: modelData.answerText !== ""
-                                        text: qsTr("Answer: %1").arg(modelData.answerText)
-                                        wrapMode: Text.Wrap
-                                        maximumLineCount: 2
-                                        elide: Text.ElideRight
-                                        font.pixelSize: Look.small
-                                        color: Look.textSecondary
-                                    }
-                                    TaosText {
-                                        visible: modelData.status === "pending"
-                                        text: qsTr("No answer yet")
-                                        font.pixelSize: Look.small
-                                        color: Look.textTertiary
-                                    }
-                                }
-                                MouseArea {
-                                    id: rowMouse
-                                    anchors.fill: parent
-                                    hoverEnabled: true
-                                    onClicked: { rowDelegate.forceActiveFocus(); tab.openRow(modelData.id) }
-                                }
+                                row: modelData
+                                selected: tab.selectedId === modelData.id
+                                narrow: tab.narrow
+                                onOpened: tab.openRow(modelData.id)
                             }
                         }
                     }
@@ -491,11 +443,13 @@ Item {
                             TaosButton {
                                 objectName: "decisionsBack"
                                 visible: tab.narrow
-                                compact: true
+                                compact: !tab.narrow
                                 variant: "ghost"
                                 glyph: "arrow-left"
                                 text: qsTr("Back")
                                 accessibleName: qsTr("Back to list")
+                                Layout.minimumHeight: 44
+                                Layout.minimumWidth: 44
                                 onClicked: tab.closeDetail()
                             }
                             Item { Layout.fillWidth: true }

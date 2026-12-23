@@ -19,7 +19,7 @@ Read-only record of decisions for the selected project.
 
 ## Keys and accessibility
 
-- Full keyboard path: Tab reaches filter, search, refresh, list rows, and actions; Enter/Space opens a row; visible focus ring from the shared theme.
+- Full keyboard path: Tab reaches filter, search, refresh, list rows, and actions; Enter/Space opens a row; Esc clears the action error, closes the narrow detail view, or clears an active search; visible focus ring from the shared theme.
 - Stable object names: `decisionsTab`, `decisionsStateFilter`, `decisionsSearch`, `decisionsRefresh`, `decisionsListView`, `decisionRow-<id>`, `decisionsDetailPane`, `decisionsOpenInApp`, `decisionsRetry`.
 - Accessible names/roles on controls and list rows; status is announced by text, not colour alone.
 

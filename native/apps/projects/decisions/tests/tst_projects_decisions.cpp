@@ -122,7 +122,7 @@ private Q_SLOTS:
         for (const QJsonValue &v : r) {
             const QJsonObject o = v.toObject();
             const QString path = o.value(u"path"_s).toString();
-            const QString query = o.value(u"query"_s).toString();
+            const QString query = queryString(o);
             if (path == u"/api/decisions"_s && query.contains(u"project_id=prj-taos"_s))
                 QVERIFY2(!query.contains(u"status="_s), "project decisions tab must not request by status");
         }

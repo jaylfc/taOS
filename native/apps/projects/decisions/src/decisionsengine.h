@@ -31,6 +31,7 @@ class DecisionsEngine : public QObject
     Q_PROPERTY(QString errorText READ errorText NOTIFY stateChanged)
     Q_PROPERTY(QString actionError READ actionError NOTIFY actionErrorChanged)
     Q_PROPERTY(bool limitReached READ limitReached NOTIFY limitReachedChanged)
+    Q_PROPERTY(int revision READ revision NOTIFY revisionChanged)
     Q_PROPERTY(Taos::JsonListModel *model READ model CONSTANT)
 public:
     enum Roles { RowRole = Qt::UserRole + 300 };
@@ -52,6 +53,7 @@ public:
     QString errorText() const { return m_error; }
     QString actionError() const { return m_actionError; }
     bool limitReached() const { return m_limitReached; }
+    int revision() const { return m_revision; }
     Taos::JsonListModel *model() const { return m_model; }
 
     void setLauncher(Launcher fn) { m_launcher = std::move(fn); }
@@ -71,6 +73,7 @@ Q_SIGNALS:
     void stateChanged();
     void actionErrorChanged();
     void limitReachedChanged();
+    void revisionChanged();
 
 private:
     void attachStream();
@@ -93,6 +96,7 @@ private:
     QString m_actionError;
     bool m_limitReached = false;
     int m_gen = 0;
+    int m_revision = 0;
     Taos::JsonListModel *m_model = nullptr;
     QPointer<Taos::EventStream> m_stream;
     Launcher m_launcher;
