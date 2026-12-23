@@ -419,9 +419,9 @@ taOS stores your configuration, agent data, secrets, and memories in `~/tinyagen
 
 ### Backup via Settings
 
-Go to **Settings** and scroll to the **Back up settings** section. Click **Back up settings**. The platform downloads a backup archive containing your configuration file, the installed apps list, the hardware profile, and the app catalog. Store this file somewhere safe, like your laptop, a USB drive, or cloud storage.
+Go to **Settings** and scroll to the **Back up settings** section. Click **Back up settings**. The platform downloads a backup archive containing your configuration file, the installed apps list, the hardware profile, and, in a normal install, the app catalog. Store this file somewhere safe, like your laptop, a USB drive, or cloud storage.
 
-**What's included:** Configuration file (`config.yaml`), installed apps list (`installed.json`), hardware profile (`hardware.json`), and the app catalog.
+**What's included:** Configuration file (`config.yaml`), installed apps list (`installed.json`), hardware profile (`hardware.json`), and the app catalog. The app catalog is only in the archive when the `app-catalog` folder lies beside the data directory, as in a normal install. If you moved the data directory with `TAOS_DATA_DIR`, it is left out. A new install brings its own app catalog.
 
 **What's not included:** Memories, chats, files, the saved Secrets store, downloaded model files, and agent containers (agents will need to be re-deployed from your saved config after a restore). The saved Secrets store is not in the archive, but `config.yaml` goes in raw and can contain provider API keys and other private keys, so keep the download somewhere safe.
 
@@ -495,6 +495,14 @@ sudo nohup bash "/your/install/directory/scripts/taos-run.sh" >/dev/null 2>&1 &
 ```
 
 If you installed taOS as your own user, leave out `sudo` here too, so that taOS keeps running as you.
+
+If you use your own `TAOS_DATA_DIR`, do not start taOS with the last line above. The helper does not know that directory, and `sudo` does not pass it on, so taOS would start with a new, empty `data/` directory. Pass it on in the command:
+
+```bash
+sudo env TAOS_DATA_DIR="$SOURCE" nohup bash "/your/install/directory/scripts/taos-run.sh" >/dev/null 2>&1 &
+```
+
+Then open taOS and check that your agents and chats are there. If they are not, stop taOS again before you change anything: your data is still in `$SOURCE`.
 
 If you started taOS by hand, press Ctrl+C in the terminal where it runs, make the copy, and then run the same start command again:
 
