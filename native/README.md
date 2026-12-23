@@ -442,3 +442,6 @@ If the screen goes black or a piece does not come back after an update:
 `native/update` (`taos-desktop-update`, package `taos-update`) updates an installed desktop: signed versions only,
 beside the running one, with a way back. Once a desktop is in that layout, `install-desktop.sh` refuses to
 install over it. See `native/update/README.md`.
+
+The session supervisor also runs `taos-polkit-agent`, which starts the installed polkit password window at
+sign-in (KWin reads no autostart files). `TAOS_SHELL_NO_AGENT=1` turns it off.

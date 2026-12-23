@@ -17,6 +17,7 @@
 #   TAOS_SHELL_ARGS_<NAME>  extra arguments for a component, NAME upper case with
 #                           '-' as '_' (e.g. TAOS_SHELL_ARGS_TAOS_BAR="--height 48")
 #   TAOS_SHELL_SLEEP_CMD    sleep command (default sleep; tests replace it)
+#   TAOS_SHELL_NO_AGENT     do not start the polkit password agent (taos-polkit-agent)
 #   TAOS_SHELL_ONESHOT      components whose clean exit is final (default: taos-session taos-plugins,
 #                           which exit 0 on purpose when there is nothing for them to do)
 #
