@@ -15,28 +15,80 @@ logger = logging.getLogger(__name__)
 _EVERY = 10  # seconds
 
 
-async def end_card(app_state, decision_id: str) -> None:
-    """Take a pending Decision off every surface."""
+async def end_card(app_state, decision_id: str, *, resume: bool = True) -> None:
+    """Take a pending Decision off every surface. Safe to repeat: with
+    ``resume``, a card ended before but not cleared everywhere is cleared now.
+    An answered card is left as it is."""
     store = getattr(app_state, "decision_store", None)
-    if store is None or not decision_id or not await store.supersede_if_pending(decision_id):
+    if store is None or not decision_id:
+        return
+    ended_now = await store.supersede_if_pending(decision_id)
+    if not ended_now and not resume:
+        return
+    card = await store.get(decision_id)
+    if not ended_now and (card is None or card.get("status") != "superseded"):
         return
     from tinyagentos.routes.decisions import _fanout_decision_state  # imports this module
 
     request = SimpleNamespace(app=SimpleNamespace(state=app_state))
-    card = await store.get(decision_id)
     await _close_decision_notification(request, card)
     await _publish_answer_event(request, card)
     await _fanout_decision_state(request, card, "answered")
 
 
+async def end_replaced_card(app_state, decision_id: str) -> None:
+    """End the card of a replaced request; the sweep retries what fails."""
+    try:
+        await end_card(app_state, decision_id)
+        await app_state.coding_live_store.card_ended(decision_id)
+    except Exception:
+        logger.warning("could not end a replaced card, trying again later", exc_info=True)
+
+
+async def apply_request_answer(app_state, decision: dict, value) -> None:
+    """Give the request the answer its card got. Safe to repeat."""
+    store = app_state.coding_live_store
+    meta = decision.get("metadata") or {}
+    owner = decision.get("user_id") or ""
+    allow = value == "approve"
+    machine = await store.answer_request(
+        meta.get("collector_request_id", ""), owner, allow, live_store._clock())
+    if machine and allow:
+        # One Allow per name: other cards for it would take its place.
+        for old in await store.replace_requests(owner, machine):
+            await end_replaced_card(app_state, old)
+        await announce(app_state, owner, CHANGED, "")
+
+
+async def _apply_stored_answers(app_state, collectors, now: float) -> None:
+    """A card can be answered while its request could not be told."""
+    decisions = getattr(app_state, "decision_store", None)
+    if decisions is None:
+        return
+    for request_id, _, decision_id, expires_at in await collectors.unanswered_requests():
+        try:
+            card = await decisions.get(decision_id) if decision_id else None
+            if card is None or card.get("status") != "answered":
+                continue
+            value = (card.get("answer") or {}).get("value")
+            if expires_at > now:
+                await apply_request_answer(app_state, card, value)
+            elif value == "approve":  # said once: the request expires just below
+                await decisions.add_note(
+                    decision_id, "Allow could not be applied in time. Run the command "
+                    "on the machine again.", "taOS")
+        except Exception:
+            logger.warning("could not apply a collector answer", exc_info=True)
+
+
 async def collector_refusal(app_state, decision: dict, value) -> str | None:
     """Why an Allow cannot be recorded, or None."""
-    if value != "approve":
-        return None
+    if value != "approve" or decision.get("status") == "answered":
+        return None  # an answered card says so itself
     request_id = (decision.get("metadata") or {}).get("collector_request_id") or ""
     state = await app_state.coding_live_store.request_state(request_id, live_store._clock())
     if state not in ("expired", "replaced"):
-        return None  # an answered card says so itself
+        return None
     await end_card(app_state, decision.get("id"))
     return ("this request was replaced by a newer one" if state == "replaced" else
             "this request has expired; run the command on the machine again")
@@ -55,6 +107,9 @@ async def sweep_requests(app) -> None:
     collectors = getattr(state, "coding_live_store", None)
     if collectors is not None and collectors._db is not None:
         now = live_store._clock()
+        await _apply_stored_answers(state, collectors, now)
+        for _, decision_id in await collectors.replaced_requests():
+            await end_replaced_card(state, decision_id)
         for request_id, owner, decision_id in await collectors.due_requests(now):
             try:  # marked only once its card has ended, else it is tried again
                 for card_id in await _cards_of(state, request_id, decision_id):
@@ -68,20 +123,26 @@ async def sweep_requests(app) -> None:
         return
     if (ended := getattr(state, "pair_cards_ended", None)) is None:
         ended = state.pair_cards_ended = set()  # so that each is ended once
+    if (half := getattr(state, "pair_cards_half_ended", None)) is None:
+        half = state.pair_cards_half_ended = set()  # failed, to be finished
     ran_out = [d for d in await pairs.ran_out() if d not in ended]
     for decision_id in ran_out:
         try:
-            await end_card(state, decision_id)
+            # Every old request is listed again after a restart: only what
+            # failed here is taken up again once its card has ended.
+            await end_card(state, decision_id, resume=decision_id in half)
             ended.add(decision_id)
         except Exception:
+            half.add(decision_id)
             logger.warning("could not end a pairing card", exc_info=True)
     open_now = await pairs.count_pending() > 0
     if ran_out or open_now or getattr(state, "pair_sweep_open", True):
         from tinyagentos.device_pairing_qr import retire_notifications  # imports this module
 
-        for owner in await pairs.dialog_users():
-            await retire_notifications(state, owner)
-    state.pair_sweep_open = open_now
+        retired = [await retire_notifications(state, o) for o in await pairs.dialog_users()]
+        state.pair_sweep_open = open_now or not all(retired)
+    else:
+        state.pair_sweep_open = open_now
 
 
 async def request_sweep_loop(app) -> None:

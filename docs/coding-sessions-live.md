@@ -244,5 +244,9 @@ surface when the request is answered or runs out (checked every 10 s on the
 server, also with no page open); asking again from the same address replaces the
 older card, and an Allow on an ended request answers `409`. Cluster, Devices
 lists an allowed machine that has not collected yet; Remove takes it back. The
-credential is handed out over https only. Pairing cards and notifications that
+credential is handed out over https only. It is made, and the old one removed,
+in one step: if that fails the next poll tries again, and a Remove made at the
+same time takes effect wholly before or after it. An answer that could not be
+applied at once is applied by the same check; if it still cannot be before the
+request runs out, a note on the card says so. Pairing cards and notifications that
 run out are cleared by the same check.

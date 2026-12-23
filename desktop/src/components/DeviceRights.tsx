@@ -27,9 +27,8 @@ export function DeviceRights({ deviceId }: { deviceId: string }) {
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
   const url = `/api/devices/${encodeURIComponent(deviceId)}/rights`;
-  // The device on screen: an answer for another one is dropped.
-  const shown = useRef(url);
-  shown.current = url;
+  // One per visit to a device: an answer from an earlier one is dropped.
+  const visit = useRef(0);
 
   const read = useCallback(
     async (init?: RequestInit) => {
@@ -42,6 +41,7 @@ export function DeviceRights({ deviceId }: { deviceId: string }) {
 
   useEffect(() => {
     let current = true;
+    visit.current++;
     setRights(null);
     setError(null);
     setBusy(null);
@@ -56,11 +56,13 @@ export function DeviceRights({ deviceId }: { deviceId: string }) {
 
   const reread = useCallback(() => {
     // A removed device answers 404: the list it is in drops it by itself.
-    read().then((r) => shown.current === url && setRights(r), () => {});
-  }, [read, url]);
+    const mine = visit.current;
+    read().then((r) => visit.current === mine && setRights(r), () => {});
+  }, [read]);
   useDevicesChanged(reread);
 
   async function change(right: string, enabled: boolean) {
+    const mine = visit.current;
     setBusy(right);
     setError(null);
     try {
@@ -69,11 +71,11 @@ export function DeviceRights({ deviceId }: { deviceId: string }) {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ right, enabled }),
       });
-      if (shown.current === url) setRights(next);
+      if (visit.current === mine) setRights(next);
     } catch {
-      if (shown.current === url) setError("Could not save the change. Nothing was altered on screen.");
+      if (visit.current === mine) setError("Could not save the change. Nothing was altered on screen.");
     } finally {
-      if (shown.current === url) setBusy(null);
+      if (visit.current === mine) setBusy(null);
     }
   }
 

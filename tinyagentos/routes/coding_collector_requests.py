@@ -17,7 +17,7 @@ from tinyagentos.decision_events import _close_decision_notification
 from tinyagentos.device_pairing_qr import limit_key
 from tinyagentos.device_removal import CHANGED, announce
 from tinyagentos.rate_limit import MovingWindowLimiter
-from tinyagentos.request_sweep import end_card
+from tinyagentos.request_sweep import apply_request_answer, end_card, end_replaced_card
 from tinyagentos.routes.coding_collectors import CollectorIn, _no_port, _pin
 
 logger = logging.getLogger(__name__)
@@ -60,7 +60,7 @@ async def ask(body: AskIn, request: Request):
     address = _requester_ip(request)
     # Asking again from the same place takes the older card away.
     for old in await store.replace_requests(owner, body.machine, address):
-        await end_card(request.app.state, old)
+        await end_replaced_card(request.app.state, old)
     request_id = await store.add_request(
         owner, body.machine, body.poll_secret_sha256, _now(), address)
     if request_id is None:
@@ -110,23 +110,12 @@ async def poll(request_id: str, request: Request):
         return JSONResponse({"error": "collect this over https"}, status_code=403)
     if (pin := _pin(request)) is None:
         return _no_port()
-    if not await store.claim_request(request_id):
+    made = await store.collect_request(request_id)
+    if made is None:  # another poll has it, or it was taken back just now
         return {"status": "accepted"}
-    owner, machine = found["owner_id"], found["machine"]
-    # A machine that is set up again takes the place of its old credential.
-    for old in await store.list_collectors(owner):
-        if old["machine"] == machine:
-            await store.revoke(owner, old["collector_id"])
-    made = None
-    try:
-        made = await store.create_collector(owner, machine)
-    finally:
-        if made is None:
-            await store.unclaim_request(request_id)
-    if made is None:
+    if not made:
         return JSONResponse({"error": "too many machines"}, status_code=409)
-    await store.approve(owner, made["collector_id"])
-    await announce(request.app.state, owner, CHANGED, "")
+    await announce(request.app.state, found["owner_id"], CHANGED, "")
     return {"status": "accepted", "credential": made["credential"], **pin}
 
 
@@ -137,16 +126,7 @@ async def apply_collector_answer(request: Request, decision: dict, value) -> boo
     if meta.get("kind") != KIND or not meta.get("_server_raised"):
         return False
     try:
-        store = request.app.state.coding_live_store
-        owner = decision.get("user_id") or ""
-        allow = value == "approve"
-        machine = await store.answer_request(
-            meta.get("collector_request_id", ""), owner, allow, _now())
-        if machine and allow:
-            # One Allow per name: other cards for it would take its place.
-            for old in await store.replace_requests(owner, machine):
-                await end_card(request.app.state, old)
-            await announce(request.app.state, owner, CHANGED, "")
-    except Exception:
-        logger.warning("collector request: answer could not be applied", exc_info=True)
+        await apply_request_answer(request.app.state, decision, value)
+    except Exception:  # the answer is stored: the sweep applies it
+        logger.warning("collector request: answer could not be applied yet", exc_info=True)
     return True

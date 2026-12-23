@@ -55,4 +55,25 @@ describe("CollectorList", () => {
     await screen.findByText("workbench");
     expect(screen.queryByRole("alert")).toBeNull();
   });
+
+  it("reads the status again while it stays open", async () => {
+    vi.useFakeTimers();
+    try {
+      let status = "online";
+      vi.stubGlobal("fetch", vi.fn(async () => ({
+        ok: true,
+        json: async () => ({ collectors: [{ collector_id: "c1", machine: "workbench", status }] }),
+      })));
+      const { unmount } = render(<CollectorList />);
+      await act(() => vi.advanceTimersByTimeAsync(0));
+      expect(screen.getByText("online")).toBeTruthy();
+      status = "offline";
+      await act(() => vi.advanceTimersByTimeAsync(10_000));
+      expect(screen.getByText("offline")).toBeTruthy();
+      unmount();
+      expect(vi.getTimerCount()).toBe(0);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });

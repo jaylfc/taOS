@@ -49,12 +49,15 @@ class CollectorRequests:
         return await self._write(work, what="collector request")
 
     async def set_request_decision(self, request_id: str, decision_id: str) -> bool:
-        """False when the request is no longer waiting for an answer."""
+        """False when the request is no longer waiting for an answer. The card
+        is noted all the same, so that it can still be ended."""
         async def work():
-            cur = await self._db.execute(
-                "UPDATE coding_live_requests SET decision_id = ? "
-                "WHERE request_id = ? AND status = 'pending'", (decision_id, request_id))
-            return cur.rowcount > 0
+            await self._db.execute(
+                "UPDATE coding_live_requests SET decision_id = ? WHERE request_id = ?",
+                (decision_id, request_id))
+            return bool(await self._all(
+                "SELECT 1 FROM coding_live_requests "
+                "WHERE request_id = ? AND status = 'pending'", (request_id,)))
 
         return await self._write(work, what="collector request card")
 
@@ -127,9 +130,9 @@ class CollectorRequests:
                  "last_seen_at": None} for rid, machine, expires in rows]
 
     async def cancel_requests(self, owner_id: str, target: str) -> bool:
-        """Take back what is allowed but not collected: the request *target*, or
-        every one for the machine of the collector *target*. True when *target*
-        was a request."""
+        """Remove *target* in one write: an allowed, uncollected request, or a
+        collector together with what is allowed for its machine. False when
+        there was nothing to take back."""
         async def work():
             cur = await self._db.execute(
                 "UPDATE coding_live_requests SET status = 'denied' "
@@ -142,7 +145,7 @@ class CollectorRequests:
                 "WHERE owner_id = ? AND status = 'accepted' AND machine IN "
                 "(SELECT machine FROM coding_live_collectors "
                 "WHERE collector_id = ? AND user_id = ?)", (owner_id, target, owner_id))
-            return False
+            return await self._revoke_in_write(owner_id, target)
 
         return await self._write(work, what="cancel collector requests")
 
@@ -160,21 +163,25 @@ class CollectorRequests:
             status = "expired"
         return {"machine": machine, "owner_id": owner_id, "status": status}
 
-    async def claim_request(self, request_id: str) -> bool:
-        """True for exactly one caller of an accepted request."""
-        async def work():
-            cur = await self._db.execute(
-                "UPDATE coding_live_requests SET status = 'collected' "
-                "WHERE request_id = ? AND status = 'accepted'", (request_id,))
-            return cur.rowcount > 0
+    async def unanswered_requests(self) -> list[tuple[str, str, str, float]]:
+        """Still pending: ``(request_id, owner_id, decision_id, expires_at)``."""
+        rows = await self._read(
+            "SELECT request_id, owner_id, decision_id, expires_at "
+            "FROM coding_live_requests WHERE status = 'pending'")
+        return [tuple(r) for r in rows]
 
-        return await self._write(work, what="claim collector request")
+    async def replaced_requests(self) -> list[tuple[str, str]]:
+        """Replaced and their card not yet known to have ended:
+        ``(request_id, decision_id)``."""
+        rows = await self._read(
+            "SELECT request_id, decision_id FROM coding_live_requests "
+            "WHERE status = 'replaced' AND decision_id != ''")
+        return [(r[0], r[1]) for r in rows]
 
-    async def unclaim_request(self, request_id: str) -> None:
-        """No credential came of the claim: it can be collected again."""
+    async def card_ended(self, decision_id: str) -> None:
         async def work():
             await self._db.execute(
-                "UPDATE coding_live_requests SET status = 'accepted' "
-                "WHERE request_id = ? AND status = 'collected'", (request_id,))
+                "UPDATE coding_live_requests SET decision_id = '' "
+                "WHERE decision_id = ? AND status = 'replaced'", (decision_id,))
 
-        await self._write(work, what="unclaim collector request")
+        await self._write(work, what="collector request card ended")

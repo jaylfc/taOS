@@ -33,6 +33,11 @@ export function CollectorList() {
   }, []);
   useEffect(read, [read]);
   useDevicesChanged(read);
+  // Online and offline come with no event.
+  useEffect(() => {
+    const timer = window.setInterval(read, 10_000);
+    return () => window.clearInterval(timer);
+  }, [read]);
 
   async function remove(id: string) {
     setError(null);

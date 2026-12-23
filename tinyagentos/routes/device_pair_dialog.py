@@ -54,9 +54,10 @@ async def active_pair_request(request: Request):
     # No event says "ran out", so this poll retires notifications: while a
     # request is open, and once more after the last one is gone.
     open_now = await store.count_pending() > 0
+    retired = True
     if open_now or getattr(request.app.state, "pair_requests_open", True):
-        await retire_notifications(request.app.state, owner)
-    request.app.state.pair_requests_open = open_now
+        retired = await retire_notifications(request.app.state, owner)
+    request.app.state.pair_requests_open = open_now or not retired
     record = await store.dialog_candidate(owner)
     while record and await end_if_certificate_changed(request.app.state, record):
         record = await store.dialog_candidate(owner)

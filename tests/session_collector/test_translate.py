@@ -49,3 +49,9 @@ def test_a_home_directory_or_odd_folder_sends_no_project(folder):
 ])
 def test_rows_that_stay_on_the_machine(over):
     assert _translate(**over) is None
+
+
+def test_three_odd_optional_fields_do_not_hold_the_row_back():
+    row = _translate(tool_cwd="/srv/" + "x" * 101, tool_pid=-1, tool_started=-1)
+    assert row is not None
+    assert (row["project"], row["tool_pid"], row["tool_started"]) == (None, None, None)

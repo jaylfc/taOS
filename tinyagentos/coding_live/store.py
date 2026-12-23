@@ -131,24 +131,59 @@ class CodingLiveStore(CollectorRequests, BaseStore):
     async def create_collector(self, user_id: str, machine: str) -> dict | None:
         """A new, not yet approved credential. None when the person already has
         a live one for this machine, or too many of them."""
-        credential = CREDENTIAL_PREFIX + secrets.token_urlsafe(32)
-        collector_id = uuid.uuid4().hex
-
         async def work():
-            live = await self._all(
-                "SELECT machine FROM coding_live_collectors "
-                "WHERE user_id = ? AND revoked_at IS NULL", (user_id,))
-            if len(live) >= MAX_COLLECTORS_PER_USER or (machine,) in [tuple(r) for r in live]:
-                return None
-            await self._db.execute(
-                "INSERT INTO coding_live_collectors "
-                "(collector_id, user_id, machine, token_hash, created_at) VALUES (?, ?, ?, ?, ?)",
-                (collector_id, user_id, machine, _hash(credential), _clock()),
-            )
-            return {"collector_id": collector_id, "machine": machine,
-                    "status": "waiting_approval", "credential": credential}
+            return await self._new_collector(user_id, machine)
 
         return await self._write(work, what="create collector")
+
+    async def _new_collector(
+        self, user_id: str, machine: str, *, approved_at: float | None = None
+    ) -> dict | None:
+        """``create_collector`` inside a write that is already open."""
+        live = await self._all(
+            "SELECT machine FROM coding_live_collectors "
+            "WHERE user_id = ? AND revoked_at IS NULL", (user_id,))
+        if len(live) >= MAX_COLLECTORS_PER_USER or (machine,) in [tuple(r) for r in live]:
+            return None
+        credential = CREDENTIAL_PREFIX + secrets.token_urlsafe(32)
+        collector_id = uuid.uuid4().hex
+        await self._db.execute(
+            "INSERT INTO coding_live_collectors "
+            "(collector_id, user_id, machine, token_hash, created_at, approved_at) "
+            "VALUES (?, ?, ?, ?, ?, ?)",
+            (collector_id, user_id, machine, _hash(credential), _clock(), approved_at),
+        )
+        return {"collector_id": collector_id, "machine": machine,
+                "status": "waiting_approval", "credential": credential}
+
+    async def collect_request(self, request_id: str) -> dict | None:
+        """The credential of an allowed request, once. It takes the place of the
+        machine's old one, all in one write: a step that fails leaves the request
+        allowed, and a Remove lands wholly before or after. None: nothing to
+        collect. ``{}``: the person has too many machines."""
+        async def work():
+            found = await self._all(
+                "SELECT owner_id, machine FROM coding_live_requests "
+                "WHERE request_id = ? AND status = 'accepted' AND expires_at > ?",
+                (request_id, _clock()))
+            if not found:
+                return None
+            owner, machine = found[0]
+            held = await self._all(
+                "SELECT collector_id, machine FROM coding_live_collectors "
+                "WHERE user_id = ? AND revoked_at IS NULL", (owner,))
+            old = [cid for cid, name in held if name == machine]
+            if len(held) - len(old) >= MAX_COLLECTORS_PER_USER:
+                return {}
+            for collector_id in old:
+                await self._revoke_in_write(owner, collector_id)
+            made = await self._new_collector(owner, machine, approved_at=_clock())
+            await self._db.execute(
+                "UPDATE coding_live_requests SET status = 'collected' WHERE request_id = ?",
+                (request_id,))
+            return made
+
+        return await self._write(work, what="collect collector request")
 
     async def list_collectors(self, user_id: str) -> list[dict]:
         async with self._tx_lock:  # the time and the rows belong together
@@ -179,17 +214,20 @@ class CodingLiveStore(CollectorRequests, BaseStore):
 
     async def revoke(self, user_id: str, collector_id: str) -> bool:
         async def work():
-            cur = await self._db.execute(
-                "UPDATE coding_live_collectors SET revoked_at = ? "
-                "WHERE collector_id = ? AND user_id = ? AND revoked_at IS NULL",
-                (_clock(), collector_id, user_id))
-            if cur.rowcount == 0:
-                return False
-            await self._db.execute(
-                "DELETE FROM coding_live_sessions WHERE collector_id = ?", (collector_id,))
-            return True
+            return await self._revoke_in_write(user_id, collector_id)
 
         return await self._write(work, what="revoke collector")
+
+    async def _revoke_in_write(self, user_id: str, collector_id: str) -> bool:
+        cur = await self._db.execute(
+            "UPDATE coding_live_collectors SET revoked_at = ? "
+            "WHERE collector_id = ? AND user_id = ? AND revoked_at IS NULL",
+            (_clock(), collector_id, user_id))
+        if cur.rowcount == 0:
+            return False
+        await self._db.execute(
+            "DELETE FROM coding_live_sessions WHERE collector_id = ?", (collector_id,))
+        return True
 
     async def by_credential(self, credential: str) -> dict | None:
         async with self._tx_lock:

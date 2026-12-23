@@ -105,8 +105,7 @@ async def revoke_credential(
     collector_id: str, request: Request, user_id: str = Depends(signed_in_person)
 ):
     store = request.app.state.coding_live_store
-    if not (await store.cancel_requests(user_id, collector_id)
-            or await store.revoke(user_id, collector_id)):
+    if not await store.cancel_requests(user_id, collector_id):
         return _not_found()
     await announce(request.app.state, user_id, CHANGED, "")
     return {"revoked": True}

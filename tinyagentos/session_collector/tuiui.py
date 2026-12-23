@@ -19,8 +19,8 @@ FORGET_AFTER = 600.0  # seconds without a usable list, then the rows are given u
 
 class Instance:
     """``directory`` None is the default instance. ``rows`` are wire rows by
-    app id. ``settled`` is False between a start and its ``ready``: a half
-    listed instance must not be sent, its missing rows would read as ended."""
+    app id. ``settled`` is False until a first listing has ended. A later
+    listing is gathered aside, so ``rows`` is always the last whole list."""
 
     def __init__(self, directory: str | None, *, tuiui: str, home: str | None,
                  retry_after: float, restart_after: float, silence: float, changed):
@@ -129,7 +129,7 @@ class Instance:
             pid, started = server.get("pid"), server.get("started")
             self._run = (f"{pid}.{started}" if type(pid) is int and type(started) is int
                          else secrets.token_hex(8))
-            self._pending, self._listing, self.settled = {}, True, False
+            self._pending, self._listing = {}, True
             self._ready = False
         elif event == "app":
             app = msg["app"]
@@ -138,6 +138,8 @@ class Instance:
             target = self._pending if self._listing else self.rows
             if row is None and app.get("tool") and app.get("alive") is True \
                     and app.get("state") != "exited":
+                if self._listing and (held := self.rows.get(key)) and held["run"] == self._run:
+                    self._pending[key] = {**held, "state": "unknown", "state_since": None}
                 raise ValueError("app row")  # unreadable, which is not an ending
             if row is None:
                 target.pop(key, None)

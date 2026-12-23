@@ -164,12 +164,13 @@ def pair_ref(pair_request_id: str) -> str:
     return hashlib.sha256(pair_request_id.encode()).hexdigest()[:16]
 
 
-async def retire_notifications(app_state, owner: str) -> None:
+async def retire_notifications(app_state, owner: str) -> bool:
     """A request that was answered, ended, locked or ran out takes its
-    notification with it, so no toast or bell entry outlives it."""
+    notification with it, so no toast or bell entry outlives it. False when
+    that failed and has to be tried again."""
     notifs = getattr(app_state, "notifications", None)
     if notifs is None or not owner:
-        return
+        return True
     try:
         waiting = {pair_ref(i) for i in await app_state.device_pair_requests.waiting_ids(owner)}
         for row in await notifs.list(limit=100, user_id=owner):
@@ -178,6 +179,8 @@ async def retire_notifications(app_state, owner: str) -> None:
                 await notifs.archive(row["id"], owner)
     except Exception:
         logger.warning("could not retire pairing notifications", exc_info=True)
+        return False
+    return True
 
 
 async def publish(app_state, record: dict, state: str) -> None:
