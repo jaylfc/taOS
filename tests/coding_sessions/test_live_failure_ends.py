@@ -14,7 +14,7 @@ from .conftest import TLS, full, row
 from .test_live_followup import _open_card
 from .test_live_request_ends import _status, _sweep
 from .test_live_request_recovery import _allowed, _fail_once
-from .test_live_requests import _ask, _card, _poll
+from .test_live_requests import _ask, _poll
 from .test_worker_containers import _UUID, _fetch, _paired, hub_dir  # noqa: F401
 
 

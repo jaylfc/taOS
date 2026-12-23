@@ -11,3 +11,11 @@
   non-ASCII letters is checked at the same host the collector sends to.
 - Two asks from one machine at the same moment leave one question, and an ask
   that is refused leaves the earlier one in place.
+- Questions about a machine are taken away also when a step failed half way or
+  an account is removed meanwhile, and nothing a removed account's machine sent
+  is kept.
+- A request that runs out just as the machine comes for it is answered as
+  expired.
+- A re-made container keeps its record when the database is busy, and is served
+  at once even at the limit of containers.
+- The set-up command says when it no longer keeps a pinned certificate.
