@@ -122,12 +122,10 @@ def test_a_yes(world):
     assert world.do(start())["result"] == "started"  # known from now on
 
 
-def test_without_checks_waits_for_the_first_confirmation(world):
+def test_without_checks_is_confirmed_by_the_pin_and_changes_no_settings(world):
     world.do(start(trust=True, trusts="code/app"))
-    assert world.do(start(mode="no-checks"))["result"] == "at-computer"
-    (world.place_home / ".claude").mkdir()
-    (world.place_home / ".claude/settings.json").write_text('{"skipDangerousModePermissionPrompt": true}')
     assert world.do(start(mode="no-checks"))["result"] == "started"
+    assert not (world.place_home / ".claude").exists()
 
 
 def test_a_refusal_leaves_nothing_that_could_start_later(world):

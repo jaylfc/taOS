@@ -25,6 +25,13 @@ class Mode:
     detail: str
     args: tuple[str, ...]
     needs_pin: bool = False
+    # The tool's own one-time question before this mode. The PIN is the yes, and it
+    # counts for this one session: nothing is stored in the person's own settings.
+    yes: tuple[str, ...] = ()
+
+    @property
+    def command(self) -> tuple[str, ...]:
+        return self.args + self.yes
 
 
 @dataclass(frozen=True)
@@ -42,7 +49,8 @@ _ALL = (
         Mode("ask", "Ask", "Asks before each risky step", ("--permission-mode", "manual")),
         Mode("edits", "Accept edits", "Changes files, asks for the rest", ("--permission-mode", "acceptEdits")),
         Mode("auto", "Auto with checks", "Works alone, checks risky steps", ("--permission-mode", "auto")),
-        Mode("no-checks", "No checks", "Does everything without asking", ("--dangerously-skip-permissions",), True),
+        Mode("no-checks", "No checks", "Does everything without asking", ("--dangerously-skip-permissions",), True,
+             ("--settings", '{"skipDangerousModePermissionPrompt":true}')),
     )),
     Harness("codex", "Codex"),
     Harness("opencode", "OpenCode"),
@@ -91,11 +99,18 @@ def _in_help(args: tuple[str, ...], help_text: str) -> bool:
     return False
 
 
+def _missing(mode: Mode, help_text: str) -> str:
+    for args in (mode.args, mode.yes[:1]):
+        if args and not _in_help(args, help_text):
+            return " ".join(args)
+    return ""
+
+
 def offer(harness_id: str, version_text: str, help_text: str) -> tuple[Mode, ...]:
     harness = HARNESSES.get(harness_id)
     if harness is None or _version(version_text) not in harness.tested:
         return ()
-    return tuple(m for m in harness.modes if _in_help(m.args, help_text))
+    return tuple(m for m in harness.modes if not _missing(m, help_text))
 
 
 def report(harness_id: str, version_text: str, help_text: str) -> list[str]:
@@ -106,8 +121,7 @@ def report(harness_id: str, version_text: str, help_text: str) -> list[str]:
     if version not in harness.tested:
         tested = ", ".join(harness.tested) or "none"
         found.append(f"version {version or 'unknown'} is not tested (tested: {tested})")
-    found += [f"mode {m.id}: {' '.join(m.args)} is not in --help"
-              for m in harness.modes if not _in_help(m.args, help_text)]
+    found += [f"mode {m.id}: {what} is not in --help" for m in harness.modes if (what := _missing(m, help_text))]
     return found
 
 

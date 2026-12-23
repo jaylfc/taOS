@@ -184,7 +184,7 @@ def _program(place: Place, tool: str, mode_id: str) -> tuple[str, tuple[str, ...
         except OSError:
             continue
         if stat.S_ISREG(info.st_mode) and info.st_mode & 0o100 and os.path.realpath(path) == path:
-            return path, modes[mode_id].args
+            return path, modes[mode_id].command
     raise NotStarted("no tested version is installed")
 
 

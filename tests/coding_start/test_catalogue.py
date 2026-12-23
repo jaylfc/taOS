@@ -10,6 +10,7 @@ HELP = """
   --dangerously-skip-permissions        Bypass all permission checks.
   --permission-mode <mode>              Permission mode to use for the session (choices: "acceptEdits", "auto",
                                         "bypassPermissions", "manual", "dontAsk", "plan")
+  --settings <file-or-json>             Settings file or JSON string to load more settings from
 """
 
 
@@ -25,6 +26,16 @@ def test_every_mode_is_an_explicit_flag():
     for h in HARNESSES.values():
         for m in h.modes:
             assert m.args and all(a.startswith("--") or a.isalnum() for a in m.args), (h.id, m.id)
+
+
+def test_the_pin_is_the_yes_of_this_one_session():
+    """The tool's own question about "no checks" is answered on the command line, not in the person's settings."""
+    modes = {m.id: m for m in HARNESSES["claude-code"].modes}
+    assert modes["no-checks"].command == ("--dangerously-skip-permissions", "--settings", '{"skipDangerousModePermissionPrompt":true}')
+    assert all(m.command == m.args for m in HARNESSES["claude-code"].modes if not m.needs_pin)
+    gone = HELP.replace("--settings <file-or-json>", "--config <file>")
+    assert ids(offer("claude-code", "2.1.356", gone)) == ["plan", "ask", "edits", "auto"]
+    assert catalogue.report("claude-code", "2.1.356", gone) == ["mode no-checks: --settings is not in --help"]
 
 
 def test_only_without_checks_needs_the_pin():

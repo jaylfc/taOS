@@ -403,8 +403,7 @@ class Service:
             return {"result": "failed", "error": "the tool ended at once"}
         if not _became(run):
             return {"result": "unknown", "run": order_id}
-        mode = mode_of(order["tool"], order["mode"])
-        waits = done.get("trust") not in ("known", "stored") or (mode.needs_pin and not self._confirmed(order["tool"]))
+        waits = done.get("trust") not in ("known", "stored")
         logger.info("session started from a device: %s, %s, %s", order["device_name"], order["tool"], order["mode"])
         return {"result": "at-computer" if waits else "started", "run": order_id, "pid": run["pid"]}
 
@@ -423,15 +422,6 @@ class Service:
 
         _wait(seconds, there)
         return found[0] if found else None
-
-    def _confirmed(self, tool: str) -> bool:
-        """The tool's own one-time question before it runs without checks."""
-        if tool != "claude-code":
-            return False
-        try:
-            return read_private(self.place_home / ".claude/settings.json").get("skipDangerousModePermissionPrompt") is True
-        except (OSError, ValueError):
-            return False
 
     # -- ending --------------------------------------------------------------
 
