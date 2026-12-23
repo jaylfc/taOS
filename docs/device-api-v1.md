@@ -243,8 +243,10 @@ tokens of every kind are refused.
 
 After a Deny, requests from the same exact address open no dialog for 10
 minutes; they still appear in Decisions. After a plain close it is one minute.
-A client that wants to show a request made during that minute asks `active`
-again when it is over.
+A request made during either pause shows once the pause is over, if it is
+still open (one made before the Deny never opens a dialog again). The end of a
+pause sends no event: a client asks `active` again (the desktop asks every 10
+seconds while nothing is shown).
 
 ## Removing the pairing: DELETE /api/device/v1/self
 

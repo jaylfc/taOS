@@ -143,6 +143,16 @@ async def _age_denial(app, pid, minutes):
     await db.commit()
 
 
+async def _created(app, pid, minutes):
+    """Move when a request was made, leaving it open."""
+    from datetime import datetime, timedelta, timezone
+
+    then = (datetime.now(timezone.utc) - timedelta(minutes=minutes)).isoformat()
+    db = app.state.device_pair_requests._db
+    await db.execute("UPDATE device_pair_requests SET created_ts = ? WHERE id = ?", (then, pid))
+    await db.commit()
+
+
 @pytest.mark.asyncio
 class TestOneDialogAtATime:
     async def test_the_next_waits_its_turn(self, client, app, device):
@@ -178,18 +188,23 @@ class TestOneDialogAtATime:
         await _age_denial(app, first, 9)
         during = await _ask(device, 2)
         assert await _active(client) is None
+        # the pause ends: the one asked during it, still open, shows without asking again
         await _age_denial(app, first, 11)
-        # two minutes on: the one made during the silence stays silent
-        from datetime import datetime, timedelta, timezone
-
-        db = app.state.device_pair_requests._db
-        await db.execute(
-            "UPDATE device_pair_requests SET created_ts = ? WHERE id = ?",
-            ((datetime.now(timezone.utc) - timedelta(minutes=2)).isoformat(), during))
-        await db.commit()
-        assert await _active(client) is None
+        await _created(app, during, minutes=2)
+        assert (await _active(client))["id"] == during
         later = await _ask(device, 3)
         assert (await _active(client))["id"] == later
+
+    async def test_one_asked_before_the_deny_stays_silent(self, client, app, device):
+        # behind a shared proxy a new request ends nothing, so both stay open
+        device.headers["X-Forwarded-For"] = "203.0.113.5"
+        older = await _ask(device, 1)
+        newer = await _ask(device, 2)
+        await _decide(client, older, False)
+        await _age_denial(app, older, 11)
+        await _created(app, older, minutes=13)
+        await _created(app, newer, minutes=12)
+        assert await _active(client) is None
 
 
 @pytest.mark.asyncio
