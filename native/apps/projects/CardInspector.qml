@@ -240,7 +240,7 @@ Inspector {
         }
         RowLayout {
             Layout.fillWidth: true
-            spacing: 6
+            spacing: Look.isCompact(Window.width) ? 7 : 6
             TaosField { id: checkField; objectName: "checklistField"; Layout.fillWidth: true; placeholderText: qsTr("Add a step")
                         enabled: root.engine.actionsEnabled
                         onAccepted: { root.engine.addChecklistItem(text); text = "" } }
