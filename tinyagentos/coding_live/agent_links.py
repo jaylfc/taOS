@@ -3,6 +3,8 @@ live session. Written by the agent's owner, or by taOS for a container it
 manages; nothing a machine or an agent sends ever sets or changes a link."""
 from __future__ import annotations
 
+from collections.abc import Iterable
+
 LINKS_SCHEMA = """
 CREATE TABLE IF NOT EXISTS coding_live_agent_links (
     canonical_id TEXT PRIMARY KEY,
@@ -17,10 +19,11 @@ CREATE TABLE IF NOT EXISTS coding_live_agent_links (
 
 # The folder a tool was first seen in stays with the session until another
 # process runs there: a session that goes to another folder is not a new one.
+# None stays too: it began in a home folder, whose name is never sent.
 KEEP_FIRST_PROJECT = (
     "first_project = CASE WHEN tool = excluded.tool AND tool_pid IS excluded.tool_pid "
     "AND tool_started IS excluded.tool_started "
-    "THEN COALESCE(first_project, excluded.first_project) ELSE excluded.first_project END, "
+    "THEN first_project ELSE excluded.first_project END, "
 )
 
 
@@ -43,19 +46,25 @@ class AgentLinks:
             await self._db.execute("UPDATE coding_live_sessions SET first_project = project")
 
     async def set_agent_link(self, user_id: str, canonical_id: str, *, container_id: str = "",
-                             machine: str = "", project: str = "", by_owner: bool) -> bool:
-        """False: the owner has decided about this agent, so taOS does not."""
+                             machine: str = "", project: str = "", by_owner: bool,
+                             instead_of: Iterable[str] = ()) -> bool:
+        """False: the owner has decided about this agent, so taOS does not.
+        ``instead_of``: other ids of the same agent; they lose theirs in the
+        same write, so that of two orders at once the later one counts."""
         async def work():
-            cur = await self._db.execute(
+            insert = (
                 "INSERT INTO coding_live_agent_links "
                 "(canonical_id, user_id, container_id, machine, project, set_by, set_at) "
                 "VALUES (?, ?, ?, ?, ?, ?, ?) ON CONFLICT (canonical_id) DO UPDATE SET "
                 "user_id = excluded.user_id, container_id = excluded.container_id, "
                 "machine = excluded.machine, project = excluded.project, set_by = excluded.set_by, set_at = excluded.set_at "
                 "WHERE excluded.set_by = 'owner' OR coding_live_agent_links.set_by = 'taos' "
-                "OR coding_live_agent_links.user_id != excluded.user_id",
-                (canonical_id, user_id, container_id, machine, project,
-                 "owner" if by_owner else "taos", self._now()))
+                "OR coding_live_agent_links.user_id != excluded.user_id")
+            said = ("owner" if by_owner else "taos", self._now())
+            for other in set(instead_of) - {canonical_id}:
+                await self._db.execute(insert, (other, user_id, "", "", "", *said))
+            cur = await self._db.execute(
+                insert, (canonical_id, user_id, container_id, machine, project, *said))
             return cur.rowcount > 0
 
         return await self._write(work, what="link agent")
@@ -66,13 +75,18 @@ class AgentLinks:
             "WHERE user_id = ?", (user_id,))
         return {r[0]: {"container_id": r[1], "machine": r[2], "project": r[3], "set_by": r[4]} for r in rows}
 
-    async def linked_sessions(self, user_id: str) -> list[tuple[str, str, bool]]:
+    async def sessions_and_links(self, user_id: str) -> tuple[list[dict], list[tuple[str, str, bool]]]:
+        """This person's sessions and ``_linked``, both of the same moment."""
+        async with self._tx_lock:
+            return await self._sessions_now(user_id), await self._linked(user_id)
+
+    async def _linked(self, user_id: str) -> list[tuple[str, str, bool]]:
         """(session id, agent, sure) for every session on a machine an agent of
         this person is linked to, while that machine's line is live and theirs.
 
         A link with a project takes the sessions that are in that folder or
         began there. One that only came there later is not surely the agent's."""
-        rows = await self._read(
+        rows = await self._all(
             "SELECT s.id, l.canonical_id, l.project = '' OR s.first_project IS l.project "
             "FROM coding_live_agent_links l "
             "JOIN coding_live_collectors c ON c.user_id = l.user_id AND c.revoked_at IS NULL "

@@ -108,7 +108,7 @@ async def test_agent_events_go_on_while_the_session_list_hangs(live, clock, fast
         asked.set()
         await asyncio.Event().wait()
 
-    monkeypatch.setattr(live.app.state.coding_live_store, "list_sessions", hang)
+    monkeypatch.setattr(live.app.state.coding_live_store, "sessions_and_links", hang)
     stream = Stream(live, device)
     try:
         await asyncio.wait_for(asked.wait(), timeout=5)

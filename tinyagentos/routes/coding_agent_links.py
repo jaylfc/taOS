@@ -25,13 +25,19 @@ class LinkIn(BaseModel):
     project: str = ""
 
 
+def _link_of(rows: list[dict]) -> dict:
+    """Of an agent that joined more than once: the link that counts, under
+    whichever id it was set."""
+    none = {"container_id": "", "machine": "", "project": "", "set_by": ""}
+    return next((r for r in rows if r["container_id"] or r["machine"]), rows[0] if rows else none)
+
+
 @router.get(_LINKS)
 async def agent_links(request: Request, user_id: str = Depends(signed_in_person)):
     state = request.app.state
     links = await state.coding_live_store.agent_links(user_id)
-    none = {"container_id": "", "machine": "", "project": "", "set_by": ""}
     agents = [{"id": a["canonical_id"], "name": a["name"],
-               **next((links[c] for c in a["ids"] if c in links), none)}
+               **_link_of([links[c] for c in a["ids"] if c in links])}
               for a in await owned_registry_agents(state, user_id)]
     projects = await state.coding_live_store.projects_to_choose(user_id)
     places = [{"name": c["machine"], "container_id": c["container_id"],
@@ -46,14 +52,12 @@ async def set_agent_link(
     canonical_id: str, body: LinkIn, request: Request, user_id: str = Depends(signed_in_person)
 ):
     state = request.app.state
-    refused = await link_agent(state, canonical_id, container_id=body.container_id,
-                               machine=body.machine, project=body.project, by_user=user_id)
+    # The same agent joined more than once is one line here: its other ids keep no link of their own.
+    others = [i for agent in await owned_registry_agents(state, user_id)
+              if canonical_id in agent["ids"] for i in agent["ids"]]
+    refused = await link_agent(state, canonical_id, container_id=body.container_id, machine=body.machine,
+                               project=body.project, by_user=user_id, instead_of=others)
     if refused:
         return JSONResponse({"error": refused}, status_code=404)
-    # The same agent joined more than once is one line here: its older ids keep no link of their own.
-    for agent in await owned_registry_agents(state, user_id):
-        if canonical_id in agent["ids"]:
-            for other in set(agent["ids"]) - {canonical_id}:
-                await link_agent(state, other, by_user=user_id)
     await announce(request.app.state, user_id, CHANGED, "")
     return {"linked": bool(body.container_id or body.machine)}

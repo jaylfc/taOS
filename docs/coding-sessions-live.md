@@ -448,10 +448,14 @@ Several agents can share one machine. A link may then also have a `project`: the
 machine. `places` in the answer has `projects` to choose from where more than one session runs.
 The machine reports the project, so it only narrows a link that the owner or taOS set and never
 makes one. It keeps the agents on one machine apart; it proves nothing, because whoever controls
-the machine controls all its rows. A session belongs to the project it began in: when it goes to
+the machine controls all its rows. A session belongs to the project it began in (none, when that was a home folder): when it goes to
 the folder of another agent, it is in `agents` for both and `agent_id` is null, so an agent's page
 never moves to another session by itself. It is the same session while its tool, process and start
 time are the same.
+
+The link of a new container is there at once, a session only when that container sends its list.
+On the controller itself that needs an owner in the container's record. Until then "Agents run on"
+shows "A machine that sends nothing now", and the link counts as soon as the list comes.
 
 What the owner said stays: taOS never sets a link again that its owner changed or removed.
 A link counts only while agent, machine and link have the same owner, the agent is active and

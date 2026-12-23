@@ -1,4 +1,5 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { Button } from "@/components/ui";
 import { useDevicesChanged } from "@/lib/devices-changed";
 
 interface Place {
@@ -44,17 +45,30 @@ export function AgentRunsOn() {
   const [places, setPlaces] = useState<Place[]>([]);
   const [error, setError] = useState<string | null>(null);
 
+  const [loadFailed, setLoadFailed] = useState(false);
+  const latest = useRef(0);
+
   const read = useCallback(() => {
+    const mine = ++latest.current; // only the newest read may change the page
     fetch(URL)
       .then((res) => (res.ok ? res.json() : Promise.reject()))
       .then((body) => {
+        if (mine !== latest.current) return;
+        setLoadFailed(false);
         setAgents(Array.isArray(body?.agents) ? body.agents : []);
         setPlaces(Array.isArray(body?.places) ? body.places : []);
       })
-      .catch(() => {});  // the list above says when taOS cannot be reached
+      .catch(() => {
+        if (mine === latest.current) setLoadFailed(true);
+      });
   }, []);
   useEffect(read, [read]);
   useDevicesChanged(read);
+  // A session that begins or ends comes with no event, and changes the folders to choose from.
+  useEffect(() => {
+    const timer = window.setInterval(read, 10_000);
+    return () => window.clearInterval(timer);
+  }, [read]);
 
   async function choose(agent: Agent, value: string) {
     setError(null);
@@ -77,7 +91,17 @@ export function AgentRunsOn() {
     read();
   }
 
-  if (agents.length === 0 || places.length === 0) return null;
+  const failure = loadFailed && (
+    <div className="flex items-center justify-between gap-3">
+      <p role="alert" className="text-xs text-red-300">
+        Could not load where your agents run.
+      </p>
+      <Button variant="secondary" size="sm" aria-label="Load again where agents run" onClick={read}>
+        Try again
+      </Button>
+    </div>
+  );
+  if (agents.length === 0 || places.length === 0) return failure || null;
   return (
     <div className="pt-3 space-y-1">
       <h3 className="text-xs font-semibold text-shell-text">Agents run on</h3>
@@ -85,6 +109,7 @@ export function AgentRunsOn() {
         Your devices then show an agent's own live session. When several agents share a machine,
         choose the folder each one works in.
       </p>
+      {failure}
       {error && <p role="alert" className="text-xs text-red-300">{error}</p>}
       <ul className="space-y-1">
         {agents.map((a) => (

@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from collections import defaultdict
+from collections.abc import Iterable
 
 from tinyagentos.coding_live.containers import owner_of
 from tinyagentos.coding_live.wire import folder_name
@@ -16,12 +17,14 @@ async def _active_agents(app_state, user_id: str) -> dict[str, dict]:
 
 
 async def link_agent(app_state, canonical_id: str, *, container_id: str = "", machine: str = "",
-                     project: str = "", by_user: str = "", just_created: bool = False) -> str:
+                     project: str = "", by_user: str = "", just_created: bool = False,
+                     instead_of: Iterable[str] = ()) -> str:
     """The one way to set a link. "" when it is set, or why it is not.
 
     ``by_user``: the signed-in owner; without it taOS sets it, for a recorded
     container only. ``project``: only the sessions in that folder. ``just_created``: taOS made this container for this agent a
-    moment ago; its record may still name nobody."""
+    moment ago; its record may still name nobody. ``instead_of``: this agent's
+    other ids, which then have no link of their own."""
     agent = await app_state.agent_registry.get(canonical_id)
     if agent is None or agent.get("revoked_at") or agent.get("status") != "active" \
             or not agent.get("user_id") or (by_user and agent["user_id"] != by_user):
@@ -46,7 +49,8 @@ async def link_agent(app_state, canonical_id: str, *, container_id: str = "", ma
                              for c in await store.list_collectors(owner)):
         return "no such machine"
     done = await store.set_agent_link(owner, canonical_id, container_id=container_id,
-                                      machine=machine, project=project, by_owner=bool(by_user))
+                                      machine=machine, project=project, by_owner=bool(by_user),
+                                      instead_of=instead_of)
     return "" if done else "the owner has decided"
 
 
@@ -67,8 +71,7 @@ async def sessions_with_agents(app_state, user_id: str) -> list[dict]:
     left: with several, nobody can say whose session it is. A session that went
     to an agent's folder later is listed for that agent and never given to it."""
     store = app_state.coding_live_store
-    rows = await store.list_sessions(user_id)
-    linked = await store.linked_sessions(user_id)
+    rows, linked = await store.sessions_and_links(user_id)
     active = await _active_agents(app_state, user_id) if linked else {}
     here = {r["id"] for r in rows}
     agents_of, sessions_of, sure = defaultdict(set), defaultdict(set), set()

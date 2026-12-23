@@ -1,12 +1,14 @@
 """Which machine an agent runs on: who may say so, and what a device sees."""
 from __future__ import annotations
 
+import asyncio
+
 import pytest
 import pytest_asyncio
 from test_container_requests import _register_active, _wire
 
 from tinyagentos.coding_live import link_agent as command
-from tinyagentos.coding_live.agent_sessions import link_agent, link_new_container
+from tinyagentos.coding_live.agent_sessions import link_agent, link_new_container, sessions_with_agents
 
 from .conftest import full, row
 from .test_worker_containers import _UUID, _cred, _fetch, _paired, _take, hub_dir  # noqa: F401
@@ -254,7 +256,7 @@ async def test_an_agent_with_a_live_session_is_listed_without_a_message(live, ag
     async def broken(user_id):
         raise OSError("disk")
 
-    monkeypatch.setattr(live.app.state.coding_live_store, "linked_sessions", broken)
+    monkeypatch.setattr(live.app.state.coding_live_store, "sessions_and_links", broken)
     async with live.anon("https://testserver:6974") as c:
         r = await c.get("/api/device/v1/state",
                         headers={"Authorization": f"Bearer {device['scoped_token']}"})
@@ -370,3 +372,82 @@ async def test_links_and_sessions_from_before_stay_as_they_were(live, agents):
     assert (await store.agent_links(live.admin_id))[agent]["project"] == ""
     await live.admin.put(f"{LINKS}/{agent}", json={"machine": "workbench", "project": "Work"})
     assert [s["agent_id"] for s in await _seen(live)] == [agent]
+
+
+async def test_a_session_from_a_home_folder_does_not_become_the_agents(live, agents):
+    _, credential, ids, rows = await _six(live, agents)
+    # A home folder has no name that is sent.
+    began = row("9", project=None, tool_pid=9, tool_started=5.0)
+    await live.sync(credential, full(began))
+    await live.sync(credential, full({**began, "project": "Work"}))
+    assert [(s["agent_id"], s["agents"]) for s in await _seen(live)] == [(None, [ids["Work"]])]
+
+
+async def test_the_list_and_the_links_are_of_one_moment(live, agents, monkeypatch):
+    _, _, ids, _ = await _six(live, agents)
+    store = live.app.state.coding_live_store
+    read, started = store._all, []
+
+    async def change():
+        await store._db.execute("DELETE FROM coding_live_sessions WHERE project = 'taosmd'")
+        await store._db.execute(
+            "UPDATE coding_live_sessions SET project = 'taosmd', first_project = 'taosmd' WHERE project = 'Work'")
+
+    async def slow(sql, params=()):
+        out = await read(sql, params)
+        if "AS shown" in sql and not started:
+            started.append(asyncio.ensure_future(store._write(change, what="test")))
+            await asyncio.sleep(0.3)
+        return out
+
+    monkeypatch.setattr(store, "_all", slow)
+    seen = {s["project"]: s["agent_id"] for s in await sessions_with_agents(live.app.state, live.admin_id)}
+    await started[0]
+    assert seen == ids  # as it was before, not half of each
+    assert (await _whose(live))["taosmd"] == ids["taosmd"]
+
+
+async def test_an_agent_that_joined_twice(live, agents, monkeypatch):
+    old = await agents("builder")
+    new = (await live.app.state.agent_registry.register(
+        framework="claude", display_name="builder", handle="@builder-2",
+        user_id=live.admin_id, origin="taos-internal"))["canonical_id"]
+    await live.collector(live.admin)
+    assert len((await live.admin.get(LINKS)).json()["agents"]) == 1
+    # Asked under either id: the page shows what counts.
+    for one in (old, new):
+        await live.admin.put(f"{LINKS}/{one}", json={"machine": "workbench"})
+        assert [a["machine"] for a in (await live.admin.get(LINKS)).json()["agents"]] == ["workbench"]
+    # Both at the same moment: one of them holds the link, never none.
+    store = live.app.state.coding_live_store
+    write = store._write
+
+    async def slow(work, *, what):
+        out = await write(work, what=what)
+        await asyncio.sleep(0.1)
+        return out
+
+    monkeypatch.setattr(store, "_write", slow)
+    await asyncio.gather(*(live.admin.put(f"{LINKS}/{one}", json={"machine": "workbench"}) for one in (old, new)))
+    assert sorted(v["machine"] for v in (await store.agent_links(live.admin_id)).values()) == ["", "workbench"]
+
+
+async def test_the_time_of_a_step_stays_when_the_machines_clock_is_ahead(live, monkeypatch):
+    made = await live.collector(live.admin)
+    now = [1_800_000_000.0]
+    monkeypatch.setattr("tinyagentos.coding_live.store._clock", lambda: now[0])
+    ahead = {"activity": "edit", "activity_since": "2027-01-15T08:01:00Z"}  # a minute ahead
+
+    async def since():
+        rows = await live.app.state.coding_live_store.list_sessions(live.admin_id)
+        return rows[0]["activity_since"]
+
+    await live.sync(made["credential"], full(row(**ahead)))
+    first = await since()
+    assert first == "2027-01-15T08:00:00Z"
+    for later in (20, 200):  # also once our own clock has passed it
+        now[0] = 1_800_000_000.0 + later
+        await live.sync(made["credential"], full(row(**ahead)))
+        assert await since() == first
+    await live.sync(made["credential"], full(row(**{**ahead, "activity_since": "2027-01-15T08:02:00Z"})))
+    assert await since() == "2027-01-15T08:02:00Z"  # the next step

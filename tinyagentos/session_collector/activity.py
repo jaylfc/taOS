@@ -38,14 +38,14 @@ def now_doing(path: str) -> dict:
             line = _understand(raw, read_claude_code.understand)
             ended.update(line.finished)
             for entry in reversed(line.entries):
-                if entry["kind"] != "tool":
-                    return {"activity": "thinking"}  # what stands before it is over
-                if entry.get("call") not in ended:
+                if entry["kind"] == "tool" and entry.get("call") not in ended:
                     since = {}
                     if "at" in entry:
                         at = datetime.fromisoformat(entry["at"]).astimezone(UTC)
                         since = {"activity_since": at.strftime("%Y-%m-%dT%H:%M:%SZ")}
                     return {"activity": _KINDS.get(entry["tool"], "tool"), **since}
+            if any(entry["kind"] != "tool" for entry in line.entries):
+                return {"activity": "thinking"}  # what stands before it is over
         return {"activity": "thinking"}
     finally:
         os.close(fd)
@@ -57,7 +57,6 @@ class Activities:
     def __init__(self, collector: Collector, *, home: str | None = None):
         self.collector = collector
         self.home = home or os.environ.get("HOME") or "/nonexistent"
-        self._files: dict[str, str] = {}  # session -> its file
         self._known: dict[str, tuple[tuple, dict]] = {}  # session -> file as it was, what it said
 
     async def run(self) -> None:
@@ -75,16 +74,13 @@ class Activities:
             try:
                 found[key] = self._of(session)
             except (CannotRead, OSError):
-                self._files.pop(session, None)
-        for kept in (self._files, self._known):
-            for session in set(kept) - seen:
-                del kept[session]
+                self._known.pop(session, None)
+        for session in set(self._known) - seen:
+            del self._known[session]
         self.collector.set_activity(found)
 
     def _of(self, session: str) -> dict:
-        path = self._files.get(session)
-        if path is None:
-            path = self._files[session] = read_claude_code.session_file(session, self.home)
+        path = read_claude_code.session_file(session, self.home)  # each time: a second one may have come
         info = os.stat(path, follow_symlinks=False)
         stamp = (info.st_ino, info.st_size, info.st_mtime_ns)
         known = self._known.get(session)

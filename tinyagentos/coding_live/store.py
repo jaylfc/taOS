@@ -77,6 +77,7 @@ CREATE TABLE IF NOT EXISTS coding_live_sessions (
     reported_since REAL,
     activity TEXT,
     activity_since REAL,
+    activity_reported REAL,
     UNIQUE (user_id, machine, instance, run, tuiui_id)
 );
 CREATE INDEX IF NOT EXISTS idx_cls_collector ON coding_live_sessions(collector_id);
@@ -129,6 +130,7 @@ class CodingLiveStore(CollectorRequests, ContainerLines, AgentLinks, BaseStore):
             ("reported_since", "ALTER TABLE coding_live_sessions ADD COLUMN reported_since REAL"),
             ("activity", "ALTER TABLE coding_live_sessions ADD COLUMN activity TEXT"),
             ("activity_since", "ALTER TABLE coding_live_sessions ADD COLUMN activity_since REAL"),
+            ("activity_reported", "ALTER TABLE coding_live_sessions ADD COLUMN activity_reported REAL"),
         ):
             if column not in have:
                 await self._db.execute(statement)
@@ -360,7 +362,8 @@ class CodingLiveStore(CollectorRequests, ContainerLines, AgentLinks, BaseStore):
                 (r[0], r[1], r[2]): r[3:]
                 for r in await self._all(
                     "SELECT instance, run, tuiui_id, tool, tool_pid, tool_started, state, "
-                    "state_since, reported_since FROM coding_live_sessions WHERE collector_id = ?",
+                    "state_since, reported_since, activity, activity_since, activity_reported "
+                    "FROM coding_live_sessions WHERE collector_id = ?",
                     (collector_id,))
             }
             keys = set() if message.full else set(held) - {g.key for g in message.gone}
@@ -391,6 +394,10 @@ class CodingLiveStore(CollectorRequests, ContainerLines, AgentLinks, BaseStore):
     async def _upsert(self, who: dict, row: Row, before: tuple | None, now: float) -> None:
         reported = since = row.state_since
         activity = row.activity if row.state == "working" else None
+        step = row.activity_since if activity else None
+        began = min(step, now) if step is not None else None
+        if step is not None and before is not None and (before[6], before[8]) == (activity, step):
+            began = before[7]  # the same step: its first time stays, as below
         # The same transition keeps the time first stored for it: a skewed
         # machine must not move the clock, on a later sync or once the
         # controller's clock has passed what it reported.
@@ -406,16 +413,16 @@ class CodingLiveStore(CollectorRequests, ContainerLines, AgentLinks, BaseStore):
         await self._db.execute(
             "INSERT INTO coding_live_sessions (id, collector_id, user_id, machine, instance, "
             "run, tuiui_id, tool, project, first_project, state, state_since, tool_pid, tool_started, reported_since, "
-            "activity, activity_since) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) "
+            "activity, activity_since, activity_reported) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) "
             "ON CONFLICT (user_id, machine, instance, run, tuiui_id) DO UPDATE SET "
             "tool = excluded.tool, project = excluded.project, " + KEEP_FIRST_PROJECT + "state = excluded.state, "
             "state_since = excluded.state_since, tool_pid = excluded.tool_pid, "
             "tool_started = excluded.tool_started, reported_since = excluded.reported_since, "
-            "activity = excluded.activity, activity_since = excluded.activity_since",
+            "activity = excluded.activity, activity_since = excluded.activity_since, "
+            "activity_reported = excluded.activity_reported",
             (uuid.uuid4().hex, who["collector_id"], who["user_id"], who["machine"],
              *row.key, row.tool, row.project, row.project, row.state, since,
-             row.tool_pid, row.tool_started, reported, activity,
-             min(row.activity_since, now) if activity and row.activity_since else None),
+             row.tool_pid, row.tool_started, reported, activity, began, step),
         )
 
     # -- reading ----------------------------------------------------------
@@ -423,16 +430,19 @@ class CodingLiveStore(CollectorRequests, ContainerLines, AgentLinks, BaseStore):
     async def list_sessions(self, user_id: str) -> list[dict]:
         """This person's rows, as a device sees them."""
         async with self._tx_lock:  # the time and the rows belong together
-            now = _clock()
-            rows = await self._all(
-                # Rows are kept per line; a container's is shown by its names.
-                "SELECT s.id, CASE WHEN c.container_id != '' THEN c.container || ' on ' || "
-                "c.worker ELSE s.machine END AS shown, s.tool, s.project, s.state, s.state_since, "
-                "c.last_sync_at, c.refused, s.activity, s.activity_since FROM coding_live_sessions s "
-                "JOIN coding_live_collectors c USING (collector_id) "
-                "WHERE s.user_id = ? AND c.user_id = ? AND c.revoked_at IS NULL "
-                "AND c.last_sync_at >= ? "  # expired rows are deleted by a sync, not here
-                "ORDER BY shown, s.rowid", (user_id, user_id, now - FORGET_S))
+            return await self._sessions_now(user_id)
+
+    async def _sessions_now(self, user_id: str) -> list[dict]:
+        now = _clock()
+        rows = await self._all(
+            # Rows are kept per line; a container's is shown by its names.
+            "SELECT s.id, CASE WHEN c.container_id != '' THEN c.container || ' on ' || "
+            "c.worker ELSE s.machine END AS shown, s.tool, s.project, s.state, s.state_since, "
+            "c.last_sync_at, c.refused, s.activity, s.activity_since FROM coding_live_sessions s "
+            "JOIN coding_live_collectors c USING (collector_id) "
+            "WHERE s.user_id = ? AND c.user_id = ? AND c.revoked_at IS NULL "
+            "AND c.last_sync_at >= ? "  # expired rows are deleted by a sync, not here
+            "ORDER BY shown, s.rowid", (user_id, user_id, now - FORGET_S))
         return [
             {
                 "id": sid, "machine": machine, "tool": tool, "project": project,

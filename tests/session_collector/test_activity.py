@@ -25,6 +25,9 @@ NOW = "2026-12-23T15:00:00Z"
     # One that never got its answer is over once the agent has gone on.
     ([said(tool("t1")), said("Never mind.")], "thinking"),
     ([said(tool("t1", "WebSearch"))], "web"),
+    # Text behind a call in the same record does not end it.
+    ([said(tool("t1", "Edit"), "I change it now.")], "edit"),
+    ([said(tool("t1", "Edit"), "I change it now."), result("t1")], "thinking"),
     ([said(tool("t1", "Task")), {**said(tool("t9")), "isSidechain": True}], "helper"),
     ([said(tool("t1", f"mcp__{SECRET}__read"))], "tool"),
     ([], "thinking"),
@@ -107,3 +110,30 @@ async def test_a_file_that_did_not_change_is_not_read_again(desk, monkeypatch): 
     await _until(read)
     await asyncio.sleep(0.3)
     assert len(reads) == 1
+
+
+def test_a_second_file_of_the_session_ends_the_reading(tmp_path):
+    class Holder:
+        activity: dict = {}
+
+        def working(self, tool_name):
+            return [("key", ID)]
+
+        def set_activity(self, found):
+            self.activity = found
+
+    holder = Holder()
+    looks = Activities(holder, home=str(tmp_path))
+    for folder in ("one", "two"):
+        (tmp_path / ".claude" / "projects" / folder).mkdir(parents=True)
+    first = tmp_path / ".claude" / "projects" / "one" / f"{ID}.jsonl"
+    write(first, said(tool("t1")))
+    looks.look()
+    assert holder.activity["key"]["activity"] == "command"
+    second = tmp_path / ".claude" / "projects" / "two" / f"{ID}.jsonl"
+    write(second, said(tool("t2", "Edit")))
+    looks.look()
+    assert holder.activity == {}  # nobody knows which one it is
+    first.unlink()
+    looks.look()
+    assert holder.activity["key"]["activity"] == "edit"

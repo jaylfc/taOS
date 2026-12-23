@@ -79,14 +79,14 @@ async def test_nothing_more_is_sent_once_the_right_is_gone(live, clock):
 async def test_a_right_that_returns_brings_a_full_list(live, clock, monkeypatch):
     made, feed = await _two_sessions(live)
     store = live.app.state.coding_live_store
-    real, taken = store.list_sessions, []
+    real, taken = store.sessions_and_links, []
 
     async def switched_off_during_the_read(owner):
-        rows = await real(owner)
+        rows, links = await real(owner)
         if not taken and len(rows) == 1:
             taken.append(1)
             await feed.allow(False)
-        return rows
+        return rows, links
 
     check = _SessionFeed._allowed
 
@@ -96,7 +96,7 @@ async def test_a_right_that_returns_brings_a_full_list(live, clock, monkeypatch)
             await feed.allow(True)  # granted again before the next poll
         return allowed
 
-    monkeypatch.setattr(store, "list_sessions", switched_off_during_the_read)
+    monkeypatch.setattr(store, "sessions_and_links", switched_off_during_the_read)
     monkeypatch.setattr(_SessionFeed, "_allowed", back_on_after_one_refusal)
     gone = delta(gone=[{"instance": "main", "run": "run-a", "id": "2"}])
     assert (await live.sync(made["credential"], gone)).status_code == 200

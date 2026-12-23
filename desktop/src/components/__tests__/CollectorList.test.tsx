@@ -46,8 +46,8 @@ describe("CollectorList", () => {
 
   it("says when the list cannot be loaded and tries again", async () => {
     let ok = false;
-    vi.stubGlobal("fetch", vi.fn(async () => ({
-      ok,
+    vi.stubGlobal("fetch", vi.fn(async (url: string) => ({
+      ok: ok || url.endsWith("/agent-links"),
       json: async () => ({ collectors: [{ collector_id: "c1", machine: "workbench", status: "online" }] }),
     })));
     render(<CollectorList />);
