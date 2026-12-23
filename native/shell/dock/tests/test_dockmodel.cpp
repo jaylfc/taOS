@@ -132,6 +132,21 @@ private slots:
         QCOMPARE(mp->middleAction(mp->rowForKey(QStringLiteral("act"))).type, DockAction::None);   // single window app
         QCOMPARE(mp->middleAction(mp->rowForKey(QStringLiteral("files"))).type, DockAction::Launch);   // not running
     }
+    // An app with no "New Window" action in its launcher file (kitty, foot) still opens a second window when it is
+    // started again, unless it says SingleMainWindow. The menu offers it once the app is running; launch() then falls
+    // back to the app's own Exec line.
+    void newWindowWithoutAnAction() {
+        mp->setWindows({win(1, "foot", "sh", true), win(2, "act", "a")});
+        auto ids = [this](const char *key) {
+            QStringList out;
+            for (const DockMenuRow &r : mp->menuFor(mp->rowForKey(QString::fromLatin1(key)))) if (r.kind == DockMenuRow::Entry) out << r.id;
+            return out;
+        };
+        QVERIFY(ids("foot").contains(QStringLiteral("new-window")));    // running, several windows allowed
+        QVERIFY(!ids("act").contains(QStringLiteral("new-window")));    // SingleMainWindow=true
+        mp->setWindows({});
+        QVERIFY(!ids("foot").contains(QStringLiteral("new-window")));   // not running: a click opens it
+    }
     void menus() {
         mp->setWindows({win(1, "browser", "docs", true), win(2, "browser", "mail", false, true)});
         QStringList ids;
