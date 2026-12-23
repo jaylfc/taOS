@@ -11,6 +11,7 @@ import logging
 from tinyagentos.grok_build_agent.credentials import is_grok_key_name, write_grok_env
 from tinyagentos.kilo_agent.env_file import PushFn, RunFn
 from tinyagentos.kilo_agent.git_guard import install_git_guard
+from tinyagentos.kilo_agent.owner_identity import GitOwner
 from tinyagentos.kilo_agent.provision import _push_identity_modules
 
 logger = logging.getLogger(__name__)
@@ -40,7 +41,7 @@ def split_grok_secret(framework: str, agent_secrets: list[dict]):
 
 
 async def provision_grok_build_agent(
-    container: str, key: str | None, *, push: PushFn, run: RunFn
+    container: str, key: str | None, *, push: PushFn, run: RunFn, owner: GitOwner
 ) -> list[str]:
     """Write the key file (when a key is granted), install the git guard and
     the identity gate modules. Returns the step names done."""
@@ -51,7 +52,8 @@ async def provision_grok_build_agent(
     else:
         logger.info("Deploy %s: no XAI_API_KEY secret; sign in with `grok login --device-auth`",
                     container)
-    await install_git_guard(container, push=push, run=run)
+    await install_git_guard(container, push=push, run=run,
+                            name=owner.name, email=owner.email)
     steps.append("git_guard")
     await _push_identity_modules(container, push, run)
     steps.append("kilo_identity")
