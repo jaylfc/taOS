@@ -15,8 +15,8 @@
 // Answers the three lists, and keeps the event stream open so that the test can push on it.
 class Controller : public QObject {
 public:
+    QList<QTcpSocket *> streams;   // before the server: its sockets report "disconnected" while it is destroyed
     QTcpServer server;
-    QList<QTcpSocket *> streams;
     int decisions = 0, access = 0, scope = 0;
     bool fail = false;
 
