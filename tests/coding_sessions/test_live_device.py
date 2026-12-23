@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+from unittest.mock import ANY
 
 import pytest
 
@@ -125,7 +126,7 @@ async def test_list_shape_and_embedded_needs_the_tls_listener(live, clock):
     assert body["sessions"] == [{
         "id": body["sessions"][0]["id"], "machine": "workbench", "tool": "claude",
         "project": "myproject", "state": "working", "state_since": "2026-12-22T10:00:00Z",
-        "agent_id": None, "agents": [], "online": True,
+        "agent_id": None, "agents": [], "online": True, "activity": None, "activity_since": None,
     }]
     r = await live.get_list(device, base="http://testserver:6969")
     assert r.status_code == 403
@@ -231,3 +232,31 @@ async def test_switching_the_right_off_stops_a_running_stream(live, clock, fast)
     await live.sync(cred, delta(row(state="waiting")))
     await stream.settle()
     assert [e for e, _ in _session_events(await stream.end())] == ["coding_sessions.snapshot"]
+
+
+@pytest.mark.asyncio
+async def test_only_known_activities_of_a_session_that_works_are_kept(live):
+    made = await live.collector(live.admin)
+    began = "2026-12-22T10:00:00Z"
+    for over, shown in (
+        ({"activity": "command", "activity_since": began}, ("command", began)),
+        ({"activity": "rm -rf /home/me", "activity_since": began}, (None, None)),
+        ({"activity": 5}, (None, None)),
+        ({"activity": "edit"}, ("edit", None)),
+        ({"activity": "edit", "activity_since": "2999-01-01T00:00:00Z"}, ("edit", ANY)),
+        ({"activity": "edit", "activity_since": began, "state": "idle"}, (None, None)),
+    ):
+        r = await live.sync(made["credential"], full(row(**over)))
+        assert r.status_code == 200 and "activity" in r.json()["takes"], r.text
+        got = (await live.get_list(await live.device(live.admin_id))).json()["sessions"][0]
+        assert (got["activity"], got["activity_since"]) == shown, over
+        assert (got["activity_since"] or "") < "2999"
+
+
+@pytest.mark.asyncio
+async def test_what_a_silent_machine_did_is_not_shown(live, clock):
+    made = await live.collector(live.admin)
+    await live.sync(made["credential"], full(row(activity="command")))
+    clock.t += 300
+    got = (await live.get_list(await live.device(live.admin_id))).json()["sessions"][0]
+    assert (got["online"], got["activity"]) == (False, None)

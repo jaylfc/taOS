@@ -73,6 +73,10 @@ Rules for a collector:
   with a slash or backslash, `.`, `..` or a leading `~` is refused.
 - `state` is `working`, `waiting`, `idle`, `paused` or `unknown`. `blocked` is
   read as `waiting`; anything else becomes `unknown`.
+- `activity`, `activity_since` (optional, only for a row that works): one word of the list
+  below, never text of the session. Another word is dropped, the row stays. The answer to a
+  sync names the optional fields this controller takes (`"takes": ["activity"]`); a collector
+  sends them only then, because an older controller refuses a field it does not know.
 - `state_since` is UTC as ISO 8601 with a zone, or `null`. `0` is read as
   `null`. Any other number is refused: convert milliseconds first. A time in the
   future is cut to the controller's now.
@@ -114,13 +118,17 @@ Device bearer with `sessions:read`; embedded devices on the TLS listener only.
 {"sessions": [
   {"id": "9f1c...", "machine": "workbench", "tool": "claude", "project": "website",
    "state": "working", "state_since": "2026-12-22T10:00:00Z",
-   "agent_id": null, "agents": [], "online": true}],
+   "agent_id": null, "agents": [], "online": true,
+   "activity": "command", "activity_since": "2026-12-22T10:04:10Z"}],
  "cursor": "1798000000123"}
 ```
 
 - `id` is made by taOS, stays while the app runs and is never reused.
 - `tool`: show an unknown name as it is. `state`: treat an unknown value as
   `unknown`. `project` and `state_since` may be `null`.
+- `activity`: what a working session does now: `command`, `edit`, `read`, `web`, `helper`,
+  `tool` (any other), `thinking` or `compacting` (not sent by any collector yet). `null` when
+  it does not work, its machine is silent, or nothing is known. `activity_since` may be `null`.
 - `agents`: the ids of the agents that run on this session's machine, as their owner or taOS
   said (below). `agent_id`: the one agent whose session this is, set only where one agent and
   one session are left; with several nobody guesses, and it is `null`. The same ids stand in
@@ -278,7 +286,10 @@ collector does not discover the controller by itself yet.
 
 It only watches tuiui: it never stops it or types into it. For each app with a
 coding tool it sends the fields listed above and nothing else: no titles,
-commands, arguments, paths, session ids or questions. With `--session-text` it
+commands, arguments, paths, session ids or questions. For `activity` it reads the end
+of the tool's own session file, also without `--session-text`. Only the word from the
+list and the time it began leave the machine, never text of the session.
+`--no-activity` switches this off; the file is then not read for it. With `--session-text` it
 also answers for pages of session text, as described above. Any state it does not know
 is sent as `unknown`. The project is empty when the tool works in a home
 directory, and the tuiui instance is sent as a digest, not as its path. A line
