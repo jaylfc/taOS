@@ -35,7 +35,9 @@ from tinyagentos.config import (
     save_config_locked,
     validate_agent_name,
 )
+from tinyagentos.kilo_agent.owner_identity import owner_for_user
 from tinyagentos.llm_gateway.cutover import llm_gateway_live_port, llm_gateway_models_check
+from tinyagentos.routes.agent_deploy import safe_unlink as _safe_unlink
 
 logger = logging.getLogger(__name__)
 
@@ -353,6 +355,10 @@ async def import_hermes_agent(
                         "llm_gateway_models_problem": llm_gateway_models_check(request.app.state),
                     },
                     secrets_store=secrets_store,
+                    # An import records no registry owner: the importing person is it.
+                    git_owner=owner_for_user(
+                        getattr(request.app.state, "auth", None),
+                        getattr(request.state, "user_id", None)),
                 ))
                 agent = find_agent(config, unique_slug)
                 if not result.get("success"):
@@ -1050,12 +1056,3 @@ async def _notify_failure(request: Request, slug: str, err_msg: str) -> None:
             )
         except Exception:
             logger.exception("import failure notification failed for %s", slug)
-
-
-def _safe_unlink(path: str | None) -> None:
-    if not path:
-        return
-    try:
-        os.unlink(path)
-    except OSError:
-        pass

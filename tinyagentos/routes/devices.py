@@ -9,6 +9,13 @@ from pydantic import BaseModel, Field, field_validator, model_validator
 
 from tinyagentos.auth_context import CurrentUser, current_user
 from tinyagentos.device_auth import current_user_or_device
+from tinyagentos.device_removal import (
+    ADDED,
+    announce,
+    block_device as block_paired_device,
+    remove_device,
+    unblock_device as unblock_paired_device,
+)
 from tinyagentos.routes.desktop_browser.ssrf import SsrfBlockedError, validate_url_or_raise
 
 router = APIRouter()
@@ -99,6 +106,7 @@ async def register_device(
         push_token=body.push_token,
         display_name=body.display_name,
     )
+    await announce(request.app.state, user.user_id, ADDED, device["device_id"])
     return device  # includes scoped_token, the only time it is returned
 
 
@@ -172,6 +180,10 @@ async def update_push_token(
                 status_code=400,
             )
     updated = await store.update_push_token(device_id, body.push_token)
+    if updated is None:  # unpaired while this request ran
+        if getattr(request.state, "_device", None) is not None:
+            return JSONResponse({"error": "invalid device token"}, status_code=401)
+        return JSONResponse({"error": "not found"}, status_code=404)
     updated.pop("scoped_token", None)
     return updated
 
@@ -181,9 +193,10 @@ async def revoke_device(
     device_id: str, request: Request, user: CurrentUser = Depends(current_user)
 ):
     store = request.app.state.device_store
-    if await _owned_or_404(store, device_id, user) is None:
+    owned = await _owned_or_404(store, device_id, user)
+    if owned is None:
         return JSONResponse({"error": "not found"}, status_code=404)
-    await store.revoke(device_id)
+    await remove_device(request.app.state, owned)
     return {"revoked": True}
 
 
@@ -195,7 +208,7 @@ async def block_device(
     device = await _owned_any_state(store, device_id, user)
     if device is None:
         return JSONResponse({"error": "not found"}, status_code=404)
-    changed = await store.block(device_id)
+    changed = await block_paired_device(request.app.state, device)
     return {"blocked": True, "changed": changed}
 
 
@@ -207,5 +220,5 @@ async def unblock_device(
     device = await _owned_any_state(store, device_id, user)
     if device is None:
         return JSONResponse({"error": "not found"}, status_code=404)
-    changed = await store.unblock(device_id)
+    changed = await unblock_paired_device(request.app.state, device)
     return {"unblocked": True, "changed": changed}

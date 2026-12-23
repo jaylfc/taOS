@@ -1,6 +1,8 @@
 """S1: named scopes on device bearer tokens (see SPEC-taos-companion-device S1)."""
 from __future__ import annotations
 
+import base64
+import hashlib
 import re
 
 import pytest
@@ -85,9 +87,10 @@ def test_every_classified_path_has_a_known_scope():
         assert scope in ALL_SCOPES, (m, rx.pattern)
         assert device_scope_for(m, _concrete(rx)) == scope
         # Paths that shipped before S1 are in the legacy set; paths added after
-        # (voice) deliberately are not: test_legacy_null_scope_token_gate pins
-        # that a legacy token is refused on every path outside LEGACY_SCOPES.
-        assert scope in LEGACY_SCOPES or scope in ("voice:stt", "voice:tts"), (m, rx.pattern)
+        # (voice, coding sessions, tasks) deliberately are not: test_legacy_null_scope_token_gate
+        # pins that a legacy token is refused on every path outside LEGACY_SCOPES.
+        assert scope in LEGACY_SCOPES or scope in (
+            "voice:stt", "voice:tts", "sessions:read", "tasks:read"), (m, rx.pattern)
     assert device_scope_for("GET", "/api/share/destinations") == "library:ingest"
     assert device_scope_for("GET", "/api/settings") is None
     assert device_scope_for("POST", "/api/decisions") is None
@@ -104,7 +107,7 @@ def test_scope_sets_are_literal_and_consistent():
     assert ds.TALK == {"voice:stt", "voice:tts", "chat:send"}
     for grp in (ds.LEGACY_SCOPES, ds.EMBEDDED_DEFAULT, ds.EMBEDDED_NEVER, ds.TALK):
         assert grp <= ds.ALL_SCOPES
-    assert len(ds.ALL_SCOPES) == 9
+    assert len(ds.ALL_SCOPES) == 11
 
 
 def test_tls_port_env(monkeypatch):
@@ -409,7 +412,7 @@ async def test_register_ios_and_wearos_store_legacy_set(dapp, tmp_path):
 @pytest.mark.asyncio
 async def test_pair_request_platforms(client):
     for plat in ("embedded", "wearos", "ios", "watchos", "android"):
-        r = await client.post("/api/devices/pair-requests", json={"platform": plat})
+        r = await client.post("/api/devices/pair-requests", json={"platform": plat, "poll_secret_sha256": "a" * 64})
         assert r.status_code in (200, 201), (plat, r.text)
     r = await client.post("/api/devices/pair-requests", json={"platform": "linux"})
     assert r.status_code == 400
@@ -419,9 +422,12 @@ async def test_pair_request_platforms(client):
 @pytest.mark.parametrize("plat", ["embedded", "wearos"])
 async def test_pair_request_push_token_rejected(client, plat):
     r = await client.post("/api/devices/pair-requests",
-                          json={"platform": plat, "push_token": "https://up.example/x"})
+                          json={"platform": plat, "push_token": "https://up.example/x",
+                                "poll_secret_sha256": "a" * 64})
     assert r.status_code == 400
-    r = await client.post("/api/devices/pair-requests", json={"platform": plat, "push_token": ""})
+    assert "push_token" in r.json()["detail"]
+    r = await client.post("/api/devices/pair-requests",
+                          json={"platform": plat, "push_token": "", "poll_secret_sha256": "a" * 64})
     assert r.status_code in (200, 201)
 
 
@@ -442,8 +448,15 @@ async def test_register_route_wearos_and_embedded(client, app):
 @pytest.mark.asyncio
 async def test_pairing_approval_mints_embedded_with_default_scopes(client, app):
     """The Decision-flow mint (decisions.py) stores the explicit embedded set."""
-    r = await client.post("/api/devices/pair-requests", json={"platform": "embedded"})
+    secret = b"\x01" * 32
+    r = await client.post("/api/devices/pair-requests", json={
+        "platform": "embedded", "poll_secret_sha256": hashlib.sha256(secret).hexdigest()})
     pid = r.json()["pair_request_id"]
+    scanned = await client.post(
+        f"/api/devices/pair-requests/{pid}/scan",
+        json={"scan_secret": app.state.device_pair_requests.code_of(pid)},
+        headers={"X-Taos-Pair-Secret": base64.urlsafe_b64encode(secret).rstrip(b"=").decode()})
+    assert scanned.status_code == 200, scanned.text
     decs = (await client.get("/api/decisions")).json()
     items = decs["items"] if isinstance(decs, dict) else decs
     dec = next(d for d in items if (d.get("metadata") or {}).get("pair_request_id") == pid)
@@ -472,3 +485,12 @@ async def test_push_fanout_skips_embedded_and_wearos(platform):
         dev, {"title": "t", "body": "b"}, None, Boom(), Boom(), device_store=None)
     assert out == "skipped"
     assert await send_device_push(dev, {}, apns_sender=Boom(), up_sender=Boom()) is False
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("platform", ["ios", "watchos", "android", "wearos", "embedded", "linux", ""])
+async def test_coding_sessions_and_tasks_are_off_for_every_new_device(dapp, platform):
+    from tinyagentos.device_scopes import effective_scopes
+
+    device = await dapp.state.device_store.register(user_id="u1", platform=platform)
+    assert not effective_scopes(device) & {"sessions:read", "tasks:read"}

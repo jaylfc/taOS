@@ -44,8 +44,9 @@ from tinyagentos.containers import (
     exec_in_container,
     push_file,
 )
-from tinyagentos.cli_agent_provision import provision_cli_agent, split_cli_agent_secret
+from tinyagentos.cli_agent_provision import GitOwner, provision_cli_agent, split_cli_agent_secret
 from tinyagentos.llm_proxy import EMBEDDING_ALIAS
+from tinyagentos.deploy_ports import _agent_controller_port_for, _gateway_port_for
 
 logger = logging.getLogger(__name__)
 
@@ -187,6 +188,7 @@ class DeployRequest:
     # per-agent local token is bound to it so a surviving token cannot fence
     # onto a later agent that reuses the same name.
     registry_canonical_id: str | None = None
+    git_owner: GitOwner = GitOwner()  # who may commit in a Kilo / Grok Build container
 
 
 # Where an agent container reaches its LLM: its OWN loopback, port 4000, the
@@ -195,33 +197,6 @@ class DeployRequest:
 # that is a host port the container cannot see (7834 on fresh installs).
 AGENT_LLM_BASE_URL = "http://127.0.0.1:4000"
 AGENT_LLM_LISTEN_PORT = 4000
-
-
-def _gateway_port_for(req: DeployRequest) -> int:
-    """The verified LLM gateway agent-listener port for a LOCAL deploy, or 0.
-
-    Non-zero only when the caller passed the port of a listener this start
-    verified (``extra_config["llm_gateway_port"]``, set from ``app.state``).
-    Remote workers have no proxy device, so always 0.
-    """
-    if req.remote:
-        return 0
-    try:
-        return int((req.extra_config or {}).get("llm_gateway_port") or 0)
-    except (TypeError, ValueError):
-        return 0
-
-
-def _agent_controller_port_for(req: DeployRequest) -> int:
-    """The verified agent controller listener port for a LOCAL deploy, or 0.
-
-    Non-zero only when the caller passed the port of a listener this start
-    verified (``extra_config["agent_controller_port"]``, set from ``app.state``).
-    """
-    try:
-        return int((req.extra_config or {}).get("agent_controller_port") or 0)
-    except (TypeError, ValueError):
-        return 0
 
 
 def _mint_local_scoped_key(req: DeployRequest, models: list[str]) -> str | None:
@@ -819,6 +794,7 @@ async def deploy_agent(req: DeployRequest) -> dict:
         if req.framework in ("kilo", "grok-build"):
             steps.extend(await provision_cli_agent(
                 req.framework, container_name, _cli_key, push=push_file, run=exec_in_container,
+                owner=req.git_owner,
             ))
 
         # Inject taosmd agent rules into AGENTS.md for supported frameworks so

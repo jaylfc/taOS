@@ -77,7 +77,7 @@ curl -fsSL https://raw.githubusercontent.com/jaylfc/taOS/master/scripts/install-
 <details><summary>Alpine / postmarketOS — install dependencies first</summary>
 
 ```bash
-sudo apk add --no-cache bash python3 py3-pip git curl libtorrent-rasterbar sqlite nodejs npm sqlcipher-dev vulkan-tools gnupg
+sudo apk add --no-cache bash python3 py3-pip git curl libtorrent-rasterbar sqlite nodejs npm sqlcipher-dev vulkan-tools py3-onnxruntime gnupg
 curl -fsSL https://raw.githubusercontent.com/jaylfc/taOS/master/scripts/install-server.sh | sudo sh
 ```
 </details>
@@ -113,7 +113,7 @@ curl -fsSL https://raw.githubusercontent.com/jaylfc/taOS/master/scripts/install-
 
 Node 22 is installed by the script itself (NodeSource); it is not in these lists. NodeSource's signing key is verified with `gpg`, so `gnupg` is required too — the installer adds it automatically, and the lists above include it for anyone preinstalling dependencies.
 
-Run without `sudo` to install as a user-mode systemd unit instead. The script is idempotent, safe to re-run on an existing install. Supports env-var overrides for install path, branch, and port.
+Run without `sudo` to install as a user-mode systemd unit instead. The script is idempotent, safe to re-run on an existing install. Supports env-var overrides for install path, branch, and port. It also runs without a terminal, for example from a setup script. On systems that do not start Incus after installing it or that give root no ID range (Fedora does neither), the script does both; an Incus you set up yourself is left as it is.
 
 ### Verified installs
 
@@ -538,6 +538,7 @@ Run `curl -fsSL https://raw.githubusercontent.com/jaylfc/taOS/master/scripts/ins
 | Ports listened on | **6969** (controller HTTP API + web UI), **6970** (browser-proxy second-origin, `TAOS_BROWSER_PROXY_PORT`), **6974** (device TLS listener, `TAOS_DEVICE_TLS_PORT`), **7832** (qmd embedding service), **7838** (LLM gateway agent listener, loopback only) |
 | Env vars set | `TAOS_SPA_DIR=$INSTALL_DIR/static/desktop` (points the controller at the staged desktop bundle for non-editable `pip install .` users) |
 | Local desktop (optional) | Asked during install, or `TAOS_DESKTOP=local` / `TAOS_DESKTOP=headless` for unattended installs. `local` runs `scripts/kiosk-setup.sh` and enables `taos-kiosk.service`, so the machine boots into the taOS desktop. Default: headless. |
+| Container runtime (optional) | `--runtime lxc` or `--runtime docker`, or `TAOS_CONTAINER_RUNTIME=lxc\|docker` for unattended installs. LXC (incus) is the default. **Deploying agents needs incus and does not work on Docker yet**; `--runtime docker` does not install incus. Only an explicit choice is persisted (`TAOS_CONTAINER_RUNTIME` in the service unit), and re-running without the flag keeps it. An explicitly chosen runtime that is still missing after the install step is an error; the default only warns; macOS ignores the choice. See [docs/design/container-runtime-abstraction.md](docs/design/container-runtime-abstraction.md) for the capability matrix. |
 | Desktop launcher | On a machine that already has a desktop (and local desktop not chosen), adds a taOS entry to the app menu. Remove with `sudo taos desktop launcher remove`. |
 | OS packages added | python3 + venv + pip, git, curl, ca-certificates, libtorrent-rasterbar (model torrent mesh), Node.js 22 (qmd + SPA build), sqlite3, libsqlcipher (encrypted secrets), vulkan-tools (hardware detection) |
 | User accounts created | None for the LLM layer any more. Everything runs as the user who ran the installer. Older installs may still have a `litellm` Postgres role and database from before LiteLLM was removed; nothing uses them now. |

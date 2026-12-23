@@ -19,7 +19,7 @@ Procedures and architecture for contributing to
   tinyagentos/                 ← server package
     app.py                     ← FastAPI app factory: lifespan, route registration
     config.py                  ← Platform config, hardware detection
-    routes/                    ← one APIRouter module per feature area (~170 modules)
+    routes/                    ← one APIRouter module per feature area (~200 modules)
     templates/                 ← minimal: agent_debugger.html only (frontend is React SPA)
     channel_hub/               ← framework-agnostic messaging: connectors + MessageRouter
     adapters/                  ← per-framework agent adapters (generic ~20 lines, acp ~500); each declares verification_status
@@ -320,6 +320,14 @@ time, so patching the module attribute AFTER `create_app` does nothing.
   `edited` activity type (which is what a base change fires) so the new diff is
   actually inspected. If you change a PR's base and this gate goes red, that is
   the new diff being judged, not a flake -- re-read what the failure names.
+- **Deleted-symbols gate** (`.github/workflows/deleted-symbols-gate.yml`): fails a PR whose
+  merge result lacks any Python symbol (def/class/test name) that the target branch has now,
+  however old it is. It exists for branches cut before other work landed: git merges those
+  cleanly and the newer code is gone. Deleting on purpose needs a
+  `Removes-Intentionally: path/file.py:qualified_name, ...` trailer in the PR body (the path is
+  part of the name; a bare function or class name waives nothing). Also unlisted elsewhere:
+  `pr-base-guard.yml` (one-time comment on PRs opened against `master`) and `fork-audit.yml`
+  (daily fork-vs-upstream drift scan).
 - **Install E2E** (`.github/workflows/install-e2e.yml`): runs the real
   `scripts/install-server.sh` from the checkout on Debian 13, Debian 12 and
   Ubuntu 24.04, on both amd64 and arm64 runners, and asserts
@@ -656,7 +664,11 @@ modification; the rest fire only when a matching file is added or deleted. Test 
 
 The changelog rule is the one that catches most PRs: any non-test change under
 `tinyagentos/` or `desktop/src/` needs a `changelog.d/<pr>-<slug>.md` fragment (preferred
-over editing `CHANGELOG.md` directly, which conflicts between PRs).
+over editing `CHANGELOG.md` directly, which conflicts between PRs). A dedicated workflow
+enforces the same rule and is authoritative regardless of local hooks:
+`.github/workflows/changelog-fragment-gate.yml` (`scripts/check_changelog_fragment.py`);
+its escape hatches are the `no-changelog-needed` PR label or a `Changelog-Not-Needed: <why>`
+trailer in the PR body. `docs/changelog-fragments.md` has the fragment format.
 
 `.github/workflows/doc-gate.yml` is authoritative (a local `--no-verify` does not bypass it) and
 also runs `scripts/check_schema_migrations.py` (the SCHEMA-before-migrations guard, see Pitfalls).
@@ -690,7 +702,8 @@ A class that some other class under `tinyagentos/` subclasses **and** that decla
 `SCHEMA` of its own is skipped too, and the gate prints the exemption. Such a base exists
 to be inherited from, never to be assigned to `app.state` - `ProjectsDBStore` in
 `tinyagentos/projects/tx.py` carries the shared `projects.db` transaction helper for the
-eight stores on that file, owns no tables and is never instantiated. A class that declares
+nine store subclasses across `tinyagentos/projects/`, owns no tables and is never
+instantiated. A class that declares
 `SCHEMA` owns tables, so it is a store and stays policed however many subclasses it grows:
 subclassing an unwired store does not launder it past the gate.
 
@@ -822,9 +835,10 @@ The `desktop-e2e` CI job onboards a throwaway first user via `/auth/setup` and
 hands Playwright the session cookie as a storage state (`E2E_STORAGE_STATE`).
 Do the same locally, or expect those specs to fail on a 401.
 
-Seed that session under the **browser's** user-agent, not curl's. `auth.py:1011`
-stores a SHA-256 of the creating user-agent on the session and `:1048` compares
-it on every validation, so a session minted by a plain `curl` is rejected the
+Seed that session under the **browser's** user-agent, not curl's.
+`AuthManager.create_session` in `tinyagentos/auth.py` stores a SHA-256 of the creating
+user-agent on the session and `validate_session` compares it on every validation, so a
+session minted by a plain `curl` is rejected the
 moment WebKit replays the cookie: `/desktop/` 302s to `/auth/login?next=/desktop/`
 and the API answers `401 {"error":"Authentication required"}`. The CI job reads
 the UA out of `require("@playwright/test").devices["iPhone 14"].userAgent` and
@@ -896,8 +910,8 @@ controls which hardware profiles see the app as recommended.
   `WebSocket`) so it is injectable on both scopes and can skip when there is no HTTP method - a
   plain `Request` param (or `Request | None`) `TypeError`s on a websocket route and breaks it (this
   is exactly what broke `/ws/chat`). Do session auth *inside* the handler (see `chat_ws` in
-  `routes/chat.py`). Note: tests bypass CSRF via an autouse conftest patch, so a local green run
-  does **not** prove CSRF behavior - only `tests/test_csrf.py` exercises the real check.
+  `routes/chat.py`). CSRF enforcement is ON in tests (see "CSRF in tests - ON by default" above):
+  the old autouse carve-out was removed, so a green local run does exercise `verify_csrf`.
 - **SCHEMA-before-migrations can brick boot.** `BaseStore.init()` runs `SCHEMA` before
   `MIGRATIONS`/`_post_init`, so a `CREATE INDEX` in `SCHEMA` on a migration-added column bricks boot
   on an *existing* DB while every fresh-DB test still passes. `scripts/check_schema_migrations.py`

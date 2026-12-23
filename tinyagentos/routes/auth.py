@@ -29,6 +29,7 @@ from fastapi.responses import (
 
 from tinyagentos import console_secret
 from tinyagentos.agent_avatars import LOCK_AVATAR_DIR, _avatar_slug
+from tinyagentos.lock_decisions import attach_pending_decisions
 from tinyagentos.atomic_io import atomic_write_text
 from tinyagentos.auth import (
     PIN_MAX_LEN,
@@ -9561,7 +9562,9 @@ def _demo_refresh_in_ms(next_change_candidates: list[int]) -> int | None:
     return max(1000, min(15000, min(next_change_candidates) + 150))
 
 
-async def assemble_lock_agents(request: Request, owner_id: str | None = None) -> list[dict]:
+async def assemble_lock_agents(
+    request: Request, owner_id: str | None = None, extra: list[dict] | None = None
+) -> list[dict]:
     """Shared async assembler for lock-screen agent islands.
 
     Returns the base agent list (configured + demo + device-live, with pending
@@ -9640,51 +9643,10 @@ async def assemble_lock_agents(request: Request, owner_id: str | None = None) ->
         for entry in _device_live():
             agents.append(_device_island(entry))
 
-    pending: list[dict] = []
-    try:
-        store = request.app.state.decision_store
-        if owner_id is not None:
-            auth_mgr = request.app.state.auth
-            owner_user = auth_mgr.get_user_by_id(owner_id)
-            is_admin = bool(owner_user and owner_user.get("is_admin"))
-            if is_admin:
-                owned = await store.list(status="pending", user_id=owner_id, limit=20)
-                unowned = await store.list(status="pending", user_id="", limit=20)
-                seen = {d.get("id") for d in owned}
-                pending = owned + [d for d in unowned if d.get("id") not in seen]
-            else:
-                pending = await store.list(status="pending", user_id=owner_id, limit=20)
-        else:
-            pending = await store.list(status="pending", limit=20)
-    except Exception:  # noqa: BLE001
-        pending = []
+    # Already owner-filtered agents the caller lists too (the paired device).
+    agents.extend(extra or [])
 
-    by_agent: dict[str, dict] = {}
-    for d in reversed(pending):
-        agent_key = str(d.get("from_agent") or "").strip().lower()
-        if agent_key and agent_key not in by_agent:
-            by_agent[agent_key] = d
-
-    def _attach(agent: dict) -> None:
-        d = by_agent.get(agent["name"].strip().lower())
-        if not d:
-            return
-        options = d.get("options") or []
-        labels = [
-            str(o.get("label") or o.get("value") or "")
-            for o in options
-            if isinstance(o, dict)
-        ]
-        agent["attention"] = True
-        agent["decision"] = {
-            "id": str(d.get("id") or ""),
-            "question": str(d.get("question") or ""),
-            "priority": str(d.get("priority") or "normal"),
-            "options": [lbl for lbl in labels if lbl][:4],
-        }
-
-    for agent in agents:
-        _attach(agent)
+    await attach_pending_decisions(request, agents, owner_id)
 
     if demo and not any(a.get("attention") for a in agents):
         want = _demo_value("TAOS_LOCK_DEMO_DECISION_AGENT", request).lower()
@@ -13921,12 +13883,30 @@ async def delete_user(username: str, request: Request):
         return err
     auth_mgr = request.app.state.auth
     token = request.cookies.get("taos_session", "")
-    # Get user_agent from request headers for session validation
-    user_agent = request.headers.get("user-agent", "")
-    caller = auth_mgr.session_user(token, user_agent=user_agent)
-    caller_username = caller["username"] if caller else ""
+    from tinyagentos.request_sweep import end_replaced_card  # imports the routes
+
+    # One deletion at a time: what is checked has to hold until the account is
+    # gone, and the clean up in between waits on the database. (No await between
+    # looking for the lock and setting it.)
+    lock = getattr(request.app.state, "user_delete_lock", None)
+    if lock is None:
+        lock = request.app.state.user_delete_lock = asyncio.Lock()
     try:
-        auth_mgr.delete_user(username, caller_username)
+        async with lock:
+            caller = auth_mgr.session_user(
+                token, user_agent=request.headers.get("user-agent", ""))
+            caller_username = caller["username"] if caller else ""
+            record = auth_mgr.check_delete_user(username, caller_username)
+            # First: if this fails the account is still there to delete again.
+            collectors = request.app.state.coding_live_store
+            for card in await collectors.remove_user(record["id"]):
+                await end_replaced_card(request.app.state, card)
+            auth_mgr.delete_user(username, caller_username)
+            try:  # again: a collector made while the cards were being ended
+                for card in await collectors.remove_user(record["id"]):
+                    await end_replaced_card(request.app.state, card)
+            except Exception:  # the account is gone, and with it what it may send
+                logger.warning("could not clear a removed account's collectors", exc_info=True)
     except ValueError as exc:
         return JSONResponse({"error": str(exc)}, status_code=400)
     return JSONResponse({"ok": True})

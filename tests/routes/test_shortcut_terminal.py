@@ -431,4 +431,8 @@ class TestTerminalDisconnectClosesPty:
             finally:
                 test_client.cookies.clear()
 
+        # The handler cleans up on the server's side after the disconnect, so give it time.
+        deadline = time.monotonic() + 10
+        while not fake_pty.closed and time.monotonic() < deadline:
+            time.sleep(0.02)
         assert fake_pty.closed, "PTY handle was not closed after client disconnect"

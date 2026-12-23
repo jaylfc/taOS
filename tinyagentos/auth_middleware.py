@@ -31,6 +31,8 @@ from tinyagentos.device_scopes import (
     FILES_UPLOAD,
     LIBRARY_INGEST,
     PUSH_REGISTER,
+    SESSIONS_READ,
+    TASKS_READ,
     VOICE_STT,
     VOICE_TTS,
     effective_scopes,
@@ -435,6 +437,10 @@ _DEVICE_BEARER_PATHS = (
     # P0 S3: device events SSE (agents read). Device-bearer only; the route names
     # its own scope via device_scope(), this entry is what lets the Bearer past.
     ("GET", re.compile(r"^/api/device/v1/events$"), AGENTS_READ),
+    # Coding sessions live list. Off until the owner grants sessions:read.
+    ("GET", re.compile(r"^/api/device/v1/coding-sessions$"), SESSIONS_READ),
+    # Read-only task list. Off until the owner grants tasks:read.
+    ("GET", re.compile(r"^/api/device/v1/tasks$"), TASKS_READ),
     # S2b/S3: device avatar (agents read). Device-bearer only; the route names
     # its own scope via device_scope(), this entry lets the Bearer past.
     ("GET", re.compile(r"^/api/device/v1/agents/[^/]+/avatar$"), AGENTS_READ),
@@ -456,6 +462,9 @@ _DEVICE_EXEMPT_SCOPED_PATHS = (
 def _is_device_bearer_path(method: str, path: str) -> bool:
     """True only for the exact device-bearer self-service routes. Strict
     method + anchored-regex match; everything else stays session-only."""
+    # A device removing itself needs no scope, so it is not in the scope table.
+    if method == "DELETE" and path == "/api/device/v1/self":
+        return True
     return any(m == method and rx.match(path) for m, rx, _scope in _DEVICE_BEARER_PATHS)
 
 
@@ -723,6 +732,11 @@ EXEMPT_PREFIXES = (
 _AUTH_REQUEST_BASE = "/api/agents/auth-requests"
 _AUTH_REQUEST_PREFIX = "/api/agents/auth-requests/"
 
+# Device pairing (docs/device-api-v1.md): a new device has no credential yet.
+# It creates a request and polls it; the opaque request id is the capability.
+# The approval is a Decision, which needs a signed-in admin.
+_DEVICE_PAIR_BASE = "/api/devices/pair-requests"
+
 # Cluster pairing: announce and claim are unauthenticated (the pairing code is
 # the proof of possession).  Pending and confirm require an admin session and
 # are NOT exempt.  Worker register and heartbeat are session-exempt because the
@@ -963,6 +977,14 @@ def _drop_session_cookie(request: Request) -> None:
         request.__dict__.pop(cached, None)
 
 
+def _pair_call_with_sign_in(request: Request, path: str) -> bool:
+    """A pair call that carries a credential goes through the gate like any
+    other; only a device with none takes the exemption."""
+    return path.startswith(_DEVICE_PAIR_BASE) and (
+        "authorization" in request.headers or "taos_session" in request.cookies
+    )
+
+
 def _is_exempt(method: str, path: str) -> bool:
     """Return True if this request should bypass the auth gate.
 
@@ -989,6 +1011,10 @@ def _is_exempt(method: str, path: str) -> bool:
     """
     if path in EXEMPT_PATHS or any(path.startswith(p) for p in EXEMPT_PREFIXES):
         return True
+    # Coding sessions collector: the route checks the collector credential
+    # itself. That credential passes no other gate.
+    if method == "POST" and path == "/api/coding-sessions/collector/sync":
+        return True
     # POST /api/agents/auth-requests (exact) — external agent creates a request.
     if method == "POST" and path == _AUTH_REQUEST_BASE:
         return True
@@ -996,6 +1022,26 @@ def _is_exempt(method: str, path: str) -> bool:
     # single path segment after the prefix (no further slashes → not a subaction).
     if method == "GET" and path.startswith(_AUTH_REQUEST_PREFIX):
         tail = path[len(_AUTH_REQUEST_PREFIX):]
+        if tail and "/" not in tail:
+            return True
+    # A collector asking to be allowed; the poll checks the request's own secret.
+    if method == "POST" and path == "/api/coding-sessions/collector/requests":
+        return True
+    # A paired worker about its own containers; signed, checked by the route.
+    if method == "POST" and path in ("/api/cluster/coding-collector/containers",
+                                     "/api/cluster/coding-collector/credential"):
+        return True
+    if method == "GET" and re.fullmatch(r"/api/coding-sessions/collector/requests/[0-9a-f]{32}", path):
+        return True
+    if method == "POST" and path == _DEVICE_PAIR_BASE:
+        return True
+    if method == "GET" and path.startswith(_DEVICE_PAIR_BASE + "/"):
+        tail = path[len(_DEVICE_PAIR_BASE) + 1:]
+        if tail and "/" not in tail and tail != "active":  # the owner's route
+            return True
+    # The scan step: the device secret and the scan secret are the proof.
+    if method == "POST" and path.startswith(_DEVICE_PAIR_BASE + "/") and path.endswith("/scan"):
+        tail = path[len(_DEVICE_PAIR_BASE) + 1:-len("/scan")]
         if tail and "/" not in tail:
             return True
     # Cluster pairing — announce and claim are unauthenticated.
@@ -1157,7 +1203,7 @@ class AuthMiddleware(BaseHTTPMiddleware):
         # present we preserve the caller's identity so route handlers can serve
         # a reduced view to unauthenticated callers and the full view to
         # authenticated admins (e.g. GET /api/cluster/workers).
-        if _is_exempt(request.method, path):
+        if _is_exempt(request.method, path) and not _pair_call_with_sign_in(request, path):
             token = request.cookies.get("taos_session")
             if token:
                 user_agent = request.headers.get("user-agent", "")

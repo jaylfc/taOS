@@ -1033,22 +1033,14 @@ async def deploy_agent_endpoint(request: Request, body: DeployAgentRequest):
             # archive/restore or redeploy of the same name can reuse it.
             release_agent_slug(unique_slug)
 
-        # Write to user persona library if requested.
-        if body.save_to_library:
-            store = getattr(request.app.state, "user_personas", None)
-            if store is not None:
-                store.create(
-                    name=body.save_to_library.get("name") or body.name,
-                    description=body.save_to_library.get("description"),
-                    soul_md=body.soul_md,
-                    agent_md=body.agent_md,
-                )
+        agent_deploy.save_persona_to_library(request, body)
 
         # Record deploy task
         deploy_tasks = request.app.state.deploy_tasks
         deploy_tasks[body.name] = {"status": "deploying", "name": body.name}
 
         from tinyagentos.deployer import DeployRequest, deploy_agent
+        from tinyagentos.kilo_agent.owner_identity import owner_of_agent
         llm_proxy = getattr(request.app.state, "llm_proxy", None)
         secrets_store = getattr(request.app.state, "secrets", None)
         grants_store_for_revoke = grants_store_for_deploy
@@ -1157,6 +1149,7 @@ async def deploy_agent_endpoint(request: Request, body: DeployAgentRequest):
                     memory_mode=body.memory_mode,
                     agent_token=agent_jwt,
                     registry_canonical_id=canonical_id,
+                    git_owner=await owner_of_agent(request.app.state, canonical_id),
                 ))
                 agent = find_agent(config, body.name)
                 if result.get("success"):
