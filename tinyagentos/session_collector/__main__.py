@@ -12,6 +12,7 @@ from tinyagentos.session_collector.address import controller_address
 from tinyagentos.session_collector.credential import read_credential
 from tinyagentos.session_collector.pinning import pinned_context, shows_pin
 from tinyagentos.session_collector.run import Collector
+from tinyagentos.session_collector.text import TextAnswers
 
 _LOOK_EVERY = 2.0  # seconds
 
@@ -28,6 +29,9 @@ def main(argv: list[str] | None = None) -> None:
     parser.add_argument("--tuiui", default="tuiui", help="the tuiui executable")
     parser.add_argument("--allow-http", action="store_true",
                         help="plain http, to a controller on this machine only")
+    parser.add_argument("--session-text", action="store_true",
+                        help="let your devices read what was typed and written in your sessions; "
+                             "without it only the list is sent")
     args = parser.parse_args(argv)
     logging.basicConfig(level=logging.INFO, format="%(levelname)s %(message)s")
     logging.getLogger("httpx").setLevel(logging.WARNING)
@@ -84,6 +88,7 @@ async def _run(args) -> None:
     collector = Collector(clients[0], tuiui=args.tuiui, instances=instances,
                           address=address, accepts=accepts if context else None)
     run = asyncio.ensure_future(collector.run())
+    text = asyncio.ensure_future(TextAnswers(collector).run()) if args.session_text else None
     try:
         while not run.done():
             await asyncio.wait({run}, timeout=_LOOK_EVERY)
@@ -108,8 +113,10 @@ async def _run(args) -> None:
                     "%s; still using the credential read before", exc)
         run.result()
     finally:
-        run.cancel()
-        await asyncio.gather(run, return_exceptions=True)
+        tasks = [run, text] if text else [run]
+        for task in tasks:
+            task.cancel()
+        await asyncio.gather(*tasks, return_exceptions=True)
         for client in clients:
             await client.aclose()
 

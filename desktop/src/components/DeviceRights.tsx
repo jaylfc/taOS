@@ -14,8 +14,30 @@ const LABELS: Record<string, string> = {
   "agents:read": "See your agents",
   "decisions:answer": "Answer questions",
   "sessions:read": "See your coding sessions",
+  "sessions:content": "Read what is written in your coding sessions",
   "tasks:read": "See your tasks",
 };
+
+/** What a person should know before switching a right on. */
+const WARNINGS: Record<string, string> = {
+  "sessions:content": "Shows what you and your agents wrote. That can include passwords.",
+};
+
+function RightName({ right }: { right: string }) {
+  return (
+    <span className="text-xs text-shell-text">
+      {LABELS[right] ?? right}
+      {WARNINGS[right] && (
+        <span id={warningId(right)} className="block text-shell-text-secondary">
+          {WARNINGS[right]}
+        </span>
+      )}
+    </span>
+  );
+}
+
+const warningId = (right: string) => `device-right-warning-${right.replace(":", "-")}`;
+const describedBy = (right: string) => (WARNINGS[right] ? warningId(right) : undefined);
 
 interface Right {
   right: string;
@@ -104,12 +126,13 @@ export function DeviceRights({ deviceId }: { deviceId: string }) {
       <ul className="space-y-1">
         {(rights ?? []).map(({ right, on }) => (
           <li key={right} className="flex items-center justify-between gap-3 min-h-9">
-            <span className="text-xs text-shell-text">{LABELS[right] ?? right}</span>
+            <RightName right={right} />
             <Switch
               checked={on}
               disabled={busy !== null}
               onCheckedChange={(value: boolean) => change(right, value)}
               aria-label={LABELS[right] ?? right}
+              aria-describedby={describedBy(right)}
             />
           </li>
         ))}
@@ -120,7 +143,7 @@ export function DeviceRights({ deviceId }: { deviceId: string }) {
 }
 
 /** Rights a person may add while approving a pairing request. */
-const ASKABLE = ["sessions:read", "tasks:read"];
+const ASKABLE = ["sessions:read", "sessions:content", "tasks:read"];
 
 export function PairingRights({
   chosen,
@@ -141,7 +164,7 @@ export function PairingRights({
       <ul className="space-y-1">
         {ASKABLE.map((right) => (
           <li key={right} className="flex items-center justify-between gap-3 min-h-9">
-            <span className="text-xs text-shell-text">{LABELS[right]}</span>
+            <RightName right={right} />
             <Switch
               checked={chosen.includes(right)}
               disabled={disabled}
@@ -149,6 +172,7 @@ export function PairingRights({
                 onChange(on ? [...chosen, right] : chosen.filter((r) => r !== right))
               }
               aria-label={LABELS[right]}
+              aria-describedby={describedBy(right)}
             />
           </li>
         ))}

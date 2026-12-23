@@ -1617,7 +1617,9 @@ covers:
 ## Coding sessions live list (collector credential)
 
 `POST /api/coding-sessions/collector/sync` is exempt from the session gate and
-checks its own `taoscol_` bearer, which works on no other route. Owner and
+checks its own `taoscol_` bearer. It works only there and on
+`/api/coding-sessions/collector/pages/next` and `.../answer` (session text for
+the owner's own devices). Owner and
 machine come from the credential. The credential routes under
 `/api/coding-sessions/collector/credentials` need a session cookie: the host
 token, agent tokens and device tokens are refused. Agents have no access to the

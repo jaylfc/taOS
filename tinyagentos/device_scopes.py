@@ -21,12 +21,13 @@ FILES_UPLOAD = "files:upload"
 PUSH_REGISTER = "push:register"
 # In no default set: the owner switches it on per device.
 SESSIONS_READ = "sessions:read"
+SESSIONS_CONTENT = "sessions:content"  # what was typed and written in them
 TASKS_READ = "tasks:read"
 
 ALL_SCOPES = frozenset({
     AGENTS_READ, DECISIONS_ANSWER, CHAT_SEND, AGENTS_CONTROL,
     VOICE_STT, VOICE_TTS, LIBRARY_INGEST, FILES_UPLOAD, PUSH_REGISTER,
-    SESSIONS_READ,
+    SESSIONS_READ, SESSIONS_CONTENT,
     TASKS_READ,
 })
 

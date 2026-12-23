@@ -15,6 +15,7 @@ from tinyagentos.device_scopes import (
     AGENTS_READ,
     DECISIONS_ANSWER,
     EMBEDDED_NEVER,
+    SESSIONS_CONTENT,
     SESSIONS_READ,
     TASKS_READ,
     effective_scopes,
@@ -22,9 +23,9 @@ from tinyagentos.device_scopes import (
 
 router = APIRouter()
 
-RIGHTS = (AGENTS_READ, DECISIONS_ANSWER, SESSIONS_READ, TASKS_READ)
+RIGHTS = (AGENTS_READ, DECISIONS_ANSWER, SESSIONS_READ, SESSIONS_CONTENT, TASKS_READ)
 # What the person may add on the pairing card itself. The rest is the default.
-PAIRING_EXTRAS = frozenset({SESSIONS_READ, TASKS_READ})
+PAIRING_EXTRAS = frozenset({SESSIONS_READ, SESSIONS_CONTENT, TASKS_READ})
 
 
 async def pairing_extras(request: Request, decision: dict) -> frozenset[str]:
