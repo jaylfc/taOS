@@ -45,6 +45,24 @@ def test_a_short_temp_folder_is_used_as_it_is(monkeypatch):
         shutil.rmtree(base)
 
 
+def test_a_temp_folder_shorter_than_tmp_is_tried_before_the_prefix_is_refused(monkeypatch):
+    """A prefix that only fits in the normal temp folder must not be refused."""
+    from _short_socket_dir import short_socket_dir
+
+    asked = []
+
+    def fake_mkdtemp(prefix, dir):
+        asked.append(dir)
+        return f"{dir}/{prefix}12345678"
+
+    # /t cannot be made without root, so only the choice of folder is checked:
+    # /t/ + 55 + 8 = 66 bytes fits with the 40 bytes of room, /tmp/ + 55 + 8 = 68 does not.
+    monkeypatch.setattr(tempfile, "tempdir", "/t")
+    monkeypatch.setattr(tempfile, "mkdtemp", fake_mkdtemp)
+    assert str(short_socket_dir("p" * 55)) == "/t/" + "p" * 55 + "12345678"
+    assert asked == ["/t"]
+
+
 def test_the_limit_is_counted_in_bytes(monkeypatch):
     """A folder that is short in characters but long in bytes must not be used."""
     from _short_socket_dir import short_socket_dir

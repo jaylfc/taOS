@@ -17,21 +17,18 @@ def short_socket_dir(prefix: str) -> Path:
 
     It is made in the normal temp folder when the path leaves room for a
     socket name, and under /tmp when TMPDIR is too long for that. The caller
-    removes it. When even /tmp cannot hold the prefix plus a socket name, it
-    raises instead of returning a folder that is too long again.
+    removes it. When neither can hold the prefix plus a socket name, it raises
+    instead of returning a folder that is too long again.
     """
-    # Checked before any folder is made: a very long prefix would make mkdtemp
+    # Measured before any folder is made: a very long prefix would make mkdtemp
     # itself fail with an OSError that does not name the cause.
-    shortest = len(os.fsencode(f"/tmp/{prefix}")) + _RANDOM_TAIL
-    if shortest + _NAME_ROOM > _SUN_PATH_MAX:
-        raise ValueError(
-            f"prefix {prefix!r} is too long for a unix-socket folder even "
-            f"under /tmp (path {shortest} bytes, a socket name "
-            f"needs {_NAME_ROOM} more, limit {_SUN_PATH_MAX}); make the "
-            f"prefix short enough"
-        )
-    path = tempfile.mkdtemp(prefix=prefix)
-    if len(os.fsencode(path)) + _NAME_ROOM > _SUN_PATH_MAX:
-        os.rmdir(path)
-        path = tempfile.mkdtemp(prefix=prefix, dir="/tmp")
-    return Path(path)
+    for parent in (tempfile.gettempdir(), "/tmp"):
+        size = len(os.fsencode(os.path.join(parent, prefix))) + _RANDOM_TAIL
+        if size + _NAME_ROOM <= _SUN_PATH_MAX:
+            return Path(tempfile.mkdtemp(prefix=prefix, dir=parent))
+    raise ValueError(
+        f"prefix {prefix!r} is too long for a unix-socket folder even "
+        f"under /tmp (path {size} bytes, a socket name "
+        f"needs {_NAME_ROOM} more, limit {_SUN_PATH_MAX}); make the "
+        f"prefix short enough"
+    )
