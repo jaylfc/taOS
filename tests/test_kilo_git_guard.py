@@ -8,8 +8,8 @@ import pytest
 
 from tinyagentos.kilo_agent.git_guard import hook_files
 
-GOOD = {"GIT_AUTHOR_NAME": "jaylfc", "GIT_AUTHOR_EMAIL": "jaylfc25@gmail.com",
-        "GIT_COMMITTER_NAME": "jaylfc", "GIT_COMMITTER_EMAIL": "jaylfc25@gmail.com"}
+GOOD = {"GIT_AUTHOR_NAME": "Sam Owner", "GIT_AUTHOR_EMAIL": "sam@example.com",
+        "GIT_COMMITTER_NAME": "Sam Owner", "GIT_COMMITTER_EMAIL": "sam@example.com"}
 
 
 def _git(cwd, *args, env=None, check=True):
