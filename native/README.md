@@ -436,8 +436,10 @@ Every first-party app draws from the same parts, so a fix here reaches all of th
   The consent card's Allow and Deny take the same room from whatever stands right above them,
   scope tick boxes included. In Settings a drop down's list stays inside the window, and on a
   phone it is as tall as its rows, up to what the window has room for.
-  In a compact window a scroll bar takes no finger: it is drawn as before and the list still flicks, but a
-  tap at a row's end is the row's. Bind it where the bar or the `ScrollView` is declared, as
+  In a compact window a scroll bar takes no finger: the list still flicks, and a tap at a row's end is the
+  row's. It does not look the same: the Basic style draws a bar that is not interactive with a 2 px handle instead
+  of 6 px while it shows (a bar with its own `contentItem` keeps its width), and a mouse cannot drag it. This
+  goes by width, so a narrow desktop window has it too. Bind it where the bar or the `ScrollView` is declared, as
   `interactive: <compact> ? false : undefined` (`undefined` keeps the style's own behaviour; a plain `true`
   would stop a `ScrollView` standing its bars down for a touch on a wide window).
   A full screen `Inspector` takes every press, so nothing under it can be tapped. Test a control with a real press just
