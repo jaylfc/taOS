@@ -7,6 +7,7 @@ from pathlib import Path
 DOWNLOADS = "https://github.com/jaylfc/taOS/releases/download"
 ROLLING = f"{DOWNLOADS}/native-latest"
 VERSIONED = ("shell", "apps", "qt")   # /opt/taos/<name>, switched together
+PACKAGE = "taos-desktop-session"      # the one part that is dpkg's
 
 
 class UpdateError(Exception):

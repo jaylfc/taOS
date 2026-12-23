@@ -110,3 +110,48 @@ def test_copies_of_what_cannot_be_linked_are_paced(cfg, server):
     written = []
     apply.install(cfg, A, hooks(pace=written.append))
     assert written.count(100_000) == 2, "copied once when adopted and once when carried over"
+
+
+# ---- the folder may be a user's: what was checked may not be what gets linked
+def racing(monkeypatch, name, change):
+    """`change(source)` runs just before the first link of a file called `name`: after the check, before the link."""
+    real, done = os.link, []
+
+    def link(source, dest, **kwargs):
+        if Path(source).name == name and not done:
+            done.append(source)
+            change(Path(source))
+        real(source, dest, **kwargs)
+
+    monkeypatch.setattr(os, "link", link)
+    return done
+
+
+def loosened(path):
+    path.chmod(0o666)
+
+
+def swapped(path):
+    other = path.with_name("swap")
+    other.write_bytes(b"not what was checked")
+    other.chmod(0o666)
+    os.replace(other, path)
+
+
+def linked_elsewhere(path):
+    path.unlink()
+    os.symlink("/etc/hostname", path)
+
+
+@pytest.mark.parametrize("name,change", [("taos-overview-desktop", loosened),      # carried, then adopted
+                                         ("taos-dock", loosened),                 # unchanged in the release
+                                         ("taos-dock", swapped)])
+def test_a_file_changed_between_the_check_and_the_link_is_not_shared(cfg, server, monkeypatch, name, change):
+    hand_install(cfg.root)
+    server.publish(A, 10, "new")
+    done = racing(monkeypatch, name, change)
+    apply.install(cfg, A, HEALTHY)
+    assert done, "the race was not reached"
+    assert_versions_are_clean(cfg)
+    if name == "taos-dock":
+        assert view(cfg.root)["opt/taos/shell/bin/taos-dock"] == b"dock unchanged"

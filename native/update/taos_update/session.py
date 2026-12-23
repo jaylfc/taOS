@@ -10,10 +10,9 @@ import stat
 import subprocess
 from pathlib import Path
 
-from . import components, files
-from .config import Config, UpdateError
+from . import components, files, repair
+from .config import PACKAGE, Config, UpdateError
 
-PACKAGE = "taos-desktop-session"
 # never remove, never pull in what is only recommended, wait for another apt instead of failing at once
 APT_FLAGS = ["-y", "--no-remove", "--no-install-recommends", "-o", "DPkg::Lock::Timeout=120"]
 SIGN_IN = "opt/taos/kwin/bin/taos-kwin-session"   # says "a sign-in started the desktop" (the boot guard waits for it)
@@ -27,7 +26,9 @@ def _run(command: list, what: str) -> str:
     except (OSError, subprocess.TimeoutExpired) as exc:
         raise UpdateError(f"{what} did not finish.") from exc
     if done.returncode != 0:
-        raise UpdateError(f"{what} failed: {(done.stderr.strip().splitlines() or ['no message'])[-1][:200]}")
+        failed = UpdateError(f"{what} failed: {(done.stderr.strip().splitlines() or ['no message'])[-1][:200]}")
+        failed.output = done.stdout
+        raise failed
     return done.stdout
 
 
@@ -201,9 +202,20 @@ class Install:
     def save(self, undo: Path) -> None:
         save_tree(self.cfg, undo, self.deb, {"opt/taos/kwin/shell.env.shipped"})
 
+    def _was_set_up(self, output: str) -> bool:
+        """apt also fails when some OTHER package on the machine will not configure. Ours counts as installed only
+        when this very run set it up and dpkg says so."""
+        version = _run(["dpkg-deb", "-f", str(self.deb), "Version"], "Reading the session package").strip()
+        return f"Setting up {PACKAGE} ({version})" in output and repair.show(self.cfg, PACKAGE)[0] == "installed"
+
     def apply(self, undo: Path) -> None:
-        _run([self.apt, "install", *APT_FLAGS, "--reinstall", "-o", "Dpkg::Options::=--force-confold",
-              "-o", "Dpkg::Options::=--force-confdef", str(self.deb)], "Installing the session package")
+        try:
+            _run([self.apt, "install", *APT_FLAGS, "--reinstall", "-o", "Dpkg::Options::=--force-confold",
+                  "-o", "Dpkg::Options::=--force-confdef", str(self.deb)], "Installing the session package")
+        except UpdateError as exc:
+            if not self._was_set_up(getattr(exc, "output", "")):
+                raise
+            print(f"apt failed over something else, the session package is set up: {exc}", flush=True)
         shell_env = self.cfg.opt / "kwin/shell.env"
         kept = undo / "session/opt/taos/kwin/shell.env"
         if shell_env.is_file():

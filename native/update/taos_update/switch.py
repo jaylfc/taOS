@@ -6,7 +6,7 @@ import shutil
 import time
 from pathlib import Path
 
-from . import files, layout, session, status
+from . import files, layout, repair, session, status
 from .config import Config, UpdateError
 
 
@@ -143,11 +143,13 @@ def rollback(cfg: Config, journal: dict, result: str, hooks) -> None:
     """Every step is tried, whatever the others did. The journal stays until all of them are done, so the next start
     or the next try does the rest."""
     undo = cfg.state_dir / "undo" / journal["txn"]
-    failed = []
+    failed, broken = [], []
 
     def step(what: str, action, *args) -> None:
         try:
             action(*args)
+        except repair.PackageBroken as exc:   # trying again cannot help: finish, then say so
+            broken.append(str(exc))
         except Exception as exc:        # a full disk, dpkg timing out: none of them may stop the others
             failed.append(f"{what}: {getattr(exc, 'strerror', None) or exc}")
 
@@ -157,8 +159,9 @@ def rollback(cfg: Config, journal: dict, result: str, hooks) -> None:
         step(rel, _put, cfg, rel, undo / "files" / rel if existed else None)
     if journal["session"]:
         step("the package install", hooks.repair)   # dpkg --configure -a when the package step was cut off
+        before = len(failed)
         step("the session files", session.restore_tree, cfg, undo)
-        if not failed:
+        if len(failed) == before:
             step("the sign-in trial", session.disarm, cfg, journal["txn"])
     step("the folders", unadopt_first, cfg)
     if failed:
@@ -167,6 +170,9 @@ def rollback(cfg: Config, journal: dict, result: str, hooks) -> None:
     _record(cfg, journal, result)
     journal_path(cfg).unlink()
     files.fsync_dir(cfg.state_dir)
+    if broken:
+        status.add_history(cfg, broken[0], None, None)
+        raise UpdateError(broken[0])
 
 
 def unadopt_first(cfg: Config) -> None:

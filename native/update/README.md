@@ -22,7 +22,7 @@ is never offered or installed. There is no unsigned install.
 | `layout.py`, `unpack.py` | version folders, adoption, local pieces; the safe unpacker |
 | `temperature.py` | pacing against the drive's own warning temperature |
 | `restart.py`, `prove.py` | restart only the shell pieces and check them; try local pieces and the login screen first |
-| `session.py`, `components.py` | the session package (dpkg's `/opt/taos/kwin`) and the component list |
+| `session.py`, `repair.py`, `components.py` | the session package (dpkg's `/opt/taos/kwin`) and the component list |
 | `caller.py`, `cli.py`, `polkit/`, `systemd/` | who may call, the verbs, the recovery unit |
 
 ## What is restarted
@@ -73,6 +73,11 @@ platform (ukui-polkit otherwise asks for X11). A first install refuses when it c
 or cannot find the running desktop. `first-install.sh` refreshes the package lists before it installs.
 
 ## Way back and limits
+
+A cut-off package step is finished with `dpkg --configure` of `taos-desktop-session` (and what it was waiting for)
+only, keeping changed config files and asking nothing; another broken package on the machine blocks nothing. If the
+session package itself cannot be configured, everything else is put back, the run fails and the history says so; the
+next update installs it anew.
 
 Going back after a failure puts `current` back first, leaves alone what already matches, and tries every other step
 even when one fails (full disk, `dpkg` timing out). The journal stays until all are done; `recover` at the next start,
