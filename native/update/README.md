@@ -50,7 +50,7 @@ only pieces that are new since that list, so one they removed stays removed.
 ## Before the switch
 
 The login screen (`/opt/taos/greeter`) is not part of a version but loads `/opt/taos/qt`. Its `--demo` is run
-offscreen against the new Qt, as `nobody`, for 5 seconds; if it ends or logs a Qt error nothing is changed.
+offscreen against the new Qt, as `nobody` in a folder only `nobody` can write, for 5 seconds; if it ends or logs a Qt error nothing is changed.
 
 ## Who may call
 
