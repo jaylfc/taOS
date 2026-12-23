@@ -7,7 +7,7 @@ distribution's own `kwin-wayland` package (GPL-2.0-or-later, a dependency, never
 | Directory | What it is |
 |---|---|
 | `session/` | `taos-kwin-session` (starts KWin, then the shell), its inner program, the defaults seeder, the display apply script, the monitor wake script, the login entry |
-| `bridge/` | the window bridge (`taos-kwin-bridge` daemon, `bridge.js` KWin script), the window rule (`window-fit.js`, see below) and the `swaymsg` stand-in for old callers. The screenshot verbs refuse a locked session with a clear "screen is locked" answer instead of calling Spectacle, which hangs on KWin's refused capture request |
+| `bridge/` | the window bridge (`taos-kwin-bridge` daemon, `bridge.js` KWin script), the window rule (`window-fit.js`, see below) and the `swaymsg` stand-in for old callers. The keys live in `bridge.js`: the table maps a key to a fixed taOS command (Meta+Space the launcher, Meta+Return the terminal, Meta+D the dock's keyboard, Meta+Shift+N the notifications' keyboard, Meta+L the lock, Meta+Shift+E the sign out); the daemon maps the command to its argv, so nothing from the script is ever run as text. The screenshot verbs refuse a locked session with a clear "screen is locked" answer instead of calling Spectacle, which hangs on KWin's refused capture request |
 | `profiles/desktop/` | KWin defaults (seeded into the person's config, missing keys only), the key table, the shell component list |
 | `decoration/` | the taOS title bar (plain QML for KWin's Aurorae loader) |
 | `lock/` | the taOS lock screen, in the path kscreenlocker reads (it borrows a Plasma shell package name), plus its Qt Quick Test (`lock/tests/`, registered as the `lockscreen-unlock-order` ctest) that pins the Plasma 6 unlock order |

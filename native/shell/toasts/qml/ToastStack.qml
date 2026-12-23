@@ -51,6 +51,21 @@ Item {
         }
     }
 
+    // The keyboard way (`taos-toasts focus`, its key, or an agent): the surface asks for the keyboard and the newest
+    // card takes it. Tab walks the cards, Enter activates, Escape leaves (and gives the keyboard back); when the
+    // focus leaves the surface for good, the manager gives the keyboard back too.
+    Connections {
+        target: Toasts
+        function onFocusRequested() {
+            // The newest card is the first row; give it the focus (Tab, Enter and Escape work from there).
+            if (list.count > 0) {
+                list.currentIndex = 0
+                if (list.currentItem)
+                    list.currentItem.forceActiveFocus()
+            }
+        }
+    }
+
     Rectangle {
         id: overflow
         objectName: "overflow"

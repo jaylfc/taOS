@@ -26,7 +26,8 @@ QHash<int, QByteArray> ToastModel::roleNames() const
     return {{KeyRole, "key"}, {SourceRole, "source"}, {AppRole, "app"}, {AppKeyRole, "appKey"}, {IconRole, "icon"},
             {SummaryRole, "summary"}, {BodyRole, "body"}, {LocationRole, "location"}, {UrgencyRole, "urgency"},
             {CriticalRole, "critical"}, {ActionsRole, "actions"}, {HasDefaultRole, "hasDefault"},
-            {InlineReplyRole, "inlineReply"}, {ReplyPlaceholderRole, "replyPlaceholder"}, {StackCountRole, "stackCount"}};
+            {InlineReplyRole, "inlineReply"}, {ReplyPlaceholderRole, "replyPlaceholder"}, {StackCountRole, "stackCount"},
+            {OpenReplyRole, "replyOpen"}};
 }
 
 int ToastModel::indexOf(const QString &key) const
@@ -67,6 +68,7 @@ QVariant ToastModel::data(const QModelIndex &index, int role) const
     case InlineReplyRole: return t.inlineReply;
     case ReplyPlaceholderRole: return t.replyPlaceholder;
     case StackCountRole: return m_stack.value(key, 1);
+    case OpenReplyRole: return m_held[i].openReply;
     }
     return {};
 }
@@ -146,25 +148,25 @@ int ToastModel::hiddenCount() const { return m_hidden; }
 void ToastModel::rebuild()
 {
     // Group per app; the newest toast of an app stands for the group; the newest groups are shown first.
-    // A toast with an open reply draft stands for its group instead, so a new toast of the same app cannot
-    // replace the one a person is typing into.
-    struct Group { QString app; QString head; qint64 newest = 0; int size = 0; bool drafted = false; };
+    // A toast whose reply field is open stands for its group instead, so a new toast of the same app cannot
+    // replace the one a person is typing into -- and a group with an open reply is always shown, never pushed
+    // into the overflow line by newer toasts of other apps.
+    struct Group { QString app; QString head; qint64 newest = 0; int size = 0; bool openReply = false; };
     QList<Group> groups;
     for (const Held &h : std::as_const(m_held)) {
         auto g = std::find_if(groups.begin(), groups.end(), [&](const Group &x) { return x.app == h.t.appKey; });
         if (g == groups.end()) {
-            groups.append({h.t.appKey, h.t.key, h.seq, 1, !h.draft.isEmpty()});
+            groups.append({h.t.appKey, h.t.key, h.seq, 1, h.openReply || !h.draft.isEmpty()});
             continue;
         }
         ++g->size;
-        if (!g->drafted) {
-            if (!h.draft.isEmpty()) {
-                g->head = h.t.key;
-                g->drafted = true;
-            } else if (h.seq > g->newest) {
-                g->newest = h.seq;
-                g->head = h.t.key;
-            }
+        if (h.seq > g->newest)
+            g->newest = h.seq; // always: the group's place in the order follows its newest toast
+        if (h.openReply || !h.draft.isEmpty()) {
+            g->openReply = true;
+            g->head = h.t.key; // the card with the open reply (or a typed draft) stands for the group
+        } else if (!g->openReply && h.seq == g->newest) {
+            g->head = h.t.key;
         }
     }
     std::sort(groups.begin(), groups.end(), [](const Group &a, const Group &b) { return a.newest > b.newest; });
@@ -172,13 +174,24 @@ void ToastModel::rebuild()
     QStringList rows;
     QHash<QString, int> stack;
     int hidden = 0;
-    for (int i = 0; i < groups.size(); ++i) {
-        if (i < max) {
-            rows << groups[i].head;
-            stack.insert(groups[i].head, groups[i].size);
-        } else {
-            hidden += groups[i].size;
+    // First the groups with an open reply (they must stay reachable), then the newest groups for the rest.
+    for (const Group &g : std::as_const(groups)) {
+        if (g.openReply && rows.size() < max) {
+            rows << g.head;
+            stack.insert(g.head, g.size);
         }
+    }
+    for (const Group &g : std::as_const(groups)) {
+        if (rows.size() >= max)
+            break;
+        if (rows.contains(g.head))
+            continue;
+        rows << g.head;
+        stack.insert(g.head, g.size);
+    }
+    for (const Group &g : std::as_const(groups)) {
+        if (!rows.contains(g.head))
+            hidden += g.size;
     }
 
     // Apply the change as removes, moves and inserts, so the view animates rows instead of rebuilding them.
@@ -307,14 +320,41 @@ void ToastModel::setDraft(const QString &key, const QString &text)
     rebuild();
 }
 
+bool ToastModel::replyOpen(const QString &key) const
+{
+    const int i = indexOf(key);
+    return i < 0 ? false : m_held[i].openReply;
+}
+
+bool ToastModel::anyReplyOpen() const
+{
+    for (const Held &h : std::as_const(m_held))
+        if (h.openReply)
+            return true;
+    return false;
+}
+
+void ToastModel::setReplyOpen(const QString &key, bool on)
+{
+    const int i = indexOf(key);
+    if (i < 0 || m_held[i].openReply == on)
+        return;
+    m_held[i].openReply = on;
+    // Whether the field is open keeps its card on screen (see rebuild), the same as a typed draft does.
+    rebuild();
+}
+
 void ToastModel::reply(const QString &key, const QString &text)
 {
     const int i = indexOf(key);
     if (i < 0 || !m_held[i].t.inlineReply || text.trimmed().isEmpty())
         return;
-    m_held[i].draft.clear(); // sent: the field closes empty
-    rebuild();
+    // The signal goes out first: a listener can still read the model as it was (the QML handler runs in the row).
+    // Clearing and rebuilding before the emit could take the row, and the handler with it, away mid-call.
     Q_EMIT replyRequested(key, text);
+    m_held[i].draft.clear(); // sent: the field closes empty
+    m_held[i].openReply = false;
+    rebuild();
 }
 
 void ToastModel::dismiss(const QString &key)

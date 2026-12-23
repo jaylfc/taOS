@@ -427,10 +427,14 @@ daemon (re)appears, so either can start first.
 Cards are 360 px wide at most and narrower on a narrow screen (on a phone-width screen of 360 they are 312), so
 the stack always fits with its margins. Each toast: the app's icon (a theme icon name or an image path; the app's initial when there is none), the app's name
 and where it runs, the title, the text (plain text always), up to three action buttons and, when the app takes one, an
-inline reply (Reply opens a field; Enter sends, Escape gives up). The surface asks the compositor for keyboard input
-(OnDemand) whenever it is mapped, so Tab reaches the toasts and their buttons; it takes the focus itself only while
-a reply field is open. The reply the person has typed is kept per toast, so a new toast of the same app cannot wipe
-it and the card being replied to stays on screen. A click opens the source (the `default` action). The pointer over a
+inline reply (Reply opens a field; Enter sends, Escape gives up and clears what was typed). The surface asks the
+compositor for the keyboard only when it holds it: a reply field is open, or the keyboard way has been asked for --
+`taos-toasts focus`, its key (Meta+Shift+N on KWin), or an agent running the command. The newest card then takes the
+focus (Tab walks the cards, Enter activates, Escape leaves), and leaving gives the keyboard back; while no reply is
+open and nobody asked, the surface asks for nothing, so it never competes with what is being typed into. The reply
+state (open, and what is typed in it) lives on the model per toast, so a new toast of the same app cannot wipe it or
+replace the card being answered, and a card with an open reply stays on screen even when more apps arrive than fit.
+A click opens the source (the `default` action). The pointer over a
 toast, or keyboard focus in it, stops its clock (at least 1.5 s are left once it moves away). A sideways swipe, the
 close button or Escape dismisses it. A critical toast is marked, always shows its close button and stays until it is
 handled; an app's own timeout (at least 1 s) wins over the person's, `0` means until handled. Toasts of one app stack
@@ -453,7 +457,8 @@ follows the file live, and Settings > Notifications writes it.
 
 Do Not Disturb and muting decide only what is drawn: the notification is already in `taos-notifyd`'s buffer, on
 its way to the Notifications history. `taos-toasts get [key] | set <key> <value> | mute <app> | unmute <app> |
-dnd [on|off] | apps` is the same thing from a terminal or an agent.
+dnd [on|off] | apps` is the same thing from a terminal or an agent. `taos-toasts focus` sends the keyboard way to a
+running surface (the key, an agent, or a script): it takes the keyboard for the cards and focuses the newest one.
 
 Tests: `test_toastsettings`, `test_toastmodel`, `test_toastqml` (the real QML), `test_toastmanager` (the surface
 manager), `test_toasts_e2e` (with a real taos-notifyd on a private bus), all offscreen in ctest; and

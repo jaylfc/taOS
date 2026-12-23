@@ -90,20 +90,19 @@ private Q_SLOTS:
         QTRY_VERIFY_WITH_TIMEOUT(view()->height() > one + 50, 3000);
     }
 
-    // Lead review of #4861 (2026-12-23), finding 3: a toast could not be reached with the keyboard. The surface
-    // asked the compositor for NO keyboard interactivity until a reply was open, so Tab never reached the cards.
-    // It now asks for OnDemand while the surface is mapped (the compositor may grant focus; the surface still
-    // takes the keyboard only for an open reply), so keyboard navigation works. Pinned here through the seam the
-    // layer-shell wiring reads, because the offscreen platform has no layer surface to query.
-    void the_surface_asks_for_the_keyboard_while_it_is_mapped()
+    // The surface asks the compositor for the keyboard only when it holds it: a reply field is open, or the keyboard
+    // way (`taos-toasts focus`) was asked for. A mapped surface with neither asks for nothing, so it never competes
+    // with what the person is typing into. Pinned here through the seam the layer-shell wiring reads, because the
+    // offscreen platform has no layer surface to query.
+    void the_surface_asks_for_the_keyboard_only_while_it_holds_it()
     {
-        QVERIFY(!m_model->rowCount());
         QCOMPARE(m_mgr->keyboardInteractivity(), LayerShellQt::Window::KeyboardInteractivityNone);
         m_model->add(mk(u"fd:9"_s, u"Mail"_s, u"Invoice"_s));
         QTRY_VERIFY_WITH_TIMEOUT(view()->isVisible(), 3000);
+        QCOMPARE(m_mgr->keyboardInteractivity(), LayerShellQt::Window::KeyboardInteractivityNone); // mapped, but no reply open
+        m_ctl->requestKeyboard(true); // a reply opened, or the keyboard way asked for it
         QCOMPARE(m_mgr->keyboardInteractivity(), LayerShellQt::Window::KeyboardInteractivityOnDemand);
-        m_model->remove(u"fd:9"_s);
-        QTRY_VERIFY_WITH_TIMEOUT(!view()->isVisible(), 3000);
+        m_ctl->requestKeyboard(false);
         QCOMPARE(m_mgr->keyboardInteractivity(), LayerShellQt::Window::KeyboardInteractivityNone);
     }
 };

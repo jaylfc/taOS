@@ -2,8 +2,9 @@
 #pragma once
 // The layer-shell surfaces of taos-toasts: one per screen the settings ask for (the primary one, or all), in the
 // overlay layer, anchored to the chosen corner, exactly as large as the stack (so nothing else is covered or takes
-// clicks) and unmapped while there is nothing to show. Keyboard: OnDemand, so a toast can be reached with the
-// keyboard (Tab into the surface); the surface itself never grabs focus -- it only asks for it while a reply is typed.
+// clicks) and unmapped while there is nothing to show. Keyboard: the surface asks the compositor for it only when it
+// needs it -- a reply field is open, or the keyboard way (`taos-toasts focus`) has been asked for -- and gives it
+// back when the person leaves; otherwise it asks for None, so it never competes with what is being typed into.
 #include <QHash>
 #include <QObject>
 
@@ -23,9 +24,9 @@ public:
     ~ToastManager() override;
     void start();
     QList<QQuickView *> views() const { return m_views.values(); }
-    /// What the surfaces ask of the compositor for keyboard input. OnDemand whenever a surface is mapped (toasts are
-    /// showing), so a toast can be reached with the keyboard; None while nothing is mapped, so an empty shell never
-    /// asks for anything. The surface never grabs focus -- it only asks for it while a reply is typed.
+    /// What the surfaces ask of the compositor for keyboard input: OnDemand only while the surface holds the keyboard
+    /// (a reply is open, or the keyboard way was asked for), else None. The surface never takes the keyboard on its
+    /// own; it asks for it, focuses the newest card, and gives it back when the person leaves.
     LayerShellQt::Window::KeyboardInteractivity keyboardInteractivity() const;
 
 private:

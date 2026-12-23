@@ -184,9 +184,9 @@ private Q_SLOTS:
         QVERIFY(m_settings->set(u"maxVisible"_s, 4));
     }
 
-    // Lead review of #4861 (2026-12-23), finding 4: a new toast from the same app replaced the one a person was
-    // typing a reply in, and the text was lost. The draft is kept per toast and the grouping keeps the replied-to
-    // toast on screen, so the open field (with its text) survives a new toast of the same app.
+    // A new toast from the same app must not replace the one a person is typing a reply in and lose the text: the
+    // open state lives on the model (not only the typed text), and the grouping keeps that card on screen with its
+    // field and its text.
     void a_new_toast_of_the_same_app_keeps_the_open_reply_and_its_text()
     {
         Toast a = mk(u"fd:9"_s, u"Chat"_s, u"Ana: lunch?"_s);
@@ -216,8 +216,8 @@ private Q_SLOTS:
         m_model->dismiss(u"fd:10"_s);
     }
 
-    // Lead review of #4861 (2026-12-23), finding 5: Dismiss and Send did not work through accessibility tools.
-    // Both buttons now expose the standard press action, which an assistive technology can trigger.
+    // Dismiss and Send work through accessibility tools: both buttons expose the standard press action, which an
+    // assistive technology can trigger.
     void dismiss_and_send_work_through_accessibility_tools()
     {
         Toast t = mk(u"fd:11"_s, u"Chat"_s, u"Ana: lunch?"_s);
@@ -271,6 +271,33 @@ private Q_SLOTS:
         cact->doAction(u"Press"_s);
         QTRY_COMPARE(gone.size(), 1);
         QCOMPARE(gone[0][1].toInt(), 2);
+    }
+
+    // The keyboard way (`taos-toasts focus`): the surface takes the keyboard and the newest card gets it, so Tab,
+    // Enter and Escape work from there. With no toast there is nothing to focus and the keyboard is not taken.
+    void the_focus_way_takes_the_keyboard_and_the_newest_card()
+    {
+        m_ctl->requestFocus(); // nothing to focus yet
+        QVERIFY(!m_ctl->keyboard());
+        m_model->add(mk(u"fd:12"_s, u"Mail"_s, u"first"_s));
+        m_model->add(mk(u"fd:13"_s, u"Chat"_s, u"second"_s)); // the newest
+        QTRY_COMPARE(find(u"toast"_s).size(), 2);
+        m_ctl->requestFocus();
+        QVERIFY(m_ctl->keyboard()); // the surface asked for the keyboard
+        QQuickItem *focused = nullptr;
+        {
+            std::function<void(QQuickItem *)> walk = [&](QQuickItem *i) {
+                if (i->property("activeFocus").toBool())
+                    focused = i;
+                for (QQuickItem *c : i->childItems())
+                    walk(c);
+            };
+            walk(m_view->rootObject());
+        }
+        QVERIFY2(focused, "a card holds the focus");
+        QCOMPARE(focused->property("key").toString(), u"fd:13"_s); // the newest card
+        m_model->dismiss(u"fd:12"_s);
+        m_model->dismiss(u"fd:13"_s);
     }
 };
 

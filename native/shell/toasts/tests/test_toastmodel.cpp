@@ -235,9 +235,8 @@ private Q_SLOTS:
         QCOMPARE(seen[0][1].toString(), u"Mail"_s);
     }
 
-    // Lead review of #4861 (2026-12-23), finding 4: a new toast from the same app replaced the toast a person
-    // was typing a reply in and the text was lost. The draft lives on the model, keyed by the toast, and the
-    // grouping keeps the replied-to toast as its app's head while the draft is there.
+    // A toast whose reply field is open keeps its card on screen, and its group keeps that card as the head, so a
+    // new toast of the same app cannot replace the one a person is typing into and the text is not lost.
     void a_draft_survives_a_new_toast_of_the_same_app()
     {
         Rig r(fresh(), &m_now);
@@ -256,6 +255,65 @@ private Q_SLOTS:
         // sending the draft clears it
         r.model.reply(u"fd:1"_s, r.model.draft(u"fd:1"_s));
         QCOMPARE(r.model.draft(u"fd:1"_s), QString());
+    }
+
+    // An app with its reply field open stays visible when more apps arrive than fit: its group is placed first and
+    // never pushed into the overflow line by newer toasts of other apps. Tested with maxVisible + 1 apps.
+    void an_open_reply_stays_visible_when_more_apps_arrive()
+    {
+        Rig r(fresh(), &m_now);
+        QVERIFY(r.settings.set(u"maxVisible"_s, 2));
+        Toast a = mk(u"fd:1"_s, u"Chat"_s, u"Ana: lunch?"_s);
+        a.inlineReply = true;
+        r.model.add(a);
+        r.model.setReplyOpen(u"fd:1"_s, true); // the field is open, nothing typed yet
+        // three more apps arrive, one more than fit on screen (maxVisible is 2)
+        r.model.add(mk(u"fd:2"_s, u"Mail"_s, u"m1"_s));
+        r.model.add(mk(u"fd:3"_s, u"Dl"_s, u"d1"_s));
+        r.model.add(mk(u"fd:4"_s, u"Cal"_s, u"c1"_s));
+        QVERIFY2(r.model.contains(u"fd:1"_s), "the card with the open reply is still on screen");
+        QVERIFY2(rowKey(r.model, 0) == u"fd:1"_s || rowKey(r.model, 1) == u"fd:1"_s,
+                 "the open-reply card is one of the shown rows, not in the overflow");
+        QCOMPARE(r.model.rowCount(), 2);
+    }
+
+    // A reply field that is open but still empty survives a new toast of the same app: the model keeps "reply is
+    // open" on the toast, not only the typed text, so the card is not replaced by the newer one.
+    void an_empty_open_reply_survives_a_new_toast_of_the_same_app()
+    {
+        Rig r(fresh(), &m_now);
+        Toast a = mk(u"fd:1"_s, u"Chat"_s, u"Ana: lunch?"_s);
+        a.inlineReply = true;
+        r.model.add(a);
+        r.model.setReplyOpen(u"fd:1"_s, true); // open, nothing typed
+        QCOMPARE(r.model.draft(u"fd:1"_s), QString()); // empty, as yet
+        Toast b = mk(u"fd:2"_s, u"Chat"_s, u"Ana: later?"_s);
+        b.inlineReply = true;
+        r.model.add(b);
+        QVERIFY2(r.model.replyOpen(u"fd:1"_s), "the open field is still open on its toast");
+        QCOMPARE(rowKey(r.model, 0), u"fd:1"_s); // that card still stands for the app
+    }
+
+    // reply() emits before it clears the draft, so a listener (the QML handler running in the row) can still read
+    // the model as it was. Clearing first could take the row and the handler away mid-call.
+    void reply_emits_before_it_clears_the_draft()
+    {
+        Rig r(fresh(), &m_now);
+        Toast a = mk(u"fd:1"_s, u"Chat"_s, u"Ana: lunch?"_s);
+        a.inlineReply = true;
+        r.model.add(a);
+        r.model.setDraft(u"fd:1"_s, u"1pm works"_s);
+        QString draftAtEmit = u"<unset>"_s;
+        bool sawRowAtEmit = false;
+        connect(&r.model, &ToastModel::replyRequested, &r.model,
+                [&](const QString &key, const QString &) {
+                    draftAtEmit = r.model.draft(key);
+                    sawRowAtEmit = r.model.contains(key);
+                });
+        r.model.reply(u"fd:1"_s, u"1pm works"_s);
+        QCOMPARE(draftAtEmit, u"1pm works"_s); // still there when the signal went out
+        QVERIFY(sawRowAtEmit);
+        QCOMPARE(r.model.draft(u"fd:1"_s), QString()); // cleared afterwards
     }
 };
 
