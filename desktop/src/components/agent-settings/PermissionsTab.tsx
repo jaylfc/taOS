@@ -17,11 +17,12 @@ const NETWORK_OPTIONS: Array<NonNullable<AgentPermissions["network"]>> = ["allow
 const YES_NO_OPTIONS: Array<NonNullable<AgentPermissions["clipboard"]>> = ["yes", "no"];
 
 /** The form holds the declared grants; a field the agent never declared is ""
- * (shown as "Not declared") and is not sent on save. */
+ * (shown as "Not declared") and is not sent on save. The allowlist is null
+ * until edited, so the stored entries are sent back exactly as recorded. */
 type PermissionsForm = {
   filesystem: AgentPermissions["filesystem"] | "";
   network: AgentPermissions["network"] | "";
-  network_allowlist: string;
+  network_allowlist: string | null;
   clipboard: AgentPermissions["clipboard"] | "";
   camera: AgentPermissions["camera"] | "";
   audio: AgentPermissions["audio"] | "";
@@ -37,7 +38,7 @@ export function PermissionsTab({ agent, onUpdated }: PermissionsTabProps) {
   const [form, setForm] = useState<PermissionsForm>({
     filesystem: declared.filesystem ?? "",
     network: declared.network ?? "",
-    network_allowlist: (declared.network_allowlist ?? []).join(", "),
+    network_allowlist: null,
     clipboard: declared.clipboard ?? "",
     camera: declared.camera ?? "",
     audio: declared.audio ?? "",
@@ -60,13 +61,14 @@ export function PermissionsTab({ agent, onUpdated }: PermissionsTabProps) {
     // undeclared on the record instead of being saved as a grant.
     const body: Record<string, unknown> = {};
     if (form.filesystem) body.filesystem = form.filesystem;
-    if (form.network) {
-      body.network = form.network;
-      body.network_allowlist = form.network_allowlist
-        .split(",")
-        .map((s) => s.trim())
-        .filter(Boolean);
-    }
+    if (form.network) body.network = form.network;
+    // Independent of the network selector: a recorded list outlives a save
+    // that does not touch it, with or without a network grant.
+    const allowlist =
+      form.network_allowlist === null
+        ? declared.network_allowlist
+        : form.network_allowlist.split("\n").map((s) => s.trim()).filter(Boolean);
+    if (allowlist) body.network_allowlist = allowlist;
     if (form.clipboard) body.clipboard = form.clipboard;
     if (form.camera) body.camera = form.camera;
     if (form.audio) body.audio = form.audio;
@@ -133,11 +135,12 @@ export function PermissionsTab({ agent, onUpdated }: PermissionsTabProps) {
       {field("Network", "network", NETWORK_OPTIONS)}
       {form.network === "allowlist" && (
         <section>
-          <input
-            value={form.network_allowlist}
+          <textarea
+            value={form.network_allowlist ?? (declared.network_allowlist ?? []).join("\n")}
             onChange={(e) => setField("network_allowlist", e.target.value)}
             className={`${selectCls} w-full`}
-            placeholder="example.com, example.org"
+            rows={4}
+            placeholder={"One host per line\nexample.com"}
             aria-label="Network allowlist"
             disabled={saving}
           />

@@ -31,17 +31,21 @@ through:
 
     PUT /api/agents/{name}/declared-permissions
 
-An agent's own credential (its bound local token or a registry token) is
-refused with 403 on that route, exactly as the memory-read opt-in refuses one:
-an agent can never rewrite the grants recorded about itself. A bad value (an
-out-of-enum field or an unknown key) is rejected with 400 and never recorded.
+An agent's own credential never writes the record. A bound local token is
+refused with 403, exactly as the memory-read opt-in refuses one. A registry
+token on its own is refused with 401: this route does not accept registry
+tokens at all. A bad value (an out-of-enum field or an unknown key) is rejected
+with 400 and never recorded. If the config file cannot be written, the request
+fails and the previous declaration stays in place.
 
 ## Where they show up
 
 - The Agents app's agent detail has a **Permissions** tab. It shows each
   declared grant and marks a field the owner never granted as "Not declared".
   Editing it writes the whole declaration back through the route above; a
-  failed save shows an error line and keeps what you typed.
+  failed save shows an error line and keeps what you typed. The network
+  allowlist is edited one entry per line, and a recorded list is kept when you
+  change something else, even if no network grant is declared.
 - `GET /api/agents` returns each agent's recorded `permissions` object (only
   the fields that were declared).
 - A catalog manifest may carry a `permissions` section with the same shape

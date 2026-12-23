@@ -196,34 +196,46 @@
       "description": "The permissions an agent declares. Recorded, not enforced. Every field is optional and undeclared fields stay undeclared: no default invents a grant.",
       "properties": {
         "filesystem": {
-          "enum": ["read", "write", "none"],
-          "title": "Filesystem",
-          "type": "string"
+          "anyOf": [
+            {"enum": ["read", "write", "none"], "type": "string"},
+            {"type": "null"}
+          ],
+          "title": "Filesystem"
         },
         "network": {
-          "enum": ["allow", "deny", "allowlist"],
-          "title": "Network",
-          "type": "string"
+          "anyOf": [
+            {"enum": ["allow", "deny", "allowlist"], "type": "string"},
+            {"type": "null"}
+          ],
+          "title": "Network"
         },
         "network_allowlist": {
-          "items": {"type": "string"},
-          "title": "Network Allowlist",
-          "type": "array"
+          "anyOf": [
+            {"items": {"type": "string"}, "type": "array"},
+            {"type": "null"}
+          ],
+          "title": "Network Allowlist"
         },
         "clipboard": {
-          "enum": ["yes", "no"],
-          "title": "Clipboard",
-          "type": "string"
+          "anyOf": [
+            {"enum": ["yes", "no"], "type": "string"},
+            {"type": "null"}
+          ],
+          "title": "Clipboard"
         },
         "camera": {
-          "enum": ["yes", "no"],
-          "title": "Camera",
-          "type": "string"
+          "anyOf": [
+            {"enum": ["yes", "no"], "type": "string"},
+            {"type": "null"}
+          ],
+          "title": "Camera"
         },
         "audio": {
-          "enum": ["yes", "no"],
-          "title": "Audio",
-          "type": "string"
+          "anyOf": [
+            {"enum": ["yes", "no"], "type": "string"},
+            {"type": "null"}
+          ],
+          "title": "Audio"
         }
       },
       "title": "AgentPermissions",

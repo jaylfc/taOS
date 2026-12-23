@@ -24,6 +24,7 @@ from pydantic import ValidationError
 from tinyagentos.agent_db import find_agent
 from tinyagentos.agent_permissions import validate_permissions
 from tinyagentos.auth_context import CurrentUser, current_user, require_agent_owner_or_admin
+from tinyagentos.config_agent_field import set_agent_field_durably
 
 logger = logging.getLogger(__name__)
 
@@ -33,12 +34,13 @@ router = APIRouter()
 async def _refuse_agent_credentials(request: Request) -> None:
     """The record is what the OWNER grants, not what an agent declares.
 
-    An agent's own credential (its bound local token or a registry token) acts
-    for its owner elsewhere; on this route it must never, or an agent could
-    rewrite the grants recorded about itself. Refused exactly as
-    ``_memory_read_target`` in routes/agents.py refuses one. Runs as a
-    dependency so it fires BEFORE ``current_user`` (which would otherwise 401
-    an unattributable agent token instead of the explicit 403).
+    An agent's bound local token acts for its owner elsewhere; on this route
+    it must never, or an agent could rewrite the grants recorded about itself.
+    Refused exactly as ``_memory_read_target`` in routes/agents.py refuses one.
+    Runs as a dependency so it fires BEFORE ``current_user`` (which would
+    otherwise 401 an unattributable agent token instead of the explicit 403).
+    A registry token alone never gets here: this path is not on the middleware
+    allowlist, so AuthMiddleware answers 401.
     """
     if getattr(request.state, "via", None) == "agent_token" or getattr(request.state, "agent_name", None):
         raise HTTPException(status_code=403, detail="forbidden")
@@ -58,8 +60,9 @@ async def update_declared_permissions(
     enum or a key is unknown, so a bad declaration is never recorded and
     silently trusted later. The valid grants are persisted on the agent record.
 
-    An agent credential is refused with 403 by ``_refuse_agent_credentials``
-    before the handler runs, so an agent can never rewrite its own record.
+    A bound local token is refused with 403 by ``_refuse_agent_credentials``
+    before the handler runs (a registry token gets 401 from the middleware),
+    so an agent can never rewrite its own record.
     """
     await require_agent_owner_or_admin(request, user, name)
     config = request.app.state.config
@@ -73,9 +76,7 @@ async def update_declared_permissions(
             {"error": "invalid permissions declaration", "detail": str(exc)},
             status_code=400,
         )
-    # Looked up here: this module is first imported inside create_app, so a
-    # name bound at import would keep whatever stood there at that moment.
-    from tinyagentos.config import save_config_locked
-    agent["permissions"] = perms.to_dict()
-    await save_config_locked(config, config.config_path)
-    return {"status": "updated", "name": name, "permissions": agent["permissions"]}
+    recorded = perms.to_dict()
+    if not await set_agent_field_durably(config, config.config_path, name, "permissions", recorded):
+        return JSONResponse({"error": f"Agent '{name}' not found"}, status_code=404)
+    return {"status": "updated", "name": name, "permissions": recorded}

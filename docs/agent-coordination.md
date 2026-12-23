@@ -1556,10 +1556,13 @@ exist so enforcement can be layered on later without a migration.
 - `PUT /api/agents/{name}/declared-permissions` (owner-or-admin) validates the
   body against the schema and records the grants on `agent["permissions"]`;
   an invalid declaration answers 400 and leaves the record untouched. The
-  record is what the OWNER grants, not what an agent declares: a request
-  carrying an agent credential (bound local token or registry token) is refused
-  with 403 before the handler runs, exactly as the memory-read opt-in refuses
-  one, so an agent can never rewrite its own record.
+  record is what the OWNER grants, not what an agent declares, so an agent
+  credential never writes it: a bound local token is refused with 403 by the
+  route before the handler runs (as the memory-read opt-in refuses one), and a
+  registry token on its own is refused with 401 by the auth middleware, because
+  this path is not on the registry-token allowlist. The record changes and is
+  written to disk under one config lock; if the write fails before the file is
+  replaced, the previous declaration stays. `null` is accepted for any field.
   `GET /api/agents` already returns the recorded grants (the public agent
   projection passes the whole record through).
 - There is deliberately NO enforcement decision function in the route module or

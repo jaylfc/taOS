@@ -53,6 +53,13 @@ function jsonResponse(ok: boolean, body: unknown) {
   } as unknown as Response);
 }
 
+const ALL_FIELDS = [/filesystem/i, /^network$/i, /clipboard/i, /camera/i, /audio/i];
+
+/** Every select offers "Not declared", so only the selected value tells. */
+function expectUndeclared(...labels: RegExp[]) {
+  for (const label of labels) expect(screen.getByLabelText(label)).toHaveValue("");
+}
+
 describe("PermissionsTab review round (tsk-yfoaf3)", () => {
   let putBodies: Array<Record<string, unknown>>;
   let fetchMock: ReturnType<typeof vi.fn>;
@@ -80,19 +87,13 @@ describe("PermissionsTab review round (tsk-yfoaf3)", () => {
     const fsSelect = await screen.findByLabelText(/filesystem/i);
     expect(fsSelect).toHaveValue("read");
     // network / clipboard / camera / audio were NOT declared: no invented grant.
-    expect(screen.getAllByText(/not declared/i).length).toBeGreaterThanOrEqual(4);
-    // and the undeclared selects must not carry a grant value.
-    const netSelect = screen.getByLabelText(/^network$/i);
-    expect(netSelect).toHaveValue("");
-    const clipSelect = screen.getByLabelText(/clipboard/i);
-    expect(clipSelect).toHaveValue("");
+    expectUndeclared(/^network$/i, /clipboard/i, /camera/i, /audio/i);
   });
 
   it("(a2) an agent with no permissions at all shows every field 'Not declared'", async () => {
     render(<PermissionsTab agent={AGENT_NONE} onUpdated={() => {}} />);
-    expect(await screen.findByLabelText(/filesystem/i)).toHaveValue("");
-    expect(screen.getByLabelText(/^network$/i)).toHaveValue("");
-    expect(screen.getAllByText(/not declared/i).length).toBeGreaterThanOrEqual(5);
+    await screen.findByLabelText(/filesystem/i);
+    expectUndeclared(...ALL_FIELDS);
   });
 
   it("(b) a failed save shows an error line and keeps the input", async () => {
@@ -163,6 +164,44 @@ describe("PermissionsTab review round (tsk-yfoaf3)", () => {
     );
     // The new agent's undeclared fields show "Not declared", not the old agent's values.
     await waitFor(() => expect(screen.getByLabelText(/filesystem/i)).toHaveValue(""));
-    expect(screen.getAllByText(/not declared/i).length).toBeGreaterThanOrEqual(5);
+    expectUndeclared(...ALL_FIELDS);
+  });
+
+  async function saveAfterEditingFilesystem(permissions: Agent["permissions"]) {
+    render(<PermissionsTab agent={{ ...AGENT_NONE, permissions }} onUpdated={() => {}} />);
+    fireEvent.change(await screen.findByLabelText(/filesystem/i), { target: { value: "write" } });
+    fireEvent.click(screen.getByRole("button", { name: /save permissions/i }));
+    await waitFor(() => expect(putBodies.length).toBe(1));
+    return putBodies[0];
+  }
+
+  it("(e) keeps an allowlist recorded without a network grant", async () => {
+    const body = await saveAfterEditingFilesystem({
+      filesystem: "read",
+      network_allowlist: ["example.com"],
+    });
+    expect(body).toEqual({ filesystem: "write", network_allowlist: ["example.com"] });
+  });
+
+  it("(f) an entry with a comma survives an unrelated save", async () => {
+    const body = await saveAfterEditingFilesystem({
+      network: "allowlist",
+      network_allowlist: ["a,b", "example.com"],
+    });
+    expect(body).toEqual({
+      filesystem: "write",
+      network: "allowlist",
+      network_allowlist: ["a,b", "example.com"],
+    });
+  });
+
+  it("(f2) the allowlist is edited one entry per line", async () => {
+    render(<PermissionsTab agent={AGENT_FULL} onUpdated={() => {}} />);
+    fireEvent.change(await screen.findByLabelText(/network allowlist/i), {
+      target: { value: "a,b\n example.org \n\n" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: /save permissions/i }));
+    await waitFor(() => expect(putBodies.length).toBe(1));
+    expect(putBodies[0].network_allowlist).toEqual(["a,b", "example.org"]);
   });
 });

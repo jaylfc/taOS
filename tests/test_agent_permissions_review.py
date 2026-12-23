@@ -102,3 +102,20 @@ def test_manifest_schema_has_no_grant_defaults():
     assert agent_perms.get("additionalProperties") is False, (
         "the schema must keep rejecting unknown keys"
     )
+
+
+@pytest.mark.parametrize(
+    "field",
+    ["filesystem", "network", "network_allowlist", "clipboard", "camera", "audio"],
+)
+def test_manifest_schema_accepts_null_like_the_runtime(field):
+    """The runtime takes an explicit None for every field, so the published
+    schema must take the JSON null."""
+    import jsonschema
+
+    schema = json.loads((_REPO / "scripts/manifest.schema.json").read_text())
+    permissions = {
+        "$ref": "#/$defs/AgentPermissions", "$defs": schema["$defs"],
+    }
+    validate_permissions({field: None})
+    jsonschema.validate({field: None}, permissions)
