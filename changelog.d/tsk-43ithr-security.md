@@ -1,0 +1,2 @@
+### Fixed
+- TAOS_APPGROUPS_OWNER_DIR is now a test-only override (compiled in only when TAOS_APPGROUPS_TEST_OWNER_DIR is defined); production builds ignore it so a caller cannot choose who vouches for licence/grant consent. The owner socket location is fixed to the session owner's XDG_RUNTIME_DIR, and the peer is verified via SO_PEERCRED (socket owned by same uid) combined with the directory being 0700 owned by that uid.

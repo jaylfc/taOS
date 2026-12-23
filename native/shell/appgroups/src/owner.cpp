@@ -109,9 +109,13 @@ QByteArray json(const QJsonObject &o) { return QJsonDocument(o).toJson(QJsonDocu
 
 QString ownerDir()
 {
+#ifdef TAOS_APPGROUPS_TEST_OWNER_DIR
+    // Test-only: lets the test suite point the owner socket at a private directory.
+    // Production builds ignore this so a caller cannot choose who vouches for consent.
     const QString o = qEnvironmentVariable("TAOS_APPGROUPS_OWNER_DIR");
     if (!o.isEmpty())
         return o;
+#endif
     const QString x = qEnvironmentVariable("XDG_RUNTIME_DIR");
     return x.isEmpty() ? QString() : x + u"/taos"_s;
 }

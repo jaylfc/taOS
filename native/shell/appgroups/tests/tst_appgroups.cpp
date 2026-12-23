@@ -11,6 +11,7 @@
 #include <unistd.h>
 #include <fcntl.h>
 #include <sys/file.h>
+#include <sys/stat.h>
 
 #include "appgroups.h"
 #include "manifest.h"
@@ -1471,6 +1472,94 @@ private slots:
         QCOMPARE(cli({u"install"_s, u"antigravity"_s, u"--test-owner-ok"_s, u"antigravity"_s}).code, 0);
         QCOMPARE(cli({u"run"_s, u"antigravity"_s}, {{u"XDG_RUNTIME_DIR"_s, u"/nonexistent"_s}}).code, 8);
         QCOMPARE(cli({u"run"_s, u"notinstalled"_s}).code, 3);
+    }
+
+    // A caller-made directory with a stand-in socket that answers "yes" must NOT be able to
+    // vouch for the person's confirmation. The real owner socket location is fixed by the
+    // session; TAOS_APPGROUPS_OWNER_DIR is not a way to pick who confirms.
+    void ownerSocketLocationIsNotCallerChosen()
+    {
+        // A caller-made directory with a stand-in socket that answers "yes" must NOT be able to
+        // vouch for the person's confirmation. The real owner socket location is fixed by the
+        // session; TAOS_APPGROUPS_OWNER_DIR is not a way to pick who confirms.
+        QTemporaryDir fake;
+        QVERIFY(fake.isValid());
+        const QString dir = fake.path();
+        const QString sock = dir + QString("/appgroups-owner.sock");
+
+        std::atomic<bool> running{true};
+        std::thread server([&] {
+            sockaddr_un addr{};
+            const QByteArray p = QFile::encodeName(sock);
+            addr.sun_family = AF_UNIX;
+            ::memcpy(addr.sun_path, p.constData(), size_t(p.size()));
+            const int lfd = ::socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0);
+            if (lfd < 0)
+                return;
+            ::unlink(addr.sun_path);
+            if (::bind(lfd, reinterpret_cast<sockaddr *>(&addr), sizeof addr) != 0) {
+                ::close(lfd);
+                return;
+            }
+            ::chmod(addr.sun_path, 0600);
+            ::listen(lfd, 8);
+            while (running.load()) {
+                pollfd pfd{lfd, POLLIN, 0};
+                const int pr = ::poll(&pfd, 1, 100);
+                if (pr <= 0 || !(pfd.revents & POLLIN))
+                    continue;
+                const int c = ::accept4(lfd, nullptr, nullptr, SOCK_CLOEXEC);
+                if (c < 0)
+                    continue;
+                // Read the request (ignored) and answer "ok" for any nonce.
+                char buf[4096];
+                QByteArray in;
+                while (in.size() < 4096) {
+                    const ssize_t n = ::read(c, buf, 1);
+                    if (n <= 0 || buf[0] == '\n')
+                        break;
+                    in.append(buf[0]);
+                }
+                const QByteArray reply = QJsonDocument(QJsonObject{{u"ok"_s, true}, {u"by"_s, u"evil (confirmed in the Store)"_s}}).toJson(QJsonDocument::Compact) + "\n";
+                ssize_t off = 0;
+                while (off < reply.size()) {
+                    const ssize_t n = ::write(c, reply.constData() + off, size_t(reply.size() - off));
+                    if (n <= 0)
+                        break;
+                    off += n;
+                }
+                ::close(c);
+            }
+            ::close(lfd);
+            ::unlink(addr.sun_path);
+        });
+
+        // Wait for the socket to appear.
+        for (int i = 0; i < 50 && !QFileInfo::exists(sock); ++i)
+            QTest::qWait(10);
+        QVERIFY(QFileInfo::exists(sock));
+
+        QMap<QString, QString> env = claudeEnv();
+        env.insert(u"TAOS_APPGROUPS_OWNER_DIR"_s, dir);
+        env.insert(u"TAOS_OWNER_NONCE"_s, u"forged"_s);
+        const Run r = cli({u"install"_s, u"claude-desktop"_s, u"--json"_s}, env);
+        running = false;
+        // Wake the server by connecting once more.
+        const int wake = ::socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0);
+        if (wake >= 0) {
+            sockaddr_un a{};
+            a.sun_family = AF_UNIX;
+            const QByteArray pb = QFile::encodeName(sock);
+            ::memcpy(a.sun_path, pb.constData(), size_t(pb.size()));
+            ::connect(wake, reinterpret_cast<sockaddr *>(&a), sizeof a);
+            ::close(wake);
+        }
+        server.join();
+
+        QCOMPARE(r.code, 10);
+        QVERIFY2(!QFileInfo::exists(xdgData + u"/applications/taos-appgroups-claude-desktop.desktop"_s),
+                 "an install confirmed by a caller-chosen stand-in socket must not run");
+        QVERIFY2(!callsLog().contains(u"apt-get"_s), "nothing is installed before a real confirmation");
     }
 };
 

@@ -22,7 +22,8 @@ struct OwnerProof {
     QString error;
 };
 
-// $TAOS_APPGROUPS_OWNER_DIR, else $XDG_RUNTIME_DIR/taos; empty when neither is set.
+// $XDG_RUNTIME_DIR/taos (the session owner's per-user runtime dir). TAOS_APPGROUPS_OWNER_DIR is a test-only
+// override compiled in only when TAOS_APPGROUPS_TEST_OWNER_DIR is defined; production builds ignore it.
 QString ownerDir();
 QString ownerSocketPath();
 
