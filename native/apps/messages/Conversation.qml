@@ -215,6 +215,7 @@ Item {
             // new messages while reading earlier ones
             C.AbstractButton {
                 id: jump
+                TouchTarget {}
                 visible: !root.atBottom && view.count > 0
                 objectName: "jumpToLatest"
                 anchors { horizontalCenter: parent.horizontalCenter; bottom: parent.bottom; bottomMargin: 10 }

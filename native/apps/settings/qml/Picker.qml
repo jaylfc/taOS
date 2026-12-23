@@ -36,7 +36,7 @@ C.ComboBox {
         required property var model
         required property int index
         width: pick.width
-        height: 32
+        height: TaosStyle.phoneRoom(pick.Window.width) ? TaosStyle.minHit : 32
         highlighted: pick.highlightedIndex === index
         Accessible.name: pick.textRole.length ? String(model[pick.textRole]) : String(model.modelData)
         contentItem: Txt {

@@ -203,6 +203,11 @@ private Q_SLOTS:
         QVERIFY2(win, qPrintable(c.errorString()));
         QVERIFY(QTest::qWaitForWindowExposed(win));
         QTest::qWait(400);
+        // a new name typed, so Rename can be pressed and is measured
+        QQuickItem *name = findItem(win->contentItem(), [](QQuickItem *i) { return i->inherits("QQuickTextField"); });
+        QVERIFY(name);
+        name->setProperty("text", u"Desk buds"_s);
+        QTest::qWait(200);
         TOUCH_PAGE(win, "settings", u"plugin-rename"_s);
     }
     void wifi_password()

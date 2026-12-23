@@ -19,13 +19,14 @@ Item {
     function show() { open = true; field.text = ""; refilter(); field.forceActiveFocus() }
     function hide() { open = false }
     property var results: []
+    readonly property int rowHeight: Look.phoneRoom(Window.width) ? Look.minHit : 36
     function refilter() { results = engine.searchChannels(field.text); list.currentIndex = results.length > 0 ? 0 : -1 }
 
     Rectangle { anchors.fill: parent; color: Look.ground; opacity: 0.6
         MouseArea { anchors.fill: parent; onClicked: root.hide() } }
 
     Rectangle {
-        width: Math.min(460, parent.width - 32); height: Math.min(380, 56 + list.count * 36 + 12)
+        width: Math.min(460, parent.width - 32); height: Math.min(380, 56 + list.count * root.rowHeight + 12)
         anchors.horizontalCenter: parent.horizontalCenter; y: 60
         radius: 12; color: Look.raised; border.width: 1; border.color: Look.hairline
         Accessible.role: Accessible.Dialog
@@ -58,7 +59,7 @@ Item {
                 delegate: Rectangle {
                     required property var modelData
                     required property int index
-                    width: list.width; height: Look.phoneRoom(Window.width) ? Look.minHit : 36; radius: 7
+                    width: list.width; height: root.rowHeight; radius: 7
                     color: ListView.isCurrentItem ? Look.selection : "transparent"
                     Accessible.role: Accessible.ListItem; Accessible.name: modelData.name
                     Row {

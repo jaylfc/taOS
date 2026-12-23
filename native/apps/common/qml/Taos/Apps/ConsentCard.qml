@@ -429,6 +429,7 @@ Item {
                 text: "Requesting access for " + (root.resolvedRequested ? root.resolvedRequested.name + " (" + root.resolvedRequested.id + ")" : "")
             }
             RowLayout {
+                id: pickRow
                 visible: !root.creating
                 Layout.fillWidth: true
                 spacing: 6
@@ -452,6 +453,7 @@ Item {
                              onClicked: { root.requestedNotFound = false; root.creating = true } }
             }
             RowLayout {
+                id: nameRow
                 visible: root.creating
                 Layout.fillWidth: true
                 spacing: 6
@@ -468,6 +470,10 @@ Item {
             TaosCheck {
                 visible: root.canLead
                 text: "Make project lead"
+                // This grants rights: on a phone its 44 px reach must share no point with that of the row above it.
+                readonly property real rowAbove: root.creating ? nameRow.implicitHeight : pickRow.implicitHeight
+                Layout.topMargin: Look.phoneRoom(Window.width)
+                                  ? Math.max(0, Math.ceil(Look.minHit - (rowAbove + implicitHeight) / 2 - parent.spacing) + 1) : 0
                 Layout.bottomMargin: Look.phoneRoom(Window.width) ? 8 : 0
                 enabled: !root.busy
                 checked: root.makeLead

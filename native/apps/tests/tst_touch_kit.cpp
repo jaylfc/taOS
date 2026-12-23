@@ -99,6 +99,7 @@ private Q_SLOTS:
     void aLongComboListFitsAndShowsTheChoice()
     {
         QFETCH(int, y);
+        Taos::registerQmlTypes();   // PhoneChrome: without it the style takes this for a desktop
         KitProbe k;
         auto win = k.window(540, 1200, u"TaosCombo { x: 100; y: %1; width: 250; currentIndex: 25\n"
                                        "model: Array.from({length: 30}, (v, i) => \"choice \" + i) }"_s.arg(y));

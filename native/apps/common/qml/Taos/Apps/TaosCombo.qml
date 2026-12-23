@@ -33,7 +33,7 @@ C.ComboBox {
     indicator: Glyph { x: root.width - width - 10; y: (root.height - height) / 2; name: "chevron-down"; size: 13; stroke: 2 }
     delegate: C.ItemDelegate {
         width: root.width - 8
-        height: 30
+        height: Look.phoneRoom(root.Window.width) ? Look.minHit : 30
         highlighted: root.highlightedIndex === index
         Accessible.name: model[root.textRole] !== undefined ? String(model[root.textRole]) : String(modelData)
         contentItem: TaosText {
