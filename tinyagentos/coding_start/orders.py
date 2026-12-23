@@ -31,7 +31,7 @@ LOCK_WAIT_S = 5.0
 
 _ID = re.compile(r"[0-9a-f]{32}")
 _WORD = re.compile(r"[a-z0-9]+(?:-[a-z0-9]+)*")
-_REF = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,127}")
+_REF = re.compile(r"[A-Za-z0-9_-][A-Za-z0-9._-]{0,127}")  # as token_urlsafe() makes them, also with - first
 
 
 class NotAccepted(Exception):
@@ -102,6 +102,21 @@ def _no_constants(name: str):
     raise ValueError(name)
 
 
+def check_choices(kind: str, choices: dict) -> None:
+    """The part of an order that a person chooses: exactly these fields. Used by
+    the side that makes orders too, so that both mean the same."""
+    fields = _KINDS.get(kind)
+    if fields is None:
+        raise NotAccepted("an unknown kind of order")
+    if choices.keys() != fields.keys():
+        raise NotAccepted("fields are missing or unknown")
+    for name, good_value in fields.items():
+        if not good_value(choices[name]):
+            raise NotAccepted(f"{name} is not right")
+    if kind == "start" and choices["trust"] != bool(choices["trusts"]):
+        raise NotAccepted("a yes without its folder, or the reverse")
+
+
 def read_order(body: str, signature: str, *, verify: Callable[[bytes, str], bool], place: str, owner: str,
                now: float) -> dict:
     """The checked order, or NotAccepted. ``verify`` holds the hub's key."""
@@ -118,14 +133,10 @@ def read_order(body: str, signature: str, *, verify: Callable[[bytes, str], bool
         raise NotAccepted("not an order") from exc
     if not isinstance(order, dict) or not isinstance(order.get("kind"), str) or order["kind"] not in _KINDS:
         raise NotAccepted("an unknown kind of order")
-    fields = {**_ALL, **_KINDS[order["kind"]]}
-    if order.keys() != fields.keys():
-        raise NotAccepted("fields are missing or unknown")
-    for name, good_value in fields.items():
-        if not good_value(order[name]):
+    check_choices(order["kind"], {k: v for k, v in order.items() if k not in _ALL})
+    for name, good_value in _ALL.items():
+        if name not in order or not good_value(order[name]):
             raise NotAccepted(f"{name} is not right")
-    if order["kind"] == "start" and order["trust"] != bool(order["trusts"]):
-        raise NotAccepted("a yes without its folder, or the reverse")
     if not place or order["place"] != place or not owner or order["owner"] != owner:
         raise NotAccepted("for another place or owner")
     if order["issued"] > now + MAX_AGE_S:

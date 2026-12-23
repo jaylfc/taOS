@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import logging
 
+from tinyagentos.auth import AuthStoreCorruptError
 from tinyagentos.device_pairing_qr import exact_address, limit_key
 from tinyagentos.events.bus import SystemEvent
 
@@ -44,6 +45,9 @@ async def _forget(app_state, device_id: str) -> None:
     pairs = getattr(app_state, "device_pair_requests", None)
     if pairs is not None:
         await pairs.forget_device(device_id)
+    orders = getattr(app_state, "session_order_store", None)
+    if orders is not None:
+        await orders.forget_device(device_id)
     casts = getattr(app_state, "cast_tokens", None)
     if casts is not None:
         casts.revoke_for_device(device_id)
@@ -82,6 +86,25 @@ async def device_paired(app_state, owner: str, device_id: str, address: str) -> 
     await announce(app_state, owner, ADDED, device_id)
 
 
-async def forget_removed_devices(device_store, pair_requests) -> None:
+async def forget_removed_devices(device_store, pair_requests, session_orders) -> None:
     """At start: what an earlier release left behind for unpaired devices."""
-    await pair_requests.forget_devices_except(await device_store.paired_ids())
+    paired = await device_store.paired_ids()
+    await pair_requests.forget_devices_except(paired)
+    await session_orders.forget_devices_except(paired)
+
+
+async def finish_removed_people(auth, session_orders) -> None:
+    """At start: the controller may have stopped while a person was being removed.
+
+    Only who was noted as leaving. Being absent from the accounts says nothing:
+    a lost, emptied or older restored file looks just the same."""
+    try:
+        if auth.get_primary_user() is None:
+            return  # no accounts to compare with; the note stays
+        for user_id in await session_orders.people_leaving():
+            if auth.get_user_by_id(user_id) is None:
+                await session_orders.remove_user(user_id)
+            else:
+                await session_orders.stays(user_id)
+    except AuthStoreCorruptError:
+        logger.warning("the accounts cannot be read, removed people are looked at again at the next start")

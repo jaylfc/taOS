@@ -284,7 +284,7 @@ async def auth_client(app):
             await auth_store.close()
         await auth_store.init()
     await app.state.coding_live_store.init()  # removing a person clears it
-    await app.state.order_pin_store.init()  # and their PIN
+    await app.state.order_pin_store.init(), await app.state.session_order_store.init()  # PIN, sessions
     transport = ASGITransport(app=app)
     async with AsyncClient(
         transport=transport,
@@ -293,7 +293,7 @@ async def auth_client(app):
         event_hooks=csrf_event_hooks(),
     ) as c:
         yield c
-    await app.state.order_pin_store.close()
+    await app.state.order_pin_store.close(), await app.state.session_order_store.close()
     await app.state.coding_live_store.close()
     await relationship_mgr.close()
     await channel_store.close()

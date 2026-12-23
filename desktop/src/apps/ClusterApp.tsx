@@ -14,7 +14,7 @@ import {
   CapabilityMapDetail,
   PlacementOverview,
 } from "./ClusterApp.capabilityMap";
-import { DeviceLists, DeviceRights, useDevicesChanged } from "@/components/DeviceRights";
+import { DeviceLists, DeviceMay, useDevicesChanged } from "@/components/DeviceRights";
 import { ClusterResourcesPanel } from "./ClusterApp.resources";
 import {
   workerStatus,
@@ -799,7 +799,7 @@ function DeviceDetail({
             />
           </div>
         </Section>
-        {device.live_token && <DeviceRights deviceId={device.device_id} />}
+        {device.live_token && <DeviceMay deviceId={device.device_id} />}
         <Section title="Actions" icon={<Wand2 size={14} className="text-white/70" />}>
           <div className="flex flex-wrap gap-2">
             {device.blocked ? (

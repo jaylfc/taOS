@@ -775,9 +775,9 @@ async def client(app, tmp_data_dir):
         await client_log_store.close()
     await client_log_store.init()
     device_store = app.state.device_store
-    if device_store._db is not None:
-        await device_store.close()
-    await device_store.init()
+    for store in (device_store, app.state.session_order_store):
+        await store.close()  # does nothing when it is not open
+        await store.init()
     device_pair_requests = app.state.device_pair_requests
     if device_pair_requests._db is not None:
         await device_pair_requests.close()

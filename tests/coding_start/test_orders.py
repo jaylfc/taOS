@@ -34,6 +34,13 @@ def test_a_good_one():
     assert read(END) == END
 
 
+@pytest.mark.parametrize("ref", ["-Ab3_x9-Qw0", "_Ab3-x9_Qw0", "--", "7"])
+def test_ids_as_taos_makes_them(ref):
+    """token_urlsafe() begins with - or _ about three times in a hundred."""
+    order = {**START, "owner": ref, "place": ref, "device": ref}
+    assert read(order, owner=ref, place=ref) == order
+
+
 @pytest.mark.parametrize("bad", [
     {**START, "prompt": "hello"}, {**START, "args": []}, {**END, "force": True}, {**START, "kind": "type"},
     {**START, "purpose": "collector-list"}, {**START, "trust": 1}, {**START, "trust": "true"}, {**START, "issued": True},
