@@ -55,18 +55,14 @@ async def test_a_clock_set_back_does_not_refuse_a_newer_list(live, clock, monkey
 
 @pytest.mark.asyncio
 async def test_a_credential_that_could_not_be_made_can_be_collected_later(live, monkeypatch):
-    store = live.app.state.coding_live_store
-    real = store.create_collector
-
-    async def full_house(*args):
-        return None
+    from tinyagentos.coding_live import store as live_store
 
     async with live.anon(TLS) as machine:
         rid = (await _ask(live, machine)).json()["request_id"]
         await _answer(live.admin, await _card(live, rid), "approve")
-        monkeypatch.setattr(store, "create_collector", full_house)
-        assert (await _poll(machine, rid)).status_code == 409
-        monkeypatch.setattr(store, "create_collector", real)
+        with monkeypatch.context() as full_house:
+            full_house.setattr(live_store, "MAX_COLLECTORS_PER_USER", 0)
+            assert (await _poll(machine, rid)).status_code == 409
         assert "credential" in (await _poll(machine, rid)).json()
 
 

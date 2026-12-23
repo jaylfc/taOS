@@ -67,7 +67,7 @@ def wire_row(app: dict, instance: str, run: str, *, home: str | None) -> dict | 
             out[name] = app[name]
     # The controller's own rules, applied here: one odd row must not get the
     # whole message refused.
-    for _ in range(3):
+    for _ in range(4):  # three optional fields to clear, then the last look
         try:
             Row.model_validate(out)
             return out
