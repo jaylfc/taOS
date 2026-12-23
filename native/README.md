@@ -398,6 +398,11 @@ right edge shows about half of itself (computed from the pills' own widths, so n
 desktop windows keep the 6 px gap and do not scroll by themselves. Code: `apps/store/qml/Main.qml`
 (`sectionPills`); tests: `apps/store/tests/tst_store_pills.cpp`.
 
+On a phone the group picker (`GroupPicker.qml`, the install card and Move to group) also leaves room between a
+field or group row and the small button under it, computed from their heights, so their 44 px reaches do not
+overlap. The touch walk tries only the square in the middle of an item, so `group_picker_reaches`
+(`tst_store_touch.cpp`) tries these across their whole width.
+
 ## Shared app kit (`native/apps/common`, QML module `Taos.Apps`)
 
 Every first-party app draws from the same parts, so a fix here reaches all of them.

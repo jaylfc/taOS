@@ -64,6 +64,39 @@ class TstStoreTouch : public QObject
         QTest::qWait(900);
     }
 
+    // The walk measures the 44 px square in the middle of an item. Two wide things a few px apart can take each
+    // other's edge away from that middle, so here every pressable is tried across its whole width, at the top and at
+    // the bottom of its reach.
+    QStringList takenReaches(QQuickItem *root)
+    {
+        QStringList bad;
+        const auto items = findItems(root, [](QQuickItem *i) {
+            return i->isVisible() && i->isEnabled() && !touch::pressableKind(i).isEmpty() && i->width() > 0;
+        });
+        const auto name = [](QQuickItem *i) { return touch::describeType(i) + u' ' + touch::labelOf(i); };
+        for (QQuickItem *item : items) {
+            const QRectF box = touch::sceneRect(item);
+            QString by;
+            for (qreal at = box.left() + 1; at < box.right() && by.isEmpty(); at += 4)
+                for (const qreal dy : {-21.5, 21.5}) {
+                    const QPointF point(at, box.center().y() + dy);
+                    if (!touch::Walker::containsScene(item, point))
+                        continue;
+                    QQuickItem *taker = touch::topAt(m_win->contentItem(), point);
+                    if (taker && taker != item && !touch::Walker::isAncestor(item, taker))
+                        by = u"%1: %2 px from its left, the %3 edge of its reach goes to %4"_s.arg(name(item)).arg(qRound(at - box.left())).arg(dy < 0 ? u"upper"_s : u"lower"_s, name(taker));
+                }
+            if (!by.isEmpty())
+                bad << by;
+        }
+        return bad;
+    }
+    // the gap between the bottom of one item and the top of the next
+    qreal gapBetween(const QString &upper, const QString &lower)
+    {
+        return touch::sceneRect(visibleByName(lower)).top() - touch::sceneRect(visibleByName(upper)).bottom();
+    }
+
 private Q_SLOTS:
     void initTestCase()
     {
@@ -138,6 +171,46 @@ private Q_SLOTS:
         QVERIFY(QMetaObject::invokeMethod(popover, "open"));
         QTest::qWait(600);
         TOUCH_PAGE(m_win, "store", u"sign-in"_s);
+    }
+    // the group picker's new-group field and buttons, typed into so that Create is a button too
+    void group_picker_reaches()
+    {
+        QStringList bad;
+        open();
+        detail(u"desk-sample"_s);
+        press(byAccessible(u"Install Sample"_s));
+        QVERIFY(waitFor([this] { return visibleByName(u"consentCard"_s) && visibleByName(u"newGroupButton"_s); }));
+        touch::settle(m_win);
+        bad = takenReaches(visibleByName(u"consentCard"_s));
+        QVERIFY2(bad.isEmpty(), qPrintable(u"the consent card: "_s + bad.join(u"; "_s)));
+        // a desktop keeps its 6 px
+        m_win->resize(touch::Desktop);
+        touch::settle(m_win);
+        QCOMPARE(gapBetween(u"group-dev-apps"_s, u"newGroupButton"_s), 6.0);
+        m_win->resize(touch::Phone);
+        touch::settle(m_win);
+        press(visibleByName(u"newGroupButton"_s));
+        QVERIFY(waitFor([this] { return visibleByName(u"groupNameField"_s) != nullptr; }));
+        visibleByName(u"groupNameField"_s)->setProperty("text", u"Dev things"_s);
+        touch::settle(m_win);
+        QVERIFY(visibleByName(u"createGroupButton"_s)->isEnabled());
+        qInfo() << "field to buttons" << gapBetween(u"groupNameField"_s, u"createGroupButton"_s);
+        bad = takenReaches(visibleByName(u"consentCard"_s));
+        QVERIFY2(bad.isEmpty(), qPrintable(u"the new-group field: "_s + bad.join(u"; "_s)));
+        m_win->resize(touch::Desktop);
+        touch::settle(m_win);
+        QCOMPARE(gapBetween(u"groupNameField"_s, u"createGroupButton"_s), 6.0);
+        m_win->resize(touch::Phone);
+        touch::settle(m_win);
+        // a line of text between the two: the room is not added on top of it
+        QObject *engine = m_win->property("engine").value<QObject *>();
+        QVERIFY(QMetaObject::invokeMethod(engine, "createAppGroup", Q_ARG(QString, u"123"_s)));
+        touch::settle(m_win);
+        const qreal withLine = gapBetween(u"groupNameField"_s, u"createGroupButton"_s);
+        qInfo() << "field to buttons with a line between" << withLine;
+        bad = takenReaches(visibleByName(u"consentCard"_s));
+        QVERIFY2(bad.isEmpty(), qPrintable(u"with a line between: "_s + bad.join(u"; "_s)));
+        QVERIFY2(withLine < 50, qPrintable(QString::number(withLine)));
     }
     // the consent card with the group choices and the licence, its new-group field, and Move to group
     void groups()
