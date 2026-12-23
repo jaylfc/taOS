@@ -20,6 +20,7 @@ from tinyagentos.coding_live.store import CREDENTIAL_PREFIX, SyncRefused
 from tinyagentos.device_auth import extract_bearer
 from tinyagentos.device_removal import CHANGED, announce
 from tinyagentos.device_scopes import device_tls_port
+from tinyagentos.request_sweep import answered_requests
 
 router = APIRouter()
 
@@ -110,7 +111,8 @@ async def revoke_credential(
     switched = await remember_off(request.app.state, user_id, collector_id)
     if switched:  # after the flag: an issue under way sees it or is ended here
         await store.end_where("container_id", switched)
-    if not (await store.cancel_requests(user_id, collector_id) or switched):
+    answered = await answered_requests(request.app.state, user_id)
+    if not (await store.cancel_requests(user_id, collector_id, answered) or switched):
         return _not_found()
     await announce(request.app.state, user_id, CHANGED, "")
     return {"revoked": True}

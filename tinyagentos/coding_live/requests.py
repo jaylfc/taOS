@@ -104,18 +104,30 @@ class CollectorRequests:
         return "expired" if expires_at <= now and status in ("pending", "accepted") else status
 
     async def answer_request(self, request_id: str, owner_id: str, allow: bool,
-                             now: float) -> str:
-        """The machine's name, or "" when there was nothing left to answer."""
+                             now: float) -> tuple[str, list[str]]:
+        """``(machine, replaced_decision_ids)``, the machine "" when there was
+        nothing left to answer. An Allow replaces every other open or allowed
+        request for that machine in the same write: one Allow per name."""
         async def work():
             cur = await self._db.execute(
                 "UPDATE coding_live_requests SET status = ?, expires_at = ? "
                 "WHERE request_id = ? AND owner_id = ? AND status = 'pending' AND expires_at > ?",
                 ("accepted" if allow else "denied", now + LIFETIME, request_id, owner_id, now))
             if not cur.rowcount:
-                return ""
-            return (await self._all(
+                return "", []
+            machine = (await self._all(
                 "SELECT machine FROM coding_live_requests WHERE request_id = ?",
                 (request_id,)))[0][0]
+            if not allow:
+                return machine, []
+            others = ("owner_id = ? AND machine = ? AND request_id != ? "
+                      "AND status IN ('pending', 'accepted')")
+            which = (owner_id, machine, request_id)
+            rows = await self._all(
+                f"SELECT decision_id FROM coding_live_requests WHERE {others}", which)
+            await self._db.execute(
+                f"UPDATE coding_live_requests SET status = 'replaced' WHERE {others}", which)
+            return machine, [r[0] for r in rows if r[0]]
 
         return await self._write(work, what="answer collector request")
 
@@ -129,11 +141,29 @@ class CollectorRequests:
                  "created_at": datetime.fromtimestamp(expires - LIFETIME, UTC).isoformat(),
                  "last_seen_at": None} for rid, machine, expires in rows]
 
-    async def cancel_requests(self, owner_id: str, target: str) -> bool:
+    async def cancel_requests(self, owner_id: str, target: str,
+                              answered: list[str] | None = None) -> bool:
         """Remove *target* in one write: an allowed, uncollected request, or a
         collector together with what is allowed for its machine. False when
         there was nothing to take back."""
         async def work():
+            name = await self._all(
+                "SELECT machine FROM coding_live_requests "
+                "WHERE owner_id = ? AND request_id = ? AND status = 'accepted' "
+                "UNION ALL SELECT machine FROM coding_live_collectors "
+                "WHERE user_id = ? AND collector_id = ?",
+                (owner_id, target, owner_id, target))
+            if not name:
+                return False
+            machine = name[0][0]
+            # Answered and still to be told: taken back with the rest.
+            late = 0
+            for request_id in answered or []:
+                cur = await self._db.execute(
+                    "UPDATE coding_live_requests SET status = 'denied' WHERE request_id = ? "
+                    "AND owner_id = ? AND machine = ? AND status = 'pending'",
+                    (request_id, owner_id, machine))
+                late += cur.rowcount
             cur = await self._db.execute(
                 "UPDATE coding_live_requests SET status = 'denied' "
                 "WHERE owner_id = ? AND request_id = ? AND status = 'accepted'",
@@ -142,10 +172,9 @@ class CollectorRequests:
                 return True
             await self._db.execute(
                 "UPDATE coding_live_requests SET status = 'denied' "
-                "WHERE owner_id = ? AND status = 'accepted' AND machine IN "
-                "(SELECT machine FROM coding_live_collectors "
-                "WHERE collector_id = ? AND user_id = ?)", (owner_id, target, owner_id))
-            return await self._revoke_in_write(owner_id, target)
+                "WHERE owner_id = ? AND status = 'accepted' AND machine = ?",
+                (owner_id, machine))
+            return await self._revoke_in_write(owner_id, target) or late > 0
 
         return await self._write(work, what="cancel collector requests")
 

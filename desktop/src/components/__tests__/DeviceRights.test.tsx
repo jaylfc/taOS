@@ -104,4 +104,25 @@ describe("DeviceRights", () => {
     expect(screen.getByRole("switch")).toHaveAttribute("aria-checked", "false");
     expect(screen.getByRole("switch")).toBeDisabled();
   });
+
+  it("keeps a saved change when an earlier re-read answers late", async () => {
+    let late: (v: unknown) => void = () => {};
+    let gets = 0;
+    const answer = (on: boolean) => ({
+      ok: true,
+      json: async () => ({ rights: [{ right: "tasks:read", on }] }),
+    });
+    vi.stubGlobal("fetch", vi.fn((_url: string, init?: RequestInit) => {
+      if (init?.method === "PUT") return Promise.resolve(answer(true));
+      if (++gets === 2) return new Promise((r) => (late = r));
+      return Promise.resolve(answer(false));
+    }));
+    render(<DeviceRights deviceId="dev-a" />);
+    const tasks = await screen.findByRole("switch");
+    act(() => void window.dispatchEvent(new Event(DEVICES_CHANGED)));
+    fireEvent.click(tasks);
+    await waitFor(() => expect(tasks).toHaveAttribute("aria-checked", "true"));
+    await act(async () => late(answer(false)));
+    expect(tasks).toHaveAttribute("aria-checked", "true");
+  });
 });

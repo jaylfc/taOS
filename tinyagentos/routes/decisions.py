@@ -207,9 +207,9 @@ async def _route_note_to_agent(decision: dict, note_text: str, source: str) -> N
     )
 
 
-async def _close_decision_notification(request: Request, decision: dict) -> None:
+async def _close_decision_notification(request: Request, decision: dict) -> bool:
     """Compatibility wrapper; implementation lives in tinyagentos.decision_events."""
-    await _decision_events._close_decision_notification(request, decision)
+    return await _decision_events._close_decision_notification(request, decision)
 
 
 async def _publish_answer_event(request: Request, decision: dict) -> None:
@@ -802,12 +802,13 @@ async def _fanout_decision_state(
     state: str,
     *,
     exclude_peer_did: str | None = None,
-) -> None:
-    """Best-effort: clear mirrored decision cards across all opted-in peers."""
+) -> bool:
+    """Best-effort: clear mirrored decision cards across all opted-in peers.
+    False when the update could not be queued."""
     dl = getattr(request.app.state, "device_link", None)
     dec_id = decision.get("id")
     if dl is None or not dec_id:
-        return
+        return True
     try:
         await dl.enqueue_state_sync(
             origin_did=dl.device_id,
@@ -818,6 +819,8 @@ async def _fanout_decision_state(
         )
     except Exception:
         logger.warning("device_link: decision state fan-out failed for %s", dec_id, exc_info=True)
+        return False
+    return True
 
 
 async def _finalize_answered_decision(
