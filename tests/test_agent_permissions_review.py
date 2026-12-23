@@ -1,18 +1,5 @@
-"""RED tests for PR #4828 review round (tsk-yfoaf3): the record is what the
-OWNER grants, not what an agent declares.
-
-1. An agent's own credential must NOT be able to rewrite its own permissions
-   record (the lead reproduced: network deny became allow, 200). The route
-   must refuse agent credentials exactly as `_memory_read_target` in
-   routes/agents.py does, and the refusal must be a test like
-   tests/test_memory_read_refuses_agent_tokens.py.
-2. Undeclared fields must stay undeclared: every AgentPermissions field is
-   None by default and only sent fields are stored (exclude_unset), so
-   {"filesystem": "read"} is NOT saved with network allow / clipboard yes.
-   Same in scripts/manifest.schema.json (no defaults that invent grants).
-
-Command: nice -n 19 python3 -m pytest -q tests/test_agent_permissions_review.py
-"""
+"""The permissions record holds what the owner grants: an agent cannot write its
+own, and a field nobody declared is not stored as a grant."""
 from __future__ import annotations
 
 import json
@@ -27,7 +14,7 @@ from tinyagentos.agent_permissions import validate_permissions
 _REPO = Path(__file__).resolve().parent.parent
 
 
-# --- defect 1: an agent token must not rewrite its own record ---------------
+# --- an agent token must not rewrite its own record ---------------
 
 @pytest.mark.asyncio
 async def test_agent_token_cannot_rewrite_own_permissions(app):
@@ -63,7 +50,7 @@ async def test_agent_token_cannot_rewrite_own_permissions(app):
     )
 
 
-# --- defect 2: undeclared fields stay undeclared ----------------------------
+# --- undeclared fields stay undeclared ----------------------------
 
 def test_partial_declaration_stores_only_sent_fields():
     """{"filesystem": "read"} must NOT be saved with network allow and
@@ -102,7 +89,7 @@ def test_unknown_key_still_rejected():
         validate_permissions({"superuser": "yes"})
 
 
-# --- defect 2b: the JSON schema must not invent grants either ---------------
+# --- the JSON schema must not invent grants either ---------------
 
 def test_manifest_schema_has_no_grant_defaults():
     schema = json.loads((_REPO / "scripts/manifest.schema.json").read_text())

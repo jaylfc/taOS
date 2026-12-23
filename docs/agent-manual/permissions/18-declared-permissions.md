@@ -1,11 +1,10 @@
 # Declared per-agent permissions (recorded, not enforced)
 
-Every agent can carry a declared permissions section: what it says it needs
-from the machine (filesystem, network, clipboard, camera, audio). taOS records
-those declarations so a later enforcement pass can act on them without a
-migration. **Nothing enforces them yet.** A declared grant is a statement, not
-a permission the agent actually holds: today every agent runs with its
-container's full capabilities regardless of what it declares.
+Every agent can carry a permissions record: what its owner grants it on the
+machine (filesystem, network, clipboard, camera, audio). taOS keeps the record
+so a later enforcement pass can act on it without a migration. **Nothing
+enforces it yet:** today every agent runs with its container's full
+capabilities, whatever the record says.
 
 This page is NOT compiled into the agent manual (`permissions/` is outside the
 build glob, like `mobile/` and `repo/`, because the compiled manual is at its
