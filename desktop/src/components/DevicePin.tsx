@@ -56,7 +56,7 @@ export function DevicePin() {
       <h3 className="text-xs font-semibold text-shell-text">Device PIN</h3>
       <p className="text-xs text-shell-text-secondary">
         {state.off
-          ? "Switched off after ten wrong tries. If that was not you, remove devices you do not know first."
+          ? "Switched off after too many wrong tries. If that was not you, remove devices you do not know first."
           : minutes > 0
             ? `Typed wrong too often. Devices can try again in ${minutes === 1 ? "1 minute" : `${minutes} minutes`}.`
             : "Your devices ask for it before something risky. It is not your sign-in PIN."}

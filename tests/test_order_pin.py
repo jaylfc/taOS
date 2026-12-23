@@ -275,6 +275,29 @@ async def test_the_owner_is_told_at_the_first_pause_and_when_it_goes_off(opened,
 
 
 @pytest.mark.asyncio
+async def test_a_few_tries_between_two_uses_are_noticed(opened, app, clock):
+    """Four wrong, then the owner's right one, again and again: no pause ever comes."""
+    uid = app.state.auth.find_user("admin")["id"]
+    store = app.state.order_pin_store
+    await store.set_pin(uid, "4071")
+    wrong = 0
+    for _ in range(4):
+        for _ in range(4):
+            assert (await order_pin.check_for(app.state, uid, "0002", "Slate")).reason == "wrong"
+            wrong += 1
+            assert (await _told(app, uid))[0] == ([] if wrong < 5 else ["Wrong device PIN typed"])
+        assert (await order_pin.check_for(app.state, uid, "4071", "Slate")).ok
+        clock.t += 86400
+    for _ in range(4):
+        r = await order_pin.check_for(app.state, uid, "0002", "Slate")
+    assert r.reason == "off" and r.just_off and (await store.state(uid))["off"]
+    assert (await order_pin.check_for(app.state, uid, "4071", "Slate")).reason == "off"
+    assert (await _told(app, uid))[0] == ["Wrong device PIN typed", "Your device PIN is switched off"]
+    await store.unlock(uid)
+    assert (await store.check(uid, "4071")).ok and (await store.state(uid))["left"] == 10
+
+
+@pytest.mark.asyncio
 async def test_the_owner_is_told_of_every_change(opened, app):
     uid = app.state.auth.find_user("admin")["id"]
     await opened.put(URL, json={"pin": "4071"})
@@ -300,3 +323,33 @@ async def test_a_removed_person_leaves_no_pin(opened, app):
         assert (await app.state.order_pin_store.state(guest))["set"] is False
     finally:
         await app.state.coding_live_store.close()
+
+
+@pytest.mark.asyncio
+async def test_old_mistakes_are_forgotten_after_thirty_days(store, clock):
+    await store.set_pin("u", "4071")
+    for _ in range(10):
+        for _ in range(3):
+            assert (await store.check("u", "0002")).reason == "wrong"
+        assert (await store.check("u", "4071")).ok
+        clock.t += 5.1 * 86400  # never more than 18 in thirty days
+
+
+@pytest.mark.asyncio
+async def test_a_clock_set_back_forgets_no_mistakes(store, clock):
+    await store.set_pin("u", "4071")
+    for _ in range(4):
+        for _ in range(4):
+            await store.check("u", "0002")
+        await store.check("u", "4071")
+        clock.t -= 365 * 86400
+    assert (await store.state("u"))["left"] == 4
+
+
+@pytest.mark.asyncio
+async def test_removing_the_pin_leaves_nothing_behind(store):
+    await store.set_pin("u", "4071")
+    await store.check("u", "0002")
+    await store.remove("u")
+    for table in ("order_pins", "order_pin_mistakes"):
+        assert await (await store._db.execute(f"SELECT * FROM {table}")).fetchall() == []
