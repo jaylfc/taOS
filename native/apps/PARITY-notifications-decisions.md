@@ -37,7 +37,7 @@ controller would not also hold, apart from unsent text and a short optimistic ov
 | Sign-in code entry | done | host allowlist re-checked client side; Open uses `Qt.openUrlExternally` |
 | Native system-notification toggle (replaces Web Push) | deferred | needs a shell-owned notification service (freedesktop Notifications / feedbackd) and a place to keep the preference; the web push routes are cookie-only. Nothing is faked in the UI |
 | Setup checklist card | deferred | shared shell component (`app-inventory.md` Onboarding); not in the app |
-| View history | done as a request | emits `openAppRequested("my.taos.notification-history")`; that app is not built yet |
+| **View history** | **done** | Opens history page in same window with back control; filters: search (250ms debounce), source, level, date range, state; 50 rows/page with `before` paging; rows show level/title/source/time/message; loading/empty/failure states; one source and one level at a time per rule 6 |
 | Empty state, error state, loading state | done | error state with retry; a failed refresh keeps the last list and says so |
 | Screen reader announcement of new pinned requests | partial | rows carry accessible names including "unread"; the toast and error text use the alert role. A dedicated live announcement is deferred (needs a Qt accessibility announce API in the foundation) |
 | A11y: dismiss label "Dismiss: {title}", consent group "Consent actions", Allow/Deny names spell out scopes and project, alerts | done | |
@@ -72,7 +72,7 @@ controller would not also hold, apart from unsent text and a short optimistic ov
 | Item | Status | Notes |
 |---|---|---|
 | Foundation API changes | none | `Taos.http` is used for the consent, project, vocabulary and request-list routes, `decisions.list/history` and `notifications.*` ops for the rest |
-| Decisions answer through `decisions.answer` op | not used | the op drops `other` when `value` is a string and cannot send `source`; the answer goes through `Taos.http` with the web body plus `source` |
+| Decisions answer through `decisions.answer` op | not used | the op drops `other` when `value` is a string and cannot send `other`; the answer goes through `Taos.http` with the web body plus `source` |
 | Inter | partial | declared as the family; not installed on the test host, so screenshots show the fallback face. Bundle the font files with the shell theme |
 | Glass | partial | tint, veil, hairlines and a window backdrop are drawn; the blur comes from the compositor and does not render offscreen |
 

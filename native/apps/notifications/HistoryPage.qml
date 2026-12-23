@@ -7,26 +7,27 @@ import Taos.Data 1.0
 import Taos.Style 1.0
 import Taos.Apps 1.0
 
-TaosWindow {
+Item {
     id: win
-    visible: true
-    width: 480
-    height: 720
-    minimumWidth: 360
-    minimumHeight: 460
-    title: qsTr("Notification History")
-    objectName: "notificationHistoryWindow"
-
-    readonly property bool fromHistory: win.objectName === "notificationHistoryWindow"
+    property var feed
+    signal backRequested
 
     // History model and state
     TaosHttp {
         id: historyHttp
-        property variant lastQuery: {}
         errorText: ""
     }
 
-    PropertyAnalysis { id: pa } // placeholder for analysis
+    readonly property int listCount: rowRepeater.count
+    readonly property int totalCount: historyModel ? historyModel.count : 0
+    readonly property string nextBefore: historyHttp ? historyHttp.lastQuery.before : ""
+    readonly property bool historyLoaded: historyHttp !== undefined && historyHttp.errorText === "" && totalCount > 0
+    readonly property bool loadingMore: historyHttp?.running === true && historyHttp?.lastQuery?.before !== ""
+
+    readonly property string errorText: historyHttp?.errorText || ""
+    readonly property string searchText: searchField ? searchField.text : ""
+    readonly property int dateRangeIndex: dateFilterCombo ? dateFilterCombo.currentIndex : 0
+    readonly property var availableSources: historyHttp ? historyHttp.lastQuery.sources : ["All sources"]
 
     // --- Back button at top left ---
     C.Button {
@@ -36,12 +37,9 @@ TaosWindow {
         anchors.verticalCenter: parent.verticalCenter
         implicitWidth: backLabel.implicitWidth + 24
         implicitHeight: 32
-        text: qsTr("Back")
         flat: true
         onClicked: {
-            // Return to inbox - switch back to the main notifications view
-            feed.requestOpen("my.taos.notifications")
-            win.close()
+            backRequested()
         }
         TaosText {
             id: backLabel
@@ -66,7 +64,6 @@ TaosWindow {
             minimumHeight: 40
             font.pixelSize: Look.bodyLarge
             onTextChanged: {
-                // 250ms debounce - start a timer, when it fires, apply search
                 if (searchTimer.running) searchTimer.stop()
                 searchTimer.start()
             }
@@ -80,7 +77,7 @@ TaosWindow {
             Layout.fillWidth: true
             implicitHeight: 28
             accessibleName: qsTr("Filter by source")
-            model: [qsTr("All sources")].concat(availableSources)
+            model: ["All sources"].concat(availableSources)
             currentIndex: model.indexOf(feed.sourceFilter) >= 0 ? model.indexOf(feed.sourceFilter) : 0
             onActivated: (i) => {
                 if (i === 0) feed.sourceFilter = ""
@@ -94,7 +91,6 @@ TaosWindow {
             id: levelPills
             Layout.fillWidth: true
             spacing: 4
-            visible: feed.levelFilter === "" || feed.levelFilter !== ""
             // Show only one level pill at a time
             // Currently selected level
             Pill {
@@ -126,7 +122,7 @@ TaosWindow {
             Layout.fillWidth: true
             implicitHeight: 28
             accessibleName: qsTr("Filter by date")
-            model: [qsTr("All time"), qsTr("Today"), qsTr("Last 7 days"), qsTr("Last 30 days"), qsTr("Custom")]
+            model: ["All time", "Today", "Last 7 days", "Last 30 days", "Custom"]
             currentIndex: dateRangeIndex
             onActivated: (i) => {
                 dateRangeIndex = i
@@ -277,7 +273,7 @@ TaosWindow {
             radius: 12; height: 24; width: staleText.implicitWidth + 24
             color: Look.tint(Look.warning, 0.2); border.width: 1; border.color: Look.tint(Look.warning, 0.4)
             TaosText { id: staleText; anchors.centerIn: parent; text: qsTr("Load more failed. Showing the last list.")
-                       font.pixelSize: Look.caption; color: Look.warning }
+                               font.pixelSize: Look.caption; color: Look.warning }
         }
     }
 }

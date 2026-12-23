@@ -10,10 +10,10 @@ B=$1; URL=$2; USER_=$3; PASS=$4; OUT=$5
 mkdir -p "$OUT"
 export XDG_RUNTIME_DIR="$(mktemp -d)"; chmod 700 "$XDG_RUNTIME_DIR"
 export QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=${QT_QUICK_BACKEND:-software} TAOS_URL=$URL TAOS_SCREENSHOT_DELAY_MS=${DELAY:-5000}
-"$B/tests/taos-apps-seed-session" "$URL" "$USER_" "$PASS"
-shot() { # name exe args...
+TAOS_THEME_VARIANT=dark "$B/tests/taos-apps-seed-session" "$URL" "$USER_" "$PASS" >/dev/null 2>&1
+shot() {
   local name=$1; shift
-  TAOS_SCREENSHOT="$OUT/$name.png" "$@" >/dev/null 2>"$OUT/$name.log" || echo "shot $name failed ($?)"
+  TAOS_SCREENSHOT="$OUT/$name.png" TAOS_THEME_VARIANT=dark "$@" >/dev/null 2>"$OUT/$name.log" || echo "shot $name failed ($?)"
   ls -la "$OUT/$name.png" | awk '{print $5, $9}'
 }
 shot notifications "$B/notifications/taos-notifications"

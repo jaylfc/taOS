@@ -27,10 +27,17 @@ TaosWindow {
     property string historyMode: "inbox"
     connectionText: Taos.client.connectionState === Client.Reconnecting ? qsTr("Can't reach the controller. Retrying.") : ""
 
+    Component.onCompleted: {
+        if (Qt.application.arguments().contains("--history")) {
+            win.historyMode = "history"
+        }
+    }
+
     NotificationFeed {
         id: feed
         objectName: "feed"
         running: win.signedIn
+        onActionFailed: (text) => win.showToast(text, true)
         onActionFailed: (text) => win.showToast(text, true)
         onOpenAppRequested: (appId, props) => {
             if (appId === "my.taos.notification-history") {
@@ -52,20 +59,9 @@ TaosWindow {
 
     SignInForm { anchors.fill: parent; visible: !win.signedIn; appName: qsTr("Notifications") }
 
-    // History page component - shown when historyMode is "history"
-    Component {
-        id: historyPageComponent
-        HistoryPage {
-            id: historyPage
-            feed: feed
-            onBackRequested: { win.historyMode = "inbox" }
-        }
-    }
-
     ColumnLayout {
         anchors.fill: parent
         anchors.topMargin: win.connectionText.length > 0 ? 32 : 0
-        visible: win.signedIn
         spacing: 0
 
         // ---- header ----------------------------------------------------------------
@@ -139,7 +135,7 @@ TaosWindow {
                                  : pill.hovered ? Look.hover : Look.field
                             border.width: pill.visualFocus ? 2 : 1
                             border.color: pill.visualFocus ? Look.focusRing
-                                        : pill.checked ? (pill.tone === "neutral" ? Look.accent : Look.tint(Look.tone(pill.tone), 0.5)) : Look.hairline
+                                            : pill.checked ? (pill.tone === "neutral" ? Look.accent : Look.tint(Look.tone(pill.tone), 0.5)) : Look.hairline
                             Behavior on color { ColorAnimation { duration: Look.fast } }
                         }
                         contentItem: TaosText {
@@ -181,7 +177,8 @@ TaosWindow {
 
         // ---- list ------------------------------------------------------------------
         Item {
-            anchors { left: parent.left; right: parent.right; top: header.bottom; topMargin: 8; bottom: parent.bottom; bottomMargin: 8 }
+            Layout.fillWidth: true
+            Layout.fillHeight: true
             visible: win.historyMode !== "history"
             
             // Inbox view (original content)

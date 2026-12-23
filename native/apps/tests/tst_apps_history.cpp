@@ -82,7 +82,7 @@ public Q_SLOTS:
         QVERIFY(err != nullptr);
         QVERIFY(err->isVisible());
     }
-} // namespace
+};
 
 void click(QQuickItem *b) { QMetaObject::invokeMethod(b, "clicked"); }
 

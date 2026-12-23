@@ -7,10 +7,11 @@ import Taos.Apps 1.0
 // One history row: level glyph, title, source, time, message that expands on tap
 Item {
     id: root
-    readonly property var model: data
-    readonly property bool unread: !model.read
 
-    readonly property string levelName: ["success", "warning", "error"].indexOf(model.level) >= 0 ? model.level : "info"
+    readonly property var modelData: data
+    readonly property bool unread: !modelData.read
+
+    readonly property string levelName: ["success", "warning", "error"].indexOf(modelData.level) >= 0 ? modelData.level : "info"
 
     signal tappedExpand()
 
@@ -54,7 +55,7 @@ Item {
                     spacing: 2
 
                     TaosText {
-                        text: root.model.title
+                        text: root.modelData.title
                         font.pixelSize: Look.bodyLarge
                         font.weight: root.unread ? Font.DemiBold : Font.Medium
                         color: root.unread ? Look.text : Look.textSecondary
@@ -65,10 +66,10 @@ Item {
                     RowLayout {
                         Layout.fillWidth: true
                         spacing: 3
-                        TaosText { text: Format.relativeTime(root.model.timestamp, Format.tick)
+                        TaosText { text: Format.relativeTime(root.modelData.timestamp, Format.tick)
                                    font.pixelSize: Look.caption; color: Look.textTertiary }
                         TaosText { text: "·"; font.pixelSize: Look.caption; color: Look.textTertiary }
-                        TaosText { text: root.model.source; font.pixelSize: Look.caption; color: Look.textTertiary }
+                        TaosText { text: root.modelData.source; font.pixelSize: Look.caption; color: Look.textTertiary }
                     }
                 }
             }
@@ -80,7 +81,7 @@ Item {
                 spacing: 3
                 visible: root.expanded
                 TaosText {
-                    text: root.model.message
+                    text: root.modelData.message
                     font.pixelSize: Look.caption
                     color: Look.textTertiary
                     wrapMode: Text.Wrap
@@ -96,7 +97,7 @@ Item {
                 Layout.minimumHeight: 32
                 variant: "ghost"
                 text: qsTr("View full message")
-                visible: !root.model.message.trimmed.isEmpty() && !root.expanded
+                visible: root.modelData.message.length > 0 && !root.expanded
                 onClicked: root.tappedExpand()
                 accessibleName: qsTr("Expand/collapse message")
             }

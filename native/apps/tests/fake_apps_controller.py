@@ -155,9 +155,12 @@ class H(fc.H):
             if search:
                 searchLower = search.lower()
                 rows = [r for r in rows if searchLower in (r.get("title", "") or "").lower() or searchLower in (r.get("message", "") or "").lower()]
-            # Apply before pagination
+            # Apply before pagination (exclusive bound to avoid dropping/repeating rows at
+# timestamp boundaries). Clamp limit to 1..200 as documented.
+            limit = max(1, min(200, limit))
             if before:
-                rows = [r for r in rows if r.get("timestamp", 0) < float(before)]
+                before_ts = float(before)
+                rows = [r for r in rows if r.get("timestamp", 0) < before_ts]
             # Sort by timestamp descending (newest first)
             rows.sort(key=lambda r: r.get("timestamp", 0), reverse=True)
             # Apply limit
@@ -166,7 +169,6 @@ class H(fc.H):
             next_before = ""
             if len(rows) >= limit:
                 next_before = str(rows[-1].get("timestamp", 0))
-                rows = rows[:limit]  # exact limit
             return self.send_json(dict(items=rows, next_before=next_before))
         if path == "/api/notifications/history/sources":
             # Return unique sources from seeded notifications
