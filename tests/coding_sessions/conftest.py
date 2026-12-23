@@ -109,7 +109,9 @@ async def live(app, client):
     await app.state.app_containers.init()
     if app.state.cluster_pairing._db is None:
         await app.state.cluster_pairing.init()
+    await app.state.order_pin_store.init()  # removing a person clears their PIN too
     app.state.device_tls_running = lambda: True  # set by the server runner
     yield Live(app, client)
+    await app.state.order_pin_store.close()
     await app.state.app_containers.close()
     await app.state.coding_live_store.close()

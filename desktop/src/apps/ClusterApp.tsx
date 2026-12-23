@@ -14,7 +14,7 @@ import {
   CapabilityMapDetail,
   PlacementOverview,
 } from "./ClusterApp.capabilityMap";
-import { CollectorList, DeviceRights, useDevicesChanged } from "@/components/DeviceRights";
+import { DeviceLists, DeviceRights, useDevicesChanged } from "@/components/DeviceRights";
 import { ClusterResourcesPanel } from "./ClusterApp.resources";
 import {
   workerStatus,
@@ -1789,7 +1789,7 @@ export function ClusterApp({ windowId: _windowId }: { windowId: string }) {
                       />
                     ))
                 )}
-                <CollectorList />
+                <DeviceLists />
               </div>
             ) : activeTab === "map" ? (
               <div className="p-3 space-y-2" aria-label="Cluster capability map">

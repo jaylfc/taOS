@@ -586,6 +586,8 @@ def create_app(data_dir: Path | None = None, catalog_dir: Path | None = None) ->
     coding_session_store = CodingSessionStore(data_dir / "coding_sessions.db")
     from tinyagentos.coding_live.store import CodingLiveStore
     coding_live_store = CodingLiveStore(data_dir / "coding_sessions.db")
+    from tinyagentos.order_pin import OrderPinStore
+    order_pin_store = OrderPinStore(data_dir / "order_pin.db")
     coding_launcher = CodingSessionLauncher()
 
     from tinyagentos.container_requests_store import ContainerRequestStore
@@ -898,7 +900,7 @@ def create_app(data_dir: Path | None = None, catalog_dir: Path | None = None) ->
             doc_review_store, project_notes_store, project_lists_store,
             project_list_entries_store, decision_store,
             execution_policy_store, shared_docs_store, todo_store,
-            coding_session_store, coding_live_store, container_request_store, canvas_store,
+            coding_session_store, coding_live_store, order_pin_store, container_request_store, canvas_store,
             desktop_settings, taos_agent_actions, device_stores.device, device_stores.lock_feed,
             device_pair_requests_store, user_memory, installed_apps,
             feedback_store, client_log_store, userspace_apps,
@@ -2346,6 +2348,7 @@ def create_app(data_dir: Path | None = None, catalog_dir: Path | None = None) ->
     app.state.todo_store = todo_store
     app.state.coding_session_store = coding_session_store
     app.state.coding_live_store = coding_live_store
+    app.state.order_pin_store = order_pin_store
     app.state.container_request_store = container_request_store
     from tinyagentos.containers.provisioning_policy import PolicyConfig, ProvisioningPolicy
     app.state.provisioning_policy = ProvisioningPolicy(

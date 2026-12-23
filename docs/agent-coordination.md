@@ -1577,6 +1577,7 @@ covers:
 - `GET /api/device/v1/coding-sessions` -- scope `sessions:read`, which no platform holds by default; the signed-in owner switches it with `PUT /api/devices/{device_id}/sessions-read`
 - `GET|PUT /api/devices/{device_id}/rights` -- signed-in owner only; what a paired device may do, one right per change. No agent or device can call it. `device_rights` on a pairing approval is likewise honoured only from that signed-in person
 - `GET /api/device/v1/tasks` -- scope `tasks:read`, which no platform holds by default; read-only tasks of the owner's projects. The signed-in owner switches it with `PUT /api/devices/{device_id}/tasks-read`
+- `GET|PUT|DELETE /api/order-pin`, `POST /api/order-pin/unlock` -- signed-in owner only; the four digits a paired device will ask for before a risky order. Not the sign-in PIN. No agent or device can call them, and no route says whether a PIN is right
 - `GET /api/device/v1/events` -- scope `agents:read` (SSE of owner-filtered agent changes; `Last-Event-ID` resume, closes on revoke or scope loss; see docs/routes.d/16-device-v1.md)
 
 ## Coding sessions live list (collector credential)

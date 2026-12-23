@@ -5,10 +5,21 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Card, CardContent } from "@/components/ui/card";
 import { Switch } from "@/components/ui/switch";
+import { CollectorList } from "@/components/CollectorList";
+import { DevicePin } from "@/components/DevicePin";
 import { useDevicesChanged } from "@/lib/devices-changed";
 
 export { useDevicesChanged };
-export { CollectorList } from "@/components/CollectorList";
+
+/** What concerns all devices, below the list of them. */
+export function DeviceLists() {
+  return (
+    <>
+      <CollectorList />
+      <DevicePin />
+    </>
+  );
+}
 
 const LABELS: Record<string, string> = {
   "agents:read": "See your agents",

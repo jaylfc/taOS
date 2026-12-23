@@ -13907,6 +13907,10 @@ async def delete_user(username: str, request: Request):
                     await end_replaced_card(request.app.state, card)
             except Exception:  # the account is gone, and with it what it may send
                 logger.warning("could not clear a removed account's collectors", exc_info=True)
+            try:
+                await request.app.state.order_pin_store.remove(record["id"])
+            except Exception:
+                logger.warning("could not clear a removed account's device PIN", exc_info=True)
     except ValueError as exc:
         return JSONResponse({"error": str(exc)}, status_code=400)
     return JSONResponse({"ok": True})
