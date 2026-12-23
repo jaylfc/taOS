@@ -30,7 +30,8 @@ def run(tmp_path, args, offer=A, state="available", installed=None, unit=True):
     cgroup.write_text("0::/system.slice/taos-update-first.service\n" if unit else "0::/user.slice\n")
     copy = tmp_path / "first-install.sh"
     copy.write_text(SCRIPT.read_text().replace("/usr/lib/taos/update/taos-desktop-update", str(stubs / "program"))
-                    .replace("/proc/self/cgroup", str(cgroup)))
+                    .replace("/proc/self/cgroup", str(cgroup))
+                    .replace("/opt/taos/", f"{tmp_path}/opt/").replace("/var/lib/taos-update/", f"{tmp_path}/state/"))
     (tmp_path / "u.deb").write_bytes(b"deb")
     done = subprocess.run(["sh", str(copy), str(tmp_path / "u.deb"), *args], capture_output=True, text=True,
                           env={"PATH": f"{stubs}:/usr/bin:/bin"}, timeout=30)
@@ -79,3 +80,10 @@ def test_apt_shows_its_plan_and_adds_only_what_is_needed(tmp_path):
 def test_a_failure_says_what_stays_behind(tmp_path):
     done, _ = run(tmp_path, [A], offer=B)
     assert "stay installed" in done.stdout
+
+
+def test_the_updater_is_kept_while_an_update_is_half_way(tmp_path):
+    (tmp_path / "state").mkdir()
+    (tmp_path / "state/journal.json").write_text("{}")
+    done, log = run(tmp_path, [A], offer=B)
+    assert done.returncode != 0 and "apt-get remove" not in log and "is kept" in done.stdout
