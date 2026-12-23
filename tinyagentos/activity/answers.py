@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import logging
 import time
-from collections import OrderedDict
+from collections import Counter, OrderedDict
 
 from tinyagentos.activity.feed import EXCHANGE
 from tinyagentos.activity.models import PREFIX
@@ -28,7 +28,7 @@ async def _record(state, who: dict, message) -> None:
     feed = getattr(state, "activity_feed", None)
     if not rows or feed is None:
         return
-    seen: OrderedDict[str, float] | None = getattr(state, "activity_answers", None)
+    seen: OrderedDict[str, Counter] | None = getattr(state, "activity_answers", None)
     if seen is None:
         seen = state.activity_answers = OrderedDict()
     ids = await state.coding_live_store.session_ids(who["collector_id"])
@@ -37,13 +37,18 @@ async def _record(state, who: dict, message) -> None:
         session = ids.get(row.key)
         if session is None:
             continue
-        last = seen.get(session, now - _NEWS)
-        for model, at in row.answers:
-            if at > last:
+        # What the last window did not hold is new, whatever its time says: a
+        # helper reports late, and a machine's clock can be behind.
+        window = Counter(row.answers)
+        before = seen.get(session)
+        fresh = window - before if before is not None else Counter(
+            {one: n for one, n in window.items() if one[1] > now - _NEWS})
+        for (model, at), times in sorted(fresh.items(), key=lambda a: a[0][1]):
+            for _ in range(times):
                 # The clock of another machine: never later than now, never long ago.
                 feed.record(EXCHANGE, f"session:{session}", PREFIX + model,
                             at=min(max(at, now - 10), now), owner=who["user_id"])
-        seen[session] = max(last, row.answers[-1][1])
+        seen[session] = window
         seen.move_to_end(session)
     while len(seen) > _MOST:
         seen.popitem(last=False)

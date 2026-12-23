@@ -3,10 +3,14 @@ from __future__ import annotations
 
 import asyncio
 import json
+import time
 from datetime import UTC, datetime, timedelta
+from types import SimpleNamespace
 
 import pytest
 
+from tinyagentos.activity.answers import record_answers
+from tinyagentos.activity.feed import ActivityFeed
 from tinyagentos.activity.models import short_names
 from tinyagentos.session_collector.answers import Answers
 
@@ -146,3 +150,55 @@ def test_names():
         "claude-opus-5-6": "Opus 5.6", "claude-opus-5-5-20261001": "Opus 5.5", "claude-sonnet-5-6": "Sonnet",
         "claude-3-5-haiku-20241022": "Haiku"}
     assert short_names(["org/qwen3-4b:q4"]) == {"org/qwen3-4b:q4": "qwen3-4b"}
+
+
+async def told(*windows):
+    """Each window is one sync of one session; returns the models counted."""
+    async def session_ids(collector_id):
+        return {"row": "s1"}
+
+    state = SimpleNamespace(activity_feed=ActivityFeed(),
+                            coding_live_store=SimpleNamespace(session_ids=session_ids))
+    for window in windows:
+        row = SimpleNamespace(key="row", answers=window)
+        await record_answers(state, {"collector_id": "c", "user_id": "u1"}, SimpleNamespace(sessions=[row]))
+    now = time.time()
+    assert all(now - 11 < p.at <= now for p in state.activity_feed.pulses())
+    return [p.service.removeprefix("model:") for p in state.activity_feed.pulses()]
+
+
+@pytest.mark.asyncio
+async def test_two_models_at_the_same_time_in_two_syncs():
+    at = time.time() - 1
+    assert await told([("a", at)], [("a", at), ("b", at)]) == ["a", "b"]
+
+
+@pytest.mark.asyncio
+async def test_a_helper_that_reports_late_is_still_counted():
+    at = time.time() - 1
+    assert await told([("a", at)], [("helper", at - 3), ("a", at)]) == ["a", "helper"]
+
+
+@pytest.mark.asyncio
+async def test_the_same_window_again_counts_nothing():
+    at = time.time() - 1
+    assert await told([("a", at), ("a", at)], [("a", at), ("a", at)]) == ["a", "a"]
+
+
+@pytest.mark.asyncio
+async def test_a_machine_whose_clock_is_a_minute_behind():
+    at = time.time() - 60
+    # What is there at the first sight may be old news; what comes afterwards is not.
+    assert await told([("a", at)], [("a", at), ("b", at + 1)], [("b", at + 1), ("c", at + 2)]) == ["b", "c"]
+
+
+def test_names_that_collide_keep_what_tells_them_apart():
+    assert short_names(["qwen3:8b", "qwen3:32b", "llama3:8b"]) == {
+        "qwen3:8b": "qwen3:8b", "qwen3:32b": "qwen3:32b", "llama3:8b": "llama3"}
+    assert short_names(["org/qwen3", "other/qwen3"]) == {"org/qwen3": "org/qwen3", "other/qwen3": "other/qwen3"}
+    long = ["qwen2.5-coder-32b-instruct", "qwen2.5-coder-32b-base"]
+    assert short_names(long) == {m: m for m in long}
+    dated = ["claude-opus-5-6", "claude-opus-5-6-20261001", "claude-opus-5-5"]
+    assert short_names(dated) == {
+        "claude-opus-5-6": "claude-opus-5-6", "claude-opus-5-6-20261001": "claude-opus-5-6-20261001",
+        "claude-opus-5-5": "Opus 5.5"}
