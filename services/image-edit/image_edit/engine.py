@@ -109,9 +109,14 @@ class LamaEngine:
             return image.copy()
         session = self._load_session()
 
-        rows, cols = np.nonzero(binary)
-        y0, y1 = int(rows.min()), int(rows.max()) + 1
-        x0, x1 = int(cols.min()), int(cols.max()) + 1
+        # Axis reductions find the same bounding box without
+        # allocating two coordinate arrays proportional to the number
+        # of masked pixels (a fully masked 8192x8192 image would
+        # otherwise allocate ~1 GiB of coordinates here).
+        occupied_rows = np.flatnonzero(binary.any(axis=1))
+        occupied_cols = np.flatnonzero(binary.any(axis=0))
+        y0, y1 = int(occupied_rows[0]), int(occupied_rows[-1]) + 1
+        x0, x1 = int(occupied_cols[0]), int(occupied_cols[-1]) + 1
         # Context around the hole helps LaMa judge what belongs there;
         # half the hole's size again, with a floor, clamped to the image.
         pad = max(_CONTEXT_MIN_PX, max(y1 - y0, x1 - x0) // 2)
@@ -173,9 +178,16 @@ def _to_model_image(square: np.ndarray) -> np.ndarray:
 
 
 def _to_model_mask(square_mask: np.ndarray) -> np.ndarray:
+    """Resize the mask to the model's 512x512 by coverage.
+
+    A BOX (area) reduction marks an output cell when ANY source pixel
+    in it is masked, so a 1-2 px stroke survives the downscale.
+    NEAREST sampling could step over such a stroke entirely and the
+    model would treat those pixels as known content.
+    """
     mask_image = Image.fromarray((square_mask * 255).astype(np.uint8))
-    resized = mask_image.resize((MODEL_INPUT_SIZE, MODEL_INPUT_SIZE), Image.NEAREST)
-    return (np.asarray(resized, dtype=np.float32) / 255.0)[None, None]
+    coverage = mask_image.resize((MODEL_INPUT_SIZE, MODEL_INPUT_SIZE), Image.BOX)
+    return (np.asarray(coverage) > 0).astype(np.float32)[None, None]
 
 
 def _from_model_image(output: np.ndarray) -> np.ndarray:

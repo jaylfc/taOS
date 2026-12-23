@@ -13,11 +13,14 @@ TAOS_IMAGE_EDIT_REAL_MODEL=1, so CI never downloads the 208 MB weights.
 
 from __future__ import annotations
 
+import asyncio
 import base64
 import hashlib
 import io
 import os
 import sys
+import threading
+import urllib.error
 from pathlib import Path
 
 import numpy as np
@@ -29,11 +32,13 @@ if str(SERVICE_DIR) not in sys.path:
     sys.path.insert(0, str(SERVICE_DIR))
 
 from fastapi.testclient import TestClient  # noqa: E402
+from httpx import ASGITransport, AsyncClient  # noqa: E402
 
 from image_edit import weights as weights_mod  # noqa: E402
 from image_edit.app import create_app  # noqa: E402
 from image_edit.config import Settings  # noqa: E402
-from image_edit.engine import LamaEngine  # noqa: E402
+from image_edit import engine as engine_mod  # noqa: E402
+from image_edit.engine import LamaEngine, _to_model_mask  # noqa: E402
 
 
 class FakeSession:
@@ -362,6 +367,262 @@ def test_ensure_weights_uses_verified_file_without_downloading(tmp_path, monkeyp
 
     monkeypatch.setattr(weights_mod.urllib.request, "urlopen", forbidden_urlopen)
     assert weights_mod.ensure_weights(settings) == target
+
+
+
+# ---------------------------------------------------------------------------
+# Review fixes (#4975): admission, alpha, threading, queueing, config
+# ---------------------------------------------------------------------------
+
+
+def _png_header_only(data: bytes) -> bytes:
+    """A PNG cut off inside IDAT: size is readable, pixels are not."""
+    return data[:41]
+
+
+def test_inpaint_rejects_oversized_dimensions_before_loading_pixels(tmp_path):
+    client = _client(tmp_path, max_dimension=100)
+    pixels, mask = _image_and_mask()
+    truncated = _png_header_only(_png_bytes(Image.fromarray(pixels)))
+    # Sanity: the header alone still reports the real dimensions.
+    assert Image.open(io.BytesIO(truncated)).size == (200, 160)
+    resp = client.post(
+        "/v1/inpaint",
+        json={"image": _b64(truncated), "mask": _b64(_png_bytes(Image.fromarray(mask)))},
+    )
+    assert resp.status_code == 413
+    assert "dimensions exceed" in resp.json()["error"]
+
+
+def test_inpaint_rejects_mismatched_mask_before_loading_mask_pixels(tmp_path):
+    client = _client(tmp_path)
+    pixels, _ = _image_and_mask(50, 50)
+    wrong_mask = np.zeros((160, 200), dtype=np.uint8)
+    truncated_mask = _png_header_only(_png_bytes(Image.fromarray(wrong_mask)))
+    resp = client.post(
+        "/v1/inpaint",
+        json={
+            "image": _b64(_png_bytes(Image.fromarray(pixels))),
+            "mask": _b64(truncated_mask),
+        },
+    )
+    assert resp.status_code == 400
+    assert resp.json()["error"] == "mask size 200x160 does not match image size 50x50"
+
+
+def test_inpaint_rejects_oversized_body_before_json_parsing(tmp_path):
+    client = _client(tmp_path, max_upload_bytes=1024)
+    pixels, mask = _image_and_mask(20, 20)
+    resp = client.post(
+        "/v1/inpaint",
+        json={
+            "image": _b64(_png_bytes(Image.fromarray(pixels))),
+            "mask": _b64(_png_bytes(Image.fromarray(mask))),
+            "unused": "x" * 30000,
+        },
+    )
+    assert resp.status_code == 413
+    assert "request body" in resp.json()["error"]
+
+
+def test_inpaint_preserves_rgba_alpha_end_to_end(tmp_path):
+    client = _client(tmp_path)
+    rng = np.random.default_rng(760)
+    rgb = rng.integers(0, 256, size=(60, 80, 3), dtype=np.uint8)
+    alpha = np.tile(np.linspace(0, 255, 80, dtype=np.uint8), (60, 1))
+    rgba = np.dstack([rgb, alpha])
+    mask = np.zeros((60, 80), dtype=np.uint8)
+    mask[20:40, 30:50] = 255
+    resp = client.post(
+        "/v1/inpaint",
+        json={
+            "image": _b64(_png_bytes(Image.fromarray(rgba, mode="RGBA"))),
+            "mask": _b64(_png_bytes(Image.fromarray(mask))),
+        },
+    )
+    assert resp.status_code == 200
+    result_image = Image.open(io.BytesIO(resp.content))
+    assert result_image.mode == "RGBA"
+    result = np.asarray(result_image)
+    # Alpha is restored exactly, inside and outside the mask; RGB outside
+    # the mask is untouched.
+    assert np.array_equal(result[:, :, 3], alpha)
+    outside = mask < 128
+    assert np.array_equal(result[:, :, :3][outside], rgb[outside])
+
+
+def test_inpaint_preserves_palette_transparency(tmp_path):
+    client = _client(tmp_path)
+    indices = np.zeros((30, 40), dtype=np.uint8)
+    indices[:, 20:] = 1
+    image = Image.fromarray(indices, mode="P")
+    palette = [0, 0, 0, 220, 30, 30] + [0, 0, 0] * 254
+    image.putpalette(palette)
+    image.info["transparency"] = 0
+    mask = np.zeros((30, 40), dtype=np.uint8)
+    resp = client.post(
+        "/v1/inpaint",
+        json={"image": _b64(_png_bytes(image)), "mask": _b64(_png_bytes(Image.fromarray(mask)))},
+    )
+    assert resp.status_code == 200
+    result = np.asarray(Image.open(io.BytesIO(resp.content)).convert("RGBA"))
+    assert np.all(result[:, :20, 3] == 0)
+    assert np.all(result[:, 20:, 3] == 255)
+
+
+@pytest.mark.parametrize(
+    "size,line_at",
+    [(1024, 0), (1000, 1)],
+)
+def test_model_mask_preserves_one_pixel_strokes(size, line_at):
+    mask = np.zeros((size, size), dtype=bool)
+    mask[:, line_at] = True
+    model_mask = _to_model_mask(mask)
+    assert model_mask.shape == (1, 1, 512, 512)
+    assert model_mask.max() == 1.0
+
+
+def test_mask_bounds_do_not_collect_pixel_coordinates(tmp_path, monkeypatch):
+    real_nonzero = engine_mod.np.nonzero
+
+    def forbidden_nonzero(array, *args, **kwargs):
+        if getattr(array, "ndim", 0) > 1:
+            raise AssertionError("np.nonzero collected per-pixel coordinates")
+        return real_nonzero(array, *args, **kwargs)
+
+    monkeypatch.setattr(engine_mod.np, "nonzero", forbidden_nonzero)
+    engine = LamaEngine(session_factory=lambda: FakeSession())
+    pixels, mask = _image_and_mask(40, 40)
+    result = engine.inpaint(pixels, mask)
+    assert result.shape == pixels.shape
+
+
+class SlowSession:
+    """A fake session that blocks until released, tracking overlap."""
+
+    input_names = ("image", "mask")
+
+    def __init__(self):
+        self.started = threading.Event()
+        self.release = threading.Event()
+        self._lock = threading.Lock()
+        self.active = 0
+        self.max_active = 0
+        self.calls = 0
+
+    def run(self, feeds):
+        with self._lock:
+            self.calls += 1
+            self.active += 1
+            self.max_active = max(self.max_active, self.active)
+        self.started.set()
+        try:
+            if not self.release.wait(timeout=5):
+                raise RuntimeError("test session was never released")
+            return FakeSession().run(feeds)
+        finally:
+            with self._lock:
+                self.active -= 1
+
+
+def test_inpaint_serialises_inference_and_health_stays_live(tmp_path):
+    session = SlowSession()
+    settings = _settings(tmp_path)
+    engine = LamaEngine(session_factory=lambda: session)
+    app = create_app(settings=settings, engine=engine)
+    pixels, mask = _image_and_mask(40, 40)
+    payload = {
+        "image": _b64(_png_bytes(Image.fromarray(pixels))),
+        "mask": _b64(_png_bytes(Image.fromarray(mask))),
+    }
+
+    async def scenario():
+        transport = ASGITransport(app=app)
+        async with AsyncClient(transport=transport, base_url="http://test") as client:
+            first = asyncio.create_task(client.post("/v1/inpaint", json=payload))
+            started = await asyncio.to_thread(session.started.wait, 5)
+            assert started
+            health = await client.get("/health")
+            assert health.status_code == 200
+            second = asyncio.create_task(client.post("/v1/inpaint", json=payload))
+            for _ in range(200):
+                if app.state.inference_gate.waiting == 1:
+                    break
+                await asyncio.sleep(0.01)
+            assert app.state.inference_gate.waiting == 1
+            third = await client.post("/v1/inpaint", json=payload)
+            assert third.status_code == 503
+            assert "busy" in third.json()["error"]
+            session.release.set()
+            first_resp, second_resp = await asyncio.gather(first, second)
+            assert first_resp.status_code == 200
+            assert second_resp.status_code == 200
+
+    asyncio.run(scenario())
+    assert session.calls == 2
+    assert session.max_active == 1
+
+
+def test_weights_url_is_pinned_to_a_commit_id():
+    assert "/resolve/main/" not in weights_mod.LAMA.url
+    assert "c3c0c9e468934d62e79c329e35d82dd09ff8c444" in weights_mod.LAMA.url
+
+
+def test_default_port_is_in_the_taos_range():
+    settings = Settings.from_env({})
+    assert settings.port == 30910
+    assert 30000 <= settings.port <= 32767
+
+
+def test_non_loopback_bind_host_is_refused():
+    with pytest.raises(ValueError):
+        Settings.from_env({"TAOS_IMAGE_EDIT_HOST": "0.0.0.0"})
+    with pytest.raises(ValueError):
+        Settings(host="192.0.2.10")
+    assert Settings(host="localhost").host == "localhost"
+    assert Settings(host="::1").host == "::1"
+
+
+def test_ensure_weights_recovers_a_completed_part_file(tmp_path, monkeypatch):
+    content = b"completed before the crash" * 8
+    settings = _tiny_weights(tmp_path, monkeypatch, content)
+    part = settings.model_dir / "tiny.onnx.part"
+    part.parent.mkdir(parents=True, exist_ok=True)
+    part.write_bytes(content)
+
+    def forbidden_urlopen(req, timeout=None):
+        raise AssertionError("download attempted despite a complete .part file")
+
+    monkeypatch.setattr(weights_mod.urllib.request, "urlopen", forbidden_urlopen)
+    path = weights_mod.ensure_weights(settings)
+    assert path.read_bytes() == content
+    assert not part.exists()
+
+
+def test_ensure_weights_restarts_after_a_416_for_a_stale_part(tmp_path, monkeypatch):
+    content = b"the real weights"
+    settings = _tiny_weights(tmp_path, monkeypatch, content)
+    part = settings.model_dir / "tiny.onnx.part"
+    part.parent.mkdir(parents=True, exist_ok=True)
+    part.write_bytes(b"stale")
+    calls = []
+
+    def fake_urlopen(req, timeout=None):
+        calls.append(req.headers.get("Range"))
+        if len(calls) == 1:
+            raise urllib.error.HTTPError(
+                url="https://example.invalid/tiny.onnx",
+                code=416,
+                msg="range not satisfiable",
+                hdrs=None,
+                fp=None,
+            )
+        return _FakeResponse(content)
+
+    monkeypatch.setattr(weights_mod.urllib.request, "urlopen", fake_urlopen)
+    path = weights_mod.ensure_weights(settings)
+    assert path.read_bytes() == content
+    assert calls == ["bytes=5-", None]
 
 
 # ---------------------------------------------------------------------------

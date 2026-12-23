@@ -8,6 +8,7 @@ CPU-only boxes this service targets.
 
 from __future__ import annotations
 
+import ipaddress
 import os
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -16,13 +17,37 @@ _SERVICE_DIR = Path(__file__).resolve().parent.parent
 
 
 def default_threads() -> int:
-    """Half the logical CPUs, at least one.
+    """Half the logical CPUs, rounded down, with a minimum of one.
 
-    The engine decision for #4491: the inference thread count must be
-    settable and must not default to all cores, so the service cannot
-    starve the box it shares with the controller.
+    On a one-CPU host the default is therefore that single CPU. This
+    only caps the ONNX Runtime intra-op thread pool; it does not
+    reserve CPU capacity for the controller or any other process.
     """
     return max(1, (os.cpu_count() or 2) // 2)
+
+
+def _validate_host(host: str) -> None:
+    """Refuse non-loopback bind addresses.
+
+    The service has no login of its own, so for now it must not be
+    reachable from the network. Part 2 of #4491 can revisit this when
+    it decides how the controller talks to the service.
+    """
+    candidate = host.strip()
+    if candidate.lower() == "localhost":
+        return
+    try:
+        address = ipaddress.ip_address(candidate.strip("[]"))
+    except ValueError:
+        raise ValueError(
+            "TAOS_IMAGE_EDIT_HOST must be a loopback address (127.0.0.1, ::1 or localhost)"
+        ) from None
+    if not address.is_loopback:
+        raise ValueError(
+            "TAOS_IMAGE_EDIT_HOST must be a loopback address: "
+            "the image-edit service has no login and refuses to bind "
+            f"{host!r} (part 2 of #4491 may revisit this)"
+        )
 
 
 def _env_int(env: dict, name: str, default: int) -> int:
@@ -42,7 +67,26 @@ class Settings:
     max_upload_bytes: int = 20 * 1024 * 1024
     max_dimension: int = 8192
     host: str = "127.0.0.1"
-    port: int = 8091
+    port: int = 30910
+    max_waiting: int = 1
+
+    def __post_init__(self) -> None:
+        _validate_host(self.host)
+        if not 30000 <= self.port <= 32767:
+            raise ValueError("TAOS_IMAGE_EDIT_PORT must be in the taOS range 30000-32767")
+        if self.max_waiting < 0:
+            raise ValueError("TAOS_IMAGE_EDIT_MAX_WAITING must be >= 0")
+
+    @property
+    def request_body_limit(self) -> int:
+        """Byte ceiling for the whole JSON request body.
+
+        Sized from the per-payload decoded limit: two base64 payloads
+        (4 encoded bytes per 3 decoded bytes) plus room for the JSON
+        envelope and small extra fields.
+        """
+        encoded_payload = ((self.max_upload_bytes + 2) // 3) * 4
+        return 2 * encoded_payload + 8192
 
     @classmethod
     def from_env(cls, env: dict | None = None) -> "Settings":
@@ -55,5 +99,6 @@ class Settings:
         values["max_dimension"] = _env_int(env, "TAOS_IMAGE_EDIT_MAX_DIMENSION", 8192)
         if env.get("TAOS_IMAGE_EDIT_HOST"):
             values["host"] = env["TAOS_IMAGE_EDIT_HOST"]
-        values["port"] = _env_int(env, "TAOS_IMAGE_EDIT_PORT", 8091)
+        values["port"] = _env_int(env, "TAOS_IMAGE_EDIT_PORT", 30910)
+        values["max_waiting"] = _env_int(env, "TAOS_IMAGE_EDIT_MAX_WAITING", 1)
         return cls(**values)

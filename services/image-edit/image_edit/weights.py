@@ -10,9 +10,17 @@ place, so a truncated or substituted download is never loaded.
 from __future__ import annotations
 
 import hashlib
+import os
+import urllib.error
 import urllib.request
+from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
+
+try:
+    import fcntl
+except ImportError:  # pragma: no cover - the service targets Linux
+    fcntl = None  # type: ignore[assignment]
 
 from .config import Settings
 
@@ -34,10 +42,15 @@ class WeightsFile:
 # LaMa (big-lama) ONNX export by Carve. The licence was re-checked
 # against the model card (cardData.license = apache-2.0) on
 # 2026-12-23, when this pin was written; the sha256 is the Hugging
-# Face LFS object id for lama_fp32.onnx at that date.
+# Face LFS object id for lama_fp32.onnx at that date. The URL pins
+# the model repo's commit id (not resolve/main), so an upstream file
+# change cannot break new installs via a hash refusal.
 LAMA = WeightsFile(
     filename="lama_fp32.onnx",
-    url="https://huggingface.co/Carve/LaMa-ONNX/resolve/main/lama_fp32.onnx",
+    url=(
+        "https://huggingface.co/Carve/LaMa-ONNX/resolve/"
+        "c3c0c9e468934d62e79c329e35d82dd09ff8c444/lama_fp32.onnx"
+    ),
     sha256="1faef5301d78db7dda502fe59966957ec4b79dd64e16f03ed96913c7a4eb68d6",
     size=208_044_816,
     license="Apache-2.0",
@@ -75,9 +88,30 @@ def weights_present(settings: Settings, weights: WeightsFile | None = None) -> b
     return path.is_file() and path.stat().st_size == weights.size
 
 
-def _download(url: str, part_path: Path) -> None:
-    existing = part_path.stat().st_size if part_path.exists() else 0
-    request = urllib.request.Request(url)
+@contextmanager
+def _weights_lock(settings: Settings):
+    """Serialise weights publication across service processes.
+
+    Two processes sharing one model directory would otherwise write
+    the same .part file concurrently and could publish bytes the
+    other writer then changes. The lock file lives beside the
+    weights; on platforms without fcntl this degrades to the
+    in-process lock the engine already holds.
+    """
+    if fcntl is None:
+        yield
+        return
+    lock_path = settings.model_dir / ".weights.lock"
+    with lock_path.open("a+b") as lock_file:
+        fcntl.flock(lock_file, fcntl.LOCK_EX)
+        try:
+            yield
+        finally:
+            fcntl.flock(lock_file, fcntl.LOCK_UN)
+
+
+def _download_once(weights: WeightsFile, part_path: Path, existing: int) -> None:
+    request = urllib.request.Request(weights.url)
     if existing:
         request.add_header("Range", f"bytes={existing}-")
     with urllib.request.urlopen(request, timeout=120) as response:
@@ -90,6 +124,48 @@ def _download(url: str, part_path: Path) -> None:
                 fh.write(chunk)
 
 
+def _download(weights: WeightsFile, part_path: Path) -> None:
+    existing = part_path.stat().st_size if part_path.exists() else 0
+    if existing == weights.size:
+        # A previous process finished the download but stopped before
+        # publication; ensure_weights verifies and promotes this file
+        # instead of asking the server for bytes past its end.
+        return
+    if existing > weights.size:
+        # Longer than the pinned artifact: it can never verify.
+        part_path.unlink()
+        existing = 0
+    try:
+        _download_once(weights, part_path, existing)
+    except urllib.error.HTTPError as exc:
+        if exc.code != 416:
+            raise
+        # The range was refused (typically a stale .part). If the
+        # partial is not exactly the pinned size, drop it and restart
+        # the download from the beginning, once.
+        if part_path.exists() and part_path.stat().st_size == weights.size:
+            return
+        part_path.unlink(missing_ok=True)
+        _download_once(weights, part_path, 0)
+
+
+def _publish(part: Path, target: Path) -> None:
+    """Move a verified .part into place, durably.
+
+    Flush the file before the rename and the directory after it, so a
+    power loss cannot leave a same-size but damaged file at the
+    published path.
+    """
+    with part.open("r+b") as fh:
+        os.fsync(fh.fileno())
+    part.replace(target)
+    dir_fd = os.open(target.parent, os.O_RDONLY)
+    try:
+        os.fsync(dir_fd)
+    finally:
+        os.close(dir_fd)
+
+
 def ensure_weights(settings: Settings, weights: WeightsFile | None = None) -> Path:
     """Return the verified local weights file, downloading if needed.
 
@@ -98,18 +174,29 @@ def ensure_weights(settings: Settings, weights: WeightsFile | None = None) -> Pa
     """
     weights = LAMA if weights is None else weights
     target = weights_path(settings, weights)
-    if target.is_file():
-        if verify_file(target, weights.sha256):
-            return target
-        target.unlink()  # Corrupt or substituted: fetch a fresh copy.
     settings.model_dir.mkdir(parents=True, exist_ok=True)
-    part = target.with_name(target.name + ".part")
-    try:
-        _download(weights.url, part)
-    except OSError as exc:
-        raise WeightsError(f"could not download {weights.filename}: {exc}") from exc
-    if not verify_file(part, weights.sha256):
-        part.unlink(missing_ok=True)
-        raise WeightsError(f"sha256 mismatch for {weights.filename} after download; refusing to load it")
-    part.replace(target)
-    return target
+    with _weights_lock(settings):
+        if target.is_file():
+            if verify_file(target, weights.sha256):
+                return target
+            target.unlink()  # Corrupt or substituted: fetch a fresh copy.
+        part = target.with_name(target.name + ".part")
+        if part.is_file() and part.stat().st_size == weights.size:
+            # Recover a completed download left behind by a process
+            # that stopped before publication: verify and promote it
+            # without touching the network.
+            if verify_file(part, weights.sha256):
+                _publish(part, target)
+                return target
+            part.unlink()  # Complete size, wrong bytes: fetch fresh.
+        try:
+            _download(weights, part)
+        except OSError as exc:
+            raise WeightsError(f"could not download {weights.filename}: {exc}") from exc
+        if not verify_file(part, weights.sha256):
+            part.unlink(missing_ok=True)
+            raise WeightsError(
+                f"sha256 mismatch for {weights.filename} after download; refusing to load it"
+            )
+        _publish(part, target)
+        return target
