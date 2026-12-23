@@ -9,6 +9,40 @@ interface Place {
   id: string;
   name: string;
   on: boolean;
+  state?: string;
+  missing?: string;
+}
+
+const LACKS: Record<string, string> = {
+  systemd: "systemd is missing",
+  python3: "Python 3.11 or newer is missing",
+  openssl: "OpenSSL 3 is missing",
+  person: "the recorded user or their home folder is not there",
+  tuiui: "tuiui is not installed for this user",
+  folders: "someone other than root can write to a system folder",
+  "user-bus": "the user's own services do not run (dbus-user-session)",
+  service: "the program was installed but does not start",
+  transfer: "the program did not arrive whole",
+};
+
+/** Why a ticked machine is not ready, or nothing. */
+function stands({ on, state, missing }: Place): string {
+  if (state === "off") return "Its list of coding sessions is switched off, so nothing can be started there";
+  if (!on) return "";
+  switch (state) {
+    case "setting-up":
+      return "Being set up";
+    case "offline":
+      return "Not reachable right now";
+    case "root-step":
+      return "Someone with root has to run the setup on its host again";
+    case "no-room":
+      return "Too many containers on that host. Switch off the list of one you do not need";
+    case "setup-refused":
+      return `Cannot be set up: ${LACKS[missing ?? ""] ?? "something is missing there"}. taOS tries again by itself`;
+    default:
+      return ""; // ready, or an older taOS that does not say
+  }
 }
 
 async function ask<T>(url: string, init?: RequestInit): Promise<T> {
@@ -73,14 +107,17 @@ export function SessionPlaces({ deviceId }: { deviceId: string }) {
             </p>
           )}
           <ul className="space-y-1">
-            {places.map(({ id, name, on }) => (
-              <li key={id} className="flex items-center justify-between gap-3 min-h-9">
-                <span className="text-xs text-shell-text">{name}</span>
+            {places.map((place) => (
+              <li key={place.id} className="flex items-center justify-between gap-3 min-h-9">
+                <span className="min-w-0 text-xs text-shell-text break-words">
+                  {place.name}
+                  {stands(place) && <span className="block text-shell-text-secondary">{stands(place)}</span>}
+                </span>
                 <Switch
-                  checked={on}
+                  checked={place.on}
                   disabled={busy}
-                  onCheckedChange={(value: boolean) => change(id, value)}
-                  aria-label={`Start coding sessions on ${name}`}
+                  onCheckedChange={(value: boolean) => change(place.id, value)}
+                  aria-label={`Start coding sessions on ${place.name}`}
                 />
               </li>
             ))}
@@ -103,6 +140,7 @@ interface Start {
   made_at: number;
   others_may_run: boolean;
   ending?: string;
+  unreachable?: boolean;
 }
 
 const OVER = ["failed", "ended"];
@@ -116,7 +154,11 @@ const STATES: Record<string, string> = {
 
 function says(s: Start): string {
   if (s.state === "failed") return s.error ? `Not started: ${s.error}` : "Not started";
-  if (s.state === "ended") return s.others_may_run ? "Ended. Programs it started may still run" : "Ended";
+  if (s.state === "ended") {
+    const how = s.error ? s.error.charAt(0).toUpperCase() + s.error.slice(1) : "Ended";
+    return s.others_may_run ? `${how}. Programs it started may still run` : how;
+  }
+  if (s.unreachable) return "taOS no longer reaches this container, so it cannot confirm the end. Stopping the container is the sure way";
   if (s.ending === "unknown") return "Cannot be confirmed as ended. Look at the computer";
   if (s.ending) return "Ending, not confirmed yet";
   return STATES[s.state] ?? s.state;
@@ -178,7 +220,7 @@ export function SessionStarts() {
                 {says(s)} · {s.device_name}, {new Date(s.made_at * 1000).toLocaleString()}
               </p>
             </div>
-            {!OVER.includes(s.state) && (
+            {!OVER.includes(s.state) && !s.unreachable && (
               <Button
                 variant="secondary"
                 size="sm"

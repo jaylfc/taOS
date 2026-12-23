@@ -72,6 +72,47 @@ describe("CollectorList", () => {
     expect(fetch).toHaveBeenCalledWith("/api/coding-sessions/collector/containers/ac-1/on", { method: "POST" });
   });
 
+  it("asks before it ends sessions, and again when there are more", async () => {
+    let items = [{ collector_id: "c1", container_id: "ac-1", machine: "leads on box", status: "online" }];
+    let running = 1;
+    const deletes: string[] = [];
+    vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
+      if (init?.method === "DELETE") {
+        deletes.push(url.split("/").pop()!);
+        if (!url.endsWith(`?ending=${running}`))
+          return { ok: false, status: 409, json: async () => ({ error: "sessions_would_end", ending: running }) };
+        items = [];
+      }
+      return { ok: true, status: 200, json: async () => ({ collectors: items }) };
+    }));
+    render(<CollectorList />);
+    const off = { name: "Switch off leads on box" };
+    fireEvent.click(await screen.findByRole("button", off));
+    await screen.findByText("One session without checks runs there and will be ended.");
+    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    fireEvent.click(await screen.findByRole("button", off));
+    await screen.findByText(/^One session/);
+    running = 2;
+    fireEvent.click(screen.getByRole("button", { name: "Switch off" }));
+    await screen.findByText("2 sessions without checks run there and will be ended.");
+    expect(screen.queryByRole("alert")).toBeNull();
+    await waitFor(() => expect(screen.getByRole("button", { name: "Switch off" })).toHaveProperty("disabled", false));
+    fireEvent.click(screen.getByRole("button", { name: "Switch off" }));
+    await waitFor(() => expect(screen.queryByText("leads on box")).toBeNull());
+    expect(deletes).toEqual(["c1", "c1", "c1?ending=1", "c1?ending=2"]);
+  });
+
+  it("says that nothing was changed when taOS cannot look", async () => {
+    vi.stubGlobal("fetch", vi.fn(async (_url: string, init?: RequestInit) => ({
+      ok: init?.method !== "DELETE", status: init?.method === "DELETE" ? 500 : 200,
+      json: async () => ({ collectors: [{ collector_id: "c1", container_id: "ac-1", machine: "leads on box", status: "online" }] }),
+    })));
+    render(<CollectorList />);
+    fireEvent.click(await screen.findByRole("button", { name: "Switch off leads on box" }));
+    expect((await screen.findByRole("alert")).textContent).toBe(
+      "taOS cannot check right now what runs there. Nothing was changed. Try again.");
+  });
+
   it("adds a container on a paired machine, with nothing paired yet", async () => {
     let items: object[] = [];
     const fetch = vi.fn(async (url: string, init?: RequestInit) => {
