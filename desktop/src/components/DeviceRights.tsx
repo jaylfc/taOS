@@ -3,6 +3,7 @@
  * signed-in owner of the device can read or change them.
  */
 import { useCallback, useEffect, useRef, useState } from "react";
+import { ActivityAgents } from "@/components/ActivityAgents";
 import { Card, CardContent } from "@/components/ui/card";
 import { Switch } from "@/components/ui/switch";
 import { useDevicesChanged } from "@/lib/devices-changed";
@@ -137,6 +138,7 @@ export function DeviceRights({ deviceId }: { deviceId: string }) {
           </li>
         ))}
       </ul>
+      <ActivityAgents />
       </CardContent>
     </Card>
   );

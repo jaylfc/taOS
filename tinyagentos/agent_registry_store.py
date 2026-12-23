@@ -319,17 +319,7 @@ async def _migration_v7_add_sponsor_contact_id(conn) -> None:
     carry ``sponsor_contact_id`` linking back to the sponsoring contact.
     Existing rows (non-delegated) get NULL.
     """
-    existing_cols = {
-        row[1]
-        for row in await (
-            await conn.execute("PRAGMA table_info(agent_registry)")
-        ).fetchall()
-    }
-    if "sponsor_contact_id" not in existing_cols:
-        await conn.execute(
-            "ALTER TABLE agent_registry ADD COLUMN sponsor_contact_id TEXT"
-        )
-        await conn.commit()
+    await _add_column(conn, "sponsor_contact_id", "TEXT")
 
 
 # Sentinel project_id used when backfilling the association from the legacy
@@ -383,16 +373,18 @@ async def _migration_v9_add_bio(conn) -> None:
     Existing rows get the empty default: no bio is a truthful bio for an
     agent that has not written one yet.
     """
-    existing_cols = {
-        row[1]
-        for row in await (
-            await conn.execute("PRAGMA table_info(agent_registry)")
-        ).fetchall()
-    }
-    if "bio" not in existing_cols:
-        await conn.execute(
-            "ALTER TABLE agent_registry ADD COLUMN bio TEXT NOT NULL DEFAULT ''"
-        )
+    await _add_column(conn, "bio", "TEXT NOT NULL DEFAULT ''")
+
+
+async def _migration_v10_add_activity_shown(conn) -> None:
+    """1: its owner lets devices show with whom it talks. NULL: nobody said so."""
+    await _add_column(conn, "activity_shown", "INTEGER")
+
+
+async def _add_column(conn, name: str, kind: str) -> None:
+    cur = await conn.execute("PRAGMA table_info(agent_registry)")
+    if name not in {row[1] for row in await cur.fetchall()}:
+        await conn.execute(f"ALTER TABLE agent_registry ADD COLUMN {name} {kind}")
         await conn.commit()
 
 
@@ -799,6 +791,7 @@ class AgentRegistryStore(BaseStore):
         await _migration_v7_add_sponsor_contact_id(self._db)
         await _migration_v8_backfill_sponsorship(self._db)
         await _migration_v9_add_bio(self._db)
+        await _migration_v10_add_activity_shown(self._db)
         # Created after the status migration so the partial index's WHERE clause
         # can reference the status column on the pre-status migration path.
         # Guard the index creation too: if some path we did not anticipate still

@@ -66,3 +66,43 @@ planes, `12 + w*h*3` bytes. `ETag: "<avatar_hash>-<size>"`; a matching
 **Errors:** `400` `size_not_supported`; `401`/`403` as for state; `404`
 `avatar_not_found` (non-owned, unknown, no avatar, undecodable; never
 `403` or `500`).
+
+### Activity (`tinyagentos/routes/device_activity.py`)
+
+`GET /api/device/v1/activity?boot=&after=` (scope `agents:read`, asked again
+with every answer) is for pictures that show taOS alive. It says who turned to
+whom and when, never what was written, no title and no thread name:
+
+```json
+{"boot": "5f0c9a1e", "seq": 42, "time": 1798050000.1,
+ "nodes": [{"id": "a2a", "kind": "a2a", "name": "A2A",
+            "facts": [{"label": "Last", "value": "ann to ben"}], "last": 1798049999.5}],
+ "pulses": [{"seq": 42, "at": 1798049999.5, "kind": "message",
+             "from": "agent:ann", "via": "a2a", "to": "agent:ben"}]}
+```
+
+- Send back `boot` and `seq`. Without them, or when `boot` is another one (taOS
+  was started again), there are no pulses: what happened before is no news. One
+  answer has the 10 newest.
+- Every device gets the same pulses. `at` and `time` let them show a pulse at
+  the same moment: a fixed time after `at`.
+- `nodes` are the services, each with its name. Kinds: `message`, `request`,
+  `answer`, `save`.
+- An agent is named only when its owner switched it on (below). A message is
+  shown only when everybody in its thread is the owner or such an agent, and
+  there are at least three: the bus has no mark for private threads, so two
+  members count as a private conversation. A thread the bus cannot describe
+  stays closed. If the message names any other agent, it is left out.
+- A thread can list an agent by its handle or by an older id. It counts when
+  exactly one active agent of the owner has that handle.
+- It is for the author of the message it answers, else for the agents named in
+  its first line, else it goes to `a2a` only.
+- The bus is read only while a device asks, and nothing of it is stored.
+
+`GET /api/activity/agents` lists the signed-in person's active agents as
+`{"agents": [{"canonical_id", "name", "shown"}]}`; `PUT
+/api/activity/agents/{canonical_id}` `{"shown": true}` switches one. Session
+cookie and CSRF token only, no admin bypass: agents, devices and the host token
+are refused, somebody else's agent is `404`. All agents are off until then. Each
+change is written to the governance trace. The switch stays on this controller:
+it is not in a registry export.

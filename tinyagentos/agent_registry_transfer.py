@@ -33,6 +33,9 @@ MOVED_STATUS = "moved"
 
 # Keys an export row carries that are bookkeeping, not registry fields: the
 # importer ignores them when inserting and when comparing.
+# Said by an owner on one controller: never exported, and an imported agent is
+# not shown until its owner here says so.
+_STAYS_HERE = frozenset({"id", "activity_shown"})
 BOOKKEEPING_KEYS = frozenset({"imported_from", "moved_to"})
 _SPONSORSHIP_KEYS = ("canonical_id", "project_id", "sponsor_contact_id", "created_at")
 _MAX_LABEL = 256
@@ -79,7 +82,7 @@ async def _ensure_table(db) -> None:
 
 async def _columns(db) -> list[str]:
     cur = await db.execute("PRAGMA table_info(agent_registry)")
-    return [r[1] for r in await cur.fetchall() if r[1] != "id"]
+    return [r[1] for r in await cur.fetchall() if r[1] not in _STAYS_HERE]
 
 
 async def _raw_row(db, columns: list[str], canonical_id: str) -> Optional[dict]:

@@ -551,6 +551,8 @@ def register_all_routers(app):
     _mount(app, 'tinyagentos.routes.device_coding_sessions', _csrf)
     _mount(app, 'tinyagentos.routes.coding_pages', _csrf)
     _mount(app, 'tinyagentos.routes.device_tasks', _csrf)
+    _mount(app, 'tinyagentos.routes.device_activity', _csrf)
+    _mount(app, 'tinyagentos.routes.activity_agents', _csrf)
     _mount(app, 'tinyagentos.routes.device_rights', _csrf)
 
     _mount(app, 'tinyagentos.routes.receipts', _csrf)
