@@ -21,7 +21,7 @@ from tinyagentos.coding_live.container_lines import RENEW_S
 from tinyagentos.device_removal import CHANGED, announce
 from tinyagentos.routes.auth import _require_admin
 from tinyagentos.routes.coding_collectors import _no_port, _pin, signed_in_person
-from tinyagentos.session_orders.places import files_for, settle_all
+from tinyagentos.session_orders.places import files_for, settle_all, with_room
 
 router = APIRouter(tags=["coding-sessions"])
 
@@ -92,15 +92,16 @@ async def worker_containers(request: Request):
     if (pin := _pin(request)) is None:
         return _no_port()
     records = await request.app.state.app_containers.list(node=name, runtime="lxc")
-    return orders.signed(orders.ANSWER, "body", {
+    answer = {
         "worker": name, "nonce": body.nonce, "expires": int(time.time()) + _ORDER_LIVES, **pin,
         "containers": [
             {"id": r["id"], "project": r["project"], "name": r["backend_ref"],
              "instance_uuid": r["instance_uuid"], "uid": r["uid"], "gid": r["gid"]}
             for r in records
-            if not r["collector_off"] and not suspended(r, key) and r["purpose"] == "list"],
-        # A field of its own: a worker that does not know it asks for nothing more.
-        "files": await files_for(request.app.state, name, key)})
+            if not r["collector_off"] and not suspended(r, key) and r["purpose"] == "list"]}
+    # A field of its own: a worker that does not know it asks for nothing more.
+    answer["files"] = with_room(request.app.state, name, answer, await files_for(request.app.state, name, key))
+    return orders.signed(orders.ANSWER, "body", answer)
 
 
 @router.post(_WORKER + "/credential")

@@ -349,8 +349,9 @@ What a credential may still do, the first that is so:
 | none of these | everything |
 
 `GET /api/devices/{id}/session-places` and the device's own list give each place
-a `state`: `ready` (polled within 60 seconds), `setting-up`, `root-step` (the
-worker is there but does not ask for places), `offline`, `off` or `not-ticked`.
+a `state`: `ready` (polled within 60 seconds), `setting-up`, `no-room` (too
+many containers on that worker for one list), `root-step` (the worker is there
+but does not ask for places), `offline`, `off` or `not-ticked`.
 Ordering at one that is not `ready` gives 409 `place_not_ready` with the state.
 
 Switching off a container's list

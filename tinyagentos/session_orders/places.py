@@ -4,6 +4,7 @@ What a person ticks on a device is the permission; there is no other switch.
 """
 from __future__ import annotations
 
+import json
 import logging
 import time
 
@@ -15,6 +16,7 @@ logger = logging.getLogger(__name__)
 READY_S = 60.0  # a place that has not polled for so long is offline
 ASKED_S = 600.0
 SETTING_UP_S = 120.0
+_HELPER_READS = 64 * 1024 - 1024  # what the root helper takes at once, with room for the rest of its input
 _now = time.monotonic  # replaced in tests
 
 
@@ -30,6 +32,7 @@ class Seen:
         self.polls: dict[str, object] = {}  # by place, the one that waits
         self.asked: dict[str, float] = {}  # by worker: it knows how to supply places
         self.waits: dict[str, float] = {}  # by place: ticked, without a credential since
+        self.no_room: dict[str, set[str]] = {}  # by worker: places its list had no room for
 
 
 def seen(app_state) -> Seen:
@@ -119,11 +122,13 @@ async def files_for(app_state, worker: str, key: bytes) -> list[dict]:
     store = getattr(app_state, "session_order_store", None)
     if store is None or store._db is None:
         return []
-    out = []
+    out, had = [], set()
     for r in await app_state.app_containers.list(node=worker, runtime="lxc"):
         try:
             state = await settle(app_state, r["id"])
-            if state in ("none", "dropped"):
+            if state in ("open", "ending"):
+                had.add(r["id"])
+            else:
                 state = "open" if await may_have_line(app_state, r, key, await store.ticked_on(r["id"], r["owner_id"])) else ""
         except Exception:
             logger.warning("could not look at the place %s", r["id"], exc_info=True)
@@ -131,7 +136,26 @@ async def files_for(app_state, worker: str, key: bytes) -> list[dict]:
         if state in ("open", "ending"):
             out.append({"id": r["id"], "project": r["project"], "name": r["backend_ref"], "instance_uuid": r["instance_uuid"],
                         "uid": r["uid"], "gid": r["gid"], "purposes": ["session-start"]})
-    return out
+    return sorted(out, key=lambda f: f["id"] not in had)  # what has a credential keeps its room
+
+
+def with_room(app_state, worker: str, listed: dict, files: list[dict]) -> list[dict]:
+    """As many as fit behind the list for the collectors. The root helper takes the
+    whole answer at once and refuses a longer one, which would stop the collectors."""
+    def size(value) -> int:  # as text inside the JSON the helper gets
+        return len(json.dumps(json.dumps(value, separators=(",", ":"))))
+
+    left, fit = _HELPER_READS - size(listed), []
+    for f in files:
+        left -= size(f)
+        if left < 0:
+            break
+        fit.append(f)
+    out = {f["id"] for f in files[len(fit):]}
+    if out and out != seen(app_state).no_room.get(worker):
+        logger.warning("%d places on %s are left out: its list is full", len(out), worker)
+    seen(app_state).no_room[worker] = out
+    return fit
 
 
 class Places:
@@ -161,6 +185,8 @@ class Places:
         if line is not None and now - know.polled.get(r["id"], -READY_S) < READY_S:
             know.waits.pop(r["id"], None)
             return "ready"
+        if r["id"] in know.no_room.get(r["node"], ()):
+            return "no-room"
         since = know.waits.setdefault(r["id"], now)
         if line is not None and r["id"] in know.polled:
             return "offline"
