@@ -122,6 +122,19 @@ def _confirmed(cfg: Config, state: dict) -> bool:
     return False
 
 
+def can_confirm(cfg: Config) -> bool:
+    """Whether the sign-in file now installed can report a sign-in. One from before the updater cannot, and neither
+    can one that is missing or cannot be read: a trial of those ends in an undo however well every sign-in goes."""
+    try:
+        return SAYS_SO in (cfg.root / SIGN_IN).read_bytes()
+    except OSError:
+        return False
+
+
+def drop_trial(cfg: Config) -> None:
+    _guard(cfg).unlink(missing_ok=True)
+
+
 def installed_boot_guard(cfg: Config, txn: str, uid: int | None = None) -> None:
     """The session files changed (an update or a Go back) and they apply at the next sign-in, so the restart check
     cannot see them. Watch for one.

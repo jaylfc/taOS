@@ -105,9 +105,12 @@ def switch(cfg: Config, target: str, desired: dict, installed_after: dict, resul
         ok, why = hooks.health(cfg)
         at("health")
         if ok and session_step:          # an update, and a Go back just the same
-            # armed before the commit: a cut from here on either finishes with it or goes back and ends it
-            session.installed_boot_guard(cfg, txn, hooks.desktop(cfg))
-            at("armed")
+            if session.can_confirm(cfg):
+                # armed before the commit: a cut from here on either finishes with it or goes back and ends it
+                session.installed_boot_guard(cfg, txn, hooks.desktop(cfg))
+                at("armed")
+            else:        # said in the journal and done with the commit: a cut before that keeps any earlier trial
+                journal["no_trial"] = True
     except OSError as exc:
         ok, why = False, f"writing failed ({exc.strerror})"
     except UpdateError as exc:
@@ -138,6 +141,10 @@ def finish(cfg: Config, journal: dict) -> None:
     _record(cfg, journal, journal["result"])
     if journal.get("disarm"):     # part of the commit: going back over the only untried change ends its trial
         session.disarm(cfg, journal["disarm"])
+    if journal.get("no_trial"):
+        session.drop_trial(cfg)
+        status.add_history(cfg, "the sign-in files now in place cannot report a sign-in, so nothing will be undone "
+                           "automatically", None, None)
     journal_path(cfg).unlink()
     files.fsync_dir(cfg.state_dir)
 

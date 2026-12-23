@@ -129,6 +129,9 @@ def boots(cfg, count=3):
 @pytest.fixture
 def desktop(cfg):
     hand_install(cfg.root)
+    sign_in = cfg.root / session.SIGN_IN
+    sign_in.parent.mkdir(parents=True, exist_ok=True)
+    sign_in.write_bytes(session.SAYS_SO)
 
 
 def test_a_second_update_before_any_sign_in_keeps_the_good_copy(cfg, server, desktop):
