@@ -83,6 +83,7 @@ QtObject {
     readonly property int space5: 24
     readonly property int space6: 32
     readonly property int contentMax: 2400   // the widest a page's content column grows; wider windows centre it
+    readonly property int readWidth: 720    // forms, tabs and feeds: the widest a column of reading or filling in grows
     readonly property int gap: 8
     readonly property int pad: 16
     readonly property int radiusCard: 14
