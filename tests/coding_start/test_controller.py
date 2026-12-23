@@ -2,6 +2,7 @@
 TLS server, real certificates and openssl. And the single file it is shipped as."""
 from __future__ import annotations
 
+import fcntl
 import hashlib
 import importlib.util
 import json
@@ -15,6 +16,7 @@ from pathlib import Path
 import pytest
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
+from tinyagentos.coding_start import controller
 from tinyagentos.coding_start.controller import Line, NoAnswer, NotUsable, post, read_address, signed_by_hub
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -171,6 +173,22 @@ def test_the_signature_of_the_hub(tmp_path):
     pub.chmod(0o666)
     with pytest.raises(NotUsable):
         signed_by_hub(message, sig, **me)
+
+
+def test_what_openssl_reads_cannot_be_changed_also_without_the_names_in_fcntl(monkeypatch):
+    """Some Pythons are built without fcntl.F_ADD_SEALS."""
+    for name in ("F_ADD_SEALS", "F_SEAL_SEAL", "F_SEAL_SHRINK", "F_SEAL_GROW", "F_SEAL_WRITE"):
+        monkeypatch.delattr(fcntl, name, raising=False)
+    fd = controller._sealed("x", b"abc")
+    try:
+        with pytest.raises(PermissionError):
+            os.pwrite(fd, b"z", 0)
+        for size in (1, 9):
+            with pytest.raises(PermissionError):
+                os.ftruncate(fd, size)
+        assert os.pread(fd, 9, 0) == b"abc"
+    finally:
+        os.close(fd)
 
 
 def test_the_single_file(tmp_path):

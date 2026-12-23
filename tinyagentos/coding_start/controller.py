@@ -25,6 +25,9 @@ CREDENTIAL = Path("~/.config/taos/session-start-credential")
 ADDRESS = Path("/etc/taos/session-start/controller")
 HUB_KEY = Path("/etc/taos/session-start/hub.pub")
 OPENSSL = "/usr/bin/openssl"
+# From linux/fcntl.h: not every Python has the names, every kernel with memfd has these.
+_ADD_SEALS = 1033
+_ALL_SEALS = 0x1 | 0x2 | 0x4 | 0x8  # no more seals, not shorter, not longer, not written
 _LIMIT = 4096
 _MAX_ANSWER = 128 * 1024
 _CREDENTIAL = re.compile(r"taosplc_[A-Za-z0-9_-]{20,128}")
@@ -121,7 +124,7 @@ def _sealed(name: str, data: bytes) -> int:
     fd = os.memfd_create(name, os.MFD_ALLOW_SEALING)
     try:
         os.write(fd, data)
-        fcntl.fcntl(fd, fcntl.F_ADD_SEALS, fcntl.F_SEAL_WRITE | fcntl.F_SEAL_GROW | fcntl.F_SEAL_SHRINK | fcntl.F_SEAL_SEAL)
+        fcntl.fcntl(fd, _ADD_SEALS, _ALL_SEALS)
     except BaseException:
         os.close(fd)
         raise
