@@ -182,16 +182,27 @@ write_credential(path, made["credential"],
 ```
 
 The set-up step is one command on the machine; the owner answers one question
-on their taOS and nobody copies or edits anything. With `--fingerprint` the
-certificate's fingerprint and the device port are kept with the credential;
-without it (a publicly signed certificate, such as a proxy's) only the
-credential is kept, and the collector checks the certificate the usual way:
+on their taOS. Nobody edits anything, and with a publicly signed certificate
+nobody copies anything either. With `--fingerprint` the certificate's
+fingerprint and the device port are kept with the credential; without it (a
+publicly signed certificate, such as a proxy's) only the credential is kept, and
+the collector checks the certificate the usual way:
 
 ```sh
 python -m tinyagentos.session_collector.ask \
   --controller https://CONTROLLER --fingerprint SHA256 \
   --credential-file ~/.config/taos/collector-credential --machine NAME
 ```
+
+A controller with its own (self-signed) certificate needs `--fingerprint`, and
+that one value is copied by hand. Read it on the controller itself, in its data
+folder, and use the part after the `=`:
+
+```sh
+openssl x509 -in DATA_DIR/device_tls.crt -noout -fingerprint -sha256
+```
+
+Leave `--fingerprint` out only for a certificate that a public authority signed.
 
 **A controller that moves.** `--controller-file PATH` (in place of
 `--controller`) names a file holding the address, read before each message. It
@@ -235,7 +246,7 @@ minutes from one address or five open ones.
 
 `GET /api/coding-sessions/collector/requests/{request_id}` with header
 `X-Taos-Poll-Secret` answers `{"status": "pending" | "denied" | "expired" |
-"accepted"}`, and `404` without the right secret. The first poll after Allow
+"replaced" | "accepted"}`, and `404` without the right secret. The first poll after Allow
 also carries `credential`: it is made then, approved, and never shown again. A
 machine that asks again under the same name replaces its old credential.
 
@@ -244,14 +255,19 @@ The machines are listed under Cluster, Devices, each with Remove.
 The card names the asking address and, when a machine of that name is already
 there, says that Allow replaces it. The card and its notification leave every
 surface when the request is answered or runs out (checked every 10 s on the
-server, also with no page open); asking again from the same address replaces the
-older card, and an Allow on an ended request answers `409`. Cluster, Devices
+server, also with no page open); asking again with the same machine name from the same address replaces the
+older card (in one step, so two asks at once leave one; a refused ask leaves it
+alone), and an Allow on an ended request answers `409`. Cluster, Devices
 lists an allowed machine that has not collected yet; Remove takes it back. The
 credential is handed out over https only. It is made, and the old one removed,
 in one step: if that fails the next poll tries again, and a Remove made at the
 same time takes effect wholly before or after it. An answer that could not be
 applied at once is applied by the same check; if it still cannot be before the
-request runs out, a note on the card says so. Pairing cards and notifications that
+request runs out, a note on the card says so. An
+Allow takes the place of any other open or allowed request for that machine
+name, and Remove also takes back an answered request that is still on its way (or one whose card cannot be read),
+which then reads as replaced; a card still open for it is ended.
+A card is retried until it has left every surface. Pairing cards and notifications that
 run out are cleared by the same check.
 
 ## Containers on a paired worker

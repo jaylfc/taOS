@@ -5,7 +5,7 @@ import httpx
 import pytest
 
 from tinyagentos.session_collector import ask
-from tinyagentos.session_collector.credential import read_credential
+from tinyagentos.session_collector.credential import read_credential, write_credential
 
 _PIN = "ab" * 32
 
@@ -36,3 +36,18 @@ def test_the_certificate_is_kept_only_when_it_was_how_we_knew_the_controller(
                   "--credential-file", str(path), *given])
     assert done.value.code == 0
     assert read_credential(path)[1:] == kept
+
+
+@pytest.mark.parametrize("old_pin,said", [(_PIN, True), (None, False)])
+def test_it_is_said_when_a_pinned_certificate_is_no_longer_kept(
+        tmp_path, monkeypatch, capsys, old_pin, said):
+    real = httpx.AsyncClient
+    monkeypatch.setattr(
+        ask.httpx, "AsyncClient",
+        lambda **options: real(transport=httpx.MockTransport(_controller)))
+    path = tmp_path / "collector-credential"
+    write_credential(path, "taoscol_older", old_pin, 6974 if old_pin else None)
+    with pytest.raises(SystemExit):
+        ask.main(["--controller", "https://taos.example", "--machine", "workbench",
+                  "--credential-file", str(path)])
+    assert ("no certificate is pinned any more" in capsys.readouterr().out) is said

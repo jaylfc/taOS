@@ -13898,10 +13898,15 @@ async def delete_user(username: str, request: Request):
             caller_username = caller["username"] if caller else ""
             record = auth_mgr.check_delete_user(username, caller_username)
             # First: if this fails the account is still there to delete again.
-            cards = await request.app.state.coding_live_store.remove_user(record["id"])
-            for card in cards:
+            collectors = request.app.state.coding_live_store
+            for card in await collectors.remove_user(record["id"]):
                 await end_replaced_card(request.app.state, card)
             auth_mgr.delete_user(username, caller_username)
+            try:  # again: a collector made while the cards were being ended
+                for card in await collectors.remove_user(record["id"]):
+                    await end_replaced_card(request.app.state, card)
+            except Exception:  # the account is gone, and with it what it may send
+                logger.warning("could not clear a removed account's collectors", exc_info=True)
     except ValueError as exc:
         return JSONResponse({"error": str(exc)}, status_code=400)
     return JSONResponse({"ok": True})

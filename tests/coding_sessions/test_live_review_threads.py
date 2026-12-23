@@ -69,6 +69,8 @@ async def test_a_credential_that_could_not_be_made_can_be_collected_later(live, 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("when", ["before the card is linked", "before the notification"])
 async def test_a_request_replaced_while_asking_leaves_nothing_open(live, monkeypatch, when):
+    from tinyagentos.coding_live.store import _clock as store_clock
+
     store = live.app.state.coding_live_store
     target, name = ((live.app.state.decision_store, "create") if when.endswith("linked")
                     else (live.app.state.notifications, "add"))
@@ -76,7 +78,9 @@ async def test_a_request_replaced_while_asking_leaves_nothing_open(live, monkeyp
 
     async def overtaken(*args, **kwargs):
         made = await real(*args, **kwargs) if name == "create" else None
-        for old in await store.replace_requests(live.admin_id, "workbench"):
+        _, replaced = await store.add_request(
+            live.admin_id, "workbench", "0" * 64, store_clock(), "127.0.0.1")
+        for old in replaced:
             await live.app.state.decision_store.supersede_if_pending(old)
         return made if name == "create" else await real(*args, **kwargs)
 

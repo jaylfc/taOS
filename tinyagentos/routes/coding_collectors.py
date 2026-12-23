@@ -13,13 +13,14 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict, field_validator
 
-from tinyagentos.coding_live import store as live_store, wire
+from tinyagentos.coding_live import wire
 from tinyagentos.coding_live.containers import remember_off, still_stands, with_containers
 from tinyagentos.coding_live.limits import sync_limited
 from tinyagentos.coding_live.store import CREDENTIAL_PREFIX, SyncRefused
 from tinyagentos.device_auth import extract_bearer
 from tinyagentos.device_removal import CHANGED, announce
 from tinyagentos.device_scopes import device_tls_port
+from tinyagentos.request_sweep import answered_requests
 
 router = APIRouter()
 
@@ -86,8 +87,7 @@ async def create_credential(
 @router.get(_CREDENTIALS)
 async def list_credentials(request: Request, user_id: str = Depends(signed_in_person)):
     store = request.app.state.coding_live_store
-    allowed = await store.allowed_requests(user_id, live_store._clock())
-    lines = await store.list_collectors(user_id) + allowed
+    lines = await store.list_collectors(user_id, with_allowed=True)
     return {"collectors": await with_containers(request.app.state, user_id, lines)}
 
 
@@ -110,7 +110,8 @@ async def revoke_credential(
     switched = await remember_off(request.app.state, user_id, collector_id)
     if switched:  # after the flag: an issue under way sees it or is ended here
         await store.end_where("container_id", switched)
-    if not (await store.cancel_requests(user_id, collector_id) or switched):
+    answered = await answered_requests(request.app.state, user_id)
+    if not (await store.cancel_requests(user_id, collector_id, answered) or switched):
         return _not_found()
     await announce(request.app.state, user_id, CHANGED, "")
     return {"revoked": True}

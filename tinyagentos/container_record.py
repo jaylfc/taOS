@@ -16,12 +16,14 @@ def recorder(store, pairing, app_state):
         # A re-made name is another container: the old record goes, and with
         # it any credential it had.
         async with store.record_lock:
-            for old in await store.list(node=node, runtime="lxc"):
-                if (old["project"], old["backend_ref"]) == (project, name):
-                    await store.delete(old["id"])
-                    await end_container(app_state, old["id"])
+            olds = [r["id"] for r in await store.list(node=node, runtime="lxc")
+                    if (r["project"], r["backend_ref"]) == (project, name)]
+            # The new one first: a write that fails then loses neither.
             await store.create(name=name, runtime="lxc", node=node, backend_ref=name,
                                project=project, instance_uuid=instance_uuid, created_by="user",
                                owner_id=owner, pairing_fp=fingerprint)
+            for old in olds:
+                await store.delete(old)
+                await end_container(app_state, old)
 
     return record

@@ -31,6 +31,8 @@ export function DeviceRights({ deviceId }: { deviceId: string }) {
   const url = `/api/devices/${encodeURIComponent(deviceId)}/rights`;
   // One per visit to a device: an answer from an earlier one is dropped.
   const visit = useRef(0);
+  // Counts saves: a re-read that started before one is stale.
+  const saves = useRef(0);
 
   const read = useCallback(
     async (init?: RequestInit) => {
@@ -59,7 +61,11 @@ export function DeviceRights({ deviceId }: { deviceId: string }) {
   const reread = useCallback(() => {
     // A removed device answers 404: the list it is in drops it by itself.
     const mine = visit.current;
-    read().then((r) => visit.current === mine && setRights(r), () => {});
+    const saved = saves.current;
+    read().then(
+      (r) => visit.current === mine && saves.current === saved && setRights(r),
+      () => {},
+    );
   }, [read]);
   useDevicesChanged(reread);
 
@@ -73,6 +79,7 @@ export function DeviceRights({ deviceId }: { deviceId: string }) {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ right, enabled }),
       });
+      saves.current++;
       if (visit.current === mine) setRights(next);
     } catch {
       if (visit.current === mine) setError("Could not save the change. Nothing was altered on screen.");

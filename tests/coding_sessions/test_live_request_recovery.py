@@ -201,6 +201,7 @@ async def test_a_restart_does_not_announce_old_pairing_cards_again(live, monkeyp
 
     async def fanout(*args, **kwargs):
         said.append(args)
+        return True
 
     monkeypatch.setattr(decisions, "_fanout_decision_state", fanout)
     await _run_out_pairing(live)
@@ -221,6 +222,7 @@ async def test_a_pairing_card_half_cleared_is_finished_later(live, monkeypatch):
         said.append(args)
         if len(said) == 1:
             raise RuntimeError("database is locked")
+        return True
 
     monkeypatch.setattr(decisions, "_fanout_decision_state", fanout)
     await _run_out_pairing(live)

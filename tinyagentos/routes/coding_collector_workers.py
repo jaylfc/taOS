@@ -155,14 +155,16 @@ async def worker_credential(request: Request):
             and await state.cluster_pairing.get_signing_key(name) == key \
             and not suspended(now, key) and owner_of(state, now) == owner
 
-    if renewal:  # the file is one this controller wrote: it works until the new one does
-        outcome = await store.renew(line["collector_id"], credential, digest, pinned,
-                                    held=body.file_sha256, allowed=allowed)
-    else:
-        outcome = await store.issue_container(
-            owner, body.id, worker=name, key_fp=key_fingerprint(key),
-            container=record["backend_ref"], credential=credential, file_sha=digest,
-            pin=pinned, allowed=allowed)
+    # Not while a name is being re-made: the old line would still count.
+    async with records.record_lock:
+        if renewal:  # the file is one this controller wrote: it works until the new one does
+            outcome = await store.renew(line["collector_id"], credential, digest, pinned,
+                                        held=body.file_sha256, allowed=allowed)
+        else:
+            outcome = await store.issue_container(
+                owner, body.id, worker=name, key_fp=key_fingerprint(key),
+                container=record["backend_ref"], credential=credential, file_sha=digest,
+                pin=pinned, allowed=allowed)
     if outcome == "full":
         return _refuse("too many containers", 409)
     if outcome != "issued":

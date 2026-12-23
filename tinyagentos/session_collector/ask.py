@@ -16,11 +16,18 @@ from pathlib import Path
 import httpx
 
 from tinyagentos.session_collector.address import controller_address
-from tinyagentos.session_collector.credential import write_credential
+from tinyagentos.session_collector.credential import read_credential, write_credential
 from tinyagentos.session_collector.pinning import parse_fingerprint, pinned_context
 
 _PATH = "/api/coding-sessions/collector/requests"
 _DEVICE_PORT = 6974
+
+
+def _was_pinned(path: Path) -> bool:
+    try:
+        return read_credential(path)[1] is not None
+    except (SystemExit, OSError):  # none there yet, or not one of ours
+        return False
 
 
 async def ask(http: httpx.AsyncClient, controller: str, machine: str, credential_file: Path,
@@ -54,6 +61,8 @@ async def ask(http: httpx.AsyncClient, controller: str, machine: str, credential
                   if body["status"] == "accepted" else f"not allowed ({body['status']})")
             return 1
         keep = (body["server_cert_fingerprint"], body["tls_port"]) if pinned else ()
+        if not pinned and _was_pinned(credential_file):
+            print("no certificate is pinned any more")
         write_credential(credential_file, body["credential"], *keep)
         print("allowed")
         return 0

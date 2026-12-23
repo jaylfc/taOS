@@ -14,10 +14,11 @@ from tinyagentos.events.bus import SystemEvent
 logger = logging.getLogger(__name__)
 
 
-async def _close_decision_notification(request: Request, decision: dict) -> None:
+async def _close_decision_notification(request: Request, decision: dict) -> bool:
     """On answer or withdrawal, archive the Decision's notification (found by
     its Decision reference) and tell the owner's live channel so the bell, feed
-    and bar dot drop it at once. Idempotent and best-effort.
+    and bar dot drop it at once. Idempotent and best-effort. False when the
+    notification could not be archived, for a caller that tries again.
 
     NOT withdrawn here: a web push already delivered to a device and a desktop
     toast already on screen. Neither has a server-to-device recall path today
@@ -25,15 +26,15 @@ async def _close_decision_notification(request: Request, decision: dict) -> None
     handler)."""
     notifs = getattr(request.app.state, "notifications", None)
     if notifs is None:
-        return
+        return True
     try:
         hit = await notifs.archive_by_data_ref("decisions", "decision_id", decision.get("id"))
     except Exception:
         logger.warning("could not archive notification for decision %s", decision.get("id"), exc_info=True)
-        return
+        return False
     bus = getattr(request.app.state, "event_bus", None)
     if bus is None or not hit:
-        return
+        return True
     for uid in sorted({h["user_id"] for h in hit if h.get("user_id")}):
         try:
             await bus.publish_to(f"user:{uid}", SystemEvent(
@@ -48,6 +49,7 @@ async def _close_decision_notification(request: Request, decision: dict) -> None
             ))
         except Exception:
             logger.warning("notification.archived broadcast failed for %s", decision.get("id"), exc_info=True)
+    return True
 
 
 async def _publish_answer_event(request: Request, decision: dict) -> None:

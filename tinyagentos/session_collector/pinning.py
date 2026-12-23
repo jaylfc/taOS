@@ -12,6 +12,8 @@ import re
 import ssl
 from urllib.parse import urlsplit
 
+import httpx
+
 MISMATCH = "the server does not show the pinned certificate"
 
 
@@ -55,9 +57,11 @@ async def shows_pin(url: str, context: ssl.SSLContext, *, timeout: float = 10.0)
     """A handshake only, nothing sent: is the pinned certificate at ``url``?"""
     parts = urlsplit(url)
     try:
+        # The name the requests resolve: httpx's IDNA rules, not the socket's.
+        host = httpx.URL(url).raw_host.decode("ascii")
         _, writer = await asyncio.wait_for(
-            asyncio.open_connection(parts.hostname, parts.port or 443, ssl=context), timeout)
-    except (OSError, TimeoutError, ValueError):  # ValueError: no such host name can exist
+            asyncio.open_connection(host, parts.port or 443, ssl=context), timeout)
+    except (OSError, TimeoutError, ValueError, httpx.InvalidURL):  # ValueError: no such host name can exist
         return False
     writer.close()
     return True

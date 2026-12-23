@@ -215,9 +215,9 @@ async def test_removing_a_person_ends_their_open_collector_requests(live, clock)
     await bob.aclose()
     store = live.app.state.coding_live_store
     hashed = hashlib.sha256(b"secret").hexdigest()
-    allowed = await store.add_request(bob_id, "workbench", hashed, clock.t)
-    assert await store.answer_request(allowed, bob_id, True, clock.t) == "workbench"
-    waiting = await store.add_request(bob_id, "laptop", hashed, clock.t)
+    allowed, _ = await store.add_request(bob_id, "workbench", hashed, clock.t)
+    assert await store.answer_request(allowed, bob_id, True, clock.t) == ("workbench", [])
+    waiting, _ = await store.add_request(bob_id, "laptop", hashed, clock.t)
     r = await live.admin.delete("/auth/users/bob")
     assert r.status_code == 200, r.text
     # an allowed one is refused; an open one is marked so that its card is ended
@@ -231,7 +231,7 @@ async def _open_card(live, owner_id, machine, clock):
     """An unanswered request with its Decision card and notification."""
     state = live.app.state
     hashed = hashlib.sha256(b"secret").hexdigest()
-    request_id = await state.coding_live_store.add_request(owner_id, machine, hashed, clock.t)
+    request_id, _ = await state.coding_live_store.add_request(owner_id, machine, hashed, clock.t)
     card = await state.decision_store.create(
         from_agent="@taOSc", question=f"Show {machine}?", type="approve_deny",
         priority="blocking", project_id=None, user_id=owner_id,
