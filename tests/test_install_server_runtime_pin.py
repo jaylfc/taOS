@@ -122,6 +122,45 @@ def test_macos_ignores_the_flag_and_says_so(tmp_path):
     assert "no effect on macOS" in proc.stderr
 
 
+def test_docker_with_its_setup_skipped_is_refused_on_linux_only(tmp_path):
+    skip = {"TAOS_SKIP_DOCKER": "1"}
+    linux = _stubbed_system(tmp_path / "linux", "Linux", skip)
+    assert linux.returncode != 0, linux.stdout
+    assert "TAOS_SKIP_DOCKER=1" in linux.stderr
+    mac = _stubbed_system(tmp_path / "mac", "Darwin", skip)
+    assert mac.stdout.strip() == "resolved=lxc pin= pinned=0 env=unset", mac.stderr
+    assert "no effect on macOS" in mac.stderr
+
+
+def _stubbed_system(tmp: Path, system: str, env: dict):
+    _stub(tmp / "bin" / "uname", f"echo {system}")
+    return _resolve(tmp, "--runtime", "docker", env=env)
+
+
+@pytest.mark.parametrize("pinned,ends", [("1", True), ("0", False)])
+def test_docker_lost_during_its_own_setup(tmp_path, pinned, ends):
+    """The main flow as it stands: Docker is there after the runtime step and
+    gone after the Docker step (its package swap failed)."""
+    lines = INSTALL_SCRIPT.read_text().splitlines()
+    first = next(i for i, l in enumerate(lines) if l.startswith("ensure_container_runtime ||"))
+    last = next(i for i, l in enumerate(lines) if l.startswith("# --- clone / update the repo"))
+    docker = tmp_path / "bin" / "docker"
+    _stub(docker)
+    proc = _bash(tmp_path, "\n".join([
+        "set -euo pipefail", _LOG,
+        *_funcs("runtime_available", "verify_container_runtime_available"),
+        "ensure_container_runtime() { :; }",
+        f"ensure_docker_for_apps() {{ : > '{docker}.gone'; PATH='{tmp_path}/none'; hash -r; }}",
+        f"os_name=Linux RUNTIME_PINNED={pinned} RESOLVED_CONTAINER_RUNTIME=docker",
+        *lines[first:last],
+        "echo went-on",
+    ]))
+    assert Path(f"{docker}.gone").exists(), proc.stderr
+    assert (proc.returncode != 0) is ends, proc.stdout + proc.stderr
+    assert ("went-on" in proc.stdout) is not ends
+    assert ("container runtime 'docker' is unavailable" in proc.stderr) is ends
+
+
 def test_docker_notice_comes_before_anything_is_installed(tmp_path):
     """Run the real script from the top up to the runtime resolution call."""
     lines = INSTALL_SCRIPT.read_text().splitlines()
