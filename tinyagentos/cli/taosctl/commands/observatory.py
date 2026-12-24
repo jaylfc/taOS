@@ -9,7 +9,11 @@ side; reads require an admin session or an agent token holding
 """
 from __future__ import annotations
 
-from tinyagentos.cli.taosctl.argtypes import positive_int
+import argparse
+from datetime import datetime
+
+from tinyagentos.cli.taosctl import output
+from tinyagentos.cli.taosctl.argtypes import positive_int, when
 
 NOUN = "observatory"
 
@@ -49,9 +53,45 @@ def register(subparsers) -> None:
                      help="Clear the cap (fall back to the loop default)")
     tp.set_defaults(func=_throttle)
 
+    sp = verbs.add_parser("search", help="Search what your agents did, newest first")
+    sp.add_argument("text", help="Plain text; every word must occur")
+    sp.add_argument("--agent", help="Only this agent")
+    sp.add_argument("--kind", help="Only this kind of event, for example tool_call")
+    sp.add_argument("--errors-only", action="store_true", help="Only failures")
+    sp.add_argument("--since", type=when, help="Unix seconds, or an age: 30m, 12h, 7d")
+    sp.add_argument("--until", type=when, help="Unix seconds, or an age: 30m, 12h, 7d")
+    sp.add_argument("--limit", type=positive_int, help="Hits per page (default 50, at most 200)")
+    sp.add_argument("--cursor", help="Go on from an earlier answer")
+    # also accepted here, after the text; SUPPRESS keeps the value of the global flag
+    sp.add_argument("--json", action="store_true", default=argparse.SUPPRESS, help="Machine-readable JSON output")
+    sp.set_defaults(func=_search)
+
 
 def _fleet(args, client):
     return client.get("/api/observatory/fleet")
+
+
+def _search(args, client):
+    data = client.get("/api/trace/search", params={
+        "q": args.text, "agent": args.agent, "kind": args.kind,
+        "errors_only": "true" if args.errors_only else None,
+        "since": args.since, "until": args.until, "limit": args.limit, "cursor": args.cursor,
+    })
+    if args.json:
+        return data
+    for h in data["hits"]:
+        at = datetime.fromtimestamp(h["created_at"]).strftime("%Y-%m-%d %H:%M:%S")
+        what = f"{h['kind']} {h['tool']}" if h["tool"] else h["kind"]
+        line = f"{at}  {h['agent']}  {what}{'  FAILED' if h['failed'] else ''}  {h['text']}"
+        # the text comes from agents and tools: no escape codes into the terminal
+        print("".join(c if c.isprintable() else " " for c in line))
+    if not data["hits"]:
+        print("(none)" if data["complete"] else "(none so far)")
+    for u in data["unreadable"]:
+        output.error(f"could not read {u['agent']} {u['bucket'] or ''} ({u['source']}): {u['error']}")
+    if not data["complete"]:
+        output.error(f"there may be more; go on with --cursor {data['next_cursor']}")
+    return None
 
 
 def _pause_status(args, client):
