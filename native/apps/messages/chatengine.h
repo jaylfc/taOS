@@ -26,12 +26,15 @@ class ChatEngine : public QObject
     Q_PROPERTY(QObject *messages READ messagesObject CONSTANT)
     Q_PROPERTY(QString selectedId READ selectedId NOTIFY selectedChanged)
     Q_PROPERTY(QString selectedName READ selectedName NOTIFY selectedChanged)
+    Q_PROPERTY(QString selectedSection READ selectedSection NOTIFY selectedChanged)
     Q_PROPERTY(QString selectedType READ selectedType NOTIFY selectedChanged)
     Q_PROPERTY(QString selectedTopic READ selectedTopic NOTIFY selectedChanged)
     Q_PROPERTY(QStringList selectedMembers READ selectedMembers NOTIFY selectedChanged)
     Q_PROPERTY(bool channelsLoaded READ channelsLoaded NOTIFY channelsChanged)
     Q_PROPERTY(bool channelsLoading READ channelsLoading NOTIFY channelsChanged)
     Q_PROPERTY(QString channelsError READ channelsError NOTIFY channelsChanged)
+    Q_PROPERTY(QString filter READ filter WRITE setFilter NOTIFY filterChanged)
+    Q_PROPERTY(QString stateFile READ stateFile WRITE setStateFile NOTIFY stateFileChanged)
     Q_PROPERTY(bool messagesLoading READ messagesLoading NOTIFY messagesStateChanged)
     Q_PROPERTY(QString messagesError READ messagesError NOTIFY messagesStateChanged)
     Q_PROPERTY(bool hasOlder READ hasOlder NOTIFY messagesStateChanged)
@@ -62,9 +65,15 @@ public:
     MessageModel *messageModel() { return &m_messageModel; }
     QString selectedId() const { return m_selected; }
     QString selectedName() const;
+    QString selectedSection() const;
     QString selectedType() const;
     QString selectedTopic() const;
     QStringList selectedMembers() const;
+    QString filter() const { return m_filter; }
+    void setFilter(const QString &);
+    QString stateFile() const;
+    void setStateFile(const QString &);
+    Q_INVOKABLE QString defaultStateFile() const;
     bool channelsLoaded() const { return m_channelsLoaded; }
     bool channelsLoading() const { return m_channelsLoading; }
     QString channelsError() const { return m_channelsError; }
@@ -93,10 +102,14 @@ public:
     Q_INVOKABLE void markRead();
     Q_INVOKABLE void noteTyping();
     Q_INVOKABLE void toggleSection(const QString &section);
+    void readState();
+    void writeState();
     Q_INVOKABLE QStringList mentionCandidates(const QString &text, int cursor) const;
     Q_INVOKABLE int mentionAtIndex(const QString &text, int cursor) const;
     Q_INVOKABLE QString insertMention(const QString &text, int cursor, const QString &slug) const;
     Q_INVOKABLE QVariantList searchChannels(const QString &query) const;
+    Q_INVOKABLE QVariantList searchPeople(const QString &query) const;
+    Q_INVOKABLE void startDm(const QString &agent);
     Q_INVOKABLE QString draft(const QString &channelId) const { return m_drafts.value(channelId); }
     Q_INVOKABLE void setDraft(const QString &channelId, const QString &text);
     Q_INVOKABLE void copyText(const QString &text) const;
@@ -112,6 +125,8 @@ Q_SIGNALS:
     void liveChanged();
     void typingChanged();
     void sendErrorChanged();
+    void filterChanged();
+    void stateFileChanged();
     void userChanged();
     void stallChanged();
     /// The open conversation got a message at the end (`own`: it is the person's). The view scrolls or counts it.
@@ -151,6 +166,7 @@ private:
     void keepNewer(QList<Msg> &page) const; // text a stored page does not hold yet
     QString agentDisplayName(const QString &slug) const;
     void applyPendingOpen();
+    QString agentDm(const QString &agent) const; // the id of the conversation with this agent, or empty
     void tickTimers();
 
     struct Typing { QString phase; QString detail; qint64 until = 0; bool agent = false; };
@@ -168,6 +184,12 @@ private:
     bool m_archivedLoaded = false;
     QSet<QString> m_collapsed;
     QSet<QString> m_working;
+    QHash<QString, QString> m_sectionById;
+    QList<ChannelRow> m_channelRows;
+    QString m_filter;
+    QString m_stateFile;
+    QString m_pendingDm;
+    bool m_dmBusy = false;
     QHash<QString, Typing> m_typing;
     QString m_selected;
     QString m_pendingChannel;

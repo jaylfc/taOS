@@ -6,6 +6,8 @@
 #include <QDesktopServices>
 #include <QGuiApplication>
 #include <QJsonDocument>
+#include <QSettings>
+#include <QStandardPaths>
 #include <QUrl>
 #include <QtQml/qqml.h>
 #include <algorithm>
@@ -110,6 +112,8 @@ void ChatEngine::fetchUser()
         if (id != m_userId) {
             m_userId = id;
             Q_EMIT userChanged();
+            // lastLine shows "You: " once the person's own id is known
+            rebuildChannels();
         }
     });
 }
@@ -319,6 +323,16 @@ void ChatEngine::rebuildChannels()
             if (a.name == agent && !a.emoji.isEmpty()) r.emoji = a.emoji;
         r.preview = c.value(u"last_preview"_s).toString().simplified().left(120);
         r.previewAuthor = c.value(u"last_preview_author"_s).toString();
+        // lastLine: "You: " for one's own previews, "Name: " in topics and groups,
+        // the plain preview otherwise, empty when there is no preview.
+        if (r.preview.isEmpty())
+            r.lastLine = QString();
+        else if (r.previewAuthor == u"user"_s || r.previewAuthor == m_userId)
+            r.lastLine = u"You: "_s + r.preview;
+        else if (!r.previewAuthor.isEmpty() && (r.type == u"topic"_s || r.type == u"group"_s))
+            r.lastLine = agentDisplayName(r.previewAuthor) + u": "_s + r.preview;
+        else
+            r.lastLine = r.preview;
         r.lastAt = c.value(u"last_message_at"_s).toDouble();
         r.unread = r.id == m_selected && m_active ? 0 : m_unread.value(r.id);
         r.muted = settings.value(u"muted"_s).toArray().contains(u"user"_s);
@@ -332,25 +346,37 @@ void ChatEngine::rebuildChannels()
             return a.lastAt > b.lastAt;
         return a.name.localeAwareCompare(b.name) < 0;
     });
+    m_channelRows = chans;
+    m_sectionById.clear();
+    for (const ChannelRow &c : std::as_const(chans))
+        m_sectionById.insert(c.id, c.section);
     QList<ChannelRow> rows;
     QString cur;
-    int headerAt = -1;
-    for (const ChannelRow &c : std::as_const(chans)) {
-        if (c.section != cur) {
-            cur = c.section;
-            ChannelRow h;
-            h.header = true;
-            h.section = h.name = cur;
-            h.collapsed = m_collapsed.contains(cur);
-            rows.append(h);
-            headerAt = int(rows.size()) - 1;
+    if (m_filter.isEmpty()) {
+        int headerAt = -1;
+        for (const ChannelRow &c : std::as_const(chans)) {
+            if (c.section != cur) {
+                cur = c.section;
+                ChannelRow h;
+                h.header = true;
+                h.section = h.name = cur;
+                h.collapsed = m_collapsed.contains(cur);
+                rows.append(h);
+                headerAt = int(rows.size()) - 1;
+            }
+            rows[headerAt].count++;
+            rows[headerAt].unread += c.unread;
+            // collapsed: only unread or the open channel stay (index.tsx:1734)
+            if (m_collapsed.contains(cur) && c.unread == 0 && c.id != m_selected)
+                continue;
+            rows.append(c);
         }
-        rows[headerAt].count++;
-        rows[headerAt].unread += c.unread;
-        // collapsed: only unread or the open channel stay (index.tsx:1734)
-        if (m_collapsed.contains(cur) && c.unread == 0 && c.id != m_selected)
-            continue;
-        rows.append(c);
+    } else {
+        // a filter lists only matching channels: no section heads, closed sections included
+        const QString q = m_filter.toLower();
+        for (const ChannelRow &c : std::as_const(chans))
+            if (c.name.toLower().contains(q))
+                rows.append(c);
     }
     if (!cur.isEmpty() || m_channels.isEmpty()) {
         // "Channels" is always listed in the web app, even when empty (index.tsx:2265)
@@ -364,6 +390,7 @@ void ChatEngine::toggleSection(const QString &section)
     if (!m_collapsed.remove(section))
         m_collapsed.insert(section);
     rebuildChannels();
+    writeState();
 }
 
 void ChatEngine::applyPendingOpen()
@@ -378,6 +405,11 @@ void ChatEngine::applyPendingOpen()
         m_pendingAgent.clear();
         openAgent(a);
     }
+    if (!m_pendingDm.isEmpty()) {
+        const QString a = m_pendingDm;
+        m_pendingDm.clear();
+        startDm(a);
+    }
 }
 
 void ChatEngine::openAgent(const QString &name)
@@ -386,21 +418,9 @@ void ChatEngine::openAgent(const QString &name)
         m_pendingAgent = name;
         return;
     }
-    // findAgentDm of first-chat.tsx: a DM whose name or other member is the agent.
-    for (const QJsonValue &v : std::as_const(m_channels)) {
-        const QJsonObject c = v.toObject();
-        if (c.value(u"type"_s).toString() != u"dm"_s)
-            continue;
-        if (c.value(u"settings"_s).toObject().value(u"kind"_s).toString() == u"a2a"_s)
-            continue;
-        QStringList members;
-        for (const QJsonValue &m : c.value(u"members"_s).toArray())
-            members << m.toString();
-        if (c.value(u"name"_s).toString() == name
-            || (members.contains(name) && members.contains(u"user"_s) && members.size() == 2)) {
-            openChannel(c.value(u"id"_s).toString());
-            return;
-        }
+    if (const QString id = agentDm(name); !id.isEmpty()) {
+        openChannel(id);
+        return;
     }
     m_messagesError = u"No conversation with %1 yet."_s.arg(name);
     Q_EMIT messagesStateChanged();
@@ -718,7 +738,7 @@ void ChatEngine::updateTyping()
     for (auto it = m_typing.begin(); it != m_typing.end(); ++it) {
         const QString slug = it.key().mid(2);
         if (it->agent)
-            agents << u"@%1 is %2…"_s.arg(slug, it->phase.isEmpty() && it->detail.isEmpty() ? u"typing"_s : phaseText(it->phase, it->detail));
+            agents << u"%1 is %2…"_s.arg(agentDisplayName(slug), it->phase.isEmpty() && it->detail.isEmpty() ? u"typing"_s : phaseText(it->phase, it->detail));
         else
             humans << slug;
     }
@@ -781,9 +801,7 @@ QVariantList ChatEngine::searchChannels(const QString &query) const
 {
     const QString q = query.trimmed().toLower();
     QVariantList out;
-    for (const ChannelRow &r : m_channelModel.rows()) {
-        if (r.header)
-            continue;
+    for (const ChannelRow &r : m_channelRows) {
         bool ok = q.isEmpty();
         if (!ok) { // a subsequence match, as a quick switcher does
             int qi = 0;
@@ -793,7 +811,8 @@ QVariantList ChatEngine::searchChannels(const QString &query) const
             ok = qi == q.size();
         }
         if (ok)
-            out << QVariantMap{{u"channelId"_s, r.id}, {u"name"_s, r.name}, {u"section"_s, r.section}, {u"unread"_s, r.unread}};
+            out << QVariantMap{{u"channelId"_s, r.id}, {u"name"_s, r.name}, {u"section"_s, r.section},
+                               {u"unread"_s, r.unread}, {u"agent"_s, u""_s}};
     }
     return out;
 }
