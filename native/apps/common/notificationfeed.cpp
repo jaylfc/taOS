@@ -199,8 +199,6 @@ void NotificationProxy::overlayHide(qint64 id, bool settled)
 }
 void NotificationProxy::dropOverlay(qint64 id)
 {
-    if (m_hiddenOverlay.contains(id))
-        qWarning().noquote() << "DEBUG dropOverlay removes hidden id =" << id;
     m_readOverlay.remove(id);
     m_hiddenOverlay.remove(id);
     m_settledRead.remove(id);
@@ -218,8 +216,6 @@ void NotificationProxy::pruneSettled()
 {
     // Called after a refetch that followed the POST: the server's answer is now
     // in the model, so the optimistic overlay is no longer needed.
-    if (!m_settledHidden.isEmpty())
-        qWarning().noquote() << "DEBUG pruneSettled removes hidden =" << m_settledHidden;
     for (qint64 id : std::as_const(m_settledRead))
         m_readOverlay.remove(id);
     for (qint64 id : std::as_const(m_settledHidden))
@@ -288,7 +284,7 @@ void NotificationProxy::rebuild()
     m_unread = unread;
     m_pinned = pinned;
     m_total = total;
-    qWarning().noquote() << "DEBUG rebuild total =" << m_total << "hidden =" << m_hiddenOverlay.size() << "allowed =" << m_allowed.size();
+    m_allowed = allowed;
     refilter();
     if (rowCount() > 0)
         Q_EMIT dataChanged(index(0, 0), index(rowCount() - 1, 0), {roleOf("read")});
@@ -320,7 +316,6 @@ void NotificationFeed::ensureQuery()
     m_proxy->setSourceModelChecked(m_query->model());
     connect(m_query, &Taos::LiveQuery::loaded, this, [this] {
         m_loadedOnce = true;
-        qWarning().noquote() << "DEBUG loaded";
         m_proxy->pruneSettled();
         Q_EMIT stateChanged();
     });
@@ -515,7 +510,6 @@ void NotificationFeed::clearAll()
     if (!c || !m_query)
         return;
     const QList<qint64> ids = clearableIds();
-    qWarning().noquote() << "DEBUG clearAll ids =" << ids << "proxyRows =" << m_proxy->rowCount();
     for (qint64 id : ids)
         m_proxy->overlayHide(id, false);
     if (ids.isEmpty()) {
@@ -543,7 +537,6 @@ void NotificationFeed::undoClear()
 
 void NotificationFeed::flushClear()
 {
-    qWarning().noquote() << "DEBUG flushClear pending =" << m_clearPendingIds.size();
     if (m_clearTimer)
         m_clearTimer->stop();
     QList<qint64> ids = std::exchange(m_clearPendingIds, {});
@@ -557,7 +550,7 @@ void NotificationFeed::flushClear()
         Q_EMIT clearFinished();
         return;
     }
-    m_flushRemaining = ids.size();
+    m_flushRemaining += ids.size();
     m_clearFailText.clear();
     for (qint64 id : ids)
         Taos::Notifications(c).archive(id)->then(this, [this, id](const Taos::Result &res) {

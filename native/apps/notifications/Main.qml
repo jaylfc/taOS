@@ -52,9 +52,9 @@ TaosWindow {
     onClosing: (close) => {
         if (feed.clearPending > 0) {
             close.accepted = false
+            closingForClear = true
             visible = false
             feed.flushClear()
-            closingForClear = true
             closeForClearTimer.restart()
         }
     }
