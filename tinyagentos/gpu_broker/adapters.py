@@ -27,6 +27,12 @@ class Estimate:
     run_s: float
 
 
+def _estimate(spec: EngineSpec, *, load_s: float, run_s: float) -> Estimate:
+    """The engine's configured seconds, each falling back to the adapter's own guess."""
+    return Estimate(load_s=spec.load_s if spec.load_s is not None else load_s,
+                    run_s=spec.run_s if spec.run_s is not None else run_s)
+
+
 class StrataCtlAdapter:
     """Strata engine control sidecar (strata-ctl): unload and hold, renew, load, poll."""
 
@@ -81,10 +87,10 @@ class StrataCtlAdapter:
             await asyncio.sleep(self._poll_s)
 
     async def memory_needed(self, job: dict) -> int | None:
-        return None  # resident size is read from status().card, not declared
+        return self.spec.memory_mib  # None unless configured: the resident size is read from status().card
 
     async def estimate(self, job: dict) -> Estimate:
-        return Estimate(load_s=35.0, run_s=0.0)
+        return _estimate(self.spec, load_s=35.0, run_s=0.0)
 
     async def cancel(self, job_id: str) -> bool:
         return False  # a hold is released by load/renew expiry, not cancelled
@@ -94,9 +100,10 @@ class ComfyUIAdapter:
     """ComfyUI server driven through ``ComfyUIClient``."""
 
     def __init__(self, spec: EngineSpec, *, poll_s: float = 1.0, run_timeout_s: float = 300.0,
-                 memory_mib: int = DEFAULT_COMFY_MEMORY_MIB, ctl_token: str | None = None):
+                 ctl_token: str | None = None):
         self.spec, self.name = spec, spec.name
-        self._poll_s, self._memory_mib = poll_s, memory_mib
+        self._poll_s = poll_s
+        self._memory_mib = spec.memory_mib if spec.memory_mib is not None else DEFAULT_COMFY_MEMORY_MIB
         # comfy-ctl lifecycle: the server exists only inside the job's swap window
         self.ctl = ComfyCtlClient(spec.ctl_url, ctl_token, poll_s=poll_s) if spec.ctl_url and ctl_token else None
         self.client = ComfyUIClient(spec.url, poll_interval=poll_s, poll_timeout=run_timeout_s)
@@ -137,7 +144,7 @@ class ComfyUIAdapter:
         return self._memory_mib
 
     async def estimate(self, job: dict) -> Estimate:
-        return Estimate(load_s=15.0, run_s=45.0)
+        return _estimate(self.spec, load_s=15.0, run_s=45.0)
 
     async def cancel(self, job_id: str) -> bool:
         return await self.client.interrupt()

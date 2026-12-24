@@ -17,6 +17,9 @@
       ctl_token_secret: <secret holding comfy-ctl's Bearer token>
       worker: <cluster worker name>          # optional: the engine runs on that worker
       label: <display name shown to people>   # optional, defaults to the name
+      memory_mib: 6144          # optional: graphics memory one job needs
+      load_s: 10                # optional: seconds to load the model
+      run_s: 30                 # optional: seconds one job runs
 
 ``worker`` names a registered cluster worker whose cards the engine runs on; the
 broker then reads that worker's per-card heartbeat instead of this host's probe
@@ -25,12 +28,18 @@ broker then reads that worker's per-card heartbeat instead of this host's probe
 Each entry may carry ``label``, the name people see for the engine in events,
 reasons and the taOStask app (defaults to ``name``).
 
+``memory_mib``, ``load_s`` and ``run_s`` replace the adapter's own guess, each on
+its own. A card smaller than ``memory_mib`` gets no job; the seconds set how long
+other engines are asked to stay unloaded. A wrong value is a config error, never
+the default in silence.
+
 ``config.server["gpu_image_engine"]`` names the engine image jobs run on
 (default: the first engine of an image kind). Nothing is hard-coded: a missing
 URL is a config error.
 """
 from __future__ import annotations
 
+import sys
 from dataclasses import dataclass
 
 KINDS = ("strata-ctl", "comfyui")
@@ -55,10 +64,32 @@ class EngineSpec:
     ctl_token_secret: str | None = None
     worker: str | None = None           # cluster worker hosting the engine; None = this controller
     label: str | None = None             # display name; ``display_label`` falls back to the name
+    memory_mib: int | None = None        # what one job needs; None = the adapter's default
+    load_s: float | None = None          # 0 is a figure, so test these with ``is not None``
+    run_s: float | None = None
 
     @property
     def display_label(self) -> str:
         return self.label or self.name
+
+
+def _memory_figure(name: str, raw: dict) -> int | None:
+    value = raw.get("memory_mib")
+    if value is None:
+        return None
+    if isinstance(value, bool) or not isinstance(value, int) or value <= 0:
+        raise EngineConfigError(f"gpu_engines entry {name!r}: memory_mib must be a whole number above 0")
+    return value
+
+
+def _seconds_figure(name: str, raw: dict, key: str) -> float | None:
+    value = raw.get(key)
+    if value is None:
+        return None
+    # the upper bound also refuses infinity and a whole number no float can hold; nan fails every comparison
+    if isinstance(value, bool) or not isinstance(value, (int, float)) or not 0 <= value <= sys.float_info.max:
+        raise EngineConfigError(f"gpu_engines entry {name!r}: {key} must be a number of seconds, 0 or more")
+    return value
 
 
 def parse_engine_specs(server_cfg: dict) -> list[EngineSpec]:
@@ -78,6 +109,8 @@ def parse_engine_specs(server_cfg: dict) -> list[EngineSpec]:
             ctl_token_secret=raw.get("ctl_token_secret"),
             worker=worker.strip() if worker else None,
             label=str(raw["label"]) if raw.get("label") else None,
+            memory_mib=_memory_figure(name, raw),
+            load_s=_seconds_figure(name, raw, "load_s"), run_s=_seconds_figure(name, raw, "run_s"),
         ))
     return specs
 
