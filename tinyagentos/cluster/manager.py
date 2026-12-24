@@ -7,6 +7,7 @@ import secrets
 import time
 from typing import TYPE_CHECKING, Coroutine
 
+from tinyagentos.cluster.offline_alert import offline_alert_text, offline_duration_prefix
 from tinyagentos.cluster.gpu_devices import (
     apply_device_report,
     apply_vram_report,
@@ -237,8 +238,7 @@ class ClusterManager:
                             try:
                                 await self._notifications.emit_event(
                                     "worker.leave",
-                                    f"Worker '{worker.name}' went offline",
-                                    f"No heartbeat for {HEARTBEAT_TIMEOUT}s. Capabilities may be reduced.",
+                                    *offline_alert_text(worker),
                                     level="warning",
                                 )
                             except Exception:
@@ -389,6 +389,7 @@ class ClusterManager:
 
         prev = self._workers.get(info.name)
         prev_status = prev.status if prev is not None else None
+        prev_last_heartbeat = getattr(prev, "last_heartbeat", None) if prev is not None else None
         # A device never becomes a worker by re-registering: the stored
         # kind="device" wins over whatever the new registration carries, so
         # the device exclusions in get_workers_for_capability and
@@ -444,7 +445,7 @@ class ClusterManager:
                 )
             elif prev_status in ("offline", "stale"):
                 # Known worker re-registering after being offline
-                msg = f"Platform: {info.platform}, {hw_summary}"
+                msg = offline_duration_prefix(prev_last_heartbeat, info.registered_at) + f"Platform: {info.platform}, {hw_summary}"
                 if newly_unlocked:
                     msg += f"\n\nNewly unlocked: {', '.join(newly_unlocked)}"
                 await self._notifications.emit_event(
