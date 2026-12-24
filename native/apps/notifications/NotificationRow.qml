@@ -33,8 +33,8 @@ Item {
 
     // Format.tick is read so the clock and the group stay current as the minute moves.
     function clockNow() {
-        var tick = Format.tick
-        return tick >= 0 ? Date.now() : Date.now()
+        Format.tick
+        return Date.now()
     }
     function clockLabel() {
         var when = Logic.clockTime(model.timestamp, clockNow())
@@ -114,7 +114,7 @@ Item {
                     Accessible.name: root.model.title + ". " + root.model.message + ". "
                         + Format.relativeTime(root.model.timestamp, Format.tick) + ", " + root.model.source
                         + (root.unread ? ", unread" : "")
-                    Accessible.description: root.hasTarget ? qsTr("Opens the related app") : ""
+                    Accessible.description: root.hasTarget ? "Opens the related app" : ""
                     Accessible.onPressAction: root.store.activate(root.model.id)
                     Keys.onReturnPressed: root.store.activate(root.model.id)
                     Keys.onEnterPressed: root.store.activate(root.model.id)
@@ -240,7 +240,7 @@ Item {
                         anchors.verticalCenter: parent.verticalCenter
                         glyph: "x"
                         accessibleName: qsTr("Dismiss: %1").arg(root.model.title)
-                        opacity: root.phone || rowHover.hovered || headerMouse.containsMouse || hovered || root.focusInside ? 1 : 0
+                        opacity: root.phone || rowHover.hovered || headerMouse.containsMouse || root.focusInside ? 1 : 0
                         onClicked: root.store.dismiss(root.model.id)
                     }
                 }
