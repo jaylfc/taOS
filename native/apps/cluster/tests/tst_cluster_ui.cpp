@@ -1,0 +1,358 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// The Cluster window against the fake controller: the device list, one device's
+// switches, a save that waits for the answer, the narrow layout, and the states
+// (empty, signed out, old controller, controller away).
+#include "apphost.h"
+
+#include <QAccessible>
+#include <QJsonDocument>
+
+using namespace Qt::StringLiterals;
+
+namespace {
+QQuickItem *byName(QQuickWindow *w, const QString &name)
+{
+    return findItem(w->contentItem(), [&](QQuickItem *i) { return i->objectName() == name; });
+}
+QQuickItem *visibleByName(QQuickWindow *w, const QString &name)
+{
+    return findItem(w->contentItem(), [&](QQuickItem *i) { return i->objectName() == name && i->isVisible(); });
+}
+void click(QQuickItem *b) { QMetaObject::invokeMethod(b, "clicked"); }
+QString accessibleName(QQuickItem *i)
+{
+    QAccessibleInterface *a = i ? QAccessible::queryAccessibleInterface(i) : nullptr;
+    return a ? a->text(QAccessible::Name) : QString();
+}
+int visibleOfClass(QQuickWindow *w, const QString &part)
+{
+    int n = 0;
+    findItem(w->contentItem(), [&](QQuickItem *i) {
+        if (i->isVisible() && QString::fromLatin1(i->metaObject()->className()).contains(part))
+            ++n;
+        return false;
+    });
+    return n;
+}
+} // namespace
+
+class TstClusterUi : public QObject
+{
+    Q_OBJECT
+    FakeHost *m_fake = nullptr;
+    AppHost *m_host = nullptr;
+    QQuickWindow *m_win = nullptr;
+
+    void open(int w, int h, const QJsonObject &extra = {})
+    {
+        delete m_host;
+        m_host = nullptr;
+        QJsonObject cfg{{u"devices"_s, u"seed"_s}, {u"rights_missing"_s, false}, {u"list_fail"_s, 0},
+                        {u"list_delay_ms"_s, 0}, {u"rights_delay_ms"_s, 0}, {u"save_delay_ms"_s, 0},
+                        {u"save_fail"_s, QJsonObject()}};
+        for (auto it = extra.constBegin(); it != extra.constEnd(); ++it)
+            cfg.insert(it.key(), it.value());
+        m_fake->config(cfg);
+        m_host = new AppHost(m_fake->url(), u"alex"_s, u"hunter2-secret-pw"_s, u"my.taos.cluster"_s);
+        QVERIFY(m_host->waitSignedIn());
+        m_win = m_host->load(u"qrc:/my.taos.cluster/Main.qml"_s);
+        QVERIFY(m_win);
+        m_win->resize(w, h);
+        // Window::width updates before the scene does. Wait until the list pane has the
+        // width for this size, so a later narrowing cannot clear a selection the test just made.
+        QVERIFY(QTest::qWaitFor([this, w] {
+            auto *pane = findItem(m_win->contentItem(), [](QQuickItem *i) { return i->objectName() == u"listPane"_s; });
+            if (!pane || m_win->width() != w)
+                return false;
+            const qreal want = w < 720 ? w : 320; // 720 is TaosStyle.compactWidth, 320 the wide list
+            return qAbs(pane->width() - want) < 1.0;
+        }, 2000));
+    }
+    QObject *engine() { return m_win->findChild<QObject *>(u"devices"_s); }
+    bool rowUp(const QString &id)
+    {
+        auto *r = visibleByName(m_win, u"device_"_s + id);
+        return r && r->height() > 10;
+    }
+
+private Q_SLOTS:
+    void initTestCase()
+    {
+        m_fake = new FakeHost;
+        QVERIFY(m_fake->ok());
+    }
+    void cleanupTestCase()
+    {
+        delete m_host;
+        delete m_fake;
+    }
+
+    void rows_show_name_kind_and_last_seen_in_words()
+    {
+        open(1280, 800);
+        QVERIFY(waitFor([this] { return rowUp(u"phone-1"_s) && rowUp(u"watch-1"_s) && rowUp(u"board-1"_s) && rowUp(u"pixel-1"_s); }));
+        auto *phone = byName(m_win, u"device_phone-1"_s);
+        QCOMPARE(phone->property("name").toString(), u"Jay's iPhone"_s);
+        QCOMPARE(phone->property("status").toString(), u"iPhone"_s);
+        QCOMPARE(phone->property("time").toString(), u"2 minutes ago"_s);
+        QCOMPARE(byName(m_win, u"device_watch-1"_s)->property("time").toString(), u"2 hours ago"_s);
+        QCOMPARE(byName(m_win, u"device_board-1"_s)->property("name").toString(), u"board-1"_s);
+        QCOMPARE(byName(m_win, u"device_board-1"_s)->property("status").toString(), u"Board"_s);
+        QCOMPARE(byName(m_win, u"device_board-1"_s)->property("time").toString(), u"3 days ago"_s);
+        QCOMPARE(byName(m_win, u"device_pixel-1"_s)->property("status").toString(), u"Android"_s);
+        QCOMPARE(byName(m_win, u"device_pixel-1"_s)->property("time").toString(), u"never"_s);
+        bool blocked = false;
+        for (const QVariant &v : byName(m_win, u"device_pixel-1"_s)->property("labels").toList())
+            blocked = blocked || v.toMap().value(u"text"_s).toString() == u"Blocked"_s;
+        QVERIFY(blocked);
+        // A row can be visible on the frame before its column has given it a place.
+        QVERIFY(waitFor([this] {
+            auto *iphone = visibleByName(m_win, u"group_iPhone"_s);
+            auto *android = visibleByName(m_win, u"group_Android"_s);
+            auto *watch = visibleByName(m_win, u"group_Watch"_s);
+            auto *board = visibleByName(m_win, u"group_Board"_s);
+            if (!iphone || !android || !watch || !board)
+                return false;
+            const qreal yi = iphone->mapToScene(QPointF(0, 0)).y();
+            const qreal ya = android->mapToScene(QPointF(0, 0)).y();
+            const qreal yw = watch->mapToScene(QPointF(0, 0)).y();
+            const qreal yb = board->mapToScene(QPointF(0, 0)).y();
+            return yi < ya && ya < yw && yw < yb;
+        }));
+        QCOMPARE(byName(m_win, u"sideTitle"_s)->property("text").toString(), u"Devices"_s);
+    }
+
+    void detail_uses_the_web_labels_and_hides_an_unknown_right()
+    {
+        open(1280, 800);
+        QVERIFY(waitFor([this] { return rowUp(u"phone-1"_s); }));
+        QVERIFY(waitFor([this] { return visibleByName(m_win, u"right_agents-read"_s) != nullptr; }));
+        QCOMPARE(byName(m_win, u"rightsHeading"_s)->property("text").toString(), u"What it may do"_s);
+        QCOMPARE(byName(m_win, u"detailSeen"_s)->property("text").toString(), u"2 minutes ago"_s);
+        auto *agents = byName(m_win, u"right_agents-read"_s);
+        QCOMPARE(agents->property("text").toString(), u"See your agents"_s);
+        QCOMPARE(agents->property("checked").toBool(), true);
+        QCOMPARE(accessibleName(agents), u"See your agents"_s);
+        auto *content = byName(m_win, u"right_sessions-content"_s);
+        QCOMPARE(content->property("text").toString(), u"Read what is written in your coding sessions"_s);
+        QCOMPARE(content->property("checked").toBool(), false);
+        QCOMPARE(byName(m_win, u"hint_sessions-content"_s)->property("text").toString(),
+                 u"Shows what you and your agents wrote. That can include passwords."_s);
+        QCOMPARE(byName(m_win, u"hint_sessions-steps"_s)->property("text").toString(),
+                 u"Shows full commands and what they printed. That often includes passwords and keys. Works only together with reading your coding sessions."_s);
+        QVERIFY(!byName(m_win, u"hint_agents-read"_s));
+        QVERIFY(!byName(m_win, u"right_secrets-all"_s));
+        const QStringList order{u"right_agents-read"_s, u"right_decisions-answer"_s, u"right_sessions-read"_s,
+                                u"right_sessions-content"_s, u"right_sessions-steps"_s, u"right_tasks-read"_s,
+                                u"right_activity-read"_s};
+        // The first frame can show the switches before the column has placed them.
+        QVERIFY(waitFor([this] {
+            auto *top = visibleByName(m_win, u"right_agents-read"_s);
+            auto *bottom = visibleByName(m_win, u"right_activity-read"_s);
+            return top && bottom && bottom->mapToScene(QPointF(0, 0)).y() > top->mapToScene(QPointF(0, 0)).y();
+        }));
+        qreal y = -1;
+        for (const QString &name : order) {
+            auto *box = visibleByName(m_win, name);
+            QVERIFY(box);
+            const qreal ny = box->mapToScene(QPointF(0, 0)).y();
+            QVERIFY(ny > y);
+            y = ny;
+        }
+        QCOMPARE(accessibleName(byName(m_win, u"sideAction"_s)), u"Refresh devices"_s);
+    }
+
+    void a_switch_stays_on_the_old_answer_until_the_controller_replies()
+    {
+        open(1280, 800, {{u"save_delay_ms"_s, 500}});
+        QVERIFY(waitFor([this] { return visibleByName(m_win, u"right_sessions-read"_s) != nullptr; }));
+        auto *box = byName(m_win, u"right_sessions-read"_s);
+        QCOMPARE(box->property("checked").toBool(), false);
+        QMetaObject::invokeMethod(box, "toggle");
+        QVERIFY(engine()->property("busy").toBool());
+        QCOMPARE(box->property("checked").toBool(), false); // not the guess
+        QVERIFY(waitFor([this] { return visibleByName(m_win, u"saving_sessions-read"_s) != nullptr; }));
+        QVERIFY(waitFor([this] { return !engine()->property("busy").toBool(); }));
+        QCOMPARE(box->property("checked").toBool(), true);
+        QVERIFY(!visibleByName(m_win, u"saving_sessions-read"_s));
+        QCOMPARE(m_fake->calls().size(), 1);
+        const QJsonObject call = m_fake->calls().first().toObject();
+        QCOMPARE(call.value(u"path"_s).toString(), u"/api/devices/phone-1/rights"_s);
+        const QJsonObject body = call.value(u"body"_s).toObject();
+        QCOMPARE(body.keys(), (QStringList{u"enabled"_s, u"right"_s}));
+        QCOMPARE(body.value(u"right"_s).toString(), u"sessions:read"_s);
+        QCOMPARE(body.value(u"enabled"_s).toBool(), true);
+    }
+
+    void a_failed_save_puts_the_switch_back_and_says_why()
+    {
+        open(1280, 800, {{u"save_fail"_s, QJsonObject{{u"status"_s, 500}, {u"body"_s, QJsonObject{{u"error"_s, u"disk full"_s}}}}}});
+        QVERIFY(waitFor([this] { return visibleByName(m_win, u"right_agents-read"_s) != nullptr; }));
+        auto *box = byName(m_win, u"right_agents-read"_s);
+        QCOMPARE(box->property("checked").toBool(), true);
+        QMetaObject::invokeMethod(box, "toggle");
+        QVERIFY(waitFor([this] { return !engine()->property("busy").toBool() && visibleByName(m_win, u"rightsError"_s); }));
+        QCOMPARE(box->property("checked").toBool(), true);
+        QVERIFY2(byName(m_win, u"rightsError"_s)->property("text").toString().contains(u"disk full"_s),
+                 qPrintable(byName(m_win, u"rightsError"_s)->property("text").toString()));
+    }
+
+    void a_narrow_window_shows_one_pane_and_a_way_back()
+    {
+        open(390, 844);
+        QVERIFY(waitFor([this] { return rowUp(u"phone-1"_s); }));
+        QVERIFY(visibleByName(m_win, u"listPane"_s));
+        QVERIFY(!visibleByName(m_win, u"backButton"_s));
+        QCOMPARE(engine()->property("selectedId").toString(), QString());
+        click(byName(m_win, u"device_phone-1"_s));
+        QVERIFY(waitFor([this] { return visibleByName(m_win, u"backButton"_s) && !visibleByName(m_win, u"listPane"_s); }));
+        QCOMPARE(byName(m_win, u"detailTitleText"_s)->property("text").toString(), u"Jay's iPhone"_s);
+        QVERIFY(waitFor([this] { return visibleByName(m_win, u"right_agents-read"_s) != nullptr; }));
+        QTest::keyClick(m_win, Qt::Key_Escape);
+        QVERIFY(waitFor([this] { return visibleByName(m_win, u"listPane"_s) && !visibleByName(m_win, u"backButton"_s); }));
+        QCOMPARE(engine()->property("selectedId").toString(), QString());
+        click(byName(m_win, u"device_watch-1"_s));
+        QVERIFY(waitFor([this] { return visibleByName(m_win, u"backButton"_s); }));
+        click(byName(m_win, u"backButton"_s));
+        QVERIFY(waitFor([this] { return engine()->property("selectedId").toString().isEmpty() && visibleByName(m_win, u"listPane"_s); }));
+    }
+
+    void a_wide_window_shows_the_list_and_the_device_together()
+    {
+        open(1280, 800);
+        QVERIFY(waitFor([this] { return visibleByName(m_win, u"right_agents-read"_s) != nullptr; }));
+        QVERIFY(visibleByName(m_win, u"listPane"_s));
+        QVERIFY(visibleByName(m_win, u"detailPane"_s));
+        QVERIFY(!visibleByName(m_win, u"backButton"_s));
+        QCOMPARE(engine()->property("selectedId").toString(), u"phone-1"_s);
+    }
+
+    void an_empty_list_says_there_are_no_devices()
+    {
+        open(1280, 800, {{u"devices"_s, u"empty"_s}});
+        QVERIFY(waitFor([this] { return visibleByName(m_win, u"emptyDevices"_s) != nullptr; }));
+        QCOMPARE(byName(m_win, u"emptyDevices"_s)->property("title").toString(), u"No devices yet"_s);
+        QVERIFY(byName(m_win, u"emptyDevices"_s)->property("detail").toString().contains(u"paired"_s));
+        QVERIFY(!visibleByName(m_win, u"device_phone-1"_s));
+    }
+
+    void signed_out_uses_the_shared_card_and_no_form_of_its_own()
+    {
+        open(1280, 800);
+        QVERIFY(waitFor([this] { return rowUp(u"phone-1"_s); }));
+        QCOMPARE(visibleOfClass(m_win, u"SignInForm"_s), 0);
+        m_host->session().signOut();
+        QVERIFY(waitFor([this] { return visibleByName(m_win, u"signIn"_s) != nullptr; }));
+        QVERIFY(QString::fromLatin1(byName(m_win, u"signIn"_s)->metaObject()->className()).contains(u"SignInForm"_s));
+        QCOMPARE(visibleOfClass(m_win, u"SignInForm"_s), 1);
+        QVERIFY(!visibleByName(m_win, u"device_phone-1"_s));
+    }
+
+    void an_old_controller_says_the_switches_are_not_there()
+    {
+        open(1280, 800, {{u"rights_missing"_s, true}});
+        QVERIFY(waitFor([this] { return rowUp(u"phone-1"_s); }));
+        click(byName(m_win, u"device_phone-1"_s));
+        QVERIFY(waitFor([this] { return visibleByName(m_win, u"oldController"_s) != nullptr; }));
+        const QString text = byName(m_win, u"oldController"_s)->property("detail").toString()
+            + byName(m_win, u"oldController"_s)->property("title").toString();
+        QVERIFY2(text.contains(u"does not offer"_s) || text.contains(u"too old"_s) || text.contains(u"cannot"_s), qPrintable(text));
+        QVERIFY(!visibleByName(m_win, u"right_agents-read"_s));
+    }
+
+    void a_blocked_device_explains_that_its_switches_are_unavailable()
+    {
+        open(1280, 800);
+        QVERIFY(waitFor([this] { return rowUp(u"pixel-1"_s); }));
+        click(byName(m_win, u"device_pixel-1"_s));
+        QVERIFY(waitFor([this] { return visibleByName(m_win, u"blockedDevice"_s) != nullptr; }));
+        const QString text = byName(m_win, u"blockedDevice"_s)->property("detail").toString()
+            + byName(m_win, u"blockedDevice"_s)->property("title").toString();
+        QVERIFY2(text.contains(u"blocked"_s), qPrintable(text));
+        QVERIFY(!visibleByName(m_win, u"right_agents-read"_s));
+        QCOMPARE(engine()->property("selectedId").toString(), u"pixel-1"_s);
+    }
+
+    void the_controller_being_away_keeps_the_list_and_says_so()
+    {
+        open(1280, 800);
+        QVERIFY(waitFor([this] { return rowUp(u"phone-1"_s); }));
+        const QString url = m_host->session().client()->baseUrl();
+        QVERIFY(m_host->session().client()->setBaseUrl(u"http://127.0.0.1:1"_s));
+        QMetaObject::invokeMethod(engine(), "refresh");
+        QVERIFY(waitFor([this] { return visibleByName(m_win, u"awayBanner"_s) != nullptr; }));
+        QVERIFY2(byName(m_win, u"awayBanner"_s)->property("text").toString().contains(u"reach"_s),
+                 qPrintable(byName(m_win, u"awayBanner"_s)->property("text").toString()));
+        QVERIFY(rowUp(u"phone-1"_s));
+        QVERIFY(m_host->session().client()->setBaseUrl(url));
+    }
+
+    void the_first_open_with_the_controller_away_is_not_an_empty_list()
+    {
+        delete m_host;
+        m_host = nullptr;
+        m_fake->config({{u"devices"_s, u"seed"_s}});
+        m_host = new AppHost(m_fake->url(), u"alex"_s, u"hunter2-secret-pw"_s, u"my.taos.cluster"_s);
+        QVERIFY(m_host->waitSignedIn());
+        QVERIFY(m_host->session().client()->setBaseUrl(u"http://127.0.0.1:1"_s));
+        m_win = m_host->load(u"qrc:/my.taos.cluster/Main.qml"_s);
+        QVERIFY(m_win);
+        m_win->resize(1280, 800);
+        QVERIFY(waitFor([this] { return visibleByName(m_win, u"loadError"_s) != nullptr; }));
+        QVERIFY(!visibleByName(m_win, u"emptyDevices"_s));
+        const QString text = byName(m_win, u"loadError"_s)->property("title").toString()
+            + byName(m_win, u"loadError"_s)->property("detail").toString();
+        QVERIFY2(text.contains(u"reach"_s), qPrintable(text));
+    }
+
+    void return_on_a_row_opens_that_device_and_f5_refreshes()
+    {
+        open(390, 844);
+        QVERIFY(waitFor([this] { return rowUp(u"phone-1"_s); }));
+        auto *row = byName(m_win, u"device_phone-1"_s);
+        row->forceActiveFocus();
+        QVERIFY(waitFor([row] { return row->hasActiveFocus(); }));
+        QTest::keyClick(m_win, Qt::Key_Return);
+        QVERIFY(waitFor([this] { return engine()->property("selectedId").toString() == u"phone-1"_s; }));
+        QTest::keyClick(m_win, Qt::Key_Escape);
+        QVERIFY(waitFor([this] { return engine()->property("selectedId").toString().isEmpty(); }));
+        m_fake->config({{u"rename"_s, QJsonObject{{u"id"_s, u"phone-1"_s}, {u"display_name"_s, u"Pocket"_s}}}});
+        QTest::keyClick(m_win, Qt::Key_F5);
+        QVERIFY(waitFor([this] { return byName(m_win, u"device_phone-1"_s)->property("name").toString() == u"Pocket"_s; }));
+    }
+
+    void space_on_a_switch_sends_the_new_value()
+    {
+        open(1280, 800);
+        QVERIFY(waitFor([this] { return visibleByName(m_win, u"right_tasks-read"_s) != nullptr; }));
+        auto *box = byName(m_win, u"right_tasks-read"_s);
+        QCOMPARE(box->property("checked").toBool(), true);
+        box->forceActiveFocus();
+        QVERIFY(waitFor([box] { return box->hasActiveFocus(); }));
+        QTest::keyClick(m_win, Qt::Key_Space);
+        QVERIFY(waitFor([this, box] { return !engine()->property("busy").toBool() && box->property("checked").toBool() == false; }));
+        QCOMPARE(m_fake->calls().size(), 1);
+        QCOMPARE(m_fake->calls().first().toObject().value(u"body"_s).toObject().value(u"enabled"_s).toBool(), false);
+    }
+
+    void open_device_selects_that_device()
+    {
+        open(1280, 800);
+        QVERIFY(waitFor([this] { return rowUp(u"watch-1"_s); }));
+        QMetaObject::invokeMethod(m_win, "openDevice", Q_ARG(QVariant, QVariant(u"watch-1"_s)));
+        QVERIFY(waitFor([this] { return engine()->property("selectedId").toString() == u"watch-1"_s; }));
+        QVERIFY(waitFor([this] { return visibleByName(m_win, u"right_sessions-content"_s) && byName(m_win, u"right_sessions-content"_s)->property("checked").toBool(); }));
+        QVERIFY(!byName(m_win, u"right_activity-read"_s));
+    }
+
+    void the_list_shows_skeletons_until_the_controller_answers()
+    {
+        open(1280, 800, {{u"list_delay_ms"_s, 2500}});
+        QVERIFY(waitFor([this] { return visibleByName(m_win, u"listSkeleton"_s) != nullptr; }));
+        QVERIFY(!visibleByName(m_win, u"emptyDevices"_s));
+        QVERIFY(waitFor([this] { return rowUp(u"phone-1"_s) && !visibleByName(m_win, u"listSkeleton"_s); }, 8000));
+    }
+};
+
+QTEST_MAIN(TstClusterUi)
+#include "tst_cluster_ui.moc"

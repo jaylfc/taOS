@@ -1,0 +1,3 @@
+module cluster
+DeviceList 1.0 DeviceList.qml
+DeviceDetail 1.0 DeviceDetail.qml

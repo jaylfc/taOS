@@ -196,6 +196,16 @@ The engine half of the new Messages look lives in C++ only (no QML yet; three ca
 
 Covered by `apps_tst_people` (with `apps_tst_messages` corrected for the new section order).
 
+## Cluster: devices
+
+The native Cluster app (`apps/cluster`, `taos-cluster`) is the devices page. A signed-in desktop reads `GET /api/devices` and, for the device that is open, `GET /api/devices/{id}/rights`. Each switch is one right the controller listed, with the same words as the web DeviceRights screen. A right that screen does not name is not shown.
+
+The switch shows the controller's answer. While a save is in flight it stays on the previous one and says it is saving. A failed save puts that answer back and says why. A reply for a device that is no longer open is dropped. After a save, and when the window becomes active, the list is read again.
+
+A narrow window (the shared compact width) shows the list or one device, with a way back. There is no sign-in form of this app's own: a signed-out session uses the shared sign-in card. An empty list, a controller that cannot be reached, and a controller without the rights route each have their own state. Removing a device, blocking one, machines and pairing are not in this app.
+
+Covered by `apps_tst_cluster_logic`, `apps_tst_cluster_ui` and `apps_tst_cluster_touch`.
+
 ## Controller behaviours the typed API accounts for
 
 * `GET /api/notifications` returns every pinned grant row plus at most 20
