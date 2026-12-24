@@ -51,8 +51,9 @@ whom, when and in which thread, never what was written:
 - The bus is read only while a device asks, and nothing of it is stored.
 - The bus stores every message in the memory, so each message that is told is
   followed by one `save` from `a2a` to `memory`, whoever reads it.
-- `shown` lists the agents that are switched on. A device draws no agent that is
-  not in it. Sessions that belong only to agents that are off are left out too,
+- `shown` lists the agents that are switched on. It is missing while the owner
+  never used the switch: a device then goes on as before. When it is there, a
+  device draws no agent that is not in it. Sessions that belong only to agents that are off are left out too,
   and a message to such an agent alone is not told at all.
 
 `GET /api/activity/agents` lists the signed-in person's active agents as

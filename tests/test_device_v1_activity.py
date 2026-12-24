@@ -228,6 +228,50 @@ async def test_a_session_of_an_agent_that_is_off_is_not_told_either(rig, monkeyp
 
 
 @pytest.mark.asyncio
+async def test_nobody_is_named_before_the_owner_used_the_switch(rig, monkeypatch):
+    async def linked(state, owner):
+        return [{"id": "s-1", "agents": [rig.ann]}]
+
+    monkeypatch.setattr(view, "sessions_with_agents", linked)
+    monkeypatch.setattr(rig.app.state.coding_live_store, "_db", object())
+    db = rig.app.state.agent_registry._db
+    await db.execute("UPDATE agent_registry SET activity_shown = NULL")
+    await db.commit()
+    device = await rig.device(scopes=("agents:read", "sessions:read", "activity:read"))
+    start = await rig.news(device, None)
+    rig.post(rig.ann, "work", "@ben @cat look")
+    rig.app.state.activity_feed.record("exchange", "session:s-1", "model:m", owner="u1")
+    data = await rig.news(device, start)
+    assert ways(data) == [("session:s-1", "model:m", "session:s-1")]  # as without this switch
+    assert "shown" not in data  # or a screen would leave out every agent of somebody who never saw the switch
+    await db.execute("UPDATE agent_registry SET activity_shown = 0 WHERE canonical_id = ?", (rig.ann,))
+    await db.commit()
+    assert (await rig.news(device, data))["shown"] == []  # the owner chose: nobody
+
+
+@pytest.mark.asyncio
+async def test_a_stopped_agent_of_the_owner_does_not_close_its_thread(rig):
+    gone = await rig.agent("helper")
+    await rig.app.state.agent_registry.set_status(gone, "suspended")
+    rig.app.state.config.agents = [{"name": "robot", "user_id": "u1", "registry_canonical_id": gone}]
+    rig.rooms["work"].append("robot")  # the name it was deployed with, not its handle
+    device = await rig.device()
+    start = await rig.news(device, None)
+    rig.post(rig.ann, "work", "@ben look")
+    assert ways(await rig.news(device, start)) == [("agent:ann", "a2a", "agent:ben")]
+
+
+@pytest.mark.asyncio
+async def test_no_save_is_left_alone_when_an_answer_is_cut(rig):
+    device = await rig.device()
+    start = await rig.news(device, None)
+    for _ in range(4):  # three lines each, and only MOST go out
+        rig.post(rig.ann, "work", "@ben @cat look")
+    data = await rig.news(device, start)
+    assert len(ways(data)) == 6 and len(data["pulses"]) <= view.MOST
+
+
+@pytest.mark.asyncio
 async def test_a_message_is_saved_once_and_the_orbs_say_so(rig):
     device = await rig.device()
     start = await rig.news(device, None)

@@ -38,6 +38,7 @@ class People:
         self.closed: set[str] = set()  # other people and their agents
         self.gone: set[str] = set()  # the owner's own agents that are not active any more
         self.off: set[str] = set()  # the owner's own agents that are not switched on, and their sessions
+        self.chosen = False  # the owner used the switch, for whichever agent
         self.everybody: set[str] = set()  # the keys of all owners' agents: whom a message can name
 
     def name(self, one: str) -> str | None:
@@ -98,8 +99,11 @@ async def _people(request, owner_id: str) -> People:
     for entry in entries:
         cid = key(entry.get("registry_canonical_id"))
         mine = entry.get("user_id") == owner_id and cid in active
-        said.setdefault(key(entry["name"]), set()).add(cid if mine else "")
         out.everybody.add(key(entry["name"]))
+        if entry.get("user_id") == owner_id and not mine:
+            out.gone.add(key(entry["name"]))  # stopped: it hides nobody else
+            continue
+        said.setdefault(key(entry["name"]), set()).add(cid if mine else "")
         if not mine:
             out.closed.add(key(entry["name"]))
         if mine:
@@ -120,7 +124,9 @@ async def _people(request, owner_id: str) -> People:
     for cid, row in active.items():
         if row.get("activity_shown") == 1 and called.get(cid) in listed:
             out.names[cid] = _cap(called[cid], _CAP_NAME)
-    out.off = {cid for cid, row in active.items() if row.get("activity_shown") != 1}
+    out.chosen = any(row.get("activity_shown") is not None for row in active.values())
+    if out.chosen:
+        out.off = {cid for cid, row in active.items() if row.get("activity_shown") != 1}
     if out.off and getattr(getattr(state, "coding_live_store", None), "_db", None) is not None:
         out.off |= {key(f"session:{s['id']}") for s in await sessions_with_agents(state, owner_id)
                     if s["agents"] and {key(a) for a in s["agents"]} <= out.off}
@@ -194,5 +200,10 @@ def answer(feed: ActivityFeed, who: People, owner_id: str, rights: frozenset[str
     # when an agent is switched off, or the same pulses would come twice.
     since = after if after is not None and boot == feed.boot else 0
     seq = max([since, *(p["seq"] for p in seen)])
-    return {"boot": feed.boot, "seq": seq, "time": time.time(), "nodes": nodes, "pulses": news[-MOST:],
-            "shown": sorted({f"agent:{name}" for name in who.names.values()})}  # who has a place on the screen
+    news = news[-MOST:]
+    if news and news[0]["kind"] == "save":  # its message was cut off, and a save is the last line of one
+        news = news[1:]
+    out = {"boot": feed.boot, "seq": seq, "time": time.time(), "nodes": nodes, "pulses": news}
+    if who.chosen:  # without a choice the screen goes on as it did, and leaves nobody out
+        out["shown"] = sorted({f"agent:{name}" for name in who.names.values()})  # who has a place on it
+    return out
