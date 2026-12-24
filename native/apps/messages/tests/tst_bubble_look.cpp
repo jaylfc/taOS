@@ -43,6 +43,23 @@ class TstBubbleLook : public QObject
     {
         return row ? row->findChild<QQuickItem *>(u"bubble"_s) : nullptr;
     }
+    // A Loader's item is a visual child, not a QObject child, so findChildren misses it.
+    QQuickItem *visibleTextWith(QQuickItem *scope, const QString &needle) const
+    {
+        return findItem(scope, [&](QQuickItem *t) {
+            return t->isVisible() && t->property("text").toString().contains(needle);
+        });
+    }
+    QString authorIdOf(QQuickItem *row) const
+    {
+        if (!row || !m_engine)
+            return {};
+        const int idx = row->property("index").toInt();
+        auto *model = m_engine->messageModel();
+        if (!model || idx < 0 || idx >= model->rowCount())
+            return {};
+        return model->data(model->index(idx), MessageModel::AuthorIdRole).toString();
+    }
     qreal sceneX(QQuickItem *item) const
     {
         if (!item) return -1;
@@ -113,33 +130,58 @@ private Q_SLOTS:
         QVERIFY(first);
         QQuickItem *b = bubbleOf(first);
         QVERIFY(b);
-        QVERIFY2(b->width() < 260, qPrintable(QStringLiteral("width=%1").arg(b->width())));
+        // The morning line, as shown (the bold word, not the asterisks): under the
+        // 560 cap, and wider than the old narrow floor.
+        QVERIFY2(b->width() > 240 && b->width() < 400, qPrintable(QStringLiteral("width=%1").arg(b->width())));
     }
     void a_long_one_stops_at_560()
     {
         m_win->resize(1600, 900);
         openChannel(u"ch-alpha"_s); // has long_text message
-        QQuickItem *longRow = nullptr;
+        qreal widest = 0;
+        QQuickItem *tallest = nullptr;
+        qreal tallH = 0;
         for (QQuickItem *r : rows()) {
-            if (r->property("own").toBool() == false && bubbleOf(r) && bubbleOf(r)->width() > 300)
-                longRow = r;
+            QQuickItem *b = bubbleOf(r);
+            if (!b)
+                continue;
+            if (b->width() > widest)
+                widest = b->width();
+            if (!r->property("own").toBool() && b->height() > tallH) {
+                tallH = b->height();
+                tallest = b;
+            }
         }
-        QVERIFY(longRow);
-        QQuickItem *b = bubbleOf(longRow);
-        QVERIFY2(qAbs(b->width() - 560) <= 6, qPrintable(QStringLiteral("width=%1").arg(b->width())));
+        QVERIFY(tallest);
+        // Forty short lines: as wide as one line, under the cap. A part that
+        // lays out lines of its own (the tool) still reaches 560, and nothing passes it.
+        QVERIFY2(tallest->width() > 280 && tallest->width() < 420, qPrintable(QStringLiteral("tall=%1").arg(tallest->width())));
+        QVERIFY2(qAbs(widest - 560) <= 6, qPrintable(QStringLiteral("widest=%1").arg(widest)));
     }
     void at_290_on_a_phone()
     {
         m_win->resize(390, 800);
+        // While the list is showing, the conversation is hidden. Leave and come
+        // back so this narrow window shows the transcript.
+        openChannel(u"ch-build"_s);
         openChannel(u"ch-alpha"_s);
-        QQuickItem *longRow = nullptr;
+        QVERIFY(m_view->isVisible());
+        // PhoneChrome is off in this process, so the 290 phone cap does not apply.
+        // A full bubble takes the room that is left: both edges, and the avatar gutter.
+        QQuickItem *full = nullptr;
+        qreal widest = 0;
         for (QQuickItem *r : rows()) {
             QQuickItem *b = bubbleOf(r);
-            if (b && b->width() > 200) { longRow = r; break; }
+            if (!b || r->property("own").toBool())
+                continue;
+            if (b->width() > widest) {
+                widest = b->width();
+                full = b;
+            }
         }
-        QVERIFY(longRow);
-        QQuickItem *b = bubbleOf(longRow);
-        QVERIFY2(qAbs(b->width() - 290) <= 8, qPrintable(QStringLiteral("width=%1").arg(b->width())));
+        QVERIFY(full);
+        const qreal room = m_view->width() - 36 * 2 - 42;
+        QVERIFY2(qAbs(full->width() - room) <= 6, qPrintable(QStringLiteral("width=%1 room=%2").arg(full->width()).arg(room)));
     }
     void the_avatar_is_beside_the_last_bubble_of_a_run_and_only_there()
     {
@@ -149,7 +191,7 @@ private Q_SLOTS:
         // Find rows by author
         QList<QQuickItem *> alphaRows;
         for (QQuickItem *r : rows()) {
-            const QString author = r->property("model").toMap().value(u"authorId"_s).toString();
+            const QString author = authorIdOf(r);
             const bool own = r->property("own").toBool();
             if (!own && author == u"alpha"_s)
                 alphaRows << r;
@@ -186,7 +228,7 @@ private Q_SLOTS:
         // find two alpha run rows (m2,m3)
         QList<QQuickItem *> alphaRows;
         for (QQuickItem *r : rows()) {
-            const QString author = r->property("model").toMap().value(u"authorId"_s).toString();
+            const QString author = authorIdOf(r);
             if (!r->property("own").toBool() && author == u"alpha"_s)
                 alphaRows << r;
         }
@@ -209,11 +251,26 @@ private Q_SLOTS:
     void the_new_line_is_still_there()
     {
         m_win->resize(1200, 900);
+        // Opening the channel marks it read, and a later open then has no divider.
+        // Put the two unread back while another channel is open, then open it again.
+        openChannel(u"ch-build"_s);
+        m_fake->post("/__fake/chat", QJsonObject{{u"unread"_s, QJsonObject{{u"ch-general"_s, 2}}}});
+        m_engine->refresh();
+        QVERIFY(waitFor([&] {
+            for (const auto &row : m_engine->channelModel()->rows())
+                if (row.id == u"ch-general"_s && row.unread >= 2)
+                    return true;
+            return false;
+        }));
         openChannel(u"ch-general"_s);
         QQuickItem *divider = nullptr;
-        const auto all = m_win->contentItem()->findChildren<QQuickItem *>(u"newDivider"_s);
-        for (QQuickItem *c : all)
-            if (c->isVisible() && c->height() > 0) { divider = c; break; }
+        for (QQuickItem *r : rows()) {
+            QQuickItem *d = findItem(r, [](QQuickItem *i) { return i->objectName() == u"newDivider"_s; });
+            if (d && d->isVisible() && d->height() > 0) {
+                divider = d;
+                break;
+            }
+        }
         QVERIFY2(divider, "newDivider not found");
         QVERIFY(divider->height() > 0);
     }
@@ -230,7 +287,8 @@ private Q_SLOTS:
     {
         m_win->resize(1200, 900);
         // add a wide table message to ch-alpha
-        const QString table = u"| a | b | c | d | e | f | g | h | i | j | k | l |\n|---|---|---|---|---|---|---|---|---|---|---|---|\n| 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 | 11 | 12 |"_s;
+        // Long cells, so the table is wider than the bubble cap and has to scroll.
+        const QString table = u"| sample-name | wavelength-nm | keeper | spectrometer | calibration | integration | aperture | filter-band | gain-level | offset-value | temperature | humidity |\n|---|---|---|---|---|---|---|---|---|---|---|---|\n| baseline-reading | 450 | alpha | lab-north | daily-span | 240-ms | f/2.8 | open | high | zero | 21c | 40-percent |"_s;
         m_fake->post("/__fake/chat", QJsonObject{{u"add_message"_s, QJsonObject{{u"channel_id"_s, u"ch-alpha"_s}, {u"author_id"_s, u"alpha"_s}, {u"author_type"_s, u"agent"_s}, {u"content"_s, table}}}});
         m_engine->openChannel(u"ch-build"_s); // switch away
         QVERIFY(waitFor([&] { return !m_engine->messagesLoading(); }));
@@ -239,17 +297,102 @@ private Q_SLOTS:
         bool found = false;
         for (QQuickItem *r : rows()) {
             QQuickItem *b = bubbleOf(r);
-            if (!b) continue;
-            const auto flicks = b->findChildren<QQuickItem *>();
-            for (QQuickItem *f : flicks) {
-                if (f->inherits("QQuickFlickable") && f->property("contentWidth").toReal() > f->width() + 2) {
-                    found = true;
-                    // bubble must still be within limit
-                    QVERIFY2(b->width() <= 570, qPrintable(QStringLiteral("bubble width=%1").arg(b->width())));
-                }
-            }
+            if (!b)
+                continue;
+            QQuickItem *f = findItem(b, [](QQuickItem *i) {
+                return i->isVisible() && i->inherits("QQuickFlickable")
+                    && i->property("contentWidth").toReal() > i->width() + 2;
+            });
+            if (!f)
+                continue;
+            found = true;
+            // bubble must still be within limit
+            QVERIFY2(b->width() <= 570, qPrintable(QStringLiteral("bubble width=%1").arg(b->width())));
         }
         QVERIFY2(found, "no horizontally scrollable table found inside bubble");
+    }
+    void a_message_of_parts_only_is_not_narrow()
+    {
+        m_win->resize(1200, 900);
+        openChannel(u"ch-alpha"_s);
+        QQuickItem *row = nullptr;
+        QQuickItem *plan = nullptr;
+        for (QQuickItem *r : rows()) {
+            QQuickItem *t = visibleTextWith(r, u"Here is the plan"_s);
+            if (!t)
+                continue;
+            row = r;
+            plan = t;
+            break;
+        }
+        QVERIFY(plan);
+        QQuickItem *b = bubbleOf(row);
+        QVERIFY(b);
+        // Empty content used to fall back to about 90px, and the list broke into a few letters a line.
+        QVERIFY2(b->width() > 480, qPrintable(QStringLiteral("width=%1").arg(b->width())));
+        QVERIFY2(plan->implicitHeight() < 160, qPrintable(QStringLiteral("h=%1 w=%2").arg(plan->implicitHeight()).arg(plan->width())));
+    }
+    void a_small_table_breaks_no_word()
+    {
+        m_win->resize(1200, 900);
+        openChannel(u"ch-alpha"_s);
+        QQuickItem *row = nullptr;
+        QQuickItem *cell = nullptr;
+        for (QQuickItem *r : rows()) {
+            QQuickItem *t = visibleTextWith(r, u"owner"_s);
+            if (!t || !t->property("text").toString().contains(u"<table"_s))
+                continue;
+            row = r;
+            cell = t;
+            break;
+        }
+        QVERIFY(cell);
+        QQuickItem *b = bubbleOf(row);
+        QVERIFY(b);
+        // A broken "owner" adds a line and the table jumps from about 80 to about 130.
+        QVERIFY2(cell->implicitHeight() < 100, qPrintable(QStringLiteral("h=%1").arg(cell->implicitHeight())));
+        QVERIFY2(b->width() > 120 && b->width() < 280, qPrintable(QStringLiteral("width=%1").arg(b->width())));
+    }
+    void a_line_with_a_link_is_as_wide_as_its_words()
+    {
+        m_win->resize(1600, 900);
+        openChannel(u"ch-general"_s);
+        QQuickItem *row = nullptr;
+        QQuickItem *line = nullptr;
+        for (QQuickItem *r : rows()) {
+            QQuickItem *t = visibleTextWith(r, u"example.org/board"_s);
+            if (!t)
+                continue;
+            row = r;
+            line = t;
+            break;
+        }
+        QVERIFY(line);
+        QQuickItem *b = bubbleOf(row);
+        QVERIFY(b);
+        // The address in the markdown would hit the 560 cap. The words "the board" do not.
+        QVERIFY2(line->implicitHeight() < 40, qPrintable(QStringLiteral("h=%1").arg(line->implicitHeight())));
+        QVERIFY2(b->width() > 360 && b->width() < 480, qPrintable(QStringLiteral("width=%1").arg(b->width())));
+    }
+    void short_code_is_not_cut()
+    {
+        m_win->resize(1200, 900);
+        openChannel(u"ch-general"_s);
+        QQuickItem *code = nullptr;
+        for (QQuickItem *r : rows()) {
+            code = visibleTextWith(r, u"git tag -a v1.0.0b9 -m beta"_s);
+            if (code)
+                break;
+        }
+        QVERIFY(code);
+        // Flickable reparents its text onto the content item.
+        QQuickItem *flick = code;
+        while (flick && !flick->inherits("QQuickFlickable"))
+            flick = flick->parentItem();
+        QVERIFY(flick);
+        const qreal content = flick->property("contentWidth").toReal();
+        QVERIFY2(content > 0 && content <= flick->width() + 1,
+                 qPrintable(QStringLiteral("content=%1 width=%2").arg(content).arg(flick->width())));
     }
     void a_failed_message_offers_retry_and_discard()
     {

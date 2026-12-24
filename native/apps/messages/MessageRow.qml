@@ -46,16 +46,23 @@ Item {
         return t.length > 400 ? t.substring(0, 400) + "..." : t
     }
 
-    // Unwrapped width measure (no binding loop: fixed width limit).
+    // "Message deleted", in the same face as the line in the bubble.
     TaosText {
-        id: measure
+        id: deletedMeasure
         visible: false
-        text: root.deleted ? qsTr("Message deleted") : root.model.content
-        textFormat: Text.PlainText
-        wrapMode: Text.NoWrap
+        text: qsTr("Message deleted")
+        font.italic: true
         font.pixelSize: Look.bodyLarge
+        wrapMode: Text.NoWrap
     }
-    readonly property real bubbleWidth: Math.min(root.textLimit, Math.max(60, measure.implicitWidth)) + 30
+    // The bubble is as wide as what is shown, plus the padding, and never under 44.
+    // Until that measure exists, use the full limit: a row born narrow (the old 60)
+    // is very tall, then short, and the list lays itself out without end.
+    readonly property real bubbleWidth: {
+        const known = root.deleted ? deletedMeasure.implicitWidth : parts.naturalWidth
+        const inner = known > 0 ? Math.min(root.textLimit, known) : root.textLimit
+        return Math.max(44, inner + 30)
+    }
 
     Column {
         id: col
@@ -169,7 +176,8 @@ Item {
                     color: root.deleted ? "transparent" : (root.own ? Look.accent : Look.card)
                     border.width: root.deleted ? 1 : 0
                     border.color: Look.hairline
-                    implicitHeight: bubbleContent.implicitHeight + 20
+                    // A phone long-press lands on the bubble, so it is at least a touch target tall.
+                    implicitHeight: Math.max(Look.minHit, bubbleContent.implicitHeight + 20)
                     height: implicitHeight
 
                     // Copy on phone via long press.
@@ -206,6 +214,7 @@ Item {
                             MessageParts {
                                 id: parts
                                 width: parent.width
+                                limit: root.textLimit
                                 parts: root.model.parts
                                 engine: root.engine
                                 hovered: hover.hovered
