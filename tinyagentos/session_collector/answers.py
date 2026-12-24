@@ -127,8 +127,10 @@ class Answers:
         for path, file in list(known.items()):
             try:
                 out += file.new()
-            except (CannotRead, OSError):
+            except (CannotRead, OSError) as exc:
                 if path == main:
                     raise
-                del known[path]
+                # open_own turns a missing file into CannotRead: the cause still says it is gone.
+                if isinstance(exc, FileNotFoundError) or isinstance(exc.__context__, FileNotFoundError):
+                    del known[path]
         return out

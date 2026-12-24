@@ -2,8 +2,8 @@
 
 <!-- Not numbered on purpose: the compiled docs/routes.md is at its size limit. Route module `tinyagentos/routes/device_activity.py` -->
 
-`GET /api/device/v1/activity?boot=&after=` (scope `agents:read`, asked again
-with every answer) is for pictures that show taOS alive. It says who turned to
+`GET /api/device/v1/activity` (scope `agents:read`, asked again with every
+answer) is for pictures that show taOS alive. It says who turned to
 whom and when, never what was written, no title and no thread name:
 
 ```json
@@ -14,16 +14,18 @@ whom and when, never what was written, no title and no thread name:
              "from": "agent:ann", "via": "a2a", "to": "agent:ben"}]}
 ```
 
-- Send back `boot` and `seq`. Without them, or when `boot` is another one (taOS
-  was started again), there are no pulses: what happened before is no news. One
+- The first request has no parameters: an empty `after=` is refused with 422.
+  Later requests send back `boot` and `seq`, as `after`. Without them, or when
+  `boot` is another one (taOS was started again), there are no pulses: what happened before is no news. One
   answer has the 10 newest.
 - `seq` is the highest number among the pulses this device may see, not a count
   of everything that happens. It is never lower than the `after` sent with the
   same `boot`, so nothing comes twice, and 0 while there was nothing to see.
 - Every device gets the same pulses. `at` and `time` let them show a pulse at
   the same moment: a fixed time after `at`.
-- `nodes` are the services, each with its name. Kinds: `message`, `request`,
-  `answer`, `save`, `exchange`.
+- `nodes` are the services, each with its name. `nodes[].kind` is `a2a`,
+  `memory` or `model`; `pulses[].kind` is `message`, `request`, `answer`,
+  `save` or `exchange`.
 - Models (`model:<name>`) only with the right `activity:read`, off by default:
   each one asked in the last hour, at most six, with the number of answers and
   for the gateway the provider. A request through the LLM gateway is a
