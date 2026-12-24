@@ -176,8 +176,9 @@ def installed_boot_guard(cfg: Config, txn: str, uid: int | None = None, current_
     While an earlier change is still untried the copy from before THAT one stays the one to go back to.
     `current_from` is the version pointer to put back with the session files if the trial fails (point 1).
     `boot` is the boot id at arming and `after` the journal cursor, both for point 3 (which starts count as a
-    failed sign-in): the start in which the update was installed is judged from the cursor on, and a guard
-    without `boot` (written by the installed version) counts every start, as today."""
+    failed sign-in): the start in which the update was installed is judged from the cursor on. A guard whose
+    `boot` is null — the boot id could not be read while arming (tsk-xnavhn PR3 review point 16) — counts every
+    start, as a guard written by the installed version does; the caller says so in the log."""
     state = files.read_json(_guard(cfg))
     if state is not None and _confirmed(cfg, state):
         _guard(cfg).unlink()      # before its proof is removed: a cut here must not undo a confirmed package
@@ -199,9 +200,7 @@ def installed_boot_guard(cfg: Config, txn: str, uid: int | None = None, current_
     if current_from is not None:
         files.write_json(from_dir, {"id": current_from})
     guard = {"txn": state["txn"] if state else txn, "txns": [*txns, txn], "boots": 0, "uid": uid,
-             "seen": state.get("seen", 0) if state else 0}
-    if boot is not None:
-        guard["boot"] = boot
+             "seen": state.get("seen", 0) if state else 0, "boot": boot}   # boot null when unreadable (point 16)
     if after is not None:
         guard["after"] = after
     files.write_json(_guard(cfg), guard)
@@ -232,21 +231,29 @@ def boot_check(cfg: Config, journal=None, boot_id: str | None = None) -> bool:
     if _confirmed(cfg, state):
         _guard(cfg).unlink()
         return False
-    # point 3: judge the start that just ended. A guard without "boot" (written by the installed version,
-    # Jay's PC) counts every start, as today. boot_check twice in one start (same boot id as in the guard):
-    # no second count.
+    # point 3: judge the start that JUST ENDED — the boot id the guard holds (the start in which the update
+    # was installed), not the one running now. A guard whose "boot" is null (the boot id could not be read
+    # while arming, point 16) or missing (written by the installed version) counts every start, as today.
+    # boot_check twice in one start (same boot id as in the guard): no second count.
     guard_boot = state.get("boot")
-    if guard_boot is None:
-        counts = True   # old-format guard: counts, as today
-    elif boot_id is not None and guard_boot == boot_id:
+    if boot_id is not None and guard_boot == boot_id:
         return False   # already judged this start: no second count
+    elif guard_boot is None:
+        counts = True   # unreadable or old-format guard: counts every start
     elif journal is not None and boot_id is not None:
-        counts = signins.start_counts(cfg, state, journal, boot_id, _uid_to_name)
+        # point 4: the cursor belongs to the start of the install only. It is passed for the first judged
+        # start and popped from the guard here, so the same write that stores the running id removes it.
+        after = state.pop("after", None)
+        counts = signins.start_counts(cfg, state, journal, guard_boot, _uid_to_name, after)
     else:
         counts = True   # no journal hook or no boot id: count as today
     state["seen"] = state.get("seen", 0) + 1
     if counts:
         state["boots"] += 1
+    elif not state.get("said_not_counted"):
+        # point 11: the FIRST time a start is not counted, once per trial (the flag dies with the guard)
+        status.add_history(cfg, "a start without anyone trying to sign in was not counted", None, None)
+        state["said_not_counted"] = True
     # record the boot id we just judged, so a second boot_check in the same start does not count again
     if boot_id is not None:
         state["boot"] = boot_id
@@ -257,7 +264,7 @@ def boot_check(cfg: Config, journal=None, boot_id: str | None = None) -> bool:
         return False
     # the 10th start: put back in any case (a login screen drawn but taking no input must not hold the PC)
     if state["seen"] >= signins.SEEN_LIMIT:
-        status.add_history(cfg, "a start without anyone trying to sign in was not counted", None, None)
+        status.add_history(cfg, "put back after ten starts without a sign-in", None, None)
     undo = cfg.state_dir / "undo" / state["txn"]
     if not undo.is_dir():
         # the folder is gone: say so in the history, not success (tsk-xnavhn point 5)

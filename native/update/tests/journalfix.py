@@ -78,3 +78,40 @@ class FakeJournal:
         if self.truncated and recs:
             recs = recs[:-1]            # cut off mid-stream
         return recs
+
+
+# ---- the stand-in journalctl PROGRAM (tsk-xnavhn PR3 review, "Tests that must exist"): a small program in
+# a temporary PATH that records its arguments and behaves as the mode says. The broken cases run through the
+# real reader and this program, not through exceptions thrown by a hook.
+STANDIN_BODY = """#!/bin/sh
+printf '%s\\n' "$*" >> "$STANDIN_ARGS"
+case "$STANDIN_MODE" in
+    quiet) cat "$STANDIN_RECORDS" ;;
+    half) cat "$STANDIN_RECORDS"; printf '{"MESSAGE": "trunc' ;;
+    huge) awk -v n=20000 -v f="$STANDIN_RECORDS" 'BEGIN{for(i=0;i<n;i++){while((getline line < f)>0)print line; close(f)}}' </dev/null ;;
+    fail) exit 1 ;;
+    sleep) exec sleep 60 ;;
+    notjson) printf 'not json at all\\n' ;;
+esac
+"""
+
+
+def standin_journalctl(tmp_path, monkeypatch, mode: str, records: "list | None" = None):
+    """Puts a stand-in `journalctl` first in PATH and returns the file its arguments are recorded in.
+    `mode`: quiet (prints `records`, one JSON per line), half (the records then a line cut off mid-JSON),
+    huge (the records repeated past the 5 MB cap), fail (exit 1), sleep (hangs), notjson (garbage). For the
+    missing program, do not call this: point PATH at an empty directory instead."""
+    bindir = tmp_path / "standin-bin"
+    bindir.mkdir(exist_ok=True)
+    prog = bindir / "journalctl"
+    prog.write_text(STANDIN_BODY)
+    prog.chmod(0o755)
+    args = tmp_path / "standin-args"
+    monkeypatch.setenv("PATH", f"{bindir}:{os.environ['PATH']}")
+    monkeypatch.setenv("STANDIN_MODE", mode)
+    monkeypatch.setenv("STANDIN_ARGS", str(args))
+    if records is not None:
+        rec_file = tmp_path / "standin-records"
+        rec_file.write_text("".join(json.dumps(r) + "\n" for r in records))
+        monkeypatch.setenv("STANDIN_RECORDS", str(rec_file))
+    return args

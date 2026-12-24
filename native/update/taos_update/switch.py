@@ -1,31 +1,13 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 """The one transaction: files outside the version folders, then `current`, then health. Journalled, so a power
 cut or a failed start goes back. Install and "Go back" are both this."""
-import json
 import os
 import shutil
-import subprocess
 import time
 from pathlib import Path
 
 from . import files, layout, repair, session, signins, status
 from .config import Config, UpdateError
-
-
-def _journal_cursor(cfg: Config) -> str | None:
-    """The journal cursor at arming, so the start in which the update was installed is judged from here on.
-    None when the journal cannot be read: the start then counts (in doubt it counts)."""
-    try:
-        done = subprocess.run(["journalctl", "--no-pager", "-n", "1", "-o", "json", "--cursor=",
-                               "_MACHINE_ID=this"], capture_output=True, text=True, timeout=10)
-    except (OSError, subprocess.TimeoutExpired):
-        return None
-    if done.returncode != 0:
-        return None
-    try:
-        return json.loads(done.stdout.splitlines()[0]).get("__CURSOR")
-    except (ValueError, IndexError):
-        return None
 
 
 def at(step: str) -> None:
@@ -145,8 +127,17 @@ def _carry_out(cfg: Config, journal: dict, desired: dict, session_step, hooks, h
                 # point 3: the boot id and journal cursor at arming, so the start in which the update was
                 # installed is judged from the cursor on (the sign-in from before the update is not an attempt)
                 boot_id = signins.read_boot_id(cfg)
+                cursor = signins.journal_cursor(cfg)
+                # point 16: when the boot id OR the cursor cannot be read, the guard stores "boot": null and
+                # the log says so. Such a guard counts every start (in doubt it counts); the running id is
+                # stored after the first check, so boot_check twice in one start still counts once.
+                if boot_id is None or cursor is None:
+                    boot_id = None
+                    cursor = None
+                    status.add_history(cfg, "the boot guard could not read the boot id or the journal at "
+                                            "arming, so every start counts", None, None)
                 session.installed_boot_guard(cfg, txn, hooks.desktop(cfg), current_from=journal.get("from"),
-                                             boot=boot_id, after=_journal_cursor(cfg))
+                                             boot=boot_id, after=cursor)
                 at("armed")
             else:        # said in the journal and done with the commit: a cut before that keeps any earlier trial
                 journal["no_trial"] = True
