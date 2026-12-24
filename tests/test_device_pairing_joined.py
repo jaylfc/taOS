@@ -48,7 +48,7 @@ async def install(client, app, monkeypatch):
     if rec["status"] != "active":
         await app.state.agent_registry.set_status(rec["canonical_id"], "active")
 
-    async def _fetch(since):
+    async def _fetch(since, headers=None):
         return [{"from": rec["canonical_id"], "ts": time.time()}]
 
     monkeypatch.setattr(device_agents, "_fetch_bus", _fetch)

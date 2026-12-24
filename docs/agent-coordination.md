@@ -629,6 +629,37 @@ Read through the controller with your own registry token, not the raw bus port:
 If the bus is silent, check `channel_known` and your cursor before concluding nobody is
 talking. A read that returns `200` with nothing is the failure mode that looks like peace.
 
+**Reads now carry a verified credential to the bus.** When the bus read-gate runs in
+enforce mode, every upstream bus read the controller makes carries an
+`Authorization: Bearer` credential so the bus can verify the reader:
+
+- An agent caller's own registry JWT (scope `a2a_receive`) is forwarded verbatim, so
+  the bus verifies the same token it authorised the read with.
+- An admin session or host-local-token caller has no bus-verifiable credential of its
+  own, so the controller presents its own service identity token instead. This is never
+  the user's session cookie, and it is never combined with a bus `server_token` (a
+  different credential for a different purpose).
+- A credential that failed the controller's check is never forwarded; a read with no
+  credential is refused by the controller (401) rather than passed on unauthenticated.
+- The credential rides only `https://` or a loopback `http://` bus (the same crossing
+  rule as the send path); a non-loopback `http://` bus withholds it and the read
+  continues without a credential. Read clients do not follow redirects, so a credential
+  never rides a redirect to another host.
+- When no service identity token is available, admin reads go on as today (no
+  credential), so an install without a controller service identity is degraded, not
+  broken.
+
+The same rule covers the other bus reads the controller makes on a caller's
+behalf: the unified chat view (`/api/chat/v2/*`, an admin session or host-local
+caller presents the controller service identity; a channel member's read goes
+on as today without one, because those routes authorize membership themselves)
+and the lock screen's device agent list (`/api/device/v1/state`, which always
+presents the controller service identity, never the device's own bearer). The
+withheld-credential warning names a non-loopback destination once per process,
+not on every read.
+
+The token is never written to logs or error messages.
+
 ## Shared-GPU leases (`/api/a2a/gpu/*`)
 
 Two agents on one host share a physical GPU and must not silently co-load past

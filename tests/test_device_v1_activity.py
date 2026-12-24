@@ -73,7 +73,7 @@ async def rig(app, client, monkeypatch):
         await app.state.agent_registry.init()
     r = Rig(app)
 
-    async def seen(since):
+    async def seen(since, headers=None):
         rows = await app.state.agent_registry.list_all()
         return [{"from": row["canonical_id"], "ts": time.time()} for row in rows]
 

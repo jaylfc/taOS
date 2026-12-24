@@ -367,3 +367,85 @@ async def test_v2_messages_before_still_pages_local_fallback(client, app):
         )
     assert resp.status_code == 200, resp.text
     assert [m["id"] for m in resp.json()["messages"]] == [msg["id"]]
+
+
+# ---- tsk-ogzjoe round 2: the chat bus VIEW carries the credential on reads --
+
+class _RecordingBus(_FakeBusClient):
+    """Records the headers every upstream bus call carried."""
+
+    calls: list = []
+
+    async def get(self, url, params=None, **kwargs):
+        _RecordingBus.calls.append(("GET", str(url), kwargs.get("headers")))
+        return await super().get(url, params=params, **kwargs)
+
+    async def post(self, url, json=None, **kwargs):
+        _RecordingBus.calls.append(("POST", str(url), kwargs.get("headers")))
+        return await super().post(url, json=json, **kwargs)
+
+
+def _recording_factory(responses):
+    _RecordingBus.calls = []
+
+    def _factory(*args, **kwargs):
+        return _RecordingBus(responses)
+    return _factory
+
+
+@pytest.mark.asyncio
+async def test_v2_channels_read_forwards_the_admin_service_token(client, app, monkeypatch):
+    """Lead 15434 item 4a: the unified chat view's bus GETs carry the
+    credential _authorize_bus_read resolved (the controller service token for
+    an admin session), not nothing as before."""
+    from tinyagentos.agent_registry_store import mint_registry_token
+    from tinyagentos.controller_service_identity import controller_token_path
+
+    priv, _pub = app.state.agent_registry_keypair
+    token = mint_registry_token("taos-controller-test", priv, principal_type="service")
+    path = controller_token_path(app.state.data_dir)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(token, encoding="utf-8")
+
+    factory = _recording_factory([("/a2a/channels", {"channels": []})])
+    with patch("httpx.AsyncClient", factory):
+        resp = await client.get("/api/chat/v2/channels")
+    assert resp.status_code == 200, resp.text
+    gets = [c for c in _RecordingBus.calls if c[0] == "GET"]
+    assert gets, "the bus was never reached"
+    headers = gets[0][2] or {}
+    assert headers.get("Authorization") == f"Bearer {token}"
+
+
+@pytest.mark.asyncio
+async def test_v2_messages_read_forwards_the_admin_service_token(client, app):
+    """Lead 15434 item 4a: the messages GET carries the credential too."""
+    from tinyagentos.agent_registry_store import mint_registry_token
+    from tinyagentos.controller_service_identity import controller_token_path
+
+    priv, _pub = app.state.agent_registry_keypair
+    token = mint_registry_token("taos-controller-test", priv, principal_type="service")
+    path = controller_token_path(app.state.data_dir)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(token, encoding="utf-8")
+
+    factory = _recording_factory([("/a2a/messages", {"messages": []})])
+    with patch("httpx.AsyncClient", factory):
+        resp = await client.get("/api/chat/v2/channels/ch1/messages")
+    assert resp.status_code == 200, resp.text
+    gets = [c for c in _RecordingBus.calls if c[0] == "GET"]
+    assert gets
+    assert (gets[0][2] or {}).get("Authorization") == f"Bearer {token}"
+
+
+@pytest.mark.asyncio
+async def test_v2_reads_without_service_token_still_go_on(client, monkeypatch):
+    """No service token available: the read goes on as today, no credential,
+    no crash (the degraded, not broken, rule)."""
+    factory = _recording_factory([("/a2a/channels", {"channels": []})])
+    with patch("httpx.AsyncClient", factory):
+        resp = await client.get("/api/chat/v2/channels")
+    assert resp.status_code == 200, resp.text
+    gets = [c for c in _RecordingBus.calls if c[0] == "GET"]
+    assert gets
+    assert not (gets[0][2] or {}).get("Authorization")
