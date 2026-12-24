@@ -102,6 +102,11 @@ committed, and a second change before anyone signs in keeps the copy from before
 same trial as an update, but only when the sign-in file then installed can report a sign-in; session files from before
 the updater cannot (nor can a missing or unreadable one), so nothing is put on trial and the history says so; after a boot has put the files back, "Go back" no longer offers the session files nobody
 could sign in with. The folder the sign-in writes into belongs to that user alone. Going back restores files, not dpkg's version number; the next update therefore installs the session package again even when the number matches.
+A start does not count as a failed sign-in when the system log of that start proves nobody tried: greetd's own
+lines (trusted fields only, `_COMM`/`_EXE`) show no attempt by the trial's person, and one session greetd opened
+(the login screen's own, or another person's) stayed open ten minutes or more in one piece. In doubt it counts,
+and at the tenth start the old files come back in any case. The guard records the boot id and the journal cursor
+at arming, so the start in which the update was installed is judged from the cursor on.
 Windows open during an update keep their version (wrappers and `taos-shell-session` fix the Qt folder at start);
 ones opened before the first update were not pinned and should be reopened.
 

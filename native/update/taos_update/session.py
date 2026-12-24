@@ -6,7 +6,9 @@ KWin and the login stay as they are and the new files apply at the next sign-in.
 first, so going back and recovery do not depend on having the old package."""
 import contextlib
 import fcntl
+import json
 import os
+import re
 import shutil
 import stat
 import subprocess
@@ -20,6 +22,16 @@ from .config import PACKAGE, Config, UpdateError
 APT_FLAGS = ["-y", "--no-remove", "--no-install-recommends", "-o", "DPkg::Lock::Timeout=120"]
 SIGN_IN = "opt/taos/kwin/bin/taos-kwin-session"   # says "a sign-in started the desktop" (the boot guard waits for it)
 SAYS_SO = b"TAOS_UPDATE_CONFIRM_DIR"
+
+# tsk-xnavhn point 3: which starts count as a failed sign-in. EVERY START COUNTS unless the system log of that
+# start PROVES nobody tried: a greetd session stayed open >= 10 minutes in one piece, no line is about the
+# trial's person, the log is readable and holds greetd lines, and fewer than SEEN_LIMIT starts in all.
+# In doubt it counts.
+MIN_SESSION_US = 10 * 60 * 1_000_000     # 10 minutes, microseconds (journal monotonic timestamps are us)
+SEEN_LIMIT = 10                          # at the 10th start the old files come back in any case
+JOURNAL_TIMEOUT = 10                    # seconds journalctl gets
+JOURNAL_CAP = 5 * 1024 * 1024           # 5 MB cap on the journalctl output
+GREETD_EXE = "/usr/sbin/greetd"         # the trusted field that says greetd wrote a line
 
 
 def _run(command: list, what: str) -> str:
@@ -164,12 +176,16 @@ def drop_trial(cfg: Config) -> None:
     _guard(cfg).unlink(missing_ok=True)
 
 
-def installed_boot_guard(cfg: Config, txn: str, uid: int | None = None, current_from: str | None = None) -> None:
+def installed_boot_guard(cfg: Config, txn: str, uid: int | None = None, current_from: str | None = None,
+                         boot: str | None = None, after: str | None = None) -> None:
     """The session files changed (an update or a Go back) and they apply at the next sign-in, so the restart check
     cannot see them. Watch for one.
 
     While an earlier change is still untried the copy from before THAT one stays the one to go back to.
-    `current_from` is the version pointer to put back with the session files if the trial fails (point 1)."""
+    `current_from` is the version pointer to put back with the session files if the trial fails (point 1).
+    `boot` is the boot id at arming and `after` the journal cursor, both for point 3 (which starts count as a
+    failed sign-in): the start in which the update was installed is judged from the cursor on, and a guard
+    without `boot` (written by the installed version) counts every start, as today."""
     state = files.read_json(_guard(cfg))
     if state is not None and _confirmed(cfg, state):
         _guard(cfg).unlink()      # before its proof is removed: a cut here must not undo a confirmed package
@@ -190,8 +206,13 @@ def installed_boot_guard(cfg: Config, txn: str, uid: int | None = None, current_
     from_dir.unlink(missing_ok=True)
     if current_from is not None:
         files.write_json(from_dir, {"id": current_from})
-    files.write_json(_guard(cfg), {"txn": state["txn"] if state else txn, "txns": [*txns, txn], "boots": 0,
-                                   "uid": uid})
+    guard = {"txn": state["txn"] if state else txn, "txns": [*txns, txn], "boots": 0, "uid": uid,
+             "seen": state.get("seen", 0) if state else 0}
+    if boot is not None:
+        guard["boot"] = boot
+    if after is not None:
+        guard["after"] = after
+    files.write_json(_guard(cfg), guard)
 
 
 def disarm(cfg: Config, txn: str) -> None:
@@ -200,7 +221,126 @@ def disarm(cfg: Config, txn: str) -> None:
         _guard(cfg).unlink()
 
 
-def boot_check(cfg: Config) -> bool:
+def _read_journal(cfg: Config, boot_id: str, since_cursor: str | None = None) -> list:
+    """The real journalctl read: the lines of one boot, greetd's own plus the session scopes its children write
+    in (the session-CLOSED lines live there, not in greetd.service). 10 s, 5 MB cap. Any failure raises; the
+    caller counts the start when this raises (in doubt it counts)."""
+    cmd = ["journalctl", "--no-pager", "-o", "json", "_BOOT_ID=" + boot_id.replace("-", ""),
+           "_SYSTEMD_UNIT=greetd.service", "--OUTPUT-FULL"]
+    if since_cursor:
+        cmd.insert(1, "--cursor=" + since_cursor)
+    try:
+        done = subprocess.run(cmd, capture_output=True, text=True, timeout=JOURNAL_TIMEOUT)
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        raise UpdateError(f"journalctl failed: {exc}") from exc
+    if done.returncode != 0:
+        raise UpdateError(f"journalctl exited {done.returncode}")
+    if len(done.stdout.encode()) > JOURNAL_CAP:
+        raise UpdateError("journal output over the cap")
+    out = []
+    for line in done.stdout.splitlines():
+        line = line.strip()
+        if not line:
+            continue
+        try:
+            out.append(json.loads(line))
+        except (json.JSONDecodeError, ValueError):
+            raise UpdateError("journal line is not JSON")
+    return out
+
+
+def _is_greetd_line(rec: dict) -> bool:
+    """Trusted fields only: _COMM=greetd or _EXE=/usr/sbin/greetd. Never the MESSAGE text, which anyone can
+    write (tsk-xnavhn point 3: a line that says greetd but has _UID=1000 is ignored)."""
+    return rec.get("_COMM") == "greetd" or rec.get("_EXE") == GREETD_EXE
+
+
+def _person_uids(rec: dict) -> set:
+    """The uid(s) a greetd line is about, from the trusted fields and the message. greetd runs as root so
+    _UID is 0 on every line and does NOT identify the person; the person comes from _AUDIT_LOGINUID and the
+    "uid=N" / "user=NAME" in the message."""
+    uids = set()
+    audit = rec.get("_AUDIT_LOGINUID", "")
+    if audit and audit != "0":
+        uids.add(int(audit))
+    msg = rec.get("MESSAGE", "")
+    for m in re.finditer(r"uid=(\d+)", msg):
+        uids.add(int(m.group(1)))
+    return uids
+
+
+def _session_lengths(recs: list) -> list:
+    """Length of each greetd-opened session in this boot, in microseconds, by __MONOTONIC_TIMESTAMP of opened
+    to closed (or to the last line of that boot when it never closed). Never the wall clock."""
+    opens = []   # (mono, uid_set)
+    closes = []  # (mono, uid_set)
+    last_mono = 0
+    for rec in recs:
+        if not _is_greetd_line(rec):
+            continue
+        mono = int(rec.get("__MONOTONIC_TIMESTAMP", "0"))
+        last_mono = max(last_mono, mono)
+        msg = rec.get("MESSAGE", "")
+        uids = _person_uids(rec)
+        if "session opened for user" in msg:
+            opens.append((mono, uids))
+        elif "session closed for user" in msg:
+            closes.append((mono, uids))
+    lengths = []
+    for open_mono, uids in opens:
+        # find the earliest close at or after open_mono
+        close_mono = last_mono
+        for c_mono, _ in closes:
+            if c_mono >= open_mono:
+                close_mono = c_mono
+                break
+        lengths.append((close_mono - open_mono, uids))
+    return lengths
+
+
+def _uid_to_name(uid: int) -> str | None:
+    """Resolve a uid to its name; unknown = None (which counts)."""
+    import pwd
+    try:
+        return pwd.getpwuid(uid).pw_name
+    except KeyError:
+        return None
+
+
+def _start_counts(cfg: Config, state: dict, journal, boot_id: str) -> bool:
+    """Whether the start that just ended counts as a failed sign-in. True (counts) unless the log PROVES
+    nobody tried: see MIN_SESSION_US / SEEN_LIMIT. In doubt it counts."""
+    uid = state.get("uid")
+    if uid is None:
+        return True   # nobody to give it to: every start counts, as today
+    # condition 4: at the 10th start the old files come back in any case
+    if state.get("seen", 0) >= SEEN_LIMIT:
+        return True
+    # read the log of the start that just ended
+    try:
+        recs = journal(cfg, boot_id, state.get("after"))
+        # condition 1: the log holds greetd lines (trusted fields only)
+        greetd_recs = [r for r in recs if isinstance(r, dict) and _is_greetd_line(r)]
+    except Exception:
+        return True   # missing, error, timeout, cut off, not JSON: counts
+    if not greetd_recs:
+        return True
+    # condition 2: no greetd line is about the trial's person
+    person_name = _uid_to_name(uid)
+    for rec in greetd_recs:
+        uids = _person_uids(rec)
+        if uid in uids:
+            return True
+        if person_name and person_name in rec.get("MESSAGE", ""):
+            return True
+    # condition 3: one greetd-opened session stayed open >= 10 minutes in one piece
+    lengths = _session_lengths(greetd_recs)
+    if not any(length >= MIN_SESSION_US for length, _ in lengths):
+        return True
+    return False   # all four conditions hold: this start does NOT count
+
+
+def boot_check(cfg: Config, journal=None, boot_id: str | None = None) -> bool:
     """At boot: True when an unconfirmed session package was put back to what was there before."""
     state = files.read_json(_guard(cfg))
     if state is None:
@@ -208,10 +348,33 @@ def boot_check(cfg: Config) -> bool:
     if _confirmed(cfg, state):
         _guard(cfg).unlink()
         return False
-    state["boots"] += 1
-    if state["boots"] < CONFIRM_BOOTS:
-        files.write_json(_guard(cfg), state)
+    # point 3: judge the start that just ended. A guard without "boot" (written by the installed version,
+    # Jay's PC) counts every start, as today. boot_check twice in one start (same boot id as in the guard):
+    # no second count.
+    guard_boot = state.get("boot")
+    if guard_boot is None:
+        counts = True   # old-format guard: counts, as today
+    elif boot_id is not None and guard_boot == boot_id:
+        return False   # already judged this start: no second count
+    elif journal is not None and boot_id is not None:
+        counts = _start_counts(cfg, state, journal, boot_id)
+    else:
+        counts = True   # no journal hook or no boot id: count as today
+    state["seen"] = state.get("seen", 0) + 1
+    if counts:
+        state["boots"] += 1
+    # record the boot id we just judged, so a second boot_check in the same start does not count again
+    if boot_id is not None:
+        state["boot"] = boot_id
+    # write the guard state (boots and seen both updated in one write)
+    files.write_json(_guard(cfg), state)
+    # check if we should restore: boots >= CONFIRM_BOOTS (3) OR seen >= SEEN_LIMIT (10)
+    if state["boots"] < CONFIRM_BOOTS and state["seen"] < SEEN_LIMIT:
         return False
+    # the 10th start: put back in any case (a login screen drawn but taking no input must not hold the PC)
+    if state["seen"] >= SEEN_LIMIT:
+        from . import status
+        status.add_history(cfg, "a start without anyone trying to sign in was not counted", None, None)
     from . import layout, status
     undo = cfg.state_dir / "undo" / state["txn"]
     if not undo.is_dir():

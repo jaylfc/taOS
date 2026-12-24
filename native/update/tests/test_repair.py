@@ -124,7 +124,7 @@ def test_the_boot_recovery_still_checks_the_sign_in_trial(cfg, monkeypatch):
     checked = []
     monkeypatch.setattr(cli.os, "geteuid", lambda: 0)
     monkeypatch.setattr(cli.apply, "recover", lambda c, h: (_ for _ in ()).throw(UpdateError("broken")))
-    monkeypatch.setattr(cli.session, "boot_check", lambda c: checked.append(1))
+    monkeypatch.setattr(cli.session, "boot_check", lambda c, journal=None, boot_id=None: checked.append(1))
     assert cli.main(["recover"], cfg) == 1 and checked == [1]
 
 

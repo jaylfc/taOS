@@ -1,13 +1,39 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 """The one transaction: files outside the version folders, then `current`, then health. Journalled, so a power
 cut or a failed start goes back. Install and "Go back" are both this."""
+import json
 import os
 import shutil
+import subprocess
 import time
 from pathlib import Path
 
 from . import files, layout, repair, session, status
 from .config import Config, UpdateError
+
+
+def _read_boot_id(cfg: Config) -> str | None:
+    """The boot id of the start now running, or None when unreadable (point 3)."""
+    try:
+        return (cfg.proc_dir / "sys/kernel/random/boot_id").read_text().strip() or None
+    except OSError:
+        return None
+
+
+def _journal_cursor(cfg: Config) -> str | None:
+    """The journal cursor at arming, so the start in which the update was installed is judged from here on.
+    None when the journal cannot be read: the start then counts (in doubt it counts)."""
+    try:
+        done = subprocess.run(["journalctl", "--no-pager", "-n", "1", "-o", "json", "--cursor=",
+                               "_MACHINE_ID=this"], capture_output=True, text=True, timeout=10)
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    if done.returncode != 0:
+        return None
+    try:
+        return json.loads(done.stdout.splitlines()[0]).get("__CURSOR")
+    except (ValueError, IndexError):
+        return None
 
 
 def at(step: str) -> None:
@@ -124,7 +150,11 @@ def _carry_out(cfg: Config, journal: dict, desired: dict, session_step, hooks, h
                 session.drop_trial(cfg)
             elif session.can_confirm(cfg):
                 # armed before the commit: a cut from here on either finishes with it or goes back and ends it
-                session.installed_boot_guard(cfg, txn, hooks.desktop(cfg), current_from=journal.get("from"))
+                # point 3: the boot id and journal cursor at arming, so the start in which the update was
+                # installed is judged from the cursor on (the sign-in from before the update is not an attempt)
+                boot_id = _read_boot_id(cfg)
+                session.installed_boot_guard(cfg, txn, hooks.desktop(cfg), current_from=journal.get("from"),
+                                             boot=boot_id, after=_journal_cursor(cfg))
                 at("armed")
             else:        # said in the journal and done with the commit: a cut before that keeps any earlier trial
                 journal["no_trial"] = True

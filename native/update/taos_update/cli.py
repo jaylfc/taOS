@@ -57,6 +57,14 @@ def hooks(cfg: Config) -> apply.Hooks:
                        repair=lambda: repair.configure(cfg))
 
 
+def _read_boot_id(cfg: Config) -> str | None:
+    """The boot id of the start now running (/proc/sys/kernel/random/boot_id), or None when unreadable."""
+    try:
+        return (cfg.proc_dir / "sys/kernel/random/boot_id").read_text().strip() or None
+    except OSError:
+        return None
+
+
 def main(argv: list | None = None, cfg: Config | None = None) -> int:
     args = sys.argv[1:] if argv is None else argv
     cfg = cfg or Config()
@@ -84,7 +92,8 @@ def main(argv: list | None = None, cfg: Config | None = None) -> int:
             try:
                 apply.recover(cfg, hooks(cfg))
             finally:      # not while a half done update is still to be finished: that writes session files too
-                if not switch.journal_path(cfg).exists() and session.boot_check(cfg):
+                boot_id = _read_boot_id(cfg)
+                if not switch.journal_path(cfg).exists() and session.boot_check(cfg, journal=session._read_journal, boot_id=boot_id):
                     status.add_history(cfg, "session package put back: no sign-in since it was installed", None, None)
     except UpdateError as exc:
         print(str(exc), file=sys.stderr)
