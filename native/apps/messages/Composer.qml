@@ -6,20 +6,24 @@ import Taos.Apps 1.0
 import Taos.Style 1.0
 
 // The composer: multi-line, Enter sends, Shift+Enter inserts a newline, @mention
-// autocomplete over the channel's members. The accent colour is used here for the
-// send button and the focus ring, nowhere else in the transcript.
+// autocomplete over the channel's members.
 Item {
     id: root
     required property var engine
     property alias text: area.text
     property alias area: area
-    implicitHeight: box.height + 16
+    readonly property bool narrow: Look.phoneRoom(Window.width)
+    implicitHeight: row.implicitHeight + (narrow ? 12 : 24)
     objectName: "composer"
 
     property var candidates: []
     property int candidateIndex: 0
 
     function focusInput() { area.forceActiveFocus() }
+    function focusOnOpen() {
+        if (!Look.phoneRoom(Window.width))
+            area.forceActiveFocus()
+    }
     function loadDraft() { area.text = engine.draft(engine.selectedId) }
     function updateMentions() {
         candidates = engine.mentionCandidates(area.text, area.cursorPosition)
@@ -42,20 +46,22 @@ Item {
 
     Connections {
         target: root.engine
-        function onSelectedChanged() { root.loadDraft(); root.focusInput() }
+        function onSelectedChanged() { root.loadDraft(); root.focusOnOpen() }
     }
 
-    // mention popup, above the box
+    // mention popup, above the field
     Rectangle {
         id: pop
         objectName: "mentionPopup"
         visible: root.candidates.length > 0
-        x: 16; width: Math.min(260, parent.width - 32)
+        x: box.x
+        width: Math.min(260, box.width)
         // a phone gives each suggestion a full target
         readonly property int rowHeight: Look.phoneRoom(Window.width) ? Look.minHit : 28
         height: pl.count * rowHeight + 8
-        y: -height - 2
-        radius: 8; color: Look.raised; border.width: 1; border.color: Look.hairline
+        y: row.y - height - 2
+        radius: Look.radiusCard
+        color: Look.raised; border.width: 1; border.color: Look.hairline
         Accessible.role: Accessible.List
         Accessible.name: qsTr("Mention suggestions")
         ListView {
@@ -77,82 +83,81 @@ Item {
         }
     }
 
-    Rectangle {
-        id: box
-        x: 12; y: 8
-        width: parent.width - 24
-        height: Math.max(44, Math.min(scroll.inputHeight, 140) + 20)
-        radius: 10
-        color: Look.field
-        border.width: area.activeFocus ? 2 : 1
-        border.color: area.activeFocus ? Look.focusRing : Look.hairline
-        Behavior on height { NumberAnimation { duration: Look.fast } }
+    RowLayout {
+        id: row
+        x: root.narrow ? 12 : 36
+        y: 0
+        width: parent.width - (root.narrow ? 24 : 72)
+        spacing: 8
 
-        C.ScrollView {
-            id: scroll
-            C.ScrollBar.vertical.interactive: Look.phoneRoom(Window.width) ? false : undefined
-            C.ScrollBar.horizontal.interactive: Look.phoneRoom(Window.width) ? false : undefined
-            anchors { left: parent.left; right: sendBtn.left; top: parent.top; bottom: parent.bottom; margins: 1
-                      // the send button's reach stops short of the text area
-                      rightMargin: Look.phoneRoom(Window.width) ? (Look.minHit - sendBtn.width) / 2 : 1 }
-            property real inputHeight: area.implicitHeight
-            C.TextArea {
-                id: area
-                objectName: "composerInput"
-                wrapMode: TextEdit.Wrap
-                font.family: Look.family
-                font.pixelSize: Look.body
-                color: Look.text
-                placeholderText: root.engine.selectedId === "" ? qsTr("Pick a conversation") : qsTr("Message %1").arg(root.engine.selectedName)
-                placeholderTextColor: Look.textTertiary
-                selectionColor: Look.selection
-                selectedTextColor: Look.text
-                leftPadding: 12; rightPadding: 8; topPadding: 10; bottomPadding: 10
-                background: null
-                enabled: root.engine.selectedId !== ""
-                Accessible.name: qsTr("Message")
-                Accessible.role: Accessible.EditableText
-                onTextChanged: {
-                    if (root.engine.selectedId !== "") {
-                        root.engine.setDraft(root.engine.selectedId, text)
-                        if (text !== "") root.engine.noteTyping()
+        Rectangle {
+            id: box
+            Layout.fillWidth: true
+            Layout.alignment: Qt.AlignBottom
+            readonly property real sixLines: Math.ceil(area.fontMetrics.lineSpacing) * 5 + Math.ceil(area.fontMetrics.height) + 22
+            implicitHeight: Math.max(44, Math.min(scroll.inputHeight + 22, sixLines))
+            radius: 22
+            color: Look.control
+            border.width: area.activeFocus ? 2 : 0
+            border.color: Look.focusRing
+
+            C.ScrollView {
+                id: scroll
+                C.ScrollBar.vertical.interactive: Look.phoneRoom(Window.width) ? false : undefined
+                C.ScrollBar.horizontal.policy: C.ScrollBar.AlwaysOff
+                anchors { fill: parent; leftMargin: 6; rightMargin: 6; topMargin: 1; bottomMargin: 1 }
+                property real inputHeight: area.implicitHeight
+                C.TextArea {
+                    id: area
+                    objectName: "composerInput"
+                    wrapMode: TextEdit.Wrap
+                    font.family: Look.family
+                    font.pixelSize: Look.bodyLarge
+                    color: Look.text
+                    placeholderText: root.engine.selectedId === "" ? qsTr("Pick a conversation") : qsTr("Message %1").arg(root.engine.selectedName)
+                    placeholderTextColor: Look.textTertiary
+                    selectionColor: Look.selection
+                    selectedTextColor: Look.text
+                    leftPadding: 12; rightPadding: 12; topPadding: 10; bottomPadding: 10
+                    background: null
+                    enabled: root.engine.selectedId !== ""
+                    Accessible.name: qsTr("Message")
+                    Accessible.role: Accessible.EditableText
+                    property FontMetrics fontMetrics: FontMetrics { font: area.font }
+                    onTextChanged: {
+                        if (root.engine.selectedId !== "") {
+                            root.engine.setDraft(root.engine.selectedId, text)
+                            if (text !== "") root.engine.noteTyping()
+                        }
+                        root.updateMentions()
                     }
-                    root.updateMentions()
-                }
-                onCursorPositionChanged: root.updateMentions()
-                Keys.onPressed: (e) => {
-                    const popup = root.candidates.length > 0
-                    if (popup && e.key === Qt.Key_Escape) { root.candidates = []; e.accepted = true; return }
-                    if (popup && e.key === Qt.Key_Down) { root.candidateIndex = Math.min(root.candidates.length - 1, root.candidateIndex + 1); e.accepted = true; return }
-                    if (popup && e.key === Qt.Key_Up) { root.candidateIndex = Math.max(0, root.candidateIndex - 1); e.accepted = true; return }
-                    if (popup && (e.key === Qt.Key_Return || e.key === Qt.Key_Enter || e.key === Qt.Key_Tab)) {
-                        root.accept(root.candidates[root.candidateIndex]); e.accepted = true; return
-                    }
-                    if ((e.key === Qt.Key_Return || e.key === Qt.Key_Enter) && !(e.modifiers & Qt.ShiftModifier)) {
-                        root.submit(); e.accepted = true
+                    onCursorPositionChanged: root.updateMentions()
+                    Keys.onPressed: (e) => {
+                        const popup = root.candidates.length > 0
+                        if (popup && e.key === Qt.Key_Escape) { root.candidates = []; e.accepted = true; return }
+                        if (popup && e.key === Qt.Key_Down) { root.candidateIndex = Math.min(root.candidates.length - 1, root.candidateIndex + 1); e.accepted = true; return }
+                        if (popup && e.key === Qt.Key_Up) { root.candidateIndex = Math.max(0, root.candidateIndex - 1); e.accepted = true; return }
+                        if (popup && (e.key === Qt.Key_Return || e.key === Qt.Key_Enter || e.key === Qt.Key_Tab)) {
+                            root.accept(root.candidates[root.candidateIndex]); e.accepted = true; return
+                        }
+                        if ((e.key === Qt.Key_Return || e.key === Qt.Key_Enter) && !(e.modifiers & Qt.ShiftModifier)) {
+                            root.submit(); e.accepted = true
+                        }
                     }
                 }
             }
         }
-        C.AbstractButton {
+
+        RoundButton {
             id: sendBtn
-            TouchTarget {}
             objectName: "sendButton"
-            anchors { right: parent.right; bottom: parent.bottom; margins: 6 }
-            width: 32; height: 32
+            Layout.alignment: Qt.AlignBottom
+            size: 44
+            primary: true
+            glyph: "arrow-up"
+            accessibleName: qsTr("Send message")
             enabled: area.text.trim() !== "" && root.engine.selectedId !== ""
-            focusPolicy: Qt.StrongFocus; hoverEnabled: true
-            Accessible.role: Accessible.Button
-            Accessible.name: qsTr("Send message")
             onClicked: { root.submit(); root.focusInput() }
-            background: Rectangle {
-                radius: 8
-                color: sendBtn.enabled ? (sendBtn.hovered ? Qt.lighter(Look.accent, 1.1) : Look.accent) : Look.hover
-                border.width: sendBtn.visualFocus ? 2 : 0; border.color: Look.focusRing
-                Behavior on color { ColorAnimation { duration: Look.fast } }
-            }
-            contentItem: Glyph { anchors.centerIn: parent; name: "send"; size: 15
-                color: sendBtn.enabled ? Look.accentText : Look.textTertiary }
         }
     }
 }
