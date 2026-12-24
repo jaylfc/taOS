@@ -438,6 +438,8 @@ _DEVICE_BEARER_PATHS = (
     # P0 S3: device events SSE (agents read). Device-bearer only; the route names
     # its own scope via device_scope(), this entry is what lets the Bearer past.
     ("GET", re.compile(r"^/api/device/v1/events$"), AGENTS_READ),
+    # Who turned to whom, as names and times.
+    ("GET", re.compile(r"^/api/device/v1/activity$"), AGENTS_READ),
     # Coding sessions live list. Off until the owner grants sessions:read.
     ("GET", re.compile(r"^/api/device/v1/coding-sessions$"), SESSIONS_READ),
     # Text of one session. Off until the owner grants sessions:content.

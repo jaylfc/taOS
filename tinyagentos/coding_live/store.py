@@ -454,6 +454,13 @@ class CodingLiveStore(CollectorRequests, ContainerLines, AgentLinks, BaseStore):
             for sid, machine, tool, project, state, since, last, refused, activity, began in rows
         ]
 
+    async def session_ids(self, collector_id: str) -> dict[tuple[str, str, str], str]:
+        """The app's key on its machine -> the id that devices see."""
+        async with self._tx_lock:
+            return {(r[0], r[1], r[2]): r[3] for r in await self._all(
+                "SELECT instance, run, tuiui_id, id FROM coding_live_sessions WHERE collector_id = ?",
+                (collector_id,))}
+
     async def where_is(self, user_id: str, session_id: str) -> tuple[dict, bool, dict] | None:
         """This person's session: its collector, whether that one is online,
         and the app's key there. None: not theirs, or not there."""

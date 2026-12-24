@@ -12,6 +12,7 @@ from pydantic import BaseModel, ConfigDict
 
 from tinyagentos.device_removal import CHANGED, announce
 from tinyagentos.device_scopes import (
+    ACTIVITY_READ,
     AGENTS_READ,
     DECISIONS_ANSWER,
     EMBEDDED_NEVER,
@@ -23,9 +24,9 @@ from tinyagentos.device_scopes import (
 
 router = APIRouter()
 
-RIGHTS = (AGENTS_READ, DECISIONS_ANSWER, SESSIONS_READ, SESSIONS_CONTENT, TASKS_READ)
+RIGHTS = (AGENTS_READ, DECISIONS_ANSWER, SESSIONS_READ, SESSIONS_CONTENT, TASKS_READ, ACTIVITY_READ)
 # What the person may add on the pairing card itself. The rest is the default.
-PAIRING_EXTRAS = frozenset({SESSIONS_READ, SESSIONS_CONTENT, TASKS_READ})
+PAIRING_EXTRAS = frozenset({SESSIONS_READ, SESSIONS_CONTENT, TASKS_READ, ACTIVITY_READ})
 
 
 async def pairing_extras(request: Request, decision: dict) -> frozenset[str]:

@@ -9,6 +9,7 @@ from pathlib import Path
 import httpx
 
 from tinyagentos.session_collector.activity import Activities
+from tinyagentos.session_collector.answers import Answers
 from tinyagentos.session_collector.address import controller_address
 from tinyagentos.session_collector.credential import read_credential
 from tinyagentos.session_collector.pinning import pinned_context, shows_pin
@@ -35,7 +36,7 @@ def main(argv: list[str] | None = None) -> None:
                              "without it only the list is sent")
     parser.add_argument("--no-activity", action="store_true",
                         help="do not say what a working session does (one word, such as command, "
-                             "edit or web); the last step is read from its file for it")
+                             "edit or web) and which model answered; both are read from its file")
     args = parser.parse_args(argv)
     logging.basicConfig(level=logging.INFO, format="%(levelname)s %(message)s")
     logging.getLogger("httpx").setLevel(logging.WARNING)
@@ -94,6 +95,7 @@ async def _run(args) -> None:
     run = asyncio.ensure_future(collector.run())
     text = asyncio.ensure_future(TextAnswers(collector).run()) if args.session_text else None
     activity = None if args.no_activity else asyncio.ensure_future(Activities(collector).run())
+    models = None if args.no_activity else asyncio.ensure_future(Answers(collector).run())
     try:
         while not run.done():
             await asyncio.wait({run}, timeout=_LOOK_EVERY)
@@ -118,7 +120,7 @@ async def _run(args) -> None:
                     "%s; still using the credential read before", exc)
         run.result()
     finally:
-        tasks = [t for t in (run, text, activity) if t]
+        tasks = [t for t in (run, text, activity, models) if t]
         for task in tasks:
             task.cancel()
         await asyncio.gather(*tasks, return_exceptions=True)

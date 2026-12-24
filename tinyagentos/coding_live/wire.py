@@ -27,6 +27,8 @@ KNOWN_STATES = frozenset({"working", "waiting", "idle", "paused", "unknown"})
 KNOWN_ACTIVITIES = frozenset({
     "command", "edit", "read", "web", "helper", "tool", "thinking", "compacting"})
 _STATE_ALIASES = {"blocked": "waiting"}  # tuiui's word for it
+_MODEL = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:/\[\]-]{0,63}")
+_MOST_ANSWERS = 8
 _TOOL = re.compile(r"[a-z0-9][a-z0-9._-]{0,31}")
 _MAX_PROJECT = 100
 _MAX_INT = 2**63 - 1
@@ -82,6 +84,7 @@ class Row(Key):
     state_since: Any = None
     activity: Any = None
     activity_since: Any = None
+    answers: Any = None  # the newest: (model, time), oldest first
     tool_pid: int | None = Field(default=None, ge=0, le=_MAX_INT)
     tool_started: float | None = Field(default=None, ge=0, le=_MAX_INT, allow_inf_nan=False)
 
@@ -107,6 +110,19 @@ class Row(Key):
     @classmethod
     def _activity_word(cls, v: Any) -> str | None:
         return v if isinstance(v, str) and v in KNOWN_ACTIVITIES else None
+
+    @field_validator("answers")
+    @classmethod
+    def _models(cls, v: Any) -> list[tuple[str, float]]:
+        out = []
+        for one in v[-_MOST_ANSWERS:] if isinstance(v, list) else []:
+            model, at = (one.get("model"), one.get("at")) if isinstance(one, dict) else (None, None)
+            if isinstance(model, str) and _MODEL.fullmatch(model) and isinstance(at, str):
+                try:
+                    out.append((model, cls._utc_time(at)))
+                except ValueError:
+                    continue
+        return sorted(out, key=lambda a: a[1])
 
     @field_validator("state_since", "activity_since")
     @classmethod

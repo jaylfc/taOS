@@ -2265,6 +2265,10 @@ def create_app(data_dir: Path | None = None, catalog_dir: Path | None = None) ->
 
     # Set state eagerly so it's available even without lifespan (e.g. tests)
     app.state.config = config
+    from tinyagentos.activity.bus import BusReader
+    from tinyagentos.activity.feed import ActivityFeed
+    app.state.activity_feed = ActivityFeed()
+    app.state.activity_bus = BusReader(app.state.activity_feed)
     app.state.config_path = config_path
     app.state.data_dir = data_dir
     device_state.seed_id_epoch(app.state.data_dir)

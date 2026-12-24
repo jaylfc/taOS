@@ -46,7 +46,8 @@ class Collector:
         self._sent: dict[tuple, dict] | None = None  # None: the next message is full
         self._generations: list[int] = []
         self.activity: dict[tuple, dict] = {}  # by row key, of sessions that work
-        self._takes_activity = False  # an older controller refuses a field it does not know
+        self.answers: dict[tuple, list[dict]] = {}  # by row key: which model answered, and when
+        self._takes_activity = self._takes_answers = False  # an older controller refuses a field it does not know
         self._loop: asyncio.AbstractEventLoop | None = None
 
     async def run(self) -> None:
@@ -81,6 +82,10 @@ class Collector:
             for key, doing in self.activity.items():
                 if key in now and now[key]["state"] == "working":
                     now[key] = {**now[key], **doing}
+        if self._takes_answers:
+            for key, answers in self.answers.items():
+                if key in now:
+                    now[key] = {**now[key], "answers": answers}
         generations = [i.generation for i in self.instances]
         if self._sent is None or generations != self._generations:
             self._generations = generations
@@ -103,10 +108,22 @@ class Collector:
                 for i in self.instances for r in list(i.rows.values())
                 if r["tool"] == tool and r["state"] == "working" and (session := i.session(r["id"]))]
 
+    def listed(self, tool: str) -> set[str]:
+        """The tool's own ids of all its sessions in the list, at rest or not."""
+        return {session for i in self.instances for r in list(i.rows.values())
+                if r["tool"] == tool and (session := i.session(r["id"]))}
+
     def set_activity(self, found: dict[tuple, dict]) -> None:
         """From any thread."""
         if found != self.activity:
             self.activity = found
+            if self._loop is not None:
+                self._loop.call_soon_threadsafe(self._news.set)
+
+    def set_answers(self, found: dict[tuple, list[dict]]) -> None:
+        """From any thread."""
+        if found != self.answers:
+            self.answers = found
             if self._loop is not None:
                 self._loop.call_soon_threadsafe(self._news.set)
 
@@ -143,7 +160,7 @@ class Collector:
         self._url = self.http.base_url = url
         self._declined = None
         self._sent = None  # a controller new to us has no list to add to
-        self._takes_activity = False
+        self._takes_activity = self._takes_answers = False
 
     async def _send_once(self) -> tuple[float, bool]:
         """Send if there is anything to say. Returns the longest wait until the
@@ -173,17 +190,18 @@ class Collector:
         if status == 200:
             self._sent = now
             try:
-                takes = "activity" in response.json().get("takes", ())
+                names = response.json().get("takes", ())
+                takes, answers = "activity" in names, "answers" in names
             except (ValueError, AttributeError, TypeError):
-                takes = False
-            if takes != self._takes_activity:
-                self._takes_activity = takes
-                if self.activity:
+                takes = answers = False
+            if (takes, answers) != (self._takes_activity, self._takes_answers):
+                self._takes_activity, self._takes_answers = takes, answers
+                if self.activity or self.answers:
                     self._news.set()
             return self.heartbeat, True
         # Whatever was wrong, the next accepted message has to be a full list.
         self._sent = None
-        self._takes_activity = False  # asked anew: it may be another version now
+        self._takes_activity = self._takes_answers = False  # asked anew: it may be another version now
         if status == 409:
             return self.min_gap, True
         if status == 401:
