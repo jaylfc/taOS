@@ -5,8 +5,7 @@ import QtQuick.Layouts
 import Taos.Apps 1.0
 import Taos.Style 1.0
 
-// One message in the transcript: a plain, dense row (no bubble). The first row of a
-// run shows the author and time; later rows of the run show the time on hover.
+// One message in the transcript: bubbles, run grouping, avatar, metadata.
 Item {
     id: root
     required property var model
@@ -22,38 +21,61 @@ Item {
     readonly property bool failed: model.state === "failed"
     readonly property bool sending: model.state === "sending"
     readonly property bool collapsedLong: model.isLong && !model.expanded
+    readonly property bool phone: Look.phoneRoom(Window.width)
+    readonly property real edge: phone ? 12 : 36
+    readonly property real bubbleMax: phone ? 290 : 560
+    readonly property real avail: root.width - edge * 2 - (!own && !phone ? 42 : 0)
+    readonly property real textLimit: Math.max(40, Math.min(bubbleMax, avail) - 30)
+    readonly property bool showAvatar: !own && !phone && model.groupEnd && !deleted
+    readonly property bool showMetaOther: !own && model.groupStart && !deleted
+    readonly property bool showMetaOwn: own && model.groupStart && !deleted
+    readonly property bool showWorking: !deleted && (model.state === "streaming" || model.state === "pending") && model.parts.length === 0
+    readonly property bool showBubble: !deleted && (model.parts.length > 0 || model.isLong || model.content !== "")
+
+    HoverHandler { id: hover }
+
+    Accessible.role: Accessible.ListItem
+    Accessible.name: model.authorName
+        + (model.authorType === "agent" ? qsTr(", agent") : "")
+        + ", " + model.fullTime + ". "
+        + (deleted ? qsTr("Message deleted") : summary)
+        + (failed ? qsTr(". Not sent") : sending ? qsTr(". Sending") : "")
+
     readonly property string summary: {
         let t = model.content
         return t.length > 400 ? t.substring(0, 400) + "..." : t
     }
 
-    HoverHandler { id: hover }
-
-    Accessible.role: Accessible.ListItem
-    Accessible.name: model.authorName + ", " + model.fullTime + ". "
-        + (deleted ? qsTr("Message deleted") : summary)
-        + (failed ? qsTr(". Not sent") : sending ? qsTr(". Sending") : "")
+    // Unwrapped width measure (no binding loop: fixed width limit).
+    TaosText {
+        id: measure
+        visible: false
+        text: root.deleted ? qsTr("Message deleted") : root.model.content
+        textFormat: Text.PlainText
+        wrapMode: Text.NoWrap
+        font.pixelSize: Look.bodyLarge
+    }
+    readonly property real bubbleWidth: Math.min(root.textLimit, Math.max(60, measure.implicitWidth)) + 30
 
     Column {
         id: col
         width: parent.width
         spacing: 0
 
-        // day separator
+        // day separator: plain centred text, no lines/frame
         Item {
             visible: model.dayLabel !== ""
             width: parent.width; height: visible ? 34 : 0
-            Rectangle { anchors.verticalCenter: parent.verticalCenter; x: 16; width: parent.width - 32; height: 1; color: Look.hairline }
-            Rectangle {
+            TaosText {
                 anchors.centerIn: parent
-                width: dayText.implicitWidth + 16; height: 20; radius: 10
-                color: Look.ground; border.width: 1; border.color: Look.hairline
-                TaosText { id: dayText; anchors.centerIn: parent; text: model.dayLabel; font.pixelSize: Look.caption
-                           font.weight: Font.DemiBold; color: Look.textSecondary
-                           Accessible.ignored: false; Accessible.role: Accessible.StaticText; Accessible.name: text }
+                text: model.dayLabel
+                font.pixelSize: Look.small
+                font.weight: Font.DemiBold
+                color: Look.textTertiary
+                Accessible.ignored: false; Accessible.role: Accessible.StaticText; Accessible.name: text
             }
         }
-        // first unread
+        // first unread line stays as before
         Item {
             visible: model.newDivider
             width: parent.width; height: visible ? 22 : 0
@@ -68,150 +90,233 @@ Item {
             }
         }
 
-        Rectangle {
+        Item {
             width: parent.width
-            height: body.implicitHeight + (model.groupStart ? 10 : 2) + 2
-            color: hover.hovered ? Look.hover : "transparent"
-            Behavior on color { ColorAnimation { duration: Look.fast } }
+            height: rowBody.implicitHeight + (model.groupStart ? 14 : 4)
 
-            // own messages: a thin rule on the left, nothing else
-            Rectangle { visible: root.own; x: 0; y: model.groupStart ? 8 : 0; width: 2; height: parent.height - (model.groupStart ? 8 : 0); color: Look.hairline }
-
-            // gutter: avatar initial at the head of a run, the time on hover otherwise
-            Item {
-                x: 16; y: model.groupStart ? 10 : 2; width: 36; height: 22
-                Rectangle {
-                    visible: model.groupStart
-                    width: 28; height: 28; radius: 7; y: 0
-                    color: Look.field; border.width: 1; border.color: Look.hairline
-                    TaosText { anchors.centerIn: parent; text: (model.authorName || "?").charAt(0).toUpperCase()
-                               font.weight: Font.DemiBold; color: Look.textSecondary }
-                }
-                TaosText {
-                    visible: !model.groupStart && hover.hovered
-                    anchors.verticalCenter: parent.verticalCenter
-                    text: model.timeText; font.pixelSize: Look.caption; font.features: { "tnum": 1 }; color: Look.textTertiary
-                }
+            // Avatar for last message of an other's run (desktop only), foot level with bubble foot.
+            Avatar {
+                visible: root.showAvatar
+                x: root.edge
+                y: rowBody.y + rowBody.implicitHeight - 32 - statusBlock.implicitHeight - (statusBlock.visible ? 4 : 0)
+                size: 32
+                filled: true
+                key: root.model.authorId
+                glyph: root.model.authorType === "agent" ? "bot" : ""
+                person: root.model.authorType !== "agent"
+                name: root.model.authorName
             }
 
-            ColumnLayout {
-                id: body
-                x: 60; y: model.groupStart ? 8 : 0
-                width: parent.width - 60 - 20
-                spacing: 2
+            Column {
+                id: rowBody
+                y: model.groupStart ? 14 : 4
+                x: root.own ? parent.width - root.edge - bubble.width : (root.phone ? root.edge : root.edge + 42)
+                width: bubble.width
+                spacing: 4
 
-                RowLayout {
-                    visible: model.groupStart
-                    spacing: 8
-                    TaosText {
-                        text: model.authorName
-                        font.weight: Font.DemiBold
-                        color: root.own ? Look.textSecondary : Look.text
-                    }
-                    TaosText {
-                        visible: model.authorType === "agent"
-                        text: qsTr("agent"); font.pixelSize: Look.caption; color: Look.textTertiary
-                    }
-                    TaosText {
-                        text: model.timeText; font.pixelSize: Look.small; color: Look.textTertiary; font.features: { "tnum": 1 }
-                        Accessible.ignored: true
-                    }
-                    TaosText { visible: model.edited; text: qsTr("(edited)"); font.pixelSize: Look.small; color: Look.textTertiary }
-                }
-
-                // tombstone
-                TaosText {
-                    visible: root.deleted
-                    text: qsTr("Message deleted"); font.italic: true; color: Look.textTertiary
-                }
-
-                // the body, part by part
+                // Run header
                 Item {
-                    id: bodyClip
-                    visible: !root.deleted
-                    Layout.fillWidth: true
-                    Layout.preferredHeight: Math.min(parts.implicitHeight, root.collapsedLong ? 340 : parts.implicitHeight)
-                    clip: root.collapsedLong
-                    MessageParts {
-                        id: parts
-                        width: parent.width
-                        parts: root.model.parts
-                        engine: root.engine
-                        hovered: hover.hovered
-                        ink: Look.text
-                        muteInk: Look.textSecondary
+                    visible: root.showMetaOther
+                    width: bubble.width
+                    height: visible ? metaOther.implicitHeight : 0
+                    Row {
+                        id: metaOther
+                        x: 15
+                        spacing: 8
+                        TaosText {
+                            text: root.model.authorName
+                            font.pixelSize: Look.small
+                            font.weight: Font.DemiBold
+                            color: Look.textSecondary
+                        }
+                        TaosText {
+                            text: root.model.timeText
+                            font.pixelSize: Look.small
+                            color: Look.textTertiary
+                            font.features: { "tnum": 1 }
+                            Accessible.ignored: true
+                        }
+                        TaosText { visible: root.model.edited; text: qsTr("(edited)"); font.pixelSize: Look.small; color: Look.textTertiary }
                     }
-                    // fade hint at the clip edge
-                    Rectangle {
-                        visible: root.collapsedLong
-                        anchors.bottom: parent.bottom; width: parent.width; height: 28
-                        gradient: Gradient {
-                            GradientStop { position: 0; color: "transparent" }
-                            GradientStop { position: 1; color: Look.ground }
+                }
+                Item {
+                    visible: root.showMetaOwn
+                    width: bubble.width
+                    height: visible ? metaOwn.implicitHeight : 0
+                    Row {
+                        id: metaOwn
+                        anchors.right: parent.right
+                        anchors.rightMargin: 15
+                        spacing: 8
+                        TaosText {
+                            text: root.model.timeText
+                            font.pixelSize: Look.small
+                            color: Look.textTertiary
+                            font.features: { "tnum": 1 }
+                            Accessible.ignored: true
+                        }
+                        TaosText { visible: root.model.edited; text: qsTr("(edited)"); font.pixelSize: Look.small; color: Look.textTertiary }
+                    }
+                }
+
+                // Bubble
+                Rectangle {
+                    id: bubble
+                    objectName: "bubble"
+                    visible: root.showBubble || root.deleted
+                    width: root.bubbleWidth
+                    radius: 20
+                    color: root.deleted ? "transparent" : (root.own ? Look.accent : Look.card)
+                    border.width: root.deleted ? 1 : 0
+                    border.color: Look.hairline
+                    implicitHeight: bubbleContent.implicitHeight + 20
+                    height: implicitHeight
+
+                    // Copy on phone via long press.
+                    TapHandler {
+                        enabled: root.phone && !root.deleted && root.model.content !== ""
+                        acceptedDevices: PointerDevice.TouchScreen
+                        longPressThreshold: 0.5
+                        onLongPressed: root.engine.copyText(root.model.content)
+                    }
+
+                    Column {
+                        id: bubbleContent
+                        x: 15; y: 10
+                        width: parent.width - 30
+                        spacing: 0
+
+                        TaosText {
+                            visible: root.deleted
+                            width: parent.width
+                            text: qsTr("Message deleted")
+                            font.italic: true
+                            color: Look.textTertiary
+                            font.pixelSize: Look.bodyLarge
+                        }
+
+                        Item {
+                            id: bodyClip
+                            visible: !root.deleted && root.showBubble
+                            width: parent.width
+                            implicitHeight: root.collapsedLong ? Math.min(parts.implicitHeight, 340) : parts.implicitHeight
+                            height: implicitHeight
+                            clip: root.collapsedLong
+
+                            MessageParts {
+                                id: parts
+                                width: parent.width
+                                parts: root.model.parts
+                                engine: root.engine
+                                hovered: hover.hovered
+                                ink: root.own ? Look.accentText : Look.text
+                                muteInk: root.own ? Look.tint(Look.accentText, 0.75) : Look.textSecondary
+                            }
+                            Rectangle {
+                                visible: root.collapsedLong
+                                anchors.bottom: parent.bottom; width: parent.width; height: 28
+                                gradient: Gradient {
+                                    GradientStop { position: 0; color: "transparent" }
+                                    GradientStop { position: 1; color: root.own ? Look.accent : Look.card }
+                                }
+                            }
                         }
                     }
                 }
-                C.AbstractButton {
-                    id: moreBtn
-                    // the next message lies under it: on a phone the button itself grows, and draws as before
-                    topInset: Look.phoneRoom(Window.width) ? (Look.minHit - 22) / 2 : 0
-                    bottomInset: topInset
-                    visible: root.model.isLong && !root.deleted
-                    objectName: "showMore"
-                    implicitHeight: 22 + 2 * topInset; implicitWidth: moreText.implicitWidth + 12
-                    focusPolicy: Qt.StrongFocus; hoverEnabled: true
-                    Accessible.role: Accessible.Button
-                    Accessible.name: root.model.expanded ? qsTr("Show less") : qsTr("Show more")
-                    onClicked: root.engine.messages.toggleExpanded(root.model.msgId)
-                    background: Rectangle { radius: 5; color: moreBtn.hovered ? Look.hover : "transparent"
-                        border.width: moreBtn.visualFocus ? 2 : 0; border.color: Look.focusRing }
-                    contentItem: TaosText { id: moreText; verticalAlignment: moreBtn.topInset > 0 ? Text.AlignVCenter : Text.AlignTop; text: root.model.expanded ? qsTr("Show less") : qsTr("Show more")
-                        font.pixelSize: Look.small; font.weight: Font.Medium; color: Look.textSecondary }
-                }
-                // streaming / pending
+
+                // Edited marker for later messages of a run (under bubble).
                 TaosText {
-                    visible: !root.deleted && (root.model.state === "streaming" || root.model.state === "pending")
-                    text: root.model.parts.length === 0 ? qsTr("Working...") : qsTr("Typing...")
-                    color: Look.textTertiary; font.pixelSize: Look.small
-                    Accessible.ignored: false; Accessible.role: Accessible.StaticText; Accessible.name: text
+                    visible: !root.model.groupStart && root.model.edited && !root.deleted
+                    x: root.own ? bubble.width - implicitWidth - 15 : 15
+                    text: qsTr("(edited)")
+                    font.pixelSize: Look.small
+                    color: Look.textTertiary
                 }
-                TaosText {
-                    visible: !root.deleted && root.model.state === "error"
-                    text: qsTr("The reply stopped with an error."); color: Look.danger; font.pixelSize: Look.small
-                    Accessible.ignored: false; Accessible.role: Accessible.StaticText; Accessible.name: text
-                }
-                // reactions
-                TaosText {
-                    visible: root.model.reactionsText !== "" && !root.deleted
-                    text: root.model.reactionsText; font.pixelSize: Look.small; color: Look.textSecondary
-                }
-                TaosText {
-                    visible: root.model.replyCount > 0
-                    text: qsTr("%n replies", "", root.model.replyCount); font.pixelSize: Look.small; color: Look.textSecondary
-                }
-                // own message state
-                RowLayout {
-                    visible: root.sending || root.failed
-                    spacing: 8
+
+                // Status / actions under bubble, on its side.
+                Column {
+                    id: statusBlock
+                    width: bubble.width
+                    spacing: 4
+                    visible: !root.deleted && (moreBtn.visible || workingLine.visible || typingLine.visible || errorLine.visible
+                             || reactionsLine.visible || repliesLine.visible || sendState.visible)
+                    // show more
+                    C.AbstractButton {
+                        id: moreBtn
+                        topInset: Look.phoneRoom(Window.width) ? (Look.minHit - 22) / 2 : 0
+                        bottomInset: topInset
+                        visible: root.model.isLong && !root.deleted
+                        objectName: "showMore"
+                        implicitHeight: 22 + 2 * topInset; implicitWidth: moreText.implicitWidth + 12
+                        focusPolicy: Qt.StrongFocus; hoverEnabled: true
+                        Accessible.role: Accessible.Button
+                        Accessible.name: root.model.expanded ? qsTr("Show less") : qsTr("Show more")
+                        onClicked: root.engine.messages.toggleExpanded(root.model.msgId)
+                        background: Rectangle { radius: 5; color: moreBtn.hovered ? Look.hover : "transparent"
+                            border.width: moreBtn.visualFocus ? 2 : 0; border.color: Look.focusRing }
+                        contentItem: TaosText { id: moreText; verticalAlignment: moreBtn.topInset > 0 ? Text.AlignVCenter : Text.AlignTop
+                            text: root.model.expanded ? qsTr("Show less") : qsTr("Show more")
+                            font.pixelSize: Look.small; font.weight: Font.Medium; color: Look.textSecondary }
+                    }
                     TaosText {
-                        text: root.sending ? qsTr("Sending...") : qsTr("Not sent. %1").arg(root.model.errorText)
-                        color: root.failed ? Look.danger : Look.textTertiary; font.pixelSize: Look.small
+                        id: workingLine
+                        visible: root.showWorking
+                        text: qsTr("Working...")
+                        color: Look.textTertiary; font.pixelSize: Look.small
                         Accessible.ignored: false; Accessible.role: Accessible.StaticText; Accessible.name: text
                     }
-                    TaosButton { visible: root.failed; text: qsTr("Retry"); objectName: "retrySend"
-                                 onClicked: root.engine.retry(root.model.msgId) }
-                    TaosButton { visible: root.failed; text: qsTr("Discard"); objectName: "discardSend"
-                                 onClicked: root.engine.discard(root.model.msgId) }
+                    TaosText {
+                        id: typingLine
+                        visible: !root.deleted && !root.showWorking && root.model.state === "streaming"
+                        text: qsTr("Typing...")
+                        color: Look.textTertiary; font.pixelSize: Look.small
+                        Accessible.ignored: false; Accessible.role: Accessible.StaticText; Accessible.name: text
+                    }
+                    TaosText {
+                        id: errorLine
+                        visible: !root.deleted && root.model.state === "error"
+                        text: qsTr("The reply stopped with an error."); color: Look.danger; font.pixelSize: Look.small
+                        Accessible.ignored: false; Accessible.role: Accessible.StaticText; Accessible.name: text
+                    }
+                    TaosText {
+                        id: reactionsLine
+                        visible: root.model.reactionsText !== "" && !root.deleted
+                        text: root.model.reactionsText; font.pixelSize: Look.small; color: Look.textSecondary
+                    }
+                    TaosText {
+                        id: repliesLine
+                        visible: root.model.replyCount > 0
+                        text: qsTr("%n replies", "", root.model.replyCount); font.pixelSize: Look.small; color: Look.textSecondary
+                    }
+                    RowLayout {
+                        id: sendState
+                        visible: root.sending || root.failed
+                        spacing: 8
+                        TaosText {
+                            text: root.sending ? qsTr("Sending...") : qsTr("Not sent. %1").arg(root.model.errorText)
+                            color: root.failed ? Look.danger : Look.textTertiary; font.pixelSize: Look.small
+                            Accessible.ignored: false; Accessible.role: Accessible.StaticText; Accessible.name: text
+                        }
+                        TaosButton { visible: root.failed; text: qsTr("Retry"); objectName: "retrySend"
+                                     onClicked: root.engine.retry(root.model.msgId) }
+                        TaosButton { visible: root.failed; text: qsTr("Discard"); objectName: "discardSend"
+                                     onClicked: root.engine.discard(root.model.msgId) }
+                    }
                 }
             }
 
-            // copy whole message
+            // Copy button beside the bubble (outside, on the free side), desktop only.
             C.AbstractButton {
                 id: copyBtn
-                visible: hover.hovered && !root.deleted && !root.sending
-                x: parent.width - 32; y: model.groupStart ? 6 : 0
+                objectName: "copyMessage"
+                visible: !root.phone && !root.deleted && !root.sending && (root.showBubble || root.deleted)
+                opacity: (hover.hovered || activeFocus) ? 1 : 0
+                enabled: true
+                focusPolicy: Qt.StrongFocus
+                hoverEnabled: true
+                x: root.own ? (rowBody.x - 32) : (rowBody.x + bubble.width + 8)
+                y: rowBody.y + (root.showMetaOwn || root.showMetaOther ? 22 : 0) + 6
                 width: 24; height: 24
-                focusPolicy: Qt.StrongFocus; hoverEnabled: true
                 Accessible.role: Accessible.Button; Accessible.name: qsTr("Copy message text")
                 onClicked: root.engine.copyText(root.model.content)
                 background: Rectangle { radius: 5; color: copyBtn.hovered ? Look.raised : "transparent"
@@ -220,5 +325,4 @@ Item {
             }
         }
     }
-
 }
