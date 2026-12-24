@@ -14,11 +14,11 @@ Rectangle {
     property bool busy: false
     signal toggled()
 
-    implicitHeight: Math.max(Look.phoneRoom(Window.width) ? Look.minHit : 0, content.implicitHeight + 18)
-    radius: 10
-    color: selected ? Look.selection : (hover.hovered ? Look.hover : Look.field)
-    border.width: root.activeFocus ? 2 : 1
-    border.color: root.activeFocus ? Look.focusRing : selected ? Look.accent : Look.hairline
+    implicitHeight: content.implicitHeight + 28
+    radius: 20
+    color: selected ? Look.selection : hover.hovered && !busy ? Qt.tint(Look.control, Look.hover) : Look.control   // Look.card is the ground it lies on
+    border.width: root.activeFocus ? 2 : 0
+    border.color: root.activeFocus ? Look.focusRing : "transparent"
     opacity: busy ? 0.6 : 1
     Behavior on color { ColorAnimation { duration: Look.fast } }
 
@@ -37,18 +37,17 @@ Rectangle {
 
     RowLayout {
         id: content
-        anchors { left: parent.left; right: parent.right; verticalCenter: parent.verticalCenter; margins: 12 }
-        spacing: 10
+        anchors { left: parent.left; right: parent.right; verticalCenter: parent.verticalCenter; leftMargin: 18; rightMargin: 18 }
+        spacing: 14
         Rectangle {                                   // mark
-            Layout.alignment: Qt.AlignTop
-            Layout.topMargin: 1
-            width: 18; height: 18
-            radius: root.multi ? 5 : 9
+            Layout.alignment: Qt.AlignVCenter
+            width: 24; height: 24
+            radius: root.multi ? 7 : 12
             color: root.selected ? Look.accent : "transparent"
             border.width: 2
             border.color: root.selected ? Look.accent : Look.textTertiary
             Behavior on color { ColorAnimation { duration: Look.fast } }
-            Glyph { anchors.centerIn: parent; name: "check"; size: 12; stroke: 2.6; color: Look.accentText
+            Glyph { anchors.centerIn: parent; name: "check"; size: 13; stroke: 2.4; color: Look.accentText
                     opacity: root.selected ? 1 : 0; scale: root.selected ? 1 : 0.6
                     Behavior on opacity { NumberAnimation { duration: Look.fast } }
                     Behavior on scale { NumberAnimation { duration: Look.fast; easing.type: Easing.OutBack } } }
@@ -57,13 +56,33 @@ Rectangle {
             Layout.fillWidth: true
             spacing: 2
             RowLayout {
+                Layout.fillWidth: true
                 spacing: 8
-                TaosText { text: root.label; font.pixelSize: Look.bodyLarge; font.weight: Font.Medium
-                           Layout.fillWidth: true; wrapMode: Text.Wrap }
-                Chip { visible: root.recommended; text: qsTr("Recommended"); tone: "accent"; glyph: "star" }
+                TaosText {
+                    text: root.label
+                    font.pixelSize: Look.bodyLarge
+                    font.weight: Font.DemiBold
+                    wrapMode: Text.Wrap
+                    Layout.fillWidth: true
+                    Layout.maximumWidth: Math.ceil(implicitWidth)   // so "Recommended" stands beside it
+                }
+                TaosText {
+                    visible: root.recommended
+                    text: qsTr("Recommended")
+                    font.pixelSize: Look.small
+                    font.weight: Font.DemiBold
+                    color: Look.accent
+                }
+                Item { Layout.fillWidth: true }
             }
-            TaosText { visible: root.rationale !== ""; text: root.rationale; color: Look.textSecondary
-                       font.pixelSize: Look.small; Layout.fillWidth: true; wrapMode: Text.Wrap }
+            TaosText {
+                visible: root.rationale !== ""
+                text: root.rationale
+                color: Look.textSecondary
+                font.pixelSize: Look.line
+                Layout.fillWidth: true
+                wrapMode: Text.Wrap
+            }
         }
     }
 }

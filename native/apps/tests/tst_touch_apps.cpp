@@ -97,7 +97,7 @@ private Q_SLOTS:
         TOUCH_PAGE(m_win, "decisions", QString::fromLatin1(QTest::currentDataTag()));
     }
 
-    // the question cards answered as far as Submit, which is off until then: the note field stands above it
+    // the question cards answered as far as Send answer, which is off until then: the note field stands above it
     void decisions_answered()
     {
         m_fake->config({{u"seed"_s, true}, {u"requests"_s, false}});
@@ -219,7 +219,7 @@ private Q_SLOTS:
                     qreal content = 0;
                     for (QQuickItem *c : o->childItems())
                         content = qMax(content, c->implicitHeight());
-                    same(o->property("label").toString() + u" option height"_s, o->height(), content + 18);
+                    same(o->property("label").toString() + u" option height"_s, o->height(), content + 28);   // the new look: 14 px above and below
                 }
             }
         }

@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 import QtQuick
+import QtQuick.Controls.Basic as C
 import QtQuick.Layouts
 import Taos 1.0
 import Taos.Apps 1.0
@@ -18,17 +19,21 @@ GlassPanel {
     property var picked: []
     property bool otherSelected: false
     property bool revealed: false    // the item a notification sent the person to
+    property bool closable: false
+    property bool noteOpen: false
     objectName: "decision-" + model.id
     border.width: revealed ? 2 : 1
     border.color: revealed ? Look.focusRing : Look.hairline
     signal answered(string id)
     signal changed()
+    signal closed()
 
     readonly property string type: model.type || "free_text"
     readonly property var options: Logic.arr(model.options)
     readonly property var notes: Logic.arr(model.notes)
     readonly property var gate: Logic.gateDetails(model.metadata)
     readonly property string agentHandle: (model.from_agent || "").charAt(0) === "@" ? model.from_agent : "@" + model.from_agent
+    readonly property string agentName: (model.from_agent || "").charAt(0) === "@" ? (model.from_agent || "").slice(1) : (model.from_agent || "")
     readonly property bool isOtherPicked: type === "single_select" ? selectedSingle === "__other__" : otherSelected
     readonly property bool canSubmit: !busy && (
         type === "single_select" ? selectedSingle !== "" && (selectedSingle !== "__other__" || otherArea.text.trim() !== "")
@@ -42,8 +47,7 @@ GlassPanel {
     function focusFirst() {
         if (optionRepeater.count > 0 && optionRepeater.itemAt(0)) optionRepeater.itemAt(0).forceActiveFocus(Qt.TabFocusReason)
         else if (type === "free_text") freeArea.forceFocus()
-        else if (approveButton.visible) approveButton.forceActiveFocus(Qt.TabFocusReason)
-        else noteField.forceActiveFocus(Qt.TabFocusReason)
+        else addNoteBtn.forceActiveFocus(Qt.TabFocusReason)   // never Approve: a second Return would grant it unread
     }
 
     function togglePicked(v) {
@@ -60,7 +64,7 @@ GlassPanel {
         var body = { value: value, source: "native" }
         var other = otherArea.text.trim()
         if (other !== "") body.other_value = other
-        var note = answerNote.text.trim()
+        var note = noteField.text.trim()
         if (note !== "") body.note = note
         Taos.http("POST", "/api/decisions/" + encodeURIComponent(model.id) + "/answer", {}, body, function (ok, v, err) {
             if (!root) return
@@ -98,13 +102,44 @@ GlassPanel {
         // header
         RowLayout {
             Layout.fillWidth: true
-            spacing: 6
-            Chip { text: root.agentHandle; tone: "accent" }
+            spacing: 10
+            Avatar {
+                size: Look.phoneRoom(Window.width) ? 32 : 40
+                filled: true
+                key: root.model.from_agent || ""
+                glyph: "bot"
+            }
+            ColumnLayout {
+                Layout.fillWidth: true
+                spacing: 2
+                RowLayout {
+                    Layout.fillWidth: true
+                    spacing: 8
+                    TaosText {
+                        text: root.agentName
+                        font.pixelSize: Look.bodyLarge
+                        font.weight: Font.DemiBold
+                        Layout.fillWidth: !Look.phoneRoom(Window.width)
+                        elide: Text.ElideRight
+                    }
+                    TaosText {
+                        visible: Look.phoneRoom(Window.width)
+                        text: qsTr("Asked %1").arg(Format.relativeTime(root.model.created_at, Format.tick))
+                        font.pixelSize: Look.line
+                        color: Look.textSecondary
+                        Layout.fillWidth: true
+                        elide: Text.ElideRight
+                    }
+                }
+                TaosText {
+                    visible: !Look.phoneRoom(Window.width)
+                    text: qsTr("Asked %1").arg(Format.relativeTime(root.model.created_at, Format.tick))
+                    font.pixelSize: Look.line
+                    color: Look.textSecondary
+                }
+            }
+            Item { Layout.fillWidth: true; visible: !Look.phoneRoom(Window.width) }
             Chip { visible: root.model.priority === "blocking"; text: qsTr("Blocking"); tone: "warning"; glyph: "alert" }
-            Chip { visible: !!root.model.project_id; text: root.model.project_id || ""; tone: "neutral" }
-            Item { Layout.fillWidth: true }
-            Glyph { name: "clock"; size: 12; color: Look.textTertiary }
-            TaosText { text: Format.relativeTime(root.model.created_at, Format.tick); font.pixelSize: Look.small; color: Look.textTertiary }
         }
 
         ColumnLayout {
@@ -114,13 +149,23 @@ GlassPanel {
                 Layout.fillWidth: true
                 text: root.model.question
                 wrapMode: Text.Wrap
-                font.pixelSize: Look.title
-                font.weight: Font.DemiBold
+                font.pixelSize: Look.phoneRoom(Window.width) ? 22 : 26
+                font.weight: Font.Bold
+                color: Look.text
+            }
+            TaosText {
+                visible: !!root.model.context
+                Layout.fillWidth: true
+                text: root.model.context || ""
+                wrapMode: Text.Wrap
+                color: Look.textSecondary
+                font.pixelSize: Look.bodyLarge
             }
             // What approving grants (gate decisions): grant-bearing metadata, before the user answers.
             Rectangle {
                 visible: root.gate !== null
                 Layout.fillWidth: true
+                Layout.topMargin: 6
                 implicitHeight: gateCol.implicitHeight + 20
                 radius: 10
                 color: Look.tint(Look.warning, 0.07)
@@ -156,15 +201,6 @@ GlassPanel {
                     }
                 }
             }
-            TaosText {
-                visible: !!root.model.context
-                Layout.fillWidth: true
-                text: root.model.context || ""
-                wrapMode: Text.Wrap
-                color: Look.textSecondary
-                font.pixelSize: Look.body
-                lineHeight: 1.2
-            }
             // notes
             Repeater {
                 model: root.notes
@@ -186,12 +222,10 @@ GlassPanel {
                 }
             }
             TaosText {
-                text: ({ single_select: qsTr("PICK ONE"), multi_select: qsTr("PICK ANY"), approve_deny: qsTr("APPROVE / DENY"),
-                         free_text: qsTr("FREE TEXT") })[root.type] || ""
-                font.pixelSize: Look.caption - 1
-                font.letterSpacing: 0.8
-                font.weight: Font.DemiBold
-                color: Look.textTertiary
+                visible: root.type === "multi_select"
+                text: qsTr("You can pick more than one.")
+                font.pixelSize: Look.line
+                color: Look.textSecondary
             }
         }
 
@@ -199,7 +233,7 @@ GlassPanel {
         ColumnLayout {
             visible: root.type === "single_select" || root.type === "multi_select"
             Layout.fillWidth: true
-            spacing: 6
+            spacing: 8
             Accessible.role: Accessible.Grouping
             Accessible.name: qsTr("Answer options")
             Repeater {
@@ -235,44 +269,6 @@ GlassPanel {
                 placeholderText: qsTr("Type your answer...")
                 accessibleName: qsTr("Other answer")
             }
-            TaosField {
-                id: answerNote
-                Layout.fillWidth: true
-                maximumLength: 500
-                placeholderText: qsTr("Add a note (optional)")
-                accessibleName: qsTr("Answer note")
-            }
-            RowLayout {
-                visible: root.type === "single_select" ? root.selectedSingle !== "" : true
-                Layout.fillWidth: true
-                Layout.topMargin: Look.phoneRoom(Window.width) ? 6 : 0   // Submit's reach clear of the note's
-                Item { Layout.fillWidth: true }
-                TaosButton {
-                    text: root.busy ? qsTr("Saving...") : qsTr("Submit")
-                    variant: "primary"
-                    enabled: root.canSubmit
-                    onClicked: root.submit(root.type === "single_select"
-                                           ? (root.selectedSingle === "__other__" ? "" : root.selectedSingle) : root.picked)
-                }
-            }
-        }
-
-        // approve / deny
-        RowLayout {
-            visible: root.type === "approve_deny"
-            Layout.fillWidth: true
-            spacing: 8
-            TaosButton {
-                id: approveButton
-                text: qsTr("Approve"); glyph: "check"; variant: "primary"
-                enabled: !root.busy
-                onClicked: root.submit("approve")
-            }
-            TaosButton {
-                text: qsTr("Deny"); glyph: "x"; variant: "danger"
-                enabled: !root.busy
-                onClicked: root.submit("deny")
-            }
         }
 
         // free text
@@ -288,14 +284,64 @@ GlassPanel {
                 placeholderText: qsTr("Type your answer...")
                 accessibleName: qsTr("Answer")
             }
+        }
+
+        // note
+        ColumnLayout {
+            Layout.fillWidth: true
+            spacing: 8
+            C.AbstractButton {
+                id: addNoteBtn
+                objectName: "addNote"
+                Layout.preferredHeight: Look.phoneRoom(Window.width) ? Look.minHit : 32
+                leftPadding: 8
+                rightPadding: 8
+                hoverEnabled: true
+                focusPolicy: Qt.StrongFocus
+                Accessible.role: Accessible.Button
+                Accessible.name: qsTr("Add a note")
+                Accessible.onPressAction: clicked()
+                Keys.onReturnPressed: clicked()
+                Keys.onEnterPressed: clicked()
+                onClicked: {
+                    root.noteOpen = !root.noteOpen
+                    if (root.noteOpen) noteField.forceActiveFocus(Qt.TabFocusReason)
+                }
+                background: Rectangle {
+                    radius: height / 2
+                    color: addNoteBtn.down ? Look.pressed : addNoteBtn.hovered ? Look.hover : "transparent"
+                    border.width: addNoteBtn.visualFocus ? 2 : 0
+                    border.color: Look.focusRing
+                }
+                contentItem: RowLayout {
+                    spacing: 6
+                    Glyph { name: "plus"; size: 13; color: Look.accent }
+                    TaosText {
+                        text: qsTr("Add a note")
+                        font.pixelSize: Look.body
+                        font.weight: Font.DemiBold
+                        color: Look.accent
+                    }
+                }
+                HoverHandler { cursorShape: Qt.PointingHandCursor }
+            }
             RowLayout {
+                visible: root.noteOpen
                 Layout.fillWidth: true
-                Item { Layout.fillWidth: true }
+                spacing: 6
+                TaosField {
+                    id: noteField
+                    Layout.fillWidth: true
+                    maximumLength: 500
+                    placeholderText: qsTr("Add a note...")
+                    accessibleName: qsTr("Note")
+                    objectName: "noteField"
+                    onAccepted: root.submitNote()
+                }
                 TaosButton {
-                    text: root.busy ? qsTr("Saving...") : qsTr("Submit")
-                    variant: "primary"
-                    enabled: root.canSubmit
-                    onClicked: root.submit(freeArea.text.trim())
+                    text: root.noteBusy ? qsTr("Adding...") : qsTr("Add note")
+                    enabled: !root.noteBusy && noteField.text.trim() !== ""
+                    onClicked: root.submitNote()
                 }
             }
         }
@@ -312,22 +358,50 @@ GlassPanel {
             Accessible.name: text
         }
 
-        // note composer
+        // foot
         RowLayout {
             Layout.fillWidth: true
-            spacing: 6
-            TaosField {
-                id: noteField
-                Layout.fillWidth: true
-                maximumLength: 500
-                placeholderText: qsTr("Add a note...")
-                accessibleName: qsTr("Note text")
-                onAccepted: root.submitNote()
+            spacing: 8
+            PillButton {
+                visible: root.closable
+                objectName: "laterButton"
+                text: qsTr("Later")
+                big: true
+                onClicked: root.closed()
             }
-            TaosButton {
-                text: root.noteBusy ? qsTr("Adding...") : qsTr("Add note")
-                enabled: !root.noteBusy && noteField.text.trim() !== ""
-                onClicked: root.submitNote()
+            Item { Layout.fillWidth: true }
+            PillButton {
+                visible: root.type !== "approve_deny"
+                objectName: "sendAnswer"
+                text: root.busy ? qsTr("Sending...") : qsTr("Send answer")
+                variant: "primary"
+                big: true
+                enabled: root.canSubmit
+                onClicked: root.submit(root.type === "single_select"
+                                       ? (root.selectedSingle === "__other__" ? "" : root.selectedSingle)
+                                       : root.type === "multi_select" ? root.picked
+                                       : freeArea.text.trim())
+            }
+            RoundButton {
+                id: denyButton
+                visible: root.type === "approve_deny"
+                objectName: "denyButton"
+                glyph: "x"
+                accessibleName: qsTr("Deny")
+                size: 44
+                enabled: !root.busy
+                onClicked: root.submit("deny")
+            }
+            RoundButton {
+                id: approveButton
+                visible: root.type === "approve_deny"
+                objectName: "approveButton"
+                glyph: "check"
+                accessibleName: qsTr("Approve")
+                primary: true
+                size: 44
+                enabled: !root.busy
+                onClicked: root.submit("approve")
             }
         }
     }

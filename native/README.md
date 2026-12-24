@@ -480,6 +480,9 @@ Every first-party app draws from the same parts, so a fix here reaches all of th
   (Decisions and Notifications do).
 * **Disabled buttons** are a flat neutral fill (`Look.disabledFill`) with their
   own text colour (`Look.disabledText`), never a faded accent.
+* **Focus the app moves by itself** (to the next question after an answer) never
+  lands on a button that grants or sends something: a second Return would press
+  it unread. The question card in Decisions puts it on "Add a note" instead.
 * **Figures.** `tnum` (figures of one width) is for numbers only: on words it
   spreads hyphens apart. The text items take `tabular: true` for a number.
 

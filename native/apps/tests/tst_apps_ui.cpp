@@ -10,10 +10,11 @@
 using namespace Qt::StringLiterals;
 
 namespace {
-QQuickItem *byObjectName(QQuickWindow *w, const QString &name)
+QQuickItem *byObjectName(QQuickItem *root, const QString &name)
 {
-    return findItem(w->contentItem(), [&](QQuickItem *i) { return i->objectName() == name; });
+    return findItem(root, [&](QQuickItem *i) { return i->objectName() == name; });
 }
+QQuickItem *byObjectName(QQuickWindow *w, const QString &name) { return byObjectName(w->contentItem(), name); }
 QQuickItem *buttonNamed(QQuickItem *root, const QString &accessibleName)
 {
     return findItem(root, [&](QQuickItem *i) { return i->property("accessibleName").toString() == accessibleName && i->metaObject()->indexOfSignal("clicked()") >= 0; });
@@ -447,7 +448,7 @@ private Q_SLOTS:
                 && i->property("type").toString() == u"single_select"_s; })) != nullptr; }));
         card->setProperty("selectedSingle", u"pg"_s);
         QQuickItem *submit = nullptr;
-        QVERIFY(waitFor([&] { return (submit = buttonWithText(card, u"Submit"_s)) != nullptr; }));
+        QVERIFY(waitFor([&] { return (submit = buttonWithText(card, u"Send answer"_s)) != nullptr; }));
         click(submit);
         const QString path = u"/api/decisions/d-1/answer"_s;
         QVERIFY(waitFor([&] { return !m_fake->callsTo(path).isEmpty(); }));
@@ -465,11 +466,15 @@ private Q_SLOTS:
         card->setProperty("selectedSingle", u"__other__"_s);
         QQuickItem *area = findItem(card, [](QQuickItem *i) { return i->property("accessibleName").toString() == u"Other answer"_s; });
         QVERIFY(area);
-        QQuickItem *submit = buttonWithText(card, u"Submit"_s, false);
+        QQuickItem *submit = buttonWithText(card, u"Send answer"_s, false);
         QVERIFY(submit);
         QVERIFY(!submit->isEnabled());                       // Other is empty
         area->setProperty("text", u"  MySQL  "_s);
-        QQuickItem *note = findItem(card, [](QQuickItem *i) { return i->property("accessibleName").toString() == u"Answer note"_s; });
+        QQuickItem *addNote = byObjectName(card, u"addNote"_s);
+        QVERIFY(addNote);
+        click(addNote);
+        QQuickItem *note = nullptr;
+        QVERIFY(waitFor([&] { return (note = findItem(card, [](QQuickItem *i) { return i->property("accessibleName").toString() == u"Note"_s && i->objectName() == u"noteField"_s; })) != nullptr; }));
         note->setProperty("text", u"because"_s);
         QVERIFY(waitFor([&] { return submit->isEnabled(); }));
         click(submit);
@@ -490,7 +495,7 @@ private Q_SLOTS:
         QQuickItem *multi = cardOfType(u"multi_select"_s);
         QVERIFY(multi);
         multi->setProperty("picked", QVariantList{u"eu"_s, u"us"_s});
-        click(buttonWithText(multi, u"Submit"_s));
+        click(buttonWithText(multi, u"Send answer"_s));
         QVERIFY(waitFor([&] { return !m_fake->callsTo(u"/api/decisions/d-2/answer"_s).isEmpty(); }));
         QCOMPARE(lastCallBody(*m_fake, u"/api/decisions/d-2/answer"_s),
                  (QJsonObject{{u"value"_s, QJsonArray{u"eu"_s, u"us"_s}}, {u"source"_s, u"native"_s}}));
@@ -498,7 +503,9 @@ private Q_SLOTS:
         QQuickItem *ad = cardOfType(u"approve_deny"_s);
         QVERIFY(ad);
         QVERIFY(ad->property("gate").isValid());
-        click(buttonWithText(ad, u"Approve"_s));
+        QQuickItem *approve = byObjectName(ad, u"approveButton"_s);
+        QVERIFY(approve);
+        click(approve);
         QVERIFY(waitFor([&] { return !m_fake->callsTo(u"/api/decisions/d-3/answer"_s).isEmpty(); }));
         QCOMPARE(lastCallBody(*m_fake, u"/api/decisions/d-3/answer"_s), (QJsonObject{{u"value"_s, u"approve"_s}, {u"source"_s, u"native"_s}}));
 
@@ -506,7 +513,7 @@ private Q_SLOTS:
         QVERIFY(ft);
         QQuickItem *area = findItem(ft, [](QQuickItem *i) { return i->property("accessibleName").toString() == u"Answer"_s; });
         QVERIFY(area);
-        QQuickItem *submit = buttonWithText(ft, u"Submit"_s, false);
+        QQuickItem *submit = buttonWithText(ft, u"Send answer"_s, false);
         QVERIFY(!submit->isEnabled());                       // blank
         area->setProperty("text", u"  roll out in waves  "_s);
         QVERIFY(waitFor([&] { return submit->isEnabled(); }));
@@ -529,7 +536,7 @@ private Q_SLOTS:
         QVERIFY(sig >= 0);
         QObject::connect(card.data(), card->metaObject()->method(sig), &rec, rec.metaObject()->method(rec.metaObject()->indexOfSlot("record()")));
         card->setProperty("selectedSingle", u"pg"_s);
-        QQuickItem *submit = buttonWithText(card, u"Submit"_s);
+        QQuickItem *submit = buttonWithText(card, u"Send answer"_s);
         QVERIFY(submit);
         click(submit);
         // the controller answered {"error": ...}, not {"detail": ...}: its sentence is shown as it came
@@ -543,8 +550,11 @@ private Q_SLOTS:
         QQuickItem *card = nullptr;
         QVERIFY(waitFor([&] { return (card = findItem(m_win->contentItem(), [](QQuickItem *i) {
             return i->property("noteBusy").isValid() && i->property("type").toString() == u"free_text"_s; })) != nullptr; }));
-        QQuickItem *field = findItem(card, [](QQuickItem *i) { return i->property("accessibleName").toString() == u"Note text"_s; });
-        QVERIFY(field);
+        QQuickItem *addNote = byObjectName(card, u"addNote"_s);
+        QVERIFY(addNote);
+        click(addNote);
+        QQuickItem *field = nullptr;
+        QVERIFY(waitFor([&] { return (field = findItem(card, [](QQuickItem *i) { return i->property("accessibleName").toString() == u"Note"_s && i->objectName() == u"noteField"_s; })) != nullptr; }));
         field->setProperty("text", u"  checking in  "_s);
         click(buttonWithText(card, u"Add note"_s));
         QVERIFY(waitFor([&] { return !m_fake->callsTo(u"/api/decisions/d-4/note"_s).isEmpty(); }));
