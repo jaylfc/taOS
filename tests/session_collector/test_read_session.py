@@ -9,7 +9,10 @@ import tracemalloc
 import pytest
 
 from tinyagentos.session_collector import read_claude_code as claude
-from tinyagentos.coding_live.pages import MAX_BODY_BYTES, MAX_ENTRIES, MAX_PAGE_BYTES, InvalidAnswer, parse_answer
+from tinyagentos.session_collector import read_session
+from tinyagentos.coding_live.pages import (
+    MAX_BODY_BYTES, MAX_ENTRIES, MAX_OUTPUT, MAX_PAGE_BYTES, InvalidAnswer, parse_answer,
+)
 from tinyagentos.session_collector.read_session import MAX_LINE, CannotRead, Moved, read_page, read_step
 
 ID = "12345678-1234-1234-1234-123456789abc"
@@ -82,7 +85,7 @@ def test_a_step_by_its_place(tmp_path):
     path = write(tmp_path / "s", said("Two at once.", tool("t1", command="make a\nmake b"), tool("t2", "Read", file_path="/x", limit=3)),
                  result("t2", "the file"), typed("t1 is a word here"), result("t1", "a\x1b[31m\nb"), said(tool("t3", command="sleep 9")))
     entries = page(path)["entries"]
-    assert step(path, entries[1]) == {"command": "make a\nmake b", "command_cut": False, "output": "a[31m\nb", "output_end": None, "left_out": 0}
+    assert step(path, entries[1]) == {"command": "make a\nmake b", "command_cut": False, "output": "a[31m\nb", "output_end": None, "left_out": 0, "unread": False}
     assert (step(path, entries[2])["command"], step(path, entries[2])["output"]) == ("file_path: /x\nlimit: 3", "the file")
     assert step(path, entries[4])["output"] is None  # still runs
     for not_a_step in (entries[0], entries[3], {"id": entries[1]["id"][:-1] + "9"}):
@@ -321,3 +324,51 @@ def test_the_file_of_a_session(tmp_path):
     os.mkfifo(tmp_path / "pipe")
     with pytest.raises(CannotRead):
         page(str(tmp_path / "pipe"))
+
+
+def test_a_result_that_is_too_long_to_read_is_not_an_unfinished_step(tmp_path):
+    path = write(tmp_path / "s", said(tool("t1", command="make")), result("t1", "x" * (MAX_LINE + 256 * 1024)))
+    got = step(path, page(path)["entries"][0])
+    assert got["output"] is None and got["unread"] is True
+
+
+def test_a_step_without_a_result_is_not_unread(tmp_path):
+    path = write(tmp_path / "s", said(tool("t1", command="sleep 9")), typed("still waiting"))
+    got = step(path, page(path)["entries"][0])
+    assert got["output"] is None and got["unread"] is False
+
+
+def test_a_too_long_line_of_something_else_does_not_hide_the_result(tmp_path):
+    path = write(tmp_path / "s", said(tool("t1", command="make"), tool("t2", command="other")),
+                 result("t2", "y" * (MAX_LINE + 256 * 1024)), result("t1", "done"))
+    got = step(path, page(path)["entries"][0])
+    assert got["output"] == "done" and got["unread"] is False
+
+
+def test_left_out_counts_the_bytes_that_are_really_missing(tmp_path):
+    words = "\u20ac" * 5000
+    path = write(tmp_path / "s", said(tool("t1", command="make")), result("t1", words))
+    got = step(path, page(path)["entries"][0])
+    assert got["left_out"] == 2715
+    assert got["left_out"] == len(words.encode()) - len(got["output"].encode()) - len(got["output_end"].encode())
+
+
+def test_left_out_of_plain_ascii(tmp_path):
+    words = "a" * (MAX_OUTPUT + 100)
+    path = write(tmp_path / "s", said(tool("t1", command="make")), result("t1", words))
+    assert step(path, page(path)["entries"][0])["left_out"] == 100
+
+
+def test_an_output_that_fits_leaves_nothing_out(tmp_path):
+    path = write(tmp_path / "s", said(tool("t1", command="make")), result("t1", "short output"))
+    got = step(path, page(path)["entries"][0])
+    assert got["output"] == "short output" and got["left_out"] == 0
+
+
+def test_a_result_beyond_the_scan_limit_is_not_an_unfinished_step(tmp_path, monkeypatch):
+    path = write(tmp_path / "s", said(tool("t1", command="make")), *[typed("z" * 1000)] * 8, result("t1", "done"))
+    entry = page(path)["entries"][0]
+    assert step(path, entry)["output"] == "done"
+    monkeypatch.setattr(read_session, "MAX_SCAN", 4096)
+    got = step(path, entry)
+    assert got["output"] is None and got["unread"] is True

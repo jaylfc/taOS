@@ -3,15 +3,16 @@
 <!-- Not numbered on purpose: the compiled docs/routes.md is at its size limit. Route module `tinyagentos/routes/device_activity.py` -->
 
 `GET /api/device/v1/activity` (scope `agents:read`, asked again with every
-answer) is for pictures that show taOS alive. It says who turned to
-whom and when, never what was written, no title and no thread name:
+answer) is for pictures that show taOS alive. It says who turned to whom, when
+and in which thread, never what was written:
 
 ```json
 {"boot": "5f0c9a1e", "seq": 42, "time": 1798050000.1,
  "nodes": [{"id": "a2a", "kind": "a2a", "name": "A2A",
             "facts": [{"label": "Last", "value": "ann to ben"}], "last": 1798049999.5}],
+ "shown": ["agent:ann", "agent:ben"],
  "pulses": [{"seq": 42, "at": 1798049999.5, "kind": "message",
-             "from": "agent:ann", "via": "a2a", "to": "agent:ben"}]}
+             "from": "agent:ann", "via": "a2a", "to": "agent:ben", "about": "build"}]}
 ```
 
 - The first request has no parameters: an empty `after=` is refused with 422.
@@ -35,10 +36,15 @@ whom and when, never what was written, no title and no thread name:
   "qwen3"), and keeps its tag or its whole id where two would look the same.
   Embeddings are not shown yet.
 - An agent is named only when its owner switched it on (below). A message is
-  shown only when everybody in its thread is the owner or such an agent, and
-  there are at least three: the bus has no mark for private threads, so two
-  members count as a private conversation. A thread the bus cannot describe
-  stays closed. If the message names any other agent, it is left out.
+  shown when at least two such agents are in its thread; `about` is the
+  name of that thread, at most 48 characters. It stays closed when another
+  person or somebody else's agent is in the thread or is named, and when the
+  bus cannot describe the thread. An agent alone with its
+  owner is a private talk. The owner's agents that are not switched on, or
+  stopped, are left out, with all they write, and hide nobody else; a name the
+  registry does not know closes the thread when it wrote there in the last 30
+  days, or when that cannot be found out. Who is in the thread now counts for its
+  earlier messages too.
 - A thread can list an agent by its handle or by an older id. It counts when
   exactly one active agent of the owner has that handle.
 - It is for the author of the message it answers and for the agents named in its
@@ -46,6 +52,12 @@ whom and when, never what was written, no title and no thread name:
 - Memory is noted only when the agent itself asks or saves with its own token. A
   person or the host token that looks into it, or writes for it, is no activity.
 - The bus is read only while a device asks, and nothing of it is stored.
+- The bus stores every message in the memory, so each message that is told is
+  followed by one `save` from `a2a` to `memory`, whoever reads it.
+- `shown` lists the agents that are switched on. It is missing while the owner
+  never used the switch: a device then goes on as before. When it is there, a
+  device draws no agent that is not in it. Sessions that belong only to agents that are off are left out too,
+  and a message to such an agent alone is not told at all.
 
 `GET /api/activity/agents` lists the signed-in person's active agents as
 `{"agents": [{"canonical_id", "name", "shown"}]}`; `PUT

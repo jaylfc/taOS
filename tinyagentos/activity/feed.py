@@ -39,6 +39,8 @@ class Pulse(NamedTuple):
     members: frozenset[str] = frozenset()  # everybody in the thread of a message
     owner: str = ""  # of a coding session, only they see it
     detail: str = ""  # of a model: the provider that taOS asks
+    about: str = ""  # of a message: the name of its thread
+    silent: frozenset[str] = frozenset()  # members that did not write there lately
 
 
 class ActivityFeed:
@@ -53,11 +55,11 @@ class ActivityFeed:
 
     def record(self, kind: str, agent: object, service: str, *, at: float | None = None,
                to: Iterable[object] = (), members: Iterable[object] = (),
-               owner: str = "", detail: str = "") -> None:
+               owner: str = "", detail: str = "", about: str = "", silent: Iterable[str] = ()) -> None:
         self._seq += 1
         self._ring.append(Pulse(
             self._seq, time.time() if at is None else at, kind, key(agent), service,
-            tuple(key(t) for t in to), frozenset(key(m) for m in members), owner, detail))
+            tuple(key(t) for t in to), frozenset(key(m) for m in members), owner, detail, about, frozenset(silent)))
 
     def pulses(self) -> list[Pulse]:
         return list(self._ring)
