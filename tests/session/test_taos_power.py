@@ -216,7 +216,7 @@ def test_an_unparseable_file_is_moved_aside_not_overwritten(env):
     env.file.write_text("{ not json")
     env.cli("set", "display_off", "5")
     assert (env.file.parent / "power.json.bad").read_text() == "{ not json"
-    assert json.loads(env.file.read_text()) == {"display_off": 5}
+    assert json.loads(env.file.read_text()) == {"display_off": 5, "require_password": 0}    # not known: at once
 
 
 def test_status_reports_battery_only_when_one_exists(env):

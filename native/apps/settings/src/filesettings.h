@@ -18,16 +18,21 @@ public:
     QString path() const { return m_path; }
     const QJsonObject &object() const { return m_obj; }
     bool exists() const { return m_exists; }
-    QString lastError() const { return m_error; }
+    // A save that failed under mergeLocked() is remembered until a save works: the folder watch cannot wipe it.
+    QString lastError() const { return m_saveError.isEmpty() ? m_error : m_saveError; }
     // Re-read; emits changed() when the content differs.
     void reload();
     // Merge `patch` into the file and write it. Keys with a null value are removed.
     bool merge(const QJsonObject &patch);
+    // merge() for a file whose other writers take the same lock (power.json, `taos-power set`): an flock on
+    // <path>.lock, a fresh read, then the write. Never waits longer than about a second; without the lock nothing is
+    // written. `whenBroken` is written as well when the file on disk cannot be read or is not a settings object.
+    bool mergeLocked(const QJsonObject &patch, const QJsonObject &whenBroken);
 signals:
     void changed();
 private:
     void rewatch();
-    QString m_path, m_error;
+    QString m_path, m_error, m_saveError;
     QJsonObject m_obj;
     bool m_exists = false;
     QFileSystemWatcher m_watch;
