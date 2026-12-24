@@ -12,6 +12,7 @@ set(TAOS_APPS_QML_FILES
   qmldir Look.qml Format.qml TaosText.qml Backdrop.qml GlassPanel.qml Glyph.qml Chip.qml TaosButton.qml TaosField.qml TaosArea.qml TaosCombo.qml TaosCheck.qml EmptyState.qml SignInForm.qml SignInPopover.qml
   ScopeBadge.qml ConsentCard.qml SignInCard.qml Logic.js
   AppTile.qml CornerCaps.qml CoverArt.qml PillButton.qml SidebarItem.qml Skeleton.qml SectionHeader.qml ShelfCard.qml
+  ListDetail.qml
   CompactRow.qml Hero.qml DetailHeader.qml
   Segmented.qml ProgressTrack.qml BottomTabBar.qml ListRow.qml StudioAgentPanel.qml StableModel.qml
   Avatar.qml StatusBanner.qml CardTile.qml BoardColumn.qml MoveMenu.qml Inspector.qml PlacementEditor.qml CopyField.qml TaosScrollBar.qml FormField.qml

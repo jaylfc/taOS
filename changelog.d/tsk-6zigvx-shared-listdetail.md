@@ -1,0 +1,2 @@
+### Added
+- Native apps now share a `ListDetail` pane component in `Taos.Apps`. It decides by its own width with `Look.isCompact` (720 px), the rule every native app uses: it shows a 320 px list beside the detail on wide layouts and a single-pane phone layout with a top-left back control and title; back control, Escape, Alt+Left, and the Back key request close, focus returns to the last focused list item, and resize keeps an open detail and its state. Pane movement follows the shared motion tokens and is instant when reduced motion is on.
