@@ -68,6 +68,34 @@ def invalid_resource_classes(resources: list[str] | None) -> list[str]:
     ]
 
 
+# Legacy speech capability labels (taOS #3231). Workers shipped before the
+# rename report "asr" / "tts"; the worker vocabulary is the long names from
+# scheduler/types.py -- "speech-to-text" / "text-to-speech" -- the same
+# labels discovery, scoring and benchmarks already use. ONE shared map for
+# both sides: the controller canonicalises whatever a worker registers or
+# heartbeats, so an un-upgraded worker keeps routing during an upgrade.
+LEGACY_CAPABILITY_ALIASES: dict[str, str] = {
+    "asr": "speech-to-text",
+    "tts": "text-to-speech",
+}
+
+
+def canonical_capability(name: str) -> str:
+    """The canonical capability label for ``name`` (legacy aliases mapped)."""
+    return LEGACY_CAPABILITY_ALIASES.get(name, name)
+
+
+def canonical_capabilities(names) -> list[str]:
+    """``names`` with legacy aliases mapped to their canonical labels,
+    de-duplicated, order preserved."""
+    result: list[str] = []
+    for name in names or []:
+        canon = canonical_capability(name)
+        if canon not in result:
+            result.append(canon)
+    return result
+
+
 @dataclass
 class WorkerInfo:
     """Cluster worker record populated by register/heartbeat."""
@@ -79,7 +107,7 @@ class WorkerInfo:
     backends: list[dict] = field(default_factory=list)  # Available inference backends; name is "type:port"
     models: list[str] = field(default_factory=list)     # Currently loaded models
     available_models: list[dict] = field(default_factory=list)  # Models this worker CAN load (from local manifest)
-    capabilities: list[str] = field(default_factory=list)  # embed, chat, rerank, image-gen, tts, etc
+    capabilities: list[str] = field(default_factory=list)  # embed, chat, rerank, image-gen, text-to-speech, etc
     # "worker" (a job-running cluster worker) or "device" (a taOSusb board
     # paired over Bluetooth -- see cluster/ble/pairing.py). A device is
     # never a placement candidate for any job type, the model mesh

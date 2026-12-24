@@ -19,6 +19,8 @@ from tinyagentos.cluster.worker_protocol import (
     RESOURCE_CLASS_RE,
     GpuLease,
     WorkerInfo,
+    canonical_capabilities,
+    canonical_capability,
 )
 
 if TYPE_CHECKING:
@@ -396,6 +398,10 @@ class ClusterManager:
             logger.warning("Registration for device '%s' asked for kind=%r; kept kind=device", info.name, info.kind)
             info.kind = "device"
 
+        # taOS #3231: canonicalise legacy capability labels (asr/tts) so
+        # a worker that has not upgraded yet keeps routing under the long
+        # names (speech-to-text / text-to-speech).
+        info.capabilities = canonical_capabilities(info.capabilities)
         info.registered_at = time.time()
         info.last_heartbeat = time.time()
         if info.free_vram_mb is not None:
@@ -644,7 +650,7 @@ class ClusterManager:
                         flat_available.append(m)
             worker.available_models = flat_available
         if capabilities is not None:
-            worker.capabilities = list(capabilities)
+            worker.capabilities = canonical_capabilities(capabilities)
         if kv_cache_quant_support is not None:
             worker.kv_cache_quant_support = list(kv_cache_quant_support)
         if kv_cache_quant_k_support is not None:
@@ -1210,10 +1216,11 @@ class ClusterManager:
         docs/taosusb-pairing-plan.md). This is the model mesh's candidate
         pool (``TaskRouter.route_request`` -> chat/embed/image-generation),
         so the guard here is the one that matters most."""
+        capability = canonical_capability(capability)
         eligible = [
             w for w in self._workers.values()
             if w.status in ("online", "update-available")
-            and capability in w.capabilities
+            and capability in canonical_capabilities(w.capabilities)
             and getattr(w, "kind", "worker") != "device"
         ]
         return sorted(eligible, key=lambda w: w.load)
@@ -1382,7 +1389,9 @@ class ClusterManager:
                     backends=json.loads(row.get("backends", "[]")),
                     models=json.loads(row.get("models", "[]")),
                     available_models=json.loads(row.get("available_models", "[]")),
-                    capabilities=json.loads(row.get("capabilities", "[]")),
+                    capabilities=canonical_capabilities(
+                        json.loads(row.get("capabilities", "[]"))
+                    ),
                     status="stale",
                     last_heartbeat=row.get("last_heartbeat", 0),
                     registered_at=row.get("registered_at", 0),

@@ -1,12 +1,10 @@
 """Tests for tinyagentos.worker.agent -- WorkerAgent logic."""
 from __future__ import annotations
-import asyncio
 import secrets
 import time
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
-import pytest_asyncio
 
 from tinyagentos.worker.agent import WorkerAgent, _NEEDS_REPAIR, _REPAIR_INTERVAL
 from tinyagentos.worker.pairing import save_signing_key
@@ -66,8 +64,8 @@ class TestDetectCapabilities:
         assert "image-generation" in caps
         assert "llm-chat" not in caps
 
-    def test_sd_cpp_backend(self):
-        """An sd-cpp backend advertises image-generation only."""
+    def test_sd_cpp_backend_excludes_embedding(self):
+        """An sd-cpp backend does not advertise embedding."""
         agent = WorkerAgent("http://localhost:6969")
         backends = [{"type": "sd-cpp", "url": "http://localhost:7864"}]
         with patch("shutil.which", return_value=None):
@@ -76,18 +74,18 @@ class TestDetectCapabilities:
         assert "embedding" not in caps
 
     def test_whisper_backend(self):
-        """A whisper backend advertises asr only (taOS #3231)."""
+        """A whisper backend advertises speech-to-text only (taOS #3231)."""
         agent = WorkerAgent("http://localhost:6969")
         backends = [{"type": "whisper", "url": "http://localhost:9000"}]
         with patch("shutil.which", return_value=None):
             caps = agent.detect_capabilities(backends)
-        assert "asr" in caps
+        assert "speech-to-text" in caps
         assert "llm-chat" not in caps
-        assert "tts" not in caps
+        assert "text-to-speech" not in caps
 
     @pytest.mark.asyncio
     async def test_configured_whisper_backend_live_probe(self):
-        """A configured whisper backend is probed via /v1/models and advertises ASR."""
+        """A configured whisper backend is probed via /v1/models and advertises speech-to-text."""
         agent = WorkerAgent("http://localhost:6969")
         models_resp = MagicMock()
         models_resp.status_code = 200
@@ -116,28 +114,28 @@ class TestDetectCapabilities:
         assert len(whisper) == 1
         assert whisper[0]["url"] == "http://localhost:9000"
         assert whisper[0]["name"] == "whisper:9000"
-        assert whisper[0]["capabilities"] == ["asr"]
+        assert whisper[0]["capabilities"] == ["speech-to-text"]
         assert whisper[0]["models"] == [{"name": "whisper-1", "size_mb": 0}]
 
     def test_kokoro_backend(self):
-        """A kokoro backend advertises tts only (taOS #3231)."""
+        """A kokoro backend advertises text-to-speech only (taOS #3231)."""
         agent = WorkerAgent("http://localhost:6969")
         backends = [{"type": "kokoro", "url": "http://localhost:8880"}]
         with patch("shutil.which", return_value=None):
             caps = agent.detect_capabilities(backends)
-        assert "tts" in caps
+        assert "text-to-speech" in caps
         assert "llm-chat" not in caps
-        assert "asr" not in caps
+        assert "speech-to-text" not in caps
 
     def test_moss_backend(self):
-        """A moss backend advertises tts only (taOS #3231)."""
+        """A moss backend advertises text-to-speech only (taOS #3231)."""
         agent = WorkerAgent("http://localhost:6969")
         backends = [{"type": "moss", "url": "http://localhost:30000"}]
         with patch("shutil.which", return_value=None):
             caps = agent.detect_capabilities(backends)
-        assert "tts" in caps
+        assert "text-to-speech" in caps
         assert "llm-chat" not in caps
-        assert "asr" not in caps
+        assert "speech-to-text" not in caps
 
     def test_respects_preattached_capabilities(self):
         """If the caller attaches a per-backend capabilities field (modern
@@ -711,7 +709,6 @@ class TestRunLoopRepairState:
 
     async def test_transient_0_does_not_drop_registered_state(self, tmp_path):
         """Status 0 (network error) must not drop _registered -- unchanged behaviour."""
-        import logging
         save_signing_key(tmp_path, secrets.token_bytes(32))
         agent = WorkerAgent("http://controller:6969", name="gpu-box", state_dir=tmp_path)
         agent._registered = True
@@ -924,8 +921,6 @@ class TestDetectBackends:
         mock_response = MagicMock()
         mock_response.status_code = 200
 
-        portless_candidates = [("ollama", "http://ollama")]
-
         with patch("tinyagentos.worker.agent.httpx.AsyncClient") as mock_client_cls:
             mock_client = AsyncMock()
             mock_client.__aenter__ = AsyncMock(return_value=mock_client)
@@ -1058,7 +1053,7 @@ class TestDetectBackends:
         assert len(kokoro) == 1
         assert kokoro[0]["url"] == "http://localhost:8880"
         assert kokoro[0]["name"] == "kokoro:8880"
-        assert kokoro[0]["capabilities"] == ["tts"]
+        assert kokoro[0]["capabilities"] == ["text-to-speech"]
         assert kokoro[0]["models"] == [{"name": "kokoro-model", "size_mb": 0}]
 
     async def test_llama_swap_on_kokoro_port_is_not_double_reported(self):
@@ -1301,7 +1296,7 @@ class TestDetectBackends:
         assert len(kokoro) == 1
         assert kokoro[0]["url"] == "http://localhost:8880"
         assert kokoro[0]["name"] == "kokoro:8880"
-        assert kokoro[0]["capabilities"] == ["tts"]
+        assert kokoro[0]["capabilities"] == ["text-to-speech"]
         assert kokoro[0]["models"] == [{"name": "kokoro-model", "size_mb": 0}]
 
     async def test_configured_kokoro_at_non_default_url_no_voices_route(self):
@@ -1342,7 +1337,7 @@ class TestDetectBackends:
         assert len(kokoro) == 1
         assert kokoro[0]["url"] == "http://localhost:8881"
         assert kokoro[0]["name"] == "kokoro:8881"
-        assert kokoro[0]["capabilities"] == ["tts"]
+        assert kokoro[0]["capabilities"] == ["text-to-speech"]
         assert kokoro[0]["models"] == [{"name": "kokoro-model-2", "size_mb": 0}]
 
 
