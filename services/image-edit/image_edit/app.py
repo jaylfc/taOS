@@ -69,28 +69,39 @@ class InferenceGate:
     def __init__(self, max_waiting: int):
         self._lock = asyncio.Lock()
         self._max_waiting = max_waiting
-        self._waiting = 0
+        self._admitted = 0
+
+    @property
+    def admitted(self) -> int:
+        """Requests admitted: the one running plus those waiting."""
+        return self._admitted
 
     @property
     def waiting(self) -> int:
-        return self._waiting
+        # Derived from the single admitted counter: everyone admitted
+        # beyond the one running is waiting.
+        return max(0, self._admitted - 1)
 
     @asynccontextmanager
     async def acquire(self):
-        if self._lock.locked():
-            if self._waiting >= self._max_waiting:
-                raise _ServiceBusyError
-            self._waiting += 1
-            try:
-                await self._lock.acquire()
-            finally:
-                self._waiting -= 1
-        else:
-            await self._lock.acquire()
+        # Admission is counted before the first await. Counting only
+        # waiters (the old shape) missed the handoff moment: when the
+        # running request releases the lock, locked() is briefly false
+        # before the woken waiter resumes, so a new request slipped in
+        # uncounted and more than max_waiting could end up waiting.
+        # One counter for running + waiting closes that gap.
+        if self._admitted >= 1 + self._max_waiting:
+            raise _ServiceBusyError
+        self._admitted += 1
+        acquired = False
         try:
+            await self._lock.acquire()
+            acquired = True
             yield
         finally:
-            self._lock.release()
+            if acquired:
+                self._lock.release()
+            self._admitted -= 1
 
 
 def _decode_base64(value: str, settings: Settings) -> bytes:

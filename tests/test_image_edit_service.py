@@ -35,7 +35,7 @@ from fastapi.testclient import TestClient  # noqa: E402
 from httpx import ASGITransport, AsyncClient  # noqa: E402
 
 from image_edit import weights as weights_mod  # noqa: E402
-from image_edit.app import create_app  # noqa: E402
+from image_edit.app import InferenceGate, _ServiceBusyError, create_app  # noqa: E402
 from image_edit.config import Settings  # noqa: E402
 from image_edit import engine as engine_mod  # noqa: E402
 from image_edit.engine import LamaEngine, _to_model_mask  # noqa: E402
@@ -141,6 +141,17 @@ def test_inpaint_rejects_undecodable_image(tmp_path):
     )
     assert resp.status_code == 400
     assert "error" in resp.json()
+
+
+def test_inpaint_rejects_invalid_base64(tmp_path):
+    client = _client(tmp_path)
+    _, mask = _image_and_mask()
+    resp = client.post(
+        "/v1/inpaint",
+        json={"image": "!!!", "mask": _b64(_png_bytes(Image.fromarray(mask)))},
+    )
+    assert resp.status_code == 400
+    assert "base64" in resp.json()["error"]
 
 
 def test_inpaint_rejects_undecodable_mask(tmp_path):
@@ -561,6 +572,70 @@ def test_inpaint_serialises_inference_and_health_stays_live(tmp_path):
     asyncio.run(scenario())
     assert session.calls == 2
     assert session.max_active == 1
+
+
+def test_gate_admission_counts_the_handoff_moment(tmp_path):
+    """Jay's handoff case on #4975: one running, one waiting; release
+    the first and, in the same loop step, send two more. Never more
+    than max_waiting may wait: exactly one of the two latecomers is
+    admitted (as the single waiter) and the other is refused."""
+    gate = InferenceGate(max_waiting=1)
+    outcomes = {}
+
+    async def hold(name, entered, release):
+        try:
+            async with gate.acquire():
+                outcomes[name] = "ran"
+                entered.set()
+                await release.wait()
+        except _ServiceBusyError:
+            outcomes[name] = "busy"
+
+    async def scenario():
+        first_entered, first_release = asyncio.Event(), asyncio.Event()
+        second_entered, second_release = asyncio.Event(), asyncio.Event()
+        late_entered, late_release = asyncio.Event(), asyncio.Event()
+        first = asyncio.create_task(hold("first", first_entered, first_release))
+        await first_entered.wait()
+        second = asyncio.create_task(hold("second", second_entered, second_release))
+        for _ in range(200):
+            if gate.waiting == 1:
+                break
+            await asyncio.sleep(0.01)
+        assert gate.waiting == 1
+        # Release the first and, in the same loop step (no await in
+        # between), send two more requests.
+        first_release.set()
+        third = asyncio.create_task(hold("third", late_entered, late_release))
+        fourth = asyncio.create_task(hold("fourth", late_entered, late_release))
+        await second_entered.wait()
+        assert gate.waiting <= 1
+        second_release.set()
+        await late_entered.wait()
+        assert gate.waiting == 0
+        late_release.set()
+        await asyncio.gather(first, second, third, fourth)
+
+    asyncio.run(scenario())
+    assert outcomes["first"] == "ran"
+    assert outcomes["second"] == "ran"
+    assert sorted([outcomes["third"], outcomes["fourth"]]) == ["busy", "ran"]
+
+
+@pytest.mark.parametrize(
+    "overrides",
+    [
+        {"threads": 0},
+        {"threads": -1},
+        {"max_upload_bytes": 0},
+        {"max_upload_bytes": -1},
+        {"max_dimension": 0},
+        {"max_dimension": -1},
+    ],
+)
+def test_settings_refuse_non_positive_limits(tmp_path, overrides):
+    with pytest.raises(ValueError):
+        _settings(tmp_path, **overrides)
 
 
 def test_weights_url_is_pinned_to_a_commit_id():

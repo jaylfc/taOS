@@ -76,6 +76,14 @@ class Settings:
             raise ValueError("TAOS_IMAGE_EDIT_PORT must be in the taOS range 30000-32767")
         if self.max_waiting < 0:
             raise ValueError("TAOS_IMAGE_EDIT_MAX_WAITING must be >= 0")
+        if self.threads < 1:
+            # 0 does not mean "no threads" to ONNX Runtime: it means
+            # every core, the opposite of what the operator asked for.
+            raise ValueError("TAOS_IMAGE_EDIT_THREADS must be >= 1")
+        if self.max_upload_bytes < 1:
+            raise ValueError("TAOS_IMAGE_EDIT_MAX_UPLOAD_MB must be >= 1")
+        if self.max_dimension < 1:
+            raise ValueError("TAOS_IMAGE_EDIT_MAX_DIMENSION must be >= 1")
 
     @property
     def request_body_limit(self) -> int:
