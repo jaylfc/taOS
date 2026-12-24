@@ -9,6 +9,7 @@
 
 #include "applaunch.h"
 #include "desktopitems.h"
+#include "mimeapps.h"
 
 namespace {
 QString uniqueIn(const QString &dir, const QString &base, const QString &suffix) {
@@ -147,6 +148,12 @@ bool FileOps::open(const DesktopItem &item, QString *error) {
         return taos::launchApp(g, {QStringLiteral("launch"), item.path}, error);
     }
     const QString target = item.kind == u"trash" ? QStringLiteral("trash:///") : item.path;
+    // Folders, Home and the Trash open in a file manager, never in whatever else claims inode/directory (a text editor).
+    if (item.kind == u"trash" || item.kind == u"home" || item.kind == u"folder") {
+        const QString fm = MimeApps::fileManager();
+        if (fm.isEmpty()) { if (error) *error = QObject::tr("No file manager is installed. Get one from the Store."); return false; }
+        return openWith(fm, {target}, error);
+    }
     if (!g.isEmpty()) return taos::launchApp(g, {QStringLiteral("open"), target}, error);
     return taos::launchApp(QStringLiteral("xdg-open"), {target}, error);
 }
