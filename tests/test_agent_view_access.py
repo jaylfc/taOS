@@ -187,6 +187,14 @@ async def test_missing_or_foreign_group_and_label_are_404(view_client):
             view_client.patch(
                 f"/api/agents/view/agents/{world['owner']}", json={"labels": [999999]}
             ),
+            # An id SQLite cannot hold is a missing one too, not a server error.
+            view_client.patch(f"/api/agents/view/groups/{2**63}", json={"name": "Missing"}),
+            view_client.delete(f"/api/agents/view/groups/{2**63}"),
+            view_client.patch(f"/api/agents/view/labels/{2**63}", json={"text": "missing"}),
+            view_client.delete(f"/api/agents/view/labels/{2**63}"),
+            view_client.patch(
+                f"/api/agents/view/agents/{world['owner']}", json={"labels": [2**63]}
+            ),
         ]
         for call in calls:
             r = await call

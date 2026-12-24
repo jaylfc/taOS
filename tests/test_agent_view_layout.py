@@ -314,3 +314,35 @@ async def test_two_layouts_at_one_revision_one_wins(view_client):
     codes = sorted(r.status_code for r in (r1, r2))
     assert codes == [200, 409], (r1.status_code, r1.text, r2.status_code, r2.text)
     assert (await _view(view_client))["revision"] == rev + 1
+
+
+@pytest.mark.asyncio
+async def test_the_view_and_its_revision_belong_together(view_client, monkeypatch):
+    """A read during a layout write shows all of it with its revision, or none of it."""
+    app = view_client._app
+    owner = view_client._test_admin_uid
+    first, _ = await _register_agent(app, display_name="First", handle="@first", user_id=owner)
+    second, _ = await _register_agent(app, display_name="Second", handle="@second", user_id=owner)
+    r = await _put(view_client, 0, [], [first, second])
+    assert r.status_code == 200, r.text
+    old = r.json()["revision"]
+
+    store = app.state.agent_view
+    written, go_on = asyncio.Event(), asyncio.Event()
+    bump = store._bump_locked
+
+    async def slow_bump(user_id):
+        written.set()  # the new places are written, the revision is not
+        await go_on.wait()
+        return await bump(user_id)
+
+    monkeypatch.setattr(store, "_bump_locked", slow_bump)
+    put = asyncio.create_task(_put(view_client, old, [], [second, first]))
+    await asyncio.wait_for(written.wait(), 10)
+    get = asyncio.create_task(view_client.get("/api/agents/view"))
+    await asyncio.wait({get}, timeout=1.5)
+    go_on.set()
+    assert (await put).status_code == 200
+    seen = (await get).json()
+    order = [a["agent_id"] for a in seen["agents"] if a["agent_id"] in (first, second)]
+    assert (seen["revision"], order) in [(old, [first, second]), (old + 1, [second, first])]

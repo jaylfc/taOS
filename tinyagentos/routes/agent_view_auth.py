@@ -69,10 +69,13 @@ def _clean_colour_or_400(value) -> str:
 
 
 async def _write(coro):
-    """Run a store write. ViewNotFound is 404, AgentViewError is 400."""
+    """Run a store write. ViewNotFound is 404, AgentViewError is 400.
+
+    An id too large for SQLite (OverflowError) cannot exist, so it is 404 too.
+    """
     try:
         return await coro
-    except ViewNotFound as exc:
+    except (ViewNotFound, OverflowError) as exc:
         raise HTTPException(status_code=404, detail="not found") from exc
     except AgentViewError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc

@@ -89,6 +89,21 @@ class AgentViewStore(AgentViewGroupsMixin, AgentViewLayoutMixin, BaseStore):
                 (user_id, agent_id, label_id),
             )
 
+    async def snapshot(self, user_id: str, agent_ids: list[str]) -> dict:
+        """Everything the view shows, with the revision it belongs to.
+
+        Waits for a running write: reads share its connection, so without the
+        lock they would see new rows beside the old revision.
+        """
+        async with self._tx_lock:
+            return {
+                "revision": await self.revision(user_id),
+                "rows": await self.all_rows(user_id),
+                "groups": await self.list_groups(user_id),
+                "labels": await self.list_labels(user_id),
+                "agent_labels": await self.agent_labels(user_id, agent_ids),
+            }
+
     async def all_rows(self, user_id: str) -> list[dict]:
         async with self._db.execute(
             "SELECT agent_id, shown_name, colour, group_id, position, hidden "

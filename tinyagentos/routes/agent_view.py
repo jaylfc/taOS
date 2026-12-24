@@ -87,11 +87,11 @@ async def get_agent_view(request: Request, user: CurrentUser = Depends(_person))
     user_id = await _owner(request, user)
     store = _get_store(request)
     by_id, visible = await _directory(request, user)
-    rows = {row["agent_id"]: row for row in await store.all_rows(user_id)}
-    groups = await store.list_groups(user_id)
+    view = await store.snapshot(user_id, sorted(visible))
+    rows = {row["agent_id"]: row for row in view["rows"]}
+    groups = view["groups"]
     groups.sort(key=lambda group: (group["position"], group["id"]))
-    labels = await store.list_labels(user_id)
-    labels_by_agent = await store.agent_labels(user_id, sorted(visible))
+    labels_by_agent = view["agent_labels"]
     group_ids = {group["id"] for group in groups}
 
     agents = []
@@ -118,10 +118,10 @@ async def get_agent_view(request: Request, user: CurrentUser = Depends(_person))
     loose.sort(key=_sort_key)
     ordered.extend(loose)
     return {
-        "revision": await store.revision(user_id),
+        "revision": view["revision"],
         "agents": ordered,
         "groups": groups,
-        "labels": labels,
+        "labels": view["labels"],
     }
 
 

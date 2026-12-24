@@ -80,6 +80,20 @@ class TestRules:
         assert r.status_code == 400, r.text
         assert await dump_view_db(store) == before
 
+    @pytest.mark.parametrize("mark", ["\x80", "\x9b", "\x9f"])
+    async def test_c1_control_characters_are_refused(self, view_client, mark):
+        world = await _owned_world(view_client)
+        store = view_client._app.state.agent_view
+        before = await dump_view_db(store)
+        text = f"a{mark}b"
+        r = await view_client.patch(f"/api/agents/view/agents/{world['owner']}", json={"shown_name": text})
+        assert r.status_code == 400, r.text
+        r = await view_client.post("/api/agents/view/groups", json={"name": text})
+        assert r.status_code == 400, r.text
+        r = await view_client.post("/api/agents/view/labels", json={"text": text})
+        assert r.status_code == 400, r.text
+        assert await dump_view_db(store) == before
+
     async def test_blank_shown_name_is_null_and_own_name_is_returned(self, view_client):
         world = await _owned_world(view_client)
         cid = world["owner"]
