@@ -22,7 +22,35 @@ status text with the project's file count.
 
 ## Actions
 
-Not in the native app yet.
+The following actions are available in the Files tab:
+
+- **New folder** (`Ctrl+Shift+N`): Creates a new folder in the current project's files.
+  - Validates the name: must not be empty, must not start with `/` or be `.` or `..`
+  - Checks the listing for the name first, because the route answers OK for a folder that already exists
+  - A refusal is shown in the controller's words if the name is invalid or already exists
+
+- **Delete** (`Delete`): Moves the selected item to the project's trash.
+  - Asks for confirmation first: "Move to trash?"
+  - There is no permanent delete within the UI - items are moved to the unified Trash
+  - Getting items back is handled by the Trash (tsk-6446tp)
+  - Say "Move to trash", not "Delete for good"
+
+- **Context menu** (right click, menu key, long press): Open, New folder, Copy path, Move to trash.
+  - The menu takes extra entries from a list property so that the download card adds its own
+  - On desktop: popup menu beside the selection
+  - On phone: bottom sheet
+
+- **Refresh** (`F5`): Reloads the current folder listing.
+
+GET /api/projects/{slug}/mkdir          Create a new folder in the project's files.
+DELETE /api/projects/{slug}/files/{path}  Move a file or directory to the project's trash.
+
+An agent token needs the `files_write` grant on the project (`files_read` to view files). A token bound to
+another project gets 404.
+
+On screen, by accessibility tree: the list "Files in ..." with one item per row ("name, folder, changed ..." or
+"name, file, size, changed ..."), the buttons "Go to <folder>", the headings "Sort by name / size / date" and the
+status text with the project's file count.
 
 ## Upload
 
