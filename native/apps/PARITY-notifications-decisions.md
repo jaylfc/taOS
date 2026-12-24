@@ -48,7 +48,7 @@ controller would not also hold, apart from unsent text and a short optimistic ov
 
 | Spec item | Status | Notes |
 |---|---|---|
-| Three tabs (Pending (N), Archive, Withdrawn) with real tab semantics | done | `TabBar`/`TabButton`, role PageTab; Archive and Withdrawn are fetched only while their tab is open |
+| Three tabs (Pending (N), Archive, Withdrawn) with real tab semantics | done | waiting is the list beside one question; Earlier decisions is one Segmented (Answered, Withdrawn). Withdrawn is fetched only while that page is open. `--tab=pending` leaves the earlier page |
 | Header, pending badge, "paused" tag | done | |
 | Access requests section (chip, framework, claim, quoted reason, scope chips, consent) | done | `GET /api/agents/auth-requests?status=pending` |
 | Scope requests section (chip, project, name and id, reason, one checkbox per scope, required deny reason, effective binding) | done | `GET /api/agents/scope-requests?status=pending`; legend "Scopes to grant", labels "Grant {scope}" |
@@ -66,6 +66,7 @@ controller would not also hold, apart from unsent text and a short optimistic ov
 | Typed-but-unsent text is the only local state; nothing cached across launches | done | |
 | Desktop master-detail layout | deferred | optional in the spec; single column used on every width |
 | Shell badge for the pending count | deferred | spec says "if one is added"; `LiveQuery` count is available to the shell |
+| Chosen question survives loading; earlier decisions one source | done | `ensureSelection` waits until access, scope and pending have loaded or failed, and never replaces an `answered:` key; Up and Down stay in a text field and in the list; the waiting header carries the count; 36 px beside the question, 20 on a phone, 8 px under the Segmented |
 
 ## Shared
 

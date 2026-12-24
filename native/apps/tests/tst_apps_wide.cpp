@@ -29,8 +29,7 @@ private Q_SLOTS:
     {
         QTest::addColumn<QString>("app");
         QTest::addColumn<QString>("name");
-        QTest::newRow("decisions tabs") << u"decisions"_s << u"tabBar"_s;
-        QTest::newRow("decisions pending") << u"decisions"_s << u"pendingColumn"_s;
+        QTest::newRow("decisions question") << u"decisions"_s << u"pendingColumn"_s;
         QTest::newRow("notifications list") << u"notifications"_s << u"notificationStack"_s;
         QTest::newRow("notifications footer") << u"notifications"_s << u"footerRow"_s;
         QTest::newRow("notifications filters") << u"notifications"_s << u"filterColumn"_s;
@@ -47,9 +46,21 @@ private Q_SLOTS:
         QVERIFY(waitFor([&] { return find() && find()->width() > 0; }));
         QTest::qWait(100);
         QQuickItem *part = find();
-        QVERIFY2(part->width() <= 720, qPrintable(QString::number(part->width())));
-        const qreal centre = part->mapToScene(QPointF(part->width() / 2, 0)).x();
-        QVERIFY2(qAbs(centre - 800) <= 1, qPrintable(QString::number(centre)));
+        if (name == u"pendingColumn"_s && app == u"decisions"_s) {
+            QVERIFY2(part->width() <= 660, qPrintable(QString::number(part->width())));
+            QQuickItem *side = findItem(win->contentItem(), [&](QQuickItem *i) { return i->objectName() == u"decisionSide"_s; });
+            QVERIFY(side);
+            const qreal sideRight = side->mapToScene(QPointF(side->width(), 0)).x();
+            const qreal rightAreaLeft = sideRight;
+            const qreal rightAreaWidth = 1600 - rightAreaLeft;
+            const qreal centre = part->mapToScene(QPointF(part->width() / 2, 0)).x();
+            const qreal expected = rightAreaLeft + rightAreaWidth / 2.0;
+            QVERIFY2(qAbs(centre - expected) <= 2, qPrintable(u"centre=%1 expected=%2"_s.arg(centre).arg(expected)));
+        } else {
+            QVERIFY2(part->width() <= 720, qPrintable(QString::number(part->width())));
+            const qreal centre = part->mapToScene(QPointF(part->width() / 2, 0)).x();
+            QVERIFY2(qAbs(centre - 800) <= 1, qPrintable(QString::number(centre)));
+        }
     }
 };
 
