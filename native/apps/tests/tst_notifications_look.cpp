@@ -590,14 +590,19 @@ private Q_SLOTS:
         QQuickItem *stack = byObjectName(m_win, u"notificationStack"_s);
         QVERIFY(list && stack);
         list->setProperty("contentY", qMax(0.0, stack->y() + row->y() - 24));
-        // The rows above finish laying out and slide this one. Wait until it has stopped.
+        // The rows above finish laying out and slide this one. The slide slows down towards
+        // its end, so two equal looks are not enough: it has stopped when it has stayed on
+        // the same spot for longer than the whole slide takes (Look.base).
         QPointF parked;
+        QElapsedTimer still;
+        still.start();
         QVERIFY(waitFor([&] {
             const QPointF now = title->mapToScene(QPointF(0, 0));
-            const bool held = qAbs(now.x() - parked.x()) < 0.05 && qAbs(now.y() - parked.y()) < 0.05 && now.y() > 40
-                && now.y() < m_win->height() - 40;
-            parked = now;
-            return held;
+            if (now != parked) {
+                parked = now;
+                still.restart();
+            }
+            return still.elapsed() > 500 && now.y() > 40 && now.y() < m_win->height() - 40;
         }));
         const QPointF before = title->mapToScene(QPointF(0, 0));
         const QPoint at = title->mapToScene(QPointF(qMin(8.0, title->width() / 2), title->height() / 2)).toPoint();
