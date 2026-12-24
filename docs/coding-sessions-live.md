@@ -73,9 +73,12 @@ Rules for a collector:
   with a slash or backslash, `.`, `..` or a leading `~` is refused.
 - `state` is `working`, `waiting`, `idle`, `paused` or `unknown`. `blocked` is
   read as `waiting`; anything else becomes `unknown`.
+- `answers` (optional): which model answered in the session, helpers included, the newest six:
+  `[{"model": "claude-opus-5-6", "at": "2026-12-22T10:04:12.345Z"}]`. Shown to devices as sparks by
+  `GET /api/device/v1/activity`, kept in memory only.
 - `activity`, `activity_since` (optional, only for a row that works): one word of the list
   below, never text of the session. Another word is dropped, the row stays. The answer to a
-  sync names the optional fields this controller takes (`"takes": ["activity"]`); a collector
+  sync names the optional fields this controller takes (`"takes": ["activity", "answers"]`); a collector
   sends them only then, because an older controller refuses a field it does not know.
 - `state_since` is UTC as ISO 8601 with a zone, or `null`. `0` is read as
   `null`. Any other number is refused: convert milliseconds first. A time in the
@@ -289,6 +292,8 @@ coding tool it sends the fields listed above and nothing else: no titles,
 commands, arguments, paths, session ids or questions. For `activity` it reads the end
 of the tool's own session file, also without `--session-text`. Only the word from the
 list and the time it began leave the machine, never text of the session.
+It also follows what is added to that
+file and to those of its helpers for the name of the model and the time of each answer.
 `--no-activity` switches this off; the file is then not read for it. With `--session-text` it
 also answers for pages of session text, as described above. Any state it does not know
 is sent as `unknown`. The project is empty when the tool works in a home

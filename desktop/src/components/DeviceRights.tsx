@@ -3,6 +3,7 @@
  * signed-in owner of the device can read or change them.
  */
 import { useCallback, useEffect, useRef, useState } from "react";
+import { ActivityAgents } from "@/components/ActivityAgents";
 import { Card, CardContent } from "@/components/ui/card";
 import { Switch } from "@/components/ui/switch";
 import { useDevicesChanged } from "@/lib/devices-changed";
@@ -16,6 +17,7 @@ const LABELS: Record<string, string> = {
   "sessions:read": "See your coding sessions",
   "sessions:content": "Read what is written in your coding sessions",
   "tasks:read": "See your tasks",
+  "activity:read": "See which AI models your agents use",
 };
 
 /** What a person should know before switching a right on. */
@@ -137,13 +139,14 @@ export function DeviceRights({ deviceId }: { deviceId: string }) {
           </li>
         ))}
       </ul>
+      <ActivityAgents />
       </CardContent>
     </Card>
   );
 }
 
 /** Rights a person may add while approving a pairing request. */
-const ASKABLE = ["sessions:read", "sessions:content", "tasks:read"];
+const ASKABLE = ["sessions:read", "sessions:content", "tasks:read", "activity:read"];
 
 export function PairingRights({
   chosen,

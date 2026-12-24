@@ -13,6 +13,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict, field_validator
 
+from tinyagentos.activity.answers import record_answers
 from tinyagentos.coding_live import wire
 from tinyagentos.coding_live.containers import remember_off, still_stands, with_containers
 from tinyagentos.coding_live.limits import sync_limited
@@ -146,7 +147,9 @@ async def collector_sync(request: Request):
         body = await _capped_body(request)
         if body is None:
             raise SyncRefused(413, "payload_too_large", limit_bytes=wire.MAX_BODY_BYTES)
-        held = await store.apply(who["collector_id"], wire.parse(body))
+        message = wire.parse(body)
+        held = await store.apply(who["collector_id"], message)
+        await record_answers(request.app.state, who, message)
     except wire.TooManySessions:
         refusal = SyncRefused(413, "too_many_sessions", limit=wire.MAX_SESSIONS)
     except wire.InvalidMessage as exc:
@@ -154,7 +157,7 @@ async def collector_sync(request: Request):
     except SyncRefused as exc:
         refusal = exc
     else:
-        return {"ok": True, "sessions": held, "takes": ["activity"]}
+        return {"ok": True, "sessions": held, "takes": ["activity", "answers"]}
     if refusal.status in (413, 422):
         await store.mark_refused(who["collector_id"], who["syncs"])
     return JSONResponse(refusal.body, status_code=refusal.status)

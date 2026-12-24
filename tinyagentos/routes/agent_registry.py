@@ -33,6 +33,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict, field_validator
 
+from tinyagentos.activity.view import forget
 from tinyagentos.agent_registry_store import (
     CONTROLLER_ORIGIN,
     TOKEN_STORAGE_GUIDANCE,
@@ -997,6 +998,7 @@ async def revoke_registry_entry(
         revoked = await store.revoke(canonical_id)
     except (ValueError, KeyError) as exc:
         return JSONResponse({"error": str(exc)}, status_code=409)
+    forget(request.app.state, record["user_id"])
     
     await _audit_governance(
         request,
@@ -1034,6 +1036,7 @@ async def _transition(
         updated = await store.set_status(canonical_id, new_status, actor=user.user_id)
     except (ValueError, KeyError) as exc:
         return JSONResponse({"error": str(exc)}, status_code=409)
+    forget(request.app.state, record["user_id"])
 
     await _audit_governance(
         request,
