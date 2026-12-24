@@ -42,7 +42,11 @@ export function TaosAgentDetailPanel({
 
   // Model picker
   const [models, setModels] = useState<AgentModel[]>([]);
-  const [modelsLoaded, setModelsLoaded] = useState(false);
+  // Two different questions about the model list. "Settled": the latest load
+  // is over, whatever came of it (the picker's "Loading models..." text).
+  // "Complete": every source answered (the retry and the saved-model badges).
+  const [modelsSettled, setModelsSettled] = useState(false);
+  const [modelsComplete, setModelsComplete] = useState(false);
   const [pickerOpen, setPickerOpen] = useState(false);
   const [modelErr, setModelErr] = useState<string | null>(null);
 
@@ -85,8 +89,9 @@ export function TaosAgentDetailPanel({
     // Retry when a previous attempt left the catalog empty (e.g. the
     // mount-time prefetch raced a transient endpoint failure): latching
     // an empty catalog would strand the picker until the panel reopens.
-    if (modelsLoaded && models.length > 0) return;
+    if (modelsComplete && models.length > 0) return;
     const request = ++modelsRequestRef.current;
+    setModelsSettled(false);
     try {
       // Use the same unified loader as the agent deploy picker so the taOS
       // agent chooser lists exactly the same models (controller-catalog,
@@ -100,11 +105,19 @@ export function TaosAgentDetailPanel({
       // NOT complete: latching it would strand that source's models until
       // the panel reopens. Leave the flag unset so the next picker open
       // retries.
-      setModelsLoaded(failedSources.length === 0);
+      setModelsComplete(failedSources.length === 0);
     } catch {
       if (request !== modelsRequestRef.current) return; // stale completion
-      setModelsLoaded(false); /* leave whatever models we already have */
+      setModelsComplete(false); /* leave whatever models we already have */
     }
+    setModelsSettled(true);
+  }
+
+  // A saved id that exists on two machines looks unique while one of them is
+  // missing from the list, so no host is named until the list is complete.
+  function savedModelBadge(modelId: string | null) {
+    const h = modelsComplete && modelId ? uniqueModelHost(models, modelId) : null;
+    return h ? <HostBadge host={h.host} hostKind={h.hostKind} /> : null;
   }
 
   async function changeModel(modelId: string) {
@@ -234,10 +247,7 @@ export function TaosAgentDetailPanel({
                 <div className="flex items-center gap-2 flex-wrap">
                   <span className="opacity-60 text-sm">Model</span>
                   <code className="text-sm">{currentModel || "(not set)"}</code>
-                  {(() => {
-                    const h = currentModel ? uniqueModelHost(models, currentModel) : null;
-                    return h ? <HostBadge host={h.host} hostKind={h.hostKind} /> : null;
-                  })()}
+                  {savedModelBadge(currentModel)}
                   <button
                     onClick={async () => { setPickerOpen(true); await ensureModelsLoaded(); }}
                     aria-label="Change taOS Agent model"
@@ -273,10 +283,7 @@ export function TaosAgentDetailPanel({
                             className="flex items-center gap-1.5 bg-white/10 rounded px-2 py-0.5 text-xs"
                           >
                             <code>{m}</code>
-                            {(() => {
-                              const ph = uniqueModelHost(models, m);
-                              return ph ? <HostBadge host={ph.host} hostKind={ph.hostKind} /> : null;
-                            })()}
+                            {savedModelBadge(m)}
                             {isCurrent && (
                               <span
                                 className="bg-blue-600/50 text-blue-200 px-1.5 py-0.5 rounded text-[10px] leading-none"
@@ -392,7 +399,7 @@ export function TaosAgentDetailPanel({
         open={pickerOpen}
         onClose={() => setPickerOpen(false)}
         models={models}
-        modelsLoaded={modelsLoaded}
+        modelsLoaded={modelsSettled}
         onSelect={(modelId) => changeModel(modelId)}
         title="Change model"
       />
@@ -400,7 +407,7 @@ export function TaosAgentDetailPanel({
         open={addPickerOpen}
         onClose={() => setAddPickerOpen(false)}
         models={models}
-        modelsLoaded={modelsLoaded}
+        modelsLoaded={modelsSettled}
         onSelect={(modelId) => addToPermitted(modelId)}
         title="Add permitted model"
       />

@@ -34,6 +34,22 @@ describe("resolveRuntimeHostName (#760)", () => {
     expect(resolveRuntimeHostName("[fd00::20]", expanded)).toBe("v6-box");
   });
 
+  it("gives no name when two targets share the host, rather than the wrong one", () => {
+    const shared: InstallTarget[] = [
+      { name: "worker-a", label: "worker-a", type: "remote", addr: "https://gateway:8443" },
+      { name: "worker-b", label: "worker-b", type: "remote", addr: "https://gateway:9443" },
+    ];
+    expect(resolveRuntimeHostName("gateway", shared)).toBeNull();
+  });
+
+  it("still gives the name when the same machine is listed twice", () => {
+    const twice: InstallTarget[] = [
+      { name: "gpu-box", label: "gpu-box", type: "remote", addr: "https://gateway:8443" },
+      { name: "gpu-box", label: "gpu-box", type: "remote", addr: "https://gateway:9443" },
+    ];
+    expect(resolveRuntimeHostName("gateway", twice)).toBe("gpu-box");
+  });
+
   it("treats the expanded loopback as the controller (no badge)", () => {
     expect(resolveRuntimeHostName("0:0:0:0:0:0:0:1", targets)).toBeNull();
     expect(resolveRuntimeHostName("::1", targets)).toBeNull();

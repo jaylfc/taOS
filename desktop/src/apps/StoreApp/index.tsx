@@ -921,7 +921,11 @@ export function StoreApp({ windowId: _windowId }: { windowId: string }) {
   const userId = typeof window !== "undefined" ? window.localStorage.getItem("taos.user.id") || "anon" : "anon";
   const profileId = typeof window !== "undefined" ? window.localStorage.getItem("taos.profile.id") || "default" : "default";
 
+  // The install targets name the machines in runtime_host, so both are
+  // fetched together: a targets request that failed is made up for by the
+  // next install or uninstall.
   const refreshInstalled = useCallback(() => {
+    fetch("/api/cluster/install-targets", { headers: { Accept: "application/json" } }).then((r) => r.ok ? r.json() : null).then((data) => { if (Array.isArray(data)) setInstallTargets(data); }).catch(() => {});
     fetch("/api/store/installed-v2", { headers: { Accept: "application/json" } })
       .then((r) => r.ok ? r.json() : null)
       .then((data) => {
@@ -1022,7 +1026,6 @@ export function StoreApp({ windowId: _windowId }: { windowId: string }) {
   useEffect(() => {
     fetchLatestFrameworks().then(setLatest).catch(() => {});
     fetch("/api/agents").then((r) => r.ok ? r.json() : []).then((j) => setAgentList(Array.isArray(j) ? j : (j?.agents ?? []))).catch(() => {});
-    fetch("/api/cluster/install-targets", { headers: { Accept: "application/json" } }).then((r) => r.ok ? r.json() : null).then((data) => { if (Array.isArray(data)) setInstallTargets(data); }).catch(() => {});
     fetch("/api/apps/optional/catalog", { headers: { Accept: "application/json" } }).then((r) => r.ok ? r.json() : null).then((data) => { if (Array.isArray(data?.apps)) setOptionalCatalog(data.apps); }).catch(() => {});
     refreshInstalled();
   }, [refreshInstalled]);

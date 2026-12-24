@@ -13,10 +13,12 @@ const catalog = vi.hoisted(() => ({
   models: [
     { id: "worker-model", name: "Worker Model", host: "gpu-box", hostKind: "worker" as const },
   ] as { id: string; name: string; host: string; hostKind: "controller" | "worker" | "cloud" }[],
+  failedSources: [] as string[],
 }));
 
 vi.mock("@/lib/models", () => ({
   loadAgentModels: vi.fn(async () => catalog.models),
+  loadAgentModelsWithStatus: vi.fn(async () => ({ models: catalog.models, failedSources: catalog.failedSources })),
 }));
 
 vi.mock("./ModelPickerFlow", () => ({ ModelPickerFlow: () => null }));
@@ -24,6 +26,7 @@ vi.mock("./ModelPickerFlow", () => ({ ModelPickerFlow: () => null }));
 const mockFetch = vi.fn();
 
 beforeEach(() => {
+  catalog.failedSources = [];
   catalog.models = [
     { id: "worker-model", name: "Worker Model", host: "gpu-box", hostKind: "worker" },
   ];
@@ -62,6 +65,15 @@ describe("TaosAssistantSettings saved-state host badge (#760)", () => {
     // Wait for the model name itself to render (catalog applied), then
     // assert neither host was badged.
     expect(await screen.findAllByText("worker-model")).toBeTruthy();
+    expect(screen.queryByRole("img", { name: /hosted on/i })).toBeNull();
+  });
+
+  it("shows no badge while a source is missing from the catalog", async () => {
+    // The controller did not answer, so an id it also has looks unique.
+    catalog.failedSources = ["controller"];
+    render(<TaosAssistantSettings open={true} onClose={vi.fn()} />);
+    expect(await screen.findAllByText("worker-model")).toBeTruthy();
+    await new Promise((r) => setTimeout(r, 0));
     expect(screen.queryByRole("img", { name: /hosted on/i })).toBeNull();
   });
 });

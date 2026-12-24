@@ -238,20 +238,27 @@ export async function fetchClusterWorkers(): Promise<ClusterWorker[]> {
   return (await fetchClusterWorkersDetailed()).workers;
 }
 
-/** Fetch /api/providers and return the raw array. */
-export async function fetchCloudProviders(): Promise<CloudProvider[]> {
+/** Fetch /api/providers, reporting failure separately from an honestly
+ *  empty list, for the same reason as fetchClusterWorkersDetailed. */
+async function fetchCloudProvidersDetailed(): Promise<{ providers: CloudProvider[]; failed: boolean }> {
   try {
     const res = await fetch("/api/providers", {
       headers: { Accept: "application/json" },
     });
-    if (!res.ok) return [];
+    if (!res.ok) return { providers: [], failed: true };
     const ct = res.headers.get("content-type") ?? "";
-    if (!ct.includes("application/json")) return [];
+    if (!ct.includes("application/json")) return { providers: [], failed: true };
     const data = await res.json();
-    return Array.isArray(data) ? (data as CloudProvider[]) : [];
+    if (Array.isArray(data)) return { providers: data as CloudProvider[], failed: false };
+    return { providers: [], failed: true };
   } catch {
-    return [];
+    return { providers: [], failed: true };
   }
+}
+
+/** Fetch /api/providers and return the raw array. Returns [] on any failure. */
+export async function fetchCloudProviders(): Promise<CloudProvider[]> {
+  return (await fetchCloudProvidersDetailed()).providers;
 }
 
 /**
@@ -309,9 +316,9 @@ export async function loadAgentModelsWithStatus(): Promise<LoadAgentModelsResult
 
   // 3) Cloud-provider models: LiteLLM /v1/models keyed back to a provider.
   try {
-    const [modelsRes, providers] = await Promise.all([
+    const [modelsRes, { providers, failed: providersFailed }] = await Promise.all([
       fetch("/api/providers/models?refresh=true", { headers: { Accept: "application/json" } }),
-      fetchCloudProviders(),
+      fetchCloudProvidersDetailed(),
     ]);
     const providerByModelId = new Map<string, { name: string; kind: ModelHostKind }>();
     for (const p of providers) {
@@ -325,8 +332,8 @@ export async function loadAgentModelsWithStatus(): Promise<LoadAgentModelsResult
       }
     }
     const mct = modelsRes.headers.get("content-type") ?? "";
-    if (!modelsRes.ok || !mct.includes("application/json")) failedSources.push("cloud");
-    if (modelsRes.ok && mct.includes("application/json")) {
+    const modelsOk = modelsRes.ok && mct.includes("application/json");
+    if (modelsOk) {
       const body = await modelsRes.json();
       const data: { id?: string }[] = Array.isArray(body?.data) ? body.data : [];
       for (const entry of data) {
@@ -344,6 +351,9 @@ export async function loadAgentModelsWithStatus(): Promise<LoadAgentModelsResult
         });
       }
     }
+    // Without the provider map every cloud model above was dropped, so a
+    // failed /api/providers counts as much as a failed model list.
+    if (providersFailed || !modelsOk) failedSources.push("cloud");
   } catch { failedSources.push("cloud"); /* leave cloud models empty */ }
 
   // Dedupe on (hostKind, host, id); first writer wins (controller over worker).

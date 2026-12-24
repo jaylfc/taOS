@@ -66,8 +66,10 @@ export function normalizeHostAddress(raw: string): string {
 }
 
 /** The display name of the install target whose address matches the
- *  recorded runtime host, or null for the controller itself and for an
- *  address that matches no target. */
+ *  recorded runtime host. Null for the controller itself, for an address
+ *  that matches no target, and for one that matches targets with different
+ *  names (two workers behind one gateway): the port is not recorded, so
+ *  naming either could name the wrong machine. */
 export function resolveRuntimeHostName(
   runtimeHost: string | null,
   installTargets: readonly InstallTarget[],
@@ -75,9 +77,13 @@ export function resolveRuntimeHostName(
   if (!runtimeHost) return null;
   const h = normalizeHostAddress(runtimeHost);
   if (h === "127.0.0.1" || h === "localhost" || h === "::1") return null;
-  const match = installTargets.find((t) => {
-    if (t.type !== "remote" || !t.addr) return false;
-    try { return normalizeHostAddress(new URL(t.addr).hostname) === h; } catch { return false; }
-  });
-  return match ? (match.friendly_name ?? match.name) : null;
+  const names = new Set<string>();
+  for (const t of installTargets) {
+    if (t.type !== "remote" || !t.addr) continue;
+    try {
+      if (normalizeHostAddress(new URL(t.addr).hostname) === h) names.add(t.friendly_name ?? t.name);
+    } catch { /* not a usable address */ }
+  }
+  const [name] = names;
+  return names.size === 1 && name ? name : null;
 }

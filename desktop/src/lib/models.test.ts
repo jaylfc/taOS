@@ -211,6 +211,28 @@ describe("loadAgentModelsWithStatus (#760 review follow-up)", () => {
     expect(plain.find((m) => m.id === "gemma-4-e2b-gguf")).toBeDefined();
   });
 
+  it.each([
+    ["an error status", () => Promise.resolve({ ok: false, status: 500, headers: { get: () => "application/json" }, json: async () => ({}) })],
+    ["no answer at all", () => Promise.reject(new Error("offline"))],
+    ["something other than a list", () => Promise.resolve({ ok: true, headers: { get: () => "application/json" }, json: async () => ({ error: "x" }) })],
+  ])("reports the cloud source as failed once when /api/providers gives %s", async (_name, providers) => {
+    global.fetch = vi.fn().mockImplementation((url: string) => {
+      const json = (body: unknown) => Promise.resolve({
+        ok: true, headers: { get: () => "application/json" }, json: async () => body,
+      });
+      if (url === "/api/models") return json({ models: [{ id: "local-one", name: "Local", has_downloaded_variant: true }] });
+      if (url === "/api/cluster/workers") return json([]);
+      if (url === "/api/providers") return providers();
+      if (url.startsWith("/api/providers/models")) return json({ data: [{ id: "cloud-one" }] });
+      return json({});
+    });
+    const result = await loadAgentModelsWithStatus();
+    expect(result.failedSources).toEqual(["cloud"]);
+    expect(result.models.map((m) => m.id)).toEqual(["local-one"]);
+    // Its other callers still just get an empty list.
+    expect(await fetchCloudProviders()).toEqual([]);
+  });
+
   it("reports no failed sources when every source answers", async () => {
     global.fetch = vi.fn().mockImplementation((url: string) => {
       const json = (body: unknown) => Promise.resolve({
