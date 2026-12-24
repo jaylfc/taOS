@@ -45,6 +45,16 @@ from tinyagentos.routes.agent_view_auth import (  # noqa: E402
 # ---------------------------------------------------------------------------
 
 
+class LayoutGroup(BaseModel):
+    id: int
+    agents: list[str]
+
+
+class LayoutEntry(BaseModel):
+    group_id: int
+    position: int
+
+
 class AgentPatch(BaseModel):
     shown_name: str | None = None
     colour: str | None = None
@@ -54,7 +64,7 @@ class AgentPatch(BaseModel):
 
 class LayoutIn(BaseModel):
     revision: int
-    groups: list[dict] = Field(default_factory=list)
+    groups: list[LayoutGroup] = Field(default_factory=list)
     ungrouped: list[str] = Field(default_factory=list)
 
 
@@ -124,9 +134,27 @@ async def get_agent_view(
                 "hidden": (row or {}).get("hidden", False),
             }
         )
+
+    # Sort agents by group position then position within group,
+    # with ungrouped agents ("Not grouped") at the end.
+    grouped: dict[int, list[dict]] = {}
+    ungrouped: list[dict] = []
+    for a in agents:
+        gid = a["group_id"]
+        if gid is not None:
+            grouped.setdefault(gid, []).append(a)
+        else:
+            ungrouped.append(a)
+    sorted_agents: list[dict] = []
+    for gid in sorted(grouped.keys()):
+        # Sort within group by position
+        grouped[gid].sort(key=lambda a: a["position"])
+        sorted_agents.extend(grouped[gid])
+    sorted_agents.extend(ungrouped)
+
     return {
         "revision": await store.revision(user_id),
-        "agents": agents,
+        "agents": sorted_agents,
         "groups": groups,
         "labels": labels,
     }
@@ -148,6 +176,9 @@ async def patch_agent(
     user_id = await _owner(request, user)
     await _require_visible(request, user, agent_id)
     store = _get_store(request)
+    # _directory already fetched the visibility info; reuse it rather than
+    # looking up the directory a second time.
+    by_id, visible = await _directory(request, user)
     fields: dict = {}
     try:
         if body.shown_name is not None:
@@ -161,6 +192,12 @@ async def patch_agent(
             fields["hidden"] = 1 if body.hidden else 0
     except AgentViewError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    # If nothing changed, return the current view without bumping revision
+    # or publishing an event (the NIT: "Return the view without bumping when
+    # nothing changes").
+    if not fields and body.labels is None:
+        return await get_agent_view(request, user)
 
     revision = await _write(store.patch_agent(user_id, agent_id, fields, body.labels))
     await _publish_changed(request, user_id, revision)
@@ -187,8 +224,8 @@ async def put_layout(
     """
     user_id = await _owner(request, user)
     store = _get_store(request)
-    visible = await _visible_agent_ids(request, user)
 
+    # Check revision FIRST - if stale, return 409 regardless of layout validity
     if body.revision != await store.revision(user_id):
         current = await get_agent_view(request, user)
         return JSONResponse(
@@ -196,55 +233,45 @@ async def put_layout(
             status_code=409,
         )
 
-    # Collect the requested placement.
-    group_agents: dict[int, list[str]] = {}
-    ordered: list[str] = []
-    group_ids = {g["id"] for g in await store.list_groups(user_id)}
-    for group in body.groups:
-        gid = int(group["id"])
-        members = group.get("agents", [])
-        if len(set(members)) != len(members):
-            raise HTTPException(status_code=400, detail="duplicate agent in a group")
-        if gid not in group_ids:
+    # --- Validate layout body using the typed LayoutGroup model ---
+    # store.list_groups() returns dicts; extract the id for comparison
+    existing_group_ids = {g["id"] for g in await store.list_groups(user_id)}
+    group_ids_in_body = set()
+    for g in body.groups:
+        if g.id in group_ids_in_body:
+            raise HTTPException(status_code=400, detail="duplicate group id in layout")
+        group_ids_in_body.add(g.id)
+        if g.id not in existing_group_ids:
             raise HTTPException(status_code=404, detail="group not found")
-        group_agents[gid] = members
-        ordered.extend(members)
+
+    # --- Build the ordered list from the layout ---
+    group_agents: dict[int, list[str]] = {}
+    # Preserve the order of groups as given in the body
+    group_order: list[int] = []
+    for g in body.groups:
+        group_agents[g.id] = g.agents
+        group_order.append(g.id)
+        # Validate no duplicate agent in a single group
+        if len(set(g.agents)) != len(g.agents):
+            raise HTTPException(status_code=400, detail="duplicate agent in a group")
+
+    ordered: list[str] = []
+    for gid in group_order:
+        ordered.extend(group_agents[gid])
     for agent_id in body.ungrouped:
         ordered.append(agent_id)
 
+    # --- Validate no agent named more than once across all groups/ungrouped ---
     if len(set(ordered)) != len(ordered):
         raise HTTPException(status_code=400, detail="agent named more than once")
+
+    visible = await _visible_agent_ids(request, user)
     for agent_id in ordered:
         if agent_id not in visible:
             raise HTTPException(status_code=400, detail="unknown agent")
 
-    async def apply():
-        # Named agents are placed now; every other agent keeps its current
-        # group (an id not named in the call keeps its place).
-        current_rows = {r["agent_id"]: r for r in await store.all_rows(user_id)}
-        keep = {
-            aid: r["group_id"] for aid, r in current_rows.items() if aid not in ordered and r["group_id"] is not None
-        }
-        await store._db.execute(
-            "UPDATE agent_view SET group_id = NULL WHERE user_id = ?",
-            (user_id,),
-        )
-        for gid, members in group_agents.items():
-            for aid in members:
-                await store._db.execute(
-                    "INSERT INTO agent_view (user_id, agent_id, group_id, updated_at) "
-                    "VALUES (?, ?, ?, ?) "
-                    "ON CONFLICT(user_id, agent_id) DO UPDATE SET "
-                    "group_id = excluded.group_id, updated_at = excluded.updated_at",
-                    (user_id, aid, gid, int(time.time())),
-                )
-        for aid, gid in keep.items():
-            await store._db.execute(
-                "UPDATE agent_view SET group_id = ? WHERE user_id = ? AND agent_id = ?",
-                (gid, user_id, aid),
-            )
-
-    revision = await store._immediate_write(apply, what="agent_view layout")
+    # --- Apply the layout in one transaction (revision already checked) ---
+    revision = await store.apply_layout(user_id, ordered, group_agents, visible)
     await _publish_changed(request, user_id, revision)
     return await get_agent_view(request, user)
 
@@ -295,10 +322,7 @@ async def patch_group(
         fields["collapsed"] = 1 if body.collapsed else 0
     if not fields:
         raise HTTPException(status_code=400, detail="no fields to update")
-    ok = await _write(store.update_group(user_id, group_id, **fields))
-    if not ok:
-        raise HTTPException(status_code=404, detail="not found")
-    revision = await store._bump_revision(user_id)
+    revision = await store.patch_group(user_id, group_id, **fields)
     await _publish_changed(request, user_id, revision)
     return await get_agent_view(request, user)
 
@@ -312,10 +336,7 @@ async def delete_group(
     """Delete a group; its agents keep their order and lose the group."""
     user_id = await _owner(request, user)
     store = _get_store(request)
-    ok = await _write(store.delete_group(user_id, group_id))
-    if not ok:
-        raise HTTPException(status_code=404, detail="not found")
-    revision = await store._bump_revision(user_id)
+    revision = await store.delete_group(user_id, group_id)
     await _publish_changed(request, user_id, revision)
     return await get_agent_view(request, user)
 
@@ -363,10 +384,7 @@ async def patch_label(
         fields["colour"] = _clean_colour_or_400(body.colour)
     if not fields:
         raise HTTPException(status_code=400, detail="no fields to update")
-    ok = await _write(store.update_label(user_id, label_id, **fields))
-    if not ok:
-        raise HTTPException(status_code=404, detail="not found")
-    revision = await store._bump_revision(user_id)
+    revision = await store.patch_label(user_id, label_id, **fields)
     await _publish_changed(request, user_id, revision)
     return await get_agent_view(request, user)
 
@@ -381,10 +399,7 @@ async def delete_label(
     transaction."""
     user_id = await _owner(request, user)
     store = _get_store(request)
-    ok = await _write(store.delete_label(user_id, label_id))
-    if not ok:
-        raise HTTPException(status_code=404, detail="not found")
-    revision = await store._bump_revision(user_id)
+    revision = await store.delete_label(user_id, label_id)
     await _publish_changed(request, user_id, revision)
     return await get_agent_view(request, user)
 

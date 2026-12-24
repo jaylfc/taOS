@@ -296,7 +296,7 @@ handle), `colour`, up to 5 labels (of 50 per person) per agent, group membership
 order and hidden. It never writes `agent_registry.db`, config, grants, projects
 or `relationships.db` (its `agent_groups` is a system group with permissions and
 is not used). Grouping, ordering and labels are display only: they create no
-work group, team or permission. Only a signed-in person may call it; a registry
+permission. Only a signed-in person may call it; a registry
 agent token, a device token and a per-agent local token are all `403`, and every
 query filters by the caller's `user_id`. The set of agents a person may touch is
 the directory's own visibility rule (`get_agent_directory` in

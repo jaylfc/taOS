@@ -184,14 +184,18 @@ class AgentViewStore(BaseStore):
                 for r in await cur.fetchall()
             ]
 
-    async def update_group(self, user_id: str, group_id: int, **fields) -> bool:
+    async def patch_group(self, user_id: str, group_id: int, **fields) -> int:
+        """Rename, recolour or collapse a group. A group of another person is 404.
+
+        Combined write + revision bump in one transaction."""
         allowed = {"name", "colour", "collapsed"}
         unknown = set(fields) - allowed
         if unknown:
             raise AgentViewError(f"unknown field(s): {sorted(unknown)}")
         fields = {k: v for k, v in fields.items() if k in allowed}
         if not fields:
-            return False
+            # No fields to update: return current revision without change
+            return await self.revision(user_id)
 
         async def work():
             assignments = ", ".join(f"{k} = ?" for k in fields)
@@ -200,25 +204,27 @@ class AgentViewStore(BaseStore):
                 f"UPDATE agent_view_group SET {assignments}, updated_at = ? WHERE id = ? AND user_id = ?",
                 [*values, int(time.time()), group_id, user_id],
             )
-            return cur.rowcount > 0
+            return await self._bump_locked(user_id)
 
-        return await self._immediate_write(work, what="agent_view group update")
+        return await self._immediate_write(work, what="agent_view group patch")
+    async def delete_group(self, user_id: str, group_id: int) -> int:
+        """Delete a group; its agents keep their position and lose the group.
 
-    async def delete_group(self, user_id: str, group_id: int) -> bool:
-        """Delete a group; its agents keep their position and lose the group."""
-
+        Combined deletion + revision bump in one transaction. Returns the new revision."""
         async def work():
+            # Delete the group
             cur = await self._db.execute(
                 "DELETE FROM agent_view_group WHERE id = ? AND user_id = ?",
                 (group_id, user_id),
             )
             if cur.rowcount == 0:
-                return False
+                return await self.revision(user_id)  # group not found, return current rev
+            # Reset agents' group_id to NULL in the same transaction
             await self._db.execute(
                 "UPDATE agent_view SET group_id = NULL WHERE user_id = ? AND group_id = ?",
                 (user_id, group_id),
             )
-            return True
+            return await self._bump_locked(user_id)
 
         return await self._immediate_write(work, what="agent_view group delete")
 
@@ -269,24 +275,46 @@ class AgentViewStore(BaseStore):
 
         return await self._immediate_write(work, what="agent_view label update")
 
-    async def delete_label(self, user_id: str, label_id: int) -> bool:
-        """Delete a label and every agent link to it, in one transaction."""
+    async def patch_label(self, user_id: str, label_id: int, **fields) -> int:
+        """Rename or recolour a label. A label of another person is 404.
 
+        Combined update + revision bump in one transaction. Returns the new revision."""
+        allowed = {"text", "colour"}
+        unknown = set(fields) - allowed
+        if unknown:
+            raise AgentViewError(f"unknown field(s): {sorted(unknown)}")
+        fields = {k: v for k, v in fields.items() if k in allowed}
+        if not fields:
+            return await self.revision(user_id)
+
+        async def work():
+            assignments = ", ".join(f"{k} = ?" for k in fields)
+            values = list(fields.values())
+            cur = await self._db.execute(
+                f"UPDATE agent_view_label SET {assignments} WHERE id = ? AND user_id = ?",
+                [*values, label_id, user_id],
+            )
+            return await self._bump_locked(user_id)
+
+        return await self._immediate_write(work, what="agent_view label patch")
+    async def delete_label(self, user_id: str, label_id: int) -> int:
+        """Delete a label and every agent link to it, in one transaction.
+
+        Combined deletion + revision bump in one transaction. Returns the new revision."""
         async def work():
             cur = await self._db.execute(
                 "DELETE FROM agent_view_label WHERE id = ? AND user_id = ?",
                 (label_id, user_id),
             )
             if cur.rowcount == 0:
-                return False
+                return await self.revision(user_id)
             await self._db.execute(
                 "DELETE FROM agent_view_agent_label WHERE user_id = ? AND label_id = ?",
                 (user_id, label_id),
             )
-            return True
+            return await self._bump_locked(user_id)
 
         return await self._immediate_write(work, what="agent_view label delete")
-
     # -- reads ------------------------------------------------------------
 
     async def all_rows(self, user_id: str) -> list[dict]:
@@ -319,3 +347,60 @@ class AgentViewStore(BaseStore):
             for agent_id, label_id in await cur.fetchall():
                 result.setdefault(agent_id, []).append(label_id)
         return result
+
+    # -- layout -----------------------------------------------------------
+
+    async def apply_layout(self, user_id: str, ordered: list[str], group_agents: dict[int, list[str]], visible: set[str]) -> int:
+        """Apply a layout in one transaction: set group_id and position for named
+        agents; unnamed agents keep their current group_id and position. Returns
+        the new revision."""
+
+        async def work():
+            # Build position map: agent_id -> position (index in ordered list)
+            position_map: dict[str, int] = {aid: idx for idx, aid in enumerate(ordered)}
+
+            # Build agent_id -> group_id mapping from the layout
+            agent_group_map: dict[str, int] = {}
+            for gid, members in group_agents.items():
+                for aid in members:
+                    agent_group_map[aid] = gid
+
+            # Get current rows for this user
+            current_rows: dict[str, dict] = {}
+            async with self._db.execute(
+                "SELECT agent_id, group_id, position FROM agent_view WHERE user_id = ?",
+                (user_id,),
+            ) as cur:
+                async for row in cur:
+                    current_rows[row[0]] = {"group_id": row[1], "position": row[2]}
+
+            # Update or insert named agents
+            for aid in ordered:
+                new_group = agent_group_map.get(aid)
+                new_pos = position_map.get(aid)
+                row = current_rows.get(aid)
+                if row is None:
+                    # Insert new agent row
+                    await self._db.execute(
+                        "INSERT INTO agent_view (user_id, agent_id, group_id, position, updated_at) "
+                        "VALUES (?, ?, ?, ?, ?) "
+                        "ON CONFLICT(user_id, agent_id) DO UPDATE SET "
+                        "group_id = excluded.group_id, position = excluded.position, updated_at = excluded.updated_at",
+                        (user_id, aid, new_group, new_pos, int(time.time())),
+                    )
+                else:
+                    # Update existing agent
+                    await self._db.execute(
+                        "UPDATE agent_view SET group_id = ?, position = ? WHERE user_id = ? AND agent_id = ?",
+                        (new_group if new_group is not None else row["group_id"],
+                         new_pos if new_pos is not None else row["position"],
+                         user_id, aid),
+                    )
+            # Unnamed agents (not in ordered) keep their current group_id and position —
+            # no action needed, their rows are untouched.
+
+            return await self._bump_locked(user_id)
+
+        return await self._immediate_write(work, what="agent_view layout")
+
+    # -- reads ------------------------------------------------------------

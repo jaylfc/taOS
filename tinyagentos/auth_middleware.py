@@ -1594,8 +1594,8 @@ class AuthMiddleware(BaseHTTPMiddleware):
         # (current_user_or_device) resolves the token and synthesizes a
         # non-admin CurrentUser (Invariant a).
         if (
-            _is_device_bearer_path(request.method, path)
-            or _is_agent_view_path(request.method, path)
+            (_is_device_bearer_path(request.method, path)
+             or _is_agent_view_path(request.method, path))
             and auth_header.lower().startswith("bearer ")
             # Only a DEVICE token may take this passthrough. Matching any
             # bearer shadowed valid sessions: a logged-in user carrying an
