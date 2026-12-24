@@ -90,7 +90,11 @@ Item {
 
         C.ScrollView {
             id: scroll
-            anchors { left: parent.left; right: sendBtn.left; top: parent.top; bottom: parent.bottom; margins: 1 }
+            C.ScrollBar.vertical.interactive: Look.phoneRoom(Window.width) ? false : undefined
+            C.ScrollBar.horizontal.interactive: Look.phoneRoom(Window.width) ? false : undefined
+            anchors { left: parent.left; right: sendBtn.left; top: parent.top; bottom: parent.bottom; margins: 1
+                      // the send button's reach stops short of the text area
+                      rightMargin: Look.phoneRoom(Window.width) ? (Look.minHit - sendBtn.width) / 2 : 1 }
             property real inputHeight: area.implicitHeight
             C.TextArea {
                 id: area

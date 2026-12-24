@@ -2,9 +2,9 @@
 import QtQuick
 import Taos.Toasts
 
-// The inline reply: one line, Enter sends, Escape gives up. It takes the keyboard focus as soon as it appears.
-// The draft lives on the model (keyed by toastKey), so a new toast of the same app cannot wipe it and the field
-// reopens with the text the person had typed.
+// The inline reply: one line and a round Send button. Enter sends, Escape gives up. It takes the keyboard focus as
+// soon as it appears. The draft lives on the model (keyed by toastKey), so a new toast of the same app cannot wipe
+// it and the field reopens with the text the person had typed.
 FocusScope {
     id: f
     property string toastKey: ""
@@ -12,7 +12,7 @@ FocusScope {
     signal sent(string text)
     signal cancelled()
 
-    implicitHeight: 34
+    implicitHeight: 40
     Accessible.role: Accessible.EditableText
     Accessible.name: placeholder.length ? placeholder : qsTr("Reply")
     Component.onCompleted: {
@@ -34,27 +34,29 @@ FocusScope {
     }
 
     Rectangle {
-        anchors.fill: parent
+        id: pill
+        width: parent.width - sendBtn.width - 6
+        height: parent.height
         radius: height / 2
-        color: Theme.surface
+        color: Theme.hover
         border.width: input.activeFocus ? 2 : 1
         border.color: input.activeFocus ? Theme.focusRing : Theme.hairline
     }
     TextInput {
         id: input
         objectName: "replyText"
-        anchors.left: parent.left
-        anchors.right: sendBtn.left
-        anchors.leftMargin: 14
-        anchors.rightMargin: 8
-        anchors.verticalCenter: parent.verticalCenter
+        anchors.left: pill.left
+        anchors.right: pill.right
+        anchors.leftMargin: 16
+        anchors.rightMargin: 16
+        anchors.verticalCenter: pill.verticalCenter
         focus: true
         clip: true
         color: Theme.text
         selectionColor: Theme.selection
         selectedTextColor: Theme.text
         font.family: Theme.fontStack
-        font.pixelSize: Theme.fontSize
+        font.pixelSize: Theme.fontSize + 1
         maximumLength: 2000
         onTextChanged: {
             // Keep the model's draft in sync as the person types (so a rebuild or re-group can read it).
@@ -76,24 +78,14 @@ FocusScope {
             Accessible.ignored: true
         }
     }
-    Rectangle {
+    ToastButton {
         id: sendBtn
         objectName: "replySend"
         anchors.right: parent.right
-        anchors.rightMargin: 3
-        anchors.verticalCenter: parent.verticalCenter
-        width: 28
-        height: 28
-        radius: 14
-        readonly property bool ready: input.text.trim().length > 0
-        color: ready ? (sendTap.pressed ? Theme.accentDim : Theme.accent) : Theme.raised
-        Accessible.role: Accessible.Button
-        Accessible.name: qsTr("Send reply")
-        Accessible.onPressAction: f.send()
-        // an arrow pointing up: the shaft and the head
-        Rectangle { width: 2; height: 12; radius: 1; anchors.centerIn: parent; anchors.verticalCenterOffset: 1; color: sendBtn.ready ? Theme.accentText : Theme.textTertiary }
-        Rectangle { width: 8; height: 2; radius: 1; x: 9; y: 10; rotation: -45; color: sendBtn.ready ? Theme.accentText : Theme.textTertiary }
-        Rectangle { width: 8; height: 2; radius: 1; x: 11; y: 10; rotation: 45; color: sendBtn.ready ? Theme.accentText : Theme.textTertiary }
-        MouseArea { id: sendTap; anchors.fill: parent; cursorShape: Qt.PointingHandCursor; onClicked: f.send() }
+        size: 40
+        glyph: "send"
+        accessibleName: qsTr("Send")
+        dim: input.text.trim().length === 0 // send() does nothing then; the press must not reach the card
+        onActivated: f.send()
     }
 }

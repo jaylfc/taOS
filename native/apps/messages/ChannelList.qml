@@ -130,7 +130,7 @@ Item {
             keyNavigationEnabled: false
             Accessible.role: Accessible.List
             Accessible.name: qsTr("Conversations")
-            C.ScrollBar.vertical: C.ScrollBar { policy: C.ScrollBar.AsNeeded }
+            C.ScrollBar.vertical: C.ScrollBar { interactive: Look.phoneRoom(Window.width) ? false : undefined; policy: C.ScrollBar.AsNeeded }
             delegate: Item {
                 id: row
                 required property var model

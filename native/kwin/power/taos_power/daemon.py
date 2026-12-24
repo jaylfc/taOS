@@ -151,7 +151,7 @@ class Service:
         self._publish()
 
     def _publish(self):
-        state.write({"pid": os.getpid(), "engine": self.engine_state, "armed_ms": self.engine.armed or [],
+        state.write({"pid": os.getpid(), "start": state.start_time(os.getpid()), "rules": settings.RULES, "engine": self.engine_state, "armed_ms": [at for at, _ in self.engine.armed or []],
                      "paused": self.engine.paused, "inhibitors": self.table.holders(), "names": self.names,
                      "settings_error": self.engine.settings_error})
 

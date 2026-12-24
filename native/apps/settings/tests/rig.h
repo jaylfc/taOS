@@ -65,6 +65,9 @@ struct Rig {
         QDir().mkpath(path("power_supply/BAT0"));
         QFile bat(path("power_supply/BAT0/type"));
         if (bat.open(QIODevice::WriteOnly)) bat.write("Battery\n");
+        o.updates.program = path("taos-desktop-update");   // absent unless a test writes one
+        o.updates.elevate = path("elevate");
+        o.updates.pollMs = 50;
         o.sway = &sway;
         o.displayConf = path("config/taos/sway.d/20-display.conf");
         o.drmRoot = drm;
@@ -75,6 +78,13 @@ struct Rig {
         o.dbusAddress = busAddress.isEmpty() ? QStringLiteral("unix:path=/nonexistent/taos-test-bus") : busAddress;
         o.useDbus = !busAddress.isEmpty();
         o.sessionBusAddress = o.dbusAddress;  // never the person's own session bus
+        // The real taOS sound theme, on temporary folders for everything else.
+        QDir().mkpath(path("sound-root/sounds"));
+        QFile::link(QStringLiteral(TAOS_SOUND_THEME_DIR), path("sound-root/sounds/taos"));
+        o.soundRoots = {path("sound-root")};
+        o.soundSettingsPath = path("config/taos/sounds.json");
+        o.soundDataHome = path("data");
+        o.soundCacheHome = path("cache");
         o.plugins = {path("data/taos/plugins"), path("data/taos/plugin-data"), path("config/taos/plugins.json")};
         o.osRoot = path("root");
         o.storagePath = dir.path();

@@ -99,7 +99,7 @@ Item {
                 cacheBuffer: 600
                 Accessible.role: Accessible.List
                 Accessible.name: qsTr("Messages in %1").arg(root.engine.selectedName)
-                C.ScrollBar.vertical: C.ScrollBar { policy: C.ScrollBar.AsNeeded }
+                C.ScrollBar.vertical: C.ScrollBar { interactive: Look.phoneRoom(Window.width) ? false : undefined; policy: C.ScrollBar.AsNeeded }
                 header: Item {
                     width: view.width; height: root.engine.hasOlder || root.engine.loadingOlder ? 36 : 12
                     TaosText { anchors.centerIn: parent; visible: root.engine.loadingOlder; text: qsTr("Loading earlier messages..."); color: Look.textTertiary; font.pixelSize: Look.small }

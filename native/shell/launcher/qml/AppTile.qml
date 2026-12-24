@@ -29,7 +29,7 @@ Item {
         anchors.fill: parent
         anchors.margins: Style.space(2)
         radius: Style.radius(12)
-        color: t.selected ? Style.raised : area.containsMouse ? Style.surface : "transparent"
+        color: t.selected ? Style.raised : area.lit ? Style.surface : "transparent"
         border.width: t.selected ? Math.max(1, Style.borderWidth) : 0
         border.color: Style.focusRing
         Behavior on color { ColorAnimation { duration: Style.reduceMotion ? 0 : 120 } }
@@ -82,12 +82,11 @@ Item {
             }
         }
     }
-    MouseArea {
+    HoverArea {
         id: area
         anchors.fill: parent
-        hoverEnabled: true
         acceptedButtons: Qt.LeftButton | Qt.RightButton
-        onEntered: t.hovered()
+        onPointAt: t.hovered()
         onClicked: (m) => { if (m.button === Qt.RightButton) t.contextRequested(); else t.activated(); }
         onPressAndHold: t.contextRequested()
         Accessible.ignored: true

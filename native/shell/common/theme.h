@@ -170,8 +170,8 @@ public:
     qreal radiusScale() const { return m_skin.radiusScale; }
     int borderWidth() const { return m_skin.borderWidth; }
     qreal shadowStrength() const { return m_skin.shadowStrength; }
-    // The font family list for QML `font.family`: the theme's family first (when it gives one), then the shipped stack.
-    QString fontStack() const;
+    // The font for QML `font.family`: the theme's own when it is there, else Inter, else what the system has.
+    QString fontStack() const;          // ONE family name, the first of the theme's and ours that is there
     int fontSize() const { return m_skin.fontSize; }
     qreal iconStroke() const { return m_skin.iconStroke; }
     int titleBarHeight() const { return m_skin.titleBarHeight; }
@@ -222,6 +222,7 @@ signals:
     void layoutChanged();   // once per switch that changes the layout
 
 private:
+    QString fontFor(const QString &first) const;
     void setCurrent(double t);
     QString m_id, m_name, m_variant = QStringLiteral("dark"), m_source;
     TokenSet m_from, m_to, m_cur;

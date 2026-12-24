@@ -12,7 +12,7 @@ Item {
     property var swatches: []
     property bool checked: false
     property string accessibleName: checked ? qsTr("%1, selected").arg(name) : name
-    readonly property string fontFamily: "Inter, Noto Sans, DejaVu Sans, sans-serif"
+    readonly property string fontFamily: Theme.fontStack
     signal activated()
 
     implicitWidth: 96

@@ -132,6 +132,9 @@ taos-wallpaper list
 # back by hand has modified conffiles, and what is there is kept.
 apt-get install -y -o Dpkg::Options::=--force-confdef -o Dpkg::Options::=--force-confold --reinstall "$here"/dist/taos-desktop-session_*_all.deb
 
+# Step 8a: software update (taos-update): the root part behind Settings > Software update.
+apt-get install -y --reinstall "$here"/dist/taos-update_*_all.deb
+
 # Step 8b: the wallpaper layer of the KWin session (a patched swaybg, built here, never packaged and
 # never committed as a binary). Skipped when it is already built. A failed build leaves the desktop
 # working without a wallpaper picture; it does not stop the install.

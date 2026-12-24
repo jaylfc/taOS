@@ -196,6 +196,10 @@ leaving the end. Covered by `apps_tst_history`, `apps_tst_inflight` and
 * Shared folders can only be listed and uploaded to. `Location::supports` says
   which operations exist, and unsupported ones return `Error::Unsupported`
   without sending anything.
+* File bytes go from disk to the controller and back inside `taos-client-ffi`
+  (`files.upload`, `files.download`, `http.download`), so its `tokio` also
+  carries `fs` and `io-util`. A download lands in a temporary file beside its
+  destination and is renamed into place; see `native/taos-client-ffi/README.md`.
 * There is no route to cancel a model download. `DownloadWatch::cancel` stops
   polling; the download keeps running on the controller.
 * `/api/activity/models*` accepts only a session cookie, which is what this
@@ -400,8 +404,7 @@ desktop windows keep the 6 px gap and do not scroll by themselves. Code: `apps/s
 
 On a phone the group picker (`GroupPicker.qml`, the install card and Move to group) also leaves room between a
 field or group row and the small button under it, computed from their heights, so their 44 px reaches do not
-overlap. The touch walk tries only the square in the middle of an item, so `group_picker_reaches`
-(`tst_store_touch.cpp`) tries these across their whole width.
+overlap. `group_picker_reaches` (`tst_store_touch.cpp`) holds the gaps and runs the touch walk's measure on the card.
 
 ## Shared app kit (`native/apps/common`, QML module `Taos.Apps`)
 
@@ -437,18 +440,67 @@ Every first-party app draws from the same parts, so a fix here reaches all of th
   The consent card's Allow and Deny take the same room from whatever stands right above them,
   scope tick boxes included. In Settings a drop down's list stays inside the window, and on a
   phone it is as tall as its rows, up to what the window has room for.
+  On a phone (`phoneRoom(width)`) a scroll bar takes no finger: the list still flicks, and a tap at a row's end
+  is the row's. While it shows, the Basic style draws such a bar with a 2 px handle instead of 6 px (a bar with
+  its own `contentItem` keeps its width). A narrow desktop window keeps its bar, 6 px and draggable with the
+  mouse, so a finger on such a window can still lose the end of a row to the bar. Bind it where the bar or the
+  `ScrollView` is declared, as `interactive: <phoneRoom> ? false : undefined` (`undefined` keeps the style's own
+  behaviour; a plain `true` would stop a `ScrollView` standing its bars down for a touch elsewhere).
   A full screen `Inspector` takes every press, so nothing under it can be tapped. Test a control with a real press just
   outside the visible edge (`apps_tst_kit`).
   The touch tests (`*_touch`, sharing `apps/tests/touchwalk.h`) walk every app's pages in a
-  540x1200 window at scale 2, as the phone runs them, and fail on any pressable whose reach is too
-  small, clipped or covered by a neighbour. A disabled control takes no press and is not measured;
+  540x1200 window at scale 2, as the phone runs them, and fail on any pressable that loses part of its
+  target. The target is the drawn box, widened to 44 px where it is smaller, and all of it is tried
+  (points at most 4 px apart, so a loss of 4 x 4 px, or one 4 px long at an edge, cannot slip through).
+  A part is lost when the control does not reach it, when a clip or the window edge leaves less than 44 px
+  and no scrolling brings it in, or when a press there goes to another pressable. A smaller pressable
+  inside the control's own box is not another one, as far as its own 44 px go and only while those do
+  not take nine tenths of the control; a control wholly under a sheet or scrim is not part of the page. A disabled neighbour takes nothing; the walk names what it would take. A disabled control takes no press and is not measured;
   like one off screen or behind a layer it is printed by name. A state with a list, a row or a button
   that only shows after an action (typing, joining a network, opening a list) needs its own page in
   the test. `TOUCH_SHOTS=<folder>` saves a picture of each page.
   Delegates a `ListView` has put away for reuse are left out: Qt culls them, so no press reaches one
-  (`tst_touch_kit` holds that with a real touch).
+  (`tst_touch_kit` holds that with a real touch). The same test holds with a real touch that a scroll bar takes the
+  end of a row also while it is not drawn, on a list that fits as well.
 * **Empty and error states** are `EmptyState`; it centres in whatever width its
   layout gives it.
+* **Reading width.** A column of reading, forms, tabs or a feed grows to
+  `Look.readWidth` (720 px) at most and stays in the middle of a wide window
+  (Decisions and Notifications do).
+* **Disabled buttons** are a flat neutral fill (`Look.disabledFill`) with their
+  own text colour (`Look.disabledText`), never a faded accent.
+* **Figures.** `tnum` (figures of one width) is for numbers only: on words it
+  spreads hyphens apart. The text items take `tabular: true` for a number.
+
+### The parts of the new look
+
+No app draws its own of these. An app switches to them when it is redesigned;
+none does yet. All colours come from `Look`, and every control has a keyboard
+focus ring.
+
+| Part | What it is |
+|---|---|
+| `Avatar { filled: true; size: 44; key: id }` | Full colour with a white glyph or a `picture`. `agentColor` wins, else a steady colour from `key`. Without `filled` it is the quiet tile it always was. |
+| `PersonRow` | `name`, `status`, `time`, `newCount` or `dot`, `labels: [{text, tone}]`, `selected`, `attention`, `offline`. 38 px avatar, 44 on a phone. |
+| `GroupHeader` | `title`, `count`, `groupColor`, `open` (bind the list's `visible` to it). A heading for a screen reader. |
+| `PillButton { big: true }` | 36 px, 44 on a phone. Without `big` it is as before. |
+| `RoundButton` | Icon only, 36 or 44 px. `accessibleName` is required and it warns without one. |
+| `SearchField` | 38 or 44 px, round, with a clear button and Escape. |
+| `AskCard` | `question`, `detail`, signals `reply`, `approve`, `reject`, `openRequest`. When the words need more than 4 lines there is no tick, only `Open`. |
+| `SideList` | The side column: `title`, a round action, search (`query`), an optional round filter, then its children. 336 px, the whole window when narrow. |
+| `ColorLabel` | A dot and a word in one of `Look.hue()`'s colours. |
+
+```qml
+SideList { title: qsTr("Agents"); actionGlyph: "plus"; actionName: qsTr("New agent")
+    PersonRow { Layout.fillWidth: true; name: agent.name; status: agent.status; personKey: agent.id }
+}
+```
+
+`apps_tst_look_parts` holds the parts to this, and
+`python -m pytest native/ci/test_look_parts.py -q` (with `CMAKE_PREFIX_PATH` set
+to a Qt install) builds and runs it with the other kit tests.
+`taos-look-gallery` (built with the tests, never installed) shows every part in
+every state: `--view=states|scene|detail|empty|offline|long`.
 
 ### Settings > Notifications (`native/apps/settings`, section `notifications`)
 
@@ -489,3 +541,15 @@ If the screen goes black or a piece does not come back after an update:
 * Ctrl+Alt+Super+G wakes a blanked monitor (`~/.config/taos/sway.d/90-display-wake.conf`); it is not touched by the installer.
 * The greeter loads the runtime in `/opt/taos/qt` before anyone logs in: if that directory is broken the login screen is black. Restore it with the rollback script (it restores `/opt/taos/qt` too).
 * The installer never edits files under a person's home.
+
+## Software update
+
+`native/update` (`taos-desktop-update`, package `taos-update`) updates an installed desktop: signed versions only,
+beside the running one, with a way back. Once a desktop is in that layout, `install-desktop.sh` refuses to
+install over it. See `native/update/README.md`.
+
+The session supervisor also runs `taos-polkit-agent`, which starts the installed polkit password window at
+sign-in (KWin reads no autostart files). `TAOS_SHELL_NO_AGENT=1` turns it off.
+
+Settings > Software update (`native/apps/settings`) is its face: it runs `taos-desktop-update status` and `check`
+as the person and `install`/`back` through pkexec. Agents use the same command.

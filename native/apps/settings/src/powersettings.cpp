@@ -53,36 +53,109 @@ bool PowerSettings::boolKey(const QString &key, bool def) const
     return v.isBool() ? v.toBool() : def;
 }
 
-int PowerSettings::displayOff() const { return intKey(u"display_off"_s, 10, 0); }
-int PowerSettings::requirePassword() const { return intKey(u"require_password"_s, 0, -1); }
+int PowerSettings::saverStart() const
+{
+    return m_file.object().contains(u"saver_start"_s) ? intKey(u"saver_start"_s, kSaverFallback, 0) : 0;
+}
+
+// The screensaver's defaults stand in only for a key that is not there, and only for a saver_start that is good.
+int PowerSettings::waitKey(const QString &key, int def, int withSaver, int lo) const
+{
+    const bool saverOn = intKey(u"saver_start"_s, 0, 0) > 0;
+    return intKey(key, saverOn && !m_file.object().contains(key) ? withSaver : def, lo);
+}
+
+int PowerSettings::displayOff() const { return waitKey(u"display_off"_s, 10, 180, 0); }
+int PowerSettings::requirePassword() const { return waitKey(u"require_password"_s, 0, 15, -1); }
 int PowerSettings::sleepAc() const { return intKey(u"sleep_ac"_s, 0, 0); }
 int PowerSettings::sleepBattery() const { return intKey(u"sleep_battery"_s, 0, 0); }
 bool PowerSettings::keepOnMedia() const { return boolKey(u"keep_on_media"_s, true); }
 bool PowerSettings::dimBeforeOff() const { return boolKey(u"dim_before_off"_s, true); }
 
-bool PowerSettings::serviceRunning() const
+// When process `pid` started (field 22 of /proc/<pid>/stat), or -1. The name before it may hold spaces and brackets.
+static qint64 startTime(int pid)
+{
+    QFile f(u"/proc/"_s + QString::number(pid) + u"/stat"_s);
+    if (!f.open(QIODevice::ReadOnly))
+        return -1;
+    const QByteArray line = f.readAll();
+    const QList<QByteArray> rest = line.mid(line.lastIndexOf(')') + 1).simplified().split(' ');
+    bool ok = false;
+    const qint64 start = rest.value(19).toLongLong(&ok);
+    return ok ? start : -1;
+}
+
+// The running service's state.json, or nothing: a file left by a dead process does not count, also when another
+// process has its id now.
+static QJsonObject liveService()
 {
     const QString runtime = qEnvironmentVariable("XDG_RUNTIME_DIR");
     QFile f(runtime + u"/taos-power/state.json"_s);
     if (runtime.isEmpty() || !f.open(QIODevice::ReadOnly))
-        return false;
-    const int pid = QJsonDocument::fromJson(f.readAll()).object().value(u"pid"_s).toInt();
-    return pid > 0 && QFileInfo::exists(u"/proc/"_s + QString::number(pid));
+        return {};
+    const QJsonObject o = QJsonDocument::fromJson(f.readAll()).object();
+    const int pid = o.value(u"pid"_s).toInt();
+    if (pid <= 0 || !QFileInfo::exists(u"/proc/"_s + QString::number(pid)))
+        return {};
+    if (o.contains(u"start"_s) && (startTime(pid) < 0 || o.value(u"start"_s).toInteger(-1) != startTime(pid)))
+        return {};
+    return o;
+}
+
+bool PowerSettings::serviceRunning() const { return !liveService().isEmpty(); }
+
+PowerSettings::SaverLock PowerSettings::saverLock() const
+{
+    if (saverStart() == 0)
+        return SaverLock::Counted;
+    const QJsonObject s = liveService();
+    if (s.value(u"rules"_s).toInt() < kRules || !s.contains(u"start"_s))
+        return SaverLock::SignIn;
+    return s.value(u"engine"_s).toString() == u"running" ? SaverLock::Counted : SaverLock::NotConnected;
+}
+
+QString PowerSettings::displayNote() const
+{
+    const SaverLock lock = saverLock();
+    QStringList parts;
+    if (displayOff() == 0 && (saverStart() == 0 || lock != SaverLock::Counted))
+        parts << tr("The display stays on, so the screen never locks by itself.");
+    if (lock == SaverLock::SignIn)
+        parts << tr("Sign out and in once, so that the screensaver start counts towards the lock.");
+    if (lock == SaverLock::NotConnected)
+        parts << tr("The screen timer is not connected, so the screensaver start does not count towards the lock yet.");
+    return parts.join(u' ');
+}
+
+QString PowerSettings::lockNote() const
+{
+    const QString from = saverStart() > 0 && saverLock() == SaverLock::Counted
+        ? tr("Counted from when the screensaver starts or the display turns off, whichever comes first.")
+        : tr("Counted from when the display turns off.");
+    return from + u' ' + tr("The computer always asks before it wakes from sleep, unless this is Never.");
 }
 
 bool PowerSettings::set(const QString &key, const QVariant &value)
 {
-    if (key == u"display_off" || key == u"sleep_ac" || key == u"sleep_battery" || key == u"require_password") {
+    if (key == u"display_off" || key == u"sleep_ac" || key == u"sleep_battery" || key == u"require_password"
+        || key == u"saver_start") {
         bool ok = false;
         const int n = value.toInt(&ok);
         const int lo = key == u"require_password" ? -1 : 0;
         if (!ok || n < lo || n > kMaxMinutes)
             return false;
-        return m_file.merge({{key, n}});
+        return save(key, n);
     }
     if (key == u"keep_on_media" || key == u"dim_before_off")
-        return m_file.merge({{key, value.toBool()}});
+        return save(key, value.toBool());
     return false;
+}
+
+// A broken file is replaced with the password asked at once: the person's delay is not known any more, and with a
+// screensaver on a missing key means later.
+bool PowerSettings::save(const QString &key, const QJsonValue &value)
+{
+    return m_file.mergeLocked({{key, value}}, {{u"require_password"_s, 0}});
 }
 
 void PowerSettings::lockNow()

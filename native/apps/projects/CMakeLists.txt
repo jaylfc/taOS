@@ -110,6 +110,9 @@ foreach(name ${_tests})
                             FAKE_ACT_PY="${CMAKE_CURRENT_SOURCE_DIR}/tests/fake_activity.py")
   taos_apps_use_common(tst_projects_${name})
   qt_add_resources(tst_projects_${name} "tst_projects_${name}_qml" PREFIX "/my.taos.projects" BASE ${CMAKE_CURRENT_SOURCE_DIR} FILES ${_abs})
+  if(name STREQUAL touch)
+    continue()
+  endif()
   add_test(NAME apps_tst_projects_${name} COMMAND ${CMAKE_COMMAND} -E env XDG_RUNTIME_DIR=${CMAKE_CURRENT_BINARY_DIR}/rt_${name}
            QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software $<TARGET_FILE:tst_projects_${name}>)
   set_tests_properties(apps_tst_projects_${name} PROPERTIES TIMEOUT 600)
@@ -120,3 +123,17 @@ endforeach()
 target_compile_definitions(tst_projects_activity PRIVATE
   TAOS_APPS_QML_DIR="${CMAKE_CURRENT_SOURCE_DIR}/../common/qml"
   TAOS_QT_STYLE_DIR="${CMAKE_CURRENT_SOURCE_DIR}/../../qt/style")
+# The touch walk takes too long for one entry, so its one program runs as two, over separate functions. A new
+# function goes into one of these lists; apps_tst_projects_touch_split fails until it does. signed_out ends the
+# session, so it stays last.
+set(_touch_cards board card nothingUnderTheCardSheetTakesAPress card_edit card_typed card_links)
+set(_touch_sheets popups new_card_reaches_apart filter_chips_hold_their_text invite card_menu search other_projects
+    tabs new_card_typed signed_out)
+foreach(half cards sheets)
+  add_test(NAME apps_tst_projects_${half}_touch COMMAND ${CMAKE_COMMAND} -E env XDG_RUNTIME_DIR=${CMAKE_CURRENT_BINARY_DIR}/rt_touch_${half}
+           QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software $<TARGET_FILE:tst_projects_touch> ${_touch_${half}})
+  set_tests_properties(apps_tst_projects_${half}_touch PROPERTIES TIMEOUT 600)
+endforeach()
+add_test(NAME apps_tst_projects_touch_split COMMAND ${CMAKE_COMMAND} -DPROGRAM=$<TARGET_FILE:tst_projects_touch>
+         "-DNAMES=${_touch_cards};${_touch_sheets}" -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/check_split.cmake)
+set_tests_properties(apps_tst_projects_touch_split PROPERTIES TIMEOUT 60)

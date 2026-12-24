@@ -12,6 +12,7 @@ Item {
     property bool collapsible: false
     property bool open: false          // view state: expanded on a phone
     property alias trailing: trailingSlot.data
+    property alias headerHeight: head.implicitHeight
     default property alias content: body.data
     readonly property bool shown: !collapsible || open
 

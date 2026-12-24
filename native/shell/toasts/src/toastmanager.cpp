@@ -17,6 +17,7 @@
 using namespace Qt::StringLiterals;
 
 constexpr int kEdgeMargin = 8; // from the screen edge (or from the bar or dock, whose exclusive zones are respected)
+// (sideways the stack says its own: none on a phone, where its padding alone is the distance from the screen edge)
 
 ToastManager::ToastManager(ToastController *ctl, ToastSettings *settings, QQmlEngine *engine, QObject *parent)
     : QObject(parent), m_ctl(ctl), m_settings(settings), m_engine(engine) {}
@@ -132,7 +133,8 @@ void ToastManager::configure(QQuickView *v, QScreen *s)
     w->setLayer(LayerShellQt::Window::LayerOverlay);
     w->setScope(u"taos-toasts"_s);
     w->setAnchors(a);
-    w->setMargins(QMargins(kEdgeMargin, kEdgeMargin, kEdgeMargin, kEdgeMargin));
+    const int side = v->rootObject() ? v->rootObject()->property("edgeMargin").toInt() : kEdgeMargin;
+    w->setMargins(QMargins(side, kEdgeMargin, side, kEdgeMargin));
     w->setExclusiveZone(0); // keeps clear of the bar and the dock, reserves nothing itself
     w->setKeyboardInteractivity(keyboardInteractivity());
 #ifdef TAOS_LSQ_NEW_WINDOW_API

@@ -240,7 +240,7 @@ Inspector {
         }
         RowLayout {
             Layout.fillWidth: true
-            spacing: 6
+            spacing: Look.phoneRoom(Window.width) ? 7 : 6
             TaosField { id: checkField; objectName: "checklistField"; Layout.fillWidth: true; placeholderText: qsTr("Add a step")
                         enabled: root.engine.actionsEnabled
                         onAccepted: { root.engine.addChecklistItem(text); text = "" } }
@@ -351,7 +351,7 @@ Inspector {
         id: link
         property string label: ""
         property string note: ""
-        implicitHeight: 32
+        implicitHeight: Look.phoneRoom(Window.width) ? Look.minHit : 32
         hoverEnabled: true
         Accessible.role: Accessible.Link
         Accessible.name: label
