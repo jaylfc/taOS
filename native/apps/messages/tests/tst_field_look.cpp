@@ -139,7 +139,7 @@ private Q_SLOTS:
         delete m_fake;
     }
     void cleanup() { m_host->unload(); }
-            
+
     void the_field_is_44_high_and_grows_to_six_lines_then_scrolls()
     {
         openAt(false);
@@ -148,10 +148,12 @@ private Q_SLOTS:
         QVERIFY2(n("width") < m_field->width(), "the text is wider than the field");
         QCOMPARE(qRound(qmlRadius(m_field)), 22);
         QCOMPARE(qRound(n("border.width")), 0);
-        QCOMPARE(qRound(qmlFontSize(m_input)), 18);
-        // the text stands 18 px in from the sides of the field
-        QCOMPARE(qRound(n("leftPadding")), 18);
-        QCOMPARE(qRound(n("rightPadding")), 18);
+        QCOMPARE(qRound(qmlFontSize(m_input)), 15); // Look.bodyLarge
+        // the text stands 18 px in from both sides of the field, measured on the page
+        const qreal left = m_input->mapToItem(m_field, QPointF(n("leftPadding"), 0)).x();
+        const qreal right = m_field->width() - m_input->mapToItem(m_field, QPointF(m_input->width() - n("rightPadding"), 0)).x();
+        QCOMPARE(qRound(left), 18);
+        QCOMPARE(qRound(right), 18);
         // one line of text: 44 tall
         type(QStringLiteral("one"));
         QCOMPARE(qRound(m_field->height()), 44);
@@ -342,7 +344,7 @@ private Q_SLOTS:
         QVERIFY2(topic != nullptr, "the topic line is not under the title");
         QVERIFY2(topic->y() > title->y(), "the topic is not under the title");
         QCOMPARE(qRound(qmlFontSize(topic)), 13);
-QVERIFY2(qAbs(topic->x() - title->x()) < 1, "the topic is not left aligned with the title");
+        QVERIFY2(qAbs(topic->x() - title->x()) < 1, "the topic is not left aligned with the title");
         // the avatar is a filled 44 px tile, keyed to the conversation
         QQuickItem *avatar = headerAvatar();
         QVERIFY2(avatar != nullptr, "the header has no 44 px avatar");
@@ -431,6 +433,36 @@ QVERIFY2(qAbs(topic->x() - title->x()) < 1, "the topic is not left aligned with 
         QCOMPARE(qRound(qmlRadius(m_field)), 22);
     }
 
+    void a_narrow_desktop_window_keeps_its_way_back()
+    {
+        // not a phone, only a small window: the page shows one part at a time, so it needs the button too
+        openAt(false);
+        m_win->resize(600, 800);
+        touch::settle(m_win);
+        m_engine->openChannel(qs("ch-build"));
+        QVERIFY(waitFor([this] { return !m_engine->messagesLoading() && m_engine->messageModel()->count() > 0; }));
+        QVERIFY(waitFor([this] { return named(qs("conversationTitle")) != nullptr; }));
+        QTest::qWait(200);
+        QQuickItem *back = named(qs("backBtn"));
+        QVERIFY2(back != nullptr, "a small desktop window has no way back to the conversations");
+        const QPointF at = back->mapToScene(QPointF(back->width() / 2, back->height() / 2));
+        QTest::mouseClick(m_win, Qt::LeftButton, Qt::NoModifier, at.toPoint());
+        QVERIFY2(waitFor([this] { return named(qs("conversationTitle")) == nullptr; }), "the button did not lead back");
+    }
+
+    void tab_takes_the_name_from_the_list_after_at()
+    {
+        openAt(false);
+        m_input->forceActiveFocus();
+        setText(QStringLiteral("ping @a"));
+        m_input->setProperty(QByteArrayLiteral("cursorPosition"), 7);
+        QVERIFY(waitFor([this] { return named(qs("mentionPopup")) != nullptr; }));
+        QTest::keyClick(m_win, Qt::Key_Tab);
+        QVERIFY2(m_input->hasActiveFocus(), "Tab left the field while the list of names was open");
+        QVERIFY2(qmlText(m_input).startsWith(QStringLiteral("ping @alpha")), qPrintable(qmlText(m_input)));
+        QVERIFY2(named(qs("mentionPopup")) == nullptr, "the list of names stayed open");
+    }
+
     void nothing_says_session_search_or_more()
     {
         open();
@@ -495,6 +527,7 @@ QVERIFY2(qAbs(topic->x() - title->x()) < 1, "the topic is not left aligned with 
                 dot = c;
         QVERIFY2(dot != nullptr, "the activity line has no 8 px dot");
         QVERIFY2(qRound(dot->width()) == 8 && qRound(dot->height()) == 8, "the dot is not 8 px");
+        QVERIFY2(qAbs((dot->y() + 4) - (m_typing->y() + m_typing->height() / 2)) <= 1, "the dot is not level with its line");
         QVERIFY2(!QQmlProperty(m_typing, QStringLiteral("font.italic")).read().toBool(), "the activity line is italic");
         QCOMPARE(qRound(QQmlProperty(m_typing, QStringLiteral("font.pixelSize")).read().toReal()), 13);
         // the status column starts at the bubbles' left edge (36 + 32 + 10 desktop, 12 phone)
@@ -517,14 +550,21 @@ QVERIFY2(qAbs(topic->x() - title->x()) < 1, "the topic is not left aligned with 
 
     void no_qml_warnings_on_the_page()
     {
-        open();
-        // a page that needs a warning shows it on the console; the harness would print it and this
-        // test fails on a missing control, which is what a warning here would be about
-        QTest::qWait(300);
-        QVERIFY(m_input && m_send && m_field);
-        QVERIFY2(!m_input->property(QByteArrayLiteral("text")).toString().isEmpty() ||
-                     m_engine->draft(qs("ch-general")).isEmpty(),
-                 "the field did not load the draft");
+        static QStringList seen;
+        seen.clear();
+        const QtMessageHandler previous = qInstallMessageHandler([](QtMsgType t, const QMessageLogContext &, const QString &m) {
+            if (t != QtDebugMsg && t != QtInfoMsg)
+                seen << m;
+        });
+        qWarning("control");
+        openAt(false);
+        setText(QStringLiteral("one\ntwo"));
+        openAt(true);
+        setText(QStringLiteral("ping @a"));
+        QTest::qWait(200);
+        qInstallMessageHandler(previous);
+        QVERIFY2(seen.removeAll(QStringLiteral("control")) == 1, "the check does not see warnings");
+        QVERIFY2(seen.isEmpty(), qPrintable(seen.join(QLatin1Char('\n'))));
     }
 };
 

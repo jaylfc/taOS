@@ -126,14 +126,14 @@ Item {
                 activeFocusOnTab: false
                 C.ScrollBar.vertical.interactive: Look.phoneRoom(Window.width) ? false : undefined
                 C.ScrollBar.horizontal.policy: C.ScrollBar.AlwaysOff
-                anchors { fill: parent; leftMargin: 6; rightMargin: 6; topMargin: 1; bottomMargin: 1 }
+                anchors { fill: parent; leftMargin: 0; rightMargin: 0; topMargin: 1; bottomMargin: 1 }
                 property real inputHeight: area.implicitHeight
                 C.TextArea {
                     id: area
                     objectName: "composerInput"
                     wrapMode: TextEdit.Wrap
                     font.family: Look.family
-                    font.pixelSize: 18
+                    font.pixelSize: Look.bodyLarge
                     color: Look.text
                     placeholderText: root.engine.selectedId === "" ? qsTr("Pick a conversation") : qsTr("Message %1").arg(root.engine.selectedName)
                     placeholderTextColor: Look.textTertiary
@@ -144,7 +144,6 @@ Item {
                     enabled: root.engine.selectedId !== ""
                     Accessible.name: qsTr("Message")
                     Accessible.role: Accessible.EditableText
-                    property FontMetrics fontMetrics: FontMetrics { font: area.font }
                     onTextChanged: {
                         if (root.engine.selectedId !== "") {
                             root.engine.setDraft(root.engine.selectedId, text)
@@ -154,20 +153,16 @@ Item {
                     }
                     onCursorPositionChanged: root.updateMentions()
                     Keys.onPressed: (e) => {
-                        if (e.key === Qt.Key_Tab) {
-                            // Tab leaves the field for the send button; Shift+Tab stays in the field
-                            if (!(e.modifiers & Qt.ShiftModifier)) {
-                                root.sendButton.forceActiveFocus()
-                                e.accepted = true
-                            }
-                            return
-                        }
                         const popup = root.candidates.length > 0
                         if (popup && e.key === Qt.Key_Escape) { root.candidates = []; e.accepted = true; return }
                         if (popup && e.key === Qt.Key_Down) { root.candidateIndex = Math.min(root.candidates.length - 1, root.candidateIndex + 1); e.accepted = true; return }
                         if (popup && e.key === Qt.Key_Up) { root.candidateIndex = Math.max(0, root.candidateIndex - 1); e.accepted = true; return }
                         if (popup && (e.key === Qt.Key_Return || e.key === Qt.Key_Enter || e.key === Qt.Key_Tab)) {
                             root.accept(root.candidates[root.candidateIndex]); e.accepted = true; return
+                        }
+                        // with no list of names open, Tab goes on to the send button
+                        if (e.key === Qt.Key_Tab && !(e.modifiers & Qt.ShiftModifier)) {
+                            root.sendButton.forceActiveFocus(); e.accepted = true; return
                         }
                         if ((e.key === Qt.Key_Return || e.key === Qt.Key_Enter) && !(e.modifiers & Qt.ShiftModifier)) {
                             root.submit(); e.accepted = true

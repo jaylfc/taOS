@@ -62,7 +62,7 @@ Item {
                     objectName: "backBtn"
                     glyph: "chevron-left"
                     accessibleName: qsTr("Back to conversations")
-                    visible: header.phone
+                    visible: root.narrow
                     onClicked: root.backRequested()
                 }
                 Avatar {
@@ -265,11 +265,11 @@ Item {
                     id: typingRow
                     visible: root.engine.typingText !== ""
                     width: parent.width
-                    spacing: 9
+                    spacing: 8
                     Rectangle {
                         id: typingDot
                         Layout.preferredWidth: 8; Layout.preferredHeight: 8
-                        Layout.alignment: Qt.AlignTop
+                        Layout.alignment: Qt.AlignVCenter
                         radius: 4
                         color: Look.success
                     }
