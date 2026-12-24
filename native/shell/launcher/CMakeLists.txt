@@ -6,6 +6,7 @@ add_library(taos_search_core STATIC
     src/types.h src/provider.h
     src/fuzzy.cpp src/fuzzy.h src/desktopentry.cpp src/desktopentry.h
     src/frecency.cpp src/frecency.h src/calc.cpp src/calc.h
+    src/units.cpp src/units.h
     src/providers.cpp src/providers.h src/providers_more.cpp src/providers_more.h
     src/config.cpp src/config.h src/agents.h src/fileindex.cpp src/fileindex.h
     src/engine.cpp src/engine.h
@@ -80,6 +81,7 @@ function(taos_launcher_test name)
 endfunction()
 taos_launcher_test(launcher_test_fuzzy)
 taos_launcher_test(launcher_test_calc)
+taos_launcher_test(launcher_test_units)
 taos_launcher_test(launcher_test_desktopentry)
 taos_launcher_test(launcher_test_engine)
 taos_launcher_test(launcher_test_ipc)

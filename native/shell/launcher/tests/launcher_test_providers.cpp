@@ -163,6 +163,26 @@ private slots:
         QVERIFY(p.query("1/0", kNoCancel).isEmpty());
         QVERIFY(p.query("", kNoCancel).isEmpty());
     }
+    void calcProviderConvertsUnits() {
+        CalcProvider p;
+        const QList<Result> r = p.query("5 ft 11 in cm", kNoCancel);
+        QCOMPARE(r.size(), 2);
+        QCOMPARE(r[0].title, QString("180.34 cm"));
+        QCOMPARE(r[0].subtitle, QString("5 ft 11 in"));
+        QCOMPARE(r[0].actions[0].verb, QString("copy"));
+        QCOMPARE(r[0].actions[0].data, QString("180.34 cm"));
+        QCOMPARE(r[1].title, QString("1.8034 m"));
+        QCOMPARE(r[1].actions[0].data, QString("1.8034 m"));
+        QVERIFY(p.query("come in", kNoCancel).isEmpty());
+        // maths is unchanged
+        const QList<Result> m = p.query("1+2", kNoCancel);
+        QCOMPARE(m.size(), 1);
+        QCOMPARE(m[0].id, QString("calc:result"));
+        QCOMPARE(m[0].title, QString("3"));
+        QCOMPARE(m[0].subtitle, QString("= 1+2"));
+        QCOMPARE(m[0].actions[0].verb, QString("copy"));
+        QCOMPARE(m[0].actions[0].data, QString("3"));
+    }
     // ---- files
     void filesFindsByNameAndSkipsHidden() {
         QTemporaryDir home;
