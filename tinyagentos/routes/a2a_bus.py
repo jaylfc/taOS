@@ -163,8 +163,8 @@ def _sanitise_handle(handle: str) -> str:
     return "".join(c for c in handle if c.isprintable())[:64].strip()
 
 
-async def _authorize_bus_read(request: Request) -> None:
-    """Gate a bus-read request.
+async def _authorize_bus_read(request: Request) -> str | None:
+    """Gate a bus-read request and resolve the credential to forward upstream.
 
     Admin (session cookie or local token) is allowed unconditionally -- the
     middleware has already set request.state.is_admin for those.  Otherwise the
@@ -172,12 +172,80 @@ async def _authorize_bus_read(request: Request) -> None:
     check_agent_scope raises 401 (bad/malformed token) or 403 (valid token but
     not active / missing scope) and returns None only when no Bearer header is
     present, which is rejected here as 403 (fail closed).
+
+    Returns the credential the upstream bus call must carry, or None when no
+    credential may travel (an admin caller with no service identity token yet):
+    the read then goes on as today.  A token that failed the check above never
+    reaches this return path -- check_agent_scope has already raised.
     """
     if getattr(request.state, "is_admin", False):
-        return
+        return _controller_service_token(request)
     caller = await check_agent_scope(request, "a2a_receive")
     if caller is None:
         raise HTTPException(status_code=403, detail="forbidden")
+    # The caller's OWN registry JWT, verbatim: the bus verifies the signature
+    # over the exact bytes it was signed with, so normalising it here (same
+    # rule as _bearer_token on the send path) would turn a verifiable read
+    # into a rejected one.
+    return _bearer_token(request)
+
+
+def _controller_service_token(request: Request) -> str | None:
+    """This controller's own service identity token, or None.
+
+    Admin-session and host-local-token callers have no bus-verifiable credential
+    of their own (a session cookie and the host local token are not registry
+    JWTs), so the proxy presents the controller's SERVICE identity instead --
+    never the user's session cookie, which the bus could not verify anyway.
+    None means no service token is available (not minted, expired or
+    unreadable): the read then goes on as today, without a credential.  The
+    token is never logged.
+    """
+    from tinyagentos.agent_registry_store import verify_registry_token
+    from tinyagentos.controller_service_identity import controller_token_path
+
+    # Resolve app state from the scope, not request.app: a directly-constructed
+    # Request (some tests call bus_stream with a bare scope) has no "app" key,
+    # and request.app would raise KeyError there. No app state means no service
+    # token is available, so the read goes on as today.
+    app = request.scope.get("app")
+    state = getattr(app, "state", None)
+    if state is None:
+        return None
+    data_dir = getattr(state, "data_dir", None)
+    keypair = getattr(state, "agent_registry_keypair", None)
+    if data_dir is None or keypair is None:
+        return None
+    try:
+        raw = controller_token_path(data_dir).read_text(encoding="utf-8").strip()
+        claims = verify_registry_token(raw, keypair[1])
+    except (OSError, ValueError):
+        return None
+    sub = claims.get("sub")
+    if not raw or not isinstance(sub, str) or not sub:
+        return None
+    return raw
+
+
+def _bus_read_headers(request: Request, credential: str | None) -> dict[str, str]:
+    """Authorization header for the upstream bus READ, or {} when none travels.
+
+    Same crossing rule as the send path (_credential_may_cross): the credential
+    rides https:// anywhere, or http:// only on a loopback host; a non-loopback
+    http destination withholds it (the read continues without a credential).
+    httpx read clients are constructed with follow_redirects=False, so a token
+    never rides a redirect to another host either.
+    """
+    if not credential:
+        return {}
+    bus = _bus_url()
+    if not _credential_may_cross(bus):
+        logger.warning(
+            "A2A bus read credential withheld for non-loopback http destination %s",
+            bus,
+        )
+        return {}
+    return {"Authorization": f"Bearer {credential}"}
 
 
 @router.get("/api/a2a/bus/channels")
@@ -191,11 +259,14 @@ async def bus_channels(request: Request):
     empty list with ``available: false`` and HTTP 200, so the frontend can show
     a clean offline state rather than crashing.
     """
-    await _authorize_bus_read(request)
+    credential = await _authorize_bus_read(request)
+    headers = _bus_read_headers(request, credential)
     bus = _bus_url()
     try:
-        async with httpx.AsyncClient(timeout=5.0) as client:
-            resp = await client.get(f"{bus}/a2a/channels")
+        async with httpx.AsyncClient(
+            timeout=5.0, follow_redirects=False
+        ) as client:
+            resp = await client.get(f"{bus}/a2a/channels", headers=headers)
             resp.raise_for_status()
             data = resp.json()
     except Exception as exc:  # noqa: BLE001 (degrade to an offline state)
@@ -251,7 +322,8 @@ async def bus_messages(request: Request):
     200 and nothing else cannot tell a typo from a quiet channel, and stays
     silent forever believing it is connected.
     """
-    await _authorize_bus_read(request)
+    credential = await _authorize_bus_read(request)
+    headers = _bus_read_headers(request, credential)
 
     unknown = sorted(set(request.query_params.keys()) - _MESSAGES_PARAMS)
     if unknown:
@@ -320,10 +392,13 @@ async def bus_messages(request: Request):
 
     bus = _bus_url()
     try:
-        async with httpx.AsyncClient(timeout=5.0) as client:
+        async with httpx.AsyncClient(
+            timeout=5.0, follow_redirects=False
+        ) as client:
             resp = await client.get(
                 f"{bus}/a2a/messages",
                 params=params,
+                headers=headers,
             )
             resp.raise_for_status()
             data = resp.json()
@@ -355,20 +430,27 @@ async def bus_messages(request: Request):
     # channel was named -- that is the only case where "no messages" is
     # ambiguous, and it keeps the normal read at one bus call.
     if not messages and channel not in _ALL_CHANNELS:
-        body["channel_known"] = await _channel_exists(bus, channel)
+        body["channel_known"] = await _channel_exists(bus, channel, headers)
     return body
 
 
-async def _channel_exists(bus: str, channel: str) -> bool:
+async def _channel_exists(
+    bus: str, channel: str, headers: dict[str, str] | None = None
+) -> bool:
     """True if *channel* appears in the bus channel list.
 
-    Fails OPEN (returns True) when the channel list cannot be fetched: an
-    unreachable bus must not be reported to the caller as "your channel name is
-    wrong", which would send them chasing a typo that does not exist.
+    This probe is a bus READ too, so it carries the same credential as the
+    messages read that triggered it (``headers``), ready for the bus read-gate
+    enforce mode.  Fails OPEN (returns True) when the channel list cannot be
+    fetched: an unreachable bus must not be reported to the caller as "your
+    channel name is wrong", which would send them chasing a typo that does not
+    exist.
     """
     try:
-        async with httpx.AsyncClient(timeout=5.0) as client:
-            resp = await client.get(f"{bus}/a2a/channels")
+        async with httpx.AsyncClient(
+            timeout=5.0, follow_redirects=False
+        ) as client:
+            resp = await client.get(f"{bus}/a2a/channels", headers=headers or None)
             resp.raise_for_status()
             data = resp.json()
     except Exception as exc:  # noqa: BLE001
@@ -416,7 +498,8 @@ async def bus_stream(
     upstream, so the bus streams events from every thread. ``since`` is the cursor
     and is a message ``ts`` (a float), NOT an id -- any other query param is a 400.
     """
-    await _authorize_bus_read(request)
+    credential = await _authorize_bus_read(request)
+    headers = _bus_read_headers(request, credential)
 
     unknown = sorted(set(request.query_params.keys()) - _STREAM_PARAMS)
     if unknown:
@@ -465,11 +548,14 @@ async def bus_stream(
 
     async def event_stream():
         try:
-            async with httpx.AsyncClient(timeout=None) as client:
+            async with httpx.AsyncClient(
+                timeout=None, follow_redirects=False
+            ) as client:
                 async with client.stream(
                     "GET",
                     f"{bus}/a2a/stream",
                     params=params,
+                    headers=headers,
                 ) as upstream:
                     it = upstream.aiter_lines().__aiter__()
                     heartbeat = asyncio.create_task(
