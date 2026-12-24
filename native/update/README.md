@@ -81,7 +81,9 @@ next update installs it anew (over a half set up copy of the same version with `
 
 Going back after a failure puts `current` back first, leaves alone what already matches, and tries every other step
 even when one fails (full disk, `dpkg` timing out). The journal stays until all are done; `recover` at the next start,
-or the next try, does the rest.
+or the next try, does the rest. Each finished switch keeps the last three undo folders and removes the older ones, so
+the folder a cut left half done still has what it needs and the rest do not pile up. "Go back" pressed again after a
+cut that already finished the go back says it is back on the earlier version, not that there is no earlier version.
 
 "Go back" goes one version. With nobody signed in (no shell piece that the earlier version has is running; one-shot
 pieces do not count) there is nothing to restart or check: it switches anyway, also over ssh as root, says "Nobody was

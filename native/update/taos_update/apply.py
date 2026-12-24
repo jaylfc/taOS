@@ -144,7 +144,15 @@ def _install(cfg, m, downloads, hooks, current):
 
 def back(cfg: Config, hooks: Hooks) -> str:
     with _reported(cfg):
+        pending = files.read_json(switch.journal_path(cfg))   # what a cut left behind, if anything
         switch.recover(cfg, hooks)
+        if pending and pending.get("result") == "went back":
+            # a cut inside `back` left the Go back committed but not finished; recover() finished it just now, so
+            # the earlier version is already in place. Saying "no earlier version" here would be the right state
+            # with the wrong message (tsk-xnavhn point 9).
+            message = "Back on the version you had before."
+            status.progress(cfg, "done", percent=100, message=message)
+            return message
         installed = status.read_installed(cfg)
         previous, current = installed.get("previous"), installed.get("current")
         if not previous or not layout.version_dir(cfg, previous["id"]).is_dir():

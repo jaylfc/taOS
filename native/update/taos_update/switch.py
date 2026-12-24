@@ -166,10 +166,34 @@ def finish(cfg: Config, journal: dict) -> None:
         session.disarm(cfg, journal["disarm"])
     if journal.get("no_trial"):
         session.drop_trial(cfg)
-        status.add_history(cfg, "the sign-in files now in place cannot report a sign-in, so nothing will be undone "
-                           "automatically", None, None)
+        # idempotent on the txn like _record: a cut after this line and before the journal is removed re-runs
+        # finish() at the next start, and the line must not be written twice (tsk-xnavhn point 4)
+        if not any(h.get("txn") == journal["txn"] and "cannot report a sign-in" in h.get("result", "")
+                   for h in status.history(cfg)):
+            status.add_history(cfg, "the sign-in files now in place cannot report a sign-in, so nothing will be undone "
+                               "automatically", None, None, {"txn": journal["txn"]})
     journal_path(cfg).unlink()
+    prune_undo(cfg)
     files.fsync_dir(cfg.state_dir)
+
+
+KEEP_UNDO = 3   # undo folders kept after a committed switch; the oldest beyond these is removed (tsk-xnavhn point 5)
+
+
+def prune_undo(cfg: Config) -> None:
+    """Keep the last KEEP_UNDO undo folders and remove the older ones (tsk-xnavhn point 5). The folder the journal
+    names is never removed, so a cut mid-finish still has what it needs. An older folder a pending trial restores
+    from may go: boot_check only renames the `txns` that are still there, and a Go back reads `previous["undo"]`,
+    the most recent one, which is always among the last KEEP_UNDO."""
+    undo = cfg.state_dir / "undo"
+    if not undo.is_dir():
+        return
+    journal = files.read_json(journal_path(cfg))
+    keep = {journal["txn"]} if journal and journal.get("txn") else set()
+    folders = sorted((p.name for p in undo.iterdir() if p.is_dir()), key=lambda t: int(t) if t.isdigit() else 0)
+    for txn in folders[:-KEEP_UNDO] if len(folders) > KEEP_UNDO else []:
+        if txn not in keep:
+            shutil.rmtree(undo / txn, ignore_errors=True)
 
 
 def rollback(cfg: Config, journal: dict, result: str, hooks) -> None:
