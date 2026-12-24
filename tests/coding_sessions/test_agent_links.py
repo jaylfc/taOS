@@ -233,7 +233,7 @@ async def test_the_command_asks_the_same_questions(live, agents, capsys):
 async def test_an_agent_with_a_live_session_is_listed_without_a_message(live, agents, monkeypatch):
     import tinyagentos.device_agents as listed
 
-    async def silent(since):
+    async def silent(since, headers=None):
         return []
 
     monkeypatch.setattr(listed, "_fetch_bus", silent)
