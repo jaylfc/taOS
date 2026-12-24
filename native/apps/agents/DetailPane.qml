@@ -43,7 +43,7 @@ Item {
         contentHeight: col.implicitHeight + 40
         clip: true
         boundsBehavior: Flickable.StopAtBounds
-        C.ScrollBar.vertical: C.ScrollBar { policy: C.ScrollBar.AsNeeded }
+        C.ScrollBar.vertical: C.ScrollBar { interactive: Look.phoneRoom(Window.width) ? false : undefined; policy: C.ScrollBar.AsNeeded }
         ColumnLayout {
             id: col
             x: 24; y: 20

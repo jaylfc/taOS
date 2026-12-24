@@ -182,6 +182,7 @@ TaosWindow {
                 Accessible.role: Accessible.List
                 Accessible.name: qsTr("Notifications")
                 C.ScrollBar.vertical: C.ScrollBar {
+                    interactive: Look.phoneRoom(Window.width) ? false : undefined
                     active: true
                     policy: C.ScrollBar.AsNeeded
                     contentItem: Rectangle {

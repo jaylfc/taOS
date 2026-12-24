@@ -1,13 +1,30 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 #pragma once
 // Walks a loaded app page and lists every pressable item whose touch reach is under Look.minHit by Look.minHit in a
-// phone window. The measure is reach (contains()), not the drawn size. Three groups:
-//   small    contains() says no at an edge of the minHit box around the item's middle
-//   clipped  contains() says yes, but a clip:true ancestor (or the window edge) cuts that point off
-//   covered  contains() says yes, but another item lying in front takes that point
-// Each failing item prints one TOUCHROW line; each walked page one TOUCHPAGE line. No allow list: failures stay red.
+// phone window. The measure is reach (contains()), not the drawn size. An item's TARGET is its drawn box, widened to
+// minHit in a direction where it is smaller. The whole target is tried, corners, edges and inside. A point of it is:
+//   small    lost: contains() says no there
+//   clipped  lost: a clip:true ancestor (or the window edge) cuts it off and no scrolling brings it into view
+//   covered  lost: a press there goes to another pressable
+// Not lost: a press that goes to something inside the item (a part of it, or a smaller pressable whose drawn box lies
+// inside the item's: the x at the end of a row, within that control's own 44 px and no further, and not where that
+// control or its 44 px is nine tenths of the item). An item that a sheet or scrim covers completely is not part of
+// the page. Each connected patch of lost points is named on its own.
+//
+// Only what is in view counts: a point cut off by a clip or the window edge is lost only where that leaves less than
+// minHit of the target in that direction and no scrolling brings the point in.
+//
+// The step: points at most 4 px apart in both directions, the outermost half a px inside the target's edges. That
+// finds every lost rectangle of 4 x 4 px or more, and every loss reaching in from an edge (by more than half a px)
+// for 4 px or more along that edge. A narrower notch, or a hole thinner than 4 px, can pass between two points. Where
+// a point is lost the surrounding area is measured again at 1 px, which gives the row its sides, depths and share.
+//
+// A disabled control takes no press, so it is nobody's loss now. Where one lies over a target it is named in the
+// walk's output (TOUCHOFF ... would lose to a disabled control): it would take that part once enabled.
 #include <QDir>
 #include <QGuiApplication>
+#include <QHash>
+#include <QPainter>
 #include <QPointer>
 #include <QQmlComponent>
 #include <QQmlEngine>
@@ -223,12 +240,14 @@ inline QString labelOf(const QQuickItem *i)
 
 struct Row {
     QString group, kind, type, where, label, drawn, reach, by;
+    QImage picture;   // the window with the target outlined and the lost points in red, when TOUCH_LOST_SHOTS is set
 };
 
 struct Walk {
     QList<Row> rows;
     int pressables = 0;
     QStringList offscreen, behind, disabled;   // not measured: said by name, never dropped silently
+    QStringList latent;                         // targets a disabled control would cut into once enabled
 };
 
 struct Walker {
@@ -280,6 +299,16 @@ struct Walker {
             return false;
         const QRectF o = sceneRect(owner), x = o.intersected(sceneRect(i));
         return x.width() * x.height() >= 0.9 * o.width() * o.height();
+    }
+
+    /// True when the taker is a child of t that collect() counts as t itself, not as a target of its own.
+    static bool isPartOf(const QQuickItem *t, const QQuickItem *taker)
+    {
+        const QQuickItem *q = taker;
+        for (; q && q != t; q = q->parentItem())
+            if (!pressableKind(q).isEmpty() && !isOwnPart(q, t))
+                return false;
+        return q == t;
     }
 
     static bool isAncestor(const QQuickItem *a, const QQuickItem *of)
@@ -359,17 +388,6 @@ struct Walker {
         return d;
     }
 
-    /// The clip:true ancestor, or the window edge, that keeps a finger from this point.
-    QString cutBy(const QQuickItem *t, const QPointF &p) const
-    {
-        if (!windowRect().contains(p))
-            return QStringLiteral("window edge");
-        for (const QQuickItem *a = t->parentItem(); a; a = a->parentItem())
-            if (a->clip() && !a->contains(a->mapFromScene(p)))
-                return QStringLiteral("clip of ") + typeName(a) + u' ' + whereDeclared(a);
-        return {};
-    }
-
     /// True when what took the middle of the item belongs to a sheet or scrim: the outermost part of the taker's
     /// branch holds the whole item and fills half the window or more.
     bool isUnderLayer(const QQuickItem *t, const QQuickItem *taker) const
@@ -379,6 +397,215 @@ struct Walker {
             layer = layer->parentItem();
         const QRectF l = sceneRect(layer) & windowRect();
         return l.contains(sceneRect(t) & windowRect()) && l.width() * l.height() >= 0.5 * win->width() * win->height();
+    }
+
+    /// The drawn box, widened to minHit where it is smaller.
+    QRectF targetOf(const QQuickItem *t) const
+    {
+        const QRectF box = sceneRect(t);
+        QRectF target(0, 0, std::max(box.width(), minHit), std::max(box.height(), minHit));
+        target.moveCenter(box.center());
+        return target;
+    }
+
+    struct Hit {
+        QQuickItem *item;
+        QList<QQuickItem *> clips;   // itself and its ancestors with clip: true
+        bool disabled;
+        QRectF bound;   // no point outside it is asked about: see gather()
+    };
+
+    /// What topAt() would look at for a point of `area`, in its order: front to back. Made once per item, because
+    /// walking the whole tree at every point of a target costs too much. A reach goes at most half a target past a
+    /// drawn box, so a box further than minHit from the area cannot take a point of it.
+    void gather(QQuickItem *i, QList<QQuickItem *> clips, const QRectF &area, QList<Hit> &out) const
+    {
+        if (!i->isVisible() || isPooled(i))
+            return;
+        if (i->clip()) {
+            if (!sceneRect(i).intersects(area))
+                return;
+            clips << i;
+        }
+        const QList<QQuickItem *> kids = paintOrder(i);
+        for (auto it = kids.crbegin(); it != kids.crend(); ++it)
+            if ((*it)->z() >= 0)
+                gather(*it, clips, area, out);
+        const bool disabled = !i->isEnabled() || (i->inherits("QQuickMouseArea") && !i->property("enabled").toBool());
+        // takesPress() without its own look at `enabled`
+        const bool wouldTake = !i->inherits("QQuickOverlay") && !i->inherits("QQuickText") && !i->inherits("QQuickFlickable")
+            && ((i->acceptedMouseButtons() & Qt::LeftButton) || hasTapHandler(i));
+        const QRectF bound = sceneRect(i).adjusted(-minHit, -minHit, minHit, minHit);
+        if ((disabled ? wouldTake : takesPress(i)) && bound.intersects(area))
+            out << Hit{i, clips, disabled, bound};
+        for (auto it = kids.crbegin(); it != kids.crend(); ++it)
+            if ((*it)->z() < 0)
+                gather(*it, clips, area, out);
+    }
+
+    static QQuickItem *takerAt(const QList<Hit> &hits, const QPointF &p, bool evenDisabled = false)
+    {
+        for (const Hit &h : hits)
+            if ((evenDisabled || !h.disabled) && h.bound.contains(p) && containsScene(h.item, p)
+                && std::all_of(h.clips.cbegin(), h.clips.cend(), [&p](const QQuickItem *c) { return containsScene(c, p); }))
+                return h.item;
+        return nullptr;
+    }
+
+    /// True when the taker is, or is part of, a smaller pressable whose drawn box lies inside t's, and p is within
+    /// that control's own 44 px. One that covers t (nine tenths of it, as in isOwnPart), drawn or with its 44 px, is
+    /// not inside it, and a reach past the 44 px is excused no more than a neighbour's.
+    bool isInside(const QQuickItem *t, const QQuickItem *taker, const QPointF &p) const
+    {
+        const QRectF box = sceneRect(t);
+        const auto most = [&box](const QRectF &r) { return r.width() * r.height() >= 0.9 * box.width() * box.height(); };
+        for (const QQuickItem *q = taker; q && q != t && !isAncestor(q, t); q = q->parentItem()) {
+            const QRectF r = sceneRect(q), own = targetOf(q);
+            if (takesPress(q) && box.adjusted(-0.5, -0.5, 0.5, 0.5).contains(r) && !most(r) && !most(own & box)
+                && own.adjusted(-0.5, -0.5, 0.5, 0.5).contains(p))
+                return true;
+        }
+        return false;
+    }
+
+    /// A point that is cut off now, and that scrolling brings into view.
+    bool scrollsTo(const QQuickItem *t, const QPointF &p) const
+    {
+        for (const QQuickItem *a = t->parentItem(); a; a = a->parentItem()) {
+            if (a->inherits("QQuickFlickable") && a->property("interactive").toBool()) {
+                const QRectF view = sceneRect(a) & windowRect();
+                const auto can = [a](const char *pos, const char *origin, const char *extent, const char *before,
+                                     const char *after, qreal size, qreal by) {
+                    if (by == 0)
+                        return true;
+                    const qreal lo = a->property(origin).toReal() - a->property(before).toReal();
+                    const qreal hi = a->property(origin).toReal() + a->property(extent).toReal() + a->property(after).toReal() - size;
+                    const qreal to = a->property(pos).toReal() + by;
+                    return to >= lo - 0.5 && to <= hi + 0.5;
+                };
+                const qreal dx = p.x() < view.left() ? p.x() - view.left() : p.x() > view.right() ? p.x() - view.right() : 0;
+                const qreal dy = p.y() < view.top() ? p.y() - view.top() : p.y() > view.bottom() ? p.y() - view.bottom() : 0;
+                if ((dx != 0 || dy != 0)
+                    && can("contentX", "originX", "contentWidth", "leftMargin", "rightMargin", a->width(), dx)
+                    && can("contentY", "originY", "contentHeight", "topMargin", "bottomMargin", a->height(), dy))
+                    return true;
+            }
+            if (a->clip() && !a->contains(a->mapFromScene(p)))
+                return false;   // cut inside whatever scrolls further out: it moves with the content
+        }
+        return false;
+    }
+
+    static QString nameOf(const QQuickItem *i)
+    {
+        return describeType(i) + u' ' + whereDeclared(i) + u' ' + labelOf(i);
+    }
+
+    struct Loss {
+        QString group;                      // empty: nothing is lost
+        const QQuickItem *who = nullptr;    // the taker, or for `clipped` the clip (none: the window edge)
+    };
+
+    /// The clip:true ancestor that cuts this point off, or nullptr for the window edge.
+    static const QQuickItem *clipAt(const QQuickItem *t, const QPointF &p)
+    {
+        for (const QQuickItem *a = t->parentItem(); a; a = a->parentItem())
+            if (a->clip() && !a->contains(a->mapFromScene(p)))
+                return a;
+        return nullptr;
+    }
+
+    /// `view` is the part of the target that can be seen where the item now is.
+    Loss lossAt(const QQuickItem *t, const QList<Hit> &hits, const QRectF &view, const QPointF &p) const
+    {
+        const QQuickItem *clip = clipAt(t, p);
+        if (clip || !windowRect().contains(p)) {
+            const bool tooNarrow = (p.x() < view.left() || p.x() > view.right()) && view.width() < minHit - 0.01;
+            const bool tooLow = (p.y() < view.top() || p.y() > view.bottom()) && view.height() < minHit - 0.01;
+            if ((!tooNarrow && !tooLow) || scrollsTo(t, p))
+                return {};
+            return {QStringLiteral("clipped"), clip};
+        }
+        const QQuickItem *taker = takerAt(hits, p);
+        if (taker && (isPartOf(t, taker) || isInside(t, taker, p)))
+            return {};
+        if (!containsScene(t, p))
+            return {QStringLiteral("small"), taker};
+        return taker ? Loss{QStringLiteral("covered"), taker} : Loss{};
+    }
+
+    static QList<QPointF> grid(const QRectF &r, qreal step)
+    {
+        const auto axis = [step](qreal from, qreal size) {
+            QList<qreal> at;
+            const int n = qMax(1, int(std::ceil((size - 1) / step)));
+            for (int i = 0; i <= n; ++i)
+                at << from + 0.5 + (size - 1) * i / n;
+            return at;
+        };
+        QList<QPointF> out;
+        const QList<qreal> xs = axis(r.left(), r.width()), ys = axis(r.top(), r.height());
+        for (const qreal x : xs)
+            for (const qreal y : ys)
+                out << QPointF(x, y);
+        return out;
+    }
+
+    /// The points in patches that touch: two strips lost to one neighbour are named one by one. Points are at most
+    /// 1 px apart here, so neighbours round to the same or the next pixel.
+    static QList<QList<QPointF>> connected(const QList<QPointF> &at, const QPointF &origin)
+    {
+        QHash<QPair<int, int>, QList<QPointF>> cells;
+        for (const QPointF &p : at)
+            cells[{qRound(p.x() - origin.x()), qRound(p.y() - origin.y())}] << p;
+        QList<QList<QPointF>> out;
+        for (const QPointF &first : at) {
+            QList<QPair<int, int>> open{{qRound(first.x() - origin.x()), qRound(first.y() - origin.y())}};
+            if (!cells.contains(open.first()))
+                continue;
+            QList<QPointF> patch = cells.take(open.first());
+            while (!open.isEmpty()) {
+                const auto c = open.takeLast();
+                for (int dx = -1; dx <= 1; ++dx)
+                    for (int dy = -1; dy <= 1; ++dy) {
+                        const QPair<int, int> n{c.first + dx, c.second + dy};
+                        if (!cells.contains(n))
+                            continue;
+                        patch << cells.take(n);
+                        open << n;
+                    }
+            }
+            out << patch;
+        }
+        return out;
+    }
+
+    /// "right end 10 px", "bottom 9 px", "top-right corner 10x10 px": where in the target the lost points lie.
+    static QString sideOf(const QRectF &lost, const QRectF &target, int percent)
+    {
+        const bool l = lost.left() <= target.left() + 1, r = lost.right() >= target.right() - 1;
+        const bool t = lost.top() <= target.top() + 1, b = lost.bottom() >= target.bottom() - 1;
+        const int w = qRound(lost.width()) + 1, h = qRound(lost.height()) + 1;
+        const QString size = QStringLiteral("%1x%2 px").arg(w).arg(h);
+        const QString across = l ? QStringLiteral("left") : QStringLiteral("right");
+        const QString down = t ? QStringLiteral("top") : QStringLiteral("bottom");
+        if (l && r && t && b)
+            return percent >= 90 ? QStringLiteral("all of it") : QStringLiteral("parts on every side");
+        if (t && b && (l || r))
+            return QStringLiteral("%1 end %2 px").arg(across).arg(w);
+        if (l && r && (t || b))
+            return QStringLiteral("%1 %2 px").arg(down).arg(h);
+        if (t && b)
+            return QStringLiteral("a band down the middle %1 px wide").arg(w);
+        if (l && r)
+            return QStringLiteral("a band across the middle %1 px high").arg(h);
+        if ((l || r) && (t || b))
+            return QStringLiteral("%1-%2 corner %3").arg(down, across, size);
+        if (l || r)
+            return QStringLiteral("%1 side %2").arg(across, size);
+        if (t || b)
+            return QStringLiteral("%1 side %2").arg(down, size);
+        return QStringLiteral("inside ") + size;
     }
 
     void measure(QQuickItem *t, Walk &out) const
@@ -391,74 +618,114 @@ struct Walker {
             return;
         }
         ++out.pressables;
-        const bool wide = box.width() >= minHit - 0.01, tall = box.height() >= minHit - 0.01;
-        const qreal half = minHit / 2 - 0.5;
-        // the middle of the item; for an item bigger than a target that is only partly in view, of the part in view
-        QPointF c = box.center();
-        if (wide && visible.width() >= minHit)
-            c.setX(qBound(visible.left() + minHit / 2, c.x(), visible.right() - minHit / 2));
-        if (tall && visible.height() >= minHit)
-            c.setY(qBound(visible.top() + minHit / 2, c.y(), visible.bottom() - minHit / 2));
+        const QRectF target = targetOf(t);
+        QList<Hit> hits;
+        gather(win->contentItem(), {}, target, hits);
 
-        const bool shortX = !wide && !(containsScene(t, c - QPointF(half, 0)) && containsScene(t, c + QPointF(half, 0)));
-        const bool shortY = !tall && !(containsScene(t, c - QPointF(0, half)) && containsScene(t, c + QPointF(0, half)));
-        const qreal reachW = wide ? box.width() : extent(t, c, {-1, 0}) + extent(t, c, {1, 0});
-        const qreal reachH = tall ? box.height() : extent(t, c, {0, -1}) + extent(t, c, {0, 1});
-
-        QString clipped, covered;
-        // the middle first: under a sheet or scrim the item is not part of this state
-        QList<QPointF> points{QPointF(0, 0)};
-        for (const qreal dx : {-half, 0.0, half})
-            for (const qreal dy : {-half, 0.0, half})
-                if (dx != 0 || dy != 0)
-                    points << QPointF(dx, dy);
-        for (const QPointF &d : std::as_const(points)) {
-            const QPointF p = c + d;
-            if (!containsScene(t, p))
-                continue;   // no reach there: that is the "small" group
-            const QString cut = cutBy(t, p);
-            if (!cut.isEmpty()) {
-                if (clipped.isEmpty())
-                    clipped = cut;
-                continue;
-            }
-            QQuickItem *taker = topAt(win->contentItem(), p);
-            if (!taker || taker == t || isAncestor(t, taker))
-                continue;
-            const QRectF tr = sceneRect(taker) & windowRect();
-            if (d.isNull() && !isAncestor(taker, t) && isUnderLayer(t, taker)) {
-                --out.pressables;
-                out.behind << describeType(t) + u' ' + where + QStringLiteral(" behind ") + describeType(taker);
-                return;
-            }
-            // a big item with something drawn on top of a part of it is a design, not a borrowed reach
-            if (wide && tall && tr.contains(p) && !tr.contains(box))
-                continue;
-            if (covered.isEmpty())
-                covered = describeType(taker) + u' ' + whereDeclared(taker) + u' ' + labelOf(taker);
+        // under a sheet or scrim the item is not part of this state: the middle of what is in view says so
+        const QPointF mid = (target & viewOf(t)).center();
+        if (const QQuickItem *taker = takerAt(hits, mid);
+            taker && taker != t && !isAncestor(t, taker) && !isAncestor(taker, t) && isUnderLayer(t, taker)) {
+            --out.pressables;
+            out.behind << describeType(t) + u' ' + where + QStringLiteral(" behind ") + describeType(taker);
+            return;
         }
 
-        Row r;
-        if (shortX || shortY)
-            r.group = QStringLiteral("small");
-        else if (!clipped.isEmpty())
-            r.group = QStringLiteral("clipped");
-        else if (!covered.isEmpty())
-            r.group = QStringLiteral("covered");
-        else
+        const QRectF view = target & viewOf(t);
+        const bool anyDisabled = std::any_of(hits.cbegin(), hits.cend(), [](const Hit &h) { return h.disabled; });
+        QRectF around;   // of the lost points of the 4 px pass
+        QList<const QQuickItem *> latent;
+        for (const QPointF &p : grid(target, 4)) {
+            if (!lossAt(t, hits, view, p).group.isEmpty()) {
+                around |= QRectF(p - QPointF(4, 4), QSizeF(8, 8));
+                continue;
+            }
+            if (!anyDisabled || !windowRect().contains(p) || clipAt(t, p))
+                continue;
+            const QQuickItem *would = takerAt(hits, p, true);
+            if (would && would != takerAt(hits, p) && !isPartOf(t, would) && !isAncestor(would, t)
+                && !isInside(t, would, p) && !latent.contains(would))
+                latent << would;
+        }
+        for (const QQuickItem *would : std::as_const(latent))
+            out.latent << nameOf(t) + QStringLiteral(" would lose to disabled ") + nameOf(would);
+        if (around.isEmpty())
             return;
+
+        struct Part {
+            QString group;
+            const QQuickItem *who;
+            QList<QPointF> at;
+        };
+        QList<Part> parts;
+        const QList<QPointF> fine = grid(target, 1);
+        for (const QPointF &p : fine) {
+            if (!around.contains(p))
+                continue;
+            const Loss loss = lossAt(t, hits, view, p);
+            if (loss.group.isEmpty())
+                continue;
+            auto part = std::find_if(parts.begin(), parts.end(),
+                                     [&loss](const Part &x) { return x.group == loss.group && x.who == loss.who; });
+            if (part == parts.end())
+                part = parts.insert(parts.end(), Part{loss.group, loss.who, {}});
+            part->at << p;
+        }
+
+        QList<Part> patches;
+        for (const Part &part : std::as_const(parts))
+            for (const QList<QPointF> &at : connected(part.at, target.topLeft()))
+                patches << Part{part.group, part.who, at};
+        parts = patches;
+
+        Row r;
+        QStringList by;
+        for (const QString &group : {QStringLiteral("small"), QStringLiteral("clipped"), QStringLiteral("covered")}) {
+            for (const Part &part : std::as_const(parts)) {
+                if (part.group != group)
+                    continue;
+                if (r.group.isEmpty())
+                    r.group = group;
+                qreal l = part.at.first().x(), rt = l, top = part.at.first().y(), bot = top;
+                for (const QPointF &p : part.at) {
+                    l = qMin(l, p.x());
+                    rt = qMax(rt, p.x());
+                    top = qMin(top, p.y());
+                    bot = qMax(bot, p.y());
+                }
+                const int percent = qMax(1, qRound(100.0 * part.at.size() / fine.size()));
+                QString say = QStringLiteral("%1 (%2%) ").arg(sideOf(QRectF(l, top, rt - l, bot - top), target, percent)).arg(percent);
+                if (group == u"small")
+                    say += QStringLiteral("out of reach") + (part.who ? QStringLiteral(", taken by ") + nameOf(part.who) : QString());
+                else if (group == u"clipped")
+                    say += QStringLiteral("cut by ")
+                           + (part.who ? QStringLiteral("clip of ") + typeName(part.who) + u' ' + whereDeclared(part.who)
+                                       : QStringLiteral("window edge"));
+                else
+                    say += QStringLiteral("taken by ") + nameOf(part.who);
+                by << say;
+            }
+        }
+        const QPointF c = box.center();
+        const qreal reachW = box.width() >= minHit - 0.01 ? box.width() : extent(t, c, {-1, 0}) + extent(t, c, {1, 0});
+        const qreal reachH = box.height() >= minHit - 0.01 ? box.height() : extent(t, c, {0, -1}) + extent(t, c, {0, 1});
         r.kind = pressableKind(t);
         r.type = describeType(t);
         r.where = where;
         r.label = labelOf(t);
         r.drawn = QStringLiteral("%1x%2").arg(qRound(box.width())).arg(qRound(box.height()));
         r.reach = QStringLiteral("%1x%2").arg(qRound(reachW)).arg(qRound(reachH));
-        QStringList by;
-        if (!clipped.isEmpty())
-            by << QStringLiteral("cut by ") + clipped;
-        if (!covered.isEmpty())
-            by << QStringLiteral("taken by ") + covered;
         r.by = by.join(QStringLiteral("; "));
+        if (!qEnvironmentVariableIsEmpty("TOUCH_LOST_SHOTS")) {
+            r.picture = win->grabWindow();
+            r.picture.setDevicePixelRatio(win->devicePixelRatio());   // the marks below are in the window's px
+            QPainter paint(&r.picture);
+            for (const Part &part : std::as_const(parts))
+                for (const QPointF &p : part.at)
+                    paint.fillRect(QRectF(p - QPointF(0.5, 0.5), QSizeF(1, 1)), QColor(255, 0, 0, 150));
+            paint.setPen(QPen(Qt::yellow, 1));
+            paint.drawRect(target);
+        }
         out.rows << r;
     }
 
@@ -609,6 +876,11 @@ inline Result walk(QQuickWindow *win, const QString &app, const QString &page)
     shot(win, app, page, QStringLiteral("phone"));
     const Walker w(win, minHit);
     r.phone = w.run();
+    const QString lostShots = qEnvironmentVariable("TOUCH_LOST_SHOTS");
+    int shots = 0;
+    for (const Row &row : std::as_const(r.phone.rows))
+        if (!row.picture.isNull())
+            row.picture.save(QStringLiteral("%1/%2--%3--%4.png").arg(lostShots, app, page).arg(shots++));
     for (const Row &row : std::as_const(r.phone.rows))
         line(QStringLiteral("TOUCHROW|%1|%2|%3|%4|%5|%6|%7|%8|%9")
                  .arg(app, page, row.group, row.where, row.type, row.label, row.drawn, row.reach, row.by));
@@ -617,6 +889,8 @@ inline Result walk(QQuickWindow *win, const QString &app, const QString &page)
     for (const QString &s : std::as_const(r.phone.behind))
         line(QStringLiteral("TOUCHOFF|%1|%2|behind a layer|%3").arg(app, page, s));
 
+    for (const QString &s : std::as_const(r.phone.latent))
+        line(QStringLiteral("TOUCHOFF|%1|%2|would lose to a disabled control|%3").arg(app, page, s));
     for (const QString &s : std::as_const(r.phone.disabled))
         line(QStringLiteral("TOUCHOFF|%1|%2|not measured (disabled)|%3").arg(app, page, s));
 

@@ -307,6 +307,19 @@ private Q_SLOTS:
         QVERIFY(touch::check(w.get(), u"(kit)"_s, u"no-sheet"_s).contains(u"no declared sheet"_s));
     }
 
+    // The same where the sheet's own button lies wholly within a covered card: that is not a button of the card.
+    void aSheetsButtonOverACardIsNotTheCardsOwn()
+    {
+        KitProbe k;
+        auto w = k.window(540, 1200,
+                          u"MouseArea { objectName: \"card\"; x: 100; y: 300; width: 300; height: 200 }\n"
+                          "MouseArea { anchors.fill: parent; MouseArea { x: 200; y: 378; width: 100; height: 44 } }"_s);
+        QVERIFY(w);
+        const touch::Result r = touch::walk(w.get(), u"(kit)"_s, u"sheet"_s);
+        QVERIFY2(!rowFor(r.phone.rows, u"card"_s), "listed");
+        QCOMPARE(r.phone.behind.size(), 1);
+    }
+
     // The desktop walk can fail: in a compact window a TouchTarget does reach past its box, and it must say so.
     void theDesktopWalkSeesAReachPastTheBox()
     {
@@ -435,6 +448,268 @@ private Q_SLOTS:
         QVERIFY2(o->property("has").toBool(), "there is no TaosStyle.phoneRoom");
         QCOMPARE(o->property("style").toBool(), yes);
         QCOMPARE(o->property("look").toBool(), yes);
+    }
+
+    // The whole target is tried, not the square in its middle: a loss at one end, along one side or at one corner
+    // of a big control is a loss, and the row names the side.
+    void aLossAwayFromTheMiddleIsListed_data()
+    {
+        QTest::addColumn<QString>("body");
+        QTest::addColumn<QString>("side");
+        const auto with = [](const char *control, const char *neighbour) {
+            return u"MouseArea { objectName: \"mine\"; %1 }\nMouseArea { %2 }"_s.arg(QString::fromLatin1(control), QString::fromLatin1(neighbour));
+        };
+        const char *wide = "x: 100; y: 300; width: 300; height: 44", *tall = "x: 100; y: 300; width: 60; height: 300";
+        QTest::newRow("right end") << with(wide, "x: 390; y: 300; width: 60; height: 44") << u"right end 10 px"_s;
+        QTest::newRow("left end") << with(wide, "x: 50; y: 300; width: 60; height: 44") << u"left end 10 px"_s;
+        QTest::newRow("bottom") << with(tall, "x: 100; y: 590; width: 60; height: 60") << u"bottom 10 px"_s;
+        QTest::newRow("one corner") << with("x: 100; y: 300; width: 300; height: 100", "x: 390; y: 250; width: 60; height: 60")
+                                    << u"top-right corner 10x10 px"_s;
+    }
+    void aLossAwayFromTheMiddleIsListed()
+    {
+        QFETCH(QString, body);
+        QFETCH(QString, side);
+        KitProbe k;
+        auto w = k.window(540, 1200, body);
+        QVERIFY(w);
+        const touch::Result r = touch::walk(w.get(), u"(kit)"_s, u"edges"_s);
+        QVERIFY2(r.error.isEmpty(), qPrintable(r.error));
+        const touch::Row *row = rowFor(r.phone.rows, u"mine"_s);
+        QVERIFY2(row, "not listed");
+        QCOMPARE(row->group, u"covered"_s);
+        QVERIFY2(row->by.contains(side), qPrintable(row->by));
+        QCOMPARE(r.phone.rows.size(), 1);
+    }
+
+    // "Inside" excuses the 44 px of the inner control and no more: a reach that takes its whole parent is a loss.
+    void aReachThatSwallowsItsParentIsListed_data()
+    {
+        QTest::addColumn<QString>("body");
+        QTest::newRow("a mask far past 44 px")
+            << u"MouseArea { objectName: \"mine\"; x: 100; y: 300; width: 300; height: 100\n"
+               "MouseArea { x: 135; y: 35; width: 30; height: 30\n"
+               "containmentMask: QtObject { function contains(p: point) : bool { return p.x > -200 && p.x < 230 && p.y > -100 && p.y < 130 } } } }"_s;
+        QTest::newRow("44 px that is the whole parent")
+            << u"MouseArea { objectName: \"mine\"; x: 100; y: 300; width: 44; height: 44\n"
+               "MouseArea { x: 14; y: 14; width: 16; height: 16; TouchTarget {} } }"_s;
+    }
+    void aReachThatSwallowsItsParentIsListed()
+    {
+        QFETCH(QString, body);
+        KitProbe k;
+        std::unique_ptr<QObject> root = k.make(u"import Taos.Style 1.0\nWindow { width: 540; height: 1200; color: \"white\"\n%1\n}"_s.arg(body));
+        auto *w = qobject_cast<QQuickWindow *>(root.get());
+        QVERIFY(w);
+        w->show();
+        QVERIFY(QTest::qWaitForWindowExposed(w));
+        const touch::Result r = touch::walk(w, u"(kit)"_s, u"swallowed"_s);
+        QVERIFY2(r.error.isEmpty(), qPrintable(r.error));
+        QCOMPARE(r.phone.pressables, 2);
+        const touch::Row *row = rowFor(r.phone.rows, u"mine"_s);
+        QVERIFY2(row, "not listed");
+        QCOMPARE(row->group, u"covered"_s);
+    }
+
+    // A scroll bar takes a touch at the end of a row also while it is not drawn, on a list that fits as well. The
+    // finger and the walk have to agree. A bar that is not interactive takes nothing (QQuickScrollBar clears the
+    // accepted buttons and touch events), and there is no bar in the last row.
+    void aFingerAtTheEdgeUnderAScrollBarThatIsNotShown_data()
+    {
+        QTest::addColumn<QString>("list");
+        QTest::addColumn<bool>("reaches");
+        QTest::newRow("a list that scrolls") << u"contentHeight: 4000; C.ScrollBar.vertical: C.ScrollBar { objectName: \"bar\" }"_s << false;
+        QTest::newRow("a list that fits") << u"contentHeight: 800; C.ScrollBar.vertical: C.ScrollBar { objectName: \"bar\"; policy: C.ScrollBar.AsNeeded }"_s << false;
+        QTest::newRow("a bar that is not interactive") << u"contentHeight: 4000; C.ScrollBar.vertical: C.ScrollBar { objectName: \"bar\"; interactive: false }"_s << true;
+        QTest::newRow("no bar") << u"contentHeight: 4000"_s << true;
+    }
+    void aFingerAtTheEdgeUnderAScrollBarThatIsNotShown()
+    {
+        QFETCH(QString, list);
+        QFETCH(bool, reaches);
+        KitProbe k;
+        std::unique_ptr<QObject> root = k.make(u"import QtQuick.Controls.Basic as C\nWindow { width: 540; height: 1200; color: \"white\"\n"
+                                               "Flickable { width: 540; height: 1200; boundsBehavior: Flickable.StopAtBounds; %1\n"
+                                               "MouseArea { objectName: \"row\"; y: 100; width: 540; height: 60; property int n: 0; onClicked: n++ } } }"_s.arg(list));
+        auto *w = qobject_cast<QQuickWindow *>(root.get());
+        QVERIFY(w);
+        w->show();
+        QVERIFY(QTest::qWaitForWindowExposed(w));
+        QTest::qWait(100);
+        auto *row = itemNamed(w->contentItem(), u"row"_s);
+        QVERIFY(row);
+        if (QQuickItem *bar = itemNamed(w->contentItem(), u"bar"_s)) {
+            QVERIFY2(!bar->property("active").toBool(), "the bar is shown");
+            auto *handle = bar->property("contentItem").value<QQuickItem *>();
+            QVERIFY(handle);
+            QCOMPARE(handle->opacity(), 0.0);
+        }
+        finger(w, QPoint(270, 130));
+        QCOMPARE(row->property("n").toInt(), 1);   // the finger arrives at all
+        QTest::qWait(500);                         // not a double tap
+        finger(w, QPoint(537, 130));
+        QCOMPARE(row->property("n").toInt(), reaches ? 2 : 1);
+        const touch::Result r = touch::walk(w, u"(kit)"_s, u"scroll-bar"_s);
+        QVERIFY2(r.error.isEmpty(), qPrintable(r.error));
+        QCOMPARE(rowFor(r.phone.rows, u"row"_s) == nullptr, reaches);
+    }
+
+    // The bars as the pages bind them. On a phone a bar takes no finger and a finger still flicks the list, also one
+    // that starts where the bar is drawn. A narrow desktop window keeps the style's bar: interactive, 6 px wide.
+    void aScrollBarTakesNoFingerOnAPhoneOnly_data()
+    {
+        QTest::addColumn<QString>("view");
+        QTest::addColumn<bool>("phone");
+        const QString attached = u"Flickable { objectName: \"view\"; anchors.fill: parent; contentHeight: 4000\n"
+                                 "C.ScrollBar.vertical: C.ScrollBar { interactive: Look.phoneRoom(Window.width) ? false : undefined } }"_s;
+        const QString scrollView = u"C.ScrollView { objectName: \"view\"; anchors.fill: parent\n"
+                                   "C.ScrollBar.vertical.interactive: TaosStyle.phoneRoom(Window.width) ? false : undefined\n"
+                                   "Item { implicitWidth: 100; implicitHeight: 4000 } }"_s;
+        QTest::newRow("an attached bar, phone") << attached << true;
+        QTest::newRow("an attached bar, narrow desktop") << attached << false;
+        QTest::newRow("a ScrollView, phone") << scrollView << true;
+        QTest::newRow("a ScrollView, narrow desktop") << scrollView << false;
+    }
+    void aScrollBarTakesNoFingerOnAPhoneOnly()
+    {
+        QFETCH(QString, view);
+        QFETCH(bool, phone);
+        const auto restore = qScopeGuard([] { qputenv("TAOS_PHONE_CHROME", "1"); });
+        if (!phone)
+            qunsetenv("TAOS_PHONE_CHROME");
+        Taos::registerQmlTypes();
+        KitProbe k;   // a new engine: the style asks again
+        std::unique_ptr<QObject> root = k.make(u"import QtQuick.Controls.Basic as C\nimport Taos.Style 1.0\n"
+                                               "Window { width: 540; height: 1200; color: \"white\"\n%1 }"_s.arg(view));
+        auto *w = qobject_cast<QQuickWindow *>(root.get());
+        QVERIFY(w);
+        w->show();
+        QVERIFY(QTest::qWaitForWindowExposed(w));
+        QTest::qWait(100);
+        QQuickItem *item = itemNamed(w->contentItem(), u"view"_s);
+        QVERIFY(item);
+        QQuickItem *flick = item->inherits("QQuickFlickable") ? item : item->property("contentItem").value<QQuickItem *>();
+        QVERIFY(flick);
+        QQuickItem *bar = nullptr;
+        QList<QQuickItem *> below{item};
+        while (!bar && !below.isEmpty()) {
+            QQuickItem *i = below.takeFirst();
+            below += i->childItems();
+            if (i->inherits("QQuickScrollBar") && i->property("orientation").toInt() == Qt::Vertical)
+                bar = i;
+        }
+        QVERIFY(bar);
+        auto *handle = bar->property("contentItem").value<QQuickItem *>();
+        QVERIFY(handle);
+        QCOMPARE(bar->property("interactive").toBool(), !phone);
+        QCOMPARE(handle->implicitWidth(), phone ? 2.0 : 6.0);
+        if (!phone)
+            return;
+        QTest::touchEvent(w, m_finger.get()).press(1, QPoint(537, 900), w);
+        for (int y = 860; y >= 300; y -= 40) {
+            QTest::qWait(16);
+            QTest::touchEvent(w, m_finger.get()).move(1, QPoint(537, y), w);
+        }
+        QTest::touchEvent(w, m_finger.get()).release(1, QPoint(537, 300), w);
+        QTRY_VERIFY2(flick->property("contentY").toReal() > 200, qPrintable(QString::number(flick->property("contentY").toReal())));
+        w->resize(1440, 900);
+        QTRY_COMPARE(bar->property("interactive").toBool(), true);
+    }
+
+    // A bar's `interactive` follows the phone, not the width: keyed on the width it would take a narrow desktop
+    // window's mouse drag away.
+    void noInteractiveBindingFollowsTheWidth()
+    {
+        static const QRegularExpression byWidth(u"\\binteractive\\s*:[^;}\\n]*isCompact"_s);
+        static const QRegularExpression byPhone(u"\\binteractive\\s*:[^;}\\n]*phoneRoom"_s);
+        QStringList bad;
+        int good = 0;
+        QDirIterator it(QStringLiteral(APPS_SRC_DIR), {u"*.qml"_s}, QDir::Files, QDirIterator::Subdirectories);
+        while (it.hasNext()) {
+            QFile f(it.next());
+            QVERIFY2(f.open(QIODevice::ReadOnly), qPrintable(f.fileName()));
+            const QString text = QString::fromUtf8(f.readAll());
+            if (byWidth.match(text).hasMatch())
+                bad << f.fileName();
+            good += byPhone.match(text).hasMatch();
+        }
+        QVERIFY2(good > 0, "no binding found: nothing was looked at");
+        QVERIFY2(bad.isEmpty(), qPrintable(bad.join(u", "_s)));
+    }
+
+    // Two strips lost to the same neighbour are two losses: one box round both would name neither.
+    void twoStripsLostToOneNeighbourAreNamedApart()
+    {
+        KitProbe k;
+        auto w = k.window(540, 1200,
+                          u"MouseArea { x: 50; y: 250; width: 400; height: 130 }\n"
+                          "MouseArea { objectName: \"mine\"; x: 100; y: 300; width: 300; height: 30 }"_s);
+        QVERIFY(w);
+        const touch::Result r = touch::walk(w.get(), u"(kit)"_s, u"two-strips"_s);
+        const touch::Row *row = rowFor(r.phone.rows, u"mine"_s);
+        QVERIFY2(row, "not listed");
+        QVERIFY2(row->by.contains(u"top 7 px"_s) && row->by.contains(u"bottom 7 px"_s), qPrintable(row->by));
+    }
+
+    // What is not a loss: a small control inside a big one, with its own reach; and targets that only touch.
+    void whatIsNotALoss_data()
+    {
+        QTest::addColumn<QString>("body");
+        QTest::newRow("a button inside a row")
+            << u"MouseArea { x: 100; y: 300; width: 300; height: 44\n"
+               "MouseArea { x: 270; y: 7; width: 30; height: 30; TouchTarget {} } }"_s;
+        QTest::newRow("a button over a row")
+            << u"MouseArea { x: 100; y: 300; width: 300; height: 44 }\n"
+               "MouseArea { x: 370; y: 307; width: 30; height: 30; TouchTarget {} }"_s;
+        // only what is in view counts: a clip that leaves 44 px or more takes nothing a finger needs
+        QTest::newRow("a big control half cut by a clip")
+            << u"Item { x: 100; y: 300; width: 300; height: 60; clip: true\n"
+               "MouseArea { width: 300; height: 120 } }\n"
+               "MouseArea { x: 100; y: 600; width: 100; height: 44 }"_s;
+        QTest::newRow("two targets that touch")
+            << u"MouseArea { x: 100; y: 300; width: 100; height: 26; TouchTarget {} }\n"
+               "MouseArea { x: 100; y: 344; width: 100; height: 26; TouchTarget {} }"_s;
+    }
+    void whatIsNotALoss()
+    {
+        QFETCH(QString, body);
+        KitProbe k;
+        // made through make(), so that TouchTarget can be imported
+        std::unique_ptr<QObject> root = k.make(u"import Taos.Style 1.0\nWindow { width: 540; height: 1200; color: \"white\"\n%1\n}"_s.arg(body));
+        auto *w = qobject_cast<QQuickWindow *>(root.get());
+        QVERIFY(w);
+        w->show();
+        QVERIFY(QTest::qWaitForWindowExposed(w));
+        const touch::Result r = touch::walk(w, u"(kit)"_s, u"no-loss"_s);
+        QVERIFY2(r.error.isEmpty(), qPrintable(r.error));
+        QCOMPARE(r.phone.pressables, 2);
+        QVERIFY2(r.phone.rows.isEmpty(), r.phone.rows.isEmpty() ? "" : qPrintable(r.phone.rows.first().by));
+    }
+
+    // A disabled control takes no press, so it is no loss now; the walk still names it.
+    void aDisabledNeighbourIsNamedNotFailed()
+    {
+        KitProbe k;
+        auto w = k.window(540, 1200,
+                          u"MouseArea { x: 100; y: 300; width: 300; height: 44 }\n"
+                          "MouseArea { x: 390; y: 300; width: 60; height: 44; enabled: false }"_s);
+        QVERIFY(w);
+        const touch::Result r = touch::walk(w.get(), u"(kit)"_s, u"latent"_s);
+        QVERIFY(r.phone.rows.isEmpty());
+        QCOMPARE(r.phone.latent.size(), 1);
+    }
+
+    // Content below the fold of a list can be scrolled to: that is no loss, whatever its size.
+    void whatCanBeScrolledToIsNotALoss()
+    {
+        KitProbe k;
+        auto w = k.window(540, 1200,
+                          u"Flickable { x: 0; y: 0; width: 540; height: 400; clip: true; contentWidth: 540; contentHeight: 1400\n"
+                          "MouseArea { objectName: \"mine\"; x: 100; y: 100; width: 300; height: 900 } }"_s);
+        QVERIFY(w);
+        const touch::Result r = touch::walk(w.get(), u"(kit)"_s, u"scrolled"_s);
+        QVERIFY2(r.phone.rows.isEmpty(), r.phone.rows.isEmpty() ? "" : qPrintable(r.phone.rows.first().by));
+        QCOMPARE(r.phone.pressables, 1);
     }
 
     void aClipAncestorIsListedAsClipped()
