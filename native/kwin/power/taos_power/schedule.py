@@ -3,6 +3,8 @@
 
 Actions, in the order they run within one stage: dim, lock, display-off, sleep.
 A setting of never has no stage at all (no timeout is armed for it).
+The lock counts from the screensaver start or the display turning off, whichever is first, so a display that
+never turns off still locks. Nothing here starts the screensaver itself.
 `scale` is seconds per minute (60; tests use a smaller number).
 """
 ORDER = ("dim", "lock", "display-off", "sleep")
@@ -47,9 +49,10 @@ def build(settings, on_battery=False, scale=60):
         add(off_at, "display-off")
         if settings["dim_before_off"] and off >= DIM_MIN_DISPLAY_OFF:
             add(off_at - ms(DIM_LEAD_MIN), "dim")
-        if delay >= 0:
-            lock_at = off_at + ms(delay)
-            add(lock_at, "lock")
+    starts = [m for m in (settings["saver_start"], off) if m > 0]
+    if starts and delay >= 0:
+        lock_at = ms(min(starts)) + ms(delay)
+        add(lock_at, "lock")
     lock_before_sleep = delay >= 0
     if sleep > 0:
         sleep_at = ms(sleep)

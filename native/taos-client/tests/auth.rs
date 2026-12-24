@@ -283,7 +283,7 @@ async fn error_mapping() {
 
     let e = status_error(409, r#"{"error":"already answered or not pending"}"#, None).await;
     assert!(
-        matches!(e, Error::Conflict { ref message } if message == "already answered or not pending")
+        matches!(e, Error::Conflict { ref message, .. } if message == "already answered or not pending")
     );
 
     let e = status_error(

@@ -61,12 +61,13 @@ first_exe() { # <name>: the first executable file of that name under any --bin-d
 fix_runpath() { # <file>: only when --runpath was given
     [ -z "$runpath" ] || cmake "-DFILE=$1" "-DRPATH=$runpath" -P "$here/../set-runpath.cmake" >/dev/null || { echo "install-apps: could not set the runpath of $1" >&2; exit 1; }
 }
-apps="taos-dashboard:my.taos.dashboard taos-notifications:my.taos.notifications taos-decisions:my.taos.decisions taos-settings:my.taos.settings taos-agents:my.taos.agents taos-messages:my.taos.messages taos-projects:my.taos.projects taos-task:my.taos.task taos-store:my.taos.store taos-survival:my.taos.survival taos-setup:my.taos.setup"
 found=0
 mkdir -p "$app_dir/bin" "$prefix/bin" "$prefix/share/applications" "$prefix/share/icons/hicolor/scalable/apps"
-for pair in $apps; do
-    name=${pair%%:*}
-    id=${pair#*:}
+for desktop in "$here"/desktop/my.taos.*.desktop; do
+    [ -e "$desktop" ] || continue
+    id=$(basename "$desktop" .desktop)
+    name=$(sed -n 's/^Exec=//p' "$desktop" | head -n 1 | awk '{print $1}')
+    [ -n "$name" ] || { echo "install-apps: no Exec in $desktop (skipped)" >&2; continue; }
     src=$(first_exe "$name")
     if [ -z "$src" ]; then
         echo "install-apps: $name not found under: $(printf %s "$bin_dirs" | tr "\n" " ") (skipped)" >&2
@@ -80,7 +81,7 @@ for pair in $apps; do
     sed -e "s|@NAME@|$name|g" -e "s|@APP_DIR@|$runtime_dir|g" "$here/packaging/app-wrapper.in" >"$prefix/bin/$name.tmp"
     chmod 0755 "$prefix/bin/$name.tmp"
     mv -f "$prefix/bin/$name.tmp" "$prefix/bin/$name"
-    install -m 0644 "$here/desktop/$id.desktop" "$prefix/share/applications/$id.desktop"
+    install -m 0644 "$desktop" "$prefix/share/applications/$id.desktop"
     echo "installed $name -> $app_dir/bin/$name, wrapper $prefix/bin/$name"
 done
 # Command line tools of the apps: the binary and the same wrapper (so the Qt environment is set), no launcher entry.

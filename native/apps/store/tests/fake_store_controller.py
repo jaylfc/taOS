@@ -14,7 +14,7 @@ The shapes are those the real routes return (tinyagentos/routes/store.py at orig
   GET  /api/store/install-progress/by-app/<id>
   GET  /auth/me                           is_admin follows the `admin` control
 Controls (POST /__fake/config): {"store": "seed"}, {"admin": bool}, {"outcome": {"<app>": {"status":..,"body":..}}},
-{"install_delay_ms": N}, {"catalog_fail": 403}. GET /__fake/calls -> [{"path","body"}].
+{"install_delay_ms": N}, {"catalog_fail": 403}, {"hide_type": "mcp"}. GET /__fake/calls -> [{"path","body"}].
 """
 import json
 import os
@@ -49,6 +49,7 @@ def seed():
     fc.state["outcome"] = {}
     fc.state["install_delay_ms"] = 0
     fc.state["catalog_fail"] = 0
+    fc.state["hide_type"] = None
     fc.state["progress"] = {}
     fc.state["installed_ids"] = {"uptime-kuma": "1.0.0", "smolagents": "1.0.0"}
     fc.state["accepted"] = set()
@@ -89,6 +90,8 @@ def seed():
 def listed():
     out = []
     for e in fc.state["catalog"]:
+        if e.get("type") == fc.state.get("hide_type"):
+            continue
         e = dict(e)
         if e["id"] in fc.state["installed_ids"]:
             e["installed"] = True
@@ -183,7 +186,7 @@ def control(self, verb, path):
     with fc.lock:
         if body.get("store") == "seed":
             seed()
-        for k in ("admin", "outcome", "install_delay_ms", "catalog_fail"):
+        for k in ("admin", "outcome", "install_delay_ms", "catalog_fail", "hide_type"):
             if k in body:
                 fc.state[k] = body[k]
     return _orig_control(self, verb, path)

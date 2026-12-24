@@ -17,6 +17,9 @@ Item {
     property alias pageSlot: pageArea
     objectName: "phoneLayout"
     signal membersRequested()
+    signal newProjectRequested()
+    readonly property bool noProjects: engine.state === "noprojects"
+    function showProject() { root.tab = "board" }
     property string tab: "board"
     property int seg: 0
     readonly property var segModels: root.engine.hideFinished
@@ -94,7 +97,7 @@ Item {
                     spacing: 8
                     TaosText { text: root.engine.selectedProjectName !== "" ? root.engine.selectedProjectName : qsTr("Projects"); font.pixelSize: Look.heading; font.weight: Font.DemiBold; elide: Text.ElideRight
                                Layout.maximumWidth: root.width - 160 }
-                    Rectangle { visible: !root.engine.myWork; implicitWidth: 8; implicitHeight: 8; radius: 4
+                    Rectangle { visible: !root.engine.myWork && !root.noProjects; implicitWidth: 8; implicitHeight: 8; radius: 4
                                 color: root.engine.live ? Look.success : root.engine.reconnecting || root.engine.stale ? Look.warning : Look.textTertiary }
                     Glyph { name: "chevron-down"; size: 16; stroke: 2; color: Look.textSecondary }
                     Item { Layout.fillWidth: true }
@@ -103,7 +106,7 @@ Item {
             C.AbstractButton {
                 id: filterBtn
                 objectName: "phoneFilterButton"
-                visible: root.onBoard
+                visible: root.onBoard && !root.noProjects
                 implicitWidth: 44; implicitHeight: 44
                 hoverEnabled: true
                 Accessible.role: Accessible.Button
@@ -137,7 +140,7 @@ Item {
             TaosButton {
                 id: addBtn
                 objectName: "phoneNewCard"
-                visible: !root.engine.myWork && root.onBoard
+                visible: !root.engine.myWork && root.onBoard && !root.noProjects
                 implicitWidth: 44; implicitHeight: 44
                 variant: "primary"
                 glyph: "plus"
@@ -304,6 +307,7 @@ Item {
                     engine: root.engine
                     onRetry: root.engine.refresh()
                     onNewCard: newCard.open()
+                    onNewProject: root.newProjectRequested()
                 }
             }
 
@@ -379,46 +383,12 @@ Item {
     }
     NewCard { id: newCard; parent: C.Overlay.overlay; engine: root.engine; sheet: true }
     TrayPanel { id: tray; parent: C.Overlay.overlay; engine: root.engine; sheet: true; onMenuAt: (id, item) => root.openMenu(id) }
-    C.Popup {
+    ProjectSheet {
         id: projectSheet
         parent: C.Overlay.overlay
-        objectName: "projectSheet"
-        modal: true; dim: true; focus: true
-        width: parent ? parent.width : 390
-        x: 0; y: parent ? parent.height - height : 0
-        padding: 12
-        height: Math.min(parent ? parent.height * 0.7 : 500, listProjects.contentHeight + 70)
-        C.Overlay.modal: Rectangle { color: Look.scrim }
-        background: Rectangle { radius: 16; color: Look.ground; border.width: 1; border.color: Look.hairline }
-        contentItem: ColumnLayout {
-            spacing: 6
-            TaosText { text: qsTr("Projects"); font.pixelSize: Look.title; font.weight: Font.DemiBold; Layout.margins: 4 }
-            ListView {
-                id: listProjects
-                Layout.fillWidth: true; Layout.fillHeight: true; clip: true
-                model: root.engine.projects
-                delegate: C.ItemDelegate {
-                    id: pr
-                    required property string projectId
-                    required property string name
-                    required property int ready
-                    required property int progress
-                    width: ListView.view.width
-                    implicitHeight: 52
-                    Accessible.role: Accessible.RadioButton
-                    Accessible.name: name
-                    Accessible.checked: root.engine.selectedProjectId === projectId
-                    onClicked: { projectSheet.close(); root.tab = "board"; root.engine.selectProject(projectId) }
-                    background: Rectangle { radius: 10; color: root.engine.selectedProjectId === pr.projectId ? Look.selection : pr.down ? Look.pressed : "transparent" }
-                    contentItem: RowLayout {
-                        spacing: 10
-                        Glyph { name: "columns"; size: 18; stroke: 1.8; color: Look.textSecondary }
-                        TaosText { text: pr.name; Layout.fillWidth: true; font.pixelSize: Look.bodyMedium; elide: Text.ElideRight }
-                        TaosText { visible: pr.ready >= 0; text: pr.ready + (pr.progress > 0 ? " · " + pr.progress : ""); color: Look.textTertiary }
-                    }
-                }
-            }
-        }
+        engine: root.engine
+        onChosen: (id) => { root.tab = "board"; root.engine.selectProject(id) }
+        onNewProjectRequested: root.newProjectRequested()
     }
     C.Popup {
         id: filterSheet

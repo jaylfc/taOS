@@ -3,6 +3,7 @@ import QtQuick
 import QtQuick.Controls.Basic as C
 import QtQuick.Layouts
 import Taos.Apps 1.0
+import Taos.Style 1.0
 
 // The right-hand detail pane of a list or board: a header (a small line above the title, the title, actions),
 // a close button, and a scrolling body. It sits beside the content, not over it, so what it shows stays live
@@ -20,6 +21,8 @@ Item {
     Accessible.name: title
 
     Rectangle { anchors.fill: parent; color: Look.surface }
+    // full screen it lies over the page: nothing under it may take a press
+    MouseArea { anchors.fill: parent; visible: root.fullScreen; acceptedButtons: Qt.AllButtons; onWheel: (wheel) => wheel.accepted = true }
     Rectangle { visible: !root.fullScreen; anchors.left: parent.left; width: 1; height: parent.height; color: Look.hairline }
 
     ColumnLayout {
@@ -56,6 +59,8 @@ Item {
         }
         C.ScrollView {
             id: scroll
+            C.ScrollBar.vertical.interactive: Look.phoneRoom(Window.width) ? false : undefined
+            C.ScrollBar.horizontal.interactive: Look.phoneRoom(Window.width) ? false : undefined
             Layout.fillWidth: true
             Layout.fillHeight: true
             contentWidth: availableWidth

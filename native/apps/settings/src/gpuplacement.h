@@ -31,7 +31,9 @@ struct Devices {
 };
 
 // What the person chose. anyCard is the default; gpus holds card uuids (or index tokens from older rows).
-// ramLimitMib <= 0 is no cap.
+// ramLimitMib <= 0 is no cap; for an app in an app group -1 is nothing set (its group's default holds) and kNoLimit is
+// "no limit" chosen on purpose.
+constexpr int kNoLimit = -2;
 struct Choice {
     bool anyCard = true;
     QStringList gpus;

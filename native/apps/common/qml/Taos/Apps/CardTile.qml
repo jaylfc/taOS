@@ -3,6 +3,7 @@ import QtQuick
 import QtQuick.Controls.Basic as C
 import QtQuick.Layouts
 import Taos.Apps 1.0
+import Taos.Style 1.0
 
 // A kanban card as a tile: the title (two lines), labels, a priority mark that has a shape, the holder with how
 // long they have held it, strikes, comment count and a blocked mark. A pending action shows what is happening;
@@ -114,7 +115,8 @@ Item {
                 visible: hover.hovered || root.compact || root.cursor
                 implicitWidth: root.compact ? 32 : 22; implicitHeight: root.compact ? 32 : 22
                 Layout.alignment: Qt.AlignTop
-                Layout.topMargin: root.compact ? -6 : -2
+                // on a phone the 44 px reach stays inside the tile
+                Layout.topMargin: Look.phoneRoom(Window.width) ? -4 : root.compact ? -6 : -2
                 Layout.rightMargin: -4
                 focusPolicy: Qt.NoFocus
                 hoverEnabled: true

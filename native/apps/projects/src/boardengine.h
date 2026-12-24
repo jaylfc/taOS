@@ -144,6 +144,8 @@ public:
     Q_INVOKABLE void selectCard(const QString &id);
     Q_INVOKABLE void clearSelection() { selectCard(QString()); }
     Q_INVOKABLE void refresh();
+    /// A project this person has just made (the controller's row): into the list, and open (create/src).
+    Q_INVOKABLE void adoptProject(const QVariantMap &project);
     Q_INVOKABLE void loadMoreDone();
     Q_INVOKABLE QString neighbor(const QString &id, const QString &direction) const;
     Q_INVOKABLE QString firstCardId() const;

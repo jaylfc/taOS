@@ -15,6 +15,7 @@
 #include "buffer.h"
 #include "notification.h"
 #include "forwarder.h"
+#include "presenter.h"
 
 namespace Taos::Notifyd {
 
@@ -43,6 +44,7 @@ public:
     int filtered() const { return m_filtered; }
     int accepted() const { return m_accepted; }
     int transientSkipped() const { return m_transient; }
+    PresenterHub *hub() { return &m_hub; }
     /// `status` in the state directory: what the daemon is doing and its counters (never any content).
     void writeStatus(const QString &state, const QString &reason = QString()) const;
 
@@ -51,6 +53,8 @@ public:
                    const QString &body, const QStringList &actions, const QVariantMap &hints, int expireTimeout,
                    QString *errorOut);
     void close(quint32 id);
+    /// GetCapabilities: grows while a presenter is registered.
+    QStringList capabilities() const;
     /// Answer the call being handled with a D-Bus error (the app sees it).
     void failCall(const QString &message);
 
@@ -58,9 +62,12 @@ Q_SIGNALS:
     void notificationClosed(quint32 id, quint32 reason);
 
 private:
+    void remember(quint32 fdId, bool replacing, const QString &sender, const QString &clientId);
+
     WriteAheadBuffer *m_buf;
     Forwarder *m_fwd;
     DropList m_drop;
+    PresenterHub m_hub;
     int m_filtered = 0, m_accepted = 0, m_transient = 0;
     struct FdInfo
     {
@@ -88,6 +95,7 @@ public Q_SLOTS:
 Q_SIGNALS:
     void NotificationClosed(uint id, uint reason);
     void ActionInvoked(uint id, const QString &action_key);
+    void NotificationReplied(uint id, const QString &text); ///< the KDE inline-reply extension (sent by the presenter hub)
 
 private:
     Service *m_svc;

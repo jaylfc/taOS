@@ -55,7 +55,12 @@ PageBase {
                 required property bool supported
                 required property string description
                 width: parent ? parent.width : 400
-                implicitHeight: netRow.implicitHeight + (ask.visible ? ask.implicitHeight + 12 : 0)
+                // On a phone a network takes the whole height its buttons are laid out in, and the password row keeps its
+                // reach clear of the buttons above and inside the list below. From the real heights: the font decides them.
+                readonly property bool room: TaosStyle.phoneRoom(Window.width)
+                readonly property real askGap: room ? Math.max(4, Math.ceil(TaosStyle.minHit - (netRow.height + ask.implicitHeight) / 2)) : 4
+                readonly property real askBelow: room ? Math.max(8, Math.ceil((TaosStyle.minHit - ask.implicitHeight) / 2)) : 8
+                implicitHeight: (room ? netRow.height : netRow.implicitHeight) + (ask.visible ? askGap + ask.implicitHeight + askBelow : 0)
                 readonly property bool asking: page.wifi.passwordSsid === ssid
                 Accessible.role: Accessible.ListItem
                 Accessible.name: ssid
@@ -83,10 +88,11 @@ PageBase {
                 RowLayout {
                     id: ask
                     visible: net.asking
-                    x: 16; y: netRow.height + 4; width: parent.width - 32
+                    x: 16; y: netRow.height + net.askGap; width: parent.width - 32
                     spacing: 8
                     C.TextField {
                         id: pw
+                        TouchTarget {}
                         Layout.fillWidth: true
                         echoMode: TextInput.Password
                         placeholderText: page.wifi.passwordRetry ? qsTr("Wrong password. Try again") : qsTr("Password")
@@ -155,6 +161,7 @@ PageBase {
                     spacing: 8
                     C.TextField {
                         id: code
+                        TouchTarget {}
                         visible: page.bt.requestKind === 4 || page.bt.requestKind === 5
                         Layout.preferredWidth: 140
                         color: TaosStyle.text

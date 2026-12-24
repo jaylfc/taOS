@@ -29,4 +29,6 @@ qt_add_resources(taosqt "taos_style" PREFIX "/taos/qml" BASE ${CMAKE_CURRENT_SOU
         ${CMAKE_CURRENT_SOURCE_DIR}/../style/Taos/Style/TaosStyle.qml
         ${CMAKE_CURRENT_SOURCE_DIR}/../style/Taos/Style/TaosWindow.qml
         ${CMAKE_CURRENT_SOURCE_DIR}/../style/Taos/Style/TaosTitleBar.qml
-        ${CMAKE_CURRENT_SOURCE_DIR}/../style/Taos/Style/TitleButton.qml)
+        ${CMAKE_CURRENT_SOURCE_DIR}/../style/Taos/Style/TitleButton.qml
+        ${CMAKE_CURRENT_SOURCE_DIR}/../style/Taos/Style/TouchTarget.qml
+        ${CMAKE_CURRENT_SOURCE_DIR}/../style/Taos/Style/ResizeHandles.qml)

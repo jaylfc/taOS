@@ -9,6 +9,8 @@ import Taos.Survival 1.0
 // and opens the Store at its models section.
 C.ScrollView {
     id: page
+    C.ScrollBar.vertical.interactive: Look.phoneRoom(Window.width) ? false : undefined
+    C.ScrollBar.horizontal.interactive: Look.phoneRoom(Window.width) ? false : undefined
     property bool narrow: false
     contentWidth: availableWidth
     clip: true

@@ -30,11 +30,19 @@ for _ in $(seq 50); do grep -q LISTENING "$R/out" 2>/dev/null && break; sleep 0.
 URL="http://127.0.0.1:$(awk '/LISTENING/{print $2}' "$R/out")"
 run notifications+decisions "$OUT/notifications-decisions" bash "$N/apps/tests/shots.sh" "$APPS" "$URL" alex hunter2-secret-pw "$OUT/notifications-decisions" fake
 kill $FP 2>/dev/null
-run agents "$OUT/agents" bash "$N/apps/agents/tests/shots.sh" "$APPS" "$OUT/agents"
-run messages "$OUT/messages" bash "$N/apps/messages/tests/shots.sh" "$APPS" "$OUT/messages"
-run projects "$OUT/projects" bash "$N/apps/projects/tests/shots.sh" "$APPS" "$OUT/projects" quick
-run store "$OUT/store" bash "$N/apps/store/tests/shots.sh" "$APPS" "$OUT/store"
-run survival "$OUT/survival" bash "$N/apps/survival/tests/shots.sh" "$APPS" "$OUT/survival"
+# per-app shot scripts. Most take (<apps build> <out dir>). Projects defaults to
+# its full matrix, so CI runs it with quick. Apps with no script (e.g. taostask,
+# setup) are skipped and not reported as failures.
+for script in "$N"/apps/*/tests/shots.sh; do
+  [ -f "$script" ] || continue
+  app=$(basename "$(dirname "$(dirname "$script")")")
+  case $app in
+    tests) continue ;;
+    projects) run "$app" "$OUT/$app" bash "$script" "$APPS" "$OUT/$app" quick ;;
+    # an app whose script needs other arguments keeps an explicit line
+    *) run "$app" "$OUT/$app" bash "$script" "$APPS" "$OUT/$app" ;;
+  esac
+done
 # settings: renders every page against fake engines itself
 mkdir -p "$OUT/settings"
 export XDG_RUNTIME_DIR="$R/rt"; mkdir -p "$XDG_RUNTIME_DIR"; chmod 700 "$XDG_RUNTIME_DIR"

@@ -21,6 +21,6 @@ function(taos_agents_test name)
   set_tests_properties(apps_${name} PROPERTIES TIMEOUT 300)
 endfunction()
 
-foreach(t tst_agents_logic tst_agents_ui)
+foreach(t tst_agents_logic tst_agents_ui tst_agents_touch)
   taos_agents_test(${t})
 endforeach()

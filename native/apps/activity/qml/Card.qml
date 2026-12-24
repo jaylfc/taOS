@@ -12,6 +12,7 @@ Item {
     property bool collapsible: false
     property bool open: false          // view state: expanded on a phone
     property alias trailing: trailingSlot.data
+    property alias headerHeight: head.implicitHeight
     default property alias content: body.data
     readonly property bool shown: !collapsible || open
 
@@ -64,7 +65,7 @@ Item {
                     font.pixelSize: 13
                 }
             }
-            MouseArea { anchors.fill: parent; enabled: card.collapsible; onClicked: card.open = !card.open; z: -1 }
+            MouseArea { anchors.fill: parent; enabled: card.collapsible; onClicked: card.open = !card.open; z: -1; TouchTarget {} }
         }
         ColumnLayout {
             id: body

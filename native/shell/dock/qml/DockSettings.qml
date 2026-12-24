@@ -10,7 +10,7 @@ FocusScope {
     property real anchorX: 0
     property real anchorY: 0
     property string edge: "bottom"
-    readonly property string fontFamily: "Inter, Noto Sans, DejaVu Sans, sans-serif"
+    readonly property string fontFamily: Theme.fontStack
     readonly property bool dark: Theme.variant !== "light"
     focus: true
     Accessible.role: Accessible.Pane

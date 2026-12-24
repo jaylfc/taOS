@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Compiled only when Qt Qml is available (TAOSQT_WITH_QML).
 #include <QtQml/qqml.h>
+#include <QJSEngine>
+#include <QJSValue>
 
 #include "taosqt/api.h"
 #include "taosqt/client.h"
@@ -10,6 +12,7 @@
 #include "taosqt/qmlregister.h"
 #include "taosqt/session.h"
 #include "taosqt/windowcontrol.h"
+#include "taosqt/qmlapp.h"
 
 namespace Taos {
 
@@ -19,6 +22,12 @@ void registerQmlTypes()
     qmlRegisterUncreatableType<Client>(uri, 1, 0, "Client", QStringLiteral("owned by the Session"));
     qmlRegisterUncreatableType<Session>(uri, 1, 0, "Session", QStringLiteral("created by the app"));
     qmlRegisterUncreatableType<EventStream>(uri, 1, 0, "EventStream", QStringLiteral("created by C++"));
+    // for TaosStyle.phoneRoom: asked once by each engine, when its style is first used
+    qmlRegisterSingletonType(uri, 1, 0, "PhoneChrome", [](QQmlEngine *, QJSEngine *js) {
+        QJSValue o = js->newObject();
+        o.setProperty(QStringLiteral("on"), phoneChrome());
+        return o;
+    });
     qmlRegisterType<WindowControl>(uri, 1, 0, "WindowControl"); // the title bar buttons; needs no setup
     qmlRegisterType<LiveQuery>(uri, 1, 0, "LiveQuery"); // declared in QML, uses the default Client
     qmlRegisterUncreatableType<JsonListModel>(uri, 1, 0, "JsonListModel", QStringLiteral("created by C++"));

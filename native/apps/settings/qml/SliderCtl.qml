@@ -6,6 +6,7 @@ import Taos.Style 1.0
 // A 0 to 100 slider with its value in words. `moved2(v)` fires only when the person drags or uses the keys.
 C.Slider {
     id: s
+    TouchTarget {}
     property string label: ""
     signal changedByPerson(int value)
     from: 0; to: 100; stepSize: 1

@@ -48,7 +48,7 @@ PageBase {
     }
     Group {
         heading: qsTr("Display")
-        footnote: page.pw.displayOff === 0 ? qsTr("The display stays on, so the screen never locks by itself.") : ""
+        footnote: page.pw.displayNote
         SRow {
             settingId: "lock.displayOff"
             MinutesPicker {
@@ -62,7 +62,7 @@ PageBase {
     }
     Group {
         heading: qsTr("Lock")
-        footnote: qsTr("Counted from when the display turns off. The computer always asks before it wakes from sleep, unless this is Never.")
+        footnote: page.pw.lockNote
         SRow {
             settingId: "lock.requirePassword"
             MinutesPicker {
@@ -119,12 +119,12 @@ PageBase {
         visible: page.showAdvanced
         SRow {
             settingId: "lock.keepOnMedia"
-            Toggle { label: qsTr("Keep display on while media plays"); checked: page.pw.keepOnMedia; onFlipped: (on) => page.pw.set("keep_on_media", on) }
+            Toggle { label: qsTr("Keep display on while media plays"); checked: page.pw.keepOnMedia; onFlipped: (on) => { page.pw.set("keep_on_media", on); checked = Qt.binding(() => page.pw.keepOnMedia) } }
         }
         SRow {
             settingId: "lock.dim"
             note: qsTr("Dims the screen briefly before turning off, when supported by the display.")
-            Toggle { label: qsTr("Dim before turning off"); checked: page.pw.dimBeforeOff; onFlipped: (on) => page.pw.set("dim_before_off", on) }
+            Toggle { label: qsTr("Dim before turning off"); checked: page.pw.dimBeforeOff; onFlipped: (on) => { page.pw.set("dim_before_off", on); checked = Qt.binding(() => page.pw.dimBeforeOff) } }
         }
     }
 }
