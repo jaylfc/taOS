@@ -307,7 +307,7 @@ def _many(root, seed: int) -> list[dict]:
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("max_files", [1, 5, 200])
+@pytest.mark.parametrize("max_files", [1, 5, 13, 200])
 async def test_pages_that_end_inside_a_bucket_lose_and_repeat_nothing(world, monkeypatch, max_files):
     app, callers, _ = world
     events = _many(app.state.data_dir, seed=max_files)
@@ -316,8 +316,9 @@ async def test_pages_that_end_inside_a_bucket_lose_and_repeat_nothing(world, mon
         hits, pages = await _all_pages(callers["admin"], limit=limit)
         assert sorted(_ids(hits)) == sorted(e["id"] for e in events), limit
         assert all(len(p["hits"]) <= limit for p in pages)
-        # one order over all pages, unless an hour is too much for one request
-        for page in [hits] if max_files == 200 else [p["hits"] for p in pages]:
+        # an hour here has at most 12 files: with 13 per request it is left whole for the next page, so the
+        # order holds over all pages; with fewer it is read agent by agent, and each page is sorted
+        for page in [hits] if max_files >= 13 else [p["hits"] for p in pages]:
             times = [h["created_at"] for h in page]
             assert times == sorted(times, reverse=True)
 
