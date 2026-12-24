@@ -17,10 +17,10 @@ async def get_broker(app):
     existing = getattr(app.state, "gpu_broker", None)
     if existing is not None:
         return existing
-    from tinyagentos.gpu_broker.adapters import ComfyUIAdapter, StrataCtlAdapter
     from tinyagentos.gpu_broker.broker import BrokerTimings, GpuBroker
     from tinyagentos.gpu_broker.card_source import cards_for
     from tinyagentos.gpu_broker.chat_post import ChatImagePoster
+    from tinyagentos.gpu_broker.engine_kinds import ENGINE_KINDS
     from tinyagentos.gpu_broker.queue_config import load as load_queue_config
     from tinyagentos.gpu_broker.registry import image_engine_names, parse_engine_specs
     from tinyagentos.gpu_broker.placement_service import get_placement_store
@@ -36,21 +36,14 @@ async def get_broker(app):
     image_engine = server.get("gpu_image_engine") or next(iter(image_engine_names(specs)), None)
     if not any(s.name == image_engine for s in specs):
         return None
-    adapters = {}
-    for s in specs:
-        if s.kind == "strata-ctl":
-            sec = await app.state.secrets.get(s.token_secret, source="gpu-broker") if s.token_secret else None
-            if not sec:
-                raise RuntimeError(f"secret {s.token_secret!r} for engine {s.name} is not set")
-            adapters[s.name] = StrataCtlAdapter(s, sec["value"])
-        else:
-            tok = None
-            if s.ctl_url:
-                sec = await app.state.secrets.get(s.ctl_token_secret, source="gpu-broker") if s.ctl_token_secret else None
-                if not sec:
-                    raise RuntimeError(f"secret {s.ctl_token_secret!r} for comfy-ctl of {s.name} is not set")
-                tok = sec["value"]
-            adapters[s.name] = ComfyUIAdapter(s, ctl_token=tok)
+
+    async def token(secret: str | None, used_for: str) -> str:
+        sec = await app.state.secrets.get(secret, source="gpu-broker") if secret else None
+        if not sec:
+            raise RuntimeError(f"secret {secret!r} for {used_for} is not set")
+        return sec["value"]
+
+    adapters = {s.name: await ENGINE_KINDS[s.kind].build(s, token) for s in specs}
     # The queue store is built, initialised and closed by the app lifespan.
     store = app.state.gpu_queue_store
     placement = await get_placement_store(app)

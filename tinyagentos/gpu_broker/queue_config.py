@@ -9,7 +9,7 @@ from __future__ import annotations
 
 from dataclasses import asdict, dataclass, fields
 
-from tinyagentos.gpu_broker.registry import IMAGE_KINDS
+from tinyagentos.gpu_broker.engine_kinds import runs_images
 
 INT_KEYS = ("aging_after_s", "aging_after_maintenance_s", "max_wait_s", "bundle_max_jobs", "bundle_max_s",
             "baseline_margin_mb")
@@ -31,7 +31,7 @@ class QueueConfig:
 
 
 def image_engines(broker) -> list[str]:
-    return [name for name, a in broker.adapters.items() if a.spec.kind in IMAGE_KINDS]
+    return [name for name, a in broker.adapters.items() if runs_images(a.spec.kind)]
 
 
 def validate(broker, changes: dict) -> dict:
