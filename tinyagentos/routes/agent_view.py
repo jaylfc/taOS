@@ -67,17 +67,18 @@ def _agent_row(agent_id: str, base: dict, row: dict | None, labels: list[int]) -
         "colour": ((row or {}).get("colour") or ""),
         "labels": labels,
         "group_id": row["group_id"] if row is not None else None,
-        "position": row["position"] if row is not None else 0,
+        "position": row["position"] if row is not None else None,
         "hidden": bool(row["hidden"]) if row is not None else False,
     }
 
 
-def _sort_key(agent: dict, has_row: bool) -> tuple:
-    # A missing row sorts after the arranged agents of its section. Equal
-    # positions then break by the shown name, then id, so the order never jumps.
+def _sort_key(agent: dict) -> tuple:
+    # An agent that was never arranged (no position, also when it was renamed or
+    # coloured) sorts after the arranged ones of its section. Equal positions
+    # then break by the shown name, then id, so the order never jumps.
     shown = agent.get("shown_name") or ""
-    position = agent["position"] if has_row else 0
-    return (0 if has_row else 1, position, shown.casefold(), agent["agent_id"])
+    position = agent["position"]
+    return (position is None, position or 0, shown.casefold(), agent["agent_id"])
 
 
 @router.get("/api/agents/view")
@@ -112,9 +113,9 @@ async def get_agent_view(request: Request, user: CurrentUser = Depends(_person))
     ordered: list[dict] = []
     for group in groups:
         section = by_group[group["id"]]
-        section.sort(key=lambda agent: _sort_key(agent, agent["agent_id"] in rows))
+        section.sort(key=_sort_key)
         ordered.extend(section)
-    loose.sort(key=lambda agent: _sort_key(agent, agent["agent_id"] in rows))
+    loose.sort(key=_sort_key)
     ordered.extend(loose)
     return {
         "revision": await store.revision(user_id),

@@ -74,7 +74,7 @@ CREATE TABLE IF NOT EXISTS agent_view (
     shown_name TEXT,
     colour TEXT DEFAULT '',
     group_id INTEGER,
-    position INTEGER NOT NULL DEFAULT 0,
+    position INTEGER,  -- NULL: never arranged, shown after the arranged ones
     hidden INTEGER NOT NULL DEFAULT 0,
     updated_at INTEGER NOT NULL,
     PRIMARY KEY (user_id, agent_id)

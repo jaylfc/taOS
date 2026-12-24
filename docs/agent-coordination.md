@@ -296,7 +296,8 @@ person wants their agents shown: `shown_name` (what a rename changes; never the
 handle), `own_name` (the agent's display name, else its handle, else its id),
 `renamed` (true when a shown name is set, so a face can offer "Back to its own
 name"), `colour`, up to 5 labels (of 50 per person) per agent, group membership,
-order and hidden. A shown name that is empty or only spaces is stored as NULL,
+order and hidden. An agent that was never arranged has `position` null and comes
+after the arranged ones, also when it was renamed or coloured. A shown name that is empty or only spaces is stored as NULL,
 and the answer's `shown_name` is then `own_name` with `renamed` false. It never
 writes `agent_registry.db`, config, grants, projects or `relationships.db` (its
 `agent_groups` is a system group with permissions and is not used). Grouping,

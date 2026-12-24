@@ -181,6 +181,23 @@ async def test_loose_agents_keep_call_order_and_a_new_agent_is_last(view_client)
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("change", [{"shown_name": "Aaa"}, {"colour": "blue"}, {"hidden": True}])
+async def test_changing_an_agent_that_was_never_arranged_does_not_move_it(view_client, change):
+    app = view_client._app
+    uid = view_client._test_admin_uid
+    amy, _ = await _register_agent(app, display_name="Amy", handle="@amy4", user_id=uid)
+    zed, _ = await _register_agent(app, display_name="Zed", handle="@zed4", user_id=uid)
+    new_id, _ = await _register_agent(app, display_name="Newcomer", handle="@newcomer4", user_id=uid)
+    view = await _view(view_client)
+    assert (await _put(view_client, view["revision"], [], [zed, amy])).status_code == 200
+    r = await view_client.patch(f"/api/agents/view/agents/{new_id}", json=change)
+    assert r.status_code == 200, r.text
+    order = [a["agent_id"] for a in r.json()["agents"] if a["agent_id"] in {amy, zed, new_id}]
+    assert order == [zed, amy, new_id], order
+    assert _by_id(r.json())[new_id]["position"] is None
+
+
+@pytest.mark.asyncio
 async def test_create_group_assigns_positions_in_call_order(view_client):
     app = view_client._app
     uid = view_client._test_admin_uid

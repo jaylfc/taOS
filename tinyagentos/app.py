@@ -362,9 +362,7 @@ def create_app(data_dir: Path | None = None, catalog_dir: Path | None = None) ->
     from tinyagentos.agent_registry_store import AgentRegistryStore, load_or_create_signing_keypair
 
     agent_registry_store = AgentRegistryStore(data_dir / "agent_registry.db")
-    # Per-person agent view (shown name, colour, labels, groups, order, hidden).
-    # A separate additive database; it never writes agent_registry.db, config
-    # or relationships.db.
+    # Per-person agent view (looks only); its own database, never writes the registry, config or relationships.db.
     from tinyagentos.agent_view_store import AgentViewStore
     agent_view_store = AgentViewStore(data_dir / "agent_view.db")
     agent_registry_keypair = load_or_create_signing_keypair(data_dir)

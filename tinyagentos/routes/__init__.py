@@ -208,7 +208,6 @@ def register_all_routers(app):
 
     # Before /api/agents/{name}, so an agent named "view" cannot swallow it.
     _mount(app, 'tinyagentos.routes.agent_view', _csrf)
-
     # Agent registry must be registered before the generic /api/agents/{name}
     # route so that /api/agents/registry/* paths resolve correctly.
     _mount(app, 'tinyagentos.routes.agent_registry_transfer', _csrf)
