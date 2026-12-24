@@ -260,11 +260,11 @@ private Q_SLOTS:
         // Verify the model data contains the seeded decision fields
         const QVariantMap &first = rowAt(e, 0);
         QVERIFY2(first.value(u"agentHandle"_s).toString().length() > 0,
-                 qPrintable(u"model data must contain agentHandle"));
+                 "model data must contain agentHandle");
         QVERIFY2(first.value(u"question"_s).toString().length() > 0,
-                 qPrintable(u"model data must contain question"));
+                 "model data must contain question");
         QVERIFY2(first.value(u"status"_s).toString().length() > 0,
-                 qPrintable(u"model data must contain status"));
+                 "model data must contain status");
     }
 
     void opening_and_closing_ten_times_leaves_no_listener()
@@ -302,7 +302,7 @@ private Q_SLOTS:
         }
         QVERIFY2(withdrawnIdx >= 0, "seeded withdrawn decision must exist");
         const QVariantMap &row = rowAt(e, withdrawnIdx);
-        QVERIFY2(row.value(u"withdrawReason"_s).toString().length() > 0, qPrintable(u"withdrawn row must have withdrawReason"));
+        QVERIFY2(row.value(u"withdrawReason"_s).toString().length() > 0, "withdrawn row must have withdrawReason");
     }
 };
 
