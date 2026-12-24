@@ -372,8 +372,8 @@ class DevicePairRequestsStore(BaseStore):
 
     async def is_muted(self, record: dict) -> bool:
         """True while a refusal from this exact address keeps the dialog shut.
-        After a Deny: for a request made within ten minutes of it, or before it.
-        After a plain close: for one minute."""
+        After a Deny: any request for ten minutes; one made before the Deny for
+        as long as it is open. After a plain close: for one minute."""
         now = _now()
         floor = _iso(datetime.fromisoformat(record["created_ts"]) - timedelta(seconds=_MUTE_SECS))
         cur = await self._db.execute(
@@ -382,7 +382,8 @@ class DevicePairRequestsStore(BaseStore):
         address = exact_address(record["requester_ip"])
         return any(
             exact_address(ip) == address
-            and (secs >= _MUTE_SECS or _iso(now - timedelta(seconds=secs)) < decided)
+            and (_iso(now - timedelta(seconds=secs)) < decided
+                 or (secs >= _MUTE_SECS and record["created_ts"] <= decided))
             for ip, decided, secs in await cur.fetchall())
 
     def refusal_reason(self, record: dict) -> str:
