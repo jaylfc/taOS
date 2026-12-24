@@ -282,15 +282,6 @@ def _notify_lifecycle(state: Any, backend_name: str) -> None:
         logger.warning("llm_gateway: lifecycle notify failed", exc_info=True)
 
 
-def _answered(state: Any, principal: str, route: Route, *, answered: bool = True) -> None:
-    """A provider with a path of its own is through with a call.
-
-    ``answered``: a model's answer came, so the activity feed is told."""
-    if answered:
-        note(state, ANSWER, principal, PREFIX + route.model_name, route.backend_name)
-    _notify_lifecycle(state, route.backend_name)
-
-
 class _SchedulerInUse:
     """The one owner of a request's scheduler in-use count.
 

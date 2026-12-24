@@ -21,8 +21,8 @@ from typing import Any, AsyncGenerator
 import anyio
 import httpx
 
+from tinyagentos.llm_gateway.answered import _answered
 from tinyagentos.llm_gateway.errors import GatewayError, bad_request, rate_limit_error, upstream_error
-from tinyagentos.llm_gateway.forward import _answered
 from tinyagentos.llm_usage.usage import AnthropicStreamUsage, from_anthropic
 
 ANTHROPIC_API_BASE = "https://api.anthropic.com"
