@@ -14,7 +14,7 @@ from httpx import ASGITransport, AsyncClient
 from tinyagentos import device_agents
 from tinyagentos.activity import bus as bus_mod
 from tinyagentos.activity import view
-from tinyagentos.activity.feed import MEMORY, REQUEST, note
+from tinyagentos.activity.feed import MEMORY, REQUEST, ActivityFeed, note
 
 SECRET = "the launch code is 0000"
 
@@ -380,3 +380,27 @@ async def test_seq_never_goes_back_so_nothing_comes_twice(rig):
 async def test_a_number_from_before_a_restart_is_not_sent_back(rig):
     device = await rig.device()
     assert (await rig.news(device, {"boot": "other", "seq": 900}))["seq"] == 0
+
+
+@pytest.mark.asyncio
+async def test_a_message_the_feed_cannot_take_does_not_bring_back_the_others(monkeypatch):
+    now = time.time()
+    said = [{"id": 1, "ts": now, "from": "ann", "thread": "work"},
+            {"id": 2, "ts": now, "from": "ann", "thread": ["not", "a", "name"]}]
+    new = []
+
+    async def get(path, params=None):
+        if path == "/a2a/channels":
+            return {"channels": [{"channel": "work", "members": ["ann", "ben", "cat"]}]}
+        return {"messages": [m for m in new if m["ts"] >= params["since"]]}  # a bus that counts "since" in
+
+    monkeypatch.setattr(bus_mod, "_get", get)
+    monkeypatch.setattr(bus_mod, "EVERY", 0.0)
+    monkeypatch.setattr(bus_mod, "_AFTER_FAILURE", 0.0)
+    feed = ActivityFeed()
+    reader = bus_mod.BusReader(feed)
+    await reader.read([])
+    new.extend(said)
+    await reader.read([])
+    await reader.read([])
+    assert len(feed.pulses()) == 1

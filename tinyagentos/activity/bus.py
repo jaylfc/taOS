@@ -10,8 +10,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import time
-from collections import ChainMap, OrderedDict
-from collections.abc import Mapping
+from collections import OrderedDict
 
 import httpx
 
@@ -84,20 +83,19 @@ class BusReader:
                 for c in (await _get("/a2a/channels")).get("channels") or [] if isinstance(c, dict)
             }
         self._cursor = cursor
+        self._senders.update(senders)  # with the cursor: no message is recorded twice
+        while len(self._senders) > _SENDERS:
+            self._senders.popitem(last=False)
         if not begin:
-            known = ChainMap(senders, self._senders)
             for m in fresh:
                 members = rooms.get(m.get("thread"))
                 if isinstance(members, list) and members:  # a thread nobody can describe stays closed
                     self.feed.record(MESSAGE, m.get("from"), A2A, at=float(m["ts"]),
-                                     to=self._readers(m, handles, known), members=members)
-        self._senders.update(senders)
-        while len(self._senders) > _SENDERS:
-            self._senders.popitem(last=False)
+                                     to=self._readers(m, handles), members=members)
 
-    def _readers(self, message: dict, handles: list[str], senders: Mapping[int, str]) -> list[str]:
+    def _readers(self, message: dict, handles: list[str]) -> list[str]:
         sender = key(message.get("from"))
-        first = senders.get(message.get("reply_to") or -1)
+        first = self._senders.get(message.get("reply_to") or -1)
         if first and first != sender:
             return [first]
         line = str(message.get("body") or "").lstrip().split("\n", 1)[0]
