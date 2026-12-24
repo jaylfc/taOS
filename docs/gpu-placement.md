@@ -73,6 +73,21 @@ reasons and the taOStask app (defaults to the engine's `name`). `gpu_image_engin
 image engine (default: the first image-kind engine). With no card readable (CPU only, or a
 probe the host lacks) `GET /api/gpu/devices` answers `probe_available: false`, not zero cards.
 
+An entry may also say what one job takes. Each figure is optional and replaces only its own default:
+
+```yaml
+- name: <engine>
+  kind: comfyui
+  url: <engine URL>
+  memory_mib: 4096   # graphics memory one job needs (default for comfyui: 8192)
+  load_s: 10         # seconds to load the model (default for comfyui: 15)
+  run_s: 30          # seconds one job runs (default for comfyui: 45)
+```
+
+A card with less memory in total than `memory_mib` gets no job, so set it when a small model runs on a
+small card. The seconds set how long other engines are asked to stay unloaded. `memory_mib` is a whole
+number above 0, the seconds are 0 or more; anything else is a config error.
+
 Engine lifecycle events are generic: `engine_starting`, `engine_ready`, `engine_stopping`,
 `engine_stopped`, `engine_stop_failed`, each with `detail.engine` and `detail.label`. They
 replace `comfy_*`, which the taOStask app still accepts.
