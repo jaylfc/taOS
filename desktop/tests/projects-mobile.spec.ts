@@ -105,27 +105,27 @@ test.describe("projects mobile shell @iphone-14", () => {
     const scroller = page.getByTestId("mobile-board-scroller");
     await expect(scroller).toBeVisible({ timeout: 5000 });
 
-    // Attempt swipe gesture on carousel (best-effort; board still passes if no tasks).
-    const box = await scroller.boundingBox();
-    if (box) {
-      await page.mouse.move(box.x + box.width - 20, box.y + box.height / 2);
-      await page.mouse.down();
-      await page.mouse.move(box.x + 20, box.y + box.height / 2, { steps: 10 });
-      await page.mouse.up();
-    }
-
-    // Tap first task card in scroller → MobileTaskModal opens (conditional on tasks existing).
+    // The task created above is on the board; wait for it so the steps below do
+    // not race the first load.
     const firstCard = scroller.getByTestId("task-card").first();
-    if (await firstCard.isVisible().catch(() => false)) {
-      await firstCard.click();
-      const modal = page.getByTestId("mobile-task-modal");
-      if (await modal.isVisible({ timeout: 2000 }).catch(() => false)) {
-        await expect(modal).toBeVisible();
-        // Close button has aria-label="Close modal".
-        await page.getByRole("button", { name: /close modal/i }).click();
-        await expect(modal).not.toBeVisible({ timeout: 3000 });
-      }
-    }
+    await expect(firstCard).toBeVisible({ timeout: 5000 });
+
+    // The carousel scrolls sideways to the next column and back. A mouse drag
+    // is no swipe: it does not scroll, and when it starts and ends on the same
+    // card the browser counts it as a click and opens the task window.
+    const scrollLeft = () => scroller.evaluate((el) => el.scrollLeft);
+    await scroller.evaluate((el) => el.scrollTo({ left: el.clientWidth }));
+    await expect.poll(scrollLeft).toBeGreaterThan(0);
+    await scroller.evaluate((el) => el.scrollTo({ left: 0 }));
+    await expect.poll(scrollLeft).toBe(0);
+
+    // Tap the first task card: the task window opens, and closes again.
+    await firstCard.click();
+    const modal = page.getByTestId("mobile-task-modal");
+    await expect(modal).toBeVisible();
+    // Close button has aria-label="Close modal".
+    await page.getByRole("button", { name: /close modal/i }).click();
+    await expect(modal).toBeHidden();
 
     // Navigate back to project list via in-app back button.
     // (MobileSplitView uses internal state, not browser history, so goBack() won't work.)
