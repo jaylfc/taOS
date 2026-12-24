@@ -9,6 +9,8 @@ from __future__ import annotations
 
 import argparse
 import json
+import math
+import time
 
 
 def positive_int(value: str) -> int:
@@ -25,6 +27,19 @@ def nonneg_int(value: str) -> int:
     if iv < 0:
         raise argparse.ArgumentTypeError("must be a non-negative integer")
     return iv
+
+
+def when(value: str) -> float:
+    """A time as Unix seconds, or how long ago: ``30m``, ``12h``, ``7d``."""
+    units = {"m": 60, "h": 3600, "d": 86400}
+    try:
+        seconds = float(value[:-1]) * units[value[-1]] if value[-1:] in units else None
+        at = float(value) if seconds is None else time.time() - seconds
+    except ValueError:
+        at = math.nan
+    if not math.isfinite(at):
+        raise argparse.ArgumentTypeError("must be Unix seconds or an age such as 30m, 12h or 7d")
+    return at
 
 
 def json_array(value: str) -> list:
