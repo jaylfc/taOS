@@ -212,6 +212,8 @@ private Q_SLOTS:
         p->forceActiveFocus(Qt::TabFocusReason);
         QTest::keyClick(w.get(), Qt::Key_Return);
         QCOMPARE(chosen.count(), 1);
+        QTest::keyClick(w.get(), Qt::Key_Space);
+        QCOMPARE(chosen.count(), 2);
         auto *row = QAccessible::queryAccessibleInterface(p);
         QVERIFY(row);
         QCOMPARE(row->text(QAccessible::Name), u"Slate"_s);
