@@ -4,6 +4,7 @@
 #include "providers_more.h"
 #include "runner.h"
 #include "location.h"
+#include "engine.h"
 
 using namespace taos::search;
 
@@ -20,6 +21,39 @@ class TestProviders : public QObject {
     std::shared_ptr<Frecency> frec() { return std::make_shared<Frecency>(m_tmp.path() + QString("/f%1.json").arg(m_n++)); }
     std::shared_ptr<AppsProvider> apps(std::shared_ptr<Frecency> f = {}) {
         return std::make_shared<AppsProvider>(f ? f : frec(), QStringList{ fixtures() + "/applications" }, "C", QStringList{});
+    }
+    std::shared_ptr<LauncherConfig> webConfig(const QByteArray &json = {}) {
+        const QString path = m_tmp.path() + QString("/web%1.json").arg(m_n++);
+        if (!json.isEmpty()) { QFile f(path); f.open(QIODevice::WriteOnly); f.write(json); f.close(); }
+        return std::make_shared<LauncherConfig>(path);
+    }
+    // The real ranking: the default providers (fixture apps, files under a temporary home, calculator with units, Ask taOS).
+    QList<Row> ranked(const QString &text, const std::shared_ptr<LauncherConfig> &cfg, const QString &appsDir = fixtures() + "/applications") {
+        SearchEngine e;
+        auto frec = this->frec();
+        auto apps = std::make_shared<AppsProvider>(frec, QStringList{ appsDir }, "C", QStringList{});
+        e.addProvider(apps);
+        e.addProvider(std::make_shared<CommandsProvider>([](const QString &) { return false; }, frec));
+        e.addProvider(std::make_shared<CalcProvider>());
+        auto files = std::make_shared<FileIndex>(QStringList{ m_tmp.path() + "/home" }, m_tmp.path() + "/files-cache.txt");
+        auto fp = std::make_shared<FilesProvider>(files);
+        fp->m_forceAvailable = true;
+        e.addProvider(fp);
+        e.addProvider(std::make_shared<WebProvider>(cfg));
+        e.addProvider(std::make_shared<AskProvider>(cfg, [] { return QList<DesktopEntry>(); }));
+        QList<Result> all;
+        for (const auto &p : e.providers()) all += p->query(text, kNoCancel);
+        return arrange(all, text);
+    }
+    // the first result, with one (empty) action when there is none, so a missing row fails the checks instead of crashing
+    static Result firstOf(const QList<Result> &r) {
+        Result x = r.value(0);
+        if (x.actions.isEmpty()) x.actions << Action{};
+        return x;
+    }
+    static int rowOf(const QList<Row> &rows, const QString &id) {
+        for (int i = 0; i < rows.size(); ++i) if (rows[i].r.id == id) return i;
+        return -1;
     }
 private slots:
     // ---- apps and ranking
@@ -435,6 +469,133 @@ private slots:
         const QList<Result> mine = a->query("My apps", kNoCancel);
         QCOMPARE(mine.size(), 1);
         QCOMPARE(mine.first().locationLabel, QString("My apps"));
+    }
+    // ---- web search
+    void webPlainTextGivesTheDefaultAddressEncoded() {
+        WebProvider p(webConfig());
+        const QString text = QString::fromUtf8("a&b=c #1 ü");
+        const QList<Result> r = p.query(text, kNoCancel);
+        QCOMPARE(r.size(), 1);
+        QCOMPARE(firstOf(r).title, QString("Search the web"));
+        QCOMPARE(firstOf(r).subtitle, QString::fromUtf8("\"a&b=c #1 ü\""));
+        QCOMPARE(firstOf(r).actions.size(), 1);
+        QCOMPARE(firstOf(r).actions[0].verb, QString("open"));   // xdg-open with the address as its one argument
+        QCOMPARE(firstOf(r).actions[0].data, QString("https://duckduckgo.com/?q=a%26b%3Dc%20%231%20%C3%BC"));
+        QCOMPARE(firstOf(p.query("  spaced   out  ", kNoCancel)).subtitle, QString("\"spaced   out\""));
+        QCOMPARE(p.query("ab", kNoCancel).size(), 1);   // exactly 2 characters
+        QVERIFY(p.query("a", kNoCancel).isEmpty());     // 1 character gives no row
+        QVERIFY(p.query("  x  ", kNoCancel).isEmpty());
+        QVERIFY(p.query("", kNoCancel).isEmpty());
+    }
+    void webShortWordGivesItsRow() {
+        WebProvider p(webConfig());
+        QList<Result> r = p.query("yt lofi hip hop", kNoCancel);
+        QCOMPARE(r.size(), 1);
+        QCOMPARE(firstOf(r).id, QString("web:word"));
+        QCOMPARE(firstOf(r).title, QString("Search YouTube for \"lofi hip hop\""));
+        QCOMPARE(firstOf(r).actions[0].verb, QString("open"));
+        QCOMPARE(firstOf(r).actions[0].data, QString("https://www.youtube.com/results?search_query=lofi%20hip%20hop"));
+        QCOMPARE(firstOf(p.query("w  linux", kNoCancel)).title, QString("Search Wikipedia for \"linux\""));
+        QCOMPARE(firstOf(p.query("gh taos", kNoCancel)).actions[0].data, QString("https://github.com/search?q=taos"));
+        QCOMPARE(firstOf(p.query("maps  baker street", kNoCancel)).title, QString("Search OpenStreetMap for \"baker street\""));
+        // capital letters and extra spaces in the short word
+        QCOMPARE(firstOf(p.query("YT   lofi", kNoCancel)).title, QString("Search YouTube for \"lofi\""));
+        QCOMPARE(firstOf(p.query("  Maps London ", kNoCancel)).title, QString("Search OpenStreetMap for \"London\""));
+        // the short word alone, or a longer first word, gives the plain web row
+        r = p.query("yt", kNoCancel);
+        QCOMPARE(r.size(), 1);
+        QCOMPARE(firstOf(r).id, QString("web:search"));
+        QCOMPARE(firstOf(r).title, QString("Search the web"));
+        r = p.query("ytx foo", kNoCancel);
+        QCOMPARE(r.size(), 1);
+        QCOMPARE(firstOf(r).id, QString("web:search"));
+    }
+    void webConfigChangesTheAddressAndWords() {
+        auto cfg = webConfig("{\"webSearch\":\"https://example.org/find?q={query}&lang=en%20GB\",\n            \"webWords\":{\"yt\":{\"name\":\"Videos\",\"url\":\"https://videos.example.org/?s={query}\"},\n                        \"Docs\":{\"name\":\"Docs\",\"url\":\"http://docs.example.org/{query}\"}}}");
+        WebProvider p(cfg);
+        QCOMPARE(firstOf(p.query("hello", kNoCancel)).actions[0].data, QString("https://example.org/find?q=hello&lang=en%20GB"));
+        Result r = firstOf(p.query("yt cats", kNoCancel));
+        QCOMPARE(r.title, QString("Search Videos for \"cats\""));
+        QCOMPARE(r.actions[0].data, QString("https://videos.example.org/?s=cats"));
+        r = firstOf(p.query("docs setup", kNoCancel));
+        QCOMPARE(r.title, QString("Search Docs for \"setup\""));
+        QCOMPARE(r.actions[0].data, QString("http://docs.example.org/setup"));
+        QCOMPARE(firstOf(p.query("w linux", kNoCancel)).title, QString("Search Wikipedia for \"linux\""));   // the others stay
+    }
+    void webBadAddressesAreIgnored() {
+        const QString ddg = QStringLiteral("https://duckduckgo.com/?q=hello");
+        for (const char *bad : { "{\"webSearch\":\"file:///etc/{query}\"}", "{\"webSearch\":\"javascript:alert({query})\"}",
+                                 "{\"webSearch\":\"https://example.org/find\"}", "{\"webSearch\":\"https://example.org/?q={query}&x={query}\"}",
+                                 "{\"webSearch\":42}", "{\"webSearch\":[\"https://example.org/{query}\"]}" }) {
+            WebProvider p(webConfig(bad));
+            QCOMPARE(firstOf(p.query("hello", kNoCancel)).actions[0].data, ddg);
+        }
+        WebProvider p(webConfig("{\"webWords\":{\n            \"yt\":{\"name\":\"Bad\",\"url\":\"file:///tmp/{query}\"},\n            \"gh\":{\"name\":\"Twice\",\"url\":\"https://x.example/{query}/{query}\"},\n            \"w\":{\"url\":\"https://x.example/{query}\"},\n            \"maps\":\"https://x.example/{query}\",\n            \"n\":{\"name\":7,\"url\":\"https://x.example/{query}\"},\n            \"m\":{\"name\":\"No address\"},\n            \"e\":{\"name\":\"\",\"url\":\"https://x.example/{query}\"}}}"));
+        QCOMPARE(firstOf(p.query("yt cats", kNoCancel)).title, QString("Search YouTube for \"cats\""));   // the built in stays
+        QCOMPARE(firstOf(p.query("gh taos", kNoCancel)).title, QString("Search GitHub for \"taos\""));
+        QCOMPARE(firstOf(p.query("w linux", kNoCancel)).title, QString("Search Wikipedia for \"linux\""));
+        QCOMPARE(firstOf(p.query("maps london", kNoCancel)).title, QString("Search OpenStreetMap for \"london\""));
+        for (const char *w : { "n x", "m x", "e x" }) QCOMPARE(firstOf(p.query(QString::fromLatin1(w), kNoCancel)).id, QString("web:search"));
+        WebProvider list(webConfig("{\"webWords\":[\"yt\"]}"));
+        QCOMPARE(firstOf(list.query("yt cats", kNoCancel)).title, QString("Search YouTube for \"cats\""));
+        WebProvider str(webConfig("{\"webWords\":\"yt\"}"));
+        QCOMPARE(firstOf(str.query("yt cats", kNoCancel)).title, QString("Search YouTube for \"cats\""));
+    }
+    void webPlaceholderIsReplacedOnlyOnce() {
+        WebProvider p(webConfig());
+        QCOMPARE(firstOf(p.query("{query} 50%", kNoCancel)).actions[0].data, QString("https://duckduckgo.com/?q=%7Bquery%7D%2050%25"));
+        QCOMPARE(firstOf(p.query("yt {query}", kNoCancel)).actions[0].data, QString("https://www.youtube.com/results?search_query=%7Bquery%7D"));
+    }
+    void webTextWithQuotesArrivesAsOneArgument() {
+        WebProvider p(webConfig());
+        Result r = firstOf(p.query(QStringLiteral("say \"hi\" $(id) ; rm -rf ~ 'x'"), kNoCancel));
+        QCOMPARE(r.actions.size(), 1);
+        QCOMPARE(r.actions[0].verb, QString("open"));
+        QVERIFY(r.actions[0].args.isEmpty());
+        QCOMPARE(r.actions[0].data, QString("https://duckduckgo.com/?q=say%20%22hi%22%20%24%28id%29%20%3B%20rm%20-rf%20~%20%27x%27"));
+    }
+    void webRowIsNotOnTopWhenSomethingElseMatches() {
+        auto cfg = webConfig();
+        QList<Row> rows = ranked("firefox", cfg);
+        QCOMPARE(rows.first().section, QString("Top hit"));
+        QCOMPARE(rows.first().r.title, QString("Firefox"));
+        const int web = rowOf(rows, "web:search"), ask = rowOf(rows, "ask:query");
+        QVERIFY(web > 0);
+        QCOMPARE(ask, web + 1);   // beside "Ask taOS"
+        QCOMPARE(rows.last().r.id, QString("ask:query"));
+        // maths and unit conversions win
+        rows = ranked("2+2", cfg);
+        QCOMPARE(rows.first().r.id, QString("calc:result"));
+        QVERIFY(rowOf(rows, "web:search") > 0);
+        rows = ranked("5 km in mi", cfg);
+        QCOMPARE(rows.first().r.id, QString("calc:convert"));
+        QVERIFY(rowOf(rows, "web:search") > 0);
+        // nothing else matches: the web row may be the top hit
+        rows = ranked("zzqx wombat", cfg);
+        QCOMPARE(rows.first().r.id, QString("web:search"));
+        QCOMPARE(rows.first().section, QString("Top hit"));
+        QCOMPARE(rows.last().r.id, QString("ask:query"));
+    }
+    void webShortWordRowIsTheTopHit() {
+        auto cfg = webConfig();
+        QList<Row> rows = ranked("yt firefox", cfg);   // an app matches part of the text
+        QCOMPARE(rows.first().section, QString("Top hit"));
+        QCOMPARE(rows.first().r.id, QString("web:word"));
+        QCOMPARE(rows.first().r.title, QString("Search YouTube for \"firefox\""));
+        rows = ranked("w 2+2", cfg);
+        QCOMPARE(rows.first().r.id, QString("web:word"));
+    }
+    void webExactAppNameBeatsTheShortWordRow() {
+        QTemporaryDir dir;
+        const QString apps = dir.path() + "/applications";
+        QDir().mkpath(apps);
+        QFile f(apps + "/ytmusic.desktop"); f.open(QIODevice::WriteOnly);
+        f.write("[Desktop Entry]\nType=Application\nName=YT music\nExec=ytmusic\n"); f.close();
+        auto cfg = webConfig();
+        const QList<Row> rows = ranked("yt music", cfg, apps);
+        QCOMPARE(rows.first().section, QString("Top hit"));
+        QCOMPARE(rows.first().r.title, QString("YT music"));
+        QVERIFY(rowOf(rows, "web:word") > 0);
     }
 };
 QTEST_MAIN(TestProviders)

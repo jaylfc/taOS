@@ -4,6 +4,7 @@
 #include <QDir>
 #include <QMimeDatabase>
 #include <QMimeType>
+#include <QUrl>
 #include <algorithm>
 
 #include <thread>
@@ -146,6 +147,46 @@ QList<Result> SettingsProvider::query(const QString &text, const CancelToken &ca
     }
     std::sort(out.begin(), out.end(), [](const Result &a, const Result &b) { return a.score > b.score; });
     return out;
+}
+
+// ------------------------------------------------------------------ web
+
+static QString webAddress(const QString &tmpl, const QString &q) {
+    // {query} is replaced once, so a text that itself holds "{query}" stays as it is
+    const int at = tmpl.indexOf(QLatin1String("{query}"));
+    if (at < 0) return tmpl;
+    return tmpl.left(at) + QString::fromLatin1(QUrl::toPercentEncoding(q)) + tmpl.mid(at + 7);
+}
+
+QList<Result> WebProvider::query(const QString &text, const CancelToken &) {
+    const QString q = text.trimmed();
+    if (q.size() < 2) return {};
+    Result r;
+    r.id = QStringLiteral("web:search");
+    r.provider = id();
+    r.kind = QStringLiteral("web");
+    r.title = QStringLiteral("Search the web");
+    r.subtitle = QLatin1Char('"') + q + QLatin1Char('"');
+    r.icon = QStringLiteral("web-browser");
+    r.score = 0.5;
+    QString url = webAddress(m_cfg->webSearch(), q);
+    // a known short word followed by text: that site, and the row is the top hit
+    int sp = 0;
+    while (sp < q.size() && !q[sp].isSpace()) ++sp;
+    if (sp == q.size()) sp = -1;
+    if (sp > 0) {
+        const auto words = m_cfg->webWords();
+        const auto it = words.constFind(q.left(sp).toLower());
+        const QString rest = q.mid(sp).trimmed();
+        if (it != words.constEnd() && !rest.isEmpty()) {
+            r.id = QLatin1String(wordId);
+            r.title = QStringLiteral("Search %1 for \"%2\"").arg(it->name, rest);
+            r.subtitle.clear();
+            url = webAddress(it->url, rest);
+        }
+    }
+    r.actions << Action{QStringLiteral("open"), QStringLiteral("Search"), QStringLiteral("open"), {}, url, false, false, QStringLiteral("Search")};
+    return { r };
 }
 
 // ------------------------------------------------------------------ ask

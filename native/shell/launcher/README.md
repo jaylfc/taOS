@@ -72,6 +72,17 @@ dock reads the same keys and gives a dock icon a corner letter only when it disa
 Apps (desktop entries, fuzzy, frecency in `~/.local/state/taos/launcher.json`), Open windows, Actions, Calculator (quick maths, and unit conversion: when the text is not maths it tries `<amount> <unit> in|to|as|= <unit>`, for example `5 km in mi`, `20 C in F` or `3 GiB in MB`, and compound amounts such as `5 ft 11 in cm`, `5'11" in cm` and `11 st 4 lb in kg`; the row shows the result and copies it on Enter, and a second row shows one more unit of the same kind; `src/units.cpp`, no currency),
 Files (name search; walker is bounded and cancellable, index cached in `~/.cache/taos/launcher-files.txt`),
 Settings (every entry is a marked stub until the Settings app exists), Agents (`@mentions`), Ask taOS.
+Web search (`WebProvider`, directly before Ask taOS): from 2 characters on, one row "Search the web" with the text in quotes as its
+subtitle, in its own section just above Ask taOS. It is the top hit only when nothing else matches; otherwise it sits below apps,
+windows, files, maths and the other results. When the first word is a short word and text follows, the row is
+`Search <name> for "<rest>"` instead and is the top hit, unless an installed app is named exactly like the whole text
+(compared without regard to case). Built in short words: `w` Wikipedia, `yt` YouTube, `gh` GitHub, `maps` OpenStreetMap.
+`~/.config/taos/launcher.json` can change this: `"webSearch": "https://duckduckgo.com/?q={query}"` (the default) and
+`"webWords": { "yt": { "name": "YouTube", "url": "https://...{query}" } }`, which adds short words or replaces built in ones.
+An address counts only when it starts with `https://` or `http://` and holds `{query}` exactly once; otherwise it is ignored and
+the default or built in one stays; a malformed `webWords` entry is ignored too (not an object, no name, wrong types). The text is
+percent-encoded into `{query}`, which is replaced once. Enter opens the address with `xdg-open` as one argument, never through a
+shell. Nothing is sent anywhere while typing: no suggestions and no icons from the internet.
 
 ## Ask taOS (stub)
 

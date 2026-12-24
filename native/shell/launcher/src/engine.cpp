@@ -20,7 +20,7 @@ double kindWeight(const QString &k) {
 
 static int sectionRank(const QString &kind) {
     static const QStringList order = { QStringLiteral("calc"), QStringLiteral("mention"), QStringLiteral("app"), QStringLiteral("window"),
-                                       QStringLiteral("command"), QStringLiteral("file"), QStringLiteral("setting"), QStringLiteral("ask") };
+                                       QStringLiteral("command"), QStringLiteral("file"), QStringLiteral("setting"), QStringLiteral("web"), QStringLiteral("ask") };
     const int i = order.indexOf(kind);
     return i < 0 ? 50 : i;
 }
@@ -34,6 +34,7 @@ static QString sectionTitle(const QString &kind, bool suggestions) {
     if (kind == QLatin1String("calc")) return QStringLiteral("Calculator");
     if (kind == QLatin1String("mention")) return QStringLiteral("Agents");
     if (kind == QLatin1String("ask")) return QStringLiteral("Ask");
+    if (kind == QLatin1String("web")) return QStringLiteral("Web");
     return QStringLiteral("More");
 }
 
@@ -60,6 +61,22 @@ QList<Row> arrange(const QList<Result> &all, const QString &text) {
     if (!suggestions) {
         for (int i = 0; i < v.size(); ++i)
             if (v[i].kind != QLatin1String("ask") && v[i].kind != QLatin1String("mention") && v[i].score >= 0.3) { top = i; break; }
+    }
+    // A short word row ("yt lofi hip hop") is the top hit, unless an installed app is named exactly like the whole text.
+    const QString whole = text.trimmed();
+    int word = -1;
+    bool exactApp = false;
+    for (int i = 0; i < v.size(); ++i) {
+        if (v[i].id == QLatin1String("web:word")) word = i;
+        if (v[i].kind == QLatin1String("app") && v[i].title.trimmed().compare(whole, Qt::CaseInsensitive) == 0) exactApp = true;
+    }
+    if (!suggestions && word >= 0 && !exactApp) top = word;
+    // The plain web row ("Search the web") is the top hit only when nothing else matches.
+    if (top < 0 && !suggestions) {
+        bool other = false;
+        for (const Result &r : v) if (r.kind != QLatin1String("ask") && r.kind != QLatin1String("web")) other = true;
+        if (!other)
+            for (int i = 0; i < v.size(); ++i) if (v[i].id == QLatin1String("web:search")) { top = i; break; }
     }
     if (top >= 0) out << Row{QStringLiteral("Top hit"), v[top]};
     // group the rest
