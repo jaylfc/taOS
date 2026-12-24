@@ -32,6 +32,7 @@ from tinyagentos.device_scopes import (
     LIBRARY_INGEST,
     PUSH_REGISTER,
     SESSIONS_CONTENT,
+    SESSIONS_STEPS,
     SESSIONS_READ,
     TASKS_READ,
     VOICE_STT,
@@ -444,6 +445,7 @@ _DEVICE_BEARER_PATHS = (
     ("GET", re.compile(r"^/api/device/v1/coding-sessions$"), SESSIONS_READ),
     # Text of one session. Off until the owner grants sessions:content.
     ("GET", re.compile(r"^/api/device/v1/coding-sessions/[^/]+/messages$"), SESSIONS_CONTENT),
+    ("GET", re.compile(r"^/api/device/v1/coding-sessions/[^/]+/step$"), SESSIONS_STEPS),
     # Read-only task list. Off until the owner grants tasks:read.
     ("GET", re.compile(r"^/api/device/v1/tasks$"), TASKS_READ),
     # S2b/S3: device avatar (agents read). Device-bearer only; the route names

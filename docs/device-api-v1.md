@@ -339,6 +339,10 @@ gets them back with `before` set to the part of `newest` up to and including its
 `-`, followed by `P` of the first entry it kept. That entry must have `n` 0: the
 entries of one `P` always come together.
 
+`GET /api/device/v1/coding-sessions/{id}/step?at=` gives the command and output
+of one step, for a tap and never by itself. It needs `sessions:steps` as well as
+`sessions:content`, and the machine must share steps, too.
+
 ## The agent list: `GET /api/device/v1/state` and `/events`
 
 The list holds the device owner's deployed agents (all of them) and the agents
@@ -405,8 +409,8 @@ The signed-in owner sees and changes them under Cluster, Devices, or with:
 
 - `GET /api/devices/{device_id}/rights` returns `{"device_id", "platform",
   "last_seen", "rights": [{"right", "on"}]}` for `agents:read`,
-  `decisions:answer`, `sessions:read`, `sessions:content`, `tasks:read` and
-  `activity:read` (which AI models your agents use).
+  `decisions:answer`, `sessions:read`, `sessions:content`, `sessions:steps`,
+  `tasks:read` and `activity:read` (which AI models your agents use).
 - `PUT /api/devices/{device_id}/rights` `{"right", "enabled"}` changes one and
   returns the same shape. An open event stream follows the change at once.
 - `PUT /api/devices/{device_id}/sessions-read` and `.../tasks-read`
@@ -415,10 +419,11 @@ The signed-in owner sees and changes them under Cluster, Devices, or with:
 Each change alters one right and keeps the rest, also when two arrive at once.
 Session cookie and CSRF token only; the host token, agents and devices are
 refused, and another person's device is `404`. `sessions:read`,
-`sessions:content`, `tasks:read` and `activity:read` are off by default.
+`sessions:content`, `sessions:steps`, `tasks:read` and `activity:read` are off by default.
 
 The card that approves a pairing request says what the device will get, and
-offers `sessions:read`, `sessions:content`, `tasks:read` and `activity:read`, all off. The answer may carry them as
+offers `sessions:read`, `sessions:content`, `tasks:read` and `activity:read`, all off.
+`sessions:steps` is not offered there: it is switched on later. The answer may carry them as
 `device_rights`; only the signed-in person the request was addressed to can add
 them, and nothing else can be added there.
 

@@ -52,6 +52,21 @@ describe("DeviceRights", () => {
     await warned();
   });
 
+  it("warns about full commands, and does not offer them while pairing", async () => {
+    const all = [...rights(false), { right: "sessions:steps", on: false }];
+    vi.stubGlobal("fetch", vi.fn().mockImplementation(() => reply({ rights: all })));
+    const name = "See full commands and their output";
+    const page = render(<DeviceRights deviceId="d1" />);
+    const id = (await screen.findByRole("switch", { name })).getAttribute("aria-describedby");
+    expect(document.getElementById(id ?? "")?.textContent).toBe(
+      "Shows full commands and what they printed. That often includes passwords and keys. " +
+        "Works only together with reading your coding sessions.",
+    );
+    page.unmount();
+    render(<PairingRights chosen={[]} onChange={() => {}} />);
+    expect(screen.queryByRole("switch", { name })).toBeNull();
+  });
+
   it("says so when a change is not saved, and keeps the switch as it was", async () => {
     vi.stubGlobal(
       "fetch",

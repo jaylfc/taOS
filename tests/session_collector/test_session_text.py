@@ -36,12 +36,12 @@ class Desk:
     def client(self, headers=None):
         return AsyncClient(transport=ASGITransport(app=self.app), base_url="http://testserver", headers=headers)
 
-    def start(self, *, text=True, http=None):
+    def start(self, *, text=True, steps=False, http=None):
         collector = Collector(http or self.http, tuiui=str(self.fake.path), min_gap=0.02, heartbeat=0.3,
                               retry_after=0.05, restart_after=0.05, silence=5.0, home=str(self.home))
         self.tasks.append(asyncio.ensure_future(collector.run()))
         if text:
-            self.tasks.append(asyncio.ensure_future(TextAnswers(collector, home=str(self.home)).run()))
+            self.tasks.append(asyncio.ensure_future(TextAnswers(collector, home=str(self.home), steps=steps).run()))
         return collector
 
     async def device(self, *scopes, user_id=None):
@@ -112,6 +112,56 @@ async def test_a_device_reads_a_session_and_scrolls_back(desk):
     # Neither a command, nor the tool's own session id, nor a path went out.
     everything = json.dumps(desk.sent)
     assert SECRET not in everything and ID not in everything and str(desk.home) not in everything
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("shares", [True, False])
+async def test_a_tap_shows_one_step_where_the_machine_shares_steps(desk, shares):
+    desk.start(steps=shares)
+    device = await desk.device("sessions:read", "sessions:content", "sessions:steps")
+    sid = await desk.session(device)
+    got = (await desk.until(device, sid)).json()
+    at = got["newest"].split("-")[0] + "-" + got["entries"][2]["id"]
+    assert SECRET not in json.dumps(desk.sent)  # not before the tap
+    r = await desk.get(device, f"/{sid}/step", at=at)
+    if shares:
+        assert r.status_code == 200 and r.json()["command"] == f"open {SECRET}" and r.json()["output"] is None
+        assert r.headers["cache-control"] == "no-store"
+        assert (await desk.get(device, f"/{sid}/step", at="1-0.0")).json() == {"error": "moved"}
+    else:
+        assert (r.status_code, r.json()) == (409, {"error": "not_shared"}) and SECRET not in json.dumps(desk.sent)
+    assert (await desk.get(device, f"/{sid}/step", at="../x")).status_code == 422
+    assert (await desk.get(device, f"/{'0' * 32}/step", at=at)).status_code == 404
+    # The pages stay as they are: without commands.
+    assert SECRET not in (await desk.get(device, f"/{sid}/messages")).text
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("held, missing", [
+    (("sessions:content",), "sessions:steps"),
+    (("sessions:steps",), "sessions:content"),
+])
+async def test_a_step_needs_its_own_right_and_the_one_for_the_text(desk, held, missing):
+    desk.start(steps=True)
+    device = await desk.device("sessions:read", *held)
+    sid = await desk.session(device)
+    r = await desk.get(device, f"/{sid}/step", at="1f3a-0.2")
+    assert r.status_code == 403 and r.json()["detail"]["scope"] == missing
+    assert SECRET not in json.dumps(desk.sent)
+
+
+@pytest.mark.asyncio
+async def test_the_owner_switches_steps_on_and_off_for_one_device(desk):
+    desk.start(steps=True)
+    device = await desk.device("sessions:read", "sessions:content")
+    sid = await desk.session(device)
+    got = (await desk.until(device, sid)).json()
+    at = got["newest"].split("-")[0] + "-" + got["entries"][2]["id"]
+    for enabled, status in ((True, 200), (False, 403)):
+        r = await desk.admin.put(f"/api/devices/{device['device_id']}/rights",
+                                 json={"right": "sessions:steps", "enabled": enabled})
+        assert r.status_code == 200, r.text
+        assert (await desk.get(device, f"/{sid}/step", at=at)).status_code == status
 
 
 @pytest.mark.asyncio

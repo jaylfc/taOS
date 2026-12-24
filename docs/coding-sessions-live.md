@@ -196,7 +196,7 @@ collector without the switch never asks for work, so its sessions answer `504`.
 - At most 40 entries, 40 names in `finished` and 32 KB for the whole page. More
   calls ended than fit: `gap` is true and the rest is behind `older`. The places are opaque: nothing in them names a file.
 
-What is not sent: the arguments of a tool call (so its command and paths), its
+What a page never contains: the arguments of a tool call (so its command and paths), its
 output, the contents of files, thinking, and the tool's own session id. Mail from
 other agents, notes of the program and summaries are not shown as typed. **What a
 person typed, what an agent wrote and the description it gave a tool call are sent
@@ -209,6 +209,7 @@ as they are. They can contain a path, a command or a password: no filter finds t
 | 409 | `moved` | The place is gone; ask again without one. |
 | 409 | `cannot_show` | No reader for this tool, or no file. Claude Code only so far. |
 | 429 | `rate_limited` | Over 240 pages a minute for one person. |
+| 409 | `not_shared` | A step was asked for and this machine does not share steps. |
 | 504 | `not_reachable` | No answer within 2 s, or the machine does not share text. |
 
 Pages pass through the controller's memory only: not stored, not logged,
@@ -217,6 +218,28 @@ Pages pass through the controller's memory only: not stored, not logged,
 key of an app and a place) and answers with
 `POST /api/coding-sessions/collector/pages/answer`. Both check the collector
 credential like the sync, and only the collector asked can answer.
+
+#### One step, when a person taps it
+
+`GET /api/device/v1/coding-sessions/{id}/step?at=1f3a-5377.1` answers what one
+`tool` entry ran and what came back. `at` is the part of `newest` up to and
+including its `-`, followed by the entry's `id`. It needs a right of its own,
+`sessions:steps`, off for every device, and counts only together with
+`sessions:content`: without either of the two the answer is `403`. The machine has a
+switch of its own too, `--session-steps` (it includes `--session-text`), also off.
+Without it the answer is `409` `not_shared`.
+
+```json
+{"command": "make door", "command_cut": false, "output": "ok", "output_end": null, "left_out": 0}
+```
+
+- `command` is the command of `Bash`; of other tools their arguments, one in a
+  line. At most 6 KB.
+- `output` null: the step has not ended, or its end stands more than 16 MB
+  further on. Up to 12 KB come whole; of more, the first 4 KB in `output` and
+  the last 8 KB in `output_end`, with `left_out` bytes between them.
+- A picture is only named, as `(image)`.
+- **Commands and output often contain passwords, and nothing is removed.**
 
 ### Running the collector
 
@@ -295,7 +318,8 @@ list and the time it began leave the machine, never text of the session.
 It also follows what is added to that
 file and to those of its helpers for the name of the model and the time of each answer.
 `--no-activity` switches this off; the file is then not read for it. With `--session-text` it
-also answers for pages of session text, as described above. Any state it does not know
+also answers for pages of session text, and with `--session-steps` for the command
+and output of one step, as described above. Any state it does not know
 is sent as `unknown`. The project is empty when the tool works in a home
 directory, and the tuiui instance is sent as a digest, not as its path. A line
 from tuiui that cannot be read is dropped and counted in the log. When tuiui

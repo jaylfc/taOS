@@ -12,7 +12,7 @@ import httpx
 
 from tinyagentos.session_collector import read_claude_code
 from tinyagentos.session_collector.pinning import MISMATCH
-from tinyagentos.session_collector.read_session import CannotRead, Moved, read_page
+from tinyagentos.session_collector.read_session import CannotRead, Moved, read_page, read_step
 from tinyagentos.session_collector.run import _REVOKED_TRIES, Collector
 
 logger = logging.getLogger(__name__)
@@ -22,8 +22,9 @@ ANSWER_PATH = "/api/coding-sessions/collector/pages/answer"
 
 
 class TextAnswers:
-    def __init__(self, collector: Collector, *, home: str | None = None):
+    def __init__(self, collector: Collector, *, home: str | None = None, steps: bool = False):
         self.collector = collector
+        self.steps = steps  # commands and output too, one step at a time (``--session-steps``)
         self.home = home or os.environ.get("HOME") or "/nonexistent"
         self._why: str | None = None  # said last; the same again is no news
 
@@ -65,11 +66,15 @@ class TextAnswers:
         return 0.0, None
 
     def answer(self, ask: dict) -> dict:
+        if ask.get("step") is not None and not self.steps:
+            return {"error": "not_shared"}
         try:
             tool, session = self.collector.session_of(ask.get("instance"), ask.get("run"), ask.get("id"))
             if tool != "claude" or session is None:
                 raise CannotRead("no reader")
             path = read_claude_code.session_file(session, self.home)
+            if ask.get("step") is not None:
+                return {"step": read_step(path, ask["step"], read_claude_code.step, read_claude_code.outcome)}
             return {"page": read_page(path, read_claude_code.understand,
                                       before=ask.get("before"), after=ask.get("after"))}
         except Moved:

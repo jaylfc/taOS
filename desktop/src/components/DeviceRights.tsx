@@ -16,6 +16,7 @@ const LABELS: Record<string, string> = {
   "decisions:answer": "Answer questions",
   "sessions:read": "See your coding sessions",
   "sessions:content": "Read what is written in your coding sessions",
+  "sessions:steps": "See full commands and their output",
   "tasks:read": "See your tasks",
   "activity:read": "See which AI models your agents use",
 };
@@ -23,6 +24,8 @@ const LABELS: Record<string, string> = {
 /** What a person should know before switching a right on. */
 const WARNINGS: Record<string, string> = {
   "sessions:content": "Shows what you and your agents wrote. That can include passwords.",
+  "sessions:steps":
+    "Shows full commands and what they printed. That often includes passwords and keys. Works only together with reading your coding sessions.",
 };
 
 function RightName({ right }: { right: string }) {
