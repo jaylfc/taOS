@@ -87,6 +87,8 @@ async def _people(request, owner_id: str) -> People:
         mine, now = row.get("user_id") == owner_id, row.get("status") == "active" and not row.get("revoked_at")
         if now and handle:
             said.setdefault(handle, set()).add(cid if mine else "")
+        if mine and row.get("activity_shown") is not None:
+            out.chosen = True  # also when that agent stopped since
         if mine and now:
             active[cid] = row
         elif mine:
@@ -99,10 +101,9 @@ async def _people(request, owner_id: str) -> People:
     for entry in entries:
         cid = key(entry.get("registry_canonical_id"))
         mine = entry.get("user_id") == owner_id and cid in active
-        out.everybody.add(key(entry["name"]))
         if entry.get("user_id") == owner_id and not mine:
-            out.gone.add(key(entry["name"]))  # stopped: it hides nobody else
-            continue
+            continue  # stopped; anybody can write by this name, so it counts as one nobody knows
+        out.everybody.add(key(entry["name"]))
         said.setdefault(key(entry["name"]), set()).add(cid if mine else "")
         if not mine:
             out.closed.add(key(entry["name"]))
@@ -124,7 +125,6 @@ async def _people(request, owner_id: str) -> People:
     for cid, row in active.items():
         if row.get("activity_shown") == 1 and called.get(cid) in listed:
             out.names[cid] = _cap(called[cid], _CAP_NAME)
-    out.chosen = any(row.get("activity_shown") is not None for row in active.values())
     if out.chosen:
         out.off = {cid for cid, row in active.items() if row.get("activity_shown") != 1}
     if out.off and getattr(getattr(state, "coding_live_store", None), "_db", None) is not None:
@@ -181,7 +181,12 @@ def _models(seen: list[tuple[Pulse, dict]]) -> list[dict]:
 
 def answer(feed: ActivityFeed, who: People, owner_id: str, rights: frozenset[str],
            boot: str | None, after: int | None) -> dict:
-    pairs = [(pulse, line) for pulse in feed.pulses() for line in shown(pulse, who, owner_id, rights)]
+    pulses = feed.pulses()
+    # Who is in a thread now counts for what was written there before, too.
+    rooms = {p.about: p for p in pulses if p.kind == MESSAGE}
+    closed = {name for name, p in rooms.items() if not who.open(p.members, p.silent)}
+    pairs = [(pulse, line) for pulse in pulses if pulse.kind != MESSAGE or pulse.about not in closed
+             for line in shown(pulse, who, owner_id, rights)]
     seen = [line for _, line in pairs]
     nodes = []
     for service, name in ((A2A, "A2A"), (MEMORY, "Memory")):
@@ -201,7 +206,7 @@ def answer(feed: ActivityFeed, who: People, owner_id: str, rights: frozenset[str
     since = after if after is not None and boot == feed.boot else 0
     seq = max([since, *(p["seq"] for p in seen)])
     news = news[-MOST:]
-    if news and news[0]["kind"] == "save":  # its message was cut off, and a save is the last line of one
+    if news and news[0]["kind"] == "save" and news[0]["from"] == A2A:  # its message was cut off
         news = news[1:]
     out = {"boot": feed.boot, "seq": seq, "time": time.time(), "nodes": nodes, "pulses": news}
     if who.chosen:  # without a choice the screen goes on as it did, and leaves nobody out

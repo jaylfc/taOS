@@ -262,6 +262,50 @@ async def test_a_stopped_agent_of_the_owner_does_not_close_its_thread(rig):
 
 
 @pytest.mark.asyncio
+async def test_a_stranger_with_the_name_of_a_stopped_agent_closes_the_thread(rig):
+    gone = await rig.agent("helper")
+    await rig.app.state.agent_registry.set_status(gone, "suspended")
+    rig.app.state.config.agents = [{"name": "robot", "user_id": "u1", "registry_canonical_id": gone}]
+    rig.rooms["work"].append("robot")
+    rig.before = [("robot", "work", 2)]  # nobody can say whether that was the stopped one
+    device = await rig.device()
+    start = await rig.news(device, None)
+    rig.post(rig.ann, "work", "@ben look")
+    assert ways(await rig.news(device, start)) == []
+
+
+@pytest.mark.asyncio
+async def test_the_choice_stays_when_the_agent_it_was_made_for_stops(rig):
+    db = rig.app.state.agent_registry._db
+    await db.execute("UPDATE agent_registry SET activity_shown = NULL WHERE canonical_id != ?", (rig.ann,))
+    await db.commit()
+    device = await rig.device()
+    assert (await rig.news(device, None))["shown"] == ["agent:ann"]
+    await rig.app.state.agent_registry.set_status(rig.ann, "suspended")
+    assert (await rig.news(device, None))["shown"] == []
+
+
+@pytest.mark.asyncio
+async def test_what_was_told_before_a_stranger_came_is_not_told_again(rig):
+    device = await rig.device()
+    start = await rig.news(device, None)
+    rig.post(rig.ann, "work", "@ben look")
+    assert len(ways(await rig.news(device, start))) == 1
+    rig.rooms["work"].append("@ghost")
+    rig.post("@ghost", "work", "here I am")
+    assert ways(await rig.news(device, start)) == []  # a device that asks from an older place
+
+
+@pytest.mark.asyncio
+async def test_a_save_of_an_agent_is_news_also_when_it_is_the_first(rig):
+    device = await rig.device()
+    start = await rig.news(device, None)
+    note(rig.app.state, "save", "ben", MEMORY)
+    data = await rig.news(device, start)
+    assert [(p["kind"], p["from"]) for p in data["pulses"]] == [("save", "agent:ben")]
+
+
+@pytest.mark.asyncio
 async def test_no_save_is_left_alone_when_an_answer_is_cut(rig):
     device = await rig.device()
     start = await rig.news(device, None)

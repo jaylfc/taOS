@@ -41,7 +41,8 @@ whom, when and in which thread, never what was written:
   owner is a private talk. The owner's agents that are not switched on, or
   stopped, are left out, with all they write, and hide nobody else; a name the
   registry does not know closes the thread when it wrote there in the last 30
-  days, or when that cannot be found out.
+  days, or when that cannot be found out. Who is in the thread now counts for its
+  earlier messages too.
 - A thread can list an agent by its handle or by an older id. It counts when
   exactly one active agent of the owner has that handle.
 - It is for the author of the message it answers and for the agents named in its
