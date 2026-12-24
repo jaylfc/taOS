@@ -1,0 +1,732 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// The new look of a notification row: groups, pictures, the clock, the unread dot,
+// the dismiss control, and the empty and error lines.
+#include "apphost.h"
+
+#include <algorithm>
+#include <memory>
+
+#include <QAccessible>
+#include <QQmlComponent>
+#include <QQmlProperty>
+#include <QQuickItem>
+#include <QQuickWindow>
+
+using namespace Qt::StringLiterals;
+
+namespace {
+QStringList g_warnings;
+QtMessageHandler g_prev = nullptr;
+
+void noteMessage(QtMsgType type, const QMessageLogContext &ctx, const QString &msg)
+{
+    if (type == QtWarningMsg || type == QtCriticalMsg)
+        g_warnings << msg;
+    if (g_prev)
+        g_prev(type, ctx, msg);
+}
+
+QQuickItem *byObjectName(QQuickItem *root, const QString &name)
+{
+    return findItem(root, [&](QQuickItem *i) { return i->objectName() == name; });
+}
+QQuickItem *byObjectName(QQuickWindow *w, const QString &name) { return byObjectName(w->contentItem(), name); }
+
+QQuickItem *buttonNamed(QQuickItem *root, const QString &accessibleName)
+{
+    return findItem(root, [&](QQuickItem *i) {
+        return i->property("accessibleName").toString() == accessibleName && i->metaObject()->indexOfSignal("clicked()") >= 0;
+    });
+}
+QQuickItem *buttonWithText(QQuickItem *root, const QString &text)
+{
+    return findItem(root, [&](QQuickItem *i) {
+        return i->property("text").toString() == text && i->metaObject()->indexOfSignal("clicked()") >= 0 && i->isVisible();
+    });
+}
+void click(QQuickItem *b) { QMetaObject::invokeMethod(b, "clicked"); }
+
+int rows(QObject *feed)
+{
+    auto *m = feed->property("model").value<QAbstractItemModel *>();
+    return m ? m->rowCount() : -1;
+}
+
+QString accName(QQuickItem *i)
+{
+    return QQmlProperty(i, u"Accessible.name"_s, qmlContext(i)).read().toString();
+}
+
+QList<QQuickItem *> visibleText(QQuickItem *root, const QString &text)
+{
+    return findItems(root, [&](QQuickItem *i) { return i->isVisible() && i->property("text").toString() == text; });
+}
+
+bool containsText(QQuickItem *root, const QString &fragment)
+{
+    return findItem(root, [&](QQuickItem *i) {
+        return i->isVisible() && i->property("text").toString().contains(fragment);
+    }) != nullptr;
+}
+
+QAbstractItemModel *feedModel(QObject *feed)
+{
+    return feed->property("model").value<QAbstractItemModel *>();
+}
+
+QVariant roleAt(QObject *feed, int index, const char *role)
+{
+    auto *m = feedModel(feed);
+    if (!m || index < 0 || index >= m->rowCount())
+        return {};
+    return m->index(index, 0).data(m->roleNames().key(QByteArray(role)));
+}
+
+QString expectGroup(bool pinned, double ts, qint64 nowMs)
+{
+    if (pinned)
+        return u"waiting"_s;
+    const qint64 ms = ts < 1e12 ? qint64(ts * 1000.0) : qint64(ts);
+    const QDate day = QDateTime::fromMSecsSinceEpoch(ms).date();
+    const QDate today = QDateTime::fromMSecsSinceEpoch(nowMs).date();
+    return day == today ? u"today"_s : u"earlier"_s;
+}
+
+QString headingWords(const QString &group)
+{
+    if (group == u"waiting"_s)
+        return u"Waiting for you"_s;
+    if (group == u"today"_s)
+        return u"Today"_s;
+    if (group == u"earlier"_s)
+        return u"Earlier"_s;
+    return {};
+}
+
+QQuickItem *pictureOf(QQuickItem *row)
+{
+    return findItem(row, [](QQuickItem *i) {
+        return i->isVisible() && qFuzzyCompare(i->width() + 1, 45) && qFuzzyCompare(i->height() + 1, 45)
+            && i->property("radius").isValid();
+    });
+}
+
+QQuickItem *glyphIn(QQuickItem *pic)
+{
+    return findItem(pic, [](QQuickItem *i) { return QByteArray(i->metaObject()->className()).startsWith("Glyph"); });
+}
+} // namespace
+
+class TstNotificationsLook : public QObject
+{
+    Q_OBJECT
+    FakeHost *m_fake = nullptr;
+    AppHost *m_host = nullptr;
+    QQuickWindow *m_win = nullptr;
+    QObject *m_feed = nullptr;
+    QQmlEngine *m_js = nullptr;
+
+    QVariant js(const QString &expr)
+    {
+        if (!m_js) {
+            m_js = new QQmlEngine;
+            m_js->addImportPath(u"qrc:/taos/qml"_s);
+        }
+        QQmlComponent c(m_js);
+        c.setData((u"import QtQml\nimport \"qrc:/taos/qml/Taos/Apps/Logic.js\" as L\nQtObject { property var r: "_s + expr + u" }"_s)
+                      .toUtf8(),
+                  QUrl(u"qrc:/test-logic.qml"_s));
+        std::unique_ptr<QObject> o(c.create());
+        if (!o) {
+            qWarning().noquote() << c.errorString();
+            return {};
+        }
+        return o->property("r");
+    }
+
+    QColor look(const QString &expr)
+    {
+        if (!m_js) {
+            m_js = new QQmlEngine;
+            m_js->addImportPath(u"qrc:/taos/qml"_s);
+        }
+        QQmlComponent c(m_js);
+        c.setData((u"import QtQuick\nimport Taos.Apps 1.0\nQtObject { property color c: "_s + expr + u" }"_s).toUtf8(),
+                  QUrl(u"qrc:/test-look.qml"_s));
+        std::unique_ptr<QObject> o(c.create());
+        if (!o) {
+            qWarning().noquote() << c.errorString();
+            return {};
+        }
+        return o->property("c").value<QColor>();
+    }
+
+    void openApp(const QString &app)
+    {
+        m_fake->reseed();
+        m_win = m_host->load(u"qrc:/my.taos.%1/Main.qml"_s.arg(app));
+        QVERIFY(m_win);
+        m_feed = m_win->findChild<QObject *>(u"feed"_s);
+    }
+
+    void openLoaded()
+    {
+        openApp(u"notifications"_s);
+        QVERIFY(m_feed);
+        QVERIFY2(waitFor([&] { return rows(m_feed) == 6 && m_feed->property("live").toBool(); }),
+                 qPrintable(u"rows=%1 live=%2"_s.arg(m_feed ? rows(m_feed) : -1).arg(m_feed ? m_feed->property("live").toString() : u"?"_s)));
+        QTest::qWait(50);
+    }
+
+    QList<QQuickItem *> rowItems()
+    {
+        QQuickItem *stack = byObjectName(m_win, u"notificationStack"_s);
+        QList<QQuickItem *> out;
+        if (!stack)
+            return out;
+        for (QQuickItem *c : stack->childItems())
+            if (c->property("group").isValid() && c->property("heading").isValid())
+                out << c;
+        std::sort(out.begin(), out.end(), [](QQuickItem *a, QQuickItem *b) {
+            return a->property("index").toInt() < b->property("index").toInt();
+        });
+        return out;
+    }
+
+    QQuickItem *rowAtIndex(int index)
+    {
+        for (QQuickItem *row : rowItems())
+            if (row->property("index").toInt() == index)
+                return row;
+        return nullptr;
+    }
+
+    QQuickItem *rowTitled(const QString &title)
+    {
+        return findItem(m_win->contentItem(), [&](QQuickItem *i) {
+            return i->objectName() == u"rowHeader"_s && accName(i).startsWith(title + u". "_s);
+        });
+    }
+
+    QQuickItem *rowOfHeader(QQuickItem *header)
+    {
+        for (QQuickItem *i = header; i; i = i->parentItem())
+            if (i->property("group").isValid() && i->property("heading").isValid())
+                return i;
+        return nullptr;
+    }
+
+    void addNote(const QJsonObject &fields)
+    {
+        const int before = rows(m_feed);
+        m_fake->config({{u"add_notification"_s, fields}});
+        QVERIFY(waitFor([&] { return rows(m_feed) == before + 1; }));
+    }
+
+private Q_SLOTS:
+    void initTestCase()
+    {
+        g_prev = qInstallMessageHandler(noteMessage);
+        m_fake = new FakeHost;
+        QVERIFY2(m_fake->ok(), "fake controller did not start");
+        m_fake->reseed();
+        m_host = new AppHost(m_fake->url(), u"alex"_s, u"hunter2-secret-pw"_s, u"my.taos.test"_s);
+        QVERIFY(m_host->waitSignedIn());
+    }
+    void cleanupTestCase()
+    {
+        delete m_js;
+        m_host->unload();
+        delete m_host;
+        delete m_fake;
+        qInstallMessageHandler(g_prev);
+    }
+    void cleanup()
+    {
+        m_host->unload();
+        m_win = nullptr;
+        m_feed = nullptr;
+    }
+    void init() { g_warnings.clear(); }
+
+    void the_groups_have_their_headings()
+    {
+        openLoaded();
+        QCOMPARE(m_win->width(), 1000);
+        QCOMPARE(m_win->height(), 800);
+        QCOMPARE(m_win->minimumWidth(), 360);
+        QCOMPARE(m_win->minimumHeight(), 460);
+        QQuickItem *stack = byObjectName(m_win, u"notificationStack"_s);
+        QVERIFY(stack);
+        QVERIFY2(waitFor([&] { return qAbs(stack->width() - 680) < 1; }), qPrintable(QString::number(stack->width())));
+        const qreal centre = stack->mapToScene(QPointF(stack->width() / 2, 0)).x();
+        QVERIFY2(qAbs(centre - 500) < 2, qPrintable(QString::number(centre)));
+        QCOMPARE(stack->property("spacing").toReal(), 8);
+
+        m_win->resize(400, 700);
+        QVERIFY(waitFor([&] { return qAbs(stack->width() - (400 - 24)) < 1; }));
+        QVERIFY2(qAbs(stack->x() - 12) < 1, qPrintable(QString::number(stack->x())));
+        m_win->resize(1000, 800);
+        QVERIFY(waitFor([&] { return qAbs(stack->width() - 680) < 1; }));
+
+        const qint64 now = QDateTime::currentMSecsSinceEpoch();
+        QVERIFY(waitFor([&] { return visibleText(m_win->contentItem(), u"Waiting for you"_s).size() == 1; }));
+        const auto list = rowItems();
+        QCOMPARE(list.size(), 6);
+        QString last;
+        QStringList seen;
+        for (QQuickItem *row : list) {
+            const int index = row->property("index").toInt();
+            const bool pinned = row->property("pinned").toBool();
+            const double ts = roleAt(m_feed, index, "timestamp").toDouble();
+            const QString group = expectGroup(pinned, ts, now);
+            const QString heading = row->property("heading").toString();
+            seen << u"%1 id=%2 pinned=%3 group=%4 heading=%5"_s.arg(index)
+                        .arg(roleAt(m_feed, index, "id").toInt())
+                        .arg(pinned)
+                        .arg(group, heading);
+            if (group != last)
+                QCOMPARE(heading, group);
+            else
+                QCOMPARE(heading, QString());
+            QQuickItem *label = byObjectName(row, u"groupHeading"_s);
+            QVERIFY(label);
+            if (heading.isEmpty()) {
+                QVERIFY(!label->isVisible());
+            } else {
+                QVERIFY(label->isVisible());
+                QCOMPARE(label->property("text").toString(), headingWords(heading));
+                QCOMPARE(label->property("font").value<QFont>().pixelSize(), 15);
+                QCOMPARE(label->property("font").value<QFont>().weight(), QFont::DemiBold);
+                QCOMPARE(label->property("leftPadding").toReal(), 4);
+                QCOMPARE(QQmlProperty(label, u"Accessible.role"_s, qmlContext(label)).read().toInt(), int(QAccessible::Heading));
+            }
+            last = group;
+        }
+        QVERIFY2(roleAt(m_feed, 0, "id").toInt() == 1 && rowAtIndex(0)->property("heading").toString() == u"waiting"_s, qPrintable(seen.join(u"\n"_s)));
+        QVERIFY(roleAt(m_feed, 1, "id").toInt() == 2);
+        QCOMPARE(rowAtIndex(1)->property("heading").toString(), QString());
+        QCOMPARE(visibleText(m_win->contentItem(), u"Waiting for you"_s).size(), 1);
+        // two groups at least (waiting, and today or earlier); never one heading per row
+        int shown = 0;
+        for (QQuickItem *row : list)
+            if (!row->property("heading").toString().isEmpty())
+                ++shown;
+        QVERIFY(shown >= 2);
+        QVERIFY(shown < 6);
+        if (list.size() >= 2) {
+            // A resize moves the rows, and that move is animated. The gap is the column's 8 px.
+            qreal gap = 0;
+            QVERIFY(waitFor([&] {
+                gap = list.at(1)->y() - list.at(0)->y() - list.at(0)->height();
+                return qAbs(gap - 8) < 0.05;
+            }));
+            QVERIFY2(qAbs(gap - 8) < 0.05, qPrintable(QString::number(gap, 'f', 4)));
+        }
+    }
+
+    void a_new_row_moves_the_heading()
+    {
+        openLoaded();
+        QVERIFY(waitFor([&] { return visibleText(m_win->contentItem(), u"Waiting for you"_s).size() == 1; }));
+        addNote({{u"title"_s, u"Just in"_s}, {u"message"_s, u"A new one"_s}, {u"source"_s, u"worker.join"_s}});
+        QQuickItem *header = nullptr;
+        QQuickItem *row = nullptr;
+        QVERIFY(waitFor([&] {
+            header = rowTitled(u"Just in"_s);
+            row = header ? rowOfHeader(header) : nullptr;
+            return row && row->property("group").toString() == u"today"_s && row->property("heading").toString() == u"today"_s;
+        }));
+        QCOMPARE(row->property("heading").toString(), u"today"_s);
+        QCOMPARE(visibleText(m_win->contentItem(), u"Today"_s).size(), 1);
+        QQuickItem *label = byObjectName(row, u"groupHeading"_s);
+        QVERIFY(label && label->isVisible());
+        QVERIFY(label->mapToItem(row, 0, 0).y() < header->mapToItem(row, 0, 0).y());
+    }
+
+    void the_first_row_of_a_group_goes()
+    {
+        openLoaded();
+        QVERIFY(waitFor([&] { return rowItems().size() == 6; }));
+        addNote({{u"id"_s, 801}, {u"title"_s, u"Older today"_s}, {u"source"_s, u"notes"_s}});
+        addNote({{u"id"_s, 802}, {u"title"_s, u"Newer today"_s}, {u"source"_s, u"notes"_s}});
+        QQuickItem *first = nullptr;
+        QVERIFY(waitFor([&] { return (first = rowOfHeader(rowTitled(u"Newer today"_s))) != nullptr && first->property("heading").toString() == u"today"_s; }));
+        QMetaObject::invokeMethod(m_feed, "dismiss", Q_ARG(qint64, 802));
+        QVERIFY(waitFor([&] { return rowTitled(u"Newer today"_s) == nullptr; }));
+        QQuickItem *next = nullptr;
+        QVERIFY(waitFor([&] {
+            next = rowOfHeader(rowTitled(u"Older today"_s));
+            return next && next->property("heading").toString() == u"today"_s;
+        }));
+        QCOMPARE(visibleText(m_win->contentItem(), u"Today"_s).size(), 1);
+        QQuickItem *label = byObjectName(next, u"groupHeading"_s);
+        QVERIFY(label && label->isVisible());
+        QCOMPARE(label->property("text").toString(), u"Today"_s);
+    }
+
+    void headings_with_a_filter_on()
+    {
+        openLoaded();
+        QVERIFY(waitFor([&] { return visibleText(m_win->contentItem(), u"Waiting for you"_s).size() == 1; }));
+        m_feed->setProperty("levelFilter", u"error"_s);
+        QTRY_COMPARE(rows(m_feed), 1);
+        QVERIFY(waitFor([&] { return rowItems().size() == 1 && !rowItems().first()->property("heading").toString().isEmpty(); }));
+        const auto one = rowItems().first();
+        const QString group = expectGroup(false, roleAt(m_feed, one->property("index").toInt(), "timestamp").toDouble(), QDateTime::currentMSecsSinceEpoch());
+        QCOMPARE(one->property("heading").toString(), group);
+        QCOMPARE(one->property("group").toString(), group);
+        QCOMPARE(visibleText(m_win->contentItem(), headingWords(group)).size(), 1);
+        QCOMPARE(visibleText(m_win->contentItem(), u"Waiting for you"_s).size(), 0);
+        QVERIFY(group == u"today"_s || group == u"earlier"_s);
+
+        m_feed->setProperty("levelFilter", u""_s);
+        m_feed->setProperty("unreadOnly", true);
+        QTRY_COMPARE(rows(m_feed), 4);
+        QVERIFY(waitFor([&] { return visibleText(m_win->contentItem(), u"Waiting for you"_s).size() == 1; }));
+        const auto unread = rowItems();
+        QCOMPARE(unread.size(), 4);
+        QString last;
+        for (QQuickItem *row : unread) {
+            const QString g = expectGroup(row->property("pinned").toBool(), roleAt(m_feed, row->property("index").toInt(), "timestamp").toDouble(),
+                                           QDateTime::currentMSecsSinceEpoch());
+            QCOMPARE(row->property("group").toString(), g);
+            QCOMPARE(row->property("heading").toString(), g == last ? QString() : g);
+            last = g;
+        }
+    }
+
+    void the_groups_at_midnight()
+    {
+        const qint64 now = QDateTime(QDate(2026, 12, 24), QTime(0, 5), Qt::LocalTime).toMSecsSinceEpoch();
+        const qint64 late = QDateTime(QDate(2026, 12, 23), QTime(23, 50), Qt::LocalTime).toMSecsSinceEpoch();
+        const qint64 same = QDateTime(QDate(2026, 12, 24), QTime(0, 2), Qt::LocalTime).toMSecsSinceEpoch();
+        const qint64 older = QDateTime(QDate(2026, 12, 3), QTime(15, 0), Qt::LocalTime).toMSecsSinceEpoch();
+        QCOMPARE(js(u"L.notificationGroup(false, %1, %2)"_s.arg(late).arg(now)).toString(), u"earlier"_s);
+        QCOMPARE(js(u"L.notificationGroup(true, %1, %2)"_s.arg(late).arg(now)).toString(), u"waiting"_s);
+        QCOMPARE(js(u"L.notificationGroup(false, %1, %2)"_s.arg(same).arg(now)).toString(), u"today"_s);
+        QCOMPARE(js(u"L.notificationGroup(false, %1, %2)"_s.arg(now).arg(now)).toString(), u"today"_s);
+        const QVariantMap yest = js(u"L.clockTime(%1, %2)"_s.arg(late).arg(now)).toMap();
+        QCOMPARE(yest.value(u"form"_s).toString(), u"yesterday"_s);
+        QCOMPARE(yest.value(u"text"_s).toString(), u"Yesterday"_s);
+        const QVariantMap clock = js(u"L.clockTime(%1, %2)"_s.arg(same).arg(now)).toMap();
+        QCOMPARE(clock.value(u"form"_s).toString(), u"clock"_s);
+        const QVariantMap fresh = js(u"L.clockTime(%1, %2)"_s.arg(now - 10000).arg(now)).toMap();
+        QCOMPARE(fresh.value(u"form"_s).toString(), u"now"_s);
+        QCOMPARE(fresh.value(u"text"_s).toString(), u"now"_s);
+        const QVariantMap date = js(u"L.clockTime(%1, %2)"_s.arg(older).arg(now)).toMap();
+        QCOMPARE(date.value(u"form"_s).toString(), u"date"_s);
+        QCOMPARE(date.value(u"text"_s).toString(), u"3 Dec"_s);
+        // a minute is the line: 59 s is "now", 60 s on the same day is the clock
+        QCOMPARE(js(u"L.clockTime(%1, %2).form"_s.arg(now - 59000).arg(now)).toString(), u"now"_s);
+        QCOMPARE(js(u"L.clockTime(%1, %2).form"_s.arg(now - 60000).arg(now)).toString(), u"clock"_s);
+    }
+
+    void agent_rows_are_round_and_others_square()
+    {
+        QCOMPARE(js(u"L.notificationAgent({data:{from_agent:'@Ada'}})"_s).toString(), u"Ada"_s);
+        QCOMPARE(js(u"L.notificationAgent({data:{from_agent:'', identity_claim:'bea'}})"_s).toString(), u"bea"_s);
+        QCOMPARE(js(u"L.notificationAgent({data:{canonical_id:'cee'}})"_s).toString(), u"cee"_s);
+        QCOMPARE(js(u"L.notificationAgent({data:{agent:'dee'}})"_s).toString(), u"dee"_s);
+        QCOMPARE(js(u"L.notificationAgent({data:{from_agent:12, agent:'eff'}})"_s).toString(), u"eff"_s);
+        QCOMPARE(js(u"L.notificationAgent({})"_s).toString(), QString());
+        QCOMPARE(js(u"L.notificationAgent(null)"_s).toString(), QString());
+        QCOMPARE(js(u"L.notificationAgent({data:null})"_s).toString(), QString());
+
+        openLoaded();
+        QVERIFY(waitFor([&] { return rowItems().size() == 6; }));
+        for (QQuickItem *row : rowItems()) {
+            const int index = row->property("index").toInt();
+            const int id = roleAt(m_feed, index, "id").toInt();
+            QQuickItem *pic = pictureOf(row);
+            QVERIFY2(pic, qPrintable(u"no picture on row %1"_s.arg(id)));
+            QCOMPARE(pic->width(), 44);
+            QCOMPARE(pic->height(), 44);
+            const bool agent = id == 1 || id == 2 || id == 3;
+            if (agent) {
+                QVERIFY(pic->property("filled").toBool());
+                QCOMPARE(pic->property("radius").toReal(), 22);
+                QCOMPARE(pic->property("glyph").toString(), u"bot"_s);
+                QQuickItem *g = glyphIn(pic);
+                QVERIFY(g);
+                QCOMPARE(g->property("name").toString(), u"bot"_s);
+            } else {
+                QVERIFY(!pic->property("filled").isValid());
+                QCOMPARE(pic->property("radius").toReal(), 12);
+            }
+        }
+    }
+
+    void the_picture_for_every_source_in_the_list()
+    {
+        const QList<QStringList> cases = {
+            {u"err"_s, u"system.update"_s, u"error"_s, u"alert"_s, u"red"_s},
+            {u"warn"_s, u"disk_quota"_s, u"warning"_s, u"alert"_s, u"orange"_s},
+            {u"upd"_s, u"system.update"_s, u"info"_s, u"refresh"_s, u"purple"_s},
+            {u"got"_s, u"app.installed"_s, u"success"_s, u"download"_s, u"blue"_s},
+            {u"miss"_s, u"app.failed"_s, u"info"_s, u"download"_s, u"blue"_s},
+            {u"join"_s, u"worker.join"_s, u"info"_s, u"server"_s, u"teal"_s},
+            {u"up"_s, u"backend.up"_s, u"info"_s, u"server"_s, u"teal"_s},
+            {u"disk"_s, u"disk_quota"_s, u"info"_s, u"hard-drive"_s, u"orange"_s},
+            {u"ok"_s, u"notes.saved"_s, u"success"_s, u"check"_s, u"green"_s},
+            {u"bell"_s, u"misc.thing"_s, u"info"_s, u"bell"_s, u"grey"_s},
+            {u"blank"_s, u""_s, u""_s, u"bell"_s, u"grey"_s},
+        };
+        for (const QStringList &c : cases) {
+            const QVariantMap tile = js(u"L.notificationTile(%1, %2)"_s.arg(c.at(1).isEmpty() ? u"''"_s : u"'%1'"_s.arg(c.at(1)),
+                                                                              c.at(2).isEmpty() ? u"''"_s : u"'%1'"_s.arg(c.at(2))))
+                                          .toMap();
+            QCOMPARE(tile.value(u"glyph"_s).toString(), c.at(3));
+            QCOMPARE(tile.value(u"hue"_s).toString(), c.at(4));
+        }
+        QVERIFY(js(u"L.notificationTile().hue"_s).toString() == u"grey"_s);
+        QVERIFY(!js(u"L.notificationTile('', '').glyph"_s).toString().isEmpty());
+
+        openLoaded();
+        for (const QStringList &c : cases) {
+            addNote({{u"title"_s, u"Tile %1"_s.arg(c.at(0))},
+                     {u"source"_s, c.at(1)},
+                     {u"level"_s, c.at(2).isEmpty() ? u"info"_s : c.at(2)},
+                     {u"message"_s, u"body"_s}});
+            QQuickItem *header = nullptr;
+            QVERIFY(waitFor([&] { return (header = rowTitled(u"Tile %1"_s.arg(c.at(0)))) != nullptr; }));
+            QQuickItem *row = rowOfHeader(header);
+            QVERIFY(row);
+            QQuickItem *pic = pictureOf(row);
+            QVERIFY2(pic, qPrintable(c.at(0)));
+            QCOMPARE(pic->property("radius").toReal(), 12);
+            QCOMPARE(pic->property("color").value<QColor>(), look(u"Look.fillHue(\"%1\")"_s.arg(c.at(4))));
+            QQuickItem *g = glyphIn(pic);
+            QVERIFY(g);
+            QCOMPARE(g->property("name").toString(), c.at(3));
+            QCOMPARE(g->property("size").toReal(), 22);
+            QCOMPARE(g->property("color").value<QColor>(), look(u"Look.avatarInk"_s));
+        }
+    }
+
+    void read_and_unread_differ_by_the_dot()
+    {
+        openLoaded();
+        QVERIFY(waitFor([&] { return rowItems().size() == 6; }));
+        const QColor card = look(u"Look.card"_s);
+        const QColor accent = look(u"Look.accent"_s);
+        bool sawRead = false, sawUnread = false;
+        for (QQuickItem *row : rowItems()) {
+            const bool unread = row->property("unread").toBool();
+            QQuickItem *face = findItem(row, [](QQuickItem *i) {
+                return i->isVisible() && qFuzzyCompare(i->property("radius").toReal() + 1, 23) && i->width() > 100;
+            });
+            QVERIFY(face);
+            QCOMPARE(face->property("color").value<QColor>(), card);
+            const auto dots = findItems(row, [](QQuickItem *i) {
+                return i->isVisible() && qFuzzyCompare(i->width() + 1, 9) && qFuzzyCompare(i->height() + 1, 9);
+            });
+            if (unread) {
+                sawUnread = true;
+                QCOMPARE(dots.size(), 1);
+                QCOMPARE(dots.first()->property("color").value<QColor>(), accent);
+                QCOMPARE(dots.first()->property("radius").toReal(), 4);
+            } else {
+                sawRead = true;
+                QCOMPARE(dots.size(), 0);
+            }
+            QQuickItem *title = findItem(row, [&](QQuickItem *i) {
+                return i->property("text").toString() == roleAt(m_feed, row->property("index").toInt(), "title").toString()
+                    && i->property("font").value<QFont>().pixelSize() == 15;
+            });
+            QVERIFY(title);
+            QCOMPARE(title->property("font").value<QFont>().weight(), QFont::DemiBold);
+            QQuickItem *time = findItem(row, [](QQuickItem *i) { return i->property("tabular").toBool() && i->isVisible(); });
+            QVERIFY(time);
+            QCOMPARE(time->property("font").value<QFont>().pixelSize(), 12);
+            QCOMPARE(time->property("font").value<QFont>().weight(), QFont::Medium);
+            QCOMPARE(time->property("color").value<QColor>(), look(u"Look.textTertiary"_s));
+            const double ts = roleAt(m_feed, row->property("index").toInt(), "timestamp").toDouble();
+            const QVariantMap when = js(u"L.clockTime(%1, Date.now())"_s.arg(ts, 0, 'f', 3)).toMap();
+            QString want;
+            if (when.value(u"form"_s).toString() == u"clock"_s) {
+                const qint64 ms = ts < 1e12 ? qint64(ts * 1000.0) : qint64(ts);
+                want = QDateTime::fromMSecsSinceEpoch(ms).toString(u"HH:mm"_s);
+            } else if (when.value(u"form"_s).toString() == u"now"_s) {
+                want = u"now"_s;
+            } else if (when.value(u"form"_s).toString() == u"yesterday"_s) {
+                want = u"Yesterday"_s;
+            } else {
+                want = when.value(u"text"_s).toString();
+            }
+            QCOMPARE(time->property("text").toString(), want);
+        }
+        QVERIFY(sawRead);
+        QVERIFY(sawUnread);
+        QQuickItem *header = rowTitled(u"Access request"_s);
+        QVERIFY(header);
+        const QString name = accName(header);
+        QVERIFY2(name.contains(u"just now"_s) || name.contains(u"m ago"_s), qPrintable(name));
+        QVERIFY(name.contains(u", auth_requests"_s));
+        QVERIFY(name.contains(u", unread"_s));
+    }
+
+    void the_x_does_not_move_the_text()
+    {
+        openLoaded();
+        QQuickItem *header = nullptr;
+        QVERIFY(waitFor([&] { return (header = rowTitled(u"App installed"_s)) != nullptr; }));
+        QQuickItem *row = rowOfHeader(header);
+        QVERIFY(row);
+        QQuickItem *title = findItem(row, [](QQuickItem *i) { return i->property("text").toString() == u"App installed"_s; });
+        QQuickItem *btn = findItem(row, [](QQuickItem *i) { return i->property("accessibleName").toString().startsWith(u"Dismiss: "_s); });
+        QVERIFY(title);
+        QVERIFY(btn);
+        QVERIFY(QByteArray(btn->metaObject()->className()).startsWith("RoundButton"));
+        QCOMPARE(btn->property("glyph").toString(), u"x"_s);
+        QCOMPARE(btn->property("accessibleName").toString(), u"Dismiss: App installed"_s);
+        QVERIFY(btn->isVisible());
+        QTest::mouseMove(m_win, QPoint(8, 8));
+        QTest::qWait(40);
+        QCOMPARE(btn->opacity(), 0);
+        // The seeded consent rows push this one below the window. Scroll it into view
+        // before the pointer moves, or the move lands outside the window and does nothing.
+        QQuickItem *list = byObjectName(m_win, u"notificationList"_s);
+        QQuickItem *stack = byObjectName(m_win, u"notificationStack"_s);
+        QVERIFY(list && stack);
+        list->setProperty("contentY", qMax(0.0, stack->y() + row->y() - 24));
+        // The rows above finish laying out and slide this one. Wait until it has stopped.
+        QPointF parked;
+        QVERIFY(waitFor([&] {
+            const QPointF now = title->mapToScene(QPointF(0, 0));
+            const bool held = qAbs(now.x() - parked.x()) < 0.05 && qAbs(now.y() - parked.y()) < 0.05 && now.y() > 40
+                && now.y() < m_win->height() - 40;
+            parked = now;
+            return held;
+        }));
+        const QPointF before = title->mapToScene(QPointF(0, 0));
+        const QPoint at = title->mapToScene(QPointF(qMin(8.0, title->width() / 2), title->height() / 2)).toPoint();
+        QTest::mouseMove(m_win, at);
+        QTest::qWait(40);
+        QCOMPARE(btn->opacity(), 1);
+        QCOMPARE(title->mapToScene(QPointF(0, 0)), before);
+        QTest::mouseMove(m_win, QPoint(8, 8));
+        QTest::qWait(40);
+        QCOMPARE(btn->opacity(), 0);
+        QCOMPARE(title->mapToScene(QPointF(0, 0)), before);
+        header->forceActiveFocus(Qt::TabFocusReason);
+        QVERIFY(waitFor([&] { return header->hasActiveFocus(); }));
+        QCOMPARE(btn->opacity(), 1);
+        QCOMPARE(title->mapToScene(QPointF(0, 0)), before);
+    }
+
+    void no_source_name_is_shown()
+    {
+        openLoaded();
+        const QStringList sources = m_feed->property("sources").toStringList();
+        QVERIFY(sources.contains(u"auth_requests"_s));
+        QVERIFY(sources.contains(u"system.update"_s));
+        for (const QString &s : sources) {
+            const auto hits = visibleText(m_win->contentItem(), s);
+            QVERIFY2(hits.isEmpty(), qPrintable(s));
+        }
+        QVERIFY(!containsText(m_win->contentItem(), u"auth_requests"_s));
+        QVERIFY(!containsText(m_win->contentItem(), u"system.update"_s));
+    }
+
+    void the_error_says_what_to_do()
+    {
+        m_fake->reseed();
+        m_fake->config({{u"fail"_s, QJsonObject{{u"path"_s, u"/api/notifications"_s}, {u"status"_s, 500},
+                                                {u"message"_s, u"database is locked"_s}, {u"times"_s, 50}}}});
+        m_win = m_host->load(u"qrc:/my.taos.notifications/Main.qml"_s);
+        QVERIFY(m_win);
+        QQuickItem *err = nullptr;
+        QVERIFY(waitFor([&] { return (err = byObjectName(m_win, u"errorState"_s)) != nullptr && err->isVisible(); }));
+        QVERIFY(containsText(m_win->contentItem(), u"Can't load notifications"_s));
+        QVERIFY(containsText(m_win->contentItem(), u"Check that your home server is on and connected, then try again."_s));
+        QVERIFY(!containsText(m_win->contentItem(), u"database is locked"_s));
+        QQuickItem *again = buttonWithText(m_win->contentItem(), u"Try again"_s);
+        QVERIFY(again && again->isVisible());
+        QQuickItem *empty = byObjectName(m_win, u"emptyState"_s);
+        QVERIFY(empty);
+        QVERIFY(!empty->isVisible());
+        QCOMPARE(empty->property("text").toString(), u"No new notifications"_s);
+        QCOMPARE(empty->property("font").value<QFont>().pixelSize(), 14);
+        QCOMPARE(empty->property("color").value<QColor>(), look(u"Look.textSecondary"_s));
+        QVERIFY(findItems(empty, [](QQuickItem *i) { return QByteArray(i->metaObject()->className()).startsWith("Glyph"); }).isEmpty());
+        m_fake->config({{u"fail"_s, QJsonValue()}});
+    }
+
+    void a_long_title_and_message_at_390()
+    {
+        openLoaded();
+        const QString title = u"A very long notification title that must stay inside the row when the window is only 390 wide"_s;
+        const QString message = u"This message is long enough to wrap onto two lines and must stay inside the card even when the picture and the dismiss button take their share of a narrow window."_s;
+        addNote({{u"title"_s, title}, {u"message"_s, message}, {u"source"_s, u"misc.long"_s}});
+        m_win->resize(390, 844);
+        QVERIFY(QTest::qWaitForWindowExposed(m_win));
+        QTest::qWait(80);
+        QQuickItem *stack = byObjectName(m_win, u"notificationStack"_s);
+        QVERIFY(stack);
+        QVERIFY(waitFor([&] { return stack->width() > 0 && stack->width() <= 390 - 24 + 1; }));
+        QQuickItem *header = nullptr;
+        QVERIFY(waitFor([&] { return (header = rowTitled(title)) != nullptr; }));
+        QQuickItem *row = rowOfHeader(header);
+        QVERIFY(row);
+        QQuickItem *titleItem = findItem(row, [&](QQuickItem *i) { return i->property("text").toString() == title; });
+        QQuickItem *messageItem = findItem(row, [&](QQuickItem *i) { return i->property("text").toString() == message; });
+        QVERIFY(titleItem);
+        QVERIFY(messageItem);
+        QCOMPARE(titleItem->property("maximumLineCount").toInt(), 1);
+        QCOMPARE(messageItem->property("maximumLineCount").toInt(), 2);
+        const auto spill = [&](QQuickItem *limit) {
+            QStringList bad;
+            std::function<void(QQuickItem *)> walk = [&](QQuickItem *i) {
+                if (!i || !i->isVisible())
+                    return;
+                const QPointF p = i->mapToItem(limit, 0, 0);
+                if (p.x() + i->width() > limit->width() + 1)
+                    bad << u"%1 x=%2 w=%3 limit=%4"_s.arg(QString::fromLatin1(i->metaObject()->className())).arg(p.x()).arg(i->width()).arg(limit->width());
+                for (QQuickItem *c : i->childItems())
+                    walk(c);
+            };
+            walk(limit);
+            return bad;
+        };
+        const QStringList bad = spill(row);
+        QVERIFY2(bad.isEmpty(), qPrintable(bad.join(u"\n"_s)));
+        QVERIFY(titleItem->width() <= row->width());
+        QVERIFY(messageItem->width() <= row->width());
+
+        const auto restore = qScopeGuard([] { qunsetenv("TAOS_PHONE_CHROME"); });
+        qputenv("TAOS_PHONE_CHROME", "1");
+        openLoaded();
+        addNote({{u"title"_s, title}, {u"message"_s, message}, {u"source"_s, u"misc.long"_s}});
+        m_win->resize(390, 844);
+        QTest::qWait(80);
+        QVERIFY(waitFor([&] { return (header = rowTitled(title)) != nullptr; }));
+        row = rowOfHeader(header);
+        titleItem = findItem(row, [&](QQuickItem *i) { return i->property("text").toString() == title; });
+        QVERIFY(titleItem);
+        QCOMPARE(titleItem->property("maximumLineCount").toInt(), 2);
+        QQuickItem *btn = findItem(row, [](QQuickItem *i) { return i->property("accessibleName").toString().startsWith(u"Dismiss: "_s); });
+        QVERIFY(btn);
+        QCOMPARE(btn->opacity(), 1);
+        const QStringList badPhone = spill(row);
+        QVERIFY2(badPhone.isEmpty(), qPrintable(badPhone.join(u"\n"_s)));
+    }
+
+    void no_qml_warnings_on_the_page()
+    {
+        g_warnings.clear();
+        openLoaded();
+        QTest::qWait(200);
+        QStringList bad;
+        for (const QString &w : g_warnings) {
+            if (w.contains(u"ReferenceError"_s) || w.contains(u"TypeError"_s) || w.contains(u"Cannot read property"_s)
+                || w.contains(u"Binding loop"_s) || w.contains(u"notifications/Main.qml"_s) || w.contains(u"NotificationRow.qml"_s)
+                || w.contains(u"[syntax]"_s))
+                bad << w;
+        }
+        QVERIFY2(bad.isEmpty(), qPrintable(bad.join(u"\n"_s)));
+    }
+};
+
+QTEST_MAIN(TstNotificationsLook)
+#include "tst_notifications_look.moc"

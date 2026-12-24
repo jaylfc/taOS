@@ -13,8 +13,8 @@ import Taos.Apps 1.0
 // kept current by the shared event stream.
 TaosWindow {
     id: win
-    width: 480
-    height: 720
+    width: 1000
+    height: 800
     minimumWidth: 360
     minimumHeight: 460
     title: qsTr("Notifications")
@@ -203,13 +203,27 @@ TaosWindow {
                     objectName: "notificationStack"
                     y: 10
                     x: (list.width - width) / 2
-                    width: Math.min(list.width, Look.readWidth)
+                    width: Math.min(Math.max(list.width - 24, 0), 680)
+                    spacing: 8
                     move: Transition { NumberAnimation { properties: "y"; duration: Look.base; easing.type: Easing.OutCubic } }
+                    function regroup() {
+                        let last = ""
+                        for (let i = 0; i < rowRepeater.count; i++) {
+                            const it = rowRepeater.itemAt(i)
+                            if (!it) continue
+                            it.heading = it.group !== last ? it.group : ""
+                            last = it.group
+                        }
+                    }
                     Repeater {
                         id: rowRepeater
                         model: feed.model
+                        onItemAdded: Qt.callLater(stack.regroup)
+                        onItemRemoved: Qt.callLater(stack.regroup)
                         delegate: NotificationRow {
                             store: feed
+                            onIndexChanged: Qt.callLater(stack.regroup)
+                            onGroupChanged: Qt.callLater(stack.regroup)
                             onFocusNeighbour: (delta) => {
                                 const it = rowRepeater.itemAt(index + delta)
                                 if (!it) return
@@ -227,13 +241,13 @@ TaosWindow {
                 text: qsTr("Loading...")
                 color: Look.textTertiary
             }
-            EmptyState {
+            TaosText {
                 objectName: "emptyState"
                 anchors.centerIn: parent
                 visible: list.count === 0 && feed.loaded && feed.totalCount === 0 && feed.errorText === ""
-                glyph: "bell"
-                title: qsTr("No notifications")
-                detail: qsTr("Agent requests, updates and alerts show up here.")
+                text: qsTr("No new notifications")
+                font.pixelSize: Look.body
+                color: Look.textSecondary
             }
             ColumnLayout {
                 anchors.centerIn: parent
@@ -249,7 +263,8 @@ TaosWindow {
                 anchors.centerIn: parent
                 spacing: 12
                 visible: list.count === 0 && feed.errorText !== ""
-                EmptyState { glyph: "alert"; tone: "error"; title: qsTr("Can't load notifications"); detail: feed.errorText
+                EmptyState { glyph: "alert"; tone: "error"; title: qsTr("Can't load notifications")
+                             detail: qsTr("Check that your home server is on and connected, then try again.")
                              Layout.alignment: Qt.AlignHCenter }
                 TaosButton { Layout.alignment: Qt.AlignHCenter; text: qsTr("Try again"); glyph: "history"; onClicked: feed.refresh() }
             }

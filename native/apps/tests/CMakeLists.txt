@@ -30,6 +30,7 @@ endfunction()
 foreach(t tst_apps_logic tst_apps_ui tst_apps_wide tst_apps_real tst_scrollbar tst_taosbutton tst_glyphs tst_kit tst_signinform tst_touch_kit tst_touch_apps tst_text_figures tst_apps_listdetail tst_decisions_look)
   taos_apps_test(${t})
 endforeach()
+taos_apps_test(tst_notifications_look)
 # the shared parts of the look: their tests and the gallery
 include(${APPS_DIR}/common/tests/CMakeLists.txt)
 # the glyph test reads every app's source for the names it asks for

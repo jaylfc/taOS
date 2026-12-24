@@ -14,7 +14,7 @@ controller would not also hold, apart from unsent text and a short optimistic ov
 |---|---|---|
 | Pinned rows first (`auth_requests`, `agent_scope_requests`), then newest first | done | `NotificationProxy` sorts; pinned never trimmed |
 | 100 cap on the non-pinned remainder | done | per `notification-store.ts` code (the spec text says the whole list); the server also only returns 20 non-pinned rows |
-| Row: unread dot, title, 2-line body, relative time, source, dismiss | done | relative time updates every 30 s |
+| Row: unread dot, title, 2-line body, clock time, picture, dismiss | done | Read and unread share the card fill. An 8 px accent dot marks unread. The title is one line on the desktop and two on a phone, with the clock time beside it (now, HH:mm, Yesterday, or 3 Dec) on the 30 s tick. The message is at most two lines. An agent row has a round avatar; any other row has a square tile. No source word, colour bar or arrow is shown. Groups are Waiting for you, Today and Earlier. The dismiss control shows while the pointer or the keyboard focus is in the row, and always on a phone. The accessible name still carries the relative time and the source. The list is a centred column of at most 680 px in a 1000 x 800 window. |
 | `GET /api/notifications` (never `hx-request`), non-array = empty | done | foundation `notifications.list` |
 | Read, read-all | done | `notifications.mark_read`, `notifications.mark_all_read` |
 | Archive with `kept: pending-request` | done | foundation `notifications.archive` -> outcome; a kept row stays, marked read |
@@ -38,7 +38,7 @@ controller would not also hold, apart from unsent text and a short optimistic ov
 | Native system-notification toggle (replaces Web Push) | deferred | needs a shell-owned notification service (freedesktop Notifications / feedbackd) and a place to keep the preference; the web push routes are cookie-only. Nothing is faked in the UI |
 | Setup checklist card | deferred | shared shell component (`app-inventory.md` Onboarding); not in the app |
 | View history | done as a request | emits `openAppRequested("my.taos.notification-history")`; that app is not built yet |
-| Empty state, error state, loading state | done | error state with retry; a failed refresh keeps the last list and says so |
+| Empty state, error state, loading state | done | Empty is one line, "No new notifications", with no picture. The error is "Can't load notifications" with "Check that your home server is on and connected, then try again." and Try again; the server's own text is not shown. Loading is "Loading...". A failed refresh keeps the last list and says "Could not refresh. Showing the last list." |
 | Screen reader announcement of new pinned requests | partial | rows carry accessible names including "unread"; the toast and error text use the alert role. A dedicated live announcement is deferred (needs a Qt accessibility announce API in the foundation) |
 | A11y: dismiss label "Dismiss: {title}", consent group "Consent actions", Allow/Deny names spell out scopes and project, alerts | done | |
 | Keyboard: Up/Down between rows, Enter/Space open, Delete dismiss, `M` mark read, Tab through row, dismiss, actions | done | |
