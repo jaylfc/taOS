@@ -1,0 +1,1 @@
+- Decisions: redesign the question card (new look, single note field, keyboard approve/deny).

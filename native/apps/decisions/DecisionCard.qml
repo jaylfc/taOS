@@ -293,17 +293,24 @@ GlassPanel {
             Rectangle {
                 id: addNoteBtn
                 objectName: "addNote"
-                visible: !root.noteOpen
                 Layout.preferredHeight: Look.phoneRoom(Window.width) ? 44 : 32
                 Layout.preferredWidth: addNoteRow.implicitWidth + 4
                 color: "transparent"
                 activeFocusOnTab: true
                 Accessible.role: Accessible.Button
                 Accessible.name: qsTr("Add a note")
-                Keys.onReturnPressed: { root.noteOpen = true; noteField.forceActiveFocus(Qt.ShortcutFocusReason) }
-                Keys.onSpacePressed: { root.noteOpen = true; noteField.forceActiveFocus(Qt.ShortcutFocusReason) }
-                signal clicked()
-                onClicked: { root.noteOpen = true; noteField.forceActiveFocus(Qt.MouseFocusReason) }
+                function toggleNote() {
+                    root.noteOpen = !root.noteOpen
+                    if (root.noteOpen)
+                        noteField.forceActiveFocus(Qt.ShortcutFocusReason)
+                }
+                Keys.onReturnPressed: toggleNote()
+                Keys.onSpacePressed: toggleNote()
+                onClicked: {
+                    root.noteOpen = !root.noteOpen
+                    if (root.noteOpen)
+                        noteField.forceActiveFocus(Qt.MouseFocusReason)
+                }
                 RowLayout {
                     id: addNoteRow
                     anchors.left: parent.left
@@ -345,11 +352,6 @@ GlassPanel {
                     text: root.noteBusy ? qsTr("Adding...") : qsTr("Add note")
                     enabled: !root.noteBusy && noteField.text.trim() !== ""
                     onClicked: root.submitNote()
-                }
-                TaosButton {
-                    text: qsTr("Hide")
-                    variant: "ghost"
-                    onClicked: root.noteOpen = false
                 }
             }
         }

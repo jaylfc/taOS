@@ -228,7 +228,7 @@ private Q_SLOTS:
         QQuickItem *note = byObjectName(card, u"noteField"_s);
         QVERIFY(note);
         note->setProperty("text", u"keep me"_s);
-        click(buttonWithText(card, u"Hide"_s));
+        click(byObjectName(card, u"addNote"_s));
         QVERIFY(!note->isVisible());
         // reopen
         click(byObjectName(card, u"addNote"_s));
@@ -266,6 +266,18 @@ private Q_SLOTS:
         QTest::keyClick(m_win, Qt::Key_Return);
         QVERIFY(waitFor([&] { return !m_fake->callsTo(u"/api/decisions/d-3/answer"_s).isEmpty(); }));
         QCOMPARE(lastCallBody(*m_fake, u"/api/decisions/d-3/answer"_s).value(u"value"_s).toString(), u"deny"_s);
+
+        // keyboard activate approve on a fresh card
+        openApp(u"decisions"_s);
+        ad = nullptr;
+        QVERIFY(waitFor([&] { return (ad = cardOfType(m_win, u"approve_deny"_s)) != nullptr; }));
+        approve = byObjectName(ad, u"approveButton"_s);
+        QVERIFY(approve);
+        approve->forceActiveFocus(Qt::TabFocusReason);
+        QVERIFY(approve->hasActiveFocus());
+        QTest::keyClick(m_win, Qt::Key_Return);
+        QVERIFY(waitFor([&] { return m_fake->callsTo(u"/api/decisions/d-3/answer"_s).size() >= 1; }));
+        QCOMPARE(lastCallBody(*m_fake, u"/api/decisions/d-3/answer"_s).value(u"value"_s).toString(), u"approve"_s);
     }
 
     void later_sends_nothing()
