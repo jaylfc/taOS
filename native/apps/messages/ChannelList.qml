@@ -5,7 +5,7 @@ import QtQuick.Layouts
 import Taos.Apps 1.0
 import Taos.Style 1.0
 
-// The left pane: sections (Channels, Agents-DMs, Direct Messages, Remote) with
+// The side column: sections (Agents, Groups, People, Remote) with
 // unread counts. Headers and rows are one flat model so a section can collapse.
 Item {
     id: root
@@ -14,6 +14,8 @@ Item {
     signal chosen()
     signal switcherRequested()
     objectName: "channelList"
+
+    readonly property bool isCompact: Look.isCompact(width)
 
     Rectangle { anchors.fill: parent; color: Look.surface }
     Rectangle { anchors.right: parent.right; width: 1; height: parent.height; color: Look.hairline }
@@ -25,41 +27,51 @@ Item {
         RowLayout {
             Layout.fillWidth: true
             Layout.margins: 12
-            // on a phone the search button's 44 px reach stops above the list
-            Layout.bottomMargin: Look.phoneRoom(Window.width) ? 14 : 6
+            Layout.bottomMargin: isCompact ? (Look.phoneRoom(Window.width) ? 14 : 6) : 0
             spacing: 8
             TaosText {
                 text: qsTr("Messages")
-                font.pixelSize: Look.title
+                font.pixelSize: Look.sideTitle
                 font.weight: Font.DemiBold
                 Accessible.ignored: false
                 Accessible.role: Accessible.Heading
                 Accessible.name: text
             }
             Item { Layout.fillWidth: true }
-            Rectangle {
-                visible: root.engine.totalUnread > 0
-                implicitWidth: Math.max(20, tot.implicitWidth + 12); height: 18; radius: 9
-                color: Look.raised; border.width: 1; border.color: Look.hairline
-                Accessible.role: Accessible.StaticText
-                Accessible.name: qsTr("%1 unread").arg(root.engine.totalUnread)
-                TaosText { id: tot; anchors.centerIn: parent; text: root.engine.totalUnread
-                           font.pixelSize: Look.caption; font.weight: Font.DemiBold; font.features: { "tnum": 1 } }
-            }
             C.AbstractButton {
-                id: switchBtn
+                id: sideAction
                 TouchTarget {}
-                objectName: "switcherButton"
-                implicitWidth: 28; implicitHeight: 28
+                objectName: "sideAction"
+                implicitWidth: 32; implicitHeight: 32
                 focusPolicy: Qt.StrongFocus
                 hoverEnabled: true
                 Accessible.role: Accessible.Button
-                Accessible.name: qsTr("Switch conversation, Control K")
+                Accessible.name: qsTr("New message")
                 onClicked: root.switcherRequested()
-                background: Rectangle { radius: 6; color: switchBtn.hovered ? Look.hover : "transparent"
-                    border.width: switchBtn.visualFocus ? 2 : 0; border.color: Look.focusRing }
-                contentItem: MIcon { anchors.centerIn: parent; name: "search"; size: 15; color: Look.textSecondary }
+                background: Rectangle { radius: 6; color: sideAction.hovered ? Look.hover : "transparent"
+                    border.width: sideAction.visualFocus ? 2 : 0; border.color: Look.focusRing }
+                contentItem: MIcon { anchors.centerIn: parent; name: "pencil"; size: 15; color: Look.textSecondary }
             }
+        }
+
+        // search box: filters rows by name, hides section heads when typing
+        C.TextField {
+            id: sideSearch
+            objectName: "sideSearch"
+            TouchTarget {}
+            Layout.fillWidth: true
+            Layout.margins: 12
+            Layout.topMargin: isCompact ? 4 : 0
+            placeholderText: qsTr("Search messages...")
+            placeholderTextColor: Look.textTertiary
+            color: Look.text; font.family: Look.family; font.pixelSize: Look.body
+            background: Rectangle { radius: 8; color: Look.field; border.width: 2; border.color: Look.focusRing }
+            onTextChanged: root.engine.setFilter(sideSearch.text)
+            Keys.onDownPressed: list.currentIndex = Math.min(list.count - 1, list.currentIndex + 1)
+            Keys.onUpPressed: list.currentIndex = Math.max(0, list.currentIndex - 1)
+            Keys.onReturnPressed: root.chosen()
+            Keys.onEnterPressed: root.chosen()
+            Keys.onEscapePressed: root.engine.setFilter("")
         }
 
         // loading skeleton
@@ -111,10 +123,25 @@ Item {
                     visible: root.engine.channelsLoaded && list.count === 0
                     glyph: "inbox"
                     title: qsTr("No conversations yet")
-                    detail: qsTr("Channels and agent chats show up here.")
+                    detail: qsTr("Start one with the button above.")
                     objectName: "channelsEmpty"
                 }
+                TaosButton {
+                    Layout.alignment: Qt.AlignHCenter
+                    visible: root.engine.channelsLoaded && list.count === 0
+                    text: qsTr("New message")
+                    objectName: "emptyNewMessage"
+                    onClicked: root.switcherRequested()
+                }
             }
+        }
+
+        Timer {
+            id: refreshTimer
+            interval: 60000
+            running: Window.visible
+            triggered: root.engine.channels.refreshTimes()
+            repeat: true
         }
 
         ListView {
@@ -137,114 +164,71 @@ Item {
                 required property int index
                 width: list.width
                 height: model.isHeader ? (Look.phoneRoom(Window.width) ? Look.minHit : 30) : 46
-                C.AbstractButton {
-                    id: btn
+
+                // --- Section header using GroupHeader ---
+                GroupHeader {
+                    visible: row.model.isHeader
                     anchors.fill: parent
-                    anchors.leftMargin: 6; anchors.rightMargin: 6
-                    focusPolicy: Qt.StrongFocus
-                    hoverEnabled: true
-                    readonly property bool isSel: !row.model.isHeader && row.model.channelId === root.engine.selectedId
-                    objectName: row.model.isHeader ? "section_" + row.model.section : "channel_" + row.model.channelId
-                    Accessible.role: Accessible.Button
-                    Accessible.name: row.model.isHeader
-                        ? qsTr("%1 section, %2 conversations%3").arg(row.model.section).arg(row.model.count)
-                              .arg(row.model.collapsed ? qsTr(", collapsed") : "")
-                        : row.model.name + (row.model.unread > 0 ? qsTr(", %1 unread").arg(row.model.unread) : "")
-                          + (row.model.presence !== "" ? ", " + row.model.presence : "")
-                    Accessible.checked: isSel
+                    title: row.model.section
+                    count: row.model.count
+                    groupColor: getGroupColor(row.model.section)
+                    open: Qt.binding(() => !row.model.collapsed)
                     onClicked: {
-                        if (row.model.isHeader) root.engine.toggleSection(row.model.section)
-                        else { const id = row.model.channelId; root.chosen(); root.engine.openChannel(id) }
+                        root.engine.toggleSection(row.model.section)
                     }
-                    Keys.onUpPressed: if (row.index > 0) list.itemAtIndex(row.index - 1)?.forceFocusInside()
-                    Keys.onDownPressed: list.itemAtIndex(row.index + 1)?.forceFocusInside()
-                    background: Rectangle {
-                        radius: 7
-                        color: btn.isSel ? Look.selection : btn.hovered || btn.visualFocus ? Look.hover : "transparent"
-                        border.width: btn.visualFocus ? 2 : 0
-                        border.color: Look.focusRing
-                        Behavior on color { ColorAnimation { duration: Look.fast } }
+                    Glyph {
+                        anchors.verticalCenter: parent.verticalCenter
+                        anchors.left: parent.left; anchors.leftMargin: 8
+                        name: open ? "chevron-down" : "chevron-right"
+                        size: 12; color: Look.textTertiary
+                        Behavior on rotation { NumberAnimation { duration: Look.fast; easing.type: Look.ease } }
                     }
-                    contentItem: Item {
-                        // section header
-                        RowLayout {
-                            visible: row.model.isHeader
-                            anchors.fill: parent; anchors.leftMargin: 8; anchors.rightMargin: 8
-                            spacing: 6
-                            Glyph { name: row.model.collapsed ? "chevron-right" : "chevron-down"; size: 12; color: Look.textTertiary }
-                            TaosText {
-                                text: row.model.section.toUpperCase()
-                                font.pixelSize: Look.caption; font.weight: Font.DemiBold; font.letterSpacing: 0.6
-                                color: Look.textTertiary
-                            }
-                            Item { Layout.fillWidth: true }
-                            TaosText {
-                                visible: row.model.unread > 0
-                                text: row.model.unread
-                                font.pixelSize: Look.caption; font.weight: Font.DemiBold; font.features: { "tnum": 1 }
-                                color: Look.text
-                            }
-                        }
-                        // channel row
-                        RowLayout {
-                            visible: !row.model.isHeader
-                            anchors.fill: parent; anchors.leftMargin: 8; anchors.rightMargin: 8
-                            spacing: 8
-                            Item {
-                                Layout.preferredWidth: 14; Layout.preferredHeight: 14
-                                MIcon {
-                                    anchors.centerIn: parent
-                                    visible: row.model.type !== "dm" || row.model.presence === ""
-                                    name: row.model.type === "dm" || row.model.type === "dm-remote" ? "at" : "hash"
-                                    size: 14; color: Look.textTertiary
-                                }
-                                // presence of an agent: filled = live, pulsing = working, ring = idle
-                                Rectangle {
-                                    id: pres
-                                    anchors.centerIn: parent
-                                    visible: row.model.type === "dm" && row.model.presence !== ""
-                                    width: 9; height: 9; radius: 5
-                                    color: row.model.presence === "idle" ? "transparent" : row.model.presence === "working" ? Look.warning : Look.success
-                                    border.width: row.model.presence === "idle" ? 1.5 : 0
-                                    border.color: Look.textTertiary
-                                    SequentialAnimation on opacity {
-                                        running: row.model.presence === "working" && !Look.reduceMotion; loops: Animation.Infinite
-                                        NumberAnimation { to: 0.35; duration: 600 }
-                                        NumberAnimation { to: 1.0; duration: 600 }
-                                    }
-                                }
-                            }
-                            ColumnLayout {
-                                Layout.fillWidth: true
-                                spacing: 1
-                                TaosText {
-                                    Layout.fillWidth: true
-                                    text: row.model.name
-                                    elide: Text.ElideRight
-                                    font.weight: row.model.unread > 0 ? Font.DemiBold : Font.Normal
-                                    color: row.model.muted ? Look.textSecondary : Look.text
-                                }
-                                TaosText {
-                                    Layout.fillWidth: true
-                                    visible: text !== ""
-                                    text: row.model.preview
-                                    elide: Text.ElideRight
-                                    font.pixelSize: Look.small
-                                    color: Look.textTertiary
-                                }
-                            }
-                            Rectangle {
-                                visible: row.model.unread > 0
-                                implicitWidth: Math.max(20, cnt.implicitWidth + 10); implicitHeight: 18; radius: 9
-                                color: Look.raised; border.width: 1; border.color: Look.hairline
-                                TaosText { id: cnt; anchors.centerIn: parent; text: row.model.unread
-                                           font.pixelSize: Look.caption; font.weight: Font.DemiBold; font.features: { "tnum": 1 } }
-                            }
-                        }
+                    TaosText {
+                        anchors.left: glyph.right; anchors.leftMargin: 8
+                        anchors.right: parent.right; anchors.rightMargin: 8
+                        anchors.verticalCenter: parent.verticalCenter
+                        text: root.title
+                        font.pixelSize: Look.caption; font.weight: Font.DemiBold; font.letterSpacing: 0.6
+                        color: root.groupColor
+                    }
+                    TaosText {
+                        anchors.right: parent.right; anchors.rightMargin: 10
+                        anchors.verticalCenter: parent.verticalCenter
+                        text: String(root.count)
+                        font.pixelSize: Look.small; font.weight: Font.Medium
+                        color: Look.textTertiary
                     }
                 }
-                function forceFocusInside() { btn.forceActiveFocus(Qt.TabFocusReason) }
+
+                // --- Channel row using PersonRow ---
+                PersonRow {
+                    visible: !row.model.isHeader
+                    anchors.fill: parent
+                    name: row.model.name
+                    status: row.model.lastLine
+                    time: row.model.whenText
+                    newCount: row.model.unread
+                    glyph: row.model.type === "topic" || row.model.type === "group" ? "users"
+                           : row.model.type === "dm" && root.engine.agentDm(row.model.name) ? "bot" : "user"
+                    person: true
+                    personKey: row.model.channelId
+                    selected: row.model.channelId === root.engine.selectedId
+                    labels: row.model.presence !== "" ? [{text: qsTr("Working"), tone: "green"}] : []
+                    muted: row.model.muted
+                    opacity: row.model.muted ? 0.6 : 1.0
+                    Accessible.description: [status, time,
+                        newCount > 0 ? qsTr("%1 new").arg(newCount) : "",
+                        muted ? qsTr("muted") : ""].filter(function (s) { return s !== "" }).join(", ")
+                }
             }
         }
     }
+}
+
+// Helper function to determine group color based on section name
+function getGroupColor(section) {
+    if (section === "Agents") return Look.hue("blue")
+    if (section === "Groups") return Look.hue("orange")
+    if (section === "People") return Look.hue("teal")
+    return Look.textSecondary
 }
