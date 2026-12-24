@@ -1,0 +1,289 @@
+"""HTTP surface of the image-edit service.
+
+A clean taOS shape (decided for #4491 -- not IOPaint's internals):
+
+- POST /v1/inpaint  JSON {"image": base64, "mask": base64} -> PNG bytes
+- GET  /health       liveness plus weights/device state
+- GET  /v1/models    the models this service can run, with licences
+
+The base64 payloads may carry a data-URI prefix. Errors are JSON
+{"error": "..."}: 400 for an undecodable image or a mask that does
+not match the image, 413 for uploads or dimensions over the
+configured limits, 503 when the model cannot run or too many erase
+requests are already waiting.
+
+Admission happens before work: the request body is read through a
+byte limit, image dimensions are checked from the header before any
+pixels are decoded, and all blocking work (decode, inference, PNG
+encoding) runs in a worker thread behind a one-at-a-time gate, so
+/health stays live while an erase runs.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import base64
+import binascii
+import io
+import json
+from contextlib import asynccontextmanager
+
+import numpy as np
+from fastapi import FastAPI, Request
+from fastapi.responses import JSONResponse, Response
+from PIL import Image
+from starlette.concurrency import run_in_threadpool
+
+from . import __version__
+from . import weights as weights_mod
+from .config import Settings
+from .engine import EngineError, LamaEngine, build_engine
+
+
+def _error(status: int, message: str) -> JSONResponse:
+    return JSONResponse(status_code=status, content={"error": message})
+
+
+class _RequestError(Exception):
+    """A request failure with the HTTP status it should return."""
+
+    def __init__(self, status: int, message: str):
+        super().__init__(message)
+        self.status = status
+        self.message = message
+
+
+class _ServiceBusyError(Exception):
+    """Too many erase requests are already waiting for the gate."""
+
+
+class InferenceGate:
+    """One erase at a time, with a bounded number of waiters.
+
+    A single inference takes ~1.1 GB and seconds of CPU; running
+    several side by side would exhaust the small hosts this service
+    targets. Requests beyond ``max_waiting`` waiters are refused with
+    503 instead of queueing without bound.
+    """
+
+    def __init__(self, max_waiting: int):
+        self._lock = asyncio.Lock()
+        self._max_waiting = max_waiting
+        self._admitted = 0
+
+    @property
+    def admitted(self) -> int:
+        """Requests admitted: the one running plus those waiting."""
+        return self._admitted
+
+    @property
+    def waiting(self) -> int:
+        # Derived from the single admitted counter: everyone admitted
+        # beyond the one running is waiting.
+        return max(0, self._admitted - 1)
+
+    @asynccontextmanager
+    async def acquire(self):
+        # Admission is counted before the first await. Counting only
+        # waiters (the old shape) missed the handoff moment: when the
+        # running request releases the lock, locked() is briefly false
+        # before the woken waiter resumes, so a new request slipped in
+        # uncounted and more than max_waiting could end up waiting.
+        # One counter for running + waiting closes that gap.
+        if self._admitted >= 1 + self._max_waiting:
+            raise _ServiceBusyError
+        self._admitted += 1
+        acquired = False
+        try:
+            await self._lock.acquire()
+            acquired = True
+            yield
+        finally:
+            if acquired:
+                self._lock.release()
+            self._admitted -= 1
+
+
+def _decode_base64(value: str, settings: Settings) -> bytes:
+    if value.startswith("data:"):
+        _, _, value = value.partition(",")
+    # Refuse before decoding: an encoded payload longer than the
+    # decoded limit allows can never decode to an in-limit payload.
+    max_encoded = ((settings.max_upload_bytes + 2) // 3) * 4 + 64
+    if len(value) > max_encoded:
+        raise _RequestError(413, f"upload exceeds the {settings.max_upload_bytes} byte limit")
+    try:
+        data = base64.b64decode(value, validate=True)
+    except (binascii.Error, ValueError) as exc:
+        raise _RequestError(400, "payload is not valid base64") from exc
+    if len(data) > settings.max_upload_bytes:
+        raise _RequestError(413, f"upload exceeds the {settings.max_upload_bytes} byte limit")
+    return data
+
+
+def _open_image(data: bytes, label: str, settings: Settings) -> Image.Image:
+    """Open an image and check its header dimensions, before load().
+
+    Image.open reads only the header; the caller checks size/mismatch
+    against the returned .size and only then decodes pixels, so a
+    highly compressed bomb is rejected before decompression.
+    """
+    try:
+        image = Image.open(io.BytesIO(data))
+    except Exception as exc:
+        raise _RequestError(400, f"{label} could not be decoded") from exc
+    if label == "image" and max(image.size) > settings.max_dimension:
+        raise _RequestError(
+            413, f"image dimensions exceed the {settings.max_dimension} px limit"
+        )
+    return image
+
+
+def _decode_rgb_and_alpha(image: Image.Image) -> tuple[np.ndarray, np.ndarray | None]:
+    """Decode to (RGB array, alpha array or None), preserving alpha.
+
+    Inference runs on RGB pixels, but the input's transparency --
+    including palette transparency and a PNG's single transparent
+    colour (tRNS) -- is kept aside and restored on the result, so
+    pixels outside the mask keep their input alpha.
+    """
+    has_alpha = image.mode in ("RGBA", "LA") or "transparency" in image.info
+    try:
+        rgba = image.convert("RGBA")
+    except Exception as exc:
+        raise _RequestError(400, "image could not be decoded") from exc
+    array = np.asarray(rgba)
+    alpha = np.array(array[:, :, 3]) if has_alpha else None
+    return np.array(array[:, :, :3]), alpha
+
+
+def _decode_mask(mask_image: Image.Image) -> np.ndarray:
+    try:
+        return np.asarray(mask_image.convert("L"))
+    except Exception as exc:
+        raise _RequestError(400, "mask could not be decoded") from exc
+
+
+def _encode_png(result: np.ndarray, alpha: np.ndarray | None) -> bytes:
+    if alpha is not None:
+        rgba = np.dstack([result, alpha]).astype(np.uint8)
+        image = Image.fromarray(rgba, mode="RGBA")
+    else:
+        image = Image.fromarray(result)
+    buffer = io.BytesIO()
+    image.save(buffer, format="PNG")
+    return buffer.getvalue()
+
+
+def _process_inpaint(
+    settings: Settings, engine: LamaEngine, image_value: str, mask_value: str
+) -> bytes:
+    """The blocking half of /v1/inpaint; runs in a worker thread."""
+    image_bytes = _decode_base64(image_value, settings)
+    mask_bytes = _decode_base64(mask_value, settings)
+    image = _open_image(image_bytes, "image", settings)
+    mask_image = _open_image(mask_bytes, "mask", settings)
+    if mask_image.size != image.size:
+        raise _RequestError(
+            400,
+            f"mask size {mask_image.size[0]}x{mask_image.size[1]} does not match "
+            f"image size {image.size[0]}x{image.size[1]}",
+        )
+    rgb, alpha = _decode_rgb_and_alpha(image)
+    mask = _decode_mask(mask_image)
+    try:
+        result = engine.inpaint(rgb, mask)
+    except EngineError as exc:
+        raise _RequestError(503, str(exc)) from exc
+    return _encode_png(result, alpha)
+
+
+async def _read_body(request: Request, limit: int) -> bytes | None:
+    """Read the request body through a byte limit; None if exceeded."""
+    content_length = request.headers.get("content-length")
+    if content_length is not None:
+        try:
+            if int(content_length) > limit:
+                return None
+        except ValueError:
+            pass
+    chunks: list[bytes] = []
+    total = 0
+    async for chunk in request.stream():
+        total += len(chunk)
+        if total > limit:
+            return None
+        chunks.append(chunk)
+    return b"".join(chunks)
+
+
+def create_app(settings: Settings | None = None, engine: LamaEngine | None = None) -> FastAPI:
+    settings = settings or Settings.from_env()
+    engine = engine or build_engine(settings)
+    gate = InferenceGate(settings.max_waiting)
+    app = FastAPI(title="taOS image-edit service", version=__version__)
+    app.state.settings = settings
+    app.state.engine = engine
+    app.state.inference_gate = gate
+
+    @app.get("/health")
+    def health() -> dict:
+        return {
+            "status": "ok",
+            "service": "image-edit",
+            "version": __version__,
+            "device": "cpu",
+            "threads": settings.threads,
+            "weights_present": weights_mod.weights_present(settings),
+            "model_loaded": engine.loaded,
+        }
+
+    @app.get("/v1/models")
+    def models() -> dict:
+        lama = weights_mod.LAMA
+        return {
+            "models": [
+                {
+                    "id": "lama",
+                    "name": "LaMa (big-lama)",
+                    "op": "inpaint",
+                    "license": lama.license,
+                    "license_class": lama.license_class,
+                    "device": "cpu",
+                    "loaded": engine.loaded,
+                    "weights": "present" if weights_mod.weights_present(settings) else "missing",
+                }
+            ]
+        }
+
+    @app.post("/v1/inpaint")
+    async def inpaint(request: Request):
+        body = await _read_body(request, settings.request_body_limit)
+        if body is None:
+            return _error(413, "request body exceeds the size limit")
+        try:
+            payload = json.loads(body)
+        except Exception:
+            return _error(400, "request body must be a JSON object with 'image' and 'mask'")
+        if not isinstance(payload, dict):
+            return _error(400, "request body must be a JSON object with 'image' and 'mask'")
+        image_value = payload.get("image")
+        mask_value = payload.get("mask")
+        if not isinstance(image_value, str) or not isinstance(mask_value, str):
+            return _error(400, "'image' and 'mask' are required base64 strings")
+        try:
+            async with gate.acquire():
+                png = await run_in_threadpool(
+                    _process_inpaint, settings, engine, image_value, mask_value
+                )
+        except _ServiceBusyError:
+            return _error(
+                503,
+                "image-edit service is busy: too many erase requests are "
+                "already waiting; try again shortly",
+            )
+        except _RequestError as exc:
+            return _error(exc.status, exc.message)
+        return Response(content=png, media_type="image/png")
+
+    return app
