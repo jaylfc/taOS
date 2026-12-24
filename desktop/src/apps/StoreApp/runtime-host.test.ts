@@ -1,0 +1,55 @@
+// desktop/src/apps/StoreApp/runtime-host.test.ts
+import { describe, it, expect } from "vitest";
+import { resolveRuntimeHostName, normalizeHostAddress } from "./runtime-host";
+import type { InstallTarget } from "./types";
+
+// #760 review follow-up: the address-to-name lookup moves out of AppCard
+// into this helper so desktop and mobile resolve a runtime host the same
+// way, and both sides of the comparison are written in the same form —
+// an expanded IPv6 address must match the compressed form (and the other
+// way round), not just differ by brackets.
+
+const targets: InstallTarget[] = [
+  { name: "local", label: "This controller", type: "local" },
+  { name: "gpu-box", label: "gpu-box", type: "remote", addr: "https://192.168.1.20:8443" },
+  { name: "v6-box", label: "v6-box", friendly_name: "V6 Machine", type: "remote", addr: "https://[fd00::20]:8443" },
+];
+
+describe("resolveRuntimeHostName (#760)", () => {
+  it("resolves an IPv4 runtime host to the target's name", () => {
+    expect(resolveRuntimeHostName("192.168.1.20", targets)).toBe("gpu-box");
+  });
+
+  it("matches an expanded IPv6 runtime host against a compressed target address", () => {
+    expect(resolveRuntimeHostName("fd00:0:0:0:0:0:0:20", targets)).toBe("V6 Machine");
+    expect(resolveRuntimeHostName("fd00:0000:0000:0000:0000:0000:0000:0020", targets)).toBe("V6 Machine");
+  });
+
+  it("matches a compressed IPv6 runtime host against an expanded target address", () => {
+    const expanded: InstallTarget[] = [
+      { name: "local", label: "This controller", type: "local" },
+      { name: "v6-box", label: "v6-box", type: "remote", addr: "https://[fd00:0:0:0:0:0:0:20]:8443" },
+    ];
+    expect(resolveRuntimeHostName("fd00::20", expanded)).toBe("v6-box");
+    expect(resolveRuntimeHostName("[fd00::20]", expanded)).toBe("v6-box");
+  });
+
+  it("treats the expanded loopback as the controller (no badge)", () => {
+    expect(resolveRuntimeHostName("0:0:0:0:0:0:0:1", targets)).toBeNull();
+    expect(resolveRuntimeHostName("::1", targets)).toBeNull();
+    expect(resolveRuntimeHostName("127.0.0.1", targets)).toBeNull();
+    expect(resolveRuntimeHostName("localhost", targets)).toBeNull();
+  });
+
+  it("returns null for an address that matches no target", () => {
+    expect(resolveRuntimeHostName("fd00::99", targets)).toBeNull();
+    expect(resolveRuntimeHostName(null, targets)).toBeNull();
+  });
+});
+
+describe("normalizeHostAddress (#760)", () => {
+  it("writes expanded and compressed IPv6 in one canonical form", () => {
+    expect(normalizeHostAddress("fd00:0:0:0:0:0:0:20")).toBe(normalizeHostAddress("fd00::20"));
+    expect(normalizeHostAddress("[FD00::0020]")).toBe(normalizeHostAddress("fd00::20"));
+  });
+});

@@ -73,6 +73,13 @@ describe("StoreApp installed-app host badge (#760)", () => {
     expect(screen.queryByText(/fd00::20/)).toBeNull();
   });
 
+  it("matches an expanded IPv6 runtime host against a compressed target address", () => {
+    // Thread 5032589145: both sides must be written in the same form
+    // before comparing — expanded and compressed forms are the same address.
+    renderCard("fd00:0:0:0:0:0:0:20", v6Targets);
+    expect(screen.getByRole("img", { name: "Hosted on gpu-box" })).toBeTruthy();
+  });
+
   it("shows no badge when the runtime host matches no install target", () => {
     // An unresolved address must not be passed to the badge as if it were
     // a machine name (#760: name, never URL/address).

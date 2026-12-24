@@ -8,6 +8,8 @@ import type { ResolveResponse } from "./resolver-types";
 import { filterCatalog, compatFromResolver } from "./filter";
 import { AppIcon, StoreCover } from "./AppIcon";
 import { useGatedInstall } from "./useGatedInstall";
+import { HostBadge } from "@/components/HostBadge";
+import { resolveRuntimeHostName } from "./runtime-host";
 
 /* ------------------------------------------------------------------
    Mobile Store - Apple App Store-style presentation.
@@ -21,10 +23,7 @@ import { useGatedInstall } from "./useGatedInstall";
    branded-monogram fallback), so no app tile ever shows up blank.
    ------------------------------------------------------------------ */
 
-function formatStars(n: number): string {
-  if (n >= 1000) return `${(n / 1000).toFixed(1)}k`;
-  return String(n);
-}
+function formatStars(n: number): string { return n >= 1000 ? `${(n / 1000).toFixed(1)}k` : String(n); }
 
 /* The row subtitle: a tagline reads in its own sentence case; the bare
    category fallback (e.g. "agent-framework") gets de-slugged and capitalised. */
@@ -94,19 +93,20 @@ function GetButton({
    AppRow - App Store list row: icon + title + subtitle + Get pill
    ------------------------------------------------------------------ */
 
-function AppRow({
-  app, onInstall, installTargets,
-}: {
-  app: CatalogApp;
-  onInstall: (id: string) => void;
-  installTargets: InstallTarget[];
+function AppRow({ app, onInstall, installTargets, runtimeHost = null }: {
+  app: CatalogApp; onInstall: (id: string) => void; installTargets: InstallTarget[];
+  runtimeHost?: string | null;
 }) {
+  // #760: an installed app hosted on a cluster worker carries the shared
+  // HostBadge here too; it sits in this flexible-width text column.
+  const runtimeHostName = app.installed ? resolveRuntimeHostName(runtimeHost, installTargets) : null;
   return (
     <div className="flex items-center gap-3 py-2.5">
       <AppIcon app={app} size={56} />
       <div className="flex-1 min-w-0">
         <div className="text-[15px] font-semibold text-shell-text leading-tight truncate">{app.name}</div>
         <div className="text-[12.5px] text-shell-text-secondary leading-tight truncate">{subtitleFor(app)}</div>
+        {runtimeHostName && <div className="mt-1"><HostBadge host={runtimeHostName} /></div>}
         {app.update_available && app.upstream_update_available && app.upstream_version && (
           <div className="mt-0.5 text-[11px] font-semibold text-amber-300/90 leading-tight truncate">
             v{app.upstream_pinned_version || app.version} → v{app.upstream_version}
@@ -125,17 +125,14 @@ function AppRow({
 }
 
 /* A vertical list of AppRows with hairline dividers between them. */
-function AppRowList({
-  apps, onInstall, installTargets,
-}: {
-  apps: CatalogApp[];
-  onInstall: (id: string) => void;
-  installTargets: InstallTarget[];
+function AppRowList({ apps, onInstall, installTargets, runtimeHosts = {} }: {
+  apps: CatalogApp[]; onInstall: (id: string) => void; installTargets: InstallTarget[];
+  runtimeHosts?: Record<string, string | null>;
 }) {
   return (
     <div className="flex flex-col divide-y divide-shell-border">
       {apps.map((app) => (
-        <AppRow key={app.id} app={app} onInstall={onInstall} installTargets={installTargets} />
+        <AppRow key={app.id} app={app} onInstall={onInstall} installTargets={installTargets} runtimeHost={runtimeHosts[app.id] ?? null} />
       ))}
     </div>
   );
@@ -147,13 +144,15 @@ function AppRowList({
    ------------------------------------------------------------------ */
 
 function FeatureCard({
-  app, onInstall, installTargets, hero,
+  app, onInstall, installTargets, hero, runtimeHost = null,
 }: {
   app: CatalogApp;
   onInstall: (id: string) => void;
   installTargets: InstallTarget[];
   hero?: boolean;
+  runtimeHost?: string | null;
 }) {
+  const runtimeHostName = app.installed ? resolveRuntimeHostName(runtimeHost, installTargets) : null;
   return (
     <article
       className={`relative shrink-0 overflow-hidden rounded-3xl border border-shell-border-strong ${hero ? "w-full" : "w-[84%] max-w-[330px]"}`}
@@ -176,6 +175,7 @@ function FeatureCard({
           <div className="text-[12.5px] text-white/80 leading-tight truncate">
             {subtitleFor(app)}
           </div>
+          {runtimeHostName && <div className="mt-1"><HostBadge host={runtimeHostName} /></div>}
         </div>
         <GetButton app={app} onInstall={onInstall} installTargets={installTargets} />
       </div>
@@ -287,11 +287,13 @@ interface Props {
   selectedBackends: string[];
   compatMap: Map<string, ResolveResponse>;
   onInstall: (id: string) => void;
+  /** Recorded runtime host per installed app id; optional for other renderers. */
+  runtimeHosts?: Record<string, string | null>;
 }
 
 export function MobileStore({
   apps, loading, installTargets, selectedDevices, onDevicesChange,
-  selectedBackends, compatMap, onInstall,
+  selectedBackends, compatMap, onInstall, runtimeHosts = {},
 }: Props) {
   const [tab, setTab] = useState<MobileTab>("discover");
   const [search, setSearch] = useState("");
@@ -440,12 +442,12 @@ export function MobileStore({
             <Loader2 className="w-6 h-6 text-shell-text-tertiary animate-spin" />
           </div>
         ) : tab === "search" ? (
-          <SearchView search={search} results={searchResults} onInstall={onInstall} installTargets={installTargets} />
+          <SearchView search={search} results={searchResults} onInstall={onInstall} installTargets={installTargets} runtimeHosts={runtimeHosts} />
         ) : tab === "discover" ? (
           <div className="flex flex-col gap-7 pt-4 pb-6">
             {hero && (
               <div className="px-4">
-                <FeatureCard app={hero} onInstall={onInstall} installTargets={installTargets} hero />
+                <FeatureCard app={hero} onInstall={onInstall} installTargets={installTargets} hero runtimeHost={runtimeHosts[hero.id] ?? null} />
               </div>
             )}
             {popular.length > 0 && (
@@ -453,7 +455,7 @@ export function MobileStore({
                 <SectionHead sub="This week" title="Popular now" onSeeAll={() => setTab("apps")} />
                 <Carousel>
                   {popular.map((app) => (
-                    <FeatureCard key={app.id} app={app} onInstall={onInstall} installTargets={installTargets} />
+                    <FeatureCard key={app.id} app={app} onInstall={onInstall} installTargets={installTargets} runtimeHost={runtimeHosts[app.id] ?? null} />
                   ))}
                 </Carousel>
               </section>
@@ -461,13 +463,13 @@ export function MobileStore({
             {subscriptions.length > 0 && (
               <section className="px-4">
                 <SectionHead sub="Self-hosted" title="Replace your subscriptions" />
-                <AppRowList apps={subscriptions} onInstall={onInstall} installTargets={installTargets} />
+                <AppRowList apps={subscriptions} onInstall={onInstall} installTargets={installTargets} runtimeHosts={runtimeHosts} />
               </section>
             )}
             {frameworks.length > 0 && (
               <section className="px-4">
                 <SectionHead sub="Frameworks" title="Build agents with" onSeeAll={() => setTab("agents")} />
-                <AppRowList apps={frameworks} onInstall={onInstall} installTargets={installTargets} />
+                <AppRowList apps={frameworks} onInstall={onInstall} installTargets={installTargets} runtimeHosts={runtimeHosts} />
               </section>
             )}
           </div>
@@ -483,6 +485,7 @@ export function MobileStore({
                 : { icon: <Package className="w-9 h-9" />, line: "Nothing here yet" }
             }
             onBrowse={() => setTab("discover")}
+            runtimeHosts={runtimeHosts}
           />
         )}
       </div>
@@ -507,15 +510,10 @@ export function MobileStore({
    SectionView - a plain App Store list for Apps / Agents / Updates
    ------------------------------------------------------------------ */
 
-function SectionView({
-  title, apps, onInstall, installTargets, empty, onBrowse,
-}: {
-  title: string;
-  apps: CatalogApp[];
-  onInstall: (id: string) => void;
-  installTargets: InstallTarget[];
-  empty: { icon: React.ReactNode; line: string };
-  onBrowse: () => void;
+function SectionView({ title, apps, onInstall, installTargets, empty, onBrowse, runtimeHosts = {} }: {
+  title: string; apps: CatalogApp[]; onInstall: (id: string) => void; installTargets: InstallTarget[];
+  empty: { icon: React.ReactNode; line: string }; onBrowse: () => void;
+  runtimeHosts?: Record<string, string | null>;
 }) {
   if (apps.length === 0) {
     return (
@@ -536,7 +534,7 @@ function SectionView({
   return (
     <div className="px-4 pt-3 pb-6">
       <div className="text-[12.5px] text-shell-text-tertiary mb-1">{apps.length} {apps.length === 1 ? "result" : "results"} in {title}</div>
-      <AppRowList apps={apps} onInstall={onInstall} installTargets={installTargets} />
+      <AppRowList apps={apps} onInstall={onInstall} installTargets={installTargets} runtimeHosts={runtimeHosts} />
     </div>
   );
 }
@@ -545,13 +543,9 @@ function SectionView({
    SearchView
    ------------------------------------------------------------------ */
 
-function SearchView({
-  search, results, onInstall, installTargets,
-}: {
-  search: string;
-  results: CatalogApp[];
-  onInstall: (id: string) => void;
-  installTargets: InstallTarget[];
+function SearchView({ search, results, onInstall, installTargets, runtimeHosts = {} }: {
+  search: string; results: CatalogApp[]; onInstall: (id: string) => void; installTargets: InstallTarget[];
+  runtimeHosts?: Record<string, string | null>;
 }) {
   const q = search.trim();
   if (!q) {
@@ -573,7 +567,7 @@ function SearchView({
   return (
     <div className="px-4 pt-3 pb-6">
       <div className="text-[12.5px] text-shell-text-tertiary mb-1">{results.length} {results.length === 1 ? "result" : "results"}</div>
-      <AppRowList apps={results} onInstall={onInstall} installTargets={installTargets} />
+      <AppRowList apps={results} onInstall={onInstall} installTargets={installTargets} runtimeHosts={runtimeHosts} />
     </div>
   );
 }

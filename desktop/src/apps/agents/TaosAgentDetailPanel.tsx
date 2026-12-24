@@ -1,8 +1,8 @@
-import { useState, useEffect } from "react";
+import { useState, useEffect, useRef } from "react";
 import { Activity, Bot, Settings, TerminalSquare, X } from "lucide-react";
 import { ModelPickerModal } from "@/components/ModelPickerModal";
 import type { AgentModel } from "@/components/ModelPickerFlow";
-import { loadAgentModels } from "@/lib/models";
+import { loadAgentModelsWithStatus } from "@/lib/models";
 import { HostBadge } from "@/components/HostBadge";
 import { uniqueModelHost } from "@/lib/model-host";
 import { TaosAgentShellTab } from "./TaosAgentShellTab";
@@ -75,21 +75,36 @@ export function TaosAgentDetailPanel({
 
   useEffect(() => { load(); ensureModelsLoaded(); }, []);
 
+  // Request counter for ensureModelsLoaded: the mount prefetch and a
+  // picker-open load can be in flight at once, and whichever STARTED last
+  // holds the fresher view — a completion from an older request must not
+  // overwrite it (or its loaded flag).
+  const modelsRequestRef = useRef(0);
+
   async function ensureModelsLoaded() {
     // Retry when a previous attempt left the catalog empty (e.g. the
     // mount-time prefetch raced a transient endpoint failure): latching
     // an empty catalog would strand the picker until the panel reopens.
     if (modelsLoaded && models.length > 0) return;
+    const request = ++modelsRequestRef.current;
     try {
       // Use the same unified loader as the agent deploy picker so the taOS
       // agent chooser lists exactly the same models (controller-catalog,
       // cluster-worker, and cloud-provider models keyed back to a provider).
-      const aggregated = await loadAgentModels();
+      const { models: aggregated, failedSources } = await loadAgentModelsWithStatus();
+      if (request !== modelsRequestRef.current) return; // stale completion
       setModels(aggregated.map((m) => ({
         id: m.id, name: m.name, host: m.host, hostKind: m.hostKind,
       })));
-    } catch { /* leave empty */ }
-    finally { setModelsLoaded(true); }
+      // A load where a source failed (e.g. only the worker request) is
+      // NOT complete: latching it would strand that source's models until
+      // the panel reopens. Leave the flag unset so the next picker open
+      // retries.
+      setModelsLoaded(failedSources.length === 0);
+    } catch {
+      if (request !== modelsRequestRef.current) return; // stale completion
+      setModelsLoaded(false); /* leave whatever models we already have */
+    }
   }
 
   async function changeModel(modelId: string) {

@@ -24,15 +24,19 @@ vi.mock("@/lib/taos-agent-api", () => ({
   setTaosAgentPersona: async () => ({ persona: "" }),
 }));
 
-vi.mock("@/lib/models", () => ({
-  loadAgentModels: async () => {
+vi.mock("@/lib/models", () => {
+  const loadMock = async () => {
     loader.calls += 1;
     if (loader.calls === 1) return []; // mount prefetch fails empty
     return [
       { key: "worker:gpu-box:ollama:worker-model", id: "worker-model", name: "Worker Model", host: "gpu-box", hostKind: "worker" },
     ];
-  },
-}));
+  };
+  return {
+    loadAgentModels: loadMock,
+    loadAgentModelsWithStatus: async () => ({ models: await loadMock(), failedSources: [] as string[] }),
+  };
+});
 
 // Probe modal: renders the names of the models it is given while open.
 vi.mock("@/components/ModelPickerModal", () => ({

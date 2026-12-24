@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { fetchClusterWorkers, fetchCloudProviders, loadAgentModels } from "./models";
+import { fetchClusterWorkers, fetchCloudProviders, loadAgentModels, loadAgentModelsWithStatus } from "./models";
 
 const originalFetch = global.fetch;
 
@@ -187,5 +187,42 @@ describe("loadAgentModels", () => {
     const g = out.find((m) => m.id === "gemma-4-e2b-gguf");
     expect(g?.hostKind).toBe("controller");
     expect(out.find((m) => m.id === "not-downloaded")).toBeUndefined();
+  });
+});
+
+describe("loadAgentModelsWithStatus (#760 review follow-up)", () => {
+  it("reports the worker source as failed when /api/cluster/workers fails, keeping other sources", async () => {
+    global.fetch = vi.fn().mockImplementation((url: string) => {
+      const json = (body: unknown, ok = true, status = 200) => Promise.resolve({
+        ok, status, headers: { get: () => "application/json" }, json: async () => body,
+      });
+      if (url === "/api/models") return json({ models: [{ id: "gemma-4-e2b-gguf", name: "Gemma 4", has_downloaded_variant: true }] });
+      if (url === "/api/cluster/workers") return json({}, false, 500);
+      if (url === "/api/providers") return json([]);
+      if (url.startsWith("/api/providers/models")) return json({ data: [] });
+      return json({});
+    });
+    const result = await loadAgentModelsWithStatus();
+    expect(result.failedSources).toContain("workers");
+    expect(result.models.find((m) => m.id === "gemma-4-e2b-gguf")).toBeDefined();
+    // The plain loader keeps working for existing callers: same models, plain array.
+    const plain = await loadAgentModels();
+    expect(Array.isArray(plain)).toBe(true);
+    expect(plain.find((m) => m.id === "gemma-4-e2b-gguf")).toBeDefined();
+  });
+
+  it("reports no failed sources when every source answers", async () => {
+    global.fetch = vi.fn().mockImplementation((url: string) => {
+      const json = (body: unknown) => Promise.resolve({
+        ok: true, headers: { get: () => "application/json" }, json: async () => body,
+      });
+      if (url === "/api/models") return json({ models: [] });
+      if (url === "/api/cluster/workers") return json([]);
+      if (url === "/api/providers") return json([]);
+      if (url.startsWith("/api/providers/models")) return json({ data: [] });
+      return json({});
+    });
+    const result = await loadAgentModelsWithStatus();
+    expect(result.failedSources).toEqual([]);
   });
 });

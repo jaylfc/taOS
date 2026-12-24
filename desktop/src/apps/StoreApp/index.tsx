@@ -23,6 +23,7 @@ import { useIsMobile } from "@/hooks/use-is-mobile";
 import { MobileStore } from "./MobileStore";
 import { AppIcon, StoreCover } from "./AppIcon";
 import { HostBadge } from "@/components/HostBadge";
+import { resolveRuntimeHostName } from "./runtime-host";
 import { getApp } from "@/registry/app-registry";
 import { StudiosView } from "./StudiosView";
 
@@ -295,23 +296,10 @@ export function AppCard(props: {
 }) {
   const { app, affected, onInstall, onUninstall, installTargets, runtimeHost, defaultTargetRemote, resolveResponse, recommendedFramework } = props;
   // #760: the card badges the machine's NAME, never its raw host. The
-  // backend records runtime_host as the address the controller uses to
-  // reach the service (an IP/hostname); resolve it back to the install
-  // target's friendly name. The controller itself gets no badge, and an
-  // address that matches no target is left unbadged rather than shown as
-  // if it were a name. (Python's urlparse strips IPv6 brackets from the
-  // recorded host; JS URL.hostname keeps them — normalise both sides.)
-  const runtimeHostName = ((): string | null => {
-    if (!runtimeHost) return null;
-    const unbracket = (x: string) => x.replace(/^\[|\]$/g, "");
-    const h = unbracket(runtimeHost.trim().toLowerCase());
-    if (h === "127.0.0.1" || h === "localhost" || h === "::1") return null;
-    const match = installTargets.find((t) => {
-      if (t.type !== "remote" || !t.addr) return false;
-      try { return unbracket(new URL(t.addr).hostname.toLowerCase()) === h; } catch { return false; }
-    });
-    return match ? (match.friendly_name ?? match.name) : null;
-  })();
+  // address-to-name lookup lives in ./runtime-host (shared with the
+  // mobile store); it normalises both sides — IPv6 brackets and the
+  // expanded/compressed forms — before comparing.
+  const runtimeHostName = resolveRuntimeHostName(runtimeHost, installTargets);
   const [busy, setBusy] = useState(false);
   const [selectedTarget, setSelectedTarget] = useState<string>(defaultTargetRemote ?? "local");
   const [selectedVariant, setSelectedVariant] = useState<string>("auto");
@@ -1157,6 +1145,7 @@ export function StoreApp({ windowId: _windowId }: { windowId: string }) {
         selectedBackends={selectedBackends}
         compatMap={compatMap}
         onInstall={handleInstall}
+        runtimeHosts={runtimeHosts}
       />
     );
   }

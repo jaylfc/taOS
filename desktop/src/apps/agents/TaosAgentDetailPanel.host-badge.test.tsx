@@ -21,11 +21,15 @@ vi.mock("@/lib/taos-agent-api", () => ({
   setTaosAgentPersona: async () => ({ persona: "" }),
 }));
 
-vi.mock("@/lib/models", () => ({
-  loadAgentModels: async () => [
+vi.mock("@/lib/models", () => {
+  const catalogMock = async () => [
     { key: "worker:gpu-box:ollama:worker-model", id: "worker-model", name: "Worker Model", host: "gpu-box", hostKind: "worker" },
-  ],
-}));
+  ];
+  return {
+    loadAgentModels: catalogMock,
+    loadAgentModelsWithStatus: async () => ({ models: await catalogMock(), failedSources: [] as string[] }),
+  };
+});
 
 vi.mock("@/components/ModelPickerModal", () => ({ ModelPickerModal: () => null }));
 vi.mock("./TaosAgentShellTab", () => ({ TaosAgentShellTab: () => null }));
