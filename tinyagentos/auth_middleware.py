@@ -244,6 +244,12 @@ _AGENT_TOKEN_PATHS = (
         "/api/agents/me/models",
         "/api/agents/me/model",
         "/api/agents/directory",
+        # The per-person agent view (tsk-ply434) is session-only: a registry
+        # agent token is allowed to reach the route so the route can answer
+        # 403 (it must never authenticate an agent here). The static entry
+        # covers the collection roots; dynamic segments are matched by
+        # _is_agent_view_path below.
+        "/api/agents/view",
         # An agent renews its own token here, so a token that has just lapsed
         # must reach the route (which verifies it with a grace period).
         "/api/agents/registry/refresh-token",
@@ -636,6 +642,20 @@ def _is_agent_rotate_path(method: str, path: str) -> bool:
     agent may reach with its own registry JWT to rotate its OWN credential. The
     route verifies the JWT identity == canonical_id."""
     return any(m == method and rx.match(path) for m, rx in _AGENT_ROTATE_ROUTES)
+
+
+def _is_agent_view_path(method: str, path: str) -> bool:
+    """True for the per-person agent view routes (tsk-ply434).
+
+    A registry agent token is allowed to REACH these so the route can answer
+    403; the route itself refuses every non-session caller. The read/write
+    distinction is deliberate: nothing here is a skeleton key, the route is.
+    """
+    if method not in {"GET", "PATCH", "PUT", "POST", "DELETE"}:
+        return False
+    return bool(
+        re.fullmatch(r"/api/agents/view(/agents/[^/]+|/layout|/groups(/[^/]+)?|/labels(/[^/]+)?)?", path)
+    )
 
 
 def _is_agent_bio_path(method: str, path: str) -> bool:
@@ -1471,6 +1491,7 @@ class AuthMiddleware(BaseHTTPMiddleware):
                         or _is_agent_scope_request_path(request.method, path)
                         or _is_agent_rotate_path(request.method, path)
                         or _is_agent_bio_path(request.method, path)
+        or _is_agent_view_path(request.method, path)
                         or _is_agent_secrets_self_path(request.method, path)
                         or _is_agent_auth_broker_path(request.method, path)
                         or _is_container_request_action_path(request.method, path)
@@ -1574,6 +1595,7 @@ class AuthMiddleware(BaseHTTPMiddleware):
         # non-admin CurrentUser (Invariant a).
         if (
             _is_device_bearer_path(request.method, path)
+            or _is_agent_view_path(request.method, path)
             and auth_header.lower().startswith("bearer ")
             # Only a DEVICE token may take this passthrough. Matching any
             # bearer shadowed valid sessions: a logged-in user carrying an

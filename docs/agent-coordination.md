@@ -288,6 +288,25 @@ before asking the registry. An entry without one (imported, created without a
 deploy, or deployed while the registry was down) has no registry row of its own,
 so it is admin-only.
 
+**A person's own agent view is a separate, per-user store.** `GET/PUT/PATCH
+/api/agents/view*` (`tinyagentos/routes/agent_view.py`, store
+`tinyagentos/agent_view_store.py`, database `agent_view.db`) hold only how one
+person wants their agents shown: `shown_name` (what a rename changes; never the
+handle), `colour`, up to 5 labels (of 50 per person) per agent, group membership,
+order and hidden. It never writes `agent_registry.db`, config, grants, projects
+or `relationships.db` (its `agent_groups` is a system group with permissions and
+is not used). Grouping, ordering and labels are display only: they create no
+work group, team or permission. Only a signed-in person may call it; a registry
+agent token, a device token and a per-agent local token are all `403`, and every
+query filters by the caller's `user_id`. The set of agents a person may touch is
+the directory's own visibility rule (`get_agent_directory` in
+`routes/agent_registry.py`), reused, not re-written. A stale layout revision is
+`409` with the current view; a layout is one transaction, so a mid-call error
+leaves the old layout; deleting a group or a label leaves its agents and their
+other labels intact, only the group/label link going away. Every change bumps the
+person's revision and publishes `agents.view.changed {revision}` to that person's
+own sessions only.
+
 **`assign-agent`'s scope list is authoritative, not a delta.** It returns 200
 with `granted_scopes` echoing the request and, since taOS #2148, reconciles the
 registry grants bound to that project to exactly the list you pass: a grant on

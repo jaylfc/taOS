@@ -206,6 +206,12 @@ def register_all_routers(app):
     _mount(app, 'tinyagentos.routes.dashboard', _csrf)
     _mount(app, 'tinyagentos.routes.memory_store', _csrf)
 
+    # The agent view (shown name, colour, labels, groups, order, hidden) must be
+    # registered BEFORE the generic /api/agents/{name} route and before
+    # /api/agents/registry/* so its literal paths (/api/agents/view, ...)
+    # are not swallowed by an agent named "view". Registered first here.
+    _mount(app, 'tinyagentos.routes.agent_view', _csrf)
+
     # Agent registry must be registered before the generic /api/agents/{name}
     # route so that /api/agents/registry/* paths resolve correctly.
     _mount(app, 'tinyagentos.routes.agent_registry_transfer', _csrf)
