@@ -8,6 +8,8 @@
   taos-power lock                 lock the screen now
   taos-power daemon               the idle service (the session starts it)
 Values: minutes, 1h, never; require_password also takes immediately; keep_on_media and dim_before_off take on or off.
+saver_start is when the screensaver starts (never: no screensaver). require_password counts from that or from the
+display turning off, whichever is first.
 """
 import json
 import sys
@@ -61,15 +63,43 @@ def cmd_plan(args):
         print("usage: taos-power plan [--json] [--power ac|battery]", file=sys.stderr)
         return 2
     battery = supply.on_battery() if source is None else source == "battery"
+    # No screensaver lock is promised unless the running service counts it.
+    lock = state.screensaver_lock(state.read()) if values["saver_start"] else "counted"
+    if lock != "counted":
+        values, _ = settings.load(saver=False)
     plan = schedule.build(values, battery, _scale())
     if as_json:
-        print(json.dumps(plan.to_json()))
+        why = {"sign in": {"needs_sign_in": True}, "not connected": {"not_connected": True}}.get(lock, {})
+        print(json.dumps(dict(plan.to_json(), **why)))
         return 0
+    if lock != "counted":
+        print(_no_promise_note(lock, values))
     if not plan.stages:
         print("no timers: the display stays on and nothing locks or sleeps by itself")
     for s in plan.to_json()["stages"]:
         print("after %ss idle: %s" % (s["at"], ", ".join(s["actions"])))
     return 0
+
+
+def _no_promise_note(lock, old):
+    """Why no screensaver lock is promised (`lock` from state.screensaver_lock). `old` is the settings as read
+    without the screensaver."""
+    never = "The display stays on, so the screen never locks by itself. " if not old["display_off"] else ""
+    if lock == "not connected":
+        return never + ("The screen timer is not connected, so the screensaver start does not count towards the "
+                        "lock yet.")
+    return never + ("Sign out and in once: the running screen timer does not count the screensaver start yet "
+                    "(or none is running).")
+
+
+def _idle_picture(values):
+    """One line: when the screensaver starts and what follows it. (Not called "screensaver": that is the D-Bus name.)"""
+    show, delay, off = values["saver_start"], values["require_password"], values["display_off"]
+    if not show:
+        return "idle picture: off"
+    password = "no password" if delay < 0 else "password at once" if delay == 0 else "password %d min later" % delay
+    display = "display off after %d min" % off if off else "display stays on"
+    return "idle picture: after %d min, %s, %s" % (show, password, display)
 
 
 def cmd_status(args):
@@ -83,6 +113,12 @@ def cmd_status(args):
     print("power source: %s" % ("battery" if info["on_battery"] else "mains" if info["has_battery"] else "mains (no battery)"))
     if err:
         print("settings file: %s" % err)
+    lock = state.screensaver_lock(running) if values["saver_start"] else "counted"
+    if lock != "counted":
+        print("idle picture: after %d min is set, but it does not lock the screen yet" % values["saver_start"])
+        print(_no_promise_note(lock, settings.load(saver=False)[0]))
+    else:
+        print(_idle_picture(values))
     if not running:
         print("service: not running")
         return 0

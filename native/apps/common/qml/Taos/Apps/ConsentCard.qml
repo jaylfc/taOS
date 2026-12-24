@@ -366,6 +366,7 @@ Item {
                 Layout.fillWidth: true
                 spacing: 14
                 Repeater {
+                    id: scopeTicks
                     model: root.selectable ? root.scopeList : []
                     TaosCheck {
                         required property string modelData
@@ -387,6 +388,7 @@ Item {
         }
 
         TaosText {
+            id: grokNote
             visible: root.harness === "grok"
             text: "This token will be readable by all bots on this Grok account."
             color: Look.warning
@@ -396,6 +398,7 @@ Item {
         }
         // ConsentActions.tsx:~440 tsk-6ghcrv: say where the grant lands.
         TaosText {
+            id: landsNote
             visible: root.showEffectiveBinding && root.projectScopes !== null && !root.needsProject && root.granted.length > 0
             text: "Grants OS-wide (all projects)"
             color: Look.danger
@@ -429,6 +432,7 @@ Item {
                 text: "Requesting access for " + (root.resolvedRequested ? root.resolvedRequested.name + " (" + root.resolvedRequested.id + ")" : "")
             }
             RowLayout {
+                id: pickRow
                 visible: !root.creating
                 Layout.fillWidth: true
                 spacing: 6
@@ -452,6 +456,7 @@ Item {
                              onClicked: { root.requestedNotFound = false; root.creating = true } }
             }
             RowLayout {
+                id: nameRow
                 visible: root.creating
                 Layout.fillWidth: true
                 spacing: 6
@@ -468,6 +473,13 @@ Item {
             TaosCheck {
                 visible: root.canLead
                 text: "Make project lead"
+                // It grants rights, so without phone room to separate them it has no reach above its own box.
+                reachUp: Look.phoneRoom(Window.width)
+                // This grants rights: on a phone its 44 px reach must share no point with that of the row above it.
+                readonly property real rowAbove: root.creating ? nameRow.implicitHeight : pickRow.implicitHeight
+                Layout.topMargin: Look.phoneRoom(Window.width)
+                                  ? Math.max(0, Math.ceil(Look.minHit - (rowAbove + implicitHeight) / 2 - parent.spacing) + 1) : 0
+                Layout.bottomMargin: Look.phoneRoom(Window.width) ? 8 : 0
                 enabled: !root.busy
                 checked: root.makeLead
                 onToggled: root.makeLead = checked
@@ -476,10 +488,19 @@ Item {
 
         // Decision buttons.
         RowLayout {
+            // Allow grants access: on a phone its reach and Deny's share no point with what stands right above, the
+            // project row, or the scope tick boxes when no note separates them (the lead box stands further off).
+            readonly property Item firstTick: scopeTicks.count > 0 && !landsNote.visible && !grokNote.visible
+                                              ? scopeTicks.itemAt(0) : null
+            readonly property real rowAbove: root.needsProject ? (root.creating ? nameRow.implicitHeight : pickRow.implicitHeight)
+                                           : firstTick ? firstTick.implicitHeight : 0
+            Layout.topMargin: Look.phoneRoom(Window.width) && rowAbove > 0 && !root.canLead
+                              ? Math.max(0, Math.ceil(Look.minHit - (rowAbove + allow.implicitHeight) / 2 - col.spacing) + 1) : 0
             visible: !root.leadUnconfirmed
             Layout.fillWidth: true
             spacing: 8
             TaosButton {
+                id: allow
                 text: "Allow"
                 glyph: "check"
                 variant: "primary"

@@ -116,6 +116,11 @@ static QString filesDesktopId(const AppMenu &m) {
     return {};
 }
 
+void MenuController::iconsChanged() {
+    clearIconCache();
+    reload();
+}
+
 void MenuController::reload() {
     const QList<MenuApp> pinned = m_apps->pinned();
     m_pinned.setApps(pinned);

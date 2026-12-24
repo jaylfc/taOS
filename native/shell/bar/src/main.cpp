@@ -4,6 +4,8 @@
 #include <QGuiApplication>
 #include <QQmlContext>
 #include <QQmlEngine>
+#include <QQuickItem>
+#include <QQuickView>
 #include <QDBusConnection>
 #include <QSocketNotifier>
 #include <QScreen>
@@ -14,9 +16,11 @@
 #include <cstdio>
 #include <unistd.h>
 
+#include "desktopview.h"
 #include "barmanager.h"
 #include "audio.h"
 #include "baripc.h"
+#include "soundengine.h"
 #include "battery.h"
 #include "pulsebackend.h"
 #include "clock.h"
@@ -24,6 +28,10 @@
 #include "outputwatcher.h"
 #include "bluezclient.h"
 #include "pluginfaces.h"
+#include "dialoghost.h"
+#include "focuskey.h"
+#include "lockwatch.h"
+#include "pairingcontroller.h"
 #include "launcher.h"
 #include "menuhost.h"
 #include "nmclient.h"
@@ -44,7 +52,7 @@ int main(int argc, char **argv) {
     for (int i = 0; i < argc; ++i) args << QString::fromLocal8Bit(argv[i]);
 
     // `taos-bar volume up|down|mute|mic-mute` (also `taos-bar mic-mute`): hand the key to the running bar and leave.
-    if (args.size() >= 2 && (args.at(1) == QLatin1String("volume") || args.at(1) == QLatin1String("mic-mute"))) {
+    if (args.size() >= 2 && (args.at(1) == QLatin1String("volume") || args.at(1) == QLatin1String("sound") || args.at(1) == QLatin1String("mic-mute"))) {
         QCoreApplication cli(argc, argv);
         QString msg;
         const int rc = BarIpc::send(args.mid(1), QString(), &msg);
@@ -143,7 +151,13 @@ int main(int argc, char **argv) {
     PulseBackend pulse(qEnvironmentVariable("TAOS_BAR_PULSE_SERVER"));
     Audio audio(&pulse);
     MenuHost menuHost(&nm, &bluez, &audio);
+    // System sounds: the person's own volume changes (keys, wheel, slider) play feedback, and `taos-bar sound <event>` plays the others.
+    SoundSettings soundSettings;
+    SoundCatalog soundCatalog;
+    SoundEngine sounds(&pulse, &soundSettings, &soundCatalog);
+    QObject::connect(&audio, &Audio::personChangedVolume, &sounds, &SoundEngine::volumeChangedByPerson);
     BarIpc ipc(&audio);
+    ipc.setSounds(&sounds);
     if (!ipc.listen()) fprintf(stderr, "taos-bar: cannot listen on %s: volume keys will not work\n", qPrintable(ipc.path()));
     Network network;
     network.attachNm(&nm);
@@ -161,6 +175,8 @@ int main(int argc, char **argv) {
     const bool haveSway = !qEnvironmentVariableIsEmpty("SWAYSOCK");
     Workspaces workspaces(&swayMsg);
     if (haveSway) workspaces.start();
+    DesktopView desktopView;   // the shared desktop view setting (icons or overview), see common/desktopview.h
+    qmlRegisterSingletonInstance("Taos.Bar", 1, 0, "DesktopView", &desktopView);
     qmlRegisterSingletonInstance("Taos.Bar", 1, 0, "Workspaces", &workspaces);
     qmlRegisterSingletonInstance("Taos.Bar", 1, 0, "Display", &display);
     qmlRegisterSingletonInstance("Taos.Bar", 1, 0, "Theme", &theme);
@@ -226,6 +242,53 @@ int main(int argc, char **argv) {
         display.refresh();
         applyNow();
         outputWatcher.start();
+    }
+    // A small device asking to pair: its QR code appears on the main screen (native/shell/pairing). Nothing is
+    // shown while the desktop is locked, and there is no IPC verb for it.
+    Taos::Pairing::PairingController::Options pairOpts;
+    pairOpts.runtimeDir = qEnvironmentVariable("XDG_RUNTIME_DIR");
+    Taos::Pairing::PairingController pairing(pairOpts);
+    Taos::Pairing::LockWatch lockWatch(QDBusConnection::sessionBus());
+    Taos::Pairing::registerQmlTypes();
+    Taos::Pairing::DialogHost pairDialog(&pairing, mgr.engine(), [](QQuickView *v, QScreen *s) {
+        auto *w = LayerShellQt::Window::get(v);
+        if (!w) return;
+#ifdef TAOS_LSQ_NEW_WINDOW_API
+        w->setScreen(s);
+        w->setDesiredSize(v->size());
+#else
+        Q_UNUSED(s)
+#endif
+        w->setLayer(LayerShellQt::Window::LayerOverlay);
+        w->setScope(QStringLiteral("taos-pairing"));
+        w->setAnchors({});  // no edge: the compositor centres it
+        w->setExclusiveZone(0);
+        // KWin hands an on-demand surface the keyboard as soon as it appears, so it starts with none.
+        w->setKeyboardInteractivity(LayerShellQt::Window::KeyboardInteractivityNone);
+#ifdef TAOS_LSQ_NEW_WINDOW_API
+        // The card changes height (scanned, approved, expired): say so, or it stays off centre.
+        if (QQuickItem *card = v->rootObject()) {
+            auto resize = [v, w, card] {
+                w->setDesiredSize(QSizeF(card->width(), card->height()).toSize());
+                v->requestUpdate();
+            };
+            QObject::connect(card, &QQuickItem::widthChanged, v, resize);
+            QObject::connect(card, &QQuickItem::heightChanged, v, resize);
+        }
+#endif
+    }, [](QQuickView *v) {
+        if (auto *w = LayerShellQt::Window::get(v))
+            w->setKeyboardInteractivity(LayerShellQt::Window::KeyboardInteractivityOnDemand);
+        v->requestUpdate();  // the change goes out with the next frame
+    });
+    Taos::Pairing::FocusKey focusKey(QDBusConnection::sessionBus());
+    QObject::connect(&focusKey, &Taos::Pairing::FocusKey::pressed, &pairDialog, &Taos::Pairing::DialogHost::takeKeyboard);
+    QObject::connect(&lockWatch, &Taos::Pairing::LockWatch::lockedChanged, &pairing, &Taos::Pairing::PairingController::setLocked);
+    // The phone profile switches it off: nothing is asked, shown or bound.
+    if (qEnvironmentVariable("TAOS_DEVICE_PAIRING") != QLatin1String("off")) {
+        focusKey.start();
+        lockWatch.start();
+        pairing.start();
     }
     // Screenshots and demos: TAOS_BAR_OPEN_MENU=network|audio opens that menu once the bar is up (no pointer needed).
     const QString openMenu = qEnvironmentVariable("TAOS_BAR_OPEN_MENU");

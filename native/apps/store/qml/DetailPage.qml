@@ -24,6 +24,8 @@ Item {
 
     C.ScrollView {
         id: scroll
+        C.ScrollBar.vertical.interactive: Look.phoneRoom(Window.width) ? false : undefined
+        C.ScrollBar.horizontal.interactive: Look.phoneRoom(Window.width) ? false : undefined
         anchors.fill: parent
         contentWidth: availableWidth
         clip: true
@@ -130,6 +132,7 @@ Item {
                         TaosButton {
                             text: qsTr("Read the licence"); glyph: "external"; variant: "ghost"; compact: true
                             objectName: "readLicence"
+                            Layout.bottomMargin: Look.phoneRoom(Window.width) ? 10 : 0
                             accessibleName: qsTr("Read the licence of %1 in your browser").arg(page.e.name ? page.e.name : "")
                             onClicked: Qt.openUrlExternally(page.e.licenceUrl)
                         }
@@ -228,6 +231,7 @@ Item {
                 RowLayout {
                     visible: page.e.needsLicenceAcceptance === true
                     objectName: "licenceAcceptRow"
+                    Layout.bottomMargin: Look.phoneRoom(Window.width) ? 14 : 0
                     Layout.fillWidth: true
                     spacing: 8
                     TaosText { Layout.fillWidth: true; wrapMode: Text.Wrap; font.pixelSize: Look.small; color: Look.textSecondary

@@ -3,6 +3,7 @@ import QtQuick
 import QtQuick.Controls.Basic as C
 import QtQuick.Layouts
 import Taos.Apps 1.0
+import Taos.Style 1.0
 
 // The composer: multi-line, Enter sends, Shift+Enter inserts a newline, @mention
 // autocomplete over the channel's members. The accent colour is used here for the
@@ -50,7 +51,9 @@ Item {
         objectName: "mentionPopup"
         visible: root.candidates.length > 0
         x: 16; width: Math.min(260, parent.width - 32)
-        height: pl.count * 28 + 8
+        // a phone gives each suggestion a full target
+        readonly property int rowHeight: Look.phoneRoom(Window.width) ? Look.minHit : 28
+        height: pl.count * rowHeight + 8
         y: -height - 2
         radius: 8; color: Look.raised; border.width: 1; border.color: Look.hairline
         Accessible.role: Accessible.List
@@ -63,7 +66,7 @@ Item {
             delegate: Rectangle {
                 required property string modelData
                 required property int index
-                width: pl.width; height: 28; radius: 5
+                width: pl.width; height: pop.rowHeight; radius: 5
                 color: index === root.candidateIndex ? Look.selection : "transparent"
                 Accessible.role: Accessible.ListItem
                 Accessible.name: "@" + modelData
@@ -87,7 +90,11 @@ Item {
 
         C.ScrollView {
             id: scroll
-            anchors { left: parent.left; right: sendBtn.left; top: parent.top; bottom: parent.bottom; margins: 1 }
+            C.ScrollBar.vertical.interactive: Look.phoneRoom(Window.width) ? false : undefined
+            C.ScrollBar.horizontal.interactive: Look.phoneRoom(Window.width) ? false : undefined
+            anchors { left: parent.left; right: sendBtn.left; top: parent.top; bottom: parent.bottom; margins: 1
+                      // the send button's reach stops short of the text area
+                      rightMargin: Look.phoneRoom(Window.width) ? (Look.minHit - sendBtn.width) / 2 : 1 }
             property real inputHeight: area.implicitHeight
             C.TextArea {
                 id: area
@@ -129,6 +136,7 @@ Item {
         }
         C.AbstractButton {
             id: sendBtn
+            TouchTarget {}
             objectName: "sendButton"
             anchors { right: parent.right; bottom: parent.bottom; margins: 6 }
             width: 32; height: 32

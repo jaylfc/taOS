@@ -28,13 +28,15 @@ Rectangle {
             model: seg.options
             delegate: C.AbstractButton {
                 id: opt
+                TouchTarget {}
                 required property var modelData
                 readonly property bool on: seg.current === modelData.value
                 text: modelData.label
                 checkable: false
                 height: seg.height - 4
                 width: seg.fill ? (seg.width - 4) / Math.max(1, seg.options.length) : implicitWidth
-                implicitWidth: seg.fill ? 0 : lbl.implicitWidth + 24
+                // short labels ("1", "2") stand side by side: on a phone each needs its own 44 px
+                implicitWidth: seg.fill ? 0 : Math.max(TaosStyle.phoneRoom(Window.width) ? TaosStyle.minHit : 0, lbl.implicitWidth + 24)
                 focusPolicy: Qt.StrongFocus
                 Accessible.role: Accessible.RadioButton
                 Accessible.name: modelData.label

@@ -4,10 +4,12 @@
 #include <QImage>
 #include <QtTest>
 
+#include "controller.h"
 #include "iconprovider.h"
 #include "rowmodel.h"
 
 using namespace taos::launcher;
+using namespace taos::search;
 
 class TestIcons : public QObject {
     Q_OBJECT
@@ -55,6 +57,19 @@ private slots:
             QVERIFY2(!pm.isNull() && pm.width() > 1, qPrintable(n));
             QCOMPARE(pm.toImage().pixelColor(pm.width() / 2, pm.height() / 2).green(), 0x9e);
         }
+    }
+    // An app installed while the launcher runs: the miss it remembered is forgotten by itself.
+    void anIconInstalledLaterIsFoundWithoutARestart() {
+        SearchEngine engine;
+        Controller ctl(&engine, std::make_shared<Frecency>(m_tmp.path() + "/f.json"));
+        QVERIFY(!hasIcon("installed-later"));
+        QCOMPARE(RowModel::iconUrl("installed-later"), QString());
+        svg(m_tmp.path() + "/icons/hicolor/scalable/apps/installed-later.svg");
+        QTRY_VERIFY_WITH_TIMEOUT(!RowModel::iconUrl("installed-later").isEmpty(), 5000);
+        const QString url = RowModel::iconUrl("installed-later");
+        IconProvider p;
+        QSize sz;
+        QCOMPARE(p.requestPixmap(url.mid(QString("image://icon/").size()), &sz, QSize(48, 48)).toImage().pixelColor(24, 24).green(), 0x9e);
     }
     void theCacheIsClearedWhenAnAppAppears() {
         QVERIFY(!hasIcon("late-app"));

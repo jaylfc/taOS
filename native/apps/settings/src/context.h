@@ -17,8 +17,11 @@
 #include "pluginfaces.h"
 #include "powersettings.h"
 #include "pulsebackend.h"
+#include "soundengine.h"
 #include "theme.h"
 #include "thememanager.h"
+#include "toastsettings.h"
+#include "updatepage.h"
 
 namespace TaosSettings {
 
@@ -28,6 +31,7 @@ namespace TaosSettings {
 struct Options {
     ThemeManager::Options theme;
     QString dockPath, desktopPath, powerPath;
+    QString notificationsPath;             // empty: ToastSettings::defaultPath() (taos-toasts' notifications.json)
     QString supplyRoot = QStringLiteral("/sys/class/power_supply");   // where a battery shows (Lock and screen)
     QStringList lockCommand = {QStringLiteral("loginctl"), QStringLiteral("lock-session")};   // run by Lock now; tests never lock
     SwayRunner *sway = nullptr;            // borrowed; null: a real SwayMsg is created
@@ -38,10 +42,14 @@ struct Options {
     bool watchOutputs = true;              // follow monitor events (swaymsg subscribe)
     AudioBackend *audioBackend = nullptr;  // borrowed; null: PulseBackend on the user's server
     QString pulseServer;
+    QString soundSettingsPath;             // empty: ~/.config/taos/sounds.json
+    QStringList soundRoots;                // folders that hold sounds/<theme>; empty: the installed ones
+    QString soundDataHome, soundCacheHome; // imported sounds and decoded copies; empty: the person's XDG folders
     QString dbusAddress;                   // empty: the system bus
     QString sessionBusAddress;             // empty: the session bus (plugin engines and the plugin host)
     PluginRegistry::Paths plugins = PluginRegistry::Paths::defaults();  // the person's plugins
     QString osRoot, storagePath;
+    UpdatePage::Programs updates;          // tests: a stand-in program, never pkexec
     bool useDbus = true;                   // false: no BlueZ and no NetworkManager
 };
 
@@ -51,15 +59,19 @@ class SettingsContext : public QObject {
     Q_PROPERTY(QObject *nav READ navObject CONSTANT)
     Q_PROPERTY(QObject *themes READ themesObject CONSTANT)
     Q_PROPERTY(QObject *dock READ dockObject CONSTANT)
+    Q_PROPERTY(QObject *notifications READ notificationsObject CONSTANT)
+    Q_PROPERTY(bool toastsInstalled READ toastsInstalled CONSTANT)
     Q_PROPERTY(QObject *desktop READ desktopObject CONSTANT)
     Q_PROPERTY(QObject *power READ powerObject CONSTANT)
     Q_PROPERTY(QObject *display READ displayObject CONSTANT)
     Q_PROPERTY(QObject *audio READ audioObject CONSTANT)
+    Q_PROPERTY(QObject *sounds READ soundsObject CONSTANT)
     Q_PROPERTY(QObject *wifi READ wifiObject CONSTANT)
     Q_PROPERTY(QObject *bluetooth READ bluetoothObject CONSTANT)
     Q_PROPERTY(QObject *plugins READ pluginsObject CONSTANT)
     Q_PROPERTY(QObject *about READ aboutObject CONSTANT)
     Q_PROPERTY(QObject *gpu READ gpuObject CONSTANT)
+    Q_PROPERTY(QObject *updates READ updatesObject CONSTANT)
     Q_PROPERTY(QVariantList shortcuts READ shortcuts CONSTANT)
 public:
     explicit SettingsContext(const Options &o, QObject *parent = nullptr);
@@ -69,6 +81,8 @@ public:
     Navigator *nav() { return &m_nav; }
     ThemeManager *themes() { return m_themes.get(); }
     DockSettings *dock() { return &m_dock; }
+    ToastSettings *notifications() { return &m_notifications; }
+    bool toastsInstalled() const;
     DesktopSettings *desktop() { return &m_desktop; }
     PowerSettings *power() { return &m_power; }
     DisplayPage *display() { return m_display.get(); }
@@ -78,6 +92,7 @@ public:
     PluginFaces *plugins() { return m_plugins.get(); }
     AboutInfo *about() { return &m_about; }
     GpuPage *gpu() { return &m_gpu; }
+    UpdatePage *updates() { return &m_updates; }
     Theme *theme() { return &m_theme; }
     Style *style() { return &m_style; }
     QVariantList shortcuts() const;
@@ -86,15 +101,19 @@ public:
     QObject *navObject() { return &m_nav; }
     QObject *themesObject() { return m_themes.get(); }
     QObject *dockObject() { return &m_dock; }
+    QObject *notificationsObject() { return &m_notifications; }
     QObject *desktopObject() { return &m_desktop; }
     QObject *powerObject() { return &m_power; }
     QObject *displayObject() { return m_display.get(); }
     QObject *audioObject() { return m_audio.get(); }
+    QObject *soundsObject() { return m_sounds.get(); }
+    SoundEngine *sounds() { return m_sounds.get(); }
     QObject *wifiObject() { return m_nm.get(); }
     QObject *bluetoothObject() { return m_bluez.get(); }
     QObject *pluginsObject() { return m_plugins.get(); }
     QObject *aboutObject() { return &m_about; }
     QObject *gpuObject() { return &m_gpu; }
+    QObject *updatesObject() { return &m_updates; }
 
     // The page that is showing asks for the engines it needs, and lets go when it is hidden.
     Q_INVOKABLE void setNetworkActive(bool on);
@@ -110,18 +129,23 @@ private:
     Style m_style;
     std::unique_ptr<ThemeManager> m_themes;
     DockSettings m_dock;
+    ToastSettings m_notifications;
     DesktopSettings m_desktop;
     PowerSettings m_power;
     std::unique_ptr<SwayRunner> m_ownSway;
     std::unique_ptr<DisplayPage> m_display;
     std::unique_ptr<AudioBackend> m_ownAudio;
     std::unique_ptr<Audio> m_audio;
+    std::unique_ptr<SoundSettings> m_soundSettings;
+    std::unique_ptr<SoundCatalog> m_soundCatalog;
+    std::unique_ptr<SoundEngine> m_sounds;
     QDBusConnection m_bus;
     std::unique_ptr<NmClient> m_nm;
     std::unique_ptr<BluezClient> m_bluez;
     std::unique_ptr<PluginFaces> m_plugins;
     AboutInfo m_about;
     GpuPage m_gpu;   // Graphics cards & memory (its client is the app's default one)
+    UpdatePage m_updates;
     bool m_dbus;
 };
 

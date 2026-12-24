@@ -195,7 +195,7 @@ async fn answer_errors_surface_the_servers_error_text() {
     }
     let d = client.decisions();
     assert!(
-        matches!(d.answer("p", &AnswerRequest::approve()).await, Err(Error::Conflict { message }) if message == "already answered or not pending")
+        matches!(d.answer("p", &AnswerRequest::approve()).await, Err(Error::Conflict { message, .. }) if message == "already answered or not pending")
     );
     assert!(
         matches!(d.answer("q", &AnswerRequest::option("zz")).await, Err(Error::BadRequest { message }) if message == "answer is not one of the options")

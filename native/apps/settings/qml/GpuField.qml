@@ -6,6 +6,7 @@ import Taos.Style 1.0
 // A short number field in Settings' style (a memory size in GB). `edited(text)` fires when the person types.
 C.TextField {
     id: f
+    TouchTarget {}
     property string label: ""
     signal edited(string value)
     implicitWidth: 88

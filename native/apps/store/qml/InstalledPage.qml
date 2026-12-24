@@ -50,7 +50,7 @@ Item {
                 clip: true
                 boundsBehavior: Flickable.StopAtBounds
                 keyNavigationEnabled: true
-                C.ScrollBar.vertical: C.ScrollBar {}
+                C.ScrollBar.vertical: C.ScrollBar { interactive: Look.phoneRoom(Window.width) ? false : undefined }
                 delegate: Item {
                     id: cell
                     required property var modelData

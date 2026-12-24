@@ -36,6 +36,9 @@ TAOSQT_EXPORT void dropInheritedShellIntegration();
 /// application name, display name, version, organisation and, most important,
 /// the desktop file name (the Wayland app_id).
 TAOSQT_EXPORT void configure(const AppInfo &info);
+/// Bring this process's window forward through the window engine (`taos-window`), when there is one. KWin does not
+/// let a window raise itself without an activation token, which a second launch from a notification cannot give.
+TAOSQT_EXPORT void focusOwnWindow(QObject *parent);
 } // namespace App
 
 /// One running instance per app id and user. The second launch forwards its

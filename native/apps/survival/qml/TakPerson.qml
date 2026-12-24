@@ -9,6 +9,8 @@ import Taos.Survival 1.0
 // contact the two things the owner must handle: telling them positions are stored, and linking their taOS account.
 C.ScrollView {
     id: root
+    C.ScrollBar.vertical.interactive: Look.phoneRoom(Window.width) ? false : undefined
+    C.ScrollBar.horizontal.interactive: Look.phoneRoom(Window.width) ? false : undefined
     property var nav
     property string node: ""
     readonly property var tak: Survival.tak

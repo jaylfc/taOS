@@ -12,8 +12,10 @@ add_library(taosbar_core STATIC
     src/bluezclient.cpp src/btmodel.cpp src/bluezclient.h
     src/audiostate.cpp src/audiotypes.h src/audiobackend.h
     src/audio.cpp src/audio.h
-    src/pulsebackend.cpp src/pulsebackend.h
+    src/pulsebackend.cpp src/pulsebackend.h src/pulsesamples.cpp src/pulsesamples.h
     src/baripc.cpp src/baripc.h
+    src/wavfile.cpp src/wavfile.h src/soundstore.cpp src/soundstore.h src/sounddecode.cpp
+    src/soundengine.cpp src/soundengine.h
     src/battery.cpp src/battery.h
     src/launcher.cpp src/launcher.h
     src/workspaces.cpp src/workspaces.h)
@@ -49,6 +51,7 @@ qt_add_resources(taos-bar bar_resources
         qml/AudioMenu.qml
         qml/DisplayMenu.qml
         qml/MonitorGlyph.qml
+        qml/DesktopViewGlyph.qml
         qml/ChoiceChip.qml
         qml/SwatchChip.qml
         qml/AppearanceSection.qml
@@ -71,9 +74,16 @@ qt_add_resources(taos-bar bar_resources
         qml/PluginRename.qml
         qml/PluginButton.qml
         qml/MuteButton.qml
-        qml/Osd.qml)
-target_link_libraries(taos-bar PRIVATE taosbar_core taosplugins_core Qt6::Quick Qt6::Qml LayerShellQt::Interface)
+        qml/Osd.qml
+        qml/VolumeWheel.qml)
+target_link_libraries(taos-bar PRIVATE taosbar_core taospairing taosplugins_core Qt6::Quick Qt6::Qml LayerShellQt::Interface)
 install(TARGETS taos-bar RUNTIME DESTINATION bin)
+
+# taos-sound: the command line (and the agent's way) to the sound theme, alert sound, volume feedback and imports.
+qt_add_executable(taos-sound src/soundcli.cpp)
+target_link_libraries(taos-sound PRIVATE taosbar_core)
+install(TARGETS taos-sound RUNTIME DESTINATION bin)
+install(DIRECTORY ../sounds/theme/taos DESTINATION share/sounds)
 
 function(taos_bar_test name)
     qt_add_executable(${name} tests/${name}.cpp tests/fakeaudio.h)
@@ -88,7 +98,11 @@ taos_bar_test(test_theme)
 taos_bar_test(test_audiostate)
 taos_bar_test(test_audio)
 taos_bar_test(test_baripc)
+taos_bar_test(test_sounds)
+target_compile_definitions(test_sounds PRIVATE TAOS_SOUNDS_SRC="${CMAKE_CURRENT_SOURCE_DIR}/../sounds" TAOS_SOUND_BIN="$<TARGET_FILE:taos-sound>")
+add_dependencies(test_sounds taos-sound)
 taos_bar_test(test_pulsebackend)
+target_compile_definitions(test_pulsebackend PRIVATE TAOS_SOUNDS_SRC="${CMAKE_CURRENT_SOURCE_DIR}/../sounds")
 taos_bar_test(test_nmclient)
 taos_bar_test(test_bluezclient)
 find_program(TAOS_DBUS_DAEMON dbus-daemon)

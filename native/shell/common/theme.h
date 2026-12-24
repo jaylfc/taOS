@@ -54,6 +54,8 @@ class Theme : public QObject {
     Q_PROPERTY(QColor shadow READ shadow NOTIFY changed)
     Q_PROPERTY(QColor glassHighlight READ glassHighlight NOTIFY changed)
     Q_PROPERTY(QColor scrim READ scrim NOTIFY changed)
+    // The ground under a QR code: white in every theme, because a camera has to read it.
+    Q_PROPERTY(QColor codePaper READ codePaper CONSTANT)
     Q_PROPERTY(qreal blurRadius READ blurRadius CONSTANT)
     Q_PROPERTY(bool reduceMotion READ reduceMotion NOTIFY changed)
     Q_PROPERTY(QString windowButtons READ windowButtons NOTIFY changed)
@@ -155,6 +157,7 @@ public:
     QColor shadow() const { return QColor(0, 0, 0); }
     QColor glassHighlight() const;
     QColor scrim() const;
+    QColor codePaper() const { return QColor(Qt::white); }
     qreal blurRadius() const { return 64; }
     bool reduceMotion() const { return m_reduce; }
     // Which side the window buttons are on: the person's choice if they made one, else the theme's. "left" or "right".
@@ -167,8 +170,8 @@ public:
     qreal radiusScale() const { return m_skin.radiusScale; }
     int borderWidth() const { return m_skin.borderWidth; }
     qreal shadowStrength() const { return m_skin.shadowStrength; }
-    // The font family list for QML `font.family`: the theme's family first (when it gives one), then the shipped stack.
-    QString fontStack() const;
+    // The font for QML `font.family`: the theme's own when it is there, else Inter, else what the system has.
+    QString fontStack() const;          // ONE family name, the first of the theme's and ours that is there
     int fontSize() const { return m_skin.fontSize; }
     qreal iconStroke() const { return m_skin.iconStroke; }
     int titleBarHeight() const { return m_skin.titleBarHeight; }
@@ -219,6 +222,7 @@ signals:
     void layoutChanged();   // once per switch that changes the layout
 
 private:
+    QString fontFor(const QString &first) const;
     void setCurrent(double t);
     QString m_id, m_name, m_variant = QStringLiteral("dark"), m_source;
     TokenSet m_from, m_to, m_cur;

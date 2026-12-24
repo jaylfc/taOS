@@ -62,7 +62,9 @@ TaosWindow {
             Rectangle { anchors.bottom: parent.bottom; width: parent.width; height: 1; color: Look.hairline }
             ColumnLayout {
                 id: header
-                anchors { left: parent.left; right: parent.right; verticalCenter: parent.verticalCenter; margins: 16 }
+                objectName: "filterColumn"
+                anchors { horizontalCenter: parent.horizontalCenter; verticalCenter: parent.verticalCenter }
+                width: Math.min(parent.width - 32, Look.readWidth)
                 spacing: 10
                 RowLayout {
                     Layout.fillWidth: true
@@ -105,8 +107,12 @@ TaosWindow {
                     component Pill: C.AbstractButton {
                         id: pill
                         property string tone: "neutral"
-                        implicitHeight: 24
-                        implicitWidth: pillLabel.implicitWidth + 20
+                        readonly property bool compactWindow: Look.phoneRoom(Window.width)
+                        readonly property real padX: compactWindow ? Math.max(0, (Look.minHit - (pillLabel.implicitWidth + 20)) / 2) : 0
+                        readonly property real padY: compactWindow ? (Look.minHit - 24) / 2 : 0
+                        topInset: padY; bottomInset: padY; leftInset: padX; rightInset: padX
+                        implicitHeight: 24 + 2 * padY
+                        implicitWidth: pillLabel.implicitWidth + 20 + 2 * padX
                         hoverEnabled: true
                         focusPolicy: Qt.StrongFocus
                         Accessible.role: Accessible.CheckBox
@@ -178,6 +184,7 @@ TaosWindow {
                 Accessible.role: Accessible.List
                 Accessible.name: qsTr("Notifications")
                 C.ScrollBar.vertical: C.ScrollBar {
+                    interactive: Look.phoneRoom(Window.width) ? false : undefined
                     active: true
                     policy: C.ScrollBar.AsNeeded
                     contentItem: Rectangle {
@@ -193,8 +200,10 @@ TaosWindow {
                 }
                 Column {
                     id: stack
+                    objectName: "notificationStack"
                     y: 10
-                    width: list.width
+                    x: (list.width - width) / 2
+                    width: Math.min(list.width, Look.readWidth)
                     move: Transition { NumberAnimation { properties: "y"; duration: Look.base; easing.type: Easing.OutCubic } }
                     Repeater {
                         id: rowRepeater
@@ -264,7 +273,9 @@ TaosWindow {
             border.width: 0
             Rectangle { anchors.top: parent.top; width: parent.width; height: 1; color: Look.hairline }
             RowLayout {
-                anchors { fill: parent; leftMargin: 12; rightMargin: 12 }
+                objectName: "footerRow"
+                anchors { top: parent.top; bottom: parent.bottom; horizontalCenter: parent.horizontalCenter }
+                width: Math.min(parent.width - 24, Look.readWidth)
                 spacing: 8
                 TaosButton {
                     objectName: "markAllRead"

@@ -246,8 +246,8 @@ bool parseManifest(const QByteArray &json, Manifest *out, QString *error)
         if (it.key() != u"memory"_s)
             return fail(error, u"unknown limit \"%1\""_s.arg(it.key()));
     m.limitsMemory = limits.value(u"memory"_s).toString();
-    if (!m.limitsMemory.isEmpty() && !validMemoryLimit(m.limitsMemory))
-        return fail(error, u"limits.memory must look like 12GiB or 4096MiB"_s);
+    if (!m.limitsMemory.isEmpty() && m.limitsMemory != u"none"_s && !validMemoryLimit(m.limitsMemory))
+        return fail(error, u"limits.memory must look like 12GiB or 4096MiB, or be none"_s);
     const QJsonObject dg = o.value(u"default_group"_s).toObject();
     if (!dg.isEmpty()) {
         m.defaultGroup = dg.value(u"name"_s).toString();
@@ -270,6 +270,7 @@ bool parseManifest(const QByteArray &json, Manifest *out, QString *error)
     m.windowAppId = o.value(u"window"_s).toObject().value(u"app_id"_s).toString();
     if (m.windowAppId.isEmpty() || !okToken(m.windowAppId))
         return fail(error, u"window.app_id is required"_s);
+    m.singleWindow = o.value(u"window"_s).toObject().value(u"single"_s).toBool();
     m.binary = o.value(u"binary"_s).toString();
     if (!m.binary.startsWith(u'/'))
         return fail(error, u"binary must be an absolute path the install leaves behind"_s);

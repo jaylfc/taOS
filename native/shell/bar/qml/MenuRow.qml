@@ -18,7 +18,7 @@ Item {
     property bool interactive: true
     default property alias leading: leadSlot.data
     property alias trailing: trailSlot.data
-    readonly property string fontFamily: "Inter, Noto Sans, DejaVu Sans, sans-serif"
+    readonly property string fontFamily: Theme.fontStack
     signal activated()
     signal actionTriggered()
 

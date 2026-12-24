@@ -75,6 +75,8 @@ DockController::DockController(const Options &o, QObject *parent)
         connect(&m_appDebounce, &QTimer::timeout, this, &DockController::rescanApps);
         connect(&m_appWatch, &QFileSystemWatcher::directoryChanged, this, [this] { m_appDebounce.start(); });
         watchAppDirs();
+        auto *icons = new taos::IconWatch(m_o.appDirs, this);
+        connect(icons, &taos::IconWatch::changed, this, &DockController::iconsChanged);
     }
     m_model.setIndex(&m_index);
     m_taskbar.setIndex(&m_index);

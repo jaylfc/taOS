@@ -9,6 +9,7 @@
 
 #include "desktopentry.h"
 #include "dockconfig.h"
+#include "iconwatch.h"
 #include "desktopmode.h"
 #include "dockmodel.h"
 #include "layout.h"
@@ -43,6 +44,7 @@ class DockController : public QObject {
     Q_PROPERTY(QVariantList zoneRects READ zoneRects NOTIFY layoutChanged)
     Q_PROPERTY(QVariantList itemSlots READ itemSlots NOTIFY layoutChanged)
     Q_PROPERTY(QVariantList dividers READ dividers NOTIFY layoutChanged)
+    Q_PROPERTY(int iconRevision READ iconRevision NOTIFY iconsChanged)
 public:
     struct Options {
         QString configPath;
@@ -140,7 +142,10 @@ public:
     void setLauncherForTests(std::function<void(const QString &, const QStringList &)> f) { m_spawn = std::move(f); }
     void refreshModel();
 
+    int iconRevision() const { return taos::IconWatch::revision(); }
+
 signals:
+    void iconsChanged();
     void layoutChanged();
     void revealedChanged();
     void keyboardActiveChanged();

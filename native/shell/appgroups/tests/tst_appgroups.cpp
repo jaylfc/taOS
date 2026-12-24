@@ -720,6 +720,42 @@ private slots:
         QCOMPARE(l.last.value(u"apps"_s).toArray()[0].toObject().value(u"icon_path"_s).toString(), iconsDir() + u"/kilo-desktop.pkg.png"_s);
     }
 
+    // ---------------------------------------------------------------- single-window apps (the dock hides New window)
+
+    static QMap<QString, QString> comfyEnv() { return {{u"FAKE_SHA"_s, u"f67a148645e2ca9108ffd9a5888d00af99b82ec0ae8d22ebde11df8fc469336c"_s}}; }
+    QString launcherPath(const QString &id) { return xdgData + u"/applications/taos-appgroups-"_s + id + u".desktop"_s; }
+    void aSingleWindowAppSaysSoInItsLauncher()
+    {
+        const Run r = cli({u"install"_s, u"comfyui-desktop"_s, u"--test-owner-ok"_s, u"comfyui-desktop"_s, u"--json"_s}, comfyEnv());
+        QVERIFY2(r.code == 0, qPrintable(r.raw + r.err));
+        QVERIFY(readAll(launcherPath(u"comfyui-desktop"_s)).contains("\nSingleMainWindow=true\n"));
+        QCOMPARE(cli({u"install"_s, u"antigravity"_s, u"--test-owner-ok"_s, u"antigravity"_s}).code, 0);
+        QVERIFY(!readAll(launcherPath(u"antigravity"_s)).contains("SingleMainWindow"));
+    }
+    // An app installed before the catalogue said so: its saved manifest and its launcher carry nothing.
+    void anOlderInstallOfASingleWindowAppIsBroughtUpToDate_data()
+    {
+        QTest::addColumn<QStringList>("command");
+        QTest::newRow("launchers sync") << QStringList{u"launchers"_s, u"sync"_s};
+        QTest::newRow("the next start of the app") << QStringList{u"run"_s, u"comfyui-desktop"_s};
+    }
+    void anOlderInstallOfASingleWindowAppIsBroughtUpToDate()
+    {
+        QFETCH(QStringList, command);
+        QJsonObject man = QJsonDocument::fromJson(readAll(QStringLiteral(CATALOG_DIR) + u"/comfyui-desktop.json"_s)).object();
+        QJsonObject window = man.value(u"window"_s).toObject();
+        window.remove(u"single"_s);
+        man[u"window"_s] = window;
+        const QJsonObject rec{{u"group"_s, u"default"_s}, {u"manifest"_s, man}};
+        writeFile(dataDir + u"/installed.json"_s, QJsonDocument(QJsonObject{{u"apps"_s, QJsonObject{{u"comfyui-desktop"_s, rec}}}}).toJson());
+        writeFile(launcherPath(u"comfyui-desktop"_s), "[Desktop Entry]\nType=Application\nName=ComfyUI\nExec=/stable/bin/taos-appgroups run comfyui-desktop %U\n");
+        const Run r = cli(command, sessionEnv());
+        QVERIFY2(r.code == 0, qPrintable(r.raw + r.err));
+        const QByteArray d = readAll(launcherPath(u"comfyui-desktop"_s));
+        QCOMPARE(d.count("SingleMainWindow=true\n"), 1);
+        QVERIFY(d.contains("Exec=/stable/bin/taos-appgroups run comfyui-desktop %U\n"));
+    }
+
     // ---------------------------------------------------------------- two launches at once
 
     QMap<QString, QString> sessionEnv()
