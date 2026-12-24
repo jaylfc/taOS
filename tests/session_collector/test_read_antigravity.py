@@ -312,6 +312,11 @@ def test_wrong_types_never_raise():
     assert agy.outcome(bad_generic, "4") is None
 
 
+def test_a_status_that_is_no_word_never_raises():
+    for status in ([], {}, ["DONE"], None, 5, True):
+        assert agy.understand(generic(step_index=3, status=status, content="ok")) == Line()
+
+
 def test_long_words_are_cut_clean():
     words = "a\x1b[2Jb" + "c" * 5000
     got = agy.understand(planner(content=words))

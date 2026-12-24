@@ -168,6 +168,8 @@ def _result(line: dict) -> Line:
     if _CALL.fullmatch(call) is None:
         return Line(unknown=1)
     status = line.get("status")
+    if not isinstance(status, str):
+        return Line()
     if status in _GOOD:
         return Line(finished={call: True})
     if status in _BAD:
