@@ -69,7 +69,7 @@ dock reads the same keys and gives a dock icon a corner letter only when it disa
 
 ## Providers shipped
 
-Apps (desktop entries, fuzzy, frecency in `~/.local/state/taos/launcher.json`), Open windows, Actions, Calculator,
+Apps (desktop entries, fuzzy, frecency in `~/.local/state/taos/launcher.json`), Open windows, Actions, Calculator (quick maths, and unit conversion: when the text is not maths it tries `<amount> <unit> in|to|as|= <unit>`, for example `5 km in mi`, `20 C in F` or `3 GiB in MB`, and compound amounts such as `5 ft 11 in cm`, `5'11" in cm` and `11 st 4 lb in kg`; the row shows the result and copies it on Enter, and a second row shows one more unit of the same kind; `src/units.cpp`, no currency),
 Files (name search; walker is bounded and cancellable, index cached in `~/.cache/taos/launcher-files.txt`),
 Settings (every entry is a marked stub until the Settings app exists), Agents (`@mentions`), Ask taOS.
 
