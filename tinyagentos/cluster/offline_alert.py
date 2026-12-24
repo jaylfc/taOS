@@ -24,7 +24,7 @@ def _alert_name(value) -> str | None:
     name = value.strip()
     if "://" in name or "@" in name:
         return None
-    name = name.split(":", 1)[0].strip()
+    name = re.sub(r":\d{1,5}$", "", name)  # only a port: what is left of an address must not pass for a name
     if not _ALERT_NAME_RE.match(name) or _IPV4_RE.match(name):
         return None
     return name

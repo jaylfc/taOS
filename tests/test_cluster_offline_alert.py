@@ -163,8 +163,36 @@ async def _return_alert(prev_status="offline", ago=None, name="gpu-box", same_ob
     return _offline_calls(notif, "worker.online")
 
 
+@pytest.mark.parametrize("name, shown", [
+    ("ollama:11434", "ollama"), ("vllm", "vllm"),
+    ("2001:db8::1", None), ("2001:db8::1:8080", None), ("C:\\models\\server.exe", None), ("ollama:latest", None),
+])
+def test_only_a_port_is_taken_off_a_name(name, shown):
+    from tinyagentos.cluster.offline_alert import _alert_name
+
+    assert _alert_name(name) == shown
+
+
 @pytest.mark.asyncio
 class TestMachineBackOnlineAlertText:
+    async def test_return_alert_does_not_count_the_time_it_takes_to_save(self, monkeypatch):
+        now = [1_800_000_000.0]
+        monkeypatch.setattr("tinyagentos.cluster.manager.time.time", lambda: now[0])
+        notif = AsyncMock()
+        mgr = ClusterManager(notifications=notif)
+        await mgr.register_worker(_make_worker("gpu-box"))
+        stored = mgr.get_worker("gpu-box")
+        stored.status, stored.last_heartbeat = "offline", now[0] - 119
+
+        async def slow(info):
+            now[0] += 2
+
+        mgr._registry_store = object()
+        monkeypatch.setattr(mgr, "_persist_worker", slow)
+        notif.reset_mock()
+        await mgr.register_worker(_make_worker("gpu-box"))
+        assert _offline_calls(notif, "worker.online")[0].args[2].startswith("Was offline for 1 min.")
+
     async def test_return_alert_has_minutes(self):
         calls = await _return_alert(ago=12 * 60 + 30)
         assert len(calls) == 1

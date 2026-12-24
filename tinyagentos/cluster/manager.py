@@ -445,7 +445,7 @@ class ClusterManager:
                 )
             elif prev_status in ("offline", "stale"):
                 # Known worker re-registering after being offline
-                msg = offline_duration_prefix(prev_last_heartbeat, time.time()) + f"Platform: {info.platform}, {hw_summary}"
+                msg = offline_duration_prefix(prev_last_heartbeat, info.registered_at) + f"Platform: {info.platform}, {hw_summary}"
                 if newly_unlocked:
                     msg += f"\n\nNewly unlocked: {', '.join(newly_unlocked)}"
                 await self._notifications.emit_event(
