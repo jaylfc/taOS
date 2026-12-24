@@ -63,6 +63,62 @@ private Q_SLOTS:
         QTRY_VERIFY_WITH_TIMEOUT(r.wasHidden(id, 2), 5000);
     }
 
+    void a_decision_reply_with_tick_sends_value_and_note_in_one_call()
+    {
+        Rig r;
+        QVERIFY(r.up());
+        QTRY_VERIFY_WITH_TIMEOUT(r.feed->streaming(), 5000);
+        QVERIFY(r.fake.control(u"/__fake/config"_s, {{u"add_decision"_s, QJsonObject{{u"id"_s, u"dec_r1"_s}, {u"type"_s, u"approve_deny"_s},
+            {u"question"_s, u"Ship the release?"_s}, {u"options"_s, QJsonArray{QJsonObject{{u"label"_s, u"Approve"_s}, {u"value"_s, u"approve"_s}},
+                                                                             QJsonObject{{u"label"_s, u"Deny"_s}, {u"value"_s, u"deny"_s}}}}}}}));
+        r.fake.push(notificationFrame(u"tr-r1"_s, decisionRow(940, u"dec_r1"_s)));
+        QTRY_VERIFY_WITH_TIMEOUT(!r.find(u"Ship the release"_s).isEmpty(), 5000);
+        const QJsonObject t = r.find(u"Ship the release"_s);
+        QVERIFY(t[u"inline_reply"_s].toBool());
+        QCOMPARE(keys(t), (QStringList{u"approve"_s, u"deny"_s}));
+        const quint32 id = quint32(t[u"id"_s].toInteger());
+        r.hub.reply(id, QString::fromUtf8(QJsonDocument(QJsonObject{{u"value"_s, u"approve"_s}, {u"note"_s, u"looks good to me"_s}}).toJson(QJsonDocument::Compact)));
+        QTRY_COMPARE_WITH_TIMEOUT(r.fake.get(u"/api/decisions/dec_r1"_s)[u"status"_s].toString(), u"answered"_s, 5000);
+        const QJsonObject answer = r.fake.get(u"/api/decisions/dec_r1"_s)[u"answer"_s].toObject();
+        QCOMPARE(answer[u"value"_s].toString(), u"approve"_s);
+        QCOMPARE(answer[u"note"_s].toString(), u"looks good to me"_s);
+        QTRY_VERIFY_WITH_TIMEOUT(r.wasHidden(id, 2), 5000);
+    }
+
+    void a_text_reply_alone_does_not_answer_a_decision()
+    {
+        Rig r;
+        QVERIFY(r.up());
+        QTRY_VERIFY_WITH_TIMEOUT(r.feed->streaming(), 5000);
+        QVERIFY(r.fake.control(u"/__fake/config"_s, {{u"add_decision"_s, QJsonObject{{u"id"_s, u"dec_r2"_s}, {u"type"_s, u"approve_deny"_s},
+            {u"question"_s, u"Ship the release?"_s}, {u"options"_s, QJsonArray{QJsonObject{{u"label"_s, u"Approve"_s}, {u"value"_s, u"approve"_s}},
+                                                                             QJsonObject{{u"label"_s, u"Deny"_s}, {u"value"_s, u"deny"_s}}}}}}}));
+        r.fake.push(notificationFrame(u"tr-r2"_s, decisionRow(941, u"dec_r2"_s)));
+        QTRY_VERIFY_WITH_TIMEOUT(!r.find(u"Ship the release"_s).isEmpty(), 5000);
+        const quint32 id = quint32(r.find(u"Ship the release"_s)[u"id"_s].toInteger());
+        r.hub.reply(id, u"looks good to me"_s);
+        QTest::qWait(500);
+        QCOMPARE(r.fake.get(u"/api/decisions/dec_r2"_s)[u"status"_s].toString(), u"pending"_s);
+        QVERIFY(r.hub.isLive(id));
+    }
+
+    void a_pairing_request_still_has_no_buttons()
+    {
+        Rig r;
+        QVERIFY(r.up());
+        QTRY_VERIFY_WITH_TIMEOUT(r.feed->streaming(), 5000);
+        QVERIFY(r.fake.control(u"/__fake/config"_s, {{u"add_decision"_s, QJsonObject{{u"id"_s, u"dec_pair"_s}, {u"type"_s, u"approve_deny"_s},
+            {u"metadata"_s, QJsonObject{{u"kind"_s, u"node_signin_link"_s}}}}}}));
+        QJsonObject row = decisionRow(942, u"dec_pair"_s);
+        row[u"message"_s] = u"Sign in the new node?"_s;
+        r.fake.push(notificationFrame(u"tr-r3"_s, row));
+        QTRY_VERIFY_WITH_TIMEOUT(!r.find(u"Sign in the new node"_s).isEmpty(), 5000);
+        const QJsonObject t = r.find(u"Sign in the new node"_s);
+        QVERIFY(keys(t).isEmpty());
+        QVERIFY(!t[u"inline_reply"_s].toBool());
+        QVERIFY(t[u"has_default"_s].toBool());
+    }
+
     // ---- the rules around them --------------------------------------------------------------------------------
     void a_session_only_decision_opens_the_decisions_app_instead()
     {

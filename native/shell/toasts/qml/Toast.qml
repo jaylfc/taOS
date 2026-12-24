@@ -220,7 +220,17 @@ FocusScope {
             app: toast.app
             busy: toast.busy
             time: (toast.ticks, Toasts.model.age(toast.postedAt))
-            onAction: (actionKey) => Toasts.model.invoke(toast.key, actionKey)
+            onAction: (actionKey) => {
+                if (toast.decision && toast.inlineReply) {
+                    const draft = Toasts.model.draft(toast.key).trim()
+                    if (draft.length > 0) {
+                        Toasts.model.reply(toast.key, JSON.stringify({value: actionKey, note: draft}))
+                        Toasts.requestKeyboard(false)
+                        return
+                    }
+                }
+                Toasts.model.invoke(toast.key, actionKey)
+            }
             onReply: toast.openReplyField()
             onOpen: toast.hasDefault ? Toasts.model.activate(toast.key) : Toasts.openHistory()
             onMore: Toasts.openHistory()
@@ -240,7 +250,13 @@ FocusScope {
                 width: reply.width
                 toastKey: toast.key
                 placeholder: toast.replyPlaceholder
-                onSent: (text) => { Toasts.model.reply(toast.key, text); Toasts.requestKeyboard(false) }
+                onSent: (text) => {
+                    if (toast.decision) {
+                        Toasts.model.setDraft(toast.key, text)
+                        return
+                    }
+                    Toasts.model.reply(toast.key, text); Toasts.requestKeyboard(false)
+                }
                 onCancelled: toast.closeReply()
             }
         }

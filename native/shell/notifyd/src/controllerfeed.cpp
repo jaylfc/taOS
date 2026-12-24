@@ -209,6 +209,8 @@ void ControllerFeed::onNotification(const QJsonObject &row)
                 if (whole.size() <= kToastBody) {
                     item.kind = Item::Decision;
                     item.json[u"actions"_s] = buttons;
+                    item.json[u"inline_reply"_s] = true;
+                    item.json[u"reply_placeholder"_s] = tr("Add a note");
                 }
             }
         }
@@ -266,22 +268,51 @@ void ControllerFeed::onReply(quint32 id, const QString &text)
 {
     sessionChanged();
     const auto it = m_items.constFind(id);
-    if (it == m_items.constEnd() || it->kind != Item::Dm)
+    if (it == m_items.constEnd())
+        return;
+    if (it->kind == Item::Dm) {
+        if (m_verifying) {
+            failed(id, tr("Your sign-in changed. Try again."));
+            return;
+        }
+        const QJsonObject msg{{u"channel_id"_s, it->channelId}, {u"author_id"_s, u"user"_s}, {u"author_type"_s, u"user"_s},
+                              {u"content"_s, text}, {u"content_type"_s, u"text"_s}};
+        m_pending.insert(id);
+        m_http->postJson(u"/api/chat/messages"_s, msg, [this, id](int status, const QByteArray &body) {
+            sessionChanged();
+            m_pending.remove(id);
+            if (ok(status))
+                done(id);
+            else
+                failed(id, tr("Could not send your reply (%1). Try again, or open Messages.").arg(ControllerHttp::reason(status, body)));
+        });
+        return;
+    }
+    if (it->kind != Item::Decision)
         return;
     if (m_verifying) {
         failed(id, tr("Your sign-in changed. Try again."));
         return;
     }
-    const QJsonObject msg{{u"channel_id"_s, it->channelId}, {u"author_id"_s, u"user"_s}, {u"author_type"_s, u"user"_s},
-                          {u"content"_s, text}, {u"content_type"_s, u"text"_s}};
+    const QJsonObject reply = QJsonDocument::fromJson(text.toUtf8()).object();
+    const QString value = reply[u"value"_s].toString();
+    const QString note = reply[u"note"_s].toString().trimmed();
+    if (value.isEmpty() || note.isEmpty())
+        return; // text alone is never taken as a yes
+    bool offered = false;
+    for (const QJsonValue &a : it->json[u"actions"_s].toArray())
+        if (a[u"key"_s].toString() == value) { offered = true; break; }
+    if (!offered)
+        return;
     m_pending.insert(id);
-    m_http->postJson(u"/api/chat/messages"_s, msg, [this, id](int status, const QByteArray &body) {
+    m_http->postJson(u"/api/decisions/"_s + seg(it->decisionId) + u"/answer"_s, {{u"value"_s, value}, {u"note"_s, note}},
+                     [this, id](int status, const QByteArray &body) {
         sessionChanged();
         m_pending.remove(id);
         if (ok(status))
             done(id);
         else
-            failed(id, tr("Could not send your reply (%1). Try again, or open Messages.").arg(ControllerHttp::reason(status, body)));
+            failed(id, tr("Could not send your answer (%1). Try again, or open Decisions.").arg(ControllerHttp::reason(status, body)));
     });
 }
 
