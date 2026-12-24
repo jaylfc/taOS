@@ -173,7 +173,7 @@ private Q_SLOTS:
             m_fake->config({{u"seed"_s, true}, {u"requests"_s, false}});
         m_win = m_host->load(u"qrc:/my.taos.%1/Main.qml"_s.arg(app));
         QVERIFY(m_win);
-        QCOMPARE(m_win->width(), app == u"decisions"_s ? 640 : 480);
+        QCOMPARE(m_win->width(), app == u"decisions"_s ? 1240 : 480);
         const auto all = [this](const std::function<bool(QQuickItem *)> &which) { return findItems(m_win->contentItem(), which); };
         const auto margin = [](QQuickItem *i) { return QQmlProperty::read(i, u"Layout.bottomMargin"_s, qmlContext(i)).toReal(); };
         const auto lead = [](QQuickItem *i) { return i->property("text").toString() == u"Make project lead"_s && i->isVisible(); };

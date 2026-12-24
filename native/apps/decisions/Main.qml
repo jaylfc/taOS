@@ -52,7 +52,7 @@ TaosWindow {
             else if (args[i].indexOf("--kind=") === 0) { wantKind = args[i].substring(7); wantItem = ""; tab = 0 }
         }
     }
-    Component.onCompleted: readArgs(Qt.application.arguments)
+    Component.onCompleted: { readArgs(Qt.application.arguments); ensureSelection() }
     Connections {
         target: Taos
         function onActivated(args) {
@@ -212,7 +212,6 @@ TaosWindow {
 
     onWaitingChanged: ensureSelection()
     onNarrowChanged: ensureSelection()
-    Component.onCompleted: ensureSelection()
 
     function openRow(key) {
         if (key === "") return
