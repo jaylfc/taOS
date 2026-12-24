@@ -1,9 +1,12 @@
 """What one owner may see of the activity feed.
 
-Closed by default. An agent is named only when its owner switched that on for
-it (``activity_shown`` in the registry). A message is shown only when everybody
-in its thread is the owner or such an agent. The bus has no mark for private
-threads, so one with fewer than three members counts as a private conversation.
+An agent is named only when its owner switched it on (``activity_shown`` 1 in
+the registry). A message between them is shown with the
+name of its thread, never with its text. A thread stays closed when somebody
+else is in it: another person or their agent, or a name that the registry does
+not know and that wrote there in the last 30 days. An agent of the owner that is
+not switched on, or stopped, is left out itself, with all it writes, and hides
+nobody else.
 """
 from __future__ import annotations
 
@@ -11,12 +14,14 @@ import time
 
 from tinyagentos.activity.feed import A2A, ANSWER, EXCHANGE, MEMORY, MESSAGE, ActivityFeed, Pulse, key
 from tinyagentos.activity.models import PREFIX, short_names
+from tinyagentos.coding_live.agent_sessions import sessions_with_agents
 from tinyagentos.device_agents import device_agents, owned_registry_agents
 from tinyagentos.device_scopes import ACTIVITY_READ, SESSIONS_READ
 from tinyagentos.routes.device_state import _CAP_NAME, _cap
 
 _PEOPLE_TTL = 10.0
-_SMALLEST_THREAD = 3
+_ABOUT_CAP = 48
+_SAVED_AFTER = 1.0  # seconds: the spark to the memory leaves when the message is at the bus
 _MODEL_STAYS = 3600.0  # a model that nobody asked for longer has no place
 _MODELS = 6
 MOST = 10  # pulses in one answer: the newest, a picture cannot show more
@@ -30,14 +35,19 @@ class People:
     def __init__(self, owner_id: str) -> None:
         self.who: dict[str, str] = {key(owner_id): OWNER}  # key -> canonical id of an active agent
         self.names: dict[str, str] = {}  # canonical id -> name, only of those that are shown
+        self.closed: set[str] = set()  # other people and their agents
+        self.gone: set[str] = set()  # the owner's own agents that are not active any more
+        self.off: set[str] = set()  # the owner's own agents that are not switched on, and their sessions
         self.everybody: set[str] = set()  # the keys of all owners' agents: whom a message can name
 
     def name(self, one: str) -> str | None:
         return self.names.get(self.who.get(one, ""))
 
-    def all_shown(self, members: frozenset[str]) -> bool:
-        ids = {self.who.get(m) for m in members}
-        return len(ids) >= _SMALLEST_THREAD and all(i == OWNER or i in self.names for i in ids)
+    def open(self, members: frozenset[str], silent: frozenset[str] = frozenset()) -> bool:
+        """Two agents of the owner, and nobody else's: one alone with a person is a private talk."""
+        agents = {self.who.get(m) for m in members} & self.names.keys()
+        known = all(m in self.who or m in self.gone or m in silent for m in members)
+        return len(agents) >= 2 and known and not members & self.closed
 
 
 def forget(state, owner_id: str) -> None:
@@ -80,6 +90,9 @@ async def _people(request, owner_id: str) -> People:
             active[cid] = row
         elif mine:
             before.append((cid, handle))
+            out.gone |= {cid, handle} - {""}
+        else:
+            out.closed |= {cid, handle} - {""}
     entries = [e for e in getattr(state.config, "agents", None) or [] if isinstance(e, dict) and e.get("name")]
     deployed: dict[str, str] = {}
     for entry in entries:
@@ -87,6 +100,8 @@ async def _people(request, owner_id: str) -> People:
         mine = entry.get("user_id") == owner_id and cid in active
         said.setdefault(key(entry["name"]), set()).add(cid if mine else "")
         out.everybody.add(key(entry["name"]))
+        if not mine:
+            out.closed.add(key(entry["name"]))
         if mine:
             deployed[cid] = str(entry["name"])
     for name, ids in said.items():
@@ -96,12 +111,19 @@ async def _people(request, owner_id: str) -> People:
         if handle in out.who and out.who[handle] != OWNER:
             out.who[cid] = out.who[handle]
     out.who.update({cid: cid for cid in active})
+    for user in state.auth.list_users():
+        if user.get("id") != owner_id:
+            out.closed |= {key(user.get("id")), key(user.get("username"))} - {""}
 
     listed = {str(a.get("name") or "") for a in await device_agents(request, owner_id)} - {""}
     called = {key(i): g["name"] for g in await owned_registry_agents(state, owner_id) for i in g["ids"]} | deployed
     for cid, row in active.items():
         if row.get("activity_shown") == 1 and called.get(cid) in listed:
             out.names[cid] = _cap(called[cid], _CAP_NAME)
+    out.off = {cid for cid, row in active.items() if row.get("activity_shown") != 1}
+    if out.off and getattr(getattr(state, "coding_live_store", None), "_db", None) is not None:
+        out.off |= {key(f"session:{s['id']}") for s in await sessions_with_agents(state, owner_id)
+                    if s["agents"] and {key(a) for a in s["agents"]} <= out.off}
     return out
 
 
@@ -110,7 +132,7 @@ def shown(pulse: Pulse, who: People, owner_id: str, rights: frozenset[str]) -> l
     if pulse.service.startswith(PREFIX) and ACTIVITY_READ not in rights:
         return []
     if pulse.kind == EXCHANGE:
-        if pulse.owner != owner_id or SESSIONS_READ not in rights:
+        if pulse.owner != owner_id or SESSIONS_READ not in rights or pulse.agent in who.off:
             return []
         return [{"seq": pulse.seq, "at": pulse.at, "kind": pulse.kind,
                  "from": pulse.agent, "via": pulse.service, "to": pulse.agent}]
@@ -121,14 +143,15 @@ def shown(pulse: Pulse, who: People, owner_id: str, rights: frozenset[str]) -> l
     if pulse.kind != MESSAGE:
         return [{**base, "to": pulse.service} if pulse.kind != ANSWER
                 else {**base, "from": pulse.service, "to": f"agent:{sender}"}]
-    if not who.all_shown(pulse.members):
+    if not who.open(pulse.members, pulse.silent) or who.closed.intersection(pulse.to):
         return []
-    if not pulse.to:
-        return [{**base, "to": A2A}]
-    readers = [who.name(k) for k in pulse.to]
-    if None in readers:
-        return []
-    return [{**base, "to": f"agent:{r}", "via": A2A} for r in dict.fromkeys(readers) if r != sender]
+    base["about"] = _cap(pulse.about, _ABOUT_CAP)
+    readers = [r for r in (who.name(k) for k in pulse.to) if r and r != sender]
+    if not readers and any(who.who.get(k) in who.off for k in pulse.to):
+        return []  # one to an agent that is off leaves no trace, also not as one to nobody
+    lines = [{**base, "to": f"agent:{r}", "via": A2A} for r in dict.fromkeys(readers)] or [{**base, "to": A2A}]
+    # The bus keeps every message in the memory: once, however many read it.
+    return [*lines, {"seq": pulse.seq, "at": pulse.at + _SAVED_AFTER, "kind": "save", "from": A2A, "to": MEMORY}]
 
 
 def _models(seen: list[tuple[Pulse, dict]]) -> list[dict]:
@@ -156,7 +179,8 @@ def answer(feed: ActivityFeed, who: People, owner_id: str, rights: frozenset[str
     seen = [line for _, line in pairs]
     nodes = []
     for service, name in ((A2A, "A2A"), (MEMORY, "Memory")):
-        last = next((p for p in reversed(seen) if service in (p["from"], p["to"], p.get("via"))), None)
+        last = next((p for p in reversed(seen) if service in (p["from"], p["to"], p.get("via"))
+                     and not (service == A2A and p["to"] == MEMORY)), None)
         facts = []
         if last is not None:
             ends = [p.removeprefix("agent:") for p in (last["from"], last["to"]) if p != service]
@@ -170,4 +194,5 @@ def answer(feed: ActivityFeed, who: People, owner_id: str, rights: frozenset[str
     # when an agent is switched off, or the same pulses would come twice.
     since = after if after is not None and boot == feed.boot else 0
     seq = max([since, *(p["seq"] for p in seen)])
-    return {"boot": feed.boot, "seq": seq, "time": time.time(), "nodes": nodes, "pulses": news[-MOST:]}
+    return {"boot": feed.boot, "seq": seq, "time": time.time(), "nodes": nodes, "pulses": news[-MOST:],
+            "shown": sorted({f"agent:{name}" for name in who.names.values()})}  # who has a place on the screen
