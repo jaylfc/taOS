@@ -2,10 +2,15 @@
 #include <QGuiApplication>
 #include <QIcon>
 #include <QImage>
+#include <QSignalSpy>
 #include <QtTest>
+
+#include <fcntl.h>
+#include <sys/stat.h>
 
 #include "controller.h"
 #include "iconprovider.h"
+#include "iconwatch.h"
 #include "rowmodel.h"
 
 using namespace taos::launcher;
@@ -19,6 +24,17 @@ class TestIcons : public QObject {
         QFile f(path);
         QVERIFY(f.open(QIODevice::WriteOnly));
         f.write("<svg xmlns='http://www.w3.org/2000/svg' width='64' height='64'><rect width='64' height='64' fill='#2f9e6f'/></svg>");
+    }
+    static bool writeBytes(const QString &path, const QByteArray &bytes) {
+        QFile f(path);
+        return f.open(QIODevice::WriteOnly) && f.write(bytes) == bytes.size();
+    }
+    static bool readTimes(const QString &folder, struct stat *st) {
+        return ::stat(QFile::encodeName(folder).constData(), st) == 0;
+    }
+    static bool writeTimes(const QString &folder, const struct stat &st) {
+        const struct timespec ts[2] = { st.st_atim, st.st_mtim };
+        return ::utimensat(AT_FDCWD, QFile::encodeName(folder).constData(), ts, 0) == 0;
     }
 private slots:
     void initTestCase() {
@@ -76,6 +92,50 @@ private slots:
         svg(m_tmp.path() + "/icons/hicolor/scalable/apps/late-app.svg");
         clearIconCache();
         QVERIFY(hasIcon("late-app"));
+    }
+    // A second icon in the same clock step: the folder's time is put back, so only the new name can give it away.
+    void an_icon_in_the_same_clock_step_is_noticed() {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const QString folder = dir.path();
+        struct stat st{};
+        QVERIFY(readTimes(folder, &st));
+        taos::IconWatch watch({folder});
+        QSignalSpy spy(&watch, &taos::IconWatch::changed);
+        QVERIFY(writeBytes(folder + QStringLiteral("/app.svg"), "<svg xmlns='http://www.w3.org/2000/svg'/>"));
+        QVERIFY(writeTimes(folder, st));
+        QVERIFY(spy.wait(3000));
+    }
+    // An icon replaced under the same name: the names do not change, the folder's time does, and that still counts.
+    void a_touch_without_a_change_of_names_still_counts() {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const QString folder = dir.path();
+        QVERIFY(writeBytes(folder + QStringLiteral("/app.svg"), "one"));
+        struct stat st{};
+        QVERIFY(readTimes(folder, &st));
+        taos::IconWatch watch({folder});
+        QSignalSpy spy(&watch, &taos::IconWatch::changed);
+        struct stat moved = st;
+        moved.st_mtim.tv_sec += 2;
+        QVERIFY(writeTimes(folder, moved));
+        QVERIFY(spy.wait(3000));
+    }
+    // A file that is gone again, with the folder's times put back, is not a change.
+    void nothing_new_sends_nothing() {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const QString folder = dir.path();
+        struct stat st{};
+        QVERIFY(readTimes(folder, &st));
+        taos::IconWatch watch({folder});
+        QSignalSpy spy(&watch, &taos::IconWatch::changed);
+        const QString path = folder + QStringLiteral("/temp.svg");
+        QVERIFY(writeBytes(path, "x"));
+        QVERIFY(QFile::remove(path));
+        QVERIFY(writeTimes(folder, st));
+        QVERIFY(!spy.wait(1000));
+        QCOMPARE(spy.count(), 0);
     }
 };
 
