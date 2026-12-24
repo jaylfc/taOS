@@ -1,2 +1,3 @@
-### Fixed
-- Approve/Deny decision toasts now allow an inline note: typing a note and pressing Approve or Deny sends both the decision value and note in one answer, while typed text alone never approves or denies. Session-only decisions (such as device pairing) still show no toast action buttons.
+## Added
+
+- Decision toasts for approve/deny decisions now show an inline reply field. Clicking Approve or Deny sends the selected value; if a note is typed, the value and note are sent together in one `POST /api/decisions/{id}/answer` request (`tinyagentos/routes/decisions.py` already accepts `note`). Plain text alone never answers a decision. Session-only decisions (for example device pairing) still show no toast action buttons.

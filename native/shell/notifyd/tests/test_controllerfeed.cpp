@@ -102,6 +102,25 @@ private Q_SLOTS:
         QVERIFY(r.hub.isLive(id));
     }
 
+    void a_decision_reply_with_tick_and_no_note_answers_value_only()
+    {
+        Rig r;
+        QVERIFY(r.up());
+        QTRY_VERIFY_WITH_TIMEOUT(r.feed->streaming(), 5000);
+        QVERIFY(r.fake.control(u"/__fake/config"_s, {{u"add_decision"_s, QJsonObject{{u"id"_s, u"dec_r3"_s}, {u"type"_s, u"approve_deny"_s},
+            {u"question"_s, u"Ship the release?"_s}, {u"options"_s, QJsonArray{QJsonObject{{u"label"_s, u"Approve"_s}, {u"value"_s, u"approve"_s}},
+                                                                             QJsonObject{{u"label"_s, u"Deny"_s}, {u"value"_s, u"deny"_s}}}}}}}));
+        r.fake.push(notificationFrame(u"tr-r3b"_s, decisionRow(943, u"dec_r3"_s)));
+        QTRY_VERIFY_WITH_TIMEOUT(!r.find(u"Ship the release"_s).isEmpty(), 5000);
+        const quint32 id = quint32(r.find(u"Ship the release"_s)[u"id"_s].toInteger());
+        r.hub.reply(id, QString::fromUtf8(QJsonDocument(QJsonObject{{u"value"_s, u"approve"_s}, {u"note"_s, QString()}}).toJson(QJsonDocument::Compact)));
+        QTRY_COMPARE_WITH_TIMEOUT(r.fake.get(u"/api/decisions/dec_r3"_s)[u"status"_s].toString(), u"answered"_s, 5000);
+        const QJsonObject answer = r.fake.get(u"/api/decisions/dec_r3"_s)[u"answer"_s].toObject();
+        QCOMPARE(answer[u"value"_s].toString(), u"approve"_s);
+        QVERIFY(answer[u"note"_s].toString().isEmpty());
+        QTRY_VERIFY_WITH_TIMEOUT(r.wasHidden(id, 2), 5000);
+    }
+
     void a_pairing_request_still_has_no_buttons()
     {
         Rig r;

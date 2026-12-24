@@ -297,15 +297,18 @@ void ControllerFeed::onReply(quint32 id, const QString &text)
     const QJsonObject reply = QJsonDocument::fromJson(text.toUtf8()).object();
     const QString value = reply[u"value"_s].toString();
     const QString note = reply[u"note"_s].toString().trimmed();
-    if (value.isEmpty() || note.isEmpty())
+    if (value.isEmpty())
         return; // text alone is never taken as a yes
     bool offered = false;
     for (const QJsonValue &a : it->json[u"actions"_s].toArray())
         if (a[u"key"_s].toString() == value) { offered = true; break; }
     if (!offered)
         return;
+    QJsonObject payload{{u"value"_s, value}};
+    if (!note.isEmpty())
+        payload[u"note"_s] = note;
     m_pending.insert(id);
-    m_http->postJson(u"/api/decisions/"_s + seg(it->decisionId) + u"/answer"_s, {{u"value"_s, value}, {u"note"_s, note}},
+    m_http->postJson(u"/api/decisions/"_s + seg(it->decisionId) + u"/answer"_s, payload,
                      [this, id](int status, const QByteArray &body) {
         sessionChanged();
         m_pending.remove(id);
