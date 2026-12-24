@@ -80,6 +80,7 @@ TaosWindow {
 
                 C.TextField {
                     id: search
+                    TouchTarget {}
                     Layout.fillWidth: true
                     Layout.preferredHeight: 32
                     placeholderText: qsTr("Search")
@@ -182,6 +183,7 @@ TaosWindow {
                 }
                 C.AbstractButton {
                     id: backBtn
+                    TouchTarget {}
                     anchors { left: parent.left; leftMargin: 8; verticalCenter: parent.verticalCenter }
                     implicitHeight: 34
                     implicitWidth: backRow.implicitWidth + 16

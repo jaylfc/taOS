@@ -159,11 +159,10 @@ Item {
             }
         }
 
-        MouseArea {
+        HoverArea {
             anchors.fill: parent
-            hoverEnabled: true
             acceptedButtons: Qt.LeftButton
-            onPositionChanged: Launcher.hoverIndex(row.index)
+            onPointAt: Launcher.hoverIndex(row.index)
             onClicked: Launcher.activateIndex(row.index)
             Accessible.ignored: true
         }

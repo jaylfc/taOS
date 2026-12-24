@@ -114,6 +114,7 @@ TaosWindow {
                 TaosField {
                     id: search
                     objectName: "searchField"
+                    Layout.topMargin: Look.phoneRoom(Window.width) ? 6 : 0
                     Layout.fillWidth: true
                     placeholderText: qsTr("Search by name, framework, model or device")
                     accessibleName: qsTr("Search agents")
@@ -129,8 +130,12 @@ TaosWindow {
                     visible: dir.totalCount > 0
                     component Pill: C.AbstractButton {
                         id: pill
-                        implicitHeight: 24
-                        implicitWidth: lbl.implicitWidth + 20
+                        readonly property bool compactWindow: Look.phoneRoom(Window.width)
+                        readonly property real padX: compactWindow ? Math.max(0, (Look.minHit - (lbl.implicitWidth + 20)) / 2) : 0
+                        readonly property real padY: compactWindow ? (Look.minHit - 24) / 2 : 0
+                        topInset: padY; bottomInset: padY; leftInset: padX; rightInset: padX
+                        implicitHeight: 24 + 2 * padY
+                        implicitWidth: lbl.implicitWidth + 20 + 2 * padX
                         hoverEnabled: true
                         focusPolicy: Qt.StrongFocus
                         Accessible.role: Accessible.CheckBox
@@ -247,7 +252,7 @@ TaosWindow {
                     activeFocusOnTab: true
                     Accessible.role: Accessible.List
                     Accessible.name: qsTr("Agents")
-                    C.ScrollBar.vertical: C.ScrollBar { policy: C.ScrollBar.AsNeeded }
+                    C.ScrollBar.vertical: C.ScrollBar { interactive: Look.phoneRoom(Window.width) ? false : undefined; policy: C.ScrollBar.AsNeeded }
                     section.property: dir.groupByDevice ? "deviceName" : ""
                     section.criteria: ViewSection.FullString
                     section.delegate: Item {

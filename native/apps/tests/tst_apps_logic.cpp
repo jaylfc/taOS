@@ -2,6 +2,9 @@
 // Unit tests of the pieces that decide nothing on the controller's behalf but must
 // match the web app exactly: the routing table, the store's ordering and cap and
 // filters, and the JS helpers of the consent component.
+#include <QTemporaryDir>
+
+#include "taosqt/app.h"
 #include <QQmlComponent>
 #include <QQmlEngine>
 #include <QtTest>
@@ -41,6 +44,39 @@ class TstAppsLogic : public QObject
     }
 
 private Q_SLOTS:
+    // A pairing request and a decision are answered in Decisions: the click goes there, to that item.
+    void pairing_and_decision_rows_route_to_the_item_in_decisions()
+    {
+        const OpenTarget pair = routeFor(u"pair_requests"_s, {{u"platform"_s, u"embedded"_s}, {u"pair_ref"_s, u"ab12"_s}});
+        QCOMPARE(pair.app, u"my.taos.decisions"_s);
+        QCOMPARE(pair.props.value(u"kind"_s).toString(), u"device_pairing"_s);
+        const OpenTarget one = routeFor(u"decisions"_s, {{u"decision_id"_s, u"d-3"_s}});
+        QCOMPARE(one.app, u"my.taos.decisions"_s);
+        QCOMPARE(one.props.value(u"item"_s).toString(), u"d-3"_s);
+    }
+
+    // A second launch must bring the running window forward: asked of the window engine by this process's id.
+    void a_running_app_asks_the_window_engine_to_focus_its_own_window()
+    {
+        QTemporaryDir bin;
+        const QString record = bin.filePath(u"focused"_s);
+        QFile f(bin.filePath(u"taos-window"_s));
+        QVERIFY(f.open(QIODevice::WriteOnly));
+        f.write("#!/bin/sh\nif [ \"$1\" = list ]; then echo '[{\"id\":3,\"pid\":1},{\"id\":7,\"pid\":"
+                + QByteArray::number(QCoreApplication::applicationPid()) + "}]'; else echo \"$@\" >"
+                + QFile::encodeName(record) + "; fi\n");
+        f.close();
+        f.setPermissions(QFile::ReadOwner | QFile::WriteOwner | QFile::ExeOwner);
+        const QByteArray path = qgetenv("PATH");
+        qputenv("PATH", QFile::encodeName(bin.path()) + ':' + path);
+        Taos::App::focusOwnWindow(this);
+        QTRY_VERIFY_WITH_TIMEOUT(QFileInfo(record).size() > 0, 5000);
+        qputenv("PATH", path);
+        QFile r(record);
+        QVERIFY(r.open(QIODevice::ReadOnly));
+        QCOMPARE(r.readAll(), QByteArray("focus 7\n"));
+    }
+
     void routing_table()
     {
         QCOMPARE(routeFor(u"system.update"_s, {}).app, u"my.taos.settings"_s);

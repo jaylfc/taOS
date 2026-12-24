@@ -34,14 +34,47 @@ TaosWindow {
     // Decisions raised by an agent arrive with a notification; answers, notes and withdrawals have their own kinds.
     readonly property var decisionKinds: ["decision.answered", "decision.note", "decision.withdrawn", "notification.added"]
 
-    // Launch argument from the shell's open-app request: --tab=pending|archive|withdrawn
-    Component.onCompleted: {
-        const args = Qt.application.arguments
+    // Launch arguments, also those of a second launch while this one runs: --tab=pending|archive|withdrawn,
+    // --item=<decision id> and --kind=<metadata kind> (what a clicked notification is about).
+    property string wantItem: ""
+    property string wantKind: ""
+    function readArgs(args) {
         for (let i = 0; i < args.length; i++) {
-            if (args[i].indexOf("--tab=") !== 0) continue
             const at = ["pending", "archive", "withdrawn"].indexOf(args[i].substring(6))
-            if (at >= 0) tab = at
+            if (args[i].indexOf("--tab=") === 0 && at >= 0) tab = at
+            else if (args[i].indexOf("--item=") === 0) { wantItem = args[i].substring(7); wantKind = ""; tab = 0 }
+            else if (args[i].indexOf("--kind=") === 0) { wantKind = args[i].substring(7); wantItem = ""; tab = 0 }
         }
+    }
+    Component.onCompleted: readArgs(Qt.application.arguments)
+    Connections {
+        target: Taos
+        function onActivated(args) {
+            win.readArgs(args)
+            win.reveal()
+            if (win.signedIn) pendingQ.refresh()    // the item may be newer than the list
+        }
+    }
+    // The item may arrive with a later load than the first: it is looked for until found, for 10 s, so that one
+    // answered meanwhile never makes the window jump long after the click.
+    Timer { id: giveUp; interval: 10000; onTriggered: win.wantItem = win.wantKind = "" }
+    onWantItemChanged: if (wantItem !== "") giveUp.restart()
+    onWantKindChanged: if (wantKind !== "") giveUp.restart()
+    function reveal() {
+        if (wantItem === "" && wantKind === "") return
+        let found = null
+        for (let i = 0; i < decisionRepeater.count; i++) {
+            const card = decisionRepeater.itemAt(i)
+            const match = !!card && (card.model.id === wantItem || (wantKind !== "" && !!card.model.metadata && card.model.metadata.kind === wantKind))
+            if (match && (!found || card.model.created_at > found.model.created_at)) found = card
+        }
+        if (!found) return
+        wantItem = wantKind = ""
+        for (let i = 0; i < decisionRepeater.count; i++) if (decisionRepeater.itemAt(i)) decisionRepeater.itemAt(i).revealed = false
+        found.revealed = true
+        found.forceActiveFocus(Qt.OtherFocusReason)    // the card, never a button: Return must not approve by accident
+        const top = found.mapToItem(pendingCol, 0, 0).y
+        pendingFlick.contentY = Math.max(0, Math.min(top, pendingCol.implicitHeight + 28 - pendingFlick.height))
     }
 
     function refreshAll() {
@@ -59,7 +92,7 @@ TaosWindow {
         eventKinds: win.decisionKinds
         roles: win.decisionRoles
         running: win.signedIn
-        onLoaded: win.pendingLoaded = true
+        onLoaded: { win.pendingLoaded = true; Qt.callLater(win.reveal) }    // after the cards exist
     }
     LiveQuery {
         id: answeredQ
@@ -134,7 +167,8 @@ TaosWindow {
             Rectangle { anchors.bottom: parent.bottom; width: parent.width; height: 1; color: Look.hairline }
             ColumnLayout {
                 id: head
-                anchors { left: parent.left; right: parent.right; verticalCenter: parent.verticalCenter; margins: 16 }
+                anchors { horizontalCenter: parent.horizontalCenter; verticalCenter: parent.verticalCenter }
+                width: Math.min(parent.width - 32, Look.readWidth)
                 spacing: 12
                 RowLayout {
                     Layout.fillWidth: true
@@ -178,9 +212,13 @@ TaosWindow {
                     background: Rectangle { radius: 9; color: Look.field; border.width: 1; border.color: Look.hairline }
                     spacing: 2
                     padding: 2
+                    topInset: Look.phoneRoom(Window.width) ? (Look.minHit - 28) / 2 : 0
+                    bottomInset: topInset
                     component SegTab: C.TabButton {
                         id: seg
-                        implicitHeight: 28
+                        readonly property real padY: Look.phoneRoom(Window.width) ? (Look.minHit - 28) / 2 : 0
+                        implicitHeight: 28 + 2 * padY
+                        topInset: padY; bottomInset: padY
                         hoverEnabled: true
                         focusPolicy: Qt.StrongFocus
                         Accessible.role: Accessible.PageTab
@@ -223,12 +261,13 @@ TaosWindow {
                     contentHeight: pendingCol.implicitHeight + 28
                     clip: true
                     boundsBehavior: Flickable.StopAtBounds
-                    C.ScrollBar.vertical: C.ScrollBar { policy: C.ScrollBar.AsNeeded; contentItem: Rectangle { implicitWidth: 6; radius: 3; color: Look.scrollbar; opacity: parent.active ? 1 : 0 } }
+                    C.ScrollBar.vertical: C.ScrollBar { interactive: Look.phoneRoom(Window.width) ? false : undefined; policy: C.ScrollBar.AsNeeded; contentItem: Rectangle { implicitWidth: 6; radius: 3; color: Look.scrollbar; opacity: parent.active ? 1 : 0 } }
                     visible: win.pendingCount + win.accessCount + win.scopeCount > 0
                     ColumnLayout {
                         id: pendingCol
-                        x: 14; y: 14
-                        width: pendingFlick.width - 28
+                        objectName: "pendingColumn"
+                        x: (pendingFlick.width - width) / 2; y: 14
+                        width: Math.min(pendingFlick.width - 28, Look.readWidth)
                         spacing: 10
 
                         TaosText {
@@ -328,11 +367,11 @@ TaosWindow {
                     contentWidth: width
                     contentHeight: answeredCol.implicitHeight + 28
                     boundsBehavior: Flickable.StopAtBounds
-                    C.ScrollBar.vertical: C.ScrollBar { policy: C.ScrollBar.AsNeeded; contentItem: Rectangle { implicitWidth: 6; radius: 3; color: Look.scrollbar; opacity: parent.active ? 1 : 0 } }
+                    C.ScrollBar.vertical: C.ScrollBar { interactive: Look.phoneRoom(Window.width) ? false : undefined; policy: C.ScrollBar.AsNeeded; contentItem: Rectangle { implicitWidth: 6; radius: 3; color: Look.scrollbar; opacity: parent.active ? 1 : 0 } }
                     ColumnLayout {
                         id: answeredCol
-                        x: 14; y: 14
-                        width: answeredFlick.width - 28
+                        x: (answeredFlick.width - width) / 2; y: 14
+                        width: Math.min(answeredFlick.width - 28, Look.readWidth)
                         spacing: 10
                         Repeater { id: answeredRepeater; model: answeredQ.model; delegate: ArchiveCard { Layout.fillWidth: true } }
                     }
@@ -354,11 +393,11 @@ TaosWindow {
                     contentWidth: width
                     contentHeight: withdrawnCol.implicitHeight + 28
                     boundsBehavior: Flickable.StopAtBounds
-                    C.ScrollBar.vertical: C.ScrollBar { policy: C.ScrollBar.AsNeeded; contentItem: Rectangle { implicitWidth: 6; radius: 3; color: Look.scrollbar; opacity: parent.active ? 1 : 0 } }
+                    C.ScrollBar.vertical: C.ScrollBar { interactive: Look.phoneRoom(Window.width) ? false : undefined; policy: C.ScrollBar.AsNeeded; contentItem: Rectangle { implicitWidth: 6; radius: 3; color: Look.scrollbar; opacity: parent.active ? 1 : 0 } }
                     ColumnLayout {
                         id: withdrawnCol
-                        x: 14; y: 14
-                        width: withdrawnFlick.width - 28
+                        x: (withdrawnFlick.width - width) / 2; y: 14
+                        width: Math.min(withdrawnFlick.width - 28, Look.readWidth)
                         spacing: 10
                         Repeater { id: withdrawnRepeater; model: withdrawnQ.model; delegate: ArchiveCard { Layout.fillWidth: true } }
                     }

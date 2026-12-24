@@ -98,6 +98,7 @@ int main(int argc, char **argv) {
     dock.setOutputSize(size);
     dock.setThemeStyle(theme.dockZones(), theme.dockMode() == QLatin1String("cells"));
     if (const QString n = opt("--notify", QString()); !n.isEmpty()) dock.model()->setNotificationCount(n.toInt());
+    if (const QString n = opt("--decisions", QString()); !n.isEmpty()) dock.model()->setDecisionCount(n.toInt());
     if (const QString n = opt("--downloads", QString()); !n.isEmpty()) dock.model()->setDownloads(n.toInt(), QStringLiteral("quarterly-report.pdf"));
 
     qmlRegisterSingletonInstance("Taos.Dock", 1, 0, "Theme", &theme);

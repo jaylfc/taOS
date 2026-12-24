@@ -1,0 +1,8 @@
+# Template for the test's own grant: @BINARY@ becomes the built program's absolute path. KWin matches the running
+# program's real path against Exec, so a copy anywhere else gets nothing.
+[Desktop Entry]
+Type=Application
+Name=taOS saver lock proof
+Exec=@BINARY@
+NoDisplay=true
+X-KDE-Wayland-Interfaces=kde_lockscreen_overlay_v1

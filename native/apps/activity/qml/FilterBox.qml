@@ -7,6 +7,7 @@ import Taos.Style 1.0
 // {text, value}; the first is the "all" entry with value "".
 ComboBox {
     id: box
+    TouchTarget {}
     property string current: ""
     property string name: ""
     signal picked(string value)

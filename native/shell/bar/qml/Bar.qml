@@ -114,6 +114,15 @@ Item {
         spacing: root.itemSpacing
 
         BarItem {
+            id: desktopViewItem
+            // Icons or the overview board on the desktop (~/.config/taos/desktop.json, key "mode").
+            interactive: true
+            accessibleName: DesktopView.overview ? qsTr("Desktop view: overview") : qsTr("Desktop view: icons")
+            accessibleHint: qsTr("Switches the desktop between icons and the overview board. Shortcut: Meta+Alt+O")
+            onActivated: DesktopView.toggle()
+            DesktopViewGlyph { on: DesktopView.overview; anchors.verticalCenter: parent.verticalCenter }
+        }
+        BarItem {
             id: displayItem
             // Only where there is a compositor to ask: the menu is its front end.
             visible: Display.outputs.length > 0
@@ -138,16 +147,7 @@ Item {
             accessibleName: Audio.description
             accessibleHint: qsTr("Opens the sound menu")
             onActivated: MenuHost.openAudio(root.outputName, audioItem.mapToItem(null, audioItem.width, 0).x)
-            WheelHandler {
-                // No hoverEnabled here: WheelHandler has no such property in any Qt
-                // release (it is a plain wheel listener). Hover feedback for this
-                // item comes from the BarItem's own MouseArea (interactive: true).
-                onWheel: {
-                    if (wheel.angleDelta.x !== 0) return
-                    Audio.feedWheel(wheel.angleDelta.y, (wheel.modifiers & Qt.ShiftModifier) !== 0)
-                    wheel.accepted = true
-                }
-            }
+            VolumeWheel {}
             VolumeIcon { level: Audio.level; anchors.verticalCenter: parent.verticalCenter }
             Text {
                 visible: Audio.hasOutput

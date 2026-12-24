@@ -15,10 +15,11 @@
 #                       its lib*.so* files are copied to /opt/taos/apps/lib (repeatable, optional)
 #   --root DIR          install into DIR instead of / (a fake root for testing). Without it the script must run as root.
 #   --check-only        run the checks and stage, install nothing
-#   --without-notifyd   remove taos-notifyd from the session components. Without either flag an install keeps
-#                       whatever the person chose: it stays in TAOS_SHELL_COMPONENTS if it is already there
-#   --with-notifyd      also start taos-notifyd (the notification server) with the session. Off by default: it has no
-#                       popup yet, so it would take the notification bus name and show the person nothing
+#   --without-notifyd   remove taos-notifyd (and its popups, taos-toasts) from the session components. Without either
+#                       flag an install keeps whatever the person chose: it stays in TAOS_SHELL_COMPONENTS if it is there
+#   --with-notifyd      also start taos-notifyd (the notification server) with the session, and taos-toasts (its popups)
+#                       when the shell build has it. Off by default: it takes the notification bus name from whatever
+#                       shows notifications today
 #
 # There is no compositor argument: the desktop runs on KWin, which the distribution provides. Before anything is
 # installed the KWin component is checked statically (native/kwin/check-static.sh: its defaults parse, the key table
@@ -30,10 +31,11 @@
 #   /usr/local/bin/<piece>              wrappers that source /etc/taos/shell.env and exec the real binary
 #   /opt/taos/apps/bin + /usr/local/{bin,share}   the apps, through native/apps/install-apps.sh
 #   /usr/share/taos/themes/<theme>/     the shipped themes
+#   /usr/local/share/sounds/taos/       the taOS sound theme (volume feedback and system sounds)
 #   /opt/taos/kwin/                     the KWin session files, through native/kwin/install.sh (the same files the
 #                                       taos-desktop-session package carries); the compiled wallpaper layer is left alone
 #   /etc/taos/shell.env                 TAOS_SHELL_COMPONENTS="taos-bar taos-dock taos-launcher"
-#                                       (add taos-notifyd with --with-notifyd; off by default until a popup exists)
+#                                       (add taos-notifyd and taos-toasts with --with-notifyd; off by default)
 # Backups, timestamped, in one tree of their own (<root>/opt/taos/backups/<stamp>/<path>): shell/bin, apps/bin and lib, the Qt
 # runtime, the edited files, the wrappers, desktop files, icons, the fontconfig drop-in and the shipped themes. The last lines
 # printed are the rollback command.
@@ -71,6 +73,7 @@ while IFS= read -r d; do
 done <<EOF
 $apps_builds
 EOF
+[ ! -L "$root/opt/taos/current" ] || die "this desktop is updated by taos-desktop-update (Settings > Software update); installing over it by hand is not supported"
 if [ -z "$root" ] && [ "$(id -u)" -ne 0 ]; then die "run as root (or use --root DIR for a fake root)"; fi
 if [ -n "$root" ]; then mkdir -p "$root"; root=$(cd "$root" && pwd); fi
 shell_build=$(cd "$shell_build" && pwd)
@@ -82,6 +85,7 @@ shell_env=$R/etc/taos/shell.env
 shell_bin=$R/opt/taos/shell/bin
 apps_dir=$R/opt/taos/apps
 themes_dir=$R/usr/share/taos/themes
+sound_dir=$R/usr/local/share/sounds/taos   # the bar and Settings look here; the native bundle carries usr/local/share
 local_bin=$R/usr/local/bin
 components="taos-bar taos-dock taos-launcher"
 # an update must never undo a person's choice: taos-notifyd stays in the line when it is already there
@@ -91,9 +95,10 @@ if [ "$with_notifyd" -eq 0 ] && [ -r "$shell_env" ] &&
 fi
 [ "$with_notifyd" -ne 1 ] || components="$components taos-notifyd"
 pieces="taos-bar taos-dock taos-window taos-display taos-theme taos-launcher taos-search taos-notifyd taos-appgroups"
-# Installed when the shell build has them: the Bluetooth command, the plugin host, the desktop icons (the KWin profile
-# starts them), and the overview and frame (sway-only pieces that no KWin session starts; they go with the sway code).
-optional_pieces="taos-overview taos-frame taos-bluetooth taos-plugins taos-desktop-icons"
+# Installed when the shell build has them: the system sounds command (taos-sound), the Bluetooth command, the plugin host, the desktop icons and the overview
+# desktop (the KWin profile starts both), the toasts (taos-toasts, the popups of taos-notifyd), and the overview and
+# frame (sway-only pieces that no KWin session starts; they go with the sway code).
+optional_pieces="taos-overview taos-frame taos-bluetooth taos-plugins taos-desktop-icons taos-overview-desktop taos-toasts taos-sound"
 
 stage=$(mktemp -d "${TMPDIR:-/tmp}/taos-install-stage.XXXXXX")
 trap 'rm -rf "$stage"' EXIT
@@ -117,8 +122,11 @@ for p in $optional_pieces; do
     cp "$f" "$stage/bin/$p"
     pieces="$pieces $p"
 done
+# The popups go with the notification server: started with it, never without it.
+case " $pieces " in *" taos-toasts "*) [ "$with_notifyd" -ne 1 ] || components="$components taos-toasts" ;; esac
 cp "$here/shell/taos-shell-session" "$stage/bin/taos-shell-session"
 cp "$here/shell/window/session/taos-window-session-hook" "$stage/bin/taos-window-session-hook"
+cp "$here/shell/taos-polkit-agent" "$stage/bin/taos-polkit-agent"
 chmod 0755 "$stage"/bin/*
 for a in taos-dashboard taos-notifications taos-decisions taos-settings taos-agents taos-messages taos-projects; do
     ok=0
@@ -339,11 +347,12 @@ done
 themes_shipped=""
 for t in "$here"/shell/common/resources/themes/*/ "$here"/shell/themes/*/; do [ -d "$t" ] && themes_shipped="$themes_shipped $(basename "$t")"; done
 backup_paths="$shell_bin $apps_dir/bin $apps_dir/lib $R/opt/taos/qt $kwin_dir $shell_env $R/etc/fonts/conf.d/60-taos-theme-fonts.conf $R/etc/taos/owner-linux-user"
-for n in taos-bar taos-overview taos-dock taos-window taos-display taos-theme taos-launcher taos-search taos-frame taos-notifyd taos-appgroups taos-desktop-icons taos-shell-session taos-window-session-hook $app_names; do
+for n in taos-bar taos-overview taos-dock taos-window taos-display taos-theme taos-launcher taos-search taos-frame taos-notifyd taos-appgroups taos-desktop-icons taos-overview-desktop taos-toasts taos-sound taos-shell-session taos-window-session-hook taos-polkit-agent $app_names; do
     backup_paths="$backup_paths $local_bin/$n"
 done
 for d in "$R"/usr/local/share/applications/my.taos.*.desktop; do [ -e "$d" ] && backup_paths="$backup_paths $d"; done
 for n in $themes_shipped; do backup_paths="$backup_paths $themes_dir/$n"; done
+backup_paths="$backup_paths $sound_dir"
 # icons the apps install are named in the rollback too
 for ic in "$here"/apps/icons/hicolor/scalable/apps/*.svg; do [ -e "$ic" ] && backup_paths="$backup_paths $R/usr/local/share/icons/hicolor/scalable/apps/$(basename "$ic")"; done
 for ic in "$here"/apps/icons/hicolor/*/apps/*.png; do
@@ -475,6 +484,16 @@ for t in "$here"/shell/themes/*/; do
     done
 done
 echo "installed themes to $themes_dir"
+# The taOS sound theme (volume feedback and system sounds), replaced file by file.
+( cd "$here/shell/sounds/theme/taos" && find . -type f ) | while IFS= read -r f; do
+    mkdir -p "$sound_dir/$(dirname "$f")"
+    if [ ! -e "$sound_dir/$f" ]; then echo "new $sound_dir/$f" >>"$changes"
+    elif ! cmp -s "$here/shell/sounds/theme/taos/$f" "$sound_dir/$f"; then echo "changed $sound_dir/$f" >>"$changes"; fi
+    cp --no-preserve=ownership "$here/shell/sounds/theme/taos/$f" "$sound_dir/$f.new"
+    chmod 0644 "$sound_dir/$f.new"
+    mv -f "$sound_dir/$f.new" "$sound_dir/$f"
+done
+echo "installed the sound theme to $sound_dir"
 # Plugin packages the Store offers (never installed for everyone: a person installs one for themselves).
 plugin_pkgs=$R/usr/share/taos/plugin-packages
 built_pkgs=$(find "$shell_build" -maxdepth 2 -type d -name plugin-packages -not -path '*/CMakeFiles/*' 2>/dev/null | head -n 1)

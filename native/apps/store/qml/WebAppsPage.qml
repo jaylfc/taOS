@@ -24,6 +24,8 @@ Item {
     function matches(m) { return query === "" || (m.name + " " + m.host).toLowerCase().indexOf(query.toLowerCase()) >= 0 }
 
     C.ScrollView {
+        C.ScrollBar.vertical.interactive: Look.phoneRoom(Window.width) ? false : undefined
+        C.ScrollBar.horizontal.interactive: Look.phoneRoom(Window.width) ? false : undefined
         anchors.fill: parent
         contentWidth: availableWidth
         clip: true
@@ -166,6 +168,8 @@ Item {
                                     }
                                     Flow {
                                         Layout.fillWidth: true
+                                        // clear of the rename row's reach above
+                                        Layout.topMargin: page.renaming === inst.modelData.id && Look.phoneRoom(Window.width) ? 6 : 0
                                         spacing: 8
                                         visible: page.confirm === "" || page.confirm.split(":")[1] !== inst.modelData.id
                                         TaosButton { objectName: "renameButton"; text: qsTr("Rename"); compact: true; enabled: !inst.busy

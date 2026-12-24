@@ -12,6 +12,7 @@ untouched by this directory.
 | `weather/` : `taos-weather-cache` and its systemd units | opt-in weather for the login screen |
 | `notifyd/` : `taos-notifyd`, the freedesktop notification server | version 0 (section below) |
 | `desktop-icons/` : `taos-desktop-icons`, Home, Trash and `~/Desktop` on the desktop with the rich menu | version 0 ([its README](desktop-icons/README.md): keys, menus, settings, CLI); started by the KWin profile; hidden while the desktop view (`common/desktopview.h`) is the overview; Properties shows sizes as "347 kB" |
+| `toasts/` : `taos-toasts`, the toast surface (interactive notification popups) | version 0 (section below) |
 | `common/` | theme loader, glass style and the shared app location model (`location.h`) used by the bar, the greeter, the overview, the launcher and the dock |
 | `common/menu/` | `taos_menu_core`: DBusMenu client, model, caps and private-bus fake server. Its tests reuse the bar's D-Bus test fakes (`bar/tests/fakebus.h`), so they compile `bar/src/dbusutil.cpp` and add `bar/src` to the include path rather than linking the whole bar core. |
 | `protocols/` | vendored Wayland protocol XML (ext-foreign-toplevel-list, ext-image-capture-source, ext-image-copy-capture) |
@@ -328,6 +329,14 @@ runs a release binding only when no other key went down meanwhile). Not covered:
 alternative if that bothers. `tests/e2e-overview.sh` drives all of it under a headless sway (see its
 header); the unit tests (`test_swaytree`, `test_windowlist`, `test_packing`, `test_ipc`) run in `ctest`.
 
+## Overview desktop (`taos-overview-desktop`)
+
+The desktop's second view: a board of live widgets (time and weather, what needs you, this computer, agents,
+cluster, running apps, storage and backup, quick actions) on the desktop layer. The view (icons or overview)
+is the top-level key `mode` of `~/.config/taos/desktop.json`, shared with the desktop icons layer and the
+window engine. Switch with the bar's desktop view item, Meta+Alt+O, or `taos-overview-desktop toggle`.
+Details, the file contract and the command line: [overview-desktop/README.md](overview-desktop/README.md).
+
 ## Building against a Qt prefix
 
 ```
@@ -360,9 +369,10 @@ A UI-less Qt service (QtCore, QtDBus, QtNetwork) that owns `org.freedesktop.Noti
 session bus (Notify, CloseNotification, GetCapabilities, GetServerInformation, NotificationClosed,
 ActionInvoked; spec 1.2) and forwards every notification it accepts to the person's own controller with
 `POST /api/notifications/os`, so anything that uses `notify-send` or the desktop interface lands in the
-Notifications app. **Opt-in**: it is not in the default components, because it has no popup yet and would take the
-notification bus name from whatever shows them today. Enable it by adding `taos-notifyd` to `TAOS_SHELL_COMPONENTS`
-(in `/etc/taos/shell.env`), or install with `install-desktop.sh --with-notifyd`. Later installs and updates keep it when it is already in the
+Notifications app. **Opt-in**: it is not in the default components, because it takes the notification bus name from
+whatever shows them today. Its popups are `taos-toasts` (next section); run the two together. Enable them by adding
+`taos-notifyd taos-toasts` to `TAOS_SHELL_COMPONENTS` (in `/etc/taos/shell.env`), or install with
+`install-desktop.sh --with-notifyd` (which adds `taos-toasts` too when the build has it). Later installs and updates keep it when it is already in the
 line (a person's choice is never undone); `--without-notifyd` takes it out. Once enabled, `taos-shell-session`
 supervises it; the bus name is the single-instance lock (it never replaces another server: if the name is taken it
 writes `idle` and the reason to `$XDG_STATE_HOME/taos/notifyd/status` and exits 0).
@@ -388,18 +398,151 @@ writes `idle` and the reason to `$XDG_STATE_HOME/taos/notifyd/status` and exits 
 * **Filters.** `TAOS_NOTIFYD_DROP_ENTRIES` (comma separated desktop entries or app names, empty by default):
   `Notify` from these returns normally and is not buffered (the phone sets the kiosk browser here: its web
   notifications already exist as controller rows, spec test N9). Transient notifications are not kept (there is
-  no popup to show them), but each one is counted in the `status` file (counts, never content); critical ones
-  are kept like any other. Markup is removed from every text field, and the Notifications app shows app
+  shown by the presenter, not stored), but each one is counted in the `status` file (counts, never content); critical
+  ones are kept like any other. Markup is removed from every text field, and the Notifications app shows app
   supplied text as plain text (`TaosText` defaults to `Text.PlainText`). A replace only applies to a
   notification the same bus connection raised in this run.
 * **Lock rule** (`src/lockgate.*`, spec 7.8, test L8): `GET /auth/lock-state` with the console header; only
   the exact `{"locked":false,"session":n}` is unlocked, everything else is locked. `popupForm()` gives what a
-  popup may show at the person's lock level. There is no popup yet, so nothing draws it.
-* **Not built yet:** a popup, the action return path (ActionInvoked, dismiss in the Notifications app closing
-  the notification in the sender; it needs a controller route for actions and a per-user event the daemon
-  subscribes to), and archiving the row on `CloseNotification`.
+  popup may show at the person's lock level. The phone shell is its user; the desktop toasts do not show over the
+  KWin lock screen at all.
+* **Presenter interface** (`src/presenter.*`): `my.taos.Notifyd.Presenter1` on `/my/taos/Notifyd`, what `taos-toasts`
+  talks to. The daemon keeps the live set (shown and not yet closed, at most 256, oldest non-critical dropped first)
+  and sends each notification to the ONE registered presenter as `Show(s json)`; `Hide(u id, u reason)` when it goes.
+  The presenter answers with `InvokeAction(u id, s key)` (then `NotificationClosed(id, 2)` unless the `resident` hint
+  is set), `Reply(u id, s text)` (the KDE `inline-reply` action and `NotificationReplied` signal) or
+  `Dismiss(u id, u reason)` (1 expired, 2 dismissed). Only the registered presenter may answer, only with an action key
+  the notification offered. The answers go to the app that raised the notification (a targeted signal, never a
+  broadcast). The first presenter keeps its place while it is on the bus: another `Register()` is refused
+  (AccessDenied), so no other session client can take over and read every notification; `taos-toasts` retries
+  for a minute, so a restarted one gets in as soon as the old one has gone. `Register()` returns the live set, so
+  a restarted toast surface picks up where it was. While a presenter
+  is registered `GetCapabilities` says `actions body icon-static inline-reply`; without one, only `body`.
+  `CloseNotification` closes only the caller's own notification: never another app's, nor a controller item.
+* **Controller feed** (`src/controllerfeed.*`, `controllerhttp.*`, `controllersession.cpp`, `ssestream.*`,
+  `wsclient.*`): the controller's
+  own notifications on the toast surface, as the signed-in person (the session file the native apps share, read
+  again on every connect, so a new sign-in is picked up; the cookie, the exact User-Agent the session is bound to,
+  and the CSRF token on writes, replayed once when the controller re-issues it).
+  * The feed follows a change of account. The session file and its folder are watched (it is replaced by rename).
+    When the session changes, both connections are closed and opened again with the new one. Toasts stay only if
+    `GET /auth/me` gives the same user id on the same controller; otherwise, and on an install without ids, they are
+    taken down with the list of conversations and the CSRF token, and late answers are ignored. With the file gone
+    everything is taken down and nothing reconnects until it is back.
+  * `GET /api/events/stream` (server-sent events, reconnecting with a doubling backoff up to a minute):
+    `notification.added` rows become toasts that say `taOS controller` where an app's say `This computer`.
+    Not shown: this computer's own rows echoed back (source `os:*`), repeats (by event id), and the stream's replay
+    of what came before it connected (on the controller's clock, from its `Date` header; after a lost connection
+    what came while it was lost is shown, at most the last 15 minutes of it).
+  * A decision (`source` `decisions`, `data.kind` `decision`) is read first (`GET /api/decisions/{id}`): answered
+    already, not shown; a pending `approve_deny` gets its options as buttons (an approving one filled, a refusing one in the
+    danger colour; see the toasts section for the tick and cross), with the whole question as the text (the row
+    carries only its first 120 characters; a text over 600 gets no buttons), and a button answers with `POST /api/decisions/{id}/answer {value}`. The session-only kinds
+    (`memory_store_convert`, `node_signin_link`) and every other type get no buttons; a click opens Decisions.
+  * `/ws/chat` (a small RFC 6455 client: Qt WebSockets is not in the Qt the desktop ships): it shows only chats you
+    take part in (your user id from `GET /auth/me` is a member, or the conversation's `settings.owner_user_id`; an
+    install without ids keeps the `user` member rule; while that is not known, nothing is shown). On an `unread_tick`
+    for such a direct conversation with an agent (not agent-to-agent ones), the newest message (`GET .../messages?limit=1`)
+    shows as one toast per conversation, titled with the conversation's name, with an inline reply that is posted
+    with `POST /api/chat/messages`. The person's own messages and their per-conversation level (`muted`, or
+    `mentions` without an @-mention) are kept. A conversation open in Messages gets no tick, so no toast.
+  * A controller item closes when the controller has taken the answer; refused or unreachable, the toast comes back
+    with the reason under its text (in the danger colour, named `error` in the presenter JSON so it does not count against
+    the room the question is measured in), and stays answerable (even if it was dismissed while the answer was on its way).
+    One decision is one toast, however many rows announce it. A click opens Decisions at that item
+    (`taos-decisions --item=<id>`; a pairing request's row as `--kind=device_pairing`, an access request's row too),
+    `taos-messages --channel <id>`, or Notifications (through `launchApp`, as the dock does). Controller items never go to the buffer or back to
+    the controller. `TAOS_NOTIFYD_CONTROLLER_FEED=0` turns the feed off.
+  * Tested by `test_controllerfeed` and `test_controlleraccount` against the shared fake controller (`native/testing/fake_controller.py` with the
+    chat routes of `native/apps/messages/tests/fake_chat_controller.py`), which enforces the cookie, the User-Agent
+    and CSRF as the real one does.
+* **Not built yet:** dismissing in the Notifications app closing the notification in the sender (it needs a
+  controller route for actions and a per-user event the daemon subscribes to), archiving the row on
+  `CloseNotification`, and the `image-data` hint (raw pixels; a named icon or a file path is shown).
 
 Logs carry counts and app keys, never titles or bodies.
+
+## Toasts (`taos-toasts`)
+
+The popups of the native desktop. A Qt Quick layer-shell surface in the overlay layer (namespace `taos-toasts`),
+anchored to the corner the person chose, exactly as large as the stack of toasts (it reserves nothing and keeps
+clear of the bar and the dock; nothing around the stack is covered or takes clicks) and unmapped while there is
+nothing to show. It registers as `taos-notifyd`'s presenter (section above) and registers again whenever the
+daemon (re)appears, so either can start first.
+
+Each toast is one row, 440 px wide with rounded ends: a round 40 px picture, the title over the text (plain text
+always) and what can be done at the right. On a narrow screen the card is the screen less 12 px on each side, and the
+buttons go to a second row when the text would get under 150 px (on any width). The picture is the app's icon (a
+theme icon name or an image path, never stretched; a picture that fills its square is cut round), the app's initial
+when there is none, or "!" on a danger circle for a critical one, whose title is in the danger colour. All colour comes
+from the theme. The app's name and where it runs are not drawn: a screen reader and an agent read them from the
+card's accessible name ("<app>: <title>") and description.
+
+* **Buttons** are 36 px pills with words (up to three of the app's). With nothing to press, the right side says how
+  long ago the toast arrived ("now", "2 min").
+* **Approve and reject.** A controller item whose answers are exactly one approving key (`approve`, `allow`,
+  `accept`, `yes`) and one refusing key (`deny`, `reject`, `decline`, `block`, `no`) gets a round cross and a round
+  tick instead of words, named and tooltipped with the answer's own label. The key decides, never the translated
+  label, and an app's own actions are never drawn this way.
+* **Nothing is approved unread.** A controller decision's answers (cross and tick, or words) show only while the whole
+  title (2 lines) and text (4 lines) are on the card. Otherwise there is only **Open**, which opens the source. `taos-notifyd` gives a decision's toast the
+  whole question, and no buttons at all when it is over 600 characters.
+* **Reply** (when the app takes one) opens a field and a round Send button in a second row; Enter sends, Escape gives
+  up and clears what was typed. The surface asks the compositor for the keyboard only when it holds it: a reply field
+  is open, or the keyboard way has been asked for (`taos-toasts focus`, its key Meta+Shift+N on KWin, or an agent
+  running the command). The newest card then takes the focus (Tab walks the cards and their buttons, Enter activates,
+  Escape leaves), and leaving gives the keyboard back. The reply state (open, and what is typed in it) lives on the
+  model per toast, so a new toast of the same app cannot wipe it or replace the card being answered, and a card with
+  an open reply stays on screen even when more apps arrive than fit.
+* **Hide** is a small round button with a minus at the card's top left corner, shown on hover or keyboard focus. It
+  takes the toast away without answering it, as a sideways swipe and Escape do. (Without a pointer, swipe.)
+* **Several from one app** are one card with a second circle behind the picture and an "N more" pill that opens the
+  Notifications app. Past the on-screen limit a line says how many more wait and opens it too.
+
+A click opens the source (the `default` action). The pointer over a toast, or keyboard focus in it, stops its clock
+(at least 1.5 s are left once it moves away). A critical toast stays until it is handled; an app's own timeout (at
+least 1 s) wins over the person's, `0` means until handled. Screen readers get each toast as an alert, and every
+button works through the standard accessibility press action. Under reduced motion cards appear and leave without
+animation. Not built: a progress ring (the `value` hint does not reach the toast model).
+
+**Settings** live in `~/.config/taos/notifications.json` (or `$TAOS_TOASTS_CONFIG`); a running `taos-toasts`
+follows the file live, and Settings > Notifications writes it.
+
+| Key | Values | Default |
+|---|---|---|
+| `position` | `top-right`, `top-left`, `bottom-right`, `bottom-left` | `top-right` |
+| `timeout` | seconds a toast stays, 2 to 60 | 6 |
+| `maxVisible` | cards on screen at once, 1 to 8 | 4 |
+| `dnd` | Do Not Disturb: nothing pops up except critical ones | false |
+| `muted` | app keys (lower-case desktop entry or app name) that never pop up, critical included | [] |
+| `outputs` | `primary` or `all` screens | `primary` |
+| `apps` | every app that has notified (`{key: name}`), written by `taos-toasts` for Settings | |
+
+Do Not Disturb and muting decide only what is drawn: the notification is already in `taos-notifyd`'s buffer, on
+its way to the Notifications history. `taos-toasts get [key] | set <key> <value> | mute <app> | unmute <app> |
+dnd [on|off] | apps` is the same thing from a terminal or an agent. `taos-toasts focus` sends the keyboard way to a
+running surface (the key, an agent, or a script): it takes the keyboard for the cards and focuses the newest one.
+
+Tests: `test_toastsettings`, `test_toastmodel`, `test_toastqml` and `test_toastlook` (the real QML), `test_toastmanager` (the surface
+manager), `test_toasts_e2e` (with a real taos-notifyd on a private bus), all offscreen in ctest; and
+`tests/e2e-wayland.sh`, which runs taos-notifyd and taos-toasts under a private headless compositor
+(`TOASTS_COMPOSITOR=sway`, or `kwin` for `kwin_wayland --virtual` with software compositing and private KDE
+settings) and checks the layer-shell traffic (maps for the first toast, unmaps after the last, follows a position change, grows with the
+stack, a restart maps the live set). A hidden window never lays out its list, so the manager maps the surface
+one pixel high when toasts wait and lets the stack size it. KWin answers only the first `set_size` with a configure
+and then shows the surface at the size the client sets (sway configures every change); Qt resizes the window itself,
+so both show the whole stack, and the e2e reads the size shown (the viewport), not the configure.
+
+A controller item (`awaits_answer` in its JSON) that was answered (a button, a click, a reply) is quiet until
+`taos-notifyd` hides it or shows it again: the buttons dim, its clock stops, and a second answer is not sent (the
+controller can take a few seconds). An app's toast is never held: notifyd closes it after an action, or a resident one
+stays answerable.
+
+`toastshot <out.png> [--scene default|reply|critical|grouped|decision|decision-sent|dm-reply|board|board-reply|long|focus|refused] [--size WxH] [--theme id] [--light] [--position p]
+[--wallpaper file]` (a build tool) renders toasts offscreen for design review.
+
+**Not built yet:** a Do Not Disturb schedule, a right-click menu (it waits for the shared rich menu),
+and clicking a toast that has no `default` action does nothing (it does not start the app).
 
 ## Session entry point: `taos-shell-session`
 
@@ -424,7 +567,9 @@ component binaries are (default: next to the script, then `PATH`);
 When a small device asks to pair with your controller, `taos-bar` shows "Pair a new device" on the main screen: the
 name the device gave, its type and address, and a large QR code. Scan the code with the device, then click
 **Approve**. Approve stays inactive until the controller has seen the scan. **Deny** refuses the request; Esc closes the window, and the controller may show the request again
-after a minute. A newer request takes the place of the one shown.
+after a minute. A newer request takes the place of the one shown: the same device (name and address) asking again
+just gets a new code, another device is announced with "This is a new request. The earlier one has ended.", and
+Deny and Approve ignore presses for 0.8 s after the swap, so that a click aimed at the earlier request does nothing.
 
 - After the scan two switches appear above Approve under "What this device may do", both off: "See your coding
   sessions" and "See your tasks". Approve sends the ones switched on as `device_rights`
@@ -453,7 +598,7 @@ after a minute. A newer request takes the place of the one shown.
   QR code is not readable from the tree, the log or the clipboard.
 - A desktop that reaches its controller over a connection it may not show the code on gets a sentence saying where to
   open taOS instead.
-- Install into a running desktop: `sudo native/kwin/install-pairing-dialog.sh <built taos-bar>`; back with
+- The normal desktop install (`install-desktop.sh`) includes the dialog, which is part of `taos-bar`; only to swap the bar without signing out: `sudo native/kwin/install-pairing-dialog.sh <built taos-bar>`; back with
   `sudo native/kwin/install-pairing-dialog.sh back`.
 - Test: `ctest -R test_pairing` (with `zbar-tools` installed it also decodes the drawn code at scales 1, 1.25, 1.5
   and 2 in dark and light), and `pairing/tests/test_pairing_kwin.py` runs the built bar in a real KWin.
@@ -495,11 +640,17 @@ Scrolling the wheel over the volume icon changes the output volume directly
 `BarItem` MouseArea carries the hover feedback; the `WheelHandler` is a plain
 wheel listener and declares no hover property of its own.
 
+A volume change the person makes (keys, wheel, slider, unmute) plays a short sound at the new level
+(`sounds/README.md`): silent when muted, at most one per 80 ms from the keys or the wheel, and switched off with
+Settings > Sound > "Play feedback when volume changes" or `taos-sound`. `install-desktop.sh` installs `taos-sound`
+and the theme in `/usr/local/share/sounds/taos`.
+
 Tests: `test_audiostate` (naming, filtering, profile choices, from written-out
 data), `test_audio` (the controller against a recording fake), `test_baripc`,
 and `test_pulsebackend`, which starts a private PipeWire, WirePlumber and
 pipewire-pulse in a temporary runtime directory and is skipped when those
-tools are not on PATH. `tests/qmlshot.cpp` renders the bar and both menus with
+tools are not on PATH; its system sound tests start a private PulseAudio with a
+null sink instead, and are skipped without `pulseaudio`, `pactl` and `parec`. `tests/qmlshot.cpp` renders the bar and both menus with
 fake data to a PNG (offscreen, software renderer; no shadows there).
 
 A screen that reports no physical size (a phone panel) has no recommended scale: `taos-bar` and `taos-display` keep the
@@ -643,8 +794,7 @@ output watcher). Menu renders with fake data: `qmlshot display out.png
 
 ## Stubbed or not done yet
 
-No focused-window name or group chip (the slot is reserved), no notification
-UI, no real launcher, no blur (the compositor does not blur behind layer
+No focused-window name or group chip (the slot is reserved), no real launcher, no blur (the compositor does not blur behind layer
 surfaces), `screen-off` and
 `screen-on` are not implemented, and the bar is not hidden for fullscreen apps.
 
@@ -753,10 +903,13 @@ Pinned and Open take no `zone add`: pin and unpin apps instead. `activate` and `
 its socket (`$XDG_RUNTIME_DIR/taos-shell/dock.sock`, which also takes `reveal`, `hide`, `toggle`, `focus`).
 
 **Two menus.** A right click on an app icon gives that app's menu: its windows, window controls, New window, Pin or
-Unpin, Quit. It never carries dock options. The dock's own menu is on a right click of empty dock space or the gap
-between two zones, on Ctrl+Menu (or Ctrl+Shift+F10) while the dock has the keyboard, and on `taos-dock menu`: Zones
-(a switch per zone), Zone style, Position, Size, Magnify icons, Hide automatically, Dock settings. A System or Custom
-item's own menu is Open and Remove from Dock.
+Unpin, Quit. New window shows when the app's launcher file has a New Window action (running or not, whatever else the
+file says), and otherwise only while the app is running and its launcher file does not say SingleMainWindow (kitty,
+foot: the dock starts it again from its launcher line). A container app marked single-window in its manifest, such as
+ComfyUI, gets that line. The app menu never carries dock options. The dock's own menu is on a right click of empty dock
+space or the gap between two zones, on Ctrl+Menu (or Ctrl+Shift+F10) while the dock has the keyboard, and on
+`taos-dock menu`: Zones (a switch per zone), Zone style, Position, Size, Magnify icons, Hide automatically, Dock
+settings. A System or Custom item's own menu is Open and Remove from Dock.
 
 **Keyboard.** Super+D gives the dock the keyboard (`taos-dock focus` over the socket). Left and Right (Up and Down on a
 side dock) move through every item and cross zones; Ctrl with an arrow, or Page Up and Page Down, jumps to the first
@@ -771,13 +924,31 @@ notification badge polls `GET /api/notifications/count` on the controller every 
 (`$XDG_RUNTIME_DIR/taos/session`, owner-only, never a symlink); with no session the count is unknown and no badge shows.
 `TAOS_DOCK_NOTIFY_COUNT=off` turns the poll off.
 
+**Decisions number.** The Decisions icon (pinned or running) carries the number of things waiting, the same things the
+Pending tab of Decisions lists: questions (a request to pair a device is one), agent access requests and scope
+requests. The dock reads those lists with the desktop's session, again whenever the controller's event stream says
+something changed and every 30 s, so an answer given on the web, a device or another desktop takes the number away.
+The icon's accessible name says it ("Decisions, running, 1 window, 2 waiting"). With no session or no answer the number
+is unknown and no badge shows. `TAOS_DOCK_NOTIFY_COUNT=off` turns this off too.
+
 **Fit.** A dock longer than its screen shrinks its icons two pixels at a time until it fits (never below 28 px).
-`dockshot` renders every look offscreen: `--zone-style`, `--clock`, `--notify N`, `--downloads N`,
+`dockshot` renders every look offscreen: `--zone-style`, `--clock`, `--notify N`, `--decisions N`, `--downloads N`,
 `--pinned-from <dock.json>`, `--scene strip-menu [--sub]`.
 
 The dock follows the desktop/tiling mode: `~/.config/taos/desktop.json` (written by the window engine) and the
 focused sway workspace decide it. On a tiling workspace the dock behaves as auto-hide (no reserved space)
 whatever `autohide` says, unless `hideInTiling` is false; in desktop mode `autohide` from dock.json applies.
+
+## App icons installed while the shell runs (`shell/common/iconwatch`)
+
+The dock (and its taskbar), the app menu and search, the overview and window switcher, the desktop icons and the
+notification pop-ups show the icon of an app installed or updated while they run, without a restart. Three things
+remember an icon, or that there was none, and `taos::IconWatch` clears each: Qt's icon loader (its theme folders and
+their `icon-theme.cache`, dropped by setting the search paths again), the QML picture cache (every `image://` icon
+URL gets `?r=N`; providers strip it with `plainId`) and a part's own cache (cleared on `changed()`). It listens for
+folder changes in the icon theme folders, `pixmaps` and the application folders, never polls, and reloads nothing
+unless one of those folders changed. Limit: a picture overwritten in place (not renamed into place) with no cache
+renewal is not noticed. A new part that draws app icons uses the same class.
 
 ## Installing the whole desktop
 

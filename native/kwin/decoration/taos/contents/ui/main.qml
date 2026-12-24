@@ -24,6 +24,7 @@ Decoration {
     readonly property int edgeGap: 8
     readonly property int shadowSize: 26
     readonly property int shadowOffset: 8
+    readonly property int resizeStrip: 3   // the top rows of the bar that resize; every row below them moves
 
     readonly property bool maxed: decoration.client.maximized
     readonly property bool active: decoration.client.active
@@ -36,8 +37,9 @@ Decoration {
     Component.onCompleted: {
         borders.left = 1; borders.right = 1; borders.bottom = 1; borders.top = titleHeight;
         maximizedBorders.left = 0; maximizedBorders.right = 0; maximizedBorders.bottom = 0; maximizedBorders.top = titleHeight;
-        // invisible grab area outside the window for resizing from every edge and corner
-        extendedBorders.left = 7; extendedBorders.right = 7; extendedBorders.bottom = 7; extendedBorders.top = 4;
+        // invisible grab area outside the window for resizing from the sides, the bottom and the corners. Aurorae
+        // passes no top one on to KWin, so the top edge is grabbed inside, on the bar's first rows (titleRect).
+        extendedBorders.left = 7; extendedBorders.right = 7; extendedBorders.bottom = 7;
         padding.left = shadowSize; padding.right = shadowSize;
         padding.top = shadowSize - shadowOffset; padding.bottom = shadowSize + shadowOffset;
     }
@@ -78,9 +80,13 @@ Decoration {
         Rectangle { anchors { left: parent.left; right: parent.right; bottom: parent.bottom } height: 1; color: root.hairline }
     }
 
-    Item {   // KWin's title area (drag to move, double-click to maximise, right-click for the window menu)
+    // KWin's title area (drag to move, double-click to maximise, right-click for the window menu). KWin reads its
+    // rectangle in the window's own coordinates, which do not include the shadow's padding around this scene: with
+    // the padding added the title area began 18 px down, and a drag on the upper half of the bar resized instead.
+    Item {
         id: titleRect
-        x: root.px; y: root.py; width: root.winW; height: root.titleHeight
+        x: 0; y: root.maxed ? 0 : root.resizeStrip
+        width: root.winW; height: root.titleHeight - y
         Component.onCompleted: decoration.installTitleItem(titleRect)
     }
 

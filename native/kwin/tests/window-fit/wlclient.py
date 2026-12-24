@@ -13,6 +13,8 @@ app options:
   --min WxH       set_min_size
   --fullscreen    ask for fullscreen before the first commit
   --maximized     ask for maximised before the first commit
+  --round N       commit sizes rounded down to a multiple of N, as an app with a size grid does
+  --decorated     ask for the compositor's title bar and frame, as Chromium does
 """
 import array
 import mmap
@@ -134,7 +136,8 @@ def commit(wl, w, h):
     wl.send(wl.surface, 6)
 
 
-def dock(height):
+def dock(size, gap=0, edge="bottom", scope="test-dock"):
+    """A stand-in dock. Like taos-dock it floats `gap` from its edge and reserves its strip plus that gap."""
     wl = setup()
     shell = wl.bind("zwlr_layer_shell_v1", 1)
     state = {"w": 0}
@@ -143,14 +146,15 @@ def dock(height):
         if opcode == 0:
             serial, w, h = struct.unpack("=III", body[:12])
             wl.send(layer, 6, struct.pack("=I", serial))
-            commit(wl, w or 800, height)
-            print("dock mapped %dx%d" % (w, height), flush=True)
+            commit(wl, *((w or 800, size) if edge == "bottom" else (size, h or 800)))
+            print("dock mapped %dx%d" % (w, h), flush=True)
     layer = wl.new(on_configure)
-    # layer 2 = top; anchors bottom(2) | left(4) | right(8)
-    wl.send(shell, 0, struct.pack("=IIII", layer, wl.surface, 0, 2) + string("test-dock"))
-    wl.send(layer, 0, struct.pack("=II", 0, height))
-    wl.send(layer, 1, struct.pack("=I", 14))
-    wl.send(layer, 2, struct.pack("=i", height))
+    # layer 2 = top; anchors top(1) | bottom(2) | left(4) | right(8)
+    wl.send(shell, 0, struct.pack("=IIII", layer, wl.surface, 0, 2) + string(scope))
+    wl.send(layer, 0, struct.pack("=II", *((0, size) if edge == "bottom" else (size, 0))))
+    wl.send(layer, 1, struct.pack("=I", {"bottom": 14, "left": 7}[edge]))
+    wl.send(layer, 2, struct.pack("=i", size + gap))
+    wl.send(layer, 3, struct.pack("=iiii", 0, 0, gap if edge == "bottom" else 0, gap if edge == "left" else 0))
     wl.send(wl.surface, 6)
     while True:
         wl.dispatch()
@@ -159,6 +163,7 @@ def dock(height):
 def app(appid, first, args):
     after = size(args[args.index("--after") + 1]) if "--after" in args else None
     stubborn = "--stubborn" in args
+    grid = int(args[args.index("--round") + 1]) if "--round" in args else 1
     race = size(args[args.index("--maximize-late") + 1]) if "--maximize-late" in args else None
     wl = setup()
 
@@ -185,7 +190,7 @@ def app(appid, first, args):
         cw, ch = st["cfg"]
         w, h = st["want"]
         if not stubborn and cw > 0 and ch > 0:
-            w, h = cw, ch
+            w, h = cw - cw % grid, ch - ch % grid
         if (w, h) != st["committed"]:
             st["committed"] = (w, h)
             st["want"] = (w, h)
@@ -214,6 +219,11 @@ def app(appid, first, args):
     wl.send(xs, 1, struct.pack("=I", top))
     wl.send(top, 3, string(appid))
     wl.send(top, 2, string(appid))
+    if "--decorated" in args:
+        manager = wl.bind("zxdg_decoration_manager_v1", 1)
+        deco = wl.new()
+        wl.send(manager, 1, struct.pack("=II", deco, top))
+        wl.send(deco, 1, struct.pack("=I", 2))   # server side
     if "--min" in args:
         wl.send(top, 8, struct.pack("=ii", *size(args[args.index("--min") + 1])))
     if "--fullscreen" in args:
@@ -228,7 +238,7 @@ def app(appid, first, args):
 if __name__ == "__main__":
     a = sys.argv[1:]
     if a[:1] == ["dock"]:
-        dock(int(a[1]))
+        dock(int(a[1]), *([int(a[2])] + a[3:] if len(a) > 2 else []))
     elif a[:1] == ["app"]:
         app(a[1], size(a[2]), a[3:])
     else:

@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
+#include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QSignalSpy>
@@ -199,6 +200,41 @@ private slots:
         writeText(r.path("config/taos/dock.json"), "not json");
         QTRY_VERIFY_WITH_TIMEOUT(!d->errorText().isEmpty(), 5000);
         QCOMPARE(d->position(), QStringLiteral("bottom"));   // defaults while the file is unreadable
+    }
+
+    // ---- notifications (taos-toasts' notifications.json) ------------------------------------------
+    void notificationsSectionAndSearch() {
+        std::unique_ptr<Catalog> c(Catalog::withBuiltins());
+        QVERIFY(c->hasSection(QStringLiteral("notifications")));
+        auto ids = [&](const QString &q) { QStringList l; for (const QVariant &v : c->search(q)) l << v.toMap()["id"].toString(); return l; };
+        QVERIFY(ids(QStringLiteral("do not disturb")).contains(QStringLiteral("notifications.dnd")));
+        QVERIFY(ids(QStringLiteral("popup")).contains(QStringLiteral("notifications.position")));
+        QVERIFY(ids(QStringLiteral("mute")).contains(QStringLiteral("notifications.apps")));
+    }
+    void notificationsRoundTripAndExternalChange() {
+        Rig r;
+        const QString file = r.path("config/taos/notifications.json");
+        writeText(file, "{\"apps\":{\"slack\":\"Slack\",\"org.example.mail\":\"Mail\"},\"future\":1}");
+        QObject *n = r.ctx->property("notifications").value<QObject *>();
+        QVERIFY2(n, "Settings exposes no notifications object");
+        QMetaObject::invokeMethod(n, "reload");
+        QCOMPARE(n->property("position").toString(), QStringLiteral("top-right"));
+        bool ok = false;
+        QMetaObject::invokeMethod(n, "set", Q_RETURN_ARG(bool, ok), Q_ARG(QString, QStringLiteral("dnd")), Q_ARG(QVariant, true));
+        QVERIFY(ok);
+        QMetaObject::invokeMethod(n, "set", Q_RETURN_ARG(bool, ok), Q_ARG(QString, QStringLiteral("position")), Q_ARG(QVariant, QStringLiteral("bottom-left")));
+        QVERIFY(ok);
+        QMetaObject::invokeMethod(n, "setMuted", Q_RETURN_ARG(bool, ok), Q_ARG(QString, QStringLiteral("slack")), Q_ARG(bool, true));
+        QVERIFY(ok);
+        const QJsonObject o = readJson(file);
+        QCOMPARE(o["dnd"].toBool(), true);
+        QCOMPARE(o["position"].toString(), QStringLiteral("bottom-left"));
+        QCOMPARE(o["muted"].toArray().first().toString(), QStringLiteral("slack"));
+        QCOMPARE(o["future"].toInt(), 1);                                     // not ours: survives
+        QCOMPARE(n->property("apps").toList().size(), 2);
+        writeText(file, "{\"timeout\":15}");                                // `taos-toasts set timeout 15`
+        QTRY_COMPARE_WITH_TIMEOUT(n->property("timeout").toInt(), 15, 5000);
+        QCOMPARE(n->property("dnd").toBool(), false);
     }
 
     // ---- desktop and windows -------------------------------------------------------------------

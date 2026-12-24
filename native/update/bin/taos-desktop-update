@@ -1,0 +1,8 @@
+#!/usr/bin/python3 -I
+# SPDX-License-Identifier: AGPL-3.0-or-later
+import sys
+
+sys.path.insert(0, "/usr/lib/taos/update")
+from taos_update.cli import main  # noqa: E402
+
+sys.exit(main())

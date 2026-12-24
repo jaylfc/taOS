@@ -247,6 +247,7 @@ Item {
             Txt { text: qsTr("Controller address"); font.pixelSize: TaosStyle.smallSize; color: TaosStyle.textSecondary }
             C.TextField {
                 id: urlField
+                TouchTarget {}
                 Layout.fillWidth: true
                 Layout.preferredHeight: 40
                 placeholderText: qsTr("http://192.168.1.10:30000")

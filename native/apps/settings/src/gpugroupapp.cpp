@@ -38,6 +38,11 @@ int memoryLimitMib(const QString &limit)
     return m.captured(2) == u"GiB"_s ? m.captured(1).toInt() * 1024 : m.captured(1).toInt();
 }
 
+int defaultRamMib(const QString &manifestLimit, const QString &groupDefault)
+{
+    return memoryLimitMib(manifestLimit.isEmpty() ? groupDefault : manifestLimit);
+}
+
 Choice parseGroupAppPlacement(const QJsonObject &o, const QHash<QString, QString> &pciByUuid)
 {
     Choice c;
@@ -47,7 +52,8 @@ Choice parseGroupAppPlacement(const QJsonObject &o, const QHash<QString, QString
         c.gpus << (uuid.isEmpty() ? pci : uuid);
     }
     c.anyCard = c.gpus.isEmpty();
-    c.ramLimitMib = memoryLimitMib(o.value(u"memory"_s).toString());
+    const QString memory = o.value(u"memory"_s).toString();
+    c.ramLimitMib = memory == u"none"_s ? kNoLimit : memoryLimitMib(memory);
     return c;
 }
 
@@ -70,7 +76,8 @@ QStringList groupAppArgs(const QString &appId, const Choice &c, bool withCards, 
     }
     if (!missing->isEmpty())
         return {};
-    a << u"--memory"_s << (c.ramLimitMib > 0 ? u"%1MiB"_s.arg(c.ramLimitMib) : u"none"_s) << u"--json"_s;
+    a << u"--memory"_s << (c.ramLimitMib > 0 ? u"%1MiB"_s.arg(c.ramLimitMib)
+                                       : c.ramLimitMib == kNoLimit ? u"none"_s : u"default"_s) << u"--json"_s;
     return a;
 }
 

@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE policyconfig PUBLIC "-//freedesktop//DTD PolicyKit Policy Configuration 1.0//EN"
+ "http://www.freedesktop.org/standards/PolicyKit/1/policyconfig.dtd">
+<policyconfig>
+  <vendor>taOS</vendor>
+  <action id="org.taos.update.install">
+    <description>Install a taOS desktop update</description>
+    <message>taOS wants to install a desktop update</message>
+    <defaults><allow_any>auth_admin</allow_any><allow_inactive>auth_admin</allow_inactive><allow_active>auth_admin</allow_active></defaults>
+    <annotate key="org.freedesktop.policykit.exec.path">/usr/lib/taos/update/taos-desktop-update</annotate>
+    <annotate key="org.freedesktop.policykit.exec.argv1">install</annotate>
+  </action>
+  <action id="org.taos.update.back">
+    <description>Go back to the previous taOS desktop version</description>
+    <message>taOS wants to go back to the previous desktop version</message>
+    <defaults><allow_any>auth_admin</allow_any><allow_inactive>auth_admin</allow_inactive><allow_active>auth_admin</allow_active></defaults>
+    <annotate key="org.freedesktop.policykit.exec.path">/usr/lib/taos/update/taos-desktop-update</annotate>
+    <annotate key="org.freedesktop.policykit.exec.argv1">back</annotate>
+  </action>
+</policyconfig>

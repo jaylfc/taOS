@@ -107,7 +107,10 @@ QVector<DockMenuRow> DockModel::menuFor(int row) const {
             }
             if (!it.windows.isEmpty()) rows << sep();
             const DesktopEntry *e = m_idx && !it.desktopId.isEmpty() ? m_idx->byId(it.desktopId) : nullptr;
-            if (e && e->newWindowAction()) rows << entry(QStringLiteral("new-window"), QStringLiteral("New window"));
+            // Offered when the launcher file has a New Window action, or when the app is running and allows several
+            // windows (kitty, foot): launch() then starts it again from its Exec line, which opens another window.
+            if (e && (e->newWindowAction() || (!it.windows.isEmpty() && it.canNewWindow)))
+                rows << entry(QStringLiteral("new-window"), QStringLiteral("New window"));
             if (it.pinned) rows << entry(QStringLiteral("unpin"), QStringLiteral("Remove from Dock"));
             else rows << entry(QStringLiteral("pin"), QStringLiteral("Keep in Dock"), !it.desktopId.isEmpty());
             if (it.windows.size() > 1) {
