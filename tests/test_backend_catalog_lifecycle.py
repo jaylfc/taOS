@@ -4,7 +4,6 @@ import pytest
 from tinyagentos.scheduler.backend_catalog import (
     BACKEND_CAPABILITIES,
     BackendCatalog,
-    BackendEntry,
 )
 
 

@@ -289,7 +289,7 @@ async def test_unregister_with_local_token_403(local_token_client, client, app):
     """Local token must be rejected for deregister — only admin session is allowed."""
     await app.state.cluster_pairing.init()
     # First pair a worker using the admin client
-    key = await pair_worker(client, app, "local-token-worker", "http://10.0.0.2:9000")
+    await pair_worker(client, app, "local-token-worker", "http://10.0.0.2:9000")
     # Now try to deregister with local token only (no admin session)
     resp = await local_token_client.delete(
         "/api/cluster/workers/local-token-worker",
@@ -785,8 +785,6 @@ async def test_update_all_workers_happy_path(client, app, monkeypatch):
     import asyncio as _asyncio
     await _register_workers(app, "w1", "w2")
 
-    from tinyagentos.routes.cluster import _do_single_worker_update as _original_do
-
     call_order: list[str] = []
 
     async def _mock_do(cluster, worker):
@@ -1169,8 +1167,6 @@ async def test_generation_echo_and_layer2_protection(client, app):
     is rejected by the layer-2 guard.
     """
     import json as _json
-
-    from tinyagentos.cluster.worker_protocol import WorkerInfo
 
     # Initialise the worker registry store so persistence + generation
     # counter are available (taOS #640).

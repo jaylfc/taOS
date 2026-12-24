@@ -1,12 +1,10 @@
 """Tests for tinyagentos.worker.agent -- WorkerAgent logic."""
 from __future__ import annotations
-import asyncio
 import secrets
 import time
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
-import pytest_asyncio
 
 from tinyagentos.worker.agent import WorkerAgent, _NEEDS_REPAIR, _REPAIR_INTERVAL
 from tinyagentos.worker.pairing import save_signing_key
@@ -66,8 +64,8 @@ class TestDetectCapabilities:
         assert "image-generation" in caps
         assert "llm-chat" not in caps
 
-    def test_sd_cpp_backend(self):
-        """An sd-cpp backend advertises image-generation only."""
+    def test_sd_cpp_backend_excludes_embedding(self):
+        """An sd-cpp backend does not advertise embedding."""
         agent = WorkerAgent("http://localhost:6969")
         backends = [{"type": "sd-cpp", "url": "http://localhost:7864"}]
         with patch("shutil.which", return_value=None):
@@ -711,7 +709,6 @@ class TestRunLoopRepairState:
 
     async def test_transient_0_does_not_drop_registered_state(self, tmp_path):
         """Status 0 (network error) must not drop _registered -- unchanged behaviour."""
-        import logging
         save_signing_key(tmp_path, secrets.token_bytes(32))
         agent = WorkerAgent("http://controller:6969", name="gpu-box", state_dir=tmp_path)
         agent._registered = True
@@ -923,8 +920,6 @@ class TestDetectBackends:
         agent = WorkerAgent("http://localhost:6969")
         mock_response = MagicMock()
         mock_response.status_code = 200
-
-        portless_candidates = [("ollama", "http://ollama")]
 
         with patch("tinyagentos.worker.agent.httpx.AsyncClient") as mock_client_cls:
             mock_client = AsyncMock()
