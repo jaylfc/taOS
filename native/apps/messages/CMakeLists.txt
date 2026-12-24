@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 find_package(Qt6 6.8 REQUIRED COMPONENTS Qml Quick QuickControls2 Gui)
 
-set(MESSAGES_QML Main.qml ChannelList.qml Conversation.qml MessageRow.qml Composer.qml Switcher.qml MIcon.qml MEmpty.qml)
+set(MESSAGES_QML Main.qml ChannelList.qml Conversation.qml MessageRow.qml MessageParts.qml Composer.qml Switcher.qml MIcon.qml MEmpty.qml)
 set(MESSAGES_CPP chatlogic.cpp chatlogic.h chatmodels.cpp chatmodels.h chatengine.cpp chatengine.h
     chathistory.cpp chatpeople.cpp messagemerge.cpp)
 
@@ -17,7 +17,7 @@ taos_add_native_app(
   COMMENT "Chat with your agents and channels"
   CATEGORIES Network InstantMessaging
   QML_MAIN Main.qml
-  QML_FILES ChannelList.qml Conversation.qml MessageRow.qml Composer.qml Switcher.qml MIcon.qml MEmpty.qml
+  QML_FILES ChannelList.qml Conversation.qml MessageRow.qml MessageParts.qml Composer.qml Switcher.qml MIcon.qml MEmpty.qml
   LIBS Qt6::Quick Qt6::QuickControls2)
 taos_apps_use_common(taos-messages)
 target_link_libraries(taos-messages PRIVATE taos_messages_engine)
