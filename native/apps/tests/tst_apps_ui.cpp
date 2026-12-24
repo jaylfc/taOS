@@ -10,10 +10,11 @@
 using namespace Qt::StringLiterals;
 
 namespace {
-QQuickItem *byObjectName(QQuickWindow *w, const QString &name)
+QQuickItem *byObjectName(QQuickItem *root, const QString &name)
 {
-    return findItem(w->contentItem(), [&](QQuickItem *i) { return i->objectName() == name; });
+    return findItem(root, [&](QQuickItem *i) { return i->objectName() == name; });
 }
+QQuickItem *byObjectName(QQuickWindow *w, const QString &name) { return byObjectName(w->contentItem(), name); }
 QQuickItem *buttonNamed(QQuickItem *root, const QString &accessibleName)
 {
     return findItem(root, [&](QQuickItem *i) { return i->property("accessibleName").toString() == accessibleName && i->metaObject()->indexOfSignal("clicked()") >= 0; });

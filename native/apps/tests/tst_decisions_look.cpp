@@ -2,6 +2,7 @@
 #include "apphost.h"
 
 #include <QQmlComponent>
+#include <QQmlProperty>
 #include <QQuickItem>
 #include <QQuickWindow>
 #include <QRegularExpression>
@@ -244,7 +245,7 @@ private Q_SLOTS:
         QVERIFY(waitFor([&] { return (ad = cardOfType(m_win, u"approve_deny"_s)) != nullptr; }));
         QVERIFY(ad->property("gate").isValid());
         // the gate detail block renders; look for "What approving grants" accessible name
-        QQuickItem *gate = findItem(ad, [](QQuickItem *i) { return i->property("accessibleName").toString() == u"What approving grants"_s; });
+        QQuickItem *gate = findItem(ad, [](QQuickItem *i) { return qmlContext(i) && QQmlProperty(i, u"Accessible.name"_s, qmlContext(i)).read().toString() == u"What approving grants"_s; });
         QVERIFY(gate);
         QVERIFY(gate->isVisible());
     }
@@ -278,6 +279,40 @@ private Q_SLOTS:
         QTest::keyClick(m_win, Qt::Key_Return);
         QVERIFY(waitFor([&] { return m_fake->callsTo(u"/api/decisions/d-3/answer"_s).size() >= 1; }));
         QCOMPARE(lastCallBody(*m_fake, u"/api/decisions/d-3/answer"_s).value(u"value"_s).toString(), u"approve"_s);
+    }
+
+    // after an answer the focus goes to the next card by itself: it must not land on Approve
+    void the_focus_never_lands_on_approve_by_itself()
+    {
+        openApp(u"decisions"_s);
+        QQuickItem *ad = nullptr;
+        QVERIFY(waitFor([&] { return (ad = cardOfType(m_win, u"approve_deny"_s)) != nullptr; }));
+        QVERIFY(QMetaObject::invokeMethod(ad, "focusFirst"));
+        QQuickItem *add = byObjectName(ad, u"addNote"_s);
+        QVERIFY(add);
+        QVERIFY(add->hasActiveFocus());
+        QTest::keyClick(m_win, Qt::Key_Return);
+        QTest::qWait(300);
+        QVERIFY(m_fake->callsTo(u"/api/decisions/d-3/answer"_s).isEmpty());
+        QVERIFY(byObjectName(ad, u"noteField"_s)->hasActiveFocus());   // it opened the note, and the cursor is in it
+    }
+
+    void recommended_stands_beside_the_label()
+    {
+        openApp(u"decisions"_s);
+        QQuickItem *row = nullptr;
+        QVERIFY(waitFor([&] { return (row = findItem(m_win->contentItem(), [](QQuickItem *i) {
+            return i->property("recommended").toBool() && i->property("rationale").isValid() && i->isVisible(); })) != nullptr; }));
+        QTest::qWait(200);
+        const auto text = [row](const QString &t) { return findItem(row, [&](QQuickItem *i) { return i->property("text").toString() == t; }); };
+        QQuickItem *label = text(row->property("label").toString());
+        QQuickItem *rec = text(u"Recommended"_s);
+        QVERIFY(label && rec);
+        // and the row can be seen as a row: not in the colour of the card it lies on
+        QQuickItem *card = cardOfType(m_win, u"single_select"_s);
+        QVERIFY(card && row->property("color").value<QColor>() != card->property("color").value<QColor>());
+        const qreal gap = rec->mapToItem(row, 0, 0).x() - (label->mapToItem(row, 0, 0).x() + label->property("contentWidth").toReal());
+        QVERIFY2(gap >= 0 && gap <= 12, qPrintable(QString::number(gap)));
     }
 
     void later_sends_nothing()
@@ -317,13 +352,14 @@ DecisionCard {
     {
         m_fake->reseed();
         const QString longQ = QString(200, QLatin1Char('Q'));
-        m_fake->config({{u"seed"_s, true}, {u"requests"_s, false},
-                        {u"mutate_decision"_s, QJsonObject{{u"id"_s, u"d-1"_s}, {u"question"_s, longQ}}}});
+        m_fake->config({{u"seed"_s, true}, {u"requests"_s, false}});
+        m_fake->config({{u"mutate_decision"_s, QJsonObject{{u"id"_s, u"d-1"_s}, {u"question"_s, longQ}}}});
         m_win = m_host->load(u"qrc:/my.taos.decisions/Main.qml"_s);
         QVERIFY(m_win);
         QQuickItem *card = nullptr;
         QVERIFY(waitFor([&] { return (card = cardOfType(m_win, u"single_select"_s)) != nullptr; }));
-        card->setWidth(390 - 28); // card width inside 390px window margins
+        m_win->resize(390, 844);
+        QVERIFY(waitFor([&] { return card->width() < 390; }));
         QTest::qWait(200);
         QQuickItem *qItem = findItem(card, [&](QQuickItem *i) {
             return i->property("text").toString() == longQ;

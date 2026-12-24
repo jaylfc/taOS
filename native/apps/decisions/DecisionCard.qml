@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 import QtQuick
+import QtQuick.Controls.Basic as C
 import QtQuick.Layouts
 import Taos 1.0
 import Taos.Apps 1.0
@@ -46,8 +47,7 @@ GlassPanel {
     function focusFirst() {
         if (optionRepeater.count > 0 && optionRepeater.itemAt(0)) optionRepeater.itemAt(0).forceActiveFocus(Qt.TabFocusReason)
         else if (type === "free_text") freeArea.forceFocus()
-        else if (approveButton.visible) approveButton.forceActiveFocus(Qt.TabFocusReason)
-        else noteField.forceActiveFocus(Qt.TabFocusReason)
+        else addNoteBtn.forceActiveFocus(Qt.TabFocusReason)   // never Approve: a second Return would grant it unread
     }
 
     function togglePicked(v) {
@@ -156,7 +156,6 @@ GlassPanel {
             TaosText {
                 visible: !!root.model.context
                 Layout.fillWidth: true
-                Layout.topMargin: 6
                 text: root.model.context || ""
                 wrapMode: Text.Wrap
                 color: Look.textSecondary
@@ -166,6 +165,7 @@ GlassPanel {
             Rectangle {
                 visible: root.gate !== null
                 Layout.fillWidth: true
+                Layout.topMargin: 6
                 implicitHeight: gateCol.implicitHeight + 20
                 radius: 10
                 color: Look.tint(Look.warning, 0.07)
@@ -290,50 +290,40 @@ GlassPanel {
         ColumnLayout {
             Layout.fillWidth: true
             spacing: 8
-            Rectangle {
+            C.AbstractButton {
                 id: addNoteBtn
                 objectName: "addNote"
-                Layout.preferredHeight: Look.phoneRoom(Window.width) ? 44 : 32
-                Layout.preferredWidth: addNoteRow.implicitWidth + 4
-                color: "transparent"
-                activeFocusOnTab: true
+                Layout.preferredHeight: Look.phoneRoom(Window.width) ? Look.minHit : 32
+                leftPadding: 8
+                rightPadding: 8
+                hoverEnabled: true
+                focusPolicy: Qt.StrongFocus
                 Accessible.role: Accessible.Button
                 Accessible.name: qsTr("Add a note")
-                function toggleNote() {
-                    root.noteOpen = !root.noteOpen
-                    if (root.noteOpen)
-                        noteField.forceActiveFocus(Qt.ShortcutFocusReason)
-                }
-                Keys.onReturnPressed: toggleNote()
-                Keys.onSpacePressed: toggleNote()
+                Accessible.onPressAction: clicked()
+                Keys.onReturnPressed: clicked()
+                Keys.onEnterPressed: clicked()
                 onClicked: {
                     root.noteOpen = !root.noteOpen
-                    if (root.noteOpen)
-                        noteField.forceActiveFocus(Qt.MouseFocusReason)
+                    if (root.noteOpen) noteField.forceActiveFocus(Qt.TabFocusReason)
                 }
-                RowLayout {
-                    id: addNoteRow
-                    anchors.left: parent.left
-                    anchors.verticalCenter: parent.verticalCenter
+                background: Rectangle {
+                    radius: height / 2
+                    color: addNoteBtn.down ? Look.pressed : addNoteBtn.hovered ? Look.hover : "transparent"
+                    border.width: addNoteBtn.visualFocus ? 2 : 0
+                    border.color: Look.focusRing
+                }
+                contentItem: RowLayout {
                     spacing: 6
                     Glyph { name: "plus"; size: 13; color: Look.accent }
                     TaosText {
                         text: qsTr("Add a note")
-                        font.pixelSize: Look.line
+                        font.pixelSize: Look.body
                         font.weight: Font.DemiBold
                         color: Look.accent
                     }
                 }
-                MouseArea {
-                    anchors.fill: parent
-                    cursorShape: Qt.PointingHandCursor
-                    onClicked: addNoteBtn.clicked()
-                }
-                Rectangle {
-                    anchors.fill: parent; anchors.margins: -2; radius: 6
-                    color: "transparent"; border.width: 2; border.color: Look.focusRing
-                    visible: addNoteBtn.activeFocus
-                }
+                HoverHandler { cursorShape: Qt.PointingHandCursor }
             }
             RowLayout {
                 visible: root.noteOpen

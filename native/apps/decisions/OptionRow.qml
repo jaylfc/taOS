@@ -16,7 +16,7 @@ Rectangle {
 
     implicitHeight: content.implicitHeight + 28
     radius: 20
-    color: selected ? Look.selection : Look.card
+    color: selected ? Look.selection : hover.hovered && !busy ? Qt.tint(Look.control, Look.hover) : Look.control   // Look.card is the ground it lies on
     border.width: root.activeFocus ? 2 : 0
     border.color: root.activeFocus ? Look.focusRing : "transparent"
     opacity: busy ? 0.6 : 1
@@ -64,6 +64,7 @@ Rectangle {
                     font.weight: Font.DemiBold
                     wrapMode: Text.Wrap
                     Layout.fillWidth: true
+                    Layout.maximumWidth: Math.ceil(implicitWidth)   // so "Recommended" stands beside it
                 }
                 TaosText {
                     visible: root.recommended
@@ -72,6 +73,7 @@ Rectangle {
                     font.weight: Font.DemiBold
                     color: Look.accent
                 }
+                Item { Layout.fillWidth: true }
             }
             TaosText {
                 visible: root.rationale !== ""

@@ -53,7 +53,7 @@ controller would not also hold, apart from unsent text and a short optimistic ov
 | Access requests section (chip, framework, claim, quoted reason, scope chips, consent) | done | `GET /api/agents/auth-requests?status=pending` |
 | Scope requests section (chip, project, name and id, reason, one checkbox per scope, required deny reason, effective binding) | done | `GET /api/agents/scope-requests?status=pending`; legend "Scopes to grant", labels "Grant {scope}" |
 | 409 on approve: refetch, the card disappears | done | any failed consent call refetches the list |
-| Decision card: agent badge, Blocking badge, project chip, relative time (mixed formats), question, gate details, context, notes, type label | done | `GateGrantDetails` ported |
+| Decision card: agent badge, Blocking badge, relative time (mixed formats), question, gate details, context, notes | done | `GateGrantDetails` ported; the new look shows the agent's name and picture, large question and choices, one note field opened by "Add a note", and Deny and Approve as a cross and a tick; the project id and the type label are no longer shown |
 | single_select, multi_select, approve_deny, free_text | done | Other row with a textarea (20000), answer note (500), submit rules as the web app |
 | Recommended tag and rationale | done | |
 | Answer POST with `error ?? detail` text | done | the controller's `{"error"}` sentence is shown verbatim; `source:"native"` is sent and `answered_by` is left empty, but the controller records `in_app` for every session answer (`decisions.py:691-700`), so the native source is not visible afterwards |

@@ -219,7 +219,7 @@ private Q_SLOTS:
                     qreal content = 0;
                     for (QQuickItem *c : o->childItems())
                         content = qMax(content, c->implicitHeight());
-                    same(o->property("label").toString() + u" option height"_s, o->height(), content + 18);
+                    same(o->property("label").toString() + u" option height"_s, o->height(), content + 28);   // the new look: 14 px above and below
                 }
             }
         }

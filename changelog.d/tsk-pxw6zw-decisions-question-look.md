@@ -1,1 +1,1 @@
-- Decisions: redesign the question card (new look, single note field, keyboard approve/deny).
+- Decisions (native desktop): a question now shows who asks and when, the question itself in large type, and the choices as full rows with the recommended one named beside it. One note field, opened with "Add a note", goes along with the answer or is sent by itself. "Send answer" is always in its place and switches on when there is something to send; approve and deny are a tick and a cross. After an answer the keyboard focus no longer lands on Approve of the next question.
