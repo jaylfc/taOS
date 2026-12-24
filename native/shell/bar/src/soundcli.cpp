@@ -126,7 +126,7 @@ int main(int argc, char **argv) {
         if (settings.text("alert", QString()) == a.at(0)) settings.unset("alert");
         return 0;
     }
-    if (cmd == QLatin1String("play") && a.size() == 1) {
+	if (cmd == QLatin1String("play") && a.size() == 1) {
         PulseBackend pulse(qEnvironmentVariable("TAOS_BAR_PULSE_SERVER"));
         QEventLoop wait;
         QTimer giveUp;
@@ -136,6 +136,12 @@ int main(int argc, char **argv) {
         if (!pulse.state().connected) { giveUp.start(3000); wait.exec(); }
         if (!pulse.state().defaultSinkDevice()) return fail(QStringLiteral("no sound output to play on"));
         SoundEngine engine(&pulse, &settings, &catalog);
+        // Set probes so the engine respects DND and lock screen rules,
+        // the same way the bar does when running.
+        engine.setProbes(
+            [&settings] { return settings.respectDnd(); },
+            [] { return false; }
+        );
         if (a.at(0).startsWith(QLatin1String("event:"))) {
             const QString why = engine.playEvent(a.at(0).mid(6));
             if (why == QLatin1String("unknown event")) return fail(QStringLiteral("unknown event \"%1\"").arg(a.at(0).mid(6)));

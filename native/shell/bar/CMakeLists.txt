@@ -76,7 +76,7 @@ qt_add_resources(taos-bar bar_resources
         qml/MuteButton.qml
         qml/Osd.qml
         qml/VolumeWheel.qml)
-target_link_libraries(taos-bar PRIVATE taosbar_core taospairing taosplugins_core Qt6::Quick Qt6::Qml LayerShellQt::Interface)
+target_link_libraries(taos-bar PRIVATE taosbar_core taospairing taosplugins_core Qt6::Quick Qt6::Qml LayerShellQt::Interface taos_common)
 install(TARGETS taos-bar RUNTIME DESTINATION bin)
 
 # taos-sound: the command line (and the agent's way) to the sound theme, alert sound, volume feedback and imports.

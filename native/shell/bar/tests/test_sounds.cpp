@@ -313,6 +313,44 @@ private slots:
         locked = false; dnd = false;
         QCOMPARE(eng.blockedReason("notification"), QString());
     }
+    void dndAndLockedRulesWithProbes() {
+        Env e; SoundSettings s(e.cfg); SoundCatalog c = e.catalog();
+        FakeAudioBackend b; basic(b);
+        SoundEngine eng(&b, &s, &c);
+        // Initially DND on and locked: notification should be silent
+        bool dnd = true, locked = true;
+        eng.setProbes([&] { return dnd; }, [&] { return locked; });
+        QCOMPARE(eng.blockedReason("notification"), QString("lock screen"));
+        // Switch DND off while keeping locked: notification should play
+        dnd = false;
+        QCOMPARE(eng.blockedReason("notification"), QString());
+        // Switch locked off while keeping DND off: notification should play
+        locked = false;
+        QCOMPARE(eng.blockedReason("notification"), QString());
+        // Enable allowOnLock, keep locked on: notification should play (DND still on)
+        eng.setAllowOnLock(true);
+        QCOMPARE(eng.blockedReason("notification"), QString("do not disturb"));
+        // Disable DND, keep locked off: notification should play
+        dnd = false;
+        QCOMPARE(eng.blockedReason("notification"), QString());
+    }
+
+    void dndSwitchingWhileEngineRuns() {
+        Env e; SoundSettings s(e.cfg); SoundCatalog c = e.catalog();
+        FakeAudioBackend b; basic(b);
+        SoundEngine eng(&b, &s, &c);
+        b.st.streams << AudioStream{101, 1, "Call", "phone", 77, false};
+        // Start with DND on: notification silent
+        bool dnd = true, locked = false;
+        eng.setProbes([&] { return dnd; }, [&] { return locked; });
+        QCOMPARE(eng.blockedReason("notification"), QString("do not disturb"));
+        // Switch DND off while running: notification should become audible
+        dnd = false;
+        QCOMPARE(eng.blockedReason("notification"), QString());
+        // Switch DND back on while running: notification should be silent again
+        dnd = true;
+        QCOMPARE(eng.blockedReason("notification"), QString("do not disturb"));
+    }
     void everyEventCanBeOffAndFeedbackHasItsOwnSwitch() {
         Env e; SoundSettings s(e.cfg); SoundCatalog c = e.catalog();
         FakeAudioBackend b; basic(b);

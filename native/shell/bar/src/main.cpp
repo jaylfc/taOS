@@ -30,7 +30,7 @@
 #include "pluginfaces.h"
 #include "dialoghost.h"
 #include "focuskey.h"
-#include "lockwatch.h"
+#include "../common/lockwatch.h"
 #include "pairingcontroller.h"
 #include "launcher.h"
 #include "menuhost.h"
@@ -39,6 +39,7 @@
 #include "theme.h"
 #include "thememanager.h"
 #include "workspaces.h"
+#include "toastsettings.h"
 
 static int g_sigPipe[2] = {-1, -1};
 static void onSignal(int) {
@@ -137,7 +138,9 @@ int main(int argc, char **argv) {
         for (const auto &r : themes.catalog().refused())
             fprintf(stderr, "taos-bar: theme '%s' refused: %s\n", qPrintable(r.id), qPrintable(r.message));
     }
-
+    ToastSettings toastSettings;
+    Taos::Pairing::LockWatch lockWatch(QDBusConnection::sessionBus);
+    lockWatch.start();
     Clock clock;
     clock.setShowSeconds(p.isSet(optSeconds));
     clock.setUse24Hour(!p.isSet(opt12h));
@@ -156,6 +159,12 @@ int main(int argc, char **argv) {
     SoundCatalog soundCatalog;
     SoundEngine sounds(&pulse, &soundSettings, &soundCatalog);
     QObject::connect(&audio, &Audio::personChangedVolume, &sounds, &SoundEngine::volumeChangedByPerson);
+    // Set probes before ipc.listen(): key presses must not wait for D-Bus;
+    // the probes only read values already in memory.
+    sounds.setProbes(
+        [&toastSettings] { return toastSettings.dnd(); },
+        [&lockWatch] { return lockWatch.locked(); }
+    );
     BarIpc ipc(&audio);
     ipc.setSounds(&sounds);
     if (!ipc.listen()) fprintf(stderr, "taos-bar: cannot listen on %s: volume keys will not work\n", qPrintable(ipc.path()));
@@ -248,7 +257,6 @@ int main(int argc, char **argv) {
     Taos::Pairing::PairingController::Options pairOpts;
     pairOpts.runtimeDir = qEnvironmentVariable("XDG_RUNTIME_DIR");
     Taos::Pairing::PairingController pairing(pairOpts);
-    Taos::Pairing::LockWatch lockWatch(QDBusConnection::sessionBus());
     Taos::Pairing::registerQmlTypes();
     Taos::Pairing::DialogHost pairDialog(&pairing, mgr.engine(), [](QQuickView *v, QScreen *s) {
         auto *w = LayerShellQt::Window::get(v);
@@ -287,7 +295,6 @@ int main(int argc, char **argv) {
     // The phone profile switches it off: nothing is asked, shown or bound.
     if (qEnvironmentVariable("TAOS_DEVICE_PAIRING") != QLatin1String("off")) {
         focusKey.start();
-        lockWatch.start();
         pairing.start();
     }
     // Screenshots and demos: TAOS_BAR_OPEN_MENU=network|audio opens that menu once the bar is up (no pointer needed).
