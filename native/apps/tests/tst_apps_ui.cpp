@@ -90,6 +90,24 @@ class TstAppsUi : public QObject
         QVERIFY(m_win);
     }
 
+    void choose(const QString &key)
+    {
+        m_win->setProperty("selectedKey", key);
+        QVERIFY(waitFor([&] {
+            QQuickItem *card = findItem(m_win->contentItem(), [&](QQuickItem *i) {
+                return i->objectName() == u"decision-"_s + key.mid(key.indexOf(u":"_s) + 1)
+                    && i->isVisible() && i->width() > 0;
+            });
+            if (card) return true;
+            QQuickItem *req = findItem(m_win->contentItem(), [&](QQuickItem *i) {
+                return i->property("requestId").toString() == key.mid(key.indexOf(u":"_s) + 1)
+                    && i->isVisible() && i->width() > 0 && i->property("kind").isValid();
+            });
+            return req != nullptr;
+        }));
+        QTest::qWait(100);
+    }
+
 private Q_SLOTS:
     void initTestCase()
     {
@@ -442,10 +460,11 @@ private Q_SLOTS:
     void decisions_single_select_answer_sends_value_and_source()
     {
         openApp(u"decisions"_s);
+        choose(u"decision:d-1"_s);
         QQuickItem *card = nullptr;
         QVERIFY(waitFor([&] { return (card = findItem(m_win->contentItem(), [](QQuickItem *i) {
             return i->property("selectedSingle").isValid() && i->property("model").isValid() && i->property("errorText").isValid()
-                && i->property("type").toString() == u"single_select"_s; })) != nullptr; }));
+                && i->property("type").toString() == u"single_select"_s && i->isVisible(); })) != nullptr; }));
         card->setProperty("selectedSingle", u"pg"_s);
         QQuickItem *submit = nullptr;
         QVERIFY(waitFor([&] { return (submit = buttonWithText(card, u"Send answer"_s)) != nullptr; }));
@@ -460,9 +479,10 @@ private Q_SLOTS:
     void decisions_other_answer_sends_an_empty_value_with_other_value()
     {
         openApp(u"decisions"_s);
+        choose(u"decision:d-1"_s);
         QQuickItem *card = nullptr;
         QVERIFY(waitFor([&] { return (card = findItem(m_win->contentItem(), [](QQuickItem *i) {
-            return i->property("selectedSingle").isValid() && i->property("type").toString() == u"single_select"_s; })) != nullptr; }));
+            return i->property("selectedSingle").isValid() && i->property("type").toString() == u"single_select"_s && i->isVisible(); })) != nullptr; }));
         card->setProperty("selectedSingle", u"__other__"_s);
         QQuickItem *area = findItem(card, [](QQuickItem *i) { return i->property("accessibleName").toString() == u"Other answer"_s; });
         QVERIFY(area);
@@ -489,9 +509,10 @@ private Q_SLOTS:
         auto cardOfType = [&](const QString &type) -> QQuickItem * {
             QQuickItem *c = nullptr;
             waitFor([&] { return (c = findItem(m_win->contentItem(), [&](QQuickItem *i) {
-                return i->property("errorText").isValid() && i->property("noteBusy").isValid() && i->property("type").toString() == type; })) != nullptr; });
+                return i->property("errorText").isValid() && i->property("noteBusy").isValid() && i->property("type").toString() == type && i->isVisible(); })) != nullptr; });
             return c;
         };
+        choose(u"decision:d-2"_s);
         QQuickItem *multi = cardOfType(u"multi_select"_s);
         QVERIFY(multi);
         multi->setProperty("picked", QVariantList{u"eu"_s, u"us"_s});
@@ -500,6 +521,7 @@ private Q_SLOTS:
         QCOMPARE(lastCallBody(*m_fake, u"/api/decisions/d-2/answer"_s),
                  (QJsonObject{{u"value"_s, QJsonArray{u"eu"_s, u"us"_s}}, {u"source"_s, u"native"_s}}));
 
+        choose(u"decision:d-3"_s);
         QQuickItem *ad = cardOfType(u"approve_deny"_s);
         QVERIFY(ad);
         QVERIFY(ad->property("gate").isValid());
@@ -509,6 +531,7 @@ private Q_SLOTS:
         QVERIFY(waitFor([&] { return !m_fake->callsTo(u"/api/decisions/d-3/answer"_s).isEmpty(); }));
         QCOMPARE(lastCallBody(*m_fake, u"/api/decisions/d-3/answer"_s), (QJsonObject{{u"value"_s, u"approve"_s}, {u"source"_s, u"native"_s}}));
 
+        choose(u"decision:d-4"_s);
         QQuickItem *ft = cardOfType(u"free_text"_s);
         QVERIFY(ft);
         QQuickItem *area = findItem(ft, [](QQuickItem *i) { return i->property("accessibleName").toString() == u"Answer"_s; });
@@ -525,9 +548,10 @@ private Q_SLOTS:
     void decisions_server_error_text_is_shown_verbatim()
     {
         openApp(u"decisions"_s);
+        choose(u"decision:d-1"_s);
         QPointer<QQuickItem> card;
         QVERIFY(waitFor([&] { return (card = findItem(m_win->contentItem(), [](QQuickItem *i) {
-            return i->property("selectedSingle").isValid() && i->property("type").toString() == u"single_select"_s; })) != nullptr; }));
+            return i->property("selectedSingle").isValid() && i->property("type").toString() == u"single_select"_s && i->isVisible(); })) != nullptr; }));
         // someone else answers first and no event reaches us: this card is stale
         m_fake->config({{u"mutate_decision"_s, QJsonObject{{u"id"_s, u"d-1"_s}, {u"status"_s, u"answered"_s}}}});
         PropRecorder rec;
@@ -547,9 +571,10 @@ private Q_SLOTS:
     void decisions_note_goes_to_the_note_route()
     {
         openApp(u"decisions"_s);
+        choose(u"decision:d-4"_s);
         QQuickItem *card = nullptr;
         QVERIFY(waitFor([&] { return (card = findItem(m_win->contentItem(), [](QQuickItem *i) {
-            return i->property("noteBusy").isValid() && i->property("type").toString() == u"free_text"_s; })) != nullptr; }));
+            return i->property("noteBusy").isValid() && i->property("type").toString() == u"free_text"_s && i->isVisible(); })) != nullptr; }));
         QQuickItem *addNote = byObjectName(card, u"addNote"_s);
         QVERIFY(addNote);
         click(addNote);
@@ -564,14 +589,12 @@ private Q_SLOTS:
     void decisions_archive_and_lazy_history()
     {
         openApp(u"decisions"_s);
-        QVERIFY(waitFor([&] { return byObjectName(m_win, u"tabBar"_s) != nullptr; }));
-        QQuickItem *tabs = byObjectName(m_win, u"tabBar"_s);
-        QVERIFY(tabs);
-        QQuickItem *archiveTab = byObjectName(m_win, u"tabArchive"_s);
-        QVERIFY(archiveTab);
-        QTest::mouseClick(m_win, Qt::LeftButton, {}, archiveTab->mapToScene(QPointF(archiveTab->width() / 2, archiveTab->height() / 2)).toPoint());
+        QQuickItem *side = byObjectName(m_win, u"sideAction"_s);
+        QVERIFY(waitFor([&] { side = byObjectName(m_win, u"sideAction"_s); return side != nullptr && side->isVisible(); }));
+        click(side);
         QObject *aq = m_win->findChild<QObject *>(u"answeredQuery"_s);
         QVERIFY(waitFor([&] { return rows(aq) == 1; }));
+        QVERIFY(waitFor([&] { return byObjectName(m_win, u"earlierSegmented"_s) != nullptr; }));
         QQuickItem *card = nullptr;
         QVERIFY(waitFor([&] { return (card = findItem(m_win->contentItem(), [](QQuickItem *i) {
             return i->property("historyOpen").isValid() && i->property("chain").isValid(); })) != nullptr; }));
@@ -589,8 +612,9 @@ private Q_SLOTS:
     void decisions_access_request_card_narrow_and_deny_reason()
     {
         openApp(u"decisions"_s);
+        choose(u"scope:sreq-1"_s);
         QQuickItem *c = nullptr;
-        QVERIFY(waitFor([&] { return (c = consentFor(m_win->contentItem(), u"sreq-1"_s)) != nullptr; }));
+        QVERIFY(waitFor([&] { return (c = consentFor(m_win->contentItem(), u"sreq-1"_s)) != nullptr && c->isVisible(); }));
         QVERIFY(c->property("selectable").toBool());
         QVERIFY(c->property("denyReasonRequired").toBool());
         QVERIFY(waitFor([&] { return !c->property("projectScopes").isNull() && c->property("projectScopes").isValid(); }));
@@ -617,8 +641,9 @@ private Q_SLOTS:
     void decisions_access_request_with_cluster_read_needs_no_project()
     {
         openApp(u"decisions"_s);
+        choose(u"access:req-2"_s);
         QQuickItem *c = nullptr;
-        QVERIFY(waitFor([&] { return (c = consentFor(m_win->contentItem(), u"req-2"_s)) != nullptr; }));
+        QVERIFY(waitFor([&] { return (c = consentFor(m_win->contentItem(), u"req-2"_s)) != nullptr && c->isVisible(); }));
         QQuickItem *allow = nullptr;
         QVERIFY(waitFor([&] { return (allow = buttonNamed(c, u"Allow cluster_read"_s)) != nullptr && allow->isEnabled(); }));
         click(allow);

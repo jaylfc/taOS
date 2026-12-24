@@ -3,6 +3,8 @@
 #include <QQmlContext>
 #include <QPointingDevice>
 #include <QQmlProperty>
+#include <QHash>
+#include <QAbstractItemModel>
 #include <cmath>
 #include <QScopeGuard>
 #include <QRegularExpression>
@@ -83,6 +85,7 @@ private Q_SLOTS:
         QTest::newRow("questions") << 0 << false;
         QTest::newRow("archive") << 1 << true;
         QTest::newRow("withdrawn") << 2 << true;
+        QTest::newRow("one question") << 0 << false;
     }
     void decisions()
     {
@@ -92,9 +95,15 @@ private Q_SLOTS:
             m_fake->config({{u"seed"_s, true}, {u"requests"_s, false}});
         open(u"decisions"_s);
         QVERIFY(waitFor([&] { return m_win->property("pendingLoaded").toBool() && m_win->property("pendingCount").toInt() > 0; }));
-        m_win->setProperty("tab", tab);
+        const QString tag = QString::fromLatin1(QTest::currentDataTag());
+        if (tag == u"one question"_s) {
+            m_win->setProperty("selectedKey", u"decision:d-1"_s);
+        } else {
+            m_win->setProperty("tab", tab);
+            if (tab == 0) m_win->setProperty("selectedKey", u""_s);
+        }
         QTest::qWait(400);
-        TOUCH_PAGE(m_win, "decisions", QString::fromLatin1(QTest::currentDataTag()));
+        TOUCH_PAGE(m_win, "decisions", tag);
     }
 
     // the question cards answered as far as Send answer, which is off until then: the note field stands above it
@@ -169,7 +178,7 @@ private Q_SLOTS:
         if (app == u"notifications"_s)
             m_win->resize(480, m_win->height());
         else
-            QCOMPARE(m_win->width(), app == u"decisions"_s ? 640 : 480);
+            QCOMPARE(m_win->width(), app == u"decisions"_s ? 1240 : 480);
         const auto all = [this](const std::function<bool(QQuickItem *)> &which) { return findItems(m_win->contentItem(), which); };
         const auto margin = [](QQuickItem *i) { return QQmlProperty::read(i, u"Layout.bottomMargin"_s, qmlContext(i)).toReal(); };
         const auto lead = [](QQuickItem *i) { return i->property("text").toString() == u"Make project lead"_s && i->isVisible(); };
@@ -201,21 +210,47 @@ private Q_SLOTS:
         } else {
             QVERIFY(waitFor([&] { return m_win->property("pendingLoaded").toBool() && m_win->property("pendingCount").toInt() > 0; }));
             QTest::qWait(400);
-            QQuickItem *bar = itemNamed(m_win->contentItem(), u"tabBar"_s);
-            QVERIFY(bar);
-            same(u"tab bar height"_s, bar->height(), 32);
-            same(u"tab bar inset"_s, bar->property("topInset").toReal(), 0);
-            for (const QString &name : {u"tabPending"_s, u"tabArchive"_s, u"tabWithdrawn"_s}) {
-                QQuickItem *tab = itemNamed(m_win->contentItem(), name);
-                QVERIFY2(tab, qPrintable(name));
-                same(name + u" height"_s, tab->height(), 28);
-                same(name + u" inset"_s, tab->property("topInset").toReal(), 0);
+            // the TabBar is gone: earlier decisions live in a Segmented
+            m_win->setProperty("tab", 1);
+            QTest::qWait(50);
+            QQuickItem *seg = itemNamed(m_win->contentItem(), u"earlierSegmented"_s);
+            QVERIFY(seg);
+            int segButtons = 0;
+            // Basic style AbstractButton is a QML type; its C++ class is further up the chain
+            for (QQuickItem *btn : findItems(seg, [](QQuickItem *i) {
+                    if (!i->isVisible())
+                        return false;
+                    for (const QMetaObject *m = i->metaObject(); m; m = m->superClass())
+                        if (QByteArray(m->className()).startsWith("QQuickAbstractButton"))
+                            return true;
+                    return false;
+                })) {
+                same(u"segmented button height"_s, btn->height(), 28);
+                segButtons++;
             }
+            QCOMPARE(segButtons, 2);
+            m_win->setProperty("tab", 0);
             if (requests) {
+                // choose the first access request before measuring its card
+                QObject *aq = m_win->findChild<QObject *>(u"accessQuery"_s);
+                QVERIFY(aq);
+                auto *am = aq->property("model").value<QAbstractItemModel *>();
+                QVERIFY(am);
+                QVERIFY(waitFor([&] { return am->rowCount() > 0; }));
+                QHash<int, QByteArray> ar = am->roleNames();
+                int idRole = -1;
+                for (auto it = ar.cbegin(); it != ar.cend(); ++it)
+                    if (it.value() == "id") { idRole = it.key(); break; }
+                QVERIFY2(idRole >= 0, "access model has no id role");
+                m_win->setProperty("selectedKey", u"access:%1"_s.arg(am->index(0, 0).data(idRole).toString()));
+                QTest::qWait(400);
                 const auto checks = all(lead);
                 QVERIFY2(!checks.isEmpty(), "no access request card");
                 same(u"lead check margin"_s, margin(checks.first()), 0);
             } else {
+                // choose a question before measuring its options
+                m_win->setProperty("selectedKey", u"decision:d-1"_s);
+                QTest::qWait(400);
                 const auto options = all([](QQuickItem *i) { return isType(i, "OptionRow") && i->isVisible(); });
                 QVERIFY2(!options.isEmpty(), "no question with options");
                 for (QQuickItem *o : options) {
@@ -340,7 +375,27 @@ private Q_SLOTS:
         open(u"decisions"_s);
         QVERIFY(waitFor([&] { return m_win->property("accessCount").toInt() > 0; }));
         QTest::qWait(400);
+        // choose the request the test is about before looking for its card
         const bool ticks = over.startsWith(u"Scopes to grant"_s);   // a scope request with no project: its tick boxes
+        QObject *aq = m_win->findChild<QObject *>(u"accessQuery"_s);
+        QObject *sq = m_win->findChild<QObject *>(u"scopeQuery"_s);
+        QVERIFY(aq && sq);
+        auto *am = aq->property("model").value<QAbstractItemModel *>();
+        auto *sm = sq->property("model").value<QAbstractItemModel *>();
+        QVERIFY(am && sm);
+        QVERIFY(waitFor([&] { return am->rowCount() > 0 && sm->rowCount() > 0; }));
+        auto idRoleOf = [](QAbstractItemModel *m) -> int {
+            QHash<int, QByteArray> rn = m->roleNames();
+            for (auto it = rn.cbegin(); it != rn.cend(); ++it)
+                if (it.value() == "id") return it.key();
+            return -1;
+        };
+        int aid = idRoleOf(am), sid = idRoleOf(sm);
+        QVERIFY2(aid >= 0 && sid >= 0, "request model has no id role");
+        QString key = ticks ? u"scope:%1"_s.arg(sm->index(0, 0).data(sid).toString())
+                            : u"access:%1"_s.arg(am->index(0, 0).data(aid).toString());
+        m_win->setProperty("selectedKey", key);
+        QTest::qWait(400);
         // With nothing ticked, or the vocabulary not read, the "Grants OS-wide" line is gone and the tick boxes stand
         // right above the buttons. Allow is off then, so only Deny can send.
         const bool none = over.endsWith(u"none ticked"_s), unread = over.endsWith(u"unread"_s);
