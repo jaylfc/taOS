@@ -38,8 +38,13 @@ QList<QQuickItem *> optionRows(QQuickItem *root)
 QQuickItem *cardOfType(QQuickWindow *w, const QString &type)
 {
     return findItem(w->contentItem(), [&](QQuickItem *i) {
-        return i->property("noteBusy").isValid() && i->property("errorText").isValid() && i->property("type").toString() == type;
+        return i->property("noteBusy").isValid() && i->property("errorText").isValid() && i->property("type").toString() == type && i->isVisible();
     });
+}
+void choose(QQuickWindow *w, const QString &key)
+{
+    w->setProperty("selectedKey", key);
+    QTest::qWait(50);
 }
 QJsonObject lastCallBody(FakeHost &h, const QString &path)
 {
@@ -82,6 +87,7 @@ private Q_SLOTS:
     void nothing_is_chosen_and_send_is_off_at_first()
     {
         openApp(u"decisions"_s);
+        choose(m_win, u"decision:d-1"_s);
         QQuickItem *single = nullptr;
         QVERIFY(waitFor([&] { return (single = cardOfType(m_win, u"single_select"_s)) != nullptr; }));
         QCOMPARE(single->property("selectedSingle").toString(), QString());
@@ -101,6 +107,7 @@ private Q_SLOTS:
     void choosing_does_not_move_anything()
     {
         openApp(u"decisions"_s);
+        choose(m_win, u"decision:d-1"_s);
         QQuickItem *single = nullptr;
         QVERIFY(waitFor([&] { return (single = cardOfType(m_win, u"single_select"_s)) != nullptr; }));
         QQuickItem *send = byObjectName(single, u"sendAnswer"_s);
@@ -120,6 +127,7 @@ private Q_SLOTS:
     void square_marks_for_several_round_for_one()
     {
         openApp(u"decisions"_s);
+        choose(m_win, u"decision:d-1"_s);
         QQuickItem *single = nullptr;
         QQuickItem *multi = nullptr;
         QVERIFY(waitFor([&] {
@@ -148,6 +156,7 @@ private Q_SLOTS:
     void one_note_field_and_its_text_goes_with_the_answer_for_all_four_kinds()
     {
         openApp(u"decisions"_s);
+        choose(m_win, u"decision:d-1"_s);
         QVERIFY(waitFor([&] { return cardOfType(m_win, u"single_select"_s) != nullptr; }));
         // single_select
         {
@@ -165,6 +174,7 @@ private Q_SLOTS:
             QCOMPARE(lastCallBody(*m_fake, u"/api/decisions/d-1/answer"_s).value(u"note"_s).toString(), u"note-s"_s);
         }
         // multi_select
+        choose(m_win, u"decision:d-2"_s);
         {
             QQuickItem *card = cardOfType(m_win, u"multi_select"_s);
             QVERIFY(card);
@@ -178,6 +188,7 @@ private Q_SLOTS:
             QCOMPARE(lastCallBody(*m_fake, u"/api/decisions/d-2/answer"_s).value(u"note"_s).toString(), u"note-m"_s);
         }
         // approve_deny
+        choose(m_win, u"decision:d-3"_s);
         {
             QQuickItem *card = cardOfType(m_win, u"approve_deny"_s);
             QVERIFY(card);
@@ -190,6 +201,7 @@ private Q_SLOTS:
             QCOMPARE(lastCallBody(*m_fake, u"/api/decisions/d-3/answer"_s).value(u"note"_s).toString(), u"note-a"_s);
         }
         // free_text
+        choose(m_win, u"decision:d-4"_s);
         {
             QQuickItem *card = cardOfType(m_win, u"free_text"_s);
             QVERIFY(card);
@@ -209,6 +221,7 @@ private Q_SLOTS:
     void add_note_alone_does_not_answer()
     {
         openApp(u"decisions"_s);
+        choose(m_win, u"decision:d-4"_s);
         QQuickItem *card = nullptr;
         QVERIFY(waitFor([&] { return (card = cardOfType(m_win, u"free_text"_s)) != nullptr; }));
         click(byObjectName(card, u"addNote"_s));
@@ -223,6 +236,7 @@ private Q_SLOTS:
     void closing_the_note_keeps_its_text()
     {
         openApp(u"decisions"_s);
+        choose(m_win, u"decision:d-4"_s);
         QQuickItem *card = nullptr;
         QVERIFY(waitFor([&] { return (card = cardOfType(m_win, u"free_text"_s)) != nullptr; }));
         click(byObjectName(card, u"addNote"_s));
@@ -241,6 +255,7 @@ private Q_SLOTS:
     void what_approving_grants_is_still_shown()
     {
         openApp(u"decisions"_s);
+        choose(m_win, u"decision:d-3"_s);
         QQuickItem *ad = nullptr;
         QVERIFY(waitFor([&] { return (ad = cardOfType(m_win, u"approve_deny"_s)) != nullptr; }));
         QVERIFY(ad->property("gate").isValid());
@@ -253,6 +268,7 @@ private Q_SLOTS:
     void approve_and_deny_by_name_with_the_keyboard()
     {
         openApp(u"decisions"_s);
+        choose(m_win, u"decision:d-3"_s);
         QQuickItem *ad = nullptr;
         QVERIFY(waitFor([&] { return (ad = cardOfType(m_win, u"approve_deny"_s)) != nullptr; }));
         QQuickItem *approve = byObjectName(ad, u"approveButton"_s);
@@ -285,6 +301,7 @@ private Q_SLOTS:
     void the_focus_never_lands_on_approve_by_itself()
     {
         openApp(u"decisions"_s);
+        choose(m_win, u"decision:d-3"_s);
         QQuickItem *ad = nullptr;
         QVERIFY(waitFor([&] { return (ad = cardOfType(m_win, u"approve_deny"_s)) != nullptr; }));
         QVERIFY(QMetaObject::invokeMethod(ad, "focusFirst"));
@@ -300,6 +317,7 @@ private Q_SLOTS:
     void recommended_stands_beside_the_label()
     {
         openApp(u"decisions"_s);
+        choose(m_win, u"decision:d-1"_s);
         QQuickItem *row = nullptr;
         QVERIFY(waitFor([&] { return (row = findItem(m_win->contentItem(), [](QQuickItem *i) {
             return i->property("recommended").toBool() && i->property("rationale").isValid() && i->isVisible(); })) != nullptr; }));
@@ -356,10 +374,11 @@ DecisionCard {
         m_fake->config({{u"mutate_decision"_s, QJsonObject{{u"id"_s, u"d-1"_s}, {u"question"_s, longQ}}}});
         m_win = m_host->load(u"qrc:/my.taos.decisions/Main.qml"_s);
         QVERIFY(m_win);
+        m_win->resize(390, 844);
+        choose(m_win, u"decision:d-1"_s);
         QQuickItem *card = nullptr;
         QVERIFY(waitFor([&] { return (card = cardOfType(m_win, u"single_select"_s)) != nullptr; }));
-        m_win->resize(390, 844);
-        QVERIFY(waitFor([&] { return card->width() < 390; }));
+        QVERIFY(waitFor([&] { return card->width() > 0 && card->width() < 390; }));
         QTest::qWait(200);
         QQuickItem *qItem = findItem(card, [&](QQuickItem *i) {
             return i->property("text").toString() == longQ;
@@ -375,6 +394,7 @@ DecisionCard {
     {
         QTest::failOnWarning(QRegularExpression(u"qrc:/my\\.taos\\.decisions"_s));
         openApp(u"decisions"_s);
+        choose(m_win, u"decision:d-1"_s);
         QVERIFY(waitFor([&] { return cardOfType(m_win, u"single_select"_s) != nullptr; }));
         QTest::qWait(200);
     }

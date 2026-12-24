@@ -83,6 +83,7 @@ private Q_SLOTS:
         QTest::newRow("questions") << 0 << false;
         QTest::newRow("archive") << 1 << true;
         QTest::newRow("withdrawn") << 2 << true;
+        QTest::newRow("one question") << 0 << false;
     }
     void decisions()
     {
@@ -92,9 +93,15 @@ private Q_SLOTS:
             m_fake->config({{u"seed"_s, true}, {u"requests"_s, false}});
         open(u"decisions"_s);
         QVERIFY(waitFor([&] { return m_win->property("pendingLoaded").toBool() && m_win->property("pendingCount").toInt() > 0; }));
-        m_win->setProperty("tab", tab);
+        const QString tag = QString::fromLatin1(QTest::currentDataTag());
+        if (tag == u"one question"_s) {
+            m_win->setProperty("selectedKey", u"decision:d-1"_s);
+        } else {
+            m_win->setProperty("tab", tab);
+            if (tab == 0) m_win->setProperty("selectedKey", u""_s);
+        }
         QTest::qWait(400);
-        TOUCH_PAGE(m_win, "decisions", QString::fromLatin1(QTest::currentDataTag()));
+        TOUCH_PAGE(m_win, "decisions", tag);
     }
 
     // the question cards answered as far as Send answer, which is off until then: the note field stands above it
