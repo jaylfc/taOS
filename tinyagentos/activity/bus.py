@@ -27,6 +27,9 @@ _START_WINDOW = 86400.0
 _START_LIMIT = 500
 _LIMIT = 200
 _SENDERS = 5000
+_LATELY = 30 * 86400.0  # who did not write for so long is no reader any more
+_WRITERS_KEPT = 3600.0
+_WRITERS_LIMIT = 10000
 
 
 async def _get(path: str, params: dict | None = None) -> dict:
@@ -45,6 +48,7 @@ class BusReader:
         self._read_at: float | None = None
         self._cursor = 0.0
         self._senders: OrderedDict[int, str] = OrderedDict()  # message id -> who wrote it
+        self._writers: dict[str, tuple[float, set[str] | None]] = {}  # thread -> until when, who wrote there lately
 
     async def read(self, handles: list[str]) -> None:
         """``handles``: every agent that can be written to."""
@@ -76,12 +80,20 @@ class BusReader:
             cursor = max(cursor, m["ts"])
             senders[m["id"]] = key(m.get("from"))
             fresh.append(m)
+        if begin or len(data.get("messages") or []) >= _LIMIT:
+            self._writers.clear()  # somebody can have written unseen
+        for m in fresh:
+            if isinstance(m.get("thread"), str) and (held := self._writers.get(m["thread"])) and held[1] is not None:
+                held[1].add(key(m.get("from")))
         rooms: dict = {}
+        last: dict = {}
         if fresh and not begin:
-            rooms = {
-                c.get("channel"): c.get("members")
-                for c in (await _get("/a2a/channels")).get("channels") or [] if isinstance(c, dict)
-            }
+            for c in (await _get("/a2a/channels")).get("channels") or []:
+                if isinstance(c, dict):
+                    rooms[c.get("channel")], last[c.get("channel")] = c.get("members"), c.get("member_last_ts")
+        silent = {t: await self._silent(t, rooms[t], last[t], handles)
+                  for t in {m["thread"] for m in fresh if isinstance(m.get("thread"), str)}
+                  if isinstance(rooms.get(t), list)}
         self._cursor = cursor
         self._senders.update(senders)  # with the cursor: no message is recorded twice
         while len(self._senders) > _SENDERS:
@@ -91,7 +103,33 @@ class BusReader:
                 members = rooms.get(m.get("thread"))
                 if isinstance(members, list) and members:  # a thread nobody can describe stays closed
                     self.feed.record(MESSAGE, m.get("from"), A2A, at=float(m["ts"]),
-                                     to=self._readers(m, handles), members=members)
+                                     to=self._readers(m, handles), members=members, about=str(m["thread"]),
+                                     silent=silent[m["thread"]])
+
+    async def _silent(self, thread: str, members: list, last: object, handles: list[str]) -> set[str]:
+        """The members nobody knows that did not write there lately. When that
+        cannot be found out there are none, and the thread stays closed."""
+        unknown = {key(m) for m in members} - set(handles)
+        if not unknown:
+            return set()
+        since = time.time() - _LATELY
+        if isinstance(last, dict):
+            return unknown & ({key(n) for n, ts in last.items() if isinstance(ts, (int, float)) and ts <= since}
+                              - {key(n) for n, ts in last.items() if not isinstance(ts, (int, float)) or ts > since})
+        held = self._writers.get(thread)
+        if held is None or time.monotonic() >= held[0]:
+            writers, keep = None, _AFTER_FAILURE
+            try:
+                rows = (await _get("/a2a/messages", {"thread": thread, "since": since, "limit": _WRITERS_LIMIT,
+                                                     "fields": "from,ts"})).get("messages")
+                if isinstance(rows, list):
+                    keep = _WRITERS_KEPT
+                    if len(rows) < _WRITERS_LIMIT:
+                        writers = {key(r["from"]) for r in rows}
+            except (httpx.HTTPError, ValueError, TypeError, AttributeError, KeyError):
+                pass  # not known: closed
+            held = self._writers[thread] = (time.monotonic() + keep, writers)
+        return set() if held[1] is None else unknown - held[1]
 
     def _readers(self, message: dict, handles: list[str]) -> list[str]:
         sender = key(message.get("from"))

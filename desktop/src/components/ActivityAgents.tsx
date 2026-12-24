@@ -74,8 +74,8 @@ export function ActivityAgents() {
       {open && (
         <>
           <p className="text-xs text-shell-text-secondary">
-            Your devices can show who writes to whom, never what. An agent that is off is left out,
-            and so is every thread it is in. This is the same for all your devices.
+            Your devices can show which of your agents write to each other and in which thread, never what. An agent that is off is left out
+            with all it writes; the others in its threads are still shown. This is the same for all your devices.
           </p>
           {error && (
             <p role="alert" className="text-xs text-red-300">
