@@ -108,6 +108,11 @@ class Collector:
                 for i in self.instances for r in list(i.rows.values())
                 if r["tool"] == tool and r["state"] == "working" and (session := i.session(r["id"]))]
 
+    def listed(self, tool: str) -> set[str]:
+        """The tool's own ids of all its sessions in the list, at rest or not."""
+        return {session for i in self.instances for r in list(i.rows.values())
+                if r["tool"] == tool and (session := i.session(r["id"]))}
+
     def set_activity(self, found: dict[tuple, dict]) -> None:
         """From any thread."""
         if found != self.activity:

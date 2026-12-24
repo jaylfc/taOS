@@ -53,7 +53,7 @@ export function ActivityAgents() {
         setAgents((all) => (all ?? []).map((a) => (a.canonical_id === id ? { ...a, shown: next.shown } : a)));
       }
     } catch {
-      setError("Could not save the change. Nothing was altered on screen.");
+      setError("Could not save every change. The switches show what is saved.");
     } finally {
       setBusy(false);
     }

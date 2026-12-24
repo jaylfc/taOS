@@ -93,7 +93,8 @@ class Answers:
         for key, session in self.collector.working("claude"):
             self._until[key] = (session, now + _AFTERWARDS)
         self._until = {k: v for k, v in self._until.items() if v[1] > now}
-        for session in set(self._files) - {s for s, _ in self._until.values()}:
+        # A session at rest is not read, but keeps its place: its next answer is news.
+        for session in set(self._files) - {s for s, _ in self._until.values()} - self.collector.listed("claude"):
             del self._files[session]
         self._found = {k: v for k, v in self._found.items() if k in self._until}
         for key, (session, _) in self._until.items():

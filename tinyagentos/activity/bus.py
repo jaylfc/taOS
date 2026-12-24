@@ -96,7 +96,6 @@ class BusReader:
     def _readers(self, message: dict, handles: list[str]) -> list[str]:
         sender = key(message.get("from"))
         first = self._senders.get(message.get("reply_to") or -1)
-        if first and first != sender:
-            return [first]
         line = str(message.get("body") or "").lstrip().split("\n", 1)[0]
-        return [h for h in parse_mentions(line, handles).explicit if h != sender]  # all: each one is checked
+        named = [first, *parse_mentions(line, handles).explicit]
+        return [h for h in named if h and h != sender]  # all: each one is checked

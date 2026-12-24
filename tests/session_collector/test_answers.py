@@ -144,6 +144,25 @@ async def test_the_last_answer_counts_when_the_session_is_at_rest(desk, monkeypa
     assert (await until(desk, device, begin, 1))["pulses"]
 
 
+@pytest.mark.asyncio
+async def test_the_first_answer_after_a_long_rest_counts(desk, monkeypatch):  # noqa: F811
+    monkeypatch.setattr("tinyagentos.session_collector.answers._AFTERWARDS", 0.05)
+    collector, answers = start(desk, monkeypatch)
+    device = await desk.device(*RIGHTS)
+    await desk.session(device)
+    await followed(answers)
+    begin = await ask(desk, device)
+    desk.fake.say(hello(), app_line(state="idle", claude={"session_id": ID, "name": "n"}), READY)
+    for _ in range(300):
+        if not answers._until:
+            break
+        await asyncio.sleep(0.02)
+    assert not answers._until and not collector.working("claude")
+    add(desk.file, answered("a"))  # written before the next look at the file
+    desk.fake.say(hello(), app_line(state="working", claude={"session_id": ID, "name": "n"}), READY)
+    assert (await until(desk, device, begin, 1))["pulses"]
+
+
 def test_names():
     assert short_names(["claude-opus-5-6"]) == {"claude-opus-5-6": "Opus"}
     assert short_names(["claude-opus-5-6", "claude-opus-5-5-20261001", "claude-sonnet-5-6", "claude-3-5-haiku-20241022"]) == {

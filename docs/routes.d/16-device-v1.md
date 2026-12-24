@@ -106,8 +106,8 @@ whom and when, never what was written, no title and no thread name:
   stays closed. If the message names any other agent, it is left out.
 - A thread can list an agent by its handle or by an older id. It counts when
   exactly one active agent of the owner has that handle.
-- It is for the author of the message it answers, else for the agents named in
-  its first line, else it goes to `a2a` only.
+- It is for the author of the message it answers and for the agents named in its
+  first line. With neither it goes to `a2a` only.
 - Memory is noted only when the agent itself asks or saves with its own token. A
   person or the host token that looks into it, or writes for it, is no activity.
 - The bus is read only while a device asks, and nothing of it is stored.

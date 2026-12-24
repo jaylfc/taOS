@@ -103,7 +103,7 @@ async def test_a_message_goes_from_agent_to_agent_and_its_text_stays(rig):
     data = await rig.news(device, start)
     assert ways(data) == [
         ("agent:ann", "a2a", "agent:ben"), ("agent:ann", "a2a", "agent:cat"),
-        ("agent:ben", "a2a", "agent:ann"),  # an answer goes to who asked
+        ("agent:ben", "a2a", "agent:ann"), ("agent:ben", "a2a", "agent:cat"),  # to who asked, and who is named
         ("agent:cat", None, "a2a")]
     assert set(data["pulses"][0]) == {"seq", "at", "kind", "from", "to", "via"}
     assert data["nodes"][0]["facts"] == [{"label": "Last", "value": "cat"}]
@@ -282,6 +282,16 @@ async def test_a_foreign_agent_named_after_many_of_mine_closes_the_message(rig):
     rig.post(rig.ann, "work", "@ben @cat @dee @eve @fay look")  # all five of mine get it
     assert [p["to"] for p in (await rig.news(device, start))["pulses"]] == [
         f"agent:{n}" for n in ("ben", "cat", "dee", "eve", "fay")]
+
+
+@pytest.mark.asyncio
+async def test_a_foreign_agent_named_in_a_reply_closes_it_too(rig):
+    await rig.agent("zed", user_id="u2")
+    device = await rig.device()
+    start = await rig.news(device, None)
+    first = rig.post(rig.ann, "work", "@ben look")
+    rig.post(rig.ben, "work", "@ann @zed yes", reply_to=first)
+    assert ways(await rig.news(device, start)) == [("agent:ann", "a2a", "agent:ben")]
 
 
 @pytest.mark.asyncio
