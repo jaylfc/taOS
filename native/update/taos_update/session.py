@@ -6,32 +6,20 @@ KWin and the login stay as they are and the new files apply at the next sign-in.
 first, so going back and recovery do not depend on having the old package."""
 import contextlib
 import fcntl
-import json
 import os
-import re
 import shutil
 import stat
 import subprocess
 import time
 from pathlib import Path
 
-from . import components, files, repair, status
+from . import components, files, layout, repair, signins, status
 from .config import PACKAGE, Config, UpdateError
 
 # never remove, never pull in what is only recommended, wait for another apt instead of failing at once
 APT_FLAGS = ["-y", "--no-remove", "--no-install-recommends", "-o", "DPkg::Lock::Timeout=120"]
 SIGN_IN = "opt/taos/kwin/bin/taos-kwin-session"   # says "a sign-in started the desktop" (the boot guard waits for it)
 SAYS_SO = b"TAOS_UPDATE_CONFIRM_DIR"
-
-# tsk-xnavhn point 3: which starts count as a failed sign-in. EVERY START COUNTS unless the system log of that
-# start PROVES nobody tried: a greetd session stayed open >= 10 minutes in one piece, no line is about the
-# trial's person, the log is readable and holds greetd lines, and fewer than SEEN_LIMIT starts in all.
-# In doubt it counts.
-MIN_SESSION_US = 10 * 60 * 1_000_000     # 10 minutes, microseconds (journal monotonic timestamps are us)
-SEEN_LIMIT = 10                          # at the 10th start the old files come back in any case
-JOURNAL_TIMEOUT = 10                    # seconds journalctl gets
-JOURNAL_CAP = 5 * 1024 * 1024           # 5 MB cap on the journalctl output
-GREETD_EXE = "/usr/sbin/greetd"         # the trusted field that says greetd wrote a line
 
 
 def _run(command: list, what: str) -> str:
@@ -125,24 +113,28 @@ def at(step: str) -> None:
 
 
 def _wait_for_lock(cfg: Config, timeout: int = LOCK_TIMEOUT, on_wait=None):
-    """Wait for the dpkg lock-frontend lock and hold it. Shows 'Waiting for another installation to finish' while
-    waiting; gives up after `timeout` seconds with an UpdateError (tsk-xnavhn point 2)."""
+    """Wait for the dpkg lock-frontend lock and RELEASE it again at once. Shows 'Waiting for another installation
+    to finish' while waiting; gives up after `timeout` seconds with an UpdateError (tsk-xnavhn point 2).
+
+    dpkg and apt lock with fcntl record locks (fcntl.lockf); flock is a different kind and the two do not see
+    each other (tsk-xnavhn point 12), so this waits with lockf and lets go immediately: holding the lock over
+    our own apt would make apt wait for us and fail (point 13). apt's own DPkg::Lock::Timeout covers the short
+    gap until our own apt run takes the lock again."""
     lock_path = cfg.root / "var/lib/dpkg/lock-frontend"
     lock_path.parent.mkdir(parents=True, exist_ok=True)
     deadline = time.monotonic() + timeout
-    fh = open(lock_path, "w")
-    while True:
-        try:
-            fcntl.flock(fh, fcntl.LOCK_EX | fcntl.LOCK_NB)
-            return fh
-        except BlockingIOError:
-            if time.monotonic() >= deadline:
-                fh.close()
-                raise UpdateError("Waiting for another installation to finish. It did not finish in time, so "
-                                  "nothing was changed.")
-            if on_wait:
-                on_wait(cfg)
-            time.sleep(0.5)
+    with open(lock_path, "a") as fh:
+        while True:
+            try:
+                fcntl.lockf(fh, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                return
+            except BlockingIOError:
+                if time.monotonic() >= deadline:
+                    raise UpdateError("Waiting for another installation to finish. It did not finish in time, so "
+                                      "nothing was changed.")
+                if on_wait:
+                    on_wait(cfg)
+                time.sleep(0.5)
 
 
 def _guard(cfg: Config) -> Path:
@@ -221,123 +213,15 @@ def disarm(cfg: Config, txn: str) -> None:
         _guard(cfg).unlink()
 
 
-def _read_journal(cfg: Config, boot_id: str, since_cursor: str | None = None) -> list:
-    """The real journalctl read: the lines of one boot, greetd's own plus the session scopes its children write
-    in (the session-CLOSED lines live there, not in greetd.service). 10 s, 5 MB cap. Any failure raises; the
-    caller counts the start when this raises (in doubt it counts)."""
-    cmd = ["journalctl", "--no-pager", "-o", "json", "_BOOT_ID=" + boot_id.replace("-", ""),
-           "_SYSTEMD_UNIT=greetd.service", "--OUTPUT-FULL"]
-    if since_cursor:
-        cmd.insert(1, "--cursor=" + since_cursor)
-    try:
-        done = subprocess.run(cmd, capture_output=True, text=True, timeout=JOURNAL_TIMEOUT)
-    except (OSError, subprocess.TimeoutExpired) as exc:
-        raise UpdateError(f"journalctl failed: {exc}") from exc
-    if done.returncode != 0:
-        raise UpdateError(f"journalctl exited {done.returncode}")
-    if len(done.stdout.encode()) > JOURNAL_CAP:
-        raise UpdateError("journal output over the cap")
-    out = []
-    for line in done.stdout.splitlines():
-        line = line.strip()
-        if not line:
-            continue
-        try:
-            out.append(json.loads(line))
-        except (json.JSONDecodeError, ValueError):
-            raise UpdateError("journal line is not JSON")
-    return out
-
-
-def _is_greetd_line(rec: dict) -> bool:
-    """Trusted fields only: _COMM=greetd or _EXE=/usr/sbin/greetd. Never the MESSAGE text, which anyone can
-    write (tsk-xnavhn point 3: a line that says greetd but has _UID=1000 is ignored)."""
-    return rec.get("_COMM") == "greetd" or rec.get("_EXE") == GREETD_EXE
-
-
-def _person_uids(rec: dict) -> set:
-    """The uid(s) a greetd line is about, from the trusted fields and the message. greetd runs as root so
-    _UID is 0 on every line and does NOT identify the person; the person comes from _AUDIT_LOGINUID and the
-    "uid=N" / "user=NAME" in the message."""
-    uids = set()
-    audit = rec.get("_AUDIT_LOGINUID", "")
-    if audit and audit != "0":
-        uids.add(int(audit))
-    msg = rec.get("MESSAGE", "")
-    for m in re.finditer(r"uid=(\d+)", msg):
-        uids.add(int(m.group(1)))
-    return uids
-
-
-def _session_lengths(recs: list) -> list:
-    """Length of each greetd-opened session in this boot, in microseconds, by __MONOTONIC_TIMESTAMP of opened
-    to closed (or to the last line of that boot when it never closed). Never the wall clock."""
-    opens = []   # (mono, uid_set)
-    closes = []  # (mono, uid_set)
-    last_mono = 0
-    for rec in recs:
-        if not _is_greetd_line(rec):
-            continue
-        mono = int(rec.get("__MONOTONIC_TIMESTAMP", "0"))
-        last_mono = max(last_mono, mono)
-        msg = rec.get("MESSAGE", "")
-        uids = _person_uids(rec)
-        if "session opened for user" in msg:
-            opens.append((mono, uids))
-        elif "session closed for user" in msg:
-            closes.append((mono, uids))
-    lengths = []
-    for open_mono, uids in opens:
-        # find the earliest close at or after open_mono
-        close_mono = last_mono
-        for c_mono, _ in closes:
-            if c_mono >= open_mono:
-                close_mono = c_mono
-                break
-        lengths.append((close_mono - open_mono, uids))
-    return lengths
-
-
 def _uid_to_name(uid: int) -> str | None:
-    """Resolve a uid to its name; unknown = None (which counts)."""
+    """Resolve a uid to its name; unknown = None (which counts). Stays here, not in signins.py: the judgement
+    is handed this, so the point-3 probe test can patch it (tsk-xnavhn PR3 review point 15 moves only the
+    reader and the judgement, not this)."""
     import pwd
     try:
         return pwd.getpwuid(uid).pw_name
     except KeyError:
         return None
-
-
-def _start_counts(cfg: Config, state: dict, journal, boot_id: str) -> bool:
-    """Whether the start that just ended counts as a failed sign-in. True (counts) unless the log PROVES
-    nobody tried: see MIN_SESSION_US / SEEN_LIMIT. In doubt it counts."""
-    uid = state.get("uid")
-    if uid is None:
-        return True   # nobody to give it to: every start counts, as today
-    # condition 4: at the 10th start the old files come back in any case
-    if state.get("seen", 0) >= SEEN_LIMIT:
-        return True
-    # read the log of the start that just ended
-    try:
-        recs = journal(cfg, boot_id, state.get("after"))
-        # condition 1: the log holds greetd lines (trusted fields only)
-        greetd_recs = [r for r in recs if isinstance(r, dict) and _is_greetd_line(r)]
-    except Exception:
-        return True   # missing, error, timeout, cut off, not JSON: counts
-    if not greetd_recs:
-        return True
-    # condition 2: no greetd line is about the trial's person
-    person_name = _uid_to_name(uid)
-    for rec in greetd_recs:
-        uids = _person_uids(rec)
-        if uid in uids:
-            return True
-        if person_name and person_name in rec.get("MESSAGE", ""):
-            return True
-    # condition 3: one greetd-opened session stayed open >= 10 minutes in one piece
-    lengths = _session_lengths(greetd_recs)
-    if not any(length >= MIN_SESSION_US for length, _ in lengths):
-        return True
-    return False   # all four conditions hold: this start does NOT count
 
 
 def boot_check(cfg: Config, journal=None, boot_id: str | None = None) -> bool:
@@ -357,7 +241,7 @@ def boot_check(cfg: Config, journal=None, boot_id: str | None = None) -> bool:
     elif boot_id is not None and guard_boot == boot_id:
         return False   # already judged this start: no second count
     elif journal is not None and boot_id is not None:
-        counts = _start_counts(cfg, state, journal, boot_id)
+        counts = signins.start_counts(cfg, state, journal, boot_id, _uid_to_name)
     else:
         counts = True   # no journal hook or no boot id: count as today
     state["seen"] = state.get("seen", 0) + 1
@@ -369,13 +253,11 @@ def boot_check(cfg: Config, journal=None, boot_id: str | None = None) -> bool:
     # write the guard state (boots and seen both updated in one write)
     files.write_json(_guard(cfg), state)
     # check if we should restore: boots >= CONFIRM_BOOTS (3) OR seen >= SEEN_LIMIT (10)
-    if state["boots"] < CONFIRM_BOOTS and state["seen"] < SEEN_LIMIT:
+    if state["boots"] < CONFIRM_BOOTS and state["seen"] < signins.SEEN_LIMIT:
         return False
     # the 10th start: put back in any case (a login screen drawn but taking no input must not hold the PC)
-    if state["seen"] >= SEEN_LIMIT:
-        from . import status
+    if state["seen"] >= signins.SEEN_LIMIT:
         status.add_history(cfg, "a start without anyone trying to sign in was not counted", None, None)
-    from . import layout, status
     undo = cfg.state_dir / "undo" / state["txn"]
     if not undo.is_dir():
         # the folder is gone: say so in the history, not success (tsk-xnavhn point 5)
@@ -447,17 +329,17 @@ class Install:
                  lock_timeout: int = LOCK_TIMEOUT):
         self.cfg, self.deb, self.previous, self.apt = cfg, deb, previous_components, apt
         self.lock_timeout = lock_timeout
-        # wait for the dpkg lock before anything is switched (tsk-xnavhn point 2): the progress line says so
-        self.lock = _wait_for_lock(cfg, lock_timeout,
-                                   on_wait=lambda c: status.progress(c, "working", "switch", 75,
-                                                                     "Waiting for another installation to finish"))
+        # wait for the dpkg lock before anything is switched (tsk-xnavhn point 2): the progress line says so.
+        # The wait lets the lock go again at once (point 13): holding it would make our own apt wait and fail.
+        _wait_for_lock(cfg, lock_timeout,
+                       on_wait=lambda c: status.progress(c, "working", "switch", 75,
+                                                         "Waiting for another installation to finish"))
         plan = _run([apt, "-s", "install", *APT_FLAGS, str(deb)], "Checking the session package")
         print(f"apt plans:\n{plan}", flush=True)      # in the journal of the update's own unit
         for line in plan.splitlines():
             words = line.split()
             upgrade = words[:1] == ["Inst"] and len(words) > 2 and words[2].startswith("[")
             if words[:1] == ["Remv"] or (upgrade and words[1] != PACKAGE):
-                self.close()
                 raise UpdateError(f"The session package would change {words[1]}, so nothing was installed.")
 
     def new_shell_env(self) -> str:
@@ -466,13 +348,6 @@ class Install:
         if data is None or not components.listed(data.decode(errors="replace")):
             raise UpdateError("The new version's list of desktop parts cannot be read, so nothing was changed.")
         return data.decode()
-
-    def close(self) -> None:
-        """Release the dpkg lock this install waited for and holds."""
-        if getattr(self, "lock", None) is not None:
-            fcntl.flock(self.lock, fcntl.LOCK_UN)
-            self.lock.close()
-            self.lock = None
 
     def save(self, undo: Path) -> None:
         save_tree(self.cfg, undo, self.deb, {"opt/taos/kwin/shell.env.shipped"})
@@ -493,18 +368,14 @@ class Install:
                   "-i", str(self.deb)], "Installing the session package")
 
     def apply(self, undo: Path) -> None:
-        # the dpkg lock was taken in __init__ (tsk-xnavhn point 2) and is held until the package is installed
+        self._set_up_again()
         try:
-            self._set_up_again()
-            try:
-                _run([self.apt, "install", *APT_FLAGS, "--reinstall", "-o", "Dpkg::Options::=--force-confold",
-                      "-o", "Dpkg::Options::=--force-confdef", str(self.deb)], "Installing the session package")
-            except UpdateError as exc:
-                if not self._was_set_up(getattr(exc, "output", "")):
-                    raise
-                print(f"apt failed over something else, the session package is set up: {exc}", flush=True)
-        finally:
-            self.close()
+            _run([self.apt, "install", *APT_FLAGS, "--reinstall", "-o", "Dpkg::Options::=--force-confold",
+                  "-o", "Dpkg::Options::=--force-confdef", str(self.deb)], "Installing the session package")
+        except UpdateError as exc:
+            if not self._was_set_up(getattr(exc, "output", "")):
+                raise
+            print(f"apt failed over something else, the session package is set up: {exc}", flush=True)
         shell_env = self.cfg.opt / "kwin/shell.env"
         kept = undo / "session/opt/taos/kwin/shell.env"
         if shell_env.is_file():

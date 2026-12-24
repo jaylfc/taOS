@@ -23,6 +23,7 @@ is never offered or installed. There is no unsigned install.
 | `temperature.py` | pacing against the drive's own warning temperature |
 | `restart.py`, `prove.py` | restart only the shell pieces and check them; try local pieces and the login screen first |
 | `session.py`, `repair.py`, `components.py` | the session package (dpkg's `/opt/taos/kwin`) and the component list |
+| `signins.py` | which starts count as a failed sign-in: reading greetd's own log lines and the judgement on them |
 | `caller.py`, `cli.py`, `polkit/`, `systemd/` | who may call, the verbs, the recovery unit |
 
 ## What is restarted

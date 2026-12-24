@@ -124,7 +124,7 @@ def _install(cfg, m, downloads, hooks, current):
         stranded = restart.stranded(cfg, hooks.desktop(cfg), part, listed)
         if stranded:
             raise UpdateError(f"The new version would no longer start {', '.join(stranded)}, which the list of "
-                              f"parts still names and which runs on this computer now, so nothing was changed.")
+                              "parts still names and which runs on this computer now, so nothing was changed.")
     os.sync()
     installed = status.read_installed(cfg)
     vid = layout.free_id(cfg, name, {v["id"] for v in (installed.get("current"), installed.get("previous")) if v})

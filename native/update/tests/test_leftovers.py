@@ -14,12 +14,15 @@ import os
 import shutil
 import stat
 import subprocess
+import sys
+import time
 
 import pytest
 import sessiondeb
 from conftest import hand_install, release_files, sha
 from taos_update import apply, cli, layout, session, status, switch
 import taos_update.fetch as fetch
+from taos_update.config import PACKAGE
 from test_confirm import A, B, HEALTHY, Step, boots, desktop, kwin, sign_in_as, update  # noqa: F401
 from test_running import pretend
 
@@ -316,22 +319,66 @@ def test_back_with_two_desktops_switches_and_says_so(cfg, server, desktop, monke
     assert layout.current_id(cfg).startswith("aaaaaaa"), "the Go back landed on the earlier version"
 
 
-# ---- point 2 (msg 15444): wait for the dpkg lock, give up after a short limit
+# ---- points 12+13 (PR3 review): dpkg and apt lock with fcntl record locks; flock is a different kind and the
+# two do not see each other. The wait takes the lock the way dpkg does (fcntl.lockf). The test holds it in
+# ANOTHER process with lockf, because record locks do not block their own process.
+def test_waits_for_a_lock_taken_the_way_dpkg_takes_it(cfg, tmp_path):
+    """(from taos/deliveries/test_lead_probe3_xnavhn.py, added unchanged)"""
+    lock = cfg.root/"var/lib/dpkg/lock-frontend"; lock.parent.mkdir(parents=True, exist_ok=True); lock.touch()
+    p = subprocess.Popen([sys.executable,"-c","import fcntl,sys,time;f=open(sys.argv[1],'w');fcntl.lockf(f,fcntl.LOCK_EX);print('held',flush=True);time.sleep(30)",str(lock)],stdout=subprocess.PIPE,text=True)
+    try:
+        p.stdout.readline()
+        with pytest.raises(session.UpdateError): session._wait_for_lock(cfg, timeout=1)
+    finally: p.kill(); p.wait()
+
+
+def _another_process_takes_the_lock(lock) -> str:
+    """Another process takes the lock the way dpkg and apt do (fcntl.lockf, non-blocking): 'free' when it could."""
+    done = subprocess.run([sys.executable, "-c",
+                           "import fcntl,sys;f=open(sys.argv[1],'w');fcntl.lockf(f,fcntl.LOCK_EX|fcntl.LOCK_NB);"
+                           "print('free',flush=True)", str(lock)],
+                          capture_output=True, text=True, timeout=10)
+    return done.stdout.strip()
+
+
 def test_the_dpkg_lock_is_waited_for_and_given_up_on(cfg, server, desktop, tmp_path, monkeypatch):
-    """Before anything is switched the session step waits for the dpkg lock. With the lock held by somebody else
-    and a short limit, the update gives up and says so (tsk-xnavhn point 2)."""
-    import fcntl
-    from taos_update import session
+    """Before anything is switched the session step waits for the dpkg lock, taken the way dpkg takes it (another
+    process, fcntl.lockf). With it held and a short limit, the update gives up and says so (tsk-xnavhn point 2,
+    PR3 review point 12)."""
     lock = cfg.root / "var/lib/dpkg/lock-frontend"
     lock.parent.mkdir(parents=True, exist_ok=True)
-    held = open(lock, "w")
-    fcntl.flock(held, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    lock.touch()
+    holder = subprocess.Popen([sys.executable, "-c",
+                               "import fcntl,sys,time;f=open(sys.argv[1],'w');fcntl.lockf(f,fcntl.LOCK_EX);"
+                               "print('held',flush=True);time.sleep(30)", str(lock)],
+                              stdout=subprocess.PIPE, text=True)
+    holder.stdout.readline()          # the other process holds the lock now
     try:
         with pytest.raises(apply.UpdateError, match="Waiting for another installation"):
             session.Install(cfg, tmp_path / "nonexistent.deb", None, lock_timeout=1)
     finally:
-        fcntl.flock(held, fcntl.LOCK_UN)
-        held.close()
+        holder.kill()
+        holder.wait()
+
+
+def test_the_lock_is_released_at_once_and_not_held_over_our_own_apt(cfg, tmp_path, monkeypatch):
+    """Point 13: the wait goes on until the lock is free, then lets go at once and returns. It does NOT hold the
+    lock over our own apt, which would wait for us and fail (apt's own DPkg::Lock::Timeout covers the short
+    gap). After the wait, and after the session step is built, another process takes the lock right away."""
+    lock = cfg.root / "var/lib/dpkg/lock-frontend"
+    lock.parent.mkdir(parents=True, exist_ok=True)
+    lock.touch()
+    holder = subprocess.Popen([sys.executable, "-c",
+                               "import fcntl,sys,time;f=open(sys.argv[1],'w');fcntl.lockf(f,fcntl.LOCK_EX);"
+                               "time.sleep(1.5)", str(lock)])
+    time.sleep(0.3)                              # the holder gets there first
+    session._wait_for_lock(cfg, timeout=10)     # waits for it, takes the lock and releases it at once
+    assert _another_process_takes_the_lock(lock) == "free", "the wait must let the lock go at once"
+    # and the session step itself does not hold it over our own apt either
+    monkeypatch.setattr(session, "_run", lambda command, what: f"Inst {PACKAGE} [1] (2 local)\n")
+    session.Install(cfg, tmp_path / "x.deb", None)
+    assert _another_process_takes_the_lock(lock) == "free", "the session step must not hold the dpkg lock"
+    holder.wait(timeout=10)
 
 
 # ---- 15441 item 2: a cut between each of the boot guard's steps repeats at the next boot
