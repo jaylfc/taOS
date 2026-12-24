@@ -5,52 +5,110 @@ import Taos 1.0
 import Taos.Apps 1.0
 import "qrc:/taos/qml/Taos/Apps/Logic.js" as Logic
 
-// One notification: tone glyph, title and body, relative time and source, a
-// dismiss button, and (for consent and sign-in rows) the shared action block.
+// One notification: picture, title, clock time and message, a dismiss button,
+// and (for consent and sign-in rows) the shared action block.
 Item {
     id: root
     required property var model
     required property var store
     required property int index
     property alias headerItem: header
+    // Set by the list as it walks the rows. Empty means this row is not the first of its group.
+    property string heading: ""
 
     readonly property bool unread: !model.read
     readonly property bool pinned: model.pinned === true || model.source === "auth_requests" || model.source === "agent_scope_requests"
     readonly property var rowData: model.data || null
     readonly property var consent: pinned ? Logic.consentPayload(rowData) : null
     readonly property var signIn: model.source === "auth_broker" ? Logic.signInPayload(rowData) : null
-    readonly property string levelName: ["success", "warning", "error"].indexOf(model.level) >= 0 ? model.level : "info"
     readonly property bool hasTarget: store.targetFor(model.id).valid === true
+    readonly property string agentName: Logic.notificationAgent({ data: rowData })
+    readonly property var tile: Logic.notificationTile(model.source || "", model.level || "")
+    readonly property bool phone: Look.phoneRoom(Window.width)
+    readonly property string group: Logic.notificationGroup(pinned, model.timestamp, clockNow())
+    readonly property string timeText: clockLabel()
+    readonly property bool focusInside: focusWalk()
+
     signal focusNeighbour(int delta)
 
-    width: parent ? parent.width : 400
-    height: card.height + 8
-
+    // Format.tick is read so the clock and the group stay current as the minute moves.
+    function clockNow() {
+        Format.tick
+        return Date.now()
+    }
+    function clockLabel() {
+        var when = Logic.clockTime(model.timestamp, clockNow())
+        if (!when || !when.form)
+            return ""
+        if (when.form === "clock")
+            return Qt.formatTime(new Date(Logic.toMillis(model.timestamp)), "HH:mm")
+        if (when.form === "now")
+            return qsTr("now")
+        if (when.form === "yesterday")
+            return qsTr("Yesterday")
+        return when.text
+    }
+    function focusWalk() {
+        var item = Window.activeFocusItem
+        while (item) {
+            if (item === root)
+                return true
+            item = item.parent
+        }
+        return false
+    }
     function focusHeader() { header.forceActiveFocus(Qt.TabFocusReason) }
 
-    GlassPanel {
-        id: card
-        x: 12
-        width: parent.width - 24
-        height: body.implicitHeight + 24
-        radius: 12
-        color: root.unread ? Look.cardUnread : Look.card
+    width: parent ? parent.width : 400
+    height: col.implicitHeight
 
-        ColumnLayout {
-            id: body
-            anchors { left: parent.left; right: parent.right; top: parent.top; margins: 12 }
-            spacing: 10
+    HoverHandler { id: rowHover }
 
-            RowLayout {
-                Layout.fillWidth: true
+    Column {
+        id: col
+        width: parent.width
+        spacing: 8
+
+        TaosText {
+            objectName: "groupHeading"
+            visible: root.heading !== ""
+            width: parent.width
+            leftPadding: 4
+            topPadding: 6
+            text: root.heading === "waiting" ? qsTr("Waiting for you")
+                 : root.heading === "today" ? qsTr("Today")
+                 : root.heading === "earlier" ? qsTr("Earlier") : ""
+            font.pixelSize: Look.bodyLarge
+            font.weight: Font.DemiBold
+            color: Look.text
+            Accessible.ignored: false
+            Accessible.role: Accessible.Heading
+            Accessible.name: text
+        }
+
+        Rectangle {
+            id: card
+            width: parent.width
+            height: body.implicitHeight + 28
+            radius: 22
+            color: Look.card
+
+            ColumnLayout {
+                id: body
+                anchors.left: parent.left
+                anchors.right: parent.right
+                anchors.top: parent.top
+                anchors.leftMargin: 16
+                anchors.rightMargin: 16
+                anchors.topMargin: 14
                 spacing: 10
 
-                // The tap target: tone glyph, text, meta. One accessible button.
+                // The tap target: picture, title, time, message. One accessible button.
                 Item {
                     id: header
                     objectName: "rowHeader"
                     Layout.fillWidth: true
-                    implicitHeight: textCol.implicitHeight
+                    implicitHeight: Math.max(44, textCol.implicitHeight, dismissBtn.implicitHeight)
                     activeFocusOnTab: true
                     Accessible.role: Accessible.Button
                     Accessible.name: root.model.title + ". " + root.model.message + ". "
@@ -66,115 +124,159 @@ Item {
                     Keys.onDeletePressed: root.store.dismiss(root.model.id)
                     Keys.onPressed: (e) => {
                         if (e.key === Qt.Key_M && !(e.modifiers & ~Qt.ShiftModifier)) {
-                            root.store.markRead(root.model.id); e.accepted = true
+                            root.store.markRead(root.model.id)
+                            e.accepted = true
                         }
                     }
 
-                    Rectangle {                       // focus ring
-                        anchors.fill: parent; anchors.margins: -4
-                        radius: 10; color: "transparent"
-                        border.width: 2; border.color: Look.focusRing
+                    Rectangle {
+                        anchors.fill: parent
+                        anchors.margins: -4
+                        radius: 10
+                        color: "transparent"
+                        border.width: 2
+                        border.color: Look.focusRing
                         visible: header.activeFocus
                     }
-                    MouseArea {
-                        anchors.fill: parent
-                        cursorShape: Qt.PointingHandCursor
-                        onClicked: { header.forceActiveFocus(Qt.MouseFocusReason); root.store.activate(root.model.id) }
-                    }
-                    RowLayout {
-                        anchors.fill: parent
-                        spacing: 10
+                    Item {
+                        id: picture
+                        width: 44
+                        height: 44
+                        anchors.left: parent.left
+                        anchors.verticalCenter: parent.verticalCenter
+                        Avatar {
+                            visible: root.agentName !== ""
+                            size: 44
+                            filled: true
+                            key: root.agentName
+                            glyph: "bot"
+                        }
                         Rectangle {
-                            Layout.alignment: Qt.AlignTop
-                            width: 30; height: 30; radius: 15
-                            color: Look.tint(Look.tone(root.levelName), 0.16)
+                            visible: root.agentName === ""
+                            anchors.fill: parent
+                            radius: 12
+                            color: Look.fillHue(root.tile.hue)
                             Glyph {
-                                anchors.centerIn: parent; size: 15
-                                name: root.pinned ? "shield" : root.levelName === "success" ? "check"
-                                    : root.levelName === "warning" || root.levelName === "error" ? "alert" : "info"
-                                color: Look.tone(root.levelName)
+                                anchors.centerIn: parent
+                                name: root.tile.glyph
+                                size: 22
+                                color: Look.avatarInk
                             }
                         }
-                        ColumnLayout {
-                            id: textCol
-                            Layout.fillWidth: true
-                            spacing: 3
-                            RowLayout {
+                    }
+                    Column {
+                        id: textCol
+                        anchors.left: picture.right
+                        anchors.leftMargin: 14
+                        anchors.right: dismissBtn.left
+                        anchors.rightMargin: 8
+                        anchors.verticalCenter: parent.verticalCenter
+                        spacing: 2
+                        RowLayout {
+                            width: textCol.width
+                            spacing: 8
+                            TaosText {
                                 Layout.fillWidth: true
-                                spacing: 6
-                                Rectangle { visible: root.unread; width: 7; height: 7; radius: 3.5; color: Look.live
-                                            Layout.alignment: Qt.AlignVCenter }
-                                TaosText {
-                                    Layout.fillWidth: true
-                                    text: root.model.title
-                                    elide: Text.ElideRight
-                                    font.pixelSize: Look.bodyLarge
-                                    font.weight: root.unread ? Font.DemiBold : Font.Medium
-                                    color: root.unread ? Look.text : Look.textSecondary
-                                }
+                                Layout.alignment: Qt.AlignVCenter
+                                text: root.model.title
+                                elide: Text.ElideRight
+                                wrapMode: root.phone ? Text.WordWrap : Text.NoWrap
+                                maximumLineCount: root.phone ? 2 : 1
+                                font.pixelSize: Look.bodyLarge
+                                font.weight: Font.DemiBold
+                                color: Look.text
                             }
                             TaosText {
-                                visible: root.model.message !== ""
-                                Layout.fillWidth: true
-                                text: root.model.message
-                                wrapMode: Text.Wrap
-                                maximumLineCount: 2
-                                elide: Text.ElideRight
-                                color: Look.textSecondary
+                                Layout.alignment: Qt.AlignVCenter
+                                text: root.timeText
+                                tabular: true
+                                font.pixelSize: Look.small
+                                font.weight: Font.Medium
+                                color: Look.textTertiary
                             }
-                            RowLayout {
-                                spacing: 6
-                                TaosText { text: Format.relativeTime(root.model.timestamp, Format.tick)
-                                           font.pixelSize: Look.caption; color: Look.textTertiary }
-                                TaosText { text: "·"; font.pixelSize: Look.caption; color: Look.textTertiary }
-                                TaosText { text: root.model.source; font.pixelSize: Look.caption; color: Look.textTertiary }
-                                Glyph { visible: root.hasTarget; name: "chevron-right"; size: 11; stroke: 2; color: Look.textTertiary }
+                            Rectangle {
+                                visible: root.unread
+                                Layout.alignment: Qt.AlignVCenter
+                                Layout.preferredWidth: 8
+                                Layout.preferredHeight: 8
+                                Layout.minimumWidth: 8
+                                Layout.maximumWidth: 8
+                                Layout.minimumHeight: 8
+                                Layout.maximumHeight: 8
+                                width: 8
+                                height: 8
+                                radius: 4
+                                color: Look.accent
                             }
                         }
+                        TaosText {
+                            visible: root.model.message !== ""
+                            width: textCol.width
+                            text: root.model.message
+                            wrapMode: Text.WordWrap
+                            maximumLineCount: 2
+                            elide: Text.ElideRight
+                            font.pixelSize: Look.body
+                            color: Look.textSecondary
+                        }
+                    }
+                    MouseArea {
+                        id: headerMouse
+                        anchors.fill: parent
+                        hoverEnabled: true
+                        cursorShape: Qt.PointingHandCursor
+                        onClicked: {
+                            header.forceActiveFocus(Qt.MouseFocusReason)
+                            root.store.activate(root.model.id)
+                        }
+                    }
+                    RoundButton {
+                        id: dismissBtn
+                        z: 2
+                        anchors.right: parent.right
+                        // The button's reach extends 22 px past its box. 6 px here, with the
+                        // card's 16 px padding, keeps that reach inside the row.
+                        anchors.rightMargin: 6
+                        anchors.verticalCenter: parent.verticalCenter
+                        glyph: "x"
+                        accessibleName: qsTr("Dismiss: %1").arg(root.model.title)
+                        opacity: root.phone || rowHover.hovered || headerMouse.containsMouse || root.focusInside ? 1 : 0
+                        onClicked: root.store.dismiss(root.model.id)
                     }
                 }
 
-                TaosButton {
-                    Layout.alignment: Qt.AlignTop
-                    variant: "ghost"
-                    compact: true
-                    glyph: "x"
-                    accessibleName: "Dismiss: " + root.model.title
-                    onClicked: root.store.dismiss(root.model.id)
+                Loader {
+                    id: consentLoader
+                    active: root.consent !== null
+                    visible: active
+                    Layout.fillWidth: true
+                    sourceComponent: ConsentCard {
+                        width: consentLoader.width
+                        requestId: root.consent.requestId
+                        scopes: root.consent.scopes
+                        requestedProjectId: root.consent.projectId
+                        source: root.model.source
+                        canonicalId: root.consent.canonicalId
+                        humanDuration: root.consent.humanDuration
+                        harness: root.consent.harness
+                        agentLabel: root.consent.agent
+                        onResolved: root.store.resolved(root.model.id)
+                        onRefetchRequested: root.store.refresh()
+                    }
                 }
-            }
-
-            Loader {
-                id: consentLoader
-                active: root.consent !== null
-                visible: active
-                Layout.fillWidth: true
-                sourceComponent: ConsentCard {
-                    width: consentLoader.width
-                    requestId: root.consent.requestId
-                    scopes: root.consent.scopes
-                    requestedProjectId: root.consent.projectId
-                    source: root.model.source
-                    canonicalId: root.consent.canonicalId
-                    humanDuration: root.consent.humanDuration
-                    harness: root.consent.harness
-                    agentLabel: root.consent.agent
-                    onResolved: root.store.resolved(root.model.id)
-                    onRefetchRequested: root.store.refresh()
-                }
-            }
-            Loader {
-                id: signInLoader
-                active: root.signIn !== null
-                visible: active
-                Layout.fillWidth: true
-                sourceComponent: SignInCard {
-                    width: signInLoader.width
-                    requestId: root.signIn.requestId
-                    url: root.signIn.url
-                    host: root.signIn.host
-                    agent: root.signIn.agent
-                    onResolved: root.store.resolved(root.model.id)
+                Loader {
+                    id: signInLoader
+                    active: root.signIn !== null
+                    visible: active
+                    Layout.fillWidth: true
+                    sourceComponent: SignInCard {
+                        width: signInLoader.width
+                        requestId: root.signIn.requestId
+                        url: root.signIn.url
+                        host: root.signIn.host
+                        agent: root.signIn.agent
+                        onResolved: root.store.resolved(root.model.id)
+                    }
                 }
             }
         }
