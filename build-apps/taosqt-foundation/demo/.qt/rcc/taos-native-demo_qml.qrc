@@ -1,0 +1,6 @@
+<RCC>
+  <qresource prefix="/my.taos.demo">
+    <file alias="main.qml">/mnt/fast/wt/lanes/exec-tsk-hmqw7s/native/qt/demo/main.qml</file>
+  </qresource>
+</RCC>
+

@@ -1,0 +1,15 @@
+[Desktop Entry]
+Type=Application
+Version=1.5
+Name=taOS Native Demo
+Comment=Foundation demo: live notifications
+Exec=taos-native-demo %U
+Icon=my.taos.demo
+Terminal=false
+Categories=Utility;
+# The window's Wayland app_id (QGuiApplication::setDesktopFileName) and this
+# StartupWMClass are the same string as the file name without ".desktop".
+StartupWMClass=my.taos.demo
+StartupNotify=true
+SingleMainWindow=true
+X-taOS-AppId=my.taos.demo

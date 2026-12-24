@@ -1,0 +1,9 @@
+<RCC>
+  <qresource prefix="/my.taos.cluster">
+    <file alias="Main.qml">/mnt/fast/wt/lanes/exec-tsk-hmqw7s/native/apps/cluster/Main.qml</file>
+    <file alias="DeviceList.qml">/mnt/fast/wt/lanes/exec-tsk-hmqw7s/native/apps/cluster/DeviceList.qml</file>
+    <file alias="DeviceDetail.qml">/mnt/fast/wt/lanes/exec-tsk-hmqw7s/native/apps/cluster/DeviceDetail.qml</file>
+    <file alias="qmldir">/mnt/fast/wt/lanes/exec-tsk-hmqw7s/native/apps/cluster/qmldir</file>
+  </qresource>
+</RCC>
+

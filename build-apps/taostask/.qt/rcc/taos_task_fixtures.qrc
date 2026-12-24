@@ -1,0 +1,9 @@
+<RCC>
+  <qresource prefix="/my.taos.task">
+    <file alias="fixtures/image_swap_cycle.json">/mnt/fast/wt/lanes/exec-tsk-hmqw7s/native/apps/taostask/tests/fixtures/image_swap_cycle.json</file>
+    <file alias="fixtures/sample_cpu_only.json">/mnt/fast/wt/lanes/exec-tsk-hmqw7s/native/apps/taostask/tests/fixtures/sample_cpu_only.json</file>
+    <file alias="fixtures/sample_single_amd.json">/mnt/fast/wt/lanes/exec-tsk-hmqw7s/native/apps/taostask/tests/fixtures/sample_single_amd.json</file>
+    <file alias="fixtures/sample_two_mixed.json">/mnt/fast/wt/lanes/exec-tsk-hmqw7s/native/apps/taostask/tests/fixtures/sample_two_mixed.json</file>
+  </qresource>
+</RCC>
+

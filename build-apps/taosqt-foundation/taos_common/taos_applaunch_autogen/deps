@@ -1,0 +1,16 @@
+taos_applaunch_autogen/timestamp: \
+	/home/jay/qt612/6.12.0/gcc_64/lib/cmake/Qt6Core/Qt6CoreConfigureFileTemplate.in \
+	/home/jay/qt612/6.12.0/gcc_64/lib/cmake/Qt6Core/Qt6CoreResourceInit.in.cpp \
+	/mnt/fast/wt/lanes/exec-tsk-hmqw7s/build-apps/taosqt-foundation/taos_common/.qt/qml_imports/test_appearance_conf.cmake \
+	/mnt/fast/wt/lanes/exec-tsk-hmqw7s/build-apps/taosqt-foundation/taos_common/.qt/qml_imports/test_applaunch_conf.cmake \
+	/mnt/fast/wt/lanes/exec-tsk-hmqw7s/build-apps/taosqt-foundation/taos_common/.qt/qml_imports/test_desktopview_conf.cmake \
+	/mnt/fast/wt/lanes/exec-tsk-hmqw7s/build-apps/taosqt-foundation/taos_common/.qt/qml_imports/test_skinlayout_conf.cmake \
+	/mnt/fast/wt/lanes/exec-tsk-hmqw7s/build-apps/taosqt-foundation/taos_common/.qt/qml_imports/test_themecli_conf.cmake \
+	/mnt/fast/wt/lanes/exec-tsk-hmqw7s/build-apps/taosqt-foundation/taos_common/.qt/qml_imports/test_thememanager_conf.cmake \
+	/mnt/fast/wt/lanes/exec-tsk-hmqw7s/build-apps/taosqt-foundation/taos_common/.qt/qml_imports/test_themes_conf.cmake \
+	/mnt/fast/wt/lanes/exec-tsk-hmqw7s/native/shell/common/CMakeLists.txt \
+	/mnt/fast/wt/lanes/exec-tsk-hmqw7s/native/shell/common/applaunch.cpp \
+	/mnt/fast/wt/lanes/exec-tsk-hmqw7s/native/shell/common/applaunch.h \
+	/mnt/fast/wt/lanes/exec-tsk-hmqw7s/native/shell/common/decisionstarget.cpp \
+	/mnt/fast/wt/lanes/exec-tsk-hmqw7s/native/shell/common/decisionstarget.h \
+	/usr/bin/cmake

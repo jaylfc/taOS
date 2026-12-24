@@ -1,0 +1,23 @@
+<RCC>
+  <qresource prefix="/my.taos.task">
+    <file alias="Main.qml">/mnt/fast/wt/lanes/exec-tsk-hmqw7s/native/apps/taostask/Main.qml</file>
+    <file alias="DesktopLayout.qml">/mnt/fast/wt/lanes/exec-tsk-hmqw7s/native/apps/taostask/DesktopLayout.qml</file>
+    <file alias="PhoneLayout.qml">/mnt/fast/wt/lanes/exec-tsk-hmqw7s/native/apps/taostask/PhoneLayout.qml</file>
+    <file alias="CompactLayout.qml">/mnt/fast/wt/lanes/exec-tsk-hmqw7s/native/apps/taostask/CompactLayout.qml</file>
+    <file alias="NowView.qml">/mnt/fast/wt/lanes/exec-tsk-hmqw7s/native/apps/taostask/NowView.qml</file>
+    <file alias="GpuLane.qml">/mnt/fast/wt/lanes/exec-tsk-hmqw7s/native/apps/taostask/GpuLane.qml</file>
+    <file alias="VramMeter.qml">/mnt/fast/wt/lanes/exec-tsk-hmqw7s/native/apps/taostask/VramMeter.qml</file>
+    <file alias="ResidentTile.qml">/mnt/fast/wt/lanes/exec-tsk-hmqw7s/native/apps/taostask/ResidentTile.qml</file>
+    <file alias="StepTimeline.qml">/mnt/fast/wt/lanes/exec-tsk-hmqw7s/native/apps/taostask/StepTimeline.qml</file>
+    <file alias="JobCard.qml">/mnt/fast/wt/lanes/exec-tsk-hmqw7s/native/apps/taostask/JobCard.qml</file>
+    <file alias="WaitingLine.qml">/mnt/fast/wt/lanes/exec-tsk-hmqw7s/native/apps/taostask/WaitingLine.qml</file>
+    <file alias="JobToken.qml">/mnt/fast/wt/lanes/exec-tsk-hmqw7s/native/apps/taostask/JobToken.qml</file>
+    <file alias="ActivityFeed.qml">/mnt/fast/wt/lanes/exec-tsk-hmqw7s/native/apps/taostask/ActivityFeed.qml</file>
+    <file alias="TasksView.qml">/mnt/fast/wt/lanes/exec-tsk-hmqw7s/native/apps/taostask/TasksView.qml</file>
+    <file alias="TaskDetail.qml">/mnt/fast/wt/lanes/exec-tsk-hmqw7s/native/apps/taostask/TaskDetail.qml</file>
+    <file alias="PrioritiesView.qml">/mnt/fast/wt/lanes/exec-tsk-hmqw7s/native/apps/taostask/PrioritiesView.qml</file>
+    <file alias="PlacementView.qml">/mnt/fast/wt/lanes/exec-tsk-hmqw7s/native/apps/taostask/PlacementView.qml</file>
+    <file alias="SettingsView.qml">/mnt/fast/wt/lanes/exec-tsk-hmqw7s/native/apps/taostask/SettingsView.qml</file>
+  </qresource>
+</RCC>
+

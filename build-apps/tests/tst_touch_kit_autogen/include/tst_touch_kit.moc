@@ -1,0 +1,244 @@
+/****************************************************************************
+** Meta object code from reading C++ file 'tst_touch_kit.cpp'
+**
+** Created by: The Qt Meta Object Compiler version 69 (Qt 6.12.0)
+**
+** WARNING! All changes made in this file will be lost!
+*****************************************************************************/
+
+#include <QtCore/qmetatype.h>
+
+#include <QtCore/qtmochelpers.h>
+
+#include <memory>
+
+
+#include <QtCore/qxptype_traits.h>
+#if !defined(Q_MOC_OUTPUT_REVISION)
+#error "The header file 'tst_touch_kit.cpp' doesn't include <QObject>."
+#elif Q_MOC_OUTPUT_REVISION != 69
+#error "This file was generated using the moc from 6.12.0. It"
+#error "cannot be used with the include files from this version of Qt."
+#error "(The moc has changed too much.)"
+#endif
+
+#ifndef Q_CONSTINIT
+#define Q_CONSTINIT
+#endif
+
+QT_WARNING_PUSH
+QT_WARNING_DISABLE_DEPRECATED
+QT_WARNING_DISABLE_GCC("-Wuseless-cast")
+namespace {
+struct qt_meta_tag_ZN11TstTouchKitE_t {};
+} // unnamed namespace
+
+template <> constexpr inline auto TstTouchKit::qt_create_metaobjectdata<qt_meta_tag_ZN11TstTouchKitE_t>()
+{
+    namespace QMC = QtMocConstants;
+    QtMocHelpers::StringRefStorage qt_stringData {
+        "TstTouchKit",
+        "initTestCase",
+        "",
+        "aDisabledControlIsSaidByName",
+        "aLongComboListFitsAndShowsTheChoice_data",
+        "aLongComboListFitsAndShowsTheChoice",
+        "aComboRowShowsItsText_data",
+        "aComboRowShowsItsText",
+        "everyFolderWithQmlIsOnTheList",
+        "aFingerJustOutsideTheDrawnBox_data",
+        "aFingerJustOutsideTheDrawnBox",
+        "stackedNeighboursAreListedAsCovered",
+        "whatLiesInFront_data",
+        "whatLiesInFront",
+        "whatIsUnderASheetIsNotCounted",
+        "aSheetsButtonOverACardIsNotTheCardsOwn",
+        "theDesktopWalkSeesAReachPastTheBox",
+        "theTitleBarIsGoneAsOnThePhone",
+        "rowsAListHasPutAwayAreNotThere_data",
+        "rowsAListHasPutAwayAreNotThere",
+        "phoneRoomIsForAPhoneOnly_data",
+        "phoneRoomIsForAPhoneOnly",
+        "aLossAwayFromTheMiddleIsListed_data",
+        "aLossAwayFromTheMiddleIsListed",
+        "aReachThatSwallowsItsParentIsListed_data",
+        "aReachThatSwallowsItsParentIsListed",
+        "aFingerAtTheEdgeUnderAScrollBarThatIsNotShown_data",
+        "aFingerAtTheEdgeUnderAScrollBarThatIsNotShown",
+        "aScrollBarTakesNoFingerOnAPhoneOnly_data",
+        "aScrollBarTakesNoFingerOnAPhoneOnly",
+        "noInteractiveBindingFollowsTheWidth",
+        "twoStripsLostToOneNeighbourAreNamedApart",
+        "whatIsNotALoss_data",
+        "whatIsNotALoss",
+        "aDisabledNeighbourIsNamedNotFailed",
+        "whatCanBeScrolledToIsNotALoss",
+        "aClipAncestorIsListedAsClipped"
+    };
+
+    QtMocHelpers::UintData qt_methods {
+        // Slot 'initTestCase'
+        QtMocHelpers::SlotData<void()>(1, 2, QMC::AccessPrivate, QMetaType::Void),
+        // Slot 'aDisabledControlIsSaidByName'
+        QtMocHelpers::SlotData<void()>(3, 2, QMC::AccessPrivate, QMetaType::Void),
+        // Slot 'aLongComboListFitsAndShowsTheChoice_data'
+        QtMocHelpers::SlotData<void()>(4, 2, QMC::AccessPrivate, QMetaType::Void),
+        // Slot 'aLongComboListFitsAndShowsTheChoice'
+        QtMocHelpers::SlotData<void()>(5, 2, QMC::AccessPrivate, QMetaType::Void),
+        // Slot 'aComboRowShowsItsText_data'
+        QtMocHelpers::SlotData<void()>(6, 2, QMC::AccessPrivate, QMetaType::Void),
+        // Slot 'aComboRowShowsItsText'
+        QtMocHelpers::SlotData<void()>(7, 2, QMC::AccessPrivate, QMetaType::Void),
+        // Slot 'everyFolderWithQmlIsOnTheList'
+        QtMocHelpers::SlotData<void()>(8, 2, QMC::AccessPrivate, QMetaType::Void),
+        // Slot 'aFingerJustOutsideTheDrawnBox_data'
+        QtMocHelpers::SlotData<void()>(9, 2, QMC::AccessPrivate, QMetaType::Void),
+        // Slot 'aFingerJustOutsideTheDrawnBox'
+        QtMocHelpers::SlotData<void()>(10, 2, QMC::AccessPrivate, QMetaType::Void),
+        // Slot 'stackedNeighboursAreListedAsCovered'
+        QtMocHelpers::SlotData<void()>(11, 2, QMC::AccessPrivate, QMetaType::Void),
+        // Slot 'whatLiesInFront_data'
+        QtMocHelpers::SlotData<void()>(12, 2, QMC::AccessPrivate, QMetaType::Void),
+        // Slot 'whatLiesInFront'
+        QtMocHelpers::SlotData<void()>(13, 2, QMC::AccessPrivate, QMetaType::Void),
+        // Slot 'whatIsUnderASheetIsNotCounted'
+        QtMocHelpers::SlotData<void()>(14, 2, QMC::AccessPrivate, QMetaType::Void),
+        // Slot 'aSheetsButtonOverACardIsNotTheCardsOwn'
+        QtMocHelpers::SlotData<void()>(15, 2, QMC::AccessPrivate, QMetaType::Void),
+        // Slot 'theDesktopWalkSeesAReachPastTheBox'
+        QtMocHelpers::SlotData<void()>(16, 2, QMC::AccessPrivate, QMetaType::Void),
+        // Slot 'theTitleBarIsGoneAsOnThePhone'
+        QtMocHelpers::SlotData<void()>(17, 2, QMC::AccessPrivate, QMetaType::Void),
+        // Slot 'rowsAListHasPutAwayAreNotThere_data'
+        QtMocHelpers::SlotData<void()>(18, 2, QMC::AccessPrivate, QMetaType::Void),
+        // Slot 'rowsAListHasPutAwayAreNotThere'
+        QtMocHelpers::SlotData<void()>(19, 2, QMC::AccessPrivate, QMetaType::Void),
+        // Slot 'phoneRoomIsForAPhoneOnly_data'
+        QtMocHelpers::SlotData<void()>(20, 2, QMC::AccessPrivate, QMetaType::Void),
+        // Slot 'phoneRoomIsForAPhoneOnly'
+        QtMocHelpers::SlotData<void()>(21, 2, QMC::AccessPrivate, QMetaType::Void),
+        // Slot 'aLossAwayFromTheMiddleIsListed_data'
+        QtMocHelpers::SlotData<void()>(22, 2, QMC::AccessPrivate, QMetaType::Void),
+        // Slot 'aLossAwayFromTheMiddleIsListed'
+        QtMocHelpers::SlotData<void()>(23, 2, QMC::AccessPrivate, QMetaType::Void),
+        // Slot 'aReachThatSwallowsItsParentIsListed_data'
+        QtMocHelpers::SlotData<void()>(24, 2, QMC::AccessPrivate, QMetaType::Void),
+        // Slot 'aReachThatSwallowsItsParentIsListed'
+        QtMocHelpers::SlotData<void()>(25, 2, QMC::AccessPrivate, QMetaType::Void),
+        // Slot 'aFingerAtTheEdgeUnderAScrollBarThatIsNotShown_data'
+        QtMocHelpers::SlotData<void()>(26, 2, QMC::AccessPrivate, QMetaType::Void),
+        // Slot 'aFingerAtTheEdgeUnderAScrollBarThatIsNotShown'
+        QtMocHelpers::SlotData<void()>(27, 2, QMC::AccessPrivate, QMetaType::Void),
+        // Slot 'aScrollBarTakesNoFingerOnAPhoneOnly_data'
+        QtMocHelpers::SlotData<void()>(28, 2, QMC::AccessPrivate, QMetaType::Void),
+        // Slot 'aScrollBarTakesNoFingerOnAPhoneOnly'
+        QtMocHelpers::SlotData<void()>(29, 2, QMC::AccessPrivate, QMetaType::Void),
+        // Slot 'noInteractiveBindingFollowsTheWidth'
+        QtMocHelpers::SlotData<void()>(30, 2, QMC::AccessPrivate, QMetaType::Void),
+        // Slot 'twoStripsLostToOneNeighbourAreNamedApart'
+        QtMocHelpers::SlotData<void()>(31, 2, QMC::AccessPrivate, QMetaType::Void),
+        // Slot 'whatIsNotALoss_data'
+        QtMocHelpers::SlotData<void()>(32, 2, QMC::AccessPrivate, QMetaType::Void),
+        // Slot 'whatIsNotALoss'
+        QtMocHelpers::SlotData<void()>(33, 2, QMC::AccessPrivate, QMetaType::Void),
+        // Slot 'aDisabledNeighbourIsNamedNotFailed'
+        QtMocHelpers::SlotData<void()>(34, 2, QMC::AccessPrivate, QMetaType::Void),
+        // Slot 'whatCanBeScrolledToIsNotALoss'
+        QtMocHelpers::SlotData<void()>(35, 2, QMC::AccessPrivate, QMetaType::Void),
+        // Slot 'aClipAncestorIsListedAsClipped'
+        QtMocHelpers::SlotData<void()>(36, 2, QMC::AccessPrivate, QMetaType::Void),
+    };
+    QtMocHelpers::UintData qt_properties {
+    };
+    QtMocHelpers::UintData qt_enums {
+    };
+    return QtMocHelpers::metaObjectData<TstTouchKit, qt_meta_tag_ZN11TstTouchKitE_t>(QMC::MetaObjectFlag{}, qt_stringData,
+            qt_methods, qt_properties, qt_enums);
+}
+Q_CONSTINIT const QMetaObject TstTouchKit::staticMetaObject = { {
+    QMetaObject::SuperData::link<QObject::staticMetaObject>(),
+    qt_staticMetaObjectStaticContent<qt_meta_tag_ZN11TstTouchKitE_t>.stringdata,
+    qt_staticMetaObjectStaticContent<qt_meta_tag_ZN11TstTouchKitE_t>.data,
+    qt_static_metacall,
+    nullptr,
+    qt_staticMetaObjectRelocatingContent<qt_meta_tag_ZN11TstTouchKitE_t>.metaTypes,
+    nullptr
+} };
+
+void TstTouchKit::qt_static_metacall(QObject *_o, QMetaObject::Call _c, int _id, void **_a)
+{
+    auto *_t = static_cast<TstTouchKit *>(_o);
+    if (_c == QMetaObject::InvokeMetaMethod) {
+        switch (_id) {
+        case 0: _t->initTestCase(); break;
+        case 1: _t->aDisabledControlIsSaidByName(); break;
+        case 2: _t->aLongComboListFitsAndShowsTheChoice_data(); break;
+        case 3: _t->aLongComboListFitsAndShowsTheChoice(); break;
+        case 4: _t->aComboRowShowsItsText_data(); break;
+        case 5: _t->aComboRowShowsItsText(); break;
+        case 6: _t->everyFolderWithQmlIsOnTheList(); break;
+        case 7: _t->aFingerJustOutsideTheDrawnBox_data(); break;
+        case 8: _t->aFingerJustOutsideTheDrawnBox(); break;
+        case 9: _t->stackedNeighboursAreListedAsCovered(); break;
+        case 10: _t->whatLiesInFront_data(); break;
+        case 11: _t->whatLiesInFront(); break;
+        case 12: _t->whatIsUnderASheetIsNotCounted(); break;
+        case 13: _t->aSheetsButtonOverACardIsNotTheCardsOwn(); break;
+        case 14: _t->theDesktopWalkSeesAReachPastTheBox(); break;
+        case 15: _t->theTitleBarIsGoneAsOnThePhone(); break;
+        case 16: _t->rowsAListHasPutAwayAreNotThere_data(); break;
+        case 17: _t->rowsAListHasPutAwayAreNotThere(); break;
+        case 18: _t->phoneRoomIsForAPhoneOnly_data(); break;
+        case 19: _t->phoneRoomIsForAPhoneOnly(); break;
+        case 20: _t->aLossAwayFromTheMiddleIsListed_data(); break;
+        case 21: _t->aLossAwayFromTheMiddleIsListed(); break;
+        case 22: _t->aReachThatSwallowsItsParentIsListed_data(); break;
+        case 23: _t->aReachThatSwallowsItsParentIsListed(); break;
+        case 24: _t->aFingerAtTheEdgeUnderAScrollBarThatIsNotShown_data(); break;
+        case 25: _t->aFingerAtTheEdgeUnderAScrollBarThatIsNotShown(); break;
+        case 26: _t->aScrollBarTakesNoFingerOnAPhoneOnly_data(); break;
+        case 27: _t->aScrollBarTakesNoFingerOnAPhoneOnly(); break;
+        case 28: _t->noInteractiveBindingFollowsTheWidth(); break;
+        case 29: _t->twoStripsLostToOneNeighbourAreNamedApart(); break;
+        case 30: _t->whatIsNotALoss_data(); break;
+        case 31: _t->whatIsNotALoss(); break;
+        case 32: _t->aDisabledNeighbourIsNamedNotFailed(); break;
+        case 33: _t->whatCanBeScrolledToIsNotALoss(); break;
+        case 34: _t->aClipAncestorIsListedAsClipped(); break;
+        default: ;
+        }
+    }
+    (void)_a;
+}
+
+const QMetaObject *TstTouchKit::metaObject() const
+{
+    return QObject::d_ptr->metaObject ? QObject::d_ptr->dynamicMetaObject() : &staticMetaObject;
+}
+
+void *TstTouchKit::qt_metacast(const char *_clname)
+{
+    if (!_clname) return nullptr;
+    if (!strcmp(_clname, qt_staticMetaObjectStaticContent<qt_meta_tag_ZN11TstTouchKitE_t>.strings))
+        return static_cast<void*>(this);
+    return QObject::qt_metacast(_clname);
+}
+
+int TstTouchKit::qt_metacall(QMetaObject::Call _c, int _id, void **_a)
+{
+    _id = QObject::qt_metacall(_c, _id, _a);
+    if (_id < 0)
+        return _id;
+    if (_c == QMetaObject::InvokeMetaMethod) {
+        if (_id < 35)
+            qt_static_metacall(this, _c, _id, _a);
+        _id -= 35;
+    }
+    if (_c == QMetaObject::RegisterMethodArgumentMetaType) {
+        if (_id < 35)
+            *reinterpret_cast<QMetaType *>(_a[0]) = QMetaType();
+        _id -= 35;
+    }
+    return _id;
+}
+QT_WARNING_POP

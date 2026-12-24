@@ -1,0 +1,10 @@
+<RCC>
+  <qresource prefix="/my.taos.decisions">
+    <file alias="Main.qml">/mnt/fast/wt/lanes/exec-tsk-hmqw7s/native/apps/decisions/Main.qml</file>
+    <file alias="OptionRow.qml">/mnt/fast/wt/lanes/exec-tsk-hmqw7s/native/apps/decisions/OptionRow.qml</file>
+    <file alias="DecisionCard.qml">/mnt/fast/wt/lanes/exec-tsk-hmqw7s/native/apps/decisions/DecisionCard.qml</file>
+    <file alias="ArchiveCard.qml">/mnt/fast/wt/lanes/exec-tsk-hmqw7s/native/apps/decisions/ArchiveCard.qml</file>
+    <file alias="RequestCards.qml">/mnt/fast/wt/lanes/exec-tsk-hmqw7s/native/apps/decisions/RequestCards.qml</file>
+  </qresource>
+</RCC>
+
