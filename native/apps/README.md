@@ -1,0 +1,41 @@
+# Native apps
+
+Each first-party native app lives in its own folder under `native/apps/`. Adding
+an app should not require editing the shared installer or screenshot lists.
+
+## Add an app
+
+1. **Folder**: create `native/apps/<name>/` with a `CMakeLists.txt` that defines
+   the app target (use `taos_add_native_app` / the common helpers like the other
+   apps). `native/apps/CMakeLists.txt` auto-adds every direct child that contains
+   a `CMakeLists.txt` (`CONFIGURE_DEPENDS`, sorted). `common` is added first and
+   `tests` last. `activity` and `settings` stay excluded there because CI builds
+   them as separate projects.
+2. **Desktop file**: add `native/apps/desktop/my.taos.<id>.desktop`. The file
+   name is the installed app id. `install-apps.sh` takes the binary name from the
+   first word of `Exec=` and installs the wrapper, desktop file and icon for
+   every `my.taos.*.desktop` it finds.
+3. **Icon**: add `native/apps/icons/hicolor/scalable/apps/my.taos.<id>.svg`
+   (and bitmap sizes under `icons/hicolor/<N>x<N>/apps/` if needed). The
+   installer copies the icon set automatically.
+4. **Tests**: add tests under `native/apps/<name>/tests/` or
+   `native/apps/tests/` and register them in CMake. Names matching `apps_*` or
+   `tst_apps` run under `native/apps/check.sh`.
+5. **Shots script** (optional): add `native/apps/<name>/tests/shots.sh
+   <apps-build> <out-dir>`. `native/ci/shots.sh` runs every app shot script it
+   finds with those two arguments. `projects` is run with a `quick` third
+   argument in CI (its default is the full matrix); an app that needs different
+   arguments keeps an explicit line in `native/ci/shots.sh`. Apps with no shot
+   script (for example `taostask`, `setup`) are skipped, not failed.
+6. **Parity file**: add `native/apps/PARITY-<name>.md` describing what the
+   native app matches and what is intentionally different.
+
+## Build and test
+
+```sh
+QT_PREFIX=$HOME/qt612/6.12.0/gcc_64 BUILD_DIR=$HOME/lane-build/apps JOBS=2 nice -n 19 native/apps/check.sh
+bash -n native/apps/install-apps.sh && bash -n native/ci/shots.sh
+ctest --test-dir $HOME/lane-build/apps -R 'apps_registration' --output-on-failure
+```
+
+`check.sh` runs tests whose names match `^(apps_|tst_apps)`.
