@@ -5,74 +5,78 @@ import QtQuick.Layouts
 import Taos.Apps 1.0
 import Taos.Style 1.0
 
-// One message in the transcript: a plain, dense row (no bubble). The first row of a
-// run shows the author and time; later rows of the run show the time on hover.
+// The bubble: own messages right in the accent, everyone else left on the ground with an
+// avatar at the head of a run. One row, capped at 560 (290 on a phone) so a wide window
+// never stretches a bubble. The name and time are shown once per run, not per message.
 Item {
     id: root
     required property var model
     required property var engine
     required property int index
-    width: ListView.view ? ListView.view.width : 600
-    implicitHeight: col.implicitHeight
-    height: implicitHeight
-    objectName: "messageRow"
+    width: parent.width
+    readonly property real maxWidth: Math.min(parent.width, Look.phoneRoom(Window.width) ? 290 : 560)
 
-    readonly property bool own: model.own
-    readonly property bool deleted: model.deleted
-    readonly property bool failed: model.state === "failed"
-    readonly property bool sending: model.state === "sending"
-    readonly property bool collapsedLong: model.isLong && !model.expanded
-    readonly property string summary: {
-        let t = model.content
-        return t.length > 400 ? t.substring(0, 400) + "..." : t
-    }
-
-    HoverHandler { id: hover }
-
-    Accessible.role: Accessible.ListItem
-    Accessible.name: model.authorName + ", " + model.fullTime + ". "
-        + (deleted ? qsTr("Message deleted") : summary)
-        + (failed ? qsTr(". Not sent") : sending ? qsTr(". Sending") : "")
-
-    Column {
-        id: col
+    Item {
+        id: rowBox
         width: parent.width
-        spacing: 0
+        height: bubble.implicitHeight + (model.groupStart ? 12 : 4) + 2
 
-        // day separator
-        Item {
-            visible: model.dayLabel !== ""
-            width: parent.width; height: visible ? 34 : 0
-            Rectangle { anchors.verticalCenter: parent.verticalCenter; x: 16; width: parent.width - 32; height: 1; color: Look.hairline }
-            Rectangle {
-                anchors.centerIn: parent
-                width: dayText.implicitWidth + 16; height: 20; radius: 10
-                color: Look.ground; border.width: 1; border.color: Look.hairline
-                TaosText { id: dayText; anchors.centerIn: parent; text: model.dayLabel; font.pixelSize: Look.caption
-                           font.weight: Font.DemiBold; color: Look.textSecondary
-                           Accessible.ignored: false; Accessible.role: Accessible.StaticText; Accessible.name: text }
-            }
+        Rectangle {
+            id: hoverBg
+            anchors.fill: parent
+            color: hover.hovered ? Look.hover : "transparent"
+            Behavior on color { ColorAnimation { duration: Look.fast } }
         }
-        // first unread
-        Item {
-            visible: model.newDivider
-            width: parent.width; height: visible ? 22 : 0
-            objectName: "newDivider"
-            Rectangle { anchors.verticalCenter: parent.verticalCenter; x: 16; width: parent.width - 32; height: 1; color: Look.text; opacity: 0.35 }
-            Rectangle {
-                anchors.verticalCenter: parent.verticalCenter; anchors.right: parent.right; anchors.rightMargin: 16
-                width: nt.implicitWidth + 12; height: 16; radius: 8; color: Look.text
-                TaosText { id: nt; anchors.centerIn: parent; text: qsTr("New"); font.pixelSize: Look.caption
-                           font.weight: Font.DemiBold; color: Look.ground
-                           Accessible.ignored: false; Accessible.role: Accessible.StaticText; Accessible.name: qsTr("New messages from here") }
+
+        // the running head: avatar at the start of a run (others only), and the name + time
+        RowLayout {
+            anchors.top: parent.top
+            anchors.left: parent.left
+            anchors.right: parent.right
+            anchors.margins: model.groupStart ? 8 : 0
+            spacing: 8
+            visible: model.groupStart && !root.deleted
+            Avatar {
+                id: headAvatar
+                visible: !root.own
+                anchors.verticalCenter: parent.verticalCenter
+                size: 30
+                filled: true
+                name: model.authorName
+                key: model.authorId
+                glyph: model.authorType === "agent" ? "bot" : ""
+                offline: false
+            }
+            ColumnLayout {
+                Layout.fillWidth: true
+                spacing: 0
+                RowLayout {
+                    spacing: 6
+                    TaosText {
+                        text: model.authorName
+                        font.weight: Font.DemiBold
+                        color: root.own ? Look.textSecondary : Look.text
+                        elide: Text.ElideRight
+                    }
+                    TaosText {
+                        visible: model.authorType === "agent"
+                        text: qsTr("agent"); font.pixelSize: Look.caption; color: Look.textTertiary
+                    }
+                    TaosText {
+                        text: model.timeText; font.pixelSize: Look.small; color: Look.textTertiary
+                        font.features: { "tnum": 1 }
+                    }
+                }
             }
         }
 
         Rectangle {
-            width: parent.width
-            height: body.implicitHeight + (model.groupStart ? 10 : 2) + 2
+            width: maxWidth
+            implicitHeight: body.implicitHeight + (model.groupStart ? 12 : 4) + 2
+            property real maxWidth: Math.min(parent.width, Look.phoneRoom(Window.width) ? 290 : 560)
             color: hover.hovered ? Look.hover : "transparent"
             Behavior on color { ColorAnimation { duration: Look.fast } }
+            anchors.centerIn: parent
 
             // own messages: a thin rule on the left, nothing else
             Rectangle { visible: root.own; x: 0; y: model.groupStart ? 8 : 0; width: 2; height: parent.height - (model.groupStart ? 8 : 0); color: Look.hairline }
@@ -96,8 +100,7 @@ Item {
 
             ColumnLayout {
                 id: body
-                x: 60; y: model.groupStart ? 8 : 0
-                width: parent.width - 60 - 20
+                x: 60; width: maxWidth - 60 - 20
                 spacing: 2
 
                 RowLayout {
@@ -134,7 +137,7 @@ Item {
                     clip: root.collapsedLong
                     Column {
                         id: parts
-                        width: parent.width
+                        width: maxWidth
                         spacing: 6
                         Repeater {
                             model: root.model.parts
@@ -154,7 +157,7 @@ Item {
                     // fade hint at the clip edge
                     Rectangle {
                         visible: root.collapsedLong
-                        anchors.bottom: parent.bottom; width: parent.width; height: 28
+                        anchors.bottom: parent.bottom; width: maxWidth; height: 28
                         gradient: Gradient {
                             GradientStop { position: 0; color: "transparent" }
                             GradientStop { position: 1; color: Look.ground }
@@ -214,20 +217,20 @@ Item {
                                  onClicked: root.engine.discard(root.model.msgId) }
                 }
             }
+        }
 
-            // copy whole message
-            C.AbstractButton {
-                id: copyBtn
-                visible: hover.hovered && !root.deleted && !root.sending
-                x: parent.width - 32; y: model.groupStart ? 6 : 0
-                width: 24; height: 24
-                focusPolicy: Qt.StrongFocus; hoverEnabled: true
-                Accessible.role: Accessible.Button; Accessible.name: qsTr("Copy message text")
-                onClicked: root.engine.copyText(root.model.content)
-                background: Rectangle { radius: 5; color: copyBtn.hovered ? Look.raised : "transparent"
-                    border.width: copyBtn.visualFocus ? 2 : 0; border.color: Look.focusRing }
-                contentItem: MIcon { anchors.centerIn: parent; name: "copy"; size: 14; color: Look.textSecondary }
-            }
+        // copy whole message
+        C.AbstractButton {
+            id: copyBtn
+            visible: hover.hovered && !root.deleted && !root.sending
+            x: parent.width - 32; y: model.groupStart ? 6 : 0
+            width: 24; height: 24
+            focusPolicy: Qt.StrongFocus; hoverEnabled: true
+            Accessible.role: Accessible.Button; Accessible.name: qsTr("Copy message text")
+            onClicked: root.engine.copyText(root.model.content)
+            background: Rectangle { radius: 5; color: copyBtn.hovered ? Look.raised : "transparent"
+                border.width: copyBtn.visualFocus ? 2 : 0; border.color: Look.focusRing }
+            contentItem: MIcon { anchors.centerIn: parent; name: "copy"; size: 14; color: Look.textSecondary }
         }
     }
 
@@ -293,7 +296,6 @@ Item {
                 implicitHeight: 22; implicitWidth: tt.implicitWidth + 28
                 focusPolicy: Qt.StrongFocus; hoverEnabled: true
                 Accessible.role: Accessible.Button
-                Accessible.name: tk.open ? qsTr("Collapse thinking") : qsTr("Expand thinking")
                 Accessible.checked: tk.open
                 onClicked: tk.open = !tk.open
                 background: Rectangle { radius: 5; color: tb.hovered ? Look.hover : "transparent"

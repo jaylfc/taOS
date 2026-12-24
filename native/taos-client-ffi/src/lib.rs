@@ -34,7 +34,6 @@ use taos_client::events::{Backoff, SseOptions};
 use taos_client::Client;
 
 mod ops;
-mod transfer;
 
 // ---- constants (mirrored in the header) ----------------------------------
 
@@ -463,7 +462,7 @@ pub unsafe extern "C" fn taos_stream_open(
         }
         let path = path.to_string();
         let client = c.client.clone();
-        let opts = transfer::stream_options(&path, c.sse);
+        let opts = c.sse;
         let shared = c.shared.clone();
         let mut live = shared.lock();
         if live.closed {

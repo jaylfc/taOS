@@ -85,6 +85,7 @@ public:
     /// Command line of the app: `--channel <id>`, `--channel=<id>`, `--agent <name>`.
     Q_INVOKABLE void applyArguments(const QStringList &args);
     Q_INVOKABLE void send(const QString &text);
+    Q_INVOKABLE void createChannel(const QString &name, const QString &type, const QString &topic);
     Q_INVOKABLE void retry(const QString &localId);
     Q_INVOKABLE void discard(const QString &localId);
     Q_INVOKABLE void loadOlder();
@@ -170,6 +171,7 @@ private:
     QSet<QString> m_working;
     QHash<QString, Typing> m_typing;
     QString m_selected;
+    QString m_selectedTopic;
     QString m_pendingChannel;
     QString m_pendingAgent;
     QString m_userId;

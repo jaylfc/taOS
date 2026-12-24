@@ -1,8 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 #include "taosqt/api.h"
 
-#include <QUrl>
-
 using namespace Qt::StringLiterals;
 
 namespace Taos {
@@ -172,89 +170,6 @@ Reply *Projects::activity(const QString &p, int limit) const
     if (limit > 0)
         a.insert(u"limit"_s, limit);
     return m_c->call(u"activity.list"_s, a);
-}
-
-namespace {
-QString segment(const QString &s) { return QString::fromLatin1(QUrl::toPercentEncoding(s)); }
-// "" for a path with "." or ".." in it: the caller then sends nothing.
-QString filePath(const QString &path)
-{
-    QStringList out;
-    for (const QString &part : path.split(u'/', Qt::SkipEmptyParts)) {
-        if (part == "."_L1 || part == ".."_L1)
-            return {};
-        out << segment(part);
-    }
-    return out.join(u'/');
-}
-// A path the client refuses without sending: it does not start with "/".
-const QString kRefused = u"invalid-file-path"_s;
-} // namespace
-
-QString Files::root(const QString &location)
-{
-    if (location == "workspace"_L1)
-        return u"/api/workspace"_s;
-    const QString name = location.section(u':', 1);
-    if (name.isEmpty() || name == "."_L1 || name == ".."_L1)
-        return {};
-    if (location.startsWith("agent:"_L1))
-        return u"/api/agents/%1/workspace"_s.arg(segment(name));
-    if (location.startsWith("project:"_L1))
-        return u"/api/projects/%1"_s.arg(segment(name));
-    return {};
-}
-QString Files::watchPath(const QString &location)
-{
-    const QString r = root(location);
-    return r.isEmpty() ? QString() : r + u"/files/watch"_s;
-}
-Reply *Files::upload(const QString &location, const QString &dir, const QString &localFile) const
-{
-    return m_c->call(u"files.upload"_s, {{u"location"_s, location}, {u"dir"_s, dir}, {u"path"_s, localFile}});
-}
-Reply *Files::download(const QString &location, const QString &path, const QString &dest, bool overwrite) const
-{
-    return m_c->call(u"files.download"_s,
-                     {{u"location"_s, location}, {u"path"_s, path}, {u"dest"_s, dest}, {u"overwrite"_s, overwrite}});
-}
-Reply *Files::downloadPath(const QString &apiPath, const QString &dest, bool overwrite) const
-{
-    return m_c->call(u"http.download"_s, {{u"path"_s, apiPath}, {u"dest"_s, dest}, {u"overwrite"_s, overwrite}});
-}
-Reply *Files::list(const QString &location, const QString &dir) const
-{
-    const QString r = root(location);
-    QJsonObject q;
-    if (!dir.isEmpty())
-        q.insert(u"path"_s, dir);
-    return m_c->http(u"GET"_s, r.isEmpty() ? kRefused : r + u"/files"_s, q);
-}
-Reply *Files::mkdir(const QString &location, const QString &path) const
-{
-    const QString r = root(location);
-    return m_c->http(u"POST"_s, r.isEmpty() ? kRefused : r + u"/mkdir"_s, {}, QJsonObject{{u"path"_s, path}});
-}
-Reply *Files::trash(const QString &location, const QString &path) const
-{
-    const QString r = root(location), p = filePath(path);
-    return m_c->http(u"DELETE"_s, r.isEmpty() || p.isEmpty() ? kRefused : r + u"/files/"_s + p);
-}
-Reply *Files::stats(const QString &location) const
-{
-    const QString r = root(location);
-    return m_c->http(u"GET"_s, r.isEmpty() ? kRefused : r + u"/stats"_s);
-}
-Reply *Files::trashList(const QString &location) const
-{
-    const QString r = root(location);
-    return m_c->http(u"GET"_s, r.isEmpty() ? kRefused : r + u"/trash"_s);
-}
-Reply *Files::restore(const QString &location, const QString &itemId) const
-{
-    const QString r = root(location);
-    const bool bad = r.isEmpty() || itemId.isEmpty() || itemId == "."_L1 || itemId == ".."_L1;
-    return m_c->http(u"POST"_s, bad ? kRefused : r + u"/trash/"_s + segment(itemId) + u"/restore"_s);
 }
 
 } // namespace Taos

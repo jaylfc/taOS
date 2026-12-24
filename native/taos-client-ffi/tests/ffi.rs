@@ -458,6 +458,3 @@ fn set_base_url_repoints_the_client_and_rejects_bad_urls() {
     unsafe { taos_string_free(j) };
     unsafe { taos_client_free(c) };
 }
-
-#[path = "support/files.rs"]
-mod files;

@@ -446,6 +446,14 @@ void ChatEngine::openChannel(const QString &id)
     m_loadingOlder = false; // the reply for the conversation left behind is dropped
     m_messagesError.clear();
     m_watchAgent.clear();
+    // set the model on machine from the channel's topic, if available
+    for (const QJsonValue &v : std::as_const(m_channels)) {
+        const QJsonObject c = v.toObject();
+        if (c.value(u"id"_s).toString() == id) {
+            m_selectedTopic = c.value(u"topic"_s).toString();
+            break;
+        }
+    }
     updateTyping();
     updateStall();
     setSendError(QString());
@@ -506,10 +514,30 @@ void ChatEngine::setSendError(const QString &e)
     Q_EMIT sendErrorChanged();
 }
 void ChatEngine::clearSendError() { setSendError(QString()); }
-
-void ChatEngine::send(const QString &text)
-{
-    const QString t = text.trimmed();
+ 
++void ChatEngine::createChannel(const QString &name, const QString &type, const QString &topic)
++{
++    const QString trimmed = name.trimmed();
++    if (trimmed.isEmpty())
++        return;
++    // the web app's own path (desktop/src/apps/MessagesApp index.tsx createChannel)
++    client()->http(u"POST"_s, u"/api/chat/channels"_s, {},
++                   QJsonObject{{u"name"_s, trimmed}, {u"type"_s, type.isEmpty() ? u"topic"_s : type},
++                               {u"topic"_s, topic}, {u"created_by"_s, u"user"_s}})
++        ->then(this, [this](const Taos::Result &r) {
++            if (!r.ok()) {
++                setSendError(r.error.userMessage());
++                return;
++            }
++            const QString id = r.value.toObject().value(u"id"_s).toString();
++            Q_EMIT newChannel(id);
++            fetchChannels();
++        });
++}
++
+ void ChatEngine::send(const QString &text)
+ {
+     const QString t = text.trimmed();
     if (t.isEmpty() || m_selected.isEmpty())
         return;
     const QString local = u"local-%1"_s.arg(++m_localSeq);

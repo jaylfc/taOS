@@ -19,7 +19,11 @@ Item {
     property var candidates: []
     property int candidateIndex: 0
 
-    function focusInput() { area.forceActiveFocus() }
+    function focusInput() {
+        if (Look.phoneRoom(Window.width))
+            return
+        area.forceActiveFocus()
+    }
     function loadDraft() { area.text = engine.draft(engine.selectedId) }
     function updateMentions() {
         candidates = engine.mentionCandidates(area.text, area.cursorPosition)
@@ -133,6 +137,21 @@ Item {
                     }
                 }
             }
+        }
+        // file attachment button
+        C.AbstractButton {
+            id: fileBtn
+            TouchTarget {}
+            objectName: "fileButton"
+            anchors { left: parent.left; verticalCenter: area.verticalCenter; margins: 6 }
+            implicitWidth: 32; implicitHeight: 32
+            enabled: root.engine.selectedId !== ""
+            focusPolicy: Qt.StrongFocus; hoverEnabled: true
+            Accessible.role: Accessible.Button
+            Accessible.name: qsTr("Add a file")
+            background: Rectangle { radius: 8; color: fileBtn.enabled ? (fileBtn.hovered ? Qt.lighter(Look.accent, 1.1) : Look.accent) : Look.hover
+                border.width: fileBtn.visualFocus ? 2 : 0; border.color: Look.focusRing }
+            contentItem: MIcon { anchors.centerIn: parent; name: "img"; size: 16; color: fileBtn.enabled ? Look.accentText : Look.textTertiary }
         }
         C.AbstractButton {
             id: sendBtn

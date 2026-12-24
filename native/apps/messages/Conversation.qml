@@ -13,6 +13,8 @@ Item {
     property alias view: view
     property bool narrow: false
     signal backRequested()
+    signal searchConversation()
+    signal moreRequested()
     objectName: "conversation"
 
     property int newCount: 0
@@ -75,10 +77,10 @@ Item {
                     }
                 }
                 Chip {
-                    visible: !root.engine.live && root.engine.channelsLoaded
-                    text: qsTr("paused"); tone: "warning"
-                    accessibleName: qsTr("live updates paused")
-                    objectName: "pausedChip"
+                    visible: root.engine.live === false && root.engine.channelsLoaded
+                    text: qsTr("Session"); tone: "warning"
+                    accessibleName: qsTr("session active")
+                    objectName: "sessionChip"
                 }
             }
         }

@@ -49,6 +49,7 @@ def seed():
                  last_message_at=t - 4000, last_preview="green", last_preview_author="alpha", settings={}),
             dict(id="ch-alpha", name="alpha", type="dm", members=["user", "alpha"], created_at=T0,
                  last_message_at=t - 30, last_preview="Here is the plan", last_preview_author="alpha",
+                 topic="Opus 5.6",
                  settings={"taostalk_agent": "alpha", "owner_user_id": "usr_1"}),
             dict(id="ch-beta", name="beta", type="dm", members=["user", "beta"], created_at=T0,
                  last_message_at=t - 9000, last_preview="Paused until Monday", last_preview_author="beta", settings={"owner_user_id": "usr_1"}),

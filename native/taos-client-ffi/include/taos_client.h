@@ -93,17 +93,6 @@ int taos_client_free(TaosClient *c);
 /*
  * Start an operation. op is one of:
  *   http                     {method, path, query?{}, body?}  -> raw JSON
- *   files.upload             {location, dir, path}  -> {name, path, size, status, stored_as}
- *       location: workspace | agent:<name> | project:<slug> | <shared folder>;
- *       dir: folder inside it ("" = root); path: absolute local file, streamed
- *       from disk. There is no progress: one call, one answer.
- *   files.download           {location, path, dest, overwrite?} -> {bytes, content_type, dest}
- *   http.download            {path, dest, overwrite?}           -> {bytes, content_type, dest}
- *       dest: absolute local file. Written to a temporary file beside it, then
- *       renamed into place. An existing dest is refused ("conflict") unless
- *       overwrite is true. A broken or cancelled transfer leaves dest as it was.
- *       Local file trouble is "io". http.download takes only paths starting
- *       with /api/ (no full URL, no ".."), so the session stays on the controller.
  *   auth.login               {username?, password, remember?} -> {user, needs_onboarding}
  *   auth.pin_login           {username?, pin}
  *   auth.logout | auth.me
@@ -131,9 +120,7 @@ int taos_client_free(TaosClient *c);
  */
 int taos_call(TaosClient *c, uint64_t id, const char *op, const char *args_json);
 
-/* Reconnecting SSE stream; query_json = {"k":"v"} or NULL. A path ending in
- * /files/watch has no idle timeout and no resume: those routes send nothing
- * while the folder is unchanged. */
+/* Reconnecting SSE stream; query_json = {"k":"v"} or NULL. */
 int taos_stream_open(TaosClient *c, uint64_t id, const char *path, const char *query_json);
 
 int taos_cancel(TaosClient *c, uint64_t id);

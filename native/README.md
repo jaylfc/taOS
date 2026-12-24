@@ -196,10 +196,6 @@ leaving the end. Covered by `apps_tst_history`, `apps_tst_inflight` and
 * Shared folders can only be listed and uploaded to. `Location::supports` says
   which operations exist, and unsupported ones return `Error::Unsupported`
   without sending anything.
-* File bytes go from disk to the controller and back inside `taos-client-ffi`
-  (`files.upload`, `files.download`, `http.download`), so its `tokio` also
-  carries `fs` and `io-util`. A download lands in a temporary file beside its
-  destination and is renamed into place; see `native/taos-client-ffi/README.md`.
 * There is no route to cancel a model download. `DownloadWatch::cancel` stops
   polling; the download keeps running on the controller.
 * `/api/activity/models*` accepts only a session cookie, which is what this

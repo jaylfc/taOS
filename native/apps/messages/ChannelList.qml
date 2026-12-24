@@ -5,15 +5,33 @@ import QtQuick.Layouts
 import Taos.Apps 1.0
 import Taos.Style 1.0
 
-// The left pane: sections (Channels, Agents-DMs, Direct Messages, Remote) with
-// unread counts. Headers and rows are one flat model so a section can collapse.
+// The side column. Three sections in the reader's words: Agents, Groups, People. Each header
+// opens and closes and remembers it (the engine keeps the collapsed set), and a collapsed
+// section still shows its unread total. The "New message" button starts a chat through the
+// engine's create path, and the empty state carries the same one.
 Item {
     id: root
     required property var engine
     property alias list: list
     signal chosen()
     signal switcherRequested()
+    signal newMessageRequested()
     objectName: "channelList"
+
+    Rectangle { anchors.fill: parent; color: Look.surface }
+    Rectangle { anchors.right: parent.right; width: 1; height: parent.height; color: Look.hairline }
+
+    // The reader's word for a section. The engine keeps the web app's own strings on the
+    // row (chatlogic.sectionFor, pinned by the old tests); these are what is shown.
+    function label(section) {
+        if (section === u"Agents-DMs" || section === u"Agents")
+            return qsTr("Agents")
+        if (section === u"Direct Messages" || section === u"People")
+            return qsTr("People")
+        if (section === u"Channels" || section === u"Groups")
+            return qsTr("Groups")
+        return section
+    }
 
     Rectangle { anchors.fill: parent; color: Look.surface }
     Rectangle { anchors.right: parent.right; width: 1; height: parent.height; color: Look.hairline }
@@ -30,9 +48,8 @@ Item {
             spacing: 8
             TaosText {
                 text: qsTr("Messages")
-                font.pixelSize: Look.title
+                font.pixelSize: Look.sideTitle
                 font.weight: Font.DemiBold
-                Accessible.ignored: false
                 Accessible.role: Accessible.Heading
                 Accessible.name: text
             }
@@ -111,8 +128,16 @@ Item {
                     visible: root.engine.channelsLoaded && list.count === 0
                     glyph: "inbox"
                     title: qsTr("No conversations yet")
-                    detail: qsTr("Channels and agent chats show up here.")
+                    detail: qsTr("Pick a conversation")
                     objectName: "channelsEmpty"
+                }
+                RoundButton {
+                    Layout.alignment: Qt.AlignHCenter
+                    visible: root.engine.channelsLoaded && list.count === 0
+                    objectName: "newMessageButton"
+                    glyph: "pen"
+                    accessibleName: qsTr("New message")
+                    onClicked: root.newMessageRequested()
                 }
             }
         }
