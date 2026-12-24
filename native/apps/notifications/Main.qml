@@ -21,6 +21,7 @@ TaosWindow {
     objectName: "notificationsWindow"
 
     readonly property bool signedIn: Taos.session.state === Session.SignedIn
+    property bool closingForClear: false
     property alias feed: feed
     property string toastText: ""
     property bool toastIsError: false
@@ -32,6 +33,30 @@ TaosWindow {
         running: win.signedIn
         onActionFailed: (text) => win.showToast(text, true)
         onOpenAppRequested: (appId, props) => win.showToast(qsTr("Opening %1").arg(appId.replace("my.taos.", "")), false)
+    }
+
+    Timer {
+        id: closeForClearTimer
+        interval: 3000
+        repeat: false
+        running: false
+        onTriggered: if (closingForClear) { closingForClear = false; win.close() }
+    }
+    Connections {
+        target: feed
+        function onClearFinished() {
+            if (closingForClear) { closingForClear = false; closeForClearTimer.stop(); win.close() }
+        }
+    }
+
+    onClosing: (close) => {
+        if (feed.clearPending > 0) {
+            close.accepted = false
+            visible = false
+            feed.flushClear()
+            closingForClear = true
+            closeForClearTimer.restart()
+        }
     }
 
     function showToast(text, isError) {
