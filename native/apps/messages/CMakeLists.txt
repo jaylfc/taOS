@@ -3,7 +3,7 @@ find_package(Qt6 6.8 REQUIRED COMPONENTS Qml Quick QuickControls2 Gui)
 
 set(MESSAGES_QML Main.qml ChannelList.qml Conversation.qml MessageRow.qml Composer.qml Switcher.qml MIcon.qml MEmpty.qml)
 set(MESSAGES_CPP chatlogic.cpp chatlogic.h chatmodels.cpp chatmodels.h chatengine.cpp chatengine.h
-    chathistory.cpp messagemerge.cpp)
+    chathistory.cpp chatpeople.cpp messagemerge.cpp)
 
 # The engine and its models, linked into the app and into the tests.
 add_library(taos_messages_engine OBJECT ${MESSAGES_CPP})
@@ -36,6 +36,7 @@ foreach(f ${MESSAGES_QML})
 endforeach()
 qt_add_resources(tst_messages "tst_messages_qml" PREFIX "/my.taos.messages" BASE ${CMAKE_CURRENT_SOURCE_DIR} FILES ${_abs})
 add_test(NAME apps_tst_messages COMMAND ${CMAKE_COMMAND} -E env XDG_RUNTIME_DIR=${CMAKE_CURRENT_BINARY_DIR}/rt_messages
+         XDG_CONFIG_HOME=${CMAKE_CURRENT_BINARY_DIR}/cfg_messages
          QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software $<TARGET_FILE:tst_messages>)
 set_tests_properties(apps_tst_messages PROPERTIES TIMEOUT 300)
 
@@ -46,6 +47,7 @@ target_include_directories(tst_history PRIVATE ${CMAKE_CURRENT_SOURCE_DIR} ${CMA
 target_compile_definitions(tst_history PRIVATE FAKE_APPS_PY="${CMAKE_CURRENT_SOURCE_DIR}/tests/fake_chat_controller.py")
 taos_apps_use_common(tst_history)
 add_test(NAME apps_tst_history COMMAND ${CMAKE_COMMAND} -E env XDG_RUNTIME_DIR=${CMAKE_CURRENT_BINARY_DIR}/rt_history
+         XDG_CONFIG_HOME=${CMAKE_CURRENT_BINARY_DIR}/cfg_history
          QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software $<TARGET_FILE:tst_history>)
 set_tests_properties(apps_tst_history PROPERTIES TIMEOUT 300)
 
@@ -56,6 +58,7 @@ target_include_directories(tst_inflight PRIVATE ${CMAKE_CURRENT_SOURCE_DIR} ${CM
 target_compile_definitions(tst_inflight PRIVATE FAKE_APPS_PY="${CMAKE_CURRENT_SOURCE_DIR}/tests/fake_chat_controller.py")
 taos_apps_use_common(tst_inflight)
 add_test(NAME apps_tst_inflight COMMAND ${CMAKE_COMMAND} -E env XDG_RUNTIME_DIR=${CMAKE_CURRENT_BINARY_DIR}/rt_inflight
+         XDG_CONFIG_HOME=${CMAKE_CURRENT_BINARY_DIR}/cfg_inflight
          QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software $<TARGET_FILE:tst_inflight>)
 set_tests_properties(apps_tst_inflight PROPERTIES TIMEOUT 300)
 
@@ -67,6 +70,7 @@ target_compile_definitions(tst_scroll PRIVATE FAKE_APPS_PY="${CMAKE_CURRENT_SOUR
 taos_apps_use_common(tst_scroll)
 qt_add_resources(tst_scroll "tst_scroll_qml" PREFIX "/my.taos.messages" BASE ${CMAKE_CURRENT_SOURCE_DIR} FILES ${_abs})
 add_test(NAME apps_tst_scroll COMMAND ${CMAKE_COMMAND} -E env XDG_RUNTIME_DIR=${CMAKE_CURRENT_BINARY_DIR}/rt_scroll
+         XDG_CONFIG_HOME=${CMAKE_CURRENT_BINARY_DIR}/cfg_scroll
          QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software $<TARGET_FILE:tst_scroll>)
 set_tests_properties(apps_tst_scroll PROPERTIES TIMEOUT 300)
 
@@ -77,5 +81,17 @@ target_compile_definitions(tst_messages_touch PRIVATE FAKE_APPS_PY="${CMAKE_CURR
 taos_apps_use_common(tst_messages_touch)
 qt_add_resources(tst_messages_touch "tst_messages_touch_qml" PREFIX "/my.taos.messages" BASE ${CMAKE_CURRENT_SOURCE_DIR} FILES ${_abs})
 add_test(NAME apps_tst_messages_touch COMMAND ${CMAKE_COMMAND} -E env XDG_RUNTIME_DIR=${CMAKE_CURRENT_BINARY_DIR}/rt_touch
-         $<TARGET_FILE:tst_messages_touch>)
+         XDG_CONFIG_HOME=${CMAKE_CURRENT_BINARY_DIR}/cfg_touch
+         QT_QPA_PLATFORM=offscreen $<TARGET_FILE:tst_messages_touch>)
 set_tests_properties(apps_tst_messages_touch PROPERTIES TIMEOUT 300)
+
+# Messages people: search, start a chat, the state file.
+add_executable(tst_people tests/tst_people.cpp)
+target_link_libraries(tst_people PRIVATE taos_messages_engine taosqt Qt6::Test Qt6::Quick Qt6::Qml)
+target_include_directories(tst_people PRIVATE ${CMAKE_CURRENT_SOURCE_DIR} ${CMAKE_CURRENT_SOURCE_DIR}/../tests)
+target_compile_definitions(tst_people PRIVATE FAKE_APPS_PY="${CMAKE_CURRENT_SOURCE_DIR}/tests/fake_chat_controller.py")
+taos_apps_use_common(tst_people)
+add_test(NAME apps_tst_people COMMAND ${CMAKE_COMMAND} -E env XDG_RUNTIME_DIR=${CMAKE_CURRENT_BINARY_DIR}/rt_people
+         XDG_CONFIG_HOME=${CMAKE_CURRENT_BINARY_DIR}/cfg_people
+         QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software $<TARGET_FILE:tst_people>)
+set_tests_properties(apps_tst_people PROPERTIES TIMEOUT 300)

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 #include "chatmodels.h"
 
+#include <QDateTime>
 #include <QJsonValue>
 #include <algorithm>
 
@@ -17,7 +18,8 @@ QHash<int, QByteArray> ChannelModel::roleNames() const
     return {{IdRole, "channelId"}, {NameRole, "name"}, {TypeRole, "type"}, {SectionRole, "section"},
             {PresenceRole, "presence"}, {PreviewRole, "preview"}, {PreviewAuthorRole, "previewAuthor"},
             {EmojiRole, "emoji"}, {LastAtRole, "lastAt"}, {UnreadRole, "unread"}, {IsHeaderRole, "isHeader"},
-            {CollapsedRole, "collapsed"}, {CountRole, "count"}, {MutedRole, "muted"}};
+            {CollapsedRole, "collapsed"}, {CountRole, "count"}, {MutedRole, "muted"},
+            {SectionLabelRole, "sectionLabel"}, {WhenTextRole, "whenText"}, {LastLineRole, "lastLine"}};
 }
 
 QVariant ChannelModel::data(const QModelIndex &i, int role) const
@@ -30,9 +32,11 @@ QVariant ChannelModel::data(const QModelIndex &i, int role) const
     case NameRole: return r.name;
     case TypeRole: return r.type;
     case SectionRole: return r.section;
+    case SectionLabelRole: return sectionLabel(r.section);
     case PresenceRole: return r.presence;
     case PreviewRole: return r.preview;
     case PreviewAuthorRole: return r.previewAuthor;
+    case LastLineRole: return r.lastLine;
     case EmojiRole: return r.emoji;
     case LastAtRole: return r.lastAt;
     case UnreadRole: return r.unread;
@@ -40,6 +44,7 @@ QVariant ChannelModel::data(const QModelIndex &i, int role) const
     case CollapsedRole: return r.collapsed;
     case CountRole: return r.count;
     case MutedRole: return r.muted;
+    case WhenTextRole: return whenText(r.lastAt, QDateTime::currentMSecsSinceEpoch());
     }
     return {};
 }
@@ -49,6 +54,13 @@ void ChannelModel::setRows(QList<ChannelRow> rows)
     beginResetModel();
     m_rows = std::move(rows);
     endResetModel();
+}
+
+void ChannelModel::refreshTimes()
+{
+    if (m_rows.isEmpty())
+        return;
+    emit dataChanged(index(0), index(int(m_rows.size()) - 1), {WhenTextRole});
 }
 
 int ChannelModel::indexOfChannel(const QString &id) const
@@ -66,7 +78,7 @@ QHash<int, QByteArray> MessageModel::roleNames() const
     return {{IdRole, "msgId"}, {AuthorIdRole, "authorId"}, {AuthorNameRole, "authorName"},
             {AuthorTypeRole, "authorType"}, {OwnRole, "own"}, {ContentRole, "content"}, {PartsRole, "parts"},
             {StateRole, "state"}, {ErrorRole, "errorText"}, {TimeTextRole, "timeText"}, {FullTimeRole, "fullTime"},
-            {GroupStartRole, "groupStart"}, {DayLabelRole, "dayLabel"}, {DividerRole, "newDivider"},
+            {GroupStartRole, "groupStart"}, {GroupEndRole, "groupEnd"}, {DayLabelRole, "dayLabel"}, {DividerRole, "newDivider"},
             {DeletedRole, "deleted"}, {EditedRole, "edited"}, {LongRole, "isLong"}, {ExpandedRole, "expanded"},
             {ReactionsTextRole, "reactionsText"}, {ReplyCountRole, "replyCount"}, {CreatedAtRole, "createdAt"},
             {LocalRole, "isLocal"}};
@@ -103,6 +115,7 @@ QVariant MessageModel::data(const QModelIndex &i, int role) const
     case TimeTextRole: return clockTime(m.createdAt);
     case FullTimeRole: return fullTime(m.createdAt);
     case GroupStartRole: return startsRun(row);
+    case GroupEndRole: return row == m_msgs.size() - 1 || startsRun(row + 1);
     case DayLabelRole:
         if (row == 0 || QDateTime::fromMSecsSinceEpoch(toMs(m_msgs[row - 1].createdAt)).date()
                 != QDateTime::fromMSecsSinceEpoch(toMs(m.createdAt)).date())
@@ -180,7 +193,7 @@ int MessageModel::add(const Msg &m)
     beginInsertRows({}, row, row);
     m_msgs.insert(row, m);
     endInsertRows();
-    refreshAround(row + 1);
+    refreshAround(row);
     return row;
 }
 
@@ -332,7 +345,7 @@ double MessageModel::oldestServerTime() const
 void MessageModel::refreshAll()
 {
     if (!m_msgs.isEmpty())
-        emit dataChanged(index(0), index(int(m_msgs.size()) - 1), {GroupStartRole, DayLabelRole, DividerRole});
+        emit dataChanged(index(0), index(int(m_msgs.size()) - 1), {GroupStartRole, GroupEndRole, DayLabelRole, DividerRole});
 }
 
 void MessageModel::refreshAround(int row)
@@ -341,7 +354,7 @@ void MessageModel::refreshAround(int row)
         return;
     const int a = std::clamp(row - 1, 0, int(m_msgs.size()) - 1);
     const int b = std::clamp(row + 1, 0, int(m_msgs.size()) - 1);
-    emit dataChanged(index(a), index(b), {GroupStartRole, DayLabelRole});
+    emit dataChanged(index(a), index(b), {GroupStartRole, GroupEndRole, DayLabelRole});
 }
 
 QVariantList MessageModel::partsFor(const QString &content, const QJsonArray &blocks)

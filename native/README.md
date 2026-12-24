@@ -185,6 +185,17 @@ changing (`Conversation.qml`). Its own scrolling never counts as the reader
 leaving the end. Covered by `apps_tst_history`, `apps_tst_inflight` and
 `apps_tst_scroll`.
 
+## Messages: the new look -- the engine
+
+The engine half of the new Messages look lives in C++ only (no QML yet; three cards wait for it):
+
+* `chatlogic` gained `sectionLabel` ("Agents-DMs" → "Agents", "Channels" → "Groups", "Direct Messages" → "People") and `whenText` ("now" under a minute, also in the future, "N min" under an hour, "N h" under a day, "N d" under a week, then "12 Nov"). `sectionOrder` now lists Agents-DMs, Channels, Direct Messages, Remote, so the sidebar shows agents and DMs first.
+* `ChannelModel` gained `sectionLabel`, `whenText` and `lastLine` roles (`refreshTimes` re-emits `whenText` for every row), and the engine fills `ChannelRow::lastLine`: "You: " for one's own previews, "Name: " in topics and groups, the plain preview otherwise, empty when there is none.
+* `ChatEngine` gained `filter` (the channel list holds only matching names, no section heads, closed sections included; the switcher and open-by-id still see everything), `searchPeople` (channels plus agents with no two-person DM), `startDm` (open the existing DM or POST a new one), `selectedSection`, `stateFile` with `defaultStateFile` (closed sections survive a restart through `QSettings`, an empty file reads and writes nothing), and `updateTyping` names agents by their display name ("Alpha is using a tool", no "@").
+* `MessageModel` gained `groupEnd`, true when the next row starts a run or there is no next row; `GroupStartRole` and `GroupEndRole` are always sent together.
+
+Covered by `apps_tst_people` (with `apps_tst_messages` corrected for the new section order).
+
 ## Controller behaviours the typed API accounts for
 
 * `GET /api/notifications` returns every pinned grant row plus at most 20

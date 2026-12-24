@@ -9,6 +9,7 @@ Control: POST /__fake/chat {"seed": true} | {"frame": {...}, "channel_id": "x"} 
          | {"levels": {channel_id: "all" | "mentions" | "muted"}}
          | {"missed": n, "channel_id": "x"} | {"delete": id, "channel_id": "x"}
          | {"tie": n, "channel_id": "x"} (the row before the newest n gets the time of the oldest of them)
+         | {"lonely_agent": "x"} (an agent with no conversation, for people search)
          | {"ws_down": bool} (refuse new sockets) | {"wipe": "x"} (empty a conversation)
          | {"arrive": id, "channel_id": "x", "text": t, "state": s} (stored, then told to joined sockets)
          | {"hold_pages": bool} / {"hold_sends": bool} (the answer is read, then kept back until released)
@@ -245,6 +246,17 @@ class H(fc.H):
             with lk:
                 chat["posts"].append(dict(path=path, body=self.body()))
             return self.send_json({"ok": True})
+        if path == "/api/chat/channels":
+            body = self.body()
+            with lk:
+                chat["seq"] += 1
+                ch = dict(id="ch-%d" % chat["seq"], name=body.get("name", ""), type=body.get("type", "dm"),
+                          members=list(body.get("members", [])), description=body.get("description", ""),
+                          topic=body.get("topic", ""), created_at=time.time(), last_message_at=time.time(),
+                          last_preview="", last_preview_author="", settings={})
+                chat["channels"].append(ch)
+                chat["posts"].append(dict(body, path="/api/chat/channels"))
+            return self.send_json(ch)
         return fc.H.r_POST(self, path, q)
 
     def ws(self):
@@ -333,6 +345,10 @@ class H(fc.H):
             if "levels" in b:  # the person's notification level per channel: all | mentions | muted
                 with lk:
                     chat["levels"] = b["levels"]
+            if "lonely_agent" in b:  # an agent with no conversation, for people search
+                with lk:
+                    chat["agents"].append(dict(name=b["lonely_agent"], display_name=b["lonely_agent"].capitalize(),
+                                               status="running"))
             if "missed" in b:  # messages that arrive while the client is not told
                 with lk:
                     rows = chat["messages"][b["channel_id"]]
