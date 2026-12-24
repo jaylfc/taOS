@@ -2,11 +2,13 @@
 // The person's own confirmation. Accepting a proprietary licence, and installing an update whose checksum only the
 // download's own feed vouches for, need a single-use nonce that is scoped to that one action and subject. The Store
 // (the person's UI) mints one in its own process when the person presses the button, and answers `consume` over a
-// 0600 socket in a 0700 per-user directory, after the kernel-reported peer uid is checked on both ends. The CLI has no
-// way to mint: a flag, an environment variable or free text can never stand in for the person.
+// 0600 socket in /run/user/<euid>/taos. That directory comes from the system, never from the caller, so a caller
+// cannot choose who confirms. The kernel-reported peer uid is checked on both ends. The CLI has no way to mint: a
+// flag, an environment variable or free text can never stand in for the person.
 //
-// Limit (same as native/firmware): a process running as the same uid can still connect to the socket and can, in
-// principle, serve its own. Keeping an agent away from it takes a separate uid or a sandbox that hides the directory.
+// Limit (same as native/firmware): a program that already runs as this same account on this machine can still open
+// the socket, and can replace the socket file itself. This does not stop that. Keeping an agent away from it takes
+// a separate uid or a sandbox that hides the directory.
 #pragma once
 #include <QString>
 #include <memory>
@@ -22,7 +24,8 @@ struct OwnerProof {
     QString error;
 };
 
-// $TAOS_APPGROUPS_OWNER_DIR, else $XDG_RUNTIME_DIR/taos; empty when neither is set.
+// /run/user/<euid>/taos when that parent is a real directory (not a symlink) owned by this account with no rights
+// for group or others. Empty otherwise. Not taken from the environment.
 QString ownerDir();
 QString ownerSocketPath();
 

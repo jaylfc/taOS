@@ -9,6 +9,9 @@ installer's lists, not what was built: without this check a bundle that lost a p
 the next desktop update takes that piece off every machine. Every name in TAOS_SHELL_COMPONENTS of
 opt/taos/kwin/shell.env must be in the bundle: as a shell piece (opt/taos/shell/bin, with its wrapper in
 usr/local/bin) or as a program of the KWin component (opt/taos/kwin/bin).
+
+A program built for the tests only (its name ends in -for-tests) must not be in the bundle: such a program
+takes settings from its caller that the shipped one refuses.
 """
 import re
 import subprocess
@@ -36,6 +39,10 @@ def missing_components(root):
     return missing
 
 
+def test_programs(root):
+    return sorted(str(p.relative_to(root)) for p in root.rglob("*-for-tests"))
+
+
 def main(argv):
     if len(argv) != 2:
         print("usage: check-bundle-components.py <bundle.tar.zst | unpacked root>", file=sys.stderr)
@@ -48,9 +55,12 @@ def main(argv):
             root = Path(tmp)
             subprocess.run(["tar", "--zstd", "-xf", str(source), "-C", tmp], check=True)
         missing = missing_components(root)
+        unwanted = test_programs(root)
     for path in missing:
         print(f"check-bundle-components: the bundle lacks {path}", file=sys.stderr)
-    if missing:
+    for path in unwanted:
+        print(f"check-bundle-components: {path} is for tests only and must not be in the bundle", file=sys.stderr)
+    if missing or unwanted:
         return 1
     print("check-bundle-components: ok")
     return 0

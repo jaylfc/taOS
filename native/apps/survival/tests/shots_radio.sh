@@ -28,7 +28,7 @@ one() { # scenario flash-delay-ms screenshot-delay-ms out.png size theme variant
     "$ENG" "$sc" "$fd" > "$h/engines.log" 2>&1 & ep=$!
     trap 'kill $ep 2>/dev/null; wait $ep 2>/dev/null || true' EXIT
     for _ in $(seq 1 50); do grep -q ready "$h/engines.log" 2>/dev/null && break; sleep 0.1; done
-    export QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software TAOS_SCREENSHOT_DELAY_MS=$sd TAOS_SURVIVAL_DEMO=1 TAOS_REDUCE_MOTION=1
+    export QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software TAOS_SCREENSHOT_DELAY_MS=$sd TAOS_SURVIVAL_DEMO=1 TAOS_REDUCE_MOTION=1 TAOS_SURVIVAL_NO_OWNER_SOCKET=1
     export TAOS_APPEARANCE_MIRROR_DIR=$h/mirror TAOS_SYSTEM_APPEARANCE=$h/etc-appearance.json TAOS_SYSTEM_THEME_DIR=$h/system-themes
     export TAOS_URL=http://127.0.0.1:9 TAOS_SURVIVAL_DIR=$h/survival TAOS_THEME=$theme TAOS_THEME_VARIANT=$var
     mkdir -p "$TAOS_SURVIVAL_DIR/packs"; "$PACKS" "$TAOS_SURVIVAL_DIR/packs" >/dev/null 2>&1

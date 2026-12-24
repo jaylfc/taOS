@@ -71,6 +71,21 @@ def test_bundle_without_the_overview_desktop_fails(tmp_path):
     assert "usr/local/bin/taos-overview-desktop" in r.stderr
 
 
+def test_programs_built_for_tests_stay_out_of_the_bundle(tmp_path):
+    # They lie in the same build folder as the shipped ones; the installer takes programs by name.
+    for_tests = ["taos-appgroups-for-tests", "taos-survival-cli-for-tests"]
+    archive = _bundle(tmp_path, [*PIECES, "taos-overview-desktop", *for_tests])
+    r = _check(archive)
+    assert r.returncode == 0, r.stdout + r.stderr
+    root = tmp_path / "unpacked"
+    root.mkdir()
+    subprocess.run(["tar", "--zstd", "-xf", str(archive), "-C", str(root)], check=True)
+    _stand_in(root / "opt/taos/shell/bin" / for_tests[0])
+    r = subprocess.run(["python3", str(CHECK), str(root)], capture_output=True, text=True)
+    assert r.returncode == 1, r.stdout + r.stderr
+    assert "opt/taos/shell/bin/taos-appgroups-for-tests is for tests only" in r.stderr
+
+
 def test_ci_checks_the_packed_bundle():
     workflow = (REPO / ".github" / "workflows" / "native.yml").read_text()
     assert "native/ci/check-bundle-components.py" in workflow

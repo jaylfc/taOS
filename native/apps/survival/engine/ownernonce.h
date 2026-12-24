@@ -30,7 +30,7 @@ private:
     void prune();
 };
 
-/// $XDG_RUNTIME_DIR/taos-survival/owner.sock
+/// /run/user/<uid>/taos-survival/owner.sock. Not taken from the environment, and never under /tmp.
 QString ownerSocketPath();
 
 class OwnerNonceServer : public QObject
