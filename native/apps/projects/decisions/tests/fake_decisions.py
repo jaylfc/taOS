@@ -6,8 +6,18 @@ Returns False for everything else so the shared fake can route to other plugins.
 """
 
 import json
+from threading import RLock
 
-state = {"seeded": 0, "items": []}
+try:
+    from native.apps.projects.files.tests.fake_files import S, lk
+    _HAS_SHARED = True
+except ImportError:
+    _HAS_SHARED = False
+    lk = RLock()
+    S = {}
+
+
+state = {"seeded": 0, "items": [], "reqs": []}
 
 
 def _items():
@@ -103,7 +113,7 @@ def _items():
             "answer": None,
             "notes": [],
             "created_at": 1766468000,
-            "withdrawn_reason": "No longer needed",
+            "withdraw_reason": "No longer needed",
             "withdrawn_by": "@planner",
             "withdrawn_at": 1766468500,
             "project_id": "prj-taos",
@@ -115,16 +125,10 @@ def _items():
 def seed():
     state["seeded"] += 1
     state["items"] = _items()
-
-
-def _record(verb, path, query, body):
-    # Record into the shared fake log so tests can assert on requests.
-    try:
-        import fake_projects_controller as fpc
-        with fpc.lk:
-            fpc.P.setdefault("reqs", []).append({"method": verb, "path": path, "query": query or {}, "body": body})
-    except Exception:
-        pass
+    state["reqs"] = []
+    if _HAS_SHARED:
+        with lk:
+            S["reqs"] = []
 
 
 def handle(handler, verb, path, query, body):
@@ -138,7 +142,12 @@ def handle(handler, verb, path, query, body):
     status = (query or {}).get("status")
     if not project_id or status:
         return False
-    _record(verb, path, query, body)
+    # Record the request in the fake's own state (not in a second copied server).
+    state["reqs"].append({"method": verb, "path": path, "query": query or {}, "body": body})
+    # Also record to the shared S dict so existing tests can see the requests.
+    if _HAS_SHARED:
+        with lk:
+            S["reqs"].append({"method": verb, "path": path, "query": query or {}, "body": body})
     items = [d for d in state["items"] if d.get("project_id") == project_id]
     try:
         limit = int((query or {}).get("limit") or 0)
@@ -164,14 +173,7 @@ def control(body):
                 q.put(("data", ev))
         except Exception:
             pass
-        # Also publish on per-project stream for completeness.
-        try:
-            import fake_projects_controller as fpc
-            pid = body.get("project_id", "prj-taos")
-            fpc.publish(pid, "decision.answered", {"decision_id": "dec-pending"})
-        except Exception:
-            pass
 
 
 def stats():
-    return {"decisions_seeded": state["seeded"]}
+    return {"decisions_seeded": state["seeded"], "decisions_reqs": state["reqs"]}

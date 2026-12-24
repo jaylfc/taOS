@@ -182,12 +182,13 @@ Item {
         RowLayout {
             Layout.fillWidth: true
             spacing: 8
-            C.ComboBox {
+            TaosCombo {
                 id: stateFilter
                 objectName: "decisionsStateFilter"
                 Layout.preferredWidth: narrow ? 160 : 180
                 Layout.preferredHeight: narrow ? 44 : 34
                 Layout.minimumHeight: 44
+                accessibleName: qsTr("Filter by state")
                 model: [
                     { value: "all", label: qsTr("All states") },
                     { value: "pending", label: qsTr("Open") },
@@ -198,56 +199,18 @@ Item {
                 ]
                 textRole: "label"
                 valueRole: "value"
-                Accessible.role: Accessible.ComboBox
-                Accessible.name: qsTr("Filter by state")
                 onActivated: tab.filterState = currentValue
                 Component.onCompleted: currentIndex = 0
-                Keys.onEscapePressed: function(event) { tab.handleEscape(); event.accepted = true }
-                background: Rectangle {
-                    radius: Look.radiusControl
-                    color: Look.field
-                    border.width: stateFilter.visualFocus ? 2 : 1
-                    border.color: stateFilter.visualFocus ? Look.focusRing : Look.hairline
-                }
-                contentItem: TaosText {
-                    leftPadding: 10; rightPadding: 24
-                    verticalAlignment: Text.AlignVCenter
-                    text: stateFilter.displayText
-                    elide: Text.ElideRight
-                    font.pixelSize: Look.body
-                }
             }
-            Rectangle {
+            TaosSearchField {
+                id: searchInput
+                objectName: "decisionsSearch"
                 Layout.fillWidth: true
-                Layout.preferredHeight: narrow ? 44 : 34
                 Layout.minimumHeight: 44
-                radius: Look.radiusControl
-                color: Look.field
-                border.width: searchInput.activeFocus ? 2 : 1
-                border.color: searchInput.activeFocus ? Look.focusRing : Look.hairline
-                RowLayout {
-                    anchors.fill: parent
-                    anchors.leftMargin: 10
-                    anchors.rightMargin: 10
-                    spacing: 6
-                    Glyph { name: "search"; size: 14; stroke: 1.8; color: Look.textSecondary }
-                    C.TextField {
-                        id: searchInput
-                        objectName: "decisionsSearch"
-                        Layout.fillWidth: true
-                        placeholderText: qsTr("Filter decisions")
-                        color: Look.text
-                        placeholderTextColor: Look.textTertiary
-                        selectionColor: Look.accent
-                        selectedTextColor: Look.accentText
-                        background: null
-                        font.pixelSize: Look.body
-                        Accessible.role: Accessible.EditableText
-                        Accessible.name: qsTr("Filter decisions")
-                        onTextChanged: tab.searchText = text
-                        Keys.onEscapePressed: function(event) { tab.handleEscape(); event.accepted = true }
-                    }
-                }
+                Layout.minimumWidth: narrow ? 0 : 240
+                placeholderText: qsTr("Filter decisions")
+                accessibleName: qsTr("Filter decisions")
+                onTextChanged: tab.searchText = text
             }
         }
 
@@ -388,6 +351,14 @@ Item {
                             currentIndex: -1
                             Accessible.role: Accessible.List
                             Accessible.name: qsTr("Decisions")
+                            Keys.onUpPressed:
+                                currentIndex > 0
+                                    ? { tab.selectedId = tab.visibleRowsCache[currentIndex - 1].id; ListView.view.ensureVisible(currentIndex - 1) }
+                                    : null
+                            Keys.onDownPressed:
+                                currentIndex < model.count - 1
+                                    ? { tab.selectedId = tab.visibleRowsCache[currentIndex + 1].id; ListView.view.ensureVisible(currentIndex + 1) }
+                                    : null
 
                             delegate: DecisionRow {
                                 width: ListView.view ? ListView.view.width : 320
@@ -472,7 +443,7 @@ Item {
                             contentWidth: width
                             contentHeight: detailCol.implicitHeight
                             boundsBehavior: Flickable.StopAtBounds
-                            C.ScrollBar.vertical: C.ScrollBar { policy: C.ScrollBar.AsNeeded }
+                            C.ScrollBar.vertical: C.ScrollBar { policy: C.ScrollBar.AsNeeded; interactive: Look.phoneRoom(Window.width) ? false : undefined }
 
                             ColumnLayout {
                                 id: detailCol

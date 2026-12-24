@@ -99,7 +99,11 @@ private:
     int m_revision = 0;
     Taos::JsonListModel *m_model = nullptr;
     QPointer<Taos::EventStream> m_stream;
+    QPointer<Taos::Client> m_attachedClient;
     Launcher m_launcher;
+    
+public:
+    ~DecisionsEngine();
 };
 
 } // namespace Taos::ProjectsApp

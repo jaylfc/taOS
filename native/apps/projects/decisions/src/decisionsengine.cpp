@@ -257,6 +257,7 @@ void DecisionsEngine::attachStream()
         return;
     if (m_stream)
         return;
+    m_attachedClient = c;
     m_stream = c->sharedOsEvents();
     connect(m_stream, &Taos::EventStream::eventReceived, this, [this](const QString &, const QString &, const QJsonValue &d) {
         if (!m_active || m_projectId.isEmpty())
@@ -281,10 +282,10 @@ void DecisionsEngine::detachStream()
     if (!m_stream)
         return;
     disconnect(m_stream, nullptr, this, nullptr);
-    if (m_client)
-        disconnect(m_client, &Taos::Client::credentialsChanged, this, nullptr);
-    if (m_client)
-        m_client->releaseOsEvents();
+    if (m_attachedClient)
+        disconnect(m_attachedClient, &Taos::Client::credentialsChanged, this, nullptr);
+    if (m_attachedClient)
+        m_attachedClient->releaseOsEvents();
     m_stream.clear();
 }
 
@@ -300,13 +301,17 @@ bool DecisionsEngine::openInDecisions()
             if (exe.isEmpty()) {
                 if (error)
                     *error = QCoreApplication::translate("Taos::ProjectsApp::DecisionsEngine",
-                                                        "The Decisions app is not installed on this device.");
+                                                         "The Decisions app is not installed on this device.");
+                qWarning() << QCoreApplication::translate("Taos::ProjectsApp::DecisionsEngine",
+                                                         "The Decisions app is not installed on this device.");
                 return false;
             }
             if (!QProcess::startDetached(exe, args)) {
                 if (error)
                     *error = QCoreApplication::translate("Taos::ProjectsApp::DecisionsEngine",
-                                                        "Could not start the Decisions app.");
+                                                         "Could not start the Decisions app.");
+                qWarning() << QCoreApplication::translate("Taos::ProjectsApp::DecisionsEngine",
+                                                         "Could not start the Decisions app.");
                 return false;
             }
             if (error)
@@ -316,11 +321,16 @@ bool DecisionsEngine::openInDecisions()
     }
     const bool ok = launch(u"taos-decisions"_s, {u"--tab=pending"_s}, &err);
     if (!ok) {
-        setActionError(err.isEmpty() ? tr("Could not start the Decisions app.") : err);
+        setActionError(tr("Could not open the Decisions app."));
         return false;
     }
     setActionError({});
     return true;
+}
+
+DecisionsEngine::~DecisionsEngine()
+{
+    detachStream();
 }
 
 } // namespace Taos::ProjectsApp
