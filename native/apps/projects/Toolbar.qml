@@ -98,6 +98,7 @@ Item {
             }
             C.Popup {
                 id: filterPop
+                objectName: "filterPop"
                 y: parent.height + 6
                 x: parent.width - width
                 width: 340
