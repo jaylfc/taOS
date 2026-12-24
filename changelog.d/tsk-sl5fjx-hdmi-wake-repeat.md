@@ -1,0 +1,3 @@
+### Fixed
+
+- **KWin session: a fast HDMI monitor that stays black after display sleep is switched off and on once more** -- after `taos-power` turns the display on, a connected and enabled HDMI output whose current mode shows 300 million or more pixels a second (3840x1200 at 120 Hz, not at 60 Hz) gets one more off and on: 2 s after the first on, off, then on again 1.5 s later. The repeat is skipped while a remote attach holds the display (`taos-display-attached`), within 30 s of the last repeat, and when another action is already queued behind the wake (a shutdown does not cut the repeat short); once the repeat's off is sent, its on always follows. This is a repair by repetition; the likely cause, HDMI scrambling not being switched on again at wake, is not proven.
