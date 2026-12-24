@@ -101,7 +101,7 @@ public:
     Q_INVOKABLE void refresh();
     Q_INVOKABLE void markRead();
     Q_INVOKABLE void noteTyping();
-    Q_INVOKABLE     void toggleSection(const QString &section);
+    Q_INVOKABLE void toggleSection(const QString &section);
     void readState();
     void writeState();
     Q_INVOKABLE QStringList mentionCandidates(const QString &text, int cursor) const;

@@ -355,7 +355,6 @@ void ChatEngine::rebuildChannels()
     QList<ChannelRow> rows;
     QString cur;
     if (m_filter.isEmpty()) {
-        QString cur;
         int headerAt = -1;
         for (const ChannelRow &c : std::as_const(chans)) {
             if (c.section != cur) {
