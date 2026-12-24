@@ -179,12 +179,14 @@ def in_use(cfg: Config, path: Path) -> bool:
 
 
 def prune(cfg: Config, keep: set) -> None:
-    """Old version folders nobody runs from. Only folders this updater made. A version folder a pending sign-in
-    trial still needs (its `current-from`) is kept, so the boot guard can point `current` back at it."""
+    """Old version folders nobody runs from. Only folders this updater made. The version folder the boot guard
+    points `current` back at is kept: that is the FIRST txn in the guard, the only one boot_check restores (a
+    later untried change has no current-from of its own to point at)."""
     wanted = set(keep)
     guard = files.read_json(cfg.state_dir / "unconfirmed.json") or {}
-    for txn in guard.get("txns") or ([guard["txn"]] if guard.get("txn") else []):
-        recorded = files.read_json(cfg.state_dir / "undo" / txn / "current-from") or {}
+    first = guard.get("txn") or (guard.get("txns") or [None])[0]
+    if first:
+        recorded = files.read_json(cfg.state_dir / "undo" / first / "current-from") or {}
         if recorded.get("id"):
             wanted.add(recorded["id"])
     for entry in (cfg.opt / "versions").glob("*"):

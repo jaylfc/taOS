@@ -41,8 +41,7 @@ def test_a_signed_out_go_back_starts_no_trial(cfg, server, desktop):
     boots(cfg, 3)
     assert kwin(cfg) == "first", "the version being left must not come back on a trial nobody can confirm"
     confirm = cfg.state_dir / "confirm"
-    if confirm.exists():
-        assert stat.S_IMODE(confirm.stat().st_mode) != 0o1777, "no world-writable confirm folder"
+    assert not confirm.exists() or stat.S_IMODE(confirm.stat().st_mode) != 0o1777, "no world-writable confirm folder"
 
 
 # ---- point 1: the boot guard puts current back too
@@ -132,6 +131,10 @@ def test_an_update_lacking_a_listed_running_piece_is_refused(r1_cfg, server, tmp
                      files_without("second", "taos-dock"))
     with pytest.raises(apply.UpdateError, match="taos-dock"):
         apply.install(cfg, B, r1_hooks(cfg))
+    # nothing was changed: the pointer and the record are the ones from before the refused install
+    assert layout.current_id(cfg) == current, "the refusal left the version pointer where it was"
+    assert json.loads((cfg.state_dir / "installed.json").read_text())["current"]["id"] == current, \
+        "the refusal left installed.json as it was"
 
 
 # ---- point 4: a cut inside finish() must not write the "cannot report a sign-in" line twice
@@ -205,12 +208,154 @@ def test_back_again_after_a_cut_finishes_the_go_back_and_says_so(cfg, server, de
 # ---- point 5: undo folders are pruned to the last three
 def test_undo_folders_are_pruned_to_the_last_three(cfg, server, desktop):
     """Every switch saves an undo folder under state/undo/<txn> and nothing ever removed them. After a few updates
-    only the last three are kept; the oldest is gone (tsk-xnavhn point 5)."""
-    commits = [("c" * 40, 10), ("d" * 40, 11), ("e" * 40, 12), ("f" * 40, 13)]
+    only the last three are kept, plus every txn the boot guard still watches (tsk-xnavhn point 5, refined by the
+    lead: the FIRST untried change's folder is the one boot_check restores, so it is kept too)."""
+    commits = [(("c" * 40), 10), (("d" * 40), 11), (("e" * 40), 12), (("f" * 40), 13)]
     for commit, build in commits:
         update(cfg, server, commit, build, commit[:7])
     undo = cfg.state_dir / "undo"
     folders = sorted(p.name for p in undo.iterdir() if p.is_dir())
-    assert len(folders) == 3, f"only the last three undo folders are kept, got {len(folders)}: {folders}"
-    # the three kept are the three most recent (the txn names are time.time_ns(), so they sort by age)
-    assert folders == sorted(folders)[-3:]
+    guard = json.loads((cfg.state_dir / "unconfirmed.json").read_text())
+    kept = {*(folders[-3:]), *guard["txns"]}
+    assert set(folders) == kept, f"the last three plus every guarded txn are kept, got {folders}, want {sorted(kept)}"
+
+
+def test_prune_keeps_only_the_first_untried_change_version(cfg, server, desktop):
+    """Three updates with no sign-in between: the guard watches all three txns, but boot_check restores only the
+    FIRST (the pointer goes back to what it was before THAT). layout.prune keeps the version folder of the first
+    txn only; the middle one is nobody's current, previous or guarded folder any more (tsk-xnavhn 15441 item 5)."""
+    update(cfg, server, A, 10, "first")
+    update(cfg, server, B, 11, "second")
+    update(cfg, server, "c" * 40, 12, "third")
+    guard = json.loads((cfg.state_dir / "unconfirmed.json").read_text())
+    first, second = guard["txns"][0], guard["txns"][1]
+    first_from = json.loads((cfg.state_dir / "undo" / first / "current-from").read_text())["id"]
+    second_from = json.loads((cfg.state_dir / "undo" / second / "current-from").read_text())["id"]
+    versions = {p.name for p in (cfg.opt / "versions").iterdir() if p.is_dir()}
+    assert first_from in versions, "the first txn's current-from version folder is kept"
+    assert second_from not in versions, "the later txn's current-from version folder is not kept"
+
+
+# ---- lead probe 1 (msg 15441): three faults, each shown by a failing test
+def test_record_follows(cfg, server, desktop):
+    update(cfg, server, A, 10, "first")
+    update(cfg, server, B, 11, "second")
+    boots(cfg, 3)
+    inst = status.read_installed(cfg)
+    print("LINK", layout.current_id(cfg), "RECORD", json.dumps(inst))
+    assert inst["current"] is None or inst["current"]["id"] == layout.current_id(cfg)
+
+
+def test_outside_follow(cfg, server, desktop):
+    f = cfg.root / "usr/share/taos/themes/neural/theme.json"
+    before = f.read_bytes() if f.exists() else None
+    update(cfg, server, A, 10, "first")
+    print("BEFORE", before, "AFTER", f.read_bytes())
+    boots(cfg, 3)
+    now = f.read_bytes() if f.exists() else None
+    print("LINK", layout.current_id(cfg), "NOW", now)
+    assert now == before
+
+
+def test_same_session_package(r1_cfg, server, tmp_path, monkeypatch):
+    cfg = r1_cfg
+    publish_with_deb(server, tmp_path, A, 10, "first", "taos-bar taos-dock", release_files("first"))
+    apply.install(cfg, A, r1_hooks(cfg))
+    cur = status.read_installed(cfg)["current"]["id"]
+    pretend(cfg, ME, "taos-dock", 12, exe=f"{cfg.opt}/versions/{cur}/shell/bin/taos-dock")
+    publish_with_deb(server, tmp_path, B, 11, "second", "taos-bar taos-dock",
+                     files_without("second", "taos-dock"))
+    monkeypatch.setattr(session, "installed_version", lambda c: "11")
+    with pytest.raises(apply.UpdateError, match="taos-dock"):
+        apply.install(cfg, B, r1_hooks(cfg))
+
+
+# ---- lead probe 2 (msg 15444): point 5 prune + point 9 early-cut
+def test_the_first_untried_change_keeps_its_undo_folder(cfg, server, desktop):
+    for n, c in enumerate("cdef"):
+        update(cfg, server, c * 40, 10 + n, c)
+    boots(cfg, 3)
+    assert kwin(cfg) == "hand edited list"
+
+
+@pytest.mark.parametrize("step", ["journal", "session", "files", "current", "health", "armed"])
+def test_back_after_an_early_cut_really_goes_back(cfg, server, desktop, monkeypatch, step):
+    update(cfg, server, A, 10, "first")
+    update(cfg, server, B, 11, "second")
+    hooks = apply.Hooks(**{**HEALTHY.__dict__, "desktop": lambda c: os.getuid()})
+    real = apply.at
+
+    def cut(name):
+        if name == step:
+            raise Cut()
+
+    monkeypatch.setattr(apply, "at", cut)
+    with pytest.raises(Cut):
+        apply.back(cfg, hooks)
+    monkeypatch.setattr(apply, "at", real)
+    message = apply.back(cfg, hooks)
+    print("SAID", step, message, "| RUNS", layout.current_id(cfg))
+    assert layout.current_id(cfg).startswith("aaaaaaa")
+
+
+# ---- point 8 (msg 15444): two desktops, back as root over ssh
+def test_back_with_two_desktops_switches_and_says_so(cfg, server, desktop, monkeypatch):
+    """Two desktops running, `back` as root over ssh: restart.desktop_user() returns None, so today it is
+    refused with 'the desktop is not running'. Wanted: switch, restart nothing, start no trial, and say
+    'More than one person is signed in, so it starts at the next sign-in.' (tsk-xnavhn point 8)."""
+    update(cfg, server, A, 10, "first")
+    update(cfg, server, B, 11, "second")
+    # two pretend desktops: one owned by ME, one by another uid
+    other = os.getuid() + 1
+    pretend(cfg, ME, "taos-bar", 100)
+    pretend(cfg, other, "taos-bar", 200, exe=f"{cfg.opt}/versions/{layout.current_id(cfg)}/shell/bin/taos-bar")
+    hooks = apply.Hooks(**{**HEALTHY.__dict__, "desktop": lambda c: None,
+                           "multiple": lambda c: True})
+    message = apply.back(cfg, hooks)
+    assert "More than one person is signed in" in message, f"the message must say so, got: {message}"
+    assert layout.current_id(cfg).startswith("aaaaaaa"), "the Go back landed on the earlier version"
+
+
+# ---- point 2 (msg 15444): wait for the dpkg lock, give up after a short limit
+def test_the_dpkg_lock_is_waited_for_and_given_up_on(cfg, server, desktop, tmp_path, monkeypatch):
+    """Before anything is switched the session step waits for the dpkg lock. With the lock held by somebody else
+    and a short limit, the update gives up and says so (tsk-xnavhn point 2)."""
+    import fcntl
+    from taos_update import session
+    lock = cfg.root / "var/lib/dpkg/lock-frontend"
+    lock.parent.mkdir(parents=True, exist_ok=True)
+    held = open(lock, "w")
+    fcntl.flock(held, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    try:
+        with pytest.raises(apply.UpdateError, match="Waiting for another installation"):
+            session.Install(cfg, tmp_path / "nonexistent.deb", None, lock_timeout=1)
+    finally:
+        fcntl.flock(held, fcntl.LOCK_UN)
+        held.close()
+
+
+# ---- 15441 item 2: a cut between each of the boot guard's steps repeats at the next boot
+@pytest.mark.parametrize("step", ["guard-outside", "guard-pointer", "guard-record"])
+def test_a_cut_inside_the_boot_guard_restore_repeats_at_the_next_boot(cfg, server, desktop, monkeypatch, step):
+    """The boot guard puts the outside files, the pointer, the record and the session files back, and removes the
+    guard last. A cut between any of these steps leaves the guard in place, so the next boot does the rest
+    (tsk-xnavhn 15441 item 2)."""
+    update(cfg, server, A, 10, "first")
+    update(cfg, server, B, 11, "second")
+    boots(cfg, 2)          # two starts counted, the third one restores
+
+    def cut(name):
+        if name == step:
+            raise Cut()
+
+    real = session.at
+    monkeypatch.setattr(session, "at", cut)
+    with pytest.raises(Cut):
+        session.boot_check(cfg)
+    monkeypatch.setattr(session, "at", real)
+    # the guard is still there: the next boot finishes the restore
+    assert (cfg.state_dir / "unconfirmed.json").exists(), "the guard must survive a cut inside the restore"
+    assert session.boot_check(cfg) is True, "the next boot finishes the restore"
+    assert kwin(cfg) == "hand edited list", "the session files are back"
+    assert layout.current_id(cfg) == "adopted", "the pointer is back"
+    assert not (cfg.state_dir / "unconfirmed.json").exists(), "the guard is removed once the restore is done"

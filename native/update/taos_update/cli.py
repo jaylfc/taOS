@@ -53,7 +53,7 @@ def hooks(cfg: Config) -> apply.Hooks:
 
     pacer = temperature.Pacer(cfg)
     return apply.Hooks(health=health, prove=prove.prove, session=session_step, pace=pacer, who=who, lost=lost,
-                       desktop=lambda c: target[0], idle=restart.nobody,
+                       desktop=lambda c: target[0], idle=restart.nobody, multiple=restart.multiple_desktops,
                        repair=lambda: repair.configure(cfg))
 
 

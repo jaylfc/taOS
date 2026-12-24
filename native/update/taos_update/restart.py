@@ -9,7 +9,6 @@ import signal
 import time
 from pathlib import Path
 
-from . import components
 from .config import VERSIONED, Config
 from .session import AUTOMATIC as ONESHOT   # a clean exit is final for these, so none of them is restarted here
 
@@ -87,6 +86,12 @@ def desktop_user(cfg: Config, asked: int | None, seat_owner) -> int | None:
         return users[0]
     owner = seat_owner()
     return owner if owner in users else None
+
+
+def multiple_desktops(cfg: Config) -> bool:
+    """More than one person is signed in with a running desktop (tsk-xnavhn point 8). A Go back over ssh as root
+    cannot tell whose desktop to restart, so it switches and restarts nothing."""
+    return len([int(p.name) for p in (cfg.root / "run/user").glob("[0-9]*") if running(cfg, int(p.name))]) > 1
 
 
 def _term(cfg: Config, pid: int, uid: int) -> None:

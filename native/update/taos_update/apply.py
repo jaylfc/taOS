@@ -27,6 +27,7 @@ class Hooks:
     desktop: object = lambda cfg: None    # the uid whose desktop was restarted: only its sign-in confirms
     greeter: object = prove.greeter       # (cfg, new qt folder) raises UpdateError: the login screen must run on it
     idle: object = lambda cfg, version: False      # no running piece that going back to `version` could try
+    multiple: object = lambda cfg: False   # more than one desktop is running: a Go back switches, restarts nothing
 
 
 @contextlib.contextmanager
@@ -113,13 +114,17 @@ def _install(cfg, m, downloads, hooks, current):
     hooks.prove(cfg, [part / c for c in carried])
     hooks.greeter(cfg, part / "qt")
     # an update that lacks a piece the new list still names would leave it running on a version that cannot restart
-    # it (tsk-xnavhn point 7): refuse before anything is switched, so the desktop keeps running what it has
-    if isinstance(session_step, session.Install):
-        listed = components.listed(session_step.new_shell_env())
+    # it (tsk-xnavhn point 7): refuse before anything is switched, so the desktop keeps running what it has. The
+    # list in force after the update: the new package's list when there is one, else the one installed now (a
+    # session step can be None when the package is unchanged). A piece the person took out of their list is not
+    # refused: it is gone from the list, so the update dropped it on purpose.
+    listed = components.listed(session_step.new_shell_env()) if isinstance(session_step, session.Install) \
+        else (current.get("components") if current and "components" in current else None)
+    if listed:
         stranded = restart.stranded(cfg, hooks.desktop(cfg), part, listed)
         if stranded:
             raise UpdateError(f"The new version would no longer start {', '.join(stranded)}, which the list of "
-                              "parts still names and which runs on this computer now, so nothing was changed.")
+                              f"parts still names and which runs on this computer now, so nothing was changed.")
     os.sync()
     installed = status.read_installed(cfg)
     vid = layout.free_id(cfg, name, {v["id"] for v in (installed.get("current"), installed.get("previous")) if v})
@@ -147,28 +152,45 @@ def back(cfg: Config, hooks: Hooks) -> str:
         pending = files.read_json(switch.journal_path(cfg))   # what a cut left behind, if anything
         switch.recover(cfg, hooks)
         if pending and pending.get("result") == "went back":
-            # a cut inside `back` left the Go back committed but not finished; recover() finished it just now, so
-            # the earlier version is already in place. Saying "no earlier version" here would be the right state
-            # with the wrong message (tsk-xnavhn point 9).
+            # A cut inside `back` left a journal. `result == "went back"` is also true when the cut came BEFORE
+            # the commit: then recover() rolled back to the version being left, and saying "back on the version
+            # you had before" would be the right state with the wrong message (tsk-xnavhn point 9). Report it as
+            # done only when the Go back really landed: the journal reached the commit, or it was an `unchecked`
+            # one that recover() finished, and the version pointer is on the journal's `to` now.
+            landed = (pending.get("stage") == "commit" or pending.get("unchecked")) and \
+                layout.current_id(cfg) == pending.get("to")
+            if landed:
+                message = "Back on the version you had before."
+                status.progress(cfg, "done", percent=100, message=message)
+                return message
+            # otherwise carry on: recover() put the version being left back, so do the Go back for real
+        installed = status.read_installed(cfg)
+        previous = installed.get("previous")
+        if previous and layout.version_dir(cfg, previous["id"]).is_dir():
+            target, undo = previous["id"], previous["undo"]
+        elif (cfg.state_dir / "installed.json").exists() and not installed.get("current"):
+            # a boot restore put the record back: the system is already in the pre-update state, so there is
+            # nothing to switch and no trial to end; saying so is the right state with the right message
             message = "Back on the version you had before."
             status.progress(cfg, "done", percent=100, message=message)
             return message
-        installed = status.read_installed(cfg)
-        previous, current = installed.get("previous"), installed.get("current")
-        if not previous or not layout.version_dir(cfg, previous["id"]).is_dir():
+        else:
             raise UpdateError("There is no earlier version to go back to.")
         status.progress(cfg, "working", "switch", 50)
-        desired, session_step = switch.earlier(cfg, previous["undo"])
+        desired, session_step = switch.earlier(cfg, undo)
         # Go back is what gets a desktop that does not come up: with nobody signed in there is nothing to restart
         # and nothing to check, and refusing would leave the person on the version they are trying to leave
-        signed_out = hooks.idle(cfg, layout.version_dir(cfg, previous["id"]))
-        if signed_out:
+        signed_out = hooks.idle(cfg, layout.version_dir(cfg, target))
+        multiple = hooks.multiple(cfg)
+        if signed_out or multiple:
             hooks = replace(hooks, health=lambda c: (True, ""))
-        switch.switch(cfg, previous["id"], desired, {"current": previous, "previous": None}, "went back", hooks,
-                      session_step, undoing=previous["undo"] if session_step else None,
-                      unchecked=previous["undo"] if signed_out else None)
+        switch.switch(cfg, target, desired, {"current": previous, "previous": None}, "went back", hooks,
+                      session_step, undoing=undo if session_step else None,
+                      unchecked=undo if signed_out or multiple else None)
         message = "Back on the version you had before."
         if signed_out:
             message += " Nobody was signed in, so it starts at the next sign-in."
+        elif multiple:
+            message += " More than one person is signed in, so it starts at the next sign-in."
         status.progress(cfg, "done", percent=100, message=message)
         return message

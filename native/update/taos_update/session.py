@@ -4,13 +4,16 @@
 Nothing is restarted: its maintainer scripts only move old sway config and reload systemd units, so greetd,
 KWin and the login stay as they are and the new files apply at the next sign-in. The whole kwin folder is saved
 first, so going back and recovery do not depend on having the old package."""
+import contextlib
+import fcntl
 import os
 import shutil
 import stat
 import subprocess
+import time
 from pathlib import Path
 
-from . import components, files, repair
+from . import components, files, repair, status
 from .config import PACKAGE, Config, UpdateError
 
 # never remove, never pull in what is only recommended, wait for another apt instead of failing at once
@@ -102,6 +105,32 @@ def _restore(source: Path, target: Path, existed: bool) -> None:
 
 
 CONFIRM_BOOTS = 3   # the second boot after it was installed, with nobody signed in since
+LOCK_TIMEOUT = 600  # seconds to wait for the dpkg lock before giving up (tsk-xnavhn point 2)
+
+
+def at(step: str) -> None:
+    """A named point. The kill tests replace this; it does nothing in the program."""
+
+
+def _wait_for_lock(cfg: Config, timeout: int = LOCK_TIMEOUT, on_wait=None):
+    """Wait for the dpkg lock-frontend lock and hold it. Shows 'Waiting for another installation to finish' while
+    waiting; gives up after `timeout` seconds with an UpdateError (tsk-xnavhn point 2)."""
+    lock_path = cfg.root / "var/lib/dpkg/lock-frontend"
+    lock_path.parent.mkdir(parents=True, exist_ok=True)
+    deadline = time.monotonic() + timeout
+    fh = open(lock_path, "w")
+    while True:
+        try:
+            fcntl.flock(fh, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            return fh
+        except BlockingIOError:
+            if time.monotonic() >= deadline:
+                fh.close()
+                raise UpdateError("Waiting for another installation to finish. It did not finish in time, so "
+                                  "nothing was changed.")
+            if on_wait:
+                on_wait(cfg)
+            time.sleep(0.5)
 
 
 def _guard(cfg: Config) -> Path:
@@ -183,19 +212,49 @@ def boot_check(cfg: Config) -> bool:
     if state["boots"] < CONFIRM_BOOTS:
         files.write_json(_guard(cfg), state)
         return False
-    restore_tree(cfg, cfg.state_dir / "undo" / state["txn"])
-    # the version pointer goes back with the session files (tsk-xnavhn point 1): the trial failed, so the update
-    # nobody confirmed must not stay pointed at by /opt/taos/current. Only when that version folder is still
-    # here: an older one may have been pruned, and a link to nothing is worse than the version being left.
-    from . import layout
-    recorded = files.read_json(cfg.state_dir / "undo" / state["txn"] / "current-from")
-    if recorded and recorded.get("id") and layout.version_dir(cfg, recorded["id"]).is_dir():
+    from . import layout, status
+    undo = cfg.state_dir / "undo" / state["txn"]
+    if not undo.is_dir():
+        # the folder is gone: say so in the history, not success (tsk-xnavhn point 5)
+        status.add_history(cfg, "the boot guard could not go back: the undo folder is gone", None, None)
+        _guard(cfg).unlink()
+        return False
+    # the earlier version folder the pointer should go back to: if it is gone, leave pointer, record and outside
+    # files alone (tsk-xnavhn 15441 item 2). The session files still go back.
+    recorded = files.read_json(undo / "current-from") or {}
+    pointer_gone = not (recorded and recorded.get("id") and layout.version_dir(cfg, recorded["id"]).is_dir())
+    if not pointer_gone:
+        # 1. outside files: every txn in the guard, newest first (tsk-xnavhn 15441 item 2)
+        for txn in reversed(state.get("txns", [state["txn"]])):
+            saved = cfg.state_dir / "undo" / txn
+            if not saved.is_dir():
+                continue
+            record = files.read_json(saved / "outside.json", {}) or {}
+            for rel, existed in record.items():
+                source, target = saved / "files" / rel, cfg.root / rel
+                if existed and source.exists():
+                    target.parent.mkdir(parents=True, exist_ok=True)
+                    shutil.copy2(source, target, follow_symlinks=False)
+                elif not existed and os.path.lexists(target):
+                    target.unlink()
+        at("guard-outside")
+        # 2. the version pointer goes back with the session files (tsk-xnavhn point 1)
         layout.point_current(cfg, recorded["id"])
+        at("guard-pointer")
+        # 3. the record: what installed.json held BEFORE the change goes back with the pointer (tsk-xnavhn 15441 item 1)
+        before = files.read_json(undo / "installed-before.json")
+        if before is not None:
+            status.write_installed(cfg, before)
+        at("guard-record")
+        status.add_history(cfg, "the version went back by itself after an update nobody confirmed", None, None)
+    # 4. session files
+    restore_tree(cfg, undo)
     # what the LATER changes saved is a copy of the package nobody could sign in with: Go back never offers it
     for later in state.get("txns", [])[1:]:
         saved = cfg.state_dir / "undo" / later / "session.json"
         if saved.is_file():
             os.replace(saved, saved.with_name("session.json.untried"))
+    # 5. the guard is removed last, so a cut between any step above and here repeats at the next boot
     _guard(cfg).unlink()
     return True
 
@@ -221,14 +280,21 @@ class Restore:
 
 
 class Install:
-    def __init__(self, cfg: Config, deb: Path, previous_components: list | None, apt="apt-get"):
+    def __init__(self, cfg: Config, deb: Path, previous_components: list | None, apt="apt-get",
+                 lock_timeout: int = LOCK_TIMEOUT):
         self.cfg, self.deb, self.previous, self.apt = cfg, deb, previous_components, apt
+        self.lock_timeout = lock_timeout
+        # wait for the dpkg lock before anything is switched (tsk-xnavhn point 2): the progress line says so
+        self.lock = _wait_for_lock(cfg, lock_timeout,
+                                   on_wait=lambda c: status.progress(c, "working", "switch", 75,
+                                                                     "Waiting for another installation to finish"))
         plan = _run([apt, "-s", "install", *APT_FLAGS, str(deb)], "Checking the session package")
         print(f"apt plans:\n{plan}", flush=True)      # in the journal of the update's own unit
         for line in plan.splitlines():
             words = line.split()
             upgrade = words[:1] == ["Inst"] and len(words) > 2 and words[2].startswith("[")
             if words[:1] == ["Remv"] or (upgrade and words[1] != PACKAGE):
+                self.close()
                 raise UpdateError(f"The session package would change {words[1]}, so nothing was installed.")
 
     def new_shell_env(self) -> str:
@@ -237,6 +303,13 @@ class Install:
         if data is None or not components.listed(data.decode(errors="replace")):
             raise UpdateError("The new version's list of desktop parts cannot be read, so nothing was changed.")
         return data.decode()
+
+    def close(self) -> None:
+        """Release the dpkg lock this install waited for and holds."""
+        if getattr(self, "lock", None) is not None:
+            fcntl.flock(self.lock, fcntl.LOCK_UN)
+            self.lock.close()
+            self.lock = None
 
     def save(self, undo: Path) -> None:
         save_tree(self.cfg, undo, self.deb, {"opt/taos/kwin/shell.env.shipped"})
@@ -257,14 +330,18 @@ class Install:
                   "-i", str(self.deb)], "Installing the session package")
 
     def apply(self, undo: Path) -> None:
-        self._set_up_again()
+        # the dpkg lock was taken in __init__ (tsk-xnavhn point 2) and is held until the package is installed
         try:
-            _run([self.apt, "install", *APT_FLAGS, "--reinstall", "-o", "Dpkg::Options::=--force-confold",
-                  "-o", "Dpkg::Options::=--force-confdef", str(self.deb)], "Installing the session package")
-        except UpdateError as exc:
-            if not self._was_set_up(getattr(exc, "output", "")):
-                raise
-            print(f"apt failed over something else, the session package is set up: {exc}", flush=True)
+            self._set_up_again()
+            try:
+                _run([self.apt, "install", *APT_FLAGS, "--reinstall", "-o", "Dpkg::Options::=--force-confold",
+                      "-o", "Dpkg::Options::=--force-confdef", str(self.deb)], "Installing the session package")
+            except UpdateError as exc:
+                if not self._was_set_up(getattr(exc, "output", "")):
+                    raise
+                print(f"apt failed over something else, the session package is set up: {exc}", flush=True)
+        finally:
+            self.close()
         shell_env = self.cfg.opt / "kwin/shell.env"
         kept = undo / "session/opt/taos/kwin/shell.env"
         if shell_env.is_file():

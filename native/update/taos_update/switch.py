@@ -81,6 +81,8 @@ def switch(cfg: Config, target: str, desired: dict, installed_after: dict, resul
     files.write_json(undo / "outside.json", saved)   # what "Go back" puts back
     os.sync()
     before = status.read_installed(cfg)
+    # what installed.json held BEFORE this change goes back with the pointer if the trial fails (tsk-xnavhn 15441 item 1)
+    files.write_json(undo / "installed-before.json", before)
     installed_after = dict(installed_after)
     if installed_after.get("previous"):
         installed_after["previous"] = {**installed_after["previous"], "undo": txn}
@@ -181,15 +183,22 @@ KEEP_UNDO = 3   # undo folders kept after a committed switch; the oldest beyond 
 
 
 def prune_undo(cfg: Config) -> None:
-    """Keep the last KEEP_UNDO undo folders and remove the older ones (tsk-xnavhn point 5). The folder the journal
-    names is never removed, so a cut mid-finish still has what it needs. An older folder a pending trial restores
-    from may go: boot_check only renames the `txns` that are still there, and a Go back reads `previous["undo"]`,
-    the most recent one, which is always among the last KEEP_UNDO."""
+    """Keep the last KEEP_UNDO undo folders and remove the older ones (tsk-xnavhn point 5). Also keep every txn
+    the boot guard still watches, the previous version's undo folder (a Go back reads it), and the journal's own
+    txn, so a cut mid-finish still has what it needs."""
     undo = cfg.state_dir / "undo"
     if not undo.is_dir():
         return
     journal = files.read_json(journal_path(cfg))
-    keep = {journal["txn"]} if journal and journal.get("txn") else set()
+    guard = files.read_json(cfg.state_dir / "unconfirmed.json") or {}
+    installed = status.read_installed(cfg)
+    keep = set()
+    if journal and journal.get("txn"):
+        keep.add(journal["txn"])
+    for txn in guard.get("txns") or ([guard["txn"]] if guard.get("txn") else []):
+        keep.add(txn)
+    if installed.get("previous") and installed["previous"].get("undo"):
+        keep.add(installed["previous"]["undo"])
     folders = sorted((p.name for p in undo.iterdir() if p.is_dir()), key=lambda t: int(t) if t.isdigit() else 0)
     for txn in folders[:-KEEP_UNDO] if len(folders) > KEEP_UNDO else []:
         if txn not in keep:
