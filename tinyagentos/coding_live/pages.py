@@ -26,8 +26,12 @@ ANSWER_S = 2.0  # how long a device waits for its page
 HOLD_S = 10.0  # how long a collector's question for work is kept open
 GONE_S = 5.0  # without a question for that long nobody is there to answer
 MAX_OPEN = 8  # for one collector
+MAX_COMMAND = 6 * 1024  # of one step, asked for by a tap
+MAX_OUTPUT = 12 * 1024  # of a longer one the beginning and the end
+MAX_OUTPUT_END = 8 * 1024
 
 Place = Annotated[str, StringConstraints(pattern=r"^[0-9a-f]{1,16}-[0-9]{1,15}$")]
+Step = Annotated[str, StringConstraints(pattern=r"^[0-9a-f]{1,16}-[0-9]{1,15}\.[0-9]{1,4}$")]
 Call = Annotated[str, StringConstraints(pattern=r"^[A-Za-z0-9_-]{1,80}$")]
 Asked = Annotated[str, StringConstraints(pattern=r"^[0-9a-f]{32}$")]
 
@@ -84,11 +88,31 @@ class Page(_Strict):
     left_out: Annotated[int, Field(ge=0, le=2**53)]
 
 
+class StepText(_Strict):
+    """What one tool call did. ``output`` None: it has not ended."""
+
+    command: str
+    command_cut: bool = False
+    output: str | None
+    output_end: str | None = None
+    left_out: Annotated[int, Field(ge=0, le=2**53)] = 0  # bytes between the two
+
+    @field_validator("command", "output", "output_end")
+    @classmethod
+    def _clean(cls, v: str | None, info) -> str | None:
+        limit = {"command": MAX_COMMAND, "output": MAX_OUTPUT, "output_end": MAX_OUTPUT_END}[info.field_name]
+        if v is not None and clean(v, limit) != (v, False):
+            raise ValueError("not clean text")
+        return v
+
+
 class Answer(_Strict):
     ask: Asked
     page: Page | None = None
+    step: StepText | None = None
     # moved: the place is not in the file any more. cannot_show: no reader for this tool, or no file.
-    error: Literal["moved", "cannot_show"] | None = None
+    # not_shared: this machine keeps commands and output to itself.
+    error: Literal["moved", "cannot_show", "not_shared"] | None = None
 
 
 def parse_answer(body: bytes) -> Answer:
@@ -100,7 +124,7 @@ def parse_answer(body: bytes) -> Answer:
             raise InvalidAnswer
     except (ValidationError, ValueError, RecursionError):
         raise InvalidAnswer from None
-    if (answer.page is None) == (answer.error is None):
+    if [answer.page, answer.step, answer.error].count(None) != 2:
         raise InvalidAnswer
     return answer
 

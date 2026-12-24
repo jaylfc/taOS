@@ -18,14 +18,16 @@ from tinyagentos.device_scopes import (
     EMBEDDED_NEVER,
     SESSIONS_CONTENT,
     SESSIONS_READ,
+    SESSIONS_STEPS,
     TASKS_READ,
     effective_scopes,
 )
 
 router = APIRouter()
 
-RIGHTS = (AGENTS_READ, DECISIONS_ANSWER, SESSIONS_READ, SESSIONS_CONTENT, TASKS_READ, ACTIVITY_READ)
-# What the person may add on the pairing card itself. The rest is the default.
+RIGHTS = (AGENTS_READ, DECISIONS_ANSWER, SESSIONS_READ, SESSIONS_CONTENT, SESSIONS_STEPS, TASKS_READ, ACTIVITY_READ)
+# What the person may add on the pairing card itself. The rest is the default. Not SESSIONS_STEPS: that one is
+# switched on later, with its own warning.
 PAIRING_EXTRAS = frozenset({SESSIONS_READ, SESSIONS_CONTENT, TASKS_READ, ACTIVITY_READ})
 
 

@@ -7,6 +7,7 @@ person; everything else is left out, however much it looks like it.
 from __future__ import annotations
 
 import glob
+import json
 import os
 import re
 from datetime import datetime
@@ -69,6 +70,36 @@ def understand(line: dict) -> Line:
             if isinstance(block, dict) and block.get("type") == "tool_result" and _call(block.get("tool_use_id")):
                 out.finished[block["tool_use_id"]] = block.get("is_error") is not True
     return out
+
+
+def step(line: dict, number: int) -> tuple[str, str] | None:
+    """The call that is entry *number* of this line, and what it ran."""
+    entries = understand(line).entries
+    if number >= len(entries) or entries[number]["kind"] != "tool" or "call" not in entries[number]:
+        return None
+    call = entries[number]["call"]
+    given = next(b.get("input") for b in line["message"]["content"] if isinstance(b, dict) and b.get("id") == call)
+    if entries[number]["tool"] == "Bash" and isinstance(given, dict) and isinstance(given.get("command"), str):
+        return call, given["command"]
+    if isinstance(given, dict):
+        return call, "\n".join(f"{k}: {v if isinstance(v, str) else json.dumps(v, ensure_ascii=False)}" for k, v in given.items())
+    return call, ""
+
+
+def outcome(line: dict, call: str) -> str | None:
+    """What came back for this call, if this line says it."""
+    message = line.get("message")
+    if line.get("type") != "user" or line.get("isSidechain") is True or not isinstance(message, dict) \
+            or not isinstance(message.get("content"), list):
+        return None
+    for block in message["content"]:
+        if isinstance(block, dict) and block.get("type") == "tool_result" and block.get("tool_use_id") == call:
+            got = block.get("content")
+            if isinstance(got, str):
+                return got
+            parts = [b for b in got if isinstance(b, dict)] if isinstance(got, list) else []
+            return "\n".join(b["text"] if isinstance(b.get("text"), str) else f"({b.get('type')})" for b in parts)
+    return None
 
 
 def _when(value: object) -> dict:

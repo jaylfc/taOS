@@ -1612,6 +1612,7 @@ covers:
 - `GET /api/device/v1/activity` -- scope `agents:read` (who turned to whom between the owner's own agents, the A2A bus and memory: names and times, never a text; models only with `activity:read`; see docs/routes.d/16-device-v1.md)
 - `GET /api/device/v1/coding-sessions` -- scope `sessions:read`, which no platform holds by default; the signed-in owner switches it with `PUT /api/devices/{device_id}/sessions-read`
 - `GET|PUT /api/devices/{device_id}/rights` -- signed-in owner only; what a paired device may do, one right per change. No agent or device can call it. `device_rights` on a pairing approval is likewise honoured only from that signed-in person
+- `GET /api/device/v1/coding-sessions/{id}/step` -- scopes `sessions:steps` and `sessions:content` together, off by default; the command and output of one step, only where the machine shares them (`--session-steps`)
 - `GET /api/device/v1/tasks` -- scope `tasks:read`, which no platform holds by default; read-only tasks of the owner's projects. The signed-in owner switches it with `PUT /api/devices/{device_id}/tasks-read`
 - `GET /api/device/v1/events` -- scope `agents:read` (SSE of owner-filtered agent changes; `Last-Event-ID` resume, closes on revoke or scope loss; see docs/routes.d/16-device-v1.md)
 

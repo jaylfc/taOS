@@ -14,7 +14,9 @@ import stat
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass, field
 
-from tinyagentos.coding_live.pages import MAX_ENTRIES, MAX_PAGE_BYTES
+from tinyagentos.coding_live.pages import (
+    MAX_COMMAND, MAX_ENTRIES, MAX_OUTPUT, MAX_OUTPUT_END, MAX_PAGE_BYTES, clean,
+)
 
 MAX_LINE = 4 * 1024 * 1024  # a longer line is passed over
 MAX_SCAN = 16 * 1024 * 1024  # a page may stay short; the next one goes on from there
@@ -173,6 +175,70 @@ def read_page(path: str, understand: Callable[[dict], Line], *,
 
 def _cost(finished: dict[str, bool]) -> int:
     return sum(len(call) + 12 for call in finished)
+
+
+def read_step(path: str, at: str, begin: Callable[[dict, int], tuple[str, str] | None],
+              end: Callable[[dict, str], str | None]) -> dict:
+    """What the step with the place *at* (``older``'s first part and an entry's
+    id) ran and what came back. *begin* finds its call and command in its line,
+    *end* the result of that call in a later one."""
+    place, _, number = at.partition(".")
+    fd = open_own(path)
+    try:
+        info = os.fstat(fd)
+        last = _whole_end(fd, info.st_size)
+        start = _place(place, info.st_ino & 0xFFFFFFFFFFFFFFFF, last, fd)
+        call = command = None
+        for raw in _lines_on(fd, start, min(last, start + MAX_SCAN)):
+            if call is not None and call.encode() not in raw:
+                continue
+            try:
+                line = json.loads(raw)
+            except (ValueError, RecursionError):
+                line = None
+            if call is None:
+                found = begin(line, int(number)) if isinstance(line, dict) else None
+                if found is None:
+                    raise CannotRead("no step stands there")
+                call, command = found
+            elif isinstance(line, dict) and (output := end(line, call)) is not None:
+                return _step(command, output)
+        if call is None:
+            raise CannotRead("no step stands there")
+        return _step(command, None)
+    finally:
+        os.close(fd)
+
+
+def _lines_on(fd: int, at: int, end: int) -> Iterator[bytes]:
+    """Whole lines from *at* on. One that is too long comes as nothing."""
+    rest, too_long = b"", False
+    while at < end:
+        block = os.pread(fd, min(_BLOCK, end - at), at)
+        if not block:
+            return
+        at += len(block)
+        *whole, tail = block.split(b"\n")
+        for part in whole:
+            yield b"" if too_long else rest + part
+            rest, too_long = b"", False
+        if len(rest) + len(tail) > MAX_LINE:
+            rest, too_long = b"", True
+        else:
+            rest += tail
+
+
+def _step(command: str, output: str | None) -> dict:
+    command, cut = clean(command, MAX_COMMAND)
+    got: dict = {"command": command, "command_cut": cut, "output": None, "output_end": None, "left_out": 0}
+    if output is not None:
+        raw = output.encode("utf-8", "ignore")
+        got["output"], long = clean(output, MAX_OUTPUT)
+        if long:  # the end matters most: errors stand there
+            got["output"] = clean(output, MAX_OUTPUT - MAX_OUTPUT_END)[0]
+            got["output_end"] = clean(raw[-MAX_OUTPUT_END:].decode("utf-8", "ignore"), MAX_OUTPUT_END)[0]
+            got["left_out"] = len(raw) - MAX_OUTPUT
+    return got
 
 
 def _understand(raw: bytes, understand: Callable[[dict], Line]) -> Line:

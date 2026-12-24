@@ -90,7 +90,7 @@ def test_every_classified_path_has_a_known_scope():
         # (voice, coding sessions, tasks) deliberately are not: test_legacy_null_scope_token_gate
         # pins that a legacy token is refused on every path outside LEGACY_SCOPES.
         assert scope in LEGACY_SCOPES or scope in (
-            "voice:stt", "voice:tts", "sessions:read", "sessions:content", "tasks:read"), (m, rx.pattern)
+            "voice:stt", "voice:tts", "sessions:read", "sessions:content", "sessions:steps", "tasks:read"), (m, rx.pattern)
     assert device_scope_for("GET", "/api/share/destinations") == "library:ingest"
     assert device_scope_for("GET", "/api/settings") is None
     assert device_scope_for("POST", "/api/decisions") is None
@@ -107,9 +107,9 @@ def test_scope_sets_are_literal_and_consistent():
     assert ds.TALK == {"voice:stt", "voice:tts", "chat:send"}
     for grp in (ds.LEGACY_SCOPES, ds.EMBEDDED_DEFAULT, ds.EMBEDDED_NEVER, ds.TALK):
         assert grp <= ds.ALL_SCOPES
-    assert len(ds.ALL_SCOPES) == 13
+    assert len(ds.ALL_SCOPES) == 14
     # What people and agents write there: only for a device its owner allows it to.
-    assert "sessions:content" not in ds.EMBEDDED_DEFAULT | ds.LEGACY_SCOPES
+    assert not {"sessions:content", "sessions:steps"} & (ds.EMBEDDED_DEFAULT | ds.LEGACY_SCOPES)
 
 
 def test_tls_port_env(monkeypatch):

@@ -83,8 +83,8 @@ async def test_the_owner_sees_and_switches_every_right(rig):
     assert r.status_code == 200, r.text
     assert r.json()["platform"] == "embedded" and "last_seen" in r.json()
     assert _on(r.json()) == {"agents:read": True, "decisions:answer": True,
-                             "sessions:read": False, "sessions:content": False, "tasks:read": False,
-                             "activity:read": False}
+                             "sessions:read": False, "sessions:content": False, "sessions:steps": False,
+                             "tasks:read": False, "activity:read": False}
     for right in _on(r.json()):
         for enabled in (True, False):
             r = await rig.admin.put(_url(device), json={"right": right, "enabled": enabled})

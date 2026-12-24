@@ -37,6 +37,9 @@ def main(argv: list[str] | None = None) -> None:
     parser.add_argument("--no-activity", action="store_true",
                         help="do not say what a working session does (one word, such as command, "
                              "edit or web) and which model answered; both are read from its file")
+    parser.add_argument("--session-steps", action="store_true",
+                        help="like --session-text, and for one step at a time its command and output; "
+                             "these often contain passwords")
     args = parser.parse_args(argv)
     logging.basicConfig(level=logging.INFO, format="%(levelname)s %(message)s")
     logging.getLogger("httpx").setLevel(logging.WARNING)
@@ -93,7 +96,8 @@ async def _run(args) -> None:
     collector = Collector(clients[0], tuiui=args.tuiui, instances=instances,
                           address=address, accepts=accepts if context else None)
     run = asyncio.ensure_future(collector.run())
-    text = asyncio.ensure_future(TextAnswers(collector).run()) if args.session_text else None
+    wants_text = args.session_text or args.session_steps
+    text = asyncio.ensure_future(TextAnswers(collector, steps=args.session_steps).run()) if wants_text else None
     activity = None if args.no_activity else asyncio.ensure_future(Activities(collector).run())
     models = None if args.no_activity else asyncio.ensure_future(Answers(collector).run())
     try:

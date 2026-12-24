@@ -22,13 +22,14 @@ PUSH_REGISTER = "push:register"
 # In no default set: the owner switches it on per device.
 SESSIONS_READ = "sessions:read"
 SESSIONS_CONTENT = "sessions:content"  # what was typed and written in them
+SESSIONS_STEPS = "sessions:steps"  # full commands and their output; counts only with sessions:content
 TASKS_READ = "tasks:read"
 ACTIVITY_READ = "activity:read"
 
 ALL_SCOPES = frozenset({
     AGENTS_READ, DECISIONS_ANSWER, CHAT_SEND, AGENTS_CONTROL,
     VOICE_STT, VOICE_TTS, LIBRARY_INGEST, FILES_UPLOAD, PUSH_REGISTER,
-    SESSIONS_READ, SESSIONS_CONTENT,
+    SESSIONS_READ, SESSIONS_CONTENT, SESSIONS_STEPS,
     TASKS_READ,
     ACTIVITY_READ,
 })

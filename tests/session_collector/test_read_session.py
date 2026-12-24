@@ -10,7 +10,7 @@ import pytest
 
 from tinyagentos.session_collector import read_claude_code as claude
 from tinyagentos.coding_live.pages import MAX_BODY_BYTES, MAX_ENTRIES, MAX_PAGE_BYTES, InvalidAnswer, parse_answer
-from tinyagentos.session_collector.read_session import MAX_LINE, CannotRead, Moved, read_page
+from tinyagentos.session_collector.read_session import MAX_LINE, CannotRead, Moved, read_page, read_step
 
 ID = "12345678-1234-1234-1234-123456789abc"
 AT = "2026-12-23T15:00:00+00:00"
@@ -69,6 +69,44 @@ def test_a_command_its_output_and_a_file_never_leave(tmp_path):
         said({"type": "thinking", "thinking": secret}, {"type": "web_search_tool_result", "content": secret})))
     assert secret not in json.dumps(got)
     assert [(e["tool"], e.get("title"), e["ok"]) for e in got["entries"]] == [("Bash", "Look at the table", False), ("Read", None, True)]
+
+
+def step(path, entry, got=None):
+    place = page(path)["newest"].split("-")[0] + "-" + entry["id"]
+    answer = read_step(path, place, claude.step, claude.outcome)
+    parse_answer(json.dumps({"ask": "0" * 32, "step": answer}).encode())
+    return answer
+
+
+def test_a_step_by_its_place(tmp_path):
+    path = write(tmp_path / "s", said("Two at once.", tool("t1", command="make a\nmake b"), tool("t2", "Read", file_path="/x", limit=3)),
+                 result("t2", "the file"), typed("t1 is a word here"), result("t1", "a\x1b[31m\nb"), said(tool("t3", command="sleep 9")))
+    entries = page(path)["entries"]
+    assert step(path, entries[1]) == {"command": "make a\nmake b", "command_cut": False, "output": "a[31m\nb", "output_end": None, "left_out": 0}
+    assert (step(path, entries[2])["command"], step(path, entries[2])["output"]) == ("file_path: /x\nlimit: 3", "the file")
+    assert step(path, entries[4])["output"] is None  # still runs
+    for not_a_step in (entries[0], entries[3], {"id": entries[1]["id"][:-1] + "9"}):
+        with pytest.raises(CannotRead):
+            step(path, not_a_step)
+    for at in ("1-0.0", f"{os.stat(path).st_ino:x}-7.0"):
+        with pytest.raises(Moved):
+            read_step(path, at, claude.step, claude.outcome)
+
+
+def test_a_long_output_shows_its_beginning_and_its_end(tmp_path):
+    words = "begin " + "\u00e4" * 60_000 + "x" * 9000 + " the error"
+    path = write(tmp_path / "s", said(tool("t1", command="c" * 7000)), "x" * (MAX_LINE + 5), result("t1", words))
+    got = step(path, page(path)["entries"][0])
+    assert got["command_cut"] is True and len(got["command"]) == 6 * 1024
+    assert got["output"].startswith("begin ") and got["output_end"].endswith(" the error")
+    assert got["left_out"] == len(words.encode()) - 12 * 1024
+    assert len(got["output"].encode()) <= 4 * 1024 and len(got["output_end"]) == 8 * 1024
+
+
+def test_parts_of_an_output(tmp_path):
+    path = write(tmp_path / "s", said(tool("t1", "Read")), {"type": "user", "timestamp": AT, "message": {"content": [
+        {"type": "tool_result", "tool_use_id": "t1", "content": [{"type": "text", "text": "one"}, {"type": "image", "source": {"data": "AAAA"}}, 5]}]}})
+    assert step(path, page(path)["entries"][0])["output"] == "one\n(image)"
 
 
 def test_a_description_that_is_content_stays(tmp_path):
