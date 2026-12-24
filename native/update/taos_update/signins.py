@@ -99,12 +99,11 @@ def _run(cmd: list, timeout: int) -> list:
         except subprocess.TimeoutExpired:
             pass
         raise UpdateError("journalctl timed out")
-    if proc.poll() is None:                     # still running when the pump stopped: kill and reap
+    try:
+        proc.wait(timeout=1)                    # the pipe closes a moment before the program is gone
+    except subprocess.TimeoutExpired:
         proc.kill()
-        try:
-            proc.wait(timeout=1)
-        except subprocess.TimeoutExpired:
-            pass
+        proc.wait()
     if over:
         raise UpdateError("journal output over the cap")
     if proc.returncode != 0:
@@ -239,21 +238,16 @@ def session_lengths(recs: list, last_mono: "int | None" = None) -> list:
     closes.sort(key=lambda item: item[0])                 # sort the closes by time (point 7)
     lengths = []
     for open_mono, name, uid in opens:
-        pair, end = None, last_mono
-        for close_mono, close_name, close_uid in closes:
-            if close_mono < open_mono:
-                continue
-            if name and close_name == name:              # the same person closed
-                pair = (close_mono, close_name, close_uid)
-                break
-            if close_name is None and uid is not None and close_uid == uid:
-                pair = (close_mono, close_name, close_uid)
-                break
-        if pair is None:                                 # no close of its own: the earliest later close of anybody
-            for close_mono, close_name, close_uid in closes:
-                if close_mono > open_mono:
-                    end = close_mono
-                    break
+        later = [item for item in closes if item[0] >= open_mono]
+        own = [mono for mono, close_name, close_uid in later
+               if (name and close_name == name)          # the same person closed
+               or (close_name is None and uid is not None and close_uid == uid)]
+        if own:
+            end = own[0]
+        elif later:                                      # no close of its own: the earliest later close of anybody
+            end = later[0][0]
+        else:                                            # never closed: the last line of that boot
+            end = last_mono
         if end is None:
             continue                                     # never closed and the boot's last line unreadable:
                                                          # the judgement counts (in doubt it counts)
@@ -298,9 +292,11 @@ def start_counts(cfg: Config, state: dict, journal, boot_id: str, name_of, after
         if not greetd_recs:
             return True   # the log holds no greetd lines: nothing proves nobody tried
         for rec in greetd_recs:
+            if not isinstance(rec.get("MESSAGE"), str):
+                return True   # greetd wrote something that cannot be read, it may be an attempt: in doubt it counts
             if uid in person_uids(rec):
                 return True   # a line of the trial's person: an attempt, counted whatever else is in the log
-            if person_name and isinstance(rec.get("MESSAGE"), str) and person_name in rec["MESSAGE"]:
+            if person_name in rec["MESSAGE"]:
                 return True
         last_mono = _mono_over(recs)
         lengths = session_lengths(greetd_recs, last_mono)

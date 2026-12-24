@@ -236,7 +236,8 @@ def test_the_real_journalctl_accepts_the_commands(cfg, tmp_path):
         "the real journalctl must accept the command form"
     if probe.returncode == 0:                       # journal readable by this user: the real reader runs
         assert signins.read_journal(cfg, "0" * 32) == []   # accepted, no lines for a boot id that does not exist
-        assert signins.journal_cursor(cfg) is None         # accepted, no line to take a cursor from
+        if probe.stdout.strip():
+            assert signins.journal_cursor(cfg)              # the last line's own cursor
     # (2) empty directory: new command accepted, old forms rejected with the review's exact errors
     assert signins.read_journal(cfg, "0" * 32, directory=str(empty)) == []   # no raise: accepted, no lines
     assert signins.journal_cursor(cfg, directory=str(empty)) is None         # accepted, no line to take a cursor from
@@ -352,6 +353,43 @@ def test_the_earliest_later_close_is_taken(cfg, server, desktop):
     ]
     # 60 s < 10 min -> counts (if the longer reading were taken, it would not count)
     assert session.boot_check(cfg, journal=j, boot_id="new") is False
+    assert guard(cfg)["boots"] == 1
+
+
+def _login_screen(mono, what, seq):
+    text = "opened for user _greetd(uid=990) by (uid=0)" if what == "opened" else "closed for user _greetd"
+    return record(f"user_session_{what}", boot_id="boot1", mono=mono, seq=seq,
+                  message=f"pam_unix(greetd:session): session {text}")
+
+
+def _boot_ends(mono):
+    return record("greeter_exited", boot_id="boot1", mono=mono, seq=99, comm="systemd", exe="", message="x")
+
+
+def test_a_login_screen_that_dies_after_a_minute_counts(cfg, server, desktop):
+    """Nobody is named here, so only the length decides: one minute, although the PC stayed on for two hours."""
+    arm(cfg)
+    j = FakeJournal()
+    j.records = [_login_screen(0, "opened", 1), _login_screen(60_000_000, "closed", 2), _boot_ends(TWO_HOURS)]
+    session.boot_check(cfg, journal=j, boot_id="new")
+    assert guard(cfg)["boots"] == 1
+
+
+def test_a_login_screen_that_keeps_dying_counts(cfg, server, desktop):
+    """Opened and closed again every minute for two hours: many short sessions are not one long one."""
+    arm(cfg)
+    j = FakeJournal()
+    j.records = [_login_screen(i * 60_000_000 + (0 if what == "opened" else 50_000_000), what, i * 2 + (what != "opened"))
+                 for i in range(120) for what in ("opened", "closed")] + [_boot_ends(TWO_HOURS)]
+    session.boot_check(cfg, journal=j, boot_id="new")
+    assert guard(cfg)["boots"] == 1
+
+
+def test_a_line_that_cannot_be_read_counts_next_to_a_quiet_session(cfg, server, desktop):
+    arm(cfg)
+    j = FakeJournal()
+    j.records = quiet_records("boot1", 0) + [record("auth_failure", boot_id="boot1", message=[112, 255])]
+    session.boot_check(cfg, journal=j, boot_id="new")
     assert guard(cfg)["boots"] == 1
 
 
