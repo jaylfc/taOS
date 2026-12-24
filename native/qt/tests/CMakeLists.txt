@@ -55,6 +55,12 @@ if(Qt6Quick_FOUND AND Qt6QuickControls2_FOUND AND TARGET taos_common)
   set_target_properties(tst_phonechrome PROPERTIES AUTOMOC ON)
   add_test(NAME tst_phonechrome COMMAND tst_phonechrome)
   set_tests_properties(tst_phonechrome PROPERTIES TIMEOUT 120 ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+
+  # resizing a TaosWindow with a real pointer in a virtual KWin; skipped where kwin_wayland is not installed
+  add_executable(resize_probe resize/resize_probe.cpp)
+  target_link_libraries(resize_probe PRIVATE taosqt)
+  add_test(NAME resize-kwin COMMAND ${PYTHON3} ${CMAKE_CURRENT_SOURCE_DIR}/resize/test_resize_kwin.py $<TARGET_FILE:resize_probe>)
+  set_tests_properties(resize-kwin PROPERTIES TIMEOUT 300 SKIP_REGULAR_EXPRESSION "^SKIP")
 endif()
 
 # ---- no app entry point may keep the shell's layer-shell integration ----------

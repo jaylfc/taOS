@@ -18,7 +18,7 @@ ListView {
     keyNavigationEnabled: false
     Accessible.role: Accessible.List
     Accessible.name: qsTr("On this page")
-    C.ScrollBar.vertical: TaosScrollBar {}
+    C.ScrollBar.vertical: TaosScrollBar { interactive: Look.phoneRoom(Window.width) ? false : undefined }
     onActiveFocusChanged: if (activeFocus) currentIndex = Math.max(0, current)
     onCurrentChanged: if (!activeFocus && current >= 0) positionViewAtIndex(current, ListView.Contain)
     Keys.onUpPressed: currentIndex = Math.max(0, currentIndex - 1)

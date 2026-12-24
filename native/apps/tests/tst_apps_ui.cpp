@@ -4,6 +4,9 @@
 // exact paths and bodies, sign-in code, decisions answer, note, history.
 #include "apphost.h"
 
+#include <QQmlProperty>
+#include <QTemporaryDir>
+
 using namespace Qt::StringLiterals;
 
 namespace {
@@ -362,7 +365,67 @@ private Q_SLOTS:
         QVERIFY(waitFor([&] { return feed->property("totalCount").toInt() == 2; }));  // the two pending consent rows stay
     }
 
+    // The click must START Decisions, not only say so: a stand-in on PATH records what it was run with.
+    void notifications_click_on_a_pairing_row_runs_decisions_at_the_pairing()
+    {
+        QTemporaryDir bin;
+        const QString record = bin.filePath(u"args"_s);
+        QFile f(bin.filePath(u"taos-decisions"_s));
+        QVERIFY(f.open(QIODevice::WriteOnly));
+        f.write("#!/bin/sh\nprintf '%s\\n' \"$@\" >" + QFile::encodeName(record) + "\n");
+        f.close();
+        f.setPermissions(QFile::ReadOwner | QFile::WriteOwner | QFile::ExeOwner);
+        const QByteArray path = qgetenv("PATH"), bus = qgetenv("DBUS_SESSION_BUS_ADDRESS");
+        qputenv("PATH", QFile::encodeName(bin.path()) + ':' + path);
+        qputenv("DBUS_SESSION_BUS_ADDRESS", "unix:path=/nonexistent/taos-apps-test"); // no scope on the real user manager
+        openApp(u"notifications"_s);
+        QObject *feed = m_win->findChild<QObject *>(u"feed"_s);
+        QVERIFY(waitFor([&] { return rows(feed) == 6 && feed->property("live").toBool(); }));
+        m_fake->config({{u"add_notification"_s, QJsonObject{{u"title"_s, u"Pair request"_s}, {u"source"_s, u"pair_requests"_s},
+            {u"data"_s, QJsonObject{{u"platform"_s, u"embedded"_s}, {u"pair_ref"_s, u"ab12"_s}}}}}});
+        QQuickItem *row = nullptr;
+        QVERIFY(waitFor([&] {
+            row = findItem(m_win->contentItem(), [](QQuickItem *i) {
+                return i->objectName() == u"rowHeader"_s && i->property("accessibleName").isValid() == false
+                    && QQmlProperty(i, u"Accessible.name"_s, qmlContext(i)).read().toString().startsWith(u"Pair request"_s);
+            });
+            return row != nullptr;
+        }));
+        row->forceActiveFocus(Qt::TabFocusReason); // Return on the row: what a click and a screen reader's press run too
+        QTest::keyClick(m_win, Qt::Key_Return);
+        QVERIFY2(waitFor([&] { return QFile::exists(record) && QFileInfo(record).size() > 0; }, 5000), "Decisions was not started");
+        qputenv("PATH", path);
+        qputenv("DBUS_SESSION_BUS_ADDRESS", bus);
+        QFile r(record);
+        QVERIFY(r.open(QIODevice::ReadOnly));
+        QCOMPARE(r.readAll(), QByteArray("--kind=device_pairing\n"));
+    }
+
     // ------------------------------------------------------------------- Decisions
+    // A second launch names the item (--item=, --kind=): the running window goes to it.
+    void decisions_goes_to_the_item_it_is_launched_for()
+    {
+        openApp(u"decisions"_s);
+        QObject *pq = m_win->findChild<QObject *>(u"pendingQuery"_s);
+        QVERIFY(waitFor([&] { return rows(pq) == 4 && pq->property("live").toBool(); }));
+        m_win->setProperty("tab", 1);
+        m_fake->config({{u"add_decision"_s, QJsonObject{{u"id"_s, u"d-pair"_s}, {u"from_agent"_s, u"@taOSc"_s}, {u"question"_s, u"Pair it?"_s},
+            {u"type"_s, u"approve_deny"_s}, {u"options"_s, QJsonArray{}}, {u"priority"_s, u"blocking"_s}, {u"status"_s, u"pending"_s},
+            {u"created_at"_s, double(QDateTime::currentSecsSinceEpoch())}, {u"notes"_s, QJsonArray{}},
+            {u"metadata"_s, QJsonObject{{u"kind"_s, u"device_pairing"_s}}}}}});
+        auto revealed = [&](const QString &id) {
+            return findItem(m_win->contentItem(), [&](QQuickItem *i) {
+                return i->property("revealed").toBool() && i->objectName() == u"decision-"_s + id;
+            }) != nullptr;
+        };
+        g_currentContext->announceActivation({u"--kind=device_pairing"_s});
+        QVERIFY(waitFor([&] { return revealed(u"d-pair"_s); }));
+        QCOMPARE(m_win->property("tab").toInt(), 0);
+        g_currentContext->announceActivation({u"--item=d-4"_s});
+        QVERIFY(waitFor([&] { return revealed(u"d-4"_s); }));
+        QVERIFY(!revealed(u"d-pair"_s));
+    }
+
     void decisions_lists_requests_and_pending_questions()
     {
         openApp(u"decisions"_s);

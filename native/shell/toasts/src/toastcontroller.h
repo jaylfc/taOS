@@ -6,6 +6,8 @@
 #include <QQuickImageProvider>
 #include <functional>
 
+#include "iconwatch.h"
+
 class ToastModel;
 class ToastSettings;
 
@@ -15,11 +17,13 @@ class ToastController : public QObject
     Q_PROPERTY(QObject *model READ modelObject CONSTANT)
     Q_PROPERTY(QObject *settings READ settingsObject CONSTANT)
     Q_PROPERTY(bool keyboard READ keyboard NOTIFY keyboardChanged)
+    Q_PROPERTY(int iconRevision READ iconRevision NOTIFY iconsChanged)
 public:
     ToastController(ToastModel *model, ToastSettings *settings, QObject *parent = nullptr);
     QObject *modelObject() const;
     QObject *settingsObject() const;
     bool keyboard() const { return m_keyboard; }
+    int iconRevision() const { return taos::IconWatch::revision(); }
     /// Tests replace how an app is started.
     void setLauncher(std::function<bool(const QString &program)> launch) { m_launch = std::move(launch); }
 
@@ -34,6 +38,7 @@ public:
     Q_INVOKABLE void openHistory();
 
 Q_SIGNALS:
+    void iconsChanged();
     void keyboardChanged();
     /// The keyboard way was asked for: the QML focuses the newest card (Tab, Enter and Escape work from there).
     void focusRequested();

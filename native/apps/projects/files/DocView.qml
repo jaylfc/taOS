@@ -146,7 +146,7 @@ FocusScope {
                     contentWidth: width
                     contentHeight: edit.height + 2 * edit.y + Look.space6
                     onContentYChanged: view.follow()
-                    C.ScrollBar.vertical: TaosScrollBar {}
+                    C.ScrollBar.vertical: TaosScrollBar { interactive: Look.phoneRoom(Window.width) ? false : undefined }
                     TextEdit {
                         id: edit
                         objectName: "docText"

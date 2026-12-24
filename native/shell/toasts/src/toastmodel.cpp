@@ -27,7 +27,8 @@ QHash<int, QByteArray> ToastModel::roleNames() const
             {SummaryRole, "summary"}, {BodyRole, "body"}, {LocationRole, "location"}, {UrgencyRole, "urgency"},
             {CriticalRole, "critical"}, {ActionsRole, "actions"}, {HasDefaultRole, "hasDefault"},
             {InlineReplyRole, "inlineReply"}, {ReplyPlaceholderRole, "replyPlaceholder"}, {StackCountRole, "stackCount"},
-            {OpenReplyRole, "replyOpen"}};
+            {OpenReplyRole, "replyOpen"}, {BusyRole, "busy"}, {ApproveKeyRole, "approveKey"}, {RejectKeyRole, "rejectKey"}, {DecisionRole, "decision"}, {ErrorRole, "error"},
+            {PostedAtRole, "postedAt"}};
 }
 
 int ToastModel::indexOf(const QString &key) const
@@ -69,8 +70,24 @@ QVariant ToastModel::data(const QModelIndex &index, int role) const
     case ReplyPlaceholderRole: return t.replyPlaceholder;
     case StackCountRole: return m_stack.value(key, 1);
     case OpenReplyRole: return m_held[i].openReply;
+    case BusyRole: return m_held[i].busy;
+    case ApproveKeyRole: return approvalPair(t).approve;
+    case RejectKeyRole: return approvalPair(t).reject;
+    case DecisionRole: return t.awaitsAnswer && !t.actions.isEmpty(); // its buttons answer the controller
+    case ErrorRole: return t.error;
+    case PostedAtRole: return t.postedAt;
     }
     return {};
+}
+
+QString ToastModel::age(qint64 postedAt) const
+{
+    const qint64 s = postedAt > 0 ? now() / 1000 - postedAt : 0;
+    if (s < 60)
+        return tr("now");
+    if (s < 3600)
+        return tr("%1 min").arg(s / 60);
+    return s < 86400 ? tr("%1 h").arg(s / 3600) : tr("%1 d").arg(s / 86400);
 }
 
 Verdict ToastModel::add(const Toast &t)
@@ -91,8 +108,9 @@ Verdict ToastModel::add(const Toast &t)
     }
     const int i = indexOf(t.key);
     if (i >= 0) {
-        Held &h = m_held[i]; // a replace: same place, fresh time
+        Held &h = m_held[i]; // a replace: same place, fresh time (and answerable again: an answer was refused)
         h.t = t;
+        h.busy = false;
         h.deadline = 0;
         h.remaining = -1;
         h.armed = false;
@@ -292,13 +310,34 @@ void ToastModel::invoke(const QString &key, const QString &actionKey)
     const auto &acts = m_held[i].t.actions;
     if (std::none_of(acts.cbegin(), acts.cend(), [&](const ToastAction &a) { return a.key == actionKey; }))
         return; // only what the toast offered
-    Q_EMIT actionRequested(key, actionKey);
+    if (markBusy(key))
+        Q_EMIT actionRequested(key, actionKey);
 }
+
+bool ToastModel::markBusy(const QString &key)
+{
+    const int i = indexOf(key);
+    if (i < 0 || m_held[i].busy)
+        return false;
+    Held &h = m_held[i];
+    if (!h.t.awaitsAnswer)
+        return true; // an app's toast: notifyd closes it, or it stays answerable (resident)
+    h.busy = true;
+    h.deadline = 0;   // its clock stops until the answer is taken (hidden) or refused (shown again, re-armed)
+    h.remaining = -1;
+    h.armed = true;
+    schedule();
+    const int row = int(m_rows.indexOf(key));
+    if (row >= 0)
+        Q_EMIT dataChanged(index(row), index(row), {BusyRole});
+    return true;
+}
+
 
 void ToastModel::activate(const QString &key)
 {
     const int i = indexOf(key);
-    if (i >= 0 && m_held[i].t.hasDefault)
+    if (i >= 0 && m_held[i].t.hasDefault && markBusy(key))
         Q_EMIT actionRequested(key, u"default"_s);
 }
 
@@ -349,10 +388,14 @@ void ToastModel::reply(const QString &key, const QString &text)
     const int i = indexOf(key);
     if (i < 0 || !m_held[i].t.inlineReply || text.trimmed().isEmpty())
         return;
-    // The signal goes out first: a listener can still read the model as it was (the QML handler runs in the row).
-    // Clearing and rebuilding before the emit could take the row, and the handler with it, away mid-call.
-    Q_EMIT replyRequested(key, text);
-    m_held[i].draft.clear(); // sent: the field closes empty
+    // Marked answered before the signal goes out: a controller item stops its clock and refuses a second
+    // answer while notifyd works on it. The signal still goes out first, so a listener can read the model as
+    // it was (the QML handler runs in the row); clearing before the emit could take the row away mid-call.
+    // The draft and the open state clear here regardless: a refused answer shows the toast again, it does
+    // not keep the typed text.
+    if (markBusy(key))
+        Q_EMIT replyRequested(key, text);
+    m_held[i].draft.clear();
     m_held[i].openReply = false;
     rebuild();
 }

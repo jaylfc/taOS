@@ -7,6 +7,8 @@ import Taos.Survival 1.0
 
 C.ScrollView {
     id: page
+    C.ScrollBar.vertical.interactive: Look.phoneRoom(Window.width) ? false : undefined
+    C.ScrollBar.horizontal.interactive: Look.phoneRoom(Window.width) ? false : undefined
     property bool narrow: false
     signal openRequested(string id)
     contentWidth: availableWidth

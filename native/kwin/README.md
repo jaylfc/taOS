@@ -7,7 +7,7 @@ distribution's own `kwin-wayland` package (GPL-2.0-or-later, a dependency, never
 | Directory | What it is |
 |---|---|
 | `session/` | `taos-kwin-session` (starts KWin, then the shell), its inner program, the defaults seeder, the display apply script, the monitor wake script, the login entry |
-| `bridge/` | the window bridge (`taos-kwin-bridge` daemon, `bridge.js` KWin script), the window rule (`window-fit.js`, see below) and the `swaymsg` stand-in for old callers. The keys live in `bridge.js`: the table maps a key to a fixed taOS command (Meta+Space the launcher, Meta+Return the terminal, Meta+D the dock's keyboard, Meta+Shift+N the notifications' keyboard, Meta+L the lock, Meta+Shift+E the sign out); the daemon maps the command to its argv, so nothing from the script is ever run as text. The screenshot verbs refuse a locked session with a clear "screen is locked" answer instead of calling Spectacle, which hangs on KWin's refused capture request |
+| `bridge/` | the window bridge (`taos-kwin-bridge` daemon, `bridge.js` KWin script), the window rule (`window-fit.js`, see below), the tiling rule (`window-tiles.js`), the edge rule (`window-edges.js`) and the `swaymsg` stand-in for old callers. The keys live in `bridge.js`: the table maps a key to a fixed taOS command (Meta+Space the launcher, Meta+Return the terminal, Meta+D the dock's keyboard, Meta+Shift+N the notifications' keyboard, Meta+L the lock, Meta+Shift+E the sign out); the daemon maps the command to its argv, so nothing from the script is ever run as text. The screenshot verbs refuse a locked session with a clear "screen is locked" answer instead of calling Spectacle, which hangs on KWin's refused capture request |
 | `profiles/desktop/` | KWin defaults (seeded into the person's config, missing keys only), the key table, the shell component list |
 | `decoration/` | the taOS title bar (plain QML for KWin's Aurorae loader) |
 | `lock/` | the taOS lock screen, in the path kscreenlocker reads (it borrows a Plasma shell package name), plus its Qt Quick Test (`lock/tests/`, registered as the `lockscreen-unlock-order` ctest) that pins the Plasma 6 unlock order |
@@ -41,6 +41,31 @@ KWin is then killed if it does not quit by itself, also when a stop was asked fo
 unit's cgroup, so systemd cannot be relied on for that. A guard that writes no health file ends the session after a minute. The
 watcher only ever ends its own KWin: once that is gone it leaves and stops nothing, because a newer session may be running.
 
+## Title bar: move and resize (`decoration/`)
+
+A drag anywhere on the taOS title bar moves the window. Only the top 3 px of the bar resize it from the top (with the
+corners there). The sides, the bottom and the corners are also grabbed just outside the window (7 px). Aurorae passes
+no grab area above a window on to KWin, so the top strip is inside the bar.
+
+## Edge rule: a resized edge stops at the gap (`bridge/window-edges.js`)
+
+Dragging an edge towards the dock (or the bar) stops at the edge of the usable area, so the same gap stays as beside
+new, maximised and tiled windows. The area is KWin's own maximise area; no second gap number exists. KWin snaps to it
+within a few pixels while you drag; further than that the window follows the pointer and is brought back when you let
+go. An edge that was already past the area when the drag began (a window moved behind the dock) is left alone, and
+moving windows is unaffected. An edge with no dock or bar beyond it is free. `taos-dock` names its surface `dock` on
+KWin, because KWin otherwise treats it as a window and snaps edges onto the dock itself. Limit: cancelling a resize
+with Escape after dragging past the gap leaves the window ending at the gap. Desktop session only.
+
+## Tiling rule: stacked windows get equal heights (`bridge/window-tiles.js`)
+
+KWin's quick tiling (drag to an edge or corner, Super+arrows) keeps one top/bottom split per screen: a split dragged
+once stayed for later windows while any tile was occupied, and its halves are halves of the screen, not of the space
+between the bar and the dock. Each time a window enters or leaves a top or bottom tile the rule sets that split back to
+equal halves of the usable area, moved only as far as a window's minimum height needs (if the two minimums cannot both
+fit, halves). A split you drag stays while the same windows are tiled. Quick tiling stacks two, never three. Custom
+tile layouts (Meta+T) and left/right splits are untouched. Desktop session only; no settings.
+
 ## Window rule: a new window fits the usable area (`bridge/window-fit.js`)
 
 A new window never opens behind the dock or under the bar. If it is larger than the usable area of its screen, or
@@ -54,7 +79,8 @@ the desktop enforces it, for every app, with nothing set per app.
 - **When:** from the moment a window appears until it has settled, followed through the window's own signals (no
   timer, no polling). It has settled when you start to move or resize it, when it goes full screen, maximised or tiled,
   when the rule's own change has taken effect, when its geometry next changes and fits, or when you switch away from
-  it. After that it is yours: put it anywhere. So a window that already fits and has done none of these, and then grows
+  it. After that it is yours: move it anywhere (resizing stops at the
+  gap, see the edge rule below). So a window that already fits and has done none of these, and then grows
   past the area by itself, is fitted once.
 - **Never touched:** full screen, maximised and tiled windows, dialogs no larger than the area, popups and menus,
   panels, the dock, the desktop, notifications, the lock screen, the on-screen keyboard, X11 override-redirect windows
@@ -157,6 +183,8 @@ While a remote attach (Pocket Commander, later taos-stream/taos-cast) holds a KW
     node native/kwin/tests/test_window_fit.js   the window rule against a stub of KWin's script API
     native/kwin/tests/window-fit/test_window_fit_kwin.py   the same rule in a real KWin 6 on virtual outputs, with
                                              Chromium when installed (skipped without kwin_wayland; CI requires it)
+    native/kwin/tests/window-fit/test_window_feel_kwin.py  the title bar under a real pointer in that KWin: which rows
+                                             move and which resize, the buttons and stacked tiles (needs the Aurorae plugin)
 
 Not here yet (spec tasks T1 and T5): the session smoke test.
 

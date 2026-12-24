@@ -24,4 +24,8 @@ TAOSQT_EXPORT int runQmlApp(int argc, char *argv[], const AppInfo &info, const Q
 /// root without a `titleBar` property (an app that is not a TaosWindow) is left alone. Returns true when
 /// it turned the title bar off. runQmlApp calls it after loading, before the first frame.
 TAOSQT_EXPORT bool applyPhoneChrome(QObject *root);
+
+/// Whether apps run as on the phone: TAOS_PHONE_CHROME is exactly "1" (unset or anything else is not a phone).
+/// The one place that reads it; QML has it as `TaosStyle.phoneRoom(width)` through the `PhoneChrome` singleton.
+TAOSQT_EXPORT bool phoneChrome();
 } // namespace Taos

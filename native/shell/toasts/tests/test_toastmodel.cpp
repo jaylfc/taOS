@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // The toast model with a fake clock: Do Not Disturb, muted apps, how many at once, grouping per app, timeouts that
 // stop under the pointer, critical toasts that stay, replacing in place, and what the person's answers emit.
+#include <QJsonArray>
+#include <QJsonObject>
 #include <QSignalSpy>
 #include <QTemporaryDir>
 #include <QtTest>
@@ -212,6 +214,70 @@ private Q_SLOTS:
         r.model.add(mk(u"fd:4"_s, u"X"_s, u"x"_s));
         r.model.remove(u"fd:4"_s);
         QCOMPARE(gone.size(), 1);
+    }
+
+    void an_answered_toast_takes_no_second_answer_until_it_is_shown_again()
+    {
+        Rig r(fresh(), &m_now);
+        QSignalSpy act(&r.model, &ToastModel::actionRequested);
+        QSignalSpy rep(&r.model, &ToastModel::replyRequested);
+        const int busyRole = r.model.roleNames().key("busy", -1);
+        Toast t = mk(u"fd:1073741825"_s, u"Decisions"_s, u"Decision needed"_s);
+        t.actions << ToastAction{u"approve"_s, u"Approve"_s, u"primary"_s} << ToastAction{u"deny"_s, u"Deny"_s, u"danger"_s};
+        t.hasDefault = true;
+        t.inlineReply = true;
+        t.awaitsAnswer = true;
+        t.expireMs = 3000;
+        r.model.add(t);
+        QVERIFY(!r.model.data(r.model.index(0), busyRole).toBool());
+        QSignalSpy gone(&r.model, &ToastModel::dismissRequested);
+        QSignalSpy changed(&r.model, &ToastModel::dataChanged);
+        r.model.invoke(t.key, u"approve"_s);
+        QVERIFY(r.model.data(r.model.index(0), busyRole).toBool()); // the buttons go quiet while it is sent
+        QVERIFY(!changed.isEmpty());
+        r.model.invoke(t.key, u"deny"_s);                              // a second click sends nothing
+        r.model.activate(t.key);
+        r.model.reply(t.key, u"hm"_s);
+        QCOMPARE(act.size(), 1);
+        QCOMPARE(rep.size(), 0);
+        m_now += 60000;                                                // its clock stopped: it waits for the answer
+        r.model.tick(m_now);
+        QCOMPARE(gone.size(), 0);
+        QVERIFY(r.model.contains(t.key));
+        r.model.add(t);                                                // shown again (the answer was refused)
+        QVERIFY(!r.model.data(r.model.index(0), busyRole).toBool());
+        r.model.invoke(t.key, u"deny"_s);
+        QCOMPARE(act.size(), 2);
+    }
+
+    void an_apps_resident_toast_stays_answerable()
+    {
+        Rig r(fresh(), &m_now);
+        QSignalSpy act(&r.model, &ToastModel::actionRequested);
+        Toast t = mk(u"fd:7"_s, u"Player"_s, u"Now playing"_s);
+        t.actions << ToastAction{u"next"_s, u"Next"_s, QString()};
+        r.model.add(t);                                                // notifyd keeps a resident one: no Hide comes
+        r.model.invoke(t.key, u"next"_s);
+        r.model.invoke(t.key, u"next"_s);
+        QCOMPARE(act.size(), 2);
+        QVERIFY(!r.model.data(r.model.index(0), r.model.roleNames().key("busy", -1)).toBool());
+    }
+
+    void a_controller_item_says_where_it_is_from_and_keeps_its_button_styles()
+    {
+        const Toast t = toastFromPresenter(QJsonObject{{u"id"_s, 1073741825}, {u"app"_s, u"Decisions"_s},
+            {u"location"_s, u"taOS controller"_s},
+            {u"actions"_s, QJsonArray{QJsonObject{{u"key"_s, u"approve"_s}, {u"label"_s, u"Approve"_s}, {u"style"_s, u"primary"_s}},
+                                      QJsonObject{{u"key"_s, u"deny"_s}, {u"label"_s, u"Deny"_s}, {u"style"_s, u"danger"_s}},
+                                      QJsonObject{{u"key"_s, u"x"_s}, {u"label"_s, u"X"_s}, {u"style"_s, u"rainbow"_s}}}}});
+        QCOMPARE(t.location, u"taOS controller"_s);
+        QVERIFY(!t.awaitsAnswer);
+        QVERIFY(toastFromPresenter(QJsonObject{{u"id"_s, 4}, {u"awaits_answer"_s, true}}).awaitsAnswer);
+        QCOMPARE(t.actions.size(), 3);
+        QCOMPARE(t.actions[0].style, u"primary"_s);
+        QCOMPARE(t.actions[1].style, u"danger"_s);
+        QCOMPARE(t.actions[2].style, QString()); // only the two styles there are
+        QCOMPARE(toastFromPresenter(QJsonObject{{u"id"_s, 3}}).location, u"This computer"_s);
     }
 
     void settings_changes_apply_to_the_toasts_already_there()

@@ -51,6 +51,9 @@ QString Catalog::component(const QString &id) const
 
 QString Catalog::sectionOf(const QString &settingId) const
 {
+    // a setting that is not shown is as unknown as one that does not exist: a jump to it goes nowhere
+    if (settingId == u"desktop.shortcuts"_s && !shortcutsApply())
+        return {};
     for (const SettingEntry &s : m_settings)
         if (s.id == settingId)
             return s.section;
@@ -97,14 +100,21 @@ QVariantList Catalog::search(const QString &query) const
         return total;
     };
     int order = 0;
+    const bool shortcuts = shortcutsApply();
     for (const SectionEntry &s : m_sections) {
-        const int sc = score(s.title, s.keywords.join(u' '));
+        QStringList keywords = s.keywords;
+        if (!shortcuts && s.id == u"desktop"_s)
+            for (const QString &word : {tr("keyboard"), tr("shortcuts"), tr("keys")})
+                keywords.removeAll(word);
+        const int sc = score(s.title, keywords.join(u' '));
         if (sc >= 0)
             hits.append({sc - 1, order, QVariantMap{{u"kind"_s, u"section"_s}, {u"id"_s, s.id}, {u"section"_s, s.id},
                                                    {u"sectionTitle"_s, s.title}, {u"title"_s, s.title}, {u"description"_s, QString()}}});
         ++order;
     }
     for (const SettingEntry &s : m_settings) {
+        if (!shortcuts && s.id == u"desktop.shortcuts"_s)
+            continue;
         const QString st = sectionTitle(s.section);
         const int sc = score(s.title, s.description + u' ' + s.keywords.join(u' ') + u' ' + st);
         if (sc >= 0)
@@ -146,6 +156,8 @@ Catalog *Catalog::withBuiltins(QObject *parent)
         {tr("web apps"), tr("applications"), tr("programs"), tr("install"), tr("remove"), tr("storage"), tr("sign in"), tr("pwa")});
     sec(u"gpu", tr("Graphics & memory"), u"gpu", u"GpuPage.qml",
         {tr("gpu"), tr("graphics card"), tr("vram"), tr("ram"), tr("memory limit"), tr("engine"), tr("model"), tr("app group"), tr("placement")});
+    sec(u"updates", tr("Software update"), u"updates", u"UpdatesPage.qml",
+        {tr("update"), tr("upgrade"), tr("new version"), tr("release"), tr("go back"), tr("roll back")});
     sec(u"about", tr("About"), u"about", u"AboutPage.qml",
         {tr("version"), tr("device"), tr("name"), tr("storage"), tr("memory"), tr("processor"), tr("hardware")});
 
@@ -160,6 +172,10 @@ Catalog *Catalog::withBuiltins(QObject *parent)
         {tr("close"), tr("minimise"), tr("title bar"), tr("left"), tr("right")});
     set(u"appearance.reduceMotion", u"appearance", tr("Reduce motion"), tr("Fewer animations."),
         {tr("animation"), tr("accessibility"), tr("transitions")});
+    set(u"updates.version", u"updates", tr("Installed version"), tr("The version of the desktop on this computer."),
+        {tr("software"), tr("release"), tr("current")});
+    set(u"updates.goBack", u"updates", tr("Previous version"), tr("Undo the last update."),
+        {tr("go back"), tr("undo"), tr("roll back"), tr("downgrade")});
     set(u"display.screen", u"display", tr("Screen"), tr("Resolution, refresh rate and size of what is shown."),
         {tr("resolution"), tr("monitor"), tr("native")});
     set(u"display.scale", u"display", tr("Size of text and icons"), tr("Make everything larger or smaller on this screen."),
@@ -208,6 +224,14 @@ Catalog *Catalog::withBuiltins(QObject *parent)
     set(u"sound.input", u"sound", tr("Input"), tr("Which microphone is used."), {tr("microphone"), tr("mic")});
     set(u"sound.inputVolume", u"sound", tr("Input volume"), tr("How sensitive the microphone is."), {tr("microphone"), tr("gain")});
     set(u"sound.inputMute", u"sound", tr("Mute microphone"), tr("Stop the microphone from listening."), {tr("mic")});
+    set(u"sound.feedback", u"sound", tr("Play feedback when volume changes"), tr("A short sound at the new level when you change the volume with the keys, the wheel or a slider."),
+        {tr("click"), tr("beep"), tr("volume sound"), tr("feedback")});
+    set(u"sound.alertVolume", u"sound", tr("Alert volume"), tr("How loud alerts and system sounds are, compared with the output volume."), {tr("alerts"), tr("notification")});
+    set(u"sound.theme", u"sound", tr("Sound theme"), tr("The set of system sounds in use."), {tr("sounds"), tr("freedesktop"), tr("effects")});
+    set(u"sound.alert", u"sound", tr("Alert sound"), tr("The sound for notifications. Select one to hear it."), {tr("notification"), tr("beep"), tr("chime"), tr("import")});
+    set(u"sound.events", u"sound", tr("Play sounds for"), tr("Choose which events make a sound."),
+        {tr("screenshot"), tr("trash"), tr("error"), tr("login"), tr("device"), tr("notification")});
+    set(u"sound.quiet", u"sound", tr("Stay quiet"), tr("Do Not Disturb and the lock screen."), {tr("dnd"), tr("do not disturb"), tr("lock")});
     set(u"network.wifi", u"network", tr("Wi-Fi"), tr("Turn Wi-Fi on or off and join a network."), {tr("wifi"), tr("wireless"), tr("internet"), tr("password")});
     set(u"network.status", u"network", tr("Connection"), tr("How this device is connected right now."), {tr("ethernet"), tr("cable"), tr("online")});
     set(u"network.bluetooth", u"network", tr("Bluetooth"), tr("Turn Bluetooth on or off and connect devices."), {tr("headphones"), tr("pair"), tr("keyboard"), tr("mouse")});

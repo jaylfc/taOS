@@ -10,6 +10,7 @@
 #include <QJsonDocument>
 #include <QLocalServer>
 #include <QLocalSocket>
+#include <QProcess>
 #include <QStandardPaths>
 
 #include <sys/stat.h>
@@ -33,6 +34,25 @@ void App::configure(const AppInfo &info)
         QCoreApplication::setApplicationVersion(info.version);
     QGuiApplication::setApplicationDisplayName(info.displayName);
     QGuiApplication::setDesktopFileName(info.appId); // Wayland app_id
+}
+
+void App::focusOwnWindow(QObject *parent)
+{
+    const QString tool = QStandardPaths::findExecutable(u"taos-window"_s);
+    if (tool.isEmpty())
+        return;
+    auto *list = new QProcess(parent);
+    QObject::connect(list, &QProcess::errorOccurred, list, &QObject::deleteLater);
+    QObject::connect(list, &QProcess::finished, list, [list, tool] {
+        list->deleteLater();
+        for (const QJsonValue &w : QJsonDocument::fromJson(list->readAllStandardOutput()).array()) {
+            if (w[u"pid"_s].toInteger() != QCoreApplication::applicationPid())
+                continue;
+            QProcess::startDetached(tool, {u"focus"_s, QString::number(w[u"id"_s].toInteger())});
+            return;
+        }
+    });
+    list->start(tool, {u"list"_s, u"--json"_s});
 }
 
 SingleInstance::SingleInstance(const QString &appId, QObject *parent) : QObject(parent)

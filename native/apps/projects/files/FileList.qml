@@ -56,7 +56,7 @@ FocusScope {
             bottomMargin: Look.space1
             Accessible.role: Accessible.List
             Accessible.name: qsTr("Files in %1").arg(root.engine.path === "" ? qsTr("the project") : root.engine.path)
-            C.ScrollBar.vertical: TaosScrollBar {}
+            C.ScrollBar.vertical: TaosScrollBar { interactive: Look.phoneRoom(Window.width) ? false : undefined }
             delegate: FileRow {
                 width: list.width
                 edge: root.edge

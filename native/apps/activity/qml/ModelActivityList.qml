@@ -17,7 +17,7 @@ ListView {
     Accessible.role: Accessible.List
     Accessible.name: qsTr("Model activity events")
     model: feed.model
-    ScrollBar.vertical: ScrollBar { }
+    ScrollBar.vertical: ScrollBar { interactive: TaosStyle.phoneRoom(Window.width) ? false : undefined }
     add: Transition { NumberAnimation { property: "opacity"; from: 0; to: 1; duration: Pal.dur(260) } }
     displaced: Transition { NumberAnimation { property: "y"; duration: Pal.dur(220); easing.type: Easing.OutCubic } }
     delegate: Item {

@@ -378,6 +378,30 @@ its apps). Engine: `src/gpupage.*` and `src/gpupagegroups.cpp`; rules: `src/gpup
 `src/gpugroupapp.*`; tests: `tests/tst_gpuplacementpage.cpp` (`ctest -R gpuplacementpage`, with a fake
 taos-appgroups that answers only the real CLI's forms); screenshots: `gpu_shots <outdir>`.
 
+### Settings > Desktop and windows: keyboard shortcuts on a phone
+
+On a phone (`Taos::phoneChrome`, never the window's width) with no keyboard one can type on, the Keyboard
+shortcuts group is not shown, search does not find the entry (nor the Desktop section by "keyboard", "shortcuts"
+or "keys"), and `--setting desktop.shortcuts` goes nowhere. With a keyboard attached, and always on a desktop,
+everything is there. "A keyboard" is a device in `/proc/bus/input/devices` whose `KEY` bitmap has every letter
+key: a phone's power and volume keys and headset jack are `kbd` devices too. It is read when the page is shown
+and when a search runs, so a Bluetooth keyboard connected while Settings is open counts the next time.
+Code: `src/inputdevices.*`; tests: `tests/tst_inputdevices.cpp` and `tests/tst_keyboardshortcuts.cpp`
+(`TAOS_INPUT_DEVICES` names another file, for tests).
+
+### Store: the section pills on a phone
+
+In the narrow layout the sections are a row of pills that a finger can swipe. On a phone the selected pill is
+scrolled into view when a section is chosen; once a finger has moved the row it stays where it was put, through a
+catalogue refresh or a width change, until another section is chosen. When the row does not fit, the gap between pills is opened so that the pill cut by the
+right edge shows about half of itself (computed from the pills' own widths, so no font is assumed). Narrow
+desktop windows keep the 6 px gap and do not scroll by themselves. Code: `apps/store/qml/Main.qml`
+(`sectionPills`); tests: `apps/store/tests/tst_store_pills.cpp`.
+
+On a phone the group picker (`GroupPicker.qml`, the install card and Move to group) also leaves room between a
+field or group row and the small button under it, computed from their heights, so their 44 px reaches do not
+overlap. `group_picker_reaches` (`tst_store_touch.cpp`) holds the gaps and runs the touch walk's measure on the card.
+
 ## Shared app kit (`native/apps/common`, QML module `Taos.Apps`)
 
 Every first-party app draws from the same parts, so a fix here reaches all of them.
@@ -387,13 +411,53 @@ Every first-party app draws from the same parts, so a fix here reaches all of th
   `apps_tst_glyphs` fails for any name an app's QML or C++ asks for that does not
   exist. Add the path (24 unit grid, stroke only) in the same change that first
   uses it. A glyph stays in the middle of its item when a control stretches it.
-* **Touch targets.** In a compact window (narrower than `Look.compactWidth`,
-  720 px) the small controls answer to a tap anywhere in at least `Look.minHit`
-  (44 px) around their middle, and look the same. A new small control gets this
-  with one line inside it, `TouchTarget {}`. Stacked rows
-  cannot borrow space from each other, so `SidebarItem` grows to 44 px there and
-  keeps its 34 px pill. Test it with a real click just outside the visible edge
-  (`apps_tst_kit`).
+* **Touch targets.** On the phone every control answers to a tap anywhere in at
+  least `TaosStyle.minHit` (44 px) around its middle. The rules and `TouchTarget`
+  are in `Taos.Style` (`qt/style/Taos/Style`), so apps with and without the kit
+  share them; `Look` passes the names on. Two rules decide what applies where.
+  The invisible reach follows the width alone (`isCompact`: a window narrower
+  than `TaosStyle.compactWidth`, 720 px). A new small control gets it with one
+  line inside it, `TouchTarget {}`, and looks the same. Reach cannot be borrowed
+  from a neighbour: stacked rows, wrapping pills, short choices side by side and
+  close pairs need room, so there the item itself grows to 44 px and keeps its drawn part (insets, as
+  `SidebarItem` and `Pill` do) or the layout's spacing widens. Take that spacing
+  from the item's `implicitHeight`, not from a number, where the font decides the
+  height (a plain `TextField`). Anything you can
+  see like that (a taller or wider item, more spacing or margin) follows the
+  phone: `phoneRoom(width)`, which is a compact window in a process started with
+  `TAOS_PHONE_CHROME` exactly `1` (`Taos::phoneChrome`, the one place that reads
+  it; unset means not a phone). So a narrow desktop window looks as it did and
+  gets the invisible reach only: its pills, tabs and close rows can still be
+  under 44 px. `SidebarItem` is the exception: it grows in every compact window,
+  as before. A wide window is unchanged.
+  A control that grants rights ("Make project lead") keeps its reach clear of its
+  neighbours' altogether: its margin comes from the real heights of both. In a compact
+  window without that room it has no reach above its own box (`TouchTarget.upward`).
+  The consent card's Allow and Deny take the same room from whatever stands right above them,
+  scope tick boxes included. In Settings a drop down's list stays inside the window, and on a
+  phone it is as tall as its rows, up to what the window has room for.
+  On a phone (`phoneRoom(width)`) a scroll bar takes no finger: the list still flicks, and a tap at a row's end
+  is the row's. While it shows, the Basic style draws such a bar with a 2 px handle instead of 6 px (a bar with
+  its own `contentItem` keeps its width). A narrow desktop window keeps its bar, 6 px and draggable with the
+  mouse, so a finger on such a window can still lose the end of a row to the bar. Bind it where the bar or the
+  `ScrollView` is declared, as `interactive: <phoneRoom> ? false : undefined` (`undefined` keeps the style's own
+  behaviour; a plain `true` would stop a `ScrollView` standing its bars down for a touch elsewhere).
+  A full screen `Inspector` takes every press, so nothing under it can be tapped. Test a control with a real press just
+  outside the visible edge (`apps_tst_kit`).
+  The touch tests (`*_touch`, sharing `apps/tests/touchwalk.h`) walk every app's pages in a
+  540x1200 window at scale 2, as the phone runs them, and fail on any pressable that loses part of its
+  target. The target is the drawn box, widened to 44 px where it is smaller, and all of it is tried
+  (points at most 4 px apart, so a loss of 4 x 4 px, or one 4 px long at an edge, cannot slip through).
+  A part is lost when the control does not reach it, when a clip or the window edge leaves less than 44 px
+  and no scrolling brings it in, or when a press there goes to another pressable. A smaller pressable
+  inside the control's own box is not another one, as far as its own 44 px go and only while those do
+  not take nine tenths of the control; a control wholly under a sheet or scrim is not part of the page. A disabled neighbour takes nothing; the walk names what it would take. A disabled control takes no press and is not measured;
+  like one off screen or behind a layer it is printed by name. A state with a list, a row or a button
+  that only shows after an action (typing, joining a network, opening a list) needs its own page in
+  the test. `TOUCH_SHOTS=<folder>` saves a picture of each page.
+  Delegates a `ListView` has put away for reuse are left out: Qt culls them, so no press reaches one
+  (`tst_touch_kit` holds that with a real touch). The same test holds with a real touch that a scroll bar takes the
+  end of a row also while it is not drawn, on a list that fits as well.
 * **Empty and error states** are `EmptyState`; it centres in whatever width its
   layout gives it.
 
@@ -436,3 +500,15 @@ If the screen goes black or a piece does not come back after an update:
 * Ctrl+Alt+Super+G wakes a blanked monitor (`~/.config/taos/sway.d/90-display-wake.conf`); it is not touched by the installer.
 * The greeter loads the runtime in `/opt/taos/qt` before anyone logs in: if that directory is broken the login screen is black. Restore it with the rollback script (it restores `/opt/taos/qt` too).
 * The installer never edits files under a person's home.
+
+## Software update
+
+`native/update` (`taos-desktop-update`, package `taos-update`) updates an installed desktop: signed versions only,
+beside the running one, with a way back. Once a desktop is in that layout, `install-desktop.sh` refuses to
+install over it. See `native/update/README.md`.
+
+The session supervisor also runs `taos-polkit-agent`, which starts the installed polkit password window at
+sign-in (KWin reads no autostart files). `TAOS_SHELL_NO_AGENT=1` turns it off.
+
+Settings > Software update (`native/apps/settings`) is its face: it runs `taos-desktop-update status` and `check`
+as the person and `install`/`back` through pkexec. Agents use the same command.

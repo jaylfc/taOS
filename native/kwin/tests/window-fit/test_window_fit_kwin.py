@@ -45,7 +45,7 @@ class Session:
     """A private KWin with a dock and the bridge daemon."""
 
     def __init__(self, root, outputs=1, scale=1, profile="desktop", dock=DOCK, start_bridge=True,
-                 supervised=False):
+                 supervised=False, kwinrc="[Windows]\nPlacement=Centered\n", extra_env=None):
         self.dir = tempfile.mkdtemp(prefix="taos-fit-")
         self.procs = []
         self.seq = 0
@@ -58,6 +58,7 @@ class Session:
                "QT_LOGGING_RULES": "js.debug=true;kwin_scripting.debug=true", "QT_FORCE_STDERR_LOGGING": "1",
                "TAOS_KWIN_PREFIX": os.path.join(root, "opt/taos/kwin"), "TAOS_KWIN_PROFILE": profile}
         os.makedirs(env["XDG_CONFIG_HOME"])
+        env.update(extra_env or {})
         # the terminal key runs "kitty": this one only says that it was run
         stubs = os.path.join(self.dir, "stubs")
         os.mkdir(stubs)
@@ -66,7 +67,7 @@ class Session:
         os.chmod(os.path.join(stubs, "kitty"), 0o755)
         env["PATH"] = stubs + ":" + env["PATH"]
         with open(os.path.join(env["XDG_CONFIG_HOME"], "kwinrc"), "w") as f:
-            f.write("[Windows]\nPlacement=Centered\n")
+            f.write(kwinrc)
         bus = subprocess.Popen(["dbus-daemon", "--session", "--nofork", "--print-address=1"], env=env,
                                stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True)
         self.procs.append(bus)

@@ -24,6 +24,7 @@ Test controls (no auth), all under /__fake/:
         push: {"kind": "notification.added", ...} -> send to every open SSE
         burst: N      -> push N numbered events quickly
         add_notification: {...} -> insert a row (newest first) and push notification.added
+        add_decision: {id, type, options?, metadata?, status?} -> store a decision (GET and answer see it)
         bearer: "tok" -> accept this bearer token
         me_cookie_only: true -> /auth/me ignores a bearer (the controller today)
         snapshot_delay_ms: GET /api/notifications answers with its snapshot this late
@@ -142,7 +143,7 @@ class H(BaseHTTPRequestHandler):
                 return 401, "Not authenticated"
             csrf = s["csrf"]
         if mutating and (self.headers.get("X-CSRF-Token") != csrf or ck.get("csrf_token") != csrf):
-            return 403, "CSRF token missing or invalid"
+            return 403, "CSRF token missing or invalid", csrf
         return None
 
     def route(self, verb):
@@ -174,7 +175,9 @@ class H(BaseHTTPRequestHandler):
             return self.send_json({"error": "not authenticated"}, 401)
         err = self.authed(mutating)
         if err:
-            return self.send_json({"detail": err[1]}, err[0])
+            # Like the controller's CSRF middleware: a refused token comes back with the session's current one.
+            hdrs = [("Set-Cookie", "csrf_token=%s; Path=/; SameSite=strict" % err[2])] if len(err) > 2 else []
+            return self.send_json({"detail": err[1]}, err[0], hdrs)
         if fake_transfers.handle(self, state, verb, path, query, self._raw):
             return
         getattr(self, "r_" + verb)(path, q)
@@ -213,6 +216,9 @@ class H(BaseHTTPRequestHandler):
                 state["fail"] = [b["fail"]] if b["fail"] else []
             if b.get("expire"):
                 state["sessions"].clear()
+            if b.get("csrf_rotate"):  # every session gets a new CSRF token (the old one is refused)
+                for sess in state["sessions"].values():
+                    sess["csrf"] = secrets.token_hex(8)
             if b.get("drop_sse"):
                 live["drop_epoch"] += 1
             qs = list(state["sse_queues"])
@@ -225,6 +231,11 @@ class H(BaseHTTPRequestHandler):
                 state["notifications"].insert(0, row)
             for q in qs:
                 q.put(("data", {"kind": "notification.added", "id": "n%d" % row["id"]}))
+        if "add_decision" in b:  # a decision as the controller stores it (pending unless told otherwise)
+            with lock:
+                d = dict(status="pending", options=[], metadata={}, answer=None)
+                d.update(b["add_decision"])
+                state["decisions"] = [x for x in state["decisions"] if x["id"] != d["id"]] + [d]
         if "push" in b:
             for q in qs:
                 q.put(("data", b["push"]))
@@ -272,7 +283,7 @@ class H(BaseHTTPRequestHandler):
                 if d["id"] == path.rsplit("/", 1)[1]:
                     return self.send_json(d)
             return self.send_json({"error": "decision not found"}, 404)
-        if path == "/api/os/events":
+        if path in ("/api/os/events", "/api/events/stream"):  # the same stream: frames are what `push` sends
             return self.sse()
         self.send_json({"detail": "Not Found"}, 404)
 

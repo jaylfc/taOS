@@ -29,11 +29,18 @@ set(ENGINE_SOURCES
   ${TAOS_SHELL_DIR}/display/src/outputwatcher.h ${TAOS_SHELL_DIR}/display/src/swayrunner.h
   ${TAOS_SHELL_DIR}/bar/src/dbusutil.cpp ${TAOS_SHELL_DIR}/bar/src/nmclient.cpp ${TAOS_SHELL_DIR}/bar/src/bluezclient.cpp
   ${TAOS_SHELL_DIR}/bar/src/wifimodel.cpp ${TAOS_SHELL_DIR}/bar/src/btmodel.cpp
-  ${TAOS_SHELL_DIR}/bar/src/audiostate.cpp ${TAOS_SHELL_DIR}/bar/src/audio.cpp ${TAOS_SHELL_DIR}/bar/src/pulsebackend.cpp
+  ${TAOS_SHELL_DIR}/bar/src/audiostate.cpp ${TAOS_SHELL_DIR}/bar/src/audio.cpp ${TAOS_SHELL_DIR}/bar/src/pulsebackend.cpp ${TAOS_SHELL_DIR}/bar/src/pulsesamples.cpp
   ${TAOS_SHELL_DIR}/bar/src/audiobackend.h ${TAOS_SHELL_DIR}/bar/src/pulsebackend.h
-  ${TAOS_SHELL_DIR}/toasts/src/toastsettings.cpp ${TAOS_SHELL_DIR}/toasts/src/toastsettings.h)
+  ${TAOS_SHELL_DIR}/toasts/src/toastsettings.cpp ${TAOS_SHELL_DIR}/toasts/src/toastsettings.h
+  ${TAOS_SHELL_DIR}/bar/src/wavfile.cpp ${TAOS_SHELL_DIR}/bar/src/soundstore.cpp ${TAOS_SHELL_DIR}/bar/src/sounddecode.cpp
+  ${TAOS_SHELL_DIR}/bar/src/soundengine.cpp)
 include(${TAOS_SHELL_DIR}/plugins/core.cmake)   # the plugin registry and faces (shared with the Store's core)
 add_library(settings_engines STATIC ${ENGINE_SOURCES})
+# The sound engine is shared with the bar, which does not forbid implicit ASCII conversions; Settings does.
+set_source_files_properties(
+  ${TAOS_SHELL_DIR}/bar/src/wavfile.cpp ${TAOS_SHELL_DIR}/bar/src/soundstore.cpp ${TAOS_SHELL_DIR}/bar/src/sounddecode.cpp
+  ${TAOS_SHELL_DIR}/bar/src/soundengine.cpp
+  PROPERTIES COMPILE_OPTIONS "-UQT_NO_CAST_FROM_ASCII;-UQT_NO_CAST_TO_ASCII")
 target_include_directories(settings_engines PUBLIC ${TAOS_SHELL_DIR}/display/src ${TAOS_SHELL_DIR}/bar/src ${TAOS_SHELL_DIR}/toasts/src)
 target_link_libraries(settings_engines PUBLIC Qt6::Core Qt6::Gui Qt6::DBus Qt6::Network PkgConfig::PULSE taos_common taos_window_core taosplugins_core)
 set_target_properties(settings_engines PROPERTIES POSITION_INDEPENDENT_CODE ON)
@@ -46,7 +53,8 @@ add_subdirectory(${CMAKE_CURRENT_SOURCE_DIR}/../store/core store-core)
 
 add_library(settings_core STATIC
   src/catalog.cpp src/navigator.cpp src/instance.cpp src/filesettings.cpp src/powersettings.cpp src/displaypage.cpp
-  src/aboutinfo.cpp src/shortcuts.cpp src/context.cpp src/gpuplacement.cpp src/gpugroupapp.cpp src/gpupage.cpp src/gpupagegroups.cpp)
+  src/aboutinfo.cpp src/shortcuts.cpp src/context.cpp src/gpuplacement.cpp src/gpugroupapp.cpp src/gpupage.cpp src/gpupagegroups.cpp src/updatepage.cpp)
+target_sources(settings_core PRIVATE src/inputdevices.cpp)   # is a keyboard one can type on attached?
 target_include_directories(settings_core PUBLIC src)
 target_link_libraries(settings_core PUBLIC settings_engines taos_store_core taosqt Qt6::Core Qt6::Qml Qt6::Network)
 set_target_properties(settings_core PROPERTIES POSITION_INDEPENDENT_CODE ON)

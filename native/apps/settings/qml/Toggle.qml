@@ -6,6 +6,7 @@ import Taos.Style 1.0
 // A switch. `label` is its accessible name; `toggled(bool)` fires only when the person changes it.
 C.Switch {
     id: sw
+    TouchTarget {}
     property string label: ""
     signal flipped(bool on)
     implicitWidth: 44

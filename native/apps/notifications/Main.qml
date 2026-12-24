@@ -105,8 +105,12 @@ TaosWindow {
                     component Pill: C.AbstractButton {
                         id: pill
                         property string tone: "neutral"
-                        implicitHeight: 24
-                        implicitWidth: pillLabel.implicitWidth + 20
+                        readonly property bool compactWindow: Look.phoneRoom(Window.width)
+                        readonly property real padX: compactWindow ? Math.max(0, (Look.minHit - (pillLabel.implicitWidth + 20)) / 2) : 0
+                        readonly property real padY: compactWindow ? (Look.minHit - 24) / 2 : 0
+                        topInset: padY; bottomInset: padY; leftInset: padX; rightInset: padX
+                        implicitHeight: 24 + 2 * padY
+                        implicitWidth: pillLabel.implicitWidth + 20 + 2 * padX
                         hoverEnabled: true
                         focusPolicy: Qt.StrongFocus
                         Accessible.role: Accessible.CheckBox
@@ -178,6 +182,7 @@ TaosWindow {
                 Accessible.role: Accessible.List
                 Accessible.name: qsTr("Notifications")
                 C.ScrollBar.vertical: C.ScrollBar {
+                    interactive: Look.phoneRoom(Window.width) ? false : undefined
                     active: true
                     policy: C.ScrollBar.AsNeeded
                     contentItem: Rectangle {

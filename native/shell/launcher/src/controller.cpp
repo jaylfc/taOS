@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 #include "controller.h"
 
+#include "iconprovider.h"
+#include "iconwatch.h"
+
 #include <QAccessible>
 #include <QClipboard>
 #include <QDateTime>
@@ -17,17 +20,42 @@ namespace taos::launcher {
 Controller::Controller(SearchEngine *engine, std::shared_ptr<Frecency> frec, QObject *parent)
     : QObject(parent), m_engine(engine), m_frec(std::move(frec)) {
     connect(engine, &SearchEngine::updated, this, &Controller::onUpdated);
+    m_pointer.follow(&m_model, { RowModel::IdRole, RowModel::SectionRole });
     m_launchTimer.setSingleShot(true);
     connect(&m_launchTimer, &QTimer::timeout, this, &Controller::finishLaunch);
     m_noticeTimer.setSingleShot(true);
     m_noticeTimer.setInterval(2600);
     connect(&m_noticeTimer, &QTimer::timeout, this, [this] { setNotice({}); });
+    auto *icons = new taos::IconWatch({}, this);
+    connect(icons, &taos::IconWatch::changed, this, [this] {
+        clearIconCache();   // "there is no such icon" was remembered too
+        m_model.refreshIcons();
+        if (m_menuCtl) m_menuCtl->iconsChanged();
+        emit currentChanged();
+    });
 }
 
 void Controller::setMenu(std::shared_ptr<AppMenu> apps, std::shared_ptr<ActionMenu> actions) {
     m_menuCtl = std::make_unique<MenuController>(std::move(apps), std::move(actions));
     m_menuCtl->setPerform([this](const Result &r, int i) { return perform(r, i); });
     m_menuCtl->setNotify([this](const QString &s) { setNotice(s); });
+    MenuController *m = m_menuCtl.get();
+    for (AppListModel *l : { &m->pinnedList(), &m->recentList(), &m->allList() })
+        m_pointer.follow(l, { AppListModel::IdRole, AppListModel::SectionRole });
+    for (QObject *l : { m->actionModel(), m->powerModel() })
+        m_pointer.follow(static_cast<ActionListModel *>(l), { ActionListModel::IdRole });
+    // the cursor is a place in a list: when the lists are read again it stays on the same app, not the same place
+    connect(&m->pinnedList(), &QAbstractItemModel::modelAboutToBeReset, this, [this, m] { m_keptApp = m->currentApp().id; m_keptRow = m->index(); });
+    connect(m, &MenuController::modelsChanged, this, [this, m] {
+        const QString zone = m->zone();
+        const AppListModel *l = zone == QLatin1String("pinned") ? &m->pinnedList() : zone == QLatin1String("recent") ? &m->recentList()
+                              : zone == QLatin1String("all") ? &m->allList() : nullptr;
+        // an app can be listed twice (Recent, then its category): take the copy nearest to where the cursor was
+        int best = -1;
+        for (int i = 0; l && !m_keptApp.isEmpty() && i < l->count(); ++i)
+            if (l->at(i)->id == m_keptApp && (best < 0 || qAbs(i - m_keptRow) < qAbs(best - m_keptRow))) best = i;
+        if (best >= 0 && m->nav().select(zone, best)) emit m->cursorChanged();
+    });
 }
 
 void Controller::menuMove(int dx, int dy) { if (m_menuCtl) m_menuCtl->move(dx, dy); }
@@ -76,6 +104,7 @@ void Controller::show() {
     m_launching = false;
     m_notice.clear();
     m_shownAt = QDateTime::currentMSecsSinceEpoch();
+    m_pointer.reset();
     if (m_cfg) m_cfg->load();
     m_engine->prepare();
     m_model.setRows({});
@@ -95,6 +124,7 @@ void Controller::hide() {
     if (!m_open) return;
     if (m_home) { m_launchTimer.stop(); show(); return; }
     m_open = false;
+    m_pointer.release();
     m_engine->cancel();
     m_launchTimer.stop();
     emit openChanged();   // the QML fades out and calls closeFinished()
@@ -131,6 +161,7 @@ QString Controller::handleCommand(const QStringList &w) {
 
 void Controller::setQuery(const QString &text) {
     if (text == m_query) return;
+    m_pointer.hold();   // typing (or text put there for the person): a resting pointer has no say
     m_query = text;
     m_confirmId.clear();
     m_userMoved = false;
@@ -195,7 +226,11 @@ void Controller::move(int delta) {
     select(i, true);
 }
 
-void Controller::hoverIndex(int i) { if (!m_actionsOpen) select(i, true); }
+void Controller::hoverIndex(int i) {
+    if (m_actionsOpen || i < 0 || i >= m_model.count()) return;
+    select(i, true);
+    m_userMoved = true;   // also on the row that was selected already: late results must not take it away
+}
 
 void Controller::openActions() {
     const Row *r = m_model.at(m_cur);

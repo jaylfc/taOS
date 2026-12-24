@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 #pragma once
+#include <functional>
+
 #include <QList>
 #include <QObject>
 #include <QString>
@@ -33,6 +35,9 @@ public:
 
     void addSection(const SectionEntry &s);
     void addSetting(const SettingEntry &s);
+    // Asked at each search and jump: false hides the Keyboard shortcuts entry and the words that lead to it.
+    void setShortcutsApply(std::function<bool()> ask) { m_shortcutsApply = std::move(ask); }
+    Q_INVOKABLE bool shortcutsApply() const { return !m_shortcutsApply || m_shortcutsApply(); }
     const QList<SectionEntry> &sectionList() const { return m_sections; }
     const QList<SettingEntry> &settingList() const { return m_settings; }
 
@@ -54,6 +59,7 @@ signals:
 private:
     QList<SectionEntry> m_sections;
     QList<SettingEntry> m_settings;
+    std::function<bool()> m_shortcutsApply;
 };
 
 } // namespace TaosSettings

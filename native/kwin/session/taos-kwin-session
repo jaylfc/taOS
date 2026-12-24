@@ -136,7 +136,12 @@ inner)
     TAOS_SHELL_ENV_FILE=$SHELL_ENV
     TAOS_SHELL_SESSION_PID=$KWIN
     export TAOS_SHELL_ENV_FILE TAOS_SHELL_SESSION_PID
-    taos-shell-session start
+    # A new session package stays on trial until a sign-in has started the desktop (native/update). Said here and
+    # nowhere else: restarting the shell pieces in a session that is already running proves nothing about signing in.
+    if taos-shell-session start; then
+        confirm=${TAOS_UPDATE_CONFIRM_DIR:-/var/lib/taos-update/confirm}
+        [ -d "$confirm" ] && { : >"$confirm/$(id -u)"; } 2>/dev/null
+    fi
     if [ "$TEST" != 1 ]; then
         # Display sleep, lock and sleep are the taos-power component (a shell component, supervised with the rest). The
         # hand-placed swayidle service that did this before is stopped here so the two can never race.

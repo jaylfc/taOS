@@ -154,14 +154,14 @@ private Q_SLOTS:
         QVERIFY(m_settings->set(u"timeout"_s, 6));
     }
 
-    void escape_dismisses_and_a_close_button_is_there()
+    void escape_dismisses_and_a_hide_button_is_there()
     {
         Toast t = mk(u"fd:5"_s, u"Power"_s, u"Battery 3%"_s);
         t.urgency = u"critical"_s;
         m_model->add(t);
         QTRY_COMPARE(find(u"toast"_s).size(), 1);
         QQuickItem *toast = find(u"toast"_s).first();
-        QCOMPARE(find(u"toastClose"_s).size(), 1); // a critical toast always shows how to close it
+        QCOMPARE(find(u"toastHide"_s).size(), 1); // how to hide it, on hover or keyboard focus
         QSignalSpy gone(m_model, &ToastModel::dismissRequested);
         toast->forceActiveFocus();
         QTest::keyClick(m_view, Qt::Key_Escape);
@@ -216,9 +216,9 @@ private Q_SLOTS:
         m_model->dismiss(u"fd:10"_s);
     }
 
-    // Dismiss and Send work through accessibility tools: both buttons expose the standard press action, which an
+    // Hide and Send work through accessibility tools: both buttons expose the standard press action, which an
     // assistive technology can trigger.
-    void dismiss_and_send_work_through_accessibility_tools()
+    void hide_and_send_work_through_accessibility_tools()
     {
         Toast t = mk(u"fd:11"_s, u"Chat"_s, u"Ana: lunch?"_s);
         t.inlineReply = true;
@@ -251,22 +251,22 @@ private Q_SLOTS:
         QTRY_COMPARE(rep.size(), 1);
         QCOMPARE(rep[0][1].toString(), u"1pm works"_s);
 
-        // Dismiss, through the accessibility action interface
+        // Hide, through the accessibility action interface
         QQuickItem *close = nullptr;
         {
             std::function<void(QQuickItem *)> walk = [&](QQuickItem *i) {
-                if (i->objectName() == u"toastClose"_s)
+                if (i->objectName() == u"toastHide"_s)
                     close = i;
                 for (QQuickItem *c : i->childItems())
                     walk(c);
             };
             walk(m_view->rootObject());
         }
-        QVERIFY2(close, "the dismiss button is there");
+        QVERIFY2(close, "the hide button is there");
         auto *ciface = QAccessible::queryAccessibleInterface(close);
-        QVERIFY2(ciface && ciface->isValid(), "the dismiss button has an accessible interface");
+        QVERIFY2(ciface && ciface->isValid(), "the hide button has an accessible interface");
         auto *cact = ciface->actionInterface();
-        QVERIFY2(cact, "the dismiss button offers an accessibility action");
+        QVERIFY2(cact, "the hide button offers an accessibility action");
         QVERIFY(cact->actionNames().contains(u"Press"_s));
         cact->doAction(u"Press"_s);
         QTRY_COMPARE(gone.size(), 1);
