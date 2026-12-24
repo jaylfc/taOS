@@ -231,7 +231,7 @@ private Q_SLOTS:
             return i->property("noteBusy").isValid() && i->property("model").isValid() && i->property("type").toString() == u"single_select"_s
                 && i->property("errorText").isValid(); })) != nullptr; }, 20000));
         card->setProperty("selectedSingle", u"red"_s);
-        QQuickItem *submit = findItem(card, [](QQuickItem *i) { return i->property("text").toString() == u"Submit"_s && i->metaObject()->indexOfSignal("clicked()") >= 0; });
+        QQuickItem *submit = findItem(card, [](QQuickItem *i) { return i->property("text").toString() == u"Send answer"_s && i->metaObject()->indexOfSignal("clicked()") >= 0; });
         QVERIFY(submit);
         QMetaObject::invokeMethod(submit, "clicked");
         QVERIFY(waitFor([&] { return api(u"GET"_s, u"/api/decisions/%1"_s.arg(id)).value.toObject().value(u"status"_s).toString() == u"answered"_s; }, 20000));
