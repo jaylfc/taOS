@@ -1,10 +1,11 @@
 #!/usr/bin/env python3
-"""The foundation's fake controller, extended for the Cluster Devices page.
+"""The foundation's fake controller, extended for the Cluster app.
 
 Adds, on top of native/testing/fake_controller.py:
   GET  /api/devices                         -> {"items": [device, ...]}
   GET  /api/devices/<id>/rights             -> {device_id, platform, last_seen, rights}
   PUT  /api/devices/<id>/rights             body exactly {"right", "enabled"}
+  GET  /api/cluster/workers                 -> [worker, ...]   (a list, not {"items"})
 The base handler aliases PUT to DELETE, so this subclass answers PUT itself.
 
 Controls (POST /__fake/config):
@@ -15,8 +16,13 @@ Controls (POST /__fake/config):
   {"save_fail": {"status": 500, "body": {"error": "disk full"}}}
   {"rename": {"id", "display_name"}}
   {"remove": "<device id>"}
+  {"machines": "seed"|"empty"|"roles"}
+  {"machines_fail": 500}       GET /api/cluster/workers answers with that status
+  {"machines_delay_ms": N}
+  {"machines_object": true}    the workers route answers {"items": []} instead of a list
 GET /__fake/calls returns the recorded PUTs: [{"path", "body"}].
-last_seen is filled in when the list is read, from last_seen_age seconds before that moment.
+GET /__fake/cluster returns {"device_gets", "worker_gets"}.
+last_seen and last_heartbeat are filled in when the list is read, from an age in seconds.
 """
 import os
 import sys
@@ -51,6 +57,53 @@ BOARD_RIGHTS = [
 ]
 
 
+def machine_specs():
+    """Full worker records. heartbeat_age is seconds before the request, not a clock time."""
+    return [
+        dict(name="local", platform="local", status="online", kind="worker", heartbeat_age=5,
+             load=0.42, capabilities=["chat", "embed"],
+             hardware=dict(
+                 cpu=dict(model="AMD Ryzen 9 7950X", cores=16, arch="x86_64"),
+                 ram_mb=65536, ram_used_mb=32768,
+                 disk=dict(total_gb=2000, free_gb=500, type="nvme"),
+                 gpus=[
+                     dict(model="NVIDIA RTX 4090", vram_mb=24576, util_percent=61),
+                     dict(model="NVIDIA RTX 3060", vram_mb=12288),
+                 ])),
+        dict(name="gpu-box", platform="linux", status="online", kind="worker", heartbeat_age=20,
+             load=0.15, capabilities=["image-gen", "tts"],
+             hardware=dict(
+                 cpu=dict(model="Intel Core i7-12700K", cores=12),
+                 ram_mb=32768,
+                 disk=dict(total_gb=512),
+                 gpu=dict(type="nvidia", model="NVIDIA RTX 3090", vram_mb=24576)),
+             used_vram_mb=8192, free_vram_mb=16384),
+        dict(name="shed", platform="linux", status="offline", kind="worker", heartbeat_age=3600,
+             capabilities=["embed"],
+             hardware=dict(cpu=dict(model="Raspberry Pi"))),
+        dict(name="quiet", status="online", kind="worker"),
+    ]
+
+
+def role_specs():
+    """No hardware. Roles come only from kind and capabilities."""
+    return [
+        dict(name="local", platform="local", status="online", kind="worker"),
+        dict(name="pico", platform="linux", status="offline", kind="device"),
+        dict(name="studio", status="online", kind="worker", heartbeat_age=5,
+             capabilities=["chat", "embed", "image-gen"]),
+        dict(name="custom", status="online", kind="worker", heartbeat_age=5,
+             capabilities=["chat", "MyTool"]),
+    ]
+
+
+def _public_worker(spec, now):
+    out = {k: v for k, v in spec.items() if k != "heartbeat_age"}
+    if "heartbeat_age" in spec:
+        out["last_heartbeat"] = now - spec["heartbeat_age"]
+    return out
+
+
 def seed():
     fc.state["devices"] = [
         dict(device_id="phone-1", display_name="Jay's iPhone", platform="ios",
@@ -70,6 +123,11 @@ def seed():
     fc.state["save_fail"] = {}
     fc.state["cluster_calls"] = []
     fc.state["device_gets"] = 0
+    fc.state["machines"] = machine_specs()
+    fc.state["machines_fail"] = 0
+    fc.state["machines_delay_ms"] = 0
+    fc.state["machines_object"] = False
+    fc.state["worker_gets"] = 0
 
 
 def _device(device_id):
@@ -100,6 +158,17 @@ class H(fc.H):
         st = fc.state
         if path == "/__fake/calls":
             return self.send_json(st.get("cluster_calls", []))
+        if path == "/api/cluster/workers":
+            with fc.lock:
+                st["worker_gets"] = st.get("worker_gets", 0) + 1
+            if st.get("machines_delay_ms"):
+                time.sleep(st["machines_delay_ms"] / 1000.0)
+            if st.get("machines_fail"):
+                return self.send_json({"detail": "unavailable"}, st["machines_fail"])
+            if st.get("machines_object"):
+                return self.send_json({"items": []})
+            now = time.time()
+            return self.send_json([_public_worker(s, now) for s in st.get("machines", [])])
         if path == "/api/devices":
             with fc.lock:
                 st["device_gets"] = st.get("device_gets", 0) + 1
@@ -152,7 +221,8 @@ def control(self, verb, path):
     if path == "/__fake/calls":
         return self.send_json(fc.state.get("cluster_calls", []))
     if path == "/__fake/cluster":
-        return self.send_json({"device_gets": fc.state.get("device_gets", 0)})
+        return self.send_json({"device_gets": fc.state.get("device_gets", 0),
+                               "worker_gets": fc.state.get("worker_gets", 0)})
     body = self.body()
     with fc.lock:
         if body.get("devices") == "seed":
@@ -160,7 +230,14 @@ def control(self, verb, path):
         elif body.get("devices") == "empty":
             seed()
             fc.state["devices"] = []
-        for k in ("rights_missing", "list_fail", "list_delay_ms", "rights_delay_ms", "save_delay_ms", "save_fail"):
+        if body.get("machines") == "seed":
+            fc.state["machines"] = machine_specs()
+        elif body.get("machines") == "empty":
+            fc.state["machines"] = []
+        elif body.get("machines") == "roles":
+            fc.state["machines"] = role_specs()
+        for k in ("rights_missing", "list_fail", "list_delay_ms", "rights_delay_ms", "save_delay_ms", "save_fail",
+                  "machines_fail", "machines_delay_ms", "machines_object"):
             if k in body:
                 fc.state[k] = body[k]
         if "rename" in body:

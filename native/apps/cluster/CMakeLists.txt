@@ -3,7 +3,9 @@ find_package(Qt6 6.8 REQUIRED COMPONENTS Qml Quick QuickControls2)
 
 # The engine as an OBJECT library: linked straight into the app and the tests
 # so its QML registration is not dropped.
-add_library(taos_cluster_engine OBJECT src/clusterdevices.cpp src/clusterdevices.h)
+add_library(taos_cluster_engine OBJECT
+  src/clusterdevices.cpp src/clusterdevices.h
+  src/clustermachines.cpp src/clustermachines.h)
 target_include_directories(taos_cluster_engine PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/src)
 target_link_libraries(taos_cluster_engine PUBLIC taosqt Qt6::Core Qt6::Gui Qt6::Qml)
 set_target_properties(taos_cluster_engine PROPERTIES POSITION_INDEPENDENT_CODE ON)

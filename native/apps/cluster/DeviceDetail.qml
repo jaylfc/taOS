@@ -99,7 +99,9 @@ Item {
                 Accessible.name: text
             }
             TaosText {
-                visible: root.devices.selectedId !== ""
+                objectName: "detailKind"
+                // The list already names the kind while it is on screen. On a narrow window the list is hidden.
+                visible: root.devices.selectedId !== "" && !root.wide
                 text: root.current.kind || ""
                 color: Look.textSecondary
                 font.pixelSize: Look.body
@@ -107,21 +109,35 @@ Item {
             TaosText {
                 objectName: "detailSeen"
                 visible: root.devices.selectedId !== ""
-                text: (Format.tick, root.devices.seenWords(root.current.lastSeen || 0, Date.now()))
+                text: {
+                    const words = (Format.tick, root.devices.seenWords(root.current.lastSeen || 0, Date.now()))
+                    if (!words || words === "never")
+                        return qsTr("Never seen")
+                    return qsTr("Last seen %1").arg(words)
+                }
                 color: Look.textTertiary
                 font.pixelSize: Look.small
             }
 
-            TaosText {
-                objectName: "rightsHeading"
+            // Column spacing is Look.space3. The extra space puts the title a section apart from the line above it.
+            Item {
                 visible: root.devices.rightsState === "ready"
-                text: qsTr("What it may do")
-                font.pixelSize: Look.heading
-                font.weight: Font.DemiBold
-                color: Look.text
-                Accessible.ignored: false
-                Accessible.role: Accessible.Heading
-                Accessible.name: text
+                width: parent.width
+                height: rightsHeading.implicitHeight + Look.space3
+                TaosText {
+                    id: rightsHeading
+                    objectName: "rightsHeading"
+                    anchors.left: parent.left
+                    anchors.right: parent.right
+                    anchors.bottom: parent.bottom
+                    text: qsTr("What it may do")
+                    font.pixelSize: Look.heading
+                    font.weight: Font.DemiBold
+                    color: Look.text
+                    Accessible.ignored: false
+                    Accessible.role: Accessible.Heading
+                    Accessible.name: text
+                }
             }
 
             Column {
@@ -201,6 +217,7 @@ Item {
                                 id: box
                                 objectName: "right_" + rightRow.row.right.replace(/:/g, "-")
                                 width: parent.width
+                                padding: 0
                                 text: rightRow.row.label
                                 accessibleName: rightRow.row.label
                                 Accessible.description: rightRow.row.hint

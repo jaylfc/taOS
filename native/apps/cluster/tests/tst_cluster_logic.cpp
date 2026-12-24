@@ -7,6 +7,7 @@
 #include "clusterdevices.h"
 
 #include <QDateTime>
+#include <QElapsedTimer>
 #include <QJsonDocument>
 #include <QTimeZone>
 
@@ -324,6 +325,55 @@ private Q_SLOTS:
         QVERIFY(!m_dev->loaded());
         loaded();
         QCOMPARE(m_dev->count(), 4);
+    }
+
+    void the_list_and_rights_clear_when_the_person_changes()
+    {
+        start();
+        loaded();
+        m_dev->select(u"phone-1"_s);
+        QVERIFY(waitFor([this] { return m_dev->rightsState() == u"ready"_s && m_dev->count() == 4; }));
+        m_fake->config({{u"list_delay_ms"_s, 400}});
+        QMetaObject::invokeMethod(&m_host->session(), "userChanged");
+        QCOMPARE(m_dev->count(), 0);
+        QVERIFY(m_dev->rights().isEmpty());
+        QCOMPARE(m_dev->selectedId(), QString());
+        QCOMPARE(m_dev->rightsState(), QString());
+        QVERIFY(!m_dev->busy());
+        QVERIFY(waitFor([this] { return m_dev->count() == 4 && m_dev->loaded() && !m_dev->loading(); }));
+        QCOMPARE(m_dev->selectedId(), QString());
+
+        m_fake->config({{u"list_delay_ms"_s, 200}});
+        QMetaObject::invokeMethod(&m_host->session(), "userChanged");
+        QCOMPARE(m_dev->count(), 0);
+        m_dev->setRunning(false);
+        QElapsedTimer clock;
+        clock.start();
+        while (clock.elapsed() < 700 && m_dev->count() == 0)
+            QTest::qWait(20);
+        QCOMPARE(m_dev->count(), 0);
+        QVERIFY(m_dev->rights().isEmpty());
+    }
+
+    void every_kind_has_its_own_colour_and_red_is_not_one()
+    {
+        QCOMPARE(ClusterDevices::kindHue(u"ios"_s), u"blue"_s);
+        QCOMPARE(ClusterDevices::kindHue(u"android"_s), u"green"_s);
+        QCOMPARE(ClusterDevices::kindHue(u"watchos"_s), u"orange"_s);
+        QCOMPARE(ClusterDevices::kindHue(u"wearos"_s), u"purple"_s);
+        QCOMPARE(ClusterDevices::kindHue(u"embedded"_s), u"teal"_s);
+        QCOMPARE(ClusterDevices::kindHue(u"fridge"_s), u"grey"_s);
+        QCOMPARE(ClusterDevices::kindHue(QString()), u"grey"_s);
+        const QStringList hues{ClusterDevices::kindHue(u"ios"_s), ClusterDevices::kindHue(u"android"_s),
+                               ClusterDevices::kindHue(u"watchos"_s), ClusterDevices::kindHue(u"wearos"_s),
+                               ClusterDevices::kindHue(u"embedded"_s), ClusterDevices::kindHue(u"fridge"_s)};
+        QVERIFY(!hues.contains(u"red"_s));
+        start();
+        loaded();
+        QCOMPARE(m_dev->device(u"phone-1"_s).value(u"hue"_s).toString(), u"blue"_s);
+        QCOMPARE(m_dev->device(u"pixel-1"_s).value(u"hue"_s).toString(), u"green"_s);
+        QCOMPARE(m_dev->device(u"watch-1"_s).value(u"hue"_s).toString(), u"orange"_s);
+        QCOMPARE(m_dev->device(u"board-1"_s).value(u"hue"_s).toString(), u"teal"_s);
     }
 };
 

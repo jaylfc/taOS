@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 #include "clusterdevices.h"
+#include "clustermachines.h"
 
 #include <QCoreApplication>
 #include <QDateTime>
@@ -95,6 +96,21 @@ QString ClusterDevices::kindWords(const QString &platform)
     return platform;
 }
 
+QString ClusterDevices::kindHue(const QString &platform)
+{
+    if (platform == u"ios"_s)
+        return u"blue"_s;
+    if (platform == u"android"_s)
+        return u"green"_s;
+    if (platform == u"watchos"_s)
+        return u"orange"_s;
+    if (platform == u"wearos"_s)
+        return u"purple"_s;
+    if (platform == u"embedded"_s)
+        return u"teal"_s;
+    return u"grey"_s;
+}
+
 QString ClusterDevices::rightLabel(const QString &right)
 {
     if (right == u"agents:read"_s)
@@ -132,8 +148,39 @@ void ClusterDevices::setSession(Taos::Session *s)
 {
     if (m_session == s)
         return;
+    if (m_session)
+        QObject::disconnect(m_session, &Taos::Session::userChanged, this, nullptr);
     m_session = s;
+    if (m_session)
+        connect(m_session, &Taos::Session::userChanged, this, [this] { onPersonChanged(); });
     Q_EMIT sessionChanged();
+    if (m_running)
+        refresh();
+}
+
+void ClusterDevices::onPersonChanged()
+{
+    // The signed-in person changed. Drop the previous person's list and rights
+    // before any reply still in flight can paint them back.
+    ++m_listGen;
+    ++m_rightsGen;
+    ++m_saveGen;
+    m_devices.clear();
+    m_rights.clear();
+    m_selected.clear();
+    m_rightsState.clear();
+    m_rightsError.clear();
+    m_busy = false;
+    m_busyRight.clear();
+    m_errorText.clear();
+    m_errorKind.clear();
+    m_loaded = false;
+    m_loading = false;
+    Q_EMIT selectionChanged();
+    Q_EMIT rightsChanged();
+    Q_EMIT busyChanged();
+    Q_EMIT stateChanged();
+    Q_EMIT devicesChanged();
     if (m_running)
         refresh();
 }
@@ -143,6 +190,13 @@ void ClusterDevices::setRunning(bool on)
     if (m_running == on)
         return;
     m_running = on;
+    if (!on) {
+        // sign-out emits userChanged while the session is still signed in, so a
+        // refresh started there must not refill the list after the page stops.
+        ++m_listGen;
+        ++m_rightsGen;
+        ++m_saveGen;
+    }
     Q_EMIT runningChanged();
     if (on)
         refresh();
@@ -439,6 +493,7 @@ QVariantMap ClusterDevices::deviceFrom(const QJsonObject &o)
     m.insert(u"name"_s, display.isEmpty() ? id : display);
     m.insert(u"platform"_s, platform);
     m.insert(u"kind"_s, kindWords(platform));
+    m.insert(u"hue"_s, kindHue(platform));
     m.insert(u"glyph"_s, markFor(platform));
     m.insert(u"lastSeen"_s, o.value(u"last_seen"_s).toDouble());
     m.insert(u"blocked"_s, flag(o.value(u"blocked"_s)));
@@ -476,6 +531,7 @@ QVariantList ClusterDevices::labelledRights(const QJsonArray &rows, bool *unders
 void registerClusterQmlTypes()
 {
     qmlRegisterType<ClusterDevices>("Taos.Data", 1, 0, "ClusterDevices");
+    qmlRegisterType<ClusterMachines>("Taos.Data", 1, 0, "ClusterMachines");
 }
 
 Q_COREAPP_STARTUP_FUNCTION(registerClusterQmlTypes)
