@@ -649,6 +649,15 @@ enforce mode, every upstream bus read the controller makes carries an
   credential), so an install without a controller service identity is degraded, not
   broken.
 
+The same rule covers the other bus reads the controller makes on a caller's
+behalf: the unified chat view (`/api/chat/v2/*`, an admin session or host-local
+caller presents the controller service identity; a channel member's read goes
+on as today without one, because those routes authorize membership themselves)
+and the lock screen's device agent list (`/api/device/v1/state`, which always
+presents the controller service identity, never the device's own bearer). The
+withheld-credential warning names a non-loopback destination once per process,
+not on every read.
+
 The token is never written to logs or error messages.
 
 ## Shared-GPU leases (`/api/a2a/gpu/*`)

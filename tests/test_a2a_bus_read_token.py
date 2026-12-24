@@ -21,13 +21,13 @@ TAOS_A2A_BUS_URL so the mocked routes match deterministically.
 from __future__ import annotations
 
 import logging
-from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 import pytest_asyncio
 import respx
 from httpx import ASGITransport, AsyncClient, Response
 
+import tinyagentos.a2a_bus_access as bus_access
 from tinyagentos.agent_registry_store import mint_registry_token
 from tinyagentos.controller_service_identity import controller_token_path
 from taos_test_csrf import csrf_event_hooks
@@ -301,3 +301,49 @@ async def test_channel_probe_carries_the_same_credential(bus_app, bare):
     )
     assert resp.status_code == 200
     assert _auth_header(probe.calls.last.request) == f"Bearer {token}"
+
+
+# --- 8. the withheld warning fires once per destination, never per read -----
+
+@pytest.mark.asyncio
+@respx.mock
+async def test_withheld_warning_fires_once_per_destination(bus_app, bare, monkeypatch, caplog):
+    """A non-loopback http bus withholds the credential; the warning about it
+    is logged ONCE per destination, not on every read (lead 15434 item 3)."""
+    monkeypatch.setenv("TAOS_A2A_BUS_URL", _PRIVATE_BUS)
+    bus_access._withheld_warned.clear()
+    _cid, token = await _make_agent_token(bus_app)
+    respx.get(f"{_PRIVATE_BUS}/a2a/channels").mock(return_value=_channels_body())
+    with caplog.at_level(logging.WARNING, logger="tinyagentos.a2a_bus_access"):
+        for _ in range(3):
+            resp = await bare.get(
+                "/api/a2a/bus/channels", headers={"Authorization": f"Bearer {token}"}
+            )
+            assert resp.status_code == 200
+    warnings = [r for r in caplog.records if "withheld" in r.getMessage()]
+    assert len(warnings) == 1, f"expected one withheld warning, got {len(warnings)}"
+
+
+@pytest.mark.asyncio
+@respx.mock
+async def test_service_token_and_withheld_warning_never_print_a_token(
+    bus_app, admin_client, bare, monkeypatch, caplog
+):
+    """Lead 15434 item 5: neither the service-token read path nor the
+    withheld-credential warning ever prints the token."""
+    service_token = _write_service_token(bus_app)
+    respx.get(f"{_BUS}/a2a/channels").mock(return_value=_channels_body())
+    with caplog.at_level(logging.DEBUG):
+        await admin_client.get("/api/a2a/bus/channels")
+    assert service_token not in caplog.text
+
+    monkeypatch.setenv("TAOS_A2A_BUS_URL", _PRIVATE_BUS)
+    bus_access._withheld_warned.clear()
+    _cid, agent_token = await _make_agent_token(bus_app)
+    respx.get(f"{_PRIVATE_BUS}/a2a/channels").mock(return_value=_channels_body())
+    with caplog.at_level(logging.DEBUG):
+        await bare.get(
+            "/api/a2a/bus/channels", headers={"Authorization": f"Bearer {agent_token}"}
+        )
+    assert agent_token not in caplog.text
+    assert service_token not in caplog.text

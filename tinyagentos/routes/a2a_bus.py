@@ -34,18 +34,24 @@ Bus API (verified live):
 from __future__ import annotations
 
 import asyncio
-import ipaddress
 import logging
 import math
-import os
 from dataclasses import dataclass
-from urllib.parse import urlparse
 
 import httpx
 from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import JSONResponse, StreamingResponse
 from pydantic import BaseModel, Field
 
+from tinyagentos.a2a_bus_access import (
+    _DEFAULT_BUS_URL,  # noqa: F401  re-export: importers of routes.a2a_bus
+    _bearer_token,
+    _bus_read_headers,
+    _bus_url,
+    _controller_service_token,
+    _credential_may_cross,
+    _is_url_safe_for_credential,  # noqa: F401  re-export: importers of routes.a2a_bus
+)
 from tinyagentos.agent_token_auth import check_agent_scope, check_human_identity
 from tinyagentos.auth_context import CurrentUser, current_user
 from tinyagentos.human_assertion import (
@@ -58,99 +64,9 @@ logger = logging.getLogger(__name__)
 
 router = APIRouter()
 
-_DEFAULT_BUS_URL = "http://127.0.0.1:7900"
-
 # Idle-stream heartbeat so intermediaries (and the taOSgo relay) do not reap a
 # quiet SSE connection. The design mandates a `: ping` comment every 25s.
 _STREAM_HEARTBEAT_SEC = 25
-
-
-def _bus_url() -> str:
-    """Resolve the bus base URL from the environment, trailing slash stripped."""
-    return os.environ.get("TAOS_A2A_BUS_URL", _DEFAULT_BUS_URL).rstrip("/")
-
-
-def _is_url_safe_for_credential(url: str, *, allow_private: bool = False) -> bool:
-    """Return True when *url* is safe to carry a credential.
-
-    Safe = https anywhere, or http on a loopback or (when *allow_private*
-    is True) private / tailnet address. Public http endpoints must never
-    carry a credential in cleartext.
-    """
-    parsed = urlparse(url)
-    if parsed.scheme == "https":
-        return True
-    if parsed.scheme != "http":
-        return False
-    hostname = (parsed.hostname or "").lower()
-    if not hostname:
-        return False
-    if hostname == "localhost":
-        return True
-    try:
-        addr = ipaddress.ip_address(hostname)
-    except ValueError:
-        # Not an IP address — could be a hostname. When allow_private=True,
-        # trust bare hostnames that look like LAN / tailnet names:
-        #   - ends with .local, .lan, .home.arpa, .ts.net
-        #   - single-label (no dot at all)
-        if allow_private:
-            if hostname.endswith((".local", ".lan", ".home.arpa", ".ts.net")):
-                return True
-            if "." not in hostname:
-                return True
-        return False
-    if addr.is_loopback:
-        return True
-    if allow_private:
-        if addr.is_private:
-            if addr.version == 6:
-                # Exclude documentation range 2001:db8::/32 (RFC 3849) from
-                # the generic is_private bucket: those addresses are not
-                # routable on any real network and must not be advertised in
-                # credential-bearing bundles.
-                doc_net = ipaddress.ip_network("2001:db8::/32")
-                if addr in doc_net:
-                    return False
-            return True
-        # Tailscale CGNAT range 100.64.0.0/10 is not flagged as private by
-        # Python's ipaddress, but is a tailnet address and should be trusted.
-        if addr.version == 4:
-            tailscale_net = ipaddress.ip_network("100.64.0.0/10")
-            if addr in tailscale_net:
-                return True
-        # Tailscale ULA fd7a:115c:a1e0::/48 is already is_private (ULA), but
-        # keep the explicit check for clarity / future-proofing.
-        if addr.version == 6:
-            tailscale_ula = ipaddress.ip_network("fd7a:115c:a1e0::/48")
-            if addr in tailscale_ula:
-                return True
-    return False
-
-
-def _credential_may_cross(bus_url: str) -> bool:
-    """Return True when the caller's registry credential may be forwarded to *bus_url*.
-
-    The credential is forwarded over:
-
-    - any ``https://`` destination (TLS protects it in transit), or
-    - an ``http://`` destination whose host is a loopback address
-      (``127.0.0.1``, ``::1``, or the literal hostname ``localhost``), because
-      the traffic never leaves the host.
-
-    Non-loopback ``http://`` destinations drop the credential: forwarding a
-    long-lived registry JWT in cleartext across the LAN would hand a replayable
-    credential to a passive observer.
-
-    The operator can opt back in for a specific non-loopback deployment by
-    setting ``TAOS_A2A_BUS_ALLOW_INSECURE_CREDENTIAL`` to any truthy value.
-
-    The host check uses parsed address resolution, not substring matching:
-    ``http://127.0.0.1.evil.test:7900`` does NOT count as loopback.
-    """
-    if _is_url_safe_for_credential(bus_url, allow_private=False):
-        return True
-    return bool(os.environ.get("TAOS_A2A_BUS_ALLOW_INSECURE_CREDENTIAL"))
 
 
 def _sanitise_handle(handle: str) -> str:
@@ -190,64 +106,6 @@ async def _authorize_bus_read(request: Request) -> str | None:
     return _bearer_token(request)
 
 
-def _controller_service_token(request: Request) -> str | None:
-    """This controller's own service identity token, or None.
-
-    Admin-session and host-local-token callers have no bus-verifiable credential
-    of their own (a session cookie and the host local token are not registry
-    JWTs), so the proxy presents the controller's SERVICE identity instead --
-    never the user's session cookie, which the bus could not verify anyway.
-    None means no service token is available (not minted, expired or
-    unreadable): the read then goes on as today, without a credential.  The
-    token is never logged.
-    """
-    from tinyagentos.agent_registry_store import verify_registry_token
-    from tinyagentos.controller_service_identity import controller_token_path
-
-    # Resolve app state from the scope, not request.app: a directly-constructed
-    # Request (some tests call bus_stream with a bare scope) has no "app" key,
-    # and request.app would raise KeyError there. No app state means no service
-    # token is available, so the read goes on as today.
-    app = request.scope.get("app")
-    state = getattr(app, "state", None)
-    if state is None:
-        return None
-    data_dir = getattr(state, "data_dir", None)
-    keypair = getattr(state, "agent_registry_keypair", None)
-    if data_dir is None or keypair is None:
-        return None
-    try:
-        raw = controller_token_path(data_dir).read_text(encoding="utf-8").strip()
-        claims = verify_registry_token(raw, keypair[1])
-    except (OSError, ValueError):
-        return None
-    sub = claims.get("sub")
-    if not raw or not isinstance(sub, str) or not sub:
-        return None
-    return raw
-
-
-def _bus_read_headers(request: Request, credential: str | None) -> dict[str, str]:
-    """Authorization header for the upstream bus READ, or {} when none travels.
-
-    Same crossing rule as the send path (_credential_may_cross): the credential
-    rides https:// anywhere, or http:// only on a loopback host; a non-loopback
-    http destination withholds it (the read continues without a credential).
-    httpx read clients are constructed with follow_redirects=False, so a token
-    never rides a redirect to another host either.
-    """
-    if not credential:
-        return {}
-    bus = _bus_url()
-    if not _credential_may_cross(bus):
-        logger.warning(
-            "A2A bus read credential withheld for non-loopback http destination %s",
-            bus,
-        )
-        return {}
-    return {"Authorization": f"Bearer {credential}"}
-
-
 @router.get("/api/a2a/bus/channels")
 async def bus_channels(request: Request):
     """List coordination-bus channels, sorted by last activity (newest first).
@@ -260,7 +118,7 @@ async def bus_channels(request: Request):
     a clean offline state rather than crashing.
     """
     credential = await _authorize_bus_read(request)
-    headers = _bus_read_headers(request, credential)
+    headers = _bus_read_headers(credential)
     bus = _bus_url()
     try:
         async with httpx.AsyncClient(
@@ -323,7 +181,7 @@ async def bus_messages(request: Request):
     silent forever believing it is connected.
     """
     credential = await _authorize_bus_read(request)
-    headers = _bus_read_headers(request, credential)
+    headers = _bus_read_headers(credential)
 
     unknown = sorted(set(request.query_params.keys()) - _MESSAGES_PARAMS)
     if unknown:
@@ -499,7 +357,7 @@ async def bus_stream(
     and is a message ``ts`` (a float), NOT an id -- any other query param is a 400.
     """
     credential = await _authorize_bus_read(request)
-    headers = _bus_read_headers(request, credential)
+    headers = _bus_read_headers(credential)
 
     unknown = sorted(set(request.query_params.keys()) - _STREAM_PARAMS)
     if unknown:
@@ -637,20 +495,6 @@ class _BusIdentity:
 
     from_handle: str
     credential: str | None = None
-
-
-def _bearer_token(request: Request) -> str | None:
-    """Return the caller's raw Bearer credential, or None when absent.
-
-    Returned VERBATIM: it is forwarded to the bus, which verifies the signature
-    over the exact bytes it was signed with. Normalising it here (trimming
-    interior characters, re-encoding) would invalidate the signature and turn a
-    verifiable send into a rejected one.
-    """
-    auth_header = request.headers.get("Authorization", "")
-    if not auth_header.lower().startswith("bearer "):
-        return None
-    return auth_header[7:].strip() or None
 
 
 async def _resolve_send_identity(

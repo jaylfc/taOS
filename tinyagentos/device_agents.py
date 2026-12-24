@@ -14,7 +14,11 @@ from fastapi import Request
 
 from tinyagentos.agent_avatars import _avatar_slug
 from tinyagentos.coding_live.agent_sessions import agents_with_sessions
-from tinyagentos.routes.a2a_bus import _bus_url
+from tinyagentos.a2a_bus_access import (
+    _bus_read_headers,
+    _bus_url,
+    _controller_service_token,
+)
 from tinyagentos.routes.auth import _demo_value, assemble_lock_agents
 
 logger = logging.getLogger(__name__)
@@ -37,13 +41,20 @@ def _key(text) -> str:
     return str(text or "").strip().lstrip("@").lower()
 
 
-async def _fetch_bus(since: float) -> list[dict] | None:
-    """Bus messages newer than ``since``; None when the bus cannot be read."""
+async def _fetch_bus(since: float, headers: dict | None = None) -> list[dict] | None:
+    """Bus messages newer than ``since``; None when the bus cannot be read.
+
+    ``headers`` carries the credential the caller resolved (the controller's
+    service identity for the lock-screen agent list); ``None`` reads go on as
+    today without one. The client never follows redirects, so a credential
+    never rides one to another host.
+    """
     try:
-        async with httpx.AsyncClient(timeout=3.0) as client:
+        async with httpx.AsyncClient(timeout=3.0, follow_redirects=False) as client:
             resp = await client.get(
                 f"{_bus_url()}/a2a/messages",
                 params={"since": since, "limit": _BUS_LIMIT, "fields": "from,ts"},
+                headers=headers or None,
             )
             resp.raise_for_status()
             return list(resp.json().get("messages") or [])
@@ -52,7 +63,7 @@ async def _fetch_bus(since: float) -> list[dict] | None:
         return None
 
 
-async def _last_seen(app_state) -> dict[str, float]:
+async def _last_seen(app_state, headers: dict | None = None) -> dict[str, float]:
     """{sender: newest message time}, read from the bus at most every TTL.
 
     Only newer messages are asked for after the first read. The bus returns the
@@ -68,7 +79,7 @@ async def _last_seen(app_state) -> dict[str, float]:
         return cache["seen"]
     cache["read_at"] = time.monotonic()
     floor = _clock() - _SEEN_WINDOW_S
-    messages = await _fetch_bus(max(cache["cursor"], floor))
+    messages = await _fetch_bus(max(cache["cursor"], floor), headers)
     for message in messages or []:
         sender, ts = _key(message.get("from")), message.get("ts")
         if sender and isinstance(ts, (int, float)):
@@ -178,7 +189,12 @@ async def _outside_agents(request: Request, owner_id: str | None) -> list[dict]:
         taken_ids.add(_key(entry.get("registry_canonical_id")))
     taken = (taken_names | taken_ids) - {""}
 
-    seen = await _last_seen(state)
+    # The bus read carries the controller's SERVICE identity, never the
+    # device bearer that opened this request: the list belongs to the owner
+    # and the controller vouches for it. No service token available = the
+    # read goes on as today without a credential (degraded, not broken).
+    headers = _bus_read_headers(_controller_service_token(request))
+    seen = await _last_seen(state, headers)
     # One that works in its session need not have posted for days.
     try:
         live = await agents_with_sessions(state, owner_id)

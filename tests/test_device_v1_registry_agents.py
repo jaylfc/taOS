@@ -29,7 +29,7 @@ async def vapp(app, client, monkeypatch):
         await app.state.agent_registry.init()
     bus: list[dict] = []
 
-    async def _fetch(since):
+    async def _fetch(since, headers=None):
         return [m for m in bus if m["ts"] > since]
 
     monkeypatch.setattr(device_agents, "_fetch_bus", _fetch)
@@ -169,7 +169,7 @@ async def test_bus_outage_keeps_what_was_last_seen(vapp, monkeypatch):
     await _agent(vapp, "seat")
     assert await _names(vapp) == ["seat"]
 
-    async def _down(since):
+    async def _down(since, headers=None):
         return None
 
     monkeypatch.setattr(device_agents, "_fetch_bus", _down)
@@ -244,7 +244,7 @@ async def test_the_cursor_moves_on_after_a_full_answer_too(vapp, monkeypatch):
 
     asked = []
 
-    async def fetch(since):
+    async def fetch(since, headers=None):
         asked.append(since)
         return [{"from": "a", "ts": since + 10}, {"from": "b", "ts": since + 20}]
 
@@ -268,3 +268,100 @@ async def test_a_row_that_links_two_names_joins_them(vapp):
     agents = await owned_registry_agents(vapp.state, "u1")
     assert [a["name"] for a in agents] == ["alpha"]
     assert {"alpha", "beta", "other", "shared"} <= agents[0]["names"]
+
+
+# ---- tsk-ogzjoe round 2: the device agent list reads the bus with the
+# ---- controller's SERVICE token, never the device's own token (lead 15434
+# ---- item 4b). Mocked at the HTTP layer with respx, same shape as
+# ---- tests/test_a2a_bus_read_token.py.
+
+import httpx  # noqa: E402  (appended block; keep the import next to its tests)
+import respx  # noqa: E402
+
+from tinyagentos.agent_registry_store import mint_registry_token  # noqa: E402
+from tinyagentos.controller_service_identity import controller_token_path  # noqa: E402
+
+_BUS = "http://127.0.0.1:7900"
+
+
+@pytest_asyncio.fixture
+async def live_bus_app(app, client, monkeypatch):
+    """Like vapp, but WITHOUT the _fetch_bus fake: the real _fetch_bus runs
+    and the bus is mocked at the HTTP layer with respx instead. The device
+    agent list must reach the bus through httpx for the credential tests."""
+    from tinyagentos import device_agents
+
+    app.state.config.agents = []
+    if app.state.agent_registry._db is None:
+        await app.state.agent_registry.init()
+    monkeypatch.setattr(device_agents, "_clock", lambda: NOW)
+    monkeypatch.setattr(device_agents, "_BUS_TTL_S", 0.0)
+    priv, _pub = app.state.agent_registry_keypair
+    token = mint_registry_token("taos-controller-test", priv, principal_type="service")
+    path = controller_token_path(app.state.data_dir)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(token, encoding="utf-8")
+    app.state.service_token = token
+    return app
+
+
+async def _register_owner_agent(app, user_id="u1"):
+    """One active registry row for the owner, so the agent list reaches the
+    bus read (without a row, _outside_agents returns before _last_seen)."""
+    rec = await app.state.agent_registry.register(
+        framework="claude-code", display_name="seat", user_id=user_id,
+        origin="external-selfjoin", handle="@seat",
+        allow_reserved=True, allow_taos_team_prefix=True,
+    )
+    if rec["status"] != "active":
+        await app.state.agent_registry.set_status(rec["canonical_id"], "active")
+    return rec
+
+
+@respx.mock
+@pytest.mark.asyncio
+async def test_device_state_bus_read_carries_the_service_token(live_bus_app, monkeypatch):
+    """The lock screen's agent list reads /a2a/messages; the read carries the
+    controller service token (never the device bearer that opened the request).
+    """
+    await _register_owner_agent(live_bus_app)
+    device_token = await _token(live_bus_app, "u1")
+    route = respx.get(f"{_BUS}/a2a/messages").mock(
+        return_value=httpx.Response(200, json={"messages": []})
+    )
+    monkeypatch.setenv("TAOS_A2A_BUS_URL", _BUS)
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=live_bus_app), base_url="http://testserver:6969"
+    ) as c:
+        resp = await c.get(
+            "/api/device/v1/state", headers={"Authorization": f"Bearer {device_token}"}
+        )
+    assert resp.status_code == 200, resp.text
+    assert route.call_count == 1
+    sent = route.calls.last.request.headers.get("Authorization")
+    assert sent == f"Bearer {live_bus_app.state.service_token}"
+
+
+@respx.mock
+@pytest.mark.asyncio
+async def test_device_state_bus_read_without_service_token_goes_on_as_today(
+    live_bus_app, monkeypatch
+):
+    """No service token on disk: the read goes on as today (no credential,
+    no crash) -- the degraded, not broken, rule."""
+    await _register_owner_agent(live_bus_app)
+    controller_token_path(live_bus_app.state.data_dir).unlink(missing_ok=True)
+    device_token = await _token(live_bus_app, "u1")
+    route = respx.get(f"{_BUS}/a2a/messages").mock(
+        return_value=httpx.Response(200, json={"messages": []})
+    )
+    monkeypatch.setenv("TAOS_A2A_BUS_URL", _BUS)
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=live_bus_app), base_url="http://testserver:6969"
+    ) as c:
+        resp = await c.get(
+            "/api/device/v1/state", headers={"Authorization": f"Bearer {device_token}"}
+        )
+    assert resp.status_code == 200, resp.text
+    assert route.call_count == 1
+    assert route.calls.last.request.headers.get("Authorization") is None
