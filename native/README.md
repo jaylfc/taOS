@@ -488,6 +488,7 @@ focus ring.
 | `SearchField` | 38 or 44 px, round, with a clear button and Escape. |
 | `AskCard` | `question`, `detail`, signals `reply`, `approve`, `reject`, `openRequest`. When the words need more than 4 lines there is no tick, only `Open`. |
 | `SideList` | The side column: `title`, a round action, search (`query`), an optional round filter, then its children. 336 px, the whole window when narrow. |
+| `ListDetail` | A list beside one open item: `list`, `detail`, `detailOpen`, `detailTitle`, signal `backRequested` (the owner closes). It decides by its own width with `Look.isCompact`; narrow shows one pane with a back control, and the open item keeps its state. |
 | `ColorLabel` | A dot and a word in one of `Look.hue()`'s colours. |
 
 ```qml
