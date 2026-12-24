@@ -22,7 +22,14 @@ status text with the project's file count.
 
 ## Actions
 
-Not in the native app yet.
+The native app has the engine for New folder and Move to trash (`src/fileactions.*`), but the page does not use it yet:
+there is no menu or key for it on screen.
+
+    POST /api/projects/{slug}/mkdir                 {"path": "<folder>/<name>"}   -> {path, status: "created"}
+    DELETE /api/projects/{slug}/files/{path}                                      -> {path, status: "deleted"}
+
+Both need the `files_write` grant on the project. mkdir answers "created" also for a folder that already exists, so
+list the folder first if that matters. Delete moves the file or folder to the project's trash, it does not erase it.
 
 ## Upload
 

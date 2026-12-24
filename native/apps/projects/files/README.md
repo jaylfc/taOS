@@ -36,7 +36,24 @@ Tests: `tests/tst_projects_files.cpp` (`ctest -R apps_tst_projects_files`) again
 
 ## Actions
 
-Not built yet.
+New folder, Move to trash and Copy path. `src/fileactions.*` is the engine (`FileActions` in Taos.Projects 1.0).
+The page does not use it yet: there is no menu, dialog or key for these on the Files page.
+
+- `files` is the page's `FilesEngine`. `busy` is true while a new folder or a move to the trash waits for its answer,
+  and a second call while busy does nothing. `errorText` says why the last action did not happen; `clearError()` clears it.
+- `nameProblem(name)` gives "" when a folder name can be used, else one sentence: the name is trimmed first; an empty
+  name, `.`, `..`, a `/` or a zero character, more than 255 bytes, or a name already in the folder (capitals count).
+  `newFolder(name)` sends nothing when the name has a problem and puts that sentence in `errorText`. The route answers
+  "created" even for a folder that exists, so the check matters.
+- `moveToTrash(entry)` takes a row of the engine and moves `entry.path` to the project's trash. An empty path sends nothing.
+- A good answer turns `busy` off, clears `errorText`, refreshes the folder and sends `folderMade(name)` or `trashed(name)`.
+  A refusal turns `busy` off and puts the reason in `errorText`, with no signal.
+- When the folder or the project changes while a call runs, `busy` goes off and the late answer changes nothing.
+  With no `files`, every call does nothing.
+- `copyPath(entry)` puts `entry.path` on the clipboard.
+- Routes: `POST /api/projects/{slug}/mkdir` with `{"path"}`, `DELETE /api/projects/{slug}/files/{path}`.
+
+Tests: `tests/tst_projects_files_actions.cpp` (`ctest -R apps_tst_projects_files_actions`) against `tests/fake_files.py`.
 
 ## Upload
 
