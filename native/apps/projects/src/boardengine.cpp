@@ -2,8 +2,10 @@
 #include "boardengine.h"
 
 #include <QCoreApplication>
+#include <QDir>
 #include <QDateTime>
 #include <QJsonDocument>
+#include <QSettings>
 #include <QtQml/qqml.h>
 #include <memory>
 #include <algorithm>
@@ -29,6 +31,26 @@ QString statusText(const QString &s)
     if (s == u"parked"_s) return u"Parked"_s;
     if (s == u"cancelled"_s) return u"Cancelled"_s;
     return s.isEmpty() ? u"Unknown"_s : s;
+}
+
+// The board's "Hide finished" choice, kept per project beside the tab each project last showed (tabs.ini):
+// hide-finished.ini, one small file of its own in the board cache directory, so tests and screenshots keep away
+// from the person's own. A missing or unreadable file means "off".
+QString hideFinishedFile() { return BoardCache::directory() + u"/hide-finished.ini"_s; }
+bool savedHideFinished(const QString &projectId)
+{
+    if (projectId.isEmpty())
+        return false;
+    return QSettings(hideFinishedFile(), QSettings::IniFormat).value(u"hide/"_s + projectId, false).toBool();
+}
+void saveHideFinished(const QString &projectId, bool on)
+{
+    if (projectId.isEmpty())
+        return;
+    QDir().mkpath(BoardCache::directory());
+    QSettings s(hideFinishedFile(), QSettings::IniFormat);
+    s.setValue(u"hide/"_s + projectId, on);
+    s.sync();
 }
 
 QString activityText(const QString &kind)
@@ -317,6 +339,7 @@ void BoardEngine::selectProject(const QString &wanted)
     m_loaded = false;
     m_mine = id == u"__mine__"_s;
     m_projectId = id;
+    showSavedHideFinished();
     if (!m_mine) {
         m_lastProject = id;
         BoardCache::write(u"_last"_s, QJsonArray{QJsonObject{{u"id"_s, id}}}, nowSecs());
@@ -650,8 +673,11 @@ void BoardEngine::setGroupBy(const QString &g)
 void BoardEngine::rebuild()
 {
     m_rebuildTimer.stop();
+    const QList<QString> was[3] = {m_order[0], m_order[1], m_order[2]};
     QList<Card> col[4];
-    const bool filtering = m_filters.any();
+    Filters shown = m_filters;
+    shown.hideFinished = false;   // hiding is about what is shown, not about what is counted
+    const bool filtering = shown.any();
     int quarantined = 0, parked = 0, readyAll = 0, progAll = 0;
     for (auto it = m_cards.constBegin(); it != m_cards.constEnd(); ++it) {
         const Card &c = it.value();
@@ -662,7 +688,7 @@ void BoardEngine::rebuild()
             (c.status == u"parked"_s ? parked : quarantined)++;
         if (k == Column::Ready) ++readyAll;
         if (k == Column::InProgress) ++progAll;
-        if (filtering && !matches(c, m_filters))
+        if (filtering && !matches(c, shown))
             continue;
         col[int(k)] << c;
     }
@@ -684,7 +710,8 @@ void BoardEngine::rebuild()
         m_order[i].clear();
     for (const Card &c : col[0]) m_order[0] << c.id;
     for (const Card &c : col[1]) m_order[1] << c.id;
-    for (const Card &c : doneWindow) m_order[2] << c.id;
+    if (!m_filters.hideFinished)   // a hidden Done column is not on the keyboard path
+        for (const Card &c : doneWindow) m_order[2] << c.id;
 
     if (m_viewMode == u"lanes"_s) {
         const GroupBy g = groupFromId(m_groupBy);
@@ -708,7 +735,8 @@ void BoardEngine::rebuild()
             idx.insert(k.key, lanes.size() - 1);
             return int(lanes.size() - 1);
         };
-        for (int k = 0; k < 3; ++k)
+        // a hidden Done column makes no lanes: a lane of only finished cards is not shown empty
+        for (int k = 0; k < (m_filters.hideFinished ? 2 : 3); ++k)
             for (const Card &c : col[k]) {
                 const int i = laneIndex(c);
                 (k == 0 ? r : k == 1 ? p : d)[i] << c;
@@ -747,8 +775,58 @@ void BoardEngine::rebuild()
         if (want != m_state && !m_loading)
             setState(want, m_error);
     }
+    keepOffHiddenCards(was);
     if (!m_selected.isEmpty())
         Q_EMIT selectedChanged();
+}
+
+// Where a card stands on the keyboard path: its column, with its row, or -1.
+static int placeOf(const QList<QString> order[3], const QString &id, int *row)
+{
+    for (int i = 0; i < 3; ++i) {
+        const qsizetype r = order[i].indexOf(id);
+        if (r >= 0) {
+            *row = int(r);
+            return i;
+        }
+    }
+    return -1;
+}
+
+// The visible card that takes the place of the one at (col, row) before: the next in its column, else the
+// one before it, else the first visible card.
+QString BoardEngine::nextVisible(int col, int row) const
+{
+    if (col >= 0 && col < 2 && !m_order[col].isEmpty())
+        return m_order[col][qMin(row, int(m_order[col].size()) - 1)];
+    for (int i = 0; i < 2; ++i)
+        if (!m_order[i].isEmpty())
+            return m_order[i].first();
+    return {};
+}
+
+void BoardEngine::keepOffHiddenCards(const QList<QString> was[3])
+{
+    if (!m_filters.hideFinished)
+        return;
+    auto hidden = [this](const QString &id) {
+        return !id.isEmpty() && m_cards.contains(id) && columnOf(m_cards[id].status) == Column::Done;
+    };
+    if (hidden(m_selected)) {
+        int row = 0;
+        const int col = placeOf(was, m_selected, &row);
+        // only a card that was on the keyboard path before this rebuild: one opened on purpose (search, the
+        // palette, --card) is the open detail and stays open
+        if (col >= 0)
+            selectCard(nextVisible(col, row));
+    }
+    if (hidden(m_cursor)) {
+        int row = 0;
+        const int col = placeOf(was, m_cursor, &row);
+        const QString before = m_cursor;
+        m_cursor = nextVisible(col, row);
+        Q_EMIT cursorMoved(before, m_cursor);
+    }
 }
 
 void BoardEngine::updateChoices()
@@ -884,12 +962,24 @@ void BoardEngine::applyArguments(const QStringList &args)
         else if (!(v = val(i, a, u"--search"_s)).isEmpty()) setSearch(v);
         else if (!(v = val(i, a, u"--label"_s)).isEmpty()) toggleLabel(v);
         else if (!(v = val(i, a, u"--priority"_s)).isEmpty()) togglePriority(v.toInt());
+        else if (a == u"--hide-finished"_s) {
+            // for this start only: shown, never saved
+            m_launchHide = true;
+            m_launchHideProject = m_projectId;   // empty until a project is open: the next one opened
+            if (!m_filters.hideFinished) {
+                m_filters.hideFinished = true;
+                Q_EMIT filtersChanged();
+                scheduleRebuild();
+            }
+        }
         else if (a == u"--tray"_s) m_flags << u"tray"_s;
         else if (a == u"--new"_s) m_flags << u"new"_s;
         else if (a == u"--palette"_s) m_flags << u"palette"_s;
         else if (a == u"--filters"_s) m_flags << u"filters"_s;
         else if (!(v = val(i, a, u"--menu"_s)).isEmpty()) m_flags << u"menu:"_s + v;
     }
+    if (m_launchHide && !m_wantProject.isEmpty())
+        m_launchHideProject = m_wantProject;   // the flag is about the project the launch opens
     if (!m_wantProject.isEmpty() && !m_projects.rows().isEmpty()) {
         selectProject(m_wantProject);
         m_wantProject.clear();
@@ -1339,8 +1429,50 @@ void BoardEngine::togglePriority(int p)
     Q_EMIT filtersChanged();
     rebuild();
 }
+void BoardEngine::setCursorCard(const QString &id)
+{
+    m_cursor = id;
+}
+
+void BoardEngine::showSavedHideFinished()
+{
+    bool on = savedHideFinished(m_projectId);
+    if (m_launchHide) {
+        if (m_launchHideProject.isEmpty())
+            m_launchHideProject = m_projectId;
+        if (m_launchHideProject == m_projectId)
+            on = true;
+    }
+    if (on == m_filters.hideFinished)
+        return;
+    m_filters.hideFinished = on;
+    Q_EMIT filtersChanged();
+}
+
+void BoardEngine::setHideFinished(bool on)
+{
+    if (on == m_filters.hideFinished)
+        return;
+    m_filters.hideFinished = on;
+    if (m_launchHide && m_launchHideProject == m_projectId)
+        m_launchHide = false;   // the person chose for this project now
+    saveHideFinished(m_projectId, on);
+    Q_EMIT filtersChanged();
+    scheduleRebuild();
+}
+
+void BoardEngine::toggleHideFinished()
+{
+    setHideFinished(!m_filters.hideFinished);
+}
+
 void BoardEngine::clearFilters()
 {
+    if (m_filters.hideFinished || savedHideFinished(m_projectId)) {
+        if (m_launchHide && m_launchHideProject == m_projectId)
+            m_launchHide = false;
+        saveHideFinished(m_projectId, false);
+    }
     m_filters = {};
     Q_EMIT filtersChanged();
     rebuild();

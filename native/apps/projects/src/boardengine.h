@@ -58,6 +58,7 @@ class BoardEngine : public QObject
     Q_PROPERTY(QStringList filterAssignees READ filterAssignees NOTIFY filtersChanged)
     Q_PROPERTY(QStringList filterLabels READ filterLabels NOTIFY filtersChanged)
     Q_PROPERTY(QVariantList filterPriorities READ filterPriorities NOTIFY filtersChanged)
+    Q_PROPERTY(bool hideFinished READ hideFinished WRITE setHideFinished NOTIFY filtersChanged)
     Q_PROPERTY(QVariantList assigneeChoices READ assigneeChoices NOTIFY choicesChanged)
     Q_PROPERTY(QVariantList labelChoices READ labelChoices NOTIFY choicesChanged)
     Q_PROPERTY(QString currentUserId READ currentUserId NOTIFY userChanged)
@@ -124,6 +125,8 @@ public:
     QStringList filterAssignees() const { return m_filters.assignees; }
     QStringList filterLabels() const { return m_filters.labels; }
     QVariantList filterPriorities() const;
+    bool hideFinished() const { return m_filters.hideFinished; }
+    void setHideFinished(bool on);
     QVariantList assigneeChoices() const { return m_assigneeChoices; }
     QVariantList labelChoices() const { return m_labelChoices; }
     QString currentUserId() const { return m_userId; }
@@ -179,7 +182,10 @@ public:
     Q_INVOKABLE void toggleAssignee(const QString &id);
     Q_INVOKABLE void toggleLabel(const QString &id);
     Q_INVOKABLE void togglePriority(int p);
+    Q_INVOKABLE void toggleHideFinished();
     Q_INVOKABLE void clearFilters();
+    /// The card the keyboard cursor stands on (desktop), so it can be moved off a card that becomes hidden.
+    Q_INVOKABLE void setCursorCard(const QString &id);
 
 Q_SIGNALS:
     void runningChanged();
@@ -205,6 +211,8 @@ Q_SIGNALS:
     void editedElsewhere(const QString &id, const QString &title, const QString &body);
     /// A move happened, for the screen reader ("Moved to In progress").
     void announce(const QString &text);
+    /// The keyboard cursor was on the card "from", which is hidden now: it goes to "to" ("" when nothing is shown).
+    void cursorMoved(const QString &from, const QString &to);
 
 private:
     Taos::Client *client() const;
@@ -230,6 +238,9 @@ private:
     void rebuild();
     void updateChoices();
     void setActionError(const QString &e);
+    void showSavedHideFinished();
+    void keepOffHiddenCards(const QList<QString> was[3]);
+    QString nextVisible(int col, int row) const;
     void runOps(const QString &id, const QList<Op> &ops, int at, const Card &confirmed, int gen);
     void noteRemoteEdit(const Card &before, const Card &after);
     void rollback(const QString &id, const Card &original, const Taos::Error &e);
@@ -278,6 +289,9 @@ private:
     QHash<QString, qint64> m_ownTouch;
     QString m_wantProject, m_wantCard;
     QStringList m_flags;
+    QString m_cursor;            ///< the keyboard cursor of the desktop layout
+    bool m_launchHide = false;   ///< --hide-finished: on for this start, for one project, not saved
+    QString m_launchHideProject;
     bool m_loaded = false;
     int m_gen = 0;   ///< bumped on every project switch: replies of an older project are dropped
     int m_session = 0;   ///< bumped on sign-out: replies asked for the previous person are dropped
