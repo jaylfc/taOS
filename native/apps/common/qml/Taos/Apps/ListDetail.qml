@@ -19,8 +19,6 @@ FocusScope {
     readonly property real listWidth: 320
     property Item lastListFocus: null
 
-    //
-
     function rememberListFocus() {
         const w = root.Window.window
         if (!w)
@@ -88,16 +86,6 @@ FocusScope {
         clip: true
         enabled: visible
 
-        Rectangle {
-            anchors.right: parent.right
-            anchors.rightMargin: 0
-            anchors.top: parent.top
-            anchors.bottom: parent.bottom
-            width: 1
-            color: Look.hairline
-            Accessible.ignored: true
-        }
-
         function containsItem(item) {
             let p = item
             while (p) {
@@ -115,6 +103,18 @@ FocusScope {
             sourceComponent: root.list
             active: true
             focus: !root.detailOpen
+        }
+
+        // after the list, so that a list with its own ground does not cover it
+        Rectangle {
+            objectName: "paneLine"
+            visible: !root.compact
+            anchors.right: parent.right
+            anchors.top: parent.top
+            anchors.bottom: parent.bottom
+            width: 1
+            color: Look.hairline
+            Accessible.ignored: true
         }
 
         Behavior on x {

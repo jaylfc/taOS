@@ -15,7 +15,7 @@ class Engine:
         self.load = load
         self.settings, self.settings_error = load()
         self.plan = schedule.build(self.settings, False, scale)
-        self.armed = None                       # timeouts handed to the compositor (None: nothing yet)
+        self.armed = None                       # stages behind the armed timers (None: nothing armed yet)
         self.dimmed = False
         self.display_off = False
 
@@ -30,10 +30,11 @@ class Engine:
     def reconcile(self, force=False):
         """Arm exactly the timers the settings and the inhibits call for now."""
         self.plan = schedule.build(self.settings, self.power_state(), self.scale)
-        want = [] if self.paused else self.plan.timeouts()
+        # Compare times and actions, so that the armed timers always match the whole plan.
+        want = [] if self.paused else self.plan.stages
         if force or want != self.armed:
             self.wake()
-            self.idle.arm(want)
+            self.idle.arm([at for at, _ in want])
             self.armed = want
 
     def wake(self):

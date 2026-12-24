@@ -15,7 +15,8 @@ set(TAOS_APPS_QML_FILES
   ListDetail.qml
   CompactRow.qml Hero.qml DetailHeader.qml
   Segmented.qml ProgressTrack.qml BottomTabBar.qml ListRow.qml StudioAgentPanel.qml StableModel.qml
-  Avatar.qml StatusBanner.qml CardTile.qml BoardColumn.qml MoveMenu.qml Inspector.qml PlacementEditor.qml CopyField.qml TaosScrollBar.qml FormField.qml)
+  Avatar.qml StatusBanner.qml CardTile.qml BoardColumn.qml MoveMenu.qml Inspector.qml PlacementEditor.qml CopyField.qml TaosScrollBar.qml FormField.qml
+  ColorLabel.qml PersonRow.qml GroupHeader.qml RoundButton.qml SearchField.qml AskCard.qml SideList.qml)
 set(TAOS_APPS_QML_ABS)
 foreach(f ${TAOS_APPS_QML_FILES})
   list(APPEND TAOS_APPS_QML_ABS ${TAOS_APPS_QML_DIR}/Taos/Apps/${f})

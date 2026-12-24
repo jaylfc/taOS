@@ -167,7 +167,8 @@ TaosWindow {
             Rectangle { anchors.bottom: parent.bottom; width: parent.width; height: 1; color: Look.hairline }
             ColumnLayout {
                 id: head
-                anchors { left: parent.left; right: parent.right; verticalCenter: parent.verticalCenter; margins: 16 }
+                anchors { horizontalCenter: parent.horizontalCenter; verticalCenter: parent.verticalCenter }
+                width: Math.min(parent.width - 32, Look.readWidth)
                 spacing: 12
                 RowLayout {
                     Layout.fillWidth: true
@@ -264,8 +265,9 @@ TaosWindow {
                     visible: win.pendingCount + win.accessCount + win.scopeCount > 0
                     ColumnLayout {
                         id: pendingCol
-                        x: 14; y: 14
-                        width: pendingFlick.width - 28
+                        objectName: "pendingColumn"
+                        x: (pendingFlick.width - width) / 2; y: 14
+                        width: Math.min(pendingFlick.width - 28, Look.readWidth)
                         spacing: 10
 
                         TaosText {
@@ -368,8 +370,8 @@ TaosWindow {
                     C.ScrollBar.vertical: C.ScrollBar { interactive: Look.phoneRoom(Window.width) ? false : undefined; policy: C.ScrollBar.AsNeeded; contentItem: Rectangle { implicitWidth: 6; radius: 3; color: Look.scrollbar; opacity: parent.active ? 1 : 0 } }
                     ColumnLayout {
                         id: answeredCol
-                        x: 14; y: 14
-                        width: answeredFlick.width - 28
+                        x: (answeredFlick.width - width) / 2; y: 14
+                        width: Math.min(answeredFlick.width - 28, Look.readWidth)
                         spacing: 10
                         Repeater { id: answeredRepeater; model: answeredQ.model; delegate: ArchiveCard { Layout.fillWidth: true } }
                     }
@@ -394,8 +396,8 @@ TaosWindow {
                     C.ScrollBar.vertical: C.ScrollBar { interactive: Look.phoneRoom(Window.width) ? false : undefined; policy: C.ScrollBar.AsNeeded; contentItem: Rectangle { implicitWidth: 6; radius: 3; color: Look.scrollbar; opacity: parent.active ? 1 : 0 } }
                     ColumnLayout {
                         id: withdrawnCol
-                        x: 14; y: 14
-                        width: withdrawnFlick.width - 28
+                        x: (withdrawnFlick.width - width) / 2; y: 14
+                        width: Math.min(withdrawnFlick.width - 28, Look.readWidth)
                         spacing: 10
                         Repeater { id: withdrawnRepeater; model: withdrawnQ.model; delegate: ArchiveCard { Layout.fillWidth: true } }
                     }

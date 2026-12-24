@@ -2,11 +2,19 @@
 #include "filesettings.h"
 
 #include <QDir>
+#include <QElapsedTimer>
+#include <QFile>
 #include <QFileInfo>
 #include <QJsonDocument>
 #include <QSaveFile>
 #include <QStandardPaths>
+#include <QThread>
 #include <QVariantMap>
+
+#include <fcntl.h>
+#include <sys/file.h>
+#include <sys/stat.h>
+#include <unistd.h>
 
 #include "core/desktopmodes.h"
 
@@ -88,6 +96,53 @@ bool JsonFile::merge(const QJsonObject &patch)
     rewatch();
     emit changed();
     return true;
+}
+
+// The descriptor holding the lock, or -1 after `waitMs`. The holder removes the file before letting go (as
+// taos_power/settings.py does), so a lock on a removed file does not count.
+static int takeLock(const QByteArray &name, int waitMs)
+{
+    QElapsedTimer t;
+    t.start();
+    do {
+        const int fd = ::open(name.constData(), O_RDWR | O_CREAT | O_CLOEXEC, 0600);
+        if (fd < 0)
+            return -1;
+        struct stat held, there;
+        if (::flock(fd, LOCK_EX | LOCK_NB) == 0 && ::fstat(fd, &held) == 0 && ::stat(name.constData(), &there) == 0
+            && held.st_ino == there.st_ino)
+            return fd;
+        ::close(fd);
+        QThread::msleep(10);
+    } while (t.elapsed() < waitMs);
+    return -1;
+}
+
+bool JsonFile::mergeLocked(const QJsonObject &patch, const QJsonObject &whenBroken)
+{
+    QDir().mkpath(QFileInfo(m_path).absolutePath());
+    const QByteArray name = QFile::encodeName(m_path + u".lock"_s);
+    const int fd = takeLock(name, 1000);
+    if (fd < 0) {
+        m_saveError = tr("The setting could not be saved: another program is changing the settings. Try again.");
+        emit changed();
+        return false;
+    }
+    reload();   // the copy in memory may be older than the file
+    QJsonObject full = patch;
+    if (!m_error.isEmpty() || (!m_exists && QFileInfo::exists(m_path))) {
+        for (auto it = whenBroken.begin(); it != whenBroken.end(); ++it) {
+            if (!full.contains(it.key()))
+                full.insert(it.key(), it.value());
+        }
+    }
+    m_saveError.clear();
+    const bool ok = merge(full);
+    if (!ok)
+        m_saveError = m_error;
+    ::unlink(name.constData());
+    ::close(fd);
+    return ok;
 }
 
 // ---- dock -----------------------------------------------------------------------------------

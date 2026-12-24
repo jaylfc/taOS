@@ -196,6 +196,10 @@ leaving the end. Covered by `apps_tst_history`, `apps_tst_inflight` and
 * Shared folders can only be listed and uploaded to. `Location::supports` says
   which operations exist, and unsupported ones return `Error::Unsupported`
   without sending anything.
+* File bytes go from disk to the controller and back inside `taos-client-ffi`
+  (`files.upload`, `files.download`, `http.download`), so its `tokio` also
+  carries `fs` and `io-util`. A download lands in a temporary file beside its
+  destination and is renamed into place; see `native/taos-client-ffi/README.md`.
 * There is no route to cancel a model download. `DownloadWatch::cancel` stops
   polling; the download keeps running on the controller.
 * `/api/activity/models*` accepts only a session cookie, which is what this
@@ -460,6 +464,44 @@ Every first-party app draws from the same parts, so a fix here reaches all of th
   end of a row also while it is not drawn, on a list that fits as well.
 * **Empty and error states** are `EmptyState`; it centres in whatever width its
   layout gives it.
+* **Reading width.** A column of reading, forms, tabs or a feed grows to
+  `Look.readWidth` (720 px) at most and stays in the middle of a wide window
+  (Decisions and Notifications do).
+* **Disabled buttons** are a flat neutral fill (`Look.disabledFill`) with their
+  own text colour (`Look.disabledText`), never a faded accent.
+* **Figures.** `tnum` (figures of one width) is for numbers only: on words it
+  spreads hyphens apart. The text items take `tabular: true` for a number.
+
+### The parts of the new look
+
+No app draws its own of these. An app switches to them when it is redesigned;
+none does yet. All colours come from `Look`, and every control has a keyboard
+focus ring.
+
+| Part | What it is |
+|---|---|
+| `Avatar { filled: true; size: 44; key: id }` | Full colour with a white glyph or a `picture`. `agentColor` wins, else a steady colour from `key`. Without `filled` it is the quiet tile it always was. |
+| `PersonRow` | `name`, `status`, `time`, `newCount` or `dot`, `labels: [{text, tone}]`, `selected`, `attention`, `offline`. 38 px avatar, 44 on a phone. |
+| `GroupHeader` | `title`, `count`, `groupColor`, `open` (bind the list's `visible` to it). A heading for a screen reader. |
+| `PillButton { big: true }` | 36 px, 44 on a phone. Without `big` it is as before. |
+| `RoundButton` | Icon only, 36 or 44 px. `accessibleName` is required and it warns without one. |
+| `SearchField` | 38 or 44 px, round, with a clear button and Escape. |
+| `AskCard` | `question`, `detail`, signals `reply`, `approve`, `reject`, `openRequest`. When the words need more than 4 lines there is no tick, only `Open`. |
+| `SideList` | The side column: `title`, a round action, search (`query`), an optional round filter, then its children. 336 px, the whole window when narrow. |
+| `ListDetail` | A list beside one open item: `list`, `detail`, `detailOpen`, `detailTitle`, signal `backRequested` (the owner closes). It decides by its own width with `Look.isCompact`; narrow shows one pane with a back control, and the open item keeps its state. |
+| `ColorLabel` | A dot and a word in one of `Look.hue()`'s colours. |
+
+```qml
+SideList { title: qsTr("Agents"); actionGlyph: "plus"; actionName: qsTr("New agent")
+    PersonRow { Layout.fillWidth: true; name: agent.name; status: agent.status; personKey: agent.id }
+}
+```
+
+`apps_tst_look_parts` holds the parts to this, and
+`python -m pytest native/ci/test_look_parts.py -q` (with `CMAKE_PREFIX_PATH` set
+to a Qt install) builds and runs it with the other kit tests.
+`taos-look-gallery` (built with the tests, never installed) shows every part in
+every state: `--view=states|scene|detail|empty|offline|long`.
 
 ### Settings > Notifications (`native/apps/settings`, section `notifications`)
 

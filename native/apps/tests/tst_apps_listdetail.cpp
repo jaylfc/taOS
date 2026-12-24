@@ -379,6 +379,36 @@ private Q_SLOTS:
         QVERIFY2(foundHairline, "1px hairline at right edge of list pane");
     }
 
+    void the_line_stays_on_top_of_a_filled_list()
+    {
+        StubStyle style;
+        KitProbe k;
+        auto win = makeWindow(k, &style, 1440, 900);
+        QVERIFY2(win, "window");
+        auto *listContent = itemNamed(win.get(), u"listContent"_s);
+        QVERIFY(listContent);
+        listContent->setProperty("color", QColor(Qt::red));
+        QTest::qWait(50);
+        const QImage img = win->grabWindow();
+        const qreal r = img.devicePixelRatio();
+        QCOMPARE(img.pixelColor(qRound(310 * r), qRound(450 * r)), QColor(Qt::red));
+        QVERIFY2(img.pixelColor(qRound(319 * r), qRound(450 * r)) != QColor(Qt::red), "the list covers the line");
+    }
+
+    void no_line_when_only_one_pane_shows()
+    {
+        StubStyle style;
+        KitProbe k;
+        auto win = makeWindow(k, &style, 412, 915);
+        QVERIFY2(win, "window");
+        auto *ld = itemNamed(win.get(), u"ld"_s);
+        auto *line = itemNamed(win.get(), u"paneLine"_s);
+        QVERIFY(ld && line);
+        ld->setProperty("detailOpen", false);
+        QVERIFY(itemNamed(win.get(), u"listPane"_s)->isVisible());
+        QVERIFY2(!line->isVisible(), "a line at the edge of the screen");
+    }
+
     void holding_return_goes_back_once()
     {
         StubStyle style;
