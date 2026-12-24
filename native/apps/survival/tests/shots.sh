@@ -17,7 +17,7 @@ mkdir -p "$H/mirror"
 unset TAOS_APPEARANCE TAOS_THEME_DIR WAYLAND_DISPLAY DISPLAY
 export QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=${QT_QUICK_BACKEND:-software} TAOS_SCREENSHOT_DELAY_MS=${DELAY:-2500}
 export TAOS_URL=http://127.0.0.1:9   # no controller: the app never needs one
-export TAOS_SURVIVAL_DIR=$H/survival TAOS_REDUCE_MOTION=1
+export TAOS_SURVIVAL_DIR=$H/survival TAOS_REDUCE_MOTION=1 TAOS_SURVIVAL_NO_OWNER_SOCKET=1
 mkdir -p "$TAOS_SURVIVAL_DIR/packs"
 if [ -n "${SURVIVAL_PACKS:-}" ]; then
   for f in "$SURVIVAL_PACKS"/*.zim "$SURVIVAL_PACKS"/*.pmtiles; do [ -e "$f" ] && ln -sf "$f" "$TAOS_SURVIVAL_DIR/packs/$(basename "$f")"; done

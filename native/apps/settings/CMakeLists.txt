@@ -50,6 +50,8 @@ add_compile_definitions(QT_DISABLE_DEPRECATED_BEFORE=0x060800 QT_NO_CAST_FROM_AS
 
 # Settings > Apps shows the web apps engine and the Store's overview of installed apps.
 add_subdirectory(${CMAKE_CURRENT_SOURCE_DIR}/../store/core store-core)
+# owner.cpp (inside the Store core) calls ownerDir(). Settings links the real directory, after that core.
+include(${CMAKE_CURRENT_SOURCE_DIR}/../../shell/appgroups/ownerdir.cmake)
 
 add_library(settings_core STATIC
   src/catalog.cpp src/navigator.cpp src/instance.cpp src/filesettings.cpp src/powersettings.cpp src/displaypage.cpp
@@ -69,7 +71,7 @@ taos_add_native_app(
   COMMENT "System settings: appearance, displays, dock, notifications, sound, network and more"
   CATEGORIES Settings System
   SOURCES src/main.cpp
-  LIBS settings_core Qt6::Quick Qt6::QuickControls2 Qt6::QuickShapes)
+  LIBS settings_core Qt6::Quick Qt6::QuickControls2 Qt6::QuickShapes taos_appgroups_ownerdir)
 qt_add_resources(taos-settings "settings_qml" PREFIX "/my.taos.settings" BASE ${SETTINGS_RES_BASE} FILES ${SETTINGS_QML_ABS})
 install(FILES ${CMAKE_CURRENT_SOURCE_DIR}/icons/my.taos.settings.svg
         DESTINATION share/icons/hicolor/scalable/apps)

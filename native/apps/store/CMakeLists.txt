@@ -2,6 +2,8 @@
 find_package(Qt6 6.8 REQUIRED COMPONENTS Qml Quick QuickControls2)
 
 add_subdirectory(core)
+# The Store program links the real confirmation directory. Tests link the other one (see tests/CMakeLists.txt).
+include(${CMAKE_CURRENT_SOURCE_DIR}/../../shell/appgroups/ownerdir.cmake)
 
 set(TAOS_STORE_QML Main.qml StableModel.qml GetButton.qml CardGrid.qml CompactGrid.qml Pill.qml ListPage.qml WebAppsPage.qml ThemesPage.qml
     InstalledPage.qml DiscoverPage.qml DetailPage.qml AddWebsiteDialog.qml GroupPicker.qml MoveToGroupDialog.qml)
@@ -17,7 +19,7 @@ taos_add_native_app(
   COMMENT "Apps, web apps, models and themes for this device"
   CATEGORIES System Utility
   SOURCES src/main.cpp
-  LIBS taos_store_core Qt6::Quick Qt6::QuickControls2)
+  LIBS taos_store_core Qt6::Quick Qt6::QuickControls2 taos_appgroups_ownerdir)
 qt_add_resources(taos-store "taos-store_qml" PREFIX "/my.taos.store" BASE ${CMAKE_CURRENT_SOURCE_DIR}/qml FILES ${TAOS_STORE_QML_ABS})
 qt_add_resources(taos-store "taos-store_catalog" PREFIX "/my.taos.store/catalog" BASE ${CMAKE_CURRENT_SOURCE_DIR}/catalog
                  FILES ${CMAKE_CURRENT_SOURCE_DIR}/catalog/webapps.json)
@@ -28,4 +30,7 @@ qt_add_resources(taos-store "taos-store_art" PREFIX "/my.taos.store" BASE ${CMAK
                  ${CMAKE_CURRENT_SOURCE_DIR}/catalog/art-index.json ${CMAKE_CURRENT_SOURCE_DIR}/catalog/curated.json)
 taos_apps_use_common(taos-store)
 set(TAOS_STORE_QML ${TAOS_STORE_QML} PARENT_SCOPE)
+add_test(NAME store_binary_has_no_owner_env
+         COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/../../shell/appgroups/tests/check-no-owner-env.sh $<TARGET_FILE:taos-store>
+                 TAOS_APPGROUPS_OWNER_DIR TAOS_APPGROUPS_BIN)
 add_subdirectory(tests)
