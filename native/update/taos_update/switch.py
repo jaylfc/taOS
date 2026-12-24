@@ -6,7 +6,7 @@ import shutil
 import time
 from pathlib import Path
 
-from . import files, layout, repair, session, status
+from . import files, layout, repair, session, signins, status
 from .config import Config, UpdateError
 
 
@@ -81,6 +81,8 @@ def switch(cfg: Config, target: str, desired: dict, installed_after: dict, resul
     files.write_json(undo / "outside.json", saved)   # what "Go back" puts back
     os.sync()
     before = status.read_installed(cfg)
+    # what installed.json held BEFORE this change goes back with the pointer if the trial fails (tsk-xnavhn 15441 item 1)
+    files.write_json(undo / "installed-before.json", before)
     installed_after = dict(installed_after)
     if installed_after.get("previous"):
         installed_after["previous"] = {**installed_after["previous"], "undo": txn}
@@ -116,9 +118,26 @@ def _carry_out(cfg: Config, journal: dict, desired: dict, session_step, hooks, h
         ok, why = health(cfg)
         at("health")
         if ok and session_step:          # an update, and a Go back just the same
-            if session.can_confirm(cfg):
+            if journal.get("unchecked"):
+                # a Go back with nobody signed in: no one is there to confirm a trial, and arming one would put the
+                # version being left back at the third start. Start no trial, and end any pending one.
+                session.drop_trial(cfg)
+            elif session.can_confirm(cfg):
                 # armed before the commit: a cut from here on either finishes with it or goes back and ends it
-                session.installed_boot_guard(cfg, txn, hooks.desktop(cfg))
+                # point 3: the boot id and journal cursor at arming, so the start in which the update was
+                # installed is judged from the cursor on (the sign-in from before the update is not an attempt)
+                boot_id = signins.read_boot_id(cfg)
+                cursor = signins.journal_cursor(cfg)
+                # point 16: when the boot id OR the cursor cannot be read, the guard stores "boot": null and
+                # the log says so. Such a guard counts this start (in doubt it counts); the running id is
+                # stored after the first check, so boot_check twice in one start still counts once.
+                if boot_id is None or cursor is None:
+                    boot_id = None
+                    cursor = None
+                    status.add_history(cfg, "the boot guard could not read the boot id or the journal at "
+                                            "arming, so this start counts", None, None)
+                session.installed_boot_guard(cfg, txn, hooks.desktop(cfg), current_from=journal.get("from"),
+                                             boot=boot_id, after=cursor)
                 at("armed")
             else:        # said in the journal and done with the commit: a cut before that keeps any earlier trial
                 journal["no_trial"] = True
@@ -162,10 +181,41 @@ def finish(cfg: Config, journal: dict) -> None:
         session.disarm(cfg, journal["disarm"])
     if journal.get("no_trial"):
         session.drop_trial(cfg)
-        status.add_history(cfg, "the sign-in files now in place cannot report a sign-in, so nothing will be undone "
-                           "automatically", None, None)
+        # idempotent on the txn like _record: a cut after this line and before the journal is removed re-runs
+        # finish() at the next start, and the line must not be written twice (tsk-xnavhn point 4)
+        if not any(h.get("txn") == journal["txn"] and "cannot report a sign-in" in h.get("result", "")
+                   for h in status.history(cfg)):
+            status.add_history(cfg, "the sign-in files now in place cannot report a sign-in, so nothing will be undone "
+                               "automatically", None, None, {"txn": journal["txn"]})
     journal_path(cfg).unlink()
+    prune_undo(cfg)
     files.fsync_dir(cfg.state_dir)
+
+
+KEEP_UNDO = 3   # undo folders kept after a committed switch; the oldest beyond these is removed (tsk-xnavhn point 5)
+
+
+def prune_undo(cfg: Config) -> None:
+    """Keep the last KEEP_UNDO undo folders and remove the older ones (tsk-xnavhn point 5). Also keep every txn
+    the boot guard still watches, the previous version's undo folder (a Go back reads it), and the journal's own
+    txn, so a cut mid-finish still has what it needs."""
+    undo = cfg.state_dir / "undo"
+    if not undo.is_dir():
+        return
+    journal = files.read_json(journal_path(cfg))
+    guard = files.read_json(cfg.state_dir / "unconfirmed.json") or {}
+    installed = status.read_installed(cfg)
+    keep = set()
+    if journal and journal.get("txn"):
+        keep.add(journal["txn"])
+    for txn in guard.get("txns") or ([guard["txn"]] if guard.get("txn") else []):
+        keep.add(txn)
+    if installed.get("previous") and installed["previous"].get("undo"):
+        keep.add(installed["previous"]["undo"])
+    folders = sorted((p.name for p in undo.iterdir() if p.is_dir()), key=lambda t: int(t) if t.isdigit() else 0)
+    for txn in folders[:-KEEP_UNDO] if len(folders) > KEEP_UNDO else []:
+        if txn not in keep:
+            shutil.rmtree(undo / txn, ignore_errors=True)
 
 
 def rollback(cfg: Config, journal: dict, result: str, hooks) -> None:

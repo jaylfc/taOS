@@ -7,7 +7,7 @@ import os
 import subprocess
 import sys
 
-from . import apply, caller, check, manifest, prove, repair, restart, session, status, switch, temperature
+from . import apply, caller, check, manifest, prove, repair, restart, session, signins, status, switch, temperature
 from .config import Config, UpdateError
 
 VERBS = ("status", "check", "install", "back", "recover")
@@ -53,7 +53,7 @@ def hooks(cfg: Config) -> apply.Hooks:
 
     pacer = temperature.Pacer(cfg)
     return apply.Hooks(health=health, prove=prove.prove, session=session_step, pace=pacer, who=who, lost=lost,
-                       desktop=lambda c: target[0], idle=restart.nobody,
+                       desktop=lambda c: target[0], idle=restart.nobody, multiple=restart.multiple_desktops,
                        repair=lambda: repair.configure(cfg))
 
 
@@ -84,7 +84,9 @@ def main(argv: list | None = None, cfg: Config | None = None) -> int:
             try:
                 apply.recover(cfg, hooks(cfg))
             finally:      # not while a half done update is still to be finished: that writes session files too
-                if not switch.journal_path(cfg).exists() and session.boot_check(cfg):
+                boot_id = signins.read_boot_id(cfg)
+                if not switch.journal_path(cfg).exists() and session.boot_check(cfg, journal=signins.read_journal,
+                                                                                 boot_id=boot_id):
                     status.add_history(cfg, "session package put back: no sign-in since it was installed", None, None)
     except UpdateError as exc:
         print(str(exc), file=sys.stderr)

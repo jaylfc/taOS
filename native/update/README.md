@@ -23,6 +23,7 @@ is never offered or installed. There is no unsigned install.
 | `temperature.py` | pacing against the drive's own warning temperature |
 | `restart.py`, `prove.py` | restart only the shell pieces and check them; try local pieces and the login screen first |
 | `session.py`, `repair.py`, `components.py` | the session package (dpkg's `/opt/taos/kwin`) and the component list |
+| `signins.py` | which starts count as a failed sign-in: reading greetd's own log lines and the judgement on them |
 | `caller.py`, `cli.py`, `polkit/`, `systemd/` | who may call, the verbs, the recovery unit |
 
 ## What is restarted
@@ -81,20 +82,37 @@ next update installs it anew (over a half set up copy of the same version with `
 
 Going back after a failure puts `current` back first, leaves alone what already matches, and tries every other step
 even when one fails (full disk, `dpkg` timing out). The journal stays until all are done; `recover` at the next start,
-or the next try, does the rest.
+or the next try, does the rest. Each finished switch keeps the last three undo folders and removes the older ones, so
+the folder a cut left half done still has what it needs and the rest do not pile up. "Go back" pressed again after a
+cut that already finished the go back says it is back on the earlier version, not that there is no earlier version.
 
 "Go back" goes one version. With nobody signed in (no shell piece that the earlier version has is running; one-shot
 pieces do not count) there is nothing to restart or check: it switches anyway, also over ssh as root, says "Nobody was
-signed in, so it starts at the next sign-in", and a cut in the middle is finished, not undone. An update still needs a
-running desktop. A running piece that the version being started has no program for is left running and not waited for,
-in either direction; it ends at sign-out. A new session package applies at the next sign-in; `taos-kwin-session` says when one
+signed in, so it starts at the next sign-in", and a cut in the middle is finished, not undone. A signed-out Go back
+starts no trial and ends a pending one. An update still needs a running desktop.
+A running piece that the version being started has no program for is left running and not waited for, in either
+direction; it ends at sign-out. An install refuses, before the switch, when such a piece is still in the new
+component list: the update would otherwise pass with a piece the person still expects to run and cannot restart. A
+new session package applies at the next sign-in; `taos-kwin-session` says when one
 started the desktop, and a package that lacks that line is refused. If nobody's desktop starts in the
-two boots after it, every file the old or new package lists (and all of `/opt/taos/kwin`) is put back. Only the
+two boots after it, every file the old or new package lists (and all of `/opt/taos/kwin`) is put back. The boot
+guard puts the session files, the files outside the version folders, `/opt/taos/current` and the record from before
+the change back, newest txn first, and removes the guard last, so a cut is repeated at the next boot. Only the
 sign-in of the user whose desktop was updated counts (the file must be theirs). The trial starts before the change is
 committed, and a second change before anyone signs in keeps the copy from before the first. "Go back" goes on the
 same trial as an update, but only when the sign-in file then installed can report a sign-in; session files from before
 the updater cannot (nor can a missing or unreadable one), so nothing is put on trial and the history says so; after a boot has put the files back, "Go back" no longer offers the session files nobody
 could sign in with. The folder the sign-in writes into belongs to that user alone. Going back restores files, not dpkg's version number; the next update therefore installs the session package again even when the number matches.
+A start does not count as a failed sign-in when the system log of that start proves nobody tried: greetd's own
+lines (trusted fields only, `_UID=0` with `_COMM`/`_EXE` greetd, no unit filter so the session scopes' close
+lines are read) show no attempt by the trial's person, and one session greetd opened (the login screen's own,
+or another person's) stayed open ten minutes or more in one piece. A session that never closed, a login screen
+up when the power goes, ends at the last line of that boot; a close is paired with the open of the same
+person, and an open with no close of its own ends at the earliest later close of anybody, never at a longer
+reading. The judge reads the start that just ended (the boot id the guard holds), from the cursor of the
+install's own start on. If the boot id or the cursor could not be read while arming, the guard stores null,
+the log says so, and the start of the install counts; the starts after it are judged as usual. In doubt it
+counts, and at the tenth start the old files come back in any case.
 Windows open during an update keep their version (wrappers and `taos-shell-session` fix the Qt folder at start);
 ones opened before the first update were not pinned and should be reopened.
 

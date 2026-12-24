@@ -88,6 +88,12 @@ def desktop_user(cfg: Config, asked: int | None, seat_owner) -> int | None:
     return owner if owner in users else None
 
 
+def multiple_desktops(cfg: Config) -> bool:
+    """More than one person is signed in with a running desktop (tsk-xnavhn point 8). A Go back over ssh as root
+    cannot tell whose desktop to restart, so it switches and restarts nothing."""
+    return len([int(p.name) for p in (cfg.root / "run/user").glob("[0-9]*") if running(cfg, int(p.name))]) > 1
+
+
 def _term(cfg: Config, pid: int, uid: int) -> None:
     try:
         handle = os.pidfd_open(pid)
@@ -100,6 +106,18 @@ def _term(cfg: Config, pid: int, uid: int) -> None:
         pass
     finally:
         os.close(handle)
+
+
+def stranded(cfg: Config, uid: int | None, version: Path, listed) -> list:
+    """Running pieces the version `version` has no program for, but whose component list `listed` still names.
+
+    Such a piece would be left running on a version that cannot restart it (checkable() skips it), so an install
+    must refuse rather than pass with a piece the person still expects to run (tsk-xnavhn point 7). A piece the new
+    list no longer names is fine to leave: the version dropped it on purpose."""
+    if uid is None:
+        return []
+    skipped = set(running(cfg, uid)) - set(checkable(cfg, uid, version))
+    return sorted(skipped & set(listed))
 
 
 def restart(cfg: Config, uid: int | None, settle=SETTLE, stay=STAY) -> tuple:

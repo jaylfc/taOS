@@ -1,5 +1,6 @@
 [Unit]
 Description=Put a taOS desktop update that was cut off back to a whole version
+After=systemd-journal-flush.service
 Before=greetd.service display-manager.service
 ConditionPathExists=/var/lib/taos-update
 
