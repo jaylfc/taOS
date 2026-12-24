@@ -29,6 +29,7 @@ struct Rig {
         qputenv("TAOS_APPEARANCE_MIRROR_DIR", (root + "/mirror").toUtf8());
         qputenv("TAOS_SYSTEM_APPEARANCE", (root + "/etc-appearance.json").toUtf8());
         qputenv("TAOS_SYSTEM_THEME_DIR", (root + "/system-themes").toUtf8());
+        qputenv("TAOS_INPUT_DEVICES", (root + "/input-devices").toUtf8());   // never the machine's own /proc
         qunsetenv("SWAYSOCK");
         QDir().mkpath(root + "/run");
     }
@@ -56,6 +57,7 @@ struct Rig {
         o.theme.mirrorDir = path("mirror");
         o.theme.themeDirs = {path("themes")};
         o.dockPath = path("config/taos/dock.json");
+        o.notificationsPath = path("config/taos/notifications.json");
         o.desktopPath = path("config/taos/desktop.json");
         o.powerPath = path("config/taos/power.json");
         o.supplyRoot = path("power_supply");     // a laptop: the Sleep group shows battery and adapter rows
@@ -63,6 +65,9 @@ struct Rig {
         QDir().mkpath(path("power_supply/BAT0"));
         QFile bat(path("power_supply/BAT0/type"));
         if (bat.open(QIODevice::WriteOnly)) bat.write("Battery\n");
+        o.updates.program = path("taos-desktop-update");   // absent unless a test writes one
+        o.updates.elevate = path("elevate");
+        o.updates.pollMs = 50;
         o.sway = &sway;
         o.displayConf = path("config/taos/sway.d/20-display.conf");
         o.drmRoot = drm;
@@ -73,6 +78,13 @@ struct Rig {
         o.dbusAddress = busAddress.isEmpty() ? QStringLiteral("unix:path=/nonexistent/taos-test-bus") : busAddress;
         o.useDbus = !busAddress.isEmpty();
         o.sessionBusAddress = o.dbusAddress;  // never the person's own session bus
+        // The real taOS sound theme, on temporary folders for everything else.
+        QDir().mkpath(path("sound-root/sounds"));
+        QFile::link(QStringLiteral(TAOS_SOUND_THEME_DIR), path("sound-root/sounds/taos"));
+        o.soundRoots = {path("sound-root")};
+        o.soundSettingsPath = path("config/taos/sounds.json");
+        o.soundDataHome = path("data");
+        o.soundCacheHome = path("cache");
         o.plugins = {path("data/taos/plugins"), path("data/taos/plugin-data"), path("config/taos/plugins.json")};
         o.osRoot = path("root");
         o.storagePath = dir.path();

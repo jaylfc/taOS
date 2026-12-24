@@ -58,6 +58,7 @@ Item {
             variant: "primary"
             compact: true
             accessibleName: "Open " + root.host + " sign-in for " + root.agent
+            Layout.bottomMargin: Look.phoneRoom(Window.width) ? 8 : 0
             onClicked: Qt.openUrlExternally(root.url)
         }
         RowLayout {

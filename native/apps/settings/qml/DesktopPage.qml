@@ -8,6 +8,9 @@ PageBase {
     id: page
     sectionId: "desktop"
     readonly property var desk: Settings.desktop
+    // looked up when the page is made and each time it is shown again: a keyboard may have been connected since
+    property bool shortcutsApply: Settings.catalog.shortcutsApply()
+    onVisibleChanged: if (visible) shortcutsApply = Settings.catalog.shortcutsApply()
 
     Txt {
         width: parent.width
@@ -40,6 +43,7 @@ PageBase {
     }
     Group {
         id: keys
+        visible: page.shortcutsApply
         heading: qsTr("Keyboard shortcuts")
         footnote: qsTr("These are fixed for now.")
         Repeater {

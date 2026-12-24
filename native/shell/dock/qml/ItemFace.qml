@@ -53,7 +53,7 @@ Item {
         id: img
         anchors.fill: parent
         visible: ok
-        source: slot.icon !== "" && (slot.kind === "app" || slot.kind === "minimised") ? "image://dockicon/" + slot.icon : ""
+        source: slot.icon !== "" && (slot.kind === "app" || slot.kind === "minimised") ? "image://dockicon/" + slot.icon + (Dock.iconRevision ? "?r=" + Dock.iconRevision : "") : ""
         sourceSize.width: Dock.iconSize * 2
         sourceSize.height: Dock.iconSize * 2
         fillMode: Image.PreserveAspectFit
@@ -135,8 +135,9 @@ Item {
             font.weight: Font.DemiBold
         }
     }
-    Rectangle {   // count badge: top corner, notifications only (Downloads says its count in the tooltip), for a known count above zero
-        visible: slot.itemId === "notifications" && slot.badge > 0
+    Rectangle {   // count badge: top corner, Notifications and Decisions (Downloads says its count in the tooltip), for a known count above zero
+        objectName: "countBadge"
+        visible: (slot.itemId === "notifications" || slot.itemId === "decisions") && slot.badge > 0
         height: 16
         width: Math.max(16, badgeText.implicitWidth + 8)
         radius: 8

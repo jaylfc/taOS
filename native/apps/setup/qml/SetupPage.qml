@@ -68,6 +68,7 @@ Item {
             Txt { text: qsTr("Machine name"); font.pixelSize: TaosStyle.smallSize; color: TaosStyle.textSecondary }
             C.TextField {
                 id: nameField
+                TouchTarget {}
                 Layout.fillWidth: true
                 Layout.preferredHeight: 40
                 placeholderText: qsTr("For example: living-room, studio, office")

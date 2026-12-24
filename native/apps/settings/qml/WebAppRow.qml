@@ -82,6 +82,7 @@ Item {
                 TextInput {
                     id: nameInput
                     objectName: "renameInput"
+                    TouchTarget {}
                     anchors { fill: parent; leftMargin: 8; rightMargin: 8 }
                     verticalAlignment: TextInput.AlignVCenter
                     color: TaosStyle.text; font.family: "Inter"; font.pixelSize: TaosStyle.bodySize; selectByMouse: true

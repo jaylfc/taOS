@@ -11,11 +11,17 @@ target_include_directories(taos_common PUBLIC ${CMAKE_CURRENT_SOURCE_DIR} ${CMAK
 target_link_libraries(taos_common PUBLIC Qt6::Core Qt6::Gui)
 
 # The one way a shell component starts an application: clean environment, own systemd scope. Qt Core only.
-add_library(taos_applaunch STATIC applaunch.cpp applaunch.h)
+add_library(taos_applaunch STATIC applaunch.cpp applaunch.h decisionstarget.cpp decisionstarget.h)
 target_include_directories(taos_applaunch PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
 target_link_libraries(taos_applaunch PUBLIC Qt6::Core)
 set_target_properties(taos_applaunch PROPERTIES POSITION_INDEPENDENT_CODE ON)
 target_link_libraries(taos_common PUBLIC taos_applaunch)
+
+# Icons of apps installed while the shell runs: every part that draws app icons uses this one watcher.
+add_library(taos_iconwatch STATIC iconwatch.cpp iconwatch.h)
+target_include_directories(taos_iconwatch PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
+target_link_libraries(taos_iconwatch PUBLIC Qt6::Core Qt6::Gui)
+set_target_properties(taos_iconwatch PROPERTIES POSITION_INDEPENDENT_CODE ON)
 
 # The shipped themes travel inside every binary (":/taos/themes"), so nothing needs installing to run.
 file(GLOB TAOS_THEME_FILES CONFIGURE_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/resources/themes/*/theme.json)

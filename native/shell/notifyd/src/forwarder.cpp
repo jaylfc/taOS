@@ -81,6 +81,10 @@ void Forwarder::send(const WriteAheadBuffer::Entry &e, const Credentials &c, boo
         req.setRawHeader("X-CSRF-Token", csrf.toUtf8());
     }
     req.setRawHeader("Cookie", cookie.toUtf8());
+    // The cookies are the session file's, always: Qt's cookie jar would store a re-issued csrf_token and send only
+    // what it holds in place of this header, dropping the session on the replay.
+    req.setAttribute(QNetworkRequest::CookieLoadControlAttribute, QNetworkRequest::Manual);
+    req.setAttribute(QNetworkRequest::CookieSaveControlAttribute, QNetworkRequest::Manual);
     QNetworkReply *r = m_net.post(req, QJsonDocument(e.record).toJson(QJsonDocument::Compact));
     connect(r, &QNetworkReply::finished, this, [=, this] {
         r->deleteLater();

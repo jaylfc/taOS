@@ -6,6 +6,7 @@ import Taos.Style 1.0
 // A drop down list. `model` is a list of strings, objects or a list model; `textRole` names the label.
 C.ComboBox {
     id: pick
+    TouchTarget {}
     property string label: ""
     implicitWidth: 220
     implicitHeight: 30
@@ -34,8 +35,8 @@ C.ComboBox {
         id: d
         required property var model
         required property int index
-        width: pick.width
-        height: 32
+        width: TaosStyle.phoneRoom(pick.Window.width) ? ListView.view.width : pick.width
+        height: TaosStyle.phoneRoom(pick.Window.width) ? TaosStyle.minHit : 32
         highlighted: pick.highlightedIndex === index
         Accessible.name: pick.textRole.length ? String(model[pick.textRole]) : String(model.modelData)
         contentItem: Txt {
@@ -50,7 +51,10 @@ C.ComboBox {
     popup: C.Popup {
         y: pick.height + 4
         width: Math.max(pick.width, 240)
-        implicitHeight: Math.min(contentItem.implicitHeight + 8, 300)
+        // never past the window's edges. A phone shows as many rows as the window has room for; a desktop keeps its cap.
+        margins: TaosStyle.phoneRoom(pick.Window.width) ? 6 : 0
+        implicitHeight: TaosStyle.phoneRoom(pick.Window.width) ? contentItem.implicitHeight + 8
+                                                             : Math.min(contentItem.implicitHeight + 8, 300)
         padding: 4
         contentItem: ListView {
             clip: true

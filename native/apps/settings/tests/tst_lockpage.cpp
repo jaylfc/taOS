@@ -1,0 +1,88 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Lock and screen, the real page: after a save that was refused, every control shows the value in force, not the
+// choice that was not stored. Fake engines and temporary folders (rig.h).
+#include <QQmlApplicationEngine>
+#include <QQuickItem>
+#include <QQuickWindow>
+#include <QtQml/qqml.h>
+#include <QtTest>
+
+#include <fcntl.h>
+#include <sys/file.h>
+#include <unistd.h>
+
+#include "taosqt/appcontext.h"
+#include "taosqt/qmlregister.h"
+#include "taosqt/session.h"
+#include "rig.h"
+#include "storeengine.h"
+
+using namespace Qt::StringLiterals;
+
+static QQuickItem *labelled(QQuickItem *from, const QString &label)
+{
+    if (from->property("label").toString() == label && from->isVisible())
+        return from;
+    for (QQuickItem *child : from->childItems())
+        if (QQuickItem *found = labelled(child, label))
+            return found;
+    return nullptr;
+}
+
+class TestLockPage : public QObject {
+    Q_OBJECT
+private slots:
+    void aRefusedSaveLeavesTheControlsShowingTheStoredValues() {
+        Rig rig;
+        const QString file = rig.path("config/taos/power.json");
+        QDir().mkpath(rig.path("config/taos"));
+        Taos::Session session{Taos::ClientOptions()};
+        Taos::registerQmlTypes();
+        Taos::Store::registerStoreQmlTypes();
+        Taos::AppContext context(&session, u"my.taos.settings"_s);
+        context.setStyle(rig.ctx->style());
+        QQmlApplicationEngine engine;
+        context.setEngine(&engine);
+        qmlRegisterSingletonInstance("Taos", 1, 0, "Taos", &context);
+        qmlRegisterSingletonInstance("Taos.Settings", 1, 0, "Settings", rig.ctx);
+        engine.addImportPath(u"qrc:/taos/qml"_s);
+        engine.load(QUrl(u"qrc:/my.taos.settings/Main.qml"_s));
+        QVERIFY(!engine.rootObjects().isEmpty());
+        auto *w = qobject_cast<QQuickWindow *>(engine.rootObjects().first());
+        QVERIFY(w);
+        w->resize(900, 640);
+        w->show();
+        QVERIFY(QTest::qWaitForWindowExposed(w));
+        rig.ctx->nav()->navigate(u"lock"_s, u"lock.dim"_s);
+        QTest::qWait(700);
+        QQuickItem *off = labelled(w->contentItem(), u"Turn display off after"_s);
+        QQuickItem *dim = labelled(w->contentItem(), u"Dim before turning off"_s);
+        QVERIFY(off && dim);
+        QCOMPARE(off->property("displayText").toString(), u"10 minutes"_s);
+        QVERIFY(dim->property("checked").toBool());
+
+        const int fd = ::open(QFile::encodeName(file + u".lock"_s).constData(), O_RDWR | O_CREAT, 0600);
+        QVERIFY(fd >= 0);
+        QCOMPARE(::flock(fd, LOCK_EX), 0);
+        off->forceActiveFocus();
+        QTest::keyClick(w, Qt::Key_Down);                 // the next choice in the closed drop down, as a person
+        QVERIFY(!rig.ctx->power()->errorText().isEmpty());
+        QCOMPARE(off->property("displayText").toString(), u"10 minutes"_s);
+        dim->forceActiveFocus();
+        QTest::keyClick(w, Qt::Key_Space);
+        QCOMPARE(dim->property("checked").toBool(), true);
+        ::close(fd);
+
+        off->forceActiveFocus();                          // and a save that works shows the new value
+        QTest::keyClick(w, Qt::Key_Down);
+        QCOMPARE(rig.ctx->power()->displayOff(), 15);
+        QCOMPARE(off->property("displayText").toString(), u"15 minutes"_s);
+        dim->forceActiveFocus();
+        QTest::keyClick(w, Qt::Key_Space);
+        QCOMPARE(rig.ctx->power()->dimBeforeOff(), false);
+        QCOMPARE(dim->property("checked").toBool(), false);
+    }
+};
+
+QTEST_MAIN(TestLockPage)
+#include "tst_lockpage.moc"

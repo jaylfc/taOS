@@ -22,10 +22,15 @@ using namespace Qt::StringLiterals;
 
 namespace Taos {
 
-bool applyPhoneChrome(QObject *root)
+bool phoneChrome()
 {
     // exactly "1": an explicit opt-in, never guessed from the screen size or the desktop's name
-    if (!root || qgetenv("TAOS_PHONE_CHROME") != QByteArrayLiteral("1"))
+    return qgetenv("TAOS_PHONE_CHROME") == QByteArrayLiteral("1");
+}
+
+bool applyPhoneChrome(QObject *root)
+{
+    if (!root || !phoneChrome())
         return false;
     const QMetaObject *mo = root->metaObject();
     if (mo->indexOfProperty("titleBar") < 0)
@@ -87,6 +92,7 @@ int runQmlApp(int argc, char *argv[], const AppInfo &info, const QUrl &mainQml)
             w->show();
             w->raise();
             w->requestActivate();
+            App::focusOwnWindow(w);
         }
     });
     session.start();

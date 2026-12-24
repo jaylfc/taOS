@@ -14,7 +14,7 @@ Rectangle {
     property bool busy: false
     signal toggled()
 
-    implicitHeight: content.implicitHeight + 18
+    implicitHeight: Math.max(Look.phoneRoom(Window.width) ? Look.minHit : 0, content.implicitHeight + 18)
     radius: 10
     color: selected ? Look.selection : (hover.hovered ? Look.hover : Look.field)
     border.width: root.activeFocus ? 2 : 1

@@ -7,6 +7,7 @@
 #include <QUrl>
 
 #include "iconprovider.h"
+#include "iconwatch.h"
 
 using namespace taos::search;
 
@@ -26,7 +27,7 @@ QString RowModel::kindLabel(const QString &k) {
 
 QString RowModel::iconUrl(const QString &icon) {
     if (icon.isEmpty() || !hasIcon(icon)) return {};
-    return QStringLiteral("image://icon/") + QString::fromLatin1(QUrl::toPercentEncoding(icon));
+    return taos::IconWatch::url(QStringLiteral("image://icon/") + QString::fromLatin1(QUrl::toPercentEncoding(icon)));
 }
 
 QHash<int, QByteArray> RowModel::roleNames() const {
@@ -54,6 +55,10 @@ QVariant RowModel::data(const QModelIndex &i, int role) const {
     case AccessibleRole: return QStringLiteral("%1, %2, %3 of %4").arg(r.r.title, kindLabel(r.r.kind)).arg(i.row() + 1).arg(m_rows.size());
     }
     return {};
+}
+
+void RowModel::refreshIcons() {
+    if (!m_rows.isEmpty()) emit dataChanged(index(0), index(m_rows.size() - 1), {IconRole, HasIconRole});
 }
 
 void RowModel::setRows(const QList<Row> &rows) {

@@ -3,19 +3,24 @@
 
 #include <QAbstractItemModel>
 #include <QAccessible>
+#include <QStandardPaths>
 
+#include "inputdevices.h"
 #include "shortcuts.h"
 
 using namespace Qt::StringLiterals;
 
 namespace TaosSettings {
 
+bool SettingsContext::toastsInstalled() const { return !QStandardPaths::findExecutable(u"taos-toasts"_s).isEmpty(); }
+
 SettingsContext::SettingsContext(const Options &o, QObject *parent)
     : QObject(parent), m_catalog(), m_nav(&m_catalog), m_style(&m_theme),
       m_dock(o.dockPath.isEmpty() ? DockSettings::defaultPath() : o.dockPath, o.watch),
+      m_notifications(o.notificationsPath.isEmpty() ? ToastSettings::defaultPath() : o.notificationsPath, o.watch),
       m_desktop(o.desktopPath.isEmpty() ? DesktopSettings::defaultPath() : o.desktopPath, o.watch),
       m_power(o.powerPath.isEmpty() ? PowerSettings::defaultPath() : o.powerPath, o.watch, o.supplyRoot, o.lockCommand),
-      m_bus(QDBusConnection::systemBus()), m_about(o.osRoot, o.storagePath), m_dbus(o.useDbus)
+      m_bus(QDBusConnection::systemBus()), m_about(o.osRoot, o.storagePath), m_updates(o.updates), m_dbus(o.useDbus)
 {
     // Catalog: the first-party sections and settings.
     {
@@ -25,6 +30,7 @@ SettingsContext::SettingsContext(const Options &o, QObject *parent)
         for (const SettingEntry &s : built->settingList())
             m_catalog.addSetting(s);
     }
+    m_catalog.setShortcutsApply(keyboardShortcutsApply);
     m_nav.navigate(m_catalog.sectionList().first().id);
     connect(&m_nav, &Navigator::subjectRequested, &m_gpu, &GpuPage::selectToken);
 
@@ -47,6 +53,11 @@ SettingsContext::SettingsContext(const Options &o, QObject *parent)
         backend = m_ownAudio.get();
     }
     m_audio = std::make_unique<Audio>(backend);
+    // Sounds: the same engine the bar runs, so the slider here gives the same feedback as the keys do.
+    m_soundSettings = std::make_unique<SoundSettings>(o.soundSettingsPath);
+    m_soundCatalog = std::make_unique<SoundCatalog>(o.soundRoots, o.soundDataHome, o.soundCacheHome);
+    m_sounds = std::make_unique<SoundEngine>(backend, m_soundSettings.get(), m_soundCatalog.get());
+    connect(m_audio.get(), &Audio::personChangedVolume, m_sounds.get(), &SoundEngine::volumeChangedByPerson);
 
     if (!o.dbusAddress.isEmpty())
         m_bus = QDBusConnection::connectToBus(o.dbusAddress, u"taos-settings-net"_s);

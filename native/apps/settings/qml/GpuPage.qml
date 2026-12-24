@@ -95,6 +95,7 @@ PageBase {
     // ---- one subject --------------------------------------------------------------------------------------------
     C.AbstractButton {
         id: back
+        TouchTarget {}
         visible: page.editing
         implicitHeight: 32
         implicitWidth: backRow.implicitWidth + 16

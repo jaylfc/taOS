@@ -34,9 +34,9 @@ QString usage()
                                  Apps with a proprietary licence are accepted by the person in the Store, which hands
                                  this command a single-use confirmation (environment TAOS_OWNER_NONCE). Without a valid
                                  one the command exits 10 and says what the person must accept; no flag can stand in.
-  placement set <app-id> [--gpu <pci address> ...|auto] [--memory <12GiB>|none]
+  placement set <app-id> [--gpu <pci address> ...|auto] [--memory <12GiB>|none|default]
                                  which CUDA cards an app may use (repeat --gpu for several; default: the NVIDIA card
-                                 with the most video memory) and an optional memory cap for its group (default: none);
+                                 with the most video memory) and a memory cap for its group (a new group has 8GiB);
                                  applied to the group at once
   placement get [<app-id>] | clear <app-id>
                                  without an app: every stored setting and this computer's NVIDIA cards (pci, uuid)
@@ -222,7 +222,7 @@ int main(int argc, char *argv[])
     }
     if (cmd == u"placement"_s && pos.value(1) == u"set"_s && pos.size() == 3) {
         if (gpuOpts.isEmpty() && memoryOpt.isEmpty())
-            return finish(Result::fail(ExitUsage, u"placement set needs --gpu <pci address> (repeat for several cards)|auto and/or --memory <12GiB>|none"_s), json, [](const QJsonObject &) { return QString(); });
+            return finish(Result::fail(ExitUsage, u"placement set needs --gpu <pci address> (repeat for several cards)|auto and/or --memory <12GiB>|none|default"_s), json, [](const QJsonObject &) { return QString(); });
         if (gpuOpts.contains(u"auto"_s) && gpuOpts.size() > 1)
             return finish(Result::fail(ExitUsage, u"--gpu auto is the default card: it cannot be combined with chosen cards"_s), json, [](const QJsonObject &) { return QString(); });
         return finish(e.placementSet(pos[2], gpuOpts, memoryOpt), json, [](const QJsonObject &d) {
@@ -230,7 +230,7 @@ int main(int argc, char *argv[])
         });
     }
     if (cmd == u"placement"_s && pos.value(1) == u"clear"_s && pos.size() == 3)
-        return finish(e.placementClear(pos[2]), json, [](const QJsonObject &d) { return u"%1: placement cleared (automatic card, no memory cap unless the manifest names one)"_s.arg(d.value(u"id"_s).toString()); });
+        return finish(e.placementClear(pos[2]), json, [](const QJsonObject &d) { return u"%1: placement cleared (automatic card, the memory cap of its manifest or group)"_s.arg(d.value(u"id"_s).toString()); });
     if (cmd == u"placement"_s && pos.value(1) == u"get"_s && pos.size() <= 3)
         return finish(e.placementGet(pos.value(2)), json, [](const QJsonObject &d) {
             if (d.contains(u"apps"_s)) {
