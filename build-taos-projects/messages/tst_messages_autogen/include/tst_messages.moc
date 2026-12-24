@@ -1,0 +1,228 @@
+/****************************************************************************
+** Meta object code from reading C++ file 'tst_messages.cpp'
+**
+** Created by: The Qt Meta Object Compiler version 69 (Qt 6.12.0)
+**
+** WARNING! All changes made in this file will be lost!
+*****************************************************************************/
+
+#include <QtCore/qmetatype.h>
+
+#include <QtCore/qtmochelpers.h>
+
+#include <memory>
+
+
+#include <QtCore/qxptype_traits.h>
+#if !defined(Q_MOC_OUTPUT_REVISION)
+#error "The header file 'tst_messages.cpp' doesn't include <QObject>."
+#elif Q_MOC_OUTPUT_REVISION != 69
+#error "This file was generated using the moc from 6.12.0. It"
+#error "cannot be used with the include files from this version of Qt."
+#error "(The moc has changed too much.)"
+#endif
+
+#ifndef Q_CONSTINIT
+#define Q_CONSTINIT
+#endif
+
+QT_WARNING_PUSH
+QT_WARNING_DISABLE_DEPRECATED
+QT_WARNING_DISABLE_GCC("-Wuseless-cast")
+namespace {
+struct qt_meta_tag_ZN11TstMessagesE_t {};
+} // unnamed namespace
+
+template <> constexpr inline auto TstMessages::qt_create_metaobjectdata<qt_meta_tag_ZN11TstMessagesE_t>()
+{
+    namespace QMC = QtMocConstants;
+    QtMocHelpers::StringRefStorage qt_stringData {
+        "TstMessages",
+        "time_helpers",
+        "",
+        "run_grouping",
+        "sections_follow_the_web_buckets",
+        "mentions",
+        "stall_watch_agent",
+        "markdown_is_sanitised",
+        "fenced_code_segments",
+        "model_orders_groups_and_marks_days",
+        "model_dedupes_and_orders_late_arrivals",
+        "model_optimistic_send_success_and_race",
+        "model_failed_send_and_retry_state",
+        "model_streaming_edit_delete_reactions",
+        "model_prepends_history_and_places_the_new_divider",
+        "model_block_kinds",
+        "initTestCase",
+        "cleanupTestCase",
+        "init",
+        "engine_lists_sections_unread_and_presence",
+        "engine_opens_conversation_marks_read_and_joins",
+        "engine_pages_back_in_history",
+        "engine_send_is_optimistic_and_not_duplicated_by_the_broadcast",
+        "engine_failed_send_keeps_the_row_and_retry_works",
+        "engine_help_is_handled_by_the_server",
+        "engine_live_frames_stream_state_typing_and_thinking",
+        "engine_survives_a_dropped_socket_and_rejoins",
+        "engine_open_agent_and_arguments",
+        "engine_errors_are_reported_not_hidden",
+        "engine_draft_and_mentions",
+        "ui_loads_lists_conversation_and_sends",
+        "ui_quick_switcher_opens_with_ctrl_k",
+        "ui_empty_and_error_states"
+    };
+
+    QtMocHelpers::UintData qt_methods {
+        // Slot 'time_helpers'
+        QtMocHelpers::SlotData<void()>(1, 2, QMC::AccessPrivate, QMetaType::Void),
+        // Slot 'run_grouping'
+        QtMocHelpers::SlotData<void()>(3, 2, QMC::AccessPrivate, QMetaType::Void),
+        // Slot 'sections_follow_the_web_buckets'
+        QtMocHelpers::SlotData<void()>(4, 2, QMC::AccessPrivate, QMetaType::Void),
+        // Slot 'mentions'
+        QtMocHelpers::SlotData<void()>(5, 2, QMC::AccessPrivate, QMetaType::Void),
+        // Slot 'stall_watch_agent'
+        QtMocHelpers::SlotData<void()>(6, 2, QMC::AccessPrivate, QMetaType::Void),
+        // Slot 'markdown_is_sanitised'
+        QtMocHelpers::SlotData<void()>(7, 2, QMC::AccessPrivate, QMetaType::Void),
+        // Slot 'fenced_code_segments'
+        QtMocHelpers::SlotData<void()>(8, 2, QMC::AccessPrivate, QMetaType::Void),
+        // Slot 'model_orders_groups_and_marks_days'
+        QtMocHelpers::SlotData<void()>(9, 2, QMC::AccessPrivate, QMetaType::Void),
+        // Slot 'model_dedupes_and_orders_late_arrivals'
+        QtMocHelpers::SlotData<void()>(10, 2, QMC::AccessPrivate, QMetaType::Void),
+        // Slot 'model_optimistic_send_success_and_race'
+        QtMocHelpers::SlotData<void()>(11, 2, QMC::AccessPrivate, QMetaType::Void),
+        // Slot 'model_failed_send_and_retry_state'
+        QtMocHelpers::SlotData<void()>(12, 2, QMC::AccessPrivate, QMetaType::Void),
+        // Slot 'model_streaming_edit_delete_reactions'
+        QtMocHelpers::SlotData<void()>(13, 2, QMC::AccessPrivate, QMetaType::Void),
+        // Slot 'model_prepends_history_and_places_the_new_divider'
+        QtMocHelpers::SlotData<void()>(14, 2, QMC::AccessPrivate, QMetaType::Void),
+        // Slot 'model_block_kinds'
+        QtMocHelpers::SlotData<void()>(15, 2, QMC::AccessPrivate, QMetaType::Void),
+        // Slot 'initTestCase'
+        QtMocHelpers::SlotData<void()>(16, 2, QMC::AccessPrivate, QMetaType::Void),
+        // Slot 'cleanupTestCase'
+        QtMocHelpers::SlotData<void()>(17, 2, QMC::AccessPrivate, QMetaType::Void),
+        // Slot 'init'
+        QtMocHelpers::SlotData<void()>(18, 2, QMC::AccessPrivate, QMetaType::Void),
+        // Slot 'engine_lists_sections_unread_and_presence'
+        QtMocHelpers::SlotData<void()>(19, 2, QMC::AccessPrivate, QMetaType::Void),
+        // Slot 'engine_opens_conversation_marks_read_and_joins'
+        QtMocHelpers::SlotData<void()>(20, 2, QMC::AccessPrivate, QMetaType::Void),
+        // Slot 'engine_pages_back_in_history'
+        QtMocHelpers::SlotData<void()>(21, 2, QMC::AccessPrivate, QMetaType::Void),
+        // Slot 'engine_send_is_optimistic_and_not_duplicated_by_the_broadcast'
+        QtMocHelpers::SlotData<void()>(22, 2, QMC::AccessPrivate, QMetaType::Void),
+        // Slot 'engine_failed_send_keeps_the_row_and_retry_works'
+        QtMocHelpers::SlotData<void()>(23, 2, QMC::AccessPrivate, QMetaType::Void),
+        // Slot 'engine_help_is_handled_by_the_server'
+        QtMocHelpers::SlotData<void()>(24, 2, QMC::AccessPrivate, QMetaType::Void),
+        // Slot 'engine_live_frames_stream_state_typing_and_thinking'
+        QtMocHelpers::SlotData<void()>(25, 2, QMC::AccessPrivate, QMetaType::Void),
+        // Slot 'engine_survives_a_dropped_socket_and_rejoins'
+        QtMocHelpers::SlotData<void()>(26, 2, QMC::AccessPrivate, QMetaType::Void),
+        // Slot 'engine_open_agent_and_arguments'
+        QtMocHelpers::SlotData<void()>(27, 2, QMC::AccessPrivate, QMetaType::Void),
+        // Slot 'engine_errors_are_reported_not_hidden'
+        QtMocHelpers::SlotData<void()>(28, 2, QMC::AccessPrivate, QMetaType::Void),
+        // Slot 'engine_draft_and_mentions'
+        QtMocHelpers::SlotData<void()>(29, 2, QMC::AccessPrivate, QMetaType::Void),
+        // Slot 'ui_loads_lists_conversation_and_sends'
+        QtMocHelpers::SlotData<void()>(30, 2, QMC::AccessPrivate, QMetaType::Void),
+        // Slot 'ui_quick_switcher_opens_with_ctrl_k'
+        QtMocHelpers::SlotData<void()>(31, 2, QMC::AccessPrivate, QMetaType::Void),
+        // Slot 'ui_empty_and_error_states'
+        QtMocHelpers::SlotData<void()>(32, 2, QMC::AccessPrivate, QMetaType::Void),
+    };
+    QtMocHelpers::UintData qt_properties {
+    };
+    QtMocHelpers::UintData qt_enums {
+    };
+    return QtMocHelpers::metaObjectData<TstMessages, qt_meta_tag_ZN11TstMessagesE_t>(QMC::MetaObjectFlag{}, qt_stringData,
+            qt_methods, qt_properties, qt_enums);
+}
+Q_CONSTINIT const QMetaObject TstMessages::staticMetaObject = { {
+    QMetaObject::SuperData::link<QObject::staticMetaObject>(),
+    qt_staticMetaObjectStaticContent<qt_meta_tag_ZN11TstMessagesE_t>.stringdata,
+    qt_staticMetaObjectStaticContent<qt_meta_tag_ZN11TstMessagesE_t>.data,
+    qt_static_metacall,
+    nullptr,
+    qt_staticMetaObjectRelocatingContent<qt_meta_tag_ZN11TstMessagesE_t>.metaTypes,
+    nullptr
+} };
+
+void TstMessages::qt_static_metacall(QObject *_o, QMetaObject::Call _c, int _id, void **_a)
+{
+    auto *_t = static_cast<TstMessages *>(_o);
+    if (_c == QMetaObject::InvokeMetaMethod) {
+        switch (_id) {
+        case 0: _t->time_helpers(); break;
+        case 1: _t->run_grouping(); break;
+        case 2: _t->sections_follow_the_web_buckets(); break;
+        case 3: _t->mentions(); break;
+        case 4: _t->stall_watch_agent(); break;
+        case 5: _t->markdown_is_sanitised(); break;
+        case 6: _t->fenced_code_segments(); break;
+        case 7: _t->model_orders_groups_and_marks_days(); break;
+        case 8: _t->model_dedupes_and_orders_late_arrivals(); break;
+        case 9: _t->model_optimistic_send_success_and_race(); break;
+        case 10: _t->model_failed_send_and_retry_state(); break;
+        case 11: _t->model_streaming_edit_delete_reactions(); break;
+        case 12: _t->model_prepends_history_and_places_the_new_divider(); break;
+        case 13: _t->model_block_kinds(); break;
+        case 14: _t->initTestCase(); break;
+        case 15: _t->cleanupTestCase(); break;
+        case 16: _t->init(); break;
+        case 17: _t->engine_lists_sections_unread_and_presence(); break;
+        case 18: _t->engine_opens_conversation_marks_read_and_joins(); break;
+        case 19: _t->engine_pages_back_in_history(); break;
+        case 20: _t->engine_send_is_optimistic_and_not_duplicated_by_the_broadcast(); break;
+        case 21: _t->engine_failed_send_keeps_the_row_and_retry_works(); break;
+        case 22: _t->engine_help_is_handled_by_the_server(); break;
+        case 23: _t->engine_live_frames_stream_state_typing_and_thinking(); break;
+        case 24: _t->engine_survives_a_dropped_socket_and_rejoins(); break;
+        case 25: _t->engine_open_agent_and_arguments(); break;
+        case 26: _t->engine_errors_are_reported_not_hidden(); break;
+        case 27: _t->engine_draft_and_mentions(); break;
+        case 28: _t->ui_loads_lists_conversation_and_sends(); break;
+        case 29: _t->ui_quick_switcher_opens_with_ctrl_k(); break;
+        case 30: _t->ui_empty_and_error_states(); break;
+        default: ;
+        }
+    }
+    (void)_a;
+}
+
+const QMetaObject *TstMessages::metaObject() const
+{
+    return QObject::d_ptr->metaObject ? QObject::d_ptr->dynamicMetaObject() : &staticMetaObject;
+}
+
+void *TstMessages::qt_metacast(const char *_clname)
+{
+    if (!_clname) return nullptr;
+    if (!strcmp(_clname, qt_staticMetaObjectStaticContent<qt_meta_tag_ZN11TstMessagesE_t>.strings))
+        return static_cast<void*>(this);
+    return QObject::qt_metacast(_clname);
+}
+
+int TstMessages::qt_metacall(QMetaObject::Call _c, int _id, void **_a)
+{
+    _id = QObject::qt_metacall(_c, _id, _a);
+    if (_id < 0)
+        return _id;
+    if (_c == QMetaObject::InvokeMetaMethod) {
+        if (_id < 31)
+            qt_static_metacall(this, _c, _id, _a);
+        _id -= 31;
+    }
+    if (_c == QMetaObject::RegisterMethodArgumentMetaType) {
+        if (_id < 31)
+            *reinterpret_cast<QMetaType *>(_a[0]) = QMetaType();
+        _id -= 31;
+    }
+    return _id;
+}
+QT_WARNING_POP

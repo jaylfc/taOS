@@ -1,0 +1,15 @@
+[Desktop Entry]
+Type=Application
+Version=1.5
+Name=Messages
+Comment=Chat with your agents and channels
+Exec=taos-messages %U
+Icon=my.taos.messages
+Terminal=false
+Categories=Network;InstantMessaging;
+# The window's Wayland app_id (QGuiApplication::setDesktopFileName) and this
+# StartupWMClass are the same string as the file name without ".desktop".
+StartupWMClass=my.taos.messages
+StartupNotify=true
+SingleMainWindow=true
+X-taOS-AppId=my.taos.messages

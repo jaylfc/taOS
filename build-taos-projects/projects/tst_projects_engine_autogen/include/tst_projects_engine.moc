@@ -1,0 +1,265 @@
+/****************************************************************************
+** Meta object code from reading C++ file 'tst_projects_engine.cpp'
+**
+** Created by: The Qt Meta Object Compiler version 69 (Qt 6.12.0)
+**
+** WARNING! All changes made in this file will be lost!
+*****************************************************************************/
+
+#include <QtCore/qmetatype.h>
+
+#include <QtCore/qtmochelpers.h>
+
+#include <memory>
+
+
+#include <QtCore/qxptype_traits.h>
+#if !defined(Q_MOC_OUTPUT_REVISION)
+#error "The header file 'tst_projects_engine.cpp' doesn't include <QObject>."
+#elif Q_MOC_OUTPUT_REVISION != 69
+#error "This file was generated using the moc from 6.12.0. It"
+#error "cannot be used with the include files from this version of Qt."
+#error "(The moc has changed too much.)"
+#endif
+
+#ifndef Q_CONSTINIT
+#define Q_CONSTINIT
+#endif
+
+QT_WARNING_PUSH
+QT_WARNING_DISABLE_DEPRECATED
+QT_WARNING_DISABLE_GCC("-Wuseless-cast")
+namespace {
+struct qt_meta_tag_ZN17TstProjectsEngineE_t {};
+} // unnamed namespace
+
+template <> constexpr inline auto TstProjectsEngine::qt_create_metaobjectdata<qt_meta_tag_ZN17TstProjectsEngineE_t>()
+{
+    namespace QMC = QtMocConstants;
+    QtMocHelpers::StringRefStorage qt_stringData {
+        "TstProjectsEngine",
+        "initTestCase",
+        "",
+        "cleanupTestCase",
+        "init",
+        "initial_load_counts_order_and_budget",
+        "sse_taskClaimedMovesCard_withNoRefetch",
+        "stream_drop_then_reconnect_refetches_and_reports_changes",
+        "optimistic_claim_moves_at_once_and_rolls_back_with_words",
+        "a_late_read_of_a_card_does_not_undo_a_newer_claim",
+        "a_read_asked_during_a_claim_does_not_undo_it",
+        "a_late_board_does_not_undo_a_claim",
+        "a_late_board_does_not_drop_a_new_card",
+        "a_late_board_does_not_undo_an_edit",
+        "a_late_board_does_not_undo_what_an_event_said",
+        "a_late_board_does_not_undo_what_a_later_read_said",
+        "a_late_board_keeps_the_words_of_a_refusal",
+        "a_late_my_work_read_does_not_undo_an_edit",
+        "a_card_gone_on_the_controller_still_goes",
+        "a_new_card_removed_while_the_board_was_on_its_way_goes_too",
+        "the_cache_holds_the_merged_cards",
+        "the_persons_own_change_is_not_counted_as_changed_while_away",
+        "a_late_answer_about_who_is_signed_in_is_dropped",
+        "a_late_first_count_asks_for_nothing_more",
+        "a_late_second_count_does_not_overwrite_the_next_sessions_counts",
+        "a_late_refused_comment_or_checklist_item_says_nothing_data",
+        "a_late_refused_comment_or_checklist_item_says_nothing",
+        "leaving_my_work_with_nowhere_to_go_back_to_opens_the_first_project",
+        "moves_close_reopen_and_unquarantine_call_the_right_routes",
+        "create_update_comment_and_detail",
+        "edited_elsewhere_is_reported_while_editing",
+        "filters_search_and_clear",
+        "my_work_forbidden_and_empty_project",
+        "unreachable_showsCacheReadOnly",
+        "unreachable_without_cache_shows_the_state_card",
+        "switching_project_in_flight_never_lands_cards_on_the_new_board",
+        "multistep_move_failure_rolls_back_to_the_confirmed_state",
+        "an_edit_is_refused_while_a_move_of_the_same_card_is_pending",
+        "switching_cards_ends_editing_and_says_so",
+        "edited_elsewhere_is_reported_after_a_reconnect_and_after_an_empty_"
+        "patch",
+        "cached_board_is_read_only_until_the_first_live_fetch_lands",
+        "zz_signed_out_discards_the_cache_and_never_shows_a_form"
+    };
+
+    QtMocHelpers::UintData qt_methods {
+        // Slot 'initTestCase'
+        QtMocHelpers::SlotData<void()>(1, 2, QMC::AccessPrivate, QMetaType::Void),
+        // Slot 'cleanupTestCase'
+        QtMocHelpers::SlotData<void()>(3, 2, QMC::AccessPrivate, QMetaType::Void),
+        // Slot 'init'
+        QtMocHelpers::SlotData<void()>(4, 2, QMC::AccessPrivate, QMetaType::Void),
+        // Slot 'initial_load_counts_order_and_budget'
+        QtMocHelpers::SlotData<void()>(5, 2, QMC::AccessPrivate, QMetaType::Void),
+        // Slot 'sse_taskClaimedMovesCard_withNoRefetch'
+        QtMocHelpers::SlotData<void()>(6, 2, QMC::AccessPrivate, QMetaType::Void),
+        // Slot 'stream_drop_then_reconnect_refetches_and_reports_changes'
+        QtMocHelpers::SlotData<void()>(7, 2, QMC::AccessPrivate, QMetaType::Void),
+        // Slot 'optimistic_claim_moves_at_once_and_rolls_back_with_words'
+        QtMocHelpers::SlotData<void()>(8, 2, QMC::AccessPrivate, QMetaType::Void),
+        // Slot 'a_late_read_of_a_card_does_not_undo_a_newer_claim'
+        QtMocHelpers::SlotData<void()>(9, 2, QMC::AccessPrivate, QMetaType::Void),
+        // Slot 'a_read_asked_during_a_claim_does_not_undo_it'
+        QtMocHelpers::SlotData<void()>(10, 2, QMC::AccessPrivate, QMetaType::Void),
+        // Slot 'a_late_board_does_not_undo_a_claim'
+        QtMocHelpers::SlotData<void()>(11, 2, QMC::AccessPrivate, QMetaType::Void),
+        // Slot 'a_late_board_does_not_drop_a_new_card'
+        QtMocHelpers::SlotData<void()>(12, 2, QMC::AccessPrivate, QMetaType::Void),
+        // Slot 'a_late_board_does_not_undo_an_edit'
+        QtMocHelpers::SlotData<void()>(13, 2, QMC::AccessPrivate, QMetaType::Void),
+        // Slot 'a_late_board_does_not_undo_what_an_event_said'
+        QtMocHelpers::SlotData<void()>(14, 2, QMC::AccessPrivate, QMetaType::Void),
+        // Slot 'a_late_board_does_not_undo_what_a_later_read_said'
+        QtMocHelpers::SlotData<void()>(15, 2, QMC::AccessPrivate, QMetaType::Void),
+        // Slot 'a_late_board_keeps_the_words_of_a_refusal'
+        QtMocHelpers::SlotData<void()>(16, 2, QMC::AccessPrivate, QMetaType::Void),
+        // Slot 'a_late_my_work_read_does_not_undo_an_edit'
+        QtMocHelpers::SlotData<void()>(17, 2, QMC::AccessPrivate, QMetaType::Void),
+        // Slot 'a_card_gone_on_the_controller_still_goes'
+        QtMocHelpers::SlotData<void()>(18, 2, QMC::AccessPrivate, QMetaType::Void),
+        // Slot 'a_new_card_removed_while_the_board_was_on_its_way_goes_too'
+        QtMocHelpers::SlotData<void()>(19, 2, QMC::AccessPrivate, QMetaType::Void),
+        // Slot 'the_cache_holds_the_merged_cards'
+        QtMocHelpers::SlotData<void()>(20, 2, QMC::AccessPrivate, QMetaType::Void),
+        // Slot 'the_persons_own_change_is_not_counted_as_changed_while_away'
+        QtMocHelpers::SlotData<void()>(21, 2, QMC::AccessPrivate, QMetaType::Void),
+        // Slot 'a_late_answer_about_who_is_signed_in_is_dropped'
+        QtMocHelpers::SlotData<void()>(22, 2, QMC::AccessPrivate, QMetaType::Void),
+        // Slot 'a_late_first_count_asks_for_nothing_more'
+        QtMocHelpers::SlotData<void()>(23, 2, QMC::AccessPrivate, QMetaType::Void),
+        // Slot 'a_late_second_count_does_not_overwrite_the_next_sessions_counts'
+        QtMocHelpers::SlotData<void()>(24, 2, QMC::AccessPrivate, QMetaType::Void),
+        // Slot 'a_late_refused_comment_or_checklist_item_says_nothing_data'
+        QtMocHelpers::SlotData<void()>(25, 2, QMC::AccessPrivate, QMetaType::Void),
+        // Slot 'a_late_refused_comment_or_checklist_item_says_nothing'
+        QtMocHelpers::SlotData<void()>(26, 2, QMC::AccessPrivate, QMetaType::Void),
+        // Slot 'leaving_my_work_with_nowhere_to_go_back_to_opens_the_first_project'
+        QtMocHelpers::SlotData<void()>(27, 2, QMC::AccessPrivate, QMetaType::Void),
+        // Slot 'moves_close_reopen_and_unquarantine_call_the_right_routes'
+        QtMocHelpers::SlotData<void()>(28, 2, QMC::AccessPrivate, QMetaType::Void),
+        // Slot 'create_update_comment_and_detail'
+        QtMocHelpers::SlotData<void()>(29, 2, QMC::AccessPrivate, QMetaType::Void),
+        // Slot 'edited_elsewhere_is_reported_while_editing'
+        QtMocHelpers::SlotData<void()>(30, 2, QMC::AccessPrivate, QMetaType::Void),
+        // Slot 'filters_search_and_clear'
+        QtMocHelpers::SlotData<void()>(31, 2, QMC::AccessPrivate, QMetaType::Void),
+        // Slot 'my_work_forbidden_and_empty_project'
+        QtMocHelpers::SlotData<void()>(32, 2, QMC::AccessPrivate, QMetaType::Void),
+        // Slot 'unreachable_showsCacheReadOnly'
+        QtMocHelpers::SlotData<void()>(33, 2, QMC::AccessPrivate, QMetaType::Void),
+        // Slot 'unreachable_without_cache_shows_the_state_card'
+        QtMocHelpers::SlotData<void()>(34, 2, QMC::AccessPrivate, QMetaType::Void),
+        // Slot 'switching_project_in_flight_never_lands_cards_on_the_new_board'
+        QtMocHelpers::SlotData<void()>(35, 2, QMC::AccessPrivate, QMetaType::Void),
+        // Slot 'multistep_move_failure_rolls_back_to_the_confirmed_state'
+        QtMocHelpers::SlotData<void()>(36, 2, QMC::AccessPrivate, QMetaType::Void),
+        // Slot 'an_edit_is_refused_while_a_move_of_the_same_card_is_pending'
+        QtMocHelpers::SlotData<void()>(37, 2, QMC::AccessPrivate, QMetaType::Void),
+        // Slot 'switching_cards_ends_editing_and_says_so'
+        QtMocHelpers::SlotData<void()>(38, 2, QMC::AccessPrivate, QMetaType::Void),
+        // Slot 'edited_elsewhere_is_reported_after_a_reconnect_and_after_an_empty_patch'
+        QtMocHelpers::SlotData<void()>(39, 2, QMC::AccessPrivate, QMetaType::Void),
+        // Slot 'cached_board_is_read_only_until_the_first_live_fetch_lands'
+        QtMocHelpers::SlotData<void()>(40, 2, QMC::AccessPrivate, QMetaType::Void),
+        // Slot 'zz_signed_out_discards_the_cache_and_never_shows_a_form'
+        QtMocHelpers::SlotData<void()>(41, 2, QMC::AccessPrivate, QMetaType::Void),
+    };
+    QtMocHelpers::UintData qt_properties {
+    };
+    QtMocHelpers::UintData qt_enums {
+    };
+    return QtMocHelpers::metaObjectData<TstProjectsEngine, qt_meta_tag_ZN17TstProjectsEngineE_t>(QMC::MetaObjectFlag{}, qt_stringData,
+            qt_methods, qt_properties, qt_enums);
+}
+Q_CONSTINIT const QMetaObject TstProjectsEngine::staticMetaObject = { {
+    QMetaObject::SuperData::link<QObject::staticMetaObject>(),
+    qt_staticMetaObjectStaticContent<qt_meta_tag_ZN17TstProjectsEngineE_t>.stringdata,
+    qt_staticMetaObjectStaticContent<qt_meta_tag_ZN17TstProjectsEngineE_t>.data,
+    qt_static_metacall,
+    nullptr,
+    qt_staticMetaObjectRelocatingContent<qt_meta_tag_ZN17TstProjectsEngineE_t>.metaTypes,
+    nullptr
+} };
+
+void TstProjectsEngine::qt_static_metacall(QObject *_o, QMetaObject::Call _c, int _id, void **_a)
+{
+    auto *_t = static_cast<TstProjectsEngine *>(_o);
+    if (_c == QMetaObject::InvokeMetaMethod) {
+        switch (_id) {
+        case 0: _t->initTestCase(); break;
+        case 1: _t->cleanupTestCase(); break;
+        case 2: _t->init(); break;
+        case 3: _t->initial_load_counts_order_and_budget(); break;
+        case 4: _t->sse_taskClaimedMovesCard_withNoRefetch(); break;
+        case 5: _t->stream_drop_then_reconnect_refetches_and_reports_changes(); break;
+        case 6: _t->optimistic_claim_moves_at_once_and_rolls_back_with_words(); break;
+        case 7: _t->a_late_read_of_a_card_does_not_undo_a_newer_claim(); break;
+        case 8: _t->a_read_asked_during_a_claim_does_not_undo_it(); break;
+        case 9: _t->a_late_board_does_not_undo_a_claim(); break;
+        case 10: _t->a_late_board_does_not_drop_a_new_card(); break;
+        case 11: _t->a_late_board_does_not_undo_an_edit(); break;
+        case 12: _t->a_late_board_does_not_undo_what_an_event_said(); break;
+        case 13: _t->a_late_board_does_not_undo_what_a_later_read_said(); break;
+        case 14: _t->a_late_board_keeps_the_words_of_a_refusal(); break;
+        case 15: _t->a_late_my_work_read_does_not_undo_an_edit(); break;
+        case 16: _t->a_card_gone_on_the_controller_still_goes(); break;
+        case 17: _t->a_new_card_removed_while_the_board_was_on_its_way_goes_too(); break;
+        case 18: _t->the_cache_holds_the_merged_cards(); break;
+        case 19: _t->the_persons_own_change_is_not_counted_as_changed_while_away(); break;
+        case 20: _t->a_late_answer_about_who_is_signed_in_is_dropped(); break;
+        case 21: _t->a_late_first_count_asks_for_nothing_more(); break;
+        case 22: _t->a_late_second_count_does_not_overwrite_the_next_sessions_counts(); break;
+        case 23: _t->a_late_refused_comment_or_checklist_item_says_nothing_data(); break;
+        case 24: _t->a_late_refused_comment_or_checklist_item_says_nothing(); break;
+        case 25: _t->leaving_my_work_with_nowhere_to_go_back_to_opens_the_first_project(); break;
+        case 26: _t->moves_close_reopen_and_unquarantine_call_the_right_routes(); break;
+        case 27: _t->create_update_comment_and_detail(); break;
+        case 28: _t->edited_elsewhere_is_reported_while_editing(); break;
+        case 29: _t->filters_search_and_clear(); break;
+        case 30: _t->my_work_forbidden_and_empty_project(); break;
+        case 31: _t->unreachable_showsCacheReadOnly(); break;
+        case 32: _t->unreachable_without_cache_shows_the_state_card(); break;
+        case 33: _t->switching_project_in_flight_never_lands_cards_on_the_new_board(); break;
+        case 34: _t->multistep_move_failure_rolls_back_to_the_confirmed_state(); break;
+        case 35: _t->an_edit_is_refused_while_a_move_of_the_same_card_is_pending(); break;
+        case 36: _t->switching_cards_ends_editing_and_says_so(); break;
+        case 37: _t->edited_elsewhere_is_reported_after_a_reconnect_and_after_an_empty_patch(); break;
+        case 38: _t->cached_board_is_read_only_until_the_first_live_fetch_lands(); break;
+        case 39: _t->zz_signed_out_discards_the_cache_and_never_shows_a_form(); break;
+        default: ;
+        }
+    }
+    (void)_a;
+}
+
+const QMetaObject *TstProjectsEngine::metaObject() const
+{
+    return QObject::d_ptr->metaObject ? QObject::d_ptr->dynamicMetaObject() : &staticMetaObject;
+}
+
+void *TstProjectsEngine::qt_metacast(const char *_clname)
+{
+    if (!_clname) return nullptr;
+    if (!strcmp(_clname, qt_staticMetaObjectStaticContent<qt_meta_tag_ZN17TstProjectsEngineE_t>.strings))
+        return static_cast<void*>(this);
+    return QObject::qt_metacast(_clname);
+}
+
+int TstProjectsEngine::qt_metacall(QMetaObject::Call _c, int _id, void **_a)
+{
+    _id = QObject::qt_metacall(_c, _id, _a);
+    if (_id < 0)
+        return _id;
+    if (_c == QMetaObject::InvokeMetaMethod) {
+        if (_id < 40)
+            qt_static_metacall(this, _c, _id, _a);
+        _id -= 40;
+    }
+    if (_c == QMetaObject::RegisterMethodArgumentMetaType) {
+        if (_id < 40)
+            *reinterpret_cast<QMetaType *>(_a[0]) = QMetaType();
+        _id -= 40;
+    }
+    return _id;
+}
+QT_WARNING_POP

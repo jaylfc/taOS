@@ -1,0 +1,7 @@
+<RCC>
+  <qresource prefix="/my.taos.notifications">
+    <file alias="Main.qml">/mnt/fast/wt/lanes/exec-tsk-iya7fw/native/apps/notifications/Main.qml</file>
+    <file alias="NotificationRow.qml">/mnt/fast/wt/lanes/exec-tsk-iya7fw/native/apps/notifications/NotificationRow.qml</file>
+  </qresource>
+</RCC>
+

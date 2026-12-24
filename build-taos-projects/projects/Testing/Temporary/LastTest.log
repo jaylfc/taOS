@@ -1,0 +1,185 @@
+Start testing: Dec 24 07:35 UTC
+----------------------------------------------------------
+Unable to find executable: /mnt/fast/wt/lanes/exec-tsk-iya7fw/build-taos-projects/projects/tst_projects_logic
+1/11 Testing: apps_tst_projects_logic
+1/11 Test: apps_tst_projects_logic
+Command: ""
+Directory: /mnt/fast/wt/lanes/exec-tsk-iya7fw/build-taos-projects/projects
+"apps_tst_projects_logic" start time: 
+Output:
+----------------------------------------------------------
+<end of output>
+Test time =   0.00 sec
+----------------------------------------------------------
+Test Passed.
+"apps_tst_projects_logic" end time: Dec 24 07:35 UTC
+"apps_tst_projects_logic" time elapsed: 00:00:00
+----------------------------------------------------------
+
+2/11 Testing: apps_tst_projects_engine
+2/11 Test: apps_tst_projects_engine
+Command: "/usr/bin/cmake" "-E" "env" "XDG_RUNTIME_DIR=/mnt/fast/wt/lanes/exec-tsk-iya7fw/build-taos-projects/projects/rt_engine" "QT_QPA_PLATFORM=offscreen" "QT_QUICK_BACKEND=software" "/mnt/fast/wt/lanes/exec-tsk-iya7fw/build-taos-projects/projects/tst_projects_engine"
+Directory: /mnt/fast/wt/lanes/exec-tsk-iya7fw/build-taos-projects/projects
+"apps_tst_projects_engine" start time: Dec 24 07:35 UTC
+Output:
+----------------------------------------------------------
+no such file or directory
+<end of output>
+Test time =   0.01 sec
+----------------------------------------------------------
+Test Failed.
+"apps_tst_projects_engine" end time: Dec 24 07:35 UTC
+"apps_tst_projects_engine" time elapsed: 00:00:00
+----------------------------------------------------------
+
+3/11 Testing: apps_tst_projects_ui
+3/11 Test: apps_tst_projects_ui
+Command: "/usr/bin/cmake" "-E" "env" "XDG_RUNTIME_DIR=/mnt/fast/wt/lanes/exec-tsk-iya7fw/build-taos-projects/projects/rt_ui" "QT_QPA_PLATFORM=offscreen" "QT_QUICK_BACKEND=software" "/mnt/fast/wt/lanes/exec-tsk-iya7fw/build-taos-projects/projects/tst_projects_ui"
+Directory: /mnt/fast/wt/lanes/exec-tsk-iya7fw/build-taos-projects/projects
+"apps_tst_projects_ui" start time: Dec 24 07:35 UTC
+Output:
+----------------------------------------------------------
+no such file or directory
+<end of output>
+Test time =   0.01 sec
+----------------------------------------------------------
+Test Failed.
+"apps_tst_projects_ui" end time: Dec 24 07:35 UTC
+"apps_tst_projects_ui" time elapsed: 00:00:00
+----------------------------------------------------------
+
+4/11 Testing: apps_tst_projects_members
+4/11 Test: apps_tst_projects_members
+Command: "/usr/bin/cmake" "-E" "env" "XDG_RUNTIME_DIR=/mnt/fast/wt/lanes/exec-tsk-iya7fw/build-taos-projects/projects/rt_members" "QT_QPA_PLATFORM=offscreen" "QT_QUICK_BACKEND=software" "/mnt/fast/wt/lanes/exec-tsk-iya7fw/build-taos-projects/projects/tst_projects_members"
+Directory: /mnt/fast/wt/lanes/exec-tsk-iya7fw/build-taos-projects/projects
+"apps_tst_projects_members" start time: Dec 24 07:35 UTC
+Output:
+----------------------------------------------------------
+no such file or directory
+<end of output>
+Test time =   0.01 sec
+----------------------------------------------------------
+Test Failed.
+"apps_tst_projects_members" end time: Dec 24 07:35 UTC
+"apps_tst_projects_members" time elapsed: 00:00:00
+----------------------------------------------------------
+
+5/11 Testing: apps_tst_projects_files
+5/11 Test: apps_tst_projects_files
+Command: "/usr/bin/cmake" "-E" "env" "XDG_RUNTIME_DIR=/mnt/fast/wt/lanes/exec-tsk-iya7fw/build-taos-projects/projects/rt_files" "QT_QPA_PLATFORM=offscreen" "QT_QUICK_BACKEND=software" "/mnt/fast/wt/lanes/exec-tsk-iya7fw/build-taos-projects/projects/tst_projects_files"
+Directory: /mnt/fast/wt/lanes/exec-tsk-iya7fw/build-taos-projects/projects
+"apps_tst_projects_files" start time: Dec 24 07:35 UTC
+Output:
+----------------------------------------------------------
+no such file or directory
+<end of output>
+Test time =   0.02 sec
+----------------------------------------------------------
+Test Failed.
+"apps_tst_projects_files" end time: Dec 24 07:35 UTC
+"apps_tst_projects_files" time elapsed: 00:00:00
+----------------------------------------------------------
+
+6/11 Testing: apps_tst_projects_files_docs
+6/11 Test: apps_tst_projects_files_docs
+Command: "/usr/bin/cmake" "-E" "env" "XDG_RUNTIME_DIR=/mnt/fast/wt/lanes/exec-tsk-iya7fw/build-taos-projects/projects/rt_files_docs" "QT_QPA_PLATFORM=offscreen" "QT_QUICK_BACKEND=software" "/mnt/fast/wt/lanes/exec-tsk-iya7fw/build-taos-projects/projects/tst_projects_files_docs"
+Directory: /mnt/fast/wt/lanes/exec-tsk-iya7fw/build-taos-projects/projects
+"apps_tst_projects_files_docs" start time: Dec 24 07:35 UTC
+Output:
+----------------------------------------------------------
+no such file or directory
+<end of output>
+Test time =   0.02 sec
+----------------------------------------------------------
+Test Failed.
+"apps_tst_projects_files_docs" end time: Dec 24 07:35 UTC
+"apps_tst_projects_files_docs" time elapsed: 00:00:00
+----------------------------------------------------------
+
+7/11 Testing: apps_tst_projects_create
+7/11 Test: apps_tst_projects_create
+Command: "/usr/bin/cmake" "-E" "env" "XDG_RUNTIME_DIR=/mnt/fast/wt/lanes/exec-tsk-iya7fw/build-taos-projects/projects/rt_create" "QT_QPA_PLATFORM=offscreen" "QT_QUICK_BACKEND=software" "/mnt/fast/wt/lanes/exec-tsk-iya7fw/build-taos-projects/projects/tst_projects_create"
+Directory: /mnt/fast/wt/lanes/exec-tsk-iya7fw/build-taos-projects/projects
+"apps_tst_projects_create" start time: Dec 24 07:35 UTC
+Output:
+----------------------------------------------------------
+no such file or directory
+<end of output>
+Test time =   0.02 sec
+----------------------------------------------------------
+Test Failed.
+"apps_tst_projects_create" end time: Dec 24 07:35 UTC
+"apps_tst_projects_create" time elapsed: 00:00:00
+----------------------------------------------------------
+
+8/11 Testing: apps_tst_projects_shell
+8/11 Test: apps_tst_projects_shell
+Command: "/usr/bin/cmake" "-E" "env" "XDG_RUNTIME_DIR=/mnt/fast/wt/lanes/exec-tsk-iya7fw/build-taos-projects/projects/rt_shell" "QT_QPA_PLATFORM=offscreen" "QT_QUICK_BACKEND=software" "/mnt/fast/wt/lanes/exec-tsk-iya7fw/build-taos-projects/projects/tst_projects_shell"
+Directory: /mnt/fast/wt/lanes/exec-tsk-iya7fw/build-taos-projects/projects
+"apps_tst_projects_shell" start time: Dec 24 07:35 UTC
+Output:
+----------------------------------------------------------
+no such file or directory
+<end of output>
+Test time =   0.01 sec
+----------------------------------------------------------
+Test Failed.
+"apps_tst_projects_shell" end time: Dec 24 07:35 UTC
+"apps_tst_projects_shell" time elapsed: 00:00:00
+----------------------------------------------------------
+
+9/11 Testing: apps_tst_projects_cards_touch
+9/11 Test: apps_tst_projects_cards_touch
+Command: "/usr/bin/cmake" "-E" "env" "XDG_RUNTIME_DIR=/mnt/fast/wt/lanes/exec-tsk-iya7fw/build-taos-projects/projects/rt_touch_cards" "QT_QPA_PLATFORM=offscreen" "QT_QUICK_BACKEND=software" "/mnt/fast/wt/lanes/exec-tsk-iya7fw/build-taos-projects/projects/tst_projects_touch" "board" "card" "nothingUnderTheCardSheetTakesAPress" "card_edit" "card_typed" "card_links"
+Directory: /mnt/fast/wt/lanes/exec-tsk-iya7fw/build-taos-projects/projects
+"apps_tst_projects_cards_touch" start time: Dec 24 07:35 UTC
+Output:
+----------------------------------------------------------
+no such file or directory
+<end of output>
+Test time =   0.01 sec
+----------------------------------------------------------
+Test Failed.
+"apps_tst_projects_cards_touch" end time: Dec 24 07:35 UTC
+"apps_tst_projects_cards_touch" time elapsed: 00:00:00
+----------------------------------------------------------
+
+10/11 Testing: apps_tst_projects_sheets_touch
+10/11 Test: apps_tst_projects_sheets_touch
+Command: "/usr/bin/cmake" "-E" "env" "XDG_RUNTIME_DIR=/mnt/fast/wt/lanes/exec-tsk-iya7fw/build-taos-projects/projects/rt_touch_sheets" "QT_QPA_PLATFORM=offscreen" "QT_QUICK_BACKEND=software" "/mnt/fast/wt/lanes/exec-tsk-iya7fw/build-taos-projects/projects/tst_projects_touch" "popups" "new_card_reaches_apart" "filter_chips_hold_their_text" "invite" "card_menu" "search" "other_projects" "tabs" "new_card_typed" "signed_out"
+Directory: /mnt/fast/wt/lanes/exec-tsk-iya7fw/build-taos-projects/projects
+"apps_tst_projects_sheets_touch" start time: Dec 24 07:35 UTC
+Output:
+----------------------------------------------------------
+no such file or directory
+<end of output>
+Test time =   0.01 sec
+----------------------------------------------------------
+Test Failed.
+"apps_tst_projects_sheets_touch" end time: Dec 24 07:35 UTC
+"apps_tst_projects_sheets_touch" time elapsed: 00:00:00
+----------------------------------------------------------
+
+11/11 Testing: apps_tst_projects_touch_split
+11/11 Test: apps_tst_projects_touch_split
+Command: "/usr/bin/cmake" "-DPROGRAM=/mnt/fast/wt/lanes/exec-tsk-iya7fw/build-taos-projects/projects/tst_projects_touch" "-DNAMES=board;card;nothingUnderTheCardSheetTakesAPress;card_edit;card_typed;card_links;popups;new_card_reaches_apart;filter_chips_hold_their_text;invite;card_menu;search;other_projects;tabs;new_card_typed;signed_out" "-P" "/mnt/fast/wt/lanes/exec-tsk-iya7fw/native/apps/projects/tests/check_split.cmake"
+Directory: /mnt/fast/wt/lanes/exec-tsk-iya7fw/build-taos-projects/projects
+"apps_tst_projects_touch_split" start time: Dec 24 07:35 UTC
+Output:
+----------------------------------------------------------
+CMake Error at /mnt/fast/wt/lanes/exec-tsk-iya7fw/native/apps/projects/tests/check_split.cmake:7 (message):
+  
+  /mnt/fast/wt/lanes/exec-tsk-iya7fw/build-taos-projects/projects/tst_projects_touch
+  -functions: 1 no such file or directory
+
+
+
+<end of output>
+Test time =   0.03 sec
+----------------------------------------------------------
+Test Failed.
+"apps_tst_projects_touch_split" end time: Dec 24 07:35 UTC
+"apps_tst_projects_touch_split" time elapsed: 00:00:00
+----------------------------------------------------------
+
+End testing: Dec 24 07:35 UTC

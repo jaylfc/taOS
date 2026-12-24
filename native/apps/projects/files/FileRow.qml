@@ -28,15 +28,32 @@ C.ItemDelegate {
                            : qsTr("%1, file, %2, changed %3").arg(name).arg(sizeText).arg(dateText)
     Accessible.selected: selected
     Accessible.onPressAction: clicked()
-    background: Item {
-        Rectangle {
-            anchors { fill: parent; leftMargin: root.edge - Look.space2; rightMargin: root.edge - Look.space2 }
-            radius: Look.radiusControl
-            color: root.selected ? Look.selection : root.down ? Look.pressed : root.hovered ? Look.hover : "transparent"
-            border.width: root.focusShown ? 2 : 0
-            border.color: Look.focusRing
+    HoverHandler { cursorShape: Qt.PointingHandCursor }
+
+    // Long press handler for context menu
+    LongPressHandler {
+        id: longPress
+        onActivated: {
+            if (menu) menu.openAt(root, name)
         }
     }
+
+    // Right-click handler for context menu
+    MouseArea {
+        anchors.fill: parent
+        acceptedButtons: Qt.RightButton
+        onReleased: {
+            if (menu) menu.openAt(root, name)
+        }
+    }
+
+    // Menu key (application key) handler for context menu
+    Keys.onActivated: {
+        if (event.key === Qt.Key_Menu) {
+            if (menu) menu.openAt(root, name)
+        }
+    }
+
     contentItem: RowLayout {
         spacing: Look.space3
         Glyph { name: root.glyph; size: 20; stroke: 1.6; color: root.isDir ? Look.accent : Look.textSecondary }
@@ -48,5 +65,4 @@ C.ItemDelegate {
                    horizontalAlignment: Text.AlignRight; color: Look.textSecondary; font.pixelSize: Look.small
                    elide: Text.ElideRight }
     }
-    HoverHandler { cursorShape: Qt.PointingHandCursor }
 }

@@ -1,0 +1,168 @@
+/****************************************************************************
+** Meta object code from reading C++ file 'tst_projects_logic.cpp'
+**
+** Created by: The Qt Meta Object Compiler version 69 (Qt 6.12.0)
+**
+** WARNING! All changes made in this file will be lost!
+*****************************************************************************/
+
+#include <QtCore/qmetatype.h>
+
+#include <QtCore/qtmochelpers.h>
+
+#include <memory>
+
+
+#include <QtCore/qxptype_traits.h>
+#if !defined(Q_MOC_OUTPUT_REVISION)
+#error "The header file 'tst_projects_logic.cpp' doesn't include <QObject>."
+#elif Q_MOC_OUTPUT_REVISION != 69
+#error "This file was generated using the moc from 6.12.0. It"
+#error "cannot be used with the include files from this version of Qt."
+#error "(The moc has changed too much.)"
+#endif
+
+#ifndef Q_CONSTINIT
+#define Q_CONSTINIT
+#endif
+
+QT_WARNING_PUSH
+QT_WARNING_DISABLE_DEPRECATED
+QT_WARNING_DISABLE_GCC("-Wuseless-cast")
+namespace {
+struct qt_meta_tag_ZN16TstProjectsLogicE_t {};
+} // unnamed namespace
+
+template <> constexpr inline auto TstProjectsLogic::qt_create_metaobjectdata<qt_meta_tag_ZN16TstProjectsLogicE_t>()
+{
+    namespace QMC = QtMocConstants;
+    QtMocHelpers::StringRefStorage qt_stringData {
+        "TstProjectsLogic",
+        "status_to_column",
+        "",
+        "order_in_columns",
+        "card_json_roundtrip_and_times",
+        "filters_and_search",
+        "grouping_into_lanes",
+        "moveTable_reopenAllowed",
+        "moveTable_everyPair",
+        "moveOptions_list_matches_table",
+        "optimistic_state",
+        "eventApply_taskClaimedMovesCard",
+        "eventApply_everyKind",
+        "eventApply_createdAndDetail",
+        "eventApply_unknownKindRefetches",
+        "eventApply_leavesPendingCardsAlone",
+        "refusals_in_plain_words",
+        "age_text"
+    };
+
+    QtMocHelpers::UintData qt_methods {
+        // Slot 'status_to_column'
+        QtMocHelpers::SlotData<void()>(1, 2, QMC::AccessPrivate, QMetaType::Void),
+        // Slot 'order_in_columns'
+        QtMocHelpers::SlotData<void()>(3, 2, QMC::AccessPrivate, QMetaType::Void),
+        // Slot 'card_json_roundtrip_and_times'
+        QtMocHelpers::SlotData<void()>(4, 2, QMC::AccessPrivate, QMetaType::Void),
+        // Slot 'filters_and_search'
+        QtMocHelpers::SlotData<void()>(5, 2, QMC::AccessPrivate, QMetaType::Void),
+        // Slot 'grouping_into_lanes'
+        QtMocHelpers::SlotData<void()>(6, 2, QMC::AccessPrivate, QMetaType::Void),
+        // Slot 'moveTable_reopenAllowed'
+        QtMocHelpers::SlotData<void()>(7, 2, QMC::AccessPrivate, QMetaType::Void),
+        // Slot 'moveTable_everyPair'
+        QtMocHelpers::SlotData<void()>(8, 2, QMC::AccessPrivate, QMetaType::Void),
+        // Slot 'moveOptions_list_matches_table'
+        QtMocHelpers::SlotData<void()>(9, 2, QMC::AccessPrivate, QMetaType::Void),
+        // Slot 'optimistic_state'
+        QtMocHelpers::SlotData<void()>(10, 2, QMC::AccessPrivate, QMetaType::Void),
+        // Slot 'eventApply_taskClaimedMovesCard'
+        QtMocHelpers::SlotData<void()>(11, 2, QMC::AccessPrivate, QMetaType::Void),
+        // Slot 'eventApply_everyKind'
+        QtMocHelpers::SlotData<void()>(12, 2, QMC::AccessPrivate, QMetaType::Void),
+        // Slot 'eventApply_createdAndDetail'
+        QtMocHelpers::SlotData<void()>(13, 2, QMC::AccessPrivate, QMetaType::Void),
+        // Slot 'eventApply_unknownKindRefetches'
+        QtMocHelpers::SlotData<void()>(14, 2, QMC::AccessPrivate, QMetaType::Void),
+        // Slot 'eventApply_leavesPendingCardsAlone'
+        QtMocHelpers::SlotData<void()>(15, 2, QMC::AccessPrivate, QMetaType::Void),
+        // Slot 'refusals_in_plain_words'
+        QtMocHelpers::SlotData<void()>(16, 2, QMC::AccessPrivate, QMetaType::Void),
+        // Slot 'age_text'
+        QtMocHelpers::SlotData<void()>(17, 2, QMC::AccessPrivate, QMetaType::Void),
+    };
+    QtMocHelpers::UintData qt_properties {
+    };
+    QtMocHelpers::UintData qt_enums {
+    };
+    return QtMocHelpers::metaObjectData<TstProjectsLogic, qt_meta_tag_ZN16TstProjectsLogicE_t>(QMC::MetaObjectFlag{}, qt_stringData,
+            qt_methods, qt_properties, qt_enums);
+}
+Q_CONSTINIT const QMetaObject TstProjectsLogic::staticMetaObject = { {
+    QMetaObject::SuperData::link<QObject::staticMetaObject>(),
+    qt_staticMetaObjectStaticContent<qt_meta_tag_ZN16TstProjectsLogicE_t>.stringdata,
+    qt_staticMetaObjectStaticContent<qt_meta_tag_ZN16TstProjectsLogicE_t>.data,
+    qt_static_metacall,
+    nullptr,
+    qt_staticMetaObjectRelocatingContent<qt_meta_tag_ZN16TstProjectsLogicE_t>.metaTypes,
+    nullptr
+} };
+
+void TstProjectsLogic::qt_static_metacall(QObject *_o, QMetaObject::Call _c, int _id, void **_a)
+{
+    auto *_t = static_cast<TstProjectsLogic *>(_o);
+    if (_c == QMetaObject::InvokeMetaMethod) {
+        switch (_id) {
+        case 0: _t->status_to_column(); break;
+        case 1: _t->order_in_columns(); break;
+        case 2: _t->card_json_roundtrip_and_times(); break;
+        case 3: _t->filters_and_search(); break;
+        case 4: _t->grouping_into_lanes(); break;
+        case 5: _t->moveTable_reopenAllowed(); break;
+        case 6: _t->moveTable_everyPair(); break;
+        case 7: _t->moveOptions_list_matches_table(); break;
+        case 8: _t->optimistic_state(); break;
+        case 9: _t->eventApply_taskClaimedMovesCard(); break;
+        case 10: _t->eventApply_everyKind(); break;
+        case 11: _t->eventApply_createdAndDetail(); break;
+        case 12: _t->eventApply_unknownKindRefetches(); break;
+        case 13: _t->eventApply_leavesPendingCardsAlone(); break;
+        case 14: _t->refusals_in_plain_words(); break;
+        case 15: _t->age_text(); break;
+        default: ;
+        }
+    }
+    (void)_a;
+}
+
+const QMetaObject *TstProjectsLogic::metaObject() const
+{
+    return QObject::d_ptr->metaObject ? QObject::d_ptr->dynamicMetaObject() : &staticMetaObject;
+}
+
+void *TstProjectsLogic::qt_metacast(const char *_clname)
+{
+    if (!_clname) return nullptr;
+    if (!strcmp(_clname, qt_staticMetaObjectStaticContent<qt_meta_tag_ZN16TstProjectsLogicE_t>.strings))
+        return static_cast<void*>(this);
+    return QObject::qt_metacast(_clname);
+}
+
+int TstProjectsLogic::qt_metacall(QMetaObject::Call _c, int _id, void **_a)
+{
+    _id = QObject::qt_metacall(_c, _id, _a);
+    if (_id < 0)
+        return _id;
+    if (_c == QMetaObject::InvokeMetaMethod) {
+        if (_id < 16)
+            qt_static_metacall(this, _c, _id, _a);
+        _id -= 16;
+    }
+    if (_c == QMetaObject::RegisterMethodArgumentMetaType) {
+        if (_id < 16)
+            *reinterpret_cast<QMetaType *>(_a[0]) = QMetaType();
+        _id -= 16;
+    }
+    return _id;
+}
+QT_WARNING_POP

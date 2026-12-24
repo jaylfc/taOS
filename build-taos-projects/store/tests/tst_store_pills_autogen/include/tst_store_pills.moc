@@ -1,0 +1,168 @@
+/****************************************************************************
+** Meta object code from reading C++ file 'tst_store_pills.cpp'
+**
+** Created by: The Qt Meta Object Compiler version 69 (Qt 6.12.0)
+**
+** WARNING! All changes made in this file will be lost!
+*****************************************************************************/
+
+#include <QtCore/qmetatype.h>
+
+#include <QtCore/qtmochelpers.h>
+
+#include <memory>
+
+
+#include <QtCore/qxptype_traits.h>
+#if !defined(Q_MOC_OUTPUT_REVISION)
+#error "The header file 'tst_store_pills.cpp' doesn't include <QObject>."
+#elif Q_MOC_OUTPUT_REVISION != 69
+#error "This file was generated using the moc from 6.12.0. It"
+#error "cannot be used with the include files from this version of Qt."
+#error "(The moc has changed too much.)"
+#endif
+
+#ifndef Q_CONSTINIT
+#define Q_CONSTINIT
+#endif
+
+QT_WARNING_PUSH
+QT_WARNING_DISABLE_DEPRECATED
+QT_WARNING_DISABLE_GCC("-Wuseless-cast")
+namespace {
+struct qt_meta_tag_ZN13TstStorePillsE_t {};
+} // unnamed namespace
+
+template <> constexpr inline auto TstStorePills::qt_create_metaobjectdata<qt_meta_tag_ZN13TstStorePillsE_t>()
+{
+    namespace QMC = QtMocConstants;
+    QtMocHelpers::StringRefStorage qt_stringData {
+        "TstStorePills",
+        "initTestCase",
+        "",
+        "cleanupTestCase",
+        "pills_scroll_under_a_finger",
+        "selected_pill_is_in_view_data",
+        "selected_pill_is_in_view",
+        "selected_pill_stays_in_view_in_a_narrower_window",
+        "refresh_leaves_a_swiped_row_alone_data",
+        "refresh_leaves_a_swiped_row_alone",
+        "a_row_swiped_to_its_end_stays_inside_a_shorter_one",
+        "refresh_during_a_drag_data",
+        "refresh_during_a_drag",
+        "refresh_during_a_flick_data",
+        "refresh_during_a_flick",
+        "cut_pill_looks_cut_data",
+        "cut_pill_looks_cut",
+        "narrow_desktop_pills_are_as_before"
+    };
+
+    QtMocHelpers::UintData qt_methods {
+        // Slot 'initTestCase'
+        QtMocHelpers::SlotData<void()>(1, 2, QMC::AccessPrivate, QMetaType::Void),
+        // Slot 'cleanupTestCase'
+        QtMocHelpers::SlotData<void()>(3, 2, QMC::AccessPrivate, QMetaType::Void),
+        // Slot 'pills_scroll_under_a_finger'
+        QtMocHelpers::SlotData<void()>(4, 2, QMC::AccessPrivate, QMetaType::Void),
+        // Slot 'selected_pill_is_in_view_data'
+        QtMocHelpers::SlotData<void()>(5, 2, QMC::AccessPrivate, QMetaType::Void),
+        // Slot 'selected_pill_is_in_view'
+        QtMocHelpers::SlotData<void()>(6, 2, QMC::AccessPrivate, QMetaType::Void),
+        // Slot 'selected_pill_stays_in_view_in_a_narrower_window'
+        QtMocHelpers::SlotData<void()>(7, 2, QMC::AccessPrivate, QMetaType::Void),
+        // Slot 'refresh_leaves_a_swiped_row_alone_data'
+        QtMocHelpers::SlotData<void()>(8, 2, QMC::AccessPrivate, QMetaType::Void),
+        // Slot 'refresh_leaves_a_swiped_row_alone'
+        QtMocHelpers::SlotData<void()>(9, 2, QMC::AccessPrivate, QMetaType::Void),
+        // Slot 'a_row_swiped_to_its_end_stays_inside_a_shorter_one'
+        QtMocHelpers::SlotData<void()>(10, 2, QMC::AccessPrivate, QMetaType::Void),
+        // Slot 'refresh_during_a_drag_data'
+        QtMocHelpers::SlotData<void()>(11, 2, QMC::AccessPrivate, QMetaType::Void),
+        // Slot 'refresh_during_a_drag'
+        QtMocHelpers::SlotData<void()>(12, 2, QMC::AccessPrivate, QMetaType::Void),
+        // Slot 'refresh_during_a_flick_data'
+        QtMocHelpers::SlotData<void()>(13, 2, QMC::AccessPrivate, QMetaType::Void),
+        // Slot 'refresh_during_a_flick'
+        QtMocHelpers::SlotData<void()>(14, 2, QMC::AccessPrivate, QMetaType::Void),
+        // Slot 'cut_pill_looks_cut_data'
+        QtMocHelpers::SlotData<void()>(15, 2, QMC::AccessPrivate, QMetaType::Void),
+        // Slot 'cut_pill_looks_cut'
+        QtMocHelpers::SlotData<void()>(16, 2, QMC::AccessPrivate, QMetaType::Void),
+        // Slot 'narrow_desktop_pills_are_as_before'
+        QtMocHelpers::SlotData<void()>(17, 2, QMC::AccessPrivate, QMetaType::Void),
+    };
+    QtMocHelpers::UintData qt_properties {
+    };
+    QtMocHelpers::UintData qt_enums {
+    };
+    return QtMocHelpers::metaObjectData<TstStorePills, qt_meta_tag_ZN13TstStorePillsE_t>(QMC::MetaObjectFlag{}, qt_stringData,
+            qt_methods, qt_properties, qt_enums);
+}
+Q_CONSTINIT const QMetaObject TstStorePills::staticMetaObject = { {
+    QMetaObject::SuperData::link<QObject::staticMetaObject>(),
+    qt_staticMetaObjectStaticContent<qt_meta_tag_ZN13TstStorePillsE_t>.stringdata,
+    qt_staticMetaObjectStaticContent<qt_meta_tag_ZN13TstStorePillsE_t>.data,
+    qt_static_metacall,
+    nullptr,
+    qt_staticMetaObjectRelocatingContent<qt_meta_tag_ZN13TstStorePillsE_t>.metaTypes,
+    nullptr
+} };
+
+void TstStorePills::qt_static_metacall(QObject *_o, QMetaObject::Call _c, int _id, void **_a)
+{
+    auto *_t = static_cast<TstStorePills *>(_o);
+    if (_c == QMetaObject::InvokeMetaMethod) {
+        switch (_id) {
+        case 0: _t->initTestCase(); break;
+        case 1: _t->cleanupTestCase(); break;
+        case 2: _t->pills_scroll_under_a_finger(); break;
+        case 3: _t->selected_pill_is_in_view_data(); break;
+        case 4: _t->selected_pill_is_in_view(); break;
+        case 5: _t->selected_pill_stays_in_view_in_a_narrower_window(); break;
+        case 6: _t->refresh_leaves_a_swiped_row_alone_data(); break;
+        case 7: _t->refresh_leaves_a_swiped_row_alone(); break;
+        case 8: _t->a_row_swiped_to_its_end_stays_inside_a_shorter_one(); break;
+        case 9: _t->refresh_during_a_drag_data(); break;
+        case 10: _t->refresh_during_a_drag(); break;
+        case 11: _t->refresh_during_a_flick_data(); break;
+        case 12: _t->refresh_during_a_flick(); break;
+        case 13: _t->cut_pill_looks_cut_data(); break;
+        case 14: _t->cut_pill_looks_cut(); break;
+        case 15: _t->narrow_desktop_pills_are_as_before(); break;
+        default: ;
+        }
+    }
+    (void)_a;
+}
+
+const QMetaObject *TstStorePills::metaObject() const
+{
+    return QObject::d_ptr->metaObject ? QObject::d_ptr->dynamicMetaObject() : &staticMetaObject;
+}
+
+void *TstStorePills::qt_metacast(const char *_clname)
+{
+    if (!_clname) return nullptr;
+    if (!strcmp(_clname, qt_staticMetaObjectStaticContent<qt_meta_tag_ZN13TstStorePillsE_t>.strings))
+        return static_cast<void*>(this);
+    return QObject::qt_metacast(_clname);
+}
+
+int TstStorePills::qt_metacall(QMetaObject::Call _c, int _id, void **_a)
+{
+    _id = QObject::qt_metacall(_c, _id, _a);
+    if (_id < 0)
+        return _id;
+    if (_c == QMetaObject::InvokeMetaMethod) {
+        if (_id < 16)
+            qt_static_metacall(this, _c, _id, _a);
+        _id -= 16;
+    }
+    if (_c == QMetaObject::RegisterMethodArgumentMetaType) {
+        if (_id < 16)
+            *reinterpret_cast<QMetaType *>(_a[0]) = QMetaType();
+        _id -= 16;
+    }
+    return _id;
+}
+QT_WARNING_POP

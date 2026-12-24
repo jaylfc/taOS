@@ -1,0 +1,15 @@
+[Desktop Entry]
+Type=Application
+Version=1.5
+Name=Store
+Comment=Apps, web apps, models and themes for this device
+Exec=taos-store %U
+Icon=my.taos.store
+Terminal=false
+Categories=System;Utility;
+# The window's Wayland app_id (QGuiApplication::setDesktopFileName) and this
+# StartupWMClass are the same string as the file name without ".desktop".
+StartupWMClass=my.taos.store
+StartupNotify=true
+SingleMainWindow=true
+X-taOS-AppId=my.taos.store

@@ -1,0 +1,127 @@
+{
+	"BUILD_DIR" : "/mnt/fast/wt/lanes/exec-tsk-iya7fw/build-taos-projects/taosqt-foundation/taos_common/menu/tst_dbusmenuclient_autogen",
+	"CMAKE_BINARY_DIR" : "/mnt/fast/wt/lanes/exec-tsk-iya7fw/build-taos-projects",
+	"CMAKE_CURRENT_BINARY_DIR" : "/mnt/fast/wt/lanes/exec-tsk-iya7fw/build-taos-projects/taosqt-foundation/taos_common/menu",
+	"CMAKE_CURRENT_SOURCE_DIR" : "/mnt/fast/wt/lanes/exec-tsk-iya7fw/native/shell/common/menu",
+	"CMAKE_EXECUTABLE" : "/usr/bin/cmake",
+	"CMAKE_LIST_FILES" : 
+	[
+		"/mnt/fast/wt/lanes/exec-tsk-iya7fw/native/shell/common/menu/CMakeLists.txt"
+	],
+	"CMAKE_SOURCE_DIR" : "/mnt/fast/wt/lanes/exec-tsk-iya7fw/native/apps",
+	"CROSS_CONFIG" : false,
+	"DEP_FILE" : "/mnt/fast/wt/lanes/exec-tsk-iya7fw/build-taos-projects/taosqt-foundation/taos_common/menu/tst_dbusmenuclient_autogen/deps",
+	"DEP_FILE_RULE_NAME" : "tst_dbusmenuclient_autogen/timestamp",
+	"HEADERS" : 
+	[
+		[
+			"/mnt/fast/wt/lanes/exec-tsk-iya7fw/native/shell/bar/src/dbusutil.h",
+			"Mu",
+			"MEATNE4COP/moc_dbusutil.cpp",
+			null
+		],
+		[
+			"/mnt/fast/wt/lanes/exec-tsk-iya7fw/native/shell/common/menu/tests/fakedbusmenu.h",
+			"Mu",
+			"KRHXW7JQHD/moc_fakedbusmenu.cpp",
+			null
+		]
+	],
+	"HEADER_EXTENSIONS" : [ "h", "hh", "h++", "hm", "hpp", "hxx", "in", "txx" ],
+	"INCLUDE_DIR" : "/mnt/fast/wt/lanes/exec-tsk-iya7fw/build-taos-projects/taosqt-foundation/taos_common/menu/tst_dbusmenuclient_autogen/include",
+	"MOC_COMPILATION_FILE" : "/mnt/fast/wt/lanes/exec-tsk-iya7fw/build-taos-projects/taosqt-foundation/taos_common/menu/tst_dbusmenuclient_autogen/mocs_compilation.cpp",
+	"MOC_DEFINITIONS" : 
+	[
+		"QT_CORE_LIB",
+		"QT_DBUS_LIB",
+		"QT_GUI_LIB",
+		"QT_NO_DEBUG",
+		"QT_TESTCASE_BUILDDIR=\"/mnt/fast/wt/lanes/exec-tsk-iya7fw/build-taos-projects/taosqt-foundation/taos_common/menu\"",
+		"QT_TESTCASE_SOURCEDIR=\"/mnt/fast/wt/lanes/exec-tsk-iya7fw/native/shell/common/menu\"",
+		"QT_TESTLIB_LIB",
+		"TAOS_DBUS_DAEMON=\"/usr/bin/dbus-daemon\""
+	],
+	"MOC_DEPEND_FILTERS" : 
+	[
+		[
+			"Q_PLUGIN_METADATA",
+			"[\n][ \t]*Q_PLUGIN_METADATA[ \t]*\\([^\\)]*FILE[ \t]*\"([^\"]+)\""
+		]
+	],
+	"MOC_INCLUDES" : 
+	[
+		"/mnt/fast/wt/lanes/exec-tsk-iya7fw/native/shell/common/menu/tests",
+		"/mnt/fast/wt/lanes/exec-tsk-iya7fw/native/shell/bar/tests",
+		"/mnt/fast/wt/lanes/exec-tsk-iya7fw/native/shell/bar/src",
+		"/mnt/fast/wt/lanes/exec-tsk-iya7fw/native/shell/common/menu",
+		"/mnt/fast/wt/lanes/exec-tsk-iya7fw/native/shell/common",
+		"/mnt/fast/wt/lanes/exec-tsk-iya7fw/native/shell/common/cli",
+		"/home/jay/qt612.hdd-20261222/6.12.0/gcc_64/include/QtCore",
+		"/home/jay/qt612.hdd-20261222/6.12.0/gcc_64/include",
+		"/home/jay/qt612.hdd-20261222/6.12.0/gcc_64/mkspecs/linux-g++",
+		"/home/jay/qt612.hdd-20261222/6.12.0/gcc_64/include/QtGui",
+		"/home/jay/qt612.hdd-20261222/6.12.0/gcc_64/include/QtDBus",
+		"/home/jay/qt612.hdd-20261222/6.12.0/gcc_64/include/QtTest",
+		"/usr/include",
+		"/usr/include/c++/14",
+		"/usr/include/x86_64-linux-gnu/c++/14",
+		"/usr/include/c++/14/backward",
+		"/usr/lib/gcc/x86_64-linux-gnu/14/include",
+		"/usr/local/include",
+		"/usr/include/x86_64-linux-gnu"
+	],
+	"MOC_MACRO_NAMES" : 
+	[
+		"Q_OBJECT",
+		"Q_GADGET",
+		"Q_NAMESPACE",
+		"Q_NAMESPACE_EXPORT",
+		"Q_GADGET_EXPORT",
+		"Q_ENUM_NS"
+	],
+	"MOC_OPTIONS" : [],
+	"MOC_PATH_PREFIX" : false,
+	"MOC_PREDEFS_CMD" : 
+	[
+		"/usr/bin/c++",
+		"-std=gnu++17",
+		"-dM",
+		"-E",
+		"-c",
+		"/usr/share/cmake-3.31/Modules/CMakeCXXCompilerABI.cpp"
+	],
+	"MOC_PREDEFS_FILE" : "/mnt/fast/wt/lanes/exec-tsk-iya7fw/build-taos-projects/taosqt-foundation/taos_common/menu/tst_dbusmenuclient_autogen/moc_predefs.h",
+	"MOC_RELAXED_MODE" : false,
+	"MOC_SKIP" : 
+	[
+		"/mnt/fast/wt/lanes/exec-tsk-iya7fw/build-taos-projects/taosqt-foundation/taos_common/menu/taos_menu_core_autogen/mocs_compilation.cpp"
+	],
+	"MULTI_CONFIG" : false,
+	"PARALLEL" : 4,
+	"PARSE_CACHE_FILE" : "/mnt/fast/wt/lanes/exec-tsk-iya7fw/build-taos-projects/taosqt-foundation/taos_common/menu/CMakeFiles/tst_dbusmenuclient_autogen.dir/ParseCache.txt",
+	"QT_MOC_EXECUTABLE" : "/home/jay/qt612.hdd-20261222/6.12.0/gcc_64/libexec/moc",
+	"QT_UIC_EXECUTABLE" : "",
+	"QT_VERSION_MAJOR" : 6,
+	"QT_VERSION_MINOR" : 12,
+	"SETTINGS_FILE" : "/mnt/fast/wt/lanes/exec-tsk-iya7fw/build-taos-projects/taosqt-foundation/taos_common/menu/CMakeFiles/tst_dbusmenuclient_autogen.dir/AutogenUsed.txt",
+	"SOURCES" : 
+	[
+		[
+			"/mnt/fast/wt/lanes/exec-tsk-iya7fw/native/shell/bar/src/dbusutil.cpp",
+			"Mu",
+			null
+		],
+		[
+			"/mnt/fast/wt/lanes/exec-tsk-iya7fw/native/shell/common/menu/tests/fakedbusmenu.cpp",
+			"Mu",
+			null
+		],
+		[
+			"/mnt/fast/wt/lanes/exec-tsk-iya7fw/native/shell/common/menu/tests/tst_dbusmenuclient.cpp",
+			"Mu",
+			null
+		]
+	],
+	"USE_BETTER_GRAPH" : true,
+	"VERBOSITY" : 0
+}

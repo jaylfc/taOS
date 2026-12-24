@@ -1,0 +1,9 @@
+<RCC>
+  <qresource prefix="/taos">
+    <file alias="themes/graphite-ice/theme.json">/mnt/fast/wt/lanes/exec-tsk-iya7fw/native/shell/common/resources/themes/graphite-ice/theme.json</file>
+    <file alias="themes/graphite-mono/theme.json">/mnt/fast/wt/lanes/exec-tsk-iya7fw/native/shell/common/resources/themes/graphite-mono/theme.json</file>
+    <file alias="themes/graphite-warm/theme.json">/mnt/fast/wt/lanes/exec-tsk-iya7fw/native/shell/common/resources/themes/graphite-warm/theme.json</file>
+    <file alias="themes/graphite/theme.json">/mnt/fast/wt/lanes/exec-tsk-iya7fw/native/shell/common/resources/themes/graphite/theme.json</file>
+  </qresource>
+</RCC>
+

@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 #include "filesengine.h"
+#include "fileactions.h"
 
 #include <QCollator>
 #include <QCoreApplication>
@@ -64,6 +65,7 @@ FilesEngine::FilesEngine(QObject *parent)
 void FilesEngine::registerTypes()
 {
     qmlRegisterType<FilesEngine>("Taos.Projects", 1, 0, "FilesEngine");
+    qmlRegisterType<FileActions>("Taos.Projects", 1, 0, "FileActions");
 }
 
 Taos::Client *FilesEngine::client() const { return m_client ? m_client.data() : Taos::defaultClient(); }

@@ -1,0 +1,58 @@
+Start testing: Dec 24 07:49 UTC
+----------------------------------------------------------
+38/74 Testing: apps_tst_projects_files
+38/74 Test: apps_tst_projects_files
+Command: "/usr/bin/cmake" "-E" "env" "XDG_RUNTIME_DIR=/mnt/fast/wt/lanes/exec-tsk-iya7fw/build-taos-projects/projects/rt_files" "QT_QPA_PLATFORM=offscreen" "QT_QUICK_BACKEND=software" "/mnt/fast/wt/lanes/exec-tsk-iya7fw/build-taos-projects/projects/tst_projects_files"
+Directory: /mnt/fast/wt/lanes/exec-tsk-iya7fw/build-taos-projects/projects
+"apps_tst_projects_files" start time: Dec 24 07:49 UTC
+Output:
+----------------------------------------------------------
+********* Start testing of TstProjectsFiles *********
+Config: Using QtTest library 6.12.0, Qt 6.12.0 (x86_64-little_endian-lp64 shared (dynamic) release build; by GCC 11.5.0 20240719 (Red Hat 11.5.0-5)), debian 13
+PASS   : TstProjectsFiles::initTestCase()
+QWARN  : TstProjectsFiles::lists_folders_first_and_sorts() qrc:/my.taos.projects/files/FilesTab.qml:89:9: Type FileList unavailable
+QWARN  : TstProjectsFiles::lists_folders_first_and_sorts() qrc:/my.taos.projects/files/FileList.qml:61:23: Type FileRow unavailable
+QWARN  : TstProjectsFiles::lists_folders_first_and_sorts() qrc:/my.taos.projects/files/FileRow.qml:34:5: LongPressHandler is not a type
+FAIL!  : TstProjectsFiles::lists_folders_first_and_sorts() 'w' returned FALSE. ()
+   Loc: [/mnt/fast/wt/lanes/exec-tsk-iya7fw/native/apps/projects/files/tests/tst_projects_files.cpp(108)]
+QWARN  : TstProjectsFiles::breadcrumb_and_enter_and_backspace_navigate() qrc:/my.taos.projects/files/FilesTab.qml:89:9: Type FileList unavailable
+QWARN  : TstProjectsFiles::breadcrumb_and_enter_and_backspace_navigate() qrc:/my.taos.projects/files/FileList.qml:61:23: Type FileRow unavailable
+QWARN  : TstProjectsFiles::breadcrumb_and_enter_and_backspace_navigate() qrc:/my.taos.projects/files/FileRow.qml:34:5: LongPressHandler is not a type
+FAIL!  : TstProjectsFiles::breadcrumb_and_enter_and_backspace_navigate() 'w' returned FALSE. ()
+   Loc: [/mnt/fast/wt/lanes/exec-tsk-iya7fw/native/apps/projects/files/tests/tst_projects_files.cpp(133)]
+QWARN  : TstProjectsFiles::a_live_listing_replaces_rows_and_keeps_selection() qrc:/my.taos.projects/files/FilesTab.qml:89:9: Type FileList unavailable
+QWARN  : TstProjectsFiles::a_live_listing_replaces_rows_and_keeps_selection() qrc:/my.taos.projects/files/FileList.qml:61:23: Type FileRow unavailable
+QWARN  : TstProjectsFiles::a_live_listing_replaces_rows_and_keeps_selection() qrc:/my.taos.projects/files/FileRow.qml:34:5: LongPressHandler is not a type
+FAIL!  : TstProjectsFiles::a_live_listing_replaces_rows_and_keeps_selection() 'w' returned FALSE. ()
+   Loc: [/mnt/fast/wt/lanes/exec-tsk-iya7fw/native/apps/projects/files/tests/tst_projects_files.cpp(167)]
+QWARN  : TstProjectsFiles::a_vanished_folder_goes_up_and_says_so() qrc:/my.taos.projects/files/FilesTab.qml:89:9: Type FileList unavailable
+QWARN  : TstProjectsFiles::a_vanished_folder_goes_up_and_says_so() qrc:/my.taos.projects/files/FileList.qml:61:23: Type FileRow unavailable
+QWARN  : TstProjectsFiles::a_vanished_folder_goes_up_and_says_so() qrc:/my.taos.projects/files/FileRow.qml:34:5: LongPressHandler is not a type
+FAIL!  : TstProjectsFiles::a_vanished_folder_goes_up_and_says_so() 'w' returned FALSE. ()
+   Loc: [/mnt/fast/wt/lanes/exec-tsk-iya7fw/native/apps/projects/files/tests/tst_projects_files.cpp(195)]
+QWARN  : TstProjectsFiles::a_late_listing_is_dropped() qrc:/my.taos.projects/files/FilesTab.qml:89:9: Type FileList unavailable
+QWARN  : TstProjectsFiles::a_late_listing_is_dropped() qrc:/my.taos.projects/files/FileList.qml:61:23: Type FileRow unavailable
+QWARN  : TstProjectsFiles::a_late_listing_is_dropped() qrc:/my.taos.projects/files/FileRow.qml:34:5: LongPressHandler is not a type
+FAIL!  : TstProjectsFiles::a_late_listing_is_dropped() 'w' returned FALSE. ()
+   Loc: [/mnt/fast/wt/lanes/exec-tsk-iya7fw/native/apps/projects/files/tests/tst_projects_files.cpp(213)]
+QWARN  : TstProjectsFiles::no_stream_while_not_active() qrc:/my.taos.projects/files/FilesTab.qml:89:9: Type FileList unavailable
+QWARN  : TstProjectsFiles::no_stream_while_not_active() qrc:/my.taos.projects/files/FileList.qml:61:23: Type FileRow unavailable
+QWARN  : TstProjectsFiles::no_stream_while_not_active() qrc:/my.taos.projects/files/FileRow.qml:34:5: LongPressHandler is not a type
+FAIL!  : TstProjectsFiles::no_stream_while_not_active() 'waitFor([&] { return watchOpen() == 1; })' returned FALSE. ()
+   Loc: [/mnt/fast/wt/lanes/exec-tsk-iya7fw/native/apps/projects/files/tests/tst_projects_files.cpp(247)]
+QWARN  : TstProjectsFiles::routes_use_the_slug() qrc:/my.taos.projects/files/FilesTab.qml:89:9: Type FileList unavailable
+QWARN  : TstProjectsFiles::routes_use_the_slug() qrc:/my.taos.projects/files/FileList.qml:61:23: Type FileRow unavailable
+QWARN  : TstProjectsFiles::routes_use_the_slug() qrc:/my.taos.projects/files/FileRow.qml:34:5: LongPressHandler is not a type
+FAIL!  : TstProjectsFiles::routes_use_the_slug() 'w' returned FALSE. ()
+   Loc: [/mnt/fast/wt/lanes/exec-tsk-iya7fw/native/apps/projects/files/tests/tst_projects_files.cpp(266)]
+PASS   : TstProjectsFiles::cleanupTestCase()
+Totals: 2 passed, 7 failed, 0 skipped, 0 blacklisted, 60747ms
+********* Finished testing of TstProjectsFiles *********
+<end of output>
+Test time =  60.79 sec
+----------------------------------------------------------
+Test Failed.
+"apps_tst_projects_files" end time: Dec 24 07:50 UTC
+"apps_tst_projects_files" time elapsed: 00:01:00
+----------------------------------------------------------
+

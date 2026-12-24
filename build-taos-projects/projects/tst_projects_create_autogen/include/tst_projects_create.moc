@@ -1,0 +1,184 @@
+/****************************************************************************
+** Meta object code from reading C++ file 'tst_projects_create.cpp'
+**
+** Created by: The Qt Meta Object Compiler version 69 (Qt 6.12.0)
+**
+** WARNING! All changes made in this file will be lost!
+*****************************************************************************/
+
+#include <QtCore/qmetatype.h>
+
+#include <QtCore/qtmochelpers.h>
+
+#include <memory>
+
+
+#include <QtCore/qxptype_traits.h>
+#if !defined(Q_MOC_OUTPUT_REVISION)
+#error "The header file 'tst_projects_create.cpp' doesn't include <QObject>."
+#elif Q_MOC_OUTPUT_REVISION != 69
+#error "This file was generated using the moc from 6.12.0. It"
+#error "cannot be used with the include files from this version of Qt."
+#error "(The moc has changed too much.)"
+#endif
+
+#ifndef Q_CONSTINIT
+#define Q_CONSTINIT
+#endif
+
+QT_WARNING_PUSH
+QT_WARNING_DISABLE_DEPRECATED
+QT_WARNING_DISABLE_GCC("-Wuseless-cast")
+namespace {
+struct qt_meta_tag_ZN17TstProjectsCreateE_t {};
+} // unnamed namespace
+
+template <> constexpr inline auto TstProjectsCreate::qt_create_metaobjectdata<qt_meta_tag_ZN17TstProjectsCreateE_t>()
+{
+    namespace QMC = QtMocConstants;
+    QtMocHelpers::StringRefStorage qt_stringData {
+        "TstProjectsCreate",
+        "initTestCase",
+        "",
+        "cleanupTestCase",
+        "init",
+        "creates_and_selects_the_project_data",
+        "creates_and_selects_the_project",
+        "the_new_project_comes_to_the_front",
+        "the_short_name_follows_the_name_until_edited",
+        "a_bad_short_name_is_explained_without_a_request",
+        "a_taken_name_offers_suggestions_data",
+        "a_taken_name_offers_suggestions",
+        "a_double_click_creates_one",
+        "refusals_are_in_plain_words_data",
+        "refusals_are_in_plain_words",
+        "a_low_window_keeps_the_buttons_in_sight",
+        "a_description_typed_during_the_request_is_sent_next",
+        "the_phone_uses_a_sheet",
+        "the_empty_state_has_the_button_data",
+        "the_empty_state_has_the_button",
+        "keys_and_the_launch_flag_open_the_form",
+        "sign_out_closes_the_form"
+    };
+
+    QtMocHelpers::UintData qt_methods {
+        // Slot 'initTestCase'
+        QtMocHelpers::SlotData<void()>(1, 2, QMC::AccessPrivate, QMetaType::Void),
+        // Slot 'cleanupTestCase'
+        QtMocHelpers::SlotData<void()>(3, 2, QMC::AccessPrivate, QMetaType::Void),
+        // Slot 'init'
+        QtMocHelpers::SlotData<void()>(4, 2, QMC::AccessPrivate, QMetaType::Void),
+        // Slot 'creates_and_selects_the_project_data'
+        QtMocHelpers::SlotData<void()>(5, 2, QMC::AccessPrivate, QMetaType::Void),
+        // Slot 'creates_and_selects_the_project'
+        QtMocHelpers::SlotData<void()>(6, 2, QMC::AccessPrivate, QMetaType::Void),
+        // Slot 'the_new_project_comes_to_the_front'
+        QtMocHelpers::SlotData<void()>(7, 2, QMC::AccessPrivate, QMetaType::Void),
+        // Slot 'the_short_name_follows_the_name_until_edited'
+        QtMocHelpers::SlotData<void()>(8, 2, QMC::AccessPrivate, QMetaType::Void),
+        // Slot 'a_bad_short_name_is_explained_without_a_request'
+        QtMocHelpers::SlotData<void()>(9, 2, QMC::AccessPrivate, QMetaType::Void),
+        // Slot 'a_taken_name_offers_suggestions_data'
+        QtMocHelpers::SlotData<void()>(10, 2, QMC::AccessPrivate, QMetaType::Void),
+        // Slot 'a_taken_name_offers_suggestions'
+        QtMocHelpers::SlotData<void()>(11, 2, QMC::AccessPrivate, QMetaType::Void),
+        // Slot 'a_double_click_creates_one'
+        QtMocHelpers::SlotData<void()>(12, 2, QMC::AccessPrivate, QMetaType::Void),
+        // Slot 'refusals_are_in_plain_words_data'
+        QtMocHelpers::SlotData<void()>(13, 2, QMC::AccessPrivate, QMetaType::Void),
+        // Slot 'refusals_are_in_plain_words'
+        QtMocHelpers::SlotData<void()>(14, 2, QMC::AccessPrivate, QMetaType::Void),
+        // Slot 'a_low_window_keeps_the_buttons_in_sight'
+        QtMocHelpers::SlotData<void()>(15, 2, QMC::AccessPrivate, QMetaType::Void),
+        // Slot 'a_description_typed_during_the_request_is_sent_next'
+        QtMocHelpers::SlotData<void()>(16, 2, QMC::AccessPrivate, QMetaType::Void),
+        // Slot 'the_phone_uses_a_sheet'
+        QtMocHelpers::SlotData<void()>(17, 2, QMC::AccessPrivate, QMetaType::Void),
+        // Slot 'the_empty_state_has_the_button_data'
+        QtMocHelpers::SlotData<void()>(18, 2, QMC::AccessPrivate, QMetaType::Void),
+        // Slot 'the_empty_state_has_the_button'
+        QtMocHelpers::SlotData<void()>(19, 2, QMC::AccessPrivate, QMetaType::Void),
+        // Slot 'keys_and_the_launch_flag_open_the_form'
+        QtMocHelpers::SlotData<void()>(20, 2, QMC::AccessPrivate, QMetaType::Void),
+        // Slot 'sign_out_closes_the_form'
+        QtMocHelpers::SlotData<void()>(21, 2, QMC::AccessPrivate, QMetaType::Void),
+    };
+    QtMocHelpers::UintData qt_properties {
+    };
+    QtMocHelpers::UintData qt_enums {
+    };
+    return QtMocHelpers::metaObjectData<TstProjectsCreate, qt_meta_tag_ZN17TstProjectsCreateE_t>(QMC::MetaObjectFlag{}, qt_stringData,
+            qt_methods, qt_properties, qt_enums);
+}
+Q_CONSTINIT const QMetaObject TstProjectsCreate::staticMetaObject = { {
+    QMetaObject::SuperData::link<QObject::staticMetaObject>(),
+    qt_staticMetaObjectStaticContent<qt_meta_tag_ZN17TstProjectsCreateE_t>.stringdata,
+    qt_staticMetaObjectStaticContent<qt_meta_tag_ZN17TstProjectsCreateE_t>.data,
+    qt_static_metacall,
+    nullptr,
+    qt_staticMetaObjectRelocatingContent<qt_meta_tag_ZN17TstProjectsCreateE_t>.metaTypes,
+    nullptr
+} };
+
+void TstProjectsCreate::qt_static_metacall(QObject *_o, QMetaObject::Call _c, int _id, void **_a)
+{
+    auto *_t = static_cast<TstProjectsCreate *>(_o);
+    if (_c == QMetaObject::InvokeMetaMethod) {
+        switch (_id) {
+        case 0: _t->initTestCase(); break;
+        case 1: _t->cleanupTestCase(); break;
+        case 2: _t->init(); break;
+        case 3: _t->creates_and_selects_the_project_data(); break;
+        case 4: _t->creates_and_selects_the_project(); break;
+        case 5: _t->the_new_project_comes_to_the_front(); break;
+        case 6: _t->the_short_name_follows_the_name_until_edited(); break;
+        case 7: _t->a_bad_short_name_is_explained_without_a_request(); break;
+        case 8: _t->a_taken_name_offers_suggestions_data(); break;
+        case 9: _t->a_taken_name_offers_suggestions(); break;
+        case 10: _t->a_double_click_creates_one(); break;
+        case 11: _t->refusals_are_in_plain_words_data(); break;
+        case 12: _t->refusals_are_in_plain_words(); break;
+        case 13: _t->a_low_window_keeps_the_buttons_in_sight(); break;
+        case 14: _t->a_description_typed_during_the_request_is_sent_next(); break;
+        case 15: _t->the_phone_uses_a_sheet(); break;
+        case 16: _t->the_empty_state_has_the_button_data(); break;
+        case 17: _t->the_empty_state_has_the_button(); break;
+        case 18: _t->keys_and_the_launch_flag_open_the_form(); break;
+        case 19: _t->sign_out_closes_the_form(); break;
+        default: ;
+        }
+    }
+    (void)_a;
+}
+
+const QMetaObject *TstProjectsCreate::metaObject() const
+{
+    return QObject::d_ptr->metaObject ? QObject::d_ptr->dynamicMetaObject() : &staticMetaObject;
+}
+
+void *TstProjectsCreate::qt_metacast(const char *_clname)
+{
+    if (!_clname) return nullptr;
+    if (!strcmp(_clname, qt_staticMetaObjectStaticContent<qt_meta_tag_ZN17TstProjectsCreateE_t>.strings))
+        return static_cast<void*>(this);
+    return QObject::qt_metacast(_clname);
+}
+
+int TstProjectsCreate::qt_metacall(QMetaObject::Call _c, int _id, void **_a)
+{
+    _id = QObject::qt_metacall(_c, _id, _a);
+    if (_id < 0)
+        return _id;
+    if (_c == QMetaObject::InvokeMetaMethod) {
+        if (_id < 20)
+            qt_static_metacall(this, _c, _id, _a);
+        _id -= 20;
+    }
+    if (_c == QMetaObject::RegisterMethodArgumentMetaType) {
+        if (_id < 20)
+            *reinterpret_cast<QMetaType *>(_a[0]) = QMetaType();
+        _id -= 20;
+    }
+    return _id;
+}
+QT_WARNING_POP

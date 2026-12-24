@@ -1,0 +1,156 @@
+/****************************************************************************
+** Meta object code from reading C++ file 'tst_sessioncli.cpp'
+**
+** Created by: The Qt Meta Object Compiler version 69 (Qt 6.12.0)
+**
+** WARNING! All changes made in this file will be lost!
+*****************************************************************************/
+
+#include <QtCore/qmetatype.h>
+
+#include <QtCore/qtmochelpers.h>
+
+#include <memory>
+
+
+#include <QtCore/qxptype_traits.h>
+#if !defined(Q_MOC_OUTPUT_REVISION)
+#error "The header file 'tst_sessioncli.cpp' doesn't include <QObject>."
+#elif Q_MOC_OUTPUT_REVISION != 69
+#error "This file was generated using the moc from 6.12.0. It"
+#error "cannot be used with the include files from this version of Qt."
+#error "(The moc has changed too much.)"
+#endif
+
+#ifndef Q_CONSTINIT
+#define Q_CONSTINIT
+#endif
+
+QT_WARNING_PUSH
+QT_WARNING_DISABLE_DEPRECATED
+QT_WARNING_DISABLE_GCC("-Wuseless-cast")
+namespace {
+struct qt_meta_tag_ZN13TstSessionCliE_t {};
+} // unnamed namespace
+
+template <> constexpr inline auto TstSessionCli::qt_create_metaobjectdata<qt_meta_tag_ZN13TstSessionCliE_t>()
+{
+    namespace QMC = QtMocConstants;
+    QtMocHelpers::StringRefStorage qt_stringData {
+        "TstSessionCli",
+        "initTestCase",
+        "",
+        "init",
+        "signedOutWithNothingStored",
+        "loginWritesAnOwnerOnlySessionThatStatusAndLogoutUse",
+        "aRefusedSessionIsDroppedAndReportedSignedOut",
+        "desktopSignInNeedsNoPasswordAndUsesTheKernelsAnswer",
+        "aPairedNodeSignsInToTheHubTheSocketNames",
+        "waitingForTheOwnersApprovalStoresNothingAndKeepsAsking",
+        "aRefusalIsNotPresentedAsWaiting",
+        "anUnpairedNodeLeavesTheSharedSignInAsTheFallback",
+        "anUnlinkedAccountOrNoSocketLeavesTheSharedSignInAsTheFallback",
+        "theServiceSignsInAtLoginAndKeepsASignOut",
+        "anUnreachableControllerIsNotSignedOut"
+    };
+
+    QtMocHelpers::UintData qt_methods {
+        // Slot 'initTestCase'
+        QtMocHelpers::SlotData<void()>(1, 2, QMC::AccessPrivate, QMetaType::Void),
+        // Slot 'init'
+        QtMocHelpers::SlotData<void()>(3, 2, QMC::AccessPrivate, QMetaType::Void),
+        // Slot 'signedOutWithNothingStored'
+        QtMocHelpers::SlotData<void()>(4, 2, QMC::AccessPrivate, QMetaType::Void),
+        // Slot 'loginWritesAnOwnerOnlySessionThatStatusAndLogoutUse'
+        QtMocHelpers::SlotData<void()>(5, 2, QMC::AccessPrivate, QMetaType::Void),
+        // Slot 'aRefusedSessionIsDroppedAndReportedSignedOut'
+        QtMocHelpers::SlotData<void()>(6, 2, QMC::AccessPrivate, QMetaType::Void),
+        // Slot 'desktopSignInNeedsNoPasswordAndUsesTheKernelsAnswer'
+        QtMocHelpers::SlotData<void()>(7, 2, QMC::AccessPrivate, QMetaType::Void),
+        // Slot 'aPairedNodeSignsInToTheHubTheSocketNames'
+        QtMocHelpers::SlotData<void()>(8, 2, QMC::AccessPrivate, QMetaType::Void),
+        // Slot 'waitingForTheOwnersApprovalStoresNothingAndKeepsAsking'
+        QtMocHelpers::SlotData<void()>(9, 2, QMC::AccessPrivate, QMetaType::Void),
+        // Slot 'aRefusalIsNotPresentedAsWaiting'
+        QtMocHelpers::SlotData<void()>(10, 2, QMC::AccessPrivate, QMetaType::Void),
+        // Slot 'anUnpairedNodeLeavesTheSharedSignInAsTheFallback'
+        QtMocHelpers::SlotData<void()>(11, 2, QMC::AccessPrivate, QMetaType::Void),
+        // Slot 'anUnlinkedAccountOrNoSocketLeavesTheSharedSignInAsTheFallback'
+        QtMocHelpers::SlotData<void()>(12, 2, QMC::AccessPrivate, QMetaType::Void),
+        // Slot 'theServiceSignsInAtLoginAndKeepsASignOut'
+        QtMocHelpers::SlotData<void()>(13, 2, QMC::AccessPrivate, QMetaType::Void),
+        // Slot 'anUnreachableControllerIsNotSignedOut'
+        QtMocHelpers::SlotData<void()>(14, 2, QMC::AccessPrivate, QMetaType::Void),
+    };
+    QtMocHelpers::UintData qt_properties {
+    };
+    QtMocHelpers::UintData qt_enums {
+    };
+    return QtMocHelpers::metaObjectData<TstSessionCli, qt_meta_tag_ZN13TstSessionCliE_t>(QMC::MetaObjectFlag{}, qt_stringData,
+            qt_methods, qt_properties, qt_enums);
+}
+Q_CONSTINIT const QMetaObject TstSessionCli::staticMetaObject = { {
+    QMetaObject::SuperData::link<QObject::staticMetaObject>(),
+    qt_staticMetaObjectStaticContent<qt_meta_tag_ZN13TstSessionCliE_t>.stringdata,
+    qt_staticMetaObjectStaticContent<qt_meta_tag_ZN13TstSessionCliE_t>.data,
+    qt_static_metacall,
+    nullptr,
+    qt_staticMetaObjectRelocatingContent<qt_meta_tag_ZN13TstSessionCliE_t>.metaTypes,
+    nullptr
+} };
+
+void TstSessionCli::qt_static_metacall(QObject *_o, QMetaObject::Call _c, int _id, void **_a)
+{
+    auto *_t = static_cast<TstSessionCli *>(_o);
+    if (_c == QMetaObject::InvokeMetaMethod) {
+        switch (_id) {
+        case 0: _t->initTestCase(); break;
+        case 1: _t->init(); break;
+        case 2: _t->signedOutWithNothingStored(); break;
+        case 3: _t->loginWritesAnOwnerOnlySessionThatStatusAndLogoutUse(); break;
+        case 4: _t->aRefusedSessionIsDroppedAndReportedSignedOut(); break;
+        case 5: _t->desktopSignInNeedsNoPasswordAndUsesTheKernelsAnswer(); break;
+        case 6: _t->aPairedNodeSignsInToTheHubTheSocketNames(); break;
+        case 7: _t->waitingForTheOwnersApprovalStoresNothingAndKeepsAsking(); break;
+        case 8: _t->aRefusalIsNotPresentedAsWaiting(); break;
+        case 9: _t->anUnpairedNodeLeavesTheSharedSignInAsTheFallback(); break;
+        case 10: _t->anUnlinkedAccountOrNoSocketLeavesTheSharedSignInAsTheFallback(); break;
+        case 11: _t->theServiceSignsInAtLoginAndKeepsASignOut(); break;
+        case 12: _t->anUnreachableControllerIsNotSignedOut(); break;
+        default: ;
+        }
+    }
+    (void)_a;
+}
+
+const QMetaObject *TstSessionCli::metaObject() const
+{
+    return QObject::d_ptr->metaObject ? QObject::d_ptr->dynamicMetaObject() : &staticMetaObject;
+}
+
+void *TstSessionCli::qt_metacast(const char *_clname)
+{
+    if (!_clname) return nullptr;
+    if (!strcmp(_clname, qt_staticMetaObjectStaticContent<qt_meta_tag_ZN13TstSessionCliE_t>.strings))
+        return static_cast<void*>(this);
+    return QObject::qt_metacast(_clname);
+}
+
+int TstSessionCli::qt_metacall(QMetaObject::Call _c, int _id, void **_a)
+{
+    _id = QObject::qt_metacall(_c, _id, _a);
+    if (_id < 0)
+        return _id;
+    if (_c == QMetaObject::InvokeMetaMethod) {
+        if (_id < 13)
+            qt_static_metacall(this, _c, _id, _a);
+        _id -= 13;
+    }
+    if (_c == QMetaObject::RegisterMethodArgumentMetaType) {
+        if (_id < 13)
+            *reinterpret_cast<QMetaType *>(_a[0]) = QMetaType();
+        _id -= 13;
+    }
+    return _id;
+}
+QT_WARNING_POP
