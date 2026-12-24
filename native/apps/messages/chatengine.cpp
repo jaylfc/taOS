@@ -89,8 +89,6 @@ void ChatEngine::start()
     fetchUnread();
     fetchAgents();
     openStream();
-    if (!m_stateFile.isEmpty())
-        readState();
 }
 
 void ChatEngine::stop()
@@ -331,7 +329,7 @@ void ChatEngine::rebuildChannels()
             r.lastLine = QString();
         else if (r.previewAuthor == u"user"_s || r.previewAuthor == m_userId)
             r.lastLine = u"You: "_s + r.preview;
-        else if (r.type == u"topic"_s || r.type == u"group"_s)
+        else if (!r.previewAuthor.isEmpty() && (r.type == u"topic"_s || r.type == u"group"_s))
             r.lastLine = agentDisplayName(r.previewAuthor) + u": "_s + r.preview;
         else
             r.lastLine = r.preview;
@@ -340,10 +338,6 @@ void ChatEngine::rebuildChannels()
         r.muted = settings.value(u"muted"_s).toArray().contains(u"user"_s);
         chans.append(r);
     }
-    m_channelRows = chans;
-    m_sectionById.clear();
-    for (const ChannelRow &c : std::as_const(chans))
-        m_sectionById.insert(c.id, c.section);
     std::stable_sort(chans.begin(), chans.end(), [](const ChannelRow &a, const ChannelRow &b) {
         const int sa = sectionOrder(a.section), sb = sectionOrder(b.section);
         if (sa != sb)
@@ -352,6 +346,10 @@ void ChatEngine::rebuildChannels()
             return a.lastAt > b.lastAt;
         return a.name.localeAwareCompare(b.name) < 0;
     });
+    m_channelRows = chans;
+    m_sectionById.clear();
+    for (const ChannelRow &c : std::as_const(chans))
+        m_sectionById.insert(c.id, c.section);
     QList<ChannelRow> rows;
     QString cur;
     if (m_filter.isEmpty()) {
@@ -412,8 +410,6 @@ void ChatEngine::applyPendingOpen()
         m_pendingDm.clear();
         startDm(a);
     }
-    if (m_dmBusy)
-        m_dmBusy = false;
 }
 
 void ChatEngine::openAgent(const QString &name)
@@ -422,21 +418,9 @@ void ChatEngine::openAgent(const QString &name)
         m_pendingAgent = name;
         return;
     }
-    // findAgentDm of first-chat.tsx: a DM whose name or other member is the agent.
-    for (const QJsonValue &v : std::as_const(m_channels)) {
-        const QJsonObject c = v.toObject();
-        if (c.value(u"type"_s).toString() != u"dm"_s)
-            continue;
-        if (c.value(u"settings"_s).toObject().value(u"kind"_s).toString() == u"a2a"_s)
-            continue;
-        QStringList members;
-        for (const QJsonValue &m : c.value(u"members"_s).toArray())
-            members << m.toString();
-        if (c.value(u"name"_s).toString() == name
-            || (members.contains(name) && members.contains(u"user"_s) && members.size() == 2)) {
-            openChannel(c.value(u"id"_s).toString());
-            return;
-        }
+    if (const QString id = agentDm(name); !id.isEmpty()) {
+        openChannel(id);
+        return;
     }
     m_messagesError = u"No conversation with %1 yet."_s.arg(name);
     Q_EMIT messagesStateChanged();

@@ -19,6 +19,7 @@ Test controls (no auth), all under /__fake/:
                             drop_sse?, push?, bearer?, reset?}
         delay_ms/delay_path: sleep before answering paths that start with delay_path
         fail: {"path": "/api/decisions", "status": 500, "message": "...", "times": 1}
+              with "method": "GET" only requests of that kind fail
         expire: true  -> every existing session becomes invalid (401 next)
         drop_sse: true -> close every open SSE connection now
         push: {"kind": "notification.added", ...} -> send to every open SSE
@@ -155,7 +156,7 @@ class H(BaseHTTPRequestHandler):
             delay = state["delay_ms"] if path.startswith(state["delay_path"]) else 0
             fail = None
             for f in state["fail"]:
-                if path.startswith(f["path"]) and f.get("times", 1) > 0:
+                if path.startswith(f["path"]) and f.get("method", verb) == verb and f.get("times", 1) > 0:
                     f["times"] = f.get("times", 1) - 1
                     fail = f
                     break

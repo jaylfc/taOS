@@ -58,7 +58,8 @@ void ChannelModel::setRows(QList<ChannelRow> rows)
 
 void ChannelModel::refreshTimes()
 {
-    emit dataChanged(index(0), index(int(m_rows.size()) - 1), {WhenTextRole});
+    if (!m_rows.isEmpty())
+        emit dataChanged(index(0), index(int(m_rows.size()) - 1), {WhenTextRole});
 }
 
 int ChannelModel::indexOfChannel(const QString &id) const

@@ -6,6 +6,7 @@
 #include <QJsonArray>
 #include <QSettings>
 #include <QStandardPaths>
+#include <algorithm>
 
 using namespace Qt::StringLiterals;
 
@@ -27,6 +28,7 @@ void ChatEngine::setStateFile(const QString &file)
     if (file == m_stateFile)
         return;
     m_stateFile = file;
+    readState(); // whatever was set first, the file or running
     Q_EMIT stateFileChanged();
 }
 
@@ -50,7 +52,7 @@ void ChatEngine::readState()
     const QStringList names = settings.value(u"closedSections"_s).toStringList();
     m_collapsed.clear();
     for (const QString &name : names)
-        if (sectionOrder(name) < 3) // only sections sectionOrder knows
+        if (sectionOrder(name) < 3 || name == u"Remote"_s) // only sections the app has
             m_collapsed.insert(name);
     rebuildChannels();
 }
@@ -70,20 +72,7 @@ QVariantList ChatEngine::searchPeople(const QString &query) const
     QVariantList out = searchChannels(query);
     const QString q = query.trimmed().toLower();
     for (const AgentInfo &a : std::as_const(m_agents)) {
-        bool hasDm = false;
-        for (const QJsonValue &v : std::as_const(m_channels)) {
-            const QJsonObject c = v.toObject();
-            if (c.value(u"type"_s).toString() != u"dm"_s)
-                continue;
-            QStringList members;
-            for (const QJsonValue &m : c.value(u"members"_s).toArray())
-                members << m.toString();
-            if (members.size() == 2 && members.contains(u"user"_s) && members.contains(a.name)) {
-                hasDm = true;
-                break;
-            }
-        }
-        if (hasDm)
+        if (!agentDm(a.name).isEmpty())
             continue;
         if (!q.isEmpty()) {
             int qi = 0;
@@ -100,6 +89,25 @@ QVariantList ChatEngine::searchPeople(const QString &query) const
     return out;
 }
 
+QString ChatEngine::agentDm(const QString &agent) const
+{
+    // findAgentDm of first-chat.tsx: a DM whose name or other member is the agent.
+    for (const QJsonValue &v : m_channels) {
+        const QJsonObject c = v.toObject();
+        if (c.value(u"type"_s).toString() != u"dm"_s)
+            continue;
+        if (c.value(u"settings"_s).toObject().value(u"kind"_s).toString() == u"a2a"_s)
+            continue;
+        QStringList members;
+        for (const QJsonValue &m : c.value(u"members"_s).toArray())
+            members << m.toString();
+        if (c.value(u"name"_s).toString() == agent
+            || (members.contains(agent) && members.contains(u"user"_s) && members.size() == 2))
+            return c.value(u"id"_s).toString();
+    }
+    return QString();
+}
+
 void ChatEngine::startDm(const QString &agent)
 {
     if (m_dmBusy)
@@ -108,18 +116,9 @@ void ChatEngine::startDm(const QString &agent)
         m_pendingDm = agent;
         return;
     }
-    // open the existing DM whose members are exactly the person and the agent
-    for (const QJsonValue &v : std::as_const(m_channels)) {
-        const QJsonObject c = v.toObject();
-        if (c.value(u"type"_s).toString() != u"dm"_s)
-            continue;
-        QStringList members;
-        for (const QJsonValue &m : c.value(u"members"_s).toArray())
-            members << m.toString();
-        if (members.size() == 2 && members.contains(u"user"_s) && members.contains(agent)) {
-            openChannel(c.value(u"id"_s).toString());
-            return;
-        }
+    if (const QString id = agentDm(agent); !id.isEmpty()) {
+        openChannel(id);
+        return;
     }
     m_dmBusy = true;
     QJsonObject body;
@@ -130,21 +129,25 @@ void ChatEngine::startDm(const QString &agent)
     body.insert(u"topic"_s, u""_s);
     client()->http(u"POST"_s, u"/api/chat/channels"_s, {}, body)
         ->then(this, [this](const Taos::Result &r) {
-            const QJsonObject row = r.value.toObject();
-            const QString id = row.value(u"id"_s).toString();
+            m_dmBusy = false;
             if (!r.ok()) {
-                m_dmBusy = false;
                 setSendError(r.error.userMessage());
                 return;
             }
-            if (id.isEmpty()) { // the controller refused: {"detail": ...} or {"error": ...}
-                m_dmBusy = false;
-                setSendError(row.value(u"detail"_s).toString().isEmpty() ? row.value(u"error"_s).toString()
-                                                                          : row.value(u"detail"_s).toString());
+            const QJsonObject row = r.value.toObject();
+            const QString id = row.value(u"id"_s).toString();
+            if (id.isEmpty()) {
+                const QString why = row.value(u"detail"_s).toString(row.value(u"error"_s).toString());
+                setSendError(why.isEmpty() ? u"The conversation could not be started."_s : why);
                 return;
             }
-            m_pendingChannel = id;
-            fetchChannels(); // applyPendingOpen opens it and clears m_dmBusy
+            // The answer is the whole conversation: it counts from now on, also when the
+            // list cannot be read again right away.
+            if (channelJson(id).isEmpty())
+                m_channels.append(row);
+            rebuildChannels();
+            openChannel(id);
+            fetchChannels();
         });
 }
 

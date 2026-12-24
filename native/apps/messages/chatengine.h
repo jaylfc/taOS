@@ -166,6 +166,7 @@ private:
     void keepNewer(QList<Msg> &page) const; // text a stored page does not hold yet
     QString agentDisplayName(const QString &slug) const;
     void applyPendingOpen();
+    QString agentDm(const QString &agent) const; // the id of the conversation with this agent, or empty
     void tickTimers();
 
     struct Typing { QString phase; QString detail; qint64 until = 0; bool agent = false; };

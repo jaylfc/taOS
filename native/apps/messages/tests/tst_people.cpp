@@ -4,6 +4,7 @@
 #include "historyfixture.h"
 
 #include <QFile>
+#include <QSettings>
 #include <QSignalSpy>
 #include <QTemporaryDir>
 #include <QVector>
@@ -52,7 +53,11 @@ class TstPeople : public HistoryFixture
 private Q_SLOTS:
     void initTestCase() { QVERIFY2(startHost(), "fake chat controller or sign-in failed"); }
     void cleanupTestCase() { stopHost(); }
-    void init() { control({{u"seed"_s, true}}); }
+    void init()
+    {
+        control({{u"seed"_s, true}});
+        m_fake->config({{u"fail"_s, QJsonValue()}}); // a failure one test asked for ends with it
+    }
 
     // ---- section labels and order -------------------------------------
 
@@ -340,6 +345,85 @@ private Q_SLOTS:
         QVERIFY(waitFor([&] { return !e.sendError().isEmpty(); }));
         QCOMPARE(e.sendError(), u"The controller had a problem: database is locked"_s);
         QCOMPARE(e.selectedId(), QString());
+    }
+
+    void start_dm_before_the_list_is_there_posts_once()
+    {
+        ChatEngine e;
+        e.setRunning(true);
+        const int before = channelPosts();
+        e.startDm(u"gamma"_s); // kept until the conversations are known
+        QVERIFY(waitFor([&] { return e.channelsLoaded(); }));
+        e.startDm(u"gamma"_s); // the kept one is on its way: nothing
+        QVERIFY(waitFor([&] { return !e.selectedId().isEmpty(); }));
+        QCOMPARE(e.selectedName(), u"gamma"_s);
+        QTest::qWait(300);
+        QCOMPARE(channelPosts(), before + 1);
+    }
+
+    void start_dm_works_when_the_list_cannot_be_read_again()
+    {
+        ChatEngine e;
+        e.setRunning(true);
+        QVERIFY(waitFor([&] { return e.channelsLoaded() && e.live() && e.channelModel()->rowCount() == 9; }));
+        QTest::qWait(300); // the socket's own refresh is over
+        // the new conversation is made, but every read of the list fails from now on
+        m_fake->config({{u"fail"_s, QJsonObject{{u"path"_s, u"/api/chat/channels"_s}, {u"method"_s, u"GET"_s},
+                                          {u"status"_s, 500}, {u"times"_s, 100}, {u"message"_s, u"busy"_s}}}});
+        e.startDm(u"gamma"_s);
+        QVERIFY(waitFor([&] { return e.selectedName() == u"gamma"_s; }));
+        const int after = channelPosts();
+        e.openChannel(u"ch-alpha"_s);
+        e.startDm(u"gamma"_s); // known by now: opened, not made again
+        QVERIFY(waitFor([&] { return e.selectedName() == u"gamma"_s; }));
+        QCOMPARE(channelPosts(), after);
+    }
+
+    // ---- what the switcher and the state file must keep -----------------
+
+    void the_switcher_lists_in_the_order_of_the_side_column()
+    {
+        ChatEngine e;
+        e.setRunning(true);
+        QVERIFY(waitFor([&] { return e.channelsLoaded() && e.channelModel()->rowCount() == 9; }));
+        QStringList side, switcher;
+        for (const ChannelRow &r : e.channelModel()->rows())
+            if (!r.header)
+                side << r.id;
+        for (const QVariant &v : e.searchChannels(QString()))
+            switcher << v.toMap().value(u"channelId"_s).toString();
+        QCOMPARE(switcher, side);
+    }
+
+    void every_section_stays_closed_and_the_file_may_come_late()
+    {
+        QTemporaryDir dir;
+        const QString file = dir.filePath(u"messages.ini"_s);
+        {
+            QSettings s(file, QSettings::IniFormat);
+            s.setValue(u"closedSections"_s, QStringList{u"Remote"_s, u"Agents-DMs"_s, u"nonsense"_s});
+        }
+        ChatEngine e;
+        e.setRunning(true); // QML may set running first
+        QVERIFY(waitFor([&] { return e.channelsLoaded() && e.channelModel()->rowCount() == 9; }));
+        e.setStateFile(file);
+        bool agents = false;
+        for (const ChannelRow &r : e.channelModel()->rows())
+            if (r.header && r.section == u"Agents-DMs"_s)
+                agents = r.collapsed;
+        QVERIFY(agents);
+        e.toggleSection(u"Channels"_s);
+        QSettings s(file, QSettings::IniFormat);
+        QCOMPARE(s.value(u"closedSections"_s).toStringList(),
+                 (QStringList{u"Agents-DMs"_s, u"Channels"_s, u"Remote"_s}));
+    }
+
+    void refreshing_the_times_of_an_empty_list_says_nothing()
+    {
+        ChannelModel m;
+        QSignalSpy spy(&m, &QAbstractItemModel::dataChanged);
+        m.refreshTimes();
+        QCOMPARE(spy.size(), 0);
     }
 
     // ---- group end ------------------------------------------------------

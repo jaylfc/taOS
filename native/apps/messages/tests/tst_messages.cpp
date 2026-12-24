@@ -323,7 +323,7 @@ private Q_SLOTS:
         QStringList sections, names;
         for (const ChannelRow &r : e.channelModel()->rows())
             (r.header ? sections : names) << (r.header ? r.section : r.name);
-        QCOMPARE(sections, (QStringList{u"Agents-DMs"_s, u"Channels"_s, u"Direct Messages"_s, u"Remote"_s}));
+        QCOMPARE(sections, (QStringList{u"Agents-DMs"_s, u"Channels"_s, u"Direct Messages"_s}));
         // within a section: newest activity first
         QCOMPARE(names.mid(0, 2), (QStringList{u"Alpha"_s, u"Beta"_s}));
         // agent DMs use the agent's display name and carry presence
