@@ -86,6 +86,22 @@ add_test(NAME apps_tst_messages_touch COMMAND ${CMAKE_COMMAND} -E env XDG_RUNTIM
 set_tests_properties(apps_tst_messages_touch PROPERTIES TIMEOUT 300)
 
 # Messages people: search, start a chat, the state file.
+# The header and the text field: what it measures and at which width.
+add_executable(tst_field_look tests/tst_field_look.cpp)
+target_link_libraries(tst_field_look PRIVATE taos_messages_engine taosqt Qt6::Test Qt6::Quick Qt6::QuickControls2 Qt6::Qml)
+target_include_directories(tst_field_look PRIVATE ${CMAKE_CURRENT_SOURCE_DIR} ${CMAKE_CURRENT_SOURCE_DIR}/../tests)
+target_compile_definitions(tst_field_look PRIVATE FAKE_APPS_PY="${CMAKE_CURRENT_SOURCE_DIR}/tests/fake_chat_controller.py")
+taos_apps_use_common(tst_field_look)
+set(_abs)
+foreach(f ${MESSAGES_QML})
+  list(APPEND _abs ${CMAKE_CURRENT_SOURCE_DIR}/${f})
+endforeach()
+qt_add_resources(tst_field_look "tst_field_look_qml" PREFIX "/my.taos.messages" BASE ${CMAKE_CURRENT_SOURCE_DIR} FILES ${_abs})
+add_test(NAME apps_tst_field_look COMMAND ${CMAKE_COMMAND} -E env XDG_RUNTIME_DIR=${CMAKE_CURRENT_BINARY_DIR}/rt_tst_field_look
+         XDG_CONFIG_HOME=${CMAKE_CURRENT_BINARY_DIR}/cfg_tst_field_look
+         QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software $<TARGET_FILE:tst_field_look>)
+set_tests_properties(apps_tst_field_look PROPERTIES TIMEOUT 300)
+
 add_executable(tst_people tests/tst_people.cpp)
 target_link_libraries(tst_people PRIVATE taos_messages_engine taosqt Qt6::Test Qt6::Quick Qt6::Qml)
 target_include_directories(tst_people PRIVATE ${CMAKE_CURRENT_SOURCE_DIR} ${CMAKE_CURRENT_SOURCE_DIR}/../tests)

@@ -12,7 +12,11 @@ Item {
     required property var engine
     property alias text: area.text
     property alias area: area
+    property alias sendButton: sendBtn
     readonly property bool narrow: Look.phoneRoom(Window.width)
+    // The row is the whole composer: its own height plus the room below the row (24 desktop,
+    // 12 on a phone). The sides of the row come from its x and width, so the Item stays
+    // symmetric with what it draws.
     implicitHeight: row.implicitHeight + (narrow ? 12 : 24)
     objectName: "composer"
 
@@ -21,7 +25,7 @@ Item {
 
     function focusInput() { area.forceActiveFocus() }
     function focusOnOpen() {
-        if (!Look.phoneRoom(Window.width))
+        if (!narrow)
             area.forceActiveFocus()
     }
     function loadDraft() { area.text = engine.draft(engine.selectedId) }
@@ -83,6 +87,19 @@ Item {
         }
     }
 
+    // The height of exactly six lines, measured with the field's own font so the box stops
+    // at six lines and scrolls inside from there. Hidden, so it takes no room.
+    Text {
+        id: measure
+        visible: false
+        width: 100000
+        font.family: area.font.family
+        font.pixelSize: area.font.pixelSize
+        font.weight: area.font.weight
+        text: "x\nx\nx\nx\nx\nx"
+        wrapMode: Text.NoWrap
+    }
+
     RowLayout {
         id: row
         x: root.narrow ? 12 : 36
@@ -94,8 +111,11 @@ Item {
             id: box
             Layout.fillWidth: true
             Layout.alignment: Qt.AlignBottom
-            readonly property real sixLines: Math.ceil(area.fontMetrics.lineSpacing) * 5 + Math.ceil(area.fontMetrics.height) + 22
-            implicitHeight: Math.max(44, Math.min(scroll.inputHeight + 22, sixLines))
+            // Six lines of text is the most the box grows to; it then scrolls inside.
+            // The six-line height is measured, not guessed, so the box stops exactly where
+            // six lines end and twenty lines stay put.
+            readonly property real sixLines: measure.implicitHeight + area.topPadding + area.bottomPadding
+            implicitHeight: Math.max(44, Math.min(scroll.inputHeight, sixLines))
             radius: 22
             color: Look.control
             border.width: area.activeFocus ? 2 : 0
@@ -103,6 +123,7 @@ Item {
 
             C.ScrollView {
                 id: scroll
+                activeFocusOnTab: false
                 C.ScrollBar.vertical.interactive: Look.phoneRoom(Window.width) ? false : undefined
                 C.ScrollBar.horizontal.policy: C.ScrollBar.AlwaysOff
                 anchors { fill: parent; leftMargin: 6; rightMargin: 6; topMargin: 1; bottomMargin: 1 }
@@ -112,13 +133,13 @@ Item {
                     objectName: "composerInput"
                     wrapMode: TextEdit.Wrap
                     font.family: Look.family
-                    font.pixelSize: Look.bodyLarge
+                    font.pixelSize: 18
                     color: Look.text
                     placeholderText: root.engine.selectedId === "" ? qsTr("Pick a conversation") : qsTr("Message %1").arg(root.engine.selectedName)
                     placeholderTextColor: Look.textTertiary
                     selectionColor: Look.selection
                     selectedTextColor: Look.text
-                    leftPadding: 12; rightPadding: 12; topPadding: 10; bottomPadding: 10
+                    leftPadding: 18; rightPadding: 18; topPadding: 10; bottomPadding: 10
                     background: null
                     enabled: root.engine.selectedId !== ""
                     Accessible.name: qsTr("Message")
@@ -133,6 +154,14 @@ Item {
                     }
                     onCursorPositionChanged: root.updateMentions()
                     Keys.onPressed: (e) => {
+                        if (e.key === Qt.Key_Tab) {
+                            // Tab leaves the field for the send button; Shift+Tab stays in the field
+                            if (!(e.modifiers & Qt.ShiftModifier)) {
+                                root.sendButton.forceActiveFocus()
+                                e.accepted = true
+                            }
+                            return
+                        }
                         const popup = root.candidates.length > 0
                         if (popup && e.key === Qt.Key_Escape) { root.candidates = []; e.accepted = true; return }
                         if (popup && e.key === Qt.Key_Down) { root.candidateIndex = Math.min(root.candidates.length - 1, root.candidateIndex + 1); e.accepted = true; return }
