@@ -6,6 +6,7 @@ import Taos.Apps 1.0
 
 // A value to hand on: a caption, the value (selectable, never editable) and a Copy button that says "Copied"
 // for a moment. `big` shows a short code (a PIN) large and spaced; `wrap` lets a long sentence wrap.
+// `masked` hides the value (shows ••••) until the user clicks Copy; the real value is still copied.
 ColumnLayout {
     id: root
     property string label: ""
@@ -13,6 +14,8 @@ ColumnLayout {
     property bool big: false
     property bool mono: false
     property bool wrap: false
+    property bool masked: false
+    property string maskChar: "•"
     property string valueName: ""
     property string copyName: ""
     property string copyAccessibleName: qsTr("Copy %1").arg(label)
@@ -34,7 +37,7 @@ ColumnLayout {
                 objectName: root.valueName
                 Layout.fillWidth: true
                 Layout.alignment: Qt.AlignVCenter
-                text: root.value
+                text: root.masked ? root.maskChar.repeat(Math.min(root.value.length, 24)) : root.value
                 readOnly: true
                 selectByMouse: true
                 textFormat: TextEdit.PlainText
@@ -48,7 +51,7 @@ ColumnLayout {
                 font.weight: root.big ? Font.DemiBold : Font.Normal
                 font.letterSpacing: root.big ? 6 : 0
                 Accessible.role: Accessible.StaticText
-                Accessible.name: root.label + ": " + root.value
+                Accessible.name: root.label + (root.masked ? qsTr(" (hidden)") : ": " + root.value)
             }
             TaosButton {
                 id: copyBtn

@@ -1,0 +1,4 @@
+module Taos.Projects.Routines
+TabInfo 1.0 TabInfo.qml
+RoutinesTab 1.0 RoutinesTab.qml
+RoutineRow 1.0 RoutineRow.qml
