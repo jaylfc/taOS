@@ -1,9 +1,0 @@
-<RCC>
-  <qresource prefix="/look">
-    <file alias="Gallery.qml">/mnt/fast/wt/lanes/exec-tsk-hmqw7s/native/apps/common/tests/Gallery.qml</file>
-    <file alias="Scene.qml">/mnt/fast/wt/lanes/exec-tsk-hmqw7s/native/apps/common/tests/Scene.qml</file>
-    <file alias="Detail.qml">/mnt/fast/wt/lanes/exec-tsk-hmqw7s/native/apps/common/tests/Detail.qml</file>
-    <file alias="States.qml">/mnt/fast/wt/lanes/exec-tsk-hmqw7s/native/apps/common/tests/States.qml</file>
-  </qresource>
-</RCC>
-

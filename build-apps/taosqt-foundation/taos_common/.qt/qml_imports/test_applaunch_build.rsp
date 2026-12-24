@@ -1,9 +1,0 @@
--rootPath
-/mnt/fast/wt/lanes/exec-tsk-hmqw7s/native/shell/common
--cmake-output
--output-file
-/mnt/fast/wt/lanes/exec-tsk-hmqw7s/build-apps/taosqt-foundation/taos_common/.qt/qml_imports/test_applaunch_build.cmake
--importPath
-/mnt/fast/wt/lanes/exec-tsk-hmqw7s/build-apps/taosqt-foundation/taos_common
--importPath
-/home/jay/qt612/6.12.0/gcc_64/qml

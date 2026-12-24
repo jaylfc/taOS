@@ -1,5 +1,0 @@
-apps_tst_cluster_logic 4 0.801409
-apps_tst_cluster_ui 2 2.76923
-apps_tst_cluster_touch 4 3.56107
-apps_tst_touch_kit 4 15.1966
----
