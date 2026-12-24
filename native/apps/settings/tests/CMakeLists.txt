@@ -15,10 +15,17 @@ endfunction()
 
 taos_settings_test(tst_settings)
 taos_settings_test(tst_power)
+target_compile_definitions(tst_power PRIVATE TAOS_POWER_LIB="${CMAKE_CURRENT_SOURCE_DIR}/../../../kwin/power")
 add_test(NAME settings_power COMMAND ${CMAKE_COMMAND} -E env QT_QPA_PLATFORM=offscreen $<TARGET_FILE:tst_power>)
 set_tests_properties(settings_power PROPERTIES TIMEOUT 120)
 add_test(NAME settings_logic COMMAND ${CMAKE_COMMAND} -E env QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software $<TARGET_FILE:tst_settings>)
 set_tests_properties(settings_logic PROPERTIES TIMEOUT 300)
+
+# Lock and screen, the page itself: controls after a save that was refused.
+taos_settings_test(tst_lockpage)
+add_test(NAME settings_power_page COMMAND ${CMAKE_COMMAND} -E env QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software
+         XDG_RUNTIME_DIR=${CMAKE_CURRENT_BINARY_DIR}/rt_lock $<TARGET_FILE:tst_lockpage>)
+set_tests_properties(settings_power_page PROPERTIES TIMEOUT 120)
 
 # Graphics cards & memory: rules on the GPU fixtures, the controller and taos-appgroups bindings, and the page.
 taos_settings_test(tst_gpuplacementpage)

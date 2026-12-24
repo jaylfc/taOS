@@ -110,18 +110,36 @@ nothing in the repo started; `taos-kwin-session` now only stops that old unit at
 
   | key | meaning | default |
   |---|---|---|
-  | `display_off` | minutes without input before the display turns off; `0` or `never` | 10 |
-  | `require_password` | minutes after the display turns off before a password is needed; `0` immediately, `-1` or `never` | 0 |
+  | `display_off` | minutes without input before the display turns off; `0` or `never` | 10 (180 with a screensaver) |
+  | `saver_start` | minutes without input before the screensaver starts; `0` or `never` is no screensaver | 0 |
+  | `require_password` | minutes after the screensaver starts or the display turns off, whichever is first, before a password is needed; `0` immediately, `-1` or `never` | 0 (15 with a screensaver) |
   | `sleep_ac`, `sleep_battery` | minutes before the computer suspends (mains, battery); `never` | never |
   | `keep_on_media` | a playing video (an inhibit) keeps everything on | true |
   | `dim_before_off` | dim the screen 30 s before it turns off (needs a display timeout of 2 minutes or more) | true |
 
   `taos-power plan` prints the timers these settings make; `taos-power status` shows the service, its inhibits and which
   screensaver names it owns. A setting of never creates no timer at all.
+- **Lock time**: the earlier of `saver_start` and `display_off` (leaving out one that is off), plus
+  `require_password`. So the PC still locks when the display is set never to turn off. A sleep from this service's
+  own timer locks first unless `require_password` is never. Nothing draws a screensaver yet: `saver_start` only
+  moves the lock and the two defaults, and Settings has no row for it yet (`taos-power set saver_start 10`, `never`
+  to undo).
+  - The screensaver defaults (15 and 180) stand in only for keys that are not in the file and are never written, so
+    turning it off brings the earlier plan back. A key in the file counts as the person's choice.
+  - A `saver_start` that cannot be understood counts as 10 minutes with the password at once, so it still locks.
+    A file without `saver_start` behaves exactly as before. A whole number written as 10.0 is read as 10.
+  - A service from before this rule runs on after an update until the next sign-in and ignores `saver_start`. The
+    service writes which rule it knows (`"rules": 2`), its process start time and its connection state to
+    `$XDG_RUNTIME_DIR/taos-power/state.json`. A screensaver lock is promised only for a live process whose start time
+    matches, that knows the rule and is `running`. Otherwise `plan` shows the settings without the screensaver, and
+    `status` and Settings say why: not connected to the compositor, or a sign-out and sign-in is needed.
+- **Changes**: the timers are armed again whenever their times or actions change, counted from that moment.
+  `taos-power set` and Settings hold an flock on `power.json.lock` around read, change and write. A file that cannot be
+  read is replaced (`set` keeps it as `power.json.bad`) with `require_password` 0 beside the key being set.
 - **Engine**: a small Wayland client for `ext-idle-notify-v1` (no `swayidle`; KWin counts a Wayland idle inhibitor as
   activity, so a notification made here already honours it). Lock is `loginctl lock-session` (the taOS lock screen),
   display off and on is `kscreen-doctor --dpms`, dimming is `kscreen-doctor output.<name>.brightness.<n>`, sleep is `systemctl suspend`.
-  The computer is always locked before it suspends unless `require_password` is never.
+  Before this service suspends the computer it locks it, unless `require_password` is never.
 - **Inhibit**: a browser or player asks `org.freedesktop.ScreenSaver.Inhibit` (also `org.freedesktop.PowerManagement.Inhibit`
   and KDE's `PolicyAgent.AddInhibition`) and gets a cookie. While any cookie is held all timers are removed; the last
   `UnInhibit`, or the holder leaving the bus, puts them back. Site apps (`taos-webapp launch`) run the host's Chromium
@@ -175,6 +193,8 @@ While a remote attach (Pocket Commander, later taos-stream/taos-cast) holds a KW
     native/kwin/tests/test_grants.sh        no restricted KWin interface is granted to an interpreter, shell or relative path
     native/kwin/tests/test_repo_hygiene.sh  no compiled binary, backup, home path, address or private name in the tree
     tests/session/test_taos_power.py        (python3 -m pytest) the power service: mapping, re-read, inhibit, never
+    tests/session/test_taos_power_saver.py  (python3 -m pytest) the screensaver timing rule; old files keep their plan
+    tests/session/test_taos_power_repairs.py  (python3 -m pytest) settings changes, two writers, an old service
     native/kwin/tests/test_static_check.sh  the static check the desktop installer runs (native/kwin/check-static.sh)
     native/kwin/tests/test_mobile_session.sh the phone session end to end with stub programs: locked start, no guard no session, exit codes
     tests/test_distro_kwin_bridge_home.py   (python3 -m pytest) the home button: which windows it puts away
