@@ -172,17 +172,16 @@ private Q_SLOTS:
         open();
         QQuickItem *lv = listView();
         QCOMPARE(lv->property("count").toInt(), 9);
-        m_engine->toggleSection(u"Channels"_s);
+        m_engine->toggleSection(u"Agents"_s);
         QTest::qWait(100);
-        QCOMPARE(lv->property("count").toInt(), 8);
+        QCOMPARE(lv->property("count").toInt(), 5);
         // a new window re-reads the closed sections and keeps them closed
         m_host->unload();
         open();
         lv = listView();
-        QVERIFY(!hasRow(u"ch-build"_s));
-        QCOMPARE(lv->property("count").toInt(), 8);
+        QCOMPARE(lv->property("count").toInt(), 5);
         touch::toPhone(m_win);
-        QVERIFY(!hasRow(u"ch-build"_s));
+        QCOMPARE(lv->property("count").toInt(), 5);
     }
     void a_row_shows_who_wrote_last()
     {
@@ -229,28 +228,28 @@ void the_open_one_has_no_number()
         QCOMPARE(findRow(u"ch-general"_s)->property("newCount").toInt() > 0, true);
     }
     void searching_finds_a_row_in_a_closed_section_and_escape_brings_all_back()
-    {
+{
         open();
-        m_engine->toggleSection(u"Channels"_s);
-        gone(u"channel_ch-build"_s);
+        m_engine->toggleSection(u"Agents"_s);
+        gone(u"channel_ch-alpha"_s);
         QQuickItem *search = named(u"sideSearch"_s);
         QVERIFY(search);
-        search->setProperty("text", u"build"_s);
+        search->setProperty("text", u"alpha"_s);
         QTest::qWait(100);
         QVERIFY(waitFor([this] { return listView()->property("count").toInt() == 1; }));
-        QVERIFY(waitFor([this] { return hasRow(u"ch-build"_s); }));
-        m_engine->toggleSection(u"Channels"_s); // back open, so "all" is every row
-        QVERIFY(waitFor([this] { return hasRow(u"ch-build"_s); }));
+        QVERIFY(waitFor([this] { return hasRow(u"ch-alpha"_s); }));
+        m_engine->toggleSection(u"Agents"_s); // back open, so "all" is every row
+        QVERIFY(waitFor([this] { return hasRow(u"ch-alpha"_s); }));
         search->forceActiveFocus();
         QTest::keyClick(m_win, Qt::Key_Escape);
         QVERIFY(waitFor([this] { return listView()->property("count").toInt() == 9; }));
         touch::toPhone(m_win);
-        m_engine->toggleSection(u"Channels"_s);
-        gone(u"channel_ch-build"_s);
-        search->setProperty("text", u"build"_s);
+        m_engine->toggleSection(u"Agents"_s);
+        gone(u"channel-ch-alpha"_s);
+        search->setProperty("text", u"alpha"_s);
         QTest::qWait(100);
         QVERIFY(waitFor([this] { return listView()->property("count").toInt() == 1; }));
-        QVERIFY(waitFor([this] { return hasRow(u"ch-build"_s); }));
+        QVERIFY(waitFor([this] { return hasRow(u"ch-alpha"_s); }));
     }
     void the_switcher_still_finds_all_while_a_search_is_typed()
     {

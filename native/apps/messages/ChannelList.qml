@@ -1,4 +1,3 @@
-// SPDX-License-Identifier: AGPL-3.0-or-later
 import QtQuick
 import QtQuick.Controls.Basic as C
 import QtQuick.Layouts
@@ -7,79 +6,28 @@ import Taos.Style 1.0
 
 // The side column: sections (Agents, Groups, People, Remote) with
 // unread counts. Headers and rows are one flat model so a section can collapse.
-Item {
+SideList {
     id: root
-    required property var engine
-    property alias list: list
-    signal chosen()
-    signal switcherRequested()
-    objectName: "channelList"
+    title: qsTr("Messages")
+    actionGlyph: "pencil"
+    actionName: qsTr("New message")
+    searchable: true
 
-    readonly property bool isCompact: Look.isCompact(width)
-
-    Rectangle { anchors.fill: parent; color: Look.surface }
-    Rectangle { anchors.right: parent.right; width: 1; height: parent.height; color: Look.hairline }
+    implicitWidth: Look.isCompact(Window.width) ? Window.width : Look.sideWidth
+    implicitHeight: 600
 
     ColumnLayout {
-        anchors.fill: parent
-        spacing: 0
-
-        RowLayout {
-            Layout.fillWidth: true
-            Layout.margins: 12
-            Layout.bottomMargin: isCompact ? (Look.phoneRoom(Window.width) ? 14 : 6) : 0
-            spacing: 8
-            TaosText {
-                text: qsTr("Messages")
-                font.pixelSize: Look.sideTitle
-                font.weight: Font.DemiBold
-                Accessible.ignored: false
-                Accessible.role: Accessible.Heading
-                Accessible.name: text
-            }
-            Item { Layout.fillWidth: true }
-            C.AbstractButton {
-                id: sideAction
-                TouchTarget {}
-                objectName: "sideAction"
-                implicitWidth: 32; implicitHeight: 32
-                focusPolicy: Qt.StrongFocus
-                hoverEnabled: true
-                Accessible.role: Accessible.Button
-                Accessible.name: qsTr("New message")
-                onClicked: root.switcherRequested()
-                background: Rectangle { radius: 6; color: sideAction.hovered ? Look.hover : "transparent"
-                    border.width: sideAction.visualFocus ? 2 : 0; border.color: Look.focusRing }
-                contentItem: MIcon { anchors.centerIn: parent; name: "pencil"; size: 15; color: Look.textSecondary }
-            }
-        }
-
-        // search box: filters rows by name, hides section heads when typing
-        C.TextField {
-            id: sideSearch
-            objectName: "sideSearch"
-            TouchTarget {}
-            Layout.fillWidth: true
-            Layout.margins: 12
-            Layout.topMargin: isCompact ? 4 : 0
-            placeholderText: qsTr("Search messages...")
-            placeholderTextColor: Look.textTertiary
-            color: Look.text; font.family: Look.family; font.pixelSize: Look.body
-            background: Rectangle { radius: 8; color: Look.field; border.width: 2; border.color: Look.focusRing }
-            onTextChanged: root.engine.setFilter(sideSearch.text)
-            Keys.onDownPressed: list.currentIndex = Math.min(list.count - 1, list.currentIndex + 1)
-            Keys.onUpPressed: list.currentIndex = Math.max(0, list.currentIndex - 1)
-            Keys.onReturnPressed: root.chosen()
-            Keys.onEnterPressed: root.chosen()
-            Keys.onEscapePressed: root.engine.setFilter("")
-        }
+        id: slot
+        Layout.fillWidth: true
+        Layout.fillHeight: true
+        spacing: 2
 
         // loading skeleton
         Column {
             Layout.fillWidth: true
             Layout.margins: 12
             spacing: 10
-            visible: root.engine.channelsLoading && !root.engine.channelsLoaded
+            visible: engine.channelsLoading && !engine.channelsLoaded
             objectName: "channelSkeleton"
             Repeater {
                 model: 7
@@ -95,32 +43,34 @@ Item {
             }
         }
 
+        // error / empty states
         Item {
             Layout.fillWidth: true
             Layout.fillHeight: true
-            visible: (root.engine.channelsError !== "" && !root.engine.channelsLoaded) || (root.engine.channelsLoaded && list.count === 0)
+            visible: (engine.channelsError !== "" && !engine.channelsLoaded) || (engine.channelsLoaded && list.count === 0)
             ColumnLayout {
                 anchors.centerIn: parent
                 width: parent.width - 32
                 spacing: 12
                 MEmpty {
                     Layout.fillWidth: true
-                    visible: root.engine.channelsError !== "" && !root.engine.channelsLoaded
+                    visible: engine.channelsError !== "" && !engine.channelsLoaded
                     glyph: "alert"; tone: "error"
                     title: qsTr("Can't load conversations")
-                    detail: root.engine.channelsError
+                    detail: engine.channelsError
                     objectName: "channelsError"
                 }
                 TaosButton {
                     Layout.alignment: Qt.AlignHCenter
-                    visible: root.engine.channelsError !== "" && !root.engine.channelsLoaded
+                    visible: engine.channelsError !== "" && !engine.channelsLoaded
                     text: qsTr("Try again")
                     objectName: "channelsRetry"
-                    onClicked: root.engine.refresh()
+                    onClicked: engine.refresh()
                 }
                 MEmpty {
+                    id: emptyState
                     Layout.fillWidth: true
-                    visible: root.engine.channelsLoaded && list.count === 0
+                    visible: engine.channelsLoaded && list.count === 0 && root.query.length === 0
                     glyph: "inbox"
                     title: qsTr("No conversations yet")
                     detail: qsTr("Start one with the button above.")
@@ -128,7 +78,23 @@ Item {
                 }
                 TaosButton {
                     Layout.alignment: Qt.AlignHCenter
-                    visible: root.engine.channelsLoaded && list.count === 0
+                    visible: engine.channelsLoaded && list.count === 0 && root.query.length === 0
+                    text: qsTr("New message")
+                    objectName: "emptyNewMessage"
+                    onClicked: root.switcherRequested()
+                }
+                MEmpty {
+                    id: searchEmptyState
+                    Layout.fillWidth: true
+                    visible: engine.channelsLoaded && list.count === 0 && root.query.length > 0
+                    glyph: "inbox"
+                    title: qsTr("Nothing found")
+                    detail: qsTr("Start one with the button above.")
+                    objectName: "channelsEmptyNothing"
+                }
+                TaosButton {
+                    Layout.alignment: Qt.AlignHCenter
+                    visible: engine.channelsLoaded && list.count === 0 && root.query.length > 0
                     text: qsTr("New message")
                     objectName: "emptyNewMessage"
                     onClicked: root.switcherRequested()
@@ -140,7 +106,7 @@ Item {
             id: refreshTimer
             interval: 60000
             running: Window.visible
-            triggered: root.engine.channels.refreshTimes()
+            triggered: engine.channels.refreshTimes()
             repeat: true
         }
 
@@ -149,8 +115,8 @@ Item {
             objectName: "channelListView"
             Layout.fillWidth: true
             Layout.fillHeight: true
-            visible: root.engine.channelsLoaded || count > 0
-            model: root.engine.channels
+            visible: engine.channelsLoaded || count > 0
+            model: engine.channels
             clip: true
             currentIndex: -1
             boundsBehavior: Flickable.StopAtBounds
@@ -169,14 +135,19 @@ Item {
                 GroupHeader {
                     visible: row.model.isHeader
                     anchors.fill: parent
-                    title: row.model.section
+                    title: row.model.sectionLabel
                     count: row.model.count
-                    groupColor: getGroupColor(row.model.section)
+                    groupColor: row.model.section === "Agents" ? Look.hue("blue")
+                            : row.model.section === "Groups" ? Look.hue("orange")
+                            : row.model.section === "People" ? Look.hue("teal")
+                            : Look.textSecondary
                     open: Qt.binding(() => !row.model.collapsed)
                     onClicked: {
-                        root.engine.toggleSection(row.model.section)
+                        engine.toggleSection(row.model.section)
+                        open = Qt.binding(() => !row.model.collapsed)
                     }
                     Glyph {
+                        id: glyph
                         anchors.verticalCenter: parent.verticalCenter
                         anchors.left: parent.left; anchors.leftMargin: 8
                         name: open ? "chevron-down" : "chevron-right"
@@ -209,11 +180,11 @@ Item {
                     time: row.model.whenText
                     newCount: row.model.unread
                     glyph: row.model.type === "topic" || row.model.type === "group" ? "users"
-                           : row.model.type === "dm" && root.engine.agentDm(row.model.name) ? "bot" : "user"
+                           : row.model.type === "dm" && engine.agentDm(row.model.name) ? "bot" : "user"
                     person: true
                     personKey: row.model.channelId
-                    selected: row.model.channelId === root.engine.selectedId
-                    labels: row.model.presence !== "" ? [{text: qsTr("Working"), tone: "green"}] : []
+                    selected: row.model.channelId === engine.selectedId
+                    labels: row.model.presence === "working" ? [{text: qsTr("Working"), tone: "green"}] : []
                     muted: row.model.muted
                     opacity: row.model.muted ? 0.6 : 1.0
                     Accessible.description: [status, time,
@@ -223,12 +194,11 @@ Item {
             }
         }
     }
-}
 
-// Helper function to determine group color based on section name
-function getGroupColor(section) {
-    if (section === "Agents") return Look.hue("blue")
-    if (section === "Groups") return Look.hue("orange")
-    if (section === "People") return Look.hue("teal")
-    return Look.textSecondary
+    property var engine
+
+    Connections {
+        target: root.search
+        onTextChanged: engine.setFilter(root.search.text)
+    }
 }

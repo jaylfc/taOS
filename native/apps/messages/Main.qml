@@ -67,8 +67,10 @@ TaosWindow {
             Layout.fillHeight: true
             Layout.preferredWidth: win.narrow ? parent.width : Look.sideWidth
             visible: !win.narrow || win.showList
-            onChosen: { win.showList = false; conv.composer.focusInput() }
-            onSwitcherRequested: switcher.show()
+            Connections {
+                target: list
+                onAction: switcher.show()
+            }
         }
         Conversation {
             id: conv
