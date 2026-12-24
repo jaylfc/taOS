@@ -1,0 +1,3 @@
+### Fixed
+
+- The picture scripts of the Store (`native/apps/store/tests/shots.sh`) and of Settings > Apps (`native/apps/store/tests/settings-apps-shots.sh`) start `taos-store-for-tests` and `taos-settings-for-tests`, builds of the same programs that take the confirmation directory from `TAOS_APPGROUPS_OWNER_DIR`, which the scripts set under their temporary runtime dir. They no longer read or write the real `/run/user/<uid>/taos` of the person who runs them. Neither program is installed. Both scripts stop with a message and exit code 1 when that program is not built, and end with exit code 1 when a picture failed.
