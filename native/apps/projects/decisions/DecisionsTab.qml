@@ -157,7 +157,7 @@ Item {
                 objectName: "decisionsRefresh"
                 compact: !tab.narrow
                 variant: "ghost"
-                glyph: "refresh-cw"
+                glyph: "refresh"
                 text: narrow ? "" : qsTr("Refresh")
                 accessibleName: qsTr("Refresh decisions")
                 Layout.minimumHeight: 44
@@ -264,7 +264,7 @@ Item {
                 spacing: 10
                 Repeater {
                     model: 4
-                    delegate: Skeleton { Layout.fillWidth: true; Layout.preferredHeight: 72; radius: Look.radiusPanel }
+                    delegate: Skeleton { Layout.fillWidth: true; Layout.preferredHeight: 72; radius: Look.radiusRow }
                 }
                 Item { Layout.fillHeight: true }
             }
@@ -286,7 +286,7 @@ Item {
                     objectName: "decisionsRetry"
                     Layout.alignment: Qt.AlignHCenter
                     text: qsTr("Try again")
-                    glyph: "refresh-cw"
+                    glyph: "refresh"
                     onClicked: tab.refresh()
                 }
             }
@@ -333,13 +333,14 @@ Item {
                     visible: tab.showingList
                     spacing: 8
 
-                    C.ScrollView {
-                        id: listScroll
-                        objectName: "decisionsList"
-                        Layout.fillWidth: true
-                        Layout.fillHeight: true
-                        clip: true
-                        C.ScrollBar.horizontal.policy: C.ScrollBar.AlwaysOff
+                        C.ScrollView {
+                            id: listScroll
+                            objectName: "decisionsList"
+                            Layout.fillWidth: true
+                            Layout.fillHeight: true
+                            clip: true
+                            C.ScrollBar.horizontal.policy: C.ScrollBar.AlwaysOff
+                            C.ScrollBar.vertical: C.ScrollBar { interactive: Look.phoneRoom(Window.width) ? false : undefined; policy: C.ScrollBar.AsNeeded }
 
                         ListView {
                             id: decisionList
@@ -352,17 +353,21 @@ Item {
                             Accessible.role: Accessible.List
                             Accessible.name: qsTr("Decisions")
                             Keys.onUpPressed:
-                                currentIndex > 0
-                                    ? { tab.selectedId = tab.visibleRowsCache[currentIndex - 1].id; ListView.view.ensureVisible(currentIndex - 1) }
-                                    : null
+                                tab.narrow
+                                    ? null
+                                    : currentIndex > 0
+                                        ? { currentIndex--; tab.selectedId = tab.visibleRowsCache[currentIndex].id; ListView.view.ensureVisible(currentIndex) }
+                                        : null
                             Keys.onDownPressed:
-                                currentIndex < model.count - 1
-                                    ? { tab.selectedId = tab.visibleRowsCache[currentIndex + 1].id; ListView.view.ensureVisible(currentIndex + 1) }
-                                    : null
+                                tab.narrow
+                                    ? null
+                                    : currentIndex < model.count - 1
+                                        ? { currentIndex++; tab.selectedId = tab.visibleRowsCache[currentIndex].id; ListView.view.ensureVisible(currentIndex) }
+                                        : null
 
                             delegate: DecisionRow {
                                 width: ListView.view ? ListView.view.width : 320
-                                row: modelData
+                                decision: modelData
                                 selected: tab.selectedId === modelData.id
                                 narrow: tab.narrow
                                 onOpened: tab.openRow(modelData.id)
@@ -379,7 +384,7 @@ Item {
                     Layout.fillHeight: true
                     Layout.preferredWidth: narrow ? parent.width : Math.max(320, parent.width * 0.55)
                     visible: tab.showingDetail
-                    radius: Look.radiusPanel
+                    radius: Look.radiusCard
                     color: Look.card
                     border.width: 1
                     border.color: Look.hairline
@@ -428,7 +433,7 @@ Item {
                                 objectName: "decisionsOpenInApp"
                                 visible: detailPane.row && detailPane.row.status === "pending"
                                 variant: "primary"
-                                glyph: "external-link"
+                                glyph: "external"
                                 text: qsTr("Answer in Decisions")
                                 accessibleName: qsTr("Answer in Decisions app")
                                 onClicked: engine.openInDecisions()

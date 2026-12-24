@@ -321,7 +321,13 @@ bool DecisionsEngine::openInDecisions()
     }
     const bool ok = launch(u"taos-decisions"_s, {u"--tab=pending"_s}, &err);
     if (!ok) {
-        setActionError(tr("Could not open the Decisions app."));
+        if (!err.isEmpty()) {
+            setActionError(err);
+        } else {
+            setActionError(tr("Could not open the Decisions app."));
+        }
+        qWarning() << QCoreApplication::translate("Taos::ProjectsApp::DecisionsEngine",
+                                                  err.isEmpty() ? "Could not open the Decisions app." : err);
         return false;
     }
     setActionError({});

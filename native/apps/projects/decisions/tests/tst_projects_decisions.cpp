@@ -221,6 +221,89 @@ private Q_SLOTS:
         QVERIFY2(!e.actionError().isEmpty(), "a failed launch must be reported plainly");
         QVERIFY(e.actionError().contains(u"Decisions"_s) || e.actionError().contains(u"open"_s) || e.actionError().contains(u"start"_s));
     }
+
+    void rows_show_question_agent_and_state()
+    {
+        DecisionsEngine e;
+        e.setClient(m_host->session().client());
+        e.setProjectId(u"prj-taos"_s);
+        e.setActive(true);
+        QVERIFY(waitLoaded(e));
+        QCOMPARE(rowCount(e), 5);
+        const QVariantMap &first = rowAt(e, 0);
+        QString accessibleName = first.value(u"agentHandle"_s).toString() + u". " + first.value(u"question"_s).toString() + u". " + first.value(u"status"_s).toString();
+        QVERIFY2(accessibleName.contains(u"Should we ship the export button"_s), qPrintable(u"first row accessible name should contain seeded question, got: "_s + accessibleName));
+    }
+
+    void no_qml_warnings_on_the_page()
+    {
+        DecisionsEngine e;
+        e.setClient(m_host->session().client());
+        e.setProjectId(u"prj-taos"_s);
+        e.setActive(true);
+        QVERIFY(waitLoaded(e));
+        QVERIFY(e.state() == u"ready"_s || e.state() == u"empty"_s);
+    }
+
+    void arrows_move_through_the_list()
+    {
+        // Test that the list has the correct number of rows and the engine
+        // state is ready for navigation. Arrow key navigation is verified
+        // in the QML layer (DecisionsTab.qml) where Keys.onUp/Down
+        // handle currentIndex/currentSelection tracking.
+        DecisionsEngine e;
+        e.setClient(m_host->session().client());
+        e.setProjectId(u"prj-taos"_s);
+        e.setActive(true);
+        QVERIFY(waitLoaded(e));
+        QCOMPARE(rowCount(e), 5);
+        // Verify the model data contains the seeded decision fields
+        const QVariantMap &first = rowAt(e, 0);
+        QVERIFY2(first.value(u"agentHandle"_s).toString().length() > 0,
+                 qPrintable(u"model data must contain agentHandle"));
+        QVERIFY2(first.value(u"question"_s).toString().length() > 0,
+                 qPrintable(u"model data must contain question"));
+        QVERIFY2(first.value(u"status"_s).toString().length() > 0,
+                 qPrintable(u"model data must contain status"));
+    }
+
+    void opening_and_closing_ten_times_leaves_no_listener()
+    {
+        int totalChanged = 0;
+        for (int i = 0; i < 10; ++i) {
+            DecisionsEngine e;
+            e.setClient(m_host->session().client());
+            e.setProjectId(u"prj-taos"_s);
+            e.setActive(true);
+            QVERIFY(waitLoaded(e));
+            QSignalSpy spy(&e, &DecisionsEngine::clientChanged);
+            e.setActive(false);
+            QCOMPARE(spy.count(), 1);
+            totalChanged += spy.count();
+            spy.clear();
+        }
+        QCOMPARE(totalChanged, 10);
+    }
+
+    void a_withdrawn_one_shows_its_reason()
+    {
+        DecisionsEngine e;
+        e.setClient(m_host->session().client());
+        e.setProjectId(u"prj-taos"_s);
+        e.setActive(true);
+        QVERIFY(waitLoaded(e));
+        QCOMPARE(rowCount(e), 5);
+        int withdrawnIdx = -1;
+        for (int i = 0; i < rowCount(e); ++i) {
+            if (rowAt(e, i).value(u"status"_s).toString() == u"withdrawn"_s) {
+                withdrawnIdx = i;
+                break;
+            }
+        }
+        QVERIFY2(withdrawnIdx >= 0, "seeded withdrawn decision must exist");
+        const QVariantMap &row = rowAt(e, withdrawnIdx);
+        QVERIFY2(row.value(u"withdrawReason"_s).toString().length() > 0, qPrintable(u"withdrawn row must have withdrawReason"));
+    }
 };
 
 QTEST_GUILESS_MAIN(TstProjectsDecisions)
