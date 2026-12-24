@@ -288,6 +288,34 @@ before asking the registry. An entry without one (imported, created without a
 deploy, or deployed while the registry was down) has no registry row of its own,
 so it is admin-only.
 
+**A person's own agent view is a separate, per-user store.** `GET/PUT/PATCH
+/api/agents/view*` (`tinyagentos/routes/agent_view.py` and
+`tinyagentos/routes/agent_view_groups.py`, store
+`tinyagentos/agent_view_store.py`, database `agent_view.db`) hold only how one
+person wants their agents shown: `shown_name` (what a rename changes; never the
+handle), `own_name` (the agent's display name, else its handle, else its id),
+`renamed` (true when a shown name is set, so a face can offer "Back to its own
+name"), `colour`, up to 5 labels (of 50 per person) per agent, group membership,
+order and hidden. An agent that was never arranged has `position` null and comes
+after the arranged ones, also when it was renamed or coloured. A shown name that is empty or only spaces is stored as NULL,
+and the answer's `shown_name` is then `own_name` with `renamed` false. It never
+writes `agent_registry.db`, config, grants, projects or `relationships.db` (its
+`agent_groups` is a system group with permissions and is not used). Grouping,
+ordering and labels are display only: they create no permission. Only a person
+session (`via == "session"`) or the host's own token (`via == "local_token"`)
+may call it. A registry agent token, a device token, a per-agent local token
+and the built-in agent's token are refused with `401` or `403`, and every query
+filters by the caller's `user_id`. The set of agents a person may touch is the
+directory's own visibility rule (`get_agent_directory` in
+`routes/agent_registry.py`), reused, not re-written. A stale layout revision is
+checked inside the layout transaction and answers `409` with the current view;
+a layout is one transaction, so a mid-call error leaves the old layout. A group
+or label that is missing or belongs to someone else is `404` and does not change
+the revision or publish an event. Deleting a group or a label leaves its agents
+and their other labels intact, only the group/label link going away. Every
+successful change bumps the person's revision and publishes
+`agents.view.changed {revision}` to that person's own sessions only.
+
 **`assign-agent`'s scope list is authoritative, not a delta.** It returns 200
 with `granted_scopes` echoing the request and, since taOS #2148, reconciles the
 registry grants bound to that project to exactly the list you pass: a grant on

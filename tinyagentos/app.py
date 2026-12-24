@@ -362,6 +362,9 @@ def create_app(data_dir: Path | None = None, catalog_dir: Path | None = None) ->
     from tinyagentos.agent_registry_store import AgentRegistryStore, load_or_create_signing_keypair
 
     agent_registry_store = AgentRegistryStore(data_dir / "agent_registry.db")
+    # Per-person agent view (looks only); its own database, never writes the registry, config or relationships.db.
+    from tinyagentos.agent_view_store import AgentViewStore
+    agent_view_store = AgentViewStore(data_dir / "agent_view.db")
     agent_registry_keypair = load_or_create_signing_keypair(data_dir)
 
     from tinyagentos.auth_requests_store import AuthRequestsStore
@@ -697,6 +700,7 @@ def create_app(data_dir: Path | None = None, catalog_dir: Path | None = None) ->
         await _store_registry.init_all([
             agent_registry_store, auth_requests_store, password_reset_store,
             agent_scope_requests_store, agent_grants_store, x_watch_store,
+            agent_view_store,
         ])
         app.state.agent_grants = agent_grants_store
         app.state.x_watch_store = x_watch_store
@@ -2114,6 +2118,7 @@ def create_app(data_dir: Path | None = None, catalog_dir: Path | None = None) ->
         await password_reset_store.close()
         await cluster_pairing_store.close()
         await agent_registry_store.close()
+        await agent_view_store.close()
         await github_identities_store.close()
         await github_app_installations.close()
         # Backstop: close every aiosqlite-backed store opened during this
@@ -2428,6 +2433,7 @@ def create_app(data_dir: Path | None = None, catalog_dir: Path | None = None) ->
     # pre-startup window. In-app taosmd registration uses the separate
     # taosmd_agent_registry key so the two stores do not shadow each other.
     app.state.agent_registry = agent_registry_store
+    app.state.agent_view = agent_view_store
     app.state.taosmd_agent_registry = taosmd_agent_registry
     app.state.agent_registry_keypair = agent_registry_keypair
     app.state.agent_model_keys = agent_model_key_store
