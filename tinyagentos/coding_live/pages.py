@@ -96,6 +96,7 @@ class StepText(_Strict):
     output: str | None
     output_end: str | None = None
     left_out: Annotated[int, Field(ge=0, le=2**53)] = 0  # bytes between the two
+    unread: bool = False  # no result, and not all after the call could be read
 
     @field_validator("command", "output", "output_end")
     @classmethod
