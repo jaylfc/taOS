@@ -106,13 +106,13 @@ could sign in with. The folder the sign-in writes into belongs to that user alon
 A start does not count as a failed sign-in when the system log of that start proves nobody tried: greetd's own
 lines (trusted fields only, `_UID=0` with `_COMM`/`_EXE` greetd, no unit filter so the session scopes' close
 lines are read) show no attempt by the trial's person, and one session greetd opened (the login screen's own,
-or another person's) stayed open ten minutes or more in one piece. A session that never closed — a login screen
-up when the power goes — ends at the last line of that boot; a close is paired with the open of the same
+or another person's) stayed open ten minutes or more in one piece. A session that never closed, a login screen
+up when the power goes, ends at the last line of that boot; a close is paired with the open of the same
 person, and an open with no close of its own ends at the earliest later close of anybody, never at a longer
 reading. The judge reads the start that just ended (the boot id the guard holds), from the cursor of the
 install's own start on. If the boot id or the cursor could not be read while arming, the guard stores null,
-the log says so, and every start counts. In doubt it counts, and at the tenth start the old files come back in
-any case.
+the log says so, and the start of the install counts; the starts after it are judged as usual. In doubt it
+counts, and at the tenth start the old files come back in any case.
 Windows open during an update keep their version (wrappers and `taos-shell-session` fix the Qt folder at start);
 ones opened before the first update were not pinned and should be reopened.
 

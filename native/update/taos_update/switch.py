@@ -129,13 +129,13 @@ def _carry_out(cfg: Config, journal: dict, desired: dict, session_step, hooks, h
                 boot_id = signins.read_boot_id(cfg)
                 cursor = signins.journal_cursor(cfg)
                 # point 16: when the boot id OR the cursor cannot be read, the guard stores "boot": null and
-                # the log says so. Such a guard counts every start (in doubt it counts); the running id is
+                # the log says so. Such a guard counts this start (in doubt it counts); the running id is
                 # stored after the first check, so boot_check twice in one start still counts once.
                 if boot_id is None or cursor is None:
                     boot_id = None
                     cursor = None
                     status.add_history(cfg, "the boot guard could not read the boot id or the journal at "
-                                            "arming, so every start counts", None, None)
+                                            "arming, so this start counts", None, None)
                 session.installed_boot_guard(cfg, txn, hooks.desktop(cfg), current_from=journal.get("from"),
                                              boot=boot_id, after=cursor)
                 at("armed")

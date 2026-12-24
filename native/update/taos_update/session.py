@@ -4,7 +4,6 @@
 Nothing is restarted: its maintainer scripts only move old sway config and reload systemd units, so greetd,
 KWin and the login stay as they are and the new files apply at the next sign-in. The whole kwin folder is saved
 first, so going back and recovery do not depend on having the old package."""
-import contextlib
 import fcntl
 import os
 import shutil
@@ -177,8 +176,8 @@ def installed_boot_guard(cfg: Config, txn: str, uid: int | None = None, current_
     `current_from` is the version pointer to put back with the session files if the trial fails (point 1).
     `boot` is the boot id at arming and `after` the journal cursor, both for point 3 (which starts count as a
     failed sign-in): the start in which the update was installed is judged from the cursor on. A guard whose
-    `boot` is null — the boot id could not be read while arming (tsk-xnavhn PR3 review point 16) — counts every
-    start, as a guard written by the installed version does; the caller says so in the log."""
+    `boot` is null, the boot id could not be read while arming (tsk-xnavhn PR3 review point 16), counts the
+    start of the install, as a guard written by the installed version does; the caller says so in the log."""
     state = files.read_json(_guard(cfg))
     if state is not None and _confirmed(cfg, state):
         _guard(cfg).unlink()      # before its proof is removed: a cut here must not undo a confirmed package
@@ -231,15 +230,16 @@ def boot_check(cfg: Config, journal=None, boot_id: str | None = None) -> bool:
     if _confirmed(cfg, state):
         _guard(cfg).unlink()
         return False
-    # point 3: judge the start that JUST ENDED — the boot id the guard holds (the start in which the update
+    # point 3: judge the start that JUST ENDED, the boot id the guard holds (the start in which the update
     # was installed), not the one running now. A guard whose "boot" is null (the boot id could not be read
-    # while arming, point 16) or missing (written by the installed version) counts every start, as today.
+    # while arming, point 16) or missing (written by the installed version) counts at its first
+    # check, which then stores the running id: later starts are judged.
     # boot_check twice in one start (same boot id as in the guard): no second count.
     guard_boot = state.get("boot")
     if boot_id is not None and guard_boot == boot_id:
         return False   # already judged this start: no second count
     elif guard_boot is None:
-        counts = True   # unreadable or old-format guard: counts every start
+        counts = True   # unreadable or old-format guard: this start counts
     elif journal is not None and boot_id is not None:
         # point 4: the cursor belongs to the start of the install only. It is passed for the first judged
         # start and popped from the guard here, so the same write that stores the running id removes it.

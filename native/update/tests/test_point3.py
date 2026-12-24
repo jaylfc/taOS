@@ -177,7 +177,7 @@ def test_person_session_opened_counts_even_with_other_person(cfg, server, deskto
 
 # ---- g. journalctl missing, exit 1, hanging, half a line, 6 MB, not JSON: counts, each on its own.
 # The review: these run the REAL reader against a stand-in journalctl PROGRAM in a temporary PATH (the
-# program records its arguments and prints fixture lines, half a line, 6 MB, exit 1, or sleeps) — not
+# program records its arguments and prints fixture lines, half a line, 6 MB, exit 1, or sleeps), not
 # exceptions thrown by a hook. "huge" and "truncated" pass on the cap and the broken JSON themselves.
 @pytest.mark.parametrize("broken", ["missing", "fail", "sleep", "half", "huge", "notjson"])
 def test_a_broken_journal_counts(cfg, server, desktop, monkeypatch, tmp_path, broken):
@@ -223,7 +223,7 @@ def test_the_real_journalctl_accepts_the_commands(cfg, tmp_path):
     """The review: the REAL reader and cursor run against the machine's own journalctl and the command is
     accepted (exit 0). Two proofs, both against the machine's own journalctl binary:
     (1) on the machine's OWN journal (no --directory) the new command is accepted when the journal is
-        readable by this user — and never fails with a COMMAND error (--OUTPUT-FULL / seek) whichever it is;
+        readable by this user, and never fails with a COMMAND error (--OUTPUT-FULL / seek) whichever it is;
     (2) against an empty --directory the new command exits 0 while the two broken forms the review replaced
         exit 1 with exactly the errors the review reports, so the check is not vacuous even where the system
         journal is not readable by this user."""
@@ -320,7 +320,7 @@ def test_ten_quiet_starts_put_back_at_the_tenth(cfg, server, desktop):
 def test_a_close_is_paired_with_its_own_open(cfg, server, desktop):
     """Two people, overlapping sessions. The trial's person's session opens at 0 and never closes; another
     person's opens at 1 min and closes at 2 min. The person's open must end at the EARLIEST later close
-    (2 min), so its length is 1 min — counting — not at the boot's last line."""
+    (2 min), so its length is 1 min, counting, not at the boot's last line."""
     arm(cfg, uid=ME)
     j = FakeJournal()
     j.records = [
@@ -433,7 +433,7 @@ def test_the_install_own_start_uses_the_cursor(cfg, server, desktop):
 
     session.boot_check(cfg, journal=spy, boot_id="boot1")
     assert seen_cursor.get("cursor") == "cursor123", "boot_check must pass the guard's cursor to the journal hook"
-    # point 4: the cursor belongs to the start of the install ONLY — removed from the guard in the same
+    # point 4: the cursor belongs to the start of the install ONLY, removed from the guard in the same
     # write that stores the running boot id, so a later start does not re-read from it
     assert "after" not in guard(cfg), "the cursor must be removed from the guard once used"
 

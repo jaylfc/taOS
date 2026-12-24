@@ -6,7 +6,7 @@ point 7), no line is about the trial's person, the log is readable and holds gre
 SEEN_LIMIT starts in all. In doubt it counts.
 
 Moved out of session.py (tsk-xnavhn PR3 review point 15) and then reworked per the review: the judgement is
-not just the read — any exception while judging counts (point 8), a uid without a name counts (point 9), and
+not just the read, any exception while judging counts (point 8), a uid without a name counts (point 9), and
 the cap is applied while reading the pipe, not after everything is in memory (point 10).
 """
 import json
@@ -217,7 +217,7 @@ def session_lengths(recs: list, last_mono: "int | None" = None) -> list:
     """Length of each greetd-opened session in this boot, in microseconds, by __MONOTONIC_TIMESTAMP of
     opened to closed (tsk-xnavhn PR3 review point 17): a close is paired with the open of the SAME PERSON
     (the name in the message, the uid when the close names nobody). An open with no close of its own ends at
-    the EARLIEST later close of anybody; with no close at all, at the last line of that boot (point 7) — a
+    the EARLIEST later close of anybody; with no close at all, at the last line of that boot (point 7), a
     login screen up for hours before a power cut. `last_mono` is the __MONOTONIC_TIMESTAMP of the boot's
     last line, ANY unit. Never the wall clock. Never pick the longer reading: an open pairs with the earliest
     close that can be its own."""
@@ -273,7 +273,7 @@ def start_counts(cfg: Config, state: dict, journal, boot_id: str, name_of, after
     nobody tried: see MIN_SESSION_US / SEEN_LIMIT. In doubt it counts. `name_of` resolves the trial's uid to
     its name (session._uid_to_name, kept there so a test can patch it); unknown = None = counts (point 9).
     `journal` reads the log of `boot_id` from `after` on (point 4: the cursor of the install's own start,
-    passed for the first judged start only); any exception while judging — the read or the judgement itself —
+    passed for the first judged start only); any exception while judging, the read or the judgement itself,
     counts (point 8)."""
     uid = state.get("uid")
     if uid is None:
@@ -282,8 +282,8 @@ def start_counts(cfg: Config, state: dict, journal, boot_id: str, name_of, after
         return True   # at the 10th start the old files come back in any case
     try:
         # the WHOLE judgement is inside the try (point 8): MESSAGE is a list of numbers when a typed name
-        # is not valid text, and any exception while judging — the read, the name lookup, or the judgement
-        # itself — counts
+        # is not valid text, and any exception while judging, the read, the name lookup, or the judgement
+        # itself, counts
         person_name = name_of(uid)
         if person_name is None:
             return True   # a uid without a name counts (point 9): the lines cannot be checked against it
