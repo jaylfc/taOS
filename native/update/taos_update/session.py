@@ -135,11 +135,12 @@ def drop_trial(cfg: Config) -> None:
     _guard(cfg).unlink(missing_ok=True)
 
 
-def installed_boot_guard(cfg: Config, txn: str, uid: int | None = None) -> None:
+def installed_boot_guard(cfg: Config, txn: str, uid: int | None = None, current_from: str | None = None) -> None:
     """The session files changed (an update or a Go back) and they apply at the next sign-in, so the restart check
     cannot see them. Watch for one.
 
-    While an earlier change is still untried the copy from before THAT one stays the one to go back to."""
+    While an earlier change is still untried the copy from before THAT one stays the one to go back to.
+    `current_from` is the version pointer to put back with the session files if the trial fails (point 1)."""
     state = files.read_json(_guard(cfg))
     if state is not None and _confirmed(cfg, state):
         _guard(cfg).unlink()      # before its proof is removed: a cut here must not undo a confirmed package
@@ -154,6 +155,12 @@ def installed_boot_guard(cfg: Config, txn: str, uid: int | None = None) -> None:
         if os.geteuid() == 0:
             os.chown(confirm, uid, -1)
     txns = (state.get("txns") or [state["txn"]]) if state else []
+    # the version pointer to put back with the session files: the one from before this change, so a trial that
+    # fails ends on the version the person had, not the one nobody confirmed (tsk-xnavhn point 1)
+    from_dir = cfg.state_dir / "undo" / txn / "current-from"
+    from_dir.unlink(missing_ok=True)
+    if current_from is not None:
+        files.write_json(from_dir, {"id": current_from})
     files.write_json(_guard(cfg), {"txn": state["txn"] if state else txn, "txns": [*txns, txn], "boots": 0,
                                    "uid": uid})
 
@@ -177,6 +184,13 @@ def boot_check(cfg: Config) -> bool:
         files.write_json(_guard(cfg), state)
         return False
     restore_tree(cfg, cfg.state_dir / "undo" / state["txn"])
+    # the version pointer goes back with the session files (tsk-xnavhn point 1): the trial failed, so the update
+    # nobody confirmed must not stay pointed at by /opt/taos/current. Only when that version folder is still
+    # here: an older one may have been pruned, and a link to nothing is worse than the version being left.
+    from . import layout
+    recorded = files.read_json(cfg.state_dir / "undo" / state["txn"] / "current-from")
+    if recorded and recorded.get("id") and layout.version_dir(cfg, recorded["id"]).is_dir():
+        layout.point_current(cfg, recorded["id"])
     # what the LATER changes saved is a copy of the package nobody could sign in with: Go back never offers it
     for later in state.get("txns", [])[1:]:
         saved = cfg.state_dir / "undo" / later / "session.json"

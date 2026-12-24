@@ -6,7 +6,7 @@ import os
 import shutil
 from dataclasses import dataclass, field, replace
 
-from . import check, components, fetch, files, layout, prove, session, status, switch, unpack
+from . import check, components, fetch, files, layout, prove, restart, session, status, switch, unpack
 from .config import Config, UpdateError
 from .switch import at as _at
 
@@ -112,6 +112,14 @@ def _install(cfg, m, downloads, hooks, current):
     status.progress(cfg, "working", "check", 70)
     hooks.prove(cfg, [part / c for c in carried])
     hooks.greeter(cfg, part / "qt")
+    # an update that lacks a piece the new list still names would leave it running on a version that cannot restart
+    # it (tsk-xnavhn point 7): refuse before anything is switched, so the desktop keeps running what it has
+    if isinstance(session_step, session.Install):
+        listed = components.listed(session_step.new_shell_env())
+        stranded = restart.stranded(cfg, hooks.desktop(cfg), part, listed)
+        if stranded:
+            raise UpdateError(f"The new version would no longer start {', '.join(stranded)}, which the list of "
+                              "parts still names and which runs on this computer now, so nothing was changed.")
     os.sync()
     installed = status.read_installed(cfg)
     vid = layout.free_id(cfg, name, {v["id"] for v in (installed.get("current"), installed.get("previous")) if v})

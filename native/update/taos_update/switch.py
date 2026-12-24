@@ -116,9 +116,13 @@ def _carry_out(cfg: Config, journal: dict, desired: dict, session_step, hooks, h
         ok, why = health(cfg)
         at("health")
         if ok and session_step:          # an update, and a Go back just the same
-            if session.can_confirm(cfg):
+            if journal.get("unchecked"):
+                # a Go back with nobody signed in: no one is there to confirm a trial, and arming one would put the
+                # version being left back at the third start. Start no trial, and end any pending one.
+                session.drop_trial(cfg)
+            elif session.can_confirm(cfg):
                 # armed before the commit: a cut from here on either finishes with it or goes back and ends it
-                session.installed_boot_guard(cfg, txn, hooks.desktop(cfg))
+                session.installed_boot_guard(cfg, txn, hooks.desktop(cfg), current_from=journal.get("from"))
                 at("armed")
             else:        # said in the journal and done with the commit: a cut before that keeps any earlier trial
                 journal["no_trial"] = True

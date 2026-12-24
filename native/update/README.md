@@ -86,8 +86,10 @@ or the next try, does the rest.
 "Go back" goes one version. With nobody signed in (no shell piece that the earlier version has is running; one-shot
 pieces do not count) there is nothing to restart or check: it switches anyway, also over ssh as root, says "Nobody was
 signed in, so it starts at the next sign-in", and a cut in the middle is finished, not undone. An update still needs a
-running desktop. A running piece that the version being started has no program for is left running and not waited for,
-in either direction; it ends at sign-out. A new session package applies at the next sign-in; `taos-kwin-session` says when one
+A running piece that the version being started has no program for is left running and not waited for, in either
+direction; it ends at sign-out. An install refuses, before the switch, when such a piece is still in the new
+component list: the update would otherwise pass with a piece the person still expects to run and cannot restart. A
+new session package applies at the next sign-in; `taos-kwin-session` says when one
 started the desktop, and a package that lacks that line is refused. If nobody's desktop starts in the
 two boots after it, every file the old or new package lists (and all of `/opt/taos/kwin`) is put back. Only the
 sign-in of the user whose desktop was updated counts (the file must be theirs). The trial starts before the change is

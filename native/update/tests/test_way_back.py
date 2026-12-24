@@ -88,9 +88,11 @@ def test_go_back_with_only_one_shot_pieces_running(cfg, server, desktop, monkeyp
     is_back(cfg)
 
 
-@pytest.mark.parametrize("step", ["journal", "session", "first-file", "files", "current", "health", "armed", "commit",
+@pytest.mark.parametrize("step", ["journal", "session", "first-file", "files", "current", "health", "commit",
                                   "installed"])
 def test_a_go_back_cut_half_way_is_finished_not_undone(cfg, server, desktop, monkeypatch, step):
+    """A signed-out Go back is never put on trial (tsk-xnavhn point 6), so it has no `armed` checkpoint; the
+    update that DOES arm a trial is cut at `armed` in test_confirm.py."""
     updated(cfg, server)
 
     def cut(name):

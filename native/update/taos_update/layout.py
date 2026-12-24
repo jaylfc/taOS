@@ -179,7 +179,14 @@ def in_use(cfg: Config, path: Path) -> bool:
 
 
 def prune(cfg: Config, keep: set) -> None:
-    """Old version folders nobody runs from. Only folders this updater made."""
+    """Old version folders nobody runs from. Only folders this updater made. A version folder a pending sign-in
+    trial still needs (its `current-from`) is kept, so the boot guard can point `current` back at it."""
+    wanted = set(keep)
+    guard = files.read_json(cfg.state_dir / "unconfirmed.json") or {}
+    for txn in guard.get("txns") or ([guard["txn"]] if guard.get("txn") else []):
+        recorded = files.read_json(cfg.state_dir / "undo" / txn / "current-from") or {}
+        if recorded.get("id"):
+            wanted.add(recorded["id"])
     for entry in (cfg.opt / "versions").glob("*"):
-        if entry.name not in keep and entry.is_dir() and not in_use(cfg, entry):
+        if entry.name not in wanted and entry.is_dir() and not in_use(cfg, entry):
             shutil.rmtree(entry)
