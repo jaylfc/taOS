@@ -461,6 +461,25 @@ Every first-party app draws from the same parts, so a fix here reaches all of th
 * **Empty and error states** are `EmptyState`; it centres in whatever width its
   layout gives it.
 
+### List/detail layout and size class
+
+`AppSize` is a small C++ type (registered as `AppSize` in `Taos.Apps`) that reads
+the width of a `target` item or window and exposes a read-only `sizeClass`
+(`Compact`, `Regular`, `Expanded`) and the `compact` convenience flag. The cut
+points are 600 and 1024, the same as the shell's form factor, so an app can later
+bind to the shell value without changing call sites.
+
+`ListDetail` is a shared pane component for list/detail screens. It takes a
+`list` Component, a `detail` Component, `detailOpen` and `detailTitle`. When not
+compact it shows both panes side by side with the list 320 px wide. When compact
+it shows one pane at a time: the detail is full width and has a header with a
+back control at the top left and the title. The back control, Escape, Alt+Left
+and the Back key emit `backRequested`; the owner decides how to close the detail.
+When the detail closes, focus returns to the list item that last held it. Going
+from wide to compact with a detail open keeps the detail open and does not
+recreate it, so scroll position and typed text survive. Pane movement uses the
+shared motion tokens and is instant when reduced motion is on.
+
 ### Settings > Notifications (`native/apps/settings`, section `notifications`)
 
 The pop-ups of `taos-toasts` (see `native/shell/README.md`, "Toasts"): Do Not Disturb, the corner they appear in,

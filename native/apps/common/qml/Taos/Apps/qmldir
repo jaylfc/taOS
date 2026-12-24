@@ -44,3 +44,4 @@ PlacementEditor 1.0 PlacementEditor.qml
 CopyField 1.0 CopyField.qml
 FormField 1.0 FormField.qml
 TaosScrollBar 1.0 TaosScrollBar.qml
+ListDetail 1.0 ListDetail.qml
