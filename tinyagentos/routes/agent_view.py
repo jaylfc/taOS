@@ -144,13 +144,11 @@ async def patch_agent(
         fields["hidden"] = 1 if body.hidden else 0
     if not fields and body.labels is None:
         return await get_agent_view(request, user)
-    revision = await _write(store_patch(request, user_id, agent_id, fields, body.labels))
+    revision = await _write(
+        _get_store(request).patch_agent(user_id, agent_id, fields, body.labels)
+    )
     await _publish_changed(request, user_id, revision)
     return await get_agent_view(request, user)
-
-
-def store_patch(request: Request, user_id: str, agent_id: str, fields: dict, labels):
-    return _get_store(request).patch_agent(user_id, agent_id, fields, labels)
 
 
 @router.put("/api/agents/view/layout")

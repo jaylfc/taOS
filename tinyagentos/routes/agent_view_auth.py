@@ -91,12 +91,6 @@ async def _directory(request: Request, user: CurrentUser):
     return by_id, set(by_id)
 
 
-async def _require_visible(request: Request, user: CurrentUser, agent_id: str) -> None:
-    visible = await _visible_agent_ids(request, user)
-    if agent_id not in visible:
-        raise HTTPException(status_code=404, detail="not found")
-
-
 def _event(request: Request, user_id: str, revision: int) -> SystemEvent:
     return SystemEvent(
         kind="agents.view.changed",

@@ -1,11 +1,26 @@
 """Shared fixtures for the per-person agent view tests."""
 from __future__ import annotations
 
+import re
+
 import pytest_asyncio
 from httpx import ASGITransport, AsyncClient
 from taos_test_csrf import csrf_event_hooks
 
 from tinyagentos.agent_registry_store import mint_registry_token
+
+# Mutations of agent_view and agent_view_meta only. agent_view_group and
+# agent_view_label share the prefix; a group position rewrite to the same
+# number does not show up in a row dump, so a rollback test that fails on
+# that statement never sees a real write undone.
+_ROW_WRITE = re.compile(
+    r"(?i)(?:INSERT\s+INTO|UPDATE|DELETE\s+FROM)\s+agent_view(?:_meta)?(?=[\s(])"
+)
+
+
+def is_agent_view_row_write(sql: str) -> bool:
+    """True when sql mutates agent_view or agent_view_meta."""
+    return bool(sql) and bool(_ROW_WRITE.search(sql))
 
 
 @pytest_asyncio.fixture

@@ -11,6 +11,7 @@ from agent_view_helpers import (
     _register_agent,
     _view,
     dump_view_db,
+    is_agent_view_row_write,
 )
 
 
@@ -232,8 +233,7 @@ async def test_layout_second_write_failure_rolls_back_every_row(view_client, mon
 
     def wrapped(sql, *args, **kwargs):
         text = sql if isinstance(sql, str) else ""
-        head = text.lstrip()[:6].upper()
-        if head in {"UPDATE", "INSERT", "DELETE"} and "agent_view" in text:
+        if is_agent_view_row_write(text):
             state["writes"] += 1
             if state["writes"] == 2:
                 raise RuntimeError("forced second write failure")
@@ -250,7 +250,7 @@ async def test_layout_second_write_failure_rolls_back_every_row(view_client, mon
         failed = r.status_code >= 500
     monkeypatch.undo()
     assert failed
-    assert state["writes"] >= 2
+    assert state["writes"] == 2
     assert await dump_view_db(store) == before
 
 

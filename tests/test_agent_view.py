@@ -214,13 +214,19 @@ def test_taosctl_view_subcommands_send_the_right_request(monkeypatch):
 
     fake = _Fake()
     monkeypatch.setattr(cli_main, "TaosClient", lambda **k: fake)
-    parser = cli_main.build_parser()
+    rendered = []
+
+    def _render(data, as_json=False):
+        rendered.append(data)
+
+    monkeypatch.setattr(cli_main.output, "render", _render)
 
     def run(argv):
-        args = parser.parse_args(argv)
-        result = args.func(args, fake)
+        rendered.clear()
+        before = len(fake.calls)
         assert cli_main.main(argv) == 0
-        return result
+        new_calls = fake.calls[before:]
+        return (rendered[-1] if rendered else None), new_calls
 
     expect = [
         (["agents", "view", "list"], ("GET", "/api/agents/view", None), None),
@@ -251,8 +257,8 @@ def test_taosctl_view_subcommands_send_the_right_request(monkeypatch):
         (["agents", "view", "show", "a/b"], ("PATCH", "/api/agents/view/agents/a%2Fb", {"hidden": False}), None),
     ]
     for argv, call, returned in expect:
-        result = run(argv)
-        assert call in fake.calls
+        result, new_calls = run(argv)
+        assert new_calls == [call]
         if returned is not None:
             assert result == returned
 
