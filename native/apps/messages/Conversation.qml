@@ -77,7 +77,7 @@ Item {
                     }
                 }
                 Chip {
-                    visible: root.engine.live === false && root.engine.channelsLoaded
+                    visible: root.engine.live === true && root.engine.channelsLoaded
                     text: qsTr("Session"); tone: "warning"
                     accessibleName: qsTr("session active")
                     objectName: "sessionChip"

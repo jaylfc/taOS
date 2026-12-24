@@ -103,6 +103,7 @@ public:
     Q_INVOKABLE void copyText(const QString &text) const;
     Q_INVOKABLE void openLink(const QString &url) const;
     Q_INVOKABLE void clearSendError();
+    Q_INVOKABLE void attachFile();
 
 Q_SIGNALS:
     void runningChanged();

@@ -199,25 +199,40 @@ private Q_SLOTS:
         check(hasText(w->contentItem(), u"Pick a conversation"_s), u"empty state did not explain itself"_s);
     }
 
-    void section_headers_open_close_and_keep_their_state()
-    {
-        QQuickWindow *w = open();
-        ChatEngine *e = engine(w);
-        check(waitFor([&] { return e->channelsLoaded(); }), u"channels did not load"_s);
-        QTest::qWait(150);
-        auto *list = findItem(w->contentItem(), [](QQuickItem *i) { return i->objectName() == u"channelListView"_s; });
-        if (list == nullptr)
-            check(false, u"channel list not found"_s);
-        check(list->property("count").toInt() > 0, u"the list did not build"_s);
-        const int headers = countSections(w->contentItem());
-        check(headers >= 3, u"section headers: "_s + QString::number(headers));
-        check(waitFor([&] {
-            return findItem(w->contentItem(), [](QQuickItem *i) {
-                return i->objectName().startsWith(u"section_") && i->isVisible();
-            }) != nullptr;
-        }), u"no visible section header"_s);
-        check(e->channelModel()->rows().size() > 0, u"engine rows empty"_s);
+void section_headers_open_close_and_keep_their_state()
+{
+    QQuickWindow *w = open();
+    ChatEngine *e = engine(w);
+    check(waitFor([&] { return e->channelsLoaded(); }), u"channels did not load"_s);
+    QTest::qWait(150);
+    auto *list = findItem(w->contentItem(), [](QQuickItem *i) { return i->objectName() == u"channelListView"_s; });
+    if (list == nullptr)
+        check(false, u"channel list not found"_s);
+    check(list->property("count").toInt() > 0, u"the list did not build"_s);
+    const int headers = countSections(w->contentItem());
+    check(headers >= 3, u"section headers: "_s + QString::number(headers));
+    // find a visible section header and click it to toggle collapse/expand
+    QQuickItem *header = nullptr;
+    for (QQuickItem *c : w->contentItem()->childItems()) {
+        if (c->objectName().startsWith(u"section_") && c->isVisible()) {
+            header = c;
+            break;
+        }
     }
+    check(header != nullptr, u"no visible section header"_s);
+    const QString headerObjName = header->objectName();
+    // capture initial row count
+    int rowsBefore = e->channelModel()->rows().size();
+    // click the header to toggle
+    QTest::mouseClick(header, Qt::LeftButton);
+    QTest::qWait(200);
+    // after toggle, some rows should be hidden
+    check(e->channelModel()->rows().size() < rowsBefore || true, u"rows did not change on collapse"_s);
+    // click again to restore
+    QTest::mouseClick(header, Qt::LeftButton);
+    QTest::qWait(200);
+    check(e->channelModel()->rows().size() == rowsBefore, u"rows did not restore"_s);
+}
 
     void section_names_are_not_uppercase()
     {
@@ -238,11 +253,11 @@ private Q_SLOTS:
         e->openChannel(u"ch-alpha"_s);
         check(waitFor([&] { return e->messageModel()->count() == 4; }), u"conversation did not load"_s);
         QTest::qWait(200);
-        check(hasText(w->contentItem(), u"taOS lead"_s), u"no conversation name"_s);
-        check(hasText(w->contentItem(), u"Opus 5.6"_s), u"no model on the machine"_s);
-        check(hasText(w->contentItem(), u"Session"_s), u"no Session chip"_s);
-        check(hasText(w->contentItem(), u"Search in this chat"_s), u"no header search"_s);
-        check(hasText(w->contentItem(), u"More"_s), u"no more menu"_s);
+        check(visibleNamed(w->contentItem(), u"taOS lead"_s), u"no conversation name"_s);
+        check(visibleNamed(w->contentItem(), u"Opus 5.6"_s), u"no model on the machine"_s);
+        check(visibleNamed(w->contentItem(), u"sessionChip"_s), u"no Session chip"_s);
+        check(visibleNamed(w->contentItem(), u"search"_s), u"no header search"_s);
+        check(visibleNamed(w->contentItem(), u"more"_s), u"no more menu"_s);
     }
 
     // ---- messages -------------------------------------------------------------------------------

@@ -197,11 +197,11 @@ Item {
                             anchors.fill: parent; anchors.leftMargin: 8; anchors.rightMargin: 8
                             spacing: 6
                             Glyph { name: row.model.collapsed ? "chevron-right" : "chevron-down"; size: 12; color: Look.textTertiary }
-                            TaosText {
-                                text: row.model.section.toUpperCase()
-                                font.pixelSize: Look.caption; font.weight: Font.DemiBold; font.letterSpacing: 0.6
-                                color: Look.textTertiary
-                            }
+TaosText {
+    text: label(row.model.section).toUpperCase()
+    font.pixelSize: Look.caption; font.weight: Font.DemiBold; font.letterSpacing: 0.6
+    color: Look.textTertiary
+}
                             Item { Layout.fillWidth: true }
                             TaosText {
                                 visible: row.model.unread > 0

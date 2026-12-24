@@ -149,6 +149,7 @@ Item {
             focusPolicy: Qt.StrongFocus; hoverEnabled: true
             Accessible.role: Accessible.Button
             Accessible.name: qsTr("Add a file")
+            onClicked: { root.engine.attachFile() }
             background: Rectangle { radius: 8; color: fileBtn.enabled ? (fileBtn.hovered ? Qt.lighter(Look.accent, 1.1) : Look.accent) : Look.hover
                 border.width: fileBtn.visualFocus ? 2 : 0; border.color: Look.focusRing }
             contentItem: MIcon { anchors.centerIn: parent; name: "img"; size: 16; color: fileBtn.enabled ? Look.accentText : Look.textTertiary }

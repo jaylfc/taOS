@@ -15,6 +15,22 @@ Item {
     required property int index
     width: parent.width
     readonly property real maxWidth: Math.min(parent.width, Look.phoneRoom(Window.width) ? 290 : 560)
+    readonly property bool own: model.own
+    readonly property bool deleted: model.deleted
+    readonly property bool failed: model.state === "failed"
+    readonly property bool sending: model.state === "sending"
+    readonly property bool collapsedLong: model.isLong && !model.expanded
+    readonly property string summary: {
+        let t = model.content
+        return t.length > 400 ? t.substring(0, 400) + "..." : t
+    }
+
+    HoverHandler { id: hover }
+
+    Accessible.role: Accessible.ListItem
+    Accessible.name: model.authorName + ", " + model.timeText + ". "
+        + (deleted ? qsTr("Message deleted") : summary)
+        + (failed ? qsTr(". Not sent") : sending ? qsTr(". Sending") : "")
 
     Item {
         id: rowBox
@@ -74,9 +90,9 @@ Item {
             width: maxWidth
             implicitHeight: body.implicitHeight + (model.groupStart ? 12 : 4) + 2
             property real maxWidth: Math.min(parent.width, Look.phoneRoom(Window.width) ? 290 : 560)
-            color: hover.hovered ? Look.hover : "transparent"
+            color: root.own ? Look.acc : (hover.hovered ? Look.hover : Look.card)
             Behavior on color { ColorAnimation { duration: Look.fast } }
-            anchors.centerIn: parent
+            anchors { horizontalAnchor: root.own ? parent.right : parent.left; verticalCenter: parent.verticalCenter }
 
             // own messages: a thin rule on the left, nothing else
             Rectangle { visible: root.own; x: 0; y: model.groupStart ? 8 : 0; width: 2; height: parent.height - (model.groupStart ? 8 : 0); color: Look.hairline }
