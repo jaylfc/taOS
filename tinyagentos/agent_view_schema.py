@@ -20,11 +20,21 @@ MAX_LABEL_TEXT = 16
 
 # Control characters, bidi/formatting overrides, and lone surrogates. The view
 # REFUSES these (400) rather than stripping them, unlike the bio field.
-_CONTROL_OR_BIDI_RE = re.compile("[\x00-\x1f\x7f\u061c\u200b-\u200f\u202a-\u202e\u2060-\u2064\u2066-\u206f]")
+_CONTROL_OR_BIDI_RE = re.compile(
+    "[\x00-\x1f\x7f\u061c\u200b-\u200f\u202a-\u202e\u2060-\u2064\u2066-\u206f\ud800-\udfff]"
+)
 
 
 class AgentViewError(ValueError):
     """A value is invalid. The route maps this to 400."""
+
+
+class StaleRevision(Exception):
+    """The layout revision is not the current one. The route answers 409."""
+
+
+class ViewNotFound(Exception):
+    """A group or label is missing, or it belongs to someone else. The route answers 404."""
 
 
 def clean_text(value: str, max_len: int, field: str) -> str:

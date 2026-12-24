@@ -1,20 +1,23 @@
-"""Auth, visibility and event plumbing for the per-person agent view (tsk-ply434).
+"""Auth, visibility and event plumbing for the per-person agent view.
 
-The view is session-only: a registry agent token, a device token and a per-agent
-local token are refused 403. The set of agents a person may touch comes from the
-directory's own visibility rule (reused, not re-written). Every change publishes
-``agents.view.changed`` to that person's own sessions only.
+Only a person session (``via == "session"``) or the host's own token
+(``via == "local_token"``) may call it. A token bound to an agent is
+``agent_token``. Any other via, and a missing user id, is 403. The middleware
+refuses a registry or device token before the route, so those are 401 or 403,
+never 200.
 """
 
 from __future__ import annotations
 
 from fastapi import HTTPException, Request
 
-from tinyagentos.agent_view_schema import AgentViewError, clean_colour, clean_text
+from tinyagentos.agent_view_schema import AgentViewError, ViewNotFound, clean_colour, clean_text
 from tinyagentos.agent_view_store import AgentViewStore
 from tinyagentos.auth_context import CurrentUser, current_user
 from tinyagentos.events.bus import SystemEvent
 from tinyagentos.routes.agent_registry import get_agent_directory
+
+_PERSON_VIA = frozenset({"session", "local_token"})
 
 
 def _get_store(request: Request) -> AgentViewStore:
@@ -24,21 +27,31 @@ def _get_store(request: Request) -> AgentViewStore:
     return store
 
 
-async def _person(request: Request) -> CurrentUser:
-    """Person dependency: 403 for agent/device/local tokens, 401 if anonymous.
-
-    Runs before current_user so a presented agent token is a 403, not a 401.
-    """
-    if _agentish_bearer(request):
-        raise _not_person()
-    return current_user(request)
-
-
 def _not_person() -> HTTPException:
     return HTTPException(
         status_code=403,
         detail="this is a person's own view; an agent, device or local token may not read or write it",
     )
+
+
+def _require_person_via(request: Request) -> None:
+    """Refuse unless the caller is a person session or the host's own token."""
+    via = getattr(request.state, "via", None)
+    user_id = getattr(request.state, "user_id", None)
+    if via not in _PERSON_VIA or not user_id:
+        raise _not_person()
+
+
+async def _person(request: Request) -> CurrentUser:
+    _require_person_via(request)
+    return current_user(request)
+
+
+async def _owner(request: Request, user: CurrentUser) -> str:
+    _require_person_via(request)
+    if not user.user_id:
+        raise _not_person()
+    return user.user_id
 
 
 def _clean_or_400(value, max_len: int, field: str) -> str:
@@ -56,100 +69,31 @@ def _clean_colour_or_400(value) -> str:
 
 
 async def _write(coro):
-    """Run a store write, mapping an AgentViewError (limit/control-char
-    violation) to a 400 instead of a 500."""
+    """Run a store write. ViewNotFound is 404, AgentViewError is 400."""
     try:
         return await coro
+    except ViewNotFound as exc:
+        raise HTTPException(status_code=404, detail="not found") from exc
     except AgentViewError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
 
-async def _owner(request: Request, user: CurrentUser) -> str:
-    """A signed-in person, never an agent token, device token or local token.
-
-    The middleware stamps via == "agent_token" for a registry JWT and via
-    "local_token"/device for the host-local and device credentials. A person
-    session (or the admin local token, which is a person's) is allowed.
-    """
-    if getattr(request.state, "via", None) == "agent_token":
-        raise _not_person()
-    if getattr(request.state, "via", None) == "device_token":
-        raise _not_person()
-    if user.user_id is None:
-        raise _not_person()
-    return user.user_id
-
-
-def _agentish_bearer(request: Request) -> bool:
-    """True when the request carries a Bearer that is an agent/device/local
-    token rather than a person session cookie.
-
-    The middleware only authenticates registry JWTs on its allowlisted paths,
-    so on /api/agents/view a registry JWT arrives unauthenticated and
-    current_user would 401. We must answer 403 instead, per the rule that
-    agent, device and local agent tokens may not touch a person's view.
-    """
-    auth = request.headers.get("Authorization", "")
-    if not auth.lower().startswith("bearer "):
-        return False
-    from tinyagentos.device_store import DEVICE_TOKEN_PREFIX
-
-    token = auth[7:].strip()
-    if token.startswith(DEVICE_TOKEN_PREFIX):
-        return True
-    # A per-agent local token is bound to an agent; the host token is a
-    # person's. Ask the auth manager which it is.
-    auth_mgr = getattr(request.app.state, "auth", None)
-    if auth_mgr is not None:
-        if auth_mgr.get_local_token_agent(token):
-            return True
-        if token == auth_mgr.get_local_token():
-            # The host local token IS a person (the primary user); not an agent.
-            return False
-    # A registry JWT: verify it and treat it as an agent token.
-    try:
-        from tinyagentos.agent_token_auth import verify_registry_token
-
-        _priv, pub = _registry_keypair(request)
-        payload = verify_registry_token(token, pub)
-        if payload.get("sub") and payload.get("principal_type") == "agent":
-            return True
-    except Exception:
-        pass
-    return False
-
-
-def _registry_keypair(request: Request):
-    from tinyagentos.agent_registry_store import load_or_create_signing_keypair
-
-    kp = getattr(request.app.state, "agent_registry_keypair", None)
-    if kp is None:
-        # Fall back to loading from the data dir (lifespan usually sets it).
-        data_dir = getattr(request.app.state, "data_dir", None)
-        if data_dir is None:
-            from tinyagentos.app import resolve_data_dir
-
-            data_dir = resolve_data_dir()
-        kp = load_or_create_signing_keypair(data_dir)
-    return kp
-
-
 async def _visible_agent_ids(request: Request, user: CurrentUser) -> set[str]:
     """The canonical ids this caller may see, from the directory's rule."""
-    resp = await get_agent_directory(request)
-    return {a["canonical_id"] for a in resp["agents"]}
+    _by_id, visible = await _directory(request, user)
+    return visible
 
 
 async def _directory(request: Request, user: CurrentUser):
     """The directory rows plus the visible-id set, fetched once."""
     resp = await get_agent_directory(request)
-    return {a["canonical_id"]: a for a in resp["agents"]}, {a["canonical_id"] for a in resp["agents"]}
+    by_id = {agent["canonical_id"]: agent for agent in resp["agents"]}
+    return by_id, set(by_id)
 
 
 async def _require_visible(request: Request, user: CurrentUser, agent_id: str) -> None:
     visible = await _visible_agent_ids(request, user)
     if agent_id not in visible:
-        # Same 404 as an unknown id: do not leak what exists to a non-owner.
         raise HTTPException(status_code=404, detail="not found")
 
 

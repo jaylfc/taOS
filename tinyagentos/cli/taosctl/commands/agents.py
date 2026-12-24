@@ -4,7 +4,6 @@ Reference noun: shows the pattern every other noun module follows (a NOUN, a
 register() that wires verb subparsers, and small handlers that call the client
 and return data for the framework to render).
 """
-
 from __future__ import annotations
 
 from urllib.parse import quote
@@ -37,9 +36,8 @@ def register(subparsers) -> None:
         default="a2a_send,a2a_receive",
         help="Comma-separated scopes to grant (default a2a_send,a2a_receive)",
     )
-    mp.add_argument(
-        "--project", dest="project_id", default=None, help="Optional project id to bind the token/grants to"
-    )
+    mp.add_argument("--project", dest="project_id", default=None,
+                    help="Optional project id to bind the token/grants to")
     mp.set_defaults(func=_mint)
 
     sp = verbs.add_parser(
@@ -57,7 +55,7 @@ def _add_view(verbs):
         "view",
         help="Manage this person's own view of their agents (shown name, colour, labels, groups, order, hidden)",
     )
-    vv = vp.add_subparsers(dest="verb", required=True, metavar="<verb>")
+    vv = vp.add_subparsers(dest="view_cmd", required=True, metavar="<verb>")
 
     lp = vv.add_parser("list", help="List the view (agents, groups, labels)")
     lp.set_defaults(func=_view_list)
@@ -80,20 +78,54 @@ def _add_view(verbs):
     sp.add_argument("agent_id", help="Agent canonical id")
     sp.set_defaults(func=_view_show)
 
-    gp = vv.add_parser("groups", help="List/create/rename/delete groups")
-    gp.add_argument("action", choices=["list", "create", "rename", "delete"])
-    gp.add_argument("group_id", nargs="?", type=int)
-    gp.add_argument("name", nargs="?")
-    gp.add_argument("colour", nargs="?", default=None)
-    gp.add_argument("agents", nargs="*", default=[])
-    gp.set_defaults(func=_view_groups)
+    gp = vv.add_parser("groups", help="List, create, rename, recolour or delete groups")
+    gs = gp.add_subparsers(dest="groups_cmd", required=True, metavar="<command>")
+    gl = gs.add_parser("list", help="List groups")
+    gl.set_defaults(func=_groups_list)
+    gc = gs.add_parser("create", help="Create a group")
+    gc.add_argument("name", help="Group name")
+    gc.add_argument("--colour", default=None, help="Colour name")
+    gc.add_argument("--agent", action="append", dest="agents", default=None, help="Agent id")
+    gc.set_defaults(func=_groups_create)
+    gr = gs.add_parser("rename", help="Rename a group")
+    gr.add_argument("group_id", help="Group id")
+    gr.add_argument("name", help="New name")
+    gr.set_defaults(func=_groups_rename)
+    gco = gs.add_parser("colour", help="Set a group's colour")
+    gco.add_argument("group_id", help="Group id")
+    gco.add_argument("colour", help="Colour name")
+    gco.set_defaults(func=_groups_colour)
+    gd = gs.add_parser("delete", help="Delete a group")
+    gd.add_argument("group_id", help="Group id")
+    gd.set_defaults(func=_groups_delete)
 
-    lp2 = vv.add_parser("labels", help="List/create/rename/delete labels")
-    lp2.add_argument("action", choices=["list", "create", "rename", "delete"])
-    lp2.add_argument("label_id", nargs="?", type=int)
-    lp2.add_argument("text", nargs="?")
-    lp2.add_argument("colour", nargs="?", default=None)
-    lp2.set_defaults(func=_view_labels)
+    lp2 = vv.add_parser("labels", help="List, create, rename, recolour, delete or set labels")
+    ls = lp2.add_subparsers(dest="labels_cmd", required=True, metavar="<command>")
+    ll = ls.add_parser("list", help="List labels")
+    ll.set_defaults(func=_labels_list)
+    lc = ls.add_parser("create", help="Create a label")
+    lc.add_argument("text", help="Label text")
+    lc.add_argument("--colour", default=None, help="Colour name")
+    lc.set_defaults(func=_labels_create)
+    lr = ls.add_parser("rename", help="Rename a label")
+    lr.add_argument("label_id", help="Label id")
+    lr.add_argument("text", help="New text")
+    lr.set_defaults(func=_labels_rename)
+    lco = ls.add_parser("colour", help="Set a label's colour")
+    lco.add_argument("label_id", help="Label id")
+    lco.add_argument("colour", help="Colour name")
+    lco.set_defaults(func=_labels_colour)
+    ld = ls.add_parser("delete", help="Delete a label")
+    ld.add_argument("label_id", help="Label id")
+    ld.set_defaults(func=_labels_delete)
+    lset = ls.add_parser("set", help="Replace the labels on one agent")
+    lset.add_argument("agent_id", help="Agent canonical id")
+    lset.add_argument("label_ids", nargs="*", type=int, help="Label ids")
+    lset.set_defaults(func=_labels_set)
+
+
+def _agent_url(agent_id) -> str:
+    return f"/api/agents/view/agents/{quote(str(agent_id), safe='')}"
 
 
 def _view_list(args, client):
@@ -101,65 +133,83 @@ def _view_list(args, client):
 
 
 def _view_rename(args, client):
-    return client.patch(f"/api/agents/view/agents/{args.agent_id}", {"shown_name": args.name})
+    return client.patch(_agent_url(args.agent_id), {"shown_name": args.name})
 
 
 def _view_colour(args, client):
-    return client.patch(f"/api/agents/view/agents/{args.agent_id}", {"colour": args.colour})
+    return client.patch(_agent_url(args.agent_id), {"colour": args.colour})
 
 
 def _view_hide(args, client):
-    return client.patch(f"/api/agents/view/agents/{args.agent_id}", {"hidden": True})
+    return client.patch(_agent_url(args.agent_id), {"hidden": True})
 
 
 def _view_show(args, client):
-    return client.patch(f"/api/agents/view/agents/{args.agent_id}", {"hidden": False})
+    return client.patch(_agent_url(args.agent_id), {"hidden": False})
 
 
-def _view_groups(args, client):
-    if args.action == "list":
-        return client.get("/api/agents/view").get("groups", [])
-    if args.action == "create":
-        body = {"name": args.name}
-        if args.colour is not None:
-            body["colour"] = args.colour
-        if args.agents:
-            body["agents"] = args.agents
-        return client.post("/api/agents/view/groups", body=body)
-    if args.action == "rename":
-        if args.group_id is None or args.name is None:
-            raise SystemExit("rename needs a group id and a name")
-        body = {"name": args.name}
-        if args.colour is not None:
-            body["colour"] = args.colour
-        return client.patch(f"/api/agents/view/groups/{args.group_id}", body=body)
-    if args.action == "delete":
-        if args.group_id is None:
-            raise SystemExit("delete needs a group id")
-        return client.delete(f"/api/agents/view/groups/{args.group_id}")
-    return {}
+def _groups_list(args, client):
+    return client.get("/api/agents/view").get("groups", [])
 
 
-def _view_labels(args, client):
-    if args.action == "list":
-        return client.get("/api/agents/view").get("labels", [])
-    if args.action == "create":
-        body = {"text": args.text}
-        if args.colour is not None:
-            body["colour"] = args.colour
-        return client.post("/api/agents/view/labels", body=body)
-    if args.action == "rename":
-        if args.label_id is None or args.text is None:
-            raise SystemExit("rename needs a label id and text")
-        body = {"text": args.text}
-        if args.colour is not None:
-            body["colour"] = args.colour
-        return client.patch(f"/api/agents/view/labels/{args.label_id}", body=body)
-    if args.action == "delete":
-        if args.label_id is None:
-            raise SystemExit("delete needs a label id")
-        return client.delete(f"/api/agents/view/labels/{args.label_id}")
-    return {}
+def _groups_create(args, client):
+    body = {"name": args.name}
+    if args.colour is not None:
+        body["colour"] = args.colour
+    if args.agents:
+        body["agents"] = args.agents
+    return client.post("/api/agents/view/groups", body=body)
+
+
+def _groups_rename(args, client):
+    return client.patch(
+        f"/api/agents/view/groups/{quote(str(args.group_id), safe='')}", {"name": args.name},
+    )
+
+
+def _groups_colour(args, client):
+    return client.patch(
+        f"/api/agents/view/groups/{quote(str(args.group_id), safe='')}", {"colour": args.colour},
+    )
+
+
+def _groups_delete(args, client):
+    return client.delete(f"/api/agents/view/groups/{quote(str(args.group_id), safe='')}")
+
+
+def _labels_list(args, client):
+    rows = client.get("/api/agents/view").get("labels", [])
+    return [
+        {"id": row["id"], "name": row.get("text", row.get("name")), "colour": row.get("colour")}
+        for row in rows
+    ]
+
+
+def _labels_create(args, client):
+    body = {"text": args.text}
+    if args.colour is not None:
+        body["colour"] = args.colour
+    return client.post("/api/agents/view/labels", body=body)
+
+
+def _labels_rename(args, client):
+    return client.patch(
+        f"/api/agents/view/labels/{quote(str(args.label_id), safe='')}", {"text": args.text},
+    )
+
+
+def _labels_colour(args, client):
+    return client.patch(
+        f"/api/agents/view/labels/{quote(str(args.label_id), safe='')}", {"colour": args.colour},
+    )
+
+
+def _labels_delete(args, client):
+    return client.delete(f"/api/agents/view/labels/{quote(str(args.label_id), safe='')}")
+
+
+def _labels_set(args, client):
+    return client.patch(_agent_url(args.agent_id), {"labels": list(args.label_ids)})
 
 
 def _list(args, client):
