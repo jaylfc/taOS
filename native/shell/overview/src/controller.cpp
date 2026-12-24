@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 #include "controller.h"
+#include "iconwatch.h"
 
 #include <QAccessible>
 #include <QCoreApplication>
@@ -26,6 +27,13 @@ Controller::Controller(AppInfo *apps, QObject *parent)
         if (!m_spaceStore.load(&err)) { fprintf(stderr, "taos-overview: %s\n", qPrintable(err)); m_notice = err; }
     }
     m_model.setIconResolver([this](const QString &id) { return iconFor(id); });
+    auto *icons = new taos::IconWatch({}, this);
+    connect(icons, &taos::IconWatch::changed, this, [this] {
+        m_iconCache.clear();   // "there is no such icon" was remembered too
+        m_model.refreshIcons();
+        rebuildWorkspaces();
+        emit workspacesChanged();
+    });
     m_refreshTimer.setSingleShot(true);
     m_refreshTimer.setInterval(20);
     connect(&m_refreshTimer, &QTimer::timeout, this, &Controller::refresh);
@@ -56,7 +64,7 @@ QString Controller::iconFor(const QString &appId) {
     auto it = m_iconCache.find(appId);
     if (it != m_iconCache.end()) return it.value();
     const QString r = IconProvider::resolve(m_apps, appId).isNull() ? QString()
-                                                                    : QStringLiteral("image://icon/") + appId;
+                                                                    : taos::IconWatch::url(QStringLiteral("image://icon/") + appId);
     m_iconCache.insert(appId, r);
     return r;
 }

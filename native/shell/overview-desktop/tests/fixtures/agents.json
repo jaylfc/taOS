@@ -1,0 +1,6 @@
+[
+ {"name": "ada", "display_name": "Ada", "status": "running", "paused": false, "framework": "hermes", "model": "qwen3-30b", "color": "#6aa9ff"},
+ {"name": "scout", "display_name": "Scout", "status": "running", "paused": true, "framework": "hermes", "model": "kilo-auto/free", "color": "#9b8cff"},
+ {"name": "builder-1", "display_name": "builder-1", "status": "running", "paused": false, "framework": "kilo", "model": null, "color": ""},
+ {"name": "archivist", "display_name": "Archivist", "status": "error", "paused": false, "framework": "openclaw", "model": "llama-3.3-8b", "color": ""}
+]

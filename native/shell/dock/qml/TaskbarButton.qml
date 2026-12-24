@@ -80,7 +80,7 @@ Item {
             width: shown ? Math.min(20, btn.height - 10) : 0
             height: width
             visible: shown
-            source: btn.iconName !== "" ? "image://dockicon/" + btn.iconName : ""
+            source: btn.iconName !== "" ? "image://dockicon/" + btn.iconName + (Dock.iconRevision ? "?r=" + Dock.iconRevision : "") : ""
             sourceSize.width: 40
             sourceSize.height: 40
             fillMode: Image.PreserveAspectFit

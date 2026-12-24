@@ -109,6 +109,11 @@ jobs:
           sudo apt-get install -y --no-install-recommends patchelf
           native/tests/check-install-desktop.sh
           sh native/shell/notifyd/tests/check-installer-notifyd.sh
+      - name: "Software update (fake root; the kill and restart tests run here, on a throwaway runner)"
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends python3-pytest zstd
+          TAOS_UPDATE_PROCESS_TESTS=1 python3 -m pytest native/update/tests -q -p no:cacheprovider
       - name: "Session package (real dpkg into a private root: fresh, upgrade from sway, hand-restored)"
         run: |
           sudo apt-get update
@@ -128,8 +133,8 @@ jobs:
       - name: KWin, Chromium and the bridge's Python packages
         run: |
           apt-get update
-          apt-get install -y --no-install-recommends kwin-wayland dbus-daemon dbus-bin python3-dbus python3-gi \
-            chromium fonts-dejavu-core
+          apt-get install -y --no-install-recommends kwin-wayland kwin-common dbus-daemon dbus-bin python3-dbus \
+            python3-gi chromium fonts-dejavu-core
       - name: window-fit in a real KWin
         # as an ordinary user, as a session runs. Docker's seccomp profile leaves no namespaces for Chromium's
         # sandbox, so this test run alone starts Chromium without it.
@@ -138,6 +143,10 @@ jobs:
           chmod -R a+rX .
           su tester -c 'TAOS_TEST_REQUIRE_KWIN=1 TAOS_TEST_REQUIRE_CHROMIUM=1 TAOS_TEST_CHROMIUM_ARGS=--no-sandbox \
             python3 native/kwin/tests/window-fit/test_window_fit_kwin.py'
+      - name: the title bar under a real pointer
+        run: |
+          su tester -c 'TAOS_TEST_REQUIRE_KWIN=1 TAOS_TEST_REQUIRE_CHROMIUM=1 TAOS_TEST_CHROMIUM_ARGS=--no-sandbox \
+            python3 native/kwin/tests/window-fit/test_window_feel_kwin.py'
 
   rust:
     runs-on: ubuntu-24.04
@@ -391,6 +400,8 @@ jobs:
           sh native/ci/build-native-bundle.sh --root "$stage" --out "$RUNNER_TEMP/bundle"
       - name: Every library the bundle needs is in it or required by the installer
         run: python3 native/ci/check-bundle-libs.py "$RUNNER_TEMP"/bundle/taos-native-*-amd64.tar.zst
+      - name: Every component the desktop session starts is in the bundle
+        run: python3 native/ci/check-bundle-components.py "$RUNNER_TEMP"/bundle/taos-native-*-amd64.tar.zst
       - name: Publish step, dry run (every source archive the bundle names must be here)
         run: PUBLISH_DRY_RUN=1 sh native/ci/publish-native-bundle.sh "$RUNNER_TEMP/bundle"
       - name: Build the session package (the desktop update installs it with the bundle)

@@ -92,6 +92,7 @@ int runQmlApp(int argc, char *argv[], const AppInfo &info, const QUrl &mainQml)
             w->show();
             w->raise();
             w->requestActivate();
+            App::focusOwnWindow(w);
         }
     });
     session.start();

@@ -64,31 +64,14 @@ class TstStoreTouch : public QObject
         QTest::qWait(900);
     }
 
-    // The walk measures the 44 px square in the middle of an item. Two wide things a few px apart can take each
-    // other's edge away from that middle, so here every pressable is tried across its whole width, at the top and at
-    // the bottom of its reach.
+    // what the touch walk's measure says of the controls in one part of the page, without walking all of it
     QStringList takenReaches(QQuickItem *root)
     {
+        touch::Walker walker(m_win, touch::look(qmlEngine(m_win), u"Look.minHit"_s).toReal());
+        walker.root = root;
         QStringList bad;
-        const auto items = findItems(root, [](QQuickItem *i) {
-            return i->isVisible() && i->isEnabled() && !touch::pressableKind(i).isEmpty() && i->width() > 0;
-        });
-        const auto name = [](QQuickItem *i) { return touch::describeType(i) + u' ' + touch::labelOf(i); };
-        for (QQuickItem *item : items) {
-            const QRectF box = touch::sceneRect(item);
-            QString by;
-            for (qreal at = box.left() + 1; at < box.right() && by.isEmpty(); at += 4)
-                for (const qreal dy : {-21.5, 21.5}) {
-                    const QPointF point(at, box.center().y() + dy);
-                    if (!touch::Walker::containsScene(item, point))
-                        continue;
-                    QQuickItem *taker = touch::topAt(m_win->contentItem(), point);
-                    if (taker && taker != item && !touch::Walker::isAncestor(item, taker))
-                        by = u"%1: %2 px from its left, the %3 edge of its reach goes to %4"_s.arg(name(item)).arg(qRound(at - box.left())).arg(dy < 0 ? u"upper"_s : u"lower"_s, name(taker));
-                }
-            if (!by.isEmpty())
-                bad << by;
-        }
+        for (const touch::Row &row : walker.run().rows)
+            bad << row.type + u' ' + row.label + u": "_s + row.by;
         return bad;
     }
     // the gap between the bottom of one item and the top of the next
@@ -238,6 +221,38 @@ private Q_SLOTS:
         press(visibleByName(u"moveToGroup"_s));
         QVERIFY(waitFor([this] { return visibleByName(u"moveButton"_s) != nullptr; }));
         page(u"move-to-group"_s);
+        QVERIFY2(failed.isEmpty(), qPrintable(failed.join(u"; "_s)));
+    }
+    // a web app of one's own: its strip open, then the row that renames it, then the row that asks before removing
+    void web_app_instance()
+    {
+        open();
+        m_win->setProperty("section", u"webapps"_s);
+        QTest::qWait(900);
+        press(byAccessible(u"Add YouTube as a web app"_s));
+        const auto own = [this] {
+            return findItem(m_win->contentItem(), [](QQuickItem *i) { return i->objectName().startsWith(u"instance-"_s) && i->isVisible(); });
+        };
+        QVERIFY(waitFor([&] { return own() != nullptr; }, 10000));
+        press(own());
+        QVERIFY(waitFor([this] { return visibleByName(u"renameButton"_s) != nullptr; }));
+        QStringList failed;
+        const auto page = [&](const QString &name) {
+            const QString error = touch::check(m_win, u"store"_s, name);
+            if (!error.isEmpty())
+                failed << name + u": "_s + error;
+        };
+        page(u"web-app-open"_s);
+        press(visibleByName(u"renameButton"_s));
+        QVERIFY(waitFor([this] { return visibleByName(u"renameSave"_s) != nullptr; }));
+        page(u"web-app-rename"_s);
+        press(findItem(m_win->contentItem(), [](QQuickItem *b) {
+            return b->isVisible() && b->property("pressed").isValid() && b->property("text").toString() == u"Cancel"_s;
+        }));
+        QVERIFY(waitFor([this] { return visibleByName(u"removeButton"_s) != nullptr; }));
+        press(visibleByName(u"removeButton"_s));
+        QVERIFY(waitFor([this] { return visibleByName(u"confirmButton"_s) != nullptr; }));
+        page(u"web-app-remove"_s);
         QVERIFY2(failed.isEmpty(), qPrintable(failed.join(u"; "_s)));
     }
 };

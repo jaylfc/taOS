@@ -71,7 +71,7 @@ private Q_SLOTS:
         m_model->add(mk(u"fd:1"_s, u"Terminal"_s, u"Build finished"_s));
         QTRY_VERIFY_WITH_TIMEOUT(view()->isVisible(), 3000);
         QTRY_VERIFY_WITH_TIMEOUT(view()->height() > 80, 3000);   // a card and its padding, not a placeholder
-        QCOMPARE(view()->width(), 392);
+        QCOMPARE(view()->width(), 472); // a 440 card and its padding
     }
 
     void the_last_toast_going_unmaps_it_and_the_next_maps_it_again()

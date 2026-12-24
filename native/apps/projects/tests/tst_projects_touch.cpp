@@ -296,6 +296,59 @@ private Q_SLOTS:
         }
         QVERIFY2(failed.isEmpty(), qPrintable(failed.join(u"; "_s)));
     }
+    // Send and Add step are off until something is typed beside them
+    void card_typed()
+    {
+        open();
+        QMetaObject::invokeMethod(engine(), "selectCard", Q_ARG(QString, firstReady()));
+        QVERIFY(waitFor([this] { return shown(m_win, u"cardSheet"_s) != nullptr; }));
+        QTest::qWait(900);
+        for (const QString &name : {u"commentField"_s, u"checklistField"_s}) {
+            QQuickItem *field = shown(m_win, name);
+            QVERIFY2(field, qPrintable(name));
+            field->setProperty("text", u"hello"_s);
+        }
+        QTRY_VERIFY(shown(m_win, u"sendComment"_s) && shown(m_win, u"sendComment"_s)->isEnabled());
+        TOUCH_SHEET_PAGE(m_win, "projects", u"card-typed"_s);
+    }
+    // the rows that lead to a parent card and to the cards under this one
+    void card_links()
+    {
+        open();
+        QObject *ready = engine()->property("readyModel").value<QObject *>();
+        QStringList ids;
+        for (int i = 0; i < 4; ++i) {
+            QString id;
+            QMetaObject::invokeMethod(ready, "idAt", Q_RETURN_ARG(QString, id), Q_ARG(int, i));
+            QVERIFY(!id.isEmpty());
+            ids << id;
+        }
+        const auto under = [this](const QString &child, const QString &parent) {
+            m_fake->post("/__fake/projects", {{u"act"_s, u"update"_s}, {u"task_id"_s, child},
+                                              {u"patch"_s, QJsonObject{{u"parent_task_id"_s, parent}}}});
+        };
+        under(ids[0], ids[3]);
+        under(ids[1], ids[0]);
+        under(ids[2], ids[0]);
+        QTest::qWait(900);
+        QMetaObject::invokeMethod(engine(), "selectCard", Q_ARG(QString, ids[0]));
+        QVERIFY(waitFor([this] {
+            return engine()->property("ancestry").toList().size() == 1 && engine()->property("children").toList().size() == 2;
+        }));
+        QTest::qWait(900);
+        TOUCH_SHEET_PAGE(m_win, "projects", u"card-links"_s);
+    }
+    // Create is off until the card has a title
+    void new_card_typed()
+    {
+        open();
+        call(named(u"newCardPopup"_s), "open");
+        QQuickItem *title = shown(m_win, u"newTitle"_s);
+        QVERIFY(title);
+        title->setProperty("text", u"Order the sensors"_s);
+        QTRY_VERIFY(shown(m_win, u"createCard"_s) && shown(m_win, u"createCard"_s)->isEnabled());
+        TOUCH_PAGE(m_win, "projects", u"new-card-typed"_s);
+    }
     // last: it ends the session
     void signed_out()
     {

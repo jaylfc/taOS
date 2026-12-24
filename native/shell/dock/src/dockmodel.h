@@ -10,6 +10,7 @@
 
 // The Notifications app's desktop id: pinned, it stands in for the System zone's Notifications item.
 constexpr const char *kNotificationsApp = "my.taos.notifications";
+constexpr const char *kDecisionsApp = "my.taos.decisions";   // its icon carries the number of things waiting
 
 struct DockItem {
     // Apps: the app chooser (a system item of its own kind, so faces can draw it as the way in). System: search,
@@ -78,6 +79,7 @@ public:
 
     void setZones(const QVector<DockZone> &zones);
     void setNotificationCount(int n);                       // -1: unknown
+    void setDecisionCount(int n);                           // -1: unknown
     void setDownloads(int count, const QString &newest);   // count -1: unknown
     QVector<ZoneRun> zoneRuns() const;                     // the zones that have rows, in order
     int pinnedStart() const;                               // the first pinned row; -1 when none is shown
@@ -137,6 +139,7 @@ private:
     QVector<SpaceInfo> m_spaces;
     QVector<DockZone> m_zones = DockZones::defaults();
     int m_notifications = -1;
+    int m_decisions = -1;
     int m_downloads = -1;
     QString m_newestDownload;
 };

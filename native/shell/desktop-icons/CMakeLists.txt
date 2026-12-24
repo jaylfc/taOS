@@ -17,7 +17,7 @@ add_library(taosdesktopicons_core STATIC
     src/desktopcli.cpp src/desktopcli.h
     src/iconprovider.cpp src/iconprovider.h)
 target_include_directories(taosdesktopicons_core PUBLIC src)
-target_link_libraries(taosdesktopicons_core PUBLIC taos_common taosdock_core Qt6::Core Qt6::Gui Qt6::Network Qt6::Quick Qt6::Qml)
+target_link_libraries(taosdesktopicons_core PUBLIC taos_common taos_iconwatch taosdock_core Qt6::Core Qt6::Gui Qt6::Network Qt6::Quick Qt6::Qml)
 target_compile_definitions(taosdesktopicons_core PUBLIC TAOS_DESKTOP_ICONS_VERSION="${PROJECT_VERSION}")
 
 set(TAOS_DESKTOP_ICONS_QML

@@ -294,6 +294,18 @@ impl Client {
         Ok(serde_json::from_slice(&bytes).unwrap_or(serde_json::Value::Null))
     }
 
+    /// `GET path` as a byte stream, with the same cookies and error mapping as
+    /// every other call and no overall timeout. `path` starts with `/`, is
+    /// already percent-encoded and goes to this controller only (redirects are
+    /// not followed).
+    pub async fn download_path(&self, path: &str) -> Result<crate::files::Download> {
+        if !path.starts_with('/') {
+            return Err(Error::InvalidInput("path must start with /".into()));
+        }
+        let resp = self.send(&Req::get(path).streaming("*/*")).await?;
+        Ok(crate::files::Download::from_response(resp))
+    }
+
     fn jar(&self) -> MutexGuard<'_, Jar> {
         // A poisoned lock only means another thread panicked mid-update of a
         // string map; the data is still usable.

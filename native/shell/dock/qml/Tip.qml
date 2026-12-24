@@ -25,7 +25,7 @@ Rectangle {
             anchors.horizontalCenter: parent.horizontalCenter
             text: tip.text
             color: Theme.text
-            font.family: "Inter, Noto Sans, DejaVu Sans, sans-serif"
+            font.family: Theme.fontStack
             font.pixelSize: 12
         }
         Text {

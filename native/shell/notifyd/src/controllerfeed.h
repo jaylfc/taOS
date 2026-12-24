@@ -58,6 +58,7 @@ private:
         enum Kind { Plain, Decision, OpenOnly, Dm } kind = Plain;
         QString decisionId, channelId;
         QJsonObject json; ///< as shown (the body is restored when an answer is retried)
+        QStringList openArgs; ///< for an OpenOnly row without a decision: what Decisions is told to show
     };
     void onFrame(const QJsonObject &frame);
     void onNotification(const QJsonObject &row);

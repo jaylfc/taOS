@@ -1,0 +1,17 @@
+// No password for the two fixed update actions when an administrator is the one at the screen. This allows ANY
+// process of that user (ssh and cron included) while they are signed in on seat0: install the newest version
+// signed by taOS, or go back one version. Nothing else may be added here (a test pins the list).
+polkit.addRule(function(action, subject) {
+    if (action.id != "org.taos.update.install" && action.id != "org.taos.update.back") {
+        return polkit.Result.NOT_HANDLED;
+    }
+    if (subject.isInGroup("sudo")) {
+        try {
+            polkit.spawn(["/usr/lib/taos/update/owns-seat", subject.user]);
+            return polkit.Result.YES;
+        } catch (error) {
+            return polkit.Result.NOT_HANDLED;
+        }
+    }
+    return polkit.Result.NOT_HANDLED;
+});
