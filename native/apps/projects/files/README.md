@@ -26,7 +26,7 @@ opens files also has `handles(entry)`, `open(entry)` and `shown`, and covers the
 | Grid with picture thumbnails | no | Grid card |
 | Live updates | yes | |
 | New folder, delete, trash, rename | no | Actions card |
-| Upload, drag and drop | no | Upload card |
+| Upload, drag and drop | yes | button, drop on the list or on a folder row (Upload section below) |
 | Download, open picture | no | Download card |
 | Read documents | yes | text and markdown; pictures not yet |
 | Review state badges | no | Review card |
@@ -40,7 +40,44 @@ Not built yet.
 
 ## Upload
 
-Not built yet.
+Files go into the folder shown with **Upload** at the end of the top bar (the system picker, several files at once),
+or by dropping them on the list. Dropped on a folder's row they go into that folder; the list or the row is outlined
+and a label says where they will go. A dropped folder is refused in plain words on the page's notice line.
+`src/uploads.*` (the QML singleton `Uploads`) holds the queue; `UploadArea.qml` puts the button, the drop marks,
+the bar and the question on the page; `TransferBar.qml` shows the rows.
+
+- **One at a time, in order.** Each row says waiting, checking, sending, done, failed, cancelled or skipped, with a
+  picture and words, never colour alone. **Cancel** is on every row that has not finished (on the running one it
+  aborts the request), **Try again** on a failed or cancelled one, **Clear** takes the finished rows away. The bar
+  shows only while there are rows. No percentage: the client reports none.
+- **A name that is there already.** The route writes over a file of the same name without a word, so the folder is
+  listed just before each file is sent. If the name is there, nothing is sent until the person picks **Replace**,
+  **Keep both** (sent as the first free `name (2).ext`, `name (3).ext` ... after the names just listed) or **Skip**
+  (`Escape`). A folder that cannot be listed sends nothing: the row fails and offers Try again.
+- **The queue lives with the app.** Leaving the tab or the project does not stop it; signing out stops the running
+  file and forgets every row. Without a connection a row fails; it never says done.
+- **Keys:** `Tab` reaches Upload, the rows and their buttons; arrows move between rows; `Return` tries the
+  current row again, `Delete` cancels it. In the question `Tab` moves between the buttons and `Escape` skips.
+- **Phone:** Upload is a 44 px icon button, the bar spans the page above the totals line, the question is a bottom
+  sheet with full width buttons.
+- Routes: `GET /api/projects/{slug}/files?path=<folder>` (the check), then `POST /api/projects/{slug}/files/upload?path=<folder>`
+  (multipart field `file`). The client stores a file under its own name, so Keep both sends a link with the free
+  name, made in a private temporary folder.
+- The picker is `QtQuick.Dialogs` `FileDialog`, the first use of that module in a native app. The installed runtime
+  carries it: `install-desktop.sh` copies all of `qml/QtQuick` (Dialogs and its `quickimpl` included) and the
+  libraries its plugins link to.
+
+| Web (`FilesApp.tsx`) | Native | Note |
+|---|---|---|
+| Upload button, several files | yes | system picker |
+| Drop files on the list | yes | plus drop on a folder row |
+| Dropped folder | refused, said | the web drops only files too |
+| "Uploading..." line | yes | one row per file with its state, Cancel and Try again |
+| Same name | asks first | the web writes over without a word |
+| Upload goes on after leaving | yes | stops on sign out |
+
+Tests: `tests/tst_projects_files_upload.cpp` (`ctest -R apps_tst_projects_files_upload`) against `tests/fake_files.py`.
+`TAOS_FILES_SHOTS=<dir>` saves pictures.
 
 ## Download
 
