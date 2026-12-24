@@ -36,6 +36,7 @@ from tinyagentos.config import (
 )
 from tinyagentos.llm_gateway.cutover import llm_gateway_live_port, llm_gateway_models_check
 from tinyagentos.routes import agent_archive, agent_deploy, agent_import
+from tinyagentos.routes.agent_public_view import _public_agent, with_formerly
 
 logger = logging.getLogger(__name__)
 
@@ -182,16 +183,6 @@ class IdempotencyCache:
                 del self._entries[key]
 
 
-def _public_agent(agent: dict) -> dict:
-    """An agent dict as a read returns it: without ``llm_key``.
-
-    ``llm_key`` is the agent's bearer credential (``_resolve_agent_by_bearer``),
-    so a response carrying it lets the reader act as the agent. No UI reads it
-    and an import re-mints it, so no caller loses anything.
-    """
-    return {k: v for k, v in agent.items() if k != "llm_key"}
-
-
 async def _require_agent_access(
     request: Request, name: str, user: CurrentUser = Depends(current_user)
 ) -> None:
@@ -266,13 +257,13 @@ async def list_agents(request: Request, include_guests: bool = False):
     """
     configured = request.app.state.config.agents
     agents = await _visible_to_caller(request, configured, lambda a: a.get("name"))
-    agents = [_public_agent(a) for a in agents]
+    agents = await with_formerly(request.app.state, [_public_agent(a) for a in agents])
     if not include_guests or getattr(request.state, "agent_name", None):
         return agents
     from tinyagentos.chat.guest_agents import list_guests
     taken = {a.get("name") for a in configured}
     guests = [g for g in await list_guests(request.app.state) if g["name"] not in taken]
-    return [*agents, *guests]
+    return [*agents, *await with_formerly(request.app.state, guests)]
 
 
 @router.get("/api/agents/containers")

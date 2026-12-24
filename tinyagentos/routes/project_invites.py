@@ -206,7 +206,7 @@ async def _dedupe_handle(request: Request, base_handle: str) -> str:
         return base_handle
     candidate = base_handle
     n = 2
-    while await registry.get_by_handle(candidate, status="active") is not None:
+    while await registry.handle_taken(candidate):
         candidate = f"{base_handle}-{n}"
         n += 1
     return candidate

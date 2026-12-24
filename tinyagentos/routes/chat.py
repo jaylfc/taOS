@@ -17,7 +17,9 @@ from tinyagentos.auth_context import (
     resolve_agent_owner,
 )
 from tinyagentos.chat.channel_store import NOTIFICATION_LEVELS
+from tinyagentos.chat.agent_addresses import channel_aliases
 from tinyagentos.chat.message_store import mentions_user
+from tinyagentos.chat.slash_guard import validate_slash_target as _validate_slash_target
 from tinyagentos.chat.reactions import maybe_trigger_semantic
 from tinyagentos.device_auth import current_user_or_device
 from tinyagentos.session_turns import UNKNOWN, session_date, stamp_turn
@@ -52,34 +54,6 @@ def _turn_owner(request: Request, user) -> str | None:
     return str(uid) if uid else None
 
 
-_SLASH_GROUP_GUARD_ERROR = (
-    "slash commands in group channels must address an agent: "
-    "use @<agent> /<cmd> or @all /<cmd>"
-)
-
-
-def _validate_slash_target(content: str, channel: dict | None) -> str | None:
-    """Return an error message if a /cmd message is unaddressed in a non-DM,
-    non-A2A group channel; otherwise None.
-
-    Otherwise a framework slash command would broadcast to every agent in
-    the channel, producing N different /help outputs and (in some
-    frameworks) triggering destructive side effects like /clear on
-    unaddressed agents. Applies to HTTP /api/chat/messages and the
-    WS "message" branch -- the safety must not be transport-dependent (#268).
-    """
-    if not content.lstrip().startswith("/"):
-        return None
-    if not channel or channel.get("type") == "dm":
-        return None
-    if ((channel.get("settings") or {}).get("kind")) == "a2a":
-        return None
-    from tinyagentos.chat.mentions import parse_mentions
-    members = list(channel.get("members") or [])
-    mentions = parse_mentions(content, members)
-    if mentions.explicit or mentions.all:
-        return None
-    return _SLASH_GROUP_GUARD_ERROR
 logger = logging.getLogger(__name__)
 
 _background_tasks: set[asyncio.Task] = set()
@@ -301,7 +275,10 @@ async def chat_ws(websocket: WebSocket):
                 msg_store = websocket.app.state.chat_messages
                 ch_store = websocket.app.state.chat_channels
                 _ws_channel = await ch_store.get_channel(data["channel_id"])
-                _ws_guard_err = _validate_slash_target(data.get("content", ""), _ws_channel)
+                _ws_guard_err = _validate_slash_target(
+                    data.get("content", ""), _ws_channel,
+                    await channel_aliases(websocket.app.state, _ws_channel),
+                )
                 if _ws_guard_err:
                     await websocket.send_text(json.dumps({
                         "type": "error",
@@ -559,7 +536,10 @@ async def post_message(request: Request, user: CurrentUser = Depends(current_use
             status_code=200,
         )
 
-    err = _validate_slash_target(content, await ch_store.get_channel(channel_id))
+    target = await ch_store.get_channel(channel_id)
+    err = _validate_slash_target(
+        content, target, await channel_aliases(request.app.state, target)
+    )
     if err:
         return JSONResponse({"error": err}, status_code=400)
 

@@ -14,6 +14,7 @@ from fastapi import APIRouter, Request
 from fastapi.responses import JSONResponse, StreamingResponse
 
 from tinyagentos.agent_token_auth import check_agent_scope
+from tinyagentos.chat.guest_agents import resolve_guest
 from tinyagentos.chat.orphan_reconcile import _CANONICAL_AGENT_ID_RE
 
 logger = logging.getLogger(__name__)
@@ -178,6 +179,15 @@ async def _resolve_target_channel(request: Request, body: dict) -> str | None | 
     return None
 
 
+async def _listed_by_handle(request: Request, slug: str, members: list) -> bool:
+    """True when the channel lists this guest by a handle (current or former)."""
+    for member in members:
+        guest = await resolve_guest(request.app.state, member)
+        if guest is not None and guest["name"] == slug:
+            return True
+    return False
+
+
 @router.post("/api/agents/self/chat/reply")
 async def self_chat_reply(request: Request):
     """Record a reply from the calling agent under its own slug.
@@ -211,7 +221,7 @@ async def self_chat_reply(request: Request):
                 return JSONResponse({"error": "chat store unavailable"}, status_code=503)
             if channel:
                 members = channel.get("members") or []
-                if slug not in members:
+                if slug not in members and not await _listed_by_handle(request, slug, members):
                     return JSONResponse(
                         {"error": "not a member of this channel"}, status_code=403
                     )

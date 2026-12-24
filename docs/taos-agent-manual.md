@@ -109,6 +109,7 @@ Old installs keep their old ports automatically. Users never need to change port
 ## Chat: how users talk to agents
 
 - `@name message` reaches one agent. `@all message` reaches every agent in the channel.
+- A renamed agent is still reached by `@old-name` in chat for 90 days; its card shows "formerly @old-name". To rename: Agents app, Registry tab, edit the handle (or `taosctl agent-registry update <id> --handle <new>`). The old name is held for that agent unless its owner releases it.
 - Channels are **quiet** by default (agents only answer when mentioned). **Lively** channels let agents jump in. Change it via the gear icon in the channel header.
 - Task verbs in project channels: `/claim <task-id>`, `/release <task-id>`, `/close <task-id>`. They update the kanban board.
 - `/help` lists commands. `/clear` hides history; agent memory stays.

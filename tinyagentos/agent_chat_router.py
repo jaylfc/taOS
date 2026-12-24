@@ -152,18 +152,20 @@ class AgentChatRouter:
 
     async def _route_inner(self, message: dict, channel: dict) -> None:
         from tinyagentos.agent_db import find_agent
+        from tinyagentos.chat.agent_addresses import mention_aliases
         from tinyagentos.chat.mentions import parse_mentions
 
         if message.get("content_type") == "system":
             return
 
         settings = channel.get("settings") or {}
+        aliases = await mention_aliases(self._state, channel.get("members") or [])
 
         thread_id = message.get("thread_id")
         if thread_id:
             from tinyagentos.chat.threads import resolve_thread_recipients
             recipients, force_by_slug = await resolve_thread_recipients(
-                message, channel, self._state.chat_messages,
+                message, channel, self._state.chat_messages, aliases,
             )
             if not recipients:
                 return
@@ -173,11 +175,12 @@ class AgentChatRouter:
             author = message.get("author_id")
             members = list(channel.get("members") or [])
             muted = set(settings.get("muted") or [])
+            muted |= {aliases[m.lower()] for m in muted if m.lower() in aliases}
 
             channel_type = channel.get("type")
             effective_mode = "lively" if channel_type == "dm" else settings.get("response_mode", "quiet")
 
-            mentions = parse_mentions(message.get("content") or "", members)
+            mentions = parse_mentions(message.get("content") or "", members, aliases)
 
             candidates = [m for m in members if m and m != author and m != "user" and m not in muted]
             if not candidates:
@@ -302,8 +305,10 @@ class AgentChatRouter:
         leads = list((settings.get("leads") or []))  # post-PR #291
         from tinyagentos.agent_manual import build_manual
 
-        for agent_name in recipients:
-            forced = force_by_slug.get(agent_name, False)
+        served: set[str] = set()
+        for member in recipients:
+            agent_name = member
+            forced = force_by_slug.get(member, False)
             if not forced:
                 if next_hops > max_hops:
                     continue
@@ -317,6 +322,10 @@ class AgentChatRouter:
                 if guest is None:
                     continue
                 agent = guest
+                agent_name = guest["name"]
+            if agent_name in served or agent_name == message.get("author_id"):
+                continue
+            served.add(agent_name)
             if guest is None and agent.get("status") != "running":
                 await self._post_system_reply(
                     agent_name, channel["id"],

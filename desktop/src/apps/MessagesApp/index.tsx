@@ -36,6 +36,7 @@ import { copyText } from "@/lib/clipboard";
 import { useDropTarget } from "@/shell/dnd/use-drop-target";
 import { ChannelSettingsPanel } from "../chat/ChannelSettingsPanel";
 import { AgentContextMenu } from "../chat/AgentContextMenu";
+import { AgentInfoPopover, type AgentInfo } from "../chat/AgentInfoPopover";
 import { type SlashCommandsBySlug } from "../chat/SlashMenu";
 import { type AgentTyping } from "../chat/TypingFooter";
 import { useTypingEmitter } from "@/lib/use-typing-emitter";
@@ -146,6 +147,7 @@ interface LiveAgent {
   framework?: string;
   model?: string;
   status?: string;
+  formerly?: string[];
 }
 
 interface ArchivedAgentEntry {
@@ -1258,7 +1260,7 @@ export function MessagesApp({
   const [showConnectWizard, setShowConnectWizard] = useState(false);
   const [contextMenu, setContextMenu] = useState<{ slug: string; x: number; y: number } | null>(null);
   const [agentInfoPopover, setAgentInfoPopover] = useState<
-    { slug: string; framework: string; model: string; status: string; x: number; y: number } | null
+    AgentInfo | null
   >(null);
   const [slashCommands, setSlashCommands] = useState<SlashCommandsBySlug>({});
   const [typingHumans, setTypingHumans] = useState<string[]>([]);
@@ -3456,6 +3458,7 @@ className="shrink-0 p-0.5 rounded hover:bg-shell-surface-active transition-color
                 framework: agent.framework || "unknown",
                 model: agent.model || "unknown",
                 status: agent.status || "unknown",
+                formerly: agent.formerly,
                 x: contextMenu.x,
                 y: contextMenu.y,
               });
@@ -3470,20 +3473,7 @@ className="shrink-0 p-0.5 rounded hover:bg-shell-surface-active transition-color
       )}
 
       {/* ---- Agent Info Popover ---- */}
-      {agentInfoPopover && (
-        <div
-          role="dialog"
-          aria-label={`Agent info for @${agentInfoPopover.slug}`}
-          className="fixed z-50 bg-shell-surface border border-shell-border rounded-lg shadow-xl p-3 text-xs min-w-[200px]"
-          style={{ top: agentInfoPopover.y, left: agentInfoPopover.x }}
-          onMouseLeave={() => setAgentInfoPopover(null)}
-        >
-          <div className="font-semibold text-sm mb-1">@{agentInfoPopover.slug}</div>
-          <div className="opacity-70">Framework: {agentInfoPopover.framework}</div>
-          <div className="opacity-70">Model: {agentInfoPopover.model}</div>
-          <div className="opacity-70">Status: {agentInfoPopover.status}</div>
-        </div>
-      )}
+      <AgentInfoPopover info={agentInfoPopover} onClose={() => setAgentInfoPopover(null)} />
 
       {/* ---- Canvas Viewer ---- */}
       {viewingCanvas && (

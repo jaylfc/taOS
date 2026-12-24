@@ -25,6 +25,7 @@ from typing import Optional
 
 import aiosqlite
 
+from tinyagentos.agent_registry_handles import RegistryHandlesMixin
 from tinyagentos.base_store import BaseStore
 from tinyagentos.config import slugify_agent_name
 
@@ -63,6 +64,16 @@ CREATE TABLE IF NOT EXISTS agent_sponsorship (
     created_at          REAL    NOT NULL,
     PRIMARY KEY (canonical_id, project_id)
 );
+
+-- Handles an agent had before a rename (see agent_former_handles).
+CREATE TABLE IF NOT EXISTS agent_former_handles (
+    handle_key    TEXT PRIMARY KEY,
+    handle        TEXT NOT NULL,
+    canonical_id  TEXT NOT NULL,
+    since         REAL NOT NULL
+);
+CREATE INDEX IF NOT EXISTS ix_agent_former_handles_cid
+    ON agent_former_handles(canonical_id);
 """
 
 # Partial unique index: at most ONE active agent may own any given non-empty
@@ -749,7 +760,7 @@ def _row_to_dict(row: aiosqlite.Row) -> dict:
     return d
 
 
-class AgentRegistryStore(BaseStore):
+class AgentRegistryStore(RegistryHandlesMixin, BaseStore):
     """Persistent store for the canonical agent registry.
 
     Keeps track of registered agents (canonical_id, signing token, metadata).
@@ -856,6 +867,7 @@ class AgentRegistryStore(BaseStore):
         if not allow_service_handle:
             _check_reserved_handle(handle)
         async with self._write_lock:
+            await self.check_handle_free(handle)
             capabilities = capabilities or []
             now_utc = datetime.now(timezone.utc)
             source_name = display_name if display_name else framework
@@ -1025,6 +1037,7 @@ class AgentRegistryStore(BaseStore):
                     f"different agent"
                 )
 
+            await self.check_handle_free(handle, canonical_id)
             if handle:
                 want = _slugify(handle)
                 holder = None
@@ -1177,70 +1190,6 @@ class AgentRegistryStore(BaseStore):
             )
         ).fetchone()
         return int(row[0]) if row else 0
-
-    async def get_by_handle(self, handle: str, *, status: str = "active") -> Optional[dict]:
-        """Return the oldest entry with *handle* and *status*, or ``None``.
-
-        Used to make internal-identity minting idempotent by handle: when an
-        active agent already owns the handle its canonical_id is reused instead
-        of registering a duplicate row.  Pass ``status=None`` to match any
-        status.
-        """
-        if self._db is None:
-            raise RuntimeError("AgentRegistryStore not initialised")
-        if status is None:
-            cursor = await self._db.execute(
-                "SELECT * FROM agent_registry WHERE handle = ? ORDER BY id LIMIT 1",
-                (handle,),
-            )
-        else:
-            cursor = await self._db.execute(
-                "SELECT * FROM agent_registry WHERE handle = ? AND status = ? ORDER BY id LIMIT 1",
-                (handle, status),
-            )
-        row = await cursor.fetchone()
-        return _row_to_dict(row) if row else None
-
-    async def get_by_handle_normalised(
-        self, handle: str, *, status: str = "active"
-    ) -> Optional[dict]:
-        """Return the oldest entry whose handle SLUGIFIES to *handle*'s slug.
-
-        ``get_by_handle`` is an exact SQL match, which is why one identity can
-        exist under two spellings at once: the consent approve path registers
-        ``_slugify(identity_claim)`` (``taosmd-dev``) while ``_INTERNAL_AGENTS``
-        names the display spelling (``@taOSmd-dev``).  Looking up only the
-        spelling we happen to hold misses the other row and mints a duplicate.
-
-        Matching on the slug is direction-free: every spelling of one handle
-        maps to the same key, so it does not matter which the caller has.  The
-        reverse is impossible to do by string surgery -- ``taosmd-dev`` cannot
-        be turned back into ``@taOSmd-dev`` because slugifying discards case.
-
-        The scan is deliberate: the registry holds a handful of rows, there is
-        no index on a normalised handle, and correctness here is worth more than
-        an index.  Pass ``status=None`` to match any status.
-        """
-        if self._db is None:
-            raise RuntimeError("AgentRegistryStore not initialised")
-        want = _slugify(handle)
-        if not want:
-            return None
-        if status is None:
-            cursor = await self._db.execute(
-                "SELECT * FROM agent_registry WHERE handle != '' ORDER BY id"
-            )
-        else:
-            cursor = await self._db.execute(
-                "SELECT * FROM agent_registry WHERE handle != '' AND status = ? ORDER BY id",
-                (status,),
-            )
-        rows = await cursor.fetchall()
-        for row in rows:
-            rec = _row_to_dict(row)
-            if _slugify(rec.get("handle") or "") == want:
-                return rec
-        return None
 
     async def list_all(self, *, status: Optional[str] = None) -> list[dict]:
         """Return all registry records, optionally filtered by *status*."""
@@ -1508,6 +1457,8 @@ class AgentRegistryStore(BaseStore):
 
             before_status = record.get("status") or "active"
             _assert_valid_transition(before_status, new_status)
+            if new_status == "active":
+                await self.check_handle_free(record.get("handle") or "", canonical_id)
 
             # Atomic: the UPDATE is conditional on the status still being
             # ``before_status``, so two concurrent transitions cannot both win a
@@ -1556,68 +1507,6 @@ class AgentRegistryStore(BaseStore):
     # ------------------------------------------------------------------
     # Revoke
     # ------------------------------------------------------------------
-
-    async def update(
-        self,
-        canonical_id: str,
-        *,
-        display_name: Optional[str] = None,
-        handle: Optional[str] = None,
-        role: Optional[str] = None,
-        title: Optional[str] = None,
-        capabilities: Optional[list[str]] = None,
-    ) -> Optional[dict]:
-        """Update mutable metadata fields on *canonical_id*.
-
-        Only the provided (non-None) fields are changed.
-        Status, user_id, framework, canonical_id, and timestamps are immutable.
-        ``reports_to`` is deliberately NOT settable here: all reporting-line
-        changes must go through ``set_reporting`` so the self-report, cycle,
-        and manager-exists checks can never be bypassed.
-        Returns the updated record, or None if *canonical_id* does not exist.
-        """
-        if self._db is None:
-            raise RuntimeError("AgentRegistryStore not initialised")
-        if handle is not None:
-            _check_reserved_handle(handle)
-        async with self._write_lock:
-            record = await self.get(canonical_id)
-            if record is None:
-                return None
-
-            cols: list[str] = []
-            vals: list = []
-            if display_name is not None:
-                cols.append("display_name = ?")
-                vals.append(display_name)
-            if handle is not None:
-                cols.append("handle = ?")
-                vals.append(handle)
-            if role is not None:
-                cols.append("role = ?")
-                vals.append(role)
-            if title is not None:
-                cols.append("title = ?")
-                vals.append(title)
-            if capabilities is not None:
-                cols.append("capabilities = ?")
-                vals.append(json.dumps(capabilities))
-            if not cols:
-                return record
-            vals.append(canonical_id)
-            try:
-                await self._db.execute(
-                    f"UPDATE agent_registry SET {', '.join(cols)} WHERE canonical_id = ?",
-                    vals,
-                )
-            except aiosqlite.IntegrityError as exc:
-                if handle is not None:
-                    raise ValueError(
-                        f"handle {handle!r} is already owned by another active agent"
-                    ) from exc
-                raise
-            await self._db.commit()
-            return await self.get(canonical_id)
 
     async def set_bio(self, canonical_id: str, bio: str) -> Optional[dict]:
         """Set the self-maintained directory bio on *canonical_id* (#2119).

@@ -1322,7 +1322,7 @@ async def approve_request_record(
         # real error in its own right: re-raise it rather than misreporting
         # it as a concurrent decision.
         msg = str(exc)
-        if "reserved prefix" in msg or "reserved for the OS" in msg:
+        if "reserved prefix" in msg or "reserved for the OS" in msg or "was the handle of" in msg:
             raise HTTPException(status_code=422, detail=msg)
         if "invalid lifecycle transition" not in msg and "unknown status" not in msg:
             raise

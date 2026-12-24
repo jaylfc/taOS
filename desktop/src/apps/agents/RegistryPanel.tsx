@@ -13,14 +13,14 @@ import {
   ArrowRight,
   UserPlus,
   Archive,
-  Pencil,
 } from "lucide-react";
-import { Button, Card, Input } from "@/components/ui";
+import { Button, Card } from "@/components/ui";
 import { projectsApi } from "@/lib/projects";
 import { AssignAgentToProjectDialog } from "./AssignAgentToProjectDialog";
 import { AgentGrantsPanel } from "./AgentGrantsPanel";
 import { InviteAgentDialog } from "@/apps/ProjectsApp/InviteAgentDialog";
 import { PendingAgentInvites } from "./PendingAgentInvites";
+import { HandleEditor, type FormerHandle } from "./HandleEditor";
 import { ConsentActions } from "@/components/ConsentActions";
 import { copyText } from "@/lib/clipboard";
 
@@ -42,6 +42,7 @@ export interface RegistryEntry {
   user_id: string;
   origin: string;
   handle: string;
+  former_handles?: FormerHandle[];
   role: string | null;
   capabilities: string[];
   status: RegistryStatus;
@@ -74,6 +75,7 @@ export function registryEntriesEqual(a: RegistryEntry[], b: RegistryEntry[]): bo
       x.user_id !== y.user_id ||
       x.origin !== y.origin ||
       x.handle !== y.handle ||
+      x.former_handles?.map((f) => f.handle).join() !== y.former_handles?.map((f) => f.handle).join() ||
       x.role !== y.role ||
       x.status !== y.status ||
       x.registered_at !== y.registered_at ||
@@ -504,37 +506,10 @@ function RegistryEntryRow({
 }) {
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
-  const [editingHandle, setEditingHandle] = useState(false);
-  const [handleDraft, setHandleDraft] = useState(stripAt(entry.handle));
-  const [savingHandle, setSavingHandle] = useState(false);
-  const [handleErr, setHandleErr] = useState<string | null>(null);
   const isOwner = entry.user_id === currentUserId;
   const canEditHandle = isAdmin || isOwner;
   const canRevoke = (isAdmin || isOwner) && (entry.status === "active" || entry.status === "suspended");
   const canAssign = (isAdmin || isOwner) && entry.status === "active";
-
-  useEffect(() => {
-    setHandleDraft(stripAt(entry.handle));
-  }, [entry.handle]);
-
-  async function saveHandle() {
-    const trimmed = stripAt(handleDraft.trim());
-    if (trimmed === stripAt(entry.handle)) {
-      setEditingHandle(false);
-      setHandleErr(null);
-      return;
-    }
-    setSavingHandle(true);
-    setHandleErr(null);
-    try {
-      await onPatchHandle(entry.canonical_id, trimmed);
-      setEditingHandle(false);
-    } catch (e: unknown) {
-      setHandleErr(e instanceof Error ? e.message : String(e));
-    } finally {
-      setSavingHandle(false);
-    }
-  }
 
   async function act(action: "approve" | "reject" | "suspend" | "reactivate" | "revoke") {
     setBusy(true);
@@ -580,70 +555,14 @@ function RegistryEntryRow({
               </span>
             )}
           </div>
-          <div className="flex items-center gap-2 mt-1">
-            <span className="text-[11px] text-shell-text-tertiary">
-              {entry.handle ? `@${stripAt(entry.handle)}` : "no handle"}
-            </span>
-            {canEditHandle && (
-              editingHandle ? (
-                <>
-                  <Input
-                    value={handleDraft}
-                    aria-label="Agent handle"
-                    onChange={(e) => setHandleDraft(e.target.value)}
-                    className="h-7 text-xs w-40"
-                    autoFocus
-                    onKeyDown={(e) => {
-                      if (e.key === "Enter") saveHandle();
-                      if (e.key === "Escape") {
-                        setHandleDraft(stripAt(entry.handle));
-                        setEditingHandle(false);
-                        setHandleErr(null);
-                      }
-                    }}
-                    disabled={savingHandle}
-                  />
-                  <Button
-                    variant="ghost"
-                    size="icon"
-                    className="h-7 w-7 hover:bg-emerald-500/15 hover:text-emerald-400"
-                    onClick={saveHandle}
-                    disabled={savingHandle}
-                    title="Save handle"
-                  >
-                    <CheckCircle size={14} />
-                  </Button>
-                  <Button
-                    variant="ghost"
-                    size="icon"
-                    className="h-7 w-7 hover:bg-zinc-500/15 hover:text-zinc-400"
-                    onClick={() => {
-                      setHandleDraft(stripAt(entry.handle));
-                      setEditingHandle(false);
-                      setHandleErr(null);
-                    }}
-                    disabled={savingHandle}
-                    title="Cancel"
-                  >
-                    <XCircle size={14} />
-                  </Button>
-                </>
-              ) : (
-                <Button
-                  variant="ghost"
-                  size="icon"
-                  className="h-7 w-7 hover:bg-white/[0.06] hover:text-shell-text"
-                  onClick={() => setEditingHandle(true)}
-                  title="Edit handle"
-                >
-                  <Pencil size={12} />
-                </Button>
-              )
-            )}
-            {handleErr && (
-              <span className="text-[11px] text-red-400" role="alert">{handleErr}</span>
-            )}
-          </div>
+          <HandleEditor
+            canonicalId={entry.canonical_id}
+            handle={entry.handle}
+            formerHandles={entry.former_handles}
+            canEdit={canEditHandle}
+            onPatchHandle={onPatchHandle}
+            onChanged={onRevoke}
+          />
         </div>
 
         <div className="flex items-center gap-1 shrink-0" role="group" aria-label="Registry actions">

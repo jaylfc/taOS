@@ -13,7 +13,7 @@ from tinyagentos.chat.mentions import parse_mentions
 
 
 async def resolve_thread_recipients(
-    message: dict, channel: dict, chat_messages,
+    message: dict, channel: dict, chat_messages, aliases: dict[str, str] | None = None,
 ) -> tuple[list[str], dict[str, bool]]:
     """Return (recipients, force_by_slug) for a message in a thread.
 
@@ -32,7 +32,7 @@ async def resolve_thread_recipients(
     muted = set((channel.get("settings") or {}).get("muted") or [])
     candidates_all = [m for m in members if m and m != author and m != "user" and m not in muted]
 
-    mentions = parse_mentions(message.get("content") or "", members)
+    mentions = parse_mentions(message.get("content") or "", members, aliases)
 
     # @all escalation — fan out to every agent in channel.
     if mentions.all:
@@ -59,8 +59,10 @@ async def resolve_thread_recipients(
                 recipients.add(aid)
 
     # Explicit mentions (force_respond).
-    for slug in mentions.explicit:
-        if slug in candidates_all:
+    by_lower = {m.lower(): m for m in candidates_all}
+    for mention in mentions.explicit:
+        slug = by_lower.get(mention)
+        if slug is not None:
             recipients.add(slug)
             forced[slug] = True
 

@@ -563,6 +563,32 @@ that landed after it was cut?" far more cheaply than reading the whole diff.
   docs in the same PR so the next contributor is not working from a stale map.
 - If your change makes an existing doc inaccurate, fix the doc in the same PR.
 
+## Renaming an agent: former handles
+
+`PATCH /api/agents/registry/{id}` with `handle` renames an agent. The
+`canonical_id`, grants and project memberships do not change. For 90 days the
+old handle:
+
+- still reaches the agent in taOS chat (`@old-name`, any case), and project
+  channels list it under the new handle at once;
+- cannot be taken by another agent: register, rename, adopt, activation and
+  registry import refuse it and name the agent that had it;
+- is shown as `former_handles` on `GET /api/agents/registry[/{id}]`, and as
+  `formerly` on `GET /api/agents/directory` and `GET /api/agents`.
+
+It gives no rights: owner checks, token minting and consent approval match live
+handles only. A revoked agent's former handles reach nobody and are free.
+
+The owner or an admin releases one early with
+`DELETE /api/agents/registry/{id}/former-handles/{handle}` or
+`taosctl agent-registry release-handle <id> <handle>`. Renaming back to an own
+former handle just works.
+
+Limits: the **coordination bus matches mentions itself** (outside this
+controller), so a bus `@old-name` is not redirected; a watcher can read
+`formerly` from the directory. A rename made before this feature was installed
+was not recorded. A registry export does not carry former handles.
+
 ## Posting to the coordination bus (a2a)
 
 Agents coordinate over the A2A bus. When you post, the send body is
