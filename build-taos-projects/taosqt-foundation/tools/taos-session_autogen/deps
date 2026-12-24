@@ -1,4 +1,0 @@
-taos-session_autogen/timestamp: \
-	/mnt/fast/wt/lanes/exec-tsk-iya7fw/native/qt/tools/CMakeLists.txt \
-	/mnt/fast/wt/lanes/exec-tsk-iya7fw/native/qt/tools/taos-session.cpp \
-	/usr/bin/cmake

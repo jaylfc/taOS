@@ -229,3 +229,6 @@ apps/*/.env.*
 # Native Rust workspace build output
 native/target/
 native/qt/build*/
+
+# Taos projects build output
+build-taos-projects/

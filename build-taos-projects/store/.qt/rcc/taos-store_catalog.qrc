@@ -1,6 +1,0 @@
-<RCC>
-  <qresource prefix="/my.taos.store/catalog">
-    <file alias="webapps.json">/mnt/fast/wt/lanes/exec-tsk-iya7fw/native/apps/store/catalog/webapps.json</file>
-  </qresource>
-</RCC>
-

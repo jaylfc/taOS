@@ -52,6 +52,8 @@ On screen, by accessibility tree: the list "Files in ..." with one item per row 
 "name, file, size, changed ..."), the buttons "Go to <folder>", the headings "Sort by name / size / date" and the
 status text with the project's file count.
 
+- **Keys**: Delete asks, Ctrl+Shift+N new folder, F5 refresh.
+
 ## Upload
 
 Not in the native app yet. An agent uploads with `POST /api/projects/{slug}/files/upload?path=<folder>`, multipart
