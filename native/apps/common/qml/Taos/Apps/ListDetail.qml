@@ -15,11 +15,11 @@ FocusScope {
 
     signal backRequested()
 
-    readonly property bool compact: size.compact
+    readonly property bool compact: Look.isCompact(root.width)
     readonly property real listWidth: 320
     property Item lastListFocus: null
 
-    AppSize { id: size; target: root }
+    //
 
     function rememberListFocus() {
         const w = root.Window.window
@@ -67,6 +67,8 @@ FocusScope {
     Keys.onPressed: (event) => {
         if (!root.detailOpen)
             return
+        if (event.isAutoRepeat)
+            return
         if (event.key === Qt.Key_Escape
                 || (event.key === Qt.Key_Left && (event.modifiers & Qt.AltModifier))
                 || event.key === Qt.Key_Back) {
@@ -85,6 +87,16 @@ FocusScope {
         height: root.height
         clip: true
         enabled: visible
+
+        Rectangle {
+            anchors.right: parent.right
+            anchors.rightMargin: 0
+            anchors.top: parent.top
+            anchors.bottom: parent.bottom
+            width: 1
+            color: Look.hairline
+            Accessible.ignored: true
+        }
 
         function containsItem(item) {
             let p = item
@@ -171,6 +183,10 @@ FocusScope {
                         }
 
                         Keys.onPressed: (event) => {
+                            if (event.isAutoRepeat && (event.key === Qt.Key_Return || event.key === Qt.Key_Enter || event.key === Qt.Key_Space)) {
+                                event.accepted = true
+                                return
+                            }
                             if (event.key === Qt.Key_Return || event.key === Qt.Key_Enter || event.key === Qt.Key_Space) {
                                 event.accepted = true
                                 root.backRequested()
