@@ -232,6 +232,12 @@ class H(fc.H):
                 msg = dict(id="n%d" % chat["seq"], channel_id=body["channel_id"], author_id="usr_1", author_type="user",
                            content=body.get("content", ""), content_type="text", created_at=time.time(), state="complete")
                 chat["messages"].setdefault(body["channel_id"], []).append(msg)
+                # the conversation list follows the newest message, own included
+                for c in chat["channels"]:
+                    if c["id"] == body["channel_id"]:
+                        c["last_message_at"] = msg["created_at"]
+                        c["last_preview"] = msg["content"]
+                        c["last_preview_author"] = msg["author_id"]
                 chat["posts"].append(dict(body))
             broadcast(body["channel_id"], dict(type="message", **msg))
             hold("send")
