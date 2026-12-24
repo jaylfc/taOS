@@ -143,12 +143,11 @@ def _decode_rgb_and_alpha(image: Image.Image) -> tuple[np.ndarray, np.ndarray | 
     """Decode to (RGB array, alpha array or None), preserving alpha.
 
     Inference runs on RGB pixels, but the input's transparency --
-    including palette transparency -- is kept aside and restored on
-    the result, so pixels outside the mask keep their input alpha.
+    including palette transparency and a PNG's single transparent
+    colour (tRNS) -- is kept aside and restored on the result, so
+    pixels outside the mask keep their input alpha.
     """
-    has_alpha = image.mode in ("RGBA", "LA") or (
-        image.mode == "P" and "transparency" in image.info
-    )
+    has_alpha = image.mode in ("RGBA", "LA") or "transparency" in image.info
     try:
         rgba = image.convert("RGBA")
     except Exception as exc:
