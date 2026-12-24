@@ -12,7 +12,7 @@ FocusScope {
     property real anchorY: 0
     property string edge: "bottom"
     property real clearance: Dock.iconSize / 2 + 24      // from the anchor to the panel; the taskbar passes a smaller one
-    readonly property string fontFamily: "Inter, Noto Sans, DejaVu Sans, sans-serif"
+    readonly property string fontFamily: Theme.fontStack
     readonly property bool dark: Theme.variant !== "light"
     // The cursor: one row index per open panel; the last one is where the keyboard is (-1: no row yet in that panel).
     property var cur: [-1]

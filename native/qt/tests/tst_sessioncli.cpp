@@ -205,6 +205,9 @@ private Q_SLOTS:
         QVERIFY(!svc.waitForFinished(3000));
         svc.terminate();
         QVERIFY(svc.waitForFinished(5000));
+        // Stopped by a signal is not "nothing to do": a supervisor for which a clean exit is final must see a
+        // failure and start it again (the software update ends the running pieces with SIGTERM).
+        QCOMPARE(svc.exitStatus(), QProcess::CrashExit);
         m_sock.clear();
     }
 
@@ -289,7 +292,7 @@ private Q_SLOTS:
         QVERIFY(QFileInfo::exists(file));
         svc.terminate();
         QVERIFY(svc.waitForFinished(10000));
-        QCOMPARE(svc.exitCode(), 0);
+        QCOMPARE(svc.exitStatus(), QProcess::CrashExit); // ended by the signal, so it is started again
         QVERIFY(QFileInfo::exists(file)); // restarting the shell pieces never signs anyone out
         m_sock.clear();
     }

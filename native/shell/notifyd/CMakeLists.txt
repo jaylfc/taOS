@@ -16,6 +16,7 @@ add_library(taosnotifyd_core STATIC
     src/ssestream.cpp src/ssestream.h
     src/wsclient.cpp src/wsclient.h
     ../common/applaunch.cpp ../common/applaunch.h
+    ../common/decisionstarget.cpp ../common/decisionstarget.h
     src/service.cpp src/service.h)
 # applaunch (QtCore only): the one way a shell component starts an app (clean environment, its own scope).
 # Both include roots: ../common for applaunch.h, ../common/session for desktopcreds.h.

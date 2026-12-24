@@ -80,7 +80,7 @@ private Q_SLOTS:
         QVERIFY(t[u"has_default"_s].toBool());
         r.hub.invokeAction(quint32(t[u"id"_s].toInteger()), u"approve"_s); // refused: not offered
         r.hub.invokeAction(quint32(t[u"id"_s].toInteger()), u"default"_s);
-        QTRY_COMPARE_WITH_TIMEOUT(r.launched, QStringList{u"taos-decisions"_s}, 3000);
+        QTRY_COMPARE_WITH_TIMEOUT(r.launched, QStringList{u"taos-decisions --item=dec_t2"_s}, 3000);
         QCOMPARE(r.fake.get(u"/api/decisions/dec_t2"_s)[u"status"_s].toString(), u"pending"_s);
     }
 
@@ -101,6 +101,8 @@ private Q_SLOTS:
         const QJsonObject again = r.shown->last().first().toJsonObject();
         QCOMPARE(quint32(again[u"id"_s].toInteger()), id);
         QVERIFY2(again[u"body"_s].toString().contains(u"Could not send your answer"_s), qPrintable(again[u"body"_s].toString()));
+        QVERIFY(again[u"error"_s].toString().startsWith(u"Could not send your answer"_s));
+        QVERIFY(again[u"body"_s].toString().endsWith(u"\n\n"_s + again[u"error"_s].toString()));
         QVERIFY(!r.wasHidden(id, 2));
         QCOMPARE(r.fake.get(u"/api/decisions/dec_t3"_s)[u"status"_s].toString(), u"pending"_s);
     }
@@ -150,6 +152,51 @@ private Q_SLOTS:
         QTRY_COMPARE_WITH_TIMEOUT(r.count(u"Ship the release"_s), 2, 5000);
         QCOMPARE(r.shown->at(0).first().toJsonObject()[u"id"_s], r.shown->at(1).first().toJsonObject()[u"id"_s]);
         QVERIFY(r.shown->at(0).first().toJsonObject()[u"awaits_answer"_s].toBool());
+    }
+
+    // The pairing request's bell row is not a "decisions" row, but Decisions is where it is answered.
+    void a_click_on_a_pairing_toast_opens_decisions_at_the_pairing()
+    {
+        Rig r;
+        QVERIFY(r.up());
+        QTRY_VERIFY_WITH_TIMEOUT(r.feed->streaming(), 5000);
+        r.fake.push(notificationFrame(u"tr-p"_s, {{u"id"_s, 920}, {u"title"_s, u"Pair request"_s}, {u"message"_s, u"Slate wants to connect"_s},
+            {u"level"_s, u"warning"_s}, {u"source"_s, u"pair_requests"_s},
+            {u"data"_s, QJsonObject{{u"platform"_s, u"embedded"_s}, {u"pair_ref"_s, u"ab12"_s}}}}));
+        QTRY_VERIFY_WITH_TIMEOUT(!r.find(u"Slate wants to connect"_s).isEmpty(), 5000);
+        const QJsonObject t = r.find(u"Slate wants to connect"_s);
+        QCOMPARE(t[u"desktop_entry"_s].toString(), u"my.taos.decisions"_s);
+        QVERIFY(keys(t).isEmpty());                    // never approved from a toast
+        r.hub.invokeAction(quint32(t[u"id"_s].toInteger()), u"default"_s);
+        QTRY_COMPARE_WITH_TIMEOUT(r.launched, QStringList{u"taos-decisions --kind=device_pairing"_s}, 3000);
+    }
+
+    // The bell row carries only the first 120 characters of the question, with no mark of the cut. A toast that
+    // offers Approve must carry all of it; one too long to carry gets no buttons at all.
+    void a_toast_that_can_approve_carries_the_whole_question()
+    {
+        Rig r;
+        QVERIFY(r.up());
+        QTRY_VERIFY_WITH_TIMEOUT(r.feed->streaming(), 5000);
+        const QString question = u"Ship the release? "_s + u"It also removes the old backups of every project. "_s.repeated(3)
+                                 + u"THE END"_s;
+        const QString huge = u"Ship it? "_s + u"And then some more words. "_s.repeated(40);
+        for (const auto &[id, q] : {std::pair{u"dec_l1"_s, question}, std::pair{u"dec_l2"_s, huge}}) {
+            QVERIFY(r.fake.control(u"/__fake/config"_s, {{u"add_decision"_s, QJsonObject{{u"id"_s, id},
+                {u"type"_s, u"approve_deny"_s}, {u"question"_s, q}}}}));
+        }
+        QJsonObject row = decisionRow(930, u"dec_l1"_s);
+        row[u"message"_s] = u"alpha needs a decision: "_s + question.left(120);
+        r.fake.push(notificationFrame(u"tr-l1"_s, row));
+        QTRY_VERIFY_WITH_TIMEOUT(!r.find(u"Ship the release"_s).isEmpty(), 5000);
+        const QJsonObject t = r.find(u"Ship the release"_s);
+        QCOMPARE(t[u"body"_s].toString(), u"alpha needs a decision: "_s + question);
+        QCOMPARE(keys(t), (QStringList{u"approve"_s, u"deny"_s}));
+        QJsonObject big = decisionRow(931, u"dec_l2"_s);
+        big[u"message"_s] = u"alpha needs a decision: "_s + huge.left(120);
+        r.fake.push(notificationFrame(u"tr-l2"_s, big));
+        QTRY_VERIFY_WITH_TIMEOUT(!r.find(u"Ship it?"_s).isEmpty(), 5000);
+        QVERIFY(keys(r.find(u"Ship it?"_s)).isEmpty());
     }
 
     void echoes_replays_and_answered_decisions_are_not_shown()

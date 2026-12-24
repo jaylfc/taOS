@@ -158,6 +158,9 @@ public:
     // IPC / CLI face: returns the reply text after "ok " (JSON) or an "error:" line.
     QString handleCommand(const QStringList &words);
 
+public:
+    void iconsChanged();   // an icon was installed or updated: the lists ask again
+
 signals:
     void sortChanged();
     void actionsModeChanged();

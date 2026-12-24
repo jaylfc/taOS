@@ -11,7 +11,7 @@ Item {
     property int percent: 0
     property bool muted: false
     property bool noDevice: false
-    readonly property string fontFamily: "Inter, Noto Sans, DejaVu Sans, sans-serif"
+    readonly property string fontFamily: Theme.fontStack
 
     function flash(k, p, m) {
         kind = k

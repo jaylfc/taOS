@@ -15,7 +15,7 @@
 | shell | Builds `native/shell`, runs its ctest tests offscreen. |
 | apps | Builds `native/qt`, `native/apps`, `native/apps/activity`, `native/apps/settings`; runs their ctest tests offscreen; renders screenshots of every app (`shots.sh`) and uploads them as the `native-screenshots` artifact. Look at it before you ask for review and attach the relevant images to your PR. |
 | apps-musl-aarch64 | Compiles the same four trees as `apps` in an `alpine:edge` container on an arm64 runner (musl, aarch64: what the phone runs, postmarketOS). Compile only; the tests run in `apps`. |
-| native-bundle | Builds the desktop bundle, adds the build machine's libraries Debian 13 has no package for (`bundle-distro-libs.sh`) and runs `check-bundle-libs.py` on the archive. Runs on pull requests too and uploads the archive as the `native-bundle` artifact. |
+| native-bundle | Builds the desktop bundle, adds the build machine's libraries Debian 13 has no package for (`bundle-distro-libs.sh`) and runs `check-bundle-libs.py` and `check-bundle-components.py` (every component the KWin session starts, the overview desktop among them, is in the archive) on the archive. Runs on pull requests too and uploads the archive as the `native-bundle` artifact. |
 | native-bundle-publish | Only on the `native` branch: `publish-native-bundle.sh` publishes that artifact, with the source archives it names, to `native-latest` and `native-<sha>`. |
 
 ## The attested release (what a desktop will install)

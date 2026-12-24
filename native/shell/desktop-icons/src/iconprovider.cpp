@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 #include "iconprovider.h"
+#include "iconwatch.h"
 
 #include <QFileInfo>
 #include <QIcon>
@@ -20,7 +21,7 @@ void DesktopIconProvider::chooseTheme() {
 }
 
 QPixmap DesktopIconProvider::requestPixmap(const QString &rawId, QSize *size, const QSize &requested) {
-    const QString id = QUrl::fromPercentEncoding(rawId.toUtf8());
+    const QString id = QUrl::fromPercentEncoding(taos::IconWatch::plainId(rawId).toUtf8());
     const QSize want = requested.isValid() && requested.width() > 0 ? requested : QSize(64, 64);
     const bool symbolic = id.startsWith(u"sym:");
     const QStringList names = (symbolic ? id.mid(4) : id).split(u'|', Qt::SkipEmptyParts);   // "name|fallback|..."

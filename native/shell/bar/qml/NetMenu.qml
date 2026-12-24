@@ -11,7 +11,7 @@ FocusScope {
     property string barEdge: "top"          // the edge the bar or taskbar sits on: the panel opens away from it
     readonly property bool atBottom: barEdge === "bottom"
     property real anchorRight: width - 16
-    readonly property string fontFamily: "Inter, Noto Sans, DejaVu Sans, sans-serif"
+    readonly property string fontFamily: Theme.fontStack
     readonly property int panelWidth: 348
     property bool closing: false
     property string statusText: ""

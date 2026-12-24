@@ -33,13 +33,22 @@ void Theme::setWindowButtonsOverride(const QString &side) {
     if (windowButtons() != before) emit changed();
 }
 
-QString Theme::fontStack() const {
-    static const QString shipped = QStringLiteral("Inter, Noto Sans, DejaVu Sans, sans-serif");
-    return m_skin.fontFamily.isEmpty() ? shipped : m_skin.fontFamily + QStringLiteral(", ") + shipped;
+// Qt takes a family as one name: "Inter, Noto Sans" is not split, matches nothing and ends in the system's fallback
+// face. So the first family that is installed (or shipped with the theme and loaded in apply()) is chosen here.
+static QString firstInstalled(const QStringList &families) {
+    if (qGuiApp)
+        for (const QString &f : families)
+            if (!f.isEmpty() && QFontDatabase::hasFamily(f)) return f;
+    return QStringLiteral("sans-serif");
 }
 
-QString Theme::fontDisplayStack() const { return m_skin.fontDisplay.isEmpty() ? fontStack() : m_skin.fontDisplay + QStringLiteral(", ") + fontStack(); }
-QString Theme::fontDataStack() const { return m_skin.fontData.isEmpty() ? fontStack() : m_skin.fontData + QStringLiteral(", ") + fontStack(); }
+QString Theme::fontStack() const { return fontFor(QString()); }
+QString Theme::fontDisplayStack() const { return fontFor(m_skin.fontDisplay); }
+QString Theme::fontDataStack() const { return fontFor(m_skin.fontData); }
+
+QString Theme::fontFor(const QString &first) const {
+    return firstInstalled({first, m_skin.fontFamily, QStringLiteral("Inter"), QStringLiteral("Noto Sans"), QStringLiteral("DejaVu Sans")});
+}
 
 qreal Theme::spacingFactor() const {
     if (m_skin.density == QLatin1String("compact")) return 0.75;

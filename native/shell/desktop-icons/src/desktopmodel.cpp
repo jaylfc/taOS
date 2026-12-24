@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 #include "desktopmodel.h"
+#include "iconwatch.h"
 
 #include <QUrl>
 #include <cmath>
@@ -34,7 +35,7 @@ QVariant DesktopModel::data(const QModelIndex &index, int role) const {
     case KeyRole: return it.key;
     case KindRole: return it.kind;
     case NameRole: return it.name;
-    case IconRole: return QStringLiteral("image://desktopicon/") + QString::fromLatin1(QUrl::toPercentEncoding(it.iconName));
+    case IconRole: return taos::IconWatch::url(QStringLiteral("image://desktopicon/") + QString::fromLatin1(QUrl::toPercentEncoding(it.iconName)));
     case ThumbRole: return it.thumbnail.isEmpty() ? QString() : QUrl::fromLocalFile(it.thumbnail).toString();
     case DescriptionRole: return it.description;
     case XRole: return m_grid.cellRect(m_cells.value(key)).x();
@@ -93,6 +94,10 @@ void DesktopModel::relayout() {
     m_cells.clear();
     for (int i = 0; i < ordered.size(); ++i) m_cells.insert(ordered.at(i), cells.at(i));
     if (!m_keys.isEmpty()) emit dataChanged(index(0), index(m_keys.size() - 1));
+}
+
+void DesktopModel::refreshIcons() {
+    if (!m_keys.isEmpty()) emit dataChanged(index(0), index(m_keys.size() - 1), {IconRole});
 }
 
 QStringList DesktopModel::selectedKeys() const {

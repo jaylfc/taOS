@@ -14,7 +14,7 @@ Graphics & memory; `appgroup:<group>` opens the group's app, or lists its apps w
 | Storage | About shows free/total only; full page planned | partial |
 | Memory | planned | not started |
 | Backup and restore | planned | not started |
-| Updates | planned (status, check; install via controller route) | not started |
+| Updates | Software update (this desktop, not the controller): installed version, the newest signed version with its changes, Update, progress, Go back, history; runs `taos-desktop-update` (native/update) | working for the desktop; updating the controller from here is not started |
 | Advanced | omitted (web text only) | n/a |
 | Keyboard shortcuts | Desktop and windows (read only table; not shown on a phone with no typing keyboard) | working |
 | Accessibility | reduce motion shown disabled (no per person store yet) | disabled |

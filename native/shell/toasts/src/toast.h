@@ -18,6 +18,7 @@ struct Toast
     QString key;     ///< unique across sources: "fd:<id>" (taos-notifyd) or "c:<id>" (the controller)
     QString source;  ///< "fd" | "controller"
     QString app, appKey, icon, summary, body, location;
+    QString error;                              ///< why the last answer was not taken (shown under the body)
     QString urgency = QStringLiteral("normal"); ///< low | normal | critical
     QList<ToastAction> actions;                 ///< buttons, in order (the surface shows up to 3)
     bool hasDefault = false;   ///< a click on the toast is an action of its own
@@ -29,6 +30,14 @@ struct Toast
 
     bool critical() const { return urgency == QLatin1String("critical"); }
 };
+
+/// The keys of a controller item's one approving and one refusing answer, when those two are all it has: the only
+/// case drawn as a tick and a cross. Never an app's actions (only the controller's items await an answer).
+struct ApprovalPair
+{
+    QString approve, reject; ///< both empty: not such a pair
+};
+ApprovalPair approvalPair(const Toast &t);
 
 /// A toast from the JSON taos-notifyd's presenter interface sends (Show, Register).
 Toast toastFromPresenter(const QJsonObject &j);

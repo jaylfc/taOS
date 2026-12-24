@@ -17,6 +17,10 @@ GlassPanel {
     property string selectedSingle: ""
     property var picked: []
     property bool otherSelected: false
+    property bool revealed: false    // the item a notification sent the person to
+    objectName: "decision-" + model.id
+    border.width: revealed ? 2 : 1
+    border.color: revealed ? Look.focusRing : Look.hairline
     signal answered(string id)
     signal changed()
 

@@ -1,0 +1,1 @@
+[{"name":"default","driver":"dir","status":"Created","used_by":["/1.0/instances/a","/1.0/instances/b"]},{"name":"pool2","driver":"btrfs","status":"Unavailable","used_by":[]}]
