@@ -139,7 +139,7 @@ int main(int argc, char **argv) {
             fprintf(stderr, "taos-bar: theme '%s' refused: %s\n", qPrintable(r.id), qPrintable(r.message));
     }
     ToastSettings toastSettings;
-    Taos::Pairing::LockWatch lockWatch(QDBusConnection::sessionBus);
+    Taos::Pairing::LockWatch lockWatch(QDBusConnection::sessionBus());
     lockWatch.start();
     Clock clock;
     clock.setShowSeconds(p.isSet(optSeconds));
