@@ -100,7 +100,7 @@ std::unique_ptr<QProcess> launchBar(const QTemporaryDir &dir, const QString &bus
         env.insert(QStringLiteral("TAOS_TOASTS_CONFIG"), toastsConfig);
     auto *proc = new QProcess;
     proc->setProcessEnvironment(env);
-    proc->start(QStringLiteral("taos-bar"));
+    proc->start(QStringLiteral(TAOS_BAR_BIN));
     return std::unique_ptr<QProcess>(proc);
 }
 }  // namespace
