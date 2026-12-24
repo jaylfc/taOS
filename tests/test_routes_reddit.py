@@ -63,7 +63,7 @@ class _FakeSecretsStore:
     def __init__(self):
         self._data: dict[str, str] = {}
 
-    async def get(self, name: str) -> dict | None:
+    async def get(self, name: str, **_kwargs) -> dict | None:
         if name in self._data:
             return {"value": self._data[name]}
         return None

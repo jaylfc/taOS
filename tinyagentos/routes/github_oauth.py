@@ -235,7 +235,7 @@ async def _get_app_private_key(request: Request) -> str | None:
     if secrets is None:
         return None
     try:
-        rec = await secrets.get("github-app-private-key")
+        rec = await secrets.get("github-app-private-key", source="github-app")
     except Exception:
         return None
     if rec and rec.get("value"):

@@ -970,7 +970,7 @@ async def resolve_api_key(state, ref: str | None) -> str | None:
     store = getattr(state, "secrets", None)
     if store is not None:
         try:
-            rec = await store.get(name)
+            rec = await store.get(name, source="gateway", once_per_process=True)
         except Exception:  # noqa: BLE001 - never let the store's error text out
             logger.warning("llm_gateway: secret lookup failed for a backend key")
             rec = None

@@ -734,7 +734,7 @@ async def ensure_taos_claude_code_harness(app_state, model: str, system_prompt: 
     if binary is None:
         raise ClaudeCodeBinaryNotFoundError("claude binary not found")
     store = getattr(app_state, "secrets", None)
-    row = await store.get(CLAUDE_CODE_TOKEN_SECRET) if store is not None else None
+    row = await store.get(CLAUDE_CODE_TOKEN_SECRET, source="claude-code") if store is not None else None
     token = (row or {}).get("value") or ""
     if not token:
         raise ClaudeCodeTokenMissingError(CLAUDE_CODE_TOKEN_SECRET)

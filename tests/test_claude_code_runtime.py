@@ -163,7 +163,7 @@ class _MockSecrets:
     def __init__(self, has_key: bool):
         self._has_key = has_key
 
-    async def get(self, name: str):
+    async def get(self, name: str, **_kwargs):
         if name == HERMES_API_KEY_SECRET and self._has_key:
             return {"value": "secret-key-value"}
         return None

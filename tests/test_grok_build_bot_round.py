@@ -60,7 +60,7 @@ async def test_harness_setup_runs_off_the_event_loop(tmp_path, monkeypatch):
     seen: list[int] = []
     monkeypatch.setattr(GrokBuildHarness, "write_home", lambda self: seen.append(threading.get_ident()))
 
-    async def get(name):
+    async def get(name, **_kwargs):
         return {"value": KEY}
 
     state = SimpleNamespace(secrets=SimpleNamespace(get=get), data_dir=tmp_path,
@@ -138,7 +138,7 @@ class _Store:
     def __init__(self, by_agent):
         self.by_agent = by_agent
 
-    async def get_agent_secrets(self, agent):
+    async def get_agent_secrets(self, agent, **_kwargs):
         return self.by_agent[agent]
 
 
