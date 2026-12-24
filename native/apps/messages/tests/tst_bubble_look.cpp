@@ -25,17 +25,11 @@ class TstBubbleLook : public QObject
         QList<QQuickItem *> out;
         if (!m_view)
             return out;
-        const auto kids = m_view->childItems();
-        for (QQuickItem *c : kids) {
-            if (c->objectName() == u"messageRow"_s)
+        // The rows stand in the ListView's contentItem; they are not its QObject children.
+        const auto *content = m_view->property("contentItem").value<QQuickItem *>();
+        for (QQuickItem *c : content->childItems()) {
+            if (c->objectName() == u"messageRow"_s && c->isVisible())
                 out << c;
-        }
-        // listview content item children may be deeper
-        if (out.isEmpty()) {
-            const auto all = m_view->findChildren<QQuickItem *>(u"messageRow"_s);
-            for (QQuickItem *c : all)
-                if (c->isVisible())
-                    out << c;
         }
         std::sort(out.begin(), out.end(), [](QQuickItem *a, QQuickItem *b) { return a->y() < b->y(); });
         return out;
@@ -106,9 +100,9 @@ private Q_SLOTS:
         QVERIFY(ob);
         QVERIFY(tb);
         const qreal rightEdge = sceneX(m_view) + m_view->width();
-        QVERIFY2(qAbs((sceneX(ob) + ob->width()) - (rightEdge - 36)) <= 3, qPrintable(QString("own right=%1 expected=%2").arg(sceneX(ob)+ob->width()).arg(rightEdge-36)));
+        QVERIFY2(qAbs((sceneX(ob) + ob->width()) - (rightEdge - 36)) <= 3, qPrintable(QStringLiteral("own right=%1 expected=%2").arg(sceneX(ob)+ob->width()).arg(rightEdge-36)));
         // other's bubble left edge is 36 + avatar(32) + gap(10) = 78 from transcript left
-        QVERIFY2(qAbs(sceneX(tb) - (sceneX(m_view) + 36 + 42)) <= 4, qPrintable(QString("other left=%1 expected=%2").arg(sceneX(tb)).arg(sceneX(m_view)+78)));
+        QVERIFY2(qAbs(sceneX(tb) - (sceneX(m_view) + 36 + 42)) <= 4, qPrintable(QStringLiteral("other left=%1 expected=%2").arg(sceneX(tb)).arg(sceneX(m_view)+78)));
     }
     void a_short_text_gives_a_narrow_bubble()
     {
@@ -119,7 +113,7 @@ private Q_SLOTS:
         QVERIFY(first);
         QQuickItem *b = bubbleOf(first);
         QVERIFY(b);
-        QVERIFY2(b->width() < 260, qPrintable(QString("width=%1").arg(b->width())));
+        QVERIFY2(b->width() < 260, qPrintable(QStringLiteral("width=%1").arg(b->width())));
     }
     void a_long_one_stops_at_560()
     {
@@ -132,7 +126,7 @@ private Q_SLOTS:
         }
         QVERIFY(longRow);
         QQuickItem *b = bubbleOf(longRow);
-        QVERIFY2(qAbs(b->width() - 560) <= 6, qPrintable(QString("width=%1").arg(b->width())));
+        QVERIFY2(qAbs(b->width() - 560) <= 6, qPrintable(QStringLiteral("width=%1").arg(b->width())));
     }
     void at_290_on_a_phone()
     {
@@ -145,7 +139,7 @@ private Q_SLOTS:
         }
         QVERIFY(longRow);
         QQuickItem *b = bubbleOf(longRow);
-        QVERIFY2(qAbs(b->width() - 290) <= 8, qPrintable(QString("width=%1").arg(b->width())));
+        QVERIFY2(qAbs(b->width() - 290) <= 8, qPrintable(QStringLiteral("width=%1").arg(b->width())));
     }
     void the_avatar_is_beside_the_last_bubble_of_a_run_and_only_there()
     {
@@ -155,7 +149,7 @@ private Q_SLOTS:
         // Find rows by author
         QList<QQuickItem *> alphaRows;
         for (QQuickItem *r : rows()) {
-            const QString author = r->property("model").toMap().value("authorId").toString();
+            const QString author = r->property("model").toMap().value(u"authorId"_s).toString();
             const bool own = r->property("own").toBool();
             if (!own && author == u"alpha"_s)
                 alphaRows << r;
@@ -183,7 +177,7 @@ private Q_SLOTS:
         QVERIFY(b1);
         const qreal avatarBottom = sceneY(a1) + a1->height();
         const qreal bubbleBottom = sceneY(b1) + b1->height();
-        QVERIFY2(qAbs(avatarBottom - bubbleBottom) <= 4, qPrintable(QString("avatarBottom=%1 bubbleBottom=%2").arg(avatarBottom).arg(bubbleBottom)));
+        QVERIFY2(qAbs(avatarBottom - bubbleBottom) <= 4, qPrintable(QStringLiteral("avatarBottom=%1 bubbleBottom=%2").arg(avatarBottom).arg(bubbleBottom)));
     }
     void name_and_time_once_per_run()
     {
@@ -192,7 +186,7 @@ private Q_SLOTS:
         // find two alpha run rows (m2,m3)
         QList<QQuickItem *> alphaRows;
         for (QQuickItem *r : rows()) {
-            const QString author = r->property("model").toMap().value("authorId").toString();
+            const QString author = r->property("model").toMap().value(u"authorId"_s).toString();
             if (!r->property("own").toBool() && author == u"alpha"_s)
                 alphaRows << r;
         }
@@ -251,7 +245,7 @@ private Q_SLOTS:
                 if (f->inherits("QQuickFlickable") && f->property("contentWidth").toReal() > f->width() + 2) {
                     found = true;
                     // bubble must still be within limit
-                    QVERIFY2(b->width() <= 570, qPrintable(QString("bubble width=%1").arg(b->width())));
+                    QVERIFY2(b->width() <= 570, qPrintable(QStringLiteral("bubble width=%1").arg(b->width())));
                 }
             }
         }
