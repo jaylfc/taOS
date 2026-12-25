@@ -296,3 +296,37 @@ async def test_models_used_recently_feed_the_list(app, client):
     models = _models((await client.get(LIST)).json())
     assert "oldmodel" not in models  # only a 40-day-old use: outside the window
     assert "opus" in models and "haiku" in models
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("broken", ["write", "lookup"])
+async def test_a_use_that_failed_is_tried_again_at_once(app, monkeypatch, broken):
+    """A failure must not use up the minute: the next use is stored."""
+    import sqlite3
+    from types import SimpleNamespace
+
+    from tinyagentos.activity import model_switches
+
+    store = app.state.agent_registry
+    if store._db is None:
+        await store.init()
+    ann = await _agent(store, "Ann", "u1")
+    state = SimpleNamespace(agent_registry=store, _background_tasks=set(),
+                            config=SimpleNamespace(agents=[{"name": "Ann", "registry_canonical_id": ann}]))
+
+    async def fails(*args, **kwargs):
+        raise sqlite3.OperationalError("locked")
+
+    async def use():
+        model_switches.note(state, "answer", "Ann", "model:m1")
+        await asyncio.gather(*list(state._background_tasks))
+
+    with monkeypatch.context() as broke:
+        if broken == "write":
+            broke.setattr(store._db, "execute", fails)
+        else:
+            broke.setattr(store, "get", fails)
+        await use()
+    assert await model_switches.uses(store, "u1") == []
+    await use()
+    assert [(m, c) for m, c, _ in await model_switches.uses(store, "u1")] == [("m1", ann)]

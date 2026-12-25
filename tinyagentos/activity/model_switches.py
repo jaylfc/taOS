@@ -166,23 +166,27 @@ async def _use_coro(state: object, store, owner: str, cid: str, model: str, now:
 
 async def _write(state: object, store, principal: str, model: str, now: float) -> None:
     """Resolve the owner and write the use once, unless this minute already
-    wrote it. A failing write is logged by type only."""
+    wrote it. A failure is logged by type only and frees the minute, so the next
+    use is tried again."""
     try:
         resolved = await _resolve(state, store, principal)
     except Exception as exc:  # noqa: BLE001
         logger.warning("activity: model use not resolved (%s)", type(exc).__name__)
+        _cooldown(state).pop((principal, model), None)
         return
     if resolved is None:
         return
     # The coarse key above already holds the principal; the write is one per
     # (owner, model, agent) so a second agent of the same owner is its own.
-    await _use(state, store, resolved[0], resolved[1], model, now)
+    if not await _use(state, store, resolved[0], resolved[1], model, now):
+        _cooldown(state).pop((principal, model), None)
 
 
-async def _use(state: object, store, owner: str, cid: str, model: str, now: float) -> None:
-    """One write per minute per (owner, model, agent), decided before the read."""
+async def _use(state: object, store, owner: str, cid: str, model: str, now: float) -> bool:
+    """One write per minute per (owner, model, agent), decided before the read.
+    False only when the write failed: then its minute is free again."""
     if not _decided(state, (owner, model, cid)):
-        return
+        return True
     try:
         async with store._write_lock:
             await store._db.execute(
@@ -193,6 +197,9 @@ async def _use(state: object, store, owner: str, cid: str, model: str, now: floa
             await store._db.commit()
     except Exception as exc:  # noqa: BLE001 - the use log never disturbs the request
         logger.warning("activity: model use write failed (%s)", type(exc).__name__)
+        _cooldown(state).pop((owner, model, cid), None)
+        return False
+    return True
 
 
 async def uses(store, owner: str, model: str | None = None, within: float | None = None):
