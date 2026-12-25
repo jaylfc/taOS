@@ -90,7 +90,7 @@ function mintWords(root: HTMLElement): string[] {
     }
     node = walker.nextNode();
   }
-  for (const el of root.querySelectorAll("[aria-label],[title],placeholder,input[type=button],input[type=submit],button")) {
+  for (const el of root.querySelectorAll("[aria-label],[title],[placeholder],input[type=button],input[type=submit],button")) {
     for (const attr of ["aria-label", "title", "placeholder", "value"]) {
       const v = el.getAttribute(attr);
       if (v && /\bmint(ed|ing)?\b/i.test(v)) words.push(`${attr}=${v}`);
