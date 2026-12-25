@@ -19,6 +19,37 @@ _SKIP_LOG = (
     "the next update refreshes the stop script and the systemd drop-in "
     "through the maintenance runner"
 )
+_NO_RUNNER_LOG = (
+    "startup graceful-stop refresh skipped: cannot write %s; "
+    "the maintenance runner is missing, so the next update cannot refresh "
+    "these files either; run scripts/install-server.sh again to refresh the "
+    "stop script and the systemd drop-in"
+)
+
+
+def _skip_log_and_notice(paths: str) -> tuple[str, str]:
+    """The log line and notification for an unwritable stop destination.
+
+    "The next update refreshes the files" is only true when the root
+    maintenance runner is installed (maint.availability() == ready): without
+    it the update hands the refresh to nobody. With no runner, say so plainly
+    and keep the old install-server.sh advice.
+    """
+    from tinyagentos import maint
+
+    if maint.availability().get("mode") == "ready":
+        return (
+            _SKIP_LOG % paths,
+            f"Cannot write {paths}. The next update refreshes the stop "
+            "script and the systemd drop-in through the maintenance runner.",
+        )
+    return (
+        _NO_RUNNER_LOG % paths,
+        f"Cannot write {paths}. The maintenance runner is missing, so the "
+        "next update cannot refresh these files either; run "
+        "scripts/install-server.sh again to refresh the stop script and the "
+        "systemd drop-in.",
+    )
 
 
 def _can_write_existing_file(path: Path) -> bool:
@@ -149,14 +180,12 @@ async def refresh_installed_stop_files(project_dir: Path, notifications=None) ->
         needs_refresh, blocked = True, {}
     if blocked:
         paths = " and ".join(str(path) for path in blocked.values())
-        logger.info(_SKIP_LOG, paths)
+        log_line, notice = _skip_log_and_notice(paths)
+        logger.info("%s", log_line)
         if notifications is not None:
             await notifications.add(
                 title="Graceful-stop files need refresh",
-                message=(
-                    f"Cannot write {paths}. The next update refreshes the stop "
-                    "script and the systemd drop-in through the maintenance runner."
-                ),
+                message=notice,
                 level="warning",
                 source="system.lifecycle",
             )

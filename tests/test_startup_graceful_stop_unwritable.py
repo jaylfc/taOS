@@ -1,7 +1,8 @@
 """Startup must not try to rewrite system stop files it cannot write.
 
 The service user cannot write /usr/local/bin or /etc. The refresh belongs to
-the privileged install (scripts/install-server.sh). This drives the real app
+the privileged install (scripts/install-server.sh) or, when the root
+maintenance runner is installed, to the next update. This drives the real app
 lifespan.
 """
 from __future__ import annotations
@@ -12,6 +13,7 @@ from pathlib import Path
 import pytest
 import yaml
 
+import tinyagentos.maint as maint_mod
 import tinyagentos.routes.settings as settings_mod
 from tinyagentos.app import PROJECT_DIR, create_app
 
@@ -27,9 +29,28 @@ def _startup_data_dir(tmp_path: Path) -> Path:
     return data_dir
 
 
+@pytest.fixture
+def runner_ready(monkeypatch):
+    """The root maintenance runner is installed: the next update WILL refresh
+    the stop files through it."""
+    monkeypatch.setattr(
+        maint_mod, "availability", lambda: {"mode": "ready", "reason": "runner installed"}
+    )
+
+
+@pytest.fixture
+def runner_missing(monkeypatch):
+    """No root maintenance runner: the next update cannot refresh the files
+    either, and the old install-server.sh advice stands."""
+    monkeypatch.setattr(
+        maint_mod, "availability",
+        lambda: {"mode": "setup-needed", "reason": "runner not installed"},
+    )
+
+
 @pytest.mark.asyncio
 async def test_unwritable_stop_refresh_logs_once_and_does_not_raise(
-    tmp_path, monkeypatch, caplog,
+    tmp_path, monkeypatch, caplog, runner_ready,
 ):
     root = tmp_path / "isolated-install"
     unit = root / "etc" / "systemd" / "system" / "tinyagentos.service"
@@ -134,8 +155,10 @@ async def test_up_to_date_files_in_read_only_dirs_no_log_no_notification(tmp_pat
 
 
 @pytest.mark.asyncio
-async def test_outdated_files_in_read_only_dirs_log_once_and_notify(tmp_path, monkeypatch, caplog):
-    """Outdated installed files that cannot be written: one log line and one notification."""
+async def test_outdated_files_in_read_only_dirs_log_once_and_notify(tmp_path, monkeypatch, caplog, runner_ready):
+    """Outdated installed files that cannot be written, runner installed: one
+    log line and one notification saying the next update refreshes them
+    through the maintenance runner."""
     root, unit, script = _write_installed(tmp_path, monkeypatch, script=OLD_SCRIPT)
 
     async def _no_systemctl(*args):
@@ -158,11 +181,15 @@ async def test_outdated_files_in_read_only_dirs_log_once_and_notify(tmp_path, mo
         assert len(records) == 1
         msg = records[0].getMessage()
         assert "maintenance runner" in msg
+        assert "next update refreshes" in msg
+        assert "install-server.sh" not in msg
         assert "/api/settings/update" not in msg
         assert len(notifications) == 1
         note = notifications[0]
         combined = (note.get("title") or "") + " " + (note.get("message") or "")
         assert "maintenance runner" in combined.lower()
+        assert "next update refreshes" in combined.lower()
+        assert "install-server.sh" not in combined
         assert "/api/settings/update" not in combined
         assert script.read_bytes() == OLD_SCRIPT
     finally:
@@ -277,3 +304,35 @@ async def test_unreadable_shipped_script_is_reported(tmp_path, monkeypatch, capl
 
     assert "cannot read the shipped stop script" in " ".join(result["problems"])
     assert len(notes) == 1
+
+
+@pytest.mark.asyncio
+async def test_no_runner_says_so_and_keeps_the_install_server_advice(
+    tmp_path, monkeypatch, caplog, runner_missing,
+):
+    """Point 5: "the next update refreshes the files" is only true when the
+    root maintenance runner is there. With no runner the log line and the
+    notification say plainly that the runner is missing and keep the old
+    scripts/install-server.sh advice."""
+    _root, unit, script = _write_installed(tmp_path, monkeypatch, script=OLD_SCRIPT)
+    monkeypatch.setattr(settings_mod, "_systemctl", _ok_systemctl)
+    script.parent.chmod(0o555)
+    unit.parent.chmod(0o555)
+    try:
+        result, notes = await _refresh(PROJECT_DIR, caplog)
+    finally:
+        script.parent.chmod(0o755)
+        unit.parent.chmod(0o755)
+
+    skips = [r for r in caplog.records if "refresh skipped" in r.getMessage()]
+    assert len(skips) == 1
+    msg = skips[0].getMessage()
+    assert "maintenance runner is missing" in msg
+    assert "install-server.sh" in msg
+    assert "next update refreshes" not in msg
+    assert len(notes) == 1
+    combined = (notes[0].get("title") or "") + " " + (notes[0].get("message") or "")
+    assert "maintenance runner is missing" in combined.lower()
+    assert "install-server.sh" in combined
+    assert "next update refreshes" not in combined.lower()
+    assert script.read_bytes() == OLD_SCRIPT

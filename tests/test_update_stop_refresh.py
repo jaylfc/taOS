@@ -20,7 +20,9 @@ reports the failure instead of handing off to the runner.
 from __future__ import annotations
 
 import base64
+import os
 import re
+import subprocess
 from pathlib import Path
 from unittest.mock import AsyncMock, MagicMock, patch
 
@@ -30,6 +32,7 @@ import tinyagentos.maint as maint_mod
 import tinyagentos.routes.settings as settings_mod
 
 PROJECT = Path(settings_mod.__file__).resolve().parents[2]
+STEP = PROJECT / "maint" / "steps" / "stop-artifacts-refresh.sh"
 
 
 @pytest.fixture(autouse=True)
@@ -180,9 +183,8 @@ def test_stop_artifact_step_carries_no_install_tree_path():
     anything from the install tree: it carries its own copies of the stop
     script and the drop-in. A root runner that sourced the install tree would
     execute the tree's code with root privileges."""
-    step = PROJECT / "maint" / "steps" / "stop-artifacts-refresh.sh"
-    assert step.is_file(), "the maintenance step file is missing"
-    text = step.read_text(encoding="utf-8")
+    assert STEP.is_file(), "the maintenance step file is missing"
+    text = STEP.read_text(encoding="utf-8")
     for banned in ("/opt/taos", "{project_dir}", "$INSTALL_DIR"):
         assert banned not in text, f"the step file contains a banned install-tree path: {banned}"
     assert "install-server.sh" not in text, "the step must not call install-server.sh"
@@ -192,9 +194,8 @@ def test_dropin_derives_from_the_unit_not_a_fixed_file():
     """The drop-in the runner writes must be derived from the installed unit's
     ExecStop lines (clear ours, keep the operator's), not a fixed file that
     would clobber the operator's extra ExecStop lines."""
-    step = PROJECT / "maint" / "steps" / "stop-artifacts-refresh.sh"
-    assert step.is_file(), "the maintenance step file is missing"
-    text = step.read_text(encoding="utf-8")
+    assert STEP.is_file(), "the maintenance step file is missing"
+    text = STEP.read_text(encoding="utf-8")
     assert "exec_stop" in text.lower() or "ExecStop" in text, \
         "the step does not derive the drop-in from the unit's ExecStop lines"
 
@@ -205,8 +206,8 @@ def test_embedded_stop_script_matches_the_shipped_script():
     to scripts/taos-graceful-stop.sh, or the two refresh paths (the controller's
     direct write and the runner's step) would fight over the installed file on
     every update."""
-    step = PROJECT / "maint" / "steps" / "stop-artifacts-refresh.sh"
-    text = step.read_text(encoding="utf-8")
+    assert STEP.is_file(), "the maintenance step file is missing"
+    text = STEP.read_text(encoding="utf-8")
     m = re.search(r'STOP_SCRIPT_B64="([^"]+)"', text)
     assert m, "the step file has no STOP_SCRIPT_B64 assignment"
     embedded = base64.b64decode(m.group(1))
@@ -215,3 +216,168 @@ def test_embedded_stop_script_matches_the_shipped_script():
         "the step's embedded stop script differs from scripts/taos-graceful-stop.sh; "
         "re-encode the shipped script into STOP_SCRIPT_B64"
     )
+
+
+# ---------------------------------------------------------------------------
+# The step itself, run against a stubbed tree (no live machine, no root).
+# ---------------------------------------------------------------------------
+
+UNIT_WITH_OURS = (
+    "[Service]\n"
+    "User=taos\n"
+    "ExecStop=/usr/local/bin/taos-graceful-stop\n"
+    "ExecStop=/usr/local/bin/my-own-cleanup --quiet\n"
+)
+UNIT_WITHOUT_OURS = (
+    "[Service]\n"
+    "User=taos\n"
+    "ExecStop=/usr/local/bin/my-own-cleanup\n"
+)
+DROPIN = "10-taos-no-drain-on-restart.conf"
+
+
+class StepTree:
+    """A stubbed install tree plus a systemctl recorder, for running the step
+    through check | apply | verify | rollback without a live machine."""
+
+    def __init__(self, tmp_path: Path, *, unit_text: str | None = UNIT_WITH_OURS) -> None:
+        self.root = tmp_path / "tree"
+        self.etc = self.root / "etc" / "systemd" / "system"
+        self.bin = self.root / "usr" / "local" / "bin"
+        self.state = tmp_path / "state"
+        self.stub_bin = tmp_path / "stub-bin"
+        self.log = tmp_path / "systemctl.log"
+        for d in (self.etc, self.bin, self.state, self.stub_bin):
+            d.mkdir(parents=True)
+        self.unit = self.etc / "tinyagentos.service"
+        if unit_text is not None:
+            self.unit.write_text(unit_text)
+            self.unit.chmod(0o644)
+        self.script = self.bin / "taos-graceful-stop"
+        self.dropin_dir = self.etc / "tinyagentos.service.d"
+        self.dropin = self.dropin_dir / DROPIN
+        self.backup_dir = self.state / "stop-artifacts-refresh"
+        stub = self.stub_bin / "systemctl"
+        stub.write_text(
+            '#!/bin/bash\necho "systemctl $*" >> "' + str(self.log) + '"\nexit 0\n'
+        )
+        stub.chmod(0o755)
+
+    def run(self, verb: str) -> subprocess.CompletedProcess:
+        env = {
+            "PATH": f"{self.stub_bin}:{os.environ['PATH']}",
+            "HOME": str(self.root),
+            "LC_ALL": "C",
+            "TAOS_ROOT_PREFIX": str(self.root),
+            "TAOS_SERVICE_USER": "taos",
+            "TAOS_STATE_DIR": str(self.state),
+        }
+        return subprocess.run(
+            ["bash", str(STEP), verb], env=env, capture_output=True, text=True, timeout=60
+        )
+
+    def systemctl_calls(self) -> list[str]:
+        if not self.log.exists():
+            return []
+        return [line.strip() for line in self.log.read_text().splitlines() if line.strip()]
+
+
+def test_step_has_no_user_scope(tmp_path):
+    """Point 1 (MUST): the step is system-scope only. It runs as root; the
+    service user owns ~/.local/bin and ~/.config/systemd/user and could swap a
+    folder or file there for a link between commands, so root would write where
+    that user chooses. And it is not needed: in user scope the controller can
+    write these files itself."""
+    text = STEP.read_text(encoding="utf-8")
+    for banned in ("user_home", "user_unit", "user_script", "user_dropin_dir",
+                   "systemctl --user", "getent"):
+        assert banned not in text, f"the step still carries user scope: {banned}"
+
+
+def test_step_leaves_a_linked_user_home_untouched(tmp_path):
+    """Point 1's test: a home of the service user that holds a user unit, with
+    ~/.local/bin a link to another folder. Run check, apply, verify, rollback;
+    nothing under the home and nothing behind the link has changed."""
+    tree = StepTree(tmp_path)
+    home = tmp_path / "home"
+    (home / ".config" / "systemd" / "user").mkdir(parents=True)
+    (home / ".config" / "systemd" / "user" / "tinyagentos.service").write_text(
+        "[Service]\nExecStop=/home/taos/.local/bin/taos-graceful-stop\n"
+    )
+    elsewhere = tmp_path / "elsewhere"
+    elsewhere.mkdir()
+    (elsewhere / "taos-graceful-stop").write_text("# do not touch\n")
+    (home / ".local").mkdir()
+    os.symlink(str(elsewhere), str(home / ".local" / "bin"))
+
+    def snapshot() -> dict:
+        entries = {}
+        for base in (home, elsewhere):
+            for path in sorted(base.rglob("*")):
+                rel = path.relative_to(tmp_path).as_posix()
+                if path.is_symlink():
+                    entries[rel] = ("link", os.readlink(path))
+                elif path.is_file():
+                    entries[rel] = ("file", path.read_bytes(), oct(path.stat().st_mode))
+                else:
+                    entries[rel] = ("dir", oct(path.stat().st_mode))
+        return entries
+
+    before = snapshot()
+    for verb in ("check", "apply", "verify", "rollback"):
+        tree.run(verb)
+    assert snapshot() == before, "the step touched the service user's home or the link target"
+
+
+def test_step_backup_reset_between_applies(tmp_path):
+    """Point 2: apply() starts from an empty backup dir. Two applies where the
+    second changes only the drop-in, then a rollback: the stop script stays as
+    it is (an older run's .bak must not be put back by a run that did not touch
+    the script)."""
+    tree = StepTree(tmp_path)
+    tree.run("apply")
+    script_after_first = tree.script.read_bytes()
+    # Change only the drop-in by hand, then apply again: the script already
+    # matches, so the step must not back it up again.
+    tree.dropin.write_text("# hand-modified\n")
+    tree.run("apply")
+    assert tree.script.read_bytes() == script_after_first
+    assert not (tree.backup_dir / "taos-graceful-stop.bak").exists(), (
+        "the second apply backed up the stop script it did not change"
+    )
+    assert not (tree.backup_dir / "taos-graceful-stop.absent").exists()
+    # Rollback restores only the drop-in; the script stays.
+    tree.run("rollback")
+    assert tree.script.read_bytes() == script_after_first
+
+
+def test_step_check_flags_a_stale_dropin(tmp_path):
+    """Point 3: the unit has no stop line of ours but our drop-in is still
+    installed: check must say not current (apply retires it)."""
+    tree = StepTree(tmp_path, unit_text=UNIT_WITHOUT_OURS)
+    # A current stop script and a stale drop-in from an older release.
+    tree.script.write_bytes((PROJECT / "scripts" / "taos-graceful-stop.sh").read_bytes())
+    tree.script.chmod(0o755)
+    tree.dropin_dir.mkdir(parents=True, exist_ok=True)
+    tree.dropin.write_text("[Service]\nExecStop=\n")
+    r = tree.run("check")
+    assert r.returncode == 1, f"check must flag the stale drop-in, got: {r.stdout}"
+    tree.run("apply")
+    assert not tree.dropin.exists(), "apply must retire the stale drop-in"
+    r = tree.run("check")
+    assert r.returncode == 0, f"check must pass after the retire, got: {r.stdout}"
+
+
+def test_step_reloads_only_when_something_changed(tmp_path):
+    """Point 4: daemon-reload runs only when the step wrote or removed a file.
+    A no-op apply (everything already current) must not reload."""
+    tree = StepTree(tmp_path)
+    tree.run("apply")
+    assert tree.systemctl_calls() == ["systemctl daemon-reload"]
+    tree.log.write_text("")
+    r = tree.run("apply")   # everything current: nothing to do
+    assert r.returncode == 0
+    assert tree.systemctl_calls() == [], "a no-op apply must not reload systemd"
+    tree.dropin.write_text("# hand-modified\n")
+    tree.run("apply")
+    assert tree.systemctl_calls() == ["systemctl daemon-reload"]

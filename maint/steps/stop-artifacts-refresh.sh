@@ -8,10 +8,15 @@
 #
 # Refreshes the two root-owned graceful-stop artifacts a service-user controller
 # cannot write itself:
-#   - the stop script (the unit's ExecStop target) in /usr/local/bin (system)
-#     or ~/.local/bin (user), and
+#   - the stop script (the unit's ExecStop target) in /usr/local/bin, and
 #   - the no-drain drop-in next to the unit, derived from the unit's own
 #     ExecStop lines (clear ours, keep the operator's).
+#
+# System scope only. The step runs as root; the service user owns
+# ~/.local/bin and ~/.config/systemd/user and could swap a folder or file there
+# for a link between commands (mkdir -p, mktemp + mv, and above all cp -p in
+# rollback), so root would write where that user chooses. It is also not needed:
+# in user scope the controller can write these files itself.
 #
 # The step carries its own copy of the stop script (base64 below) and derives
 # the drop-in from the unit it reads. It never reads, sources, or executes
@@ -20,11 +25,10 @@
 # is the unit file, which it READS (never executes) to derive the drop-in.
 #
 # Inputs come from the runner (root-owned maint.conf), never from the caller:
-#   TAOS_ROOT_PREFIX  TAOS_SERVICE_USER  TAOS_STATE_DIR
+#   TAOS_ROOT_PREFIX  TAOS_STATE_DIR
 set -euo pipefail
 
 ROOT="${TAOS_ROOT_PREFIX:-}"
-SVC_USER="${TAOS_SERVICE_USER:-taos}"
 BACKUP_DIR="$TAOS_STATE_DIR/stop-artifacts-refresh"
 DROPIN_NAME="10-taos-no-drain-on-restart.conf"
 STOP_SCRIPT_NAME="taos-graceful-stop"
@@ -75,11 +79,25 @@ write_file() {
     mv -f "$tmp" "$dest"
 }
 
+# The backup names this step writes, and nothing else: a rollback must only
+# ever put back what THIS run backed up, never a leftover of an older one.
+backup_names() {
+    printf '%s\n' \
+        "$STOP_SCRIPT_NAME.bak" "$STOP_SCRIPT_NAME.absent" \
+        "$DROPIN_NAME.bak" "$DROPIN_NAME.absent"
+}
+
+# Start each apply from an empty backup dir (only the four names above), so a
+# rollback of this run cannot restore a .bak an older run left behind.
+reset_backups() {
+    rm -rf "$BACKUP_DIR"
+    mkdir -p "$BACKUP_DIR"
+    chmod 700 "$BACKUP_DIR"
+}
+
 # Backup an existing file before replacing it; record absence for rollback.
 backup_existing() {
     local dest="$1"
-    mkdir -p "$BACKUP_DIR"
-    chmod 700 "$BACKUP_DIR"
     if [[ -f "$dest" ]]; then
         cp -p "$dest" "$BACKUP_DIR/$(basename "$dest").bak"
     else
@@ -92,15 +110,10 @@ system_unit="$ROOT/etc/systemd/system/tinyagentos.service"
 system_script="$ROOT/usr/local/bin/$STOP_SCRIPT_NAME"
 system_dropin_dir="$ROOT/etc/systemd/system/tinyagentos.service.d"
 
-# User scope: the owner's systemd user unit and stop script. The runner gives
-# the service user; resolve its home without logging in.
-user_home="$(getent passwd "$SVC_USER" 2>/dev/null | cut -d: -f6 || true)"
-user_unit="${user_home:+$user_home/.config/systemd/user/tinyagentos.service}"
-user_script="${user_home:+$user_home/.local/bin/$STOP_SCRIPT_NAME}"
-user_dropin_dir="${user_unit:+$(dirname "$user_unit")/$(basename "$user_unit").d}"
-
-# 0 when a scope's artifacts are already current: the stop script matches the
-# embedded body, and the drop-in matches the derivation (or is not needed).
+# 0 when the scope's artifacts are already current: the stop script matches the
+# embedded body, and the drop-in matches the derivation. A drop-in that is no
+# longer needed (the unit has no stop line of ours) but is still installed is
+# NOT current: apply retires it, so check must ask for it too.
 scope_current() {
     local unit="$1" script="$2" dropin_dir="$3"
     [[ -n "$unit" && -f "$unit" ]] || return 1   # no unit of ours: nothing to do
@@ -116,34 +129,31 @@ scope_current() {
     local dropin="$dropin_dir/$DROPIN_NAME"
     if [[ -n "$want_dropin" ]]; then
         [[ -f "$dropin" && "$(cat "$dropin")" == "$want_dropin" ]] || return 1
+    elif [[ -f "$dropin" ]]; then
+        return 1   # stale drop-in: the unit has no stop line of ours any more
     fi
     return 0
 }
 
 check() {
     # Nothing installed at all (fresh tree): nothing to refresh, succeed.
-    if [[ ! -f "$system_unit" && -z "$user_unit" ]]; then
+    if [[ ! -f "$system_unit" ]]; then
         say "no installed unit found; nothing to refresh"
         return 0
     fi
-    local pending=0
-    if [[ -f "$system_unit" ]] && ! scope_current "$system_unit" "$system_script" "$system_dropin_dir"; then
-        say "system scope is not current"
-        pending=1
+    if scope_current "$system_unit" "$system_script" "$system_dropin_dir"; then
+        say "stop artifacts already current"
+        return 0
     fi
-    if [[ -n "$user_unit" && -f "$user_unit" ]] && ! scope_current "$user_unit" "$user_script" "$user_dropin_dir"; then
-        say "user scope is not current"
-        pending=1
-    fi
-    (( pending )) || { say "stop artifacts already current"; return 0; }
+    say "system scope is not current"
     return 1
 }
 
 refresh_scope() {
-    local unit="$1" script="$2" dropin_dir="$3" user_scope="$4"
+    local unit="$1" script="$2" dropin_dir="$3"
     [[ -f "$unit" ]] || return 0
     local dropin="$dropin_dir/$DROPIN_NAME"
-    local want_script want_dropin
+    local want_script want_dropin changed=0
     want_script="$(stop_script_body)"
     want_dropin="$(dropin_for_unit "$unit")"
 
@@ -153,15 +163,18 @@ refresh_scope() {
         mkdir -p "$(dirname "$script")"
         write_file "$script" "$want_script" 0755
         say "refreshed the stop script $script"
+        changed=1
     fi
 
-    # The drop-in: only when the unit has our ExecStop.
+    # The drop-in: written when the unit has our ExecStop, retired when it no
+    # longer does.
     if [[ -n "$want_dropin" ]]; then
         if [[ ! -f "$dropin" || "$(cat "$dropin")" != "$want_dropin" ]]; then
             backup_existing "$dropin"
             mkdir -p "$dropin_dir"
             write_file "$dropin" "$want_dropin" 0644
             say "refreshed the drop-in $dropin"
+            changed=1
         fi
     elif [[ -f "$dropin" ]]; then
         # The unit no longer has our ExecStop: retire our drop-in so it does
@@ -169,37 +182,27 @@ refresh_scope() {
         backup_existing "$dropin"
         rm -f "$dropin"
         say "retired the drop-in $dropin (the unit has no stop script line)"
+        changed=1
     fi
 
-    # systemd re-reads its files for this scope.
-    if [[ "$user_scope" == "user" ]]; then
-        systemctl --user daemon-reload || say "systemctl --user daemon-reload failed"
-    else
+    # systemd re-reads its files, but only when something was written or
+    # removed (what the maint README promises).
+    if (( changed )); then
         systemctl daemon-reload || say "systemctl daemon-reload failed"
     fi
 }
 
 apply() {
+    reset_backups
     if [[ -f "$system_unit" ]]; then
-        refresh_scope "$system_unit" "$system_script" "$system_dropin_dir" system
-    fi
-    if [[ -n "$user_unit" && -f "$user_unit" ]]; then
-        refresh_scope "$user_unit" "$user_script" "$user_dropin_dir" user
-    fi
-    if [[ ! -f "$system_unit" && -z "$user_unit" ]]; then
+        refresh_scope "$system_unit" "$system_script" "$system_dropin_dir"
+    else
         say "no installed unit found; nothing to refresh"
     fi
 }
 
 verify() {
-    local ok=0
     if [[ -f "$system_unit" ]] && scope_current "$system_unit" "$system_script" "$system_dropin_dir"; then
-        ok=1
-    fi
-    if [[ -n "$user_unit" && -f "$user_unit" ]] && scope_current "$user_unit" "$user_script" "$user_dropin_dir"; then
-        ok=1
-    fi
-    if (( ok )); then
         say "stop artifacts verified current"
         return 0
     fi
@@ -209,27 +212,34 @@ verify() {
 
 rollback() {
     # Restore the previous stop script and drop-in, or remove what we created.
-    local dest base dropin
-    for dest in "$system_script" "$user_script"; do
+    # Only the four names this step's own backups carry (reset_backups emptied
+    # the dir at apply), so an older run's leftovers are never put back.
+    local dest base dropin changed=0
+    for dest in "$system_script"; do
         [[ -n "$dest" ]] || continue
         base="$(basename "$dest")"
         if [[ -f "$BACKUP_DIR/$base.bak" ]]; then
             cp -p "$BACKUP_DIR/$base.bak" "$dest"
+            changed=1
         elif [[ -f "$BACKUP_DIR/$base.absent" ]]; then
             rm -f "$dest"
+            changed=1
         fi
     done
-    for dropin in "$system_dropin_dir/$DROPIN_NAME" "$user_dropin_dir/$DROPIN_NAME"; do
+    for dropin in "$system_dropin_dir/$DROPIN_NAME"; do
         [[ -n "$dropin" ]] || continue
         base="$(basename "$dropin")"
         if [[ -f "$BACKUP_DIR/$base.bak" ]]; then
             cp -p "$BACKUP_DIR/$base.bak" "$dropin"
+            changed=1
         elif [[ -f "$BACKUP_DIR/$base.absent" ]]; then
             rm -f "$dropin"
+            changed=1
         fi
     done
-    systemctl daemon-reload || true
-    systemctl --user daemon-reload || true
+    if (( changed )); then
+        systemctl daemon-reload || true
+    fi
 }
 
 case "${1:-}" in

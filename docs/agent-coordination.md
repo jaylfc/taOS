@@ -848,6 +848,20 @@ drain/cluster/lock-feed router includes are grouped in
 state lives on `app.state` and persists until the process restarts, which is
 exactly when the controller is bounced after draining.
 
+**The graceful-stop files refresh through the maintenance runner (tsk-yu7gbt).**
+The no-drain drop-in and the stop script a controller restart runs
+(`ExecStopTarget` in `10-taos-no-drain-on-restart.conf`) live in root-owned
+directories the service user cannot write. The update's direct write to those
+files fails with a permission problem on such a host, so the refresh is handed
+to the root maintenance runner: a blocked refresh queues the manifest step
+`stop-artifacts-refresh` (`maint/steps/stop-artifacts-refresh.sh`, system
+scope only) and the update response reports it as "queued for the maintenance
+runner" instead of a permission problem. With no runner installed the response
+says so plainly. The step carries its own base64 copy of the stop script and
+never executes anything from the install tree; startup reports the same
+handoff in its skip log line and notification, and falls back to the old
+`scripts/install-server.sh` advice when the runner is missing.
+
 ## The OS-native agent's identity
 Every install mints an identity for the built-in taOS agent at first boot. No admin step, no prompt: if the install has an owner, the agent has an identity.
 

@@ -31,10 +31,15 @@ caller apart. See `docs/agent-qmd-serve-setup.md`.
 Refreshes the two root-owned graceful-stop files a service-user controller
 cannot write itself:
 
-- the stop script (the unit's `ExecStop` target) in `/usr/local/bin` (system)
-  or `~/.local/bin` (user), and
+- the stop script (the unit's `ExecStop` target) in `/usr/local/bin`, and
 - the no-drain drop-in next to the unit
   (`10-taos-no-drain-on-restart.conf`).
+
+System scope only. The step runs as root; the service user owns
+`~/.local/bin` and `~/.config/systemd/user` and could swap a folder or file
+there for a link between commands, so root would write where that user
+chooses. It is also not needed: in user scope the controller can write these
+files itself.
 
 Together they make a controller restart keep the agents' work instead of
 draining them; only a real shutdown or reboot drains.
@@ -45,8 +50,9 @@ reads, sources, or executes anything from the install tree: a root runner that
 ran the tree's code would execute the tree with root privileges. The only
 install-tree path it touches is the unit file, which it READS (never executes)
 to derive the drop-in. It writes atomically (temp file + rename, root-owned
-0755/0644), runs `systemctl daemon-reload` only when the drop-in changed, and
-logs what it changed.
+0755/0644), runs `systemctl daemon-reload` only when it wrote or removed a
+file, and logs what it changed. Each apply starts from an empty backup
+directory, so a rollback never puts back a backup an older run left behind.
 
 The controller update hands this step to the runner whenever the installed stop
 files differ and the controller cannot write them itself; see
