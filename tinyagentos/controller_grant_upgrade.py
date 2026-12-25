@@ -41,6 +41,15 @@ def marker_path(data_dir: Path | str) -> Path:
     return Path(data_dir) / GRANT_SET_MARKER
 
 
+def _marker_names(path: Path, cid: str) -> bool:
+    """Whether the marker says the set was delivered to *cid*. Raises when it
+    is there and cannot be read."""
+    try:
+        return path.read_text(encoding="utf-8").strip() == cid
+    except FileNotFoundError:
+        return False
+
+
 async def upgrade_grant_set_once(
     grants: Any,
     record: dict,
@@ -49,30 +58,73 @@ async def upgrade_grant_set_once(
     created: bool,
     token_missing: bool,
     current_grants: tuple[str, ...],
-) -> None:
+) -> bool:
     """Give the identity in *record* the scopes in *current_grants* it was
-    never given. See the module docstring for the cases."""
-    cid = record["canonical_id"]
-    path = marker_path(data_dir)
-    try:
-        if path.read_text(encoding="utf-8").strip() == cid:
-            return
-    except FileNotFoundError:
-        pass
-    except (OSError, UnicodeDecodeError) as exc:
-        # It may say "delivered": adding now could bring a revoked grant back.
-        logger.error(
-            "controller grant marker %s cannot be read (%s); no grant added",
-            path, type(exc).__name__,
-        )
-        return
+    never given. See the module docstring for the cases.
 
-    added = tuple(s for s in current_grants if s not in CONTROLLER_GRANTS_V1)
-    for scope in current_grants if created or token_missing else added:
+    False when the set is not (known to be) delivered. The caller goes on: an
+    identity that has a token must have it renewed whatever happens here. Only
+    a failure while a first token is still owed is raised, because that missing
+    token is what tells the next pass to deliver the full set.
+    """
+    unfinished = created or token_missing
+    try:
+        return await _deliver(
+            grants, record["canonical_id"], marker_path(data_dir),
+            created=created,
+            scopes=current_grants if unfinished else _added(current_grants),
+            added=_added(current_grants),
+        )
+    except Exception as exc:
+        if unfinished:
+            raise
+        logger.error(
+            "controller grant set not delivered (%s); the next pass tries again",
+            type(exc).__name__,
+        )
+        return False
+
+
+def _added(current_grants: tuple[str, ...]) -> tuple[str, ...]:
+    """The scopes that came after the first grant set."""
+    return tuple(s for s in current_grants if s not in CONTROLLER_GRANTS_V1)
+
+
+async def _deliver(
+    grants: Any,
+    cid: str,
+    path: Path,
+    *,
+    created: bool,
+    scopes: tuple[str, ...],
+    added: tuple[str, ...],
+) -> bool:
+    # A marker cannot be about an identity made a moment ago: do not look.
+    if not created:
+        try:
+            if _marker_names(path, cid):
+                return True
+        except (OSError, UnicodeDecodeError) as exc:
+            # It may say "delivered": adding now could bring a revoked grant back.
+            logger.error(
+                "controller grant marker %s cannot be read (%s); no grant added",
+                path, type(exc).__name__,
+            )
+            return False
+
+    for scope in scopes:
         await grants.add_grant(cid, scope)
     try:
         atomic_write_bytes(path, f"{cid}\n".encode(), mode=0o600)
+        return True
     except OSError as exc:
+        # The write can fail after the file is in place (the folder's fsync).
+        # The next pass will believe that marker, so the grants must stay.
+        try:
+            if _marker_names(path, cid):
+                return True
+        except (OSError, UnicodeDecodeError):
+            pass
         for scope in added:
             await grants.revoke_grant(cid, scope)
         logger.error(
@@ -80,3 +132,4 @@ async def upgrade_grant_set_once(
             "the next pass tries again",
             path, type(exc).__name__, ", ".join(added),
         )
+        return False

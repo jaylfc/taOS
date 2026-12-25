@@ -415,9 +415,8 @@ async def _ensure_locked(
             record["canonical_id"], short, user_id,
         )
 
-    # Grant set delivered once per install (tsk-oxo3uu): a fresh identity gets the
-    # full set; an existing install picks up post-v1 scopes once, then stops.
-    await upgrade_grant_set_once(
+    # Grant set delivered once per identity (tsk-oxo3uu); never stops a renewal.
+    granted = await upgrade_grant_set_once(
         grants, record, data_dir, created=created,
         token_missing=not controller_token_path(data_dir).exists(),
         current_grants=CONTROLLER_GRANTS,
@@ -444,7 +443,7 @@ async def _ensure_locked(
                 "controller service token cutoff could not be advanced (%s)",
                 type(exc).__name__,
             )
-    _set_status(status, "ok")
+    _set_status(status, *(("ok",) if granted else ("error", "grants_incomplete")))
     return record
 
 
