@@ -110,11 +110,32 @@ async def test_agent_events_go_on_while_the_session_list_hangs(live, clock, fast
 
     monkeypatch.setattr(live.app.state.coding_live_store, "sessions_and_links", hang)
     stream = Stream(live, device)
+    # The owner buffer is filled before the frame is sent, so wait for the
+    # frame gate: count may_pass calls that came after "late-one" was buffered.
+    from tinyagentos.coding_live import stream as live_stream
+    from tinyagentos.routes import device_state
+
+    def late_in_buffer() -> bool:
+        return any(
+            "late-one" in data
+            for buf in device_state._owner_buffers.values()
+            for _eid, _etype, data in buf["events"])
+
+    real_may_pass = live_stream._SessionFeed.may_pass
+    sent_after_late = []
+
+    async def counting_may_pass(self):
+        allowed = await real_may_pass(self)
+        if late_in_buffer():
+            sent_after_late.append(1)
+        return allowed
+
+    monkeypatch.setattr(live_stream._SessionFeed, "may_pass", counting_may_pass)
     try:
         await asyncio.wait_for(asked.wait(), timeout=5)
         live.app.state.config.agents = [
             {"name": "late-one", "framework": "openclaw", "user_id": live.admin_id}]
-        await stream.settle()
+        await stream.until(lambda: bool(sent_after_late))
         # revoking ends the agent events, and with them the whole stream
         assert "late-one" in await stream.end()
     finally:
