@@ -27,10 +27,11 @@ _libc = ctypes.CDLL(None, use_errno=True)
 
 
 def program():
-    """The one place the picture program is run from: <prefix>/bin, beside this package in <prefix>/lib. Never
-    from the home folder, PATH or an environment variable. None when it is not installed."""
+    """The one place the picture program is run from: shell/bin beside the KWin component this package is in
+    (/opt/taos/shell/bin), where an update brings it together with its Qt. Never from the home folder, PATH or an
+    environment variable. None when it is not installed."""
     here = os.path.dirname(os.path.realpath(__file__))
-    path = os.path.normpath(os.path.join(here, "..", "..", "bin", "taos-saver-host"))
+    path = os.path.normpath(os.path.join(here, "..", "..", "..", "shell", "bin", "taos-saver-host"))
     return path if os.path.isfile(path) and os.access(path, os.X_OK) else None
 
 

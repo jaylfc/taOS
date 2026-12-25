@@ -14,7 +14,7 @@ import harness  # noqa: E402
 from harness import HEIGHT, WIDTH, until  # noqa: E402
 from ticker import Ticker  # noqa: E402
 
-SHIPPED_EXEC = "Exec=/opt/taos/kwin/bin/taos-saver-host\n"
+SHIPPED_EXEC = "Exec=/opt/taos/shell/bin/taos-saver-host\n"
 # What the test passes on to the program alone (never to KWin): where a build's Qt is, when it is not installed.
 LIBS = ("LD_LIBRARY_PATH", "QT_PLUGIN_PATH", "QML_IMPORT_PATH")
 

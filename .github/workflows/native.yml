@@ -409,6 +409,10 @@ jobs:
         run: |
           TAOS_DEB_VERSION_SUFFIX="+r$GITHUB_RUN_NUMBER" sh distro/build-debs.sh \
             --only taos-desktop-session --out "$RUNNER_TEMP/bundle"
+      - name: Everything in the KWin folder reaches a desktop that updates (it takes that folder from the package)
+        run: |
+          python3 native/ci/check-bundle-components.py "$RUNNER_TEMP"/bundle/taos-native-*-amd64.tar.zst \
+            "$RUNNER_TEMP"/bundle/taos-desktop-session_*.deb
       - name: Upload the bundle as an artifact
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7
         with:
