@@ -475,6 +475,8 @@ class BusSendBody(BaseModel):
     thread: str
     body: str
     reply_to: int | None = None
+    intent: str | None = None
+    kind: str | None = None
     from_: str | None = Field(default=None, alias="from")
 
     model_config = {"populate_by_name": True}
@@ -595,6 +597,12 @@ async def bus_send(request: Request, body: BusSendBody):
     }
     if body.reply_to is not None:
         payload["reply_to"] = body.reply_to
+    # intent and kind are passed on at send (tsk-fxom6t point 5); today intent
+    # was dropped, so a request the bus should see as a request arrived as none.
+    if body.intent is not None:
+        payload["intent"] = body.intent
+    if body.kind is not None:
+        payload["kind"] = body.kind
 
     headers: dict[str, str] = {}
     credential_forwarded = False
@@ -659,3 +667,12 @@ async def issue_human_assertion(
 
     priv, _pub = request.app.state.agent_registry_keypair
     return {"assertion": mint_human_assertion(_user.user_id, priv, bus_id)}
+
+
+# The inbox link routes (claim, heartbeat, inbox stream, state, ack) live in
+# their own module to stay inside this file's size baseline; folding the router
+# here mounts them wherever this router mounts, with no change to app.py or
+# routes/__init__.py.
+from tinyagentos.routes.a2a_bus_inbox import router as _inbox_router  # noqa: E402
+
+router.include_router(_inbox_router)

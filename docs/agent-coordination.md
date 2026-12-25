@@ -688,6 +688,42 @@ not on every read.
 
 The token is never written to logs or error messages.
 
+## Inbox link routes (`/api/a2a/bus/link/*`, `/api/a2a/bus/inbox/*`, `/api/a2a/bus/ack`)
+
+An agent takes and keeps a delivery **link** to the bus through the controller,
+the same way it reads and sends: its own registry JWT (scope `a2a_receive`),
+never a person session or the host local token (both get 403 on every one of
+these routes, because nobody reads another one's inbox through the controller).
+The agent is only the token's verified `sub`; a body or query field can never
+name it, and an unknown body field is a 400, not a silent pass-through.
+
+| Method | Path | Body / query |
+|--------|------|--------------|
+| POST | `/api/a2a/bus/link/claim` | `{"placement", "takeover"?, "start_after"?, "allow_many"?}` |
+| POST | `/api/a2a/bus/link/heartbeat` | `{"generation", "busy"?}` |
+| GET | `/api/a2a/bus/inbox/stream?generation=<int>` | SSE of this agent's own mail |
+| POST | `/api/a2a/bus/inbox/{id}/state` | `{"generation", "attempt", "state", "error"?}` |
+| POST | `/api/a2a/bus/ack` | `{"message_id"}` |
+
+The controller forwards the caller's own registry JWT to taOSmd and returns
+taOSmd's status and JSON body **unchanged** (a 409 above all, so a claim that
+loses to a newer placement or a stale generation is visible as-is). A 404 from
+an older bus that lacks the route, and a 401 from a bus configured with a
+shared server token, are returned plainly and are **not** retried in a loop.
+No message text and no token is ever written to a log line.
+
+The stream is one SSE connection per agent. It ends when the client goes away
+(the proxy ends it to taOSmd at once), when taOSmd ends it, or when the
+agent's right to read is taken away: the proxy re-checks the grant every 15 s
+and ends the stream at the next check, so a revoked right stops delivery within
+15 s. `Last-Event-ID` is forwarded unchanged; taOSmd ignores it (the delivery
+rows are the position) and the stream takes no `since`. After a restore from an
+older copy, claim the link again (`start_after` skips mail up to that message
+id) and open the stream with the new generation.
+
+`intent` and `kind` are passed on at send (`POST /api/a2a/bus/send`); they were
+dropped before, so a message the bus should see as a request arrived as none.
+
 ## Shared-GPU leases (`/api/a2a/gpu/*`)
 
 Two agents on one host share a physical GPU and must not silently co-load past
