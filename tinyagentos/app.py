@@ -652,7 +652,7 @@ def create_app(data_dir: Path | None = None, catalog_dir: Path | None = None) ->
     knowledge_ingest = IngestPipeline(
         store=knowledge_store,
         http_client=http_client,
-        notifications=notif_store,
+        notifications=notif_store, config=config, registry=agent_registry_store, auth=auth_manager,
         category_engine=knowledge_category_engine,
         qmd_base_url=config.qmd.get("url", "http://localhost:7832"),
         llm_base_url=config.backends[0].get("url", "") if config.backends else "",
@@ -1536,7 +1536,7 @@ def create_app(data_dir: Path | None = None, catalog_dir: Path | None = None) ->
             from tinyagentos.containers.backend import get_backend as _get_container_backend
             from tinyagentos.disk_quota import DiskQuotaMonitor
             _dq_backend = _get_container_backend()
-            app.state.disk_quota_monitor = DiskQuotaMonitor(config, _dq_backend, notif_store)
+            app.state.disk_quota_monitor = DiskQuotaMonitor(config, _dq_backend, notif_store, registry=agent_registry_store, auth=auth_manager)
         except Exception:
             logger.exception(
                 "disk quota monitor failed to initialise (likely because no container backend is "

@@ -229,6 +229,7 @@ async def request_app_consent(
                 message=f"{app_id} is requesting permissions",
                 level="warning",
                 source="decisions",
+                user_id=user.user_id,
                 data={
                     "decision_type": "multi_select",
                     "options": capped,

@@ -1460,6 +1460,19 @@ notifications (`task.claimed`, `task.closed`, `task.reopened`,
 `task.unquarantined`) name the task and project the same way, so they go only to
 the project's owner and each admin.
 
+Notifications about one person's agent or permission carry that person's
+`user_id`, never a broadcast row. A rename, a failed deploy or import, a
+permission question, an agent's own `notify_user` notice, a paused-agent alert,
+a disk-quota warning, a restart timeout or resume, and a per-agent knowledge
+item all describe ONE agent, so they are scoped to that agent's owner (resolved
+through `tinyagentos/notification_recipient.py`: config stamp, then registry
+row, then first admin). An agent with no owner, or whose owner's account no
+longer exists, reaches the first admin, never every account. When nobody is known
+and the accounts cannot be read, the notice is kept and logged but shown to
+nobody. A machine-level row (an OS update, a whole-system status) still
+broadcasts. The install-with-no-accounts edge (a legacy single-password setup)
+gets `None`, so its notices still broadcast there.
+
 ## Lock-screen feed (`/api/cluster/lock-feed`, temporary until P3 sync)
 
 INTERIM SURFACE: Jay's Orange Pi (home controller) agents should appear on the

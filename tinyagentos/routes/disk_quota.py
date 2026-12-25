@@ -110,6 +110,6 @@ def _get_or_build_monitor(request: Request, config, notifications):
         except Exception:
             from tinyagentos.containers.lxc import LXCBackend
             backend = LXCBackend()
-        monitor = DiskQuotaMonitor(config, backend, notifications)
+        monitor = DiskQuotaMonitor(config, backend, notifications, registry=getattr(request.app.state, "agent_registry", None), auth=getattr(request.app.state, "auth", None))
         request.app.state.disk_quota_monitor = monitor
     return monitor

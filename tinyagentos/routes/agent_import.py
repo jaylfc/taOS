@@ -37,6 +37,7 @@ from tinyagentos.config import (
 )
 from tinyagentos.kilo_agent.owner_identity import owner_for_user
 from tinyagentos.llm_gateway.cutover import llm_gateway_live_port, llm_gateway_models_check
+from tinyagentos.notification_recipient import person_of_request
 from tinyagentos.routes.agent_deploy import safe_unlink as _safe_unlink
 
 logger = logging.getLogger(__name__)
@@ -1053,6 +1054,7 @@ async def _notify_failure(request: Request, slug: str, err_msg: str) -> None:
                 message=f"Import failed for {slug}: {err_msg}",
                 level="error",
                 source="agents.import",
+                user_id=person_of_request(request),
             )
         except Exception:
             logger.exception("import failure notification failed for %s", slug)

@@ -15,8 +15,8 @@ if TYPE_CHECKING:
 
 # Import readability for extraction
 import html as _html_mod
-
 from readability import Document
+from tinyagentos.notification_recipient import owner_for_agent
 
 logger = logging.getLogger(__name__)
 
@@ -159,10 +159,9 @@ class IngestPipeline:
         http_client: "httpx.AsyncClient",
         notifications: "NotificationStore",
         category_engine: "CategoryEngine",
-        qmd_base_url: str = "",
-        llm_base_url: str = "",
+        qmd_base_url: str = "", llm_base_url: str = "",
         max_concurrent: int = _INGEST_SEMAPHORE_SLOTS,
-        fetch_client: "httpx.AsyncClient | None" = None,
+        fetch_client: "httpx.AsyncClient | None" = None, config=None, registry=None, auth=None,
     ) -> None:
         """`http_client` talks to our own services (the LLM backend, qmd), so
         it must stay unguarded — they live on loopback. Article URLs are
@@ -180,6 +179,7 @@ class IngestPipeline:
         self._category_engine = category_engine
         self._qmd_base_url = qmd_base_url
         self._llm_base_url = llm_base_url
+        self._config, self._registry, self._auth = config, registry, auth
         if max_concurrent < 1:
             raise ValueError(f"max_concurrent must be >= 1, got {max_concurrent}")
         self._semaphore = asyncio.Semaphore(max_concurrent)
@@ -558,7 +558,7 @@ class IngestPipeline:
             return
         for sub in subs:
             await self._notifications.emit_event(
-                "knowledge.item.ready",
-                title=f"New knowledge item for {sub['agent_name']}: {title}",
+                "knowledge.item.ready", title=f"New knowledge item for {sub['agent_name']}: {title}",
                 message=f"Item {item_id} matches subscribed category '{sub['category']}'. auto_ingest={sub['auto_ingest']}",
+                user_id=await owner_for_agent(sub["agent_name"], config=self._config, registry=self._registry, auth=self._auth),
             )
