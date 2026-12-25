@@ -259,4 +259,16 @@ class DeviceStore(BaseStore):
             (user_id, push_token),
         )
         row = await cur.fetchone()
-        return row[0] if row else None
+        if row:
+            return row[0]
+        # If no exact match and push_token is not empty, check if any blocked
+        # device for this user has had its push token cleared (set to '')
+        if push_token != "":
+            cur = await self._db.execute(
+                "SELECT device_id FROM devices "
+                "WHERE user_id = ? AND push_token = '' AND blocked = 1",
+                (user_id,),
+            )
+            row = await cur.fetchone()
+            return row[0] if row else None
+        return None

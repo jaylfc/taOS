@@ -489,9 +489,22 @@ async def _send_one_device(
     from tinyagentos.push import send_device_push
     from tinyagentos.push.apns import ApnsUnregistered
 
+    if device_store is not None and device.get("device_id"):
+        fresh = await device_store.get(device["device_id"])
+        if fresh is None or fresh.get("blocked") or not fresh.get("push_token"):
+            return "skipped"
+        device = fresh
     push_token = device.get("push_token", "")
     if not push_token or device.get("blocked"):
         return "skipped"
+    # Check if this device's push token corresponds to a blocked device.
+    # This handles the case where a 410 cleared the token before the device
+    # was blocked, so find_blocked_by_push_token must also check for cleared tokens.
+    user_id = device.get("user_id")
+    if user_id and device_store is not None:
+        blocked_device_id = await device_store.find_blocked_by_push_token(user_id, push_token)
+        if blocked_device_id is not None:
+            return "skipped"
     platform = device.get("platform", "")
     if platform in ("ios", "watchos"):
         from tinyagentos.push.apns import build_apns_payload

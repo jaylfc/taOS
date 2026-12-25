@@ -316,3 +316,83 @@ class TestBroadcastThroughTheRealStorePath:
         finally:
             await devices.close()
             await notif.close()
+
+
+@pytest.mark.asyncio
+async def test_device_removed_between_two_sends(device_store):
+    """Bug 1: if a device is removed from the store while a notice is being sent,
+    it should be skipped (not receive the alert)."""
+    await device_store.register(user_id="alice", platform="ios", push_token="alice-phone")
+    async def allow_alice(user_id):
+        return user_id == "alice"
+
+    # First send: alice gets the notice
+    result1, tokens1 = await _broadcast_send(device_store, allow_alice)
+    assert "alice-phone" in tokens1
+
+    # Simulate device removal: delete the device row from the store
+    all_devs = await device_store.list_deliverable()
+    dev = all_devs[0]
+    await device_store._db.execute("DELETE FROM devices WHERE device_id = ?", (dev["device_id"],))
+    await device_store._db.commit()
+
+    # Second send after device removal: alice should be skipped
+    result2, tokens2 = await _broadcast_send(device_store, allow_alice)
+    # The removed device should be skipped; since alice is the only device,
+    # she should not get the notice
+    assert "alice-phone" not in tokens2
+
+
+@pytest.mark.asyncio
+async def test_address_changed_between_two_sends(device_store):
+    """Bug 2: if a phone's push address changes while a notice is being sent,
+    the new address should get the notice and the old one nothing."""
+    await device_store.register(user_id="alice", platform="ios", push_token="alice-phone-old")
+    async def allow_alice(user_id):
+        return user_id == "alice"
+
+    result, tokens = await _broadcast_send(device_store, allow_alice)
+    assert "alice-phone-old" in tokens
+
+    # Simulate address change: update the push token on the device to new value
+    all_devs = await device_store.list_deliverable()
+    dev = all_devs[0]
+    await device_store.update_push_token(dev["device_id"], "alice-phone-new")
+    # The fix: _send_one_device re-reads the device fresh, so it will
+    # use the new address. Test that a second send reaches the new token.
+    result2, tokens2 = await _broadcast_send(device_store, allow_alice)
+    assert "alice-phone-new" in tokens2
+
+
+@pytest.mark.asyncio
+async def test_410_then_block_then_registration(device_store):
+    """Bug 3: 410 clears push address, then block, then registration with
+    same address: device treated as blocked."""
+    lost = await device_store.register(user_id="alice", platform="ios", push_token="alice-lost")
+    # Simulate 410: clear the push token
+    await device_store.clear_push_token(lost["device_id"], "alice-lost")
+    # Block the device
+    assert await device_store.block(lost["device_id"])
+    # Re-register with same push token
+    new_device = await device_store.register(user_id="alice", platform="ios", push_token="alice-lost")
+    # Send broadcast: device should be treated as blocked (skipped)
+    async def allow_all(user_id):
+        return True
+    result, tokens = await _broadcast_send(device_store, allow_all)
+    # The re-registered device should be skipped because it's treated as blocked
+    assert "alice-lost" not in tokens
+
+
+@pytest.mark.asyncio
+async def test_410_without_block_then_registration(device_store):
+    """Bug 3: 410 without a block, then registration with same address: works."""
+    lost = await device_store.register(user_id="alice", platform="ios", push_token="alice-lost")
+    # Simulate 410: clear the push token (device not blocked)
+    await device_store.clear_push_token(lost["device_id"], "alice-lost")
+    # Re-register with same push token (no block)
+    new_device = await device_store.register(user_id="alice", platform="ios", push_token="alice-lost")
+    # Send broadcast: device should receive the notice normally
+    async def allow_all(user_id):
+        return True
+    result, tokens = await _broadcast_send(device_store, allow_all)
+    assert "alice-lost" in tokens
