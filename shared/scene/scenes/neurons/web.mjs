@@ -137,6 +137,16 @@ function path(time, o) {
   };
 }
 
+// A place along one side of the screen, held "margin" clear of both edges. Only the outer part is touched: near an
+// edge it is drawn in softly, so the web keeps its size and never shows a cut line or a hard wall.
+function held(v, size, margin) {
+  var half = size / 2 - margin;
+  var knee = half * 0.86;
+  var off = v - size / 2;
+  if (Math.abs(off) <= knee) return v;
+  return size / 2 + Math.sign(off) * (knee + (half - knee) * Math.tanh((Math.abs(off) - knee) / (half - knee)));
+}
+
 // Where every point is on the screen at this moment. "near" runs from 0 (far)
 // to 1 (close). The long side of the screen gets the long side of the web.
 function places(time, o) {
@@ -153,6 +163,9 @@ function places(time, o) {
   // Rounded, so a window a few pixels different keeps its web.
   var graph = build(countFor(), o.seed, Math.round(Math.max(1, rx / ry) * 4) / 4);
   var way = path(time, o);
+  // Room for a point's glow; with reduced motion also for the shift of the whole picture.
+  var sides = 11 * unit + 0.5 + (o.still ? 0.02 * o.width : 0);
+  var ends = 11 * unit + 0.5 + (o.still ? 0.025 * o.height : 0);
   var cx = o.width * 0.5 + way.x;
   var cy = o.height * 0.5 + way.y;
   var out = [];
@@ -171,8 +184,8 @@ function places(time, o) {
     z2 = n.y * st + z * ct;
     k = 3.4 / (3.4 - z2);
     out.push({
-      x: cx + x * rx * k + 7 * unit * Math.sin(time * 0.31 + n.phase),
-      y: cy + y * ry * k + 7 * unit * Math.cos(time * 0.27 + n.phase * 1.7),
+      x: held(cx + x * rx * k + 7 * unit * Math.sin(time * 0.31 + n.phase), o.width, sides),
+      y: held(cy + y * ry * k + 7 * unit * Math.cos(time * 0.27 + n.phase * 1.7), o.height, ends),
       near: clamp((z2 + 1) * 0.5, 0, 1),
       big: n.big,
       phase: n.phase

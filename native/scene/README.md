@@ -16,7 +16,8 @@ The picture of the taOS desktop screensaver (`lib/`, the engine) and the program
 - Load guard: over budget for 5 seconds takes one step down (less glow, then half size, then 20 frames), 5 minutes
   within budget takes one step back up. Over budget means: frames were not ready in time, the core needs more than
   60 percent of a frame, or the graphics chip is more than a quarter busy (read from `/proc/self/fdinfo`, where the
-  driver says so).
+  driver says so: `drm-engine-render` for Intel, `drm-engine-gfx` for amdgpu; otherwise not known). No point of the web
+  leaves the screen: near an edge it is drawn in softly (`tst_core`).
 - Reduced motion: KDE's animation speed set to none (`kdeglobals`, `AnimationDurationFactor=0`) or
   `TAOS_REDUCE_MOTION`. No turning, sparks, comets or dust drift; a still arrangement for 30 seconds, faded out and
   in, each time a little somewhere else. The taOS "Reduce motion" setting is not stored yet, so it is not read.

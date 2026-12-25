@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // The engine without drawing: the shared core in QJSEngine (design test 12), what the picture is made of
 // without a feed, reduced motion, the clock and the load guard.
+#include "scenedriver.h"
 #include "frameclock.h"
 #include "loadguard.h"
 #include "motion.h"
@@ -48,11 +49,12 @@ class TstCore : public QObject {
     QJSValue webPlaces() {
         return core.engine().importModule(QStringLiteral(":/taosscene/scenes/neurons/web.mjs")).property("places");
     }
-    Web webAt(QJSValue &places, double time, QSize size, int seed) {
+    Web webAt(QJSValue &places, double time, QSize size, int seed, bool still = false) {
         QJSValue o = core.engine().newObject();
         o.setProperty("width", size.width());
         o.setProperty("height", size.height());
         o.setProperty("seed", seed);
+        o.setProperty("still", still);
         const QJSValue got = places.call({QJSValue(time), o});
         Web web;
         const QJSValue points = got.property("points"), links = got.property("links");
@@ -269,10 +271,55 @@ private Q_SLOTS:
                     const Web web = webAt(places, t, size, seed);
                     ours += inner(web.x, web.y) / 4;
                 }
-                QVERIFY2(ours >= inner(x, y), qPrintable(QString("%1x%2 t %3: %4 of the points inside, the sample has %5")
+                QVERIFY2(ours >= inner(x, y) - 1e-9, qPrintable(QString("%1x%2 t %3: %4 of the points inside, the sample has %5")
                              .arg(size.width()).arg(size.height()).arg(t).arg(ours).arg(inner(x, y))));
             }
         }
+    }
+
+    // No point of the web, with its glow (11 pixels at 1200 high), leaves the screen, at any moment of the slow
+    // drift. With reduced motion the whole picture is also moved by up to 2 % and 2.5 %, so it keeps that room too.
+    void webStaysOnScreen() {
+        QJSValue places = webPlaces();
+        for (const QSize size : webSizes) {
+            for (bool still : {false, true}) {
+                const double glow = 11.0 * std::min(size.width(), size.height()) / 1200;
+                const double left = glow + (still ? 0.02 * size.width() : 0);
+                const double top = glow + (still ? 0.025 * size.height() : 0);
+                double worst = -1e9;
+                QString where;
+                for (int seed : {1, 2, 3, 7}) {
+                    for (int step = 0; step <= 400; ++step) {
+                        const double t = step == 400 ? 800 : step * 6.5;
+                        const Web web = webAt(places, t, size, seed, still);
+                        for (size_t i = 0; i < web.x.size(); ++i) {
+                            const double over = std::max({left - web.x[i], web.x[i] + left - size.width(),
+                                                          top - web.y[i], web.y[i] + top - size.height()});
+                            if (over <= worst) continue;
+                            worst = over;
+                            where = QString("%1x%2 still %3 seed %4 t %5: %6 px off at %7,%8").arg(size.width())
+                                        .arg(size.height()).arg(still).arg(seed).arg(t).arg(over)
+                                        .arg(web.x[i]).arg(web.y[i]);
+                        }
+                    }
+                }
+                QVERIFY2(worst <= 0, qPrintable(where));
+            }
+        }
+    }
+
+    // The load guard reads the graphics chip's busy time from fdinfo: Intel says "render", amdgpu says "gfx".
+    void gpuBusyFromFdinfo() {
+        QByteArray client;
+        QCOMPARE(Scene::engineBusyNs("drm-driver:\ti915\ndrm-client-id:\t7\ndrm-engine-render:\t1500 ns\n"
+                                     "drm-engine-copy:\t9 ns\n", &client), qint64(1500));
+        QCOMPARE(client, QByteArray("7"));
+        QCOMPARE(Scene::engineBusyNs("drm-driver:\tamdgpu\ndrm-client-id:\t41\ndrm-engine-gfx:\t2500000 ns\n"
+                                     "drm-engine-compute:\t4 ns\n", &client), qint64(2500000));
+        QCOMPARE(client, QByteArray("41"));
+        QCOMPARE(Scene::engineBusyNs("drm-driver:\tother\ndrm-client-id:\t2\ndrm-engine-copy:\t9 ns\n", &client),
+                 qint64(-1));
+        QCOMPARE(Scene::engineBusyNs("pos:\t0\nflags:\t02\n", &client), qint64(-1));
     }
 
     // Reported, with a loose ceiling: the design asks 30 frames a second, so the core has 33 ms.

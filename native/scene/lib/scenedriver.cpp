@@ -38,6 +38,19 @@ void Worker::render(const Request &request, QObject *context, std::function<void
     });
 }
 
+// i915 counts drawing as "render", amdgpu as "gfx".
+qint64 engineBusyNs(const QByteArray &fdinfo, QByteArray *client) {
+    qint64 busy = -1;
+    for (const QByteArray &line : fdinfo.split('\n')) {
+        if (line.startsWith("drm-client-id:")) *client = line.mid(14).trimmed();
+        else if (line.startsWith("drm-engine-render:") || line.startsWith("drm-engine-gfx:")) {
+            const QByteArray value = line.mid(line.indexOf(':') + 1).trimmed();
+            busy = qMax<qint64>(busy, 0) + value.split(' ').first().toLongLong();
+        }
+    }
+    return busy;
+}
+
 qint64 gpuBusyNs() {
     QSet<QByteArray> seen;
     qint64 total = -1;
@@ -45,14 +58,11 @@ qint64 gpuBusyNs() {
     for (const QString &name : dir.entryList(QDir::Files)) {
         QFile f(dir.filePath(name));
         if (!f.open(QIODevice::ReadOnly)) continue;
-        QByteArray client, busy;
-        for (const QByteArray &line : f.readAll().split('\n')) {
-            if (line.startsWith("drm-client-id:")) client = line.mid(14).trimmed();
-            else if (line.startsWith("drm-engine-render:")) busy = line.mid(18).trimmed();
-        }
-        if (busy.isEmpty() || seen.contains(client)) continue;
+        QByteArray client;
+        const qint64 busy = engineBusyNs(f.readAll(), &client);
+        if (busy < 0 || seen.contains(client)) continue;
         seen.insert(client);
-        total = qMax<qint64>(total, 0) + busy.split(' ').first().toLongLong();
+        total = qMax<qint64>(total, 0) + busy;
     }
     return total;
 }

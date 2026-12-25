@@ -52,6 +52,9 @@ private:
     bool m_waiting = false, m_still = false;
 };
 
+// The drawing engine's busy time in one fdinfo file, and its drm client id. -1: the driver does not say.
+qint64 engineBusyNs(const QByteArray &fdinfo, QByteArray *client);
+
 // Nanoseconds this process has used the graphics chip for drawing, from fdinfo. -1: not known.
 qint64 gpuBusyNs();
 
