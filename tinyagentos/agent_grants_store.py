@@ -366,11 +366,12 @@ class AgentGrantsStore(BaseStore):
         """Return all grants for *canonical_id*."""
         if self._db is None:
             raise RuntimeError("AgentGrantsStore not initialised")
-        cursor = await self._db.execute(
-            "SELECT * FROM agent_grants WHERE canonical_id = ? ORDER BY granted_at",
-            (canonical_id,),
-        )
-        return [_row_to_dict(r) for r in await cursor.fetchall()]
+        async with self._write_lock:  # never show a write that is rolled back
+            cursor = await self._db.execute(
+                "SELECT * FROM agent_grants WHERE canonical_id = ? ORDER BY granted_at",
+                (canonical_id,),
+            )
+            return [_row_to_dict(r) for r in await cursor.fetchall()]
 
     async def list_active_grants(self) -> list[dict]:
         """Return all grants that are not yet expired.
@@ -382,13 +383,13 @@ class AgentGrantsStore(BaseStore):
         if self._db is None:
             raise RuntimeError("AgentGrantsStore not initialised")
         now = datetime.now(timezone.utc).isoformat()
-        cursor = await self._db.execute(
-            "SELECT * FROM agent_grants "
-            "WHERE expires_at IS NULL OR expires_at > ? "
-            "ORDER BY canonical_id, scope",
-            (now,),
-        )
-        return [_row_to_dict(r) for r in await cursor.fetchall()]
+        async with self._write_lock:  # as in list_grants
+            cursor = await self._db.execute(
+                "SELECT * FROM agent_grants WHERE expires_at IS NULL OR expires_at > ? "
+                "ORDER BY canonical_id, scope",
+                (now,),
+            )
+            return [_row_to_dict(r) for r in await cursor.fetchall()]
 
     # ------------------------------------------------------------------
     # Shelf grants (memory service)

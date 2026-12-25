@@ -1,6 +1,7 @@
 """tsk-oxo3uu: delivering the controller's grant set when something fails."""
 from __future__ import annotations
 
+import asyncio
 import sqlite3
 import time
 
@@ -101,4 +102,33 @@ async def test_a_delivery_keeps_the_limits_of_a_grant_that_exists(tmp_path):
         assert rows == {"records:write": None, "a2a_receive": until}
         assert len(await grants.list_grants("c1")) == 2
     finally:
+        await _close(registry, grants)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("reader", ["list_active_grants", "list_grants"])
+async def test_a_reader_never_sees_a_delivery_that_is_rolled_back(tmp_path, reader):
+    """The grants feed is read while a delivery stands before its commit, and
+    that commit fails."""
+    registry, grants, _d, _k = await _stores(tmp_path)
+    at_commit, go_on = asyncio.Event(), asyncio.Event()
+
+    async def broken_commit():
+        at_commit.set()
+        await go_on.wait()
+        raise sqlite3.OperationalError("disk I/O error")
+
+    commit, grants._db.commit = grants._db.commit, broken_commit
+    try:
+        delivery = asyncio.create_task(grants.deliver_set_once("ctl", "set", ("a2a_receive",)))
+        await asyncio.wait_for(at_commit.wait(), 5)
+        args = ("ctl",) if reader == "list_grants" else ()
+        read = asyncio.create_task(getattr(grants, reader)(*args))
+        await asyncio.wait({read}, timeout=0.5)
+        go_on.set()
+        with pytest.raises(sqlite3.OperationalError):
+            await delivery
+        assert await asyncio.wait_for(read, 5) == []
+    finally:
+        grants._db.commit = commit
         await _close(registry, grants)

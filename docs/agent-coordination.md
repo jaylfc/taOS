@@ -608,7 +608,10 @@ Two details of the agent path are load-bearing, so do not "tidy" either one:
   loopback `http://` host (`127.0.0.1`, `::1`, `localhost`); a non-loopback
   `http://` bus drops the credential to avoid sending it in cleartext across
   the LAN. Operators with a remote `http://` bus can restore forwarding by
-  setting `TAOS_A2A_BUS_ALLOW_INSECURE_CREDENTIAL`.
+  setting `TAOS_A2A_BUS_ALLOW_INSECURE_CREDENTIAL`. That sends every forwarded
+  credential in cleartext, the controller's own included, and that one may read
+  the bus (`a2a_receive`): use it only on a network you trust, or give the bus
+  an `https://` address.
   The send response includes `credential_forwarded: bool` so the caller can
   tell whether the proxy actually forwarded its credential.
 
@@ -994,7 +997,7 @@ Minted by `ensure_controller_service_identity()` in `tinyagentos/controller_serv
 
 **Scopes are grants, not claims.** Authority is the registry grants feed (`GET /api/agents/registry/grants`), one record per scope, exact-match strings. The controller holds `records:write` (name itself as the writer of history records) and `a2a_receive` (read the bus for the owner, tsk-oxo3uu). The set is delivered once per install and never re-asserted, so an owner who revokes a grant finds it still revoked on the next renewal or restart. An install provisioned before `a2a_receive` picked it up once at its next start (the table `agent_grant_deliveries` in the grants database records the delivery in the same transaction as the grants, so neither exists without the other), without a new token; while the set cannot be delivered to an identity that has a token, that token is still renewed and `/api/health` shows the identity as `error`, reason `grants_incomplete`; the upgrade delivers only the scopes added since `records:write`, so a revoked `records:write` is not brought back. The one exception, as before this change: an identity with neither a recorded delivery nor a token file reads as an unfinished set-up and gets the full set, once. `a2a_send` is not granted (nothing requires the controller to send on the bus), and `records:read` and `a2a_read` are reserved, not grantable, and no other new scope name is shipped: `records:write` is the only name this area adds to the grant vocabulary (`a2a_receive` existed before). `bus:send` is not a scope name anywhere; bus sending is the existing `a2a_send` grant.
 
-**Going back to an older version does not take `a2a_receive` away.** The grant stays in the grants database, the older version keeps renewing the same identity's token, and the bus goes on accepting it. To withdraw it, revoke `a2a_receive` for the controller's identity before going back, then check that `GET /api/agents/registry/grants` no longer lists it (the memory service follows that feed, with a cache of a few minutes). Leave the identity itself active: suspending it also stops the history records.
+**Going back to an older version does not take `a2a_receive` away.** The grant stays in the grants database, the older version keeps renewing the same identity's token, and the bus goes on accepting it. No route removes this one grant while the identity stays active. To stop the older version from reading the bus, an admin suspends the controller's identity before going back (`POST /api/agents/registry/{canonical_id}/suspend`): it gets no new token, and the last one ends by itself at most 24 hours later. This also stops the history records and shows the identity as `error` in `/api/health`; `POST /api/agents/registry/{canonical_id}/reactivate` brings both back.
 
 **Renewed by the controller.** The token lives 24 hours (the memory service's maximum, with no leeway on the bus path). Start-up and an hourly loop renew it when it is missing, malformed, not the expected shape, or two thirds through its life, so it is never presented near `exp`. The new file is written before the old token is superseded (a lock serialises this), so a failed renewal keeps the old token working; nothing here blocks start-up. A suspended or revoked controller row is left as it is: no second row, no new token.
 
