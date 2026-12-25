@@ -7,6 +7,8 @@ import pathlib
 import subprocess
 import sys
 
+import pytest
+
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[2] / "native" / "kwin" / "power"))
 from taos_power import saver  # noqa: E402
 
@@ -63,3 +65,24 @@ def test_a_locked_picture_that_stalls_is_killed_before_another_can_start():
     p.heard = -100
     p.check()
     assert calls == ["kill", "failed locked"]
+
+
+def test_a_compositor_gone_as_the_pulse_is_dropped_is_a_lost_compositor():
+    """An OSError out of events() would end the socket watch without a reconnect: no timers, no lock."""
+    import struct
+
+    from taos_power import wlidle
+
+    class Gone:
+        def recv(self, size):
+            return struct.pack("<II", 9, 8 << 16 | 1)        # `resumed` on object 9, then the socket is dead
+
+        def sendall(self, data):
+            raise BrokenPipeError("gone")
+
+    client = wlidle.IdleClient.__new__(wlidle.IdleClient)
+    client.sock, client.buf, client.notifications = Gone(), b"", {}
+    client.watching = client.probing = None
+    client.pulsing = 9
+    with pytest.raises(wlidle.IdleError):
+        client.events()

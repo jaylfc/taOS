@@ -40,7 +40,7 @@ TAOS_TEST_PASSWORD=... python3 test_show_kwin.py /opt/proof/taos-saver-proof   #
 ```
 
 In the last one the probe stands in for `taos-saver-host` (`--open`, `--locked`), and
-as a full-screen window (`--window`).
+as a full-screen window (`--window`). As `--open` it exits 0 on a key, click or touch and stays on motion.
 
 `fake_login.py` stands in for logind on a system bus of the test's own, so that KWin hears `PrepareForSleep`.
 

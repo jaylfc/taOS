@@ -179,6 +179,9 @@ class IdleClient:
                 ms = -1 if obj == self.probing else -2 if obj == self.pulsing else self.notifications.get(obj, 0)
                 out.append((ms, "idled" if op == 0 else "resumed"))
                 if ms == -2 and op == 1:
-                    self.sock.sendall(_message(self.pulsing, 0))
+                    try:
+                        self.sock.sendall(_message(self.pulsing, 0))
+                    except OSError as e:
+                        raise IdleError("lost the compositor: %s" % e)
                     self.pulsing = None
         return out
