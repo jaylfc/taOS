@@ -68,6 +68,31 @@ class TstProjectsActivity : public QObject
         return t ? t->findChild<QObject *>(u"activityEngine"_s) : nullptr;
     }
     static QVariantList rows(QQuickWindow *w) { return engine(w) ? engine(w)->property("rows").toList() : QVariantList(); }
+    static QStringList peopleOf(QQuickWindow *w)
+    {
+        QStringList out;
+        for (const QVariant &r : entryRows(rows(w)))
+            out << r.toMap().value(u"person"_s).toString();
+        return out;
+    }
+    // The places of a name in the person filter.
+    static QList<int> choicesNamed(QQuickWindow *w, const QString &name)
+    {
+        QList<int> out;
+        const QVariantList choices = engine(w)->property("personModel").toList();
+        for (int i = 0; i < choices.size(); ++i)
+            if (choices.at(i).toMap().value(u"name"_s).toString() == name)
+                out << i;
+        return out;
+    }
+    // How often the members of prj-taos were asked for.
+    int memberReqs()
+    {
+        int n = 0;
+        for (const QJsonValue &v : jsonOf(httpRaw(m_port, "GET", "/__fake/projects", {})).value(u"invite_reqs"_s).toArray())
+            n += v.toObject().value(u"path"_s).toString() == u"/api/projects/prj-taos/members"_s;
+        return n;
+    }
     static bool pick(QQuickWindow *w, const QString &id)
     {
         return QMetaObject::invokeMethod(named(w, u"tabRegistry"_s), "pick", Q_ARG(QVariant, id));
@@ -338,33 +363,51 @@ private Q_SLOTS:
         QVERIFY2(first.contains(u"taOS dev"_s) && first.contains(u"Task claimed"_s), qPrintable(first.join(u" | "_s)));
     }
 
-    // Names come from the project's members and the agent registry; only an actor in neither reads "Unknown" (usr_1,
-    // who owns the project and is no member). The person filter goes by the actor id and shows the name; an agent
-    // logged by its handle is the same person as by its canonical id.
-    void names_come_from_the_members()
+    // Who did it, in words: the signed-in person (usr_1, who owns the project and is no member) reads "You", an agent
+    // its registry name, a person the controller gives no name for "A project member", anyone else "Unknown". No id
+    // is on screen. The person filter offers "You" once and keeps only those entries.
+    void people_show_by_name_and_never_by_id()
+    {
+        control({{u"activity"_s, QJsonObject{{u"add"_s, QJsonObject{{u"prj-taos"_s, QJsonArray{QJsonObject{
+                     {u"actor_id"_s, u"usr_gone_77"_s}, {u"kind"_s, u"project.updated"_s}, {u"payload"_s, QJsonObject()}}}}}}}}});
+        QQuickWindow *w = openActivity();
+        QVERIFY2(w, "the Activity tab did not load");
+        const QStringList want{u"Unknown"_s, u"taOS dev"_s, u"You"_s, u"hognek"_s, u"A project member"_s, u"taOS dev"_s};
+        waitFor([&] { return peopleOf(w) == want; });
+        QCOMPARE(peopleOf(w), want);
+        const QString shown = textsIn(tab(w)).join(u" | "_s);
+        QVERIFY2(shown.contains(u"You"_s) && shown.contains(u"A project member"_s), qPrintable(shown));
+        for (const QString &id : {u"usr_1"_s, u"ct-maya"_s, u"ag-7f3a21"_s, u"usr_gone_77"_s})
+            QVERIFY2(!shown.contains(id), qPrintable(id + u" in "_s + shown));
+
+        const QList<int> you = choicesNamed(w, u"You"_s);
+        QCOMPARE(you.size(), 1);
+        QQuickItem *combo = byName(w, u"personFilter"_s);
+        QVERIFY(combo);
+        choose(combo, you.first());
+        QVERIFY(waitFor([&] { return engine(w)->property("filterPerson").toString() == u"usr_1"_s; }));
+        QCOMPARE(peopleOf(w), QStringList{u"You"_s});
+        // an agent logged by its handle is the same person as by its canonical id
+        const QList<int> dev = choicesNamed(w, u"taOS dev"_s);
+        QCOMPARE(dev.size(), 1);
+        choose(combo, dev.first());
+        QVERIFY(waitFor([&] { return engine(w)->property("filterPerson").toString() == u"ag-7f3a21"_s; }));
+        QCOMPARE(peopleOf(w), (QStringList{u"taOS dev"_s, u"taOS dev"_s}));
+    }
+
+    // Another person signs in while the tab is open: "You" moves to them at once and the names are asked for again.
+    void another_person_signs_in()
     {
         QQuickWindow *w = openActivity();
         QVERIFY2(w, "the Activity tab did not load");
-        QStringList people;
-        for (const QVariant &r : entryRows(rows(w)))
-            people << r.toMap().value(u"person"_s).toString();
-        QCOMPARE(people, (QStringList{u"taOS dev"_s, u"Unknown"_s, u"hognek"_s, u"ct-maya"_s, u"taOS dev"_s}));
-        int at = -1;
-        const QVariantList choices = engine(w)->property("personModel").toList();
-        for (int i = 0; i < choices.size(); ++i)
-            if (choices.at(i).toMap().value(u"id"_s).toString() == u"ag-7f3a21"_s) {
-                QCOMPARE(choices.at(i).toMap().value(u"name"_s).toString(), u"taOS dev"_s);
-                at = i;
-            }
-        QVERIFY2(at > 0, "the person filter does not offer the actor by id");
-        QQuickItem *combo = byName(w, u"personFilter"_s);
-        QVERIFY(combo);
-        choose(combo, at);
-        QVERIFY(waitFor([&] { return engine(w)->property("filterPerson").toString() == u"ag-7f3a21"_s; }));
-        const QVariantList mine = entryRows(rows(w));
-        QCOMPARE(mine.size(), 2);
-        for (const QVariant &r : mine)
-            QCOMPARE(r.toMap().value(u"person"_s).toString(), u"taOS dev"_s);
+        QObject *board = named(w, u"engine"_s);
+        QCOMPARE(engine(w)->property("personId").toString(), board->property("currentUserId").toString());
+        const int asked = memberReqs();
+        engine(w)->setProperty("personId", u"ct-maya"_s);
+        QCOMPARE(peopleOf(w), (QStringList{u"taOS dev"_s, u"Unknown"_s, u"hognek"_s, u"You"_s, u"taOS dev"_s}));
+        QCOMPARE(choicesNamed(w, u"You"_s).size(), 1);
+        QVERIFY2(waitFor([&] { return memberReqs() == asked + 1 && !engine(w)->property("loading").toBool(); }), diag(w).constData());
+        QCOMPARE(peopleOf(w).at(3), u"You"_s);
     }
 
     // On the page, the chosen row of the kind filter keeps that kind.

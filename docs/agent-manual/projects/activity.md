@@ -3,10 +3,10 @@
     taos-projects --project <id> --tab activity
 
 The Activity tab lists what happened in the project, newest first, under a heading per day ("Today", "Yesterday",
-then the date). A row says who (the name the agent registry gives, a member the registry does not name by its member
-id as the Members panel shows it, "Unknown" for an actor who is neither), what in plain words, the time, and for a
-card the board knows, the card's title. A row about a card opens that card on the board; a row without a card cannot
-be pressed. Two drop-downs above the list keep one person (by actor id) or one kind of entry.
+then the date). A row says who ("You" for the signed-in person, the name the agent registry gives,
+"A project member" for a member without a name there, "Unknown" for anyone else; never an id), what in plain words,
+the time, and for a card the board knows, the card's title. A row about a card opens that card on the board; a row
+without a card cannot be pressed. Two drop-downs above the list keep one person (by actor id) or one kind of entry.
 
     GET /api/projects/{id}/activity?limit=<n>    {"items": [{id, project_id, actor_id, kind, payload, created_at}]}
                                                  newest first; the controller clamps limit to 1..500
@@ -27,5 +27,5 @@ button "Load more activity".
 
 - While the tab is on screen, an entry that changes no card (a member added, a list or element change) shows on the
   next card change or when the tab is opened again.
-- The signed-in owner is not a member of their own project, so their own entries read "Unknown".
+- Another person of the project reads "A project member": no controller route gives a person's name yet.
 - Kinds the controller logs that this tab does not know read as their name with dots turned into spaces.

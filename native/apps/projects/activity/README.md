@@ -36,7 +36,8 @@ Session only: the activity route answers the project's owner or an admin; agent 
   while it does.
 - A project change drops whatever was on its way for the old project, resets the filters and the limit, and asks
   for the new one.
-- The names are asked once per project, and once more when an entry names an actor they do not know.
+- The names are asked once per project, once more when an entry names an actor they do not know, and again when
+  another person signs in. Who is signed in comes from the board (`BoardEngine.currentUserId`), not from a request here.
 
 ## On screen
 
@@ -44,8 +45,8 @@ Session only: the activity route answers the project's owner or an admin; agent 
   the scroll position (the rows are replaced only when they differ).
 - A row about a card shows the card's title when the board knows the card, never an id, and opens it with
   `BoardEngine.selectCard` and the board tab. A row without a card cannot be pressed.
-- Names: the registry's display name or handle; a member the registry does not name by the member id, as the
-  Members panel does; anyone else "Unknown".
+- Names: the signed-in person's own entries read "You". Other actors show the registry's display name or handle; a person member the registry does not name
+  reads "A project member", never the id. Anyone else reads "Unknown".
 - The person filter goes by the actor id and shows the name; the kind filter goes by the raw kind. The kind glyph
   comes from the kind, not from the translated words.
 - Refused or offline with rows on screen: a banner with "Try again" above the rows. With no rows: plain words and
@@ -111,4 +112,4 @@ Control: `{"activity": {"add": {"prj-x": [rows]}, "hold_ms": {"prj-x": n}}}`; st
 
 - While the tab is on screen, an entry that changes no card (a member added, a list or element change) shows on the
   next card change or when the tab is opened again: the board's change signal is about cards.
-- The signed-in owner is not a member of their own project, so their own entries read "Unknown".
+- Another person of the project reads "A project member": no controller route gives a person's name yet.

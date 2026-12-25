@@ -119,6 +119,7 @@ void MembersEngine::refresh()
             return;
         }
         const QString me = who->me.value(u"id"_s).toString();
+        m_me = me;
         m_canManage = who->me.value(u"is_admin"_s).toBool() || (!me.isEmpty() && who->project.value(u"user_id"_s).toString() == me);
         if (!m_canManage) {
             m_members.clear();
@@ -202,7 +203,8 @@ void MembersEngine::applyMembers(const QJsonArray &rows, const QJsonArray &regis
         const QString kind = m.value(u"member_kind"_s).toString();
         QVariantMap row{{u"id"_s, id}, {u"lead"_s, m.value(u"is_lead"_s).toInt() != 0 || m.value(u"is_lead"_s).toBool()}};
         if (kind == u"human"_s) {
-            row.insert({{u"name"_s, id}, {u"handle"_s, QString()}, {u"kind"_s, u"person"_s}, {u"kindText"_s, u"Person"_s},
+            // no route gives a person's name today, and an id is never shown
+            row.insert({{u"name"_s, !m_me.isEmpty() && id == m_me ? tr("You") : tr("A project member")}, {u"handle"_s, QString()}, {u"kind"_s, u"person"_s}, {u"kindText"_s, u"Person"_s},
                         {u"glyph"_s, u"user"_s}, {u"statusText"_s, QString()}, {u"statusTone"_s, u"neutral"_s}});
         } else {
             const QJsonObject reg = byId.value(id);

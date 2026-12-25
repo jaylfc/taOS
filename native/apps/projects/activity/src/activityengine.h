@@ -32,6 +32,7 @@ class ActivityEngine : public QObject
 {
     Q_OBJECT
     Q_PROPERTY(QString projectId READ projectId WRITE setProjectId NOTIFY projectIdChanged)
+    Q_PROPERTY(QString personId READ personId WRITE setPersonId NOTIFY personIdChanged) ///< who is signed in: their entries read "You"
     Q_PROPERTY(bool active READ active WRITE setActive NOTIFY activeChanged)
     Q_PROPERTY(bool loading READ loading NOTIFY loadingChanged)
     Q_PROPERTY(bool empty READ empty NOTIFY rowsChanged)
@@ -58,6 +59,7 @@ public:
     void setClient(Taos::Client *c) { m_client = c; }
 
     QString projectId() const { return m_projectId; }
+    QString personId() const { return m_personId; }
     bool active() const { return m_active; }
     bool loading() const { return m_inFlight || m_namesInFlight; }
     bool empty() const { return m_rows.isEmpty(); }
@@ -73,6 +75,7 @@ public:
 
 public Q_SLOTS:
     void setProjectId(const QString &id);
+    void setPersonId(const QString &id);
     void setActive(bool on);
     void setFilterPerson(const QString &id);
     void setFilterKind(const QString &kind);
@@ -89,6 +92,7 @@ public Q_SLOTS:
 
 Q_SIGNALS:
     void projectIdChanged();
+    void personIdChanged();
     void activeChanged();
     void loadingChanged();
     void errorTextChanged();
@@ -130,6 +134,7 @@ private:
     QHash<QString, QString> m_names;   ///< person key -> name
     QHash<QString, QString> m_alias;   ///< agent handle -> canonical id, so both spellings are one person
     QSet<QString> m_askedNames;        ///< actors the names were already asked again for
+    QString m_personId;                ///< the signed-in person
 };
 
 } // namespace Taos::ProjectsApp::Activity
