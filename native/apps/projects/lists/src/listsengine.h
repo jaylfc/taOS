@@ -154,7 +154,8 @@ private:
     int m_entriesGen = 0;   ///< bumped on every entries request, list choice and project switch
     int m_entriesOpenGen = -1;   ///< generation of the entries request still on its way, or -1
     bool m_entriesMissed = false; ///< an entries answer on its way was dropped by a write: ask again
-    int m_ticksOut = 0;           ///< ticks sent and not yet answered: entries answers wait for them
+    int m_ticksOut = 0;   ///< ticks and edits of entries still on their way
+    int m_renamesOut = 0;   ///< renames of lists still on their way
     QHash<QString, int> m_countStamp;   ///< bumped when a list's count changes locally, so an older count answer is dropped
     QHash<QString, QPair<int, int>> m_counts;   ///< list id -> (open, all), from the last entries read
 };

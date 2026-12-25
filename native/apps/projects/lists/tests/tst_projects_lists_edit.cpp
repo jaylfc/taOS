@@ -3,6 +3,7 @@
 // "No category" clears it, a cancelled status is forgotten, a blank text cannot be saved, one editor stays open
 // across a refresh, a refusal puts the fields back, a late lists answer does not undo a rename, Enter opens the
 // editor, and a phone can rename and edit. Loaded offscreen against lists/tests/fake_lists.py.
+// With TAOS_LISTS_SHOTS=<dir> some steps are also saved as pictures.
 #include <QAccessible>
 #include <QDir>
 #include <QFile>
@@ -304,6 +305,14 @@ class TstProjectsListsEdit : public QObject
         clickItem(w, row);
         return true;
     }
+    void snap(QQuickWindow *w, const QString &name)
+    {
+        const QString dir = qEnvironmentVariable("TAOS_LISTS_SHOTS");
+        if (dir.isEmpty())
+            return;
+        QTest::qWait(500);
+        w->grabWindow().save(dir + u'/' + name + u".png"_s);
+    }
     void closeByEscape(QQuickWindow *w, const QString &popupName)
     {
         for (int i = 0; i < 4 && shown(w, popupName); ++i)
@@ -371,6 +380,8 @@ private Q_SLOTS:
         QVERIFY2(waitFor([&] { return patchBodies(u"/entries/" + id).size() == 1; }, 8000), "clear was not sent");
         const QJsonObject body = patchBodies(u"/entries/" + id).first().toObject();
         QVERIFY2(body.contains(u"category"_s), qPrintable(QString::fromUtf8(QJsonDocument(body).toJson(QJsonDocument::Compact))));
+        // null means "do not change", so it must be a real empty text
+        QVERIFY2(body.value(u"category"_s).isString(), "category was sent as null");
         QCOMPARE(body.value(u"category"_s).toString(), QString());
         QVERIFY(!body.contains(u"text"_s) && !body.contains(u"status"_s));
         QVERIFY2(body.value(u"category"_s).toString() != u"No category"_s, "the words were stored");
@@ -549,6 +560,62 @@ private Q_SLOTS:
         QVERIFY2(!withText(w, u"Work"_s), "a late lists answer put the old name back");
     }
 
+    // A refresh asked while the change is still on its way is answered with the old words.
+    void a_refresh_does_not_undo_an_edit_on_its_way()
+    {
+        addLists({u"Chores"_s});
+        addEntries(u"Chores"_s, {u"Sweep the step"_s});
+        QQuickWindow *w = openReady();
+        QVERIFY2(w, "lists tab did not open");
+        QVERIFY(waitFor([&] { return shownIds(w, u"entryRow-"_s).size() == 1; }, 8000));
+        const QString id = shownIds(w, u"entryRow-"_s).first();
+        listsControl({{u"hold_write_ms"_s, 2000}});
+        QVERIFY(QMetaObject::invokeMethod(objNamed(w, u"listsEngine"_s), "setEntry", Q_ARG(QString, id),
+                                          Q_ARG(QVariantMap, (QVariantMap{{u"text"_s, u"Mop the hall"_s}}))));
+        const int before = countReqs(u"GET"_s, u"/entries"_s);
+        QTest::keyClick(w, Qt::Key_F5);
+        QVERIFY2(waitFor([&] { return countReqs(u"GET"_s, u"/entries"_s) > before; }, 1500), "refresh did not ask");
+        QVERIFY2(!waitFor([&] { return entryValue(w, u"text"_s) != u"Mop the hall"_s; }, 3500), "the old text came back");
+        QCOMPARE(patchBodies(u"/entries/" + id).size(), 1);
+    }
+
+    void a_refresh_does_not_undo_a_rename_on_its_way()
+    {
+        addLists({u"Work"_s});
+        QQuickWindow *w = openReady();
+        QVERIFY2(w, "lists tab did not open");
+        listsControl({{u"hold_write_ms"_s, 2000}});
+        QObject *engine = objNamed(w, u"listsEngine"_s);
+        QVERIFY(QMetaObject::invokeMethod(engine, "renameList", Q_ARG(QString, u"lst-0001"_s), Q_ARG(QString, u"Jobs"_s)));
+        const int before = countReqs(u"GET"_s, u"/lists"_s);
+        QTest::keyClick(w, Qt::Key_F5);
+        QVERIFY2(waitFor([&] { return countReqs(u"GET"_s, u"/lists"_s) > before; }, 1500), "refresh did not ask");
+        const auto title = [&] { return engine->property("lists").toList().first().toMap().value(u"title"_s).toString(); };
+        QVERIFY2(!waitFor([&] { return title() != u"Jobs"_s; }, 3500), "the old name came back");
+    }
+
+    // Two quick changes: the refusal of the first must not take away the second.
+    void a_late_refusal_leaves_a_newer_edit_alone()
+    {
+        addLists({u"Chores"_s});
+        addEntries(u"Chores"_s, {u"Sweep the step"_s});
+        QQuickWindow *w = openReady();
+        QVERIFY2(w, "lists tab did not open");
+        QVERIFY(waitFor([&] { return shownIds(w, u"entryRow-"_s).size() == 1; }, 8000));
+        const QString id = shownIds(w, u"entryRow-"_s).first();
+        QObject *engine = objNamed(w, u"listsEngine"_s);
+        const auto edit = [&](const QString &text) {
+            return QMetaObject::invokeMethod(engine, "setEntry", Q_ARG(QString, id), Q_ARG(QVariantMap, (QVariantMap{{u"text"_s, text}})));
+        };
+        listsControl({{u"hold_write_ms"_s, 1200}, {u"fail_next"_s, QJsonObject{{u"status"_s, 500}, {u"error"_s, u"boom"_s}, {u"method"_s, u"PATCH"_s}}}});
+        QVERIFY(edit(u"First"_s));
+        QVERIFY(waitFor([&] { return patchBodies(u"/entries/" + id).size() == 1; }, 3000));
+        listsControl({{u"hold_write_ms"_s, 0}});
+        QVERIFY(edit(u"Second"_s));
+        QVERIFY2(waitFor([&] { return !engine->property("actionError").toString().isEmpty(); }, 5000), "the refusal was not told");
+        QCOMPARE(entryValue(w, u"text"_s), u"Second"_s);
+    }
+
     void enter_opens_the_editor()
     {
         addLists({u"Chores"_s});
@@ -589,6 +656,7 @@ private Q_SLOTS:
             QQuickItem *item = shown(w, name);
             QVERIFY2(item && item->height() >= 44, qPrintable(name));
         }
+        snap(w, u"phone-rename"_s);
         QTest::keyClick(w, Qt::Key_Escape);
         QVERIFY(waitFor([&] { return !shown(w, u"listEditor"_s); }, 3000));
         QVERIFY2(shown(w, u"quickAddField"_s), "Esc left the list");
@@ -604,12 +672,14 @@ private Q_SLOTS:
             QQuickItem *item = shown(w, name);
             QVERIFY2(item && item->height() >= 44, qPrintable(name));
         }
+        snap(w, u"phone-editor"_s);
         QTest::keyClick(w, Qt::Key_Escape);
         QVERIFY(waitFor([&] { return !shown(w, u"entryEditor"_s); }, 3000));
         QVERIFY2(clickNamed(w, u"statusChip-"_s + id), "no status chip");
         QQuickItem *statusRow = nullptr;
         QVERIFY2(waitFor([&] { statusRow = shown(w, u"statusItem-"_s + id + u"-seen"_s); return statusRow && statusRow->height() >= 44; }, 8000),
                  "status row is under 44 px");
+        snap(w, u"phone-status-menu"_s);
         QStringList over;
         int calm = 0;
         waitFor([&] {
@@ -625,14 +695,20 @@ private Q_SLOTS:
     {
         addLists({u"Chores"_s});
         addRich(u"Chores"_s, u"Sweep the step"_s, u"Kitchen"_s);
+        addRich(u"Chores"_s, u"Ask the neighbours whether they can water the plants on the balcony in the second week of August, and hand over the spare key the evening before"_s, u"Garden"_s, u"discuss"_s);
+        addRich(u"Chores"_s, u"Buy paint"_s, {}, u"actioned"_s);
         QQuickWindow *w = openReady();
         QVERIFY2(w, "lists tab did not open");
-        QVERIFY(waitFor([&] { return shownIds(w, u"entryRow-"_s).size() == 1; }, 8000));
+        QVERIFY(waitFor([&] { return shownIds(w, u"entryRow-"_s).size() == 3; }, 8000));
         const QString id = shownIds(w, u"entryRow-"_s).first();
+        QTest::mouseMove(w, centre(shown(w, u"entryRow-"_s + shownIds(w, u"entryRow-"_s).at(1))));
+        snap(w, u"desk-hover"_s);
         QVERIFY2(openEditor(w, id), "editor did not open");
+        snap(w, u"desk-editor"_s);
         closeByEscape(w, u"entryEditor"_s);
         QVERIFY2(clickNamed(w, u"statusChip-"_s + id), "no status chip");
         QVERIFY(waitFor([&] { return shown(w, u"statusMenu-"_s + id) != nullptr; }, 3000));
+        snap(w, u"desk-status-menu"_s);
         QTest::keyClick(w, Qt::Key_Escape);
         QVERIFY2(clickNamed(w, u"categoryChip-"_s + id), "no category chip");
         QVERIFY(waitFor([&] { return shown(w, u"categoryMenu-"_s + id) != nullptr; }, 3000));
@@ -641,6 +717,7 @@ private Q_SLOTS:
         QTest::qWait(400);
         QVERIFY2(clickNamed(w, u"listRow-lst-0001"_s), "could not open the list");
         QTest::qWait(400);
+        snap(w, u"phone-list"_s);
         QVERIFY2(g_warnings.isEmpty(), qPrintable(g_warnings.join(u'\n')));
     }
 };

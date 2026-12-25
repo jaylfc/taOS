@@ -68,6 +68,7 @@ void ListsEngine::setProjectId(const QString &id)
     m_entriesMissed = false;
     m_listsOpenGen = -1;
     m_listsMissed = false;
+    m_renamesOut = 0;
     m_ticksOut = 0;
     m_countStamp.clear();
     m_stale = true;
@@ -169,6 +170,11 @@ void ListsEngine::refresh()
             m_listsOpenGen = -1;
         if (gen != m_listsGen || project != m_projectId)
             return;
+        // a rename is still on its way: this answer may hold the old name, so ask again once it is answered
+        if (m_renamesOut > 0) {
+            m_listsMissed = true;
+            return;
+        }
         if (!r.ok()) {
             logFailure("loading the lists", r);
             // rows already shown stay, with one line that says the refresh failed
@@ -295,7 +301,7 @@ void ListsEngine::fetchEntries(const QString &listId, int gen)
             m_entriesOpenGen = -1;
         if (gen != m_entriesGen || project != m_projectId || listId != m_selected)
             return;
-        // a tick is still on its way: this answer may hold the old done value, so ask again once the tick is answered
+        // a tick or an edit is still on its way: this answer may hold the old values, so ask again once it is answered
         if (m_ticksOut > 0) {
             m_entriesMissed = true;
             return;

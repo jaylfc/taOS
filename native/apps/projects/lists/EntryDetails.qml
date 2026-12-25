@@ -135,6 +135,13 @@ C.Popup {
             root.close()
     }
 
+    component FieldLabel: TaosText {
+        Layout.topMargin: Look.space1
+        Layout.bottomMargin: -Look.space2
+        font.pixelSize: Look.small
+        color: Look.textSecondary
+    }
+
     contentItem: ColumnLayout {
         spacing: Look.space3
         TaosText {
@@ -157,6 +164,7 @@ C.Popup {
             onAccepted: root.save()
             Keys.onEscapePressed: root.cancel()
         }
+        FieldLabel { visible: !root.listMode; text: qsTr("Status") }
         TaosCombo {
             id: statusCombo
             objectName: "editStatusCombo"
@@ -171,6 +179,7 @@ C.Popup {
             onActivated: function (index) { root.draftStatus = root.statusModel[index].value }
             Keys.onEscapePressed: root.cancel()
         }
+        FieldLabel { visible: !root.listMode; text: qsTr("Category") }
         TaosField {
             id: categoryField
             objectName: "editCategoryField"
@@ -178,7 +187,7 @@ C.Popup {
             Layout.fillWidth: true
             implicitHeight: root.narrow ? Look.minHit : 32
             Layout.minimumHeight: root.narrow ? Look.minHit : 0
-            placeholderText: qsTr("Category (optional)")
+            placeholderText: qsTr("No category")
             accessibleName: qsTr("Category")
             onAccepted: root.save()
             Keys.onEscapePressed: root.cancel()

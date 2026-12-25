@@ -157,6 +157,8 @@ def handle(h, verb, path, q, body):
             h.send_json(lst)
             return True
         if verb == "PATCH":
+            if hold_write:
+                time.sleep(hold_write / 1000.0)
             with lk:
                 row = L["lists"].get(lid)
                 for k in ("title", "description", "status"):

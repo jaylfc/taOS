@@ -7,8 +7,8 @@ import Taos.Apps 1.0
 // One entry of a list. Space ticks, Delete asks to remove it. Enter, Return, F2 or a double click asks the
 // view to open the one editor. The status is a chip that can be pressed. A category chip is shown only when
 // the entry has one. The pencil and the trash show on hover, on focus, or on a phone. On a phone the text is
-// the first line and the chips sit under it. The pencil does not sit in the row, so showing it does not move
-// the chips out from under a click.
+// the first line and the chips sit under it. The pencil and the trash keep their place while they are hidden,
+// so a hover moves nothing and never covers the text.
 C.ItemDelegate {
     id: root
     required property var entry
@@ -98,12 +98,20 @@ C.ItemDelegate {
         Accessible.role: Accessible.Button
         Accessible.name: hit.accessibleName
         Accessible.onPressAction: hit.triggered()
+        // a long category is cut, so it leaves room for the text
+        TextMetrics {
+            id: words
+            text: hit.text
+            font.family: Look.family
+            font.pixelSize: Look.caption
+            font.weight: Font.Medium
+            elide: Qt.ElideRight
+            elideWidth: 110
+        }
         Chip {
             id: pill
             anchors.centerIn: parent
-            width: Math.min(implicitWidth, hit.width)
-            height: Math.min(implicitHeight, hit.height)
-            text: hit.text
+            text: words.elidedText
         }
     }
 
@@ -190,6 +198,8 @@ C.ItemDelegate {
                 }
                 TaosText {
                     Layout.fillWidth: true
+                    Layout.topMargin: 6
+                    Layout.bottomMargin: 6
                     text: root.entryText
                     font.pixelSize: Look.body
                     font.strikeout: root.done
@@ -204,8 +214,13 @@ C.ItemDelegate {
                     font.pixelSize: Look.small
                     color: Look.textSecondary
                 }
+                Item {
+                    visible: !root.narrow && !root.pending
+                    Layout.preferredWidth: deskTools.implicitWidth
+                    Layout.preferredHeight: deskTools.implicitHeight
+                    EntryTools { id: deskTools; visible: root.showTools }
+                }
                 EntryChip {
-                    id: deskStatus
                     objectName: "statusChip-" + root.entry.id
                     visible: !root.narrow && !root.pending
                     text: root.statusWord(root.status)
@@ -220,18 +235,13 @@ C.ItemDelegate {
                     onTriggered: root.categoryAsked()
                 }
             }
-            // Over the end of the text, to the left of the chips, so a hover does not push the chips aside.
-            EntryTools {
-                visible: !root.narrow && root.showTools && !root.pending
-                phone: false
-                x: deskStatus.x - width - Look.space2
-                y: mainRow.y + deskStatus.y + (deskStatus.height - height) / 2
-            }
         }
         RowLayout {
             visible: root.narrow
             Layout.fillWidth: true
             spacing: Look.space2
+            // under the text, not under the box
+            Item { implicitWidth: Look.space1 + Look.minHit; implicitHeight: 1 }
             EntryChip {
                 objectName: "statusChip-" + root.entry.id
                 phone: true

@@ -303,7 +303,8 @@ void ListsEngine::setEntry(const QString &entryId, const QVariantMap &fields)
     Q_EMIT entriesChanged();
     rebuildCategories();
     setActionError({});
-    // an entries answer asked before this one does not know the new words; the counts do not move here
+    // an entries answer asked before this one is answered does not know the new words; the counts do not move here
+    ++m_ticksOut;
     dropEntriesAnswers();
     const QString project = m_projectId;
     const QString listId = m_selected;
@@ -312,6 +313,7 @@ void ListsEngine::setEntry(const QString &entryId, const QVariantMap &fields)
             if (project != m_projectId) {
                 return;
             }
+            m_ticksOut = qMax(0, m_ticksOut - 1);
             if (listId != m_selected) {
                 recoverEntries();
                 return;
@@ -324,12 +326,14 @@ void ListsEngine::setEntry(const QString &entryId, const QVariantMap &fields)
             const int j = entryIndex(entryId);
             if (j >= 0) {
                 QVariantMap back = m_entries.at(j).toMap();
-                if (body.contains(u"text"_s))
-                    back.insert(u"text"_s, oldText);
-                if (body.contains(u"status"_s))
-                    back.insert(u"status"_s, oldStatus);
-                if (body.contains(u"category"_s))
-                    back.insert(u"category"_s, oldCategory);
+                // only what still shows the refused value goes back: a newer change of the same field stays
+                const auto undo = [&back, &body](const QString &key, const QString &old) {
+                    if (body.contains(key) && back.value(key).toString() == body.value(key).toString())
+                        back.insert(key, old);
+                };
+                undo(u"text"_s, oldText);
+                undo(u"status"_s, oldStatus);
+                undo(u"category"_s, oldCategory);
                 m_entries[j] = back;
                 Q_EMIT entriesChanged();
                 rebuildCategories();
@@ -358,16 +362,18 @@ void ListsEngine::renameList(const QString &listId, const QString &title)
     Q_EMIT selectionChanged();
     setActionError({});
     // a lists answer asked before this rename still carries the old name
+    ++m_renamesOut;
     dropListsAnswers();
     const QString project = m_projectId;
     c->http(u"PATCH"_s, u"%1/%2"_s.arg(listsPath(), enc(listId)), {}, QJsonObject{{u"title"_s, name}})
-        ->then(this, [this, project, listId, oldTitle](const Taos::Result &r) {
+        ->then(this, [this, project, listId, oldTitle, name](const Taos::Result &r) {
             if (project != m_projectId)
                 return;
+            m_renamesOut = qMax(0, m_renamesOut - 1);
             if (!r.ok()) {
                 logFailure("renaming a list", r);
                 const int j = listIndex(listId);
-                if (j >= 0) {
+                if (j >= 0 && m_lists.at(j).toMap().value(u"title"_s).toString() == name) {
                     QVariantMap back = m_lists.at(j).toMap();
                     back.insert(u"title"_s, oldTitle);
                     m_lists[j] = back;

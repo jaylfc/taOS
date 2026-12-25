@@ -55,6 +55,7 @@ C.Popup {
             if (String(root.options[i].value) === String(root.currentValue))
                 at = i
         root.current = at
+        list.positionViewAtIndex(at, ListView.Contain)
         list.forceActiveFocus()
     }
     // The popup itself is not an item. The background fills it and carries the menu's name.
@@ -79,6 +80,7 @@ C.Popup {
         if (root.options.length === 0)
             return
         root.current = Math.max(0, Math.min(root.options.length - 1, root.current + step))
+        list.positionViewAtIndex(root.current, ListView.Contain)
     }
 
     contentItem: ColumnLayout {
@@ -98,8 +100,11 @@ C.Popup {
         ListView {
             id: list
             Layout.fillWidth: true
-            implicitHeight: contentHeight
-            interactive: false
+            // many categories scroll inside the menu
+            implicitHeight: Math.min(contentHeight, root.parent ? root.parent.height * 0.6 : contentHeight)
+            interactive: contentHeight > height
+            clip: interactive
+            boundsBehavior: Flickable.StopAtBounds
             model: root.options
             keyNavigationEnabled: false
             Keys.onUpPressed: root.move(-1)
