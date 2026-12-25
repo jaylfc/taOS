@@ -25,8 +25,17 @@ and in which thread, never what was written:
 - Every device gets the same pulses. `at` and `time` let them show a pulse at
   the same moment: a fixed time after `at`.
 - `nodes` are the services, each with its name. `nodes[].kind` is `a2a`,
-  `memory` or `model`; `pulses[].kind` is `message`, `request`, `answer`,
-  `save` or `exchange`.
+  `memory`, `reviewer` or `model`; `pulses[].kind` is `message`, `request`,
+  `answer`, `save` or `exchange`.
+- `reviewer` appears after Memory when this device sees at least one Reviewer
+  line from the last hour. Facts: `Last` (the agent that asked), then `Result`
+  (`Passed`, `Changes needed` or `No result`) when the newest seen review is
+  done, then `Model` (short name) when the device may see models. They are of the
+  newest review only, never the result of the one before. A review line
+  between Reviewer and a model is shown as Reviewer to/from the model; the agent
+  is not named in that line. The agent-visibility rule is the same as for other
+  pulses: an agent that is off or belongs to somebody else leaves no Reviewer
+  node, no line and no model light.
 - Models (`model:<name>`) only with the right `activity:read`, off by default:
   each one asked in the last hour, at most six, with the number of answers and
   for the gateway the provider. A request through the LLM gateway is a

@@ -1487,6 +1487,7 @@ class AuthMiddleware(BaseHTTPMiddleware):
                         or _is_agent_bio_path(request.method, path)
                         or _is_agent_secrets_self_path(request.method, path)
                         or _is_agent_auth_broker_path(request.method, path)
+                        or (request.method, path) == ("POST", "/api/activity/reviews")  # verifies the agent itself
                         or _is_container_request_action_path(request.method, path)
                         or _is_agent_container_quota_path(request.method, path)
                         or _is_agent_skill_exec_path(request.method, path)
