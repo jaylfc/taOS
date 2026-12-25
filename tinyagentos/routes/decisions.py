@@ -1386,15 +1386,19 @@ async def _apply_device_pairing_grant(request: Request, decision: dict, value) -
             | await pairing_extras(request, decision),
         )
         gone = await dropped_or_unknown(request.app.state, decision.get("user_id") or "")
-        updated = await store.set_decision(
-            pair_request_id, "denied" if gone else "accepted",
-            device_id=None if gone else device["device_id"], decided_by=decided_by,
-        )
-        if updated is None or gone:
-            # Lost a (should-be-impossible) race: request already decided.
-            # Revoke the fresh mint so no orphan credential survives.
-            await device_store.revoke(device["device_id"])
-        else:
+        updated = None
+        try:
+            updated = await store.set_decision(
+                pair_request_id, "denied" if gone else "accepted",
+                device_id=None if gone else device["device_id"], decided_by=decided_by,
+            )
+        finally:
+            if updated is None or gone:
+                # The write failed, the request was already decided or the
+                # account is gone: revoke the fresh mint so no orphan
+                # credential survives.
+                await device_store.revoke(device["device_id"])
+        if updated is not None and not gone:
             await device_paired(request.app.state, device["user_id"], device["device_id"],
                                 record.get("requester_ip") or "")
         await publish_pairing(request.app.state, record, "ended")

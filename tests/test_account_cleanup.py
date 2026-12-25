@@ -390,13 +390,13 @@ class TestAddedWhileTheAccountGoes:
     async def test_a_late_approved_pairing_gives_no_key(self, app, client, monkeypatch):
         pid, decision = await _open_pairing(client)
         owner, store, auth = decision["user_id"], app.state.device_store, app.state.auth
-        write, find = store.register, auth.get_user_by_id
+        write, accounts = store.register, auth.list_users
         made = []
 
         async def late(**kwargs):
             made.append(await write(**kwargs))
-            monkeypatch.setattr(
-                auth, "get_user_by_id", lambda uid: None if uid == owner else find(uid))
+            others = [a for a in accounts() if a["id"] != owner] + [{"id": "someone-else"}]
+            monkeypatch.setattr(auth, "list_users", lambda: others)
             return made[-1]
 
         monkeypatch.setattr(store, "register", late)
@@ -426,6 +426,48 @@ class TestAddedWhileTheAccountGoes:
         assert (await app.state.device_pair_requests.get(pid))["status"] == "denied"
         # Not knowing is no reason to throw out the devices the person has.
         assert await store.get_by_token(older["scoped_token"]) is not None
+
+    @pytest.mark.asyncio
+    async def test_a_missing_account_file_removes_nothing(self, app, client, monkeypatch):
+        pid, decision = await _open_pairing(client)
+        store, auth = app.state.device_store, app.state.auth
+        write = store.register
+        older = await write(user_id=decision["user_id"], platform="android")
+        made = []
+
+        async def late(**kwargs):
+            made.append(await write(**kwargs))
+            auth._user_file.unlink()
+            return made[-1]
+
+        monkeypatch.setattr(store, "register", late)
+        await client.post(f"/api/decisions/{decision['id']}/answer", json={"value": "approve"})
+
+        assert len(made) == 1
+        assert await store.get_by_token(made[0]["scoped_token"]) is None
+        assert (await app.state.device_pair_requests.get(pid))["status"] == "denied"
+        assert await store.get_by_token(older["scoped_token"]) is not None
+
+    @pytest.mark.asyncio
+    async def test_a_pairing_that_cannot_be_saved_leaves_no_key(self, app, client, monkeypatch):
+        _pid, decision = await _open_pairing(client)
+        store, requests = app.state.device_store, app.state.device_pair_requests
+        write, made, tried = store.register, [], []
+
+        async def keep(**kwargs):
+            made.append(await write(**kwargs))
+            return made[-1]
+
+        async def fail(*args, **kwargs):
+            tried.append(args)
+            raise RuntimeError("disk full")
+
+        monkeypatch.setattr(store, "register", keep)
+        monkeypatch.setattr(requests, "set_decision", fail)
+        await client.post(f"/api/decisions/{decision['id']}/answer", json={"value": "approve"})
+
+        assert len(made) == 1 and len(tried) == 1
+        assert await store.get_by_token(made[0]["scoped_token"]) is None
 
     @pytest.mark.asyncio
     async def test_a_late_cast_is_refused_and_not_kept(self, app, auth_client, monkeypatch):

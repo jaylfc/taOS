@@ -12,8 +12,17 @@ def account_gone(app_state, user_id: str) -> bool:
     first and its things are swept second, so a row the sweep missed was
     stored when the account was already gone, and this says so. An empty id
     (an old install with one password) has no account that could go.
+
+    The last account cannot be removed, so a list with no accounts at all is a
+    missing account file, not a removal: that raises, and nothing is swept.
     """
-    return bool(user_id) and app_state.auth.get_user_by_id(user_id) is None
+    if not user_id:
+        return False
+    auth = app_state.auth
+    accounts = auth.list_users()  # one read, so both answers are about the same list
+    if not accounts and not auth.is_legacy_single_password():
+        raise LookupError("the account list is missing")
+    return bool(accounts) and all(a["id"] != user_id for a in accounts)
 
 
 async def dropped_with_account(app_state, user_id: str) -> bool:
