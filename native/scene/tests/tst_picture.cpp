@@ -37,6 +37,7 @@ Scene::Frame one(QSize size, const QList<float> &instance, bool glow) {
     return frame;
 }
 
+constexpr int Seen = 12;      // the grey an OLED shows as more than black in a dark room
 const QSize sizes[] = {{1920, 1080}, {3440, 1440}, {3840, 1200}, {5120, 1440}, {1200, 1920}};
 
 }
@@ -113,7 +114,42 @@ private Q_SLOTS:
         Scene::Frame frame = at(100, {1920, 1080});
         frame.glow.clear(); frame.shape.clear(); frame.line.clear();
         const Look dust = look(screen.render(frame));
-        QVERIFY2(dust.black < 0.999 && dust.black > 0.9, qPrintable(QString("dust: black %1").arg(dust.black)));
+        QVERIFY2(dust.black < 0.99999 && dust.black > 0.99, qPrintable(QString("dust: black %1").arg(dust.black)));
+    }
+
+    // Sparse dust, as in the sample (260 specks on the whole picture): 300 to 500 that can be seen at
+    // 3840x1200, faint, on true black.
+    void fewDustSpecks() {
+        QVERIFY(core.setFeed({}));
+        for (const double t : {100.0, 700.0, 2500.0}) {
+            Scene::Frame frame = at(t, {3840, 1200});
+            frame.glow.clear(); frame.shape.clear(); frame.line.clear();
+            QImage image = screen.render(frame).convertToFormat(QImage::Format_Grayscale8);
+            int specks = 0, brightest = 0;
+            qint64 black = 0;
+            std::vector<QPoint> todo;
+            for (int y = 0; y < image.height(); ++y)
+                for (int x = 0; x < image.width(); ++x) {
+                    const int v = image.constScanLine(y)[x];
+                    black += v == 0;
+                    brightest = qMax(brightest, v);
+                    if (v < Seen) continue;
+                    ++specks;                               // a new one: rub it out whole
+                    todo.assign(1, {x, y});
+                    while (!todo.empty()) {
+                        const QPoint p = todo.back();
+                        todo.pop_back();
+                        if (!image.rect().contains(p) || image.constScanLine(p.y())[p.x()] < Seen) continue;
+                        image.scanLine(p.y())[p.x()] = 0;
+                        for (int dx = -1; dx <= 1; ++dx)
+                            for (int dy = -1; dy <= 1; ++dy) todo.push_back(p + QPoint(dx, dy));
+                    }
+                }
+            const double share = double(black) / (double(image.width()) * image.height());
+            QVERIFY2(specks >= 300 && specks <= 500, qPrintable(QString("%1 specks").arg(specks)));
+            QVERIFY2(brightest <= 160, qPrintable(QString("a speck of %1").arg(brightest)));
+            QVERIFY2(share >= 0.995, qPrintable(QString("black %1").arg(share)));
+        }
     }
 
     // Design test 15: one hour of picture time, one frame every 10 seconds. No pixel brighter than half in

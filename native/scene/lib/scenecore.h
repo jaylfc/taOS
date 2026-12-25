@@ -24,6 +24,7 @@ struct Frame {
     QSize size;
     QByteArray glow, shape, line;
     std::array<float, DustLayers * 4> dust{};
+    float sparse = 0;    // share of the dust cells left empty
     double coreMs = 0;
 };
 

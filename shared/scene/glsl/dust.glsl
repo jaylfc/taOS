@@ -8,6 +8,8 @@ uniform vec2 u_resolution;
 uniform float u_time;
 uniform float u_seed;
 uniform float u_brightness;
+// Share of the cells left empty: 0 is a speck in every cell.
+uniform float u_sparse;
 
 float hash(vec2 p) {
   p.x = mod(p.x, 3024.0);
@@ -43,7 +45,7 @@ void main() {
   mote = fract(mote + vec2(54.0 + band * 8.0, 40.0) * wrap);
   float edge = min(min(mote.x, 1.0 - mote.x), min(mote.y, 1.0 - mote.y));
   float fade = smoothstep(0.055, 0.11, edge);
-  float speck = (1.0 - smoothstep(0.0, 0.055, length(f - mote))) * (0.3 + 0.7 * n) * fade;
+  float speck = (1.0 - smoothstep(0.0, 0.055, length(f - mote))) * (0.3 + 0.7 * n) * fade * step(u_sparse, hash(cell + 3.1));
   float alpha = speck * 0.32 * u_brightness;
   fragColour = vec4(vec3(0.62, 0.64, 0.70) * alpha, alpha);
 }

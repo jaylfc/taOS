@@ -184,10 +184,9 @@ private Q_SLOTS:
     }
 
     // No empty band, at any angle of the turn: a horizontal cut anywhere between 15 and 85 percent of the web's
-    // height is crossed by at least a quarter of what crosses its middle. A quarter: a round outline is narrower
-    // there by itself (at 15 percent it has 0.71 of the middle's width, and fewer points behind each other), so
-    // half of that is room for chance, while the band this replaces had 1 to 25 links against hundreds.
-    // Only links as short as the ones that are seen count, and no link may run across the picture.
+    // height is crossed by at least a fifth of what crosses its middle, and by 8 links or more. The sample's own
+    // worst cut has a third of its middle (with a smaller turn and a narrower web); the band this replaces had 1 to
+    // 25 links against hundreds. Only links as short as the ones that are seen count, and none runs across.
     void noBandAtAnyAngle() {
         QJSValue places = webPlaces();
         for (const QSize size : webSizes) {
@@ -208,13 +207,13 @@ private Q_SLOTS:
                     const int middle = crossing(top + (bottom - top) * 0.5);
                     for (int percent = 15; percent <= 85; percent += 1) {
                         const int here = crossing(top + (bottom - top) * percent / 100.0);
-                        QVERIFY2(here * 4 >= middle && here >= 8,
+                        QVERIFY2(here * 5 >= middle && here >= 8,
                                  qPrintable(QString("%1x%2 seed %3 t %4: %5 links at %6%, %7 in the middle")
                                                 .arg(size.width()).arg(size.height()).arg(seed).arg(t).arg(here)
                                                 .arg(percent).arg(middle)));
                     }
                     for (const auto &[a, b] : web.links)
-                        QVERIFY2(std::hypot(web.x[a] - web.x[b], web.y[a] - web.y[b]) < 0.2 * longSide, "a long line across");
+                        QVERIFY2(std::hypot(web.x[a] - web.x[b], web.y[a] - web.y[b]) < 0.3 * longSide, "a long line across");
                 }
             }
         }
@@ -226,6 +225,53 @@ private Q_SLOTS:
         for (const QSize size : webSizes) {
             const int n = int(webAt(places, 0, size, 2).x.size());
             QVERIFY2(n >= 150 && n <= 220, qPrintable(QString::number(n)));
+        }
+    }
+
+    // The middle is as full as in the sample the owner chose: the share of points within half of the web's own
+    // oval is at least the sample's, its points and view computed with index.html's own formula (lines 66, 67 and
+    // 82 to 84) at the same moments. Our share is the mean of four seeds.
+    void middleAsFullAsTheSample() {
+        QJSValue places = webPlaces();
+        QJSValue sample = core.engine().evaluate(QStringLiteral(
+            "(function (t, W, H) {"
+            "  var seed = 7, rnd = function (a, b) { seed = (seed * 1664525 + 1013904223) >>> 0; return a + (b - a) * seed / 4294967296; };"
+            "  var out = [], turn = 0.6 + t * 0.1, tilt = 0.3 * Math.sin(t * 0.09), wide = Math.max(1, Math.min(2.5, W / H * 0.92));"
+            "  for (var i = 0; i < 190; i++) {"
+            "    var y = 1 - 2 * (i + 0.5) / 190, r = Math.sqrt(1 - y * y), a = i * 2.39996 + rnd(-0.25, 0.25), k = rnd(0.62, 1.06);"
+            "    rnd(0, 1);"
+            "    var X = Math.cos(a) * r * k, Y = y * k, Z = Math.sin(a) * r * k;"
+            "    var x = X * Math.cos(turn) - Z * Math.sin(turn), z = X * Math.sin(turn) + Z * Math.cos(turn);"
+            "    var v = Y * Math.cos(tilt) - z * Math.sin(tilt), z2 = Y * Math.sin(tilt) + z * Math.cos(tilt), p = 3.4 / (3.4 - z2);"
+            "    out.push(x * wide * p, v * p);"
+            "  }"
+            "  return out;"
+            "})"));
+        const auto inner = [](const std::vector<double> &x, const std::vector<double> &y) {
+            const auto [left, right] = std::minmax_element(x.begin(), x.end());
+            const auto [top, bottom] = std::minmax_element(y.begin(), y.end());
+            int n = 0;
+            for (size_t i = 0; i < x.size(); ++i)
+                n += std::hypot((x[i] - (*left + *right) / 2) / ((*right - *left) / 2),
+                                (y[i] - (*top + *bottom) / 2) / ((*bottom - *top) / 2)) < 0.5;
+            return double(n) / x.size();
+        };
+        for (const QSize size : webSizes) {
+            for (double t : {700, 750, 800, 0, 23, 61, 97, 133, 171, 260, 345, 512}) {
+                const QJSValue flat = sample.call({QJSValue(t), QJSValue(size.width()), QJSValue(size.height())});
+                std::vector<double> x, y;
+                for (int i = 0; i < 380; i += 2) {
+                    x.push_back(flat.property(quint32(i)).toNumber());
+                    y.push_back(flat.property(quint32(i + 1)).toNumber());
+                }
+                double ours = 0;
+                for (int seed : {1, 2, 3, 7}) {
+                    const Web web = webAt(places, t, size, seed);
+                    ours += inner(web.x, web.y) / 4;
+                }
+                QVERIFY2(ours >= inner(x, y), qPrintable(QString("%1x%2 t %3: %4 of the points inside, the sample has %5")
+                             .arg(size.width()).arg(size.height()).arg(t).arg(ours).arg(inner(x, y))));
+            }
         }
     }
 

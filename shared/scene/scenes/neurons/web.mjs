@@ -14,6 +14,8 @@ var TURN_SECONDS = 200;
 var SPARKS = 5;
 var JOINED = 3;
 var POINTS = 190;
+// Of them, some lie well inside, so the middle is not empty.
+var INSIDE = 0.08;
 var SPARK_EVERY = 4.3;
 var SPARK_TRAVEL = 1.7;
 
@@ -26,8 +28,13 @@ function countFor() {
   return POINTS;
 }
 
+// The core's hash of names that differ in a digit is far from even (the points
+// came out in clumps and rows): mix its bits once more.
 function random(seed, i, what) {
-  return hash(what + ":" + i, seed) / 4294967296;
+  var h = hash(what + ":" + i, seed);
+  h = Math.imul(h ^ (h >>> 16), 0x85ebca6b);
+  h = Math.imul(h ^ (h >>> 13), 0xc2b2ae35);
+  return ((h ^ (h >>> 16)) >>> 0) / 4294967296;
 }
 
 // Which group a point is in: the group is named after one of its points.
@@ -39,15 +46,14 @@ function root(group, i) {
   return i;
 }
 
-// How far apart two points are for a web drawn "stretch" times as wide as high.
-// The web turns about the upright axis, so x and z take turns at being seen
-// across the screen: both count as drawn width. Never less than 1: on a tall
-// screen the links would otherwise run across.
+// How far apart two points are when links are chosen. On a wide screen the width
+// counts for a little more than in the round, so that more links run up and down
+// the drawn web and no empty band opens. Fixed: links never switch as it turns.
 function apart(a, b, stretch) {
   var x = a.x - b.x;
   var y = a.y - b.y;
   var z = a.z - b.z;
-  return (x * x + z * z) * stretch * stretch + y * y;
+  return (x * x + z * z) * (stretch > 1.2 ? 1.8 : 1) + y * y;
 }
 
 // The points as in the chosen sample: a loose cloud with depth, each joined to its
@@ -81,7 +87,8 @@ function build(count, seed, stretch) {
     y = 1 - 2 * (i + 0.5) / count;
     r = Math.sqrt(1 - y * y);
     a = i * 2.39996 + (random(seed, i, "a") - 0.5) * 0.5;
-    out = 0.8 + 0.24 * random(seed, i, "r");
+    out = random(seed, i, "in") < INSIDE ? 0.2 + 0.45 * random(seed, i, "r")
+      : 0.62 + 0.44 * random(seed, i, "r");
     nodes.push({
       x: Math.cos(a) * r * out,
       y: y * out + (random(seed, i, "y") - 0.5) * 0.16,
@@ -141,8 +148,8 @@ function places(time, o) {
   var ct = Math.cos(tilt);
   var st = Math.sin(tilt);
   var wide = o.width >= o.height;
-  var rx = o.width * (wide ? 0.445 : 0.40);
-  var ry = o.height * (wide ? 0.42 : 0.45);
+  var rx = o.width * (wide ? 0.454 : 0.40);
+  var ry = o.height * (wide ? 0.40 : 0.425);
   // Rounded, so a window a few pixels different keeps its web.
   var graph = build(countFor(), o.seed, Math.round(Math.max(1, rx / ry) * 4) / 4);
   var way = path(time, o);
@@ -162,7 +169,7 @@ function places(time, o) {
     z = n.x * s + n.z * c;
     y = n.y * ct - z * st;
     z2 = n.y * st + z * ct;
-    k = 4.5 / (4.5 - z2);
+    k = 3.4 / (3.4 - z2);
     out.push({
       x: cx + x * rx * k + 7 * unit * Math.sin(time * 0.31 + n.phase),
       y: cy + y * ry * k + 7 * unit * Math.cos(time * 0.27 + n.phase * 1.7),
@@ -178,7 +185,7 @@ function places(time, o) {
 // brightness, a small soft dot where they meet.
 function drawLines(out, web) {
   var p = web.points;
-  var width = Math.max(1, 1.4 * web.unit);
+  var width = Math.max(1, 1.8 * web.unit);
   var i;
   var a;
   var b;
@@ -188,7 +195,7 @@ function drawLines(out, web) {
     b = p[web.links[i + 1]];
     near = (a.near + b.near) * 0.5;
     line(out, a.x, a.y, b.x, b.y, width, width,
-         0.04 + 0.28 * a.near, 0.04 + 0.28 * b.near, near > 0.5 ? COOL : DEEP);
+         0.03 + 0.48 * a.near * a.near, 0.03 + 0.48 * b.near * b.near, near > 0.5 ? COOL : DEEP);
   }
 }
 

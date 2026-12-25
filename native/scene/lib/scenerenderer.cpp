@@ -117,7 +117,7 @@ void Renderer::render(QRhiCommandBuffer *cb, QRhiRenderTarget *target, const Fra
     const float scale = frame.size.isEmpty() ? 1.f : float(out.width()) / float(frame.size.width());
     for (int i = 0; i < Frame::DustLayers; ++i) {
         const float *d = frame.dust.data() + 4 * i;   // unit, time, seed, brightness
-        const float block[8] = {d[0] * scale, d[0] * scale, d[1], d[2], d[3], 0, 0, 0};
+        const float block[8] = {d[0] * scale, d[0] * scale, d[1], d[2], d[3], frame.sparse, 0, 0};
         batch->updateDynamicBuffer(m_dustUniform[i].get(), 0, sizeof(block), block);
     }
     upload(batch, m_lines, frame.line);

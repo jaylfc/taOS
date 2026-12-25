@@ -52,6 +52,7 @@ Frame Core::render(const Request &request) {
     out.line = result.property(QStringLiteral("line")).toVariant().toByteArray();
     const QJSValue dust = result.property(QStringLiteral("dust"));
     for (size_t i = 0; i < out.dust.size(); ++i) out.dust[i] = float(dust.property(quint32(i)).toNumber());
+    out.sparse = float(result.property(QStringLiteral("sparse")).toNumber());
     out.coreMs = timer.nsecsElapsed() / 1e6;
     return out;
 }

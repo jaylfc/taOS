@@ -11,6 +11,8 @@ var FADE_SECONDS = 3;
 // Lines from each ball into the web cost a look at every point. With a very
 // crowded feed (some 60 agents and more) they would only be a tangle: left out.
 var TIED_PIECES = 90;
+// Dust as sparse as in the chosen sample: a speck in one cell of fifty.
+var DUST_SPARSE = 0.98;
 
 // Reduced motion: one still arrangement for 30 seconds, faded out and in, each
 // time a little somewhere else.
@@ -152,7 +154,8 @@ function frame(feed, time, options) {
     glow: new Float32Array(out.glow).buffer,
     shape: new Float32Array(out.shape).buffer,
     line: new Float32Array(out.line).buffer,
-    dust: dust(at, o, web.unit, still ? still.fade : 1)
+    dust: dust(at, o, web.unit, still ? still.fade : 1),
+    sparse: DUST_SPARSE
   };
 }
 

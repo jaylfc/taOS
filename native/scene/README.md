@@ -37,10 +37,12 @@ Pictures and films without a window, from the same renderer:
 
     <build>/tests/taos-scene-shot 3840x1200 shot.png [--time T] [--seed N] [--feed FILE]
 
-The web is one joined web of 190 points on every screen shape, after the sample the owner chose: each point is
-joined to its three nearest as drawn, any group left over by its shortest link, and the links never switch while it
-turns. `tst_core` holds it to that: one group at 24 seeds, and no empty band (a level cut between 15 and 85 percent
-of its height crosses at least a quarter of the links the middle cut does; the outline alone is narrower there).
+The web is one joined web of 190 points on every screen shape, after the sample the owner chose: most points in a
+thick shell, some well inside, each joined to its three nearest (on a wide screen the width counts a little more, so
+links also run up and down), any group left over by its shortest link. Links never switch while it turns. `tst_core`
+holds it to that: one group at 24 seeds, no empty band (a level cut between 15 and 85 percent of its height crosses
+at least a fifth of the links the middle cut does), and the middle as full as the sample's. Dust is sparse (300 to
+500 specks at 3840x1200, `tst_picture`): `dust.glsl` leaves cells empty by `u_sparse`, which is 0 unless a host sets it.
 
 ## The program
 
