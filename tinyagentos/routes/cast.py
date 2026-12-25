@@ -23,7 +23,7 @@ from fastapi import APIRouter, Depends, Request
 from fastapi.responses import JSONResponse, Response
 from pydantic import BaseModel, Field
 
-from tinyagentos.account_cleanup import dropped_with_account
+from tinyagentos.account_cleanup import refused_after_storing
 from tinyagentos.auth_context import CurrentUser, current_user
 from tinyagentos.cast_render import (
     CAST_VIEW_KINDS,
@@ -101,8 +101,13 @@ async def start_cast(
         device_address=body.device_address,
         mode=body.mode,
     )
-    if await dropped_with_account(request.app.state, user.user_id):  # tell no token
-        return JSONResponse({"error": "this account no longer exists"}, status_code=401)
+
+    async def take_back() -> None:
+        store.revoke(grant.cast_id)
+
+    refused = await refused_after_storing(request.app.state, user.user_id, take_back)
+    if refused is not None:  # tell no token
+        return refused
     shape = "still.png"
     out = _grant_view(grant)
     out.update(

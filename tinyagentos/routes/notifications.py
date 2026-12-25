@@ -9,7 +9,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import HTMLResponse, JSONResponse
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator
 
-from tinyagentos.account_cleanup import dropped_with_account
+from tinyagentos.account_cleanup import refused_after_storing
 from tinyagentos.agent_token_auth import check_agent_scope_for_project, registry_agent_caller
 from tinyagentos.auth import get_current_user
 from tinyagentos.notifications import DELIVERY_STYLES, VALID_LEVELS, OsIdConflict
@@ -636,9 +636,9 @@ async def subscribe_notifications_push(
     await store.upsert(
         user_id=user_id, endpoint=sub.endpoint, p256dh=sub.keys.p256dh, auth=sub.keys.auth,
     )
-    if await dropped_with_account(request.app.state, user_id):
-        return JSONResponse({"error": "this account no longer exists"}, status_code=401)
-    return {"ok": True}
+    refused = await refused_after_storing(
+        request.app.state, user_id, lambda: store.delete_for_user(user_id, sub.endpoint))
+    return refused or {"ok": True}
 
 
 class NotifUnsubscribeRequest(BaseModel):

@@ -20,7 +20,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field, model_validator
 
-from tinyagentos.account_cleanup import dropped_or_unknown
+from tinyagentos.account_cleanup import pairing_accepted
 from tinyagentos.auth_context import CurrentUser
 from tinyagentos.project_create_guard import (
     closed_project_create_reason,
@@ -1385,20 +1385,8 @@ async def _apply_device_pairing_grant(request: Request, decision: dict, value) -
             scopes=default_scopes(record.get("platform") or "")
             | await pairing_extras(request, decision),
         )
-        gone = await dropped_or_unknown(request.app.state, decision.get("user_id") or "")
-        updated = None
-        try:
-            updated = await store.set_decision(
-                pair_request_id, "denied" if gone else "accepted",
-                device_id=None if gone else device["device_id"], decided_by=decided_by,
-            )
-        finally:
-            if updated is None or gone:
-                # The write failed, the request was already decided or the
-                # account is gone: revoke the fresh mint so no orphan
-                # credential survives.
-                await device_store.revoke(device["device_id"])
-        if updated is not None and not gone:
+        if await pairing_accepted(request.app.state, store, pair_request_id, device,
+                                  decision.get("user_id") or "", decided_by):
             await device_paired(request.app.state, device["user_id"], device["device_id"],
                                 record.get("requester_ip") or "")
         await publish_pairing(request.app.state, record, "ended")

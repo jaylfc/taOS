@@ -2,6 +2,8 @@ from __future__ import annotations
 
 import logging
 
+from fastapi.responses import JSONResponse
+
 logger = logging.getLogger(__name__)
 
 
@@ -45,6 +47,44 @@ async def dropped_or_unknown(app_state, user_id: str) -> bool:
     except Exception:  # noqa: BLE001
         logger.warning("could not look up the account after storing", exc_info=True)
         return True
+
+
+async def refused_after_storing(app_state, user_id: str, take_back) -> JSONResponse | None:
+    """The refusal a write route must answer with, or None when all is well.
+
+    Call right after storing something for *user_id*. An account that cannot be
+    looked up is no reason to remove what the person already has, so only the
+    one new thing goes: *take_back* removes it.
+    """
+    try:
+        if not await dropped_with_account(app_state, user_id):
+            return None
+    except Exception:  # noqa: BLE001
+        logger.warning("could not look up the account after storing", exc_info=True)
+        await take_back()
+        return JSONResponse({"error": "could not check the account, try again"}, status_code=503)
+    return JSONResponse({"error": "this account no longer exists"}, status_code=401)
+
+
+async def pairing_accepted(app_state, requests, request_id: str, device: dict,
+                           owner_id: str, decided_by: str) -> bool:
+    """Accept a pairing whose *device* was just stored, or leave no key behind.
+
+    False when the account is gone or unknown (the pairing is then denied) or
+    when the request was already decided. The new device goes in both cases,
+    and also when the write fails.
+    """
+    gone = await dropped_or_unknown(app_state, owner_id)
+    updated = None
+    try:
+        updated = await requests.set_decision(
+            request_id, "denied" if gone else "accepted",
+            device_id=None if gone else device["device_id"], decided_by=decided_by,
+        )
+    finally:
+        if updated is None or gone:
+            await app_state.device_store.revoke(device["device_id"])
+    return updated is not None and not gone
 
 
 async def remove_account_devices(app_state, user_id: str) -> None:
