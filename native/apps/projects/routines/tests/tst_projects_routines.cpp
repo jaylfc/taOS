@@ -5,6 +5,7 @@
 // the token is not in accessible names or logs until shown. With TAOS_ROUTINES_SHOTS=<dir> each step is
 // also saved as a picture.
 #include <QDir>
+#include <QPointer>
 #include <QFileInfo>
 #include <QTimeZone>
 #include <QAccessible>
@@ -89,19 +90,27 @@ QQuickItem *steady(QQuickWindow *w, const QString &name)
     return item && item->isEnabled() && centre(item) == last ? item : nullptr;
 }
 // A click lands only once the item has stopped moving: the layout can still be settling after the tab opens.
+// The window may build a button anew while this waits (the tab buttons do when the tabs change): look it up again by name then.
 void clickItem(QQuickWindow *w, QQuickItem *i)
 {
+    if (!i)
+        return;
+    const QString name = i->objectName();
+    QPointer<QQuickItem> item(i);
     QPoint last(-1, -1);
     waitFor([&] {
-        if (!i)
-            return true;
-        const QPoint now = centre(i);
+        if (!item)
+            item = shown(w, name);
+        if (!item)
+            return false;
+        const QPoint now = centre(item);
         const bool still = now == last;
         last = now;
         QTest::qWait(60);
-        return still;
+        return still && item;
     }, 3000);
-    QTest::mouseClick(w, Qt::LeftButton, {}, centre(i));
+    if (item)
+        QTest::mouseClick(w, Qt::LeftButton, {}, centre(item));
 }
 } // namespace
 
