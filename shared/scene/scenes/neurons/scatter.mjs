@@ -2,7 +2,8 @@
 // Uneven spots inside the screen's oval, kept clear of the
 // clock (top right) and the cards (left), far enough apart for a glow and a name
 // below each. A name keeps its spot while others come and go: the spots already
-// given are remembered. A fresh start gives the same spots for the same names.
+// given are remembered, until a newcomer takes one that is not in use. A fresh
+// start gives the same spots for the same names.
 
 import { hash } from "../../core/num.mjs";
 
@@ -108,7 +109,7 @@ function fieldFor(width, height, seed) {
   if (!made[key]) {
     made[key] = {
       width: width, height: height, seed: seed, unit: Math.max(0.35, Math.min(width, height) / 720),
-      spots: [], room: ROOMIEST, level: 0, drawn: 0, held: {}
+      spots: [], room: ROOMIEST, level: 0, drawn: 0, held: {}, holder: []
     };
   }
   return made[key];
@@ -159,6 +160,9 @@ function scatterPlaces(ids, width, height, seed) {
     at = choose(field, id, taken);
     if (at < 0) at = 0;
     taken[at] = 1;
+    // Who had this spot before has lost it, and takes a new one on coming back.
+    if (field.holder[at] !== undefined) delete field.held["$" + field.holder[at]];
+    field.holder[at] = id;
     field.held["$" + id] = at;
     out[id] = field.spots[at];
   }

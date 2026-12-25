@@ -48,6 +48,23 @@ describe("scattered places", () => {
     }
   });
 
+  it("moves nobody when one comes back after its place was given away", () => {
+    let givenAway = 0;
+    for (let k = 0; k < 40; k++) {
+      forgetScatter();
+      const ids = AGENTS.map((n) => n.id);
+      const gone = "agent:gone-" + k;
+      const fresh = "agent:new-" + k;
+      const old = scatterPlaces(ids.concat([gone]), 3840, 1200, 7)[gone];
+      scatterPlaces(ids, 3840, 1200, 7);
+      const before = scatterPlaces(ids.concat([fresh]), 3840, 1200, 7);
+      const after = scatterPlaces(ids.concat([gone, fresh]), 3840, 1200, 7);
+      if (dist(before[fresh], old) < 0.001) givenAway += 1;
+      for (const id of ids.concat([fresh])) expect(dist(after[id], before[id]), `${k} ${id}`).toBeLessThan(0.001);
+    }
+    expect(givenAway, "no place was given away: the test proves nothing").toBeGreaterThan(0);
+  });
+
   it("keeps room for a glow and a name between any two", () => {
     for (const [width, height] of SIZES) {
       const u = Math.min(width, height) / 720;
