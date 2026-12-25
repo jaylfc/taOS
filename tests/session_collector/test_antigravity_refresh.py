@@ -50,3 +50,22 @@ def test_what_tuiui_says_while_the_state_is_read_wins(instance, monkeypatch):
     while_reading(monkeypatch, lambda: heard(instance, agy_line(2, state="waiting")))
     assert instance.refresh() is False
     assert instance.rows["2"]["state"] == "waiting"
+
+
+def test_a_list_that_begins_again_leaves_the_last_whole_one_alone(instance, monkeypatch):
+    while_reading(monkeypatch, lambda: None)
+    before = dict(instance.rows)
+    heard(instance, hello(), agy_line(2, tool_pid=9999))
+    assert instance.refresh() is False
+    assert instance.rows == before
+    heard(instance, READY)
+    assert instance.refresh() is True
+    assert instance.rows["2"]["state"] == "idle"
+
+
+@pytest.mark.parametrize("lines", [(), (agy_line(2), app_line(3), READY)], ids=["begun", "ended"])
+def test_a_state_read_before_the_list_began_again_is_dropped(instance, monkeypatch, lines):
+    before = dict(instance.rows)
+    while_reading(monkeypatch, lambda: heard(instance, hello(), *lines))
+    assert instance.refresh() is False
+    assert instance.rows == before

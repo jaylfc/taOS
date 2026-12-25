@@ -332,16 +332,15 @@ def aged(path, ago):
     return path
 
 def test_a_last_line_without_a_time_takes_the_age_of_the_file(tmp_path):
-    no_time = planner()
-    del no_time["created_at"]
+    asked, answered = ({k: v for k, v in line.items() if k != "created_at"} for line in (user(), planner()))
+    early = "1969-12-31T23:59:59Z"  # the controller would refuse the whole list for it
     for lines, tail, word in (
-        ([user(), no_time], "", "idle"),
-        ([user()], "", "working"),
+        ([user(), answered], "", "idle"),
+        ([user(), {**answered, "created_at": early}], "", "idle"),
+        ([asked], "", "working"),
         ([], "{not json\n", "working"),
-        ([user()], "[1, 2]\n", "working"),
+        ([asked], "[1, 2]\n", "working"),
     ):
-        if lines == [user()]:
-            lines = [{k: v for k, v in user().items() if k != "created_at"}]
         fresh = aged(write(tmp_path / "t.jsonl", *lines, tail=tail), 60)
         assert state(fresh) == (word, None), (lines, tail)
         old = aged(tmp_path / "t.jsonl", 31 * 60)

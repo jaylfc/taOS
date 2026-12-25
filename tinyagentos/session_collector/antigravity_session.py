@@ -158,6 +158,7 @@ def _time(value: object) -> float | None:
         stamp = datetime.fromisoformat(value) if isinstance(value, str) and len(value) <= 40 else None
         if stamp is None or stamp.tzinfo is None:
             return None
-        return stamp.timestamp()
+        when = stamp.timestamp()
+        return when if when >= 0 else None  # the controller refuses a time before 1970, and the list with it
     except (ValueError, OverflowError, OSError):
         return None

@@ -62,6 +62,8 @@ class Instance:
         """Give agy rows their state from the transcript while tuiui says unknown.
         True: a row changed."""
         changed = False
+        if self._listing:  # what is known now belongs to the list that is still coming
+            return False
         rows = self.rows
         for app, row in list(rows.items()):
             if row["tool"] != antigravity_session.TOOL or row["run"] != self._run:
@@ -76,7 +78,8 @@ class Instance:
                     state = ("unknown", None)
             if (row["state"], row["state_since"]) != state:
                 with self._one_at_a_time:
-                    if rows.get(app) is row:  # not ended or told anew while the file was read
+                    # not ended or told anew, and no other list begun, while the file was read
+                    if not self._listing and self.rows is rows and rows.get(app) is row:
                         rows[app] = {**row, "state": state[0], "state_since": state[1]}
                         changed = True
         return changed
