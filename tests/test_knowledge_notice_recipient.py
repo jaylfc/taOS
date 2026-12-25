@@ -5,7 +5,6 @@ subscriptions whose agent owner matches that recipient receive the notice.
 """
 from __future__ import annotations
 
-import asyncio
 import pytest
 
 from unittest.mock import AsyncMock
@@ -15,7 +14,6 @@ from types import SimpleNamespace
 from tinyagentos.agent_registry_store import AgentRegistryStore
 from tinyagentos.knowledge_ingest import IngestPipeline
 from tinyagentos.knowledge_store import KnowledgeStore
-from tinyagentos.notification_recipient import existing_person_or_admin, owner_for_agent
 from tinyagentos.notifications import NotificationStore
 
 

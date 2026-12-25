@@ -547,22 +547,14 @@ class IngestPipeline:
     # ------------------------------------------------------------------
 
     async def _notify(self, item_id: str, title: str, categories: list[str]) -> None:
+        """Tell the person the item belongs to, once per subscribed agent of theirs."""
         item = await self._store.get_item(item_id)
-        recipient = existing_person_or_admin((item or {}).get("user_id"), self._auth)
-        subs = await self._store.subscribers_for_categories(categories)
-        m = [s for s in subs if await owner_for_agent(s["agent_name"], config=self._config, registry=self._registry, auth=self._auth) == recipient]
-        if m:
-            for s in m:
-                await self._notifications.emit_event(
-                    "knowledge.item.ready",
-                    title=f"New knowledge item for {s['agent_name']}: {title}",
-                    message=f"Item {item_id} matches subscribed category '{s['category']}'. auto_ingest={s['auto_ingest']}",
-                    user_id=recipient,
-                )
-        else:
-            await self._notifications.emit_event(
-                "knowledge.item.ready",
-                title=f"New knowledge item: {title}",
-                message=f"Item {item_id} is ready. Categories: {', '.join(categories) or 'none'}",
-                user_id=recipient,
-            )
+        person = existing_person_or_admin((item or {}).get("user_id"), self._auth)
+        notices = [
+            (f"New knowledge item for {sub['agent_name']}: {title}",
+             f"Item {item_id} matches subscribed category '{sub['category']}'. auto_ingest={sub['auto_ingest']}")
+            for sub in await self._store.subscribers_for_categories(categories)
+            if person == await owner_for_agent(sub["agent_name"], config=self._config, registry=self._registry, auth=self._auth)
+        ] or [(f"New knowledge item: {title}", f"Item {item_id} is ready. Categories: {', '.join(categories) or 'none'}")]
+        for heading, message in notices:
+            await self._notifications.emit_event("knowledge.item.ready", title=heading, message=message, user_id=person)
