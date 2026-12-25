@@ -45,6 +45,7 @@ class ReviewStepIn(BaseModel):
     step: str
     model: str | None = None
     result: str | None = None
+    review: str | None = None
 
     @field_validator("step")
     @classmethod
@@ -69,6 +70,15 @@ class ReviewStepIn(BaseModel):
             return None
         if v not in RESULTS:
             raise ValueError(f"must be one of {', '.join(sorted(RESULTS))}")
+        return v
+
+    @field_validator("review")
+    @classmethod
+    def _review(cls, v: str | None) -> str | None:
+        if v is None:
+            return None
+        if not v or len(v) > 64 or not re.fullmatch(r"[A-Za-z0-9._-]+", v):
+            raise ValueError("must be 1-64 characters: letters, digits and ._-")
         return v
 
 
@@ -96,11 +106,11 @@ async def report_review(body: ReviewStepIn, request: Request):
 
     feed = request.app.state.activity_feed
     if body.step == "asked":
-        feed.record(REQUEST, canonical_id, REVIEWER)
+        feed.record(REQUEST, canonical_id, REVIEWER, about=body.review or "")
     elif body.step == "model_asked":
-        feed.record(REQUEST, canonical_id, PREFIX + body.model, by=REVIEWER)
+        feed.record(REQUEST, canonical_id, PREFIX + body.model, by=REVIEWER, about=body.review or "")
     elif body.step == "model_answered":
-        feed.record(ANSWER, canonical_id, PREFIX + body.model, by=REVIEWER)
+        feed.record(ANSWER, canonical_id, PREFIX + body.model, by=REVIEWER, about=body.review or "")
     else:
-        feed.record(ANSWER, canonical_id, REVIEWER, detail=body.result or "")
+        feed.record(ANSWER, canonical_id, REVIEWER, detail=body.result or "", about=body.review or "")
     return None
