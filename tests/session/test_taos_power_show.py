@@ -82,11 +82,10 @@ def test_password_at_once_has_no_open_picture(rig):
 
 
 @pytest.mark.parametrize("mode", ["", "ignore-term"])
-@pytest.mark.parametrize("locked", [False, True])
-def test_input_ends_the_picture_within_half_a_second(rig, mode, locked):
-    r = rig(require_password=2 if locked else 30)
+def test_input_ends_the_locked_picture_within_half_a_second(rig, mode):
+    r = rig(require_password=2)
     r.mode(mode)
-    r.locked_show() if locked else r.show()
+    r.locked_show()
     time.sleep(0.6)
     assert r.alive()
     started = time.monotonic()

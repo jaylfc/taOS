@@ -3,7 +3,7 @@
 """taos-power and the screensaver on a nested real KWin with the taOS lock screen. The picture program is the
 probe of package 1, installed where taos-saver-host goes.
 
-    test_show_kwin.py <taos-saver-proof> [show] [greeter] [kill] [fullscreen]     (as the throwaway account 'tester', see README.md)
+    test_show_kwin.py <taos-saver-proof> [show] [greeter] [kill] [fullscreen] [moving] [key] [click] [awake]     (as the throwaway account 'tester', see README.md)
 
 One "minute" is one second: the picture starts after 10 s without input, the lock comes 8 s later, and a quiet
 locked screen gets the picture back after 1 s.
@@ -190,14 +190,76 @@ def fullscreen(rig, password):
     print("ok    full-screen window: no open picture, locked at the same time, picture over the lock screen")
 
 
+def moving(rig, password):
+    """The pointer moving keeps the open picture, for longer than the password time; the lock follows the last move."""
+    d = rig.d
+    rig.open_show()
+    pid = set(rig.pictures())
+    end, x = time.monotonic() + 14, 100                              # the lock was promised 8 s after the start
+    while time.monotonic() < end:
+        x = 100 + (x - 99) % 300
+        d.input.move(x, 200, WIDTH, HEIGHT)
+        time.sleep(0.05)
+    stopped = time.monotonic()
+    assert not d.locked() and set(rig.pictures()) == pid and d.grab().dot, "it did not stay while the pointer moved"
+    print("ok    14 s of pointer movement: the same open picture is up, not locked")
+    until(d.locked, "the lock", 20)
+    took = time.monotonic() - stopped
+    assert 6.5 < took < 10, "locked %.1f s after the last move" % took
+    print("ok    locked %.1f s after the last move (password time 8 s)" % took)
+
+
+def by_hand(rig, password, what):
+    d = rig.d
+    rig.open_show()
+    time.sleep(2)
+    pressed = time.monotonic()
+    d.input.key(CODES["a"]) if what == "key" else d.input.click()
+    until(lambda: not rig.pictures() and d.grab().desktop, "the desktop", 3)
+    took = time.monotonic() - pressed
+    assert took < 0.8 and not d.locked(), "%.2f s" % took
+    time.sleep(7)                                                    # past the old lock time, before the next start
+    assert not d.locked() and not rig.pictures(), "locked or shown again too early"
+    until(lambda: rig.view() == "--open", "the picture again", 8)
+    again = time.monotonic() - pressed
+    assert 9 < again < 13, "%.1f s" % again
+    print("ok    a %s: desktop after %.2f s, not locked; the picture again %.1f s later" % (what, took, again))
+
+
+def awake(rig, password):
+    """A keep-awake taken while the open picture is up: the picture goes, and the lock keeps its time (KWin must
+    not report the inhibitor as input)."""
+    d = rig.d
+    kept = os.path.join(d.env["XDG_RUNTIME_DIR"], "taos-power", "lock-due.json")
+    rig.open_show()
+    time.sleep(2)
+    with open(kept) as f:
+        before = f.read()
+    d.spawn([d.binary, "--inhibit", "--allow", "never"], "awake.log")
+    until(lambda: not rig.pictures(), "the picture ended by the keep-awake", 5)
+    with open(kept) as f:
+        assert not d.locked() and f.read() == before, "the kept lock changed"
+    until(d.locked, "the lock at its time", 15)
+    print("ok    a keep-awake during the show: picture ended, lock time unchanged, locked")
+
+
+def key(rig, password):
+    by_hand(rig, password, "key")
+
+
+def click(rig, password):
+    by_hand(rig, password, "click")
+
+
 def main():
     password = os.environ.get("TAOS_TEST_PASSWORD")
     if not password or getpass.getuser() != "tester":
         sys.exit("run as the throwaway account 'tester' with TAOS_TEST_PASSWORD set (see README.md)")
-    for name in sys.argv[2:] or ["show", "greeter", "kill", "fullscreen"]:
+    for name in sys.argv[2:] or ["show", "greeter", "kill", "fullscreen", "moving", "key", "click", "awake"]:
         rig = Rig(os.path.realpath(sys.argv[1]))
         try:
-            {"show": show, "greeter": greeter, "kill": kill, "fullscreen": fullscreen}[name](rig, password)
+            {"show": show, "greeter": greeter, "kill": kill, "fullscreen": fullscreen,
+             "moving": moving, "key": key, "click": click, "awake": awake}[name](rig, password)
         except BaseException:
             for log in ["power%d.log" % n for n in range(1, rig.daemons + 1)]:
                 print("----", log, "\n" + rig.d.read(log)[-1500:])

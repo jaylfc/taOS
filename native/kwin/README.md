@@ -122,8 +122,8 @@ nothing in the repo started; `taos-kwin-session` now only stops that old unit at
 - **Lock time**: the earlier of `saver_start` and `display_off` (leaving out one that is off), plus
   `require_password`. So the PC still locks when the display is set never to turn off. A sleep from this service's
   own timer locks first unless `require_password` is never. The picture program is not part of the tree
-  yet (see **The picture** below), so so far `saver_start` only moves the lock and the two defaults, and Settings has
-  no row for it (`taos-power set saver_start 10`, `never` to undo).
+  yet (see **The picture** below), so so far `saver_start` only moves the lock and the two defaults. It is set in
+  Settings, Lock and screen, or with `taos-power set saver_start 10` (`never` to undo).
   - The screensaver defaults (password after 5 minutes, display never off) stand in only for keys that are not in the file and are never written, so
     turning it off brings the earlier plan back. A key in the file counts as the person's choice.
   - A `saver_start` that cannot be understood counts as 10 minutes with the password at once, so it still locks.
@@ -135,7 +135,8 @@ nothing in the repo started; `taos-kwin-session` now only stops that old unit at
     `status` and Settings say why: not connected to the compositor, or a sign-out and sign-in is needed.
 - **The lock time holds** once the `saver_start` time has passed. The service keeps that moment and the lock time on
   `CLOCK_BOOTTIME` (sleep counts) in `$XDG_RUNTIME_DIR/taos-power/lock-due.json` (mode 0600) and locks by its own
-  timer. Only input clears it, and only before it is due (KWin reports the same for a program of this user that calls
+  timer. While the open picture is up, input does not clear it but moves it (see **The picture**). Otherwise only
+  input clears it, and only before it is due (KWin reports the same for a program of this user that calls
   `org.freedesktop.ScreenSaver.SimulateUserActivity`, so such a program can clear it too). An inhibit, mains or battery, a reconnect to KWin, or a
   restart of the service never moves it later; a time already past locks at once; a file that is broken, not a private
   file of this user, or unreadable means the lock is due (a file from an earlier boot is ignored). A changed setting
@@ -159,19 +160,40 @@ nothing in the repo started; `taos-kwin-session` now only stops that old unit at
     which is how the greeter's windows look) by calling `org.taos.Power.LockScreenShown`; a later such window (new
     monitor, restarted lock screen program) makes the picture again. KWin's "locked" comes about half a second
     before the drawing, and a picture started then ends up underneath.
-  - Any input ends it: SIGTERM, `kill -9` after 0.4 s. Locked and quiet for one minute: it returns. An inhibit ends
-    it, and so does a Wayland idle inhibitor (a short probe timer stops firing). It ends before this service turns
-    the display off or suspends (where the same stage also locks, it stays until the lock is seen, so that the
-    desktop does not show: the stage waits 1 s between lock and the next command, KWin says locked after about
-    0.7 s, and nothing enforces that order), and when the service ends; it dies with the service (`PR_SET_PDEATHSIG`). A process
-    that does not die on `kill -9` is logged and not waited for.
-  - It must print a line in every second in which it drew, the first within 3 s of starting; 3 s of silence and it
-    is killed. Ended by itself while open with a password set: lock at once. While locked: started again at most 3
-    times in 10 minutes, then left alone until the next unlock.
-  - It gets `--open` or `--locked` and the session's display and folder variables, nothing else. KWin grants the
-    lock screen permission to the program's path, so **the program itself must not ask for it when `--open`**.
-  - So that keys keep reaching the password field, its surface takes no keyboard focus (layer-shell keyboard
-    interactivity `none`) and has an empty input region. This is what the package 1 probe does.
+  - **Locked:** any input ends it (SIGTERM, `kill -9` after 0.4 s). Locked and quiet for one minute: it returns.
+  - **Open:** input does not end it. The program decides: a pointer move shows its close button, and a key, a click,
+    a touch or that button makes it exit with code 0. While it stays up after input, the lock is moved to the
+    password time (lock time minus `saver_start`) after the **last** input, saved in the same file. A lock that is
+    due or asked for is not taken back, and with password never nothing is kept.
+  - Exit code 0 is believed only if input was seen at most 2 s before it, or is seen within 1 s after: then no lock,
+    and the next picture comes `saver_start` after the last input. Any other end (another code, a signal, 3 s of
+    silence, code 0 without input) asks for the lock at once.
+  - How input that goes on is told from a keep-awake: each second a 1 ms timer is armed, which goes idle in the first
+    gap and is resumed by the next input. Input within 1.5 s: the picture stays. Otherwise, if the 300 ms probe
+    timer did not fire either, a Wayland idle inhibitor is held and the picture ends; the kept lock stays.
+  - Either view: an inhibit over D-Bus ends it, and so does a keep-awake. It ends before this service turns the
+    display off or suspends (where the same stage also locks, it stays until the lock is seen, so that the desktop
+    does not show: the stage waits 1 s between lock and the next command, KWin says locked after about 0.7 s, and
+    nothing enforces that order), when the lock is seen, and when the service ends; it dies with the service
+    (`PR_SET_PDEATHSIG`). A process that does not die on `kill -9` is logged and not waited for.
+
+  **What a picture program must do** (`<prefix>/bin/taos-saver-host`):
+
+  | | `--open` | `--locked` |
+  |---|---|---|
+  | lock screen permission | never asks for it | asks for it |
+  | keyboard, pointer, touch | takes them (exclusive keyboard, full input region) | takes none (keyboard interactivity `none`, empty input region), so keys reach the password field |
+  | pointer motion | stays, shows its close button | n/a |
+  | key, click, touch, close button | exits with code 0 | n/a |
+  | SIGTERM | exits | exits |
+
+  Both views write a line to stdout in every second in which they drew, the first within 3 s of starting; 3 s of
+  silence and the program is killed. Exit codes: `0` in the open view only, and only for what the person did; any
+  other end is a failure. A failed open picture locks at once (unless the password is never). A failed locked one is
+  started again at most 3 times in 10 minutes, then left alone until the next unlock.
+  It gets `--open` or `--locked` and the session's display and folder variables, nothing else. KWin grants the
+  lock screen permission to the program's path, so **the program itself must not ask for it when `--open`**. The
+  package 1 probe stands in for it in the nested test (`--open`, `--locked`).
 - **What KWin 6.3.6 does with idle timers** (measured, `tests/saver-lock/idle_facts.py`): a timer counts from the
   moment it is armed, not from the last input; only `ext-idle-notify` version 1 is offered, so no timer ignores
   inhibitors; input while an inhibitor is held is not reported, and the end of an inhibitor reports nothing;

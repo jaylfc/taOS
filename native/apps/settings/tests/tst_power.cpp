@@ -133,7 +133,7 @@ private slots:
             writeText(d.path() + "/taos-power/state.json",
                       QByteArray(tmpl).replace("%1", QByteArray::number(QCoreApplication::applicationPid())).replace("%2", start));
         };
-        const QByteArray good = "{\"pid\":%1,\"start\":%2,\"rules\":2,\"engine\":\"running\"}";
+        const QByteArray good = "{\"pid\":%1,\"start\":%2,\"rules\":3,\"engine\":\"running\"}";
         writeState(good);
 
         // saver 10 + password 5 + display never gives 15

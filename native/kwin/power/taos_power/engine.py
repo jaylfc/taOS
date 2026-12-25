@@ -39,7 +39,7 @@ class Engine:
         # Compare times and actions, so that the armed timers always match the whole plan.
         want = [] if self.paused else self._timers()
         if self.keeper:
-            self.keeper.tighten(self.plan.lock_ms)
+            self.keeper.tighten(self.plan.lock_ms, self.plan.saver_ms)
         if force or want != self.armed:
             self.wake()
             self.idle.arm([at for at, _ in want])
@@ -70,17 +70,18 @@ class Engine:
             self.dimmed = False
 
     def on_event(self, timeout_ms, event):
-        """timeout_ms 0 is the watch timer, -1 the probe. KWin sends `resumed` for input, and for a program that
-        claims activity."""
+        """timeout_ms 0 is the watch timer, -1 the probe, -2 the pulse. KWin sends `resumed` for input, and for a
+        program that claims activity."""
         if event == "resumed":
-            if self.keeper:
+            # With the open picture up, input does not take the kept lock back: the show moves it.
+            if not (self.show and self.show.input()) and self.keeper:
                 self.keeper.input()
-            if self.show:
-                self.show.input()
             self.sync_watch()
         if timeout_ms <= 0:
-            if event == "idled" and self.show:
-                self.show.quiet() if timeout_ms == 0 else self.show.probe_fired()
+            if event == "idled" and self.show and timeout_ms == 0:
+                self.show.quiet(WATCH_MS / 1000.0)
+            elif event == "idled" and self.show and timeout_ms == -1:
+                self.show.probe_fired()
             return
         if self.paused:
             return

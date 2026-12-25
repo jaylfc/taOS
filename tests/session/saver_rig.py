@@ -1,10 +1,12 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 """The real taos-power installed under a temporary prefix, with a stub picture program at its fixed place, a
 stub taos-window and taos-display-attached, the fake compositor and fake KWin. One "minute" is one second."""
+import json
 import os
 import pathlib
 import shutil
 import subprocess
+import time
 
 from fake_wl_idle import wait_for
 from test_taos_power import ROOT
@@ -51,6 +53,28 @@ class Show(Rig):
 
     def mode(self, how):
         (self.env.root / "mode").write_text(how)
+
+    def act(self, what):
+        """What the person did to the picture: "exit N"."""
+        (self.env.root / "act").write_text(what)
+
+    def move(self, seconds):
+        """The pointer moves for this long; returns when it last moved."""
+        end = time.monotonic() + seconds
+        while True:
+            self.comp.input()
+            last = time.monotonic()
+            if last >= end:
+                return last
+            time.sleep(0.05)
+
+    def due(self):
+        """(seconds from last input to the lock, the last input) as kept, or None."""
+        try:
+            kept = json.loads(self.kept().read_text())
+        except (OSError, ValueError):
+            return None
+        return kept["due"] - kept["last"], kept["last"]
 
     def log(self):
         """The calls that matter here, in order."""

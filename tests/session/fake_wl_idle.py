@@ -36,6 +36,7 @@ class FakeCompositor:
         self.auto_below = 0      # timers shorter than this (ms) fire `idled` by themselves, as KWin would
         self.inhibited = False   # a Wayland idle inhibitor: nothing new fires and input is not reported
         self.idled = set()       # notification ids that have fired and not resumed
+        self.last_input = 0.0
         self.srv = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
         if os.path.exists(path):
             os.unlink(path)
@@ -61,6 +62,7 @@ class FakeCompositor:
         with self.lock:
             if self.inhibited:
                 return
+            self.last_input = time.monotonic()
             done, self.idled = self.idled, set()
             for nid in done & set(self.armed):
                 self.conn.sendall(_msg(nid, 1))
@@ -72,12 +74,17 @@ class FakeCompositor:
 
         def fire():
             with self.lock:
-                if nid in self.armed and not self.inhibited and nid not in self.idled:
-                    self.idled.add(nid)
-                    try:
-                        self.conn.sendall(_msg(nid, 0))
-                    except OSError:
-                        pass
+                if nid not in self.armed or self.inhibited or nid in self.idled:
+                    return
+                left = self.last_input + ms / 1000.0 - time.monotonic()
+                if left > 0:                    # input since: the count started again
+                    threading.Timer(left, fire).start()
+                    return
+                self.idled.add(nid)
+                try:
+                    self.conn.sendall(_msg(nid, 0))
+                except OSError:
+                    pass
 
         threading.Timer(ms / 1000.0, fire).start()
 

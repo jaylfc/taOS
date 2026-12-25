@@ -39,6 +39,9 @@ class NullIdle:
     def probe(self, ms):
         pass
 
+    def pulse(self):
+        pass
+
 
 class Service:
     def __init__(self, GLib, Gio, dbus, bus):

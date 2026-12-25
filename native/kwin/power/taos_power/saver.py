@@ -2,7 +2,8 @@
 """The picture program, `taos-saver-host`: where it is, and one running copy of it.
 
 `--open` while the PC is not locked, `--locked` above the lock screen. A running copy is never switched from one to
-the other: it is ended and a new one started. It says on stdout that it drew, at least once a second; three
+the other: it is ended and a new one started. The open one takes its own input and leaves with code 0 when the
+person is done with it; the locked one takes none. It says on stdout that it drew, at least once a second; three
 seconds without a line and it is killed. It dies with this service (PR_SET_PDEATHSIG). It gets the session's
 display and folders in its environment and nothing else.
 """
@@ -34,9 +35,9 @@ def program():
 
 
 class Picture:
-    def __init__(self, glib, on_failed):
+    def __init__(self, glib, on_ended):
         self.glib = glib
-        self.on_failed = on_failed          # callable(view): it ended without being asked to
+        self.on_ended = on_ended            # callable(view, exit code or None): it ended without being asked to
         self.process = self.view = self.watch = None
         self.heard = 0.0
         self.dying = []                     # killed and not yet gone
@@ -78,7 +79,11 @@ class Picture:
         if data:
             return True
         self.watch = None                   # it closed its output: it has ended, or it can say nothing more
-        self._failed("ended by itself")
+        try:
+            code = self.process.wait(REAP_SECONDS * 2)     # its output closes a moment before it has exited
+        except subprocess.TimeoutExpired:
+            code = None
+        self._ended("closed its output", code)
         return False
 
     def _reap(self):
@@ -89,20 +94,21 @@ class Picture:
         self._reap()
         if not self.process:
             return
-        if self.process.poll() is not None:
-            self._failed("ended by itself")
+        code = self.process.poll()
+        if code is not None:
+            self._ended("ended by itself", code)
         elif time.monotonic() - self.heard > ALIVE_SECONDS:
-            self._failed("drew nothing for %d seconds" % ALIVE_SECONDS)
+            self._ended("drew nothing for %d seconds" % ALIVE_SECONDS, None)
 
-    def _failed(self, why):
+    def _ended(self, why, code):
         view = self.view
-        log("the picture program (--%s) %s" % (view, why))
+        log("the picture program (--%s) %s (exit code %s)" % (view, why, code))
         if view == OPEN:
-            self.on_failed(view)            # the lock is asked for first; the window stays up until then
+            self.on_ended(view, code)       # a lock is asked for first; the window stays up until then
             self._end(gently=False)
         else:
             self._end(gently=False)         # gone before another is started
-            self.on_failed(view)
+            self.on_ended(view, code)
 
     def end(self):
         """Ask it to leave; kill it if it has not after END_SECONDS. It is gone when this returns."""

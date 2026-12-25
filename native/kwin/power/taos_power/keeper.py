@@ -4,7 +4,8 @@
 KWin's idle timers count from the moment they are armed, so anything that arms them again (an inhibit that ends,
 mains or battery, a restart) would push the lock back. This keeps the moment and the lock time on CLOCK_BOOTTIME,
 which also counts sleep, in a private file in the runtime folder. Only real input clears it, and only before
-the lock is due. When in doubt it locks: a file that is broken, not ours or unreadable means the lock is due.
+the lock is due. While the open screensaver picture is up, input moves it instead: the lock then follows the last
+input by the password time alone, the screensaver start having passed already. When in doubt it locks: a file that is broken, not ours or unreadable means the lock is due.
 A file from an earlier boot does not count.
 """
 import json
@@ -35,7 +36,7 @@ def path():
 
 
 def _read():
-    """(last input, due) as kept, None for no lock kept, or ValueError for anything that cannot be trusted."""
+    """(last input, due, moved) as kept, None for no lock kept, or ValueError for anything that cannot be trusted."""
     try:
         fd = os.open(path(), os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC)
     except FileNotFoundError:
@@ -52,14 +53,14 @@ def _read():
             if not isinstance(obj["boot_id"], str) or not boot_id():
                 raise ValueError("no boot id")
             return None
-        last, due = float(obj["last"]), float(obj["due"])
+        last, due, moved = float(obj["last"]), float(obj["due"]), bool(obj.get("moved"))
     except (OSError, KeyError, TypeError, OverflowError, RecursionError) as e:
         raise ValueError(e)
     finally:
         os.close(fd)
     if not (math.isfinite(last) and math.isfinite(due)):
         raise ValueError("not a time")
-    return last, due
+    return last, due, moved
 
 
 def _write(obj):
@@ -96,6 +97,7 @@ class Keeper:
         self.clock = clock
         self.on_change = on_change
         self.due = self.last = None     # due is None: no lock is kept
+        self.after_show = False         # True: `due` counts from input under the open picture, without the start time
         self.asked = 0                  # how often the lock has been asked for and not yet seen
         self.asked_at = 0.0
 
@@ -105,7 +107,10 @@ class Keeper:
 
     def _save(self):
         try:
-            _write({"boot_id": boot_id(), "last": self.last, "due": self.due})
+            kept = {"boot_id": boot_id(), "last": self.last, "due": self.due}
+            if self.after_show:
+                kept["moved"] = True
+            _write(kept)
             return True
         except OSError as e:
             state.log("the lock time could not be saved (%s); locking now" % e)
@@ -113,6 +118,7 @@ class Keeper:
 
     def _clear(self):
         self.due = self.last = None
+        self.after_show = False
         self.asked = 0
         _remove()
         self._changed()
@@ -132,7 +138,7 @@ class Keeper:
             if kept is None:
                 _remove()
             else:
-                self.last, self.due = kept
+                self.last, self.due, self.after_show = kept
         self._changed()
 
     def passed(self, saver_ms, lock_ms):
@@ -141,15 +147,16 @@ class Keeper:
             return
         self.last = self.clock() - saver_ms / 1000.0
         self.due = self.last + lock_ms / 1000.0
+        self.after_show = False
         if not self._save():
             self.ask()
         self._changed()
 
-    def tighten(self, lock_ms):
+    def tighten(self, lock_ms, saver_ms=None):
         """The plan changed. It may move a kept lock earlier at once, never later."""
         if self.due is None or lock_ms is None or self.asked:
             return
-        due = self.last + lock_ms / 1000.0
+        due = self.last + (lock_ms - ((saver_ms or 0) if self.after_show else 0)) / 1000.0
         if due < self.due:
             self.due = due
             self._save()
@@ -164,6 +171,24 @@ class Keeper:
             self.ask()
         else:
             self._clear()
+
+    def moved(self, delay, ago=0.0):
+        """Real input, `ago` seconds old, with the open picture up: the lock now follows it by `delay` seconds
+        (None: the plan has no lock, so it is input like any other). One that is due or asked for stays."""
+        if delay is None:
+            self.input()
+            return
+        if self.due is None or self.asked:
+            return
+        now = self.clock()
+        if now >= self.due:
+            self.ask()
+            return
+        self.last = now - ago
+        self.due, self.after_show = self.last + delay, True
+        if not self._save():
+            self.ask()
+        self._changed()
 
     def requested(self):
         """Somebody else is asking for the lock right now: see that it happens."""

@@ -4,8 +4,9 @@
 //
 //   probe [--desktop] [--opaque] [--layer overlay|top] [--allow after-role|before-role|after-map|never]
 //         [--input empty|full] [--keyboard none|exclusive] [--inhibit] [--open|--locked]
-// --open and --locked stand in for taos-saver-host: opaque, a "drew" line for each second in which it drew,
-// and only --locked asks to be shown above the lock screen.
+// --open and --locked stand in for taos-saver-host: opaque, a "drew" line for each second in which it drew.
+// --open takes the keyboard and pointer and exits 0 on a key, click or touch (not on motion); only --locked asks
+// to be shown above the lock screen, and takes no input.
 // --inhibit holds a Wayland idle inhibitor for its window, as a video player does.
 #define _GNU_SOURCE
 #include <stdint.h>
@@ -40,7 +41,12 @@ static struct buffer { struct wl_buffer *wl; uint32_t *px; int busy; } buffers[2
 static void kb_keymap(void *d, struct wl_keyboard *k, uint32_t f, int32_t fd, uint32_t size) { close(fd); }
 static void kb_enter(void *d, struct wl_keyboard *k, uint32_t s, struct wl_surface *sf, struct wl_array *a) { LOG("INPUT keyboard enter"); }
 static void kb_leave(void *d, struct wl_keyboard *k, uint32_t s, struct wl_surface *sf) {}
-static void kb_key(void *d, struct wl_keyboard *k, uint32_t s, uint32_t t, uint32_t key, uint32_t state) { LOG("INPUT keyboard key %u %u", key, state); }
+static int leaves_on_input;   // --open: a key, a click or a touch ends it with code 0; motion does not
+static void dismissed(const char *by) { if (leaves_on_input) { LOG("dismissed by %s", by); exit(0); } }
+static void kb_key(void *d, struct wl_keyboard *k, uint32_t s, uint32_t t, uint32_t key, uint32_t state) {
+    LOG("INPUT keyboard key %u %u", key, state);
+    if (state) dismissed("a key");
+}
 static void kb_mods(void *d, struct wl_keyboard *k, uint32_t s, uint32_t a, uint32_t b, uint32_t c, uint32_t g) {}
 static void kb_repeat(void *d, struct wl_keyboard *k, int32_t r, int32_t dl) {}
 static const struct wl_keyboard_listener kb_listener = {kb_keymap, kb_enter, kb_leave, kb_key, kb_mods, kb_repeat};
@@ -48,11 +54,17 @@ static const struct wl_keyboard_listener kb_listener = {kb_keymap, kb_enter, kb_
 static void pt_enter(void *d, struct wl_pointer *p, uint32_t s, struct wl_surface *sf, wl_fixed_t x, wl_fixed_t y) { LOG("INPUT pointer enter"); }
 static void pt_leave(void *d, struct wl_pointer *p, uint32_t s, struct wl_surface *sf) {}
 static void pt_motion(void *d, struct wl_pointer *p, uint32_t t, wl_fixed_t x, wl_fixed_t y) { LOG("INPUT pointer motion"); }
-static void pt_button(void *d, struct wl_pointer *p, uint32_t s, uint32_t t, uint32_t b, uint32_t st) { LOG("INPUT pointer button %u %u", b, st); }
+static void pt_button(void *d, struct wl_pointer *p, uint32_t s, uint32_t t, uint32_t b, uint32_t st) {
+    LOG("INPUT pointer button %u %u", b, st);
+    if (st) dismissed("a click");
+}
 static void pt_axis(void *d, struct wl_pointer *p, uint32_t t, uint32_t a, wl_fixed_t v) { LOG("INPUT pointer axis"); }
 static const struct wl_pointer_listener pt_listener = {pt_enter, pt_leave, pt_motion, pt_button, pt_axis};
 
-static void tc_down(void *d, struct wl_touch *t, uint32_t s, uint32_t tm, struct wl_surface *sf, int32_t id, wl_fixed_t x, wl_fixed_t y) { LOG("INPUT touch down"); }
+static void tc_down(void *d, struct wl_touch *t, uint32_t s, uint32_t tm, struct wl_surface *sf, int32_t id, wl_fixed_t x, wl_fixed_t y) {
+    LOG("INPUT touch down");
+    dismissed("a touch");
+}
 static void tc_up(void *d, struct wl_touch *t, uint32_t s, uint32_t tm, int32_t id) {}
 static void tc_motion(void *d, struct wl_touch *t, uint32_t tm, int32_t id, wl_fixed_t x, wl_fixed_t y) {}
 static void tc_frame(void *d, struct wl_touch *t) {}
@@ -166,7 +178,7 @@ int main(int argc, char **argv) {
         else if (!strcmp(a, "--opaque")) opaque = 1;
         else if (!strcmp(a, "--inhibit")) inhibit = 1;
         else if (!strcmp(a, "--window")) window = desktop = 1;
-        else if (!strcmp(a, "--open")) heartbeat = opaque = 1, allow = "never";
+        else if (!strcmp(a, "--open")) heartbeat = opaque = leaves_on_input = full_input = exclusive_keyboard = 1, allow = "never";
         else if (!strcmp(a, "--locked")) heartbeat = opaque = 1;
         else if (!strcmp(a, "--layer")) layer = strcmp(v, "top") ? ZWLR_LAYER_SHELL_V1_LAYER_OVERLAY : ZWLR_LAYER_SHELL_V1_LAYER_TOP, i++;
         else if (!strcmp(a, "--allow")) allow = v, i++;

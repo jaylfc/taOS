@@ -27,7 +27,7 @@ def test_an_open_picture_that_fails_locks_at_once(rig, mode):
     started = time.monotonic()
     r.show()
     wait_for(lambda: r.kwin.said("Lock") >= 1, timeout=9, what="the lock")
-    assert not r.alive()
+    wait_for(lambda: not r.alive(), timeout=2, what="the failed picture gone")   # killed after the lock is asked
     if mode != "die":
         assert time.monotonic() - started > 2.5
 

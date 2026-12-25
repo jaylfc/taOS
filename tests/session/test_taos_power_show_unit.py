@@ -37,7 +37,7 @@ class Stuck:
 
 
 def picture(view, calls):
-    p = saver.Picture(None, lambda v: calls.append("failed " + v))
+    p = saver.Picture(None, lambda v, code=None: calls.append("failed " + v))
     p.process, p.view = Stuck(calls), view
     return p
 

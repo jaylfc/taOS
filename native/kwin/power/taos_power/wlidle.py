@@ -52,6 +52,7 @@ class IdleClient:
         self.notifications = {}      # object id -> timeout ms
         self.watching = None         # object id of the watch timer, which arm() leaves alone
         self.probing = None          # object id of the probe timer
+        self.pulsing = None          # object id of the pulse timer
         try:
             self.sock.settimeout(5)
             self.sock.connect(path or socket_path())
@@ -156,6 +157,17 @@ class IdleClient:
         except OSError as e:
             raise IdleError("lost the compositor: %s" % e)
 
+    def pulse(self):
+        """A new timer of 1 ms, reported as timeout -2, to hear of input that goes on: it goes idle in the first gap
+        and the next input resumes it. Dropped at that first resume, so a moving pointer is not a stream of events."""
+        try:
+            if self.pulsing is not None:
+                self.sock.sendall(_message(self.pulsing, 0))
+            self.pulsing, self.next_id = self.next_id, self.next_id + 1
+            self.sock.sendall(_message(NOTIFIER, 1, struct.pack("<III", self.pulsing, 1, SEAT)))
+        except OSError as e:
+            raise IdleError("lost the compositor: %s" % e)
+
     def events(self):
         """Read what the compositor sent: [(timeout_ms, 'idled' | 'resumed')]."""
         out = []
@@ -163,7 +175,10 @@ class IdleClient:
             if obj == DISPLAY and op == 0:
                 oid, code, n = struct.unpack("<III", body[:12])
                 raise IdleError("compositor error %d: %s" % (code, body[12:12 + n - 1].decode(errors="replace")))
-            if (obj in self.notifications or obj in (self.watching, self.probing)) and op in (0, 1):
-                ms = -1 if obj == self.probing else self.notifications.get(obj, 0)
+            if (obj in self.notifications or obj in (self.watching, self.probing, self.pulsing)) and op in (0, 1):
+                ms = -1 if obj == self.probing else -2 if obj == self.pulsing else self.notifications.get(obj, 0)
                 out.append((ms, "idled" if op == 0 else "resumed"))
+                if ms == -2 and op == 1:
+                    self.sock.sendall(_message(self.pulsing, 0))
+                    self.pulsing = None
         return out

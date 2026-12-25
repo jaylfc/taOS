@@ -1,8 +1,11 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 """When the picture is up, and in which view.
 
-Not locked: from the screensaver start (--open). Locked: once the lock screen is drawn, and again after a quiet
-minute (--locked). Any input ends it. The lock never waits for any of this.
+Not locked: from the screensaver start (--open). That picture takes its own input: it stays while the pointer
+moves (the kept lock moves with the last input) and leaves with code 0 on a key, a click or a touch. Code 0 is
+believed, and the kept lock taken back, only if input was seen just before or just after; any other end locks.
+Locked: once the lock screen is drawn, and again after a quiet minute (--locked). Any input ends that one. The lock
+never waits for any of this.
 
 Before each start, and every second while it is up, a new short idle timer is armed: KWin lets it fire only when
 there is no input and no Wayland idle inhibitor, which it would otherwise hide from this service.
@@ -14,6 +17,9 @@ from . import actions, saver, windows
 from .state import log
 
 PROBE_MS = 300          # longer than the watch timer, so that input is already being seen when it fires
+MOVING_SECONDS = 1.5    # input seen this recently: a person is there (the pulse renews it every second)
+BELIEF_SECONDS = 2      # an exit code 0 counts with input seen at most this long before it
+AFTER_EXIT_MS = 1000    # ... or this long after it
 RESTARTS = 3
 RESTART_WINDOW_MINUTES = 10
 
@@ -21,10 +27,12 @@ RESTART_WINDOW_MINUTES = 10
 class Show:
     def __init__(self, glib, engine, keeper, scale=60):
         self.glib, self.engine, self.keeper, self.scale = glib, engine, keeper, scale
-        self.picture = saver.Picture(glib, self._failed)
+        self.picture = saver.Picture(glib, self._ended)
         self.locked = self.drawn = False
         self.away = False               # the screensaver start has passed and no input since
-        self.quiet_since = None         # when input was last seen to stop
+        self.quiet_since = None         # when input was last seen to stop (None: it has not since)
+        self.seen = None                # when input was last seen
+        self.verdict = None             # the open picture left with code 0 and no input yet: the timer that decides
         self.pending = False            # a start waits for its probe timer
         self.probing = False            # a probe timer has not fired yet
         self.failures = []
@@ -38,11 +46,33 @@ class Show:
         self._want()
 
     def input(self):
-        self.away, self.quiet_since = False, None
-        self.end()
+        """True: the open picture is up, so the kept lock is moved here and must not be taken back."""
+        self.seen, self.quiet_since = time.monotonic(), None
+        if self.verdict is not None:
+            self._left_by_hand()
+        elif self.picture.view == saver.OPEN:
+            self.keeper.moved(self._after_input())
+        else:
+            self.away = False
+            self.end()
+            return False
+        return True
 
-    def quiet(self):
+    def quiet(self, ago):
+        """No input for `ago` seconds."""
+        if self.quiet_since is None and self.picture.view == saver.OPEN and self._input_within(MOVING_SECONDS):
+            self.keeper.moved(self._after_input(), ago)
         self.quiet_since = time.monotonic()
+
+    def _input_within(self, seconds):
+        return self.seen is not None and time.monotonic() - self.seen <= seconds
+
+    def _after_input(self):
+        """How long after the last input the lock comes, the screensaver start having passed."""
+        plan = self.engine.plan
+        if plan.lock_ms is None or plan.saver_ms is None:
+            return None
+        return max(0, plan.lock_ms - plan.saver_ms) / 1000.0
 
     def lock_state(self, locked):
         if locked == self.locked:
@@ -78,7 +108,8 @@ class Show:
 
     # -- deciding
     def wants_watch(self):
-        return self.engine.settings["saver_start"] > 0 and (self.locked or self.away or bool(self.picture.view))
+        return self.engine.settings["saver_start"] > 0 and (
+            self.locked or self.away or bool(self.picture.view) or self.verdict is not None)
 
     def _long_quiet(self):
         return self.quiet_since is not None and time.monotonic() - self.quiet_since >= self.scale
@@ -135,10 +166,33 @@ class Show:
 
         threading.Thread(target=check, daemon=True).start()
 
-    def _failed(self, view):
+    def _left_by_hand(self):
+        """The person dismissed the open picture: as any input, it takes the kept lock back."""
+        if self.verdict is not None:
+            self.glib.source_remove(self.verdict)
+            self.verdict = None
+        self.away, self.quiet_since = False, None
+        self.keeper.input()
+        self.engine.sync_watch()
+
+    def _lock_for_open(self):
+        if self.engine.settings["require_password"] >= 0:
+            self.keeper.ask()           # nobody ended it, so nobody is known to be there
+
+    def _no_input(self):
+        self.verdict = None
+        if not self.locked:
+            self._lock_for_open()
+        return False
+
+    def _ended(self, view, code=None):
         if view == saver.OPEN:
-            if self.engine.settings["require_password"] >= 0:
-                self.keeper.ask()           # nobody ended it, so nobody is known to be there
+            if code != 0:
+                self._lock_for_open()
+            elif self._input_within(BELIEF_SECONDS):
+                self._left_by_hand()
+            else:
+                self.verdict = self.glib.timeout_add(AFTER_EXIT_MS, self._no_input)
         else:
             self.failures = self._failures() + [time.monotonic()]
             if len(self.failures) > RESTARTS:
@@ -157,7 +211,12 @@ class Show:
             if self.picture.view:
                 self.picture.check()
             if self.picture.view:
-                if self.probing:
+                if self.picture.view == saver.OPEN:
+                    self.engine.idle.pulse()
+                if self.probing and self.picture.view == saver.OPEN and (
+                        self._input_within(MOVING_SECONDS) or self._covers_a_pending_lock()):
+                    self._probe()           # somebody is moving the pointer (or the desktop must stay covered)
+                elif self.probing:
                     log("input, or a program keeps the screen awake: the picture ends")
                     self.away = False
                     self.end()
