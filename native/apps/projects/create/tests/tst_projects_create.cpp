@@ -155,7 +155,8 @@ private Q_SLOTS:
         QTest::keyClick(w, Qt::Key_Return);
         QVERIFY(waitFor([&] { return !isOpen(w) && engineOf(w)->property("selectedProjectId").toString() == u"prj-new1"_s; }));
         QVERIFY(!engineOf(w)->property("myWork").toBool());
-        QVERIFY(steady(w, {u"phoneNewCard"_s}));
+        QVERIFY(steady(w, {u"overviewName"_s}));     // the new project opens on its Overview
+        QVERIFY(waitFor([&] { return textOf(w, u"overviewName"_s) == u"Boat"_s; }));
     }
 
     void the_short_name_follows_the_name_until_edited()
