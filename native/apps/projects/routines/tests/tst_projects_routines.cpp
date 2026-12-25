@@ -45,12 +45,6 @@ QQuickItem *shown(QQuickWindow *w, const QString &name)
 {
     return findItem(w->contentItem(), [&](QQuickItem *i) { return i->objectName() == name && i->isVisible() && i->width() > 0; });
 }
-// The create/edit form is a popup: its items live in the window's overlay, not under contentItem().
-QQuickItem *shownAny(QQuickWindow *w, const QString &name)
-{
-    QQuickItem *i = w->findChild<QQuickItem *>(name, Qt::FindChildrenRecursively);
-    return i && i->isVisible() && i->width() > 0 ? i : nullptr;
-}
 QQuickItem *withText(QQuickWindow *w, const QString &text)
 {
     return findItem(w->contentItem(), [&](QQuickItem *i) {
@@ -1007,9 +1001,11 @@ private Q_SLOTS:
     {
         QQuickWindow *w = openRoutines(1280, 820);
         QVERIFY2(w, "the Routines tab did not open");
-        QVERIFY(waitFor([&] { return shown(w, u"newRoutineButton"_s) != nullptr; }));
-        clickItem(w, shown(w, u"newRoutineButton"_s));
-        QVERIFY(waitFor([&] { return findItem(w->contentItem(), [&](QQuickItem *i) { return i->objectName() == u"formTitle"_s && i->isVisible(); }) != nullptr; }));
+        auto openForm = [&]() {
+            QVERIFY(waitFor([&] { return shown(w, u"newRoutineButton"_s) != nullptr; }));
+            clickItem(w, shown(w, u"newRoutineButton"_s));
+            QVERIFY(waitFor([&] { return findItem(w->contentItem(), [&](QQuickItem *i) { return i->objectName() == u"formTitle"_s && i->isVisible(); }) != nullptr; }));
+        };
         auto field = [&](const QString &name) {
             return findItem(w->contentItem(), [&](QQuickItem *i) { return i->objectName() == name && i->isVisible(); });
         };
@@ -1022,6 +1018,7 @@ private Q_SLOTS:
             {"presetEveryWeekAtTime", "0 9 * * 1", "Every Monday at 09:00 (UTC)"},
         };
         for (const Preset &p : presets) {
+            openForm();
             QQuickItem *btn = field(QLatin1String(p.name));
             QVERIFY2(btn, qPrintable(QString::fromLatin1("preset button %1 not found").arg(QString::fromLatin1(p.name))));
             clickItem(w, btn);
@@ -1035,16 +1032,14 @@ private Q_SLOTS:
                     return fw->property("text").toString().contains(QLatin1String(p.words));
                 return false;
             }));
+            const int before = posts(u"/api/projects/prj-taos/routines"_s);
+            QQuickItem *action = field(u"formAction"_s);
+            QVERIFY(action);
+            clickItem(w, action);
+            QVERIFY2(waitFor([&] { return posts(u"/api/projects/prj-taos/routines"_s) > before; }),
+                     qPrintable(QString::fromLatin1("preset %1 did not POST its pattern").arg(QString::fromLatin1(p.name))));
+            QCOMPARE(createBody().value(u"cron_expr"_s).toString(), QLatin1String(p.pattern));
         }
-
-        // submitting sends the chosen pattern
-        QCOMPARE(field(u"cronExprField"_s)->property("text").toString(), u"0 9 * * 1"_s);
-        QQuickItem *action = field(u"formAction"_s);
-        QVERIFY(action);
-        clickItem(w, action);
-        QVERIFY(waitFor([&] { return sent(u"POST"_s, u"/api/projects/prj-taos/routines"_s); }));
-        QCOMPARE(createBody().value(u"cron_expr"_s).toString(), u"0 9 * * 1"_s);
-        QTest::keyClick(w, Qt::Key_Escape);
     }
 
     void a_bad_pattern_keeps_the_form()
@@ -1095,15 +1090,16 @@ private Q_SLOTS:
         QVERIFY2(w, "the Routines tab did not open");
         QQuickItem *row1 = nullptr;
         QVERIFY2(waitFor([&] { row1 = rowOf(w, u"rtn-1a2b3c"_s); return row1 != nullptr; }), diag(w).constData());
-
-        // Open the edit form
-        QVERIFY(waitFor([&] { return shown(w, u"editRoutine-rtn-1a2b3c"_s) != nullptr; }));
-        clickItem(w, shown(w, u"editRoutine-rtn-1a2b3c"_s));
-        QVERIFY(waitFor([&] { return findItem(w->contentItem(), [&](QQuickItem *i) { return i->objectName() == u"formTitle"_s && i->isVisible(); }) != nullptr; }));
+        auto openEdit = [&]() {
+            QVERIFY(waitFor([&] { return shown(w, u"editRoutine-rtn-1a2b3c"_s) != nullptr; }));
+            clickItem(w, shown(w, u"editRoutine-rtn-1a2b3c"_s));
+            QVERIFY(waitFor([&] { return findItem(w->contentItem(), [&](QQuickItem *i) { return i->objectName() == u"formTitle"_s && i->isVisible(); }) != nullptr; }));
+        };
         auto field = [&](const QString &name) {
             return findItem(w->contentItem(), [&](QQuickItem *i) { return i->objectName() == name && i->isVisible(); });
         };
 
+        openEdit();
         // The trigger kind is locked in edit
         QVERIFY2(field(u"formTriggerKind"_s)->property("enabled").toBool() == false,
                  "the trigger kind can be changed in edit");
@@ -1122,6 +1118,90 @@ private Q_SLOTS:
         QVERIFY(!body.contains(u"body_template"_s));
         QVERIFY(!body.contains(u"assignee_id"_s));
         QVERIFY(!body.contains(u"cron_expr"_s));
+        QTest::keyClick(w, Qt::Key_Escape);
+
+        openEdit();
+        field(u"formWho"_s)->setProperty("currentIndex", 0);
+        QTest::qWait(200);
+        field(u"formInstructions"_s)->setProperty("text", QString());
+        QTest::qWait(200);
+        const QString newerTitle = u"Daily build (revised)"_s;
+        field(u"formTitle"_s)->setProperty("text", newerTitle);
+        QTest::qWait(200);
+        QCOMPARE(field(u"formTitle"_s)->property("text").toString(), newerTitle);
+
+        clickItem(w, field(u"formAction"_s));
+        QVERIFY(waitFor([&] { return sent(u"PATCH"_s, u"/api/projects/prj-taos/routines/rtn-1a2b3c"_s); }));
+        const QJsonObject body2 = patchBody(u"/api/projects/prj-taos/routines/rtn-1a2b3c"_s);
+        QCOMPARE(body2.value(u"title"_s).toString(), newerTitle);
+        QVERIFY(!body2.contains(u"body_template"_s));
+        QVERIFY(!body2.contains(u"assignee_id"_s));
+        QVERIFY(!body2.contains(u"cron_expr"_s));
+        QTest::keyClick(w, Qt::Key_Escape);
+    }
+
+    void edit_refused_cron_shows_beside_field()
+    {
+        QQuickWindow *w = openRoutines(1280, 820);
+        QVERIFY2(w, "the Routines tab did not open");
+        QQuickItem *row1 = nullptr;
+        QVERIFY2(waitFor([&] { row1 = rowOf(w, u"rtn-1a2b3c"_s); return row1 != nullptr; }), diag(w).constData());
+        QVERIFY(waitFor([&] { return shown(w, u"editRoutine-rtn-1a2b3c"_s) != nullptr; }));
+        clickItem(w, shown(w, u"editRoutine-rtn-1a2b3c"_s));
+        QVERIFY(waitFor([&] { return findItem(w->contentItem(), [&](QQuickItem *i) { return i->objectName() == u"formTitle"_s && i->isVisible(); }) != nullptr; }));
+        auto field = [&](const QString &name) {
+            return findItem(w->contentItem(), [&](QQuickItem *i) { return i->objectName() == name && i->isVisible(); });
+        };
+        QObject *eng = engineOf(w);
+
+        field(u"cronExprField"_s)->setProperty("text", QString(u"0 60 * * *"_s));
+        QTest::qWait(200);
+        clickItem(w, field(u"formAction"_s));
+        QVERIFY(waitFor([&] { return sent(u"PATCH"_s, u"/api/projects/prj-taos/routines/rtn-1a2b3c"_s); }));
+        QVERIFY2(waitFor([&] { return !eng->property("actionError").toString().isEmpty(); }), "the refused update sets no action error");
+        QVERIFY2(field(u"cronError"_s) != nullptr && field(u"cronError"_s)->isVisible(), "the refusal is not shown beside the cron field");
+        QVERIFY2(field(u"formAction"_s)->isEnabled(), "the update button is stuck after a refused edit");
+        QCOMPARE(field(u"cronExprField"_s)->property("text").toString(), QString(u"0 60 * * *"_s));
+
+        field(u"cronExprField"_s)->setProperty("text", QString(u"0 9 * * 1"_s));
+        QTest::qWait(200);
+        QVERIFY2(waitFor([&] { return eng->property("actionError").toString().isEmpty(); }), "the action error does not clear");
+        clickItem(w, field(u"formAction"_s));
+        QVERIFY(waitFor([&] { return sent(u"PATCH"_s, u"/api/projects/prj-taos/routines/rtn-1a2b3c"_s); }));
+        const QJsonObject body = patchBody(u"/api/projects/prj-taos/routines/rtn-1a2b3c"_s);
+        QCOMPARE(body.value(u"cron_expr"_s).toString(), QString(u"0 9 * * 1"_s));
+        QTest::keyClick(w, Qt::Key_Escape);
+    }
+
+    void edit_only_empty_change_stays_live()
+    {
+        QQuickWindow *w = openRoutines(1280, 820);
+        QVERIFY2(w, "the Routines tab did not open");
+        QQuickItem *row1 = nullptr;
+        QVERIFY2(waitFor([&] { row1 = rowOf(w, u"rtn-1a2b3c"_s); return row1 != nullptr; }), diag(w).constData());
+        QVERIFY(waitFor([&] { return shown(w, u"editRoutine-rtn-1a2b3c"_s) != nullptr; }));
+        clickItem(w, shown(w, u"editRoutine-rtn-1a2b3c"_s));
+        QVERIFY(waitFor([&] { return findItem(w->contentItem(), [&](QQuickItem *i) { return i->objectName() == u"formTitle"_s && i->isVisible(); }) != nullptr; }));
+        auto field = [&](const QString &name) {
+            return findItem(w->contentItem(), [&](QQuickItem *i) { return i->objectName() == name && i->isVisible(); });
+        };
+        QObject *eng = engineOf(w);
+        auto patchCount = [&](const QString &path) {
+            int n = 0;
+            for (const QJsonValue &v : routineReqs())
+                if (v.toObject().value(u"method"_s).toString() == u"PATCH"_s &&
+                    v.toObject().value(u"path"_s).toString() == path)
+                ++n;
+            return n;
+        };
+
+        const int before = patchCount(u"/api/projects/prj-taos/routines/rtn-1a2b3c"_s);
+        field(u"formWho"_s)->setProperty("currentIndex", 0);
+        QTest::qWait(200);
+        clickItem(w, field(u"formAction"_s));
+        QVERIFY2(waitFor([&] { return field(u"formAction"_s)->isEnabled(); }, 2000), "the update button is stuck after an empty change");
+        QCOMPARE(patchCount(u"/api/projects/prj-taos/routines/rtn-1a2b3c"_s), before);
+        QVERIFY(eng->property("actionError").toString().isEmpty());
         QTest::keyClick(w, Qt::Key_Escape);
     }
 

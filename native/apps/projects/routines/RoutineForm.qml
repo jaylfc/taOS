@@ -30,23 +30,16 @@ C.Popup {
         border.color: Look.hairline
     }
     onOpened: {
-        formTitle.text = isEditing ? routine.title : "";
-        formInstructions.text = isEditing ? routine.bodyTemplate : "";
         formWho.currentIndex = whoIndex();
         triggerKind.currentIndex = triggerIndex();
         cronExprField.text = isEditing ? (routine.cronExpr || "") : "";
         scheduleWords();
         root.engine.clearCreateError();
+        if (isEditing) root.engine.clearActionError();
         if (!isEditing) formTitle.forceActiveFocus();
     }
 
     readonly property bool isEditing: root.routine !== null
-    readonly property string triggerLabel: {
-        const k = isEditing ? root.routine.triggerKind : "cron";
-        if (k === "cron") return qsTr("Schedule");
-        if (k === "webhook") return qsTr("Webhook");
-        return qsTr("API / manual");
-    }
     readonly property string assigneeId: isEditing ? (root.routine.assigneeId || "") : ""
     readonly property string cronExpr: isEditing ? (root.routine.cronExpr || "") : ""
 
@@ -81,6 +74,14 @@ C.Popup {
             if (!engine || !submitting) return;
             if (engine.createError !== "") submitting = false; // refused: stay open
         }
+        function onActionErrorChanged() {
+            if (!engine || !submitting) return;
+            if (engine.actionError !== "") submitting = false;
+        }
+        function onAssigneeNamesChanged() {
+            if (!engine || !root.isEditing || !formWho) return;
+            formWho.currentIndex = whoIndex();
+        }
         function onRoutineCreated() {
             if (!engine || !submitting) return;
             submitting = false;
@@ -112,15 +113,24 @@ C.Popup {
         if (triggerKind.currentIndex === 1) kind = "webhook";
         else if (triggerKind.currentIndex === 2) kind = "api";
         const cron = cronExprField.text;
-        root.submitting = true;
         if (root.isEditing) {
             const changes = {};
             if (title !== root.routine.title) changes["title"] = title;
             if (bodyText !== root.routine.bodyTemplate) changes["bodyTemplate"] = bodyText;
             if (who !== root.routine.assigneeId) changes["assigneeId"] = who;
             if (cron !== root.routine.cronExpr) changes["cronExpr"] = cron;
+            let haveChange = false;
+            for (const k of Object.keys(changes)) {
+                if (changes[k] !== "") { haveChange = true; break; }
+            }
+            if (!haveChange) {
+                root.engine.clearActionError();
+                return;
+            }
+            root.submitting = true;
             root.engine.updateRoutine(root.routine.id, changes);
         } else {
+            root.submitting = true;
             root.engine.createRoutine(title, bodyText, who, kind, cron);
         }
     }
@@ -210,7 +220,7 @@ C.Popup {
             id: scheduleBox
             objectName: "scheduleBox"
             title: qsTr("Schedule")
-            visible: triggerLabel === qsTr("Schedule")
+            visible: triggerKind.currentIndex === 0
             Layout.fillWidth: true
             ColumnLayout {
                 spacing: Look.space2
@@ -274,7 +284,7 @@ C.Popup {
                 FormField {
                     label: qsTr("Cron expression")
                     Layout.fillWidth: true
-                    error: root.engine ? root.engine.createError : ""
+                    error: root.engine ? (root.isEditing ? root.engine.actionError : root.engine.createError) : ""
                     errorName: "cronError"
                     control: TaosField {
                         id: cronExprField
@@ -285,6 +295,7 @@ C.Popup {
                         Accessible.role: Accessible.EditableText
                         onTextChanged: {
                             root.engine.clearCreateError();
+                            if (root.isEditing) root.engine.clearActionError();
                             scheduleWords();
                         }
                         Layout.fillWidth: true
