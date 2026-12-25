@@ -17,7 +17,7 @@ function(taos_apps_test name)
   taos_apps_use_common(${name})
   # the apps' own QML, at the same resource prefix the real executables use
   qt_add_resources(${name} "${name}_notifications" PREFIX "/my.taos.notifications" BASE ${APPS_DIR}/notifications
-    FILES ${APPS_DIR}/notifications/Main.qml ${APPS_DIR}/notifications/NotificationRow.qml)
+    FILES ${APPS_DIR}/notifications/Main.qml ${APPS_DIR}/notifications/NotificationRow.qml ${APPS_DIR}/notifications/FilterMenu.qml)
   qt_add_resources(${name} "${name}_decisions" PREFIX "/my.taos.decisions" BASE ${APPS_DIR}/decisions
     FILES ${APPS_DIR}/decisions/Main.qml ${APPS_DIR}/decisions/OptionRow.qml ${APPS_DIR}/decisions/DecisionCard.qml
           ${APPS_DIR}/decisions/ArchiveCard.qml ${APPS_DIR}/decisions/RequestCards.qml ${APPS_DIR}/decisions/DecisionSide.qml)

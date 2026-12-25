@@ -23,6 +23,12 @@ TaosWindow {
     readonly property bool signedIn: Taos.session.state === Session.SignedIn
     property bool closingForClear: false
     property alias feed: feed
+    readonly property bool filterMenuOpen: filterMenu.visible
+    readonly property var filterMenuContent: filterMenu.contentItem
+    readonly property int filterMenuCurrent: filterMenu.menuCurrent
+    readonly property var filterMenuTexts: filterMenu.lineTexts
+    readonly property string filterMenuFirstIds: filterMenu.firstLineIds
+    readonly property bool filterMenuEnabled: feed.unreadCount > 0
     property string toastText: ""
     property bool toastIsError: false
     connectionText: Taos.client.connectionState === Client.Reconnecting ? qsTr("Can't reach the controller. Retrying.") : ""
@@ -82,274 +88,248 @@ TaosWindow {
 
     SignInForm { anchors.fill: parent; visible: !win.signedIn; appName: qsTr("Notifications") }
 
-    ColumnLayout {
+    Item {
+        id: menuHost
         anchors.fill: parent
-        anchors.topMargin: win.connectionText.length > 0 ? 32 : 0
         visible: win.signedIn
-        spacing: 0
 
-        // ---- header ----------------------------------------------------------------
-        GlassPanel {
-            Layout.fillWidth: true
-            Layout.preferredHeight: header.implicitHeight + 24
-            strong: true
-            radius: 0
-            edgeTop: false
-            border.width: 0
-            Rectangle { anchors.bottom: parent.bottom; width: parent.width; height: 1; color: Look.hairline }
-            ColumnLayout {
-                id: header
-                objectName: "filterColumn"
-                anchors { horizontalCenter: parent.horizontalCenter; verticalCenter: parent.verticalCenter }
-                width: Math.min(parent.width - 32, Look.readWidth)
-                spacing: 10
-                RowLayout {
-                    Layout.fillWidth: true
-                    spacing: 8
-                    Glyph { name: "bell"; size: 18; color: Look.textSecondary }
-                    TaosText {
-                        text: qsTr("Notifications")
-                        font.pixelSize: Look.heading - 2
-                        font.weight: Font.DemiBold
-                        Accessible.ignored: false
-                        Accessible.role: Accessible.Heading
-                        Accessible.name: text
-                    }
-                    Rectangle {
-                        visible: feed.unreadCount > 0
-                        implicitWidth: Math.max(20, countText.implicitWidth + 12)
-                        height: 20; radius: 10
-                        color: Look.raised
-                        border.width: 1; border.color: Look.hairline
-                        Accessible.role: Accessible.StaticText
-                        Accessible.name: qsTr("%1 unread").arg(feed.unreadCount)
-                        TaosText { id: countText; anchors.centerIn: parent; text: feed.unreadCount
-                                   font.pixelSize: Look.caption; font.weight: Font.DemiBold; color: Look.text }
-                    }
-                    Item { Layout.fillWidth: true }
-                    Chip {
-                        objectName: "pausedChip"
-                        visible: feed.running && feed.loaded && !feed.live
-                        text: qsTr("paused")
-                        tone: "warning"
-                        accessibleName: qsTr("live updates paused")
-                    }
-                }
-                // filters
-                Flow {
-                    id: filters
-                    Layout.fillWidth: true
-                    spacing: 6
-                    visible: feed.totalCount > 0 || feed.levelFilter !== "" || feed.sourceFilter !== "" || feed.unreadOnly
-                    component Pill: C.AbstractButton {
-                        id: pill
-                        property string tone: "neutral"
-                        readonly property bool compactWindow: Look.phoneRoom(Window.width)
-                        readonly property real padX: compactWindow ? Math.max(0, (Look.minHit - (pillLabel.implicitWidth + 20)) / 2) : 0
-                        readonly property real padY: compactWindow ? (Look.minHit - 24) / 2 : 0
-                        topInset: padY; bottomInset: padY; leftInset: padX; rightInset: padX
-                        implicitHeight: 24 + 2 * padY
-                        implicitWidth: pillLabel.implicitWidth + 20 + 2 * padX
-                        hoverEnabled: true
-                        focusPolicy: Qt.StrongFocus
-                        Accessible.role: Accessible.CheckBox
-                        Accessible.name: text
-                        Accessible.checked: checked
-                        background: Rectangle {
-                            radius: 12
-                            color: pill.checked ? pill.tone === "neutral" ? Look.selection : Look.tint(Look.tone(pill.tone), 0.18)
-                                 : pill.hovered ? Look.hover : Look.field
-                            border.width: pill.visualFocus ? 2 : 1
-                            border.color: pill.visualFocus ? Look.focusRing
-                                        : pill.checked ? (pill.tone === "neutral" ? Look.accent : Look.tint(Look.tone(pill.tone), 0.5)) : Look.hairline
-                            Behavior on color { ColorAnimation { duration: Look.fast } }
+        ColumnLayout {
+            id: page
+            anchors.fill: parent
+            anchors.topMargin: win.connectionText.length > 0 ? 32 : 0
+            visible: win.signedIn
+            spacing: 0
+
+            // The one line above the list: the title on the left, the clear and the filter on the right.
+            // Everything inside is 680 px wide and centred, like the rows.
+            GlassPanel {
+                Layout.fillWidth: true
+                Layout.preferredHeight: header.implicitHeight + 24
+                strong: true
+                radius: 0
+                edgeTop: false
+                border.width: 0
+                Rectangle { anchors.bottom: parent.bottom; width: parent.width; height: 1; color: Look.hairline }
+                ColumnLayout {
+                    id: header
+                    objectName: "filterColumn"
+                    anchors { horizontalCenter: parent.horizontalCenter; verticalCenter: parent.verticalCenter }
+                    width: Math.min(parent.width - 32, 680)
+                    spacing: 10
+                    RowLayout {
+                        Layout.fillWidth: true
+                        spacing: 8
+                        TaosText {
+                            id: title
+                            Layout.fillWidth: true
+                            text: qsTr("Notifications")
+                            font.pixelSize: Look.isCompact(Window.width) ? Look.phoneTitle : 26
+                            font.weight: Font.Bold
+                            color: Look.text
+                            Accessible.ignored: false
+                            Accessible.role: Accessible.Heading
+                            Accessible.name: text
                         }
-                        contentItem: TaosText {
-                            id: pillLabel
-                            text: pill.text
-                            horizontalAlignment: Text.AlignHCenter
-                            verticalAlignment: Text.AlignVCenter
-                            font.pixelSize: Look.small
-                            font.weight: Font.Medium
-                            color: pill.checked ? Look.text : Look.textSecondary
+                        Rectangle {
+                            visible: feed.unreadCount > 0
+                            implicitWidth: Math.max(20, countText.implicitWidth + 12)
+                            height: 20; radius: 10
+                            color: Look.raised
+                            border.width: 1; border.color: Look.hairline
+                            Accessible.role: Accessible.StaticText
+                            Accessible.name: qsTr("%1 unread").arg(feed.unreadCount)
+                            TaosText { id: countText; anchors.centerIn: parent; text: feed.unreadCount
+                                       font.pixelSize: Look.caption; font.weight: Font.DemiBold; color: Look.text }
+                        }
+                        Chip {
+                            objectName: "pausedChip"
+                            visible: feed.running && feed.loaded && !feed.live
+                            text: qsTr("paused")
+                            tone: "warning"
+                            accessibleName: qsTr("live updates paused")
+                        }
+                        Item { Layout.fillWidth: true }
+                        RoundButton {
+                            id: filterButton
+                            objectName: "filterButton"
+                            glyph: "filter"
+                            size: Look.phoneRoom(Window.width) ? Look.minHit : 36
+                            primary: feed.levelFilter !== "" || feed.sourceFilter !== "" || feed.unreadOnly
+                            accessibleName: (feed.levelFilter !== "" || feed.sourceFilter !== "" || feed.unreadOnly)
+                                         ? qsTr("Show only some, on") : qsTr("Show only some")
+                            onClicked: filterMenu.open()
+                        }
+                        PillButton {
+                            objectName: "clearAll"
+                            text: feed.levelFilter !== "" || feed.sourceFilter !== "" || feed.unreadOnly
+                                 ? qsTr("Clear these") : qsTr("Clear all")
+                            glyph: "trash"
+                            big: true
+                            enabled: feed.clearableCount > 0
+                            onClicked: feed.clearAll()
                         }
                     }
-                    Pill { objectName: "filterAll"; text: qsTr("All"); checked: feed.levelFilter === ""
-                           onClicked: feed.levelFilter = "" }
-                    Pill { objectName: "filterInfo"; text: qsTr("Info"); tone: "info"; checked: feed.levelFilter === "info"
-                           onClicked: feed.levelFilter = feed.levelFilter === "info" ? "" : "info" }
-                    Pill { objectName: "filterSuccess"; text: qsTr("Success"); tone: "success"; checked: feed.levelFilter === "success"
-                           onClicked: feed.levelFilter = feed.levelFilter === "success" ? "" : "success" }
-                    Pill { objectName: "filterWarning"; text: qsTr("Warning"); tone: "warning"; checked: feed.levelFilter === "warning"
-                           onClicked: feed.levelFilter = feed.levelFilter === "warning" ? "" : "warning" }
-                    Pill { objectName: "filterError"; text: qsTr("Error"); tone: "error"; checked: feed.levelFilter === "error"
-                           onClicked: feed.levelFilter = feed.levelFilter === "error" ? "" : "error" }
-                    Pill { objectName: "filterUnread"; text: qsTr("Unread"); checked: feed.unreadOnly
-                           onClicked: feed.unreadOnly = !feed.unreadOnly }
-                }
-                TaosCombo {
-                    id: sourceCombo
-                    objectName: "sourceFilter"
-                    visible: filters.visible && feed.sources.length > 1
-                    Layout.fillWidth: true
-                    implicitHeight: 28
-                    accessibleName: qsTr("Filter by source")
-                    model: [qsTr("All sources")].concat(feed.sources)
-                    currentIndex: Math.max(0, model.indexOf(feed.sourceFilter))
-                    onActivated: (i) => feed.sourceFilter = i === 0 ? "" : model[i]
                 }
             }
-        }
 
-        // ---- list ------------------------------------------------------------------
-        Item {
-            Layout.fillWidth: true
-            Layout.fillHeight: true
+            // ---- list ------------------------------------------------------------------
+            Item {
+                Layout.fillWidth: true
+                Layout.fillHeight: true
 
-            // A plain column of rows (at most the pinned requests plus 100): rows change height
-            // as consent blocks load, and a virtualised list does not lay that out reliably.
-            Flickable {
-                id: list
-                objectName: "notificationList"
-                anchors.fill: parent
-                readonly property int count: rowRepeater.count
-                visible: count > 0
-                clip: true
-                contentWidth: width
-                contentHeight: stack.height + 20
-                boundsBehavior: Flickable.StopAtBounds
-                Accessible.role: Accessible.List
-                Accessible.name: qsTr("Notifications")
-                C.ScrollBar.vertical: C.ScrollBar {
-                    interactive: Look.phoneRoom(Window.width) ? false : undefined
-                    active: true
-                    policy: C.ScrollBar.AsNeeded
-                    contentItem: Rectangle {
-                        implicitWidth: 6; radius: 3; color: Look.scrollbar
-                        opacity: parent.active ? 1 : 0
-                        Behavior on opacity { NumberAnimation { duration: Look.base } }
-                    }
-                }
-                function ensureVisible(item) {
-                    const top = item.y + stack.y, bottom = top + item.height
-                    if (top < contentY) contentY = Math.max(0, top - 8)
-                    else if (bottom > contentY + height) contentY = Math.min(contentHeight - height, bottom - height + 8)
-                }
-                Column {
-                    id: stack
-                    objectName: "notificationStack"
-                    y: 10
-                    x: (list.width - width) / 2
-                    width: Math.min(Math.max(list.width - 24, 0), 680)
-                    spacing: 8
-                    move: Transition { NumberAnimation { properties: "y"; duration: Look.base; easing.type: Easing.OutCubic } }
-                    function regroup() {
-                        let last = ""
-                        for (let i = 0; i < rowRepeater.count; i++) {
-                            const it = rowRepeater.itemAt(i)
-                            if (!it) continue
-                            it.heading = it.group !== last ? it.group : ""
-                            last = it.group
+                // A plain column of rows (at most the pinned requests plus 100): rows change height
+                // as consent blocks load, and a virtualised list does not lay that out reliably.
+                Flickable {
+                    id: list
+                    objectName: "notificationList"
+                    anchors.fill: parent
+                    readonly property int count: rowRepeater.count
+                    visible: count > 0
+                    clip: true
+                    contentWidth: width
+                    contentHeight: stack.height + 20
+                    boundsBehavior: Flickable.StopAtBounds
+                    Accessible.role: Accessible.List
+                    Accessible.name: qsTr("Notifications")
+                    C.ScrollBar.vertical: C.ScrollBar {
+                        interactive: Look.phoneRoom(Window.width) ? false : undefined
+                        active: true
+                        policy: C.ScrollBar.AsNeeded
+                        contentItem: Rectangle {
+                            implicitWidth: 6; radius: 3; color: Look.scrollbar
+                            opacity: parent.active ? 1 : 0
+                            Behavior on opacity { NumberAnimation { duration: Look.base } }
                         }
                     }
-                    Repeater {
-                        id: rowRepeater
-                        model: feed.model
-                        onItemAdded: Qt.callLater(stack.regroup)
-                        onItemRemoved: Qt.callLater(stack.regroup)
-                        delegate: NotificationRow {
-                            store: feed
-                            onIndexChanged: Qt.callLater(stack.regroup)
-                            onGroupChanged: Qt.callLater(stack.regroup)
-                            onFocusNeighbour: (delta) => {
-                                const it = rowRepeater.itemAt(index + delta)
-                                if (!it) return
-                                list.ensureVisible(it)
-                                it.focusHeader()
+                    function ensureVisible(item) {
+                        const top = item.y + stack.y, bottom = top + item.height
+                        if (top < contentY) contentY = Math.max(0, top - 8)
+                        else if (bottom > contentY + height) contentY = Math.min(contentHeight - height, bottom - height + 8)
+                    }
+                    Column {
+                        id: stack
+                        objectName: "notificationStack"
+                        y: 10
+                        x: (list.width - width) / 2
+                        width: Math.min(Math.max(list.width - 24, 0), 680)
+                        spacing: 8
+                        move: Transition { NumberAnimation { properties: "y"; duration: Look.base; easing.type: Easing.OutCubic } }
+                        function regroup() {
+                            let last = ""
+                            for (let i = 0; i < rowRepeater.count; i++) {
+                                const it = rowRepeater.itemAt(i)
+                                if (!it) continue
+                                it.heading = it.group !== last ? it.group : ""
+                                last = it.group
+                            }
+                        }
+                        Repeater {
+                            id: rowRepeater
+                            model: feed.model
+                            onItemAdded: Qt.callLater(stack.regroup)
+                            onItemRemoved: Qt.callLater(stack.regroup)
+                            delegate: NotificationRow {
+                                store: feed
+                                onIndexChanged: Qt.callLater(stack.regroup)
+                                onGroupChanged: Qt.callLater(stack.regroup)
+                                onFocusNeighbour: (delta) => {
+                                    const it = rowRepeater.itemAt(index + delta)
+                                    if (!it) return
+                                    list.ensureVisible(it)
+                                    it.focusHeader()
+                                }
                             }
                         }
                     }
                 }
+
+                TaosText {
+                    visible: list.count === 0 && !feed.loaded && feed.errorText === ""
+                    anchors.centerIn: parent
+                    text: qsTr("Loading...")
+                    color: Look.textTertiary
+                }
+                TaosText {
+                    objectName: "emptyState"
+                    anchors.centerIn: parent
+                    visible: list.count === 0 && feed.loaded && feed.totalCount === 0 && feed.errorText === ""
+                    text: qsTr("No new notifications")
+                    font.pixelSize: Look.body
+                    color: Look.textSecondary
+                }
+                ColumnLayout {
+                    anchors.centerIn: parent
+                    spacing: 12
+                    visible: list.count === 0 && feed.loaded && feed.totalCount > 0
+                    EmptyState { glyph: "filter"; title: qsTr("Nothing here with this filter")
+                                 detail: qsTr("No notification fits these filters.")
+                                 Layout.alignment: Qt.AlignHCenter }
+                    TaosButton { Layout.alignment: Qt.AlignHCenter; text: qsTr("Show everything")
+                                 onClicked: { feed.levelFilter = ""; feed.sourceFilter = ""; feed.unreadOnly = false } }
+                }
+                ColumnLayout {
+                    objectName: "errorState"
+                    anchors.centerIn: parent
+                    spacing: 12
+                    visible: list.count === 0 && feed.errorText !== ""
+                    EmptyState { glyph: "alert"; tone: "error"; title: qsTr("Can't load notifications")
+                                 detail: qsTr("Check that your home server is on and connected, then try again.")
+                                 Layout.alignment: Qt.AlignHCenter }
+                    TaosButton { Layout.alignment: Qt.AlignHCenter; text: qsTr("Try again"); glyph: "history"; onClicked: feed.refresh() }
+                }
+                // A failed refresh with rows on screen: keep the rows, say so.
+                Rectangle {
+                    visible: list.count > 0 && feed.errorText !== ""
+                    anchors { top: parent.top; horizontalCenter: parent.horizontalCenter; topMargin: 8 }
+                    radius: 12; height: 24; width: staleText.implicitWidth + 24
+                    color: Look.tint(Look.warning, 0.2); border.width: 1; border.color: Look.tint(Look.warning, 0.4)
+                    TaosText { id: staleText; anchors.centerIn: parent; text: qsTr("Could not refresh. Showing the last list.")
+                               font.pixelSize: Look.caption; color: Look.warning }
+                }
             }
 
-            TaosText {
-                visible: list.count === 0 && !feed.loaded && feed.errorText === ""
-                anchors.centerIn: parent
-                text: qsTr("Loading...")
-                color: Look.textTertiary
-            }
-            TaosText {
-                objectName: "emptyState"
-                anchors.centerIn: parent
-                visible: list.count === 0 && feed.loaded && feed.totalCount === 0 && feed.errorText === ""
-                text: qsTr("No new notifications")
-                font.pixelSize: Look.body
-                color: Look.textSecondary
-            }
-            ColumnLayout {
-                anchors.centerIn: parent
-                spacing: 12
-                visible: list.count === 0 && feed.loaded && feed.totalCount > 0
-                EmptyState { glyph: "filter"; title: qsTr("Nothing matches"); detail: qsTr("No notification fits these filters.")
-                             Layout.alignment: Qt.AlignHCenter }
-                TaosButton { Layout.alignment: Qt.AlignHCenter; text: qsTr("Clear filters")
-                             onClicked: { feed.levelFilter = ""; feed.sourceFilter = ""; feed.unreadOnly = false } }
-            }
-            ColumnLayout {
-                objectName: "errorState"
-                anchors.centerIn: parent
-                spacing: 12
-                visible: list.count === 0 && feed.errorText !== ""
-                EmptyState { glyph: "alert"; tone: "error"; title: qsTr("Can't load notifications")
-                             detail: qsTr("Check that your home server is on and connected, then try again.")
-                             Layout.alignment: Qt.AlignHCenter }
-                TaosButton { Layout.alignment: Qt.AlignHCenter; text: qsTr("Try again"); glyph: "history"; onClicked: feed.refresh() }
-            }
-            // A failed refresh with rows on screen: keep the rows, say so.
+            // ---- undo of a clear, above the bottom edge -------------------------------------
             Rectangle {
-                visible: list.count > 0 && feed.errorText !== ""
-                anchors { top: parent.top; horizontalCenter: parent.horizontalCenter; topMargin: 8 }
-                radius: 12; height: 24; width: staleText.implicitWidth + 24
-                color: Look.tint(Look.warning, 0.2); border.width: 1; border.color: Look.tint(Look.warning, 0.4)
-                TaosText { id: staleText; anchors.centerIn: parent; text: qsTr("Could not refresh. Showing the last list.")
-                           font.pixelSize: Look.caption; color: Look.warning }
+                id: undoBar
+                Layout.fillWidth: true
+                Layout.preferredHeight: undoText.implicitHeight + 24
+                visible: feed.clearPending > 0
+                radius: 0
+                color: Look.raised
+                border.width: 0
+                RowLayout {
+                    anchors { top: parent.top; bottom: parent.bottom; horizontalCenter: parent.horizontalCenter }
+                    width: Math.min(parent.width - 24, 680)
+                    spacing: 8
+                    TaosText {
+                        id: undoText
+                        Layout.fillWidth: true
+                        text: feed.clearPending === 1 ? qsTr("1 cleared") : qsTr("%1 cleared").arg(feed.clearPending)
+                        font.pixelSize: Look.body
+                        color: Look.text
+                    }
+                    PillButton {
+                        objectName: "undoClear"
+                        text: qsTr("Undo")
+                        glyph: "undo"
+                        onClicked: feed.undoClear()
+                    }
+                }
             }
         }
+    }
 
-        // ---- footer ----------------------------------------------------------------
-        GlassPanel {
-            Layout.fillWidth: true
-            Layout.preferredHeight: 52
-            strong: true
-            radius: 0
-            border.width: 0
-            Rectangle { anchors.top: parent.top; width: parent.width; height: 1; color: Look.hairline }
-            RowLayout {
-                objectName: "footerRow"
-                anchors { top: parent.top; bottom: parent.bottom; horizontalCenter: parent.horizontalCenter }
-                width: Math.min(parent.width - 24, Look.readWidth)
-                spacing: 8
-                TaosButton {
-                    objectName: "markAllRead"
-                    visible: feed.totalCount > 0
-                    glyph: "checks"; text: qsTr("Mark all read")
-                    enabled: feed.unreadCount > 0
-                    onClicked: feed.markAllRead()
-                }
-                TaosButton {
-                    objectName: "clearAll"
-                    visible: feed.totalCount > 0
-                    glyph: "trash"; text: qsTr("Clear all")
-                    onClicked: feed.clearAll()
-                }
-                Item { Layout.fillWidth: true }
-                TaosButton {
-                    objectName: "viewHistory"
-                    glyph: "history"; text: qsTr("View history"); variant: "primary"
-                    onClicked: feed.requestOpen("my.taos.notification-history")
-                }
-            }
-        }
+    // The filter menu, a direct child of the window, for filter options.
+    FilterMenu {
+        id: filterMenu
+        objectName: "filterMenu"
+        sources: feed.sources
+        currentSource: feed.sourceFilter
+        unreadOnly: feed.unreadOnly
+        markAllAvailable: feed.unreadCount > 0
+        onChosenSource: (ids) => feed.sourceFilter = ids
+        onChosenUnread: (on) => feed.unreadOnly = on
+        onMarkAllReadClicked: feed.markAllRead()
     }
 
     // transient message (action failures, open-app requests)

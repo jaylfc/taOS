@@ -258,3 +258,40 @@ function notificationGroup(pinned, ts, nowMs) {
     var b = localParts(now)
     return sameLocalDay(a, b) ? "today" : "earlier"
 }
+
+// The name of a notification source in plain words, used by the filter menu. Two
+// sources that share a name are one line and choose together; agent_scope_requests
+// stays "Access requests" next to auth_requests. Nothing here invents a name for a
+// source the list did not name.
+function sourceName(source) {
+    var s = typeof source === "string" ? source : ""
+    if (s === "" || s === "all")
+        return "Everything"
+    if (s === "auth_requests" || s === "agent_scope_requests")
+        return "Access requests"
+    if (s === "decisions")
+        return "Questions from agents"
+    if (s === "pair_requests")
+        return "New devices"
+    if (s === "auth_broker")
+        return "Sign-ins"
+    if (s === "system.update")
+        return "Updates"
+    if (s.indexOf("app.") === 0 || s === "os" || s.indexOf("os:") === 0)
+        return "Apps"
+    if (s === "installed" || s === "downloaded")
+        return "Apps"
+    if (s === "agent" || s.indexOf("agent:") === 0 || s.indexOf("agents.") === 0
+        || s.indexOf("agent_") === 0 || s.indexOf("agent.") === 0 || s === "taos-agent")
+        return "Agents"
+    if (s.indexOf("worker.") === 0 || s.indexOf("worker:") === 0 || s.indexOf("backend.") === 0
+        || s === "placement" || s === "cluster")
+        return "Cluster"
+    if (s === "devices" || s === "device-link")
+        return "Devices"
+    if (s === "disk_quota")
+        return "Storage"
+    if (s === "system" || s.indexOf("system.") === 0)
+        return "taOS"
+    return s.replace(/[._]/g, " ")
+}
