@@ -104,6 +104,7 @@ async def _proxy_to_bus(
     params: dict | None = None,
     body: dict | None = None,
     credential: str | None = None,
+    repair: bool = True,
 ):
     """Proxy requests to the A2A bus for unified chat.
 
@@ -115,6 +116,9 @@ async def _proxy_to_bus(
     under the same crossing rule as the a2a_bus proxy (https anywhere, http
     only on loopback; never logged; never on a redirect). The two POST calls
     (read-cursor rewind, mark-read) stay credential-less as before.
+
+    ``repair=False`` gives the answer as it came, for a caller that first has
+    to compare names in it and repairs the text afterwards.
     """
     import httpx
 
@@ -138,7 +142,8 @@ async def _proxy_to_bus(
                 raise HTTPException(status_code=405, detail="Method not supported")
 
             response.raise_for_status()
-            return clean_json(response.json())
+            data = response.json()
+            return clean_json(data) if repair else data
 
     except httpx.HTTPStatusError as exc:
         status = exc.response.status_code
@@ -173,9 +178,9 @@ async def list_channels_view(request: Request, member: str | None = None, archiv
 
     try:
         credential = await _bus_read_credential(request)
-        data = await _proxy_to_bus("GET", "/a2a/channels", params=params, credential=credential)
+        data = await _proxy_to_bus("GET", "/a2a/channels", params=params, credential=credential, repair=False)
         channels = data.get("channels", []) if isinstance(data, dict) else []
-        channels = [c for c in channels if caller_can_read_channel(request, c)]
+        channels = [clean_json(c) for c in channels if caller_can_read_channel(request, c)]
         for channel in channels:
             channel["unified_bus"] = True
         logger.debug("List channels view retrieved %d channels from bus", len(channels))

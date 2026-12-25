@@ -38,7 +38,6 @@ async def _get(path: str, params: dict | None = None) -> dict:
         resp = await client.get(f"{_bus_url()}{path}", params=params)
         resp.raise_for_status()
         data = resp.json()
-        data = clean_json(data)
         return data if isinstance(data, dict) else {}
 
 
@@ -81,7 +80,8 @@ class BusReader:
                 continue
             cursor = max(cursor, m["ts"])
             senders[m["id"]] = key(m.get("from"))
-            fresh.append(m)
+            # The thread stays as it came: a repaired name could be the name of another thread.
+            fresh.append({**clean_json(m), "thread": m.get("thread")})
         if begin or len(data.get("messages") or []) >= _LIMIT:
             self._writers.clear()  # somebody can have written unseen
         for m in fresh:
@@ -92,7 +92,9 @@ class BusReader:
         if fresh and not begin:
             for c in (await _get("/a2a/channels")).get("channels") or []:
                 if isinstance(c, dict):
-                    rooms[c.get("channel")], last[c.get("channel")] = c.get("members"), c.get("member_last_ts")
+                    room = [c.get("channel"), c.get("members"), c.get("member_last_ts")]
+                    if clean_json(room) == room:  # with a damaged name nobody can say who is in it: closed
+                        rooms[room[0]], last[room[0]] = room[1:]
         silent = {t: await self._silent(t, rooms[t], last[t], handles)
                   for t in {m["thread"] for m in fresh if isinstance(m.get("thread"), str)}
                   if isinstance(rooms.get(t), list)}

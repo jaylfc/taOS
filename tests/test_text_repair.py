@@ -3,8 +3,10 @@
 from __future__ import annotations
 
 import json
-from unittest.mock import MagicMock, patch
+import time
+from unittest.mock import AsyncMock, MagicMock, patch
 
+import httpx
 import pytest
 from starlette.requests import Request
 from test_routes_a2a_bus import _mock_bus_client
@@ -37,6 +39,10 @@ class TestCleanText:
     async def test_surrogate_range_d800_dfff(self):
         result = clean_text("x\ud800y")
         assert result == "x\ufffdy"
+
+    async def test_a_whole_character_survives_other_damage(self):
+        assert clean_text("a\udce2\udc80\udc94b\ud800") == "a\u2014b\ufffd"
+        assert clean_text("\udfff\udce2\udc80\udc94\udc7f\udce2") == "\ufffd\u2014\ufffd\ufffd"
 
 
 class TestCleanJson:
@@ -164,3 +170,54 @@ class TestRoutesWithDamagedMessages:
             resp = await inbox_mod._forward_json(request, "/a2a/link/claim", frozenset({"generation"}))
         assert resp.status_code == 409
         assert json.loads(resp.body) == {"error": "Save\ufffd", "generation": 1}
+
+
+class TestNamesAreComparedAsTheyCame:
+    """"room\\ud800" is shown as "room\\ufffd", but it is not the thread "room\\ufffd"."""
+
+    async def test_a_damaged_member_is_not_somebody_else(self):
+        from types import SimpleNamespace
+
+        import tinyagentos.routes.chat_unified_bus_view as view_mod
+
+        payload = {"channels": [
+            {"id": "theirs", "members": ["me\ud800"]},
+            {"id": "mine", "members": ["me\ufffd"], "title": "cut\udce2"},
+        ]}
+        request = SimpleNamespace(state=SimpleNamespace(user_id="me\ufffd"))
+        with (
+            patch.object(view_mod, "_bus_read_credential", AsyncMock(return_value=None)),
+            patch("httpx.AsyncClient", return_value=_mock_bus_client(payload)),
+        ):
+            answer = await view_mod.list_channels_view(request)
+        assert [(c["id"], c.get("title")) for c in answer["channels"]] == [("mine", "cut\ufffd")]
+
+    async def test_the_activity_feed_never_mixes_two_threads(self, monkeypatch):
+        import tinyagentos.activity.bus as bus_mod
+        from tinyagentos.activity.feed import ActivityFeed
+
+        messages: list[dict] = []
+        channels = [
+            {"channel": "room\ud800", "members": ["ann", "bob", "eve"], "member_last_ts": {}},
+            {"channel": "room\ufffd", "members": ["ann", "bob"], "member_last_ts": {}},
+        ]
+
+        def answer(request):
+            body = {"channels": channels} if request.url.path.endswith("channels") else {"messages": messages}
+            return httpx.Response(200, content=json.dumps(body))
+
+        real = httpx.AsyncClient
+        monkeypatch.setattr(
+            bus_mod.httpx, "AsyncClient", lambda **kw: real(transport=httpx.MockTransport(answer), **kw))
+        feed = ActivityFeed()
+        reader = bus_mod.BusReader(feed)
+        await reader.read(["ann", "bob", "eve"])
+        now = time.time()
+        messages += [
+            {"id": 1, "ts": now, "from": "eve", "thread": "room\ud800", "body": "x"},
+            {"id": 2, "ts": now, "from": "ann", "thread": "room\ufffd", "body": "cut\udce2"},
+        ]
+        reader._next = 0.0
+        await reader.read(["ann", "bob", "eve"])
+        assert [(p.agent, p.about, sorted(p.members)) for p in feed.pulses()] == [
+            ("ann", "room\ufffd", ["ann", "bob"])]
