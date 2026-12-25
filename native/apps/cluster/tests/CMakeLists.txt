@@ -21,6 +21,6 @@ function(taos_cluster_test name)
   set_tests_properties(apps_${name} PROPERTIES TIMEOUT 300)
 endfunction()
 
-foreach(t tst_cluster_logic tst_cluster_ui tst_cluster_touch)
+foreach(t tst_cluster_logic tst_cluster_ui tst_cluster_touch tst_cluster_machines)
   taos_cluster_test(${t})
 endforeach()

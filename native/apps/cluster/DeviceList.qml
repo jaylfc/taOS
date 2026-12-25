@@ -7,6 +7,8 @@ import Taos.Apps 1.0
 Item {
     id: root
     required property var devices
+    property string page: "devices"
+    signal pageChosen(string id)
 
     function labelsFor(d) {
         if (d.blocked)
@@ -23,6 +25,19 @@ Item {
         actionName: qsTr("Refresh devices")
         searchable: false
         onAction: root.devices.refresh()
+
+        Segmented {
+            objectName: "clusterPages"
+            Layout.fillWidth: true
+            Layout.bottomMargin: Look.space2
+            accessibleName: qsTr("Machines or devices")
+            currentId: root.page
+            model: [
+                {id: "machines", text: qsTr("Machines")},
+                {id: "devices", text: qsTr("Devices")}
+            ]
+            onActivated: function(id) { Qt.callLater(function() { root.pageChosen(id) }) }
+        }
 
         StatusBanner {
             objectName: "awayBanner"
@@ -127,6 +142,7 @@ Item {
                                 status: modelData.kind
                                 time: (Format.tick, root.devices.seenWords(modelData.lastSeen, Date.now()))
                                 glyph: modelData.glyph
+                                agentColor: Look.fillHue(modelData.hue || "grey")
                                 labels: root.labelsFor(modelData)
                                 selected: root.devices.selectedId === modelData.id
                                 onClicked: root.devices.select(modelData.id)
