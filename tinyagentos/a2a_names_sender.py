@@ -228,17 +228,13 @@ class NameListSender:
                 return self._finish({
                     "status": "resent", "revision": revision, "at": int(self._clock()),
                 })
+            if status2 == 400:
+                return self._refused(body2, sha)
             logger.warning("a2a-names: resend answered %s; will retry", status2)
             return self._finish({"status": "conflict"})
 
         if status == 400:
-            # Log once with the reason, show in the health report, do not re-send
-            # until the agents list changes (the hash covers agents alone).
-            reason = body.get("error") if isinstance(body, dict) else str(body)
-            reason = str(reason)[:200]
-            logger.warning("a2a-names: taOSmd refused the list (400): %s", reason)
-            self._last_refused_sha = sha
-            return self._finish({"status": "refused", "reason": reason})
+            return self._refused(body, sha)
 
         if status == 404:
             # An older taOSmd without the route: quiet, ask again once an hour.
@@ -247,6 +243,18 @@ class NameListSender:
 
         logger.warning("a2a-names: taOSmd answered %s; will retry", status)
         return self._finish({"status": "server_error", "status_code": int(status)})
+
+    def _refused(self, body, sha: str) -> dict:
+        """taOSmd refused the list (400), at the first send or at the resend.
+
+        Logged once with the reason and shown in the health report; not sent
+        again until the agents list changes (the hash covers agents alone).
+        """
+        reason = body.get("error") if isinstance(body, dict) else str(body)
+        reason = str(reason)[:200]
+        logger.warning("a2a-names: taOSmd refused the list (400): %s", reason)
+        self._last_refused_sha = sha
+        return self._finish({"status": "refused", "reason": reason})
 
     def pass_failed(self, exc: Exception) -> dict:
         """The outcome of a pass that raised before taOSmd was asked or after it answered."""

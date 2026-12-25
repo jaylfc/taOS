@@ -283,9 +283,10 @@ def filter_colliding_names(
         by_cid[cid] = {"entry": entry, "seen": seen}
 
     # A suspended agent can come back: its handle is not free as a display name.
+    # A bad handle would be left out then too, so it keeps no name from others.
     for row in registry_rows:
-        handle = (row.get("handle") or "").strip()
-        if row.get("status") == "suspended" and handle:
+        handle = row.get("handle") or ""
+        if row.get("status") == "suspended" and handle.strip() and not _name_is_bad(handle):
             claimed.setdefault(_normalise_name(handle), row.get("canonical_id") or "")
 
     # How many active agents carry each normalised display name. A name two of

@@ -165,3 +165,18 @@ async def test_a_refused_list_is_asked_again_after_another_list_was_taken(store,
     outcome = await sender.pass_once()
     assert outcome is not None and outcome["status"] == "accepted"
     assert await sender.pass_once() is None
+
+
+@pytest.mark.asyncio
+async def test_a_resend_refused_with_400_is_not_sent_again(store, keypair, caplog):  # noqa: F811
+    await _register(store, "taos-dev")
+    standin = StandIn([(409, {"held_revision": 7777}), (400, {"error": "bad name"})])
+    sender = _sender(store, keypair, standin, clock=lambda: 100)
+    outcome = await sender.pass_once()
+    assert (outcome["status"], outcome["reason"]) == ("refused", "bad name")
+    # The same agents are not offered again; a changed list is.
+    assert await sender.pass_once() is None
+    assert len(standin.received) == 2
+    assert sum("refused the list" in r.getMessage() for r in caplog.records) == 1
+    await _register(store, "another-agent")
+    assert (await sender.pass_once())["status"] == "accepted"
