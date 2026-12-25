@@ -166,6 +166,12 @@ _A2A_BUS_READ_PATHS = frozenset({
 _A2A_BUS_WRITE_PATHS = frozenset({
     "/api/a2a/bus/send",
 })
+# Inbox link routes (tsk-fxom6t): claim, heartbeat, ack, inbox stream. The
+# per-message state route (dynamic id) is matched by regex in _dispatch.
+_A2A_BUS_INBOX_PATHS = frozenset({
+    "/api/a2a/bus/link/claim", "/api/a2a/bus/link/heartbeat", "/api/a2a/bus/ack",
+    "/api/a2a/bus/inbox/stream",
+})
 # Self-only chat session routes: an agent drains its own chat events and posts
 # its own replies with its registry JWT (scope chat_session, verified by the
 # route, which derives the session slug from the token and never from the body).
@@ -237,6 +243,7 @@ _AGENT_TOKEN_PATHS = (
     _REGISTRY_FEED_PATHS
     | _A2A_BUS_READ_PATHS
     | _A2A_BUS_WRITE_PATHS
+    | _A2A_BUS_INBOX_PATHS
     | _AGENT_CHAT_SESSION_PATHS
     | _A2A_GPU_READ_PATHS
     | _A2A_GPU_WRITE_PATHS
@@ -1466,6 +1473,7 @@ class AuthMiddleware(BaseHTTPMiddleware):
                 else:
                     is_allowlisted = (
                         path in _AGENT_TOKEN_PATHS
+                        or (request.method == "POST" and re.match(r"^/api/a2a/bus/inbox/[0-9]+/state$", path))
                         or _is_agent_task_path(request.method, path)
                         or _is_agent_doc_review_path(request.method, path)
                         or _is_agent_notes_path(request.method, path)
