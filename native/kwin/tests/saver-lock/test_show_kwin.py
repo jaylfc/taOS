@@ -5,7 +5,7 @@ probe of package 1, installed where taos-saver-host goes, or with --host the rea
 
     test_show_kwin.py <taos-saver-proof> [--host <taos-saver-host>] [SCENE...]
 
-SCENE: show greeter kill fullscreen moving key click awake mouse (default: all). As the throwaway account 'tester',
+SCENE: show greeter kill fullscreen moving key click awake mouse late (default: all). As the throwaway account 'tester',
 see README.md.
 
 One "minute" is one second: the picture starts after 10 s without input, the lock comes 8 s later, and a quiet
@@ -25,7 +25,7 @@ from outer_input import CODES
 
 sys.path.insert(0, os.path.join(KWIN_DIR, "..", "scene", "tests", "saver_host"))
 
-SCENES = ["show", "greeter", "kill", "fullscreen", "moving", "key", "click", "awake", "mouse"]
+SCENES = ["show", "greeter", "kill", "fullscreen", "moving", "key", "click", "awake", "mouse", "late"]
 
 
 class Rig:
@@ -311,6 +311,38 @@ def mouse(rig, password):
     print("ok    the password unlocks, and no picture is left")
 
 
+def late(rig, password):
+    """The service starts while the PC has long been locked (an update replaced it). The lock is never let go, the
+    picture comes above the lock screen that was already there, and the password still unlocks."""
+    d = rig.d
+    d.spawn([d.binary, "--desktop"], "desktop.log")
+    until(lambda: d.grab().desktop, "the stand-in desktop on screen")
+    d.input.move(100, 100, WIDTH, HEIGHT)
+    d.lock()
+    until(lambda: d.grab().lock_screen, "the lock screen", 10)
+    time.sleep(12)                                                   # longer than the screensaver start (10 s)
+    assert d.locked() and not rig.pictures(), "a picture without the service"
+    d.watch()
+    started = time.monotonic()
+    rig.daemon()
+    until(lambda: rig.view() == "--locked" and rig.drawn() and rig.on_top(), "the picture above the old lock screen", 25)
+    took = time.monotonic() - started
+    time.sleep(3)
+    assert d.locked() and rig.view() == "--locked" and rig.on_top() and rig.drawn()
+    d.input.move(300, 300, WIDTH, HEIGHT)
+    d.input.move(600, 400, WIDTH, HEIGHT)
+    until(lambda: not rig.pictures() and d.grab().lock_screen, "the lock screen after a move", 4)
+    assert d.locked()
+    seen = d.unwatch()
+    assert seen["desktop"] == 0, "the desktop was in %d of %d frames" % (seen["desktop"], seen["frames"])
+    print("ok    service started into a lock: picture above it after %.1f s, desktop in 0 of %d frames"
+          % (took, seen["frames"]))
+    d.input.type_line(password)
+    until(lambda: d.locked() is False, "the password unlocking", 15)
+    until(lambda: d.grab().desktop and not rig.pictures(), "the desktop, no picture", 10)
+    print("ok    the password unlocks, and no picture is left")
+
+
 def key(rig, password):
     by_hand(rig, password, "key")
 
@@ -332,7 +364,7 @@ def main():
         rig = Rig(os.path.realpath(args[0]), real)
         try:
             {"show": show, "greeter": greeter, "kill": kill, "fullscreen": fullscreen,
-             "moving": moving, "key": key, "click": click, "awake": awake, "mouse": mouse}[name](rig, password)
+             "moving": moving, "key": key, "click": click, "awake": awake, "mouse": mouse, "late": late}[name](rig, password)
         except BaseException:
             for log in ["power%d.log" % n for n in range(1, rig.daemons + 1)]:
                 print("----", log, "\n" + rig.d.read(log)[-1500:])
