@@ -12,12 +12,115 @@ def queue_enabled() -> bool:
     return gpu_queue_mode() == "on"
 
 
+def _worker_token_for(spec) -> str | None:
+    # taos-worker:// endpoints are authenticated by the worker gate; the
+    # controller must not send a controller-side token.
+    url = getattr(spec, "url", None) or ""
+    ctl = getattr(spec, "ctl_url", None) or ""
+    if str(url).startswith("taos-worker://") or str(ctl).startswith("taos-worker://"):
+        return None
+    return "needs-secret"
+
+
+async def _build_adapters(app, specs):
+    from tinyagentos.gpu_broker.adapters import ComfyUIAdapter, StrataCtlAdapter
+    adapters = {}
+    for s in specs:
+        if s.kind == "strata-ctl":
+            token = None
+            if _worker_token_for(s) is not None and s.token_secret:
+                sec = await app.state.secrets.get(s.token_secret, source="gpu-broker")
+                if not sec:
+                    raise RuntimeError(f"secret {s.token_secret!r} for engine {s.name} is not set")
+                token = sec["value"]
+            adapters[s.name] = StrataCtlAdapter(s, token)
+        else:
+            tok = None
+            if s.ctl_url and _worker_token_for(s) is not None and s.ctl_token_secret:
+                sec = await app.state.secrets.get(s.ctl_token_secret, source="gpu-broker")
+                if not sec:
+                    raise RuntimeError(f"secret {s.ctl_token_secret!r} for comfy-ctl of {s.name} is not set")
+                tok = sec["value"]
+            adapters[s.name] = ComfyUIAdapter(s, ctl_token=tok)
+    return adapters
+
+
+def build_adapters_for_specs(specs: list[dict], token_lookup=None):
+    """Build adapters from raw spec dicts (for worker-service records/tests)."""
+    from tinyagentos.gpu_broker.adapters import ComfyUIAdapter, StrataCtlAdapter
+    from tinyagentos.gpu_broker.registry import EngineSpec
+    out = {}
+    for raw in specs:
+        s = EngineSpec(**raw) if not isinstance(raw, EngineSpec) else raw
+        if s.kind == "strata-ctl":
+            token = None
+            if _worker_token_for(s) is not None and s.token_secret and token_lookup:
+                sec = token_lookup(s.token_secret)
+                token = sec["value"] if isinstance(sec, dict) else sec
+            out[s.name] = StrataCtlAdapter(s, token)
+        else:
+            tok = None
+            if s.ctl_url and _worker_token_for(s) is not None and s.ctl_token_secret and token_lookup:
+                sec = token_lookup(s.ctl_token_secret)
+                tok = sec["value"] if isinstance(sec, dict) else sec
+            out[s.name] = ComfyUIAdapter(s, ctl_token=tok)
+    return out
+
+
+def reconcile_worker_service_adapters(target, records: list[dict], token_lookup=None) -> dict:
+    """Add/drop worker-service adapters to match cluster service records.
+
+    Accepts either an app (with state.gpu_broker) or a broker-like object.
+    """
+    broker = getattr(getattr(target, "state", None), "gpu_broker", None) or target
+    adapters = getattr(broker, "adapters", None)
+    if adapters is None:
+        return {"added": [], "removed": []}
+    from tinyagentos.gpu_broker.registry import EngineSpec
+    wanted: dict[str, EngineSpec] = {}
+    for rec in records:
+        if rec.get("status") != "online":
+            continue
+        kind = rec.get("kind")
+        if kind not in ("comfyui", "strata-ctl", "stable-diffusion", "openai"):
+            continue
+        url = rec.get("url")
+        spec = EngineSpec(name=rec["id"], kind=kind, url=url, ctl_url=url if rec.get("control") else None,
+                          gpu=",".join(rec.get("cards") or []) or "0", worker=rec.get("host"))
+        wanted[rec["id"]] = spec
+    added, removed = [], []
+    for name, spec in wanted.items():
+        if name in adapters:
+            continue
+        built = build_adapters_for_specs([spec], token_lookup=token_lookup)
+        adapters.update(built)
+        if hasattr(broker, "specs"):
+            broker.specs = list(getattr(broker, "specs", [])) + [spec]
+        added.append(name)
+    for name in list(adapters.keys()):
+        if name.startswith("svc-") and name not in wanted:
+            store = getattr(broker, "store", None)
+            active = []
+            if store is not None and hasattr(store, "active_jobs"):
+                try:
+                    active = store.active_jobs()
+                except Exception:
+                    active = []
+            running = any(getattr(j, "engine", None) == name for j in active)
+            if running:
+                continue
+            del adapters[name]
+            if hasattr(broker, "specs"):
+                broker.specs = [s for s in broker.specs if getattr(s, "name", None) != name]
+            removed.append(name)
+    return {"added": added, "removed": removed}
+
+
 async def get_broker(app):
     """The app's broker, built on first use from config. None when engines are not configured."""
     existing = getattr(app.state, "gpu_broker", None)
     if existing is not None:
         return existing
-    from tinyagentos.gpu_broker.adapters import ComfyUIAdapter, StrataCtlAdapter
     from tinyagentos.gpu_broker.broker import BrokerTimings, GpuBroker
     from tinyagentos.gpu_broker.card_source import cards_for
     from tinyagentos.gpu_broker.chat_post import ChatImagePoster
@@ -36,21 +139,7 @@ async def get_broker(app):
     image_engine = server.get("gpu_image_engine") or next(iter(image_engine_names(specs)), None)
     if not any(s.name == image_engine for s in specs):
         return None
-    adapters = {}
-    for s in specs:
-        if s.kind == "strata-ctl":
-            sec = await app.state.secrets.get(s.token_secret, source="gpu-broker") if s.token_secret else None
-            if not sec:
-                raise RuntimeError(f"secret {s.token_secret!r} for engine {s.name} is not set")
-            adapters[s.name] = StrataCtlAdapter(s, sec["value"])
-        else:
-            tok = None
-            if s.ctl_url:
-                sec = await app.state.secrets.get(s.ctl_token_secret, source="gpu-broker") if s.ctl_token_secret else None
-                if not sec:
-                    raise RuntimeError(f"secret {s.ctl_token_secret!r} for comfy-ctl of {s.name} is not set")
-                tok = sec["value"]
-            adapters[s.name] = ComfyUIAdapter(s, ctl_token=tok)
+    adapters = await _build_adapters(app, specs)
     # The queue store is built, initialised and closed by the app lifespan.
     store = app.state.gpu_queue_store
     placement = await get_placement_store(app)

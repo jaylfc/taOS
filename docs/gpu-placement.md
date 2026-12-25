@@ -161,3 +161,28 @@ paired cluster worker. Give each engine in `gpu_engines` the worker's name:
   worker; a link that drops fails every call in flight at once. Link state is separate from the
   30 s heartbeat offline mark. Until the worker service gate lands, a worker answers 404 for every
   service, so plain URLs remain the working setup today.
+
+## Worker-hosted services (worker link gate)
+
+- A worker can advertise engine/service manifests from a local services directory
+  (one JSON file per service, mode 0600). Each manifest declares `id` (`svc-...`),
+  kind, capabilities, cards, a loopback/UDS local address, optional ctl token file,
+  hold grace, and an allowlist by kind.
+- The worker link serves requests through a gate: only allowlisted
+  `(method, path)` pairs are forwarded, path traversal (`..`, `%2e`, `%2f`,
+  backslash) is refused, hop-by-hop/proxy/Authorization headers are stripped,
+  and ctl paths get the Bearer token injected on the worker (the token never
+  crosses the link).
+- For ctl load/unload/renew the gate requires a holder and prefixes it with the
+  controller fingerprint pinned by the link, so a foreign/empty holder is
+  refused. If the link stays down past `hold_grace_s`, the gate runs the
+  dead-man action once (comfy-ctl: unload with the last holder; strata-ctl:
+  load/default, since strata-ctl expiry reloads the default model).
+- Heartbeats carry `services: [...]` (no paths, no tokens). The controller
+  upserts them into `cluster_services` (`taos-worker://<worker>/<id>`), refuses
+  a worker overwriting another worker's `svc-` id, marks missing services
+  offline after 3 missed heartbeats, and marks all of a worker's services
+  offline when the worker goes offline. Broker adapters for worker image/ctl
+  records are reconciled live (add/remove) without restart; `taos-worker://` ctl
+  adapters send no controller-side Authorization (the gate adds it).
+- `taosctl cluster services` lists records; `taosctl cluster services-rename --id ... --label ...` renames one.
