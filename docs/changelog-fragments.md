@@ -14,6 +14,14 @@ inject one (see "At release time" below). Add it by hand if you want it and
 you know the number; a `tsk-<cardid>` filename carries the card id instead,
 which is the traceable link for fragments written by a lane.
 
+Which trees need an entry: any non-test change under `tinyagentos/` or
+`desktop/src/` (the `user-visible-changelog` gate rule), and on the native
+branch any non-test change under `native/shell/`, `native/apps/`,
+`native/kwin/session/`, `native/kwin/lock/`, or `native/update/` (the
+`native-changelog` gate rule). Both rules accept a `CHANGELOG.md` line or a
+new fragment under `changelog.d/` (the fragment is preferred because it
+cannot conflict with other PRs).
+
 Every non-blank line in the fragment must be one of:
 
 - a `### Added` / `### Fixed` / `### Changed` / `### Removed` / `### Security` section heading on its own line;

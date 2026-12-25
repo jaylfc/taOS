@@ -211,6 +211,24 @@ when_changed = ["native/Cargo.toml", "native/*/Cargo.toml"]
 require_doc = ["native/README.md"]
 hint = "the native Cargo workspace or a crate manifest changed; update native/README.md (or add a Docs-Reviewed trailer explaining why not)"
 
+# A change under the parts of the native tree that ship to a person
+# (the shell, the apps, the KWin session and lock screens, and the
+# updater) is user-visible behaviour: it needs a changelog entry *as well
+# as* the component README the native-component rule already asks for.
+[[rules]]
+name = "native-changelog"
+optional_tree = "native"
+on_modify = true
+when_changed = [
+    "native/shell/**",
+    "native/apps/**",
+    "native/kwin/session/**",
+    "native/update/**",
+    "native/kwin/lock/**",
+]
+require_doc = ["CHANGELOG.md", "changelog.d/*.md"]
+hint = "a native change ships to a person; add a changelog.d/tsk-<cardid>-<slug>.md fragment (preferred) or a CHANGELOG.md line (or add a Docs-Reviewed trailer explaining why not)"
+
 # The Python environment contract (dependency groups, extras and the
 # requires-python floor) is documented in CONTRIBUTING.md's setup section;
 # a change there that CONTRIBUTING.md does not reflect strands contributors.

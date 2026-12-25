@@ -297,7 +297,10 @@ In addition, **any non-test change under `tinyagentos/` or `desktop/src/`**
 (docs and assets under those trees included, not only code) requires a
 changelog entry: either a line in `CHANGELOG.md`
 or a new file under `changelog.d/` (preferred, avoids merge conflicts on the
-shared `[Unreleased]` anchor).
+shared `[Unreleased]` anchor). The same applies on the native branch to any
+non-test change under `native/shell/`, `native/apps/`,
+`native/kwin/session/`, `native/kwin/lock/`, or `native/update/` (the
+`native-changelog` rule in `docs/doc-gate.toml`).
 
 Agent-facing changes (agent registry, token auth, the scope-requests store,
 `tinyagentos/routes/agent_*.py`, and the MCP surface) also require a doc:
@@ -307,8 +310,9 @@ satisfies the rule.
 ### Test-file exemption
 
 Test files are never structural changes and do not trip the gate. This covers
-Python `test_*.py` modules, co-located `__tests__/` directories, and frontend
-`*.test.*` / `*.spec.*` files.
+Python `test_*.py` modules, co-located `__tests__/` directories, frontend
+`*.test.*` / `*.spec.*` files, anything under a `tests/` directory, and
+Qt-style `tst_*.cpp` files under `native/`.
 
 ### Docs-Reviewed trailer
 

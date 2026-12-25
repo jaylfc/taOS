@@ -3,6 +3,7 @@ from __future__ import annotations
 import importlib.util
 import subprocess
 import sys
+import tomllib
 from pathlib import Path
 from unittest.mock import MagicMock, patch
 
@@ -509,6 +510,50 @@ class TestConfigValidation:
         }
         with pytest.raises(ValueError, match="invariants.ignore_tokens\[0\] must be a string"):
             _validate_config(invalid_config)
+
+
+class TestNativeChangelogRule:
+    """The native-changelog rule in docs/doc-gate.toml (native branch).
+
+    A change under the shipped native trees (the shell, the apps, the KWin
+    session and lock screens, and the updater) needs a changelog entry *as
+    well as* the component README the native-component rule asks for.
+    """
+
+    def _real_config(self) -> dict:
+        with open(REPO_ROOT / "docs" / "doc-gate.toml", "rb") as f:
+            return tomllib.load(f)
+
+    def test_native_shipped_file_readme_only_fails(self):
+        """A shipped native file changed with only a README edit fails:
+        native-component is satisfied by the README but native-changelog is not."""
+        config = self._real_config()
+        changed = [
+            ("M", "native/kwin/session/taos-kwin-session"),
+            ("M", "native/kwin/README.md"),
+        ]
+        failures = evaluate_rules(changed, [], config)
+        assert len(failures) == 1
+        assert "native-changelog" in failures[0]
+
+    def test_native_shipped_file_with_fragment_passes(self):
+        """The same change with a changelog fragment passes both native rules."""
+        config = self._real_config()
+        changed = [
+            ("M", "native/kwin/session/taos-kwin-session"),
+            ("M", "native/kwin/README.md"),
+            ("A", "changelog.d/tsk-vnrlsx-phone-hangup-shell-back.md"),
+        ]
+        failures = evaluate_rules(changed, [], config)
+        assert failures == []
+
+    def test_native_test_file_alone_passes(self):
+        """A native test file alone triggers no rule: paths under a tests/
+        directory and tst_*.cpp files are never structural."""
+        config = self._real_config()
+        changed = [("M", "native/apps/projects/tests/tst_projects_touch.cpp")]
+        failures = evaluate_rules(changed, [], config)
+        assert failures == []
 
 
 # ---------------------------------------------------------------------------
