@@ -88,7 +88,7 @@ class Show:
         return e.settings["saver_start"] > 0 and not e.paused and not e.display_off and saver.program() is not None
 
     def _want(self):
-        if self.picture.view or not self._allowed():
+        if self.picture.view or not self._allowed() or (self.locked and self.gave_up):
             return
         self.pending = True
         self._probe()
@@ -97,6 +97,10 @@ class Show:
     def _probe(self):
         self.probing = True
         self.engine.idle.probe(PROBE_MS)
+
+    def _covers_a_pending_lock(self):
+        """The open picture while the lock is asked for and not yet seen: taking it away would show the desktop."""
+        return self.picture.view == saver.OPEN and self.keeper.asked and not self.engine.paused
 
     def _failures(self):
         since = time.monotonic() - RESTART_WINDOW_MINUTES * self.scale
@@ -121,6 +125,8 @@ class Show:
             self.glib.idle_add(go, held or full)
 
         def go(blocked):
+            if blocked and self.quiet_since is not None:
+                self.quiet_since = time.monotonic()         # ask again after another quiet minute, not every second
             if not blocked and serial == self.serial and self._may_start(view) and self.picture.start(view):
                 log("picture started (--%s)" % view)
                 self.engine.sync_watch()
@@ -155,7 +161,7 @@ class Show:
                     log("input, or a program keeps the screen awake: the picture ends")
                     self.away = False
                     self.end()
-                elif not self._allowed():
+                elif not self._allowed() and not self._covers_a_pending_lock():
                     self.end()
                 else:
                     self._probe()

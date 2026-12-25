@@ -52,6 +52,19 @@ def test_a_locked_picture_that_keeps_failing_is_started_again_three_times_only(r
     assert r.starts("--locked") == 4
 
 
+def test_locked_with_a_remote_display_the_check_is_once_a_quiet_minute(rig):
+    r = rig(require_password=2)
+    r.show()
+    wait_for(lambda: not r.alive(), what="the open picture ended")
+    r.attached.write_text("")
+    checks = r.env.root / "checks"
+    tool = r.env.root / "prefix" / "bin" / "taos-display-attached"
+    tool.write_text('#!/bin/sh\necho x >> "%s"\ntest -e "%s"\n' % (checks, r.attached))
+    r.kwin.tell("drawn")
+    time.sleep(6)
+    assert 1 <= len(checks.read_text().split()) <= 4 and r.starts("--locked") == 0
+
+
 def test_no_picture_program_means_no_show_and_the_same_lock_time(rig):
     r = rig(program=False, require_password=2)
     assert "no picture program installed" in r.status()
@@ -118,6 +131,8 @@ def test_a_display_off_in_the_same_stage_as_the_lock_keeps_the_picture_until_loc
     r.show()
     r.comp.fire(12000, "idled")                          # lock and display off in one stage
     wait_for(lambda: "kscreen-doctor --dpms off" in r.log(), what="display off")
+    time.sleep(2)                                        # not seen locked: the picture still covers the desktop
+    assert r.alive() and "picture term --open" not in r.log()
     assert r.log().index("loginctl lock-session") < r.log().index("kscreen-doctor --dpms off")
 
 

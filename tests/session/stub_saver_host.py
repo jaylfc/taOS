@@ -36,7 +36,11 @@ def main():
         sys.exit(1)
     for frame in range(10000):
         if mode != "silent" and not (mode == "hang" and frame > 2):
-            print("drew", flush=True)
+            try:
+                print("drew", flush=True)
+            except OSError:
+                if mode != "ignore-term":       # in this mode only kill -9 may end it, not a closed pipe
+                    raise
         time.sleep(0.4)
 
 
