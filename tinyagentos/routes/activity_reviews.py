@@ -8,9 +8,9 @@ from __future__ import annotations
 
 import re
 
-from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import JSONResponse
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, ConfigDict, field_validator
 
 from tinyagentos.activity.feed import ANSWER, REQUEST, REVIEWER
 from tinyagentos.activity.models import PREFIX

@@ -646,7 +646,6 @@ async def test_a_message_the_feed_cannot_take_does_not_bring_back_the_others(mon
     assert len(feed.pulses()) == 1
 
 
-
 @pytest.mark.asyncio
 async def test_reviewer_node_and_lines_follow_agent_visibility(rig, monkeypatch):
     async def no_sessions(state, owner):
@@ -692,49 +691,3 @@ async def test_reviewer_node_and_lines_follow_agent_visibility(rig, monkeypatch)
     assert hidden["pulses"] == []
     assert not any(n["id"] == "reviewer" for n in hidden["nodes"])
     assert not any(n["kind"] == "model" for n in hidden["nodes"])
-
-
-@pytest.mark.asyncio
-async def test_review_lines_are_scoped_to_the_asking_agent(rig, monkeypatch):
-    async def no_sessions(state, owner):
-        return []
-
-    monkeypatch.setattr(view, "sessions_with_agents", no_sessions)
-    device = await rig.device(scopes=("agents:read", "activity:read"))
-    no_model = await rig.device(scopes=("agents:read",))
-    start = await rig.news(device, None)
-    start_no = await rig.news(no_model, None)
-    feed = rig.app.state.activity_feed
-    from tinyagentos.activity.feed import ANSWER, REQUEST, REVIEWER
-    from tinyagentos.activity.models import PREFIX
-
-    feed.record(REQUEST, "ann", REVIEWER)
-    feed.record(REQUEST, "ann", PREFIX + "claude-sonnet-4-6", by=REVIEWER)
-    feed.record(ANSWER, "ann", PREFIX + "claude-sonnet-4-6", by=REVIEWER)
-    feed.record(ANSWER, "ann", REVIEWER, detail="block")
-
-    data = await rig.news(device, start)
-    assert [(p["kind"], p["from"], p["to"]) for p in data["pulses"]] == [
-        ("request", "agent:ann", "reviewer"),
-        ("request", "reviewer", "model:claude-sonnet-4-6"),
-        ("answer", "model:claude-sonnet-4-6", "reviewer"),
-        ("answer", "reviewer", "agent:ann"),
-    ]
-    reviewer = next(n for n in data["nodes"] if n["id"] == "reviewer")
-    assert reviewer["facts"] == [
-        {"label": "Last", "value": "ann"},
-        {"label": "Result", "value": "Changes needed"},
-        {"label": "Model", "value": "Sonnet"},
-    ]
-
-    data_no = await rig.news(no_model, start_no)
-    assert [(p["from"], p["to"]) for p in data_no["pulses"]] == [("agent:ann", "reviewer"), ("reviewer", "agent:ann")]
-    reviewer_no = next(n for n in data_no["nodes"] if n["id"] == "reviewer")
-    assert not any(f["label"] == "Model" for f in reviewer_no["facts"])
-
-    db = rig.app.state.agent_registry._db
-    await db.execute("UPDATE agent_registry SET activity_shown = 0 WHERE canonical_id = ?", (rig.ann,))
-    await db.commit()
-    hidden = await rig.news(device, start)
-    assert hidden["pulses"] == []
-    assert not any(n["id"] == "reviewer" for n in hidden["nodes"])

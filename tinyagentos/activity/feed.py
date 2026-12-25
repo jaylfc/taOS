@@ -23,7 +23,6 @@ SAVE = "save"  # agent gives a service something to keep
 
 A2A = "a2a"
 MEMORY = "memory"
-
 REVIEWER = "reviewer"
 
 

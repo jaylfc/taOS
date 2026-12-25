@@ -24,6 +24,7 @@ _ABOUT_CAP = 48
 _SAVED_AFTER = 1.0  # seconds: the spark to the memory leaves when the message is at the bus
 _MODEL_STAYS = 3600.0  # a model that nobody asked for longer has no place
 _MODELS = 6
+_RESULTS = {"pass": "Passed", "block": "Changes needed", "none": "No result"}  # of a review
 MOST = 10  # pulses in one answer: the newest, a picture cannot show more
 
 OWNER = "owner"
@@ -184,28 +185,23 @@ def _models(seen: list[tuple[Pulse, dict]]) -> list[dict]:
 
 
 def _reviewer(pairs: list[tuple[Pulse, dict]], rights: frozenset[str]) -> list[dict]:
+    """The Reviewer, with the facts of the newest review only: one that has begun has no result yet."""
     since = time.time() - _MODEL_STAYS
-    seen = [(pulse, line) for pulse, line in pairs if pulse.at >= since
-            and (pulse.service == REVIEWER or pulse.by == REVIEWER)]
-    if not seen:
+    seen = [(pulse, line) for pulse, line in pairs if pulse.at >= since and REVIEWER in (pulse.service, pulse.by)]
+    talks = [(pulse, line) for pulse, line in seen if pulse.service == REVIEWER]  # with the agents, not with a model
+    if not talks:
         return []
-    facts = []
-    agent_lines = [(pulse, line) for pulse, line in seen if pulse.service == REVIEWER]
-    if not agent_lines:
-        return []
-    last = agent_lines[-1][1]
-    who = last["from"] if last["to"] == REVIEWER else last["to"]
-    facts.append({"label": "Last", "value": who.removeprefix("agent:")})
-    done = [pulse for pulse, _ in agent_lines if pulse.kind == ANSWER]
-    if done:
-        result = {"pass": "Passed", "block": "Changes needed", "none": "No result"}.get(done[-1].detail, "")
-        if result:
-            facts.append({"label": "Result", "value": result})
-    if ACTIVITY_READ in rights:
-        model = [pulse.service.removeprefix(PREFIX) for pulse, _ in seen if pulse.by == REVIEWER and pulse.service.startswith(PREFIX)]
-        if model:
-            facts.append({"label": "Model", "value": short_names([model[-1]])[model[-1]]})
-    return [{"id": REVIEWER, "kind": REVIEWER, "name": "Reviewer", "facts": facts, "last": last["at"]}]
+    last, line = talks[-1]
+    who = line["from"] if last.kind != ANSWER else line["to"]
+    facts = [{"label": "Last", "value": who.removeprefix("agent:")}]
+    if last.kind == ANSWER and last.detail in _RESULTS:
+        facts.append({"label": "Result", "value": _RESULTS[last.detail]})
+    begun = max((p.seq for p, _ in talks if p.agent == last.agent and p.kind != ANSWER), default=0)
+    models = [p.service.removeprefix(PREFIX) for p, _ in seen
+              if p.by == REVIEWER and p.agent == last.agent and p.seq > begun]
+    if models and ACTIVITY_READ in rights:
+        facts.append({"label": "Model", "value": short_names(models[-1:])[models[-1]]})
+    return [{"id": REVIEWER, "kind": REVIEWER, "name": "Reviewer", "facts": facts, "last": line["at"]}]
 
 
 def answer(feed: ActivityFeed, who: People, owner_id: str, rights: frozenset[str],

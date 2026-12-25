@@ -30,7 +30,8 @@ and in which thread, never what was written:
 - `reviewer` appears after Memory when this device sees at least one Reviewer
   line from the last hour. Facts: `Last` (the agent that asked), then `Result`
   (`Passed`, `Changes needed` or `No result`) when the newest seen review is
-  done, then `Model` (short name) when the device may see models. A review line
+  done, then `Model` (short name) when the device may see models. They are of the
+  newest review only, never the result of the one before. A review line
   between Reviewer and a model is shown as Reviewer to/from the model; the agent
   is not named in that line. The agent-visibility rule is the same as for other
   pulses: an agent that is off or belongs to somebody else leaves no Reviewer

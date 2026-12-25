@@ -1,9 +1,7 @@
 from __future__ import annotations
 
 import time
-from types import SimpleNamespace
 
-import httpx
 import pytest
 import pytest_asyncio
 from httpx import ASGITransport, AsyncClient
@@ -124,21 +122,30 @@ async def test_review_steps_make_ordered_lines(rig):
 
 
 @pytest.mark.asyncio
-async def test_review_node_hidden_without_agent_lines(rig):
+async def test_a_home_without_a_review_has_no_reviewer(rig):
     device = await rig.device(scopes=("agents:read", "activity:read"))
-    start = await rig.news(device)
-    # Only model-side pulses would exist in a broken case; normal flow always has agent line.
-    # Simulate off-agent by turning it off after an ask was recorded by another owner? easier:
-    # record directly no agent-visible line: nothing. Instead ensure node appears only when seen.
-    data = await rig.news(device, start)
-    assert not any(n["id"] == "reviewer" for n in data["nodes"])
+    assert [n["id"] for n in (await rig.news(device))["nodes"]] == ["a2a", "memory"]
+
+
+@pytest.mark.asyncio
+async def test_a_new_review_does_not_show_the_result_or_model_of_the_one_before(rig):
+    device = await rig.device(scopes=("agents:read", "activity:read"))
+    model = {"step": "model_asked", "model": "claude-sonnet-4-6"}
+    for body in [{"step": "asked"}, model, {"step": "done", "result": "block"}, {"step": "asked"}]:
+        assert (await _post(rig, body)).status_code == 204
+    reviewer = next(n for n in (await rig.news(device))["nodes"] if n["id"] == "reviewer")
+    assert reviewer["facts"] == [{"label": "Last", "value": "ann"}]
+    assert (await _post(rig, model)).status_code == 204
+    reviewer = next(n for n in (await rig.news(device))["nodes"] if n["id"] == "reviewer")
+    assert reviewer["facts"] == [{"label": "Last", "value": "ann"}, {"label": "Model", "value": "Sonnet"}]
 
 
 @pytest.mark.asyncio
 async def test_turned_off_agent_leaves_no_trace(rig):
     device = await rig.device(scopes=("agents:read", "activity:read"))
     start = await rig.news(device)
-    await _post(rig, {"step": "asked"})
+    for body in [{"step": "asked"}, {"step": "model_asked", "model": "claude-sonnet-4-6"}]:
+        assert (await _post(rig, body)).status_code == 204
     db = rig.app.state.agent_registry._db
     await db.execute("UPDATE agent_registry SET activity_shown = 0 WHERE canonical_id = ?", (rig.cid,))
     await db.commit()
