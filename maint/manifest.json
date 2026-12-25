@@ -12,7 +12,7 @@
   {
    "file": "maint/steps/stop-artifacts-refresh.sh",
    "id": "stop-artifacts-refresh",
-   "sha256": "9b2b26bf1062ca22487f2292e24593da844418c2014e84f4cc4f2179d803f26e",
+   "sha256": "bc134324cfbaad5aedfe4b716ffcd7418b73d0b562eb623ccce55973aae9dd55",
    "version": 1
   }
  ]

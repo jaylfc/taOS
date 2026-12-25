@@ -91,20 +91,21 @@ def systemctl(monkeypatch) -> Systemctl:
 
 @pytest.fixture
 def runner_stub(monkeypatch):
-    """The root maintenance runner: available, and it records that it was
-    asked to refresh the stop artifacts."""
-    called: list[dict] = []
+    """The root maintenance runner: available, and it records every request
+    file the update leaves for it. The real request writes to a system folder,
+    so it is replaced here; without that it fails and nothing is queued."""
+    requests: list[bool] = []
 
     def fake_availability():
         return {"mode": "ready", "reason": "runner installed"}
 
     async def fake_run_pending(*, wait: float = 900.0):
-        called.append({"wait": wait})
         return {"mode": "ready", "result": "applied", "detail": "", "steps": []}
 
     monkeypatch.setattr(maint_mod, "availability", fake_availability)
     monkeypatch.setattr(maint_mod, "run_pending", fake_run_pending)
-    return called
+    monkeypatch.setattr(maint_mod, "_request", lambda: requests.append(True))
+    return requests
 
 
 def _update_patches(restarts: list):
@@ -146,9 +147,35 @@ async def test_update_hands_off_to_the_root_runner_when_the_target_is_not_writab
         assert r.status_code == 200, r.text
         body = r.json()
         text = (body.get("message", "") + " " + " ".join(str(p) for p in body.get("problems", []))).lower()
-        assert "maintenance runner" in text, \
+        assert "queued for the maintenance runner" in text, \
             f"expected the route to hand off to the maintenance runner, got: {body}"
+        assert "permission denied" not in text, f"the raw write error is still shown: {body}"
         assert runner_stub, "the update did not ask the maintenance runner to refresh"
+    finally:
+        for p in reversed(patches):
+            p.stop()
+
+
+@pytest.mark.asyncio
+async def test_update_says_so_when_the_request_cannot_be_written(
+    client, systemctl, runner_stub, monkeypatch
+):
+    """The runner is there but the request file cannot be written: the answer
+    must not say that the refresh is queued."""
+    def refuse():
+        raise OSError("request folder is not writable")
+
+    monkeypatch.setattr(maint_mod, "_request", refuse)
+    patches = _update_patches([])
+    for p in patches:
+        p.start()
+    try:
+        r = await client.post("/api/settings/update", json={"channel": "dev", "force": True})
+        assert r.status_code == 200, r.text
+        body = r.json()
+        text = (body.get("message", "") + " " + " ".join(str(p) for p in body.get("problems", []))).lower()
+        assert "could not ask the maintenance runner: request folder is not writable" in text, body
+        assert "queued" not in text, f"nothing was queued, but the answer says so: {body}"
     finally:
         for p in reversed(patches):
             p.stop()
@@ -164,6 +191,8 @@ async def test_update_reports_plainly_when_the_runner_is_absent(
     restarts: list = []
     patches = _update_patches(restarts)
     monkeypatch.setattr(maint_mod, "availability", lambda: {"mode": "setup-needed", "reason": "runner not installed"})
+    requests: list[bool] = []
+    monkeypatch.setattr(maint_mod, "_request", lambda: requests.append(True))
     for p in patches:
         p.start()
     try:
@@ -171,8 +200,10 @@ async def test_update_reports_plainly_when_the_runner_is_absent(
         assert r.status_code == 200, r.text
         body = r.json()
         text = (body.get("message", "") + " " + " ".join(str(p) for p in body.get("problems", []))).lower()
-        assert "maintenance runner" in text or "install-server" in text or "root" in text, \
-            f"expected a plain note about the runner, got: {body}"
+        assert "could not be refreshed: runner not installed" in text, \
+            f"expected a plain note with the reason, got: {body}"
+        assert "queued" not in text, f"nothing was queued, but the answer says so: {body}"
+        assert requests == [], "the update asked a runner that is not there"
     finally:
         for p in reversed(patches):
             p.stop()
