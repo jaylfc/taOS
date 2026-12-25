@@ -106,9 +106,22 @@ class TestMintCloudAgentInvite:
         assert "taOSgo" in data["error"]
 
     @pytest.mark.asyncio
-    async def test_mint_cloud_agent_http_relay_returns_400(self, client, app, monkeypatch):
-        """Minting cloud_agent with http:// relay must return 400."""
-        monkeypatch.setenv("TAOS_CONTROLLER_RELAY_URL", "http://relay.example.test")
+    @pytest.mark.parametrize(
+        "relay",
+        [
+            "http://relay.example.test",
+            "http://127.0.0.1:6969",
+            "http://localhost:6969",
+            "https://relay.example.test?room=1",
+            "https://relay.example.test#top",
+            "https://relay.example.test?",
+            "https://",
+            "https://[broken",
+        ],
+    )
+    async def test_mint_cloud_agent_unfit_relay_returns_400(self, client, app, monkeypatch, relay):
+        """A relay a cloud agent cannot use, or that breaks the link, must return 400."""
+        monkeypatch.setenv("TAOS_CONTROLLER_RELAY_URL", relay)
         pid = await _create_project(client)
 
         resp = await client.post(

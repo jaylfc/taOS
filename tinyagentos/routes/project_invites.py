@@ -28,7 +28,7 @@ from tinyagentos.auth_context import (
 from tinyagentos.agent_any_scope import project_invite_scope_error
 from tinyagentos.auth_middleware import rate_limit_ok, rate_limit_retry_after
 from tinyagentos.notification_labels import admin_user_ids, project_label
-from tinyagentos.projects.cloud_invite_link import invite_url_for
+from tinyagentos.projects.cloud_invite_link import invite_url_for, relay_fit_for_invites
 from tinyagentos.projects.invite_store import (
     InviteAlreadyRedeemedError,
     InviteExpiredError,
@@ -886,7 +886,7 @@ async def mint_invite(
     # cloud_agent kind: require a safe HTTPS relay URL and default check_interval_secs to 900.
     if kind == "cloud_agent":
         relay_url = os.environ.get("TAOS_CONTROLLER_RELAY_URL", "").strip()
-        if not relay_url or not _is_url_safe_for_credential(relay_url, allow_private=False):
+        if not relay_fit_for_invites(relay_url):
             return JSONResponse(
                 {
                     "error": (
