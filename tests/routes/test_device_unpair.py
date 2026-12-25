@@ -285,3 +285,17 @@ async def test_history_keeps_its_words_after_the_device_is_gone(client, app, dev
     await _unpair("in taOS", client, device, device_id, token)
     after = (await client.get(f"/api/decisions/{card['id']}")).json()
     assert after == before and after["answer"]["answered_by"] == "Slate"
+
+
+@pytest.mark.asyncio
+async def test_a_phone_blocked_after_its_address_was_cleared_stays_blocked(client, app):
+    """The push service reports the address as gone (410), then the owner blocks
+    the phone: the same address is refused like that of any blocked phone."""
+    store = app.state.device_store
+    phone = await store.register(
+        user_id=_owner(app), platform="ios", push_token="apns", display_name="Phone")
+    assert await store.clear_push_token(phone["device_id"], "apns") is True
+    assert (await client.post(f"/api/devices/{phone['device_id']}/block")).status_code == 200
+    r = await client.post("/api/devices/register", json={"platform": "ios", "push_token": "apns"})
+    assert r.status_code == 403, r.text
+    assert r.json()["error"] == "device is blocked; unblock it before re-pairing"
