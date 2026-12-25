@@ -1,0 +1,168 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// The picture in pixels, drawn by the real renderer on software OpenGL: black stays black, glow ends at 0,
+// circles are round, the web uses the long side, and design test 15 (one hour, nothing bright rests).
+#include "offscreen.h"
+#include <QDir>
+#include <QElapsedTimer>
+#include <QFile>
+#include <QGuiApplication>
+#include <QTest>
+#include <vector>
+
+namespace {
+
+struct Look {
+    double black = 0;       // share of pixels exactly 0,0,0
+    QRect lit;              // everything that is not
+};
+
+Look look(const QImage &image) {
+    qint64 black = 0;
+    int x0 = image.width(), y0 = image.height(), x1 = -1, y1 = -1;
+    for (int y = 0; y < image.height(); ++y) {
+        const QRgb *row = reinterpret_cast<const QRgb *>(image.constScanLine(y));
+        for (int x = 0; x < image.width(); ++x) {
+            if (!(row[x] & 0x00ffffff)) { ++black; continue; }
+            x0 = qMin(x0, x); x1 = qMax(x1, x); y0 = qMin(y0, y); y1 = qMax(y1, y);
+        }
+    }
+    return {double(black) / (double(image.width()) * image.height()), QRect(QPoint(x0, y0), QPoint(x1, y1))};
+}
+
+Scene::Frame one(QSize size, const QList<float> &instance, bool glow) {
+    Scene::Frame frame;
+    frame.size = size;
+    (glow ? frame.glow : frame.shape) =
+        QByteArray(reinterpret_cast<const char *>(instance.constData()), instance.size() * 4);
+    return frame;
+}
+
+const QSize sizes[] = {{1920, 1080}, {3440, 1440}, {3840, 1200}, {5120, 1440}, {1200, 1920}};
+
+}
+
+class TstPicture : public QObject {
+    Q_OBJECT
+    Offscreen screen;
+    Scene::Core core;
+    QByteArray testFeed;
+
+    Scene::Frame at(double time, QSize size) { return core.render({time, size, 7, 1.0, false}); }
+
+private Q_SLOTS:
+    void initTestCase() {
+        QString error;
+        QVERIFY2(screen.create(&error), qPrintable(error));
+        QVERIFY(screen.openGl());
+        qInfo("drawing with %s", qPrintable(screen.device()));
+        QVERIFY2(core.load(&error), qPrintable(error));
+        QFile f(QStringLiteral(TESTFEED));
+        QVERIFY(f.open(QIODevice::ReadOnly));
+        testFeed = f.readAll();
+    }
+
+    // A circle is as wide as it is high, on every shape of screen, and lands where it was asked for.
+    void circlesAreRound() {
+        for (const QSize size : sizes) {
+            const float x = size.width() * 0.3f, y = size.height() * 0.2f;
+            for (const float kind : {0.f, 1.f}) {
+                const QImage image = screen.render(one(size, {x, y, 41, 3, 1, 1, 1, 1, kind}, false));
+                QCOMPARE(image.size(), size);
+                const QRect lit = look(image).lit;
+                QVERIFY2(std::abs(lit.width() - lit.height()) <= 1, "not round");
+                QVERIFY2(std::abs(lit.width() - 80) <= 2 && std::abs(lit.center().x() - x) <= 2
+                             && std::abs(lit.center().y() - y) <= 2, "not where or as big as asked");
+            }
+        }
+    }
+
+    // Glow ends at exactly 0 inside its square: no square edge, no veil.
+    void glowEndsAtZero() {
+        const QSize size(800, 600);
+        const QImage image = screen.render(one(size, {400, 300, 100, 0, 1, 1, 1, 1, 0}, true));
+        const QRect lit = look(image).lit;
+        QVERIFY(lit.width() > 100);                            // it is there
+        QVERIFY2(lit.width() < 200 && lit.height() < 200, "glow reaches its square's edge");
+        for (const QPoint corner : {QPoint(320, 220), QPoint(479, 379), QPoint(320, 379), QPoint(479, 220)})
+            QCOMPARE(image.pixel(corner) & 0x00ffffff, 0u);
+        QCOMPARE(std::abs(lit.width() - lit.height()) <= 1, true);
+    }
+
+    void mostlyBlackAndUsesTheLongSide() {
+        QVERIFY(core.setFeed({}));
+        for (const QSize size : sizes) {
+            Scene::Frame frame = at(812.4, size);
+            const QImage with = screen.render(frame);
+            const Look all = look(with);
+            QVERIFY2(all.black >= 0.6, qPrintable(QString("black %1").arg(all.black)));
+            QVERIFY2(all.black <= 0.99, "nothing is drawn");
+            for (int i = 0; i < 3; ++i) frame.dust[4 * i + 3] = 0;   // the web alone
+            const QRect lit = look(screen.render(frame)).lit;
+            const double used = size.width() >= size.height() ? double(lit.width()) / size.width()
+                                                              : double(lit.height()) / size.height();
+            QVERIFY2(used >= 0.8, qPrintable(QString("long side used %1").arg(used)));
+        }
+    }
+
+    // The background without anything on it is 0,0,0 and dust is really there.
+    void blackGroundAndDust() {
+        Scene::Frame empty;
+        empty.size = {640, 400};
+        QCOMPARE(look(screen.render(empty)).black, 1.0);
+        QVERIFY(core.setFeed({}));
+        Scene::Frame frame = at(100, {1920, 1080});
+        frame.glow.clear(); frame.shape.clear(); frame.line.clear();
+        const Look dust = look(screen.render(frame));
+        QVERIFY2(dust.black < 0.999 && dust.black > 0.9, qPrintable(QString("dust: black %1").arg(dust.black)));
+    }
+
+    // Design test 15: one hour of picture time, one frame every 10 seconds. No pixel brighter than half in
+    // more than 10 percent of the frames; the black share on the same frames.
+    void oneHour_data() {
+        QTest::addColumn<bool>("feed");
+        QTest::newRow("without a feed") << false;
+        QTest::newRow("test data") << true;
+    }
+    void oneHour() {
+        QFETCH(bool, feed);
+        QVERIFY(core.setFeed(feed ? testFeed : QByteArray()));
+        const QSize size(3840, 1200);
+        std::vector<quint16> bright(size_t(size.width()) * size.height(), 0);
+        double worstBlack = 1;
+        constexpr int Frames = 360;
+        QElapsedTimer timer;
+        timer.start();
+        for (int f = 0; f < Frames; ++f) {
+            const QImage image = screen.render(at(f * 10 + 0.3, size));
+            qint64 black = 0;
+            for (int y = 0; y < size.height(); ++y) {
+                const QRgb *row = reinterpret_cast<const QRgb *>(image.constScanLine(y));
+                for (int x = 0; x < size.width(); ++x) {
+                    const QRgb p = row[x];
+                    if (!(p & 0x00ffffff)) ++black;
+                    else if (qMax(qRed(p), qMax(qGreen(p), qBlue(p))) > 127) ++bright[size_t(y) * size.width() + x];
+                }
+            }
+            worstBlack = qMin(worstBlack, double(black) / (double(size.width()) * size.height()));
+        }
+        int worst = 0;
+        qint64 over = 0;
+        QImage where(size, QImage::Format_Grayscale8);      // for a person, when the test fails
+        where.fill(0);
+        for (size_t i = 0; i < bright.size(); ++i) {
+            const int n = bright[i];
+            worst = qMax(worst, n);
+            over += n > Frames / 10;
+            where.scanLine(int(i / size.width()))[i % size.width()] = uchar(qMin(255, n * 2 + (n > Frames / 10 ? 180 : 0)));
+        }
+        if (over) where.save(QDir::tempPath() + QStringLiteral("/taos-bright.png"));
+        qInfo("%d frames in %lld s: least black %.3f, brightest pixel above half in %d frames, pixels over 10%%: %lld",
+              Frames, timer.elapsed() / 1000, worstBlack, worst, over);
+        QVERIFY(worstBlack >= 0.6);
+        QVERIFY2(worst > 0, "nothing bright was ever drawn: the test proves nothing");
+        QVERIFY2(over == 0, "a bright thing rests in one place");
+    }
+};
+
+QTEST_MAIN(TstPicture)
+#include "tst_picture.moc"

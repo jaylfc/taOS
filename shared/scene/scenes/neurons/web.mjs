@@ -8,9 +8,11 @@ import { glow, disc, line } from "./paint.mjs";
 
 var TAU = Math.PI * 2;
 var PALE = "#C9CCD6";
-var COOL = "#AEBBD8";
+var COOL = "#B4C0DC";
+var DEEP = "#8D97B4";
 var TURN_SECONDS = 200;
-var SPARKS = 3;
+var SPARKS = 5;
+var JOINED = 4;
 var SPARK_EVERY = 4.3;
 var SPARK_TRAVEL = 1.7;
 
@@ -20,14 +22,14 @@ var madeCount = 0;
 // How many points: more on a wider screen, so the web stays as dense.
 function countFor(width, height) {
   var wide = Math.max(width, height) / Math.min(width, height);
-  return Math.round(150 * clamp(wide, 1.2, 3.2));
+  return Math.round(165 * clamp(wide, 1.2, 3.2));
 }
 
 function random(seed, i, what) {
   return hash(what + ":" + i, seed) / 4294967296;
 }
 
-// Points in a ball, spread evenly, each joined to its three nearest.
+// Points in a ball, spread evenly, each joined to its nearest neighbours.
 function build(count, seed) {
   var key = count + "|" + seed;
   var found = made[key];
@@ -48,7 +50,7 @@ function build(count, seed) {
     y = 1 - 2 * (i + 0.5) / count;
     r = Math.sqrt(1 - y * y);
     a = i * 2.39996 + (random(seed, i, "a") - 0.5) * 0.7;
-    out = 0.5 + 0.52 * Math.sqrt(random(seed, i, "r"));
+    out = 0.3 + 0.74 * Math.sqrt(random(seed, i, "r"));
     nodes.push({
       x: Math.cos(a) * r * out,
       y: y * out + (random(seed, i, "y") - 0.5) * 0.12,
@@ -64,10 +66,10 @@ function build(count, seed) {
       r = (nodes[i].x - nodes[j].x) * (nodes[i].x - nodes[j].x) +
           (nodes[i].y - nodes[j].y) * (nodes[i].y - nodes[j].y) +
           (nodes[i].z - nodes[j].z) * (nodes[i].z - nodes[j].z);
-      if (near.length < 3 || r < near[2][0]) {
+      if (near.length < JOINED || r < near[JOINED - 1][0]) {
         near.push([r, j]);
         near.sort(function (p, q) { return p[0] - q[0]; });
-        if (near.length > 3) near.pop();
+        if (near.length > JOINED) near.pop();
       }
     }
     for (k = 0; k < near.length; k++) {
@@ -88,6 +90,15 @@ function build(count, seed) {
   return made[key];
 }
 
+// A ten minute path for the whole picture, so no part of it rests anywhere.
+// The core's own drift is small; this carries its hubs on as well.
+function path(time, o) {
+  return {
+    x: o.width * 0.022 * Math.sin(time * TAU / 600),
+    y: o.height * 0.042 * Math.sin(time * TAU / 430 + 1.3)
+  };
+}
+
 // Where every point is on the screen at this moment. "near" runs from 0 (far)
 // to 1 (close). The long side of the screen gets the long side of the web.
 function places(time, o) {
@@ -102,9 +113,9 @@ function places(time, o) {
   var wide = o.width >= o.height;
   var rx = o.width * (wide ? 0.455 : 0.47);
   var ry = o.height * (wide ? 0.43 : 0.455);
-  // A ten minute path for the whole web, so no part of it rests anywhere.
-  var cx = o.width * 0.5 + o.width * 0.022 * Math.sin(time * TAU / 600);
-  var cy = o.height * 0.5 + o.height * 0.026 * Math.sin(time * TAU / 430 + 1.3);
+  var way = path(time, o);
+  var cx = o.width * 0.5 + way.x;
+  var cy = o.height * 0.5 + way.y;
   var out = [];
   var i;
   var n;
@@ -140,14 +151,16 @@ function drawLines(out, web, o) {
   var reach = Math.min(o.width, o.height) * 0.34;
   var len;
   var fade;
-  var width = Math.max(1, 1.25 * unit);
+  var width = Math.max(1, 1.7 * unit);
+  var near;
   for (i = 0; i < web.links.length; i += 2) {
     a = p[web.links[i]];
     b = p[web.links[i + 1]];
     len = Math.sqrt((a.x - b.x) * (a.x - b.x) + (a.y - b.y) * (a.y - b.y));
     fade = clamp(1.6 - len / reach, 0, 1);
-    line(out, a.x, a.y, b.x, b.y, width, width,
-         fade * (0.035 + 0.27 * a.near * a.near), fade * (0.035 + 0.27 * b.near * b.near), COOL);
+    near = (a.near + b.near) * 0.5;
+    line(out, a.x, a.y, b.x, b.y, width * (0.7 + 0.5 * near), width * (0.7 + 0.5 * near),
+         fade * (0.08 + 0.5 * a.near * a.near), fade * (0.08 + 0.5 * b.near * b.near), near > 0.5 ? COOL : DEEP);
   }
 }
 
@@ -161,11 +174,11 @@ function drawPoints(out, web, time) {
   for (i = 0; i < p.length; i++) {
     q = p[i];
     twinkle = 0.82 + 0.18 * Math.sin(time * 0.9 + q.phase);
-    radius = (1.1 + 2.3 * q.near * (0.45 + 0.55 * q.big)) * unit;
-    disc(out, q.x, q.y, Math.max(0.8, radius), PALE, (0.2 + 0.68 * q.near * q.near) * twinkle);
-    if (q.near > 0.55) glow(out, q.x, q.y, radius * 6.5, COOL, 0.2 * (q.near - 0.5) * 2 * twinkle);
+    radius = (1.5 + 3.4 * q.near * q.near * (0.4 + 0.6 * q.big)) * unit;
+    disc(out, q.x, q.y, Math.max(1, radius), PALE, (0.35 + 0.65 * q.near) * twinkle);
+    if (q.near > 0.45) glow(out, q.x, q.y, radius * 7.5, COOL, 0.6 * (q.near - 0.45) * (0.4 + q.big * 0.6) * twinkle);
     // A few of the far points are out of focus: depth.
-    else if (q.big > 0.9) glow(out, q.x, q.y, (16 + 26 * (q.big - 0.9) * 10) * unit, COOL, 0.1 * twinkle);
+    else if (q.big > 0.84) glow(out, q.x, q.y, (20 + 26 * (q.big - 0.84) * 6) * unit, DEEP, 0.17 * twinkle);
   }
 }
 
@@ -200,14 +213,14 @@ function drawSparks(out, web, time, o) {
     fade = Math.sin(Math.PI * u);
     bx = a.x + (b.x - a.x) * Math.max(0, u - 0.3);
     by = a.y + (b.y - a.y) * Math.max(0, u - 0.3);
-    line(out, bx, by, x, y, 0.6 * unit, 2.4 * unit, 0, 0.6 * fade, PALE);
-    glow(out, x, y, 13 * unit, PALE, 0.55 * fade);
-    disc(out, x, y, 2.1 * unit, "#FFFFFF", 0.8 * fade);
+    line(out, bx, by, x, y, 0.8 * unit, 3.4 * unit, 0, 0.85 * fade, PALE);
+    glow(out, x, y, 24 * unit, PALE, 0.7 * fade);
+    disc(out, x, y, 3 * unit, "#FFFFFF", 0.9 * fade);
   }
 }
 
 // Thin lines from a ball or a hub into the web around it, in its own colour.
-function tie(out, web, x, y, colour) {
+function tie(out, web, x, y, inner, colour) {
   var p = web.points;
   var best = [];
   var i;
@@ -231,8 +244,12 @@ function tie(out, web, x, y, colour) {
   for (i = 0; i < best.length; i++) {
     q = p[best[i][1]];
     d = clamp(1.5 - Math.sqrt(best[i][0]) / far, 0, 1);
-    line(out, x, y, q.x, q.y, width, width, 0.46 * d, 0.14 * d, colour);
+    dx = q.x - x;
+    dy = q.y - y;
+    var len = Math.sqrt(dx * dx + dy * dy);
+    if (len <= inner) continue;
+    line(out, x + dx * inner / len, y + dy * inner / len, q.x, q.y, width, width, 0.4 * d, 0.14 * d, colour);
   }
 }
 
-export { countFor, places, drawLines, drawPoints, drawSparks, tie };
+export { countFor, path, places, drawLines, drawPoints, drawSparks, tie };

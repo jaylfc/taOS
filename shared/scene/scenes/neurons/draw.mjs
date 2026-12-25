@@ -4,7 +4,7 @@
 import { pieces } from "../../core/scene.mjs";
 import { hash } from "../../core/num.mjs";
 import { lists, glow, disc, ring, line } from "./paint.mjs";
-import { places, drawLines, drawPoints, drawSparks, tie } from "./web.mjs";
+import { path, places, drawLines, drawPoints, drawSparks, tie } from "./web.mjs";
 
 var STILL_SECONDS = 30;
 var FADE_SECONDS = 3;
@@ -35,16 +35,16 @@ function body(out, piece, o, web, tied) {
   var unit = web.unit;
   if (piece.shape === "hub") {
     // A ring and a soft heart below half brightness: hubs barely move.
-    tie(out, web, x, y, colour);
-    glow(out, x, y, r * 3.2, colour, 0.34 * light * o.glow);
-    ring(out, x, y, r, Math.max(1.5, 2.2 * unit), colour, 0.75 * light);
-    glow(out, x, y, r * 0.8, colour, 0.5 * light);
+    tie(out, web, x, y, r, colour);
+    glow(out, x, y, r * 3.2, colour, 0.11 * light * o.glow);
+    ring(out, x, y, r, Math.max(1.5, 2.2 * unit), colour, 0.6 * light);
+    glow(out, x, y, r * 0.8, colour, 0.14 * light);
   } else if (piece.shape === "ball") {
-    if (tied) tie(out, web, x, y, colour);
+    if (tied) tie(out, web, x, y, r, colour);
     glow(out, x, y, r * 4.6, colour, 0.62 * light * o.glow);
     disc(out, x, y, r, colour, Math.min(1, 0.45 + 0.65 * light));
   } else if (piece.shape === "hollow") {
-    if (tied) tie(out, web, x, y, colour);
+    if (tied) tie(out, web, x, y, r, colour);
     ring(out, x, y, r, Math.max(1.5, 3 * unit), colour, Math.min(1, 1.1 * light));
   } else if (piece.shape === "ring") {
     ring(out, x, y, r, Math.max(1.5, 2.4 * unit), colour, light);
@@ -55,9 +55,21 @@ function body(out, piece, o, web, tied) {
     glow(out, x, y, r * 2.6, colour, light * o.glow);
     disc(out, x, y, r * 0.55, colour, light * 1.4);
   } else if (piece.shape === "head") {
-    glow(out, x, y, r * 4, colour, 0.8 * light * o.glow);
-    disc(out, x, y, r * 0.75, colour, light);
+    // White hot and soft, never a crisp disc: it must not look like a ball.
+    glow(out, x, y, r * 2.6, colour, light);
   }
+}
+
+// The core's place, drawn a little inward and carried along the slow path, so
+// that hubs, which the core hardly moves, do not rest either.
+function carry(piece, o, way) {
+  return {
+    shape: piece.shape, size: piece.size, colour: piece.colour, light: piece.light, label: piece.label,
+    place: [
+      o.width * 0.5 + (piece.place[0] - o.width * 0.5) * 0.93 + way.x,
+      o.height * 0.5 + (piece.place[1] - o.height * 0.5) * 0.9 + way.y
+    ]
+  };
 }
 
 // A comet: the core's comet and trail pieces joined into one tapering streak,
@@ -90,7 +102,6 @@ function streak(out, comet, trail, o) {
          last.place[0], last.place[1], 0.5, last.size * 0.62, 0, a0, comet.colour);
   }
   glow(out, comet.place[0], comet.place[1], comet.size * 4.2, comet.colour, 0.85 * comet.light * o.glow);
-  disc(out, comet.place[0], comet.place[1], comet.size * 0.5, comet.colour, comet.light);
 }
 
 // frame(feed, time, options): feed may be null. options: width, height, seed,
@@ -110,6 +121,7 @@ function frame(feed, time, options) {
   var list;
   var trails = {};
   var comets = [];
+  var way;
   var i;
   var p;
   drawLines(out, web, o);
@@ -120,8 +132,9 @@ function frame(feed, time, options) {
       width: o.width, height: o.height, seed: o.seed,
       brightness: 1, speed: 1, names: false, cards: false
     });
+    way = path(at, o);
     for (i = 0; i < list.length; i++) {
-      p = list[i];
+      p = carry(list[i], o, way);
       if (o.still && (p.shape === "spark" || p.shape === "trail" || p.shape === "comet" || p.shape === "head")) continue;
       if (p.shape === "trail") {
         if (!trails[p.label]) trails[p.label] = [];
@@ -163,7 +176,7 @@ function shift(out, still) {
 // The short side sets the unit, so a speck is as big on any screen shape.
 function dust(time, o, unit, fade) {
   var side = Math.min(o.width, o.height);
-  var layers = [[0.8, 0.09, 1.5], [1.2, 0.17, 1.2], [2.1, 0.3, 0.75]];
+  var layers = [[0.9, 0.09, 2.6], [1.5, 0.17, 2.4], [2.6, 0.3, 1.5]];
   var out = [];
   var i;
   var t;

@@ -21,6 +21,22 @@ The picture of the taOS desktop screensaver (`lib/`, the engine) and the program
   `TAOS_REDUCE_MOTION`. No turning, sparks, comets or dust drift; a still arrangement for 30 seconds, faded out and
   in, each time a little somewhere else. The taOS "Reduce motion" setting is not stored yet, so it is not read.
 
+## The picture
+
+- The ground is exactly #000000; at least 60 percent of every frame stays 0,0,0 and every glow ends at 0.
+- No text, button, clock, frame or hint. Nothing stands still: the web turns, and the whole picture wanders over a
+  path of ten minutes.
+- One unit from the short side of the screen sizes balls, lines and dust, so a wide screen gets more room, not
+  bigger or stretched shapes.
+- Without a feed: dust in three depths and a web of small pale points and thin lines with a few pale sparks. It is
+  decoration: no ring, no hub, no agent colour, nothing as big as half a ball.
+- With a feed: the core's pieces on the web, with glow, long comet tails and thin lines from each ball into the web
+  (left out above some 60 agents). Cards and names are not drawn in this version.
+
+Pictures and films without a window, from the same renderer:
+
+    <build>/tests/taos-scene-shot 3840x1200 shot.png [--time T] [--seed N] [--feed FILE]
+
 ## Speed
 
 Measured in `QJSEngine` on a 6 core desktop PC (`tst_core`, the lines with `QINFO`): a frame of core, web and draw
