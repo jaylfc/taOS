@@ -85,13 +85,6 @@ async def auth_client(app):
     await device_store.close()
 
 
-def _device_token(device: dict) -> str:
-    for key in ("scoped_token", "token"):
-        if key in device:
-            return device[key]
-    raise AssertionError(f"no token in device row: {list(device)}")
-
-
 class TestRemoveUser:
     @pytest.mark.asyncio
     async def test_removes_all_devices_of_one_account(self, tmp_path):
@@ -211,6 +204,14 @@ class TestRouteDeleteUser:
         admin_devices = await store.list_for_user(admin_id)
         assert len(admin_devices) == 1
 
+        # The phone's key opens this now, and nothing any more afterwards.
+        async def phone_asks():
+            async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test",
+                                   headers={"Authorization": f"Bearer {carol_token}"}) as phone:
+                return (await phone.get("/api/device/v1/activity")).status_code
+
+        assert await phone_asks() == 200
+
         resp = await auth_client.delete("/auth/users/carol", cookies=admin_cookies)
         assert resp.status_code == 200, resp.text
         assert resp.json() == {"ok": True}
@@ -222,17 +223,7 @@ class TestRouteDeleteUser:
         assert await push_store.list_all_for_user(carol_id) == []
         assert len(await push_store.list_all_for_user(admin_id)) == 1
 
-        # The phone's key opens nothing any more.
-        authed = AsyncClient(
-            transport=ASGITransport(app=app),
-            base_url="http://test",
-            headers={"Authorization": f"Bearer {carol_token}"},
-        )
-        try:
-            reply = await authed.get("/api/devices")
-            assert reply.status_code == 401
-        finally:
-            await authed.aclose()
+        assert await phone_asks() == 401
 
 
 class TestCleanupGuarded:
@@ -306,7 +297,6 @@ class TestRemoveAccountDevices:
             await store.register(user_id="u1", platform="android", push_token="tok-a")
             state = type("State", (), {"device_store": store, "notif_push_store": None})()
             await remove_account_devices(state, "u1")
-            assert store.list_for_user is not None
             assert await store.list_for_user("u1") == []
         finally:
             await store.close()
