@@ -30,6 +30,7 @@ class PowerSettings : public QObject {
     Q_PROPERTY(bool serviceRunning READ serviceRunning NOTIFY changed)
     Q_PROPERTY(QString displayNote READ displayNote NOTIFY changed)
     Q_PROPERTY(QString lockNote READ lockNote NOTIFY changed)
+    Q_PROPERTY(QString saverNote READ saverNote NOTIFY changed)
     Q_PROPERTY(QString errorText READ errorText NOTIFY changed)
 public:
     static QString defaultPath();   // $TAOS_POWER_CONFIG, else $XDG_CONFIG_HOME/taos/power.json
@@ -52,6 +53,7 @@ public:
     // The page's footnotes. They promise a screensaver lock only when the running service counts one.
     QString displayNote() const;
     QString lockNote() const;
+    QString saverNote() const;
     QString errorText() const { return m_file.lastError(); }
     // key: display_off, require_password, saver_start, sleep_ac, sleep_battery (int), keep_on_media, dim_before_off (bool).
     // False for a bad key or an out of range value (nothing is written), or a write error.
