@@ -558,3 +558,39 @@ describe("the core stays a pure ES2016 picture", function () {
     expect(dust.indexOf("u_time")).toBeGreaterThan(0);
   });
 });
+
+describe("very small pictures", function () {
+  it("keeps every ball and ring inside 20 by 20", function () {
+    var rings = 0;
+    [asks, busy, quiet].forEach(function (recorded) {
+      for (var t = 0; t < 600; t += 7) {
+        pieces(recorded.feed, recorded.times[0] + t, opts({ width: 20, height: 20 })).forEach(function (p) {
+          if (BODY.indexOf(p.shape) < 0 && p.shape !== "ring") return;
+          if (p.shape === "ring") rings++;
+          expect(p.place[0] - p.size).toBeGreaterThanOrEqual(0);
+          expect(p.place[0] + p.size).toBeLessThanOrEqual(20);
+          expect(p.place[1] - p.size).toBeGreaterThanOrEqual(0);
+          expect(p.place[1] + p.size).toBeLessThanOrEqual(20);
+        });
+      }
+    });
+    expect(rings).toBeGreaterThan(0);
+  });
+});
+
+describe("dust shader", function () {
+  var dust = readFileSync(join(here, "../glsl/dust.glsl"), "utf8");
+  it("gives smoothstep its smaller edge first", function () {
+    var calls = dust.match(/smoothstep\(\s*[0-9.]+\s*,\s*[0-9.]+/g);
+    expect(calls.length).toBe(2);
+    calls.forEach(function (c) {
+      var n = c.match(/[0-9.]+/g).map(Number);
+      expect(n[0]).toBeLessThan(n[1]);
+    });
+  });
+  it("folds the cell before the first hash uses it", function () {
+    var fold = dust.indexOf("cell.x = mod(cell.x, 3024.0)");
+    expect(fold).toBeGreaterThan(dust.indexOf("cell.x += 1.0"));
+    expect(fold).toBeLessThan(dust.indexOf("hash(cell"));
+  });
+});

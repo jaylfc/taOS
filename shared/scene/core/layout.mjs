@@ -125,6 +125,10 @@ function placeNodes(feed, time, options) {
   var brightness = options.brightness;
   var unit = Math.min(width, height) / 720;
   if (unit < 0.35) unit = 0.35;
+  // On a very small picture the widest ring must still fit.
+  var fits = (Math.min(width, height) * 0.47 - 2) / (13 * 1.12 * 3.05);
+  if (fits < 0.01) fits = 0.01;
+  if (unit > fits) unit = fits;
   var turn = turnAngle(time, seed, speed);
   var shift = drift(time, seed, speed, width, height);
   var cx = width * 0.5 + shift.x;
