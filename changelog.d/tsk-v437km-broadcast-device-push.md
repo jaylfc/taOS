@@ -1,5 +1,7 @@
 ### Fixed
-- `_send_one_device` in `tinyagentos/notifications_push.py` now re-reads the device from the store right before sending, so that changes to a device's push token, block status, or account can be captured during fan-out. This fixes three issues:
-  1. A phone's account being removed while a notice is being sent no longer causes that phone to receive the alert.
-  2. A phone's push address changing while a notice is being sent no longer causes the notice to go to the old address while the new one misses it.
-  3. After a 410 response clears a push address, a subsequent block + re-registration with the same address is properly recognised as blocked (test 4: 410 without a block + re-registration still works).
+- `device_store.clear_push_token`: now stores the original push token in the `scopes` field so `find_blocked_by_push_token` can match the same address later instead of falsely matching any blocked device with an empty token.
+- `device_store.find_blocked_by_push_token`: changed the fallback query from matching any blocked device with `push_token = ''` to checking the `scopes` field for the specific cleared address, preventing valid devices from being permanently skipped.
+- `device_store.block`: modified to preserve the `cleared:` marker in `scopes` so the blocked-device memory is not lost when blocking a device that previously had its token cleared by 410.
+- `tinyagentos/device_push_audience.py`: added `get_fresh_device` async helper that re-reads a device from the store immediately before sending, returning None when the device is gone, blocked, or has no push token.
+- `tinyagentos/notifications_push.py`: `_send_one_device` now uses `get_fresh_device` to re-read the device fresh before sending, and checks `find_blocked_by_push_token` for blocked devices. Removed the redundant `if not push_token or device.get("blocked")` re-check (already handled by the fresh read). Comments condensed to stay within file size limit.
+- `tests/test_device_push_broadcast.py`: tests modified to exercise the race condition by mutating the store from inside the fake sender during broadcast, ensuring the fix is verified under controlled conditions.

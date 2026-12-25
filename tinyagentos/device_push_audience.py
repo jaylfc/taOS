@@ -93,3 +93,20 @@ async def broadcast_devices(
     if not any(allowed.values()):
         return []
     return [d for d in await device_store.list_deliverable() if allowed.get(d.get("user_id"))]
+
+
+async def get_fresh_device(device_store, device_id: str) -> dict | None:
+    """Re-read a device from the store once immediately before sending.
+
+    Returns the fresh device row, or None when the device is gone, blocked,
+    or has no push token any more.  The caller should treat None as
+    \"skip this device\".
+    """
+    if device_store is None:
+        return None
+    fresh = await device_store.get(device_id)
+    if fresh is None:
+        return None
+    if fresh.get("blocked") or not fresh.get("push_token"):
+        return None
+    return fresh

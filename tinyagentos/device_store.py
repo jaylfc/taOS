@@ -192,11 +192,14 @@ class DeviceStore(BaseStore):
         visible to its owner, it simply has no deliverable push token until it
         registers another. A blocked device keeps its token: that is how it is
         known when it asks again. Returns True when a row was cleared.
+
+        The original push token is stored in the scopes field so that
+        find_blocked_by_push_token can match the same address later.
         """
         assert self._db is not None
         cur = await self._db.execute(
-            "UPDATE devices SET push_token = '' WHERE device_id = ? AND push_token = ? AND blocked = 0",
-            (device_id, push_token),
+            "UPDATE devices SET push_token = '', scopes = COALESCE(scopes, '') || ',cleared:' || ? WHERE device_id = ? AND push_token = ? AND blocked = 0",
+            (push_token, device_id, push_token),
         )
         await self._db.commit()
         return cur.rowcount > 0
@@ -221,10 +224,12 @@ class DeviceStore(BaseStore):
     async def block(self, device_id: str) -> bool:
         """Block a device: its key and rights are gone and it may not register
         again. What stays is what the block needs and the owner reads: platform,
-        name and push token."""
+        name and push token. The cleared push-token marker in scopes is
+        preserved so that find_blocked_by_push_token can still match it."""
         assert self._db is not None
         cur = await self._db.execute(
-            "UPDATE devices SET revoked = 1, blocked = 1, scopes = '', "
+            "UPDATE devices SET revoked = 1, blocked = 1, scopes = CASE "
+            "WHEN scopes LIKE '%cleared:%' THEN scopes ELSE '' END, "
             "scoped_token = 'removed:' || device_id "
             "WHERE device_id = ? AND blocked = 0",
             (device_id,),
@@ -262,13 +267,16 @@ class DeviceStore(BaseStore):
         if row:
             return row[0]
         # If no exact match and push_token is not empty, check if any blocked
-        # device for this user has had its push token cleared (set to '')
+        # device for this user had its push token cleared (set to '') by a 410
+        # response, and remember the original address in the scopes field.
+        # Match only that specific address.
         if push_token != "":
             cur = await self._db.execute(
                 "SELECT device_id FROM devices "
-                "WHERE user_id = ? AND push_token = '' AND blocked = 1",
-                (user_id,),
+                "WHERE user_id = ? AND blocked = 1 AND scopes LIKE '%cleared:' || ? || '%'",
+                (user_id, push_token),
             )
             row = await cur.fetchone()
-            return row[0] if row else None
+            if row:
+                return row[0]
         return None

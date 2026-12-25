@@ -34,12 +34,11 @@ import time
 from urllib.parse import urlsplit
 
 from tinyagentos.base_store import BaseStore
-from tinyagentos.device_push_audience import broadcast_devices
+from tinyagentos.device_push_audience import broadcast_devices, get_fresh_device
 
 logger = logging.getLogger(__name__)
 
-# A real, routable address. Apple's push service is stricter than other push
-# services about the VAPID `sub` claim; a reserved .local domain risks rejection.
+# A routable address: Apple's VAPID `sub` claim rejects .local domains.
 _VAPID_SUB = "mailto:info@taos.my"
 _SEND_TIMEOUT = 5.0  # seconds per upstream push-service call
 
@@ -341,9 +340,8 @@ async def send_web_push(
     try:
         signing_key = _vapid_signing_key(private_pem)
     except Exception:  # noqa: BLE001
-        # A key that cannot be converted breaks EVERY send, not one. Log it loud
-        # (error, not the swallowed per-send warning) so a global misconfig is
-        # visible instead of silently disabling all push.
+# # A key that cannot be converted breaks EVERY send, not one. Log it loud
+# instead of silently disabling all push for the whole system.
         logger.error("notif-push: VAPID key unusable; web push disabled", exc_info=True)
         return {"sent": 0, "failed": 0, "removed": 0}
     try:
@@ -490,16 +488,10 @@ async def _send_one_device(
     from tinyagentos.push.apns import ApnsUnregistered
 
     if device_store is not None and device.get("device_id"):
-        fresh = await device_store.get(device["device_id"])
-        if fresh is None or fresh.get("blocked") or not fresh.get("push_token"):
+        device = await get_fresh_device(device_store, device["device_id"])
+        if device is None:
             return "skipped"
-        device = fresh
     push_token = device.get("push_token", "")
-    if not push_token or device.get("blocked"):
-        return "skipped"
-    # Check if this device's push token corresponds to a blocked device.
-    # This handles the case where a 410 cleared the token before the device
-    # was blocked, so find_blocked_by_push_token must also check for cleared tokens.
     user_id = device.get("user_id")
     if user_id and device_store is not None:
         blocked_device_id = await device_store.find_blocked_by_push_token(user_id, push_token)
@@ -532,9 +524,7 @@ async def _send_one_device(
     try:
         ok = await send_device_push(device, payload, apns_sender=apns_sender, up_sender=up_sender)
     except ApnsUnregistered as exc:
-        # 410 is permanent, not a retryable failure: keep counting it as such
-        # and the dead token is pushed to forever. Prune it instead, exactly as
-        # the web-push path prunes a 404/410 endpoint.
+# 410 permanent: count as removed and prune, exactly as the web-push path does.
         logger.info(
             "notif-push: APNs token gone for device %s (reason=%s); clearing",
             device.get("device_id"), exc.reason or "unknown",
@@ -545,8 +535,6 @@ async def _send_one_device(
         logger.warning("notif-push: device send failed for platform=%s token=%s", platform, push_token[:8], exc_info=True)
         return "failed"
     return "sent" if ok else "failed"
-
-
 async def send_device_push(
     row: dict,
     *,
@@ -574,7 +562,6 @@ async def send_device_push(
         return empty
     if not devices:
         return empty
-
     payload, actions = _build_device_push_payload(row)
     results = await asyncio.gather(
         *[
