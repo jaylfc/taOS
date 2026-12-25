@@ -188,20 +188,22 @@ def _reviewer(pairs: list[tuple[Pulse, dict]], rights: frozenset[str]) -> list[d
     """The Reviewer, with the facts of the newest review only: one that has begun has no result yet."""
     since = time.time() - _MODEL_STAYS
     seen = [(pulse, line) for pulse, line in pairs if pulse.at >= since and REVIEWER in (pulse.service, pulse.by)]
-    talks = [(pulse, line) for pulse, line in seen if pulse.service == REVIEWER]  # with the agents, not with a model
-    if not talks:
+    if not seen:
         return []
-    last, line = talks[-1]
-    who = line["from"] if last.kind != ANSWER else line["to"]
-    facts = [{"label": "Last", "value": who.removeprefix("agent:")}]
-    if last.kind == ANSWER and last.detail in _RESULTS:
-        facts.append({"label": "Result", "value": _RESULTS[last.detail]})
-    begun = max((p.seq for p, _ in talks if p.agent == last.agent and p.kind != ANSWER), default=0)
+    talks = [(pulse, line) for pulse, line in seen if pulse.service == REVIEWER]  # with the agents, not with a model
+    facts, asker, begun = [], seen[-1][0].agent, 0
+    if talks:
+        last, line = talks[-1]
+        asker = last.agent
+        facts.append({"label": "Last", "value": (line["from"] if last.kind != ANSWER else line["to"]).removeprefix("agent:")})
+        if last.kind == ANSWER and last.detail in _RESULTS:
+            facts.append({"label": "Result", "value": _RESULTS[last.detail]})
+        begun = max((p.seq for p, _ in talks if p.agent == asker and p.kind != ANSWER), default=0)
     models = [p.service.removeprefix(PREFIX) for p, _ in seen
-              if p.by == REVIEWER and p.agent == last.agent and p.seq > begun]
+              if p.by == REVIEWER and p.agent == asker and p.seq > begun]
     if models and ACTIVITY_READ in rights:
         facts.append({"label": "Model", "value": short_names(models[-1:])[models[-1]]})
-    return [{"id": REVIEWER, "kind": REVIEWER, "name": "Reviewer", "facts": facts, "last": line["at"]}]
+    return [{"id": REVIEWER, "kind": REVIEWER, "name": "Reviewer", "facts": facts, "last": seen[-1][1]["at"]}]
 
 
 def answer(feed: ActivityFeed, who: People, owner_id: str, rights: frozenset[str],

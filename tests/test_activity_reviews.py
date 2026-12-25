@@ -141,6 +141,19 @@ async def test_a_new_review_does_not_show_the_result_or_model_of_the_one_before(
 
 
 @pytest.mark.asyncio
+async def test_the_place_stays_as_long_as_its_newest_line_also_one_to_a_model(rig):
+    with_models = await rig.device(scopes=("agents:read", "activity:read"))
+    without = await rig.device(scopes=("agents:read",))
+    now, feed = time.time(), rig.app.state.activity_feed
+    feed.record("request", rig.cid, "reviewer", at=now - 3700)
+    feed.record("request", rig.cid, "model:claude-sonnet-4-6", at=now - 60, by="reviewer")
+    reviewer = next(n for n in (await rig.news(with_models))["nodes"] if n["id"] == "reviewer")
+    assert reviewer["last"] == now - 60
+    assert reviewer["facts"] == [{"label": "Model", "value": "Sonnet"}]
+    assert not any(n["id"] == "reviewer" for n in (await rig.news(without))["nodes"])
+
+
+@pytest.mark.asyncio
 async def test_turned_off_agent_leaves_no_trace(rig):
     device = await rig.device(scopes=("agents:read", "activity:read"))
     start = await rig.news(device)
