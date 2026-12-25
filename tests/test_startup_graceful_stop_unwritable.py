@@ -61,7 +61,7 @@ async def test_unwritable_stop_refresh_logs_once_and_does_not_raise(
             ]
             assert len(records) == 1, [r.getMessage() for r in records]
             text = records[0].getMessage()
-            assert "install-server.sh" in text
+            assert "maintenance runner" in text
             assert "/api/settings/update" not in text
             assert "Permission denied" not in text
             assert records[0].exc_info is None
@@ -157,12 +157,12 @@ async def test_outdated_files_in_read_only_dirs_log_once_and_notify(tmp_path, mo
         records = [r for r in caplog.records if "graceful-stop" in r.getMessage().lower()]
         assert len(records) == 1
         msg = records[0].getMessage()
-        assert "install-server.sh" in msg
+        assert "maintenance runner" in msg
         assert "/api/settings/update" not in msg
         assert len(notifications) == 1
         note = notifications[0]
         combined = (note.get("title") or "") + " " + (note.get("message") or "")
-        assert "install-server.sh" in combined.lower()
+        assert "maintenance runner" in combined.lower()
         assert "/api/settings/update" not in combined
         assert script.read_bytes() == OLD_SCRIPT
     finally:

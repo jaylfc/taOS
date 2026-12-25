@@ -16,7 +16,8 @@ logger = logging.getLogger(__name__)
 
 _SKIP_LOG = (
     "startup graceful-stop refresh skipped: cannot write %s; "
-    "run scripts/install-server.sh again to refresh the stop script and the systemd drop-in"
+    "the next update refreshes the stop script and the systemd drop-in "
+    "through the maintenance runner"
 )
 
 
@@ -153,8 +154,8 @@ async def refresh_installed_stop_files(project_dir: Path, notifications=None) ->
             await notifications.add(
                 title="Graceful-stop files need refresh",
                 message=(
-                    f"Cannot write {paths}. Run scripts/install-server.sh again "
-                    "to refresh the stop script and the systemd drop-in."
+                    f"Cannot write {paths}. The next update refreshes the stop "
+                    "script and the systemd drop-in through the maintenance runner."
                 ),
                 level="warning",
                 source="system.lifecycle",

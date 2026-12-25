@@ -1441,12 +1441,22 @@ async def _refresh_stop_artifacts_for_update(
     project_dir: Path, skip: frozenset[str] = frozenset()
 ) -> StopRefresh:
     """The update routes' entry: a bug in the refresh must be REPORTED in the
-    update result and must not stop the restart that follows a merge."""
+    update result and must not stop the restart that follows a merge.
+
+    When this process cannot write the root-owned destinations (a service user
+    on a real controller), the refresh is handed to the root maintenance runner
+    instead of reporting Permission denied: the runner applies the signed
+    stop-artifacts-refresh step, which carries its own copies of the files.
+    """
     try:
-        return await _refresh_graceful_stop_artifacts(project_dir, skip)
+        result = await _refresh_graceful_stop_artifacts(project_dir, skip)
     except Exception as exc:  # noqa: BLE001 - reported, not hidden: see the result's problems
         logger.exception("graceful-stop refresh crashed")
         return StopRefresh(problems=[f"the refresh itself failed: {type(exc).__name__}: {exc}"])
+    from tinyagentos import maint
+
+    maint.handoff_blocked_refresh(result)
+    return result
 
 
 @router.post("/api/settings/update")

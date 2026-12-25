@@ -155,3 +155,57 @@ def failure_text(report: dict) -> str | None:
     failed = [s for s in report.get("steps", []) if s.get("result") in ("failed", "refused")]
     bits = "; ".join(f"{s['id']}: {s.get('detail') or s['result']}"[:300] for s in failed) or report.get("detail", "")
     return f"A maintenance step did not finish ({result}). {bits}".strip()
+
+
+def queue_stop_artifacts_refresh() -> dict:
+    """Hand the root-owned stop-artifact refresh to the maintenance runner.
+
+    The service user cannot write /usr/local/bin or /etc/systemd, so the update
+    cannot refresh the installed stop script and no-drain drop-in itself. The
+    root maintenance runner can: it applies the signed stop-artifacts-refresh
+    step. This drops a trigger file (fire-and-forget; the runner is already
+    asked to run pending steps after the update) and reports what happened.
+
+    Returns {"queued": bool, "reason": str}. ``queued`` is True when the runner
+    is available and was asked; ``reason`` says why not when it is not.
+    """
+    avail = availability()
+    if avail["mode"] != "ready":
+        return {"queued": False, "reason": avail["reason"]}
+    try:
+        _request()
+        return {"queued": True, "reason": "asked the maintenance runner to refresh the stop files"}
+    except OSError as exc:
+        return {"queued": False, "reason": f"could not ask the maintenance runner: {exc}"}
+
+
+def _blocked_by_permissions(problems: list[str]) -> bool:
+    """True when every problem is a write-permission failure (the service-user
+    case): the destinations are root-owned, so the refresh belongs to the root
+    maintenance runner rather than a reported Permission denied."""
+    return bool(problems) and all(
+        "Permission denied" in p or "not writable" in p or "Errno 13" in p
+        for p in problems
+    )
+
+
+def handoff_blocked_refresh(result) -> None:
+    """When a StopRefresh failed only on write permissions, replace its
+    problems with the maintenance-runner handoff message (in place).
+
+    ``result`` is a tinyagentos.routes.settings.StopRefresh; typed loosely to
+    avoid a circular import. No-op when the refresh did not fail on permissions.
+    """
+    if not _blocked_by_permissions(result.problems):
+        return
+    handoff = queue_stop_artifacts_refresh()
+    if handoff["queued"]:
+        result.problems = [
+            "the stop files are root-owned; queued for the maintenance runner "
+            f"({handoff['reason']})"
+        ]
+    else:
+        result.problems = [
+            "the stop files are root-owned and could not be refreshed: "
+            f"{handoff['reason']}"
+        ]
