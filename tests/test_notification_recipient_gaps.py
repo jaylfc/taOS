@@ -115,6 +115,8 @@ async def test_knowledge_notice_ignores_another_persons_agent_of_the_same_name(t
         await pipeline._notify("item-1", "A story", ["Tech"])
     finally:
         await registry.close()
+    notifications.emit_event.assert_awaited_once()
+    assert notifications.emit_event.await_args.kwargs["title"] == "New knowledge item for reader: A story"
     assert notifications.emit_event.await_args.kwargs["user_id"] == "admin-1"
 
 

@@ -550,11 +550,15 @@ class IngestPipeline:
         """Tell the person the item belongs to, once per subscribed agent of theirs."""
         item = await self._store.get_item(item_id)
         person = existing_person_or_admin((item or {}).get("user_id"), self._auth)
+        by_agent: dict[str, list[dict]] = {}  # an agent can subscribe to several of the item's categories
+        for sub in await self._store.subscribers_for_categories(categories):
+            by_agent.setdefault(sub["agent_name"], []).append(sub)
         notices = [
-            (f"New knowledge item for {sub['agent_name']}: {title}",
-             f"Item {item_id} matches subscribed category '{sub['category']}'. auto_ingest={sub['auto_ingest']}")
-            for sub in await self._store.subscribers_for_categories(categories)
-            if person == await owner_for_agent(sub["agent_name"], config=self._config, registry=self._registry, auth=self._auth)
+            (f"New knowledge item for {agent}: {title}",
+             f"Item {item_id} matches subscribed category {', '.join(repr(s['category']) for s in subs)}. "
+             f"auto_ingest={any(s['auto_ingest'] for s in subs)}")
+            for agent, subs in by_agent.items()
+            if person == await owner_for_agent(agent, config=self._config, registry=self._registry, auth=self._auth)
         ] or [(f"New knowledge item: {title}", f"Item {item_id} is ready. Categories: {', '.join(categories) or 'none'}")]
         for heading, message in notices:
             await self._notifications.emit_event("knowledge.item.ready", title=heading, message=message, user_id=person)

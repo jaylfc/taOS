@@ -132,7 +132,7 @@ async def test_item_of_A_subscribed_by_agent_of_A_and_B_one_notice_for_A(tmp_pat
 async def test_item_of_A_subscribed_only_by_agent_of_B_general_notice_for_A(tmp_path):
     """an item of A, subscribed only by an agent of B: the general notice, for A."""
     registry = await _registry(tmp_path)
-    await _register(registry, "agent-B", "admin-1")
+    cid_b = await _register(registry, "agent-B", "admin-1")
     store = KnowledgeStore(tmp_path / "knowledge.db", media_dir=tmp_path / "media")
     await store.init()
     notif_store = NotificationStore(tmp_path / "notifications.db")
@@ -150,6 +150,7 @@ async def test_item_of_A_subscribed_only_by_agent_of_B_general_notice_for_A(tmp_
             llm_base_url="",
             registry=registry,
             auth=_auth(ADMIN, MEMBER),
+            config=SimpleNamespace(agents=[{"name": "agent-B", "registry_canonical_id": cid_b}]),
         )
         item_id = await store.add_item(
             source_type="article", source_url="https://example.com", title="A story",
@@ -167,6 +168,7 @@ async def test_item_of_A_subscribed_only_by_agent_of_B_general_notice_for_A(tmp_
         assert general_notices[0]["user_id"] == "member-1", (
             f"Expected member-1, got {general_notices[0]['user_id']}"
         )
+        assert len(rows) == 1, f"Expected no other notice, got {rows}"
     finally:
         await notif_store.close()
         await store.close()
@@ -203,6 +205,38 @@ async def test_item_without_a_person_first_admin(tmp_path):
         # recipient = existing_person_or_admin(None, auth) = first admin = "admin-1"
         admin_notices = [r for r in rows if r.get("user_id") == "admin-1"]
         assert len(admin_notices) == 1, f"Expected 1 admin notice, got {admin_notices}"
+    finally:
+        await notif_store.close()
+        await store.close()
+
+
+@pytest.mark.asyncio
+async def test_an_agent_with_two_matching_categories_gives_one_notice(tmp_path):
+    registry = await _registry(tmp_path)
+    cid = await _register(registry, "agent-A", "member-1")
+    store = KnowledgeStore(tmp_path / "knowledge.db", media_dir=tmp_path / "media")
+    await store.init()
+    notif_store = NotificationStore(tmp_path / "notifications.db")
+    await notif_store.init()
+    try:
+        await store.set_subscription("agent-A", "Tech", False)
+        await store.set_subscription("agent-A", "News", True)
+        pipeline = IngestPipeline(
+            store=store, http_client=AsyncMock(), fetch_client=AsyncMock(), notifications=notif_store,
+            category_engine=AsyncMock(), qmd_base_url="", llm_base_url="", registry=registry,
+            auth=_auth(ADMIN, MEMBER),
+            config=SimpleNamespace(agents=[{"name": "agent-A", "registry_canonical_id": cid}]),
+        )
+        item_id = await store.add_item(
+            source_type="article", source_url="https://example.com", title="A story",
+            author="", content="", summary="", categories=["Tech", "News"], tags=[],
+            metadata={}, status="ready", monitor={}, user_id="member-1",
+        )
+        await pipeline._notify(item_id, "A story", ["Tech", "News"])
+        rows = await notif_store.list(limit=100)
+        assert [r["title"] for r in rows] == ["New knowledge item for agent-A: A story"]
+        assert "'Tech'" in rows[0]["message"] and "'News'" in rows[0]["message"]
+        assert "auto_ingest=True" in rows[0]["message"]
     finally:
         await notif_store.close()
         await store.close()
