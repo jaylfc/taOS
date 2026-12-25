@@ -54,15 +54,28 @@ QObject *objNamed(QQuickWindow *w, const QString &name)
         return nullptr;
     return t->objectName() == name ? t : t->findChild<QObject *>(name, Qt::FindChildrenRecursively);
 }
+// Every visible item in the window, including popups (which Qt moves to the window overlay when open).
+QList<QQuickItem *> allItems(QQuickWindow *w)
+{
+    QList<QQuickItem *> out = findItems(w->contentItem(), [](QQuickItem *) { return true; });
+    for (QQuickItem *c : w->findChildren<QQuickItem *>())
+        out.append(c);
+    return out;
+}
+
 QQuickItem *shown(QQuickWindow *w, const QString &name)
 {
-    return findItem(w->contentItem(), [&](QQuickItem *i) { return i->objectName() == name && i->isVisible() && i->width() > 0; });
+    for (QQuickItem *i : allItems(w))
+        if (i->objectName() == name && i->isVisible() && i->width() > 0)
+            return i;
+    return nullptr;
 }
 QList<QQuickItem *> shownPrefix(QQuickWindow *w, const QString &prefix)
 {
-    QList<QQuickItem *> rows = findItems(w->contentItem(), [&](QQuickItem *i) {
-        return i->objectName().startsWith(prefix) && i->isVisible() && i->height() > 0 && i->width() > 0;
-    });
+    QList<QQuickItem *> rows;
+    for (QQuickItem *i : allItems(w))
+        if (i->objectName().startsWith(prefix) && i->isVisible() && i->height() > 0 && i->width() > 0)
+            rows.append(i);
     std::sort(rows.begin(), rows.end(), [](QQuickItem *a, QQuickItem *b) { return a->mapToScene({0, 0}).y() < b->mapToScene({0, 0}).y(); });
     return rows;
 }
@@ -75,9 +88,10 @@ QStringList shownIds(QQuickWindow *w, const QString &prefix)
 }
 QQuickItem *withText(QQuickWindow *w, const QString &text)
 {
-    return findItem(w->contentItem(), [&](QQuickItem *i) {
-        return i->isVisible() && i->property("text").toString().contains(text);
-    });
+    for (QQuickItem *i : allItems(w))
+        if (i->isVisible() && i->property("text").toString().contains(text))
+            return i;
+    return nullptr;
 }
 QPoint centre(QQuickItem *i) { return i->mapToScene(QPointF(i->width() / 2, i->height() / 2)).toPoint(); }
 QQuickItem *steady(QQuickWindow *w, const QString &name)
@@ -180,6 +194,25 @@ class TstProjectsLists : public QObject
             a << QJsonObject{{u"list"_s, list}, {u"text"_s, t}, {u"done"_s, done}};
         listsControl({{u"add_entries"_s, a}});
     }
+    // An entry whose words were edited before: its text differs from the words it was made with.
+    void addEditedEntry(const QString &list, const QString &text, const QString &original)
+    {
+        QJsonArray one;
+        one.append(QJsonObject{{u"list"_s, list}, {u"text"_s, text}, {u"original_text"_s, original}});
+        listsControl({{u"add_entries"_s, one}});
+    }
+    // The bodies of the PATCH requests that ended in `pathEnd`, most recent last.
+    QJsonArray patchBodies(const QString &pathEnd)
+    {
+        QJsonArray out;
+        for (const QJsonValue &v : listReqs()) {
+            const QJsonObject o = v.toObject();
+            if (o.value(u"method"_s).toString() == u"PATCH"_s && o.value(u"path"_s).toString().endsWith(pathEnd))
+                out << o.value(u"body"_s);
+        }
+        return out;
+    }
+    QJsonArray patchBodies(const char *pathEnd) { return patchBodies(QString::fromLatin1(pathEnd)); }
     bool engineDone(QQuickWindow *w, const QString &text)
     {
         QObject *e = objNamed(w, u"listsEngine"_s);
@@ -625,6 +658,170 @@ private Q_SLOTS:
         clickItem(w, yes);
         QVERIFY(waitFor([&] { return shownIds(w, u"entryRow-"_s).size() == 1; }, 8000));
         QVERIFY(!withText(w, u"First"_s));
+    }
+
+    // 6: F2 or a double click opens the editor in place; Enter saves the new words, Esc cancels without a write.
+    void edit_in_place_saves_and_escapes()
+    {
+        addLists({u"Chores"_s});
+        addEntries(u"Chores"_s, {u"Take out the bins"_s});
+        QQuickWindow *w = openReady();
+        QVERIFY2(w, "lists tab did not open");
+        QVERIFY(entriesReady(w));
+        QVERIFY(waitFor([&] { return shownIds(w, u"entryRow-"_s).size() == 1; }, 8000));
+        const QString id = shownIds(w, u"entryRow-"_s).first();
+
+        // F2 on the row opens the editor
+        QQuickItem *row = steady(w, u"entryRow-"_s + id);
+        QVERIFY2(row, "no entry row");
+        row->forceActiveFocus();
+        QTest::keyClick(w, Qt::Key_F2);
+        QVERIFY2(waitFor([&] { return shown(w, u"entryEditor"_s) != nullptr || shown(w, u"editEntryField"_s) != nullptr; }, 3000), "F2 did not open the editor");
+        QQuickItem *field = steady(w, u"editEntryField"_s);
+        QVERIFY2(field, "no text field in the editor");
+        QCOMPARE(field->property("text").toString(), u"Take out the bins"_s);
+        // replace the words and save with Enter
+        QTest::keyClick(w, Qt::Key_A, Qt::ControlModifier);
+        for (const QChar c : u"Take the recycling out"_s)
+            QTest::keyClick(w, c.toLatin1());
+        QTest::keyClick(w, Qt::Key_Return);
+        QVERIFY2(waitFor([&] { return patchBodies(u"/entries/" + id).size() == 1; }, 8000), "editing did not save");
+        const QJsonObject body = patchBodies(u"/entries/" + id).first().toObject();
+        QCOMPARE(body.value(u"text"_s).toString(), u"Take the recycling out"_s);
+        QCOMPARE(body.value(u"status"_s).toString(), u"new"_s);
+        QCOMPARE(body.value(u"category"_s).toString(), u"");
+        QCOMPARE(objNamed(w, u"listsEngine"_s)->property("entries").toList()
+                     .first().toMap().value(u"text"_s).toString(), u"Take the recycling out"_s);
+
+        // Esc cancels: change the words, cancel, and nothing is written
+        clickItem(w, steady(w, u"editEntryButton-"_s + id));
+        QVERIFY2(waitFor([&] { return shown(w, u"entryEditor"_s) != nullptr || shown(w, u"editEntryField"_s) != nullptr; }, 3000), "editor did not reopen");
+        field = steady(w, u"editEntryField"_s);
+        QVERIFY2(field, "no text field");
+        QTest::keyClick(w, Qt::Key_A, Qt::ControlModifier);
+        for (const QChar c : u"Discarded words"_s)
+            QTest::keyClick(w, c.toLatin1());
+        QTest::keyClick(w, Qt::Key_Escape);
+        QVERIFY2(waitFor([&] { return !shown(w, u"entryEditor"_s) && !shown(w, u"editEntryField"_s); }, 8000), "Esc did not close the editor");
+        QTest::qWait(400);
+        QCOMPARE(patchBodies(u"/entries/" + id).size(), 1);
+        QCOMPARE(objNamed(w, u"listsEngine"_s)->property("entries").toList()
+                     .first().toMap().value(u"text"_s).toString(), u"Take the recycling out"_s);
+    }
+
+    // Click the entry's status chip, pick `want`, and wait until the controller was sent it.
+    void setStatus(QQuickWindow *w, const QString &entryId, const QString &want)
+    {
+        const QQuickItem *chip = steady(w, u"statusChip-"_s + entryId);
+        QVERIFY2(chip, "no status chip");
+        clickItem(w, const_cast<QQuickItem *>(chip));
+        QVERIFY2(waitFor([&] { return shown(w, u"statusMenu-"_s + entryId) != nullptr; }, 8000), "status list did not open");
+        QTest::qWait(250);
+        // pick the exact item for the wanted status
+        const QString wantName = u"statusItem-"_s + entryId + u"-"_s + want;
+        QQuickItem *d = nullptr;
+        for (QQuickItem *c : allItems(w)) {
+            if (c->objectName() == wantName && c->isVisible()) {
+                d = c;
+                break;
+            }
+        }
+        QVERIFY2(d, "no menu row for the status");
+        clickItem(w, d);
+        QVERIFY2(waitFor([&] {
+            for (const QJsonValue &b : patchBodies(u"/entries/" + entryId)) {
+                if (b.toObject().value(u"status"_s).toString() == want)
+                    return true;
+            }
+            return false;
+        }, 8000), qPrintable(QString(u"status ") + want + QString(u" was not sent on ") + entryId));
+    }
+
+    // 7: picking each status from its menu writes that status to the controller.
+    void each_status_is_sent()
+    {
+        addLists({u"Chores"_s});
+        addEntries(u"Chores"_s, {u"Water the plants"_s});
+        QQuickWindow *w = openReady();
+        QVERIFY2(w, "lists tab did not open");
+        QVERIFY(entriesReady(w));
+        QVERIFY(waitFor([&] { return shownIds(w, u"entryRow-"_s).size() == 1; }, 8000));
+        const QString id = shownIds(w, u"entryRow-"_s).first();
+        // four statuses in an order where every step is a change, so each is written
+        QString current = u"new"_s;
+        for (const QString &want : {u"seen"_s, u"actioned"_s, u"discuss"_s, u"new"_s}) {
+            QVERIFY2(want != current, "the test must change the status each time");
+            setStatus(w, id, want);
+            current = want;
+            // the row shows the new word before the next step
+            QVERIFY2(waitFor([&] {
+                const QQuickItem *c = steady(w, u"statusChip-"_s + id);
+                return c && c->property("text").toString().contains(want);
+            }, 8000), qPrintable(QString(u"the row did not show ") + want));
+        }
+    }
+
+    // 8: the original is shown only when the words differ; the same words show no "Show original".
+    void original_text_shows_only_when_different()
+    {
+        addLists({u"Notes"_s});
+        addEditedEntry(u"Notes"_s, u"Buy milk"_s, u"Buy oat milk"_s);
+        addEntries(u"Notes"_s, {u"Plain line"_s});
+        QQuickWindow *w = openReady();
+        QVERIFY2(w, "lists tab did not open");
+        QVERIFY(entriesReady(w));
+        QVERIFY(waitFor([&] { return shownIds(w, u"entryRow-"_s).size() == 2; }, 8000));
+        const QString edited = shownIds(w, u"entryRow-"_s).first();
+        // the edited one offers the original and shows it when asked
+        QVERIFY2(shown(w, u"originalButton-"_s + edited), "an edited entry does not offer its original");
+        clickItem(w, steady(w, u"originalButton-"_s + edited));
+        QVERIFY2(waitFor([&] { return withText(w, u"Buy oat milk"_s) != nullptr; }, 8000), "the original was not shown");
+        QVERIFY(withText(w, u"Buy oat milk"_s));
+        // the untouched one does not offer it
+        const QString plain = shownIds(w, u"entryRow-"_s).last();
+        QCOMPARE(shown(w, u"originalButton-"_s + plain), nullptr);
+        QVERIFY(!shown(w, u"originalText-"_s + plain));
+    }
+
+    // 9: F2 or a double click on a list renames it, and Enter writes the new name.
+    void rename_a_list()
+    {
+        addLists({u"Work"_s, u"Home"_s});
+        addEntries(u"Work"_s, {u"Report"_s});
+        QQuickWindow *w = openReady();
+        QVERIFY2(w, "lists tab did not open");
+        QVERIFY(entriesReady(w));
+        QVERIFY(waitFor([&] { return shownIds(w, u"listRow-"_s).size() == 2; }, 8000));
+        QQuickItem *row = steady(w, u"listRow-lst-0001"_s);
+        QVERIFY2(row, "no list row");
+        row->forceActiveFocus();
+        QTest::keyClick(w, Qt::Key_F2);
+        QVERIFY2(waitFor([&] { return shown(w, u"listEditor"_s) != nullptr || shown(w, u"editListField"_s) != nullptr; }, 3000), "F2 did not open the rename editor");
+        QQuickItem *field = steady(w, u"editListField"_s);
+        QVERIFY2(field, "no name field in the rename editor");
+        QCOMPARE(field->property("text").toString(), u"Work"_s);
+        QTest::keyClick(w, Qt::Key_A, Qt::ControlModifier);
+        for (const QChar c : u"Jobs"_s)
+            QTest::keyClick(w, c.toLatin1());
+        QTest::keyClick(w, Qt::Key_Return);
+        QVERIFY2(waitFor([&] { return patchBodies("/lists/lst-0001").size() == 1; }, 8000), "renaming did not save");
+        const QJsonObject body = patchBodies("/lists/lst-0001").first().toObject();
+        QCOMPARE(body.value(u"title"_s).toString(), u"Jobs"_s);
+        QVERIFY(withText(w, u"Jobs"_s));
+        // Esc cancels without a write
+        row = steady(w, u"listRow-lst-0001"_s);
+        row->forceActiveFocus();
+        QTest::keyClick(w, Qt::Key_F2);
+        QVERIFY2(waitFor([&] { return shown(w, u"listEditor"_s) != nullptr || shown(w, u"editListField"_s) != nullptr; }, 3000), "rename editor did not reopen");
+        field = steady(w, u"editListField"_s);
+        QTest::keyClick(w, Qt::Key_A, Qt::ControlModifier);
+        for (const QChar c : u"Nope"_s)
+            QTest::keyClick(w, c.toLatin1());
+        QTest::keyClick(w, Qt::Key_Escape);
+        QVERIFY2(waitFor([&] { return !shown(w, u"listEditor"_s) && !shown(w, u"editListField"_s); }, 8000), "Esc did not close the rename editor");
+        QTest::qWait(400);
+        QCOMPARE(patchBodies("/lists/lst-0001").size(), 1);
+        QVERIFY(withText(w, u"Jobs"_s));
     }
 };
 

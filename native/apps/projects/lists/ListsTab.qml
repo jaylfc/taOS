@@ -310,6 +310,7 @@ Item {
                             anchors.fill: parent
                             visible: engine.state === "ready" && engine.lists.length > 0
                             model: engine.lists
+                            engine: engine
                             selectedId: engine.selectedListId
                             markSelected: !root.narrow
                             narrow: root.narrow

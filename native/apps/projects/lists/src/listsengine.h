@@ -30,8 +30,10 @@ class ListsEngine : public QObject
     Q_PROPERTY(QVariantList lists READ lists NOTIFY listsChanged)
     Q_PROPERTY(QString selectedListId READ selectedListId NOTIFY selectionChanged)
     Q_PROPERTY(QVariantMap selectedList READ selectedList NOTIFY selectionChanged)
-    /// The entries of the selected list in their stored order: [{id, text, done, status, category, position, pending}].
+    /// The entries of the selected list in their stored order: [{id, text, originalText, done, status, category, position, pending}].
     Q_PROPERTY(QVariantList entries READ entries NOTIFY entriesChanged)
+    /// The category words already used in the chosen list, in first-use order, for the category menu.
+    Q_PROPERTY(QVariantList categories READ categories NOTIFY entriesChanged)
     /// none | loading | ready | error
     Q_PROPERTY(QString entriesState READ entriesState NOTIFY entriesStateChanged)
     Q_PROPERTY(QString entriesError READ entriesError NOTIFY entriesStateChanged)
@@ -56,6 +58,7 @@ public:
     QString selectedListId() const { return m_selected; }
     QVariantMap selectedList() const;
     QVariantList entries() const { return m_entries; }
+    QVariantList categories() const { return m_categories; }
     QString entriesState() const { return m_entriesState; }
     QString entriesError() const { return m_entriesError; }
     QString actionError() const { return m_actionError; }
@@ -71,6 +74,12 @@ public:
     Q_INVOKABLE void addEntry(const QString &text);
     /// Ticks an entry off or on. It shows at once and rolls back if refused.
     Q_INVOKABLE void setDone(const QString &entryId, bool done);
+    /// Saves an entry's text, status and category at once. It shows at once and rolls back if refused.
+    /// The original text is never changed, so a later edit can still be shown against the first words.
+    Q_INVOKABLE void setEntry(const QString &entryId, const QString &text, const QString &status,
+                             const QString &category);
+    /// Renames a list. It shows at once and rolls back if refused.
+    Q_INVOKABLE void renameList(const QString &listId, const QString &title);
     Q_INVOKABLE void deleteEntry(const QString &entryId);
     Q_INVOKABLE void clearActionError();
 
@@ -83,6 +92,7 @@ Q_SIGNALS:
     void selectionChanged();
     void entriesChanged();
     void entriesStateChanged();
+    void categoriesChanged();
     void actionErrorChanged();
     void busyChanged();
     /// A list was made: the page closes its form.
@@ -102,6 +112,7 @@ private:
     void fetchCounts(int gen);
     void fetchEntries(const QString &listId, int gen);
     void applyEntries(const QJsonArray &rows);
+    void rebuildCategories();
     void recount(const QString &listId);
     /// A write is about to make answers on their way out of date: an entries answer still coming is asked again later.
     void dropEntriesAnswers();
@@ -123,6 +134,7 @@ private:
     QVariantList m_entries;
     QString m_entriesState = QStringLiteral("none");
     QString m_entriesError;
+    QVariantList m_categories;   ///< the category words already used in the chosen list
     QString m_actionError;
     bool m_creating = false;
     int m_adding = 0;

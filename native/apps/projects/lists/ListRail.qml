@@ -12,6 +12,8 @@ ListView {
     property bool narrow: false
     /// On a wide window the chosen list is marked; on a phone the rail is a page of its own.
     property bool markSelected: true
+    /// The lists engine, so a rename can go through it. The tab hands it over.
+    property var engine: null
     signal picked(string listId)
     signal deleteAsked(string listId)
 
@@ -23,6 +25,37 @@ ListView {
     C.ScrollBar.vertical: TaosScrollBar { interactive: Look.phoneRoom(Window.width) ? false : undefined }
     Accessible.role: Accessible.List
     Accessible.name: qsTr("Lists")
+
+    /// The list being renamed, or null. One editor serves the rail.
+    property var renameEntry: null
+
+    /// Rename a list: F2 or a double click opens the editor, Enter saves, Esc cancels. The rename goes
+    /// through the engine and shows at once, putting the old name back if the controller refuses.
+    function renameList(row) {
+        if (!row || engineRef() === null)
+            return
+        root.renameEntry = row
+        listEditor.show()
+    }
+
+    function engineRef() {
+        return root.engine !== null && root.engine !== undefined ? root.engine : null
+    }
+
+    EntryDetails {
+        id: listEditor
+        objectName: "listEditor"
+        entry: root.renameEntry
+        listMode: true
+        listId: root.renameId()
+        engine: root.engineRef()
+        narrow: root.narrow
+        onEditClosed: root.renameEntry = null
+    }
+
+    function renameId() {
+        return root.renameEntry && root.renameEntry.id !== undefined ? root.renameEntry.id : ""
+    }
 
     delegate: C.ItemDelegate {
         id: listRow
@@ -44,6 +77,8 @@ ListView {
         Keys.onReturnPressed: root.picked(modelData.id)
         Keys.onEnterPressed: root.picked(modelData.id)
         Keys.onDeletePressed: root.deleteAsked(modelData.id)
+        Keys.onPressed: function (event) { if (event.key === Qt.Key_F2) { event.accepted = true; root.renameList(modelData) } }
+        onDoubleClicked: root.renameList(modelData)
 
         background: Rectangle {
             radius: Look.radiusControl

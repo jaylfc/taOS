@@ -310,6 +310,21 @@ void ListsEngine::fetchEntries(const QString &listId, int gen)
     });
 }
 
+void ListsEngine::rebuildCategories()
+{
+    QVariantList cats;
+    for (const QVariant &v : std::as_const(m_entries)) {
+        const QString c = v.toMap().value(u"category"_s).toString();
+        if (c.isEmpty() || cats.contains(c))
+            continue;
+        cats << c;
+    }
+    if (cats == m_categories)
+        return;
+    m_categories = cats;
+    Q_EMIT categoriesChanged();
+}
+
 void ListsEngine::applyEntries(const QJsonArray &rows)
 {
     QVariantList next;
@@ -321,6 +336,7 @@ void ListsEngine::applyEntries(const QJsonArray &rows)
             next << v;
     m_entries = next;
     Q_EMIT entriesChanged();
+    rebuildCategories();
     recount(m_selected);
 }
 

@@ -244,6 +244,99 @@ void ListsEngine::deleteEntry(const QString &entryId)
         });
 }
 
+void ListsEngine::setEntry(const QString &entryId, const QString &text, const QString &status,
+                          const QString &category)
+{
+    Taos::Client *c = client();
+    const int i = entryIndex(entryId);
+    if (m_projectId.isEmpty() || !c || i < 0 || m_selected.isEmpty())
+        return;
+    QVariantMap row = m_entries.at(i).toMap();
+    const QString oldText = row.value(u"text"_s).toString();
+    const QString oldStatus = row.value(u"status"_s).toString();
+    const QString oldCategory = row.value(u"category"_s).toString();
+    if (text.trimmed().isEmpty())
+        return;
+    if (text == oldText && status == oldStatus && category == oldCategory)
+        return;
+    row.insert(u"text"_s, text.trimmed());
+    row.insert(u"status"_s, status);
+    row.insert(u"category"_s, category);
+    m_entries[i] = row;
+    Q_EMIT entriesChanged();
+    setActionError({});
+    // an entries answer asked before this one does not know the new words; the counts do not move here
+    dropEntriesAnswers();
+    const QString project = m_projectId;
+    const QString listId = m_selected;
+    c->http(u"PATCH"_s, u"%1/%2/entries/%3"_s.arg(listsPath(), enc(listId), enc(entryId)), {},
+            QJsonObject{{u"text"_s, text.trimmed()}, {u"status"_s, status}, {u"category"_s, category}})
+        ->then(this, [this, project, listId, entryId, oldText, oldStatus, oldCategory](const Taos::Result &r) {
+            if (project != m_projectId) {
+                return;
+            }
+            if (listId != m_selected) {
+                recoverEntries();
+                return;
+            }
+            if (r.ok()) {
+                recoverEntries();
+                return;
+            }
+            logFailure("editing an entry", r);
+            const int j = entryIndex(entryId);
+            if (j >= 0) {
+                QVariantMap back = m_entries.at(j).toMap();
+                back.insert(u"text"_s, oldText);
+                back.insert(u"status"_s, oldStatus);
+                back.insert(u"category"_s, oldCategory);
+                m_entries[j] = back;
+                Q_EMIT entriesChanged();
+            }
+            setActionError(changeWords(Change::EditEntry, r.error));
+            recoverEntries();
+        });
+}
+
+void ListsEngine::renameList(const QString &listId, const QString &title)
+{
+    Taos::Client *c = client();
+    const int i = listIndex(listId);
+    if (m_projectId.isEmpty() || !c || i < 0)
+        return;
+    const QString name = title.trimmed();
+    if (name.isEmpty())
+        return;
+    const QString oldTitle = m_lists.at(i).toMap().value(u"title"_s).toString();
+    if (name == oldTitle)
+        return;
+    QVariantMap row = m_lists.at(i).toMap();
+    row.insert(u"title"_s, name);
+    m_lists[i] = row;
+    Q_EMIT listsChanged();
+    Q_EMIT selectionChanged();
+    setActionError({});
+    const QString project = m_projectId;
+    c->http(u"PATCH"_s, u"%1/%2"_s.arg(listsPath(), enc(listId)), {}, QJsonObject{{u"title"_s, name}})
+        ->then(this, [this, project, listId, oldTitle](const Taos::Result &r) {
+            if (project != m_projectId)
+                return;
+            if (r.ok()) {
+                return;
+            }
+            logFailure("renaming a list", r);
+            const int j = listIndex(listId);
+            if (j >= 0) {
+                QVariantMap back = m_lists.at(j).toMap();
+                back.insert(u"title"_s, oldTitle);
+                m_lists[j] = back;
+                Q_EMIT listsChanged();
+                Q_EMIT selectionChanged();
+            }
+            setActionError(changeWords(Change::RenameList, r.error));
+        });
+}
+
 } // namespace Taos::ProjectsApp
 
 namespace {

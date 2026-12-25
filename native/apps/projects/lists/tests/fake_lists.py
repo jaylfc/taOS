@@ -38,14 +38,17 @@ def _list(pid, title, description=""):
     return row
 
 
-def _entry(pid, lid, text, done=0, status="new", category=None, position=None):
+def _entry(pid, lid, text, done=0, status="new", category=None, position=None, original_text=None):
     L["eseq"] += 1
     eid = "ent-%04d" % L["eseq"]
     now = time.time() + L["eseq"] / 1000.0
     if position is None:
         mine = [e["position"] for e in L["entries"].values() if e["list_id"] == lid and e["project_id"] == pid]
         position = max(mine) + 1 if mine else 0
-    row = dict(id=eid, list_id=lid, project_id=pid, text=text, original_text=text, category=category,
+    # original_text is the words as they were first made. An entry edited before keeps it, so the
+    # page can show it later; a new entry has no original yet.
+    row = dict(id=eid, list_id=lid, project_id=pid, text=text,
+               original_text=text if original_text is None else original_text, category=category,
                status=status, done=1 if done else 0, author_kind="user", author_id="usr_1", edited_by=None,
                position=position, created_at=now, updated_at=now)
     L["entries"][eid] = row
@@ -80,7 +83,7 @@ def control(b):
             lid = _find_list(n.get("list", ""), pid)
             if lid:
                 _entry(pid, lid, n.get("text", ""), n.get("done", 0), n.get("status", "new"),
-                       n.get("category"), n.get("position"))
+                       n.get("category"), n.get("position"), n.get("original_text"))
 
 
 def stats():
@@ -192,7 +195,7 @@ def handle(h, verb, path, q, body):
                 time.sleep(hold_write / 1000.0)
             with lk:
                 row = dict(_entry(pid, lid, str(body.get("text", "")), category=body.get("category"),
-                                  position=body.get("position")))
+                                  position=body.get("position"), original_text=body.get("original_text")))
             h.send_json(row)
             return True
         h.send_json({"detail": "Method Not Allowed"}, 405)

@@ -32,3 +32,28 @@ The Lists tab shows the rail of lists with open counts, creates and deletes list
 list and its entries), shows entries in stored order with a done box, adds entries with the quick add, and removes
 an entry after asking. It refreshes on F5 and when the tab comes back on screen; there is no live stream for lists.
 On a phone the rail is the first page and a list the second, with Back.
+
+## Editing entries and lists (this card)
+
+- An entry is edited in place with F2, Enter or a double click (the pencil button does the same). The editor shows
+  the text, the status as a word (new, seen, actioned, discuss) in a drop-down, the category as text, and the
+  original text when it differs. Enter saves, Esc cancels. A change shows at once and the old value returns, with
+  one plain line, if the controller refuses it.
+- The status is also set from the chip on the row: open it and pick a word. The category chip offers the
+  categories the list already uses plus "No category".
+- When the edited text differs from the original, the row offers "Show original"; it reveals the first words and
+  "Hide original" closes it. An entry that has never been edited shows no such button.
+- A list is renamed the same way: F2 or a double click on the list in the rail, Enter saves, Esc cancels.
+- A refused edit or rename puts the old text or name back and says so; nothing is left half-changed.
+
+## Agent path for an edit
+
+`PATCH /api/projects/{id}/lists/{list}/entries/{entry}` with `{"text"?, "status"?, "category"?}` (and `{"done"}`
+for the tick) edits one entry and returns the updated row. `original_text` is never changed by this route, so an
+edit keeps the original for "Show original". `PATCH /api/projects/{id}/lists/{list}` with `{"title": "..."}`
+renames a list.
+
+A route refusing an agent token is written plainly here rather than worked around: these list routes accept a
+session owner/admin or an approved external agent JWT holding the `project_lists` scope bound to the project. No
+scope is added by this card. If a caller's token does not hold that scope or is bound to another project, the
+route answers 404.
