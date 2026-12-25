@@ -27,6 +27,7 @@ import aiosqlite
 
 from tinyagentos.base_store import BaseStore
 from tinyagentos.config import slugify_agent_name
+from tinyagentos.activity.model_switches import ensure_tables
 
 logger = logging.getLogger(__name__)
 
@@ -794,6 +795,7 @@ class AgentRegistryStore(BaseStore):
         await _migration_v10_add_activity_shown(self._db)
         from tinyagentos.a2a_names import ensure_registry_meta
 
+        await ensure_tables(self._db)
         await ensure_registry_meta(self._db)
         # Created after the status migration so the partial index's WHERE clause
         # can reference the status column on the pre-status migration path.

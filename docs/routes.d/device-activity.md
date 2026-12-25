@@ -43,7 +43,8 @@ and in which thread, never what was written:
   answer in a coding session is one `exchange` from `session:<id>` through the
   model and back; it needs `sessions:read` too. A model's name is short ("Opus",
   "qwen3"), and keeps its tag or its whole id where two would look the same.
-  Embeddings are not shown yet.
+  Embeddings are not shown yet. A model of a coding session that has no agent
+  linked to it is listed with no agents, so its owner can still switch it off.
 - An agent is named only when its owner switched it on (below). A message is
   shown when at least two such agents are in its thread; `about` is the
   name of that thread, at most 48 characters. It stays closed when another
@@ -75,3 +76,13 @@ cookie and CSRF token only, no admin bypass: agents, devices and the host token
 are refused, somebody else's agent is `404`. All agents are off until then. Each
 change is written to the governance trace. The switch stays on this controller:
 it is not in a registry export.
+
+`GET /api/activity/model-switches` lists, for the signed-in person, every model that one
+of their own active agents used in the last 30 days or that has a stored switch:
+`{"models": [{"model", "name", "shown", "agents": [names of the owner's agents that used it]}]}`, sorted by name.
+`PUT /api/activity/model-switches/{model}` with `{"shown": true|false}` flips one switch.
+Same dependency as the agents route: session cookie and CSRF token only, no admin
+bypass: agents, devices and the host token are refused, a model that is not in
+the list is `404`. A model without a row counts as shown, so nothing changes for
+anybody who touches no switch. Each change is written to the governance trace and
+stays on this controller.

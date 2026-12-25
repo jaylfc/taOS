@@ -8,6 +8,8 @@ from collections import Counter, OrderedDict
 
 from tinyagentos.activity.feed import EXCHANGE
 from tinyagentos.activity.models import PREFIX
+from tinyagentos.activity.model_switches import note_use
+from tinyagentos.coding_live.agent_sessions import sessions_with_agents
 
 logger = logging.getLogger(__name__)
 
@@ -33,6 +35,7 @@ async def _record(state, who: dict, message) -> None:
         seen = state.activity_answers = OrderedDict()
     ids = await state.coding_live_store.session_ids(who["collector_id"])
     now = time.time()
+    used: dict[tuple[str, str], float] = {}  # (session, model): its newest answer
     for row in rows:
         session = ids.get(row.key)
         if session is None:
@@ -43,6 +46,9 @@ async def _record(state, who: dict, message) -> None:
         before = seen.get(session)
         fresh = window - before if before is not None else Counter(
             {one: n for one, n in window.items() if one[1] > now - _NEWS})
+        # An answer from before the first report is no news, but it is a use.
+        for model, at in sorted(window if before is None else fresh, key=lambda a: a[1]):
+            used[session, model] = min(max(at, now - _NEWS), now)
         for (model, at), times in sorted(fresh.items(), key=lambda a: a[0][1]):
             for _ in range(times):
                 # The clock of another machine: never later than now, never long ago.
@@ -52,3 +58,11 @@ async def _record(state, who: dict, message) -> None:
         seen.move_to_end(session)
     while len(seen) > _MOST:
         seen.popitem(last=False)
+    if not used:
+        return
+    linked = {s["id"]: s["agents"] for s in await sessions_with_agents(state, who["user_id"])}
+    for (session, model), at in used.items():
+        # Under every agent of the session; one without any is still noted, so
+        # that its model can be switched off too.
+        for agent in linked.get(session) or [""]:
+            await note_use(state, who["user_id"], agent, model, at)
