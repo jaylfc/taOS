@@ -36,6 +36,10 @@ MOVED_STATUS = "moved"
 # Said by an owner on one controller: never exported, and an imported agent is
 # not shown until its owner here says so.
 _STAYS_HERE = frozenset({"id", "activity_shown"})
+# The model-switch tables (activity_model_shown, activity_model_use) live in
+# the same database but are separate tables, so the registry export - which
+# reads only agent_registry and agent_sponsorship - leaves them on this
+# machine, like activity_shown.
 BOOKKEEPING_KEYS = frozenset({"imported_from", "moved_to"})
 _SPONSORSHIP_KEYS = ("canonical_id", "project_id", "sponsor_contact_id", "created_at")
 _MAX_LABEL = 256

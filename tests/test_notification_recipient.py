@@ -369,6 +369,7 @@ async def test_knowledge_item_for_agent_reaches_owner(client):
     member = await _member(app)
     await _register_owned(app, "reader-agent", member["id"], canonical="reader-agent")
     store = MagicMock()
+    store.get_item = AsyncMock(return_value={"user_id": member["id"]})
     store.subscribers_for_categories = AsyncMock(
         return_value=[{"agent_name": "reader-agent", "category": "Tech", "auto_ingest": False}]
     )
@@ -382,6 +383,7 @@ async def test_knowledge_item_for_agent_reaches_owner(client):
         registry=app.state.agent_registry, auth=app.state.auth,
     )
     await pipeline._notify("item-1", "A story", ["Tech"])
+    store.get_item.assert_awaited_once_with("item-1")
     rows = await _rows(app, "knowledge.item.ready")
     hits = [n for n in rows if "reader-agent" in (n.get("title") or "")]
     assert len(hits) == 1, hits

@@ -97,12 +97,17 @@ def _upstream_headers(request: Request) -> dict[str, str]:
     return _bus_read_headers(_bearer_token(request))
 
 
-async def _forward_json(request: Request, bus_path: str, allowed: frozenset[str]):
+async def _forward_json(
+    request: Request, bus_path: str, allowed: frozenset[str], cid: str
+):
     """One POST to taOSmd; its status and JSON body come back unchanged.
 
     The body is filtered to *allowed* (unknown fields are a 400). Exactly one
     upstream call is made: a 404 from an older bus, a 401 from a shared service
-    token and a 409 are all returned as they are, never retried.
+    token and a 409 are all returned as they are, never retried. *cid* is the
+    caller's identity: after the body is read and checked, and right before the
+    upstream call, the right is re-checked, so a grant taken away while the body
+    was still on its way does not go through.
     """
     try:
         body = await request.json()
@@ -116,6 +121,10 @@ async def _forward_json(request: Request, bus_path: str, allowed: frozenset[str]
             status_code=400, detail=f"unknown field(s): {', '.join(unknown)}"
         )
     payload = {key: body[key] for key in allowed if key in body}
+    if not await _right_still_holds(request, cid):
+        raise HTTPException(
+            status_code=403, detail="the right to read this inbox was taken away"
+        )
     bus = _bus_url()
     headers = _upstream_headers(request)
     try:
@@ -138,30 +147,30 @@ async def _forward_json(request: Request, bus_path: str, allowed: frozenset[str]
 
 @router.post("/api/a2a/bus/link/claim")
 async def link_claim(request: Request):
-    await _agent_identity(request)
-    return await _forward_json(request, "/a2a/link/claim", _CLAIM_FIELDS)
+    cid = await _agent_identity(request)
+    return await _forward_json(request, "/a2a/link/claim", _CLAIM_FIELDS, cid)
 
 
 @router.post("/api/a2a/bus/link/heartbeat")
 async def link_heartbeat(request: Request):
-    await _agent_identity(request)
-    return await _forward_json(request, "/a2a/link/heartbeat", _HEARTBEAT_FIELDS)
+    cid = await _agent_identity(request)
+    return await _forward_json(request, "/a2a/link/heartbeat", _HEARTBEAT_FIELDS, cid)
 
 
 @router.post("/api/a2a/bus/inbox/{message_id}/state")
 async def inbox_state(request: Request, message_id: str):
-    await _agent_identity(request)
+    cid = await _agent_identity(request)
     # 1 to 18 ASCII digits, anything else the same 404 taOSmd gives for a missing
     # row, so the answer never says whether the message exists.
     if not (1 <= len(message_id) <= 18 and message_id.isascii() and message_id.isdigit()):
         return JSONResponse({"error": "no_row"}, status_code=404)
-    return await _forward_json(request, f"/a2a/inbox/{message_id}/state", _STATE_FIELDS)
+    return await _forward_json(request, f"/a2a/inbox/{message_id}/state", _STATE_FIELDS, cid)
 
 
 @router.post("/api/a2a/bus/ack")
 async def bus_ack(request: Request):
-    await _agent_identity(request)
-    return await _forward_json(request, "/a2a/ack", _ACK_FIELDS)
+    cid = await _agent_identity(request)
+    return await _forward_json(request, "/a2a/ack", _ACK_FIELDS, cid)
 
 
 async def _right_still_holds(request: Request, cid: str) -> bool:
