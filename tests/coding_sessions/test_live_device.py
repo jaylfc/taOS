@@ -44,6 +44,19 @@ class Stream:
     async def settle(self):
         await asyncio.sleep(0.4)
 
+    async def until(self, seen, timeout=10):
+        """Wait for ``seen()`` to be true, polling every 0.01 s, instead of
+        sleeping a fixed time that a busy machine can outlast. Fails with a
+        clear text after ``timeout``."""
+        loop = asyncio.get_running_loop()
+        deadline = loop.time() + timeout
+        while not seen():
+            if loop.time() >= deadline:
+                raise AssertionError(
+                    "the event stream did not produce the expected event "
+                    f"within {timeout} seconds")
+            await asyncio.sleep(0.01)
+
     async def end(self) -> str:
         await self.live.app.state.device_store.revoke(self.device["device_id"])
         r = await asyncio.wait_for(self.task, timeout=10)
