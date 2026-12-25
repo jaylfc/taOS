@@ -8,7 +8,7 @@ from __future__ import annotations
 import colorsys
 import json
 import re
-from datetime import datetime
+from datetime import datetime, timezone
 
 from tinyagentos.activity.feed import key
 from tinyagentos.activity.view import People
@@ -99,27 +99,50 @@ def _is_line(message: dict, name: str) -> str:
     return _cap(_plain(text), _CAP_LAST_RECAP)
 
 
+def _time(value) -> float:
+    """A stored time: a number, ISO text, or an archive's ``20261225T120000`` (UTC)."""
+    if isinstance(value, (int, float)):
+        return float(value)
+    at = datetime.fromisoformat(value)
+    return (at if at.tzinfo else at.replace(tzinfo=timezone.utc)).timestamp()
+
+
+def _had_it_since(other: dict, archived_at, since: float) -> bool:
+    """Whether another agent of the same name can have used it after *since*.
+
+    A deployed one leaves the name only for the archive, and a deletion for good
+    leaves no time, so its registration counts. Any other can take a name at any
+    moment and keeps it until it is revoked.
+    """
+    if other.get("origin") == "taos-deployed":
+        return max(_time(other["created_ts"]), _time(archived_at or 0)) >= since
+    return not other.get("revoked_at") or _time(other["revoked_at"]) >= since
+
+
 async def _made_at(state, row: dict) -> float | None:
     """From when on a row under this agent's name is its own, None when nobody can say.
 
     Only for a deployed agent: its name is fixed, so that is its registration.
     An agent from outside can take over a name later, and nothing says when.
-    While this one was archived, an agent registered later can have had the
-    name. The registry keeps the wanted name, without the number a second
-    "ann" gets, so both count, unless that agent now runs under another name.
+    While this one was archived, another agent can have had the name. The
+    registry keeps the wanted name, without the number a second "ann" gets, so
+    both count. Limit: an agent that runs under another name now is not counted,
+    though a restore can have given it that name.
     """
     if row.get("outside") or not row.get("ids"):
         return None
-    record = await state.agent_registry.get(row["ids"][0])
     slug = _avatar_slug(row["name"])
     mine = {slug, re.sub(r"-\d+$", "", slug)}
-    live = {a.get("registry_canonical_id") for a in state.config.agents if isinstance(a, dict)}
+    config = state.config
+    live = {a.get("registry_canonical_id") for a in config.agents if isinstance(a, dict)}
+    archived = {(e.get("original") or {}).get("registry_canonical_id"): e.get("archived_at")
+                for e in config.archived_agents}
     try:
-        since = datetime.fromisoformat(record["created_ts"]).timestamp()
+        since = _time((await state.agent_registry.get(row["ids"][0]))["created_ts"])
         for other in await state.agent_registry.list_all():
             names = {_avatar_slug(other.get("handle") or ""), _avatar_slug(other.get("display_name") or "")}
             if other["canonical_id"] not in live and mine & names \
-                    and datetime.fromisoformat(other["created_ts"]).timestamp() >= since:
+                    and _had_it_since(other, archived.get(other["canonical_id"]), since):
                 return None
     except (TypeError, KeyError, ValueError):
         return None

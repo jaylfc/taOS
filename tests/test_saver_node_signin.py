@@ -12,10 +12,10 @@ from tinyagentos.worker.node_signin import NodeSigninService
 from tinyagentos.worker.pairing import save_signing_key
 
 KEY = "tsaver_not-a-real-key"
-HUB = "http://pi.example:6969"
+HUB = "https://pi.example:6969"
 
 
-def _service(tmp_path, answer, *, account="ann"):
+def _service(tmp_path, answer, *, account="ann", hub=HUB):
     save_signing_key(tmp_path, b"k" * 32)
     seen: list[tuple[str, dict]] = []
 
@@ -25,7 +25,7 @@ def _service(tmp_path, answer, *, account="ann"):
             raise answer
         return httpx.Response(answer[0], json=answer[1])
 
-    svc = NodeSigninService(HUB, "taosdesktop", tmp_path, tmp_path / "s.sock",
+    svc = NodeSigninService(hub, "taosdesktop", tmp_path, tmp_path / "s.sock",
                             account_fn=lambda uid: account,
                             http_client=httpx.AsyncClient(transport=httpx.MockTransport(handle)))
     return svc, seen
@@ -102,3 +102,27 @@ async def test_the_sign_in_op_reads_refusals_as_before(tmp_path, answer, code):
     """What the saver maps for itself does not change ``op session``."""
     svc, _ = _service(tmp_path, answer)
     assert await svc._reply_for(1000, {"op": "session"}) == {"error": code}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("hub", ["https://pi.example", "http://pi.tail0.ts.net:6969", "http://100.64.0.9:6969",
+                                 "http://[fd7a:115c:a1e0::9]:6969", "http://127.0.0.1:6969", "http://localhost:6969"])
+async def test_a_key_is_asked_for_over_a_link_nobody_can_read(tmp_path, hub):
+    svc, seen = _service(tmp_path, (200, GOOD), hub=hub)
+    assert (await svc._reply_for(1000, {"op": "saver"}))["key"] == KEY and len(seen) == 1
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("hub", ["http://pi.example:6969", "http://192.168.1.9:6969", "http://pi:6969", "http://pi.local",
+                                 "http://100.64.0.9.evil.example", "http://ts.net.evil.example", "http://[fd00::9]:6969",
+                                 "ftp://pi.example", "http://", "http://[bad"])
+async def test_no_key_is_asked_for_in_the_clear(tmp_path, hub):
+    svc, seen = _service(tmp_path, (200, GOOD), hub=hub)
+    assert await svc._reply_for(1000, {"op": "saver"}) == {"error": "insecure_link"}
+    assert seen == []
+
+
+@pytest.mark.asyncio
+async def test_the_sign_in_itself_still_works_over_plain_http(tmp_path):
+    svc, seen = _service(tmp_path, (200, {"session": "s"}), hub="http://pi.example:6969")
+    assert (await svc._reply_for(1000, {"op": "session"}))["session"] == "s" and len(seen) == 1

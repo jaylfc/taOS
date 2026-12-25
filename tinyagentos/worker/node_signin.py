@@ -18,7 +18,8 @@ Protocol (unchanged from the controller's desktop socket, plus ``base_url``):
   {"op": "saver"} -> {"key", "expires_in", "path", "user_id", "base_url"}  (the screensaver's own
             read-only key; never a session)
   errors -> {"error": "<code>"}: unlinked, unpaired, pending_approval, approval_denied,
-            approver_mismatch, not_opted_in, switched_off, remote_unavailable, bad_request
+            approver_mismatch, not_opted_in, switched_off, remote_unavailable, bad_request,
+            insecure_link (only saver: the hub is reached over plain http outside the tailnet)
 
 Run: ``python -m tinyagentos.worker.node_signin <controller-url> --name <worker> --state-dir <dir>``
 (systemd/taos-node-signin.service).
@@ -40,6 +41,7 @@ from typing import Callable
 import httpx
 
 from tinyagentos.desktop_sso import DEFAULT_SOCKET, peer_uid
+from tinyagentos.device_link_policy import link_is_private
 from tinyagentos.worker.pairing import default_state_dir, load_signing_key, sign_request_headers
 
 logger = logging.getLogger(__name__)
@@ -153,6 +155,9 @@ class NodeSigninService:
                     return {"ok": True}
                 return {"error": "unpaired" if status == 401 else "remote_unavailable"}
             if op == "saver":
+                # A key that is asked for all day must not cross a network in the clear.
+                if not link_is_private(self.controller_url):
+                    return {"error": "insecure_link"}
                 status, out = await self._post(SAVER_PATH, payload)
             else:
                 status, out = await self._post(ISSUE_PATH, {**payload, "local_user": account})

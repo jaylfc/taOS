@@ -252,7 +252,7 @@ async def _through_the_service(hub, tmp_path, key):
 
     save_signing_key(tmp_path / "node", key)
     async with h.bare_client(hub) as c:
-        svc = NodeSigninService("http://pi", "taosdesktop", tmp_path / "node", tmp_path / "s.sock",
+        svc = NodeSigninService("https://pi", "taosdesktop", tmp_path / "node", tmp_path / "s.sock",
                                 account_fn=lambda uid: "ann", http_client=c)
         return await svc._reply_for(h.UID, {"op": "saver"})
 

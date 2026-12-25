@@ -127,9 +127,12 @@ async def test_no_line_when_another_person_has_an_agent_named_user(rig):
 
 
 @pytest.mark.asyncio
-async def test_the_question_shown_is_the_one_the_devices_show(rig):
-    await rig.ask_owner("ann", "first question")
-    await rig.ask_owner("ann", "second question")
+@pytest.mark.parametrize("first,second", [("ann", "ann"), ("@ann", "ann"), ("ann", "@ANN"), ("id", "ann")])
+async def test_the_question_shown_is_the_agents_oldest_by_any_of_its_names(rig, first, second):
+    """An agent asks under its id, an app may ask with or without the @."""
+    names = {"id": rig.ids["ann"]}
+    await rig.ask_owner(names.get(first, first), "first question")
+    await rig.ask_owner(names.get(second, second), "second question")
     body = (await rig.get(rig.token)).json()
     assert [c["text"] for c in body["cards"] if c["kind"] == "asks"] == ["first question"]
 
@@ -166,13 +169,44 @@ async def test_an_older_agent_never_gets_the_line_of_a_later_one_with_its_name(r
 
 
 @pytest.mark.asyncio
-async def test_a_new_agent_keeps_its_line_when_an_older_one_had_the_name(rig):
-    registry = rig.state.agent_registry
-    rig.state.config.agents = [a for a in rig.state.config.agents if a["name"] != "ann"]
-    await registry.revoke(rig.ids["ann"])
+@pytest.mark.parametrize("gone_first", [False, True])
+async def test_an_older_agent_that_has_the_name_meanwhile_counts_too(rig, gone_first):
+    """Registered before this one, but it took the name afterwards."""
+    registry, owner = rig.state.agent_registry, rig.hub.owner_user_id
+    older = await registry.register(framework="none", display_name="carl", user_id=owner, origin="taos-internal")
+    await registry._db.execute("UPDATE agent_registry SET created_ts = '2020-01-01T00:00:00+00:00' "
+                               "WHERE canonical_id = ?", (older["canonical_id"],))
+    await registry._db.commit()
+    await registry.update(older["canonical_id"], display_name="ann")
+    await rig.say("ann", "user", "line of carl as ann")
+    if gone_first:
+        await registry.revoke(older["canonical_id"])
+    view.forget(rig.state, owner)
+    lines, text = await _lines(rig)
+    assert lines == set() and "carl as ann" not in text
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("old,lines", [
+    ("revoked", {"line of the new ann"}), ("deleted", {"line of the new ann"}),
+    ("archived before", {"line of the new ann"}), ("archived after", set())])
+async def test_a_new_agent_keeps_its_line_unless_the_older_one_had_the_name_since(rig, old, lines):
+    """Neither the archive nor a deletion for good revokes the old registration.
+    One that was archived after the new one came was restored in between."""
+    registry, config = rig.state.agent_registry, rig.state.config
+    config.agents = [a for a in config.agents if a["name"] != "ann"]
+    cid = rig.ids["ann"]
+    await registry._db.execute("UPDATE agent_registry SET created_ts = '2020-01-01T00:00:00+00:00' "
+                               "WHERE canonical_id = ?", (cid,))
+    await registry._db.commit()
+    if old == "revoked":
+        await registry.revoke(cid)
+    if old.startswith("archived"):
+        config.archived_agents = [{"id": "x", "archived_slug": "ann", "original": {"registry_canonical_id": cid},
+                                   "archived_at": "20210101T000000" if old == "archived before" else "20990101T000000"}]
     await rig.agent("ann", rig.hub.owner_user_id)
     await rig.say("ann", "user", "line of the new ann")
-    assert (await _lines(rig))[0] == {"line of the new ann"}
+    assert (await _lines(rig))[0] == lines
 
 
 @pytest.mark.asyncio
