@@ -7,10 +7,12 @@ from __future__ import annotations
 
 import colorsys
 import json
+import re
 from datetime import datetime
 
 from tinyagentos.activity.feed import key
 from tinyagentos.activity.view import People
+from tinyagentos.agent_avatars import _avatar_slug
 from tinyagentos.device_agents import device_agents, name_is_anothers
 from tinyagentos.routes.device_state import _CAP_LAST_RECAP, _CAP_NAME, _cap, _hue_for
 from tinyagentos.text_repair import clean_text
@@ -46,7 +48,7 @@ async def questions(state, who: People, owner_id: str, names: list[str]) -> dict
     """The open question of each shown agent that is this person's own."""
     found: dict[str, dict] = {}
     pending = await state.decision_store.list(status="pending", user_id=owner_id, limit=20)
-    for dec in reversed(pending):  # the oldest of an agent, as on the devices (lock_decisions)
+    for dec in reversed(pending):  # the oldest of an agent, by whichever of its names it asked
         if dec.get("user_id") != owner_id:
             continue
         name = who.name(key(dec.get("from_agent")))
@@ -97,17 +99,34 @@ def _is_line(message: dict, name: str) -> str:
     return _cap(_plain(text), _CAP_LAST_RECAP)
 
 
-async def _made_at(state, who: People, name: str) -> float | None:
-    """When this agent was registered. Rows older than that were written by an
-    agent that had the name before."""
-    record = await state.agent_registry.get(who.who.get(key(name), ""))
+async def _made_at(state, row: dict) -> float | None:
+    """From when on a row under this agent's name is its own, None when nobody can say.
+
+    Only for a deployed agent: its name is fixed, so that is its registration.
+    An agent from outside can take over a name later, and nothing says when.
+    While this one was archived, an agent registered later can have had the
+    name. The registry keeps the wanted name, without the number a second
+    "ann" gets, so both count, unless that agent now runs under another name.
+    """
+    if row.get("outside") or not row.get("ids"):
+        return None
+    record = await state.agent_registry.get(row["ids"][0])
+    slug = _avatar_slug(row["name"])
+    mine = {slug, re.sub(r"-\d+$", "", slug)}
+    live = {a.get("registry_canonical_id") for a in state.config.agents if isinstance(a, dict)}
     try:
-        return datetime.fromisoformat(record["created_ts"]).timestamp()
+        since = datetime.fromisoformat(record["created_ts"]).timestamp()
+        for other in await state.agent_registry.list_all():
+            names = {_avatar_slug(other.get("handle") or ""), _avatar_slug(other.get("display_name") or "")}
+            if other["canonical_id"] not in live and mine & names \
+                    and datetime.fromisoformat(other["created_ts"]).timestamp() >= since:
+                return None
     except (TypeError, KeyError, ValueError):
         return None
+    return since
 
 
-async def line_cards(state, who: People, owner_id: str, rows: dict[str, dict]) -> list[dict]:
+async def line_cards(state, owner_id: str, rows: dict[str, dict]) -> list[dict]:
     """The current line of each shown agent, or nothing at all.
 
     The message store keeps names only, no person. So there is no line while
@@ -123,7 +142,7 @@ async def line_cards(state, who: People, owner_id: str, rows: dict[str, dict]) -
         return cards
     for name, row in rows.items():
         stored = str(row.get("name") or "")
-        since = await _made_at(state, who, name)
+        since = await _made_at(state, row)
         if since is None or await name_is_anothers(state, owner_id, stored):
             continue
         for message in await state.agent_messages.get_messages(stored, limit=_LINE_ROWS):

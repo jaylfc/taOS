@@ -132,3 +132,94 @@ async def test_the_question_shown_is_the_one_the_devices_show(rig):
     await rig.ask_owner("ann", "second question")
     body = (await rig.get(rig.token)).json()
     assert [c["text"] for c in body["cards"] if c["kind"] == "asks"] == ["first question"]
+
+
+async def _rename(rig, name, new):
+    """The registry's name of an agent changes, its registration time does not."""
+    await rig.state.agent_registry.update(rig.ids[name], handle=new, display_name=new)
+    view.forget(rig.state, rig.hub.owner_user_id)
+
+
+@pytest.mark.asyncio
+async def test_an_agent_with_a_long_name_has_its_line_too(rig):
+    """The picture shows 48 characters of a name, the id is looked up with all of it."""
+    name = "a-very-long-agent-name-" + "x" * 37
+    assert len(name) == 60
+    await rig.agent(name, rig.hub.owner_user_id)
+    await rig.say(name, "user", "long name line")
+    assert (await _lines(rig))[0] == {"long name line"}
+
+
+@pytest.mark.asyncio
+async def test_an_older_agent_never_gets_the_line_of_a_later_one_with_its_name(rig):
+    """A restored agent keeps its registration, and meanwhile another agent may
+    have had the name: its rows are newer than that registration."""
+    registry = rig.state.agent_registry
+    later = await registry.register(framework="none", display_name="ann", user_id=rig.hub.owner_user_id)
+    await rig.say("ann", "user", "line of the later ann")
+    await registry.revoke(later["canonical_id"])
+    view.forget(rig.state, rig.hub.owner_user_id)
+    await rig.say("ben", "user", "ben line")
+    body = (await rig.get(rig.token)).json()
+    assert "ann" in {n["name"] for n in body["nodes"]}  # it is there, only without a line
+    assert {c["text"] for c in body["cards"] if c["kind"] == "says"} == {"ben line"}
+
+
+@pytest.mark.asyncio
+async def test_a_new_agent_keeps_its_line_when_an_older_one_had_the_name(rig):
+    registry = rig.state.agent_registry
+    rig.state.config.agents = [a for a in rig.state.config.agents if a["name"] != "ann"]
+    await registry.revoke(rig.ids["ann"])
+    await rig.agent("ann", rig.hub.owner_user_id)
+    await rig.say("ann", "user", "line of the new ann")
+    assert (await _lines(rig))[0] == {"line of the new ann"}
+
+
+@pytest.mark.asyncio
+async def test_a_second_agent_with_the_same_shown_name_does_not_silence_the_first(rig):
+    """A second "ann" is deployed as "ann-2", the registry says "ann" for both."""
+    rec = await rig.state.agent_registry.register(framework="none", display_name="ann",
+                                                  user_id=rig.hub.owner_user_id)
+    rig.state.config.agents.append({"name": "ann-2", "host": "", "qmd_index": "ann-2",
+                                    "user_id": rig.hub.owner_user_id,
+                                    "registry_canonical_id": rec["canonical_id"]})
+    view.forget(rig.state, rig.hub.owner_user_id)
+    await rig.say("ann", "user", "line of the first ann")
+    assert (await _lines(rig))[0] == {"line of the first ann"}
+
+
+@pytest.mark.asyncio
+async def test_a_numbered_name_that_a_later_agent_had_has_no_line(rig):
+    await rig.agent("ann-2", rig.hub.owner_user_id)
+    later = await rig.state.agent_registry.register(framework="none", display_name="ann",
+                                                    user_id=rig.hub.owner_user_id)
+    await rig.state.agent_registry.revoke(later["canonical_id"])
+    await rig.say("ann-2", "user", "line of the later ann-2")
+    view.forget(rig.state, rig.hub.owner_user_id)
+    assert (await _lines(rig))[0] == set()
+
+
+@pytest.mark.asyncio
+async def test_an_outside_agent_that_took_a_name_has_no_line(rig, monkeypatch):
+    """The name of an agent from outside can change without a trace of when, so
+    a row under its name can be from whoever had the name before."""
+    from tinyagentos import device_agents
+
+    registry, owner = rig.state.agent_registry, rig.hub.owner_user_id
+    rec = await registry.register(framework="none", display_name="carl", handle="carl", user_id=owner,
+                                  origin="external-selfjoin")
+    rig.ids["carl"] = rec["canonical_id"]
+    await registry.set_status(rec["canonical_id"], "active")
+    await registry._db.execute("UPDATE agent_registry SET activity_shown = 1 WHERE canonical_id = ?",
+                               (rec["canonical_id"],))
+    await registry._db.commit()
+    await rig.say("dora", "user", "line of the first dora")
+    await _rename(rig, "carl", "dora")
+
+    async def seen(app_state, headers=None):
+        return {"dora": device_agents._clock()}
+
+    monkeypatch.setattr(device_agents, "_last_seen", seen)
+    body = (await rig.get(rig.token)).json()
+    assert "dora" in {n["name"] for n in body["nodes"]}  # it is in the picture
+    assert [c for c in body["cards"] if c["kind"] == "says"] == []

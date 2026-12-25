@@ -69,7 +69,7 @@ async def _build(request: Request, grant, locked: bool, lock: str, boot: str | N
         return {**saver_view.nameless(body, new_id), "level": level}
     body["cards"] = saver_cards.question_cards(asking, text=level == "all")
     if level == "all":
-        body["cards"] += await saver_cards.line_cards(state, who, owner, rows)
+        body["cards"] += await saver_cards.line_cards(state, owner, rows)
     if locked:
         body = saver_view.hidden(body, new_id)
     return {**body, "level": level}
