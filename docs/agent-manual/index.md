@@ -25,6 +25,7 @@ Run `python3 scripts/build-agent-manual.py` to compile these into `docs/taos-age
 | `14-memory-mode-taosmd.md` | Memory mode `taosmd`: taOSmd only, for frameworks with no native memory, single source of truth |
 | `mobile/15-mobile.md` | The taOS phone: lock screen, home screen, Launchpad, nav bar, volume keys, on-screen keyboard, battery, location, weather, demo mode. NOT compiled into the agent manual: `mobile/` is outside the build glob (the compiled manual is at its size limit), so read it in the repo. |
 | `projects/README.md` | The native Projects app: how to start it on a tab, what refuses agent tokens, one page per tab as they are built. NOT compiled into the agent manual, like `mobile/`: read it in the repo. |
+| `repo/19-screensaver-scene.md` | Screensaver scene core: only agents marked `activity_shown` appear, events are not invented, and a locked view has no names. NOT compiled into the agent manual: `repo/` is outside the build glob (the compiled manual is at its size limit), so read it in the repo. |
 
 ## Companion skills
 

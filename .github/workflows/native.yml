@@ -1,16 +1,16 @@
 # CI for the native branch (Qt 6.12 QML + C++ shell and apps, Rust client).
-# Runs on pull requests to `native` and pushes to `native`, only when native/ or
-# this file changes. Needs no secrets. Steps that cannot run on a hosted runner
+# Runs on every pull request to `native`, and on pushes to `native` that change
+# native/, distro/, shared/scene/ or this file. Needs no secrets. Steps that cannot run on a hosted runner
 # are listed under "Documented skips" in native/ci/README.md.
 name: native
 
 on:
   pull_request:
     branches: [native]
-    paths: ['native/**', 'distro/**', 'tests/test_distro_*.py', 'tests/fixtures/taos-desktop-session-0.1.0/**', 'tests/fixtures/host-restored/**', '.github/workflows/native.yml']
+    # No path filter: `native` requires these jobs, and a build started by hand does not count for a pull request.
   push:
     branches: [native]
-    paths: ['native/**', 'distro/**', 'tests/test_distro_*.py', 'tests/fixtures/taos-desktop-session-0.1.0/**', 'tests/fixtures/host-restored/**', '.github/workflows/native.yml']
+    paths: ['native/**', 'distro/**', 'shared/scene/**', 'tests/test_distro_*.py', 'tests/fixtures/taos-desktop-session-0.1.0/**', 'tests/fixtures/host-restored/**', '.github/workflows/native.yml']
   workflow_dispatch:
 
 permissions:

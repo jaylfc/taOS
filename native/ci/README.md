@@ -1,7 +1,8 @@
 # Native CI
 
-`.github/workflows/native.yml` runs on pull requests to `native` and pushes to `native`
-(only when `native/` or the workflow changes).
+`.github/workflows/native.yml` runs on every pull request to `native`, because the branch requires its jobs and
+a build started by hand does not count for a pull request. On pushes to `native` it runs when `native/`, `distro/`,
+`shared/scene/` or the workflow changes.
 
 | Job | What it does |
 |---|---|
