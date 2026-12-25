@@ -383,6 +383,7 @@ async def test_knowledge_item_for_agent_reaches_owner(client):
         registry=app.state.agent_registry, auth=app.state.auth,
     )
     await pipeline._notify("item-1", "A story", ["Tech"])
+    store.get_item.assert_awaited_once_with("item-1")
     rows = await _rows(app, "knowledge.item.ready")
     hits = [n for n in rows if "reader-agent" in (n.get("title") or "")]
     assert len(hits) == 1, hits

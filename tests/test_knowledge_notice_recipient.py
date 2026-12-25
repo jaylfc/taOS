@@ -240,3 +240,55 @@ async def test_an_agent_with_two_matching_categories_gives_one_notice(tmp_path):
     finally:
         await notif_store.close()
         await store.close()
+
+
+async def _pipeline(tmp_path, registry, config=None):
+    store = KnowledgeStore(tmp_path / "knowledge.db", media_dir=tmp_path / "media")
+    await store.init()
+    notif_store = NotificationStore(tmp_path / "notifications.db")
+    await notif_store.init()
+    pipeline = IngestPipeline(
+        store=store, http_client=AsyncMock(), fetch_client=AsyncMock(), notifications=notif_store,
+        category_engine=AsyncMock(), qmd_base_url="", llm_base_url="", registry=registry,
+        auth=_auth(ADMIN, MEMBER), config=config,
+    )
+    return store, notif_store, pipeline
+
+
+@pytest.mark.asyncio
+async def test_a_deleted_item_gives_no_notice(tmp_path):
+    store, notif_store, pipeline = await _pipeline(tmp_path, await _registry(tmp_path))
+    try:
+        item_id = await store.add_item(
+            source_type="article", source_url="https://example.com", title="A story",
+            author="", content="", summary="", categories=["Tech"], tags=[],
+            metadata={}, status="ready", monitor={}, user_id="member-1",
+        )
+        assert await store.delete_item(item_id)
+        await pipeline._notify(item_id, "A story", ["Tech"])
+        assert await notif_store.list(limit=100) == []
+    finally:
+        await notif_store.close()
+        await store.close()
+
+
+@pytest.mark.asyncio
+async def test_spaces_around_an_agent_name_do_not_give_a_second_notice(tmp_path):
+    registry = await _registry(tmp_path)
+    cid = await _register(registry, "agent-A", "member-1")
+    config = SimpleNamespace(agents=[{"name": "agent-A", "registry_canonical_id": cid}])
+    store, notif_store, pipeline = await _pipeline(tmp_path, registry, config)
+    try:
+        await store.set_subscription("agent-A", "Tech", False)
+        await store.set_subscription(" agent-A ", "Tech", False)
+        item_id = await store.add_item(
+            source_type="article", source_url="https://example.com", title="A story",
+            author="", content="", summary="", categories=["Tech"], tags=[],
+            metadata={}, status="ready", monitor={}, user_id="member-1",
+        )
+        await pipeline._notify(item_id, "A story", ["Tech"])
+        rows = await notif_store.list(limit=100)
+        assert [r["title"] for r in rows] == ["New knowledge item for agent-A: A story"]
+    finally:
+        await notif_store.close()
+        await store.close()

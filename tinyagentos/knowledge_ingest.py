@@ -549,10 +549,12 @@ class IngestPipeline:
     async def _notify(self, item_id: str, title: str, categories: list[str]) -> None:
         """Tell the person the item belongs to, once per subscribed agent of theirs."""
         item = await self._store.get_item(item_id)
-        person = existing_person_or_admin((item or {}).get("user_id"), self._auth)
+        if item is None:  # deleted while it was being read: nobody is told about it any more
+            return
+        person = existing_person_or_admin(item.get("user_id"), self._auth)
         by_agent: dict[str, list[dict]] = {}  # an agent can subscribe to several of the item's categories
         for sub in await self._store.subscribers_for_categories(categories):
-            by_agent.setdefault(sub["agent_name"], []).append(sub)
+            by_agent.setdefault((sub["agent_name"] or "").strip(), []).append(sub)
         notices = [
             (f"New knowledge item for {agent}: {title}",
              f"Item {item_id} matches subscribed category {', '.join(repr(s['category']) for s in subs)}. "

@@ -116,6 +116,7 @@ async def test_knowledge_notice_ignores_another_persons_agent_of_the_same_name(t
     finally:
         await registry.close()
     notifications.emit_event.assert_awaited_once()
+    store.get_item.assert_awaited_once_with("item-1")
     assert notifications.emit_event.await_args.kwargs["title"] == "New knowledge item for reader: A story"
     assert notifications.emit_event.await_args.kwargs["user_id"] == "admin-1"
 
