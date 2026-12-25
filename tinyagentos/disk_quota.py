@@ -377,7 +377,13 @@ async def _cli_scan() -> None:
     # file costs a notice its owner and never the scan.
     def list_users() -> list[dict]:
         accounts = data_dir / ".auth_user.json"
-        return json.loads(accounts.read_text()).get("users", []) if accounts.exists() else []
+        if not accounts.exists():
+            return []
+        # Only a missing file means "no accounts"; {} or a bad row is a broken one.
+        users = json.loads(accounts.read_text())["users"]
+        if not isinstance(users, list) or not all(isinstance(u, dict) and u.get("id") for u in users):
+            raise ValueError(f"{accounts.name} has no usable list of accounts")
+        return users
 
     registry = AgentRegistryStore(data_dir / "agent_registry.db")
     try:

@@ -129,6 +129,11 @@ async def test_the_app_hands_its_agent_list_to_the_knowledge_notices(client):
     ("account-that-is-gone", json.dumps({"users": [ADMIN, MEMBER]}), "admin-1"),
     ("member-1", "{ this file is broken", "member-1"),
     ("", "{ this file is broken", UNKNOWN_PERSON),
+    ("member-1", "{}", "member-1"),
+    ("", "{}", UNKNOWN_PERSON),
+    ("", json.dumps({"users": None}), UNKNOWN_PERSON),
+    ("", json.dumps({"users": [None]}), UNKNOWN_PERSON),
+    ("", json.dumps({"users": [{"username": "no id"}]}), UNKNOWN_PERSON),
 ])
 async def test_the_scan_command_names_the_owner(tmp_path, monkeypatch, owner, accounts, expected):
     registry = await _registry(tmp_path)
