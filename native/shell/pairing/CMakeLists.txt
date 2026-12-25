@@ -5,7 +5,6 @@ find_package(Qt6 REQUIRED COMPONENTS Core Gui Qml Quick Network DBus Test)
 
 add_library(taospairing STATIC
     src/pairingcontroller.cpp src/pairingcontroller.h
-    src/lockwatch.cpp src/lockwatch.h
     src/qritem.cpp src/qritem.h
     src/dialoghost.cpp src/dialoghost.h
     src/focuskey.cpp src/focuskey.h
