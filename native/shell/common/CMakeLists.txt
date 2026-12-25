@@ -6,9 +6,10 @@ add_library(taos_common STATIC
     themedef.cpp themedef.h themecatalog.cpp themecatalog.h
     appearance.cpp appearance.h thememanager.cpp thememanager.h
     desktopview.cpp desktopview.h
+    lockwatch.cpp lockwatch.h
     cli/themecli.cpp cli/themecli.h)
 target_include_directories(taos_common PUBLIC ${CMAKE_CURRENT_SOURCE_DIR} ${CMAKE_CURRENT_SOURCE_DIR}/cli)
-target_link_libraries(taos_common PUBLIC Qt6::Core Qt6::Gui)
+target_link_libraries(taos_common PUBLIC Qt6::Core Qt6::Gui Qt6::DBus)
 
 # The one way a shell component starts an application: clean environment, own systemd scope. Qt Core only.
 add_library(taos_applaunch STATIC applaunch.cpp applaunch.h decisionstarget.cpp decisionstarget.h)
