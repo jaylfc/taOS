@@ -401,6 +401,65 @@ class TestAddedWhileTheAccountGoes:
         assert await store.get_by_token(made[0]["scoped_token"]) is None
         assert (await app.state.device_pair_requests.get(pid))["status"] == "denied"
 
+    @pytest.mark.asyncio
+    async def test_a_pairing_with_an_unreadable_account_is_closed_and_gives_no_key(
+        self, app, client, monkeypatch,
+    ):
+        pair = (await client.post(
+            "/api/devices/pair-requests", json={"platform": "ios", "display_name": "Phone"})).json()
+        pid = pair["pair_request_id"]
+        decision = next(
+            d for d in (await client.get("/api/decisions")).json()["items"]
+            if (d.get("metadata") or {}).get("pair_request_id") == pid)
+        store, write = app.state.device_store, app.state.device_store.register
+        older = await write(user_id=decision["user_id"], platform="android")
+        made = []
+
+        def unreadable(app_state, user_id):
+            raise OSError("accounts cannot be read")
+
+        async def late(**kwargs):
+            made.append(await write(**kwargs))
+            monkeypatch.setattr("tinyagentos.account_cleanup.account_gone", unreadable)
+            return made[-1]
+
+        monkeypatch.setattr(store, "register", late)
+        await client.post(f"/api/decisions/{decision['id']}/answer", json={"value": "approve"})
+
+        assert len(made) == 1
+        assert await store.get_by_token(made[0]["scoped_token"]) is None
+        assert (await app.state.device_pair_requests.get(pid))["status"] == "denied"
+        # Not knowing is no reason to throw out the devices the person has.
+        assert await store.get_by_token(older["scoped_token"]) is not None
+
+    @pytest.mark.asyncio
+    async def test_a_late_cast_is_refused_and_not_kept(self, app, auth_client, monkeypatch):
+        admin, carol, carol_id = await self._carol(app, auth_client)
+        looked = []
+
+        async def view_exists(_app, kind, view_id):
+            looked.append(view_id)
+            gone = await auth_client.delete("/auth/users/carol", cookies=admin)
+            assert gone.status_code == 200, gone.text
+            return {"user_id": carol_id}
+
+        monkeypatch.setattr("tinyagentos.routes.cast.view_exists", view_exists)
+        casts, minted = app.state.cast_tokens, []
+        mint = casts.mint
+
+        def kept(**kwargs):
+            minted.append(mint(**kwargs))
+            return minted[-1]
+
+        monkeypatch.setattr(casts, "mint", kept)
+        resp = await auth_client.post(
+            "/api/cast/sessions", json={"view": "canvas:v1", "device_id": "tv"}, cookies=carol)
+
+        assert looked == ["v1"] and len(minted) == 1
+        assert resp.status_code == 401, resp.text
+        assert "token" not in resp.json()
+        assert casts.resolve(minted[0][0]) is None
+
 
 class TestCastsEnd:
     @pytest.mark.asyncio

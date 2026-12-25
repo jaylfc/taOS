@@ -23,6 +23,7 @@ from fastapi import APIRouter, Depends, Request
 from fastapi.responses import JSONResponse, Response
 from pydantic import BaseModel, Field
 
+from tinyagentos.account_cleanup import dropped_with_account
 from tinyagentos.auth_context import CurrentUser, current_user
 from tinyagentos.cast_render import (
     CAST_VIEW_KINDS,
@@ -100,6 +101,8 @@ async def start_cast(
         device_address=body.device_address,
         mode=body.mode,
     )
+    if await dropped_with_account(request.app.state, user.user_id):  # tell no token
+        return JSONResponse({"error": "this account no longer exists"}, status_code=401)
     shape = "still.png"
     out = _grant_view(grant)
     out.update(

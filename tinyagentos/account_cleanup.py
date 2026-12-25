@@ -25,6 +25,19 @@ async def dropped_with_account(app_state, user_id: str) -> bool:
     return True
 
 
+async def dropped_or_unknown(app_state, user_id: str) -> bool:
+    """The same, but an account that cannot be looked up counts as gone too.
+
+    For a caller that takes back the one thing it just stored. Nothing else of
+    the person is removed: not knowing is no reason to do that.
+    """
+    try:
+        return await dropped_with_account(app_state, user_id)
+    except Exception:  # noqa: BLE001
+        logger.warning("could not look up the account after storing", exc_info=True)
+        return True
+
+
 async def remove_account_devices(app_state, user_id: str) -> None:
     """Leave nothing behind that can still deliver something to *user_id*.
 
