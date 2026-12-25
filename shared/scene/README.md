@@ -12,6 +12,9 @@ Qt loads `core/scene.mjs` as a module, as it is. A picture with 20 agents takes 
 
 `scenes/neurons/draw.mjs` gives one frame as flat draw lists: `frame(feed, time, { width, height, seed, glow, still })`. Without a feed it is the living web alone. Same language rules as the core.
 
+`options.scatter`, a function `(ids, width, height, seed) -> {id: {x, y}}`, makes the core place agents and hubs there
+instead of on its oval and row. It is off unless given; only `scenes/neurons` gives it (`scenes/neurons/scatter.mjs`).
+
 ## Shaders
 
 The files in `glsl/` hold the shared functions and the main body. They are not a finished shader for either host. `node shared/scene/glsl/build.mjs <out-dir>` writes both versions and does not commit them:

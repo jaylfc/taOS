@@ -15,7 +15,7 @@ target_link_libraries(taosscene PUBLIC Qt6::Core Qt6::Gui Qt6::GuiPrivate Qt6::Q
 
 # The scene files go into the program as they are.
 set(scripts core/scene.mjs core/pieces.mjs core/layout.mjs core/route.mjs core/num.mjs
-            scenes/neurons/draw.mjs scenes/neurons/web.mjs scenes/neurons/paint.mjs)
+            scenes/neurons/draw.mjs scenes/neurons/web.mjs scenes/neurons/paint.mjs scenes/neurons/scatter.mjs)
 foreach(f ${scripts})
     set_source_files_properties(${SHARED}/${f} PROPERTIES QT_RESOURCE_ALIAS ${f})
     list(APPEND script_paths ${SHARED}/${f})

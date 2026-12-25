@@ -28,7 +28,8 @@ function optionsOf(options) {
     brightness: typeof o.brightness === "number" ? o.brightness : 0.7,
     speed: typeof o.speed === "number" ? o.speed : 1,
     names: o.names === true,
-    cards: o.cards !== false
+    cards: o.cards !== false,
+    scatter: typeof o.scatter === "function" ? o.scatter : null
   };
 }
 

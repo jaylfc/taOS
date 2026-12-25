@@ -33,6 +33,10 @@ The picture of the taOS desktop screensaver (`lib/`, the engine) and the program
   decoration: no ring, no hub, no agent colour, nothing as big as half a ball.
 - With a feed: the core's pieces on the web, with glow, long comet tails and thin lines from each ball into the web
   (left out above some 60 agents). Cards and names are not drawn in this version.
+- Agents and services are scattered over the screen (`scenes/neurons/scatter.mjs`), not on an oval and a row: each
+  keeps its place while others come and go, the same names start in the same places, they are kept apart and clear of
+  the clock's and the cards' corners, and they all roam together along a slow path, so none rests (`tst_picture`
+  one hour; with 16 of them the most lit pixel is at the limit, so more may need a wider path).
 
 Pictures and films without a window, from the same renderer:
 

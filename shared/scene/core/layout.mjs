@@ -143,6 +143,11 @@ function placeNodes(feed, time, options) {
   }
   agents.sort(byId);
   hubs.sort(byId);
+  // Only when the host hands in a function: it gives each id its own spot, in
+  // place of the oval for agents and the row for hubs.
+  var spots = options.scatter
+    ? options.scatter(agents.concat(hubs).map(function (n) { return String(n.id); }), width, height, seed)
+    : null;
   var placed = {};
   var reach = 13 * unit * 1.12 * 3.05;
   var ballReach = 13 * unit * 1.15;
@@ -180,6 +185,10 @@ function placeNodes(feed, time, options) {
     localX = nH === 1 ? 0 : -span / 2 + span * i / (nH - 1);
     x = cx + localX * Math.cos(rock);
     y = cy + localX * Math.sin(rock);
+    if (spots) {
+      x = spots[String(node.id)].x + shift.x;
+      y = spots[String(node.id)].y + shift.y;
+    }
     placed[String(node.id)] = {
       id: String(node.id),
       node: node,
@@ -203,6 +212,10 @@ function placeNodes(feed, time, options) {
     wander = Math.min(width, height) * 0.01;
     x = cx + Math.cos(ang) * rx + Math.sin(time * 0.19 * speed + phase) * wander;
     y = cy + Math.sin(ang) * ry + Math.cos(time * 0.13 * speed + phase * 1.7) * wander;
+    if (spots) {
+      x = spots[String(node.id)].x + shift.x + Math.sin(time * 0.19 * speed + phase) * wander;
+      y = spots[String(node.id)].y + shift.y + Math.cos(time * 0.13 * speed + phase * 1.7) * wander;
+    }
     size = 13 * unit;
     light = 0.55 * brightness;
     var shape = "ball";
