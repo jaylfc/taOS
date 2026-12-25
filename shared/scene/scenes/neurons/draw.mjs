@@ -4,7 +4,7 @@
 import { pieces } from "../../core/scene.mjs";
 import { hash } from "../../core/num.mjs";
 import { lists, glow, disc, ring, line } from "./paint.mjs";
-import { path, places, drawLines, drawPoints, drawSparks, tie } from "./web.mjs";
+import { held, path, places, drawLines, drawPoints, drawSparks, tie } from "./web.mjs";
 import { scatterPlaces, roamRoom } from "./scatter.mjs";
 
 var STILL_SECONDS = 30;
@@ -73,13 +73,17 @@ function body(out, piece, o, web, tied) {
 }
 
 // The core's place, drawn a little inward and carried along the slow path, so
-// that hubs, which the core hardly moves, do not rest either.
+// that hubs, which the core hardly moves, do not rest either. Near an edge it is
+// drawn in softly, as the web is, so a ball and the heart of its glow stay whole.
 function carry(piece, o, way) {
+  var unit = Math.min(o.width, o.height) / 720;
+  var sides = 45 * unit + (o.still ? 0.02 * o.width : 0);
+  var ends = 45 * unit + (o.still ? 0.025 * o.height : 0);
   return {
     shape: piece.shape, size: piece.size, colour: piece.colour, light: piece.light, label: piece.label,
     place: [
-      o.width * 0.5 + (piece.place[0] - o.width * 0.5) * 0.93 + way.x,
-      o.height * 0.5 + (piece.place[1] - o.height * 0.5) * 0.9 + way.y
+      held(o.width * 0.5 + (piece.place[0] - o.width * 0.5) * 0.93 + way.x, o.width, sides),
+      held(o.height * 0.5 + (piece.place[1] - o.height * 0.5) * 0.9 + way.y, o.height, ends)
     ]
   };
 }
@@ -201,4 +205,4 @@ function dust(time, o, unit, fade) {
   return out;
 }
 
-export { frame, stillness };
+export { carry, frame, stillness };

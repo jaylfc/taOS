@@ -1,8 +1,8 @@
 import { beforeEach, describe, expect, it } from "vitest";
 import { placeNodes } from "../../core/layout.mjs";
-import { forgetScatter, scatterPlaces, zones } from "./scatter.mjs";
+import { forgetScatter, scatterPlaces, zones, roamRoom } from "./scatter.mjs";
 import { pieces } from "../../core/pieces.mjs";
-import { frame } from "./draw.mjs";
+import { frame, carry } from "./draw.mjs";
 
 const SIZES = [[1920, 1080], [3440, 1440], [3840, 1200], [5120, 1440], [1200, 1920]];
 const HUBS = ["a2a", "memory", "tasks"].map((s) => ({ id: "service:" + s, kind: "service", service: s }))
@@ -73,6 +73,22 @@ describe("scattered places", () => {
             expect(x > z.left && x < z.right && y > z.top && y < z.bottom, `${width}x${height} t ${time} ${x},${y}`)
               .toBe(false);
           }
+        }
+      }
+    }
+  });
+
+  it("keeps a ball on the screen when the oval's tip, the drift and the roaming all add up", () => {
+    for (const [width, height] of SIZES) {
+      const u = Math.min(width, height) / 720;
+      const roam = roamRoom(width, height);
+      for (const sx of [-1, 1]) {
+        for (const sy of [-1, 1]) {
+          // The furthest a spot can be, with the core's own drift and wander, and the whole picture's at its most.
+          const piece = { place: [width * (0.5 + sx * 0.448) + sx * 10 * u, height * (0.5 + sy * 0.378) + sy * 10 * u] };
+          const way = { x: sx * (width * 0.022 + roam.x), y: sy * (height * 0.042 + roam.y) };
+          const [x, y] = carry(piece, { width, height }, way).place;
+          expect(Math.min(x, width - x, y, height - y), `${width}x${height} ${sx} ${sy}`).toBeGreaterThanOrEqual(30 * u);
         }
       }
     }
