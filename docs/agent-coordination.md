@@ -4305,6 +4305,31 @@ Known limit: re-confirming a worker name WITHOUT revoking it first mints a new k
 
 Revoke: revoking, blocking or unregistering a worker (`/api/cluster/workers/{name}...`) ends every session issued through any key of that name and forgets its links and opt-ins (`routes/cluster_sso_node.install_node_revoke_hook`, decided by whether the name still holds a live key after the call). The dead key fails HMAC, so the node can no longer renew.
 
+### Screensaver access without pairing (tsk-ygd2aw)
+
+A screensaver on a paired computer can read the live activity of the person logged in there with a key of its own. It is not a session and not a device: it opens one address, it is kept in memory only (its sha256 on the hub), it lasts one hour, it is not renewed, and at most 4 are live per computer account. A hub restart ends them all. The screensaver does not use this yet. These are not agent-token routes, and there is no settings page yet.
+
+Getting a key: the node sign-in service takes `{"op":"saver"}` (same kernel uid check as `session`) and answers `{"key","expires_in","path","user_id","base_url"}`, or `{"error": ...}`. It posts `POST /api/cluster/sso/node-saver` (worker HMAC, single-use nonce, worker kind; `{"local_uid","nonce"}`). Unlike `node-issue` it never raises a Decision and never links anybody: `403 unlinked`, `pending_approval`, `not_opted_in` or `switched_off`, and `503` when a check cannot be made. A hub without the route reads as `remote_unavailable`. Every key that is issued is audited (`saver_issued`); a refusal (`saver_refused`) is written only when its code is new for that computer account, so a computer that keeps asking does not push the sign-in records out of the audit. That memory lasts as long as the process.
+
+Using it: `GET /api/saver/v1/activity?locked=0|1&lock=<32 hex>&boot=&after=` with `Authorization: Bearer tsaver_...`. Only that method and path are open to the key, the key counts only in the header, and no other credential opens the address. At most 2 requests a second per key (`429`). At every request the hub checks that the node's pairing key is still the live worker key, the account is still linked to the same person, the person exists, the computer is still opted in and the switch is on; whatever cannot be checked or read is refused. So revoke, block, unregister, opt-out, unlink, account removal and switching off each end a running key at the next request. A sign-out done on the hub does not end the key; it runs out within an hour.
+
+`locked` that is missing or anything but one `0` counts as locked, and then `lock` is required (a new value at every lock). The server picks the level from the person's row; the program cannot ask for more. No row or an unknown level is `none`.
+
+| Level | What the answer holds |
+| --- | --- |
+| `all` | agent, session, service and model nodes with names and facts, pulses, and cards: an open question of an agent (first line, 96 characters) and its current line (180 characters) |
+| `names` | the same without any written text: no node facts, cards only say that there is a question |
+| `none` | node ids and kinds (`agent`, `session`, `service`; all models are one service), pulses with kinds and times, `view: "locked"`; no names, no cards |
+
+No level carries the name of a thread, a message between agents, thread text, memory text, files or a question's `context`. Only agents the person switched on for activity are in it (`PUT /api/activity/agents/{canonical_id}`), and only that person's open questions. While locked, ids are replaced at every level by values that change with `lock`; `from`, `to` and `via` of every pulse are ids of nodes in the same answer. The current line is the newest of the last 20 stored messages that the agent wrote to the user or to itself, never one to or from another agent, never JSON or a tool or system event; a name that another person's agent has too gives no line. An agent node's `mood` is `needs_you`, `paused`, `offline` or `idle`: the hub never says `working`, because nothing there measures it, so `idle` does not mean the agent is resting (the program works it out from the pulses it has seen lately from that agent).
+
+The person's switches, one row per computer account and person, made when the computer first asks (owner session + CSRF, own rows only):
+
+- `GET /api/settings/cluster-sso/savers` - `{"savers": [{"node_did","computer","local_uid","shown","open_level","locked_level","last_seen"}]}`.
+- `PUT /api/settings/cluster-sso/savers/{node_did}/{local_uid}` with any of `shown` (bool), `open_level`, `locked_level` (`all`, `names`, `none`). New rows: shown, `open_level` `all`, `locked_level` `none`. Anybody in the room can read what the locked level allows.
+
+Removing an account deletes that person's computer links, opt-ins, screensaver rows and keys.
+
 ## GPU placement and queue jobs (`/api/gpu/placement`, `/api/images/jobs`)
 
 Which cards an app, engine or model may use is stored per subject. The GPU queue (`TAOS_GPU_QUEUE=on`) intersects model, engine and app placement for every job, so a job only runs on a card all of them allow.
