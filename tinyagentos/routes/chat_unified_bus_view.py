@@ -21,6 +21,7 @@ import logging
 from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import JSONResponse
 
+from tinyagentos.text_repair import clean_json
 from tinyagentos.a2a_bus_access import _bus_read_headers
 from tinyagentos.routes.a2a_bus import _authorize_bus_read, _bus_url
 from tinyagentos.routes.chat import caller_can_read_channel, channel_read_denied
@@ -137,7 +138,7 @@ async def _proxy_to_bus(
                 raise HTTPException(status_code=405, detail="Method not supported")
 
             response.raise_for_status()
-            return response.json()
+            return clean_json(response.json())
 
     except httpx.HTTPStatusError as exc:
         status = exc.response.status_code

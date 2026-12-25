@@ -22,6 +22,8 @@ import httpx
 from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import JSONResponse, StreamingResponse
 
+from tinyagentos.text_repair import clean_json
+
 from tinyagentos.a2a_bus_access import (
     _bearer_token,
     _bus_read_headers,
@@ -128,6 +130,7 @@ async def _forward_json(request: Request, bus_path: str, allowed: frozenset[str]
         raise HTTPException(status_code=502, detail="a2a bus unavailable")
     try:
         data = resp.json()
+        data = clean_json(data)
     except Exception:
         data = {"error": resp.text[:200]}
     return JSONResponse(data, status_code=resp.status_code)
@@ -265,6 +268,7 @@ async def inbox_stream(request: Request):
             await upstream.aread()
             try:
                 body = upstream.json()
+                body = clean_json(body)
             except ValueError:
                 body = {"error": upstream.text[:200]}
         except httpx.HTTPError:

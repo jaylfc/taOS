@@ -17,6 +17,7 @@ import httpx
 from tinyagentos.activity.feed import A2A, MESSAGE, ActivityFeed, key
 from tinyagentos.chat.mentions import parse_mentions
 from tinyagentos.routes.a2a_bus import _bus_url
+from tinyagentos.text_repair import clean_json
 
 logger = logging.getLogger(__name__)
 
@@ -37,6 +38,7 @@ async def _get(path: str, params: dict | None = None) -> dict:
         resp = await client.get(f"{_bus_url()}{path}", params=params)
         resp.raise_for_status()
         data = resp.json()
+        data = clean_json(data)
         return data if isinstance(data, dict) else {}
 
 

@@ -20,6 +20,7 @@ from tinyagentos.a2a_bus_access import (
     _controller_service_token,
 )
 from tinyagentos.routes.auth import _demo_value, assemble_lock_agents
+from tinyagentos.text_repair import clean_json
 
 logger = logging.getLogger(__name__)
 
@@ -57,7 +58,7 @@ async def _fetch_bus(since: float, headers: dict | None = None) -> list[dict] | 
                 headers=headers or None,
             )
             resp.raise_for_status()
-            return list(resp.json().get("messages") or [])
+            return list(clean_json(resp.json()).get("messages") or [])
     except (httpx.HTTPError, ValueError, AttributeError) as exc:
         logger.warning("device agents: the A2A bus cannot be read: %s", exc)
         return None
