@@ -233,3 +233,40 @@ def test_the_memory_of_refusals_has_an_upper_limit(monkeypatch):
     assert all(route._is_news(memory, ("n", uid), "unlinked") for uid in range(10))
     assert len(memory) == 3
     assert not route._is_news(memory, ("n", 9), "unlinked")
+
+
+@pytest.mark.asyncio
+async def test_what_a_hub_without_the_route_answers(hub):
+    """The node service reads exactly this body as "cannot", not "unpaired"."""
+    key = await h.pair(hub)
+    raw, headers = h.signed(key, "/api/cluster/sso/node-not-there", {"local_uid": h.UID, "nonce": "ab" * 16})
+    async with h.bare_client(hub) as c:
+        r = await c.post("/api/cluster/sso/node-not-there", content=raw, headers=headers)
+    assert (r.status_code, r.json()) == (401, {"error": "Authentication required"})
+
+
+async def _through_the_service(hub, tmp_path, key):
+    """``op saver`` of the real node service against this hub."""
+    from tinyagentos.worker.node_signin import NodeSigninService
+    from tinyagentos.worker.pairing import save_signing_key
+
+    save_signing_key(tmp_path / "node", key)
+    async with h.bare_client(hub) as c:
+        svc = NodeSigninService("http://pi", "taosdesktop", tmp_path / "node", tmp_path / "s.sock",
+                                account_fn=lambda uid: "ann", http_client=c)
+        return await svc._reply_for(h.UID, {"op": "saver"})
+
+
+@pytest.mark.asyncio
+async def test_a_refused_pairing_still_reads_unpaired(hub, tmp_path):
+    await h.pair(hub)
+    assert await _through_the_service(hub, tmp_path, secrets.token_bytes(32)) == {"error": "unpaired"}
+
+
+@pytest.mark.asyncio
+async def test_a_hub_without_the_route_reads_unavailable(hub, tmp_path, monkeypatch):
+    from tinyagentos.worker import node_signin
+
+    monkeypatch.setattr(node_signin, "SAVER_PATH", "/api/cluster/sso/node-not-there")
+    key = await h.pair(hub)
+    assert await _through_the_service(hub, tmp_path, key) == {"error": "remote_unavailable"}

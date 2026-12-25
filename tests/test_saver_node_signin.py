@@ -56,7 +56,8 @@ async def test_root_and_other_non_people_are_never_forwarded(tmp_path, uid, acco
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("answer,code", [
-    ((404, {"detail": "Not Found"}), "remote_unavailable"),  # an old hub
+    ((404, {"detail": "Not Found"}), "remote_unavailable"),
+    ((401, {"error": "Authentication required"}), "remote_unavailable"),  # an old hub: not exempt
     ((200, {}), "remote_unavailable"),
     ((200, {"key": KEY}), "remote_unavailable"),
     ((200, {**GOOD, "user_id": ""}), "remote_unavailable"),

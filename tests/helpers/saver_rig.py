@@ -65,7 +65,7 @@ class Rig:
         feed.record(REQUEST, ann, MODEL, detail="yak-provider")
         feed.record(ANSWER, ann, MODEL, detail="yak-provider")
         feed.record(REQUEST, ben, REVIEWER, about="review-1")
-        feed.record(EXCHANGE, "session:5e55", MODEL, owner=self.hub.owner_user_id)
+        feed.record(EXCHANGE, "session:sess-zzq", MODEL, owner=self.hub.owner_user_id)
 
     async def news(self, token, **params):
         first = (await self.get(token, {"locked": "0", **params})).json()

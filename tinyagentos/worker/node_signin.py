@@ -182,9 +182,13 @@ class NodeSigninService:
         return self._refusal(status, out)
 
     def _refusal(self, status: int, out: dict) -> dict:
+        code = out.get("error")
+        # A hub without the route does not exempt the path, so it says this and
+        # not 404. The pairing is fine: a refused pairing names another error.
+        if status == 401 and code == "Authentication required":
+            return {"error": "remote_unavailable"}
         if status == 401:
             return {"error": "unpaired"}
-        code = out.get("error")
         passed = _PASS_THROUGH | {"switched_off"}
         return {"error": code if code in passed else "remote_unavailable"}
 

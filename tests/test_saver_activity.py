@@ -20,7 +20,7 @@ from tinyagentos.routes.cluster_sso import APPROVALS_PATH
 def _secrets(rig):
     """Every string of the fixture that says who or what."""
     return ["ann", "ben", "heron", "badger", LINE, TITLE, MORE, CONTEXT, THREAD, BODY, "narwhal", "walrus",
-            "pelican", "flamingo", "octopus", "zebra", "yak-provider", "review-1", "5e55", "Reviewer",
+            "pelican", "flamingo", "octopus", "zebra", "yak-provider", "review-1", "sess-zzq", "Reviewer",
             "Memory", "A2A", "taosdesktop", rig.ids["ann"], rig.ids["ben"], rig.did, rig.hub.owner_user_id, "admin"]
 
 
@@ -86,7 +86,7 @@ async def test_each_level_open_and_locked(rig, level, locked):
     if locked:
         assert not any(i.startswith(("agent:", "session:", "model:")) for i in ids)
     else:
-        assert {"agent:ann", "agent:ben", "session:5e55", MODEL, "a2a", "memory", "reviewer"} <= ids
+        assert {"agent:ann", "agent:ben", "session:sess-zzq", MODEL, "a2a", "memory", "reviewer"} <= ids
 
 
 @pytest.mark.asyncio

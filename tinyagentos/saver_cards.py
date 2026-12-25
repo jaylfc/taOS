@@ -19,7 +19,7 @@ _CAP_TITLE = 96
 _LINE_ROWS = 20
 #: "running" and "idle" both mean only that it is there (device_agents._status),
 #: so "working" is never claimed; whatever is unknown counts as offline.
-_MOODS = {"running": "idle", "idle": "idle", "paused": "paused"}
+_MOODS = {"running": "idle", "idle": "idle", "paused": "paused", "frozen": "paused"}  # frozen: incus, paused
 
 
 def _plain(text: str) -> str:
@@ -43,14 +43,15 @@ async def devices_rows(request, owner_id: str, names: list[str]) -> dict[str, di
 
 
 async def questions(state, who: People, owner_id: str, names: list[str]) -> dict[str, dict]:
-    """The newest open question of each shown agent that is this person's own."""
+    """The open question of each shown agent that is this person's own."""
     found: dict[str, dict] = {}
-    for dec in await state.decision_store.list(status="pending", user_id=owner_id, limit=50):
+    pending = await state.decision_store.list(status="pending", user_id=owner_id, limit=20)
+    for dec in reversed(pending):  # the oldest of an agent, as on the devices (lock_decisions)
         if dec.get("user_id") != owner_id:
             continue
         name = who.name(key(dec.get("from_agent")))
         if name in names:
-            found.setdefault(name, dec)  # the list is newest first
+            found.setdefault(name, dec)
     return found
 
 
@@ -107,9 +108,19 @@ async def _made_at(state, who: People, name: str) -> float | None:
 
 
 async def line_cards(state, who: People, owner_id: str, rows: dict[str, dict]) -> list[dict]:
-    """The current line of each shown agent. The store knows agents by name
-    only, so a name that another person's agent has too gives no line."""
-    cards = []
+    """The current line of each shown agent, or nothing at all.
+
+    The message store keeps names only, no person. So there is no line while
+    any admin other than this person exists (an admin can post to any agent
+    under any sender name, and a reply to "user" does not say which person),
+    none while another person has an agent named "user", and none for a name
+    another person's agent has too. Limit: a row written by an admin who was
+    later demoted or removed cannot be told apart.
+    """
+    cards: list[dict] = []
+    others = any(u.get("is_admin") and u.get("id") != owner_id for u in state.auth.list_users())
+    if others or await name_is_anothers(state, owner_id, "user"):
+        return cards
     for name, row in rows.items():
         stored = str(row.get("name") or "")
         since = await _made_at(state, who, name)
