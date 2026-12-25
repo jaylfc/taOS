@@ -195,17 +195,21 @@ def _reviewer(pairs: list[tuple[Pulse, dict]], rights: frozenset[str]) -> list[d
     if not seen:
         return []
     talks = [(pulse, line) for pulse, line in seen if pulse.service == REVIEWER]  # with the agents, not with a model
-    newest, known = {}, set()  # the id of each agent's newest review, also of one that began before the hour
+    newest, known, again = {}, set(), set()  # the id of each agent's newest review, also when it began before the hour
     for p, _ in pairs:
-        if p.service == REVIEWER and p.kind != ANSWER and (not p.about or (p.agent, p.about) not in known):
-            newest[p.agent] = p.about  # a start that is sent again does not make an older review the newest
-            known.add((p.agent, p.about))
+        if p.service != REVIEWER or p.kind == ANSWER:
+            continue
+        if p.about and (p.agent, p.about) in known:
+            again.add(p.seq)  # a start that is sent again begins nothing
+            continue
+        newest[p.agent] = p.about
+        known.add((p.agent, p.about))
 
     def late(p: Pulse) -> bool:
         """A step of an older review that arrives after a newer one has begun."""
         return bool(p.about) and p.about != newest.get(p.agent, p.about)
 
-    talks = [(pulse, line) for pulse, line in talks if not late(pulse)]
+    talks = [(pulse, line) for pulse, line in talks if pulse.seq not in again and not late(pulse)]
     facts, asker, begun = [], seen[-1][0].agent, 0
     if talks:
         last, line = talks[-1]

@@ -91,6 +91,20 @@ async def test_a_start_that_is_sent_again_is_not_a_newer_review(rig):  # noqa: F
 
 
 @pytest.mark.asyncio
+async def test_a_start_that_is_sent_again_keeps_the_result_and_the_model(rig):  # noqa: F811
+    device = await _device(rig)
+    await _say(rig, _asked("r1"), _model("model_asked", SONNET, "r1"), _done("pass", "r1"), _asked("r1"))
+    assert await _facts(rig, device) == [("Last", "ann"), ("Result", "Passed"), ("Model", "Sonnet")]
+
+
+@pytest.mark.asyncio
+async def test_a_start_without_an_id_always_begins_a_new_review(rig):  # noqa: F811
+    device = await _device(rig)
+    await _say(rig, _asked(), _model("model_asked", SONNET), _done("pass"), _asked())
+    assert await _facts(rig, device) == [("Last", "ann")]
+
+
+@pytest.mark.asyncio
 async def test_a_late_result_does_not_land_on_the_newer_review(rig):  # noqa: F811
     device = await _device(rig)
     await _say(rig, _asked("r1"), _asked("r2"), _done("pass", "r1"))
