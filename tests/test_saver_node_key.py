@@ -171,3 +171,65 @@ async def test_no_sign_in_of_any_kind_stands_in_for_the_computer(hub):
             r = await c.post(h.NODE_SAVER, json=body, headers={"Authorization": f"Bearer {token}"})
             assert r.status_code == 401, r.text
     assert not hub.app.state.saver_tokens._by_hash
+
+
+# ---- the audit is not flooded by a computer that keeps asking ---------------
+# (the audit keeps the newest rows only and is shared with the real sign-ins)
+
+
+async def _saver_audit(hub):
+    return [(a["outcome"], a["refusal_code"]) for a in reversed(await hub.app.state.sso.list_audit(limit=500))
+            if a["outcome"].startswith("saver_")]
+
+
+async def _switch(hub, did, on, uid=h.UID):
+    assert await hub.app.state.sso.set_saver(node_did=did, local_uid=uid, user_id=hub.owner_user_id, shown=on)
+
+
+@pytest.mark.asyncio
+async def test_the_same_refusal_is_written_once(hub):
+    key = await h.pair(hub)
+    answers = [await h.ask_key(hub, key) for _ in range(5)]
+    assert [(r.status_code, r.json()["error"]) for r in answers] == [(403, "unlinked")] * 5
+    assert await _saver_audit(hub) == [("saver_refused", "unlinked")]
+
+
+@pytest.mark.asyncio
+async def test_a_changed_code_is_written_and_a_key_clears_the_memory(hub):
+    key = await h.pair(hub)
+    await h.ask_key(hub, key)
+    did = await h.link(hub, key, hub.owner_user_id, opted_in=False)
+    await h.ask_key(hub, key)
+    await h.ask_key(hub, key)
+    assert await _saver_audit(hub) == [("saver_refused", "unlinked"), ("saver_refused", "not_opted_in")]
+    await hub.app.state.sso.approve_device(user_id=hub.owner_user_id, node_did=did)
+    assert (await h.ask_key(hub, key)).status_code == 200
+    assert (await h.ask_key(hub, key)).status_code == 200
+    await _switch(hub, did, False)
+    await h.ask_key(hub, key)
+    await _switch(hub, did, True)
+    await h.ask_key(hub, key)
+    await _switch(hub, did, False)
+    await h.ask_key(hub, key)
+    await h.ask_key(hub, key)
+    assert (await _saver_audit(hub))[2:] == [
+        ("saver_issued", None), ("saver_issued", None), ("saver_refused", "switched_off"),
+        ("saver_issued", None), ("saver_refused", "switched_off")]
+
+
+@pytest.mark.asyncio
+async def test_two_accounts_on_one_computer_do_not_hide_each_other(hub):
+    key = await h.pair(hub)
+    for uid in (h.UID, 1001, h.UID, 1001):
+        await h.ask_key(hub, key, uid=uid)
+    assert await _saver_audit(hub) == [("saver_refused", "unlinked")] * 2
+
+
+def test_the_memory_of_refusals_has_an_upper_limit(monkeypatch):
+    from tinyagentos.routes import cluster_sso_saver as route
+
+    monkeypatch.setattr(route, "_REMEMBERED", 3)
+    memory: dict = {}
+    assert all(route._is_news(memory, ("n", uid), "unlinked") for uid in range(10))
+    assert len(memory) == 3
+    assert not route._is_news(memory, ("n", 9), "unlinked")
