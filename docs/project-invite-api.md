@@ -2,6 +2,18 @@
 
 <!-- A project invite lets an external agent join without going through the consent UI. The mint dialog (admin, in the project's Members panel) creates the invite; the agent redeems it. Two endpoints are auth-EXEMPT (the PIN is the proof of possession) -->
 
+## Minting an invite for a cloud agent
+
+### POST /api/projects/{project_id}/invites
+
+Body: `{scopes, approval_mode?, check_interval_secs?, kind?, ttl_secs?}`
+
+- `kind` is `agent` (default, an agent on your own network) or `cloud_agent` (an agent that runs on another company's computers and reaches taOS over the internet).
+- A `cloud_agent` invite needs `TAOS_CONTROLLER_RELAY_URL` set to an `https://` relay address with no query or fragment (plain `http://` is refused, also on this machine's own address). Without it the server answers 400 with `{"error": "this taOS is not reachable from the internet: set up taOSgo first"}`. When `check_interval_secs` is omitted, a `cloud_agent` invite checks every 900 seconds and an `agent` invite every 1800.
+- The answer is `{invite_id, pin, expires_ts, scopes, approval_mode, check_interval_secs, invite_url}`.
+- `invite_url` is the link to hand to the agent. For `cloud_agent` it is the checked relay address followed by `/i/{invite_id}`, for example `https://relay.example.com/i/482910`, so the link works from outside your home network. For `agent` it is `null`, and the owner uses a link built from the address they opened taOS on.
+- The invite dialog in the project's Members panel offers "Agent on my own network" (default) and "Cloud agent". For a cloud agent it sets approval to manual, sets the check interval to 15 minutes, shows the relay link from `invite_url`, and shows the refusal above as its sentence alone.
+
 ## Endpoints
 
 ### POST /api/projects/invites/redeem
