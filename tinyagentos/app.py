@@ -1126,8 +1126,8 @@ def create_app(data_dir: Path | None = None, catalog_dir: Path | None = None) ->
                 await _asyncio.sleep(300)
 
         _create_supervised_task(_ephemeral_sweep_loop(app), app.state._background_tasks)
-        from tinyagentos.request_sweep import request_sweep_loop
-        _create_supervised_task(request_sweep_loop(app), app.state._background_tasks)
+        from tinyagentos.a2a_names_sender import start_registry_loops
+        start_registry_loops(app)
 
         async def _browser_reap_loop(app: FastAPI) -> None:
             import asyncio as _asyncio

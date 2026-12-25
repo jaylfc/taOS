@@ -2,9 +2,11 @@
 
 RED-FIRST: these tests fail on origin/dev (tinyagentos/a2a_names.py did not
 exist, the registry had no revision storage). They check the wire form against
-the public key the same way taOSmd does, the revision rules from the binding
-answers (bus 15389), and that no key, token or full list ever reaches a log
-line. Every send goes to a stand-in; nothing touches the live bus.
+the public key the same way taOSmd does, the two-pass name selection from the
+tsk-rgrmbh rework (lead msg 15903), the revision rules from the binding answers
+(bus 15389), and that no key, token or full list ever reaches a log line. The
+sending, the loop and the health outcome are in tests/test_a2a_names_sender.py.
+Every send goes to a stand-in; nothing touches the live bus.
 """
 
 from __future__ import annotations
@@ -56,6 +58,16 @@ async def _register(store, handle, *, status="active", display_name="", **kw):
     return rec
 
 
+def _entries(store_rows):
+    return a2a_names.filter_colliding_names(store_rows)
+
+
+def _sign(store_rows, priv, revision=1000):
+    entries = a2a_names.filter_colliding_names(store_rows)
+    payload = a2a_names.build_payload(entries, revision=revision, bus_id=BUS)
+    return a2a_names.sign_name_list(payload, priv)
+
+
 def _payload_of(signed: dict) -> dict:
     return json.loads(_b64url_decode(signed["payload"]))
 
@@ -87,11 +99,8 @@ def _verify_with_public_key(signed: dict, public_pem: bytes) -> bool:
 async def test_form_and_signature_check_with_the_public_key(store, keypair, tmp_path):
     priv, pub = keypair
     await _register(store, "taos-dev", display_name="Dev Agent")
-    sender = a2a_names.NameListSender(
-        registry=store, private_key_pem=priv, bus_url="http://x", bus_id=BUS,
-        http_post=lambda *a, **k: None,
-    )
-    signed = await sender.build()
+    rows = await store.list_all()
+    signed = _sign(rows, priv)
 
     assert signed["v"] == 1
     payload = _payload_of(signed)
@@ -104,11 +113,8 @@ async def test_form_and_signature_check_with_the_public_key(store, keypair, tmp_
     agent = payload["agents"][0]
     assert agent["agent_id"] and not agent["agent_id"].startswith("@")
     assert "taos-dev" in agent["names"]
-    # The permanent id always counts as a name.
-    assert agent["agent_id"] in agent["names"]
-    # The signature is a real EdDSA signature of the registry key.
+    assert agent["agent_id"] in agent["names"]  # the permanent id is always a name
     assert _verify_with_public_key(signed, pub)
-    # A different key does not verify.
     _other_priv, other_pub = load_or_create_signing_keypair(tmp_path / "keys2")
     assert not _verify_with_public_key(signed, other_pub)
 
@@ -117,18 +123,12 @@ async def test_form_and_signature_check_with_the_public_key(store, keypair, tmp_
 async def test_an_agent_token_is_not_a_list_and_a_list_is_not_a_token(store, keypair):
     priv, pub = keypair
     await _register(store, "taos-dev")
-    sender = a2a_names.NameListSender(
-        registry=store, private_key_pem=priv, bus_url="http://x", bus_id=BUS,
-        http_post=lambda *a, **k: None,
-    )
-    signed = await sender.build()
+    rows = await store.list_all()
+    signed = _sign(rows, priv)
 
-    # The list is a JWS object, not a compact token: verify_registry_token needs
-    # three dot-separated parts and refuses anything else.
     with pytest.raises(ValueError):
         verify_registry_token(json.dumps(signed), pub)
 
-    # A compact agent token is not a list either: it has no typ/aud/agents.
     token = mint_registry_token("ann-2026", priv, user_id="u1", framework="test")
     parts = token.split(".")
     assert len(parts) == 3
@@ -138,251 +138,128 @@ async def test_an_agent_token_is_not_a_list_and_a_list_is_not_a_token(store, key
 
 
 # ---------------------------------------------------------------------------
-# The collision rule: a name that is another agent's permanent id is left out
+# The collision rule (tsk-rgrmbh rework: two passes, handles before display)
 # ---------------------------------------------------------------------------
 
 
 @pytest.mark.asyncio
 async def test_removed_agent_id_is_gone_and_a_name_colliding_with_it_is_left_out(store, keypair, caplog):
-    priv, _pub = keypair
+    priv, _ = keypair
     removed = await _register(store, "ghost", status="revoked")
-    # An active agent whose HANDLE equals the removed agent's permanent id.
     await _register(store, removed["canonical_id"], display_name="Impersonator")
-
+    rows = await store.list_all()
     with caplog.at_level(logging.WARNING, logger="tinyagentos.a2a_names"):
-        sender = a2a_names.NameListSender(
-            registry=store, private_key_pem=priv, bus_url="http://x", bus_id=BUS,
-            http_post=lambda *a, **k: None,
-        )
-        signed = await sender.build()
-    payload = _payload_of(signed)
-    ids = {a["agent_id"] for a in payload["agents"]}
-    names = {n for a in payload["agents"] for n in a["names"]}
+        entries = _entries(rows)
+    ids = {a["agent_id"] for a in entries}
+    names = {n for a in entries for n in a["names"]}
 
-    # The removed agent is not in the list at all.
-    assert removed["canonical_id"] not in ids
-    # The colliding handle was left out (the impersonator keeps its own id as a
-    # name, but not the ghost's id as a handle).
-    assert removed["canonical_id"] not in names
-    # Logged once.
+    assert removed["canonical_id"] not in ids  # the removed agent is not in the list
+    assert removed["canonical_id"] not in names  # the colliding handle was left out
     assert sum(1 for r in caplog.records if "left out of the list" in r.getMessage()) == 1
 
 
 @pytest.mark.asyncio
-async def test_duplicate_display_name_is_left_out_not_a_400(store, keypair, caplog):
+async def test_duplicate_display_name_is_given_to_nobody(store, keypair, caplog):
     priv, _ = keypair
-    # Two active agents sharing one display name (handles are unique, display
-    # names are not). The list must give the name to only one of them, so
-    # taOSmd does not refuse it with "the name is given to two agents".
     await _register(store, "first-agent", display_name="Shared Name")
     await _register(store, "second-agent", display_name="Shared Name")
+    rows = await store.list_all()
     with caplog.at_level(logging.WARNING, logger="tinyagentos.a2a_names"):
-        sender = a2a_names.NameListSender(
-            registry=store, private_key_pem=priv, bus_url="http://x", bus_id=BUS,
-            http_post=lambda *a, **k: None,
-        )
-        signed = await sender.build()
-    payload = _payload_of(signed)
+        entries = _entries(rows)
     # Every normalised name maps to exactly one agent.
     owner: dict[str, str] = {}
-    for agent in payload["agents"]:
+    for agent in entries:
         for n in agent["names"]:
             norm = n.lstrip("@").casefold()
-            assert norm not in owner or owner[norm] == agent["agent_id"], (
-                f"name {n!r} given to two agents"
-            )
+            assert norm not in owner or owner[norm] == agent["agent_id"]
             owner[norm] = agent["agent_id"]
-    assert sum(1 for r in caplog.records if "already given to agent" in r.getMessage()) == 1
-
-
-# ---------------------------------------------------------------------------
-# Revision rules
-# ---------------------------------------------------------------------------
+    # The shared name went to nobody at all, and each agent is warned once.
+    assert "Shared Name" not in {n for a in entries for n in a["names"]}
+    assert sum(1 for r in caplog.records if "given to nobody" in r.getMessage()) == 2
 
 
 @pytest.mark.asyncio
-async def test_rename_sends_a_higher_revision(store, keypair):
+async def test_handles_come_before_display_names(store, keypair, caplog):
+    """An older active agent whose DISPLAY name is another agent's handle must
+    not take that handle: the real owner keeps it, or its mail goes astray."""
     priv, _ = keypair
-    rec = await _register(store, "old-name")
-    sender = a2a_names.NameListSender(
-        registry=store, private_key_pem=priv, bus_url="http://x", bus_id=BUS,
-        http_post=lambda *a, **k: None, clock=lambda: 1000,
-    )
-    first = _payload_of(await sender.build())
-    assert first["revision"] == 1000
-    await sender._deliver_ok(1000)
-
-    # A rename: the list changes, the next revision must be higher.
-    await store.update(rec["canonical_id"], handle="new-name")
-    second = _payload_of(await sender.build())
-    assert second["revision"] > first["revision"]
-
-
-@pytest.mark.asyncio
-async def test_restored_old_database_still_sends_a_higher_revision(store, keypair):
-    priv, _ = keypair
-    await _register(store, "taos-dev")
-    sender = a2a_names.NameListSender(
-        registry=store, private_key_pem=priv, bus_url="http://x", bus_id=BUS,
-        http_post=lambda *a, **k: None, clock=lambda: 5000,
-    )
-    # No revision was ever sent: the first one is the clock.
-    assert _payload_of(await sender.build())["revision"] == 5000
-
-    # Simulate a restore from an old copy: the registry_meta row is gone, but
-    # the agents are back. The next revision is still the clock, which is ahead.
-    await store._db.execute("DELETE FROM registry_meta")
-    await store._db.commit()
-    after = _payload_of(await sender.build())
-    assert after["revision"] == 5000  # clock again, ahead of any stale value
-
-
-@pytest.mark.asyncio
-async def test_clock_a_year_ahead_then_right_again(store, keypair):
-    priv, _ = keypair
-    await _register(store, "taos-dev")
-    now = 1_000_000
-    sender = a2a_names.NameListSender(
-        registry=store, private_key_pem=priv, bus_url="http://x", bus_id=BUS,
-        http_post=lambda *a, **k: None, clock=lambda: now,
-    )
-    ahead = _payload_of(await sender.build())
-    assert ahead["revision"] == now
-
-    # The clock jumps a year ahead and a list with that revision is accepted, so
-    # the registry records the high revision. When the clock is right again, the
-    # next revision must still go forward: max(last + 1, now) = last + 1, because
-    # the (now wrong, low) clock is behind the recorded revision. One wrong clock
-    # must not lock out every later list.
-    now += 365 * 24 * 3600
-    await sender._deliver_ok(ahead["revision"] + 365 * 24 * 3600)
-    now -= 365 * 24 * 3600  # the clock is right again
-    after = _payload_of(await sender.build())
-    recorded = ahead["revision"] + 365 * 24 * 3600
-    assert after["revision"] == recorded + 1
-    assert after["revision"] > now  # ahead of the corrected clock, by design
-
-
-# ---------------------------------------------------------------------------
-# The send policy against a stand-in (never the live bus)
-# ---------------------------------------------------------------------------
-
-
-class StandIn:
-    """A stand-in taOSmd: records what it is sent, answers with a script."""
-
-    def __init__(self, script):
-        self.script = list(script)  # list of (status, body)
-        self.received = []
-
-    async def __call__(self, url, body):
-        self.received.append((url, body))
-        if self.script:
-            return self.script.pop(0)
-        return 200, {"revision": 1, "agents": 0, "changed": True}
-
-
-@pytest.mark.asyncio
-async def test_409_once_and_then_through(store, keypair):
-    priv, _ = keypair
-    await _register(store, "taos-dev")
-    standin = StandIn([(409, {"error": "holds a higher revision", "held_revision": 7777})])
-    sender = a2a_names.NameListSender(
-        registry=store, private_key_pem=priv, bus_url="http://x", bus_id=BUS,
-        http_post=standin, clock=lambda: 100,
-    )
-    outcome = await sender.send_once()
-    assert outcome["status"] == "resent"
-    assert len(standin.received) == 2  # the first send, then the resend
-    # The resend carried a revision above the held one.
-    resent = _payload_of(standin.received[1][1])
-    assert resent["revision"] > 7777
-    # The registry now records the revision that was accepted.
-    assert await a2a_names.get_last_revision(store) == resent["revision"]
-
-
-@pytest.mark.asyncio
-async def test_400_logged_once_not_retried_until_the_list_changes(store, keypair, caplog):
-    priv, _ = keypair
-    await _register(store, "taos-dev")
-
-    # A stand-in that always refuses with 400 (the list content is bad).
-    async def refuse(url, body):
-        return 400, {"error": "bad content"}
-
-    sender = a2a_names.NameListSender(
-        registry=store, private_key_pem=priv, bus_url="http://x", bus_id=BUS,
-        http_post=refuse, clock=lambda: 100,
-    )
+    older = await _register(store, "older-agent", display_name="zeta-agent")
+    owner = await _register(store, "zeta-agent")
+    rows = await store.list_all()
     with caplog.at_level(logging.WARNING, logger="tinyagentos.a2a_names"):
-        first = await sender.send_once()
-        second = await sender.send_once()  # same list: not logged again
-    assert first["status"] == "refused"
-    assert second["status"] == "refused"
-    # Logged once for the same refused content, not on every send.
-    assert sum(1 for r in caplog.records if "400" in r.getMessage()) == 1
+        entries = _entries(rows)
+    by_id = {a["agent_id"]: a["names"] for a in entries}
+    assert "zeta-agent" in by_id[owner["canonical_id"]]  # the handle owner keeps it
+    assert "zeta-agent" not in by_id[older["canonical_id"]]  # the display name is left out
+    assert sum(1 for r in caplog.records if "left out of the list" in r.getMessage()) >= 1
 
 
 @pytest.mark.asyncio
-async def test_404_is_quiet(store, keypair, caplog):
+async def test_a_display_name_equal_to_any_handle_is_given_to_nobody(store, keypair):
     priv, _ = keypair
-    await _register(store, "taos-dev")
-    standin = StandIn([(404, {"error": "not found"})])
-    sender = a2a_names.NameListSender(
-        registry=store, private_key_pem=priv, bus_url="http://x", bus_id=BUS,
-        http_post=standin, clock=lambda: 100,
-    )
-    with caplog.at_level(logging.INFO, logger="tinyagentos.a2a_names"):
-        outcome = await sender.send_once()
-    assert outcome["status"] == "no_route"
-    assert not any(r.levelno >= logging.WARNING for r in caplog.records)
+    await _register(store, "lead")
+    await _register(store, "other-agent", display_name="lead")
+    rows = await store.list_all()
+    entries = _entries(rows)
+    by_id = {a["agent_id"]: a["names"] for a in entries}
+    lead_owner = next(r["canonical_id"] for r in rows if r.get("handle") == "lead")
+    other = next(cid for cid in by_id if cid != lead_owner)
+    assert "lead" not in by_id[other]
 
 
 @pytest.mark.asyncio
-async def test_taosmd_down_does_not_delay_start(store, keypair):
+async def test_bad_names_are_left_out_by_taosmd_rules(store, keypair, caplog):
+    """A name taOSmd would 400 for is left out here, by the same rules, warned
+    once: over the length limit, not printable, empty after the @, spaces
+    around it, human: prefix or human lookalike. One bad name does not block
+    the list."""
     priv, _ = keypair
-    await _register(store, "taos-dev")
+    await _register(store, "good-agent", display_name="Good Name")
+    rows = await store.list_all()
+    rows.append({"canonical_id": "long-" + "x" * 200, "handle": "", "display_name": "", "status": "active"})
+    rows.append({"canonical_id": "ok-id", "handle": " ok ", "display_name": "human:jay", "status": "active"})
+    rows.append({"canonical_id": "ok-id2", "handle": "fine-handle", "display_name": "   ", "status": "active"})
+    with caplog.at_level(logging.WARNING, logger="tinyagentos.a2a_names"):
+        entries = _entries(rows)
+    by_id = {e["agent_id"]: e["names"] for e in entries}
+    assert "long-" + "x" * 200 not in by_id  # over-length permanent id: agent left out
+    assert " ok " not in by_id.get("ok-id", [])  # spaces around the handle: left out
+    assert "human:jay" not in by_id.get("ok-id", [])  # human: display name: left out
+    assert "ok-id" in by_id  # the agent stays with its own id
+    assert "fine-handle" in by_id.get("ok-id2", [])  # the good handle stays
+    assert any("Good Name" in n for n in by_id.values())  # one bad name does not block the list
 
-    async def down(url, body):
-        raise ConnectionError("taOSmd is not up")
 
-    sender = a2a_names.NameListSender(
-        registry=store, private_key_pem=priv, bus_url="http://x", bus_id=BUS,
-        http_post=down, clock=lambda: 100,
-    )
-    import time as _t
-
-    start = _t.monotonic()
-    outcome = await sender.send_once()  # one attempt, no retry inside send_once
-    elapsed = _t.monotonic() - start
-    assert outcome["status"] == "unreachable"
-    assert elapsed < 1.0  # never blocks start
+@pytest.mark.asyncio
+async def test_warnings_come_once_per_agent_and_name(store, keypair, caplog):
+    priv, _ = keypair
+    await _register(store, "first-agent", display_name="Shared Name")
+    await _register(store, "second-agent", display_name="Shared Name")
+    rows = await store.list_all()
+    warned: set = set()
+    with caplog.at_level(logging.WARNING, logger="tinyagentos.a2a_names"):
+        for _ in range(3):  # three builds of the same registry
+            a2a_names.filter_colliding_names(rows, warned=warned)
+    # Once per agent + name, not on every build: two agents, one warning each.
+    assert sum(1 for r in caplog.records if "given to nobody" in r.getMessage()) == 2
 
 
 # ---------------------------------------------------------------------------
-# Nothing secret in any log line
+# Revision rules (pure): next_revision is max(last_sent + 1, now)
 # ---------------------------------------------------------------------------
 
 
-@pytest.mark.asyncio
-async def test_no_key_token_or_full_list_in_any_log_line(store, keypair, caplog):
-    priv, pub = keypair
-    await _register(store, "taos-dev", display_name="Dev Agent")
-    standin = StandIn([(400, {"error": "nope"})])
-    sender = a2a_names.NameListSender(
-        registry=store, private_key_pem=priv, bus_url="http://x", bus_id=BUS,
-        http_post=standin, clock=lambda: 100,
-    )
-    with caplog.at_level(logging.DEBUG, logger="tinyagentos.a2a_names"):
-        await sender.send_once()
-    text = caplog.text
-    # The private key, the public key, a token, and the full payload never appear.
-    assert "PRIVATE" not in text
-    assert "BEGIN PUBLIC" not in text
-    assert priv.decode()[:40] not in text
-    signed = await sender.build()
-    assert signed["payload"] not in text  # the full base64 list is not logged
-    assert "taos-dev" not in text  # not even an agent name leaks into a log line
+def test_next_revision_goes_forward_from_the_clock():
+    assert a2a_names.next_revision(None, now=5000) == 5000
+    assert a2a_names.next_revision(1000, now=500) == 1001  # last + 1 wins
+    assert a2a_names.next_revision(500, now=5000) == 5000  # now wins
+
+
+def test_a_restored_database_still_goes_ahead():
+    """A registry restored from an old copy has no last_sent, so the next
+    revision is the clock, which is ahead of any stale value."""
+    assert a2a_names.next_revision(None, now=5000) == 5000
+    assert a2a_names.next_revision(None, now=5000) > 1000
 
 
 # ---------------------------------------------------------------------------
@@ -396,8 +273,6 @@ async def test_table_added_on_an_existing_database_without_data_loss(tmp_path):
     the next init, with every pre-existing agent row intact, and the
     name-list revision starts as None (so the first list goes ahead by itself
     from the clock)."""
-    from tinyagentos.agent_registry_store import AgentRegistryStore
-
     db_path = tmp_path / "meta_test.db"
     s1 = AgentRegistryStore(db_path)
     await s1.init()
@@ -408,9 +283,7 @@ async def test_table_added_on_an_existing_database_without_data_loss(tmp_path):
     await s2.init()
     after = await s2.get(row["canonical_id"])
     assert after["display_name"] == "Survivor"
-    # The table exists and the revision reads as "never sent".
     assert await a2a_names.get_last_revision(s2) is None
-    # And it can be written and read back.
     await a2a_names.set_last_revision(s2, 42)
     assert await a2a_names.get_last_revision(s2) == 42
     await s2.close()
@@ -422,3 +295,54 @@ async def test_migration_is_idempotent(store):
     await a2a_names.ensure_registry_meta(store._db)
     await a2a_names.ensure_registry_meta(store._db)  # second run: no error
     assert await a2a_names.get_last_revision(store) is None
+
+
+# ---------------------------------------------------------------------------
+# Rework structure: the sending part moved out, the test-only helpers are gone
+# ---------------------------------------------------------------------------
+
+
+def test_sending_part_moved_out_of_a2a_names():
+    """tsk-rgrmbh rework points 10, 12, 14: the sending part (NameListSender,
+    make_sender, the start hook) lives in tinyagentos/a2a_names_sender.py;
+    a2a_names.py keeps only the wire form, the filter and the revision
+    storage, and the test-only helpers are removed."""
+    assert not hasattr(a2a_names, "NameListSender")
+    assert not hasattr(a2a_names, "make_sender")
+    assert not hasattr(a2a_names, "send_names_at_startup")
+    cls = getattr(a2a_names, "NameListSender", None)
+    assert cls is None or not hasattr(cls, "run_until_accepted")
+    assert cls is None or not hasattr(cls, "_deliver_ok")
+
+
+@pytest.mark.asyncio
+async def test_health_report_shows_the_name_list_outcome():
+    """tsk-rgrmbh rework point 13: the last outcome (accepted with time and
+    revision, refused with reason, no route, not reachable) is shown in the
+    health report. Built on a minimal app stub so the route is tested without
+    booting the whole controller."""
+    from types import SimpleNamespace
+
+    from tinyagentos.routes.dashboard import api_health
+
+    def _request(sender):
+        config = SimpleNamespace(agents=[], backends=[])
+        state = SimpleNamespace(
+            config=config, controller_identity=None, cluster_manager=None,
+            scheduler=None, qmd_client=None, memory_store_status=None,
+            a2a_names=sender,
+        )
+        return SimpleNamespace(app=SimpleNamespace(state=state))
+
+    accepted = SimpleNamespace(last_outcome={"status": "accepted", "revision": 42, "at": 1000})
+    data = await api_health(_request(accepted), detailed=True)
+    assert data["subsystems"]["a2a_names"] == {"status": "accepted", "revision": 42, "at": 1000}
+
+    refused = SimpleNamespace(last_outcome={"status": "refused", "reason": "bad content"})
+    data = await api_health(_request(refused), detailed=True)
+    assert data["subsystems"]["a2a_names"]["status"] == "refused"
+    assert data["subsystems"]["a2a_names"]["reason"] == "bad content"
+
+    # No sender (or no outcome yet): the subsystem is simply absent.
+    data = await api_health(_request(None), detailed=True)
+    assert "a2a_names" not in data["subsystems"]
