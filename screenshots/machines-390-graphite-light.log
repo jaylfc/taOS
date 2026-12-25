@@ -1,0 +1,7 @@
+qrc:/my.taos.cluster/MachineDetail.qml:136:21: Unable to assign [undefined] to bool
+qrc:/my.taos.cluster/MachineDetail.qml:170:21: Unable to assign [undefined] to bool
+qrc:/my.taos.cluster/MachineDetail.qml:204:21: Unable to assign [undefined] to bool
+qrc:/my.taos.cluster/MachineDetail.qml:204:21: Unable to assign [undefined] to bool
+qrc:/my.taos.cluster/MachineDetail.qml:170:21: Unable to assign [undefined] to bool
+qrc:/my.taos.cluster/MachineDetail.qml:136:21: Unable to assign [undefined] to bool
+qml: machines selectionChanged 
