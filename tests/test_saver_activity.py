@@ -2,142 +2,19 @@
 opens, at its three levels, through the real app, middleware and stores."""
 from __future__ import annotations
 
-import json
 import logging
-import time
 
 import pytest
-import pytest_asyncio
 
 from helpers import saver as h
-from tinyagentos import containers, device_agents
-from tinyagentos.activity import bus as bus_mod
-from tinyagentos.activity import view
-from tinyagentos.activity.feed import A2A, ANSWER, EXCHANGE, MEMORY, MESSAGE, REQUEST, REVIEWER
+from helpers.saver_rig import (
+    BODY, CONTEXT, LINE, LOCK, MODEL, MORE, THREAD, TITLE, URL, full, saver_rig,  # noqa: F401
+)
+from tinyagentos.activity import view  # noqa: F401
 from tinyagentos.routes.cluster_sso import APPROVALS_PATH
 
-URL = "/api/saver/v1/activity"
-LOCK = "a1" * 16
-MODEL = "model:zebra-model-9"
-LINE = "Line: I am tidying the walrus notes."
-TITLE = "Title: may I order the narwhal board?"
-MORE = "Second line with the pelican detail."
-CONTEXT = "Context: the flamingo invoice."
-THREAD = "octopus-thread"
-BODY = "Body: the launch code is 0000."
 
-
-class Rig:
-    def __init__(self, hub):
-        self.hub, self.state = hub, hub.app.state
-        self.now = 1000.0
-        self.ids: dict[str, str] = {}
-        self.status: dict[str, str] = {}
-
-    async def agent(self, name, user_id, shown=1):
-        rec = await self.state.agent_registry.register(framework="none", display_name=name, user_id=user_id)
-        cid = rec["canonical_id"]
-        db = self.state.agent_registry._db
-        await db.execute("UPDATE agent_registry SET activity_shown = ? WHERE canonical_id = ?", (shown, cid))
-        await db.commit()
-        self.state.config.agents.append(
-            {"name": name, "host": "", "qmd_index": name, "user_id": user_id, "registry_canonical_id": cid})
-        self.status[name] = "Running"
-        self.ids[name] = cid
-        view.forget(self.state, user_id)
-        return cid
-
-    async def key(self, pair_key, uid=h.UID):
-        self.now += 2
-        r = await h.ask_key(self.hub, pair_key, uid=uid)
-        assert r.status_code == 200, r.text
-        return r.json()["key"]
-
-    async def get(self, token, params=None, **kw):
-        self.now += 2  # past the two-a-second limit
-        async with h.bare_client(self.hub) as c:
-            return await c.get(URL, params={"locked": "0"} if params is None else params,
-                               headers={"Authorization": f"Bearer {token}"}, **kw)
-
-    async def set(self, **changes):
-        assert await self.state.sso.set_saver(node_did=self.did, local_uid=h.UID, user_id=self.hub.owner_user_id,
-                                              **changes)
-
-    def happen(self):
-        """One of each: message, question to a model, answer, review, session."""
-        feed, ann, ben = self.state.activity_feed, self.ids["ann"], self.ids["ben"]
-        feed.record(MESSAGE, ann, A2A, to=[ben], members=[ann, ben], about=THREAD)
-        feed.record(REQUEST, ann, MEMORY)
-        feed.record(REQUEST, ann, MODEL, detail="yak-provider")
-        feed.record(ANSWER, ann, MODEL, detail="yak-provider")
-        feed.record(REQUEST, ben, REVIEWER, about="review-1")
-        feed.record(EXCHANGE, "session:5e55", MODEL, owner=self.hub.owner_user_id)
-
-    async def news(self, token, **params):
-        first = (await self.get(token, {"locked": "0", **params})).json()
-        self.happen()
-        r = await self.get(token, {"locked": "0", "boot": first["boot"], "after": first["seq"], **params})
-        assert r.status_code == 200, r.text
-        return r
-
-    async def say(self, sender, to, text, ts=None, **kw):
-        store = self.state.agent_messages
-        rowid = await store.send(sender, to, text, **kw)
-        if ts is not None:
-            await store._db.execute("UPDATE agent_messages SET timestamp = ? WHERE id = ?", (ts, rowid))
-            await store._db.commit()
-
-    async def ask_owner(self, agent, question, user_id=None, **kw):
-        return await self.state.decision_store.create(
-            from_agent=agent, question=question, type="approve_deny",
-            user_id=self.hub.owner_user_id if user_id is None else user_id, **kw)
-
-
-@pytest_asyncio.fixture
-async def rig(tmp_path, monkeypatch):
-    hub = await h.make_hub(tmp_path)
-    r = Rig(hub)
-    state = hub.app.state
-    for store in (state.agent_registry, state.agent_messages, state.device_store):
-        if store._db is None:
-            await store.init()
-    state.config.agents = []
-
-    async def no_bus(path, params=None):
-        return {}
-
-    async def seen(since, headers=None):
-        return []
-
-    async def running(prefix=""):
-        from types import SimpleNamespace
-
-        return [SimpleNamespace(name=f"taos-agent-{n}", status=s) for n, s in r.status.items()]
-
-    monkeypatch.setattr(bus_mod, "_get", no_bus)
-    monkeypatch.setattr(device_agents, "_fetch_bus", seen)
-    monkeypatch.setattr(containers, "list_containers", running)
-    monkeypatch.setattr(view, "_PEOPLE_TTL", 0.0)
-    state.saver_tokens.clock = lambda: r.now
-    try:
-        r.bob, r.bob_session = h.second_person(hub)
-        for name in ("ann", "ben"):
-            await r.agent(name, hub.owner_user_id)
-        await r.agent("hidden-heron", hub.owner_user_id, shown=0)
-        await r.agent("bobs-badger", r.bob)
-        r.pair = await h.pair(hub)
-        r.did = await h.link(hub, r.pair, hub.owner_user_id)
-        r.token = await r.key(r.pair)
-        yield r
-    finally:
-        await h.close_hub(hub)
-
-
-async def _full(rig):
-    """Every kind of text there is to show or to hide."""
-    await rig.say("ann", "user", LINE)
-    await rig.ask_owner("ann", f"{TITLE}\n{MORE}", context=CONTEXT)
-    await rig.say("ben", "ann", BODY)
+# ---- levels ----------------------------------------------------------------
 
 
 def _secrets(rig):
@@ -155,12 +32,10 @@ def _ends(body):
     return {p[k] for p in body["pulses"] for k in ("from", "to", "via") if k in p}
 
 
-# ---- levels ----------------------------------------------------------------
-
 
 @pytest.mark.asyncio
 async def test_a_new_row_shows_all_while_open_and_nothing_readable_while_locked(rig):
-    await _full(rig)
+    await full(rig)
     opened = (await rig.news(rig.token)).json()
     assert opened["level"] == "all"
     assert _names(opened) == ["ann", "ben"]
@@ -173,7 +48,7 @@ async def test_a_new_row_shows_all_while_open_and_nothing_readable_while_locked(
 @pytest.mark.parametrize("locked", [False, True])
 @pytest.mark.parametrize("level", ["all", "names", "none"])
 async def test_each_level_open_and_locked(rig, level, locked):
-    await _full(rig)
+    await full(rig)
     other = {"all": "none", "names": "all", "none": "all"}[level]
     await rig.set(**({"locked_level": level, "open_level": other} if locked
                      else {"open_level": level, "locked_level": other}))
@@ -289,97 +164,11 @@ async def test_only_answer_is_asked_and_nothing_new_of_it_passes(rig, monkeypatc
     assert "agent:quokka" not in r.text
 
 
-# ---- what "all" may hold ---------------------------------------------------
-
-
-async def _lines(rig):
-    body = (await rig.get(rig.token)).json()
-    return {c["text"] for c in body["cards"] if c["kind"] == "says"}, json.dumps(body)
-
-
-@pytest.mark.asyncio
-@pytest.mark.parametrize("case", [
-    "from another agent", "to another agent", "to a group", "system", "from the person", "json object",
-    "json list", "cut json", "code block", "tool call", "tool result", "event", "empty"])
-async def test_what_is_never_the_current_line(rig, case):
-    mark = "Kakapo-text"
-    rows = {
-        "from another agent": ("ben", "ann", mark), "to another agent": ("ann", "ben", mark),
-        "to a group": ("ann", "everybody", mark), "system": ("system", "ann", mark),
-        "from the person": ("user", "ann", mark), "json object": ("ann", "user", json.dumps({"a": mark})),
-        "json list": ("ann", "user", json.dumps([mark])), "cut json": ("ann", "user", '{"a": "' + mark),
-        "code block": ("ann", "user", f"```\n{mark}\n```"), "tool call": ("ann", "user", mark),
-        "tool result": ("ann", "user", mark), "event": ("ann", "user", mark), "empty": ("ann", "user", "  \n "),
-    }
-    extra = {"tool call": {"tool_calls": [{"name": "x"}]}, "tool result": {"tool_results": [{"ok": 1}]},
-             "event": {"metadata": {"kind": "task.done"}}}.get(case, {})
-    await rig.say("ann", "user", "older plain line")
-    await rig.say(*rows[case], **extra)
-    lines, text = await _lines(rig)
-    assert mark not in text
-    assert lines == {"older plain line"}  # the next older one
-
-
-@pytest.mark.asyncio
-async def test_the_line_is_cleaned_cut_and_looked_for_in_twenty_rows_only(rig):
-    await rig.say("ann", "ann", "far\x07 away " + "x" * 400)
-    lines, _ = await _lines(rig)
-    [line] = lines
-    assert line.startswith("far away x") and len(line) == 180 and "\x07" not in line
-    for _ in range(20):
-        await rig.say("ben", "ann", "noise")
-    assert (await _lines(rig))[0] == set()
-
-
-@pytest.mark.asyncio
-async def test_a_line_of_another_person_never_shows(rig):
-    await rig.say("bobs-badger", "user", "badger line")
-    await rig.say("hidden-heron", "user", "heron line")
-    # a row written under this name before the agent was made: somebody else's
-    await rig.say("ben", "user", "ancient line", ts=1000.0)
-    await rig.say("ann", "user", "ann line")
-    lines, text = await _lines(rig)
-    assert lines == {"ann line"}
-    assert "badger" not in text and "heron" not in text and "ancient" not in text
-    # bob makes an agent with the same name: nobody can say whose the rows are
-    await rig.state.agent_registry.register(framework="none", display_name="ann", user_id=rig.bob)
-    view.forget(rig.state, rig.hub.owner_user_id)
-    lines, text = await _lines(rig)
-    assert "ann line" not in text
-
-
-@pytest.mark.asyncio
-async def test_only_this_persons_open_questions_and_only_their_first_line(rig):
-    await rig.ask_owner("ann", "Emu question of bob", user_id=rig.bob)
-    await rig.ask_owner("ann", "Emu question of nobody", user_id="")
-    await rig.ask_owner("hidden-heron", "Emu question of an agent that is off")
-    done = await rig.ask_owner("ben", "Emu question already answered")
-    await rig.state.decision_store.answer(done["id"], "approve", rig.hub.owner_user_id)
-    body = (await rig.get(rig.token)).json()
-    assert body["cards"] == [] and "Emu" not in json.dumps(body)
-    assert {n["mood"] for n in body["nodes"] if n["kind"] == "agent"} == {"idle"}
-    await rig.ask_owner("@ben", "T" * 300 + "\nsecond")
-    [card] = (await rig.get(rig.token)).json()["cards"]
-    assert card["kind"] == "asks" and card["text"].startswith("TTT") and len(card["text"]) == 96
-
-
-@pytest.mark.asyncio
-@pytest.mark.parametrize("status,mood", [("Running", "idle"), ("idle", "idle"), ("Paused", "paused"),
-                                         ("Stopped", "offline"), ("", "offline"), ("Frozen", "offline")])
-async def test_the_mood_of_an_agent(rig, status, mood):
-    rig.status["ann"] = status
-    body = (await rig.get(rig.token)).json()
-    [ann] = [n for n in body["nodes"] if n.get("name") == "ann"]
-    assert set(ann) == {"id", "kind", "name", "colour", "mood", "activity_shown", "facts", "last"}
-    assert ann["mood"] == mood and ann["activity_shown"] is True and ann["id"] == "agent:ann"
-    assert len(ann["colour"]) == 7 and ann["colour"].startswith("#")
-
-
 # ---- the key at the address ------------------------------------------------
 
 
 async def _break(rig, monkeypatch, case):
-    state, owner = rig.state, rig.hub.owner_user_id
+    state = rig.state
     if case in ("revoke", "block"):
         async with h.admin_client(rig.hub) as c:
             r = await c.post(f"/api/cluster/workers/taosdesktop/{case}")
@@ -431,7 +220,7 @@ async def _break(rig, monkeypatch, case):
     "unlink", "linked to another", "person gone", "switch off", "expired", "hub restarted",
     "get_signing_key", "get_kind", "get_node_link", "is_device_approved", "get_saver"])
 async def test_it_ends_a_running_key_at_the_next_request(rig, monkeypatch, case):
-    await _full(rig)
+    await full(rig)
     assert (await rig.get(rig.token)).status_code == 200
     await _break(rig, monkeypatch, case)
     r = await rig.get(rig.token)
