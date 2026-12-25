@@ -37,6 +37,11 @@ Pictures and films without a window, from the same renderer:
 
     <build>/tests/taos-scene-shot 3840x1200 shot.png [--time T] [--seed N] [--feed FILE]
 
+## The program
+
+`taos-saver-host --open | --locked` (`saver/`) puts one layer-shell window on every monitor. It is not yet tested in
+a running KWin and nothing installs or starts it.
+
 ## Speed
 
 Measured in `QJSEngine` on a 6 core desktop PC (`tst_core`, the lines with `QINFO`): a frame of core, web and draw
