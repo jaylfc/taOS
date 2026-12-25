@@ -105,13 +105,14 @@ async def bus_client(app, tmp_data_dir):
             await store.close()
 
 
-async def _make_agent(app, *, scopes=("a2a_receive",), handle="@inbox-agent", origin="taos-deployed"):
+async def _make_agent(app, *, scopes=("a2a_receive",), handle="@inbox-agent", origin="taos-deployed", owner=None):
     """Register an active agent with *scopes*, return (canonical_id, jwt)."""
     registry = app.state.agent_registry
     grants = app.state.agent_grants
     priv, _pub = app.state.agent_registry_keypair
     rec = await registry.register(
-        framework="taosmd", display_name="Inbox Agent", origin=origin, handle=handle
+        framework="taosmd", display_name="Inbox Agent", origin=origin, handle=handle,
+        **({"user_id": owner} if owner else {}),
     )
     cid = rec["canonical_id"]
     if rec.get("status") != "active":
@@ -182,6 +183,20 @@ class TestIdentityFromTokenOnly:
             for method, path, body, params in _LINK_ROUTES:
                 resp = await person.request(method, path, json=body, params=params)
                 assert resp.status_code == 403, f"{method} {path} gave {resp.status_code}"
+
+    async def test_a_native_agent_with_an_owner_gets_through(self, bus_client):
+        """Its own token puts the owner's id on the request: still an agent."""
+        from tinyagentos.native_agent_identity import NATIVE_AGENT_ORIGIN
+
+        _cid, token = await _make_agent(
+            bus_client._app, origin=NATIVE_AGENT_ORIGIN, owner=bus_client._test_admin_uid)
+        ctx, client = _mock_bus_post({"ok": True})
+        with patch(_INBOX_PATCH, return_value=ctx):
+            async with _bare(bus_client._app) as bare:
+                resp = await bare.post("/api/a2a/bus/link/heartbeat", json={"generation": 1},
+                                       headers={"Authorization": f"Bearer {token}"})
+        assert resp.status_code == 200, resp.text
+        assert client.post.called
 
     async def test_host_local_token_is_403_on_every_route(self, bus_client):
         """The host local token is admin-equivalent on the controller but is

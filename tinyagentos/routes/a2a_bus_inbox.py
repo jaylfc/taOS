@@ -67,7 +67,8 @@ async def _agent_identity(request: Request) -> str:
     token (check_agent_scope returns None): 403. A bad token or a missing /
     revoked grant raises 401 / 403 from check_agent_scope and propagates.
     """
-    if getattr(request.state, "is_admin", False) or getattr(request.state, "user_id", None):
+    # session_validated, never user_id: an agent's own token carries its owner there
+    if getattr(request.state, "is_admin", False) or getattr(request.state, "session_validated", False):
         raise HTTPException(
             status_code=403,
             detail="inbox link routes need the agent's own registry token",
