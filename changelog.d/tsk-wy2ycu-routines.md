@@ -1,0 +1,11 @@
+### Added
+- Projects gain a Routines tab: list scheduled routines, toggle enabled, run now, delete with confirmation
+- Schedules read as words with a UTC label; a schedule that matches no known shape reads Custom schedule
+- Next run times displayed in local time; schedules interpreted in UTC
+- Webhook routines show Copy address field with the token hidden until you press Show or Copy, never logged
+- Delete confirmation warns that webhook address stops working
+- Full keyboard navigation (Tab, arrows, Enter, Esc), accessible names/roles, focus ring
+- Themed via Look (dark/light, live switch), phone layout (one column, 44px touch targets)
+- Routes: GET/PATCH/POST/DELETE /api/projects/{id}/routines*, POST /api/webhooks/routines/{token}
+- Agent path: session-authenticated project routes (owner/admin only), webhook route uses token only
+- Known limits: create/edit routines web-only; api trigger kind shows no schedule; agent tokens refused on project routes

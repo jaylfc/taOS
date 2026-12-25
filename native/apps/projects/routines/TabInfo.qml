@@ -7,6 +7,6 @@ QtObject {
     property string title: qsTr("Routines")
     property string glyph: "refresh"
     property int order: 70
-    property bool ready: false
+    property bool ready: true
     property url page: Qt.resolvedUrl("RoutinesTab.qml")
 }
