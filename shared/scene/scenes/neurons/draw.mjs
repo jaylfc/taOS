@@ -124,7 +124,7 @@ function frame(feed, time, options) {
   var way;
   var i;
   var p;
-  drawLines(out, web, o);
+  drawLines(out, web);
   drawPoints(out, web, at);
   if (!o.still) drawSparks(out, web, at, o);
   if (feed) {

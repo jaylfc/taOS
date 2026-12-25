@@ -9,33 +9,57 @@ import { glow, disc, line } from "./paint.mjs";
 var TAU = Math.PI * 2;
 var PALE = "#C9CCD6";
 var COOL = "#B4C0DC";
-var DEEP = "#8D97B4";
+var DEEP = "#8A8E9C";
 var TURN_SECONDS = 200;
 var SPARKS = 5;
-var JOINED = 4;
+var JOINED = 3;
+var POINTS = 190;
 var SPARK_EVERY = 4.3;
 var SPARK_TRAVEL = 1.7;
 
 var made = {};
 var madeCount = 0;
 
-// How many points: more on a wider screen, so the web stays as dense.
-function countFor(width, height) {
-  var wide = Math.max(width, height) / Math.min(width, height);
-  return Math.round(165 * clamp(wide, 1.2, 3.2));
+// The number of points of the chosen sample: few enough for large triangles.
+// The same on every screen; the web is stretched to the screen's shape.
+function countFor() {
+  return POINTS;
 }
 
 function random(seed, i, what) {
   return hash(what + ":" + i, seed) / 4294967296;
 }
 
-// Points in a ball, spread evenly, each joined to its nearest neighbours.
-function build(count, seed) {
-  var key = count + "|" + seed;
+// Which group a point is in: the group is named after one of its points.
+function root(group, i) {
+  while (group[i] !== i) {
+    group[i] = group[group[i]];
+    i = group[i];
+  }
+  return i;
+}
+
+// How far apart two points are for a web drawn "stretch" times as wide as high.
+// The web turns about the upright axis, so x and z take turns at being seen
+// across the screen: both count as drawn width. Never less than 1: on a tall
+// screen the links would otherwise run across.
+function apart(a, b, stretch) {
+  var x = a.x - b.x;
+  var y = a.y - b.y;
+  var z = a.z - b.z;
+  return (x * x + z * z) * stretch * stretch + y * y;
+}
+
+// The points as in the chosen sample: a loose cloud with depth, each joined to its
+// three nearest as drawn, and any group left over joined to the rest by its
+// shortest link. Fixed for one seed and screen shape: links never switch.
+function build(count, seed, stretch) {
+  var key = count + "|" + seed + "|" + stretch;
   var found = made[key];
   var nodes = [];
   var links = [];
   var joined = {};
+  var group = [];
   var i;
   var j;
   var k;
@@ -44,42 +68,49 @@ function build(count, seed) {
   var a;
   var out;
   var near;
-  var id;
+  var best;
   if (found) return found;
+  function join(i, j) {
+    var id = i < j ? i + "-" + j : j + "-" + i;
+    if (joined[id]) return;
+    joined[id] = 1;
+    links.push(i, j);
+    group[root(group, i)] = root(group, j);
+  }
   for (i = 0; i < count; i++) {
     y = 1 - 2 * (i + 0.5) / count;
     r = Math.sqrt(1 - y * y);
-    a = i * 2.39996 + (random(seed, i, "a") - 0.5) * 0.7;
-    out = 0.3 + 0.74 * Math.sqrt(random(seed, i, "r"));
+    a = i * 2.39996 + (random(seed, i, "a") - 0.5) * 0.5;
+    out = 0.8 + 0.24 * random(seed, i, "r");
     nodes.push({
       x: Math.cos(a) * r * out,
-      y: y * out + (random(seed, i, "y") - 0.5) * 0.12,
+      y: y * out + (random(seed, i, "y") - 0.5) * 0.16,
       z: Math.sin(a) * r * out,
       phase: random(seed, i, "p") * TAU,
       big: random(seed, i, "b")
     });
+    group.push(i);
   }
   for (i = 0; i < count; i++) {
     near = [];
     for (j = 0; j < count; j++) {
-      if (j === i) continue;
-      r = (nodes[i].x - nodes[j].x) * (nodes[i].x - nodes[j].x) +
-          (nodes[i].y - nodes[j].y) * (nodes[i].y - nodes[j].y) +
-          (nodes[i].z - nodes[j].z) * (nodes[i].z - nodes[j].z);
-      if (near.length < JOINED || r < near[JOINED - 1][0]) {
-        near.push([r, j]);
-        near.sort(function (p, q) { return p[0] - q[0]; });
-        if (near.length > JOINED) near.pop();
+      if (j !== i) near.push([apart(nodes[i], nodes[j], stretch), j]);
+    }
+    near.sort(function (p, q) { return p[0] - q[0]; });
+    for (k = 0; k < JOINED; k++) join(i, near[k][1]);
+  }
+  for (;;) {
+    best = null;
+    for (i = 0; i < count; i++) {
+      if (root(group, i) !== root(group, 0)) continue;
+      for (j = 0; j < count; j++) {
+        if (root(group, j) === root(group, 0)) continue;
+        r = apart(nodes[i], nodes[j], stretch);
+        if (!best || r < best[0]) best = [r, i, j];
       }
     }
-    for (k = 0; k < near.length; k++) {
-      j = near[k][1];
-      id = i < j ? i + "-" + j : j + "-" + i;
-      if (!joined[id]) {
-        joined[id] = 1;
-        links.push(i, j);
-      }
-    }
+    if (!best) break;
+    join(best[1], best[2]);
   }
   if (madeCount >= 24) {
     made = {};
@@ -102,7 +133,6 @@ function path(time, o) {
 // Where every point is on the screen at this moment. "near" runs from 0 (far)
 // to 1 (close). The long side of the screen gets the long side of the web.
 function places(time, o) {
-  var graph = build(countFor(o.width, o.height), o.seed);
   var unit = Math.min(o.width, o.height) / 1200;
   var turn = time * TAU / TURN_SECONDS + random(o.seed, 0, "turn") * TAU;
   var tilt = 0.22 * Math.sin(time * 0.021);
@@ -111,8 +141,10 @@ function places(time, o) {
   var ct = Math.cos(tilt);
   var st = Math.sin(tilt);
   var wide = o.width >= o.height;
-  var rx = o.width * (wide ? 0.455 : 0.47);
-  var ry = o.height * (wide ? 0.43 : 0.455);
+  var rx = o.width * (wide ? 0.445 : 0.40);
+  var ry = o.height * (wide ? 0.42 : 0.45);
+  // Rounded, so a window a few pixels different keeps its web.
+  var graph = build(countFor(), o.seed, Math.round(Math.max(1, rx / ry) * 4) / 4);
   var way = path(time, o);
   var cx = o.width * 0.5 + way.x;
   var cy = o.height * 0.5 + way.y;
@@ -130,7 +162,7 @@ function places(time, o) {
     z = n.x * s + n.z * c;
     y = n.y * ct - z * st;
     z2 = n.y * st + z * ct;
-    k = 5 / (5 - z2);
+    k = 4.5 / (4.5 - z2);
     out.push({
       x: cx + x * rx * k + 7 * unit * Math.sin(time * 0.31 + n.phase),
       y: cy + y * ry * k + 7 * unit * Math.cos(time * 0.27 + n.phase * 1.7),
@@ -142,25 +174,21 @@ function places(time, o) {
   return { points: out, links: graph.links, unit: unit };
 }
 
-function drawLines(out, web, o) {
+// Lines and points as bright as the sample's: faint threads, depth told by
+// brightness, a small soft dot where they meet.
+function drawLines(out, web) {
   var p = web.points;
-  var unit = web.unit;
+  var width = Math.max(1, 1.4 * web.unit);
   var i;
   var a;
   var b;
-  var reach = Math.min(o.width, o.height) * 0.34;
-  var len;
-  var fade;
-  var width = Math.max(1, 1.7 * unit);
   var near;
   for (i = 0; i < web.links.length; i += 2) {
     a = p[web.links[i]];
     b = p[web.links[i + 1]];
-    len = Math.sqrt((a.x - b.x) * (a.x - b.x) + (a.y - b.y) * (a.y - b.y));
-    fade = clamp(1.6 - len / reach, 0, 1);
     near = (a.near + b.near) * 0.5;
-    line(out, a.x, a.y, b.x, b.y, width * (0.7 + 0.5 * near), width * (0.7 + 0.5 * near),
-         fade * (0.08 + 0.5 * a.near * a.near), fade * (0.08 + 0.5 * b.near * b.near), near > 0.5 ? COOL : DEEP);
+    line(out, a.x, a.y, b.x, b.y, width, width,
+         0.04 + 0.28 * a.near, 0.04 + 0.28 * b.near, near > 0.5 ? COOL : DEEP);
   }
 }
 
@@ -169,16 +197,14 @@ function drawPoints(out, web, time) {
   var unit = web.unit;
   var i;
   var q;
+  var close;
   var twinkle;
-  var radius;
   for (i = 0; i < p.length; i++) {
     q = p[i];
-    twinkle = 0.82 + 0.18 * Math.sin(time * 0.9 + q.phase);
-    radius = (1.5 + 3.4 * q.near * q.near * (0.4 + 0.6 * q.big)) * unit;
-    disc(out, q.x, q.y, Math.max(1, radius), PALE, (0.35 + 0.65 * q.near) * twinkle);
-    if (q.near > 0.45) glow(out, q.x, q.y, radius * 7.5, COOL, 0.6 * (q.near - 0.45) * (0.4 + q.big * 0.6) * twinkle);
-    // A few of the far points are out of focus: depth.
-    else if (q.big > 0.84) glow(out, q.x, q.y, (20 + 26 * (q.big - 0.84) * 6) * unit, DEEP, 0.17 * twinkle);
+    twinkle = 0.85 + 0.15 * Math.sin(time * 0.9 + q.phase);
+    close = 0.35 + 0.65 * q.near;
+    disc(out, q.x, q.y, Math.max(1, (1 + 1.8 * close) * unit), PALE, 0.7 * close * twinkle);
+    glow(out, q.x, q.y, 11 * close * unit, COOL, 0.4 * close * twinkle);
   }
 }
 

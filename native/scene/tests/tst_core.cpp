@@ -13,7 +13,9 @@
 #include <QSignalSpy>
 #include <QTemporaryFile>
 #include <QTest>
+#include <algorithm>
 #include <cmath>
+#include <numeric>
 
 static QList<float> floats(const QByteArray &b) {
     QList<float> out(b.size() / 4);
@@ -33,9 +35,35 @@ static QByteArray crowd(int agents, int comets) {
     return QJsonDocument(QJsonObject{{"nodes", nodes}, {"pulses", pulses}}).toJson();
 }
 
+struct Web {
+    std::vector<double> x, y;
+    std::vector<std::pair<int, int>> links;
+};
+static const QSize webSizes[] = {{1920, 1080}, {3440, 1440}, {3840, 1200}, {5120, 1440}, {1200, 1920}};
+
 class TstCore : public QObject {
     Q_OBJECT
     Scene::Core core;
+
+    QJSValue webPlaces() {
+        return core.engine().importModule(QStringLiteral(":/taosscene/scenes/neurons/web.mjs")).property("places");
+    }
+    Web webAt(QJSValue &places, double time, QSize size, int seed) {
+        QJSValue o = core.engine().newObject();
+        o.setProperty("width", size.width());
+        o.setProperty("height", size.height());
+        o.setProperty("seed", seed);
+        const QJSValue got = places.call({QJSValue(time), o});
+        Web web;
+        const QJSValue points = got.property("points"), links = got.property("links");
+        for (int i = 0, n = points.property("length").toInt(); i < n; ++i) {
+            web.x.push_back(points.property(quint32(i)).property("x").toNumber());
+            web.y.push_back(points.property(quint32(i)).property("y").toNumber());
+        }
+        for (int i = 0, n = links.property("length").toInt(); i < n; i += 2)
+            web.links.emplace_back(links.property(quint32(i)).toInt(), links.property(quint32(i + 1)).toInt());
+        return web;
+    }
 
     Scene::Frame at(double time, QSize size, bool still = false) {
         return core.render({time, size, 7, 1.0, still});
@@ -114,7 +142,7 @@ private Q_SLOTS:
     void nothingStandsStill() {
         QVERIFY(core.setFeed({}));
         const QList<float> a = floats(at(700, {1920, 1080}).shape), b = floats(at(701, {1920, 1080}).shape);
-        const int points = 200 * 9;      // the web's points come first, in the same order (sparks come after)
+        const int points = 190 * 9;      // the web's points come first, in the same order (sparks come after)
         QVERIFY(a.size() >= points && b.size() >= points);
         int moved = 0;
         for (int i = 0; i < points; i += 9) moved += std::abs(a[i] - b[i]) + std::abs(a[i + 1] - b[i + 1]) > 0.5;
@@ -132,6 +160,73 @@ private Q_SLOTS:
         QVERIFY(a.shape != next.shape);    // each time shifted
         QVERIFY(floats(edge.shape)[7] < 0.05f);   // faded out at the change (1020 = 34 * 30)
         QVERIFY(core.setFeed({}));
+    }
+
+    // The web is one web: every point can be reached from every other, on every shape of screen.
+    void oneConnectedWeb() {
+        QJSValue places = webPlaces();
+        for (const QSize size : webSizes) {
+            for (int seed = 1; seed <= 24; ++seed) {
+                const Web web = webAt(places, 0, size, seed);
+                std::vector<int> group(web.x.size());
+                std::iota(group.begin(), group.end(), 0);
+                const auto root = [&group](int i) {
+                    while (group[i] != i) i = group[i] = group[group[i]];
+                    return i;
+                };
+                for (const auto &[a, b] : web.links) group[root(a)] = root(b);
+                int groups = 0;
+                for (int i = 0; i < int(group.size()); ++i) groups += root(i) == i;
+                QVERIFY2(groups == 1, qPrintable(QString("%1x%2 seed %3: %4 groups")
+                                                     .arg(size.width()).arg(size.height()).arg(seed).arg(groups)));
+            }
+        }
+    }
+
+    // No empty band, at any angle of the turn: a horizontal cut anywhere between 15 and 85 percent of the web's
+    // height is crossed by at least a quarter of what crosses its middle. A quarter: a round outline is narrower
+    // there by itself (at 15 percent it has 0.71 of the middle's width, and fewer points behind each other), so
+    // half of that is room for chance, while the band this replaces had 1 to 25 links against hundreds.
+    // Only links as short as the ones that are seen count, and no link may run across the picture.
+    void noBandAtAnyAngle() {
+        QJSValue places = webPlaces();
+        for (const QSize size : webSizes) {
+            for (int seed : {1, 2, 3, 7, 8, 9}) {
+                for (double t = 0; t < 200; t += 12.5) {     // one whole turn
+                    const Web web = webAt(places, t, size, seed);
+                    const double top = *std::min_element(web.y.begin(), web.y.end()),
+                                 bottom = *std::max_element(web.y.begin(), web.y.end()),
+                                 longSide = qMax(size.width(), size.height());
+                    const auto crossing = [&web, &size](double at) {
+                        int n = 0;
+                        for (const auto &[a, b] : web.links)
+                            if ((web.y[a] - at) * (web.y[b] - at) < 0
+                                && std::hypot(web.x[a] - web.x[b], web.y[a] - web.y[b]) < 0.45 * qMin(size.width(), size.height()))
+                                ++n;
+                        return n;
+                    };
+                    const int middle = crossing(top + (bottom - top) * 0.5);
+                    for (int percent = 15; percent <= 85; percent += 1) {
+                        const int here = crossing(top + (bottom - top) * percent / 100.0);
+                        QVERIFY2(here * 4 >= middle && here >= 8,
+                                 qPrintable(QString("%1x%2 seed %3 t %4: %5 links at %6%, %7 in the middle")
+                                                .arg(size.width()).arg(size.height()).arg(seed).arg(t).arg(here)
+                                                .arg(percent).arg(middle)));
+                    }
+                    for (const auto &[a, b] : web.links)
+                        QVERIFY2(std::hypot(web.x[a] - web.x[b], web.y[a] - web.y[b]) < 0.2 * longSide, "a long line across");
+                }
+            }
+        }
+    }
+
+    // Few, large triangles, as in the sample the owner chose (190 points).
+    void asManyPointsAsTheSample() {
+        QJSValue places = webPlaces();
+        for (const QSize size : webSizes) {
+            const int n = int(webAt(places, 0, size, 2).x.size());
+            QVERIFY2(n >= 150 && n <= 220, qPrintable(QString::number(n)));
+        }
     }
 
     // Reported, with a loose ceiling: the design asks 30 frames a second, so the core has 33 ms.

@@ -37,6 +37,11 @@ Pictures and films without a window, from the same renderer:
 
     <build>/tests/taos-scene-shot 3840x1200 shot.png [--time T] [--seed N] [--feed FILE]
 
+The web is one joined web of 190 points on every screen shape, after the sample the owner chose: each point is
+joined to its three nearest as drawn, any group left over by its shortest link, and the links never switch while it
+turns. `tst_core` holds it to that: one group at 24 seeds, and no empty band (a level cut between 15 and 85 percent
+of its height crosses at least a quarter of the links the middle cut does; the outline alone is narrower there).
+
 ## The program
 
 `taos-saver-host --open | --locked` (`saver/`) puts one layer-shell window on every monitor. It is not yet tested in
