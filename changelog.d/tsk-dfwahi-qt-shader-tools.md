@@ -1,0 +1,6 @@
+### Added
+- Native builds install Qt Shader Tools with Qt (`native/ci/install-qt.sh`, module `qtshadertools`, the same version as the rest of Qt, 6.12.1 unless `QT_VERSION` is set) so `qsb` can compile shaders to `.qsb` files during the build. This is the compiler the screensaver engine needs; no shader of ours is added here.
+  A cached Qt that already has `qmllint` but not `bin/qsb` gets only that module (`aqt install-qt -m qtshadertools --noarchives`), so the packages already in the cache are not downloaded again. A cache that already has both is left as it is.
+  The compiler is not part of the desktop bundle and is not listed in `native/ci/runtime-libs.list`. We ship the compiled `.qsb` files. The Qt Shader Tools library is LGPL-3.0 and the `qsb` tool is GPL-3.0, and both are used only while building (`native/THIRD-PARTY.md`).
+  Check: `python3 -m pytest native/ci/test_shader_tools.py`. With `QT_ROOT` set to the directory passed to `install-qt.sh`, or to the `gcc_64` prefix itself, the test compiles a fragment shader for GLSL 300 es and GLSL 330. Without `QT_ROOT` that check is skipped.
+  Nothing to migrate and nothing to restart. The next run of `install-qt.sh` adds `qsb` to a Qt cache that was filled before this change. To roll back, use the previous script; a cache that already has `bin/qsb` is treated as complete.
