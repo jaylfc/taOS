@@ -547,6 +547,19 @@ class TestNativeChangelogRule:
         failures = evaluate_rules(changed, [], config)
         assert failures == []
 
+    def test_every_installed_kwin_folder_is_covered(self):
+        """A folder that layout.tsv installs from ships to a person, so a change
+        there asks for an entry. swaybg only installs its licence and patch."""
+        config = self._real_config()
+        rows = (REPO_ROOT / "native/kwin/layout.tsv").read_text(encoding="utf-8").splitlines()
+        sources = [r.split("\t")[2] for r in rows if r.startswith("f\t")]
+        folders = {s.split("/")[0] for s in sources if "/" in s} - {"swaybg"}
+        assert {"session", "bridge", "power"} <= folders
+        silent = [f for f in sorted(folders)
+                  if not any("native-changelog" in x
+                             for x in evaluate_rules([("M", f"native/kwin/{f}/some-file")], [], config))]
+        assert silent == []
+
     def test_native_test_file_alone_passes(self):
         """A native test file alone triggers no rule: paths under a tests/
         directory and tst_*.cpp files are never structural."""

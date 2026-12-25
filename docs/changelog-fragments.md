@@ -17,8 +17,9 @@ which is the traceable link for fragments written by a lane.
 Which trees need an entry: any non-test change under `tinyagentos/` or
 `desktop/src/` (the `user-visible-changelog` gate rule), and on the native
 branch any non-test change under `native/shell/`, `native/apps/`,
-`native/kwin/session/`, `native/kwin/lock/`, or `native/update/` (the
-`native-changelog` gate rule). Both rules accept a `CHANGELOG.md` line or a
+`native/update/`, or the shipped parts of `native/kwin/` (`bridge`,
+`decoration`, `grants`, `lock`, `power`, `profiles`, `session` and
+`wallpaper`; the `native-changelog` gate rule). Both rules accept a `CHANGELOG.md` line or a
 new fragment under `changelog.d/` (the fragment is preferred because it
 cannot conflict with other PRs).
 

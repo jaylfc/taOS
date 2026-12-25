@@ -298,9 +298,9 @@ In addition, **any non-test change under `tinyagentos/` or `desktop/src/`**
 changelog entry: either a line in `CHANGELOG.md`
 or a new file under `changelog.d/` (preferred, avoids merge conflicts on the
 shared `[Unreleased]` anchor). The same applies on the native branch to any
-non-test change under `native/shell/`, `native/apps/`,
-`native/kwin/session/`, `native/kwin/lock/`, or `native/update/` (the
-`native-changelog` rule in `docs/doc-gate.toml`).
+non-test change under `native/shell/`, `native/apps/`, `native/update/`, or
+the shipped parts of `native/kwin/` (the `native-changelog` rule in
+`docs/doc-gate.toml` lists the folders).
 
 Agent-facing changes (agent registry, token auth, the scope-requests store,
 `tinyagentos/routes/agent_*.py`, and the MCP surface) also require a doc:

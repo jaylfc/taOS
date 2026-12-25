@@ -1,3 +1,3 @@
 ### Fixed
 
-- On the phone, a hangup of the KWin session (the terminal is lost or the session is interrupted) now ends as a failure instead of a clean exit, so systemd brings the previous shell back. A deliberate stop, such as `systemctl stop`, still ends the session cleanly.
+- On the phone, when the desktop session is cut off unexpectedly, the previous home screen now comes back by itself. Before, the phone took it for a normal end and stayed without one.
