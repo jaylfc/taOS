@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import json
 import secrets
+import threading
 import time
 from unittest.mock import AsyncMock, patch
 
@@ -432,6 +433,91 @@ class TestTerminalDisconnectClosesPty:
                 test_client.cookies.clear()
 
         # The handler cleans up on the server's side after the disconnect, so give it time.
+        deadline = time.monotonic() + 10
+        while not fake_pty.closed and time.monotonic() < deadline:
+            time.sleep(0.02)
+        assert fake_pty.closed, "PTY handle was not closed after client disconnect"
+
+
+class BlockingPtyHandle:
+    """PTY handle for the disconnect-during-spawn test: close() records that
+    the handler retrieved and closed the handle the spawn produced late."""
+
+    def __init__(self):
+        self.closed = False
+
+    def read(self, size: int = 4096) -> bytes:
+        return b""
+
+    def write(self, data: bytes) -> None:
+        pass
+
+    def close(self) -> None:
+        self.closed = True
+
+
+class TestTerminalDisconnectDuringSpawnClosesPty:
+    def test_disconnect_while_the_pty_spawn_is_in_flight_closes_pty(
+        self, test_client, seeded_agent_factory
+    ) -> None:
+        """The client disconnects while the PTY spawn is still in flight.
+
+        The spawn runs in a worker thread and cannot be cancelled there, so on
+        the old code the handler is cancelled mid-spawn, the thread still
+        creates the PTY, and nothing ever closes it (a leak a person would have
+        too). This test makes that order happen every time, with no sleeps: the
+        spawn blocks on an event until the disconnect has been delivered, then
+        the test releases it and asserts the handler still closed the handle.
+        """
+        shortcuts = [
+            {
+                "kind": "container-terminal",
+                "label": "Shell",
+                "icon": "terminal",
+                "requires_capability": "agent.shell",
+            }
+        ]
+        agent = seeded_agent_factory(framework="openclaw", shortcuts=shortcuts)
+        agent_id = agent["id"]
+        session_id = _make_terminal_session(agent_id, 0)
+        fake_pty = BlockingPtyHandle()
+        # The spawn blocks here until the test lets it finish, so the handler is
+        # certainly cancelled while the spawn is in flight, not after.
+        spawn_release = threading.Event()
+        spawn_started = threading.Event()
+
+        def blocking_spawn(agent_name: str, cmd):
+            spawn_started.set()
+            spawn_release.wait(timeout=30)
+            return fake_pty
+
+        with patch(
+            "tinyagentos.routes.shortcut_proxy._get_container_pty",
+            side_effect=blocking_spawn,
+        ), patch(
+            "tinyagentos.routes.shortcut_proxy._tmux_available",
+            new=AsyncMock(return_value=True),
+        ):
+            test_client.cookies.set("taos_shortcut", session_id)
+            try:
+                with test_client.websocket_connect(
+                    f"/shortcut/terminal/{agent_id}/0"
+                ) as ws:
+                    ws.send_text(json.dumps({"type": "ticket", "ticket": "dummy-ticket"}))
+                    # Wait until the handler has reached the spawn and is blocked
+                    # in it. No sleep: the event says the spawn is in flight.
+                    assert spawn_started.wait(timeout=10), "the spawn never started"
+                # Leaving the context disconnects the client while the spawn is
+                # still blocked, cancelling the handler mid-spawn.
+            finally:
+                # Let the blocked spawn finish so it produces the handle the
+                # handler must still close.
+                spawn_release.set()
+                test_client.cookies.clear()
+
+        # The handler retrieves the late handle and closes it even though it was
+        # cancelled during the spawn. Give the cleanup time, but the close is
+        # deterministic: it happens as soon as the spawn result arrives.
         deadline = time.monotonic() + 10
         while not fake_pty.closed and time.monotonic() < deadline:
             time.sleep(0.02)
