@@ -159,6 +159,8 @@ class NameListSender:
             entries = filter_colliding_names(rows, warned=self._warned)
             sha = agents_content_sha(entries)
             self._last_tried_sha = sha
+            if sha != self._last_refused_sha:
+                self._last_refused_sha = None  # a refusal counts until the list changes
             if sha == self._last_accepted_sha or sha == self._last_refused_sha:
                 self._fail_streak = 0
                 return None

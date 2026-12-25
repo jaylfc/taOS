@@ -288,6 +288,9 @@ async def test_table_added_on_an_existing_database_without_data_loss(tmp_path):
     s1 = AgentRegistryStore(db_path)
     await s1.init()
     row = await s1.register(framework="openclaw", display_name="Survivor")
+    # init already made the table: take it away, so this is a database from before it.
+    await s1._db.execute("DROP TABLE registry_meta")
+    await s1._db.commit()
     await s1.close()
 
     s2 = AgentRegistryStore(db_path)

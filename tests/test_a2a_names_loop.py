@@ -141,3 +141,27 @@ def test_a_name_with_spaces_around_it_is_left_out_and_takes_nothing():
         {"agent_id": "one", "names": ["one"]},
         {"agent_id": "two", "names": ["two", "ok", "Alpha"]},
     ]
+
+
+@pytest.mark.asyncio
+async def test_a_refused_list_is_asked_again_after_another_list_was_taken(store, keypair, monkeypatch):  # noqa: F811
+    """A refused, B accepted, back to A: taOSmd holds B, so A must be sent, once."""
+    await _register(store, "taos-dev")
+    standin = StandIn(script=[(400, {"error": "bad name"})])
+    sender = _sender(store, keypair, standin)
+    list_a = await store.list_all()
+    list_b = [dict(row, display_name="Another Name") for row in list_a]
+    current = [list_a]
+
+    async def list_all():
+        return current[0]
+
+    monkeypatch.setattr(store, "list_all", list_all)
+    assert (await sender.pass_once())["status"] == "refused"
+    assert await sender.pass_once() is None
+    current[0] = list_b
+    assert (await sender.pass_once())["status"] == "accepted"
+    current[0] = list_a
+    outcome = await sender.pass_once()
+    assert outcome is not None and outcome["status"] == "accepted"
+    assert await sender.pass_once() is None

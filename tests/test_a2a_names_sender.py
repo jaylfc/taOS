@@ -344,6 +344,7 @@ async def test_start_is_not_delayed_by_the_first_send(store, keypair, monkeypatc
     app.state.config = None
     monkeypatch.setenv("TAOS_A2A_BUS_ID", BUS)
     monkeypatch.setattr("tinyagentos.request_sweep.request_sweep_loop", lambda a: _noop())
+    monkeypatch.setattr(a2a_names_sender, "_default_http_post", down)
 
     import time as _t
     started = _t.monotonic()
