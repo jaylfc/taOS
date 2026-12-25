@@ -49,7 +49,6 @@ class Rig(Service):
     def __init__(self, tmp_path, obey=True):
         super().__init__(tmp_path)
         self.kwin = FakeKWin(self.env.env, obey)
-        self.log = None
 
     def locks(self):
         return self.env.calls_list().count("loginctl lock-session")

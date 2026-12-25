@@ -14,7 +14,7 @@ display turning off, whichever is first.
 import json
 import sys
 
-from . import actions, schedule, settings, state, supply
+from . import actions, saver, schedule, settings, state, supply
 
 USAGE = __doc__
 
@@ -119,6 +119,8 @@ def cmd_status(args):
         print(_no_promise_note(lock, settings.load(saver=False)[0]))
     else:
         print(_idle_picture(values))
+    if values["saver_start"] and saver.program() is None:
+        print("no picture program installed")
     if not running:
         print("service: not running")
         return 0

@@ -3,7 +3,9 @@
 // Test program only. It logs every input event it is given, so a test can show it was given none.
 //
 //   probe [--desktop] [--opaque] [--layer overlay|top] [--allow after-role|before-role|after-map|never]
-//         [--input empty|full] [--keyboard none|exclusive] [--inhibit]
+//         [--input empty|full] [--keyboard none|exclusive] [--inhibit] [--open|--locked]
+// --open and --locked stand in for taos-saver-host: opaque, a "drew" line for each second in which it drew,
+// and only --locked asks to be shown above the lock screen.
 // --inhibit holds a Wayland idle inhibitor for its window, as a video player does.
 #define _GNU_SOURCE
 #include <stdint.h>
@@ -17,6 +19,7 @@
 #include "idle-inhibit-client.h"
 #include "lockscreen-overlay-client.h"
 #include "wlr-layer-shell-client.h"
+#include "xdg-shell-client.h"
 
 static struct wl_compositor *compositor;
 static struct wl_shm *shm;
@@ -28,7 +31,8 @@ static struct wl_surface *surface;
 static struct zwlr_layer_surface_v1 *layer_surface;
 
 static int width, height, configured, waiting;
-static int desktop, opaque, full_input, exclusive_keyboard, inhibit, frames;
+static int desktop, opaque, full_input, exclusive_keyboard, inhibit, heartbeat, frames, window;
+static struct xdg_wm_base *wm;
 static struct buffer { struct wl_buffer *wl; uint32_t *px; int busy; } buffers[2];
 
 #define LOG(...) (printf(__VA_ARGS__), putchar('\n'), fflush(stdout))
@@ -68,11 +72,15 @@ static void seat_caps(void *d, struct wl_seat *s, uint32_t caps) {
 static void seat_name(void *d, struct wl_seat *s, const char *n) {}
 static const struct wl_seat_listener seat_listener = {seat_caps, seat_name};
 
+static void wm_ping(void *d, struct xdg_wm_base *b, uint32_t serial) { xdg_wm_base_pong(b, serial); }
+static const struct xdg_wm_base_listener wm_listener = {wm_ping};
+
 static void global(void *d, struct wl_registry *r, uint32_t name, const char *iface, uint32_t version) {
     if (!strcmp(iface, "wl_compositor")) compositor = wl_registry_bind(r, name, &wl_compositor_interface, 4);
     else if (!strcmp(iface, "wl_shm")) shm = wl_registry_bind(r, name, &wl_shm_interface, 1);
     else if (!strcmp(iface, "wl_seat")) wl_seat_add_listener(seat = wl_registry_bind(r, name, &wl_seat_interface, 1), &seat_listener, NULL);
     else if (!strcmp(iface, "zwlr_layer_shell_v1")) shell = wl_registry_bind(r, name, &zwlr_layer_shell_v1_interface, 1);
+    else if (!strcmp(iface, "xdg_wm_base")) xdg_wm_base_add_listener(wm = wl_registry_bind(r, name, &xdg_wm_base_interface, 1), &wm_listener, NULL);
     else if (!strcmp(iface, "zwp_idle_inhibit_manager_v1")) inhibit_manager = wl_registry_bind(r, name, &zwp_idle_inhibit_manager_v1_interface, 1);
     else if (!strcmp(iface, "kde_lockscreen_overlay_v1")) overlay = wl_registry_bind(r, name, &kde_lockscreen_overlay_v1_interface, 1);
 }
@@ -124,6 +132,8 @@ static void draw(uint32_t ms) {
     wl_surface_damage_buffer(surface, 0, 0, width, height);
     wl_surface_commit(surface);
     if (++frames == 1 || frames == 30) LOG("drawn frame %d", frames);
+    static uint32_t second = UINT32_MAX;
+    if (heartbeat && ms / 1000 != second) second = ms / 1000, LOG("drew");
 }
 
 static void configure(void *d, struct zwlr_layer_surface_v1 *ls, uint32_t serial, uint32_t w, uint32_t h) {
@@ -132,6 +142,13 @@ static void configure(void *d, struct zwlr_layer_surface_v1 *ls, uint32_t serial
 }
 static void closed(void *d, struct zwlr_layer_surface_v1 *ls) { LOG("closed by the compositor"); exit(4); }
 static const struct zwlr_layer_surface_v1_listener layer_listener = {configure, closed};
+
+// --window: an ordinary application window, full screen (a film, say).
+static void window_configure(void *d, struct xdg_surface *s, uint32_t serial) {
+    xdg_surface_ack_configure(s, serial);
+    if (!configured) { configured = 1; width = 640; height = 360; }
+}
+static const struct xdg_surface_listener window_listener = {window_configure};
 
 static void protocol_failed(struct wl_display *display) {
     const struct wl_interface *iface = NULL;
@@ -148,6 +165,9 @@ int main(int argc, char **argv) {
         if (!strcmp(a, "--desktop")) desktop = 1, layer = ZWLR_LAYER_SHELL_V1_LAYER_TOP, allow = "never";
         else if (!strcmp(a, "--opaque")) opaque = 1;
         else if (!strcmp(a, "--inhibit")) inhibit = 1;
+        else if (!strcmp(a, "--window")) window = desktop = 1;
+        else if (!strcmp(a, "--open")) heartbeat = opaque = 1, allow = "never";
+        else if (!strcmp(a, "--locked")) heartbeat = opaque = 1;
         else if (!strcmp(a, "--layer")) layer = strcmp(v, "top") ? ZWLR_LAYER_SHELL_V1_LAYER_OVERLAY : ZWLR_LAYER_SHELL_V1_LAYER_TOP, i++;
         else if (!strcmp(a, "--allow")) allow = v, i++;
         else if (!strcmp(a, "--input")) full_input = !strcmp(v, "full"), i++;
@@ -164,6 +184,19 @@ int main(int argc, char **argv) {
     if (!desktop) LOG(overlay ? "kde_lockscreen_overlay_v1 offered" : "NO-PERMISSION kde_lockscreen_overlay_v1 not offered");
 
     surface = wl_compositor_create_surface(compositor);
+    if (window) {
+        struct xdg_surface *xs = xdg_wm_base_get_xdg_surface(wm, surface);
+        xdg_surface_add_listener(xs, &window_listener, NULL);
+        xdg_toplevel_set_fullscreen(xdg_surface_get_toplevel(xs), NULL);
+        wl_surface_commit(surface);
+        while (!configured)
+            if (wl_display_dispatch(display) < 0) protocol_failed(display);
+        make_buffers();
+        draw(0);
+        LOG("full screen window");
+        while (wl_display_dispatch(display) >= 0) {}
+        protocol_failed(display);
+    }
     int ask = overlay && strcmp(allow, "never");
     if (ask && !strcmp(allow, "before-role")) { kde_lockscreen_overlay_v1_allow(overlay, surface); LOG("allow sent before-role"); }
     layer_surface = zwlr_layer_shell_v1_get_layer_surface(shell, surface, NULL, layer, "taos-saver-proof");

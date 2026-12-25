@@ -121,9 +121,9 @@ nothing in the repo started; `taos-kwin-session` now only stops that old unit at
   screensaver names it owns. A setting of never creates no timer at all.
 - **Lock time**: the earlier of `saver_start` and `display_off` (leaving out one that is off), plus
   `require_password`. So the PC still locks when the display is set never to turn off. A sleep from this service's
-  own timer locks first unless `require_password` is never. Nothing draws a screensaver yet: `saver_start` only
-  moves the lock and the two defaults, and Settings has no row for it yet (`taos-power set saver_start 10`, `never`
-  to undo).
+  own timer locks first unless `require_password` is never. The picture program is not part of the tree
+  yet (see **The picture** below), so so far `saver_start` only moves the lock and the two defaults, and Settings has
+  no row for it (`taos-power set saver_start 10`, `never` to undo).
   - The screensaver defaults (password after 5 minutes, display never off) stand in only for keys that are not in the file and are never written, so
     turning it off brings the earlier plan back. A key in the file counts as the person's choice.
   - A `saver_start` that cannot be understood counts as 10 minutes with the password at once, so it still locks.
@@ -149,6 +149,29 @@ nothing in the repo started; `taos-kwin-session` now only stops that old unit at
 - **Sleep from a menu or a closed lid** is locked by KWin itself: the service writes `LockOnResume` in
   `kscreenlockerrc` (true, or false when the password is never) and has KWin read it again. KWin holds the sleep delay
   itself, so this also works while the service is being restarted.
+- **The picture** (`saver.py`, `show.py`): the program is `<prefix>/bin/taos-saver-host` and nothing else (never
+  `PATH`, the home folder or a variable). Not installed: no show, the same lock time, and `status` says
+  `no picture program installed`. It is started as `--open` (not locked) or `--locked`, never switched.
+  - `--open` at `saver_start`: only when not locked, no inhibit, no remote display (`taos-display-attached`) and no
+    full-screen window (`taos-window list --json`; if that cannot be read, no show). None of these delays the lock.
+  - At the lock: the lock is asked for, the open picture is ended once KWin says locked, and `--locked` starts once
+    the lock screen is **drawn**. A KWin script reports that (a window with KWin's own process id covering an output,
+    which is how the greeter's windows look) by calling `org.taos.Power.LockScreenShown`; a later such window (new
+    monitor, restarted lock screen program) makes the picture again. KWin's "locked" comes about half a second
+    before the drawing, and a picture started then ends up underneath.
+  - Any input ends it: SIGTERM, `kill -9` after 0.4 s. Locked and quiet for one minute: it returns. An inhibit ends
+    it, and so does a Wayland idle inhibitor (a short probe timer stops firing). It ends before this service turns
+    the display off or suspends (where the same stage also locks, it stays until the lock is seen, so that the
+    desktop does not show: the stage waits 1 s between lock and the next command, KWin says locked after about
+    0.7 s, and nothing enforces that order), and when the service ends; it dies with the service (`PR_SET_PDEATHSIG`). A process
+    that does not die on `kill -9` is logged and not waited for.
+  - It must print a line in every second in which it drew, the first within 3 s of starting; 3 s of silence and it
+    is killed. Ended by itself while open with a password set: lock at once. While locked: started again at most 3
+    times in 10 minutes, then left alone until the next unlock.
+  - It gets `--open` or `--locked` and the session's display and folder variables, nothing else. KWin grants the
+    lock screen permission to the program's path, so **the program itself must not ask for it when `--open`**.
+  - So that keys keep reaching the password field, its surface takes no keyboard focus (layer-shell keyboard
+    interactivity `none`) and has an empty input region. This is what the package 1 probe does.
 - **What KWin 6.3.6 does with idle timers** (measured, `tests/saver-lock/idle_facts.py`): a timer counts from the
   moment it is armed, not from the last input; only `ext-idle-notify` version 1 is offered, so no timer ignores
   inhibitors; input while an inhibitor is held is not reported, and the end of an inhibitor reports nothing;

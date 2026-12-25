@@ -1,3 +1,7 @@
+### Added
+
+- Native desktop: the screen timer (`taos-power`) can now start, watch and end a screensaver picture: before the lock, and again over the lock screen. Any key or mouse movement ends it; locked and left alone for a minute it comes back. It never delays or replaces the lock. The picture program itself is not included yet, so nothing new appears on screen; `taos-power status` says "no picture program installed".
+
 ### Changed
 
 - Native desktop: with a screensaver on (`taos-power set saver_start 10`), the standard is now: password 5 minutes after the screensaver starts, and the display never turns off. A password delay or display time you chose yourself stays. Without a screensaver nothing changes. An agent reads and sets the same values with `taos-power get` and `taos-power set`.
@@ -11,4 +15,4 @@
 ### Upgrade notes
 
 - Sign out and in once after the update so that the new screen timer runs.
-- Known limitations: no screensaver picture is drawn by this change. Settings has no row to switch one on yet. While a program holds a window-level keep-awake, the desktop cannot see your input, so the screen can lock while you are using it.
+- Known limitations: no screensaver picture is included in this change. Settings has no row to switch one on yet. While a program holds a window-level keep-awake, the desktop cannot see your input, so the screen can lock while you are using it.

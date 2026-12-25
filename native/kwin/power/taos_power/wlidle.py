@@ -51,6 +51,7 @@ class IdleClient:
         self.next_id = FIRST_NOTIFICATION
         self.notifications = {}      # object id -> timeout ms
         self.watching = None         # object id of the watch timer, which arm() leaves alone
+        self.probing = None          # object id of the probe timer
         try:
             self.sock.settimeout(5)
             self.sock.connect(path or socket_path())
@@ -145,6 +146,16 @@ class IdleClient:
         except OSError as e:
             raise IdleError("lost the compositor: %s" % e)
 
+    def probe(self, ms):
+        """A new timer of `ms`, reported as timeout -1; the one before it is dropped."""
+        try:
+            if self.probing is not None:
+                self.sock.sendall(_message(self.probing, 0))
+            self.probing, self.next_id = self.next_id, self.next_id + 1
+            self.sock.sendall(_message(NOTIFIER, 1, struct.pack("<III", self.probing, ms, SEAT)))
+        except OSError as e:
+            raise IdleError("lost the compositor: %s" % e)
+
     def events(self):
         """Read what the compositor sent: [(timeout_ms, 'idled' | 'resumed')]."""
         out = []
@@ -152,6 +163,7 @@ class IdleClient:
             if obj == DISPLAY and op == 0:
                 oid, code, n = struct.unpack("<III", body[:12])
                 raise IdleError("compositor error %d: %s" % (code, body[12:12 + n - 1].decode(errors="replace")))
-            if (obj in self.notifications or obj == self.watching) and op in (0, 1):
-                out.append((self.notifications.get(obj, 0), "idled" if op == 0 else "resumed"))
+            if (obj in self.notifications or obj in (self.watching, self.probing)) and op in (0, 1):
+                ms = -1 if obj == self.probing else self.notifications.get(obj, 0)
+                out.append((ms, "idled" if op == 0 else "resumed"))
         return out

@@ -14,6 +14,7 @@ from . import kwin, locker_config, settings, state, supply
 from .engine import Engine
 from .inhibit import InhibitTable
 from .keeper import Keeper
+from .show import Show
 from .wlidle import IdleClient, IdleError, Unsupported
 
 RETRY_SECONDS = 3
@@ -35,11 +36,14 @@ class NullIdle:
     def watch(self, ms):
         pass
 
+    def probe(self, ms):
+        pass
+
 
 class Service:
     def __init__(self, GLib, Gio, dbus, bus):
         self.GLib, self.Gio = GLib, Gio
-        self.loop = GLib.MainLoop()
+        self.loop, self.bus = GLib.MainLoop(), bus
         self.client = None
         self.watch = None
         self._reconcile_queued = False
@@ -49,8 +53,10 @@ class Service:
         self.table = InhibitTable(on_change=self._inhibits_changed)
         self._ticking = False
         self.keeper = Keeper(self.actions.lock, lambda: self.locker.query())
-        self.locker = kwin.Locker(bus, self.keeper.seen)
+        self.locker = kwin.Locker(bus, self._lock_state)
         self.engine = Engine(NullIdle(), self.actions, self.table, supply.on_battery, scale(), keeper=self.keeper)
+        self.show = self.engine.show = Show(GLib, self.engine, self.keeper, scale())
+        self.door = kwin.serve_lock_screen(bus, lambda: self.locker.query(self._lock_screen_shown))
         from .dbus_service import InhibitService, PA, SS
         self.service = InhibitService(bus, self.table, self.keeper.ask)
         self.names = self.service.names()
@@ -67,6 +73,15 @@ class Service:
         self.keeper.on_change = self._kept_changed
         self.keeper.load(password=self.engine.settings["require_password"] >= 0)
         self._before_sleep()
+        self.locker.query()
+
+    # -- what KWin says
+    def _lock_state(self, locked):
+        self.keeper.seen(locked)
+        self._guard(lambda: self.show.lock_state(locked))
+
+    def _lock_screen_shown(self):
+        self._guard(self.show.lock_screen_drawn)
 
     # -- the kept lock
     def _kept_changed(self):
@@ -105,6 +120,7 @@ class Service:
         self.watch = self.GLib.io_add_watch(self.client.fileno(), self.GLib.IO_IN | self.GLib.IO_HUP | self.GLib.IO_ERR, self._readable)
         self._engine_state("running")
         self._guard(lambda: self.engine.reconcile(force=True))
+        kwin.watch_lock_screen(self.bus, self.GLib)
         return False
 
     def _readable(self, fd, cond):
@@ -195,6 +211,7 @@ class Service:
         self.actions.recover()
         self.connect()
         self.loop.run()
+        self.show.end()
         self.engine.wake()
         self.actions.drain()
         state.remove()

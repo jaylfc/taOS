@@ -19,6 +19,9 @@ f	644	power/taos_power/inhibit.py	lib/taos_power/inhibit.py
 f	644	power/taos_power/keeper.py	lib/taos_power/keeper.py
 f	644	power/taos_power/kwin.py	lib/taos_power/kwin.py
 f	644	power/taos_power/locker_config.py	lib/taos_power/locker_config.py
+f	644	power/taos_power/saver.py	lib/taos_power/saver.py
+f	644	power/taos_power/show.py	lib/taos_power/show.py
+f	644	power/taos_power/windows.py	lib/taos_power/windows.py
 f	644	power/taos_power/schedule.py	lib/taos_power/schedule.py
 f	644	power/taos_power/settings.py	lib/taos_power/settings.py
 f	644	power/taos_power/state.py	lib/taos_power/state.py

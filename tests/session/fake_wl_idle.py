@@ -33,6 +33,9 @@ class FakeCompositor:
         self.clients = 0
         self.iface = {}          # object id -> interface name
         self.conn = None
+        self.auto_below = 0      # timers shorter than this (ms) fire `idled` by themselves, as KWin would
+        self.inhibited = False   # a Wayland idle inhibitor: nothing new fires and input is not reported
+        self.idled = set()       # notification ids that have fired and not resumed
         self.srv = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
         if os.path.exists(path):
             os.unlink(path)
@@ -50,7 +53,33 @@ class FakeCompositor:
         with self.lock:
             ids = [i for i, t in self.armed.items() if t == timeout_ms]
             assert ids, "no armed notification for %s ms (armed: %s)" % (timeout_ms, sorted(self.armed.values()))
+            self.idled.add(ids[0]) if event == "idled" else self.idled.discard(ids[0])
             self.conn.sendall(_msg(ids[0], 0 if event == "idled" else 1))
+
+    def input(self):
+        """A key: `resumed` on every timer that had gone idle, and the short ones count again."""
+        with self.lock:
+            if self.inhibited:
+                return
+            done, self.idled = self.idled, set()
+            for nid in done & set(self.armed):
+                self.conn.sendall(_msg(nid, 1))
+                self._later(nid, self.armed[nid])
+
+    def _later(self, nid, ms):
+        if ms >= self.auto_below:
+            return
+
+        def fire():
+            with self.lock:
+                if nid in self.armed and not self.inhibited and nid not in self.idled:
+                    self.idled.add(nid)
+                    try:
+                        self.conn.sendall(_msg(nid, 0))
+                    except OSError:
+                        pass
+
+        threading.Timer(ms / 1000.0, fire).start()
 
     def close(self):
         self.stop = True
@@ -74,6 +103,7 @@ class FakeCompositor:
             with self.lock:
                 self.conn = c
                 self.armed.clear()
+                self.idled.clear()
                 self.iface = {1: "wl_display"}
                 self.clients += 1
             threading.Thread(target=self._serve, args=(c,), daemon=True).start()
@@ -121,6 +151,7 @@ class FakeCompositor:
             self.iface[nid] = "ext_idle_notification_v1"
             self.armed[nid] = ms
             self.history.append(("arm", ms))
+            self._later(nid, ms)
         elif kind == "ext_idle_notification_v1" and op == 0:   # destroy
             ms = self.armed.pop(obj, None)
             self.history.append(("destroy", ms))

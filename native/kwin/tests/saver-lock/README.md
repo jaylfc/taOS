@@ -36,7 +36,11 @@ The same build and account, one command each:
 ```sh
 python3 idle_facts.py /opt/proof/taos-saver-proof       # what KWin's idle timers do (probe --inhibit holds an inhibitor)
 python3 test_power_kwin.py /opt/proof/taos-saver-proof  # the real taos-power daemon: the kept lock, and lock on sleep
+TAOS_TEST_PASSWORD=... python3 test_show_kwin.py /opt/proof/taos-saver-proof   # the picture around the lock
 ```
+
+In the last one the probe stands in for `taos-saver-host` (`--open`, `--locked`), and
+as a full-screen window (`--window`).
 
 `fake_login.py` stands in for logind on a system bus of the test's own, so that KWin hears `PrepareForSleep`.
 
