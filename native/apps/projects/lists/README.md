@@ -76,9 +76,9 @@ first part does not use yet.
 | Done box | Done | Shows at once, rolls back when refused. |
 | Quick add | Done | Keeps the focus after Enter. |
 | Remove an entry with confirm | Done | Trash button or Delete. |
-| Edit an entry in place (F2/Enter/double click) | Done | Enter saves, Esc cancels; rolls back when refused. |
-| Entry status, category | Done | Status chip with the four words, category chip with the used categories. |
-| Original text shown when different | Done | "Show original" / "Hide original"; none when never edited. |
-| Rename a list | Done | F2 or a double click on the list in the rail. |
-| Reorder entries | Not yet | The fake answers the route; the page does not use it yet. |
-| Phone two-page flow | Done | Rail, then list, with Back. |
+| Edit an entry in place (F2/double click/Enter), status chip, category chip | Done | Enter saves, Esc cancels; category choices from used categories |
+| Rename a list (F2/double click) | Done | Enter saves, Esc cancels |
+| Original text when text differs | Done | "Show original"/"Hide original" buttons |
+| Delete an entry after confirm | Done | Trash button or Delete key |
+| Status chip with four words (new, seen, actioned, discuss) | Done | Chip menu opens on click |
+| Category chip with used categories + "No category" | Done | Offers categories the list already uses |

@@ -21,7 +21,7 @@ C.ItemDelegate {
     readonly property bool pending: entry.pending === true
     readonly property bool showsOriginal: root.originalText !== "" && root.originalText !== root.entryText
     readonly property string statusString: root.statusWord(root.status)
-    readonly property string categoryString: root.category !== "" ? root.category : qsTr("No category")
+    readonly property string categoryString: root.category !== "" ? root.category : "No category"
     /// The engine of the list, taken from the view that hosts this row.
     readonly property var engine: ListView.view ? ListView.view.engine : null
     signal tickRequested(bool done)
@@ -40,8 +40,6 @@ C.ItemDelegate {
                   + (root.showsOriginal ? qsTr(", has an original text") : "")
     Keys.onSpacePressed: if (!root.pending) root.tickRequested(!root.done)
     Keys.onDeletePressed: if (!root.pending) root.removeAsked()
-    Keys.onReturnPressed: if (!root.pending) root.openEditor()
-    Keys.onEnterPressed: if (!root.pending) root.openEditor()
     Keys.onPressed: function (event) { if (event.key === Qt.Key_F2 && !root.pending) { event.accepted = true; root.openEditor() } }
     onClicked: if (!root.pending) forceActiveFocus()
     onDoubleClicked: if (!root.pending) root.openEditor()
@@ -94,8 +92,8 @@ C.ItemDelegate {
         for (var i = 0; i < root.usedCategories.length; ++i)
             if (!out.includes(root.usedCategories[i]))
                 out.push(root.usedCategories[i])
-        if (out.indexOf(qsTr("No category")) < 0)
-            out.push(qsTr("No category"))
+        if (out.indexOf("No category") < 0)
+            out.push("No category")
         return out
     }
 
@@ -139,6 +137,7 @@ C.ItemDelegate {
                     Accessible.checked: root.done
                     Accessible.checkable: true
                     Accessible.onToggleAction: if (!root.pending) root.tickRequested(!root.done)
+                    Keys.onEnterPressed: if (!root.pending) root.tickRequested(!root.done)
                 }
             }
             TaosText {

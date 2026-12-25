@@ -21,12 +21,11 @@ Popup {
 
     signal editClosed()
 
-    readonly property bool isList: root.listMode || root.entry === null || root.entry === undefined
-                                    || root.entry.id === "" || root.entry.text === undefined
+    readonly property bool isList: root.listMode
     readonly property string draftText: textField.text
     property string _statusDraft: root.isList ? "" : (root.entry.status !== undefined ? root.entry.status : "new")
     readonly property string draftStatus: root.isList ? "" : root._statusDraft
-    readonly property string draftCategory: categoryField.text
+    readonly property string draftCategory: root.entry.category !== undefined ? root.entry.category : ""
 
     function statusWord(s) {
         if (s === "new")
@@ -130,7 +129,7 @@ Popup {
                 Layout.minimumHeight: Look.minHit
                 placeholderText: qsTr("Category (optional)")
                 accessibleName: qsTr("Category")
-                text: root.draftCategory
+                text: root.entry.category !== undefined ? root.entry.category : ""
                 onAccepted: root.save()
                 Keys.onEscapePressed: root.cancel()
             }
