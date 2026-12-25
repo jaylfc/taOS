@@ -392,3 +392,34 @@ class TestBuildConnectionBundleCloudAgent:
 
 if __name__ == "__main__":
     pytest.main([__file__, "-v"])
+
+
+class TestMintInviteUrl:
+    """The mint answer carries invite_url: the relay link for cloud_agent, null for agent."""
+
+    @pytest.mark.asyncio
+    async def test_mint_cloud_agent_returns_relay_invite_url(self, client, app, monkeypatch):
+        monkeypatch.setenv("TAOS_CONTROLLER_RELAY_URL", "https://relay.example.test/")
+        pid = await _create_project(client, slug="cloud-url")
+
+        resp = await client.post(
+            f"/api/projects/{pid}/invites",
+            json={"scopes": ["project_tasks"], "approval_mode": "manual", "kind": "cloud_agent"},
+        )
+        assert resp.status_code == 200, resp.text
+        data = resp.json()
+        assert data["invite_url"] == f"https://relay.example.test/i/{data['invite_id']}"
+
+    @pytest.mark.asyncio
+    async def test_mint_agent_returns_null_invite_url(self, client, app, monkeypatch):
+        monkeypatch.setenv("TAOS_CONTROLLER_RELAY_URL", "https://relay.example.test")
+        pid = await _create_project(client, slug="agent-url")
+
+        resp = await client.post(
+            f"/api/projects/{pid}/invites",
+            json={"scopes": ["project_tasks"], "approval_mode": "auto"},
+        )
+        assert resp.status_code == 200, resp.text
+        data = resp.json()
+        assert "invite_url" in data
+        assert data["invite_url"] is None

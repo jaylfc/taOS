@@ -28,6 +28,7 @@ from tinyagentos.auth_context import (
 from tinyagentos.agent_any_scope import project_invite_scope_error
 from tinyagentos.auth_middleware import rate_limit_ok, rate_limit_retry_after
 from tinyagentos.notification_labels import admin_user_ids, project_label
+from tinyagentos.projects.cloud_invite_link import invite_url_for
 from tinyagentos.projects.invite_store import (
     InviteAlreadyRedeemedError,
     InviteExpiredError,
@@ -920,6 +921,7 @@ async def mint_invite(
         "scopes": record["scopes"],
         "approval_mode": record["approval_mode"],
         "check_interval_secs": record["check_interval_secs"],
+        "invite_url": invite_url_for(kind, relay_url if kind == "cloud_agent" else "", record["invite_id"]),
     }
 
 
