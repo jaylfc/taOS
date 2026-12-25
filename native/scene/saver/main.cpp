@@ -66,6 +66,7 @@ int main(int argc, char **argv) {
         const QByteArray option(argv[used]);
         if (option == "--test-feed") feedPath = QString::fromLocal8Bit(argv[used + 1]);
         else if (option == "--test-readable") show.readable = QString::fromLatin1(argv[used + 1]);
+        else if (option == "--test-while-locked") show.whileLocked = QString::fromLatin1(argv[used + 1]);
         else if (option == "--test-oled") show.oled = QByteArray(argv[used + 1]) != "off";
         else if (option == "--test-display-link") displayLink = QString::fromLocal8Bit(argv[used + 1]);
         else break;

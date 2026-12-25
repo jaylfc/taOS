@@ -108,7 +108,7 @@ void Driver::tick() {
     request.seed = m_seed;
     request.glow = m_guard.glow();
     request.still = m_still;
-    request.readable = m_show.readable;
+    request.readable = m_show.level();
     request.shown = shown();
     if (request.shown > 0) {
         // The person's language and 12 or 24 hours.

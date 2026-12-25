@@ -23,12 +23,12 @@ class TstInput : public QObject {
         auto window = std::make_unique<SaverWindow>(qGuiApp->primaryScreen(), nullptr, &engine, &worker, 7);
         window->resize(1280, 720);
         // Not an OLED screen: the clock is always there and a key ends at once. The OLED tests ask for the other.
-        window->setShow({QStringLiteral("none"), false, false});
+        window->setShow({QStringLiteral("none"), QStringLiteral("none"), false, false});
         return window;
     }
     std::unique_ptr<SaverWindow> openOled() {
         auto window = open();
-        window->setShow({QStringLiteral("none"), true, false});
+        window->setShow({QStringLiteral("none"), QStringLiteral("none"), true, false});
         return window;
     }
     static QQuickItem *button(SaverWindow &w) { return w.contentItem()->findChild<QQuickItem *>("saverClose"); }

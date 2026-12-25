@@ -36,7 +36,9 @@ The picture of the taOS desktop screensaver (`lib/`, the engine) and the program
 - Names, news cards, the clock and the ring of the last hour (`scenes/neurons/cards.mjs` and `hud.mjs` say which,
   when and where; `lib/sprites.cpp` only paints the letters, always as plain text). One value says what may be read:
   `all`; `names` (names, and cards with the kind of news but no written word); `none`, unknown or missing (no name, no
-  card). Nothing sets it in an installed program yet, so it is `none` there. A card stays in front at least 5
+  card). There are two such
+  values, one for not locked and one for while locked; nothing sets either in an installed program yet, so both are
+  `none` there. Test builds only: `--test-readable`, `--test-while-locked`, `--test-oled on|off`, `--test-feed`. A card stays in front at least 5
   seconds and is gone after 60; a question comes first; the one before it moves up and turns pale.
 - Clock, date, counts and ring: on an OLED screen (the default) only for 3 seconds after movement, a touch or a key,
   and never on the locked picture; with that off, always. In the open picture on an OLED screen the first key, click

@@ -13,9 +13,11 @@ class Item;
 
 // What may be on the screen, for the way the picture runs (open or locked). The safe side by default.
 struct Show {
-    QString readable = QStringLiteral("none");  // "all", "names" or "none"
+    QString readable = QStringLiteral("none");  // "all", "names" or "none": not locked
+    QString whileLocked = QStringLiteral("none");
     bool oled = true;       // clock, counts and ring only for 3 seconds after movement, touch or a key
     bool locked = false;    // no input reaches a locked picture: with oled they stay away
+    QString level() const { return locked ? whileLocked : readable; }
 };
 
 // The core's own thread. Every driver of the process shares it.
