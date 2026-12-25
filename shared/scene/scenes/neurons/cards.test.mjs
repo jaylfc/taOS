@@ -145,3 +145,40 @@ describe("names", () => {
     }
   });
 });
+
+describe("on every screen", () => {
+  it("keeps names inside it", () => {
+    const nodes = Array.from({ length: 14 }, (_, i) => agent(i, i % 3 ? {} : { mood: "needs_you" }));
+    for (const [w, h] of SIZES) {
+      for (let t = 0; t < 3600; t += 7) {
+        for (const n of frame({ nodes }, t, { width: w, height: h, seed: 7, readable: "names" }).text) {
+          if (n.t === "name") expect(n.y + n.size * 1.35, `${w}x${h} t ${t} ${n.text}`).toBeLessThanOrEqual(h);
+        }
+      }
+    }
+  });
+
+  it("leads the line from the card to its ball without a hook", () => {
+    for (const [w, h] of SIZES) {
+      for (let who = 1; who <= 3; who++) {
+        const f = feed([card(1, 100, who)]);
+        for (let t = 108; t < 156; t += 3) {
+          const u = Math.min(w, h) / 720;
+          const all = new Float32Array(draw(f, t, { width: w, height: h }).line);
+          let turns = 0;
+          let way = 0;
+          let parts = 0;
+          for (let i = 0; i < all.length; i += 11) {
+            if (all[i + 4] !== Math.fround(2 * u) || all[i + 5] !== Math.fround(2 * u)) continue;
+            parts += 1;
+            const next = Math.sign(all[i + 2] - all[i]);
+            if (next && way && next !== way) turns += 1;
+            way = next || way;
+          }
+          expect(parts).toBe(24);
+          expect(turns, `${w}x${h} t ${t} agent ${who}`).toBeLessThanOrEqual(1);
+        }
+      }
+    }
+  });
+});

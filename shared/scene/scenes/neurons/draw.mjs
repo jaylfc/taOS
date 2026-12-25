@@ -60,7 +60,9 @@ function cards(out, feed, time, o, nodes, bodies) {
     if (v.place > 0.5 || !ball) continue;
     var x0 = v.x + v.w;
     var y0 = v.y + v.h * 0.5;
-    var x1 = ball.place[0] - ball.size - 6 * u;
+    // Into the ball from the left, or from the right when it is not clearly right of the card: never a hook.
+    var side = ball.place[0] - ball.size - 6 * u >= x0 + 20 * u ? -1 : 1;
+    var x1 = ball.place[0] + side * (ball.size + 6 * u);
     var y1 = ball.place[1];
     var bend = Math.max(60 * u, Math.abs(x1 - x0) * 0.5);
     var px = x0;
@@ -69,7 +71,7 @@ function cards(out, feed, time, o, nodes, bodies) {
     for (k = 1; k <= 24; k++) {
       var t = k / 24;
       var s = 1 - t;
-      var x = s * s * s * x0 + 3 * s * s * t * (x0 + bend) + 3 * s * t * t * (x1 - bend) + t * t * t * x1;
+      var x = s * s * s * x0 + 3 * s * s * t * (x0 + bend) + 3 * s * t * t * (x1 + side * bend) + t * t * t * x1;
       var y = s * s * s * y0 + 3 * s * s * t * y0 + 3 * s * t * t * y1 + t * t * t * y1;
       line(out, px, py, x, y, 2 * u, 2 * u, 0.55 * v.alpha, 0.55 * v.alpha, colour);
       px = x;

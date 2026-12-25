@@ -26,7 +26,10 @@ function names(bodies, nodes, o) {
     var text = node ? clean(node.name, 60) : "";
     if (!text) continue;
     // Under the outer amber ring of one that needs the person.
-    var y = p.place[1] + p.size * (node.mood === "needs_you" ? 3.05 : 1) + 7 * u;
+    var under = p.size * (node.mood === "needs_you" ? 3.05 : 1) + 7 * u;
+    var y = p.place[1] + under;
+    // At the bottom edge it goes above instead, so it is never cut.
+    if (y + size * 1.35 > o.height) y = p.place[1] - under - size * 1.35;
     var covered = false;
     for (j = 0; j < out.length; j++) {
       if (Math.abs(out[j].x - p.place[0]) < most && Math.abs(out[j].y - y) < size * 1.2) covered = true;

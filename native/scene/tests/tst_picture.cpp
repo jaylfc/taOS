@@ -6,6 +6,9 @@
 #include <QElapsedTimer>
 #include <QFile>
 #include <QGuiApplication>
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QJsonObject>
 #include <QTest>
 #include <vector>
 
@@ -163,6 +166,23 @@ private Q_SLOTS:
     // Design test 15: one hour of picture time, one frame every 10 seconds. No pixel brighter than half in
     // more than 10 percent of the frames; the black share on the same frames.
     // Names, cards and the clock are painted and drawn; "names" paints no written word, "none" paints nothing.
+    // Reported: the core with 20 agents, names, two news cards, the clock and the ring, letters painted.
+    void timingWords() {
+        QJsonArray nodes, cards;
+        for (int i = 0; i < 20; ++i)
+            nodes.append(QJsonObject{{"id", QString("agent:%1").arg(i)}, {"kind", "agent"}, {"mood", "working"},
+                                     {"name", QString("test data %1").arg(i)}, {"activity_shown", true}});
+        for (int i = 0; i < 2; ++i)
+            cards.append(QJsonObject{{"seq", 90 + i}, {"at", 980 + 10 * i}, {"node", QString("agent:%1").arg(i)},
+                                     {"kind", i ? "asks" : "did"}, {"text", "test data card"}});
+        QVERIFY(core.setFeed(QJsonDocument(QJsonObject{{"nodes", nodes}, {"cards", cards}}).toJson()));
+        QElapsedTimer timer;
+        timer.start();
+        for (int i = 0; i < 100; ++i) QVERIFY(at(999 + i / 30.0, {3840, 1200}, "all", 1).sprites.size() > 20);
+        qInfo("20 agents, 2 cards, names and clock at 3840x1200: core and letters %.1f ms a frame",
+              timer.nsecsElapsed() / 1e6 / 100);
+    }
+
     void lettersAndCards() {
         QVERIFY(core.setFeed(testFeed));
         const QSize size(3840, 1200);
