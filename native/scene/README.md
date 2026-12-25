@@ -62,7 +62,18 @@ at least a fifth of the links the middle cut does), and the middle as full as th
 - Exit codes: 0 the person ended the open picture; 2 wrong arguments; 3 no lock screen permission; 4 another graphics
   chip; 5 cannot draw; 6 no Wayland display or layer shell. SIGTERM ends it at once.
 - It holds no password code and no network code. `native/shell` builds it when Qt is 6.12 or newer; CI has not built
-  it. It is not yet tested in a running KWin. `tst_input` covers its input rules (touch only there).
+  it.
+
+Tested in a nested KWin 6.3.6 on software OpenGL (`tests/saver_host/`): above the other windows and above the taOS lock
+screen, key, click and close button, no input to `--locked`, the password still unlocks, `kill -9` leaves the lock
+screen, a monitor plugged in and taken away, SIGTERM, the parent's death, exit codes. Not tested there: a real
+graphics chip or monitor, touch (only `tst_input`), suspend, the installed `/opt/taos` layout. A pointer move while
+locked puts the lock screen above the picture (KWin raises it); ending the picture then is `taos-power`'s part.
+
+Run it only in a throwaway Debian 13 machine, as the account `tester` (it types that account's made-up password into
+the lock screen), with the packages of `kwin/tests/saver-lock/README.md` plus `kscreen`:
+`TAOS_TEST_PASSWORD=... python3 tests/saver_host/run.py SAVER PLAIN PROBE`, where SAVER is built with
+`-DTAOS_SAVER_TEST_OPTIONS=ON`, PLAIN without, and PROBE is `kwin/tests/saver-lock`'s program.
 
 ## Speed
 
