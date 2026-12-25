@@ -169,6 +169,20 @@ class TestIdentityFromTokenOnly:
                 resp = await bus_client.get(path, params=params)
             assert resp.status_code == 403, f"{method} {path} gave {resp.status_code}"
 
+    async def test_ordinary_person_session_is_403_on_every_route(self, bus_client):
+        """A signed-in person who is not an admin gets the same 403, not a 401."""
+        auth = bus_client._app.state.auth
+        code = auth.add_user_invite("sam", "admin")
+        auth.complete_invite("sam", code, "Sam", "", "testpass2")
+        session = auth.create_session(user_id=auth.find_user("sam")["id"], long_lived=True)
+        async with AsyncClient(
+            transport=ASGITransport(app=bus_client._app), base_url="http://test",
+            cookies={"taos_session": session}, event_hooks=csrf_event_hooks(),
+        ) as person:
+            for method, path, body, params in _LINK_ROUTES:
+                resp = await person.request(method, path, json=body, params=params)
+                assert resp.status_code == 403, f"{method} {path} gave {resp.status_code}"
+
     async def test_host_local_token_is_403_on_every_route(self, bus_client):
         """The host local token is admin-equivalent on the controller but is
         never an agent identity: 403 on every link route."""
@@ -364,38 +378,6 @@ class TestStreamLifecycle:
                     pass
             except Exception:
                 pass
-
-    async def test_client_going_away_ends_stream_to_taOSmd(self, bus_client):
-        """When the client disconnects, the proxy ends the stream to taOSmd:
-        the upstream stream context is closed (exited)."""
-        import tinyagentos.routes.a2a_bus_inbox as mod
-
-        cid, token = await _make_agent(bus_client._app)
-        close = asyncio.Event()
-
-        async def _gen():
-            yield "id: 1"
-            yield 'data: {"id":1}'
-            yield ""
-            await close.wait()
-
-        client_ctx = _stream_ctx(_gen)
-        request = _route_request(bus_client._app, token)
-        with patch(_INBOX_PATCH, return_value=client_ctx):
-            resp = await mod.inbox_stream(request)
-            assert resp.status_code == 200
-            it = resp.body_iterator.__aiter__()
-            try:
-                await asyncio.wait_for(it.__anext__(), timeout=1.0)
-            except Exception:
-                pass
-            close.set()  # the client went away
-            try:
-                async for _ in it:
-                    pass
-            except Exception:
-                pass
-        assert client_ctx.send.called
 
     async def test_no_waiting_between_events(self, bus_client):
         """Frames that arrive back to back are relayed with no artificial wait:

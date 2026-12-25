@@ -10,10 +10,12 @@ from __future__ import annotations
 
 import asyncio
 import json
+import time
 from contextlib import asynccontextmanager
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
+from starlette.requests import Request
 
 import tinyagentos.routes.a2a_bus_inbox as mod
 from test_routes_a2a_bus_inbox import (  # noqa: F401
@@ -296,3 +298,53 @@ class TestStreamAgainstRealHttp:
                     ), 20)
         left = [t for t in asyncio.all_tasks() if "_wait_disconnect" in repr(t.get_coro())]
         assert left == []
+
+    async def test_a_client_that_leaves_closes_the_connection_to_the_bus(self, bus_client, monkeypatch):  # noqa: F811
+        """The bus is quiet and never ends the stream itself: only the client
+        leaving can close the connection."""
+        _cid, token = await _make_agent(bus_client._app)
+        monkeypatch.setattr(mod, "_DISCONNECT_POLL_SECONDS", 0.02)
+        left = asyncio.Event()
+
+        async def _receive():
+            await left.wait()
+            return {"type": "http.disconnect"}
+
+        request = Request(_route_request(bus_client._app, token).scope, receive=_receive)
+        head = "Content-Type: text/event-stream\r\n"
+        async with _real_bus("200 OK", head, b": keepalive\n\n", hold=True) as (url, gone):
+            with patch.object(mod, "_bus_url", return_value=url):
+                resp = await mod.inbox_stream(request)
+                frames = resp.body_iterator.__aiter__()
+                assert await asyncio.wait_for(frames.__anext__(), 5) == ": keepalive\n\n"
+                rest = asyncio.ensure_future(frames.__anext__())
+                await asyncio.sleep(0.1)
+                assert not rest.done() and not gone.is_set()
+                left.set()
+                with pytest.raises(StopAsyncIteration):
+                    await asyncio.wait_for(rest, 5)
+            await asyncio.wait_for(gone.wait(), 5)
+
+    async def test_a_frame_is_passed_on_within_50_ms(self, bus_client):  # noqa: F811
+        """The delay the relay adds, per frame: 19 of 20 stay under 50 ms."""
+        _cid, token = await _make_agent(bus_client._app)
+
+        async def _serve(reader, writer):
+            await reader.readuntil(b"\r\n\r\n")
+            writer.write(b"HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\n\r\n")
+            for _ in range(40):
+                writer.write(f"data: {time.monotonic()}\n\n".encode())
+                await writer.drain()
+                await asyncio.sleep(0.01)
+            writer.close()
+
+        server = await asyncio.start_server(_serve, "127.0.0.1", 0)
+        url = f"http://127.0.0.1:{server.sockets[0].getsockname()[1]}"
+        try:
+            with patch.object(mod, "_bus_url", return_value=url):
+                resp = await mod.inbox_stream(_route_request(bus_client._app, token))
+                delays = [time.monotonic() - float(f[6:]) async for f in resp.body_iterator]
+        finally:
+            server.close()
+        assert len(delays) == 40
+        assert sorted(delays)[37] < 0.05

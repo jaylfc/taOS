@@ -61,13 +61,13 @@ _ACK_FIELDS = frozenset({"message_id"})
 async def _agent_identity(request: Request) -> str:
     """Return the caller's agent canonical_id, or raise.
 
-    A signed-in person (admin session) or the host local token is admin on this
-    controller but is never an agent inbox: 403. No Bearer at all: 401, and the
+    A signed-in person (admin or not) or the host local token is never an agent
+    inbox: 403. No Bearer at all: 401, and the
     caller never reaches taOSmd. A Bearer that verifies but is a human-principal
     token (check_agent_scope returns None): 403. A bad token or a missing /
     revoked grant raises 401 / 403 from check_agent_scope and propagates.
     """
-    if getattr(request.state, "is_admin", False):
+    if getattr(request.state, "is_admin", False) or getattr(request.state, "user_id", None):
         raise HTTPException(
             status_code=403,
             detail="inbox link routes need the agent's own registry token",
