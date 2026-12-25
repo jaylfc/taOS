@@ -28,4 +28,21 @@ The Overview tab is the landing tab of a project. It shows what is going on at a
 
 ## Elements
 
-`ElementGrid.qml` is a placeholder with `ready: false`. It loads only when it says ready.
+`ElementGrid.qml`: shows cards per element with name, kind, owner, open and total cards, and last change. Kinds are generic, code, website, design, docs, marketing, business; an unknown kind reads as Element. One column on phone and mid width, two columns on desktop. Clicking an element emits `elementChosen(id)` - does nothing visible until NP-23b.
+
+`NewElement.qml`: dialog to add a new element with name, short name, kind, owner (a project member or nobody), and description. A refusal from the controller is shown in plain words.
+
+`elements.cmake`: registers the QML files and the `ElementsEngine` C++ type.
+
+Routes: `GET /api/projects/{id}/elements` lists elements, `POST /api/projects/{id}/elements` creates, `PATCH /api/projects/{id}/elements/{element_id}` updates, `POST /api/projects/{id}/elements/{element_id}/archive` archives. Owner-gated exactly like the member routes: session owner/admin via `_get_owned_project`, with existence-hiding 404. External agent tokens get no new mutation surface in v1.
+
+| Web feature | Native state | Note |
+|-------------|--------------|------|
+| Element cards on overview | Done | Name, kind, owner, task counts, last change |
+| Add element | Done | Name, slug, type, owner, description |
+| Rename element | Done | Via PATCH route |
+| Archive element | Done | Keeps label, marks archived, no permanent delete |
+
+## People
+
+`PeopleCard.qml` and `RecentCard.qml` are placeholders with `ready: false`. They load only when they say ready.

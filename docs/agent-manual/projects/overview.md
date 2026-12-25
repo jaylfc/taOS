@@ -20,14 +20,33 @@ The People card is a placeholder with `ready: false` and is not shown yet. A lat
 
 ## Elements
 
-The element grid is a placeholder with `ready: false` and is not shown yet. A later card fills it in.
+`ElementGrid.qml`: shows cards per element with name, kind, owner, open and total cards, and last change. Kinds are generic, code, website, design, docs, marketing, business; an unknown kind reads as Element. One column on phone and mid width, two columns on desktop. Choosing an element emits `elementChosen(id)` - does nothing visible until NP-23b.
+
+`NewElement.qml`: dialog to add a new element with name, short name, kind, owner (a project member or nobody), and description. A refusal from the controller is shown in plain words.
+
+Routes under `/api/projects/{id}/elements`:
+- `GET`: List elements of a project (owner-gated)
+- `POST`: Create a new element (name, short name, kind, owner, description) - owner-gated
+- `PATCH`: Update an element's name, type, description, assignee - owner-gated
+- `POST /archive`: Archive an element - keeps its label, no permanent delete - owner-gated
+
+An agent token is refused for all mutation routes (`POST`, `PATCH`, `archive`); only `GET` list is available to agents with the appropriate scope.
+
+| Web feature | Native state | Note |
+|-------------|--------------|------|
+| Element cards on overview | Done | Name, kind, owner, task counts, last change |
+| Add element | Done | Name, slug, type, owner, description |
+| Rename element | Done | Via PATCH route |
+| Archive element | Done | Keeps label, marks archived, no permanent delete |
 
 ## What an agent can do here
 
 - The agent can read one project via `GET /api/projects/{id}`. This route is **session-only today**: it refuses agent tokens. Agents use the task routes their scopes allow (`project_tasks`).
 - The agent can query pending decisions via `GET /api/decisions?status=pending&project_id=<id>`. This is the only decisions endpoint the Overview tab uses; `/community/snapshot` is not called.
+- The agent can list elements via `GET /api/projects/{id}/elements` (read-only). Mutation routes (`POST`, `PATCH`, `archive`) refuse agent tokens.
 - The members come from `GET /api/projects/{id}/members`, their names from `GET /api/agents/registry`.
 - Launch flag `--tab overview` can be used to open the Overview tab directly on a project.
+
 
 ## What an agent cannot do here
 
