@@ -26,6 +26,7 @@ Graphics & memory; `appgroup:<group>` opens the group's app, or lists its apps w
 | Lock screen | Lock and screen (display off, password delay, sleep, lock now, media and dimming; power.json read by the taos-power service) | working |
 | Demo mode | planned, only when available | not started |
 | Native first: Display | Displays (refresh, scale, recommended, 10 s keep or revert; resolution read only; arrangement diagram later) | working, partial |
+| Lock and screen | Start screensaver after (saver_start in power.json; note shows real lock time when service counts it) | working |
 | Native first: wallpaper, keyboard, navigation | planned | not started |
 | Native first: Graphics & memory | cards with live memory use; per app, engine, model and app in an app group: Any card or chosen cards, memory limit (models and apps in app groups), VRAM budget and Combine memory shown as coming later; applies through /api/gpu/placement or `taos-appgroups placement set\|clear <app-id>` after a confirm | working (apps in app groups need the taos-appgroups placement verb from #4837; cards are matched by uuid through `placement get --json`) |
 

@@ -184,9 +184,11 @@ Catalog *Catalog::withBuiltins(QObject *parent)
         {tr("hz"), tr("hertz"), tr("fps"), tr("smooth")});
     set(u"display.recommended", u"display", tr("Use recommended settings"), tr("The screen's own resolution and a comfortable size."),
         {tr("native"), tr("reset"), tr("default")});
+    set(u"lock.saverStart", u"lock", tr("Start screensaver after"), tr("How long without use before the screensaver starts."),
+        {tr("screensaver"), tr("screen saver"), tr("idle picture"), tr("visualiser"), tr("idle")});
     set(u"lock.displayOff", u"lock", tr("Turn display off after"), tr("How long without use before the screen turns off."),
         {tr("screen"), tr("monitor"), tr("blank"), tr("timeout"), tr("idle")});
-    set(u"lock.requirePassword", u"lock", tr("Require password"), tr("How soon after the display turns off a password is needed again."),
+    set(u"lock.requirePassword", u"lock", tr("Require password"), tr("How soon after the screensaver starts or the display turns off a password is needed again."),
         {tr("lock"), tr("unlock"), tr("sign in"), tr("secure")});
     set(u"lock.lockNow", u"lock", tr("Lock now"), tr("Lock the screen right away."), {tr("lock screen"), tr("secure")});
     set(u"lock.sleep", u"lock", tr("Sleep the computer after"), tr("How long without use before the computer goes to sleep."),
