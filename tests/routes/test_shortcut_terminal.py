@@ -6,6 +6,7 @@ in the tmux attach-or-create session command).
 """
 from __future__ import annotations
 
+import asyncio
 import json
 import secrets
 import threading
@@ -465,9 +466,9 @@ class TestTerminalDisconnectDuringSpawnClosesPty:
         The spawn runs in a worker thread and cannot be cancelled there, so on
         the old code the handler is cancelled mid-spawn, the thread still
         creates the PTY, and nothing ever closes it (a leak a person would have
-        too). This test makes that order happen every time, with no sleeps: the
-        spawn blocks on an event until the disconnect has been delivered, then
-        the test releases it and asserts the handler still closed the handle.
+        too). This test makes that order happen every time: the spawn returns its
+        handle only after it has seen the handler being cancelled, then the
+        test asserts the handler still closed the handle.
         """
         shortcuts = [
             {
@@ -481,14 +482,26 @@ class TestTerminalDisconnectDuringSpawnClosesPty:
         agent_id = agent["id"]
         session_id = _make_terminal_session(agent_id, 0)
         fake_pty = BlockingPtyHandle()
-        # The spawn blocks here until the test lets it finish, so the handler is
-        # certainly cancelled while the spawn is in flight, not after.
-        spawn_release = threading.Event()
         spawn_started = threading.Event()
+        cancel_seen = threading.Event()
+        handler_task: list[asyncio.Task] = []
+
+        async def tmux_available(*_args, **_kwargs) -> bool:
+            # Runs in the handler's own task, just before the spawn.
+            handler_task.append(asyncio.current_task())
+            return True
 
         def blocking_spawn(agent_name: str, cmd):
+            # Leaving the client context waits for the handler, so nothing
+            # outside this thread could release the spawn: it watches the
+            # handler itself. The time limit only guards against a hang.
             spawn_started.set()
-            spawn_release.wait(timeout=30)
+            deadline = time.monotonic() + 30
+            while time.monotonic() < deadline:
+                if handler_task[0].cancelling():
+                    cancel_seen.set()
+                    break
+                time.sleep(0.005)
             return fake_pty
 
         with patch(
@@ -496,7 +509,7 @@ class TestTerminalDisconnectDuringSpawnClosesPty:
             side_effect=blocking_spawn,
         ), patch(
             "tinyagentos.routes.shortcut_proxy._tmux_available",
-            new=AsyncMock(return_value=True),
+            new=tmux_available,
         ):
             test_client.cookies.set("taos_shortcut", session_id)
             try:
@@ -510,10 +523,9 @@ class TestTerminalDisconnectDuringSpawnClosesPty:
                 # Leaving the context disconnects the client while the spawn is
                 # still blocked, cancelling the handler mid-spawn.
             finally:
-                # Let the blocked spawn finish so it produces the handle the
-                # handler must still close.
-                spawn_release.set()
                 test_client.cookies.clear()
+
+        assert cancel_seen.is_set(), "the handler was not cancelled during the spawn"
 
         # The handler retrieves the late handle and closes it even though it was
         # cancelled during the spawn. Give the cleanup time, but the close is
