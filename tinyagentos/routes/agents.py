@@ -1109,6 +1109,7 @@ async def deploy_agent_endpoint(request: Request, body: DeployAgentRequest):
                                     message=f"Deploy failed for {body.name}: {err_msg}",
                                     level="error",
                                     source="agents.deploy",
+                                    user_id=getattr(request.state, "user_id", None),
                                 )
                             await save_config_locked(config, config.config_path)
                             return
@@ -1226,6 +1227,7 @@ async def deploy_agent_endpoint(request: Request, body: DeployAgentRequest):
                             message=f"Deploy failed for {body.name}: {err_msg}",
                             level="error",
                             source="agents.deploy",
+                            user_id=getattr(request.state, "user_id", None),
                         )
             except Exception as exc:  # noqa: BLE001
                 agent = find_agent(config, body.name)
@@ -1249,6 +1251,7 @@ async def deploy_agent_endpoint(request: Request, body: DeployAgentRequest):
                         message=f"Deploy failed for {body.name}: {err_msg}",
                         level="error",
                         source="agents.deploy",
+                        user_id=getattr(request.state, "user_id", None),
                     )
             finally:
                 await save_config_locked(config, config.config_path)

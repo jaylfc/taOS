@@ -963,6 +963,7 @@ async def patch_registry_entry(
                     message=f"Agent {canonical_id} renamed from {old_name!r} to {new_name!r}",
                     level="info",
                     source="agent_registry",
+                    user_id=record.get("user_id"),
                 )
             except Exception:
                 logger.warning("rename notification failed for %s", canonical_id, exc_info=True)

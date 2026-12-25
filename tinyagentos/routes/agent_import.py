@@ -1053,6 +1053,7 @@ async def _notify_failure(request: Request, slug: str, err_msg: str) -> None:
                 message=f"Import failed for {slug}: {err_msg}",
                 level="error",
                 source="agents.import",
+                user_id=getattr(request.state, "user_id", None),
             )
         except Exception:
             logger.exception("import failure notification failed for %s", slug)

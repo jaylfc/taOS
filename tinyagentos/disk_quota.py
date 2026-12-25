@@ -84,10 +84,12 @@ class DiskQuotaMonitor:
     WARN_THRESHOLD = 0.875
     HARD_THRESHOLD = 1.0
 
-    def __init__(self, config: "AppConfig", container_backend, notifications: "NotificationStore"):
+    def __init__(self, config: "AppConfig", container_backend, notifications: "NotificationStore", *, registry=None, auth=None):
         self._config = config
         self._backend = container_backend
         self._notifications = notifications
+        self._registry = registry
+        self._auth = auth
         self._last_state: dict[str, str] = {}
 
     async def scan_all(self) -> list[dict]:
@@ -136,11 +138,14 @@ class DiskQuotaMonitor:
             raise RuntimeError(f"incus resize failed: {out.strip()}")
 
         agent["disk_quota_gib"] = new_size_gib
+        from tinyagentos.notification_recipient import owner_for_agent
+
         await self._notifications.emit_event(
             "disk_quota",
             f"Agent {agent_name} quota updated",
             f"Disk quota set to {new_size_gib} GiB",
             level="info",
+            user_id=await owner_for_agent(agent_name, config=self._config, registry=self._registry, auth=self._auth),
         )
         return {"ok": True, "agent_name": agent_name, "new_quota_gib": new_size_gib,
                 "message": f"quota set to {new_size_gib} GiB"}
@@ -315,7 +320,12 @@ class DiskQuotaMonitor:
             level = "info"
 
         try:
-            await self._notifications.emit_event("disk_quota", title, msg, level=level)
+            from tinyagentos.notification_recipient import owner_for_agent
+
+            await self._notifications.emit_event(
+                "disk_quota", title, msg, level=level,
+                user_id=await owner_for_agent(agent_name, config=self._config, registry=self._registry, auth=self._auth),
+            )
         except Exception:
             logger.warning("disk_quota: notification emit failed for %s", agent_name, exc_info=True)
 

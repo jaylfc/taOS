@@ -135,6 +135,8 @@ async def handle_call(
     *,
     primary_worker: str = "unknown",
     grace_secs: float = HEARTBEAT_GRACE_SECS,
+    registry=None,
+    auth=None,
 ) -> Any:
     """Dispatch an inference call for agent_name with full failure handling.
 
@@ -192,7 +194,8 @@ async def handle_call(
                 agent_name, exc,
             )
             await _pause_and_notify(
-                agent_name, primary_worker, config, notif_store
+                agent_name, primary_worker, config, notif_store,
+                registry=registry, auth=auth,
             )
             raise WorkerUnavailableError(
                 f"escalate-immediately: primary call failed for '{agent_name}'"
@@ -210,7 +213,8 @@ async def handle_call(
                 primary_worker, agent_name, exc,
             )
             await _pause_and_notify(
-                agent_name, primary_worker, config, notif_store
+                agent_name, primary_worker, config, notif_store,
+                registry=registry, auth=auth,
             )
             raise
 
@@ -246,7 +250,7 @@ async def handle_call(
             continue
 
     # Every option exhausted
-    await _pause_and_notify(agent_name, primary_worker, config, notif_store)
+    await _pause_and_notify(agent_name, primary_worker, config, notif_store, registry=registry, auth=auth)
     raise WorkerUnavailableError(
         f"all workers and fallbacks exhausted for agent '{agent_name}'; agent paused"
     )
@@ -257,6 +261,8 @@ async def _pause_and_notify(
     failing_worker: str,
     config,
     notif_store,
+    registry=None,
+    auth=None,
 ) -> None:
     """Mark the agent as paused and emit a notification."""
     agent = _find_agent(config, agent_name)
@@ -267,6 +273,11 @@ async def _pause_and_notify(
 
     if notif_store is not None:
         try:
+            from tinyagentos.notification_recipient import owner_for_agent
+
+            owner_id = await owner_for_agent(
+                agent_name, config=config, registry=registry, auth=auth
+            )
             await notif_store.add(
                 title=f"Agent '{agent_name}' paused",
                 message=(
@@ -277,6 +288,7 @@ async def _pause_and_notify(
                 ),
                 level="error",
                 source="agent.paused",
+                user_id=owner_id,
             )
         except Exception as exc:
             logger.warning(
