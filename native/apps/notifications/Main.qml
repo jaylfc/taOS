@@ -21,6 +21,7 @@ TaosWindow {
     objectName: "notificationsWindow"
 
     readonly property bool signedIn: Taos.session.state === Session.SignedIn
+    property bool closingForClear: false
     property alias feed: feed
     property string toastText: ""
     property bool toastIsError: false
@@ -32,6 +33,42 @@ TaosWindow {
         running: win.signedIn
         onActionFailed: (text) => win.showToast(text, true)
         onOpenAppRequested: (appId, props) => win.showToast(qsTr("Opening %1").arg(appId.replace("my.taos.", "")), false)
+    }
+
+    Timer {
+        id: closeForClearTimer
+        interval: 3000
+        repeat: false
+        running: false
+        onTriggered: finishClose()
+    }
+    Connections {
+        target: feed
+        function onClearFinished() {
+            if (closingForClear) {
+                finishClose()
+            }
+        }
+    }
+
+    // The window is already hidden here, and closing a hidden window does not end the program.
+    function finishClose() {
+        closingForClear = false
+        closeForClearTimer.stop()
+        win.close()
+        Qt.quit()
+    }
+
+    onClosing: (close) => {
+        if (closingForClear) {
+            close.accepted = false
+        } else if (feed.clearPending > 0) {
+            close.accepted = false
+            closingForClear = true
+            visible = false
+            closeForClearTimer.restart()
+            feed.flushClear()
+        }
     }
 
     function showToast(text, isError) {

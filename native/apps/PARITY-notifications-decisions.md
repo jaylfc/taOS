@@ -19,7 +19,7 @@ controller would not also hold, apart from unsent text and a short optimistic ov
 | Read, read-all | done | `notifications.mark_read`, `notifications.mark_all_read` |
 | Archive with `kept: pending-request` | done | foundation `notifications.archive` -> outcome; a kept row stays, marked read |
 | Dismiss: pinned only marked read, others archived and hidden at once | done | optimistic overlay, dropped when the POST fails |
-| Clear all keeps pending consent rows | done | `notifications.clear` |
+| Clear all keeps pending consent rows | done | Everything that waits for an answer is kept (access requests, sign-ins, pairing, decisions). A clear can be undone for 6 seconds and is sent after that. It archives the shown rows one by one using `notifications.archive`. |
 | Merge on refetch ("OR the local read flag") | done, differently | web workaround not copied: the server answer is applied; the overlay lives only until the refetch that follows the POST |
 | `notif-N` local-origin rows | not applicable | no local-origin rows; native-raised notices should be `POST /api/notifications` rows |
 | Source/target routing table | done | `routeFor`, from `server-notifications.ts` code (explicit source lists), `my.taos.<id>`; unknown = mark read only |
