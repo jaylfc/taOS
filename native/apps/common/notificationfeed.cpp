@@ -9,6 +9,7 @@
 #include <QTimer>
 #include <QtQml/qqml.h>
 #include <algorithm>
+#include <utility>
 
 #include "taosqt/api.h"
 #include "taosqt/jsonmodel.h"
@@ -29,6 +30,12 @@ OpenTarget make(const QString &webId, const QVariantMap &props = {}) { return {a
 bool isPinnedSource(const QString &source)
 {
     return source == u"auth_requests"_s || source == u"agent_scope_requests"_s;
+}
+
+bool waitsForAnswer(const QString &source)
+{
+    return source == u"auth_requests"_s || source == u"agent_scope_requests"_s
+        || source == u"decisions"_s || source == u"pair_requests"_s || source == u"auth_broker"_s;
 }
 
 OpenTarget routeFor(const QString &source, const QJsonObject &data)
@@ -155,8 +162,14 @@ bool NotificationProxy::filterAcceptsRow(int row, const QModelIndex &) const
         if (lvl != m_level)
             return false;
     }
-    if (!m_source.isEmpty() && sourceModel()->data(si, roleOf("source")).toString() != m_source)
-        return false;
+    if (!m_source.isEmpty()) {
+        const QString s = sourceModel()->data(si, roleOf("source")).toString();
+        bool ok = false;
+        for (const QString &w : m_source.split(u','))
+            if (s == w.trimmed()) { ok = true; break; }
+        if (!ok)
+            return false;
+    }
     if (m_unreadOnly && isRead(si))
         return false;
     return true;
@@ -281,7 +294,9 @@ void NotificationProxy::rebuild()
 
 NotificationFeed::NotificationFeed(QObject *parent) : QObject(parent), m_proxy(new NotificationProxy(this))
 {
+    connect(m_proxy, &NotificationProxy::countsChanged, this, &NotificationFeed::clearableCountChanged);
     connect(m_proxy, &NotificationProxy::countsChanged, this, &NotificationFeed::countsChanged);
+    connect(this, &NotificationFeed::filtersChanged, this, &NotificationFeed::clearableCountChanged);
 }
 
 NotificationFeed::NotificationFeed(Taos::Client *client, QObject *parent) : NotificationFeed(parent)
@@ -321,6 +336,8 @@ void NotificationFeed::setRunning(bool on)
             m_query->start();
     } else if (m_query) {
         m_query->stop();
+        if (!m_clearPendingIds.isEmpty())
+            undoClear();
     }
     Q_EMIT runningChanged();
     Q_EMIT stateChanged();
@@ -454,32 +471,111 @@ void NotificationFeed::markAllRead()
     });
 }
 
+QList<qint64> NotificationFeed::clearableIds() const
+{
+    QList<qint64> ids;
+    for (int r = 0; r < m_proxy->rowCount(); ++r) {
+        const QModelIndex si = m_proxy->index(r, 0);
+        if (si.data(m_proxy->roleOf("pinned")).toBool())
+            continue;
+        if (waitsForAnswer(si.data(m_proxy->roleOf("source")).toString()))
+            continue;
+        ids << si.data(m_proxy->roleOf("id")).toLongLong();
+    }
+    return ids;
+}
+
+int NotificationFeed::clearableCount() const { return clearableIds().size(); }
+
+void NotificationFeed::setClearDelayMs(int m)
+{
+    if (m_clearDelayMs == m)
+        return;
+    m_clearDelayMs = m;
+    Q_EMIT clearDelayMsChanged();
+}
+
+void NotificationFeed::startClearTimer()
+{
+    if (!m_clearTimer) {
+        m_clearTimer = new QTimer(this);
+        m_clearTimer->setSingleShot(true);
+        connect(m_clearTimer, &QTimer::timeout, this, &NotificationFeed::flushClear);
+    }
+    m_clearTimer->start(m_clearDelayMs);
+}
+
 void NotificationFeed::clearAll()
 {
     Taos::Client *c = client();
     if (!c || !m_query)
         return;
-    QList<qint64> ids;
-    auto *m = m_query->model();
-    for (int r = 0; r < m->rowCount(); ++r) {
-        const QJsonObject o = m->row(r);
-        if (o.value(u"pinned"_s).toBool() || isPinnedSource(o.value(u"source"_s).toString()))
-            continue; // pending consent rows stay
-        const qint64 id = qint64(o.value(u"id"_s).toDouble());
-        ids << id;
+    const QList<qint64> ids = clearableIds();
+    for (qint64 id : ids)
         m_proxy->overlayHide(id, false);
+    if (ids.isEmpty()) {
+        if (m_clearPendingIds.isEmpty())
+            Q_EMIT clearFinished();
+        Q_EMIT clearableCountChanged();
+        return;
     }
-    Taos::Notifications(c).clear()->then(this, [this, ids](const Taos::Result &res) {
-        if (!res.ok()) {
-            for (qint64 id : ids)
+    m_clearPendingIds += ids;
+    Q_EMIT clearPendingChanged();
+    Q_EMIT clearableCountChanged();
+    startClearTimer();
+}
+
+void NotificationFeed::undoClear()
+{
+    for (qint64 id : std::as_const(m_clearPendingIds))
+        m_proxy->dropOverlay(id);
+    m_clearPendingIds.clear();
+    Q_EMIT clearPendingChanged();
+    Q_EMIT clearableCountChanged();
+    if (m_clearTimer)
+        m_clearTimer->stop();
+}
+
+void NotificationFeed::flushClear()
+{
+    if (m_clearTimer)
+        m_clearTimer->stop();
+    QList<qint64> ids = std::exchange(m_clearPendingIds, {});
+    Q_EMIT clearPendingChanged();
+    if (ids.isEmpty()) {
+        Q_EMIT clearFinished();
+        return;
+    }
+    Taos::Client *c = client();
+    if (!c) {
+        Q_EMIT clearFinished();
+        return;
+    }
+    m_flushRemaining += ids.size();
+    for (qint64 id : ids)
+        Taos::Notifications(c).archive(id)->then(this, [this, id](const Taos::Result &res) {
+            if (!res.ok()) {
+                if (m_clearFailText.isEmpty())
+                    m_clearFailText = res.error.userMessage();
                 m_proxy->dropOverlay(id);
-            Q_EMIT actionFailed(u"Could not clear notifications. "_s + res.error.userMessage());
-            return;
-        }
-        for (qint64 id : ids)
-            m_proxy->settle(id);
-        refresh();
-    });
+            } else {
+                const QString outcome = res.value.toObject().value(u"outcome"_s).toString();
+                if (outcome == u"kept_pending_request"_s) {
+                    m_proxy->dropOverlay(id);
+                    m_proxy->overlayRead(id, true);
+                } else {
+                    m_proxy->settle(id);
+                }
+            }
+            if (--m_flushRemaining == 0) {
+                refresh();
+                if (!m_clearFailText.isEmpty()) {
+                    Q_EMIT actionFailed(u"Could not clear notifications. "_s + m_clearFailText);
+                    m_clearFailText.clear();
+                }
+                Q_EMIT clearFinished();
+            }
+        });
 }
 
 void NotificationFeed::requestOpen(const QString &appId, const QVariantMap &props)

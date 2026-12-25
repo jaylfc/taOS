@@ -52,6 +52,13 @@ int rows(QObject *feed)
     return m ? m->rowCount() : -1;
 }
 
+QVariantMap rowWithId(QObject *feed, int id)
+{
+    QVariantMap out;
+    QMetaObject::invokeMethod(feed, "rowById", Q_RETURN_ARG(QVariantMap, out), Q_ARG(qint64, id));
+    return out;
+}
+
 QString accName(QQuickItem *i)
 {
     return QQmlProperty(i, u"Accessible.name"_s, qmlContext(i)).read().toString();
@@ -717,6 +724,143 @@ private Q_SLOTS:
         QVERIFY2(badPhone.isEmpty(), qPrintable(badPhone.join(u"\n"_s)));
     }
 
+    void after_the_time_they_are_gone_on_the_controller()
+    {
+        openLoaded();
+        m_feed->setProperty("clearDelayMs", 200);
+        QSignalSpy finished(m_feed, SIGNAL(clearFinished()));
+        QMetaObject::invokeMethod(m_feed, "clearAll");
+        QVERIFY(waitFor([&] { return m_feed->property("clearPending").toInt() == 3; }));
+        QVERIFY(waitFor([&] { return rows(m_feed) == 3; }));
+        QTest::qWait(300);                    // past the delay
+        QVERIFY(waitFor([&] { return finished.size() == 1; }));   // all archives answered
+        QMetaObject::invokeMethod(m_feed, "refresh");
+        QVERIFY(waitFor([&] { return rowWithId(m_feed, 4).isEmpty(); }));
+        QVERIFY(waitFor([&] { return rowWithId(m_feed, 5).isEmpty(); }));
+        QVERIFY(waitFor([&] { return rowWithId(m_feed, 6).isEmpty(); }));
+        QCOMPARE(rows(m_feed), 3);   // 4, 5, 6 are gone from the controller's list
+    }
+
+    void flush_sends_at_once_and_says_when_it_is_done()
+    {
+        openLoaded();
+        m_feed->setProperty("clearDelayMs", 60000);
+        QMetaObject::invokeMethod(m_feed, "clearAll");
+        QVERIFY(waitFor([&] { return m_feed->property("clearPending").toInt() == 3; }));
+        QSignalSpy finished(m_feed, SIGNAL(clearFinished()));
+        QMetaObject::invokeMethod(m_feed, "flushClear");
+        QVERIFY(waitFor([&] { return finished.size() == 1; }));
+        QMetaObject::invokeMethod(m_feed, "refresh");
+        QVERIFY(waitFor([&] { return rowWithId(m_feed, 4).isEmpty(); }));
+        QVERIFY(waitFor([&] { return rowWithId(m_feed, 5).isEmpty(); }));
+        QVERIFY(waitFor([&] { return rowWithId(m_feed, 6).isEmpty(); }));
+        QCOMPARE(rows(m_feed), 3);
+        QSignalSpy again(m_feed, SIGNAL(clearFinished()));
+        QMetaObject::invokeMethod(m_feed, "flushClear");
+        QCOMPARE(again.size(), 1);   // nothing pending: emitted at once
+    }
+
+    void closing_the_window_sends_it()
+    {
+        openLoaded();
+        m_feed->setProperty("clearDelayMs", 60000);
+        QMetaObject::invokeMethod(m_feed, "clearAll");
+        QVERIFY(waitFor([&] { return m_feed->property("clearPending").toInt() == 3; }));
+        QSignalSpy finished(m_feed, SIGNAL(clearFinished()));
+        m_win->close();
+        QVERIFY(!m_win->isVisible());
+        QCOMPARE(m_feed->property("clearPending").toInt(), 0);
+        QVERIFY(waitFor([&] { return finished.size() == 1; }));
+        QMetaObject::invokeMethod(m_feed, "refresh");
+        QVERIFY(waitFor([&] { return rowWithId(m_feed, 4).isEmpty(); }));
+        QCOMPARE(rows(m_feed), 3);   // sent on the controller, not lost
+    }
+
+    void a_refresh_inside_the_time_does_not_bring_them_back()
+    {
+        openLoaded();
+        m_feed->setProperty("clearDelayMs", 60000);
+        QMetaObject::invokeMethod(m_feed, "clearAll");
+        QVERIFY(waitFor([&] { return m_feed->property("clearPending").toInt() == 3; }));
+        QVERIFY(waitFor([&] { return rows(m_feed) == 3; }));
+        QMetaObject::invokeMethod(m_feed, "refresh");
+        QVERIFY(waitFor([&] { return rows(m_feed) == 3; }));   // the unsettled hide survives the refetch
+        QVERIFY(m_fake->callsTo(u"/api/notifications/4/archive"_s).isEmpty());
+        QMetaObject::invokeMethod(m_feed, "flushClear");
+        QVERIFY(waitFor([&] { return m_feed->property("clearPending").toInt() == 0; }));
+    }
+
+    void clearing_keeps_what_waits()
+    {
+        openLoaded();
+        m_feed->setProperty("clearDelayMs", 60000);
+        m_fake->config({{u"add_notification"_s, QJsonObject{{u"title"_s, u"Pair it"_s}, {u"source"_s, u"pair_requests"_s}}}});
+        QVERIFY(waitFor([&] { return rows(m_feed) == 7; }));
+        m_fake->config({{u"add_notification"_s, QJsonObject{{u"title"_s, u"Decide"_s}, {u"source"_s, u"decisions"_s}}}});
+        QVERIFY(waitFor([&] { return rows(m_feed) == 8; }));
+        QMetaObject::invokeMethod(m_feed, "clearAll");
+        QVERIFY(waitFor([&] { return m_feed->property("clearPending").toInt() == 3; }));
+        QVERIFY(waitFor([&] { return rows(m_feed) == 5; }));
+    }
+
+    void clearing_with_a_filter_leaves_the_others()
+    {
+        openLoaded();
+        m_feed->setProperty("clearDelayMs", 60000);
+        m_feed->setProperty("sourceFilter", u"app.installed"_s);
+        QTRY_COMPARE(rows(m_feed), 1);
+        QMetaObject::invokeMethod(m_feed, "clearAll");
+        QVERIFY(waitFor([&] { return m_feed->property("clearPending").toInt() == 1; }));
+        QVERIFY(waitFor([&] { return rows(m_feed) == 0; }));
+        QMetaObject::invokeMethod(m_feed, "undoClear");
+        QVERIFY(waitFor([&] { return rows(m_feed) == 1; }));
+        m_feed->setProperty("sourceFilter", u""_s);
+        QTRY_COMPARE(rows(m_feed), 6);
+    }
+
+    void two_clears_one_after_the_other()
+    {
+        openLoaded();
+        m_feed->setProperty("clearDelayMs", 60000);
+        QMetaObject::invokeMethod(m_feed, "clearAll");
+        QVERIFY(waitFor([&] { return m_feed->property("clearPending").toInt() == 3; }));
+        QVERIFY(waitFor([&] { return rows(m_feed) == 3; }));
+        m_fake->config({{u"add_notification"_s, QJsonObject{{u"title"_s, u"Later one"_s}, {u"source"_s, u"misc.thing"_s}}}});
+        QVERIFY(waitFor([&] { return rows(m_feed) == 4; }));   // the new row shows
+        QMetaObject::invokeMethod(m_feed, "clearAll");
+        QVERIFY(waitFor([&] { return m_feed->property("clearPending").toInt() == 4; }));  // the second clear adds its row and restarts the time
+        QSignalSpy finished(m_feed, SIGNAL(clearFinished()));
+        QMetaObject::invokeMethod(m_feed, "flushClear");
+        QVERIFY(waitFor([&] { return finished.size() == 1; }));
+        QMetaObject::invokeMethod(m_feed, "refresh");
+        QVERIFY(waitFor([&] { return rowWithId(m_feed, 4).isEmpty(); }));
+        QVERIFY(waitFor([&] { return rowWithId(m_feed, 6).isEmpty(); }));
+        QVERIFY(waitFor([&] { return rowWithId(m_feed, 7).isEmpty(); }));
+        QCOMPARE(rows(m_feed), 3);   // both clears archived, nothing twice
+    }
+
+    void a_failed_archive_comes_back_with_one_message()
+    {
+        openLoaded();
+        m_feed->setProperty("clearDelayMs", 100);
+        QMetaObject::invokeMethod(m_feed, "clearAll");
+        QVERIFY(waitFor([&] { return m_feed->property("clearPending").toInt() == 3; }));
+        m_fake->config({{u"fail"_s, QJsonObject{{u"path"_s, u"/api/notifications/5/archive"_s}, {u"status"_s, 500},
+                                                 {u"message"_s, u"locked"_s}, {u"times"_s, 1}}}});
+        QSignalSpy failed(m_feed, SIGNAL(actionFailed(QString)));
+        QSignalSpy finished(m_feed, SIGNAL(clearFinished()));
+        QMetaObject::invokeMethod(m_feed, "flushClear");
+        QVERIFY(waitFor([&] { return finished.size() == 1; }));
+        QCOMPARE(failed.size(), 1);
+        QVERIFY(failed.first().first().toString().startsWith(u"Could not clear notifications"_s));
+        QVERIFY(waitFor([&] { return rows(m_feed) == 4; }));   // 5 comes back
+        QMetaObject::invokeMethod(m_feed, "refresh");
+        QVERIFY(waitFor([&] { return rowWithId(m_feed, 4).isEmpty(); }));
+        QVERIFY(waitFor([&] { return rowWithId(m_feed, 6).isEmpty(); }));
+        QVERIFY(!rowWithId(m_feed, 5).isEmpty());
+        QCOMPARE(rows(m_feed), 4);
+    }
+
     void no_qml_warnings_on_the_page()
     {
         g_warnings.clear();
@@ -730,6 +874,109 @@ private Q_SLOTS:
                 bad << w;
         }
         QVERIFY2(bad.isEmpty(), qPrintable(bad.join(u"\n"_s)));
+    }
+
+    void clearable_count_follows_rows_and_filters()
+    {
+        openLoaded();
+        const auto count = [this] { return m_feed->property("clearableCount").toInt(); };
+        QCOMPARE(count(), 3);
+        QSignalSpy changed(m_feed, SIGNAL(clearableCountChanged()));
+        m_fake->config({{u"add_notification"_s, QJsonObject{{u"title"_s, u"Later one"_s}, {u"source"_s, u"misc.thing"_s}}}});
+        QVERIFY(waitFor([&] { return rows(m_feed) == 7; }));
+        QVERIFY(changed.size() > 0);
+        QCOMPARE(count(), 4);
+        m_fake->config({{u"add_notification"_s, QJsonObject{{u"title"_s, u"Pair it"_s}, {u"source"_s, u"pair_requests"_s}}}});
+        QVERIFY(waitFor([&] { return rows(m_feed) == 8; }));
+        QCOMPARE(count(), 4);   // it waits for an answer, so a clear leaves it
+        changed.clear();
+        m_feed->setProperty("sourceFilter", u"app.installed"_s);
+        QTRY_COMPARE(rows(m_feed), 1);
+        QVERIFY(changed.size() > 0);
+        QCOMPARE(count(), 1);
+        changed.clear();
+        m_feed->setProperty("sourceFilter", u""_s);
+        QTRY_COMPARE(rows(m_feed), 8);
+        QVERIFY(changed.size() > 0);
+        QCOMPARE(count(), 4);
+    }
+
+    void a_row_the_server_kept_comes_back()
+    {
+        openLoaded();
+        m_feed->setProperty("clearDelayMs", 60000);
+        m_fake->config({{u"add_notification"_s, QJsonObject{{u"title"_s, u"Kept one"_s}, {u"source"_s, u"misc.thing"_s}}}});
+        QVERIFY(waitFor([&] { return rows(m_feed) == 7; }));
+        const int kept = 7;   // the stand-in has rows 1 to 6
+        QCOMPARE(rowWithId(m_feed, kept).value(u"title"_s).toString(), u"Kept one"_s);
+        // It starts to wait for an answer without the page knowing: the server then keeps it.
+        m_fake->config({{u"mutate_notification"_s, QJsonObject{{u"id"_s, kept}, {u"pinned"_s, true}}}});
+        QMetaObject::invokeMethod(m_feed, "clearAll");
+        QCOMPARE(m_feed->property("clearPending").toInt(), 4);
+        QVERIFY(waitFor([&] { return rows(m_feed) == 3; }));
+        QSignalSpy finished(m_feed, SIGNAL(clearFinished()));
+        QMetaObject::invokeMethod(m_feed, "flushClear");
+        QVERIFY(waitFor([&] { return finished.size() == 1; }));
+        QVERIFY(waitFor([&] { return rows(m_feed) == 4; }));
+        QVERIFY(waitFor([&] { return rowWithId(m_feed, 4).isEmpty(); }));   // the list was read again without being asked
+        QCOMPARE(rows(m_feed), 4);
+        QCOMPARE(rowWithId(m_feed, kept).value(u"read"_s).toBool(), true);
+    }
+
+    void undo_brings_all_back_and_nothing_was_sent()
+    {
+        openLoaded();
+        m_feed->setProperty("clearDelayMs", 1000);
+        QMetaObject::invokeMethod(m_feed, "clearAll");
+        QVERIFY(waitFor([&] { return m_feed->property("clearPending").toInt() == 3; }));
+        QVERIFY(waitFor([&] { return rows(m_feed) == 3; }));
+        QMetaObject::invokeMethod(m_feed, "undoClear");
+        QVERIFY(waitFor([&] { return rows(m_feed) == 6; }));
+        QMetaObject::invokeMethod(m_feed, "refresh");
+        QVERIFY(waitFor([&] { return rows(m_feed) == 6; }));   // the stand-in still has every row
+        QVERIFY(!rowWithId(m_feed, 4).isEmpty());
+        QVERIFY(!rowWithId(m_feed, 5).isEmpty());
+        QVERIFY(!rowWithId(m_feed, 6).isEmpty());
+        QCOMPARE(m_fake->callsTo(u"/api/notifications/4/archive"_s).size(), 0);
+        QCOMPARE(m_fake->callsTo(u"/api/notifications/5/archive"_s).size(), 0);
+        QCOMPARE(m_fake->callsTo(u"/api/notifications/6/archive"_s).size(), 0);
+    }
+
+    void the_program_ends_after_closing_with_a_clear_pending()
+    {
+        openLoaded();
+        m_feed->setProperty("clearDelayMs", 60000);
+        QMetaObject::invokeMethod(m_feed, "clearAll");
+        QCOMPARE(m_feed->property("clearPending").toInt(), 3);
+        QSignalSpy quit(qmlEngine(m_win), SIGNAL(quit()));
+        int sentAtQuit = -1;
+        QObject scope;
+        connect(qmlEngine(m_win), &QQmlEngine::quit, &scope, [&] {
+            sentAtQuit = 0;
+            for (int id : {4, 5, 6})
+                sentAtQuit += m_fake->callsTo(u"/api/notifications/%1/archive"_s.arg(id)).size();
+        });
+        m_win->close();
+        QVERIFY(!m_win->isVisible());
+        QCOMPARE(quit.size(), 0);
+        m_win->close();   // a second close must not end it before the answers are in
+        QCOMPARE(quit.size(), 0);
+        QVERIFY(waitFor([&] { return quit.size() == 1; }, 2500));   // before the 3 second limit
+        QCOMPARE(sentAtQuit, 3);
+    }
+
+    // Stays last: every test after it would start signed out.
+    void signing_out_drops_it()
+    {
+        openLoaded();
+        m_feed->setProperty("clearDelayMs", 60000);
+        QMetaObject::invokeMethod(m_feed, "clearAll");
+        QVERIFY(waitFor([&] { return m_feed->property("clearPending").toInt() == 3; }));
+        m_host->session().signOut();
+        QVERIFY(waitFor([&] { return m_feed->property("running").toBool() == false; }));
+        QVERIFY(waitFor([&] { return m_feed->property("clearPending").toInt() == 0; }));
+        QVERIFY(waitFor([&] { return rows(m_feed) == 6; }));
+        QVERIFY(m_fake->callsTo(u"/api/notifications/4/archive"_s).isEmpty());
     }
 };
 

@@ -174,7 +174,7 @@ private Q_SLOTS:
                  qPrintable(u"click at %1,%2 in %3x%4; button enabled=%5 visible=%6 size=%7x%8"_s.arg(at.x()).arg(at.y()).arg(m_win->width()).arg(m_win->height())
                             .arg(b->isEnabled()).arg(b->isVisible()).arg(b->width()).arg(b->height())));
         QMetaObject::invokeMethod(feed, "clearAll");
-        QVERIFY(waitFor([&] { return rows(feed) == 2; }));       // only the two pending consent rows stay
+        QVERIFY(waitFor([&] { return rows(feed) == 3; }));  // the two consent rows and the sign-in row stay
     }
 
     void notifications_filters_by_level_source_and_unread()
@@ -380,8 +380,9 @@ private Q_SLOTS:
         QCOMPARE(feed->property("totalCount").toInt(), 6);          // the filters hide, they do not delete
         feed->setProperty("unreadOnly", false);
         feed->setProperty("levelFilter", u""_s);
+        QVERIFY(waitFor([&] { return rows(feed) == 6; }));
         QMetaObject::invokeMethod(feed, "clearAll");
-        QVERIFY(waitFor([&] { return feed->property("totalCount").toInt() == 2; }));  // the two pending consent rows stay
+        QVERIFY(waitFor([&] { return feed->property("totalCount").toInt() == 3; }));  // the two consent rows and the sign-in row stay
     }
 
     // The click must START Decisions, not only say so: a stand-in on PATH records what it was run with.
