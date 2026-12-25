@@ -7,9 +7,11 @@ the UI can read them without a live query.
 from __future__ import annotations
 
 import asyncio
+import json
 import logging
 import re
 import time
+from types import SimpleNamespace
 from typing import TYPE_CHECKING
 
 from tinyagentos.size_units import BYTES_PER_GIB, parse_size_bytes
@@ -353,6 +355,7 @@ def _default_data_dir():
 
 
 async def _cli_scan() -> None:
+    from tinyagentos.agent_registry_store import AgentRegistryStore
     from tinyagentos.config import load_config, save_config
     from tinyagentos.notifications import NotificationStore
 
@@ -369,8 +372,20 @@ async def _cli_scan() -> None:
         from tinyagentos.containers.lxc import LXCBackend
         backend = LXCBackend()
 
-    monitor = DiskQuotaMonitor(config, backend, notif_store)
-    results = await monitor.scan_all()
+    # Read the accounts from their file: an AuthManager would also tidy the
+    # sessions of the running controller.
+    accounts = data_dir / ".auth_user.json"
+    users = json.loads(accounts.read_text()).get("users", []) if accounts.exists() else []
+    registry = AgentRegistryStore(data_dir / "agent_registry.db")
+    await registry.init()
+    try:
+        monitor = DiskQuotaMonitor(
+            config, backend, notif_store,
+            registry=registry, auth=SimpleNamespace(list_users=lambda: users),
+        )
+        results = await monitor.scan_all()
+    finally:
+        await registry.close()
 
     save_config(config, data_dir / "config.yaml")
 

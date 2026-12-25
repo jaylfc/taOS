@@ -652,7 +652,7 @@ def create_app(data_dir: Path | None = None, catalog_dir: Path | None = None) ->
     knowledge_ingest = IngestPipeline(
         store=knowledge_store,
         http_client=http_client,
-        notifications=notif_store, registry=agent_registry_store, auth=auth_manager,
+        notifications=notif_store, config=config, registry=agent_registry_store, auth=auth_manager,
         category_engine=knowledge_category_engine,
         qmd_base_url=config.qmd.get("url", "http://localhost:7832"),
         llm_base_url=config.backends[0].get("url", "") if config.backends else "",

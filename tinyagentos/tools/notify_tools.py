@@ -58,13 +58,13 @@ async def execute_notify_user(args: dict, request: Request) -> dict:
     # A notice an agent raises is about that agent, so it belongs to the agent's
     # owner, not to every account. The middleware already stamps the owner on
     # request.state for agent-token / registry-JWT calls; fall back to the
-    # registry owner of the calling agent's name when it is missing.
+    # registry owner of the agent named by the credential, never by an argument.
     user_id = getattr(request.state, "user_id", None)
     if not user_id:
         from tinyagentos.notification_recipient import owner_for_agent
 
         user_id = await owner_for_agent(
-            getattr(request.state, "agent_name", None) or args.get("agent_name"),
+            getattr(request.state, "agent_name", None),
             config=getattr(request.app.state, "config", None),
             registry=getattr(request.app.state, "agent_registry", None),
             auth=getattr(request.app.state, "auth", None),
