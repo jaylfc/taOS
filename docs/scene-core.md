@@ -2,7 +2,7 @@
 
 `shared/scene/` turns one activity feed into a list of pieces. A later package draws those pieces. This one does not draw, does not open a socket, and does not invent events.
 
-The same files run in Node and in Qt's QJSEngine. Qt loads `core/scene.mjs` as a module, as it is. A picture with 20 agents and 10 comets took 1.1 ms. The host notes are in `shared/scene/README.md`.
+The same files run in Node and in Qt's QJSEngine. Qt loads `core/scene.mjs` as a module, as it is. A picture with 20 agents takes about 3.5 ms in Qt with two comets and about 8 ms with ten. The host notes are in `shared/scene/README.md`.
 
 ## Call
 

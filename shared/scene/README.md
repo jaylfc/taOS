@@ -6,7 +6,7 @@ Pure picture math for the screensaver. The web app and Qt's QJSEngine load the s
 
 ## Native host
 
-Qt loads `core/scene.mjs` as a module, as it is. A picture with 20 agents and 10 comets took 1.1 ms. Stay on the 7th edition of JavaScript: no optional call, no nullish operator, and no later syntax. Time and the seed come in as arguments.
+Qt loads `core/scene.mjs` as a module, as it is. A picture with 20 agents takes about 3.5 ms in Qt with two comets and about 8 ms with ten. Stay on the 7th edition of JavaScript: no optional call, no nullish operator, and no later syntax. Time and the seed come in as arguments.
 
 ## Shaders
 

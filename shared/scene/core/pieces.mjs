@@ -123,6 +123,7 @@ function addComets(pieces, feed, time, placed, options) {
   var trailTime;
   var trailU;
   var trailPlaced;
+  var trailPlaces = [];
   var trailFrom;
   var trailTo;
   var trailVia;
@@ -160,7 +161,8 @@ function addComets(pieces, feed, time, placed, options) {
       trailTime = time - k * TRAIL_STEP;
       if (trailTime < start) continue;
       trailU = (trailTime - start) / COMET_SECONDS;
-      trailPlaced = placeNodes(feed, trailTime, options).placed;
+      if (!trailPlaces[k]) trailPlaces[k] = placeNodes(feed, trailTime, options).placed;
+      trailPlaced = trailPlaces[k];
       trailFrom = trailPlaced[fromId];
       trailTo = trailPlaced[toId];
       if (!trailFrom || !trailTo) continue;

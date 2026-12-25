@@ -89,7 +89,8 @@ function legSides(a, b, placed) {
   return sides;
 }
 
-function obstacleList(a, b, placed, sides) {
+// The balls and hubs that can bend the way from a to b at part u of it.
+function obstacleList(u, a, b, placed, sides) {
   var out = [];
   var dx = b.x - a.x;
   var dy = b.y - a.y;
@@ -100,16 +101,22 @@ function obstacleList(a, b, placed, sides) {
   var rec;
   var sign;
   var lat;
+  var need;
+  var along;
+  var s = u * len;
   for (id in placed) {
-    if (!placed.hasOwnProperty(id)) continue;
     if (id === a.id || id === b.id) continue;
+    if (!placed.hasOwnProperty(id)) continue;
     rec = placed[id];
+    lat = (rec.x - a.x) * nx + (rec.y - a.y) * ny;
+    need = rec.size + CLEAR;
+    // Too far along the way to bend it here: bowHeight gives 0 for these.
+    along = s - ((rec.x - a.x) * ny - (rec.y - a.y) * nx);
+    if (along < 0) along = -along;
+    if (along >= 2 * need + (lat < 0 ? -lat : lat)) continue;
     if (sides && (sides[id] === 1 || sides[id] === -1)) sign = sides[id];
-    else {
-      lat = (rec.x - a.x) * nx + (rec.y - a.y) * ny;
-      sign = lat >= 0 ? -1 : 1;
-    }
-    out.push({ x: rec.x, y: rec.y, need: rec.size + CLEAR, sign: sign });
+    else sign = lat >= 0 ? -1 : 1;
+    out.push({ x: rec.x, y: rec.y, need: need, sign: sign });
   }
   return out;
 }
@@ -203,11 +210,11 @@ function cometPoint(u, fromRec, viaRec, toRec, placed, plan) {
   if (viaRec) {
     if (u === 0.5) return { x: viaRec.x, y: viaRec.y };
     if (u < 0.5) {
-      return bow(u / 0.5, fromRec, viaRec, obstacleList(fromRec, viaRec, placed, sidesOut));
+      return bow(u / 0.5, fromRec, viaRec, obstacleList(u / 0.5, fromRec, viaRec, placed, sidesOut));
     }
-    return bow((u - 0.5) / 0.5, viaRec, toRec, obstacleList(viaRec, toRec, placed, sidesBack));
+    return bow((u - 0.5) / 0.5, viaRec, toRec, obstacleList((u - 0.5) / 0.5, viaRec, toRec, placed, sidesBack));
   }
-  return bow(u, fromRec, toRec, obstacleList(fromRec, toRec, placed, sidesOut));
+  return bow(u, fromRec, toRec, obstacleList(u, fromRec, toRec, placed, sidesOut));
 }
 
 export { route, pointAlong, cometPoint, obstaclesExcept, legSides };

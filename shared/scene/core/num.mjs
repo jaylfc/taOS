@@ -8,7 +8,7 @@ function mul32(a, b) {
   return ((aLo * bLo) + (((aHi * bLo + aLo * bHi) & 65535) << 16)) >>> 0;
 }
 
-function hash(text, seed) {
+function hashOf(text, seed) {
   var h = 2166136261;
   var s = String(seed) + ":" + String(text);
   var i;
@@ -16,6 +16,25 @@ function hash(text, seed) {
     h = mul32(h ^ s.charCodeAt(i), 16777619);
   }
   return h >>> 0;
+}
+
+// The same few names are asked for many times per picture, and Qt's engine is
+// slow at this sum: remember the answers.
+var known = {};
+var knownCount = 0;
+
+function hash(text, seed) {
+  var key = String(seed) + "|" + String(text);
+  var found = known[key];
+  if (found !== undefined) return found;
+  if (knownCount >= 2000) {
+    known = {};
+    knownCount = 0;
+  }
+  found = hashOf(text, seed);
+  known[key] = found;
+  knownCount += 1;
+  return found;
 }
 
 function clamp(value, lo, hi) {

@@ -1,5 +1,6 @@
 // Dust drifts for one hour, then the same picture starts again.
-// A speck fades out before it leaves its cell.
+// A speck fades out before it leaves its cell. The field moves 3024 cells an
+// hour, and the pattern repeats after as many cells, so the hour has no seam.
 
 out vec4 fragColour;
 
@@ -9,7 +10,7 @@ uniform float u_seed;
 uniform float u_brightness;
 
 float hash(vec2 p) {
-  p.x = mod(p.x, 80.0);
+  p.x = mod(p.x, 3024.0);
   vec3 p3 = fract(vec3(p.xyx) * 0.1031);
   p3 += dot(p3, p3.yzx + 33.33);
   return fract((p3.x + p3.y) * p3.z);
@@ -22,7 +23,7 @@ void main() {
   float wrap = u_time / 3600.0;
   p.y += sin(wrap * 6.28318530718 * 40.0 + u_seed) * 0.015;
   vec2 grid = p * 70.0;
-  float shift = wrap * 80.0;
+  float shift = wrap * 3024.0;
   float shiftCell = floor(shift);
   float shiftFrac = shift - shiftCell;
   vec2 cell = floor(grid);
