@@ -1,0 +1,3 @@
+### Fixed
+
+- **Activity feed: an answer is counted once, and only when it really came.** A 200 answer from an OpenAI-compatible backend whose choice carries an error, and a stream that sent an error chunk before `[DONE]`, are no longer counted as answers. An Anthropic answer that cannot be converted is not counted, and an Anthropic stream that drops after `message_stop` is counted once. A helper in a coding session whose file could not be read once is not told again when it can be read. The device activity route doc says how the first and later requests look and which kinds belong to nodes and to pulses.

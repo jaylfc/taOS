@@ -39,6 +39,7 @@ from tinyagentos.activity.feed import ANSWER, REQUEST, note
 from tinyagentos.activity.models import PREFIX
 from tinyagentos.cluster.worker_link_transport import make_http_client
 from tinyagentos.llm_gateway import engine_hold
+from tinyagentos.llm_gateway.answer_errors import body_failed, chunk_failed
 from tinyagentos.llm_gateway.errors import GatewayError, model_not_found, upstream_error
 from tinyagentos.llm_gateway.resolve import Route
 from tinyagentos.llm_gateway.upstream_headers import upstream_headers
@@ -600,7 +601,7 @@ async def _chat_completion_one(
                 await _record_trace(state, principal, route.upstream_model, usage, cost, route.backend_name, request_text, response_text, 0, "success", estimated=False)
                 if cost and cost.usd and cost.usd > 0:
                     _record_spend(state, principal, cost.usd)
-            _finish(usage=usage, answered=not data.get("error"))
+            _finish(usage=usage, answered=not body_failed(data))
             _notify_lifecycle(state, route.backend_name)
         finally:
             # Cancellation, a client disconnect or an error in tracing must
@@ -649,8 +650,7 @@ def _event_stream_for_route(
             if finished:
                 return
             finished = True
-            _record_request_finish(state, route, principal, started, usage=usage, reason=reason,
-                                   answered=answered)
+            _record_request_finish(state, route, principal, started, usage=usage, reason=reason, answered=answered)
 
         async def _pump():
             if offline:
@@ -664,7 +664,7 @@ def _event_stream_for_route(
             usage_tracker = OpenAIStreamUsage()
             completion_text: list[str] = []
             _buf = b""
-            answered = ndjson  # that path raises when cut off; SSE has to say it finished
+            answered, failed = ndjson, False  # that path raises when cut off; SSE has to say it finished
             async with make_http_client(timeout=TIMEOUT, follow_redirects=False) as client:
                 try:
                     req = client.build_request("POST", url, json=payload, headers=headers)
@@ -732,6 +732,7 @@ def _event_stream_for_route(
                                     yield (msg_str + "\n\n").encode("utf-8")
                                 if is_usage_only or caller_asked_for_usage:
                                     usage_tracker.feed(chunk)
+                                failed = failed or chunk_failed(chunk)
                                 if not is_usage_only:
                                     for choice in chunk.get("choices", []):
                                         answered = answered or bool(choice.get("finish_reason"))
@@ -755,7 +756,7 @@ def _event_stream_for_route(
                 await _record_trace(state, principal, route.upstream_model, usage, cost, route.backend_name, request_text, response_text, 0, "success", estimated=False)
                 if cost and cost.usd and cost.usd > 0:
                     _record_spend(state, principal, cost.usd)
-            _finish(usage=usage, answered=answered)
+            _finish(usage=usage, answered=answered and not failed)
             _notify_lifecycle(state, route.backend_name)
 
         # The in-use count is held by this ``with`` and nothing else: it is

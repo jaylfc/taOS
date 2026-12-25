@@ -7,6 +7,7 @@ import json
 import time
 from types import SimpleNamespace
 
+import httpx
 import pytest
 import pytest_asyncio
 from httpx import ASGITransport, AsyncClient
@@ -23,13 +24,25 @@ class Rig:
     def __init__(self, app):
         self.app, self.messages, self.rooms, self.asked = app, [], {}, []
         self.fail = None
+        self.before = []  # (who, thread, days ago): what was written long before
+        self.last = None  # a newer bus says itself when each wrote last
+        self.lost, self.looked = False, 0
 
     async def get(self, path, params=None):
         self.asked.append(path)
         if self.fail:
             raise self.fail
         if path == "/a2a/channels":
-            return {"channels": [{"channel": c, "members": m} for c, m in self.rooms.items()]}
+            return {"channels": [{"channel": c, "members": m, **({"member_last_ts": self.last} if self.last is not None else {})}
+                                 for c, m in self.rooms.items()]}
+        if "thread" in params:  # who wrote there lately
+            assert params["fields"] == "from,ts"  # never a text
+            self.looked += 1
+            if self.lost:
+                raise httpx.ReadTimeout("")
+            rows = [{"from": w, "ts": time.time() - days * 86400} for w, t, days in self.before if t == params["thread"]]
+            rows += [{"from": m["from"], "ts": m["ts"]} for m in self.messages if m["thread"] == params["thread"]]
+            return {"messages": [r for r in rows if r["ts"] > params["since"]][-params["limit"]:]}
         return {"messages": [m for m in self.messages if m["ts"] > params["since"]]}
 
     async def agent(self, handle, user_id="u1", shown=1):
@@ -87,8 +100,15 @@ async def rig(app, client, monkeypatch):
     return r
 
 
+def stored(data):
+    """Each message lies in the memory afterwards: one spark for each, however many read it."""
+    return [p["seq"] for p in data["pulses"] if (p["from"], p["to"], p["kind"]) == ("a2a", "memory", "save")]
+
+
 def ways(data):
-    return [(p["from"], p.get("via"), p["to"]) for p in data["pulses"]]
+    told = {p["seq"] for p in data["pulses"] if p["kind"] == "message"}
+    assert sorted(told) == stored(data)  # none for a hidden message
+    return [(p["from"], p.get("via"), p["to"]) for p in data["pulses"] if p["to"] != "memory"]
 
 
 @pytest.mark.asyncio
@@ -105,50 +125,261 @@ async def test_a_message_goes_from_agent_to_agent_and_its_text_stays(rig):
         ("agent:ann", "a2a", "agent:ben"), ("agent:ann", "a2a", "agent:cat"),
         ("agent:ben", "a2a", "agent:ann"), ("agent:ben", "a2a", "agent:cat"),  # to who asked, and who is named
         ("agent:cat", None, "a2a")]
-    assert set(data["pulses"][0]) == {"seq", "at", "kind", "from", "to", "via"}
+    assert set(data["pulses"][0]) == {"seq", "at", "kind", "from", "to", "via", "about"}
+    assert {p["about"] for p in data["pulses"] if p["kind"] == "message"} == {"work"}  # the thread is what it is about
     assert data["nodes"][0]["facts"] == [{"label": "Last", "value": "cat"}]
     assert (await rig.news(device, data))["pulses"] == []
     other = await rig.device()  # the next device gets the same ones
     assert (await rig.news(other, start))["pulses"] == data["pulses"]
     kept = json.dumps([p._asdict() for p in rig.app.state.activity_feed.pulses()], default=list)
-    assert "launch" not in kept and "work" not in kept
+    assert "launch" not in kept
     assert "launch" not in repr(vars(rig.app.state.activity_bus))
 
 
 @pytest.mark.asyncio
-async def test_what_is_closed(rig):
+async def test_what_is_closed(rig, monkeypatch):
     theirs = await rig.agent("dan", user_id="u2")
-    helper = await rig.agent("loki", shown=None)  # its owner said nothing
     refused = await rig.agent("off", shown=0)
-    rig.app.state.config.agents = [{"name": "plain", "user_id": "u1"}]  # in no registry
+    cloud = await rig.agent("sky", user_id="")  # of no owner here
+    rig.app.state.config.agents = [{"name": "robot", "user_id": "u2"}]  # in no registry
+    monkeypatch.setattr(rig.app.state.auth, "list_users", lambda: [{"id": "u1", "username": "me"}, {"id": "u2", "username": "Bob"}])
     rig.rooms.update({
-        "two": [rig.ann, rig.ben],
         "mixed": [rig.ann, rig.ben, rig.cat, theirs],
-        "person": [rig.ann, rig.ben, rig.cat, "someone"],
-        "helped": [rig.ann, rig.ben, rig.cat, helper],
-        "refused": [rig.ann, rig.ben, rig.cat, refused],
-        "config": [rig.ann, rig.ben, rig.cat, "plain"],
+        "unknown name": [rig.ann, rig.ben, rig.cat, "@omp-lab"],
+        "cloud": [rig.ann, rig.ben, rig.cat, cloud],
+        "their handle": [rig.ann, rig.ben, rig.cat, "@Dan"],
+        "one is off": [rig.ann, refused],
+        "config": [rig.ann, rig.ben, rig.cat, "robot"],
         "owner and one": ["u1", rig.ann],
         "one twice": ["u1", rig.ann, "@ann"],
         "another owner": [rig.ann, rig.ben, rig.cat, "u2"],
+        "by name": [rig.ann, rig.ben, rig.cat, "@bob"],
         "empty": [], "odd": None,
     })
+    rig.before = [("@omp-lab", "unknown name", 29)]
     device = await rig.device()
     start = await rig.news(device, None)
-    for thread in ("two", "mixed", "person", "helped", "refused", "config", "owner and one",
-                   "one twice", "another owner", "empty", "odd", "unknown"):
+    for thread in ("mixed", "unknown name", "cloud", "their handle", "one is off", "config", "owner and one",
+                   "one twice", "another owner", "by name", "empty", "odd", "unknown"):
         rig.post(rig.ann, thread, "@ben look")
     rig.post(rig.ann, "work", "@dan look")
-    rig.post(rig.ann, "work", "@loki look")
-    rig.post(rig.ann, "work", "@plain look")
-    rig.rooms["work"].append(helper)
-    rig.post(helper, "work", "@ben look")
-    rig.rooms["work"].remove(helper)
+    rig.post(rig.ann, "work", "@robot look")
     data = await rig.news(device, start)
     assert data["pulses"] == [] and data["nodes"][0]["last"] is None
-    assert not {"dan", "loki", "someone"} & set(json.dumps(data).replace('"', " ").replace(":", " ").split())
+    assert not {"about", "unknown name", "cloud"} & set(json.dumps(data).split('"'))  # not even the thread
+    assert not {"dan", "off", "robot", "bob"} & set(json.dumps(data).replace('"', " ").replace(":", " ").split())
     rig.post(rig.ann, "work", "@ben look")
     assert ways(await rig.news(device, data)) == [("agent:ann", "a2a", "agent:ben")]
+
+
+@pytest.mark.asyncio
+async def test_the_threads_of_a_team(rig):
+    """Two of them alone, and one that stopped."""
+    new = await rig.agent("eve")
+    gone = await rig.agent("old")
+    await rig.app.state.agent_registry.set_status(gone, "suspended")
+    rig.rooms.update({"two": [rig.ann, new], "build": [rig.ann, "@Eve", rig.ben, gone, "@old"]})
+    device = await rig.device()
+    start = await rig.news(device, None)
+    rig.post(rig.ann, "two", "@eve look")
+    rig.post(new, "build", "@ann @old look")
+    rig.post(rig.ben, "build", "@old look")
+    data = await rig.news(device, start)
+    assert ways(data) == [("agent:ann", "a2a", "agent:eve"), ("agent:eve", "a2a", "agent:ann"), ("agent:ben", None, "a2a")]
+    assert [p["about"] for p in data["pulses"] if p["kind"] == "message"] == ["two", "build", "build"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("said", [0, None])  # None: its owner said nothing yet
+async def test_an_agent_that_is_off_hides_only_itself(rig, said):
+    off = await rig.agent("off", shown=said)
+    rig.rooms["work"].append(off)
+    device = await rig.device()
+    start = await rig.news(device, None)
+    first = rig.post(off, "work", "@ann @ben look")  # what it writes is not told
+    rig.post(rig.ann, "work", "@off @ben look")
+    rig.post(rig.ann, "work", "@off only you")  # not even to a place without a name
+    rig.post(rig.ben, "work", "yes", reply_to=first)
+    data = await rig.news(device, start)
+    assert ways(data) == [("agent:ann", "a2a", "agent:ben")]
+    assert data["shown"] == ["agent:ann", "agent:ben", "agent:cat"]
+    assert "off" not in json.dumps(data).replace(":", " ").replace('"', " ").split()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("said", [0, None])
+async def test_a_session_of_an_agent_that_is_off_is_not_told_either(rig, monkeypatch, said):
+    off = await rig.agent("off", shown=said)
+
+    async def linked(state, owner):
+        assert owner == "u1"
+        return [{"id": "s-off", "agents": [off]}, {"id": "s-both", "agents": [off, rig.ann]},
+                {"id": "s-ann", "agents": [rig.ann]}, {"id": "s-free", "agents": []}]
+
+    monkeypatch.setattr(view, "sessions_with_agents", linked)
+    monkeypatch.setattr(rig.app.state.coding_live_store, "_db", object())
+    device = await rig.device(scopes=("agents:read", "sessions:read", "activity:read"))
+    start = await rig.news(device, None)
+    for one in ("s-off", "s-both", "s-ann", "s-free"):
+        rig.app.state.activity_feed.record("exchange", f"session:{one}", "model:" + one, owner="u1")
+    data = await rig.news(device, start)
+    assert [p["from"] for p in data["pulses"]] == ["session:s-both", "session:s-ann", "session:s-free"]
+    assert "s-off" not in json.dumps(data)  # and it is not counted at its model
+
+
+@pytest.mark.asyncio
+async def test_nobody_is_named_before_the_owner_used_the_switch(rig, monkeypatch):
+    async def linked(state, owner):
+        return [{"id": "s-1", "agents": [rig.ann]}]
+
+    monkeypatch.setattr(view, "sessions_with_agents", linked)
+    monkeypatch.setattr(rig.app.state.coding_live_store, "_db", object())
+    db = rig.app.state.agent_registry._db
+    await db.execute("UPDATE agent_registry SET activity_shown = NULL")
+    await db.commit()
+    device = await rig.device(scopes=("agents:read", "sessions:read", "activity:read"))
+    start = await rig.news(device, None)
+    rig.post(rig.ann, "work", "@ben @cat look")
+    rig.app.state.activity_feed.record("exchange", "session:s-1", "model:m", owner="u1")
+    data = await rig.news(device, start)
+    assert ways(data) == [("session:s-1", "model:m", "session:s-1")]  # as without this switch
+    assert "shown" not in data  # or a screen would leave out every agent of somebody who never saw the switch
+    await db.execute("UPDATE agent_registry SET activity_shown = 0 WHERE canonical_id = ?", (rig.ann,))
+    await db.commit()
+    assert (await rig.news(device, data))["shown"] == []  # the owner chose: nobody
+
+
+@pytest.mark.asyncio
+async def test_a_stopped_agent_of_the_owner_does_not_close_its_thread(rig):
+    gone = await rig.agent("helper")
+    await rig.app.state.agent_registry.set_status(gone, "suspended")
+    rig.app.state.config.agents = [{"name": "robot", "user_id": "u1", "registry_canonical_id": gone}]
+    rig.rooms["work"].append("robot")  # the name it was deployed with, not its handle
+    device = await rig.device()
+    start = await rig.news(device, None)
+    rig.post(rig.ann, "work", "@ben look")
+    assert ways(await rig.news(device, start)) == [("agent:ann", "a2a", "agent:ben")]
+
+
+@pytest.mark.asyncio
+async def test_a_stranger_with_the_name_of_a_stopped_agent_closes_the_thread(rig):
+    gone = await rig.agent("helper")
+    await rig.app.state.agent_registry.set_status(gone, "suspended")
+    rig.app.state.config.agents = [{"name": "robot", "user_id": "u1", "registry_canonical_id": gone}]
+    rig.rooms["work"].append("robot")
+    rig.before = [("robot", "work", 2)]  # nobody can say whether that was the stopped one
+    device = await rig.device()
+    start = await rig.news(device, None)
+    rig.post(rig.ann, "work", "@ben look")
+    assert ways(await rig.news(device, start)) == []
+
+
+@pytest.mark.asyncio
+async def test_the_choice_stays_when_the_agent_it_was_made_for_stops(rig):
+    db = rig.app.state.agent_registry._db
+    await db.execute("UPDATE agent_registry SET activity_shown = NULL WHERE canonical_id != ?", (rig.ann,))
+    await db.commit()
+    device = await rig.device()
+    assert (await rig.news(device, None))["shown"] == ["agent:ann"]
+    await rig.app.state.agent_registry.set_status(rig.ann, "suspended")
+    assert (await rig.news(device, None))["shown"] == []
+
+
+@pytest.mark.asyncio
+async def test_what_was_told_before_a_stranger_came_is_not_told_again(rig):
+    device = await rig.device()
+    start = await rig.news(device, None)
+    rig.post(rig.ann, "work", "@ben look")
+    assert len(ways(await rig.news(device, start))) == 1
+    rig.rooms["work"].append("@ghost")
+    rig.post("@ghost", "work", "here I am")
+    assert ways(await rig.news(device, start)) == []  # a device that asks from an older place
+
+
+@pytest.mark.asyncio
+async def test_a_save_of_an_agent_is_news_also_when_it_is_the_first(rig):
+    device = await rig.device()
+    start = await rig.news(device, None)
+    note(rig.app.state, "save", "ben", MEMORY)
+    data = await rig.news(device, start)
+    assert [(p["kind"], p["from"]) for p in data["pulses"]] == [("save", "agent:ben")]
+
+
+@pytest.mark.asyncio
+async def test_no_save_is_left_alone_when_an_answer_is_cut(rig):
+    device = await rig.device()
+    start = await rig.news(device, None)
+    for _ in range(4):  # three lines each, and only MOST go out
+        rig.post(rig.ann, "work", "@ben @cat look")
+    data = await rig.news(device, start)
+    assert len(ways(data)) == 6 and len(data["pulses"]) <= view.MOST
+
+
+@pytest.mark.asyncio
+async def test_a_message_is_saved_once_and_the_orbs_say_so(rig):
+    device = await rig.device()
+    start = await rig.news(device, None)
+    rig.post(rig.ann, "work", "@ben @cat look")
+    data = await rig.news(device, start)
+    assert len(stored(data)) == 1 and len(ways(data)) == 2
+    message, save = [next(p for p in data["pulses"] if p["kind"] == k) for k in ("message", "save")]
+    assert save["at"] > message["at"] and "about" not in save  # it runs when the message is there
+    last = {n["id"]: n["facts"] for n in data["nodes"]}
+    assert last["a2a"] == [{"label": "Last", "value": "ann to cat"}]
+    assert last["memory"] == [{"label": "Last", "value": "a2a"}]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("case", ["real", "lately", "lost", "full", "said", "said lately", "said nothing"])
+async def test_a_name_nobody_knows_closes_only_where_it_wrote_lately(rig, monkeypatch, case):
+    """The shape of the team's thread: old senders that the registry never knew."""
+    ghosts = ["@omp-strata-lab", "hermes-20260608-153000", "test-bad-token", "test-no-token"]
+    rig.rooms["build"] = [rig.ann, rig.ben, rig.cat, *ghosts]
+    rig.before = [(g, "build", 31) for g in ghosts] + [(rig.ann, "build", 3)] * 5
+    if case == "lately":
+        rig.before.append(("Test-No-Token", "build", 29))
+    rig.lost = case == "lost"
+    if case == "full":
+        monkeypatch.setattr(bus_mod, "_WRITERS_LIMIT", 5)
+    if case.startswith("said"):
+        long_ago = time.time() - 31 * 86400
+        rig.last = {g: long_ago for g in ghosts}
+        rig.lost = True  # not asked for any more
+        if case == "said lately":
+            rig.last[ghosts[0]] = time.time() - 60
+        elif case == "said nothing":
+            del rig.last[ghosts[0]]
+    device = await rig.device()
+    start = await rig.news(device, None)
+    rig.post(rig.ann, "build", "@ben look")
+    data = await rig.news(device, start)
+    assert ways(data) == ([("agent:ann", "a2a", "agent:ben")] if case in ("real", "said") else [])
+
+
+@pytest.mark.asyncio
+async def test_a_name_nobody_knows_that_writes_again_closes_at_once(rig):
+    rig.rooms["build"] = [rig.ann, rig.ben, rig.cat, "@ghost"]
+    rig.before = [("@ghost", "build", 40)]
+    device = await rig.device()
+    start = await rig.news(device, None)
+    rig.post(rig.ann, "build", "@ben look")
+    data = await rig.news(device, start)
+    assert len(ways(data)) == 1 and rig.looked == 1
+    rig.post(rig.ann, "build", "@ben again")
+    data = await rig.news(device, data)
+    assert len(ways(data)) == 1 and rig.looked == 1  # kept for the hour
+    rig.post("@ghost", "build", "here I am")
+    rig.post(rig.ann, "build", "@ben who is that")
+    assert ways(await rig.news(device, data)) == []
+
+
+@pytest.mark.asyncio
+async def test_a_long_thread_name_is_cut(rig):
+    rig.rooms["t" * 300] = [rig.ann, rig.ben]
+    device = await rig.device()
+    start = await rig.news(device, None)
+    rig.post(rig.ann, "t" * 300, "@ben look")
+    assert len((await rig.news(device, start))["pulses"][0]["about"]) == 48
 
 
 @pytest.mark.asyncio
@@ -172,12 +403,11 @@ async def test_the_owner_old_ids_and_handles_in_a_thread(rig):
     rig.rooms["mixed"] = ["u1", "@Ann", rig.ben, old]
     rig.post(rig.ann, "mixed", "@ben look")
     data = await rig.news(device, start)
-    assert data["pulses"] == []  # nobody has that handle now
+    assert ways(data) == [("agent:ann", "a2a", "agent:ben")]  # who is gone hides nobody
     await rig.agent("dora")
     rig.post("@ann", "mixed", "@dora look")
     data = await rig.news(device, data)
-    assert ways(data) == [("agent:ann", "a2a", "agent:ben"), ("agent:ann", "a2a", "agent:dora")][-len(ways(data)):]
-    assert ways(data)[-1] == ("agent:ann", "a2a", "agent:dora")
+    assert ways(data) == [("agent:ann", "a2a", "agent:dora")]
     rig.post("u1", "mixed", "@ben from the person")
     assert (await rig.news(device, data))["pulses"] == []  # a person is no neuron
 
@@ -280,7 +510,7 @@ async def test_a_foreign_agent_named_after_many_of_mine_closes_the_message(rig):
     rig.post(rig.ann, "work", "@ben @cat @dee @eve @fay @zed look")
     assert (await rig.news(device, start))["pulses"] == [], theirs
     rig.post(rig.ann, "work", "@ben @cat @dee @eve @fay look")  # all five of mine get it
-    assert [p["to"] for p in (await rig.news(device, start))["pulses"]] == [
+    assert [to for _, _, to in ways(await rig.news(device, start))] == [
         f"agent:{n}" for n in ("ben", "cat", "dee", "eve", "fay")]
 
 

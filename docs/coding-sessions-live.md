@@ -227,10 +227,12 @@ including its `-`, followed by the entry's `id`. It needs a right of its own,
 `sessions:steps`, off for every device, and counts only together with
 `sessions:content`: without either of the two the answer is `403`. The machine has a
 switch of its own too, `--session-steps` (it includes `--session-text`), also off.
-Without it the answer is `409` `not_shared`.
+With `--session-text` alone the answer is `409` `not_shared`. With neither switch the
+machine takes no such questions at all and the answer is `504` `not_reachable`, as in
+the table above.
 
 ```json
-{"command": "make door", "command_cut": false, "output": "ok", "output_end": null, "left_out": 0}
+{"command": "make door", "command_cut": false, "output": "ok", "output_end": null, "left_out": 0, "unread": false}
 ```
 
 - `command` is the command of `Bash`; of other tools their arguments, one in a
@@ -239,6 +241,10 @@ Without it the answer is `409` `not_shared`.
   further on. Up to 12 KB come whole; of more, the first 4 KB in `output` and
   the last 8 KB in `output_end`, with `left_out` bytes between them.
 - A picture is only named, as `(image)`.
+- `unread` true: `output` is null, but not all that stands after the call was read:
+  a line was too long (over 4 MB), or more than 16 MB follow. The result may be
+  there, so it is not the same as a step that has not ended. false otherwise. A collector from before does not send it;
+  it is then taken as false.
 - **Commands and output often contain passwords, and nothing is removed.**
 
 ### Running the collector

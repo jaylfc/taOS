@@ -8,10 +8,11 @@ from tinyagentos.activity.models import PREFIX
 from tinyagentos.llm_gateway.forward import Route, _notify_lifecycle
 
 
-def _answered(state: Any, principal: str, route: Route, *, answered: bool = True) -> None:
-    """A provider with a path of its own is through with a call.
+def _note_answer(state: Any, principal: str, route: Route) -> None:
+    """A model's answer came: the activity feed is told."""
+    note(state, ANSWER, principal, PREFIX + route.model_name, route.backend_name)
 
-    ``answered``: a model's answer came, so the activity feed is told."""
-    if answered:
-        note(state, ANSWER, principal, PREFIX + route.model_name, route.backend_name)
+
+def _lifecycle_notice(state: Any, route: Route) -> None:
+    """A provider with a path of its own is through with a call."""
     _notify_lifecycle(state, route.backend_name)

@@ -25,6 +25,7 @@ from tinyagentos.agent_token_auth import (
 )
 from tinyagentos.auth import AuthStoreCorruptError
 from tinyagentos.device_scopes import (
+    ACTIVITY_READ,
     AGENTS_READ,
     CHAT_SEND,
     DECISIONS_ANSWER,
@@ -441,6 +442,7 @@ _DEVICE_BEARER_PATHS = (
     ("GET", re.compile(r"^/api/device/v1/events$"), AGENTS_READ),
     # Who turned to whom, as names and times.
     ("GET", re.compile(r"^/api/device/v1/activity$"), AGENTS_READ),
+    ("GET", re.compile(r"^/api/device/v1/alerts$"), ACTIVITY_READ),
     # Coding sessions live list. Off until the owner grants sessions:read.
     ("GET", re.compile(r"^/api/device/v1/coding-sessions$"), SESSIONS_READ),
     # Text of one session. Off until the owner grants sessions:content.

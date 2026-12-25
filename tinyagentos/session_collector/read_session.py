@@ -189,7 +189,13 @@ def read_step(path: str, at: str, begin: Callable[[dict, int], tuple[str, str] |
         last = _whole_end(fd, info.st_size)
         start = _place(place, info.st_ino & 0xFFFFFFFFFFFFFFFF, last, fd)
         call = command = None
+        passed_long = False
         for raw in _lines_on(fd, start, min(last, start + MAX_SCAN)):
+            if raw is None:  # too long to be read
+                if call is None:
+                    raise CannotRead("no step stands there")
+                passed_long = True
+                continue
             if call is not None and call.encode() not in raw:
                 continue
             try:
@@ -205,13 +211,14 @@ def read_step(path: str, at: str, begin: Callable[[dict, int], tuple[str, str] |
                 return _step(command, output)
         if call is None:
             raise CannotRead("no step stands there")
-        return _step(command, None)
+        # No result, but not all after the call was read (a line too long, or the limit): it may stand there.
+        return {**_step(command, None), "unread": passed_long or last > start + MAX_SCAN}
     finally:
         os.close(fd)
 
 
-def _lines_on(fd: int, at: int, end: int) -> Iterator[bytes]:
-    """Whole lines from *at* on. One that is too long comes as nothing."""
+def _lines_on(fd: int, at: int, end: int) -> Iterator[bytes | None]:
+    """Whole lines from *at* on. One that is too long comes as None."""
     rest, too_long = b"", False
     while at < end:
         block = os.pread(fd, min(_BLOCK, end - at), at)
@@ -220,7 +227,7 @@ def _lines_on(fd: int, at: int, end: int) -> Iterator[bytes]:
         at += len(block)
         *whole, tail = block.split(b"\n")
         for part in whole:
-            yield b"" if too_long else rest + part
+            yield None if too_long else rest + part
             rest, too_long = b"", False
         if len(rest) + len(tail) > MAX_LINE:
             rest, too_long = b"", True
@@ -230,14 +237,17 @@ def _lines_on(fd: int, at: int, end: int) -> Iterator[bytes]:
 
 def _step(command: str, output: str | None) -> dict:
     command, cut = clean(command, MAX_COMMAND)
-    got: dict = {"command": command, "command_cut": cut, "output": None, "output_end": None, "left_out": 0}
+    got: dict = {"command": command, "command_cut": cut, "output": None, "output_end": None, "left_out": 0, "unread": False}
     if output is not None:
         raw = output.encode("utf-8", "ignore")
         got["output"], long = clean(output, MAX_OUTPUT)
         if long:  # the end matters most: errors stand there
-            got["output"] = clean(output, MAX_OUTPUT - MAX_OUTPUT_END)[0]
-            got["output_end"] = clean(raw[-MAX_OUTPUT_END:].decode("utf-8", "ignore"), MAX_OUTPUT_END)[0]
-            got["left_out"] = len(raw) - MAX_OUTPUT
+            # Both cuts drop a character that is split at their edge: count what is really between them.
+            head = raw[:MAX_OUTPUT - MAX_OUTPUT_END].decode("utf-8", "ignore")
+            tail = raw[-MAX_OUTPUT_END:].decode("utf-8", "ignore")
+            got["left_out"] = len(raw) - len(head.encode()) - len(tail.encode())
+            got["output"] = clean(head, MAX_OUTPUT - MAX_OUTPUT_END)[0]
+            got["output_end"] = clean(tail, MAX_OUTPUT_END)[0]
     return got
 
 

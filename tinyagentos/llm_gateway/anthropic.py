@@ -21,7 +21,7 @@ from typing import Any, AsyncGenerator
 import anyio
 import httpx
 
-from tinyagentos.llm_gateway.answered import _answered
+from tinyagentos.llm_gateway.answered import _lifecycle_notice, _note_answer
 from tinyagentos.llm_gateway.errors import GatewayError, bad_request, rate_limit_error, upstream_error
 from tinyagentos.llm_usage.usage import AnthropicStreamUsage, from_anthropic
 
@@ -482,11 +482,11 @@ async def chat_completion_anthropic(
     anthropic_routes = [r for r in routes if getattr(r, "provider", None) == "anthropic"]
     if not anthropic_routes:
         raise upstream_error("no Anthropic backends available")
+    answered_by: list[Any] = []  # the route whose answer came, for the note after the conversion
 
     async def _call_one(route: Any) -> dict:
-        # The in-use count is owned by this ``with`` alone (see
-        # _SchedulerInUse): every exit of the attempt, key resolution
-        # through tracing, releases it.
+        # The in-use count is owned by this ``with`` alone (see _SchedulerInUse): every exit of
+        # the attempt, key resolution through tracing, releases it.
         with _SchedulerInUse(state, route, principal):
             api_key = await resolve_api_key(state, route.api_key_ref)
             anthropic_request = await _openai_to_anthropic(body, principal, state, api_key, route=route, stream=False)
@@ -498,11 +498,8 @@ async def chat_completion_anthropic(
 
             if not usage_obj.known:
                 cost = Cost(None, False, "usage not reported by the backend")
-                await _record_trace(
-                    state, principal, response.get("model", ""), usage_obj, cost,
-                    route.backend_name,
-                    request_text, response_text, 0, "success", estimated=True,
-                )
+                await _record_trace(state, principal, response.get("model", ""), usage_obj, cost, route.backend_name,
+                                    request_text, response_text, 0, "success", estimated=True)
                 estimate = _conservative_budget_estimate(
                     route.backend_type or route.backend_name,
                     response.get("model", ""),
@@ -513,19 +510,18 @@ async def chat_completion_anthropic(
             else:
                 cost = cost_of(route.backend_type or route.backend_name,
                                response.get("model", ""), usage_obj)
-                await _record_trace(
-                    state, principal, response.get("model", ""), usage_obj, cost,
-                    route.backend_name,
-                    request_text, response_text, 0, "success", estimated=False,
-                )
+                await _record_trace(state, principal, response.get("model", ""), usage_obj, cost, route.backend_name,
+                                    request_text, response_text, 0, "success", estimated=False)
                 if cost and cost.usd and cost.usd > 0:
                     _record_spend(state, principal, cost.usd)
 
-            _answered(state, principal, route, answered="error" not in response)
+            _lifecycle_notice(state, route)
+            answered_by[:] = [route]
             return response
 
     response = await _call_with_retry(anthropic_routes, _call_one)
     result = await _anthropic_to_openai(response, body)
+    _note_answer(state, principal, answered_by[0])  # an answer with an error raised above
     return result
 
 
@@ -589,11 +585,8 @@ async def chat_completion_stream_anthropic(
 
                 if not real_usage:
                     cost = Cost(None, False, "usage not reported by the backend")
-                    await _record_trace(
-                        state, principal, body.get("model", ""), usage_obj, cost,
-                        route.backend_name,
-                        request_text, response_text, 0, status, estimated=True,
-                    )
+                    await _record_trace(state, principal, body.get("model", ""), usage_obj, cost, route.backend_name,
+                                        request_text, response_text, 0, status, estimated=True)
                     estimate = _conservative_budget_estimate(
                         route.backend_type or route.backend_name,
                         body.get("model", ""),
@@ -604,16 +597,15 @@ async def chat_completion_stream_anthropic(
                 else:
                     cost = cost_of(route.backend_type or route.backend_name,
                                    body.get("model", ""), usage_obj)
-                    await _record_trace(
-                        state, principal, body.get("model", ""), usage_obj, cost,
-                        route.backend_name,
-                        request_text, response_text, 0, status, estimated=False,
-                    )
+                    await _record_trace(state, principal, body.get("model", ""), usage_obj, cost, route.backend_name,
+                                        request_text, response_text, 0, status, estimated=False)
                     if cost and cost.usd and cost.usd > 0:
                         _record_spend(state, principal, cost.usd)
 
+                if translator.done:
+                    _note_answer(state, principal, route)
                 if not upstream_failed:
-                    _answered(state, principal, route, answered=translator.done)
+                    _lifecycle_notice(state, route)
 
             async with httpx.AsyncClient(timeout=httpx.Timeout(connect=10.0, read=120.0, write=30.0, pool=10.0)) as client:
                 req = client.build_request(
