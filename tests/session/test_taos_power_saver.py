@@ -44,7 +44,7 @@ def started(pid):
     return int(data[data.rindex(b")") + 1:].split()[19])
 
 
-def pretend_service(env, rules=2, pid=None, engine="running", start="its own"):
+def pretend_service(env, rules=3, pid=None, engine="running", start="its own"):
     """The runtime file of a running screen timer. Without it `plan` and `status` promise no screensaver lock."""
     pid = pid or os.getpid()
     state = {"pid": pid, "engine": engine, "armed_ms": [], "paused": False, "inhibitors": [], "names": {}}
@@ -101,7 +101,7 @@ def test_turning_it_on_reaches_the_running_service(svc):
     svc.start(armed=False)
     assert svc.comp.timeouts() == []
     svc.env.cli("set", "saver_start", "10")
-    wait_for(lambda: svc.comp.timeouts() == [25000], what="the lock timer, 10 plus 15")
+    wait_for(lambda: svc.comp.timeouts() == [10000, 15000], what="the screensaver timer and the lock, 10 plus 5")
 
 
 # ---- design test 2: a power.json without the new key keeps its plan ------------------------------------------
@@ -136,12 +136,12 @@ def test_no_screensaver_until_it_is_chosen(env):
     assert env.cli("get", "saver_start").stdout.strip() == "0"
 
 
-def test_turning_it_on_gives_15_minutes_for_the_password_and_3_hours_for_the_display(env):
+def test_turning_it_on_gives_5_minutes_for_the_password_and_never_turns_the_display_off(env):
     env.cli("set", "saver_start", "10")
     assert json.loads(env.file.read_text()) == {"saver_start": 10}       # nothing is written for the person
     got = json.loads(env.cli("get").stdout)
-    assert (got["saver_start"], got["require_password"], got["display_off"]) == (10, 15, 180)
-    assert stages(env.plan()) == {1500: ["lock"], 10770: ["dim"], 10800: ["display-off"]}
+    assert (got["saver_start"], got["require_password"], got["display_off"]) == (10, 5, 0)
+    assert stages(env.plan()) == {900: ["lock"]}
 
 
 @pytest.mark.parametrize("delay,at", [(0, 600), (1, 660), (5, 900), (15, 1500), (60, 4200), (-1, None)])
@@ -155,7 +155,7 @@ def test_a_password_delay_the_person_set_stays(env, delay, at):
 def test_a_display_time_the_person_set_stays(env):
     write(env.file, {"display_off": 5})
     env.cli("set", "saver_start", "10")
-    assert stages(env.plan()) == {270: ["dim"], 300: ["display-off"], 1200: ["lock"]}
+    assert stages(env.plan()) == {270: ["dim"], 300: ["display-off"], 600: ["lock"]}
 
 
 @pytest.mark.parametrize("before", [{}, {"require_password": 1}, {"display_off": 0}, {"display_off": 30, "sleep_ac": 60}])
@@ -177,21 +177,21 @@ def test_the_lock_counts_from_the_earlier_of_screensaver_and_display_off(env, sh
 
 
 def test_sleep_still_locks_first_and_never_never(env):
-    write(env.file, {"saver_start": 10, "sleep_ac": 20})
+    write(env.file, {"saver_start": 10, "sleep_ac": 12})
     p = env.plan()
-    assert stages(p)[1200] == ["lock", "sleep"] and p["lock_before_sleep"] is True
+    assert stages(p)[720] == ["lock", "sleep"] and p["lock_before_sleep"] is True
     env.cli("set", "require_password", "never")
     p = env.plan()
-    assert lock_times(p) == [] and stages(p)[1200] == ["sleep"] and p["lock_before_sleep"] is False
+    assert lock_times(p) == [] and stages(p)[720] == ["sleep"] and p["lock_before_sleep"] is False
 
 
 def test_status_says_when_the_idle_picture_starts(env):
     assert "idle picture: off" in env.cli("status").stdout
     env.cli("set", "saver_start", "10")
     out = env.cli("status").stdout
-    assert "idle picture: after 10 min, password 15 min later, display off after 180 min" in out
+    assert "idle picture: after 10 min, password 5 min later, display stays on" in out
     st = json.loads(env.cli("status", "--json").stdout)["settings"]
-    assert (st["saver_start"], st["require_password"], st["display_off"]) == (10, 15, 180)
+    assert (st["saver_start"], st["require_password"], st["display_off"]) == (10, 5, 0)
 
 
 # ---- broken values never end in "no lock" ----------------------------------------------------------------------
@@ -302,19 +302,19 @@ def rig(tmp_path, monkeypatch):
 
 def test_idle_then_input_then_idle_again(rig):
     r = rig({"saver_start": 10, "display_off": 0})
-    r.seat.to(20)
+    r.seat.to(12)
     assert r.log == []
     r.seat.input()                                   # input before the lock time: the count starts again
-    r.seat.to(44.9)
+    r.seat.to(26.9)
     assert r.log == []
     r.seat.to(600)
-    assert r.log == [(45, "lock")]
+    assert r.log == [(27, "lock")]
 
 
 def test_the_display_turns_off_later_and_input_turns_it_on(rig):
-    r = rig({"saver_start": 10})
+    r = rig({"saver_start": 10, "display_off": 180})
     r.seat.to(200)
-    assert r.log == [(25, "lock"), (180, "display off")]
+    assert r.log == [(15, "lock"), (180, "display off")]
     r.seat.input()
     assert r.log[-1] == (200, "display on")
 
@@ -322,11 +322,11 @@ def test_the_display_turns_off_later_and_input_turns_it_on(rig):
 def test_sleep_and_resume_lock_again_the_next_time(rig):
     r = rig({"saver_start": 10, "display_off": 0, "sleep_ac": 20})
     r.seat.to(20)
-    assert r.log == [(20, "lock"), (20, "sleep")]
+    assert r.log == [(15, "lock"), (20, "sleep")]
     r.seat.now = 500 * 60.0                          # asleep: no timer runs
     r.seat.input()
     r.seat.to(520)
-    assert r.log[2:] == [(520, "lock"), (520, "sleep")]
+    assert r.log[2:] == [(515, "lock"), (520, "sleep")]
 
 
 def test_an_inhibit_holds_the_lock_back_and_releasing_it_brings_the_lock(rig):
@@ -336,7 +336,7 @@ def test_an_inhibit_holds_the_lock_back_and_releasing_it_brings_the_lock(rig):
     assert r.log == []
     r.table.remove(cookie, ":1.1")
     r.seat.to(600)
-    assert r.log == [(325, "lock")]
+    assert r.log == [(315, "lock")]
 
 
 def test_turning_the_screensaver_on_while_idle_still_locks(rig):
@@ -345,20 +345,20 @@ def test_turning_the_screensaver_on_while_idle_still_locks(rig):
     assert r.log == []                               # the old plan: never
     r.change({"display_off": 0, "saver_start": 10})
     r.seat.to(600)
-    assert r.log == [(85, "lock")]                   # counted again from the change
+    assert r.log == [(75, "lock")]                   # counted again from the change
 
 
 def test_a_change_that_moves_no_timer_keeps_the_count(rig):
     r = rig({"saver_start": 10, "display_off": 0})
-    r.seat.to(20)
-    r.change({"saver_start": 10, "display_off": 0, "require_password": 15, "dim_before_off": False})
+    r.seat.to(12)
+    r.change({"saver_start": 10, "display_off": 0, "require_password": 5, "dim_before_off": False})
     r.seat.to(600)
-    assert r.log == [(25, "lock")]
+    assert r.log == [(15, "lock")]
 
 
 def test_a_settings_file_broken_while_idle_still_locks(rig):
     r = rig({"saver_start": 10, "display_off": 0})
-    r.seat.to(20)
+    r.seat.to(12)
     r.change("{ half written")
     r.seat.to(600)
-    assert r.log[0] == (30, "lock")                  # the defaults, counted from the change
+    assert r.log[0] == (22, "lock")                  # the defaults, counted from the change
