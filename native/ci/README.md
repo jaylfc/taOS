@@ -5,7 +5,7 @@
 
 | Job | What it does |
 |---|---|
-| toolchain | Qt 6.12.1 with aqtinstall (`install-qt.sh`), LayerShellQt built from pinned source (`build-layershell.sh`: Ubuntu has no usable LayerShellQt and its extra-cmake-modules is too old). Cached. |
+| toolchain | Qt 6.12.1 with aqtinstall (`install-qt.sh`), LayerShellQt built from pinned source (`build-layershell.sh`: Ubuntu has no usable LayerShellQt and its extra-cmake-modules is too old). The sources come from KDE's mirror on GitHub, or else from KDE's own server, and only the pinned commits are built. Cached. |
 | lint | `check_tokens.py` (no new hard-coded colours) and `qmllint.sh` (errors fail, warnings are reported). |
 | kwin-component | The KWin session files: manifest, grants, hygiene, static check, the phone session with stub programs, the window rule against a stub of KWin's script API, the desktop installer and session package. |
 | kwin-window-fit | In a `debian:trixie` container: the window rule in a real KWin 6 on virtual outputs, with a test client and Chromium (`kwin/tests/window-fit/`); a missing KWin or Chromium fails it. |
