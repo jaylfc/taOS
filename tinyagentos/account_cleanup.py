@@ -118,9 +118,10 @@ async def remove_account_devices(app_state, user_id: str) -> None:
     """Leave nothing behind that can still deliver something to *user_id*.
 
     The account's devices (blocked ones included), the casts it started or
-    that run on those devices, its screensaver keys, computer links, opt-ins and
-    screensaver rows, and its browser alert subscriptions go. Each part is guarded on its own: a failure in one does not stop the others, and
-    none changes the answer of the route.
+    that run on those devices, its screensaver keys, computer links, opt-ins
+    and screensaver rows, and its browser alert subscriptions go. Each part is
+    guarded on its own: a failure in one does not stop the others, and none
+    changes the answer of the route.
     """
     if not user_id:
         return
