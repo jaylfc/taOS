@@ -373,19 +373,17 @@ class ProjectStore(ProjectsDBStore):
         if status not in ("active", "archived", "deleted"):
             raise ValueError(f"invalid status: {status}")
         now = time.time()
-        col_map = {"archived": "archived_at", "deleted": "deleted_at"}
-        extra_col = col_map.get(status)
+        extra = {
+            "active": ", archived_at = NULL",
+            "archived": ", archived_at = ?",
+            "deleted": ", deleted_at = ?",
+        }[status]
+        stamps = (now,) * extra.count("?")
         async with self._tx():
-            if extra_col:
-                await self._db.execute(
-                    f"UPDATE projects SET status = ?, updated_at = ?, {extra_col} = ? WHERE id = ?",
-                    (status, now, now, project_id),
-                )
-            else:
-                await self._db.execute(
-                    "UPDATE projects SET status = ?, updated_at = ? WHERE id = ?",
-                    (status, now, project_id),
-                )
+            await self._db.execute(
+                f"UPDATE projects SET status = ?, updated_at = ?{extra} WHERE id = ?",
+                (status, now, *stamps, project_id),
+            )
 
     async def add_member(
         self,
