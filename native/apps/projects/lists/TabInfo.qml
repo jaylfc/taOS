@@ -7,6 +7,6 @@ QtObject {
     property string title: qsTr("Lists")
     property string glyph: "checks"
     property int order: 50
-    property bool ready: false
+    property bool ready: true
     property url page: Qt.resolvedUrl("ListsTab.qml")
 }
