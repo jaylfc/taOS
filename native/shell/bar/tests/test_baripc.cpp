@@ -2,17 +2,24 @@
 #include <QtTest>
 
 #include <QDBusConnection>
+#include <QDBusMessage>
+#include <QDBusPendingCallWatcher>
+#include <QDBusPendingReply>
 #include <QDir>
 #include <QElapsedTimer>
+#include <QEventLoop>
 #include <QFile>
 #include <QFileInfo>
 #include <QProcess>
+#include <QStandardPaths>
 #include <QTemporaryDir>
+#include <QTimer>
 #include <memory>
 
 #include "audio.h"
 #include "baripc.h"
 #include "fakeaudio.h"
+#include "paharness.h"
 
 using namespace Fx;
 
@@ -22,6 +29,14 @@ void writeFile(const QString &p, const QByteArray &b) {
     QFile f(p);
     QVERIFY2(f.open(QIODevice::WriteOnly), qPrintable(p));
     f.write(b);
+}
+
+// Name the first program these tests need that is not installed, or empty.
+QString missingProgram() {
+    for (const char *t : {"pulseaudio", "pactl", "dbus-daemon"})
+        if (QStandardPaths::findExecutable(QString::fromLatin1(t)).isEmpty())
+            return QString::fromLatin1(t);
+    return QString();
 }
 
 // A minimal org.freedesktop.ScreenSaver exposed on a private session bus.
@@ -42,24 +57,63 @@ Q_SIGNALS:
     void ActiveChanged(bool active);
 };
 
-bool pulseAvailable() {
-    QProcess p;
-    p.start(QStringLiteral("pactl"), {QStringLiteral("info")});
-    return p.waitForFinished(3000) && p.exitCode() == 0;
-}
+// A private session bus, run with --nofork and ended by the destructor, even when a check fails.
+// Each instance listens on its own socket (a fixed address inside its temporary dir) so several
+// PrivateBus objects can coexist in one test process without fighting over the shared session socket.
+class PrivateBus {
+public:
+    PrivateBus() {
+        m_proc = std::make_unique<QProcess>();
+        QProcessEnvironment env = QProcessEnvironment::systemEnvironment();
+        env.remove(QStringLiteral("DBUS_SESSION_BUS_ADDRESS"));  // dbus-daemon starts its own bus
+        m_proc->setProcessEnvironment(env);
+        const QString address = QStringLiteral("unix:path=") + m_dir.filePath(QStringLiteral("dbus.sock"));
+        m_address = address;
+        m_proc->setStandardOutputFile(m_dir.filePath(QStringLiteral("bus.log")), QIODevice::Append);
+        m_proc->setStandardErrorFile(m_dir.filePath(QStringLiteral("bus.log")), QIODevice::Append);
+        m_proc->start(QStringLiteral("dbus-daemon"),
+                      {QStringLiteral("--session"), QStringLiteral("--nofork"),
+                       QStringLiteral("--address=") + address,
+                       QStringLiteral("--print-address"), QStringLiteral("--print-pid")});
+        QVERIFY2(m_proc->waitForStarted(5000), "dbus-daemon did not start");
+        QElapsedTimer t;
+        t.start();
+        while (t.elapsed() < 5000) {
+            if (QFileInfo::exists(m_dir.filePath(QStringLiteral("dbus.sock")))) return;
+            QTest::qWait(50);
+        }
+        QVERIFY2(false, "dbus-daemon did not create its socket");
+    }
+    ~PrivateBus() {
+        if (m_proc) {
+            m_proc->terminate();
+            if (!m_proc->waitForFinished(3000)) { m_proc->kill(); m_proc->waitForFinished(2000); }
+        }
+    }
+    QString address() const { return m_address; }
+private:
+    QTemporaryDir m_dir{QStringLiteral("/tmp/taos-bustest-XXXXXX")};
+    std::unique_ptr<QProcess> m_proc;
+    QString m_address;
+};
 
-// Start a private session bus and return its address (the first line dbus-daemon prints).
-void startPrivateBus(QString &address) {
-    QProcess p;
-    p.start(QStringLiteral("dbus-daemon"),
-            {QStringLiteral("--session"), QStringLiteral("--print-address"),
-             QStringLiteral("--print-pid"), QStringLiteral("--fork")});
-    if (!p.waitForStarted(5000)) { QFAIL("dbus-daemon did not start"); return; }
-    if (!p.waitForFinished(5000)) { QFAIL("dbus-daemon did not fork"); return; }
-    const QStringList lines = QString::fromUtf8(p.readAllStandardOutput())
-                                  .split(QStringLiteral("\n"), Qt::SkipEmptyParts);
-    if (lines.isEmpty()) { QFAIL("dbus-daemon printed no address"); return; }
-    address = lines.first();
+// Ask the ScreenSaver on the private bus whether it is active, without blocking this thread
+// (the fake lives in this thread, so its reply needs the event loop), and compare with expected.
+void checkGetActive(const QString &bus, const QString &conn, bool expected) {
+    QDBusConnection c = QDBusConnection::connectToBus(bus, conn);
+    QVERIFY2(c.isConnected(), "could not connect to the private bus");
+    QDBusMessage call = QDBusMessage::createMethodCall(
+        QStringLiteral("org.freedesktop.ScreenSaver"), QStringLiteral("/org/freedesktop/ScreenSaver"),
+        QStringLiteral("org.freedesktop.ScreenSaver"), QStringLiteral("GetActive"));
+    QDBusPendingCallWatcher *w = new QDBusPendingCallWatcher(c.asyncCall(call));
+    QEventLoop loop;
+    QObject::connect(w, &QDBusPendingCallWatcher::finished, &loop, &QEventLoop::quit);
+    QTimer::singleShot(5000, &loop, &QEventLoop::quit);
+    loop.exec();
+    QDBusPendingReply<bool> reply = *w;
+    QVERIFY2(!reply.isError(), qPrintable(reply.error().message()));
+    QCOMPARE(reply.value(), expected);
+    w->deleteLater();
 }
 
 // Poll until the bar answers something other than "no output" (the sound server is up).
@@ -78,17 +132,17 @@ void waitForBar(const QString &sock) {
     QFAIL(qPrintable(QStringLiteral("taos-bar did not become ready (%1)").arg(last)));
 }
 
-// Play one event through the running bar and report the reply ("ok" or "ok silent: <reason>").
-void barSound(const QString &sock, const QString &event, QString &msg) {
-    msg.clear();
-    if (BarIpc::send(QStringList{QStringLiteral("sound"), event}, sock, &msg) != 0) {
-        QFAIL(qPrintable(msg));
-        return;
-    }
+// The bar's reply to one sound event, or empty when the bar did not answer.
+QString barReply(const QString &sock, const QString &event) {
+    QString msg;
+    if (BarIpc::send(QStringList{QStringLiteral("sound"), event}, sock, &msg) != 0)
+        return QString();
+    return msg;
 }
 
 std::unique_ptr<QProcess> launchBar(const QTemporaryDir &dir, const QString &bus,
-                                    const QString &themeRoot, const QString &toastsConfig) {
+                                    const QString &themeRoot, const QString &toastsConfig,
+                                    const QString &pulseServer) {
     QProcessEnvironment env = QProcessEnvironment::systemEnvironment();
     env.insert(QStringLiteral("QT_QPA_PLATFORM"), QStringLiteral("offscreen"));
     env.insert(QStringLiteral("LC_ALL"), QStringLiteral("C"));
@@ -96,6 +150,8 @@ std::unique_ptr<QProcess> launchBar(const QTemporaryDir &dir, const QString &bus
     env.insert(QStringLiteral("XDG_CONFIG_HOME"), dir.path());
     env.insert(QStringLiteral("TAOS_SOUNDS_ROOT"), themeRoot);
     env.insert(QStringLiteral("TAOS_BAR_SOCKET"), dir.filePath(QStringLiteral("bar.sock")));
+    if (!pulseServer.isEmpty())
+        env.insert(QStringLiteral("TAOS_BAR_PULSE_SERVER"), pulseServer);
     if (!toastsConfig.isEmpty())
         env.insert(QStringLiteral("TAOS_TOASTS_CONFIG"), toastsConfig);
     auto *proc = new QProcess;
@@ -103,6 +159,18 @@ std::unique_ptr<QProcess> launchBar(const QTemporaryDir &dir, const QString &bus
     proc->start(QStringLiteral(TAOS_BAR_BIN));
     return std::unique_ptr<QProcess>(proc);
 }
+
+// A taos-bar ended by the destructor, even when a check fails.
+struct BarEnd {
+    explicit BarEnd(std::unique_ptr<QProcess> p) : p(std::move(p)) {}
+    std::unique_ptr<QProcess> p;
+    ~BarEnd() {
+        if (p) {
+            p->terminate();
+            if (!p->waitForFinished(3000)) { p->kill(); p->waitForFinished(2000); }
+        }
+    }
+};
 }  // namespace
 
 class TestBarIpc : public QObject {
@@ -153,84 +221,71 @@ private slots:
     }
     // Do Not Disturb: the `dnd` key of the toast settings, followed live by the running bar.
     void dndSilencesThroughTheBar() {
-        if (!pulseAvailable()) QSKIP("pulseaudio is not running");
+        const QString missing = missingProgram();
+        if (!missing.isEmpty()) QSKIP(qPrintable(QStringLiteral("%1 is not installed").arg(missing)));
         QTemporaryDir dir;
         const QString conf = dir.path() + QStringLiteral("/taos");
         QDir().mkpath(conf);
         writeFile(conf + QStringLiteral("/notifications.json"), QByteArrayLiteral("{\"dnd\": true}"));
         writeFile(conf + QStringLiteral("/sounds.json"), QByteArrayLiteral("{\"respectDnd\": true}"));
-        QString bus;
-        startPrivateBus(bus);
-        // The bar counts the desktop as locked until a ScreenSaver answers; keep it unlocked so
-        // Do Not Disturb is not masked by the lock screen.
-        QDBusConnection busConn = QDBusConnection::connectToBus(bus, QStringLiteral("taos-dnd-test"));
+        PrivateBus bus;
+        QDBusConnection busConn = QDBusConnection::connectToBus(bus.address(), QStringLiteral("taos-dnd-test"));
         QVERIFY2(busConn.isConnected(), "could not connect to the private bus");
         FakeScreenSaver fakeDnd(false);
         QVERIFY2(busConn.registerObject(QStringLiteral("/org/freedesktop/ScreenSaver"), &fakeDnd,
-                                        QDBusConnection::ExportScriptableContents),
+                                        QDBusConnection::ExportAllContents),
                  "could not export the fake ScreenSaver");
         QVERIFY2(busConn.registerService(QStringLiteral("org.freedesktop.ScreenSaver")),
                  "could not register the fake ScreenSaver service");
+        // The fake really answers before the bar relies on it: the desktop is not locked.
+        checkGetActive(bus.address(), QStringLiteral("taos-dnd-check"), false);
+        PrivatePulse pulse;
+        QVERIFY2(pulse.start(), "private pulseaudio did not start");
         const QString sock = dir.filePath(QStringLiteral("bar.sock"));
-        auto bar = launchBar(dir, bus, QStringLiteral(TAOS_TEST_SOUNDS_ROOT),
-                             conf + QStringLiteral("/notifications.json"));
+        BarEnd bar{launchBar(dir, bus.address(), QStringLiteral(TAOS_TEST_SOUNDS_ROOT),
+                             conf + QStringLiteral("/notifications.json"), pulse.server())};
         waitForBar(sock);
-        QString msg;
-        barSound(sock, QStringLiteral("notification"), msg);
-        QCOMPARE(msg, QStringLiteral("ok silent: do not disturb"));
+        QCOMPARE(barReply(sock, QStringLiteral("notification")), QStringLiteral("ok silent: do not disturb"));
         writeFile(conf + QStringLiteral("/sounds.json"), QByteArrayLiteral("{\"respectDnd\": false}"));
-        QTest::qWait(150);
-        barSound(sock, QStringLiteral("notification"), msg);
-        QCOMPARE(msg, QStringLiteral("ok"));
+        QTRY_COMPARE_WITH_TIMEOUT(barReply(sock, QStringLiteral("notification")), QStringLiteral("ok"), 5000);
         writeFile(conf + QStringLiteral("/notifications.json"), QByteArrayLiteral("{\"dnd\": false}"));
-        QTest::qWait(150);
-        barSound(sock, QStringLiteral("notification"), msg);
-        QCOMPARE(msg, QStringLiteral("ok"));
+        QTRY_COMPARE_WITH_TIMEOUT(barReply(sock, QStringLiteral("notification")), QStringLiteral("ok"), 5000);
+        writeFile(conf + QStringLiteral("/sounds.json"), QByteArrayLiteral("{\"respectDnd\": true}"));
         writeFile(conf + QStringLiteral("/notifications.json"), QByteArrayLiteral("{\"dnd\": true}"));
-        QTest::qWait(150);
-        barSound(sock, QStringLiteral("notification"), msg);
-        QCOMPARE(msg, QStringLiteral("ok silent: do not disturb"));
-        bar->terminate();
-        QVERIFY(bar->waitForFinished(3000));
+        QTRY_COMPARE_WITH_TIMEOUT(barReply(sock, QStringLiteral("notification")), QStringLiteral("ok silent: do not disturb"), 5000);
     }
     // The lock screen: a fake org.freedesktop.ScreenSaver answers on a private bus.
     void lockScreenSilencesUnlessAllowed() {
-        if (!pulseAvailable()) QSKIP("pulseaudio is not running");
+        const QString missing = missingProgram();
+        if (!missing.isEmpty()) QSKIP(qPrintable(QStringLiteral("%1 is not installed").arg(missing)));
         QTemporaryDir dir;
         const QString conf = dir.path() + QStringLiteral("/taos");
         QDir().mkpath(conf);
         writeFile(conf + QStringLiteral("/notifications.json"), QByteArrayLiteral("{\"dnd\": false}"));
         writeFile(conf + QStringLiteral("/sounds.json"), QByteArrayLiteral("{\"allowOnLock\": false}"));
-        QString bus;
-        startPrivateBus(bus);
-        const QString sock = dir.filePath(QStringLiteral("bar.sock"));
-        QDBusConnection busConn = QDBusConnection::connectToBus(bus, QStringLiteral("taos-lock-test"));
-        QVERIFY2(busConn.isConnected(), "could not connect to the private bus");
+        PrivateBus bus;
+        QDBusConnection busConn = QDBusConnection::connectToBus(bus.address(), QStringLiteral("taos-lock-test"));
+        QVERIFY2(busConn.isConnected(), qPrintable(QStringLiteral("could not connect to the private bus at %1").arg(bus.address())));
         FakeScreenSaver fake(false);
         QVERIFY2(busConn.registerObject(QStringLiteral("/org/freedesktop/ScreenSaver"), &fake,
-                                        QDBusConnection::ExportScriptableContents),
+                                        QDBusConnection::ExportAllContents),
                  "could not export the fake ScreenSaver");
         QVERIFY2(busConn.registerService(QStringLiteral("org.freedesktop.ScreenSaver")),
                  "could not register the fake ScreenSaver service");
-        auto bar = launchBar(dir, bus, QStringLiteral(TAOS_TEST_SOUNDS_ROOT), QString());
+        checkGetActive(bus.address(), QStringLiteral("taos-lock-check"), false);
+        PrivatePulse pulse;
+        QVERIFY2(pulse.start(), "private pulseaudio did not start");
+        const QString sock = dir.filePath(QStringLiteral("bar.sock"));
+        BarEnd bar{launchBar(dir, bus.address(), QStringLiteral(TAOS_TEST_SOUNDS_ROOT), QString(),
+                             pulse.server())};
         waitForBar(sock);
-        QString msg;
-        barSound(sock, QStringLiteral("notification"), msg);
-        QCOMPARE(msg, QStringLiteral("ok"));
+        QCOMPARE(barReply(sock, QStringLiteral("notification")), QStringLiteral("ok"));
         fake.SetActive(true);
-        QTest::qWait(200);
-        barSound(sock, QStringLiteral("notification"), msg);
-        QCOMPARE(msg, QStringLiteral("ok silent: lock screen"));
+        QTRY_COMPARE_WITH_TIMEOUT(barReply(sock, QStringLiteral("notification")), QStringLiteral("ok silent: lock screen"), 5000);
         writeFile(conf + QStringLiteral("/sounds.json"), QByteArrayLiteral("{\"allowOnLock\": true}"));
-        QTest::qWait(150);
-        barSound(sock, QStringLiteral("notification"), msg);
-        QCOMPARE(msg, QStringLiteral("ok"));
+        QTRY_COMPARE_WITH_TIMEOUT(barReply(sock, QStringLiteral("notification")), QStringLiteral("ok"), 5000);
         fake.SetActive(false);
-        QTest::qWait(150);
-        barSound(sock, QStringLiteral("notification"), msg);
-        QCOMPARE(msg, QStringLiteral("ok"));
-        bar->terminate();
-        QVERIFY(bar->waitForFinished(3000));
+        QTRY_COMPARE_WITH_TIMEOUT(barReply(sock, QStringLiteral("notification")), QStringLiteral("ok"), 5000);
     }
 };
 QTEST_MAIN(TestBarIpc)
