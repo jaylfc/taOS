@@ -150,7 +150,7 @@ nothing in the repo started; `taos-kwin-session` now only stops that old unit at
 - **Sleep from a menu or a closed lid** is locked by KWin itself: the service writes `LockOnResume` in
   `kscreenlockerrc` (true, or false when the password is never) and has KWin read it again. KWin holds the sleep delay
   itself, so this also works while the service is being restarted.
-- **The picture** (`saver.py`, `show.py`): the program is `<prefix>/bin/taos-saver-host` and nothing else (never
+- **The picture** (`saver.py`, `show.py`): the program is `/opt/taos/shell/bin/taos-saver-host` and nothing else (never
   `PATH`, the home folder or a variable). Not installed: no show, the same lock time, and `status` says
   `no picture program installed`. It is started as `--open` (not locked) or `--locked`, never switched.
   - `--open` at `saver_start`: only when not locked, no inhibit, no remote display (`taos-display-attached`) and no
@@ -177,7 +177,7 @@ nothing in the repo started; `taos-kwin-session` now only stops that old unit at
     nothing enforces that order), when the lock is seen, and when the service ends; it dies with the service
     (`PR_SET_PDEATHSIG`). A process that does not die on `kill -9` is logged and not waited for.
 
-  **What a picture program must do** (`<prefix>/bin/taos-saver-host`):
+  **What a picture program must do** (`/opt/taos/shell/bin/taos-saver-host`):
 
   | | `--open` | `--locked` |
   |---|---|---|
@@ -227,7 +227,9 @@ nothing in the repo started; `taos-kwin-session` now only stops that old unit at
 ## Screensaver program (`grants/my.taos.saver.desktop`)
 
 The screensaver's picture is drawn by `taos-saver-host` (source in `native/scene/`), installed by
-`native/install-desktop.sh` into `/opt/taos/kwin/bin`. The grant file lets that one program ask KWin to show its window
+`native/install-desktop.sh` into `/opt/taos/shell/bin`: an update brings
+that folder and its Qt as one version, while `/opt/taos/kwin` comes from the session package, which has no compiled
+program. The grant file lets that one program ask KWin to show its window
 above the lock screen (`kde_lockscreen_overlay_v1`). The grant is root-owned, but KWin also reads grant files in a
 person's own data folder, so it does not keep other programs of the same person from being granted the same.
 Only `taos-power` is meant to start the program; installing it starts nothing.

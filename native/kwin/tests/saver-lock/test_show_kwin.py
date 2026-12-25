@@ -41,8 +41,15 @@ class Rig:
         os.makedirs(os.path.join(prefix, "bin"))
         os.makedirs(os.path.join(prefix, "session-bin"))
         self.power = shutil.copy(os.path.join(KWIN_DIR, "power", "taos-power"), os.path.join(prefix, "bin"))
-        self.host = os.path.join(prefix, "bin", "taos-saver-host")
+        # As on a desktop: shell/ is a link into the folder of one version, and the program finds its Qt beside itself.
+        version = os.path.join(d.dir, "versions", "one")
+        os.makedirs(os.path.join(version, "shell", "bin"))
+        os.symlink("versions/one/shell", os.path.join(d.dir, "shell"))
+        self.host = os.path.join(d.dir, "shell", "bin", "taos-saver-host")
         shutil.copy(real or binary, self.host)
+        qt = os.path.join(os.path.dirname(os.path.realpath(real or binary)), "..", "..", "qt")
+        if os.path.isdir(qt):
+            os.symlink(os.path.realpath(qt), os.path.join(version, "qt"))
         # The real window bridge, so that "is a window full screen" is answered as on a desktop.
         scripts = os.path.join(prefix, "share", "kwin-scripts")
         shutil.copytree(os.path.join(KWIN_DIR, "bridge"), scripts)
@@ -64,7 +71,7 @@ class Rig:
         self.daemons = 0
 
     def shipped_grant(self):
-        installed = "Exec=/opt/taos/kwin/bin/taos-saver-host\n"
+        installed = "Exec=/opt/taos/shell/bin/taos-saver-host\n"
         with open(os.path.join(KWIN_DIR, "grants", "my.taos.saver.desktop")) as f:
             text = f.read()
         assert installed in text, "the shipped grant does not name the installed program"
@@ -239,7 +246,8 @@ def moving(rig, password):
         d.input.move(x, 200, WIDTH, HEIGHT)
         time.sleep(0.05)
     stopped = time.monotonic()
-    assert not d.locked() and set(rig.pictures()) == pid and rig.drawn(), "it did not stay while the pointer moved"
+    seen = {"locked": d.locked(), "same picture": set(rig.pictures()) == pid, "drawn": rig.drawn()}
+    assert seen == {"locked": False, "same picture": True, "drawn": True}, "while the pointer moved: %s" % seen
     print("ok    14 s of pointer movement: the same open picture is up, not locked")
     until(d.locked, "the lock", 20)
     took = time.monotonic() - stopped

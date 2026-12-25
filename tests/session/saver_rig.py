@@ -30,7 +30,7 @@ class Show(Rig):
         shutil.copytree(POWER_DIR / "taos_power", prefix / "lib" / "taos_power",
                         ignore=shutil.ignore_patterns("__pycache__"))
         script(prefix / "bin" / "taos-power", (POWER_DIR / "taos-power").read_text())
-        self.host = prefix / "bin" / "taos-saver-host"
+        self.host = prefix.parent / "shell" / "bin" / "taos-saver-host"
         if program:
             script(self.host, (HERE / "stub_saver_host.py").read_text().replace("@LOG@", str(self.env.calls)))
         self.windows = self.env.root / "windows.json"
