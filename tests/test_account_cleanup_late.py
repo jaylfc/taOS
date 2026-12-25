@@ -75,6 +75,59 @@ class TestAddedWhileTheAccountGoes:
         assert await store.list_all_for_user(carol_id) == []
 
     @pytest.mark.asyncio
+    @pytest.mark.parametrize("again", [False, True])
+    async def test_a_late_browser_alert_goes_also_when_the_alerts_cannot_be_listed(
+            self, app, auth_client, monkeypatch, again):
+        """The sweep cannot see the late row, so the row itself is removed, also a renewed one."""
+        admin, carol, carol_id = await self._carol(app, auth_client)
+        store = app.state.notif_push_store
+        endpoint = "https://push.example/late"
+        if again:
+            await store.upsert(user_id=carol_id, endpoint=endpoint, p256dh="old", auth="old")
+        write, listed = store.upsert, store.list_all_for_user
+
+        async def unlisted(_user_id):
+            raise RuntimeError("disk gone")
+
+        async def late(**kwargs):
+            gone = await auth_client.delete("/auth/users/carol", cookies=admin)
+            assert gone.status_code == 200
+            await write(**kwargs)
+            monkeypatch.setattr(store, "list_all_for_user", unlisted)
+
+        monkeypatch.setattr(store, "upsert", late)
+        resp = await auth_client.post(
+            "/api/notifications/push/subscribe",
+            json={"subscription": {"endpoint": endpoint, "keys": {"p256dh": "p", "auth": "a"}}},
+            cookies=carol,
+        )
+
+        assert resp.status_code == 401, resp.text
+        assert await listed(carol_id) == []
+
+    @pytest.mark.asyncio
+    async def test_the_answer_stays_the_same_when_the_late_alert_cannot_be_removed(
+            self, app, auth_client, monkeypatch):
+        admin, carol, _ = await self._carol(app, auth_client)
+        store = app.state.notif_push_store
+        self._remove_first(monkeypatch, auth_client, admin, store, "upsert")
+        tried = []
+
+        async def broken(_user_id, endpoint):
+            tried.append(endpoint)
+            raise RuntimeError("disk gone")
+
+        monkeypatch.setattr(store, "delete_for_user", broken)
+        resp = await auth_client.post(
+            "/api/notifications/push/subscribe",
+            json={"subscription": {"endpoint": "https://push.example/late", "keys": {"p256dh": "p", "auth": "a"}}},
+            cookies=carol,
+        )
+
+        assert resp.status_code == 401, resp.text
+        assert tried == ["https://push.example/late"] * 2  # by the sweep, then on its own
+
+    @pytest.mark.asyncio
     async def test_a_late_approved_pairing_gives_no_key(self, app, client, monkeypatch):
         pid, decision = await _open_pairing(client)
         owner, store, auth = decision["user_id"], app.state.device_store, app.state.auth
@@ -251,6 +304,22 @@ class TestTheAccountCannotBeLookedUp:
         assert unreadable == [owner]
         assert resp.status_code == 503, resp.text
         assert [r["endpoint"] for r in await store.list_all_for_user(owner)] == ["https://push.example/old"]
+
+    @pytest.mark.asyncio
+    async def test_a_browser_alert_that_was_there_before_stays_as_it_was(self, app, client, unreadable):
+        store = app.state.notif_push_store
+        await store.init()
+        owner = app.state.auth.list_users()[0]["id"]
+        await store.upsert(user_id=owner, endpoint="https://push.example/old", p256dh="p", auth="a")
+        before = await store.list_all_for_user(owner)
+
+        resp = await client.post(
+            "/api/notifications/push/subscribe",
+            json={"subscription": {"endpoint": "https://push.example/old", "keys": {"p256dh": "p2", "auth": "a2"}}})
+
+        assert unreadable == [owner]
+        assert resp.status_code == 503, resp.text
+        assert await store.list_all_for_user(owner) == before
 
     @pytest.mark.asyncio
     async def test_a_cast(self, app, client, unreadable, monkeypatch):

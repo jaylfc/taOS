@@ -49,21 +49,48 @@ async def dropped_or_unknown(app_state, user_id: str) -> bool:
         return True
 
 
-async def refused_after_storing(app_state, user_id: str, take_back) -> JSONResponse | None:
+async def refused_after_storing(app_state, user_id: str, take_back,
+                                put_back=None) -> JSONResponse | None:
     """The refusal a write route must answer with, or None when all is well.
 
-    Call right after storing something for *user_id*. An account that cannot be
-    looked up is no reason to remove what the person already has, so only the
-    one new thing goes: *take_back* removes it.
+    Call right after storing something for *user_id*. *take_back* removes the
+    one thing just stored. It also runs when the account is gone, because the
+    sweep may have missed the new thing. An account that cannot be looked up is
+    no reason to remove what the person already has: *put_back*, for a route
+    that can overwrite something older, brings the older one back instead.
     """
     try:
         if not await dropped_with_account(app_state, user_id):
             return None
     except Exception:  # noqa: BLE001
         logger.warning("could not look up the account after storing", exc_info=True)
-        await take_back()
+        await (put_back or take_back)()
         return JSONResponse({"error": "could not check the account, try again"}, status_code=503)
+    try:
+        await take_back()
+    except Exception:  # noqa: BLE001
+        logger.warning("could not take back what a removed account just stored", exc_info=True)
     return JSONResponse({"error": "this account no longer exists"}, status_code=401)
+
+
+async def alert_stored(app_state, store, user_id: str, endpoint: str,
+                       p256dh: str, auth: str) -> JSONResponse | None:
+    """Store a browser alert subscription; the refusal to answer with, or None.
+
+    Subscribing again overwrites the keys of the same browser, so the older
+    keys are read first and come back when the account cannot be looked up.
+    """
+    rows = await store.list_all_for_user(user_id)
+    old = next((r for r in rows if r["endpoint"] == endpoint), None)
+    await store.upsert(user_id=user_id, endpoint=endpoint, p256dh=p256dh, auth=auth)
+
+    async def take_back():
+        await store.delete_for_user(user_id, endpoint)
+
+    async def put_back():
+        await store.upsert(user_id=user_id, endpoint=endpoint, p256dh=old["p256dh"], auth=old["auth"])
+
+    return await refused_after_storing(app_state, user_id, take_back, put_back if old else None)
 
 
 async def pairing_accepted(app_state, requests, request_id: str, device: dict,

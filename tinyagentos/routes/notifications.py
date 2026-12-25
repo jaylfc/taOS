@@ -9,7 +9,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import HTMLResponse, JSONResponse
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator
 
-from tinyagentos.account_cleanup import refused_after_storing
+from tinyagentos.account_cleanup import alert_stored
 from tinyagentos.agent_token_auth import check_agent_scope_for_project, registry_agent_caller
 from tinyagentos.auth import get_current_user
 from tinyagentos.notifications import DELIVERY_STYLES, VALID_LEVELS, OsIdConflict
@@ -633,11 +633,8 @@ async def subscribe_notifications_push(
     if store is None:
         return JSONResponse({"error": "web push not available"}, status_code=503)
     sub = body.subscription
-    await store.upsert(
-        user_id=user_id, endpoint=sub.endpoint, p256dh=sub.keys.p256dh, auth=sub.keys.auth,
-    )
-    refused = await refused_after_storing(
-        request.app.state, user_id, lambda: store.delete_for_user(user_id, sub.endpoint))
+    refused = await alert_stored(
+        request.app.state, store, user_id, sub.endpoint, sub.keys.p256dh, sub.keys.auth)
     return refused or {"ok": True}
 
 
