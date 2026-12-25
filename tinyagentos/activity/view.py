@@ -176,8 +176,11 @@ def _models(seen: list[tuple[Pulse, dict]]) -> list[dict]:
     nodes = []
     for model, name in sorted(short_names(newest).items()):
         pulses = asked[model]
-        counted = [p for p in pulses if not p.by] or pulses  # one that is reported as well counts once
-        count = sum(p.kind in (ANSWER, EXCHANGE) for p in counted)
+        count = 0
+        for agent in {p.agent for p in pulses}:  # an answer that is measured and reported as well counts once
+            told = [bool(p.by) for p in pulses if p.agent == agent and p.kind in (ANSWER, EXCHANGE)]
+            count += max(told.count(False), told.count(True))
+        counted = [p for p in pulses if not p.by] or pulses
         facts = [{"label": "", "value": f"{count} answer{'' if count == 1 else 's'} in the last hour"}]
         if counted[-1].detail:
             facts.append({"label": "from", "value": _cap(counted[-1].detail, _CAP_NAME)})
@@ -192,7 +195,11 @@ def _reviewer(pairs: list[tuple[Pulse, dict]], rights: frozenset[str]) -> list[d
     if not seen:
         return []
     talks = [(pulse, line) for pulse, line in seen if pulse.service == REVIEWER]  # with the agents, not with a model
-    newest = {p.agent: p.about for p, _ in talks if p.kind != ANSWER}  # the id of each agent's newest review
+    newest, known = {}, set()  # the id of each agent's newest review, also of one that began before the hour
+    for p, _ in pairs:
+        if p.service == REVIEWER and p.kind != ANSWER and (not p.about or (p.agent, p.about) not in known):
+            newest[p.agent] = p.about  # a start that is sent again does not make an older review the newest
+            known.add((p.agent, p.about))
 
     def late(p: Pulse) -> bool:
         """A step of an older review that arrives after a newer one has begun."""

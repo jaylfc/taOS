@@ -26,7 +26,11 @@ Body, no extra fields:
   with every step of a review. A step whose id is not the one of the agent's
   newest `asked` step belongs to an older review: it changes neither "Last", nor
   the result, nor the model that is shown. Steps without an id always count for
-  the newest review. The id is never sent to a device.
+  the newest review. An `asked` step that is sent again with an id that was used
+  before does not start a new review. The id is never sent to a device.
+
+An answer of a model that taOS measured itself and that is reported here as well
+counts once: for each agent the larger of the two numbers is taken.
 
 The route answers `204` and records the step for the Activity picture. It uses
 the same request limit as the other agent routes.

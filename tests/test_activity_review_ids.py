@@ -1,6 +1,8 @@
 """Steps of one review stay together, and an answer that is reported as well counts once."""
 from __future__ import annotations
 
+import time
+
 import pytest
 from test_activity_reviews import _post, rig  # noqa: F401
 
@@ -52,6 +54,40 @@ async def test_answers_that_are_only_reported_still_count(rig):  # noqa: F811
     device = await _device(rig)
     await _say(rig, *[_model("model_answered", SONNET)] * 3)
     assert await _facts(rig, device, f"model:{SONNET}") == [("", "3 answers in the last hour")]
+
+
+@pytest.mark.asyncio
+async def test_a_measured_request_does_not_hide_reported_answers(rig):  # noqa: F811
+    device = await _device(rig)
+    rig.app.state.activity_feed.record("request", rig.cid, f"model:{SONNET}")
+    await _say(rig, *[_model("model_answered", SONNET, "r1")] * 3)
+    assert await _facts(rig, device, f"model:{SONNET}") == [("", "3 answers in the last hour")]
+
+
+@pytest.mark.asyncio
+async def test_answers_of_two_agents_are_added_up(rig):  # noqa: F811
+    device = await _device(rig)
+    bob = await rig.agent("bob")
+    rig.app.state.activity_feed.record("answer", bob, f"model:{SONNET}")
+    await _say(rig, *[_model("model_answered", SONNET, "r1")] * 2)
+    assert await _facts(rig, device, f"model:{SONNET}") == [("", "3 answers in the last hour")]
+
+
+@pytest.mark.asyncio
+async def test_a_newer_review_that_began_long_ago_still_keeps_an_older_result_out(rig, monkeypatch):  # noqa: F811
+    device = await _device(rig)
+    await _say(rig, _asked("r1"), _asked("r2"))
+    begun = time.time()
+    monkeypatch.setattr(time, "time", lambda: begun + 3700)
+    await _say(rig, _done("block", "r2"), _done("pass", "r1"))
+    assert await _facts(rig, device) == [("Last", "ann"), ("Result", "Changes needed")]
+
+
+@pytest.mark.asyncio
+async def test_a_start_that_is_sent_again_is_not_a_newer_review(rig):  # noqa: F811
+    device = await _device(rig)
+    await _say(rig, _asked("r1"), _asked("r2"), _asked("r1"), _done("block", "r2"))
+    assert await _facts(rig, device) == [("Last", "ann"), ("Result", "Changes needed")]
 
 
 @pytest.mark.asyncio
