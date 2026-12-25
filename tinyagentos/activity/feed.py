@@ -6,12 +6,15 @@ decided when it is read, for the owner who asks: ``tinyagentos.activity.view``.
 """
 from __future__ import annotations
 
+import asyncio
 import logging
 import secrets
 import time
 from collections import deque
 from collections.abc import Iterable
 from typing import NamedTuple
+
+from tinyagentos.activity.models import PREFIX
 
 logger = logging.getLogger(__name__)
 
@@ -77,3 +80,46 @@ def note(state: object, kind: str, agent: object, service: str, detail: str = ""
         feed.record(kind, agent, service, detail=str(detail or ""))
     except Exception as exc:  # noqa: BLE001
         logger.warning("activity: not recorded (%s)", type(exc).__name__)
+    _note_model_use(state, kind, agent, service)
+
+
+def _note_model_use(state: object, kind: str, agent: object, service: str) -> None:
+    """Remember that a known owner used a model, at most once per minute.
+
+    Fires the write and forgets it: it must never disturb the model request.
+    """
+    if not service.startswith(PREFIX):
+        return
+    agent = str(agent or "")
+    if not agent:
+        return
+    store = getattr(state, "agent_registry", None)
+    if store is None or store._db is None:
+        return
+    try:
+        asyncio.create_task(_write_model_use(store, agent, service[len(PREFIX):], time.time()))
+    except Exception:  # noqa: BLE001 - no running loop must not break the request
+        logger.warning("activity: model use not scheduled", exc_info=True)
+
+
+async def _write_model_use(store, agent: str, model: str, last_at: float) -> None:
+    """Resolve the owner of ``agent`` and note the use.
+
+    ``agent`` is a ``user:<id>`` principal (a signed-in person) or an agent
+    canonical_id; only a known owner is recorded.  A failing write never
+    raises.
+    """
+    try:
+        canonical_id = agent
+        if agent.startswith("user:"):
+            owner = agent[len("user:"):]
+        else:
+            record = await store.get(agent)
+            if record is None:
+                return
+            owner = record.get("user_id") or ""
+        if not owner:
+            return
+        await store.note_model_use(owner, model, canonical_id, last_at)
+    except Exception:  # noqa: BLE001 - the use log never disturbs the request
+        logger.exception("activity: model use write failed")

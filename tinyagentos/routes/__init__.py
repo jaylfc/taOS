@@ -395,6 +395,7 @@ def register_all_routers(app):
         _mount(app, f'tinyagentos.routes.{_name}', _csrf)
 
     _mount(app, 'tinyagentos.routes.activity', _csrf)
+    _mount(app, 'tinyagentos.routes.activity_models', _csrf)
 
     # Model Activity feed (#208): ring-buffer snapshot + SSE stream. Owned by
     # routes/model_activity.py; the buffer itself is app.state.model_activity.

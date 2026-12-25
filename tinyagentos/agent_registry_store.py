@@ -381,6 +381,36 @@ async def _migration_v10_add_activity_shown(conn) -> None:
     await _add_column(conn, "activity_shown", "INTEGER")
 
 
+async def _migration_v11_add_activity_model_switches(conn) -> None:
+    """Per-owner model switches for the screensavers, plus a use log.
+
+    ``activity_model_shown`` stores the owner's switch per model; a model
+    without a row counts as shown, so an owner who never touches it sees
+    exactly what they saw before. ``activity_model_use`` notes that one of
+    the owner's agents asked a model, at most once per minute per pair.
+    Both tables live in this database and stay on this machine: they are not
+    part of a registry export (like ``activity_shown``).
+    """
+    await conn.executescript(
+        """
+        CREATE TABLE IF NOT EXISTS activity_model_shown (
+            user_id    TEXT    NOT NULL,
+            model      TEXT    NOT NULL,
+            shown      INTEGER NOT NULL,
+            PRIMARY KEY (user_id, model)
+        );
+        CREATE TABLE IF NOT EXISTS activity_model_use (
+            user_id       TEXT    NOT NULL,
+            model         TEXT    NOT NULL,
+            canonical_id  TEXT    NOT NULL,
+            last_at       REAL    NOT NULL,
+            PRIMARY KEY (user_id, model, canonical_id)
+        );
+        """
+    )
+    await conn.commit()
+
+
 async def _add_column(conn, name: str, kind: str) -> None:
     cur = await conn.execute("PRAGMA table_info(agent_registry)")
     if name not in {row[1] for row in await cur.fetchall()}:
@@ -792,6 +822,7 @@ class AgentRegistryStore(BaseStore):
         await _migration_v8_backfill_sponsorship(self._db)
         await _migration_v9_add_bio(self._db)
         await _migration_v10_add_activity_shown(self._db)
+        await _migration_v11_add_activity_model_switches(self._db)
         from tinyagentos.a2a_names import ensure_registry_meta
 
         await ensure_registry_meta(self._db)
@@ -1873,3 +1904,88 @@ class AgentRegistryStore(BaseStore):
             }
 
         return [_node(r, 0, frozenset()) for r in roots]
+
+    # ------------------------------------------------------------------
+    # Model switches for the screensavers (#model-shown)
+    # ------------------------------------------------------------------
+
+    async def set_model_shown(self, user_id: str, model: str, shown: bool) -> None:
+        """Store the owner's switch for *model* (1 shown, 0 hidden)."""
+        if self._db is None:
+            raise RuntimeError("AgentRegistryStore not initialised")
+        async with self._write_lock:
+            await self._db.execute(
+                "INSERT INTO activity_model_shown (user_id, model, shown) VALUES (?, ?, ?) "
+                "ON CONFLICT(user_id, model) DO UPDATE SET shown = excluded.shown",
+                (user_id, model, 1 if shown else 0))
+            await self._db.commit()
+
+    async def get_model_shown(self, user_id: str, model: str) -> Optional[bool]:
+        """Return the stored switch for (owner, model), or None when unset.
+
+        None means the model counts as shown: nobody said otherwise.
+        """
+        if self._db is None:
+            raise RuntimeError("AgentRegistryStore not initialised")
+        row = await (
+            await self._db.execute(
+                "SELECT shown FROM activity_model_shown WHERE user_id = ? AND model = ?",
+                (user_id, model),
+            )
+        ).fetchone()
+        return None if row is None else (row[0] == 1)
+
+    async def list_model_shown(self, user_id: str) -> list[dict]:
+        """Return [{"model", "shown"}] for every switch the owner has set."""
+        if self._db is None:
+            raise RuntimeError("AgentRegistryStore not initialised")
+        cursor = await self._db.execute(
+            "SELECT model, shown FROM activity_model_shown WHERE user_id = ? ORDER BY model",
+            (user_id,))
+        rows = await cursor.fetchall()
+        return [{"model": r[0], "shown": r[1] == 1} for r in rows]
+
+    async def note_model_use(self, user_id: str, model: str, canonical_id: str, last_at: float) -> None:
+        """Note that the owner's agent ``canonical_id`` asked ``model``.
+
+        At most once per minute per (owner, model, agent): a write whose
+        row is younger than a minute is skipped.  A failing write never
+        raises.
+        """
+        if self._db is None or not user_id or not model or not canonical_id:
+            return
+        async with self._write_lock:
+            row = await (
+                await self._db.execute(
+                    "SELECT last_at FROM activity_model_use "
+                    "WHERE user_id = ? AND model = ? AND canonical_id = ?",
+                    (user_id, model, canonical_id),
+                )
+            ).fetchone()
+            if row is not None and last_at - row[0] < 60.0:
+                return
+            try:
+                await self._db.execute(
+                    "INSERT INTO activity_model_use (user_id, model, canonical_id, last_at) "
+                    "VALUES (?, ?, ?, ?) "
+                    "ON CONFLICT(user_id, model, canonical_id) DO UPDATE SET last_at = excluded.last_at",
+                    (user_id, model, canonical_id, last_at),
+                )
+                await self._db.commit()
+            except Exception:  # noqa: BLE001 - the use log never disturbs the request
+                await self._db.rollback()
+
+    async def models_used_recently(
+        self, user_id: str, *, within_seconds: int = 30 * 86400
+    ) -> list[tuple[str, str]]:
+        """Return (model, canonical_id) pairs the owner used within a window."""
+        if self._db is None:
+            raise RuntimeError("AgentRegistryStore not initialised")
+        now = time.time()
+        cursor = await self._db.execute(
+            "SELECT DISTINCT model, canonical_id FROM activity_model_use "
+            "WHERE user_id = ? AND last_at >= ?",
+            (user_id, now - within_seconds),
+        )
+        rows = await cursor.fetchall()
+        return [(r[0], r[1]) for r in rows]

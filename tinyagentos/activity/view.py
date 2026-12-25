@@ -39,6 +39,7 @@ class People:
         self.closed: set[str] = set()  # other people and their agents
         self.gone: set[str] = set()  # the owner's own agents that are not active any more
         self.off: set[str] = set()  # the owner's own agents that are not switched on, and their sessions
+        self.off_models: set[str] = set()  # models the owner switched off for the screensavers
         self.chosen = False  # the owner used the switch, for whichever agent
         self.everybody: set[str] = set()  # the keys of all owners' agents: whom a message can name
 
@@ -131,6 +132,10 @@ async def _people(request, owner_id: str) -> People:
     if out.off and getattr(getattr(state, "coding_live_store", None), "_db", None) is not None:
         out.off |= {key(f"session:{s['id']}") for s in await sessions_with_agents(state, owner_id)
                     if s["agents"] and {key(a) for a in s["agents"]} <= out.off}
+    if getattr(registry, "_db", None) is not None:
+        for row in await registry.list_model_shown(owner_id):
+            if not row["shown"]:
+                out.off_models.add(row["model"])
     return out
 
 
@@ -138,6 +143,8 @@ def shown(pulse: Pulse, who: People, owner_id: str, rights: frozenset[str]) -> l
     """The pulse as this device of the owner sees it, [] when it is not for it."""
     if pulse.service.startswith(PREFIX) and ACTIVITY_READ not in rights:
         return []
+    if pulse.service.startswith(PREFIX) and pulse.service[len(PREFIX):] in who.off_models:
+        return []  # an off model sends no node and no pulse that starts or ends there
     if pulse.kind == EXCHANGE:
         if pulse.owner != owner_id or SESSIONS_READ not in rights or pulse.agent in who.off:
             return []
