@@ -4,7 +4,7 @@ import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import { asks, busy, quiet } from "../fixtures/feeds.mjs";
 import expected from "../fixtures/expected.json";
-import { CARD_SECONDS, COMET_SECONDS, PLAY_AFTER, pieces, route, turnAngle } from "./scene.mjs";
+import { CARD_SECONDS, COMET_SECONDS, PLAY_AFTER, controllerTime, pieces, route, shaderTime, turnAngle } from "./scene.mjs";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const AMBER = "#F5B841";
@@ -195,28 +195,37 @@ describe("14 two clients, one controller clock", function () {
       pulses: [{ seq: 9, at: 8000, kind: "message", from: "agent:ada", via: "a2a", to: "agent:ben" }]
     };
     var settings = opts({ seed: 4 });
-    var localA = 8007;
-    var localB = 8012;
-    var skewA = 0;
-    var skewB = 5;
-    var timeA = localA - skewA;
-    var timeB = localB - skewB;
-    expect(timeA).toBe(timeB);
-    expect(turnAngle(timeA, settings.seed, settings.speed)).toBe(turnAngle(timeB, settings.seed, settings.speed));
+    var sampleA = { local: 8007.02, server: 8007 };
+    var sampleB = { local: 8012.08, server: 8007 };
+    var localNowA = 8007.2;
+    var localNowB = 8012.2;
+    var timeA = controllerTime(localNowA, sampleA);
+    var timeB = controllerTime(localNowB, sampleB);
+    expect(Math.abs(timeA - timeB)).toBeLessThanOrEqual(0.1);
+    expect(timeA).not.toBe(timeB);
     var pictureA = pieces(feed, timeA, settings);
     var pictureB = pieces(feed, timeB, settings);
-    samePieces(pictureA, pictureB);
-    var cometA = ofShape(pictureA, "comet");
+    var cometA = ofShape(pictureA, "comet", "9");
+    var cometB = ofShape(pictureB, "comet", "9");
     expect(cometA).toBeTruthy();
-    expect(cometA.label).toBe("9");
+    expect(cometB).toBeTruthy();
+    expect(cometA.label).toBe(cometB.label);
+    expect(cometA.from).toBe(cometB.from);
+    expect(cometA.to).toBe(cometB.to);
+    expect(cometA.via).toBe(cometB.via);
 
-    var off = pieces(feed, timeB + 0.1, settings);
-    var angleOff = Math.abs(turnAngle(timeB + 0.1, settings.seed, settings.speed) - turnAngle(timeA, settings.seed, settings.speed));
-    var oneTenth = Math.abs(turnAngle(timeA + 0.1, settings.seed, settings.speed) - turnAngle(timeA, settings.seed, settings.speed));
-    near(angleOff, oneTenth, "angle over 0.1s");
+    var angleA = turnAngle(timeA, settings.seed, settings.speed);
+    var angleB = turnAngle(timeB, settings.seed, settings.speed);
+    var oneTenth = Math.abs(turnAngle(timeA + 0.1, settings.seed, settings.speed) - angleA);
+    var oneTenthB = Math.abs(turnAngle(timeB + 0.1, settings.seed, settings.speed) - angleB);
+    expect(Math.abs(angleA - angleB)).toBeLessThanOrEqual(Math.max(oneTenth, oneTenthB));
     expect(oneTenth).toBeGreaterThan(0);
     expect(oneTenth).toBeLessThan(0.02);
-    expect(ofShape(off, "comet").label).toBe(cometA.label);
+
+    var laterA = ofShape(pieces(feed, timeA + 0.1, settings), "comet", "9");
+    var laterB = ofShape(pieces(feed, timeB + 0.1, settings), "comet", "9");
+    var room = Math.max(dist(cometA.place, laterA.place), dist(cometB.place, laterB.place));
+    expect(dist(cometA.place, cometB.place)).toBeLessThanOrEqual(room + 1e-6);
   });
 });
 
@@ -395,9 +404,135 @@ describe("movement, comets, moods, layout", function () {
   });
 });
 
+describe("the live feed's own shapes", function () {
+  function room() {
+    return [
+      { id: "agent:ada", kind: "agent", name: "Ada", colour: "#3EE6C4", mood: "idle", activity_shown: true, facts: [], last: 5000 },
+      { id: "a2a", kind: "a2a", name: "A2A", facts: [], last: 5000 },
+      { id: "memory", kind: "memory", name: "Memory", facts: [], last: 5000 },
+      { id: "reviewer", kind: "reviewer", name: "Reviewer", facts: [], last: 5000 }
+    ];
+  }
+  function centre(list, label) {
+    for (var i = 0; i < list.length; i++) {
+      if (list[i].label === label && BODY.indexOf(list[i].shape) >= 0) return list[i];
+    }
+    return null;
+  }
+  var settings = opts({ seed: 8, width: 1400, height: 900 });
+
+  it("sends one agent out to the hub and back in that agent's colour", function () {
+    var feed = {
+      boot: "exchange",
+      seq: 1,
+      time: 5000,
+      view: "names",
+      nodes: room(),
+      pulses: [{ seq: 1, at: 5000, kind: "exchange", from: "agent:ada", via: "a2a", to: "agent:ada" }]
+    };
+    function at(u) {
+      return pieces(feed, 5000 + PLAY_AFTER + u * COMET_SECONDS, settings);
+    }
+    var start = at(0);
+    var mid = at(0.5);
+    var end = at(1);
+    var comet = ofShape(start, "comet", "1");
+    expect(comet.colour).toBe("#3EE6C4");
+    expect(comet.from).toBe("agent:ada");
+    expect(comet.to).toBe("agent:ada");
+    expect(comet.via).toBe("a2a");
+    near(dist(comet.place, centre(start, "agent:ada").place), 0, "leaves the agent");
+    near(dist(ofShape(mid, "comet", "1").place, centre(mid, "a2a").place), 0, "reaches the hub");
+    near(dist(ofShape(end, "comet", "1").place, centre(end, "agent:ada").place), 0, "returns");
+    expect(ofShape(start, "trail", "1")).toBeNull();
+  });
+
+  it("runs a save from one hub to another hub", function () {
+    var feed = {
+      boot: "save",
+      seq: 1,
+      time: 5000,
+      view: "names",
+      nodes: room(),
+      pulses: [{ seq: 7, at: 5000, kind: "save", from: "a2a", to: "memory" }]
+    };
+    var start = pieces(feed, 5000 + PLAY_AFTER, settings);
+    var end = pieces(feed, 5000 + PLAY_AFTER + COMET_SECONDS, settings);
+    var comet = ofShape(start, "comet", "7");
+    expect(comet).toBeTruthy();
+    expect(comet.colour).toBe("#6FE3FF");
+    expect(comet.via).toBeUndefined();
+    near(dist(comet.place, centre(start, "a2a").place), 0, "leaves a2a");
+    near(dist(ofShape(end, "comet", "7").place, centre(end, "memory").place), 0, "reaches memory");
+  });
+
+  it("draws a reviewer as a hub", function () {
+    var feed = {
+      boot: "review",
+      seq: 1,
+      time: 5000,
+      view: "names",
+      nodes: room(),
+      pulses: []
+    };
+    var hub = ofShape(pieces(feed, 5000, settings), "hub", "reviewer");
+    expect(hub).toBeTruthy();
+    expect(hub.colour).toBe("#A9B4FF");
+  });
+});
+
+describe("a comet keeps a fading trail on the same way", function () {
+  it("draws eight smaller, paler pieces and none before the comet starts", function () {
+    var feed = {
+      boot: "trail",
+      seq: 1,
+      time: 5000,
+      view: "names",
+      nodes: crowd.nodes,
+      pulses: [{ seq: 1, at: 5000, kind: "message", from: "agent:ada", via: "a2a", to: "agent:ben" }]
+    };
+    var settings = opts({ seed: 8, width: 1400, height: 900 });
+    var start = 5000 + PLAY_AFTER;
+    var opened = pieces(feed, start, settings);
+    expect(opened.filter(function (p) { return p.shape === "trail"; }).length).toBe(0);
+    var early = pieces(feed, start + 0.05, settings);
+    expect(early.filter(function (p) { return p.shape === "trail"; }).length).toBe(1);
+    var time = start + 2;
+    var list = pieces(feed, time, settings);
+    var trails = list.filter(function (p) { return p.shape === "trail" && p.label === "1"; });
+    expect(trails.length).toBe(8);
+    trails.sort(function (a, b) { return b.size - a.size; });
+    var comet = ofShape(list, "comet", "1");
+    expect(trails[0].size).toBeLessThan(comet.size);
+    expect(trails[0].light).toBeLessThan(comet.light);
+    expect(trails[0].colour).toBe(comet.colour);
+    for (var i = 1; i < trails.length; i++) {
+      expect(trails[i].size).toBeLessThan(trails[i - 1].size);
+      expect(trails[i].light).toBeLessThan(trails[i - 1].light);
+      expect(trails[i].colour).toBe(comet.colour);
+    }
+    var earlier = ofShape(pieces(feed, time - 0.05, settings), "comet", "1");
+    near(dist(trails[0].place, earlier.place), 0, "trail on the way");
+  });
+});
+
+describe("shader time stays inside one hour", function () {
+  it("folds the controller clock into 0 up to 3600", function () {
+    expect(shaderTime(0)).toBe(0);
+    expect(shaderTime(3599.5)).toBe(3599.5);
+    expect(shaderTime(3600)).toBe(0);
+    expect(shaderTime(7200.25)).toBe(0.25);
+    expect(shaderTime(1798200000.5)).toBe(0.5);
+    expect(shaderTime(-0.25)).toBe(3599.75);
+    var a = controllerTime(100.02, { local: 100, server: 1798200000 });
+    var b = controllerTime(105.08, { local: 105, server: 1798200000 });
+    expect(Math.abs(a - b)).toBeLessThanOrEqual(0.1);
+  });
+});
+
 describe("the core stays a pure ES2016 picture", function () {
   it("has no clock, no Math.random and no Date, and the same text parses without import or export", function () {
-    var names = readdirSync(here).filter(function (name) { return name.endsWith(".mjs") && name !== "scene.test.mjs" && name !== "scene.mjs"; });
+    var names = readdirSync(here).filter(function (name) { return name.endsWith(".mjs") && name.indexOf(".test.") < 0 && name !== "scene.mjs"; });
     names.sort();
     expect(names).toEqual(["layout.mjs", "num.mjs", "pieces.mjs", "route.mjs"]);
     var src = "";
@@ -416,9 +551,10 @@ describe("the core stays a pure ES2016 picture", function () {
     new Function(src);
     var glow = readFileSync(join(here, "../glsl/glow.glsl"), "utf8");
     var dust = readFileSync(join(here, "../glsl/dust.glsl"), "utf8");
-    expect(glow.indexOf("#version 300 es")).toBe(0);
-    expect(dust.indexOf("#version 300 es")).toBe(0);
-    expect(glow.indexOf("u_time")).toBeGreaterThan(0);
+    expect(glow.indexOf("#version")).toBe(-1);
+    expect(dust.indexOf("#version")).toBe(-1);
+    expect(glow.indexOf("u_time")).toBe(-1);
+    expect(glow.indexOf("pulse")).toBe(-1);
     expect(dust.indexOf("u_time")).toBeGreaterThan(0);
   });
 });

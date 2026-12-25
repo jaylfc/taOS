@@ -1,71 +1,148 @@
 // A path from one place to another that does not cut through a third ball.
-// Endpoints stay put. The middle of a two-leg comet is the hub, decided by time.
+// The side of each bow is chosen once. Its size follows the places of the moment.
 
-import { hypot, lerp } from "./num.mjs";
+import { hypot } from "./num.mjs";
 
-function distToSegment(p, a, b) {
-  var abx = b.x - a.x;
-  var aby = b.y - a.y;
-  var ab2 = abx * abx + aby * aby;
-  var t = ab2 === 0 ? 0 : ((p.x - a.x) * abx + (p.y - a.y) * aby) / ab2;
-  if (t < 0) t = 0;
-  if (t > 1) t = 1;
-  return hypot(p.x - (a.x + abx * t), p.y - (a.y + aby * t));
-}
+var CLEAR = 2;
 
-function worstHit(a, b, obstacles) {
-  var found = null;
-  var i;
-  var gap;
-  var need;
-  for (i = 0; i < obstacles.length; i++) {
-    gap = distToSegment(obstacles[i], a, b);
-    need = obstacles[i].r + 3 - gap;
-    if (need > 0 && (!found || need > found.need)) {
-      found = { x: obstacles[i].x, y: obstacles[i].y, r: obstacles[i].r, need: need, gap: gap };
-    }
+function bowHeight(ds, lat, need, sign) {
+  var absLat = lat < 0 ? -lat : lat;
+  var same = sign * lat > 0;
+  var reach2;
+  var ad;
+  var ret;
+  if (!same) {
+    reach2 = need * need - lat * lat;
+    if (reach2 <= 0 || ds * ds >= reach2) return 0;
+    return sign * (Math.sqrt(need * need - ds * ds) - absLat);
   }
-  return found;
+  if (ds * ds <= need * need) {
+    return sign * (Math.sqrt(Math.max(0, need * need - ds * ds)) + absLat);
+  }
+  ad = ds < 0 ? -ds : ds;
+  ret = need + absLat;
+  if (ad >= need + ret) return 0;
+  return sign * absLat * (1 - (ad - need) / ret);
 }
 
-function bulge(a, b, hit) {
+function bow(u, a, b, obs) {
+  var dx;
+  var dy;
+  var len;
+  var tx;
+  var ty;
+  var nx;
+  var ny;
+  var s;
+  var h;
+  var i;
+  var o;
+  var along;
+  var lat;
+  var hh;
+  if (u <= 0) return { x: a.x, y: a.y };
+  if (u >= 1) return { x: b.x, y: b.y };
+  dx = b.x - a.x;
+  dy = b.y - a.y;
+  len = hypot(dx, dy);
+  if (len < 1e-6) return { x: a.x, y: a.y };
+  tx = dx / len;
+  ty = dy / len;
+  nx = -ty;
+  ny = tx;
+  s = u * len;
+  h = 0;
+  for (i = 0; i < obs.length; i++) {
+    o = obs[i];
+    along = (o.x - a.x) * tx + (o.y - a.y) * ty;
+    lat = (o.x - a.x) * nx + (o.y - a.y) * ny;
+    hh = bowHeight(s - along, lat, o.need, o.sign);
+    if (hh < 0 && hh < h) h = hh;
+    else if (hh > 0 && hh > h) h = hh;
+  }
+  return { x: a.x + tx * s + nx * h, y: a.y + ty * s + ny * h };
+}
+
+function legSides(a, b, placed) {
+  var sides = {};
+  var dx;
+  var dy;
+  var len;
+  var nx;
+  var ny;
+  var id;
+  var rec;
+  var lat;
+  if (!a || !b) return sides;
+  dx = b.x - a.x;
+  dy = b.y - a.y;
+  len = hypot(dx, dy) || 1;
+  nx = -dy / len;
+  ny = dx / len;
+  for (id in placed) {
+    if (!placed.hasOwnProperty(id)) continue;
+    if (id === a.id || id === b.id) continue;
+    rec = placed[id];
+    lat = (rec.x - a.x) * nx + (rec.y - a.y) * ny;
+    sides[id] = lat >= 0 ? -1 : 1;
+  }
+  return sides;
+}
+
+function obstacleList(a, b, placed, sides) {
+  var out = [];
   var dx = b.x - a.x;
   var dy = b.y - a.y;
   var len = hypot(dx, dy) || 1;
   var nx = -dy / len;
   var ny = dx / len;
-  var side = (hit.x - a.x) * nx + (hit.y - a.y) * ny;
-  var sign = side >= 0 ? -1 : 1;
-  var push = hit.r + 6 - hit.gap;
-  if (push < 6) push = 6;
-  return {
-    x: (a.x + b.x) / 2 + nx * sign * push,
-    y: (a.y + b.y) / 2 + ny * sign * push
-  };
+  var id;
+  var rec;
+  var sign;
+  var lat;
+  for (id in placed) {
+    if (!placed.hasOwnProperty(id)) continue;
+    if (id === a.id || id === b.id) continue;
+    rec = placed[id];
+    if (sides && (sides[id] === 1 || sides[id] === -1)) sign = sides[id];
+    else {
+      lat = (rec.x - a.x) * nx + (rec.y - a.y) * ny;
+      sign = lat >= 0 ? -1 : 1;
+    }
+    out.push({ x: rec.x, y: rec.y, need: rec.size + CLEAR, sign: sign });
+  }
+  return out;
 }
 
 function route(from, to, obstacles) {
-  var blocks = obstacles || [];
-  var points = [from, to];
-  var pass;
-  var next;
+  var list = obstacles || [];
+  var dx = to.x - from.x;
+  var dy = to.y - from.y;
+  var len = hypot(dx, dy) || 1;
+  var nx = -dy / len;
+  var ny = dx / len;
+  var signed = [];
+  var points;
   var i;
-  var hit;
-  var changed;
-  for (pass = 0; pass < 6; pass++) {
-    next = [points[0]];
-    changed = false;
-    for (i = 0; i < points.length - 1; i++) {
-      hit = worstHit(points[i], points[i + 1], blocks);
-      if (hit) {
-        next.push(bulge(points[i], points[i + 1], hit));
-        changed = true;
-      }
-      next.push(points[i + 1]);
-    }
-    points = next;
-    if (!changed) break;
+  var lat;
+  var steps;
+  var u;
+  for (i = 0; i < list.length; i++) {
+    lat = (list[i].x - from.x) * nx + (list[i].y - from.y) * ny;
+    signed.push({
+      x: list[i].x,
+      y: list[i].y,
+      need: list[i].r + CLEAR,
+      sign: lat >= 0 ? -1 : 1
+    });
   }
+  points = [{ x: from.x, y: from.y }];
+  steps = 32;
+  for (i = 1; i < steps; i++) {
+    u = i / steps;
+    points.push(bow(u, from, to, signed));
+  }
+  points.push({ x: to.x, y: to.y });
   return points;
 }
 
@@ -92,8 +169,8 @@ function pointAlong(points, u) {
     if (acc + lengths[i] >= target - 1e-9) {
       f = lengths[i] === 0 ? 0 : (target - acc) / lengths[i];
       return {
-        x: lerp(points[i].x, points[i + 1].x, f),
-        y: lerp(points[i].y, points[i + 1].y, f)
+        x: points[i].x + (points[i + 1].x - points[i].x) * f,
+        y: points[i].y + (points[i + 1].y - points[i].y) * f
       };
     }
     acc += lengths[i];
@@ -118,32 +195,19 @@ function obstaclesExcept(placed, keepA, keepB) {
   return out;
 }
 
-function cometPoint(u, fromRec, viaRec, toRec, placed) {
-  var poly;
+function cometPoint(u, fromRec, viaRec, toRec, placed, plan) {
+  var sidesOut = plan && plan.out ? plan.out : null;
+  var sidesBack = plan && plan.back ? plan.back : null;
   if (u <= 0) return { x: fromRec.x, y: fromRec.y };
   if (u >= 1) return { x: toRec.x, y: toRec.y };
   if (viaRec) {
-    if (u <= 0.5) {
-      poly = route(
-        { x: fromRec.x, y: fromRec.y },
-        { x: viaRec.x, y: viaRec.y },
-        obstaclesExcept(placed, fromRec.id, viaRec.id)
-      );
-      return pointAlong(poly, u / 0.5);
+    if (u === 0.5) return { x: viaRec.x, y: viaRec.y };
+    if (u < 0.5) {
+      return bow(u / 0.5, fromRec, viaRec, obstacleList(fromRec, viaRec, placed, sidesOut));
     }
-    poly = route(
-      { x: viaRec.x, y: viaRec.y },
-      { x: toRec.x, y: toRec.y },
-      obstaclesExcept(placed, viaRec.id, toRec.id)
-    );
-    return pointAlong(poly, (u - 0.5) / 0.5);
+    return bow((u - 0.5) / 0.5, viaRec, toRec, obstacleList(viaRec, toRec, placed, sidesBack));
   }
-  poly = route(
-    { x: fromRec.x, y: fromRec.y },
-    { x: toRec.x, y: toRec.y },
-    obstaclesExcept(placed, fromRec.id, toRec.id)
-  );
-  return pointAlong(poly, u);
+  return bow(u, fromRec, toRec, obstacleList(fromRec, toRec, placed, sidesOut));
 }
 
-export { route, pointAlong, cometPoint, obstaclesExcept };
+export { route, pointAlong, cometPoint, obstaclesExcept, legSides };

@@ -38,4 +38,14 @@ function round6(value) {
   return n;
 }
 
-export { hash, clamp, lerp, hypot, round6 };
+function shaderTime(time) {
+  var t = time % 3600;
+  if (t < 0) t += 3600;
+  return t;
+}
+
+function controllerTime(localNow, sample) {
+  return sample.server + (localNow - sample.local);
+}
+
+export { hash, clamp, lerp, hypot, round6, shaderTime, controllerTime };
