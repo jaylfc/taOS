@@ -14,7 +14,7 @@ display turning off, whichever is first.
 import json
 import sys
 
-from . import actions, schedule, settings, state, supply
+from . import actions, saver, schedule, settings, state, supply
 
 USAGE = __doc__
 
@@ -119,10 +119,17 @@ def cmd_status(args):
         print(_no_promise_note(lock, settings.load(saver=False)[0]))
     else:
         print(_idle_picture(values))
+    if values["saver_start"] and saver.program() is None:
+        print("no picture program installed")
     if not running:
         print("service: not running")
         return 0
     print("service: running (pid %d), %s" % (running["pid"], running["engine"]))
+    lock = running.get("lock") or {}
+    if lock.get("unconfirmed", 0) > 1:
+        print("lock: asked for, but the screen is not locked (asked %d times, again every 5 s)" % lock["unconfirmed"])
+    elif lock.get("due_in") is not None:
+        print("lock due in %d s (the screensaver start has passed)" % lock["due_in"])
     print("timers armed: %s" % (", ".join("%gs" % (ms / 1000) for ms in running["armed_ms"]) or "none"))
     print("paused by inhibit: %s (%d held)" % ("yes" if running["paused"] else "no", len(running["inhibitors"])))
     for name, what in sorted(running["names"].items()):

@@ -16,7 +16,7 @@ namespace TaosSettings {
 //   requirePassword: minutes after the screensaver starts or the display turns off, whichever is first; 0 is
 //   immediately, -1 is never.
 // displayOff and requirePassword are what the service uses: with a screensaver on, a key that is not in the file
-// reads as 180 and 15.
+// reads as 0 (never) and 5.
 class PowerSettings : public QObject {
     Q_OBJECT
     Q_PROPERTY(int displayOff READ displayOff NOTIFY changed)
@@ -36,7 +36,7 @@ public:
     static QString defaultPath();   // $TAOS_POWER_CONFIG, else $XDG_CONFIG_HOME/taos/power.json
     static constexpr int kMaxMinutes = 1440;
     static constexpr int kSaverFallback = 10;   // a saver_start that cannot be understood, as `taos-power` reads it
-    static constexpr int kRules = 2;            // settings.RULES: the service that counts the lock from saver_start
+    static constexpr int kRules = 3;            // settings.RULES: the service that keeps the lock time, with these defaults
     explicit PowerSettings(const QString &path = defaultPath(), bool watch = true,
                            const QString &supplyRoot = QStringLiteral("/sys/class/power_supply"),
                            const QStringList &lockCommand = {QStringLiteral("loginctl"), QStringLiteral("lock-session")},

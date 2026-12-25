@@ -110,9 +110,9 @@ nothing in the repo started; `taos-kwin-session` now only stops that old unit at
 
   | key | meaning | default |
   |---|---|---|
-  | `display_off` | minutes without input before the display turns off; `0` or `never` | 10 (180 with a screensaver) |
+  | `display_off` | minutes without input before the display turns off; `0` or `never` | 10 (never with a screensaver) |
   | `saver_start` | minutes without input before the screensaver starts; `0` or `never` is no screensaver | 0 |
-  | `require_password` | minutes after the screensaver starts or the display turns off, whichever is first, before a password is needed; `0` immediately, `-1` or `never` | 0 (15 with a screensaver) |
+  | `require_password` | minutes after the screensaver starts or the display turns off, whichever is first, before a password is needed; `0` immediately, `-1` or `never` | 0 (5 with a screensaver) |
   | `sleep_ac`, `sleep_battery` | minutes before the computer suspends (mains, battery); `never` | never |
   | `keep_on_media` | a playing video (an inhibit) keeps everything on | true |
   | `dim_before_off` | dim the screen 30 s before it turns off (needs a display timeout of 2 minutes or more) | true |
@@ -121,10 +121,10 @@ nothing in the repo started; `taos-kwin-session` now only stops that old unit at
   screensaver names it owns. A setting of never creates no timer at all.
 - **Lock time**: the earlier of `saver_start` and `display_off` (leaving out one that is off), plus
   `require_password`. So the PC still locks when the display is set never to turn off. A sleep from this service's
-  own timer locks first unless `require_password` is never. Nothing draws a screensaver yet: `saver_start` only
-  moves the lock and the two defaults, and Settings has no row for it yet (`taos-power set saver_start 10`, `never`
-  to undo).
-  - The screensaver defaults (15 and 180) stand in only for keys that are not in the file and are never written, so
+  own timer locks first unless `require_password` is never. The picture program is not part of the tree
+  yet (see **The picture** below), so so far `saver_start` only moves the lock and the two defaults. It is set in
+  Settings, Lock and screen, or with `taos-power set saver_start 10` (`never` to undo).
+  - The screensaver defaults (password after 5 minutes, display never off) stand in only for keys that are not in the file and are never written, so
     turning it off brings the earlier plan back. A key in the file counts as the person's choice.
   - A `saver_start` that cannot be understood counts as 10 minutes with the password at once, so it still locks.
     A file without `saver_start` behaves exactly as before. A whole number written as 10.0 is read as 10.
@@ -133,6 +133,72 @@ nothing in the repo started; `taos-kwin-session` now only stops that old unit at
     `$XDG_RUNTIME_DIR/taos-power/state.json`. A screensaver lock is promised only for a live process whose start time
     matches, that knows the rule and is `running`. Otherwise `plan` shows the settings without the screensaver, and
     `status` and Settings say why: not connected to the compositor, or a sign-out and sign-in is needed.
+- **The lock time holds** once the `saver_start` time has passed. The service keeps that moment and the lock time on
+  `CLOCK_BOOTTIME` (sleep counts) in `$XDG_RUNTIME_DIR/taos-power/lock-due.json` (mode 0600) and locks by its own
+  timer. While the open picture is up, input does not clear it but moves it (see **The picture**). Otherwise only
+  input clears it, and only before it is due (KWin reports the same for a program of this user that calls
+  `org.freedesktop.ScreenSaver.SimulateUserActivity`, so such a program can clear it too). An inhibit, mains or battery, a reconnect to KWin, or a
+  restart of the service never moves it later; a time already past locks at once; a file that is broken, not a private
+  file of this user, or unreadable means the lock is due (a file from an earlier boot is ignored). A changed setting
+  moves it earlier at once and later only after the next input. Input is seen through one extra 250 ms timer that is
+  never armed again. KWin reports no input at all while a window holds a Wayland idle inhibitor, so then the kept lock
+  still comes.
+- **A lock that was asked for is seen**: the service asks `loginctl lock-session` and KWin's `Lock`, and takes only
+  KWin's own lock state (`org.kde.screensaver` `GetActive` and `ActiveChanged`) as proof. logind's `LockedHint` is not
+  used: which session it is read from depends on the machine. Not locked: asked again every 5 seconds, and
+  `taos-power status` says so.
+- **Sleep from a menu or a closed lid** is locked by KWin itself: the service writes `LockOnResume` in
+  `kscreenlockerrc` (true, or false when the password is never) and has KWin read it again. KWin holds the sleep delay
+  itself, so this also works while the service is being restarted.
+- **The picture** (`saver.py`, `show.py`): the program is `<prefix>/bin/taos-saver-host` and nothing else (never
+  `PATH`, the home folder or a variable). Not installed: no show, the same lock time, and `status` says
+  `no picture program installed`. It is started as `--open` (not locked) or `--locked`, never switched.
+  - `--open` at `saver_start`: only when not locked, no inhibit, no remote display (`taos-display-attached`) and no
+    full-screen window (`taos-window list --json`; if that cannot be read, no show). None of these delays the lock.
+  - At the lock: the lock is asked for, the open picture is ended once KWin says locked, and `--locked` starts once
+    the lock screen is **drawn**. A KWin script reports that (a window with KWin's own process id covering an output,
+    which is how the greeter's windows look) by calling `org.taos.Power.LockScreenShown`; a later such window (new
+    monitor, restarted lock screen program) makes the picture again. KWin's "locked" comes about half a second
+    before the drawing, and a picture started then ends up underneath.
+  - **Locked:** any input ends it (SIGTERM, `kill -9` after 0.4 s). Locked and quiet for one minute: it returns.
+  - **Open:** input does not end it. The program decides: a pointer move shows its close button, and a key, a click,
+    a touch or that button makes it exit with code 0. While it stays up after input, the lock is moved to the
+    password time (lock time minus `saver_start`) after the **last** input, saved in the same file. A lock that is
+    due or asked for is not taken back, and with password never nothing is kept.
+  - Exit code 0 is believed only if input was seen at most 2 s before it, or is seen within 1 s after: then no lock,
+    and the next picture comes `saver_start` after the last input. Any other end (another code, a signal, 3 s of
+    silence, code 0 without input) asks for the lock at once.
+  - How input that goes on is told from a keep-awake: each second a 1 ms timer is armed, which goes idle in the first
+    gap and is resumed by the next input. Input within 1.5 s: the picture stays. Otherwise, if the 300 ms probe
+    timer did not fire either, a Wayland idle inhibitor is held and the picture ends; the kept lock stays.
+  - Either view: an inhibit over D-Bus ends it, and so does a keep-awake. It ends before this service turns the
+    display off or suspends (where the same stage also locks, it stays until the lock is seen, so that the desktop
+    does not show: the stage waits 1 s between lock and the next command, KWin says locked after about 0.7 s, and
+    nothing enforces that order), when the lock is seen, and when the service ends; it dies with the service
+    (`PR_SET_PDEATHSIG`). A process that does not die on `kill -9` is logged and not waited for.
+
+  **What a picture program must do** (`<prefix>/bin/taos-saver-host`):
+
+  | | `--open` | `--locked` |
+  |---|---|---|
+  | lock screen permission | never asks for it | asks for it |
+  | keyboard, pointer, touch | takes them (exclusive keyboard, full input region) | takes none (keyboard interactivity `none`, empty input region), so keys reach the password field |
+  | pointer motion | stays, shows its close button | n/a |
+  | key, click, touch, close button | exits with code 0 | n/a |
+  | SIGTERM | exits | exits |
+
+  Both views write a line to stdout in every second in which they drew, the first within 3 s of starting; 3 s of
+  silence and the program is killed. Exit codes: `0` in the open view only, and only for what the person did; any
+  other end is a failure. A failed open picture locks at once (unless the password is never). A failed locked one is
+  started again at most 3 times in 10 minutes, then left alone until the next unlock.
+  It gets `--open` or `--locked` and the session's display and folder variables, nothing else. KWin grants the
+  lock screen permission to the program's path, so **the program itself must not ask for it when `--open`**. The
+  package 1 probe stands in for it in the nested test (`--open`, `--locked`).
+- **What KWin 6.3.6 does with idle timers** (measured, `tests/saver-lock/idle_facts.py`): a timer counts from the
+  moment it is armed, not from the last input; only `ext-idle-notify` version 1 is offered, so no timer ignores
+  inhibitors; input while an inhibitor is held is not reported, and the end of an inhibitor reports nothing;
+  `SimulateUserActivity` counts as input. From its
+  source: the timers use the monotonic clock, which stands still during sleep.
 - **Changes**: the timers are armed again whenever their times or actions change, counted from that moment.
   `taos-power set` and Settings hold an flock on `power.json.lock` around read, change and write. A file that cannot be
   read is replaced (`set` keeps it as `power.json.bad`) with `require_password` 0 beside the key being set.
@@ -150,8 +216,8 @@ nothing in the repo started; `taos-kwin-session` now only stops that old unit at
   main loop turn, and display commands run on a worker thread). Which of these names this service really got is shown by
   `taos-power status`. Not checked on a running KWin session yet.
 - **kscreenlocker's own autolock** (default on, after 5 minutes) would lock regardless of these settings, so
-  `profiles/desktop/kscreenlockerrc` seeds `Autolock=false` and `LockOnResume=false` (missing keys only: a person's own
-  `~/.config/kscreenlockerrc` wins, and a machine that already has those keys must change them once).
+  `profiles/desktop/kscreenlockerrc` seeds `Autolock=false` and `LockOnResume=true` (missing keys only: a person's own
+  `~/.config/kscreenlockerrc` wins for `Autolock`; `LockOnResume` follows the password setting, see above).
 - **Dimming** uses `kscreen-doctor output.<name>.brightness.<n>` (Plasma 6.3 or newer) and always restores to 100; the
   outputs it dimmed are written to `$XDG_RUNTIME_DIR/taos-power/dimmed.json` and undone at the next start if the service
   died while dimmed. Not checked on real screens yet, and the Settings row says so.
