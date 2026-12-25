@@ -176,20 +176,12 @@ def _models(seen: list[tuple[Pulse, dict]]) -> list[dict]:
     nodes = []
     for model, name in sorted(short_names(newest).items()):
         pulses = asked[model]
-        measured = [p for p in pulses if p.by == ""]
-        if measured:
-            count = sum(p.kind in (ANSWER, EXCHANGE) for p in measured)
-            facts = [{"label": "", "value": f"{count} answer{'' if count == 1 else 's'} in the last hour"}]
-            if measured[-1].detail:
-                facts.append({"label": "from", "value": _cap(measured[-1].detail, _CAP_NAME)})
-            last_at = max((p.at for p in pulses), default=0)
-        else:
-            count = sum(p.kind in (ANSWER, EXCHANGE) for p in pulses)
-            facts = [{"label": "", "value": f"{count} answer{'' if count == 1 else 's'} in the last hour"}]
-            if pulses[-1].detail:
-                facts.append({"label": "from", "value": _cap(pulses[-1].detail, _CAP_NAME)})
-            last_at = pulses[-1].at if pulses else 0
-        nodes.append({"id": PREFIX + model, "kind": "model", "name": name, "facts": facts, "last": last_at})
+        counted = [p for p in pulses if not p.by] or pulses  # one that is reported as well counts once
+        count = sum(p.kind in (ANSWER, EXCHANGE) for p in counted)
+        facts = [{"label": "", "value": f"{count} answer{'' if count == 1 else 's'} in the last hour"}]
+        if counted[-1].detail:
+            facts.append({"label": "from", "value": _cap(counted[-1].detail, _CAP_NAME)})
+        nodes.append({"id": PREFIX + model, "kind": "model", "name": name, "facts": facts, "last": pulses[-1].at})
     return nodes
 
 
@@ -200,42 +192,25 @@ def _reviewer(pairs: list[tuple[Pulse, dict]], rights: frozenset[str]) -> list[d
     if not seen:
         return []
     talks = [(pulse, line) for pulse, line in seen if pulse.service == REVIEWER]  # with the agents, not with a model
+    newest = {p.agent: p.about for p, _ in talks if p.kind != ANSWER}  # the id of each agent's newest review
+
+    def late(p: Pulse) -> bool:
+        """A step of an older review that arrives after a newer one has begun."""
+        return bool(p.about) and p.about != newest.get(p.agent, p.about)
+
+    talks = [(pulse, line) for pulse, line in talks if not late(pulse)]
     facts, asker, begun = [], seen[-1][0].agent, 0
-
-    # Find the newest asked line per agent (kind != ANSWER, service is REVIEWER)
-    newest_asked_about: dict[str, str] = {}
-    for pulse, line in reversed(seen):
-        if pulse.service == REVIEWER and pulse.kind != ANSWER:
-            agent = pulse.agent
-            if agent not in newest_asked_about:
-                newest_asked_about[agent] = pulse.about
-
     if talks:
         last, line = talks[-1]
         asker = last.agent
-        last_about = last.about
-        # "Last" fact: if about is empty or matches the newest asked about,
-        # show from this line; otherwise this pulse's about does not contribute
-        if not last_about or last_about == newest_asked_about.get(asker, ""):
-            facts.append({"label": "Last", "value": (line["from"] if last.kind != ANSWER else line["to"]).removeprefix("agent:")})
-        # if last_about is not empty and != newest asked about -> no "Last" from this pulse (fall through)
-
-        if last.kind == ANSWER and last.detail in _RESULTS and (not last_about or last_about == newest_asked_about.get(asker, "")):
+        facts.append({"label": "Last", "value": (line["from"] if last.kind != ANSWER else line["to"]).removeprefix("agent:")})
+        if last.kind == ANSWER and last.detail in _RESULTS:
             facts.append({"label": "Result", "value": _RESULTS[last.detail]})
         begun = max((p.seq for p, _ in talks if p.agent == asker and p.kind != ANSWER), default=0)
     models = [p.service.removeprefix(PREFIX) for p, _ in seen
-              if p.by == REVIEWER and p.agent == asker and p.seq > begun]
+              if p.by == REVIEWER and p.agent == asker and p.seq > begun and not late(p)]
     if models and ACTIVITY_READ in rights:
-        # Check model about against newest asked
-        model_about = None
-        # Find the about from the newest model pulse in this review
-        for pulse, line in reversed(seen):
-            if pulse.service.startswith(PREFIX) and pulse.by == REVIEWER and pulse.agent == asker:
-                model_about = pulse.about
-                break
-        if not model_about or model_about == newest_asked_about.get(asker, ""):
-            model_short = short_names(models[-1:])[models[-1]]
-            facts.append({"label": "Model", "value": model_short})
+        facts.append({"label": "Model", "value": short_names(models[-1:])[models[-1]]})
     return [{"id": REVIEWER, "kind": REVIEWER, "name": "Reviewer", "facts": facts, "last": seen[-1][1]["at"]}]
 
 

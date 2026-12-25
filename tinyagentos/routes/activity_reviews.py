@@ -75,9 +75,7 @@ class ReviewStepIn(BaseModel):
     @field_validator("review")
     @classmethod
     def _review(cls, v: str | None) -> str | None:
-        if v is None:
-            return None
-        if not v or len(v) > 64 or not re.fullmatch(r"[A-Za-z0-9._-]+", v):
+        if v is not None and not re.fullmatch(r"[A-Za-z0-9._-]{1,64}", v):
             raise ValueError("must be 1-64 characters: letters, digits and ._-")
         return v
 
