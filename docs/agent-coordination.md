@@ -848,6 +848,38 @@ drain/cluster/lock-feed router includes are grouped in
 state lives on `app.state` and persists until the process restarts, which is
 exactly when the controller is bounced after draining.
 
+## The signed list of agent names (tsk-rgrmbh)
+
+taOSmd resolves a message's recipient names to permanent ids, so it must know
+that `taos-dev`, `@taos-dev` and the permanent id are one agent. The registry
+of the controller owns the names and sends taOSmd the full list.
+
+`tinyagentos/a2a_names.py` builds the list from `agent_registry_store` (the
+permanent id plus every current name, active agents only) in the `taos-a2a-names`
+JWS form: `{"v": 1, "payload": <base64url>, "signatures": [...]}`, signed with
+the registry Ed25519 key (the same key that signs agent tokens; the private key
+never leaves the process). The payload carries `typ` `taos-a2a-names`, `iss`
+`taos-registry` and `aud` = the bus id, and NO `sub` (a payload with `sub` is
+what makes a token, so taOSmd refuses one). The list is posted to taOSmd at
+`POST /a2a/names`, an open route whose signature is the credential.
+
+The revision is `max(last sent + 1, unix seconds)`, stored in the registry
+database (`registry_meta` table, key `a2a_names_last_revision`), so a controller
+restored from an old copy goes ahead by itself; the 409 that names the revision
+taOSmd holds is the second line of defence. A name that equals the permanent id
+of ANY other agent (active, suspended, revoked or rejected) is left out of the
+list and logged once, so old mail of a removed agent cannot reach somebody who
+later takes its id; a name another active agent already claimed is left out too,
+so the list never gives one name to two agents (taOSmd would refuse it).
+
+Send policy: at start and at every change of a name, a new agent or a removed
+agent (several changes at once are one list). taOSmd not reachable: try again
+after 1, 2, 5, 15 s, then every 60 s, never blocking start or a rename. A 409
+resends once with `max(held + 1, unix seconds)`. A 400 is logged once with its
+reason and shown in the health report, not retried until the list changes. An
+older taOSmd without the route (404) is quiet: look again at the next start of
+taOSmd or once an hour. No key, token or full list ever reaches a log line.
+
 ## The OS-native agent's identity
 Every install mints an identity for the built-in taOS agent at first boot. No admin step, no prompt: if the install has an owner, the agent has an identity.
 
