@@ -164,6 +164,16 @@ class DeviceStore(BaseStore):
         )
         return [_row(_SAFE_COLS, r) for r in await cur.fetchall()]
 
+    async def list_deliverable(self) -> list[dict]:
+        """Every registered device, across users, that may receive a push:
+        not revoked and not blocked."""
+        assert self._db is not None
+        cur = await self._db.execute(
+            f"SELECT {_SAFE_COLS} FROM devices WHERE revoked = 0 AND blocked = 0 "
+            "ORDER BY registered_at DESC, device_id DESC"
+        )
+        return [_row(_SAFE_COLS, r) for r in await cur.fetchall()]
+
     async def update_push_token(self, device_id: str, push_token: str) -> dict | None:
         assert self._db is not None
         await self._db.execute(
@@ -180,11 +190,12 @@ class DeviceStore(BaseStore):
         fresh token between the fan-out and the 410 response keeps the new one.
         The device row itself is kept: the device is still paired and still
         visible to its owner, it simply has no deliverable push token until it
-        registers another. Returns True when a row was cleared.
+        registers another. A blocked device keeps its token: that is how it is
+        known when it asks again. Returns True when a row was cleared.
         """
         assert self._db is not None
         cur = await self._db.execute(
-            "UPDATE devices SET push_token = '' WHERE device_id = ? AND push_token = ?",
+            "UPDATE devices SET push_token = '' WHERE device_id = ? AND push_token = ? AND blocked = 0",
             (device_id, push_token),
         )
         await self._db.commit()
