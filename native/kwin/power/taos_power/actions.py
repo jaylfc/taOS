@@ -235,7 +235,7 @@ class Actions:
         for f in found:
             if f[1] * f[2] * f[3] >= REPEAT_MIN_PIXELS:
                 return f
-        if not found:
+        if not found and hdmi:
             log("wake repeat skipped: no connected and enabled HDMI output with a current mode")
         return None
 

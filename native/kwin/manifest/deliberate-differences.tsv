@@ -30,6 +30,7 @@ session-bin/taos-power	added	display sleep, lock and inhibit service replacing t
 shell.env	changed	the component list starts taos-power (display sleep, lock and sleep) and its argument
 share/defaults/kscreenlockerrc	added	kscreenlocker locks by itself after 5 minutes by default; the taOS power settings own locking, so its own autolock and lock on resume start off (missing keys only, a person's own choice is kept)
 bin/taos-home	added	the phone's home button
+bin/taos-display-attached	added	remote-attach display check: taos-display-wake and taos-power ask for it beside themselves, so it installs next to them; not on the first host
 session-bin/taos-home	added	the phone's home button, on the session PATH
 share/profiles/mobile/kwinrc	added	phone defaults for KWin, read only by the phone session
 share/profiles/mobile/kscreenlockerrc	added	phone lock timing, read only by the phone session

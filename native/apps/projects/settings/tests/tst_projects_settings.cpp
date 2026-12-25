@@ -74,14 +74,36 @@ QByteArray rawAuthed(quint16 port, const char *method, const QByteArray &path, c
     all += s.readAll();
     return all.mid(all.indexOf("\r\n\r\n") + 4);
 }
-// Scroll the settings page so `name` is centred in the viewport and settled before a click.
-void scrollTo(QQuickWindow *w, const QString &name)
+// Scroll the settings page until `name` lies inside the window and stays at one place. The page
+// can still grow after it has opened, so one scroll and a fixed wait are not enough: the item is
+// looked up and brought into view again in every round.
+bool scrollTo(QQuickWindow *w, const QString &name)
 {
-    QObject *root = tabRoot(w);
-    if (!root)
-        return;
-    QMetaObject::invokeMethod(root, "revealItem", Q_ARG(QVariant, name));
-    QTest::qWait(250);
+    QPointF last(-1, -1);
+    int still = 0;
+    const bool rested = waitFor([&] {
+        QObject *root = tabRoot(w);
+        if (!root)
+            return false;
+        QMetaObject::invokeMethod(root, "revealItem", Q_ARG(QVariant, name));
+        QQuickItem *item = shownItem(w, name);
+        if (!item) {
+            still = 0;
+            return false;
+        }
+        const QRectF box = item->mapRectToScene(QRectF(0, 0, item->width(), item->height()));
+        still = QRectF(0, 0, w->width(), w->height()).contains(box) && box.center() == last ? still + 1 : 0;
+        last = box.center();
+        return still >= 5;
+    }, 8000);
+    if (!rested) {
+        QQuickItem *page = findItem(w->contentItem(), [](QQuickItem *i) {
+            return i->isVisible() && i->parentItem() && i->parentItem()->objectName() == u"settingsScroll"_s && i->property("contentY").isValid();
+        });
+        qWarning() << name << "last centre" << last << "contentY" << (page ? page->property("contentY") : QVariant())
+                   << "contentHeight" << (page ? page->property("contentHeight") : QVariant()) << "height" << (page ? page->height() : -1);
+    }
+    return rested;
 }
 } // namespace
 
@@ -210,7 +232,7 @@ private Q_SLOTS:
         QQuickWindow *w = openTab();
         QVERIFY2(w, "settings tab did not open");
 
-        scrollTo(w, u"deleteProjectButton"_s);
+        QVERIFY2(scrollTo(w, u"deleteProjectButton"_s), "the button did not come to rest inside the window");
         QVERIFY(clickName(w, u"deleteProjectButton"_s));
         QVERIFY2(waitFor([&] { return shownItem(w, u"deleteConfirmField"_s) != nullptr; }, 4000),
                  "delete confirmation field did not appear");
@@ -223,7 +245,7 @@ private Q_SLOTS:
 
         setField(w, u"deleteConfirmField"_s, u"taOS"_s);
         QVERIFY(waitFor([&] { return confirm->isEnabled(); }, 4000));
-        scrollTo(w, u"confirmDeleteProjectButton"_s);
+        QVERIFY2(scrollTo(w, u"confirmDeleteProjectButton"_s), "the button did not come to rest inside the window");
         clickItem(w, steady(w, {u"confirmDeleteProjectButton"_s}));
         QVERIFY(waitFor([&] { return countMethod(u"DELETE"_s, u"/api/projects/prj-taos"_s) >= 1; }, 8000));
     }
@@ -236,10 +258,10 @@ private Q_SLOTS:
         QVERIFY(engine);
         QCOMPARE(engine->property("selectedProjectId").toString(), u"prj-taos"_s);
 
-        scrollTo(w, u"archiveProjectButton"_s);
+        QVERIFY2(scrollTo(w, u"archiveProjectButton"_s), "the button did not come to rest inside the window");
         QVERIFY(clickName(w, u"archiveProjectButton"_s));
         QVERIFY(waitFor([&] { return shownItem(w, u"confirmArchiveProjectButton"_s) != nullptr; }, 4000));
-        scrollTo(w, u"confirmArchiveProjectButton"_s);
+        QVERIFY2(scrollTo(w, u"confirmArchiveProjectButton"_s), "the button did not come to rest inside the window");
         clickItem(w, steady(w, {u"confirmArchiveProjectButton"_s}));
 
         QVERIFY(waitFor([&] { return countMethod(u"POST"_s, u"/api/projects/prj-taos/archive"_s) >= 1; }, 8000));
@@ -267,7 +289,7 @@ private Q_SLOTS:
             return row != nullptr;
         }, 8000));
 
-        scrollTo(w, u"unarchive-prj-site"_s);
+        QVERIFY2(scrollTo(w, u"unarchive-prj-site"_s), "the button did not come to rest inside the window");
         QQuickItem *bring = steady(w, {u"unarchive-prj-site"_s});
         QVERIFY2(bring, "bring back button missing");
         clickItem(w, bring);
@@ -323,7 +345,7 @@ private Q_SLOTS:
     {
         QQuickWindow *w = openTab();
         QVERIFY2(w, "settings tab did not open");
-        scrollTo(w, u"archiveProjectButton"_s);
+        QVERIFY2(scrollTo(w, u"archiveProjectButton"_s), "the button did not come to rest inside the window");
         QVERIFY(clickName(w, u"archiveProjectButton"_s));
         QVERIFY(waitFor([&] { return shownItem(w, u"confirmArchiveProjectButton"_s) != nullptr; }, 4000));
         QMetaObject::invokeMethod(w->findChild<QObject *>(u"engine"_s), "selectProject", Q_ARG(QString, u"prj-site"_s));
@@ -342,7 +364,7 @@ private Q_SLOTS:
         QQuickWindow *w = openTab();
         QVERIFY2(w, "settings tab did not open");
         setField(w, u"projectNameField"_s, u"Not saved"_s);
-        scrollTo(w, u"deleteProjectButton"_s);
+        QVERIFY2(scrollTo(w, u"deleteProjectButton"_s), "the button did not come to rest inside the window");
         QVERIFY(clickName(w, u"deleteProjectButton"_s));
         QVERIFY(waitFor([&] { return shownItem(w, u"deleteConfirmField"_s) != nullptr; }, 4000));
         setField(w, u"deleteConfirmField"_s, u"Not saved"_s);

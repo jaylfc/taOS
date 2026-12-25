@@ -101,6 +101,7 @@ jobs:
           native/kwin/tests/test_grants.sh
           native/kwin/tests/test_repo_hygiene.sh
           native/kwin/tests/test_static_check.sh
+          native/kwin/tests/test_layout_tools.sh
           native/kwin/tests/test_mobile_session.sh
           node native/kwin/tests/test_window_fit.js
       - name: Desktop installer on KWin (fake root)
