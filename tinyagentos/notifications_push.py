@@ -490,7 +490,7 @@ async def _send_one_device(
     from tinyagentos.push.apns import ApnsUnregistered
 
     push_token = device.get("push_token", "")
-    if not push_token:
+    if not push_token or device.get("blocked"):
         return "skipped"
     platform = device.get("platform", "")
     if platform in ("ios", "watchos"):
@@ -545,16 +545,16 @@ async def send_device_push(
     """Best-effort fan-out of one notification row to registered devices.
 
     Personal rows list the user's devices; a broadcast (no ``user_id``) reaches
-    every non-revoked, non-blocked device only when ``delivery_check`` says yes
-    for its person, once per person (see ``device_push_audience``; a raising
-    check counts as no).  Returns {"sent", "failed", "skipped", "removed"}.
+    every non-revoked, non-blocked device only when its source is for everyone
+    and ``delivery_check`` says yes for its person (see ``device_push_audience``).
+    A blocked device gets nothing.  Returns {"sent", "failed", "skipped", "removed"}.
     """
     empty = {"sent": 0, "failed": 0, "skipped": 0, "removed": 0}
     user_id = row.get("user_id")
     if not user_id and delivery_check is None:
         return empty
     try:
-        getter = device_store.list_for_user(user_id) if user_id else broadcast_devices(device_store, delivery_check)
+        getter = device_store.list_for_user(user_id) if user_id else broadcast_devices(device_store, delivery_check, row.get("source"))
         devices = await getter
     except Exception:  # noqa: BLE001 - store read must never break add()
         logger.warning("notif-push: failed to list devices", exc_info=True)

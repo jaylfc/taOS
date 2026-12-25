@@ -190,11 +190,12 @@ class DeviceStore(BaseStore):
         fresh token between the fan-out and the 410 response keeps the new one.
         The device row itself is kept: the device is still paired and still
         visible to its owner, it simply has no deliverable push token until it
-        registers another. Returns True when a row was cleared.
+        registers another. A blocked device keeps its token: that is how it is
+        known when it asks again. Returns True when a row was cleared.
         """
         assert self._db is not None
         cur = await self._db.execute(
-            "UPDATE devices SET push_token = '' WHERE device_id = ? AND push_token = ?",
+            "UPDATE devices SET push_token = '' WHERE device_id = ? AND push_token = ? AND blocked = 0",
             (device_id, push_token),
         )
         await self._db.commit()

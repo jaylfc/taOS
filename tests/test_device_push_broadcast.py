@@ -16,6 +16,8 @@ import asyncio
 import pytest
 import pytest_asyncio
 
+from tinyagentos.auth import AuthManager
+from tinyagentos.device_push_audience import broadcast_check, is_for_everyone
 from tinyagentos.device_store import DeviceStore
 from tinyagentos.notifications import NotificationStore
 from tinyagentos.notifications_push import send_device_push
@@ -24,7 +26,7 @@ _BROADCAST_ROW = {
     "id": 1,
     "title": "Machine offline",
     "message": "The machine gpu went offline",
-    "source": "cluster",
+    "source": "worker.leave",
     "user_id": None,
     "data": {},
 }
@@ -185,6 +187,70 @@ class TestBroadcastDevicePush:
         assert result["sent"] == 1
         assert calls == []
 
+    @pytest.mark.parametrize("source", ["agent_registry", "decisions", "broker", "agent", "agents.deploy",
+                                        "agent.paused", "disk_quota", "system.lifecycle", "", None])
+    async def test_a_row_about_one_person_without_a_recipient_stays_off_phones(self, device_store, source):
+        """A renamed agent or a permission question is one person's business: the
+        row names nobody, so no phone gets it, and nobody's settings are asked."""
+        await device_store.register(user_id="bob", platform="ios", push_token="bob-phone")
+        asked = []
+
+        async def allow_all(user_id):
+            asked.append(user_id)
+            return True
+
+        result, tokens = await _broadcast_send(device_store, allow_all, row=dict(_BROADCAST_ROW, source=source))
+        assert (tokens, asked, result["sent"]) == ([], [], 0)
+
+    async def test_a_device_blocked_while_the_checks_run_gets_nothing(self, device_store):
+        await device_store.register(user_id="alice", platform="ios", push_token="alice-phone")
+        lost = await device_store.register(user_id="bob", platform="ios", push_token="bob-phone")
+
+        async def bob_blocks_meanwhile(user_id):
+            await device_store.block(lost["device_id"])
+            return True
+
+        _, tokens = await _broadcast_send(device_store, bob_blocks_meanwhile)
+        assert tokens == ["alice-phone"]
+
+    async def test_a_blocked_device_gets_no_personal_alert_either(self, device_store):
+        await device_store.register(user_id="alice", platform="ios", push_token="alice-phone")
+        lost = await device_store.register(user_id="alice", platform="ios", push_token="alice-lost")
+        assert await device_store.block(lost["device_id"])
+        _, tokens = await _broadcast_send(device_store, row=dict(_BROADCAST_ROW, user_id="alice"))
+        assert tokens == ["alice-phone"]
+
+    async def test_a_dead_token_of_a_blocked_device_keeps_the_block(self, device_store):
+        """The stored push token is how a blocked phone is known when it asks again."""
+        lost = await device_store.register(user_id="alice", platform="ios", push_token="alice-lost")
+        assert await device_store.block(lost["device_id"])
+        assert await device_store.clear_push_token(lost["device_id"], "alice-lost") is False
+        assert await device_store.find_blocked_by_push_token("alice", "alice-lost") == lost["device_id"]
+
+
+@pytest.mark.parametrize("source", ["worker.leave", "worker.online", "backend.down", "system.update", "system.maintenance"])
+def test_machine_and_system_rows_are_for_everyone(source):
+    assert is_for_everyone(source)
+
+
+@pytest.mark.asyncio
+async def test_a_person_whose_account_is_gone_gets_nothing(tmp_path):
+    """Default settings say yes, also for somebody who was removed."""
+    auth = AuthManager(tmp_path)
+    auth.setup_user("alice", "Alice", "", "a-long-password-1")
+    alice = auth.find_user("alice")["id"]
+    notif = NotificationStore(tmp_path / "notif.db")
+    await notif.init()
+    try:
+        check = broadcast_check(auth, notif, "worker.leave")
+        assert await check(alice) is True
+        assert await check("removed-person") is False
+        assert await check("") is True  # an old install with one password has no person ids
+        await notif.set_event_pref(alice, "worker.leave", muted=True)
+        assert await check(alice) is False
+    finally:
+        await notif.close()
+
 
 @pytest.mark.asyncio
 class TestBroadcastThroughTheRealStorePath:
@@ -200,7 +266,7 @@ class TestBroadcastThroughTheRealStorePath:
             await devices.register(user_id="alice", platform="ios", push_token="alice-phone")
             await devices.register(user_id="bob", platform="android", push_token="bob-phone")
             # Bob mutes the source; Alice does not.
-            await notif.set_event_pref("bob", "cluster", muted=True)
+            await notif.set_event_pref("bob", "worker.leave", muted=True)
 
             apns, up = _RecordingApns(), _RecordingUP()
             source = _BROADCAST_ROW["source"]

@@ -1816,6 +1816,7 @@ def create_app(data_dir: Path | None = None, catalog_dir: Path | None = None) ->
         # best-effort: keypair-load failure disables push but never blocks
         # startup, and the sender itself is dispatched off-loop inside add().
         try:
+            from tinyagentos.device_push_audience import broadcast_check
             from tinyagentos.notifications_push import send_device_push, send_web_push
             from tinyagentos.routes.desktop_browser.vapid import load_or_create_vapid_keypair
 
@@ -1834,12 +1835,7 @@ def create_app(data_dir: Path | None = None, catalog_dir: Path | None = None) ->
                 if not row.get("user_id"):
                     _source = row.get("source") or "system"
 
-                    async def _broadcast_check(
-                        user_id: str, _src: str = _source
-                    ) -> bool:
-                        return await notif_store.live_delivery_allowed(user_id, _src)
-
-                    delivery_check = _broadcast_check
+                    delivery_check = broadcast_check(app.state.auth, notif_store, _source)
 
                     async def _broadcast_persistent(
                         user_id: str, _src: str = _source
