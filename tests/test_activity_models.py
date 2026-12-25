@@ -59,6 +59,7 @@ async def test_only_the_signed_in_owner_lists_and_switches(app, client, monkeypa
 
     assert "opus" not in await shown()  # not used yet and no switch
     await note_use(app.state, me, ann, "opus")
+    await _settle(app)
     assert (await shown())["opus"] == {"model": "opus", "name": "opus", "shown": True, "agents": ["Ann"]}
     assert "opus" not in await read_off(app.state.agent_registry, me)  # unset counts as shown
 
@@ -98,6 +99,7 @@ async def test_put_body_is_strict(app, client):
     me = app.state.auth.find_user("admin")["id"]
     ann = await _agent(store, "Ann", me)
     await note_use(app.state, me, ann, "opus")
+    await _settle(app)
     assert (await client.put(f"{LIST}/opus", json={"shown": "yes"})).status_code == 422
     assert (await client.put(f"{LIST}/opus", json={"shown": True, "extra": 1})).status_code == 422
     assert (await client.put(f"{LIST}/opus", json={})).status_code == 422

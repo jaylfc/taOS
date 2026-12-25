@@ -8,6 +8,7 @@ from collections import Counter, OrderedDict
 
 from tinyagentos.activity.feed import EXCHANGE
 from tinyagentos.activity.models import PREFIX
+from tinyagentos.activity.model_switches import note_use
 from tinyagentos.coding_live.agent_sessions import sessions_with_agents
 
 logger = logging.getLogger(__name__)
@@ -58,8 +59,10 @@ async def _record(state, who: dict, message) -> None:
                 # with none of them still notes it, with no canonical id, so its
                 # orb can be switched off too.
                 for agent in agents or [""]:
-                    from tinyagentos.activity.model_switches import note_use
-
+                    # Never a clock from another machine: a stale or future
+                    # answer must not defeat the one-write-per-minute cap or
+                    # park the use outside the 30-day window.
+                    at = min(max(at, now - _NEWS), now)
                     await note_use(state, who["user_id"], agent, model, at)
         seen[session] = window
         seen.move_to_end(session)

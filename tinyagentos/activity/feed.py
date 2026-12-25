@@ -78,19 +78,6 @@ def note(state: object, kind: str, agent: object, service: str, detail: str = ""
         feed.record(kind, agent, service, detail=str(detail or ""))
     except Exception as exc:  # noqa: BLE001
         logger.warning("activity: not recorded (%s)", type(exc).__name__)
-    _note_model_use(state, kind, agent, service)
-
-
-def _note_model_use(state: object, kind: str, agent: object, service: str) -> None:
-    """Remember that a known owner used a model, at most once per minute.
-
-    Fires the write and forgets it: it must never disturb the model request.
-    """
     from tinyagentos.activity.model_switches import note as note_use
 
     note_use(state, kind, agent, service)
-
-
-async def _write_model_use(store, agent: str, model: str, last_at: float) -> None:  # pragma: no cover
-    """Unused: the write lives in model_switches and runs as a task."""
-    return None

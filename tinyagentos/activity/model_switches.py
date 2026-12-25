@@ -51,9 +51,10 @@ async def ensure_tables(conn) -> None:
 
 
 def _principal(principal: str) -> bool:
-    """A user or node or the host is no agent and is never noted for."""
-    return not (principal.startswith("user:") or principal.startswith("node:")
-                or principal == "local")
+    """A user, node or the host is no agent and is never noted for."""
+    if principal in _NON_AGENTS:
+        return False
+    return not (principal.startswith("user:") or principal.startswith("node:"))
 
 
 def _owner(state: object, principal: str) -> tuple[str, str] | None:
@@ -107,23 +108,18 @@ def _cooldown(state: object) -> dict:
         setattr(state, "model_use_writes", cache)
     now = time.time()
     if len(cache) > _CAP:
-        for key in [k for k, t in cache.items() if now - t > MINUTE]:
+        for old in [k for k, t in cache.items() if now - t > MINUTE]:
             cache.pop(key, None)
     return cache
 
 
-def _decided(state: object, key: tuple, now: float) -> bool:
+def _decided(state: object, k: tuple, now: float) -> bool:
     """True when this key may write: nothing recent for it. Records the time."""
     cache = _cooldown(state)
-    if key in cache and now - cache[key] < MINUTE:
+    if k in cache and now - cache[k] < MINUTE:
         return False
-    cache[key] = now
+    cache[k] = now
     return True
-
-
-def _note_key(principal: str, model: str) -> tuple[str, str]:
-    """The key before the owner is known: (principal, model)."""
-    return (principal, model)
 
 
 def _loop() -> asyncio.AbstractEventLoop | None:
@@ -156,8 +152,8 @@ def note(state: object, kind: str, principal: object, service: str,
         return  # no task set or no running loop: note nothing, never warn
     model = service[len(PREFIX):]
     now = at if at is not None else time.time()
-    key = _note_key(principal, model)
-    if not _decided(state, key, now):
+    k = (principal, model)
+    if not _decided(state, k, now):
         return  # this principal and model had a note in the last minute
     coro = _write(state, store, principal, model, now)
     try:

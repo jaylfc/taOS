@@ -6,6 +6,8 @@ no admin bypass.
 """
 from __future__ import annotations
 
+from collections import Counter
+
 from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict
@@ -49,8 +51,10 @@ async def _listed(store, user_id: str, within: float = 30 * 86400) -> list[dict]
         by_model.setdefault(model, set())
     models = list(by_model)
     names = short_names(models)
-    for model, name in names.items():  # two models that still share a name show the id
-        if sum(1 for other in models if names[other] == name) > 1:
+    # Two models that still share a name show their id instead of a repeat.
+    dupes = {n for n, c in Counter(names.values()).items() if c > 1}
+    for model in models:
+        if names[model] in dupes:
             names[model] = model
     out = [
         {

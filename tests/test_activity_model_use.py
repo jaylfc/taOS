@@ -192,6 +192,38 @@ async def test_review_model_step_lists_its_model(app, client):
 
 
 @pytest.mark.asyncio
+async def test_registry_only_principal_is_noted_under_its_owners_row(app, client):
+    """A principal not in config.agents but a registry row resolves via get()."""
+    store = app.state.agent_registry
+    if store._db is None:
+        await store.init()
+    me = _me(app)
+    _feed(app)
+    ann = await _agent(store, "Ann", me)
+    # not in config.agents: the name is the principal itself, resolved by get()
+    note(app.state, ANSWER, ann, "model:m1", "claude")
+    await _tasks(app.state)
+    models = _models((await client.get(LIST)).json())
+    assert models["m1"]["agents"] == ["Ann"]
+
+
+@pytest.mark.asyncio
+async def test_principal_unknown_everywhere_is_nothing(app, client):
+    """Neither config.agents nor the registry knows the principal: no row."""
+    store = app.state.agent_registry
+    if store._db is None:
+        await store.init()
+    me = _me(app)
+    _feed(app)
+    ann = await _agent(store, "Ann", me)
+    app.state.config = SimpleNamespace(agents=[_entry("Ann", me, ann)])
+    note(app.state, ANSWER, "ghost-agent", "model:m2", "claude")
+    await _tasks(app.state)
+    models = _models((await client.get(LIST)).json())
+    assert "m2" not in models
+
+
+@pytest.mark.asyncio
 async def test_one_write_per_minute_per_pair(app, client):
     store = app.state.agent_registry
     if store._db is None:
@@ -209,13 +241,15 @@ async def test_one_write_per_minute_per_pair(app, client):
         return await orig(state, store, owner, cid, model, now)
 
     model_switches._use = counting
-    note(app.state, ANSWER, "Ann", "model:m1", "claude")
+    base = time.time()
+    from tinyagentos.activity.model_switches import note as note_use
+    base = time.time()
+    note_use(app.state, ANSWER, "Ann", "model:m1", "claude", at=base)
     await _tasks(app.state)
-    note(app.state, ANSWER, "Ann", "model:m1", "claude")
+    note_use(app.state, ANSWER, "Ann", "model:m1", "claude", at=base + 30)
     await _tasks(app.state)
     assert len(writes) == 1
-    await asyncio.sleep(61)
-    note(app.state, ANSWER, "Ann", "model:m1", "claude")
+    note_use(app.state, ANSWER, "Ann", "model:m1", "claude", at=base + 61)
     await _tasks(app.state)
     assert len(writes) == 2
 
