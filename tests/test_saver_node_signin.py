@@ -91,3 +91,14 @@ async def test_over_the_socket_the_uid_is_the_callers(tmp_path):
     finally:
         await svc.stop()
     assert out["key"] == KEY and seen[0][1]["local_uid"] == 1234
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("answer,code", [
+    ((401, {"error": "Authentication required"}), "unpaired"),
+    ((403, {"error": "switched_off"}), "remote_unavailable"),
+])
+async def test_the_sign_in_op_reads_refusals_as_before(tmp_path, answer, code):
+    """What the saver maps for itself does not change ``op session``."""
+    svc, _ = _service(tmp_path, answer)
+    assert await svc._reply_for(1000, {"op": "session"}) == {"error": code}

@@ -179,18 +179,20 @@ class NodeSigninService:
                 and out.get("path") == _SAVER_ADDRESS:
             return {"key": key, "expires_in": out.get("expires_in", 0), "path": _SAVER_ADDRESS,
                     "user_id": person, "base_url": self.controller_url}
-        return self._refusal(status, out)
-
-    def _refusal(self, status: int, out: dict) -> dict:
         code = out.get("error")
         # A hub without the route does not exempt the path, so it says this and
         # not 404. The pairing is fine: a refused pairing names another error.
         if status == 401 and code == "Authentication required":
             return {"error": "remote_unavailable"}
+        if code == "switched_off":
+            return {"error": code}
+        return self._refusal(status, out)
+
+    def _refusal(self, status: int, out: dict) -> dict:
         if status == 401:
             return {"error": "unpaired"}
-        passed = _PASS_THROUGH | {"switched_off"}
-        return {"error": code if code in passed else "remote_unavailable"}
+        code = out.get("error")
+        return {"error": code if code in _PASS_THROUGH else "remote_unavailable"}
 
     async def _handle(self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
         try:
