@@ -7,6 +7,6 @@ QtObject {
     property string title: qsTr("Overview")
     property string glyph: "home"
     property int order: 0
-    property bool ready: false
+    property bool ready: true
     property url page: Qt.resolvedUrl("OverviewTab.qml")
 }
