@@ -5,15 +5,21 @@ Parsed strictly. Bad files are skipped by the loader (never fatal).
 from __future__ import annotations
 
 import json
+import logging
 import os
+import re
 import stat
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlsplit
 
-SERVICE_ID_PREFIX = "svc-"
+logger = logging.getLogger(__name__)
+
+SERVICE_ID_RE = re.compile(r"^svc-[a-z0-9-]{1,60}$")
 DEFAULT_RECONNECT_GRACE_S = 25
 DEFAULT_HOLD_GRACE_S = 60
+_LOOPBACK_HOSTS = {"127.0.0.1", "localhost", "::1"}
 
 
 class ManifestError(ValueError):
@@ -22,6 +28,44 @@ class ManifestError(ValueError):
 
 def _is_str_list(value: Any) -> bool:
     return isinstance(value, list) and all(isinstance(x, str) for x in value)
+
+
+def _require_loopback(url: str) -> None:
+    """http, loopback host, a port, no user, no path other than empty or /."""
+    try:
+        parts = urlsplit(url)
+        host = parts.hostname
+        port = parts.port
+    except ValueError as exc:
+        raise ManifestError("local url must be loopback http") from exc
+    if (
+        parts.scheme != "http"
+        or host not in _LOOPBACK_HOSTS
+        or port is None
+        or parts.username is not None
+        or parts.password is not None
+        or parts.path not in ("", "/")
+        or parts.query
+        or parts.fragment
+    ):
+        raise ManifestError("local url must be loopback http")
+
+
+def _parse_allowlist(raw: Any) -> list[dict] | None:
+    """Absent or null means the kind table. A list may only narrow that table."""
+    if raw is None:
+        return None
+    if not isinstance(raw, list):
+        raise ManifestError("allowlist must be a list")
+    out: list[dict] = []
+    for item in raw:
+        if not isinstance(item, dict) or set(item) != {"method", "path"}:
+            raise ManifestError("allowlist entry must be method and path")
+        method, path = item["method"], item["path"]
+        if not isinstance(method, str) or not method or not isinstance(path, str) or not path:
+            raise ManifestError("allowlist entry must be method and path")
+        out.append({"method": method, "path": path})
+    return out
 
 
 @dataclass(frozen=True)
@@ -37,16 +81,31 @@ class ServiceLocal:
         uds = raw.get("uds") or raw.get("unix")
         if (url is None) == (uds is None):
             raise ManifestError("local must set exactly one of url or uds")
-        if url is not None and (not isinstance(url, str) or not url.startswith(("http://127.0.0.1", "http://localhost", "http://[::1]"))):
-            raise ManifestError("local url must be loopback http")
+        if url is not None:
+            if not isinstance(url, str):
+                raise ManifestError("local url must be loopback http")
+            _require_loopback(url)
         if uds is not None and (not isinstance(uds, str) or not uds):
             raise ManifestError("local uds must be a non-empty path")
         return cls(url=url, uds=uds)
 
 
+def _parse_ctl_local(raw: Any) -> ServiceLocal:
+    """Same address rules as local: a local object, a loopback URL, or a socket path."""
+    if isinstance(raw, dict):
+        return ServiceLocal.from_dict(raw)
+    if isinstance(raw, str) and raw:
+        if "://" in raw:
+            _require_loopback(raw)
+            return ServiceLocal(url=raw)
+        if raw.startswith("/"):
+            return ServiceLocal(uds=raw)
+    raise ManifestError("ctl.local required")
+
+
 @dataclass(frozen=True)
 class ServiceCtl:
-    local: str
+    local: ServiceLocal
     token_file: str
     hold_grace_s: int = DEFAULT_HOLD_GRACE_S
 
@@ -54,16 +113,13 @@ class ServiceCtl:
     def from_dict(cls, raw: dict, *, reconnect_grace_s: int) -> "ServiceCtl":
         if not isinstance(raw, dict):
             raise ManifestError("ctl must be an object")
-        local = raw.get("local")
         token_file = raw.get("token_file")
         hold = raw.get("hold_grace_s", DEFAULT_HOLD_GRACE_S)
-        if not isinstance(local, str) or not local:
-            raise ManifestError("ctl.local required")
         if not isinstance(token_file, str) or not token_file:
             raise ManifestError("ctl.token_file required")
         if isinstance(hold, bool) or not isinstance(hold, int) or hold <= reconnect_grace_s:
             raise ManifestError("hold_grace_s must be greater than reconnect_grace_s")
-        return cls(local=local, token_file=token_file, hold_grace_s=hold)
+        return cls(local=_parse_ctl_local(raw.get("local")), token_file=token_file, hold_grace_s=hold)
 
 
 @dataclass(frozen=True)
@@ -75,8 +131,7 @@ class ServiceManifest:
     cards: list[str]
     local: ServiceLocal
     ctl: ServiceCtl | None
-    hold_grace_s: int
-    allowlist: list[dict] = field(default_factory=list)
+    allowlist: list[dict] | None = None
 
     @classmethod
     def from_dict(cls, raw: dict, *, reconnect_grace_s: int = DEFAULT_RECONNECT_GRACE_S) -> "ServiceManifest":
@@ -89,11 +144,12 @@ class ServiceManifest:
         cards = raw.get("cards", [])
         local = raw.get("local")
         ctl_raw = raw.get("ctl")
-        hold = raw.get("hold_grace_s", DEFAULT_HOLD_GRACE_S)
-        allow = raw.get("allowlist", [])
-        if not isinstance(sid, str) or not sid.startswith(SERVICE_ID_PREFIX):
-            raise ManifestError("id must start with svc-")
-        if "/" in sid or " " in sid:
+        # hold_grace_s lives only on ctl. A top-level copy is ignored.
+        if "allowlist" not in raw:
+            allow = None
+        else:
+            allow = _parse_allowlist(raw.get("allowlist"))
+        if not isinstance(sid, str) or SERVICE_ID_RE.fullmatch(sid) is None:
             raise ManifestError("id is invalid")
         if not isinstance(label, str) or not label:
             raise ManifestError("label required")
@@ -101,13 +157,11 @@ class ServiceManifest:
             raise ManifestError("kind required")
         if not _is_str_list(caps) or not _is_str_list(cards):
             raise ManifestError("capabilities/cards must be string lists")
-        if isinstance(hold, bool) or not isinstance(hold, int) or hold <= reconnect_grace_s:
-            raise ManifestError("hold_grace_s must be greater than reconnect_grace_s")
-        if not isinstance(allow, list):
-            raise ManifestError("allowlist must be a list")
         ctl = ServiceCtl.from_dict(ctl_raw, reconnect_grace_s=reconnect_grace_s) if ctl_raw is not None else None
-        return cls(id=sid, label=label, kind=kind, capabilities=list(caps), cards=list(cards),
-                   local=ServiceLocal.from_dict(local), ctl=ctl, hold_grace_s=hold, allowlist=list(allow))
+        return cls(
+            id=sid, label=label, kind=kind, capabilities=list(caps), cards=list(cards),
+            local=ServiceLocal.from_dict(local), ctl=ctl, allowlist=allow,
+        )
 
     def heartbeat_record(self) -> dict:
         return {
@@ -122,7 +176,8 @@ class ServiceManifest:
 
 def load_manifests(directory: Path, *, reconnect_grace_s: int = DEFAULT_RECONNECT_GRACE_S) -> list[ServiceManifest]:
     out: list[ServiceManifest] = []
-    if not directory.exists():
+    seen: set[str] = set()
+    if not directory.is_dir():
         return out
     for p in sorted(directory.iterdir()):
         if not p.is_file() or p.suffix != ".json":
@@ -132,11 +187,14 @@ def load_manifests(directory: Path, *, reconnect_grace_s: int = DEFAULT_RECONNEC
             if st.st_mode & (stat.S_IRWXG | stat.S_IRWXO):
                 raise ManifestError("manifest must be mode 0600")
             raw = json.loads(p.read_text(encoding="utf-8"))
-            out.append(ServiceManifest.from_dict(raw, reconnect_grace_s=reconnect_grace_s))
+            manifest = ServiceManifest.from_dict(raw, reconnect_grace_s=reconnect_grace_s)
+            if manifest.id in seen:
+                logger.warning("duplicate service id %s", manifest.id)
+                continue
+            seen.add(manifest.id)
+            out.append(manifest)
         except Exception:
-            # bad file skipped with log line, never fatal
-            import logging
-            logging.getLogger(__name__).warning("skipping bad worker service manifest %s", p, exc_info=True)
+            logger.warning("skipping bad worker service manifest %s", p.name)
     return out
 
 

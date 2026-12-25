@@ -164,28 +164,14 @@ class WorkerLink:
             await conn.send(encode_control("ready", mac=ready_mac(key, challenge, self.name, headers[NONCE_HEADER])))
             self._verified = True
             self._up_since = self._clock()
-            if self._service_gate is not None and hasattr(self._service_gate, "on_link_up"):
+            if self._service_gate is not None:
                 await self._service_gate.on_link_up()
             logger.info("worker link up to %s", self.controller_url)
             await StreamServer(conn, self._handler, self.settings, LinkRequest).serve()
             return True
         finally:
-            if self._service_gate is not None and hasattr(self._service_gate, "on_link_down"):
+            if self._service_gate is not None:
                 await self._service_gate.on_link_down()
-                # fire dead-man sweep after grace; harmless if link comes back up
-                try:
-                    grace = max((m.hold_grace_s for m in getattr(self._service_gate, "_manifests", {}).values() if getattr(m, "ctl", None) is not None), default=0)
-                except Exception:
-                    grace = 0
-                if grace > 0:
-                    async def _later():
-                        await asyncio.sleep(grace + 1)
-                        if self._service_gate is not None and hasattr(self._service_gate, "sweep_deadman"):
-                            try:
-                                await self._service_gate.sweep_deadman()
-                            except Exception:
-                                logger.warning("dead-man sweep failed", exc_info=True)
-                    asyncio.create_task(_later())
             await conn.close(1000)
 
     async def _verify_controller(self, conn, key: bytes, upgrade_nonce: str) -> str | None:

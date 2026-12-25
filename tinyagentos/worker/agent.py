@@ -1239,7 +1239,7 @@ class WorkerAgent:
                 "status": status,
                 "drain_reason": drain_reason,
                 "generation": self._generation,
-                "services": [m.heartbeat_record() for m in (self._load_service_gate()._manifests.values() if self._link_offered else [])],
+                "services": self._load_service_gate().heartbeat_services() if self._link_offered else [],
             }
             # Attach worker update-check state so the controller surfaces it
             # in the Resource Manager / cluster view.
@@ -1606,27 +1606,20 @@ class WorkerAgent:
         finally:
             collectors.cancel()
             await self._cancel_post_update_hook()
+            if self._service_gate is not None:
+                self._service_gate.stop()
             if self._link_task is not None:
                 self._link_task.cancel()
             if self._update_service is not None:
                 await self._update_service.stop()
 
     def _load_service_gate(self):
-        if self._service_gate is not None:
-            return self._service_gate
-        from tinyagentos.worker.service_manifest import load_manifests
-        from tinyagentos.worker.service_gate import ServiceGate, build_service_handler
-        services_dir = Path(os.environ.get("TAOS_WORKER_SERVICES_DIR", str(self._state_dir / "services")))
-        manifests = load_manifests(services_dir)
-        # controller fingerprint pin is stored locally by worker link; use it when present
-        fp = ""
-        pin = self._state_dir / "controller_fingerprint"
-        if pin.exists():
-            fp = pin.read_text(encoding="utf-8").strip()
-        gate = ServiceGate(manifests, worker_name=self.name, controller_fingerprint=fp)
-        self._service_gate = gate
-        self._service_handler = build_service_handler(gate)
-        return gate
+        if self._service_gate is None:
+            from tinyagentos.worker.service_gate import ServiceGate, build_service_handler
+            services_dir = Path(os.environ.get("TAOS_WORKER_SERVICES_DIR", str(self._state_dir / "services")))
+            self._service_gate = ServiceGate([], worker_name=self.name, state_dir=self._state_dir, services_dir=services_dir)
+            self._service_handler = build_service_handler(self._service_gate)
+        return self._service_gate
 
     def _ensure_link(self) -> None:
         """Start the worker link once; it reconnects on its own backoff and the
@@ -1645,5 +1638,7 @@ class WorkerAgent:
 
     def stop(self):
         self._running = False
+        if self._service_gate is not None:
+            self._service_gate.stop()
         if self._update_service is not None:
             self._update_service._stop_event.set()
