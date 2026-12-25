@@ -36,6 +36,7 @@ FocusScope {
         id: engine
         objectName: "activityEngine"
         projectId: root.context.projectId
+        personId: root.board.currentUserId
         active: root.active
     }
     Connections {

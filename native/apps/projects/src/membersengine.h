@@ -87,6 +87,7 @@ private:
     QString m_state = QStringLiteral("loading");
     QString m_error;
     bool m_canManage = false;
+    QString m_me;    ///< the signed-in person, whose own row reads "You"
     QVariantList m_members, m_invites;
     bool m_minting = false;
     QString m_mintError;

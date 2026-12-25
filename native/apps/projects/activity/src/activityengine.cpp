@@ -92,6 +92,18 @@ void ActivityEngine::setActive(bool on)
     pump();
 }
 
+void ActivityEngine::setPersonId(const QString &id)
+{
+    if (m_personId == id)
+        return;
+    m_personId = id;
+    Q_EMIT personIdChanged();
+    m_askedNames.clear();
+    if (m_namesLoaded && !m_namesInFlight)
+        fetchNames();              // someone else signed in: the names are asked for again
+    rebuild();
+}
+
 void ActivityEngine::setFilterPerson(const QString &id)
 {
     if (m_filterPerson == id)
@@ -225,10 +237,10 @@ void ActivityEngine::applyNames(const QJsonArray &members, const QJsonArray &reg
             m_alias.insert(handle, id);
     }
     for (const QJsonValue &v : members) {
-        // a member the registry does not name reads as the Members panel shows it
+        // no route gives the name of a member the registry does not know; an id is never shown
         const QString id = v.toObject().value(u"member_id"_s).toString();
         if (!id.isEmpty() && !m_names.contains(personKey(id)))
-            m_names.insert(id, id);
+            m_names.insert(id, tr("A project member"));
     }
 }
 
@@ -236,7 +248,13 @@ QString ActivityEngine::personKey(const QString &actorId) const { return m_alias
 
 QString ActivityEngine::personName(const QString &actorId) const
 {
-    return m_names.value(personKey(actorId), tr("Unknown"));
+    const QString key = personKey(actorId);
+    if (!m_personId.isEmpty() && key == personKey(m_personId))
+        return tr("You");
+    const auto it = m_names.constFind(key);
+    if (it != m_names.constEnd())
+        return it.value();
+    return tr("Unknown");
 }
 
 void ActivityEngine::onReply(const QVariantMap &reply)
