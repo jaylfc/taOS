@@ -14,6 +14,10 @@ async def test_unarchive_returns_the_project_to_the_active_list(client):
     resp = await client.post(f"/api/projects/{pid}/unarchive")
     assert resp.status_code == 200
     assert resp.json()["status"] == "active"
+    listed = (await client.get("/api/projects", params={"status": "active"})).json()["items"]
+    assert pid in [p["id"] for p in listed]
+    activity = (await client.get(f"/api/projects/{pid}/activity")).json()["items"]
+    assert "project.unarchived" in [entry["kind"] for entry in activity]
 
 
 @pytest.mark.asyncio
