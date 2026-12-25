@@ -17,6 +17,16 @@ namespace {
 
 QString enc(const QString &s) { return QString::fromLatin1(QUrl::toPercentEncoding(s)); }
 
+// The QML form passes camelCase field names; the routes (and the controller) take snake_case.
+QString wireKey(const QString &k)
+{
+    if (k == u"bodyTemplate"_s) return u"body_template"_s;
+    if (k == u"assigneeId"_s) return u"assignee_id"_s;
+    if (k == u"cronExpr"_s) return u"cron_expr"_s;
+    if (k == u"triggerKind"_s) return u"trigger_kind"_s;
+    return k;
+}
+
 } // namespace
 
 // A failed Run now, switch or delete, in plain words. The controller's own text ("conflict",
@@ -89,6 +99,14 @@ void RoutinesEngine::setActionError(const QString &e)
         return;
     m_actionError = e;
     Q_EMIT actionErrorChanged();
+}
+
+void RoutinesEngine::setCreateError(const QString &e)
+{
+    if (e == m_createError)
+        return;
+    m_createError = e;
+    Q_EMIT createErrorChanged();
 }
 
 void RoutinesEngine::refresh()
@@ -332,7 +350,106 @@ void RoutinesEngine::deleteRoutine(const QString &routineId)
         });
 }
 
+void RoutinesEngine::createRoutine(const QString &title, const QString &bodyTemplate,
+                                   const QString &assigneeId, const QString &triggerKind,
+                                   const QString &cronExpr)
+{
+    if (!m_canManage || m_projectId.isEmpty())
+        return;
+    setCreateError({});
+    const QString project = m_projectId;
+    QJsonObject body;
+    if (!title.isEmpty())
+        body[u"title"_s] = title;
+    if (!bodyTemplate.isEmpty())
+        body[u"body_template"_s] = bodyTemplate;
+    if (!assigneeId.isEmpty())
+        body[u"assignee_id"_s] = assigneeId;
+    body[u"trigger_kind"_s] = triggerKind;
+    if (triggerKind == u"cron"_s && !cronExpr.isEmpty())
+        body[u"cron_expr"_s] = cronExpr;
+    client()->http(u"POST"_s, u"/api/projects/%1/routines"_s.arg(enc(project)), {}, body)
+        ->then(this, [this, project](const Taos::Result &r) {
+            if (project != m_projectId)
+                return;
+            if (!r.ok()) {
+                setCreateError(r.error.message().isEmpty() ? r.error.userMessage() : r.error.message());
+                return;
+            }
+            const QJsonObject o = r.value.toObject();
+            QVariantMap routine;
+            routine.insert(u"id"_s, o.value(u"id"_s).toString());
+            routine.insert(u"title"_s, o.value(u"title"_s).toString());
+            routine.insert(u"bodyTemplate"_s, o.value(u"body_template"_s).toString());
+            routine.insert(u"assigneeId"_s, o.value(u"assignee_id"_s).toString());
+            routine.insert(u"triggerKind"_s, o.value(u"trigger_kind"_s).toString());
+            routine.insert(u"cronExpr"_s, o.value(u"cron_expr"_s).toString());
+            routine.insert(u"webhookToken"_s, o.value(u"webhook_token"_s).toString());
+            routine.insert(u"enabled"_s, o.value(u"enabled"_s).toBool());
+            routine.insert(u"lastFired"_s, o.value(u"last_fired"_s).toDouble());
+            routine.insert(u"nextFire"_s, o.value(u"next_fire"_s).toDouble());
+            m_routines.prepend(routine);
+            Q_EMIT routinesChanged();
+            setCreateError({});
+            Q_EMIT createErrorChanged();
+            Q_EMIT routineCreated(routine);
+        });
+}
+
+void RoutinesEngine::updateRoutine(const QString &routineId, const QVariantMap &changes)
+{
+    if (!m_canManage || routineId.isEmpty() || m_projectId.isEmpty())
+        return;
+    const QString project = m_projectId;
+    QJsonObject body;
+    for (auto it = changes.cbegin(); it != changes.cend(); ++it) {
+        const QVariant &v = it.value();
+        if (v.isNull())
+            continue;
+        if (v.userType() == QMetaType::QString && v.toString().isEmpty())
+            continue;
+        body[wireKey(QString(it.key()))] = QJsonValue::fromVariant(v);
+    }
+    if (body.isEmpty())
+        return;
+    client()->http(u"PATCH"_s, u"/api/projects/%1/routines/%2"_s.arg(enc(project), enc(routineId)), {}, body)
+        ->then(this, [this, project, routineId](const Taos::Result &r) {
+            if (project != m_projectId)
+                return;
+            if (!r.ok()) {
+                setActionError(errorWords(r.error, Action::Switch));
+                return;
+            }
+            const QJsonObject o = r.value.toObject();
+            for (int i = 0; i < m_routines.size(); ++i) {
+                QVariantMap m = m_routines[i].toMap();
+                if (m.value(u"id"_s).toString() == routineId) {
+                    if (o.contains(u"title"_s))
+                        m.insert(u"title"_s, o.value(u"title"_s).toString());
+                    if (o.contains(u"body_template"_s))
+                        m.insert(u"bodyTemplate"_s, o.value(u"body_template"_s).toString());
+                    if (o.contains(u"assignee_id"_s))
+                        m.insert(u"assigneeId"_s, o.value(u"assignee_id"_s).toString());
+                    if (o.contains(u"cron_expr"_s))
+                        m.insert(u"cronExpr"_s, o.value(u"cron_expr"_s).toString());
+                    if (o.contains(u"enabled"_s))
+                        m.insert(u"enabled"_s, o.value(u"enabled"_s).toBool());
+                    if (o.contains(u"updated_at"_s))
+                        m.insert(u"updatedAt"_s, o.value(u"updated_at"_s).toDouble());
+                    if (o.contains(u"next_fire"_s))
+                        m.insert(u"nextFire"_s, o.value(u"next_fire"_s).toDouble());
+                    m_routines[i] = m;
+                    break;
+                }
+            }
+            Q_EMIT routinesChanged();
+            Q_EMIT routineUpdated(QVariantMap{{u"id"_s, routineId}});
+        });
+}
+
 void RoutinesEngine::clearActionError() { setActionError({}); }
+
+void RoutinesEngine::clearCreateError() { setCreateError({}); }
 
 void RoutinesEngine::clearLastRun()
 {

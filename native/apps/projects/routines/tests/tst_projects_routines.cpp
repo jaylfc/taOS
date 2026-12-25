@@ -45,6 +45,12 @@ QQuickItem *shown(QQuickWindow *w, const QString &name)
 {
     return findItem(w->contentItem(), [&](QQuickItem *i) { return i->objectName() == name && i->isVisible() && i->width() > 0; });
 }
+// The create/edit form is a popup: its items live in the window's overlay, not under contentItem().
+QQuickItem *shownAny(QQuickWindow *w, const QString &name)
+{
+    QQuickItem *i = w->findChild<QQuickItem *>(name, Qt::FindChildrenRecursively);
+    return i && i->isVisible() && i->width() > 0 ? i : nullptr;
+}
 QQuickItem *withText(QQuickWindow *w, const QString &text)
 {
     return findItem(w->contentItem(), [&](QQuickItem *i) {
@@ -136,6 +142,27 @@ class TstProjectsRoutines : public QObject
             if (v.toObject().value(u"method"_s).toString() == method && v.toObject().value(u"path"_s).toString() == path)
                 return true;
         return false;
+    }
+    QJsonObject createBody()
+    {
+        QJsonObject out;
+        for (const QJsonValue &v : routineReqs()) {
+            const QJsonObject o = v.toObject();
+            if (o.value(u"method"_s).toString() == u"POST"_s &&
+                o.value(u"path"_s).toString() == u"/api/projects/prj-taos/routines"_s)
+                out = o.value(u"body"_s).toObject();
+        }
+        return out;
+    }
+    QJsonObject patchBody(const QString &path)
+    {
+        QJsonObject out;
+        for (const QJsonValue &v : routineReqs()) {
+            const QJsonObject o = v.toObject();
+            if (o.value(u"method"_s).toString() == u"PATCH"_s && o.value(u"path"_s).toString() == path)
+                out = o.value(u"body"_s).toObject();
+        }
+        return out;
     }
     void shot(QQuickWindow *w, const QString &name)
     {
@@ -974,6 +1001,169 @@ private Q_SLOTS:
         QVERIFY(rowOf(w, u"rtn-1a2b3c"_s) != nullptr);
         control({{u"routines"_s, QJsonObject{{u"fail_next"_s, QJsonValue()}}}});
         w->hide();
+    }
+
+    void each_preset_sends_its_pattern()
+    {
+        QQuickWindow *w = openRoutines(1280, 820);
+        QVERIFY2(w, "the Routines tab did not open");
+        QVERIFY(waitFor([&] { return shown(w, u"newRoutineButton"_s) != nullptr; }));
+        clickItem(w, shown(w, u"newRoutineButton"_s));
+        QVERIFY(waitFor([&] { return findItem(w->contentItem(), [&](QQuickItem *i) { return i->objectName() == u"formTitle"_s && i->isVisible(); }) != nullptr; }));
+        auto field = [&](const QString &name) {
+            return findItem(w->contentItem(), [&](QQuickItem *i) { return i->objectName() == name && i->isVisible(); });
+        };
+
+        struct Preset { const char *name; const char *pattern; const char *words; };
+        Preset presets[] = {
+            {"presetEveryHour", "0 * * * *", "Every hour (UTC)"},
+            {"presetEveryDayAtThree", "0 3 * * *", "Every day at 03:00 (UTC)"},
+            {"presetEveryFifteenMin", "*/15 * * * *", "Every 15 minutes (UTC)"},
+            {"presetEveryWeekAtTime", "0 9 * * 1", "Every Monday at 09:00 (UTC)"},
+        };
+        for (const Preset &p : presets) {
+            QQuickItem *btn = field(QLatin1String(p.name));
+            QVERIFY2(btn, qPrintable(QString::fromLatin1("preset button %1 not found").arg(QString::fromLatin1(p.name))));
+            clickItem(w, btn);
+            QVERIFY2(waitFor([&] {
+                if (QQuickItem *f = field(u"cronExprField"_s))
+                    return f->property("text").toString() == QLatin1String(p.pattern);
+                return false;
+            }), qPrintable(QString::fromLatin1("preset %1 did not write %2").arg(QString::fromLatin1(p.name)).arg(QString::fromLatin1(p.pattern))));
+            QVERIFY(waitFor([&] {
+                if (QQuickItem *fw = field(u"formWords"_s))
+                    return fw->property("text").toString().contains(QLatin1String(p.words));
+                return false;
+            }));
+        }
+
+        // submitting sends the chosen pattern
+        QCOMPARE(field(u"cronExprField"_s)->property("text").toString(), u"0 9 * * 1"_s);
+        QQuickItem *action = field(u"formAction"_s);
+        QVERIFY(action);
+        clickItem(w, action);
+        QVERIFY(waitFor([&] { return sent(u"POST"_s, u"/api/projects/prj-taos/routines"_s); }));
+        QCOMPARE(createBody().value(u"cron_expr"_s).toString(), u"0 9 * * 1"_s);
+        QTest::keyClick(w, Qt::Key_Escape);
+    }
+
+    void a_bad_pattern_keeps_the_form()
+    {
+        QQuickWindow *w = openRoutines(1280, 820);
+        QVERIFY2(w, "the Routines tab did not open");
+        QVERIFY(waitFor([&] { return shown(w, u"newRoutineButton"_s) != nullptr; }));
+        clickItem(w, shown(w, u"newRoutineButton"_s));
+        QVERIFY(waitFor([&] { return findItem(w->contentItem(), [&](QQuickItem *i) { return i->objectName() == u"formTitle"_s && i->isVisible(); }) != nullptr; }));
+        auto field = [&](const QString &name) {
+            return findItem(w->contentItem(), [&](QQuickItem *i) { return i->objectName() == name && i->isVisible(); });
+        };
+
+        const QString title = u"Routine to keep"_s;
+        field(u"formTitle"_s)->setProperty("text", title);
+        QTest::qWait(200);
+        QCOMPARE(field(u"formTitle"_s)->property("text").toString(), title);
+
+        // An invalid cron expression
+        field(u"cronExprField"_s)->setProperty("text", QString(u"0 60 * * *"_s));
+        QTest::qWait(200);
+        QCOMPARE(field(u"cronExprField"_s)->property("text").toString(), QString(u"0 60 * * *"_s));
+
+        clickItem(w, field(u"formAction"_s));
+        QVERIFY(waitFor([&] {
+            QObject *eng = engineOf(w);
+            return eng && !eng->property("createError").toString().isEmpty();
+        }));
+        QCOMPARE(engineOf(w)->property("createError").toString(), QString(u"invalid cron expression"_s));
+
+        // Refused beside the field, nothing typed is lost: the form stays open with its data
+        QVERIFY(field(u"formTitle"_s) != nullptr);
+        QVERIFY(waitFor([&] { return field(u"cronError"_s) != nullptr && field(u"cronError"_s)->isVisible(); }));
+        QCOMPARE(field(u"formTitle"_s)->property("text").toString(), title);
+        QCOMPARE(field(u"cronExprField"_s)->property("text").toString(), QString(u"0 60 * * *"_s));
+
+        // A good pattern then goes through
+        field(u"cronExprField"_s)->setProperty("text", QString(u"0 3 * * *"_s));
+        QTest::qWait(200);
+        clickItem(w, field(u"formAction"_s));
+        QVERIFY(waitFor([&] { return sent(u"POST"_s, u"/api/projects/prj-taos/routines"_s); }));
+        QTest::keyClick(w, Qt::Key_Escape);
+    }
+
+    void edit_sends_only_changes()
+    {
+        QQuickWindow *w = openRoutines(1280, 820);
+        QVERIFY2(w, "the Routines tab did not open");
+        QQuickItem *row1 = nullptr;
+        QVERIFY2(waitFor([&] { row1 = rowOf(w, u"rtn-1a2b3c"_s); return row1 != nullptr; }), diag(w).constData());
+
+        // Open the edit form
+        QVERIFY(waitFor([&] { return shown(w, u"editRoutine-rtn-1a2b3c"_s) != nullptr; }));
+        clickItem(w, shown(w, u"editRoutine-rtn-1a2b3c"_s));
+        QVERIFY(waitFor([&] { return findItem(w->contentItem(), [&](QQuickItem *i) { return i->objectName() == u"formTitle"_s && i->isVisible(); }) != nullptr; }));
+        auto field = [&](const QString &name) {
+            return findItem(w->contentItem(), [&](QQuickItem *i) { return i->objectName() == name && i->isVisible(); });
+        };
+
+        // The trigger kind is locked in edit
+        QVERIFY2(field(u"formTriggerKind"_s)->property("enabled").toBool() == false,
+                 "the trigger kind can be changed in edit");
+        QCOMPARE(field(u"formTitle"_s)->property("text").toString(), QString(u"Daily build"_s));
+
+        // Change only the title
+        const QString newTitle = u"Daily build (edited)"_s;
+        field(u"formTitle"_s)->setProperty("text", newTitle);
+        QTest::qWait(200);
+        QCOMPARE(field(u"formTitle"_s)->property("text").toString(), newTitle);
+
+        clickItem(w, field(u"formAction"_s));
+        QVERIFY(waitFor([&] { return sent(u"PATCH"_s, u"/api/projects/prj-taos/routines/rtn-1a2b3c"_s); }));
+        const QJsonObject body = patchBody(u"/api/projects/prj-taos/routines/rtn-1a2b3c"_s);
+        QCOMPARE(body.value(u"title"_s).toString(), newTitle);
+        QVERIFY(!body.contains(u"body_template"_s));
+        QVERIFY(!body.contains(u"assignee_id"_s));
+        QVERIFY(!body.contains(u"cron_expr"_s));
+        QTest::keyClick(w, Qt::Key_Escape);
+    }
+
+    void the_start_kind_is_locked_in_edit()
+    {
+        QQuickWindow *w = openRoutines(1280, 820);
+        QVERIFY2(w, "the Routines tab did not open");
+        QVERIFY(waitFor([&] { return shown(w, u"editRoutine-rtn-1a2b3c"_s) != nullptr; }));
+        clickItem(w, shown(w, u"editRoutine-rtn-1a2b3c"_s));
+        QVERIFY(waitFor([&] { return findItem(w->contentItem(), [&](QQuickItem *i) { return i->objectName() == u"formTitle"_s && i->isVisible(); }) != nullptr; }));
+        auto field = [&](const QString &name) {
+            return findItem(w->contentItem(), [&](QQuickItem *i) { return i->objectName() == name && i->isVisible(); });
+        };
+
+        QVERIFY2(field(u"formTriggerKind"_s)->property("enabled").toBool() == false,
+                 "the trigger kind can be changed in edit");
+        QVERIFY(withText(w, u"The trigger kind is set when a routine is created and cannot be changed."_s));
+        QTest::keyClick(w, Qt::Key_Escape);
+    }
+
+    void the_phone_uses_a_sheet()
+    {
+        QQuickWindow *w = openRoutines(390, 844);
+        QVERIFY2(w, "the Routines tab did not open");
+        QVERIFY(waitFor([&] { return shown(w, u"newRoutineButton"_s) != nullptr; }));
+        clickItem(w, shown(w, u"newRoutineButton"_s));
+        auto field = [&](const QString &name) {
+            return findItem(w->contentItem(), [&](QQuickItem *i) { return i->objectName() == name && i->isVisible(); });
+        };
+        QVERIFY(waitFor([&] { return field(u"formTitle"_s) != nullptr; }));
+        QVERIFY2(field(u"formTitle"_s)->width() >= w->width() - 4, "the phone form is not full-width");
+
+        QQuickItem *action = field(u"formAction"_s);
+        QVERIFY(action);
+        QVERIFY2(action->height() >= 44, "the create button is below 44 px on a phone");
+        QQuickItem *preset = field(u"presetEveryHour"_s);
+        QVERIFY(preset);
+        QVERIFY2(preset->height() >= 44, "a preset button is below 44 px on a phone");
+        QVERIFY2(field(u"formTitle"_s)->x() >= 0 &&
+                 field(u"formTitle"_s)->x() + field(u"formTitle"_s)->width() <= w->width() + 1,
+                 "the phone form scrolls sideways");
+        QTest::keyClick(w, Qt::Key_Escape);
     }
 };
 QTEST_MAIN(TstProjectsRoutines)
