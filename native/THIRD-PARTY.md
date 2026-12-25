@@ -34,6 +34,8 @@ Qt 6 and LayerShellQt (LGPL-3.0, dynamically linked), libwayland (MIT), GStreame
 `Cargo.lock` (each under its own licence; none is vendored here). No library source is copied
 into the tree.
 
+`scene/saver/protocols/kde-lockscreen-overlay-v1.xml` is the protocol description from KDE's plasma-wayland-protocols (SPDX-FileCopyrightText 2022 Aleix Pol Gonzalez, LGPL-2.1-or-later), copied unchanged; `wayland-scanner` turns it into code at build time.
+
 Qt Shader Tools (library LGPL-3.0, the `qsb` tool GPL-3.0) is installed by `ci/install-qt.sh` and used only while building, to compile shaders to `.qsb` files; it is not linked into the desktop bundle and is not shipped.
 
 ## Libraries copied into the desktop bundle

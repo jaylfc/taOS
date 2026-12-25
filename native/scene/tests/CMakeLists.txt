@@ -25,3 +25,10 @@ set_tests_properties(tst_picture PROPERTIES TIMEOUT 900)
 # Stills and films of the picture, for people to look at.
 add_executable(taos-scene-shot shot.cpp)
 target_link_libraries(taos-scene-shot PRIVATE taosscene_offscreen)
+
+# What the saver's windows do with input. Under xvfb like the picture tests.
+if(TAOS_SAVER)
+    add_executable(tst_input tst_input.cpp)
+    target_link_libraries(tst_input PRIVATE taossaver Qt6::Test)
+    add_test(NAME tst_input COMMAND tst_input)
+endif()

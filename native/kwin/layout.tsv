@@ -51,6 +51,7 @@ f	644	profiles/mobile/plasmashellrc	share/profiles/mobile/plasmashellrc
 f	644	grants/applications.menu	etc/xdg/menus/applications.menu
 f	644	grants/org.kde.spectacle.desktop	share/kglobalaccel/org.kde.spectacle.desktop
 f	644	grants/spectaclerc	share/defaults/spectaclerc
+f	644	grants/my.taos.saver.desktop	share/applications/my.taos.saver.desktop
 f	644	swaybg/LICENSE	share/doc/taos-kwin-swaybg/LICENSE
 f	644	swaybg/README	share/doc/taos-kwin-swaybg/README
 f	644	swaybg/taos-swaybg-namespace.patch	share/doc/taos-kwin-swaybg/taos-swaybg-namespace.patch

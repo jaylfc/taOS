@@ -44,8 +44,23 @@ of its height crosses at least a quarter of the links the middle cut does; the o
 
 ## The program
 
-`taos-saver-host --open | --locked` (`saver/`) puts one layer-shell window on every monitor. It is not yet tested in
-a running KWin and nothing installs or starts it.
+`taos-saver-host --open | --locked` (`saver/`), one layer-shell window on the overlay layer of every monitor.
+
+| Part | What it is |
+|---|---|
+| `saver/main.cpp` | arguments, lowest priority, dies with its parent, exit codes |
+| `saver/host.cpp` | a window per monitor, the `drawn` line on stdout each second in which all of them drew |
+| `saver/saverwindow.cpp` | layer surface, input, the close button |
+| `saver/lockpermit.cpp` | `kde_lockscreen_overlay_v1`, `--locked` only: after the surface has its role, before the first buffer |
+| `saver/chipcheck.cpp` | goes on only if OpenGL is on the chip behind `/dev/dri/taos-display` (or there is no such link) |
+
+- `--open`: takes the keyboard and every click. A key, a click, a tap or the close button ends it with code 0.
+  Movement alone only shows the button, which is not drawn before, fades after 3 seconds and comes at another place.
+- `--locked`: empty input region, no keyboard, no button.
+- Exit codes: 0 the person ended the open picture; 2 wrong arguments; 3 no lock screen permission; 4 another graphics
+  chip; 5 cannot draw; 6 no Wayland display or layer shell. SIGTERM ends it at once.
+- It holds no password code and no network code. `native/shell` builds it when Qt is 6.12 or newer; CI has not built
+  it. It is not yet tested in a running KWin. `tst_input` covers its input rules (touch only there).
 
 ## Speed
 

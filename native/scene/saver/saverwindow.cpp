@@ -79,9 +79,11 @@ SaverWindow::SaverWindow(QScreen *screen, LockPermit *permit, QQmlEngine *engine
         // KWin ignores the request before the layer surface exists and ends the program after the first
         // buffer. Qt says when the surface has its role: between the two.
         auto *wayland = nativeInterface<QNativeInterface::Private::QWaylandWindow>();
-        if (!wayland) qFatal("taos-saver-host: no Wayland surface");
-        connect(wayland, &QNativeInterface::Private::QWaylandWindow::surfaceRoleCreated, this,
-                [permit, wayland] { permit->allow(wayland->surface()); });
+        if (!wayland && QGuiApplication::platformName() == QLatin1String("wayland"))
+            qFatal("taos-saver-host: no Wayland surface");
+        if (wayland)
+            connect(wayland, &QNativeInterface::Private::QWaylandWindow::surfaceRoleCreated, this,
+                    [permit, wayland] { permit->allow(wayland->surface()); });
     }
     show();
     driver->start();

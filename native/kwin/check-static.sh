@@ -9,8 +9,8 @@
 #   - the key table (kglobalshortcutsrc) has no duplicate keys (the same check, named for what it guards);
 #   - every grant (a desktop file asking KWin for a restricted interface) runs a program that either
 #     exists under --root (default /) or is declared in the distribution dependency list (a program the
-#     distribution provides and the bundle does not ship, e.g. Spectacle): a grant to a program that is
-#     neither installed nor declared grants nothing;
+#     distribution provides and the bundle does not ship, e.g. Spectacle), or is one the installer puts
+#     into /opt/taos/kwin/bin (its kwin_pieces): a grant to a program that is none of these grants nothing;
 #   - every shell component the profile starts is a piece the installer installs or a program the
 #     component installs itself.
 # --tree DIR       the native/kwin tree to check (default: the one this script is in)
@@ -66,15 +66,19 @@ for f in "$tree"/profiles/*/*; do
     ' "$f" || bad=1
 done
 
-# 3. grants: the program each Exec names exists in the root, or the distribution provides it
+# 3. grants: the program each Exec names exists in the root, the distribution provides it, or the installer does
 is_declared_dep() { # PATH: true when PATH is in the declared distribution dependency list
     [ -f "$dist_deps" ] || return 1
     grep -qxF "$1" "$dist_deps"
 }
+is_installed_piece() { # PATH: true when the installer itself puts PATH there
+    case $1 in /opt/taos/kwin/bin/*) ;; *) return 1 ;; esac
+    grep -q "^kwin_pieces=\".*\b${1##*/}\b" "$installer" 2>/dev/null
+}
 for f in $(grep -rlE '^X-KDE-(Wayland-Interfaces|DBUS-Restricted-Interfaces)=' "$tree" --include='*.desktop' 2>/dev/null); do
     for exe in $(sed -n 's/^Exec=\([^ ]*\).*/\1/p' "$f" | sort -u); do
         case $exe in
-            /*) [ -x "$root$exe" ] || is_declared_dep "$exe" || fail "${f#"$tree"/}: the granted program $exe does not exist in ${root:-/} and is not a declared distribution dependency" ;;
+            /*) [ -x "$root$exe" ] || is_declared_dep "$exe" || is_installed_piece "$exe" || fail "${f#"$tree"/}: the granted program $exe does not exist in ${root:-/} and is not a declared distribution dependency" ;;
             *) fail "${f#"$tree"/}: Exec $exe is not an absolute path" ;;
         esac
     done
