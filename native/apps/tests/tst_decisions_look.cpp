@@ -8,6 +8,8 @@
 #include <QRegularExpression>
 #include <QScopeGuard>
 #include <QSignalSpy>
+#include <QDateTime>
+#include <QDebug>
 
 using namespace Qt::StringLiterals;
 
@@ -47,6 +49,14 @@ void choose(QQuickWindow *w, const QString &key)
     w->setProperty("selectedKey", key);
     QTest::qWait(50);
 }
+// Choose as a person would: marks the choice as deliberate so a narrow window
+// keeps it open instead of falling back to the list.
+void choosePerson(QQuickWindow *w, const QString &key)
+{
+    w->setProperty("selectedKey", key);
+    w->setProperty("userSelected", true);
+    QTest::qWait(50);
+}
 QJsonObject lastCallBody(FakeHost &h, const QString &path)
 {
     const QJsonArray a = h.callsTo(path);
@@ -66,6 +76,27 @@ class TstDecisionsLook : public QObject
         m_fake->reseed();
         m_win = m_host->load(u"qrc:/my.taos.%1/Main.qml"_s.arg(app));
         QVERIFY(m_win);
+    }
+
+    int visibleDecisionCards(QQuickWindow *w)
+    {
+        return findItems(w->contentItem(), [](QQuickItem *i) {
+            return i->isVisible() && i->objectName().startsWith(u"decision-"_s);
+        }).size();
+    }
+
+    // Open the app as a phone window (390 x 844 with TAOS_PHONE_CHROME). The
+    // caller sets TAOS_PHONE_CHROME and restores it when the guard leaves scope.
+    void openPhone()
+    {
+        openApp(u"decisions"_s);
+        m_win->resize(390, 844);
+    }
+
+    bool allLoaded() const
+    {
+        return m_win->property("pendingLoaded").toBool()
+            && m_win->property("accessLoaded").toBool() && m_win->property("scopeLoaded").toBool();
     }
 
 private Q_SLOTS:
@@ -401,6 +432,18 @@ DecisionCard {
         choose(m_win, u"decision:d-1"_s);
         QVERIFY(waitFor([&] { return cardOfType(m_win, u"single_select"_s) != nullptr; }));
         QTest::qWait(200);
+        // a request chosen
+        choose(m_win, u"access:req-1"_s);
+        QVERIFY(waitFor([&] { return buttonWithText(m_win->contentItem(), u"Allow"_s) != nullptr; }));
+        QTest::qWait(200);
+        // the earlier page
+        m_win->setProperty("tab", 1);
+        QVERIFY(waitFor([&] { return m_win->property("showEarlier").toBool(); }));
+        QTest::qWait(200);
+        // 390 wide (narrow)
+        m_win->resize(390, 844);
+        QVERIFY(waitFor([&] { return m_win->property("narrow").toBool(); }));
+        QTest::qWait(200);
     }
 
     // the choice survives while the lists load: ensureSelection() must not jump to the first row
@@ -585,6 +628,408 @@ DecisionCard {
         click(allow);
         // req-2 stood second; the row now at that place is the scope request
         QVERIFY(waitFor([&] { return m_win->property("selectedKey").toString() == u"scope:sreq-1"_s; }));
+    }
+
+    // 1. exactly one card is visible in pendingColumn; all 7 are loaded
+    void one_question_at_a_time()
+    {
+        // default size: one question card is open, all seven loaded
+        openApp(u"decisions"_s);
+        QVERIFY(waitFor([&] { return allLoaded(); }));
+        QCOMPARE(m_win->property("waitingCount").toInt(), 7);
+        choosePerson(m_win, u"decision:d-1"_s);
+        QVERIFY(waitFor([&] { return visibleDecisionCards(m_win) == 1; }));
+        QCOMPARE(visibleDecisionCards(m_win), 1);
+        // (n) 390 x 844 with the phone rule: choosing a row still shows exactly one card, all seven loaded
+        {
+            const auto restore = qScopeGuard([] { qunsetenv("TAOS_PHONE_CHROME"); });
+            qputenv("TAOS_PHONE_CHROME", "1");
+            openPhone();
+            QVERIFY(waitFor([&] { return m_win->property("narrow").toBool() && allLoaded(); }));
+            QCOMPARE(m_win->property("waitingCount").toInt(), 7);
+            choosePerson(m_win, u"decision:d-1"_s);
+            QVERIFY(waitFor([&] { return visibleDecisionCards(m_win) == 1; }));
+            QCOMPARE(visibleDecisionCards(m_win), 1);
+        }
+    }
+
+    // 2. a half typed answer survives looking at another question
+    void a_half_typed_answer_survives_looking_at_another()
+    {
+        {
+            const auto restore = qScopeGuard([] { qunsetenv("TAOS_PHONE_CHROME"); });
+            qunsetenv("TAOS_PHONE_CHROME");
+            openApp(u"decisions"_s);
+            QVERIFY(waitFor([&] { return allLoaded(); }));
+            choosePerson(m_win, u"decision:d-4"_s);
+            QQuickItem *card = nullptr;
+            QVERIFY(waitFor([&] { return (card = cardOfType(m_win, u"free_text"_s)) != nullptr && card->isVisible(); }));
+            QQuickItem *area = fieldNamed(card, u"Answer"_s);
+            QVERIFY(area);
+            area->setProperty("text", u"half typed"_s);
+            choosePerson(m_win, u"decision:d-1"_s);
+            QVERIFY(waitFor([&] { return cardOfType(m_win, u"single_select"_s) != nullptr; }));
+            choosePerson(m_win, u"decision:d-4"_s);
+            card = nullptr;
+            QVERIFY(waitFor([&] { return (card = cardOfType(m_win, u"free_text"_s)) != nullptr && card->isVisible(); }));
+            area = fieldNamed(card, u"Answer"_s);
+            QVERIFY(area);
+            QCOMPARE(area->property("text").toString(), u"half typed"_s);
+        }
+        {
+            const auto restore = qScopeGuard([] { qunsetenv("TAOS_PHONE_CHROME"); });
+            qputenv("TAOS_PHONE_CHROME", "1");
+            openPhone();
+            QVERIFY(waitFor([&] { return m_win->property("narrow").toBool() && allLoaded(); }));
+            choosePerson(m_win, u"decision:d-4"_s);
+            QQuickItem *card = nullptr;
+            QVERIFY(waitFor([&] { return (card = cardOfType(m_win, u"free_text"_s)) != nullptr && card->isVisible(); }));
+            QQuickItem *area = fieldNamed(card, u"Answer"_s);
+            QVERIFY(area);
+            area->setProperty("text", u"half typed"_s);
+            choosePerson(m_win, u"decision:d-1"_s);
+            QVERIFY(waitFor([&] { return cardOfType(m_win, u"single_select"_s) != nullptr; }));
+            choosePerson(m_win, u"decision:d-4"_s);
+            card = nullptr;
+            QVERIFY(waitFor([&] { return (card = cardOfType(m_win, u"free_text"_s)) != nullptr && card->isVisible(); }));
+            area = fieldNamed(card, u"Answer"_s);
+            QVERIFY(area);
+            QCOMPARE(area->property("text").toString(), u"half typed"_s);
+        }
+    }
+
+    // 3. the head of "Waiting for you" says 7
+    void the_count_has_requests_in_it()
+    {
+        openApp(u"decisions"_s);
+        QVERIFY(waitFor([&] { return allLoaded(); }));
+        QQuickItem *badge = nullptr;
+        QVERIFY(waitFor([&] { return (badge = byObjectName(m_win, u"pendingBadge"_s)) != nullptr && badge->isVisible(); }));
+        QCOMPARE(badge->property("title").toString(), u"Waiting for you"_s);
+        QCOMPARE(badge->property("count").toInt(), 7);
+    }
+
+    // 4. a row opens its question with a click and with return
+    void a_row_opens_its_question_with_a_click_and_with_return()
+    {
+        // default size: click opens, Return opens
+        openApp(u"decisions"_s);
+        QVERIFY(waitFor([&] { return allLoaded(); }));
+        QQuickItem *row1 = byObjectName(m_win, u"row_decision:d-1"_s);
+        QQuickItem *row2 = byObjectName(m_win, u"row_decision:d-2"_s);
+        QVERIFY(row1 && row1->isVisible() && row2 && row2->isVisible());
+        click(row2);
+        QVERIFY(waitFor([&] { return m_win->property("selectedKey").toString() == u"decision:d-2"_s; }));
+        row1->forceActiveFocus(Qt::TabFocusReason);
+        QVERIFY(row1->hasActiveFocus());
+        QTest::keyClick(m_win, Qt::Key_Return);
+        QVERIFY(waitFor([&] { return m_win->property("selectedKey").toString() == u"decision:d-1"_s; }));
+        // (n) phone: the list is shown first, a click opens its question
+        {
+            const auto restore = qScopeGuard([] { qunsetenv("TAOS_PHONE_CHROME"); });
+            qputenv("TAOS_PHONE_CHROME", "1");
+            openPhone();
+            QVERIFY(waitFor([&] { return m_win->property("selectedKey").toString() == u""_s; }));
+            QQuickItem *r = nullptr;
+            QVERIFY(waitFor([&] { return (r = byObjectName(m_win, u"row_decision:d-1"_s)) != nullptr && r->isVisible(); }));
+            click(r);
+            QVERIFY(waitFor([&] { return m_win->property("selectedKey").toString() == u"decision:d-1"_s; }));
+        }
+    }
+
+    // 5. the next one after an answer
+    void the_next_one_after_an_answer()
+    {
+        auto answerD1 = [this]() {
+            QQuickItem *card = nullptr;
+            QVERIFY(waitFor([&] { return (card = cardOfType(m_win, u"single_select"_s)) != nullptr && card->isVisible(); }));
+            const auto opts = optionRows(card);
+            QVERIFY(opts.size() >= 1);
+            QVERIFY(QMetaObject::invokeMethod(opts.first(), "toggled"));
+            QTRY_VERIFY(buttonWithText(card, u"Send answer"_s)->isEnabled());
+            click(buttonWithText(card, u"Send answer"_s));
+            QVERIFY(waitFor([&] { return !m_fake->callsTo(u"/api/decisions/d-1/answer"_s).isEmpty(); }));
+        };
+        // wide: the next row is chosen
+        openApp(u"decisions"_s);
+        QVERIFY(waitFor([&] { return allLoaded(); }));
+        choosePerson(m_win, u"decision:d-1"_s);
+        QVERIFY(waitFor([&] { return m_win->property("selectedKey").toString() == u"decision:d-1"_s; }));
+        answerD1();
+        QVERIFY(waitFor([&] { return m_win->property("selectedKey").toString() == u"decision:d-2"_s; }));
+        // narrow, no phone: the list
+        {
+            const auto restore = qScopeGuard([] { qunsetenv("TAOS_PHONE_CHROME"); });
+            qunsetenv("TAOS_PHONE_CHROME");
+            openApp(u"decisions"_s);
+            m_win->resize(390, 844);
+            QVERIFY(waitFor([&] { return m_win->property("narrow").toBool() && allLoaded(); }));
+            choosePerson(m_win, u"decision:d-1"_s);
+            QVERIFY(waitFor([&] { return m_win->property("selectedKey").toString() == u"decision:d-1"_s; }));
+            answerD1();
+            QVERIFY(waitFor([&] { return m_win->property("selectedKey").toString() == u""_s; }));
+        }
+        // narrow, phone: the next question
+        {
+            const auto restore = qScopeGuard([] { qunsetenv("TAOS_PHONE_CHROME"); });
+            qputenv("TAOS_PHONE_CHROME", "1");
+            openPhone();
+            QVERIFY(waitFor([&] { return m_win->property("narrow").toBool() && allLoaded(); }));
+            choosePerson(m_win, u"decision:d-1"_s);
+            QVERIFY(waitFor([&] { return m_win->property("selectedKey").toString() == u"decision:d-1"_s; }));
+            answerD1();
+            QVERIFY(waitFor([&] { return m_win->property("selectedKey").toString() == u"decision:d-2"_s; }));
+        }
+    }
+
+    // 6. a reload keeps the choice
+    void a_reload_keeps_the_choice()
+    {
+        {
+            const auto restore = qScopeGuard([] { qunsetenv("TAOS_PHONE_CHROME"); });
+            qunsetenv("TAOS_PHONE_CHROME");
+            openApp(u"decisions"_s);
+            QVERIFY(waitFor([&] { return allLoaded(); }));
+            choosePerson(m_win, u"decision:d-1"_s);
+            QVERIFY(waitFor([&] { return m_win->property("selectedKey").toString() == u"decision:d-1"_s; }));
+            QVERIFY(QMetaObject::invokeMethod(m_win, "refreshAll"));
+            QVERIFY(waitFor([&] { return m_win->property("selectedKey").toString() == u"decision:d-1"_s; }));
+            QQuickItem *card = nullptr;
+            QVERIFY(waitFor([&] { return (card = cardOfType(m_win, u"single_select"_s)) != nullptr && card->isVisible(); }));
+        }
+        {
+            const auto restore = qScopeGuard([] { qunsetenv("TAOS_PHONE_CHROME"); });
+            qputenv("TAOS_PHONE_CHROME", "1");
+            openPhone();
+            QVERIFY(waitFor([&] { return m_win->property("narrow").toBool() && allLoaded(); }));
+            choosePerson(m_win, u"decision:d-1"_s);
+            QVERIFY(waitFor([&] { return m_win->property("selectedKey").toString() == u"decision:d-1"_s; }));
+            QVERIFY(QMetaObject::invokeMethod(m_win, "refreshAll"));
+            QVERIFY(waitFor([&] { return m_win->property("selectedKey").toString() == u"decision:d-1"_s; }));
+            QQuickItem *card = nullptr;
+            QVERIFY(waitFor([&] { return (card = cardOfType(m_win, u"single_select"_s)) != nullptr && card->isVisible(); }));
+        }
+    }
+
+    // 7. a launch for an item opens it: d-4, and one that arrives 2 seconds later
+    void a_launch_for_an_item_opens_it()
+    {
+        // d-4 via --item
+        {
+            const auto restore = qScopeGuard([] { qunsetenv("TAOS_PHONE_CHROME"); });
+            qunsetenv("TAOS_PHONE_CHROME");
+            openApp(u"decisions"_s);
+            QVERIFY(waitFor([&] { return allLoaded(); }));
+            g_currentContext->announceActivation({u"--item=d-4"_s});
+            QVERIFY(waitFor([&] { return m_win->property("selectedKey").toString() == u"decision:d-4"_s; }));
+            QQuickItem *card = nullptr;
+            QVERIFY(waitFor([&] { return (card = cardOfType(m_win, u"free_text"_s)) != nullptr && card->isVisible(); }));
+        }
+        // (n) one that arrives 2 seconds later (add_decision of the stand-in server)
+        {
+            const auto restore = qScopeGuard([] { qunsetenv("TAOS_PHONE_CHROME"); });
+            qputenv("TAOS_PHONE_CHROME", "1");
+            openPhone();
+            QVERIFY(waitFor([&] { return m_win->property("narrow").toBool() && allLoaded(); }));
+            // the phone starts with the list: nothing chosen yet
+            QCOMPARE(m_win->property("selectedKey").toString(), u""_s);
+            // launch --item=d-8 before it exists; it arrives a moment later
+            g_currentContext->announceActivation({u"--item=d-8"_s});
+            m_fake->config({{u"add_decision"_s, QJsonObject{
+                {u"id"_s, u"d-8"_s}, {u"from_agent"_s, u"agent-late"_s},
+                {u"question"_s, u"Late arrival?"_s}, {u"type"_s, u"free_text"_s},
+                {u"options"_s, QJsonArray{}}, {u"context"_s, QJsonValue()},
+                {u"priority"_s, u"normal"_s}, {u"status"_s, u"pending"_s},
+                {u"answer"_s, QJsonValue()}, {u"created_at"_s, QJsonValue(0.0)},
+                {u"notes"_s, QJsonArray{}}, {u"metadata"_s, QJsonObject{}},
+                {u"parent_decision_id"_s, QJsonValue()}
+            } } });
+            QVERIFY(waitFor([&] { return m_win->property("selectedKey").toString() == u"decision:d-8"_s; }));
+            QQuickItem *card = nullptr;
+            QVERIFY(waitFor([&] { return (card = cardOfType(m_win, u"free_text"_s)) != nullptr && card->isVisible(); }));
+        }
+    }
+
+    // 8. the clock shows answered and withdrawn; tab argument still works for all three values
+    void the_clock_shows_answered_and_withdrawn_tab_argument_still_works()
+    {
+        const qint64 now = QDateTime::currentSecsSinceEpoch();
+        // d-5 answered four minutes ago; d-6 withdrawn two hours ago
+        QJsonObject d5;
+        d5[u"id"_s] = u"d-5"_s;
+        d5[u"answered_at"_s] = QJsonValue((double)(now - 240));
+        m_fake->config({{u"mutate_decision"_s, d5}});
+        QJsonObject d6;
+        d6[u"id"_s] = u"d-6"_s;
+        d6[u"withdrawn_at"_s] = QJsonValue((double)(now - 7200));
+        m_fake->config({{u"mutate_decision"_s, d6}});
+        openApp(u"decisions"_s);
+        QVERIFY(waitFor([&] { return allLoaded(); }));
+        // --tab=archive: answered d-5, clock shortened ("N min", not "4m ago")
+        g_currentContext->announceActivation({u"--tab=archive"_s});
+        QVERIFY(waitFor([&] { return m_win->property("tab").toInt() == 1; }));
+        QQuickItem *d5Row = nullptr;
+        QVERIFY(waitFor([&] { return (d5Row = byObjectName(m_win, u"row_decision:d-5"_s)) != nullptr && d5Row->isVisible(); }));
+        const QString t5 = d5Row->property("time").toString();
+        QVERIFY(!t5.isEmpty());
+        QVERIFY(!t5.endsWith(u" ago"_s));
+        QVERIFY(t5.endsWith(u" min"_s) || t5.endsWith(u" h"_s) || t5 == u"just now"_s);
+        // --tab=withdrawn: withdrawn d-6, clock shortened ("N h", not "2h ago")
+        g_currentContext->announceActivation({u"--tab=withdrawn"_s});
+        QVERIFY(waitFor([&] { return m_win->property("tab").toInt() == 2; }));
+        QQuickItem *d6Row = nullptr;
+        QVERIFY(waitFor([&] { return (d6Row = byObjectName(m_win, u"row_decision:d-6"_s)) != nullptr && d6Row->isVisible(); }));
+        const QString t6 = d6Row->property("time").toString();
+        QVERIFY(!t6.isEmpty() && !t6.endsWith(u" ago"_s));
+        QVERIFY(t6.endsWith(u" h"_s) || t6.endsWith(u" min"_s));
+        // --tab=pending: back to the waiting list
+        g_currentContext->announceActivation({u"--tab=pending"_s});
+        QCOMPARE(m_win->property("tab").toInt(), 0);
+        QCOMPARE(m_win->property("showEarlier").toBool(), false);
+    }
+
+    // 9. searching by the question: upper and lower case alike; nothing found shows "Nothing found"; Escape brings all back
+    void searching_by_the_question()
+    {
+        openApp(u"decisions"_s);
+        QVERIFY(waitFor([&] { return allLoaded(); }));
+        QQuickItem *search = byObjectName(m_win, u"sideSearch"_s);
+        QVERIFY(search);
+        search->forceActiveFocus(Qt::TabFocusReason);
+        QVERIFY(search->hasActiveFocus());
+        search->setProperty("text", u"DATABASE"_s);
+        QVERIFY(waitFor([&] { return m_win->property("hasSearch").toBool(); }));
+        QQuickItem *nothingFound = byObjectName(m_win, u"nothingFound"_s);
+        QVERIFY(nothingFound);
+        QVERIFY(!nothingFound->isVisible());
+        QQuickItem *d1 = byObjectName(m_win, u"row_decision:d-1"_s);
+        QVERIFY(d1 && d1->isVisible());
+        // clear, then lower case matches alike
+        search->setProperty("text", u""_s);
+        QVERIFY(waitFor([&] { return !m_win->property("hasSearch").toBool(); }));
+        search->setProperty("text", u"database"_s);
+        QTest::qWait(50);
+        QVERIFY(m_win->property("hasSearch").toBool());
+        QVERIFY(d1->isVisible());
+        QVERIFY(!nothingFound->isVisible());
+        // clear, then nothing found
+        search->setProperty("text", u""_s);
+        QTest::qWait(50);
+        search->setProperty("text", u"zzznope"_s);
+        QTest::qWait(50);
+        QVERIFY(waitFor([&] { return nothingFound->isVisible(); }));
+        QVERIFY(!d1->isVisible());
+        // Escape brings all back
+        QTest::keyClick(m_win, Qt::Key_Escape);
+        QTest::qWait(50);
+        QVERIFY(!nothingFound->isVisible());
+        QVERIFY(d1->isVisible());
+        QCOMPARE(search->property("text").toString(), u""_s);
+    }
+
+    // 10. back and counter on a phone: "3 of 7" for the third row, back shows the list
+    void back_and_counter_on_a_phone()
+    {
+        const auto restore = qScopeGuard([] { qunsetenv("TAOS_PHONE_CHROME"); });
+        qputenv("TAOS_PHONE_CHROME", "1");
+        openPhone();
+        QVERIFY(waitFor([&] { return m_win->property("narrow").toBool() && m_win->property("waitingCount").toInt() == 7; }));
+        QCOMPARE(m_win->property("selectedKey").toString(), u""_s);
+        // the third waiting row: access req-1, access req-2, scope sreq-1
+        choosePerson(m_win, u"scope:sreq-1"_s);
+        QVERIFY(waitFor([&] { return m_win->property("selectedKey").toString() == u"scope:sreq-1"_s; }));
+        QQuickItem *counter = byObjectName(m_win, u"counter"_s);
+        QVERIFY(counter && counter->isVisible());
+        QCOMPARE(counter->property("text").toString(), u"3 of 7"_s);
+        QQuickItem *back = byObjectName(m_win, u"backButton"_s);
+        QVERIFY(back && back->isVisible());
+        click(back);
+        QVERIFY(waitFor([&] { return m_win->property("selectedKey").toString() == u""_s; }));
+        QVERIFY(!counter->isVisible());
+    }
+
+    // 11. later goes back and the question is still there on a narrow window
+    void later_goes_back_and_the_question_is_still_there()
+    {
+        const auto restore = qScopeGuard([] { qunsetenv("TAOS_PHONE_CHROME"); });
+        qputenv("TAOS_PHONE_CHROME", "1");
+        openPhone();
+        QVERIFY(waitFor([&] { return m_win->property("narrow").toBool() && allLoaded(); }));
+        QCOMPARE(m_win->property("selectedKey").toString(), u""_s);
+        choosePerson(m_win, u"decision:d-1"_s);
+        QVERIFY(waitFor([&] { return m_win->property("selectedKey").toString() == u"decision:d-1"_s; }));
+        QQuickItem *card = nullptr;
+        QVERIFY(waitFor([&] { return (card = cardOfType(m_win, u"single_select"_s)) != nullptr && card->isVisible(); }));
+        QQuickItem *later = byObjectName(card, u"laterButton"_s);
+        QVERIFY(later && later->isVisible());
+        click(later);
+        QVERIFY(waitFor([&] { return m_win->property("selectedKey").toString() == u""_s; }));
+        // the question is still in the list: choosing it opens it again
+        choosePerson(m_win, u"decision:d-1"_s);
+        QVERIFY(waitFor([&] { return m_win->property("selectedKey").toString() == u"decision:d-1"_s; }));
+        QVERIFY(waitFor([&] {
+            return cardOfType(m_win, u"single_select"_s) != nullptr && cardOfType(m_win, u"single_select"_s)->isVisible();
+        }));
+    }
+
+    // 12. arrows reach the last row with 40 questions: the last row is inside the visible part of the list
+    void arrows_reach_the_last_row_with_40_questions()
+    {
+        openApp(u"decisions"_s);
+        QVERIFY(waitFor([&] { return allLoaded(); }));
+        for (int i = 0; i < 36; ++i) {
+            m_fake->config({{u"add_decision"_s, QJsonObject{
+                {u"id"_s, QString(u"d-10%1"_s).arg(i)}, {u"from_agent"_s, u"agent-x"_s},
+                {u"question"_s, QString(u"Added question %1"_s).arg(i)}, {u"type"_s, u"free_text"_s},
+                {u"options"_s, QJsonArray{}}, {u"context"_s, QJsonValue()},
+                {u"priority"_s, u"normal"_s}, {u"status"_s, u"pending"_s},
+                {u"answer"_s, QJsonValue()}, {u"created_at"_s, QJsonValue(0.0)},
+                {u"notes"_s, QJsonArray{}}, {u"metadata"_s, QJsonObject{}},
+                {u"parent_decision_id"_s, QJsonValue()}}}});
+        }
+        QVERIFY(waitFor([&] { return m_win->property("pendingCount").toInt() == 40; }));
+        QVERIFY(m_win->property("waitingCount").toInt() >= 40);
+        // walk from the first row down to the last
+        QQuickItem *first = byObjectName(m_win, u"row_access:req-1"_s);
+        QVERIFY(first && first->isVisible());
+        first->forceActiveFocus(Qt::TabFocusReason);
+        QVERIFY(first->hasActiveFocus());
+        const int total = m_win->property("waitingCount").toInt();
+        for (int i = 0; i < total - 1; ++i)
+            QTest::keyClick(m_win, Qt::Key_Down);
+        QTest::qWait(200);
+        // the last row (d-4, last in pending model order) is inside the visible part
+        QQuickItem *last = byObjectName(m_win, u"row_decision:d-4"_s);
+        QVERIFY(last && last->isVisible());
+        QQuickItem *flick = byObjectName(m_win, u"sideFlick"_s);
+        QVERIFY(flick);
+        const QPointF p = last->mapToItem(flick, 0, 0);
+        const qreal contentY = flick->property("contentY").toReal();
+        QVERIFY2(p.y() >= contentY - 1 && p.y() + last->height() <= contentY + flick->height() + 1,
+                 qPrintable(QString(u"last row not in view: y=%1 contentY=%2 height=%3"_s)
+                            .arg(p.y()).arg(contentY).arg(flick->height())));
+    }
+
+    // 13. try again after an error: after the error is cleared, one press brings the list
+    void try_again_after_an_error()
+    {
+        openApp(u"decisions"_s);   // QML loads; the list fetches start (delayed below)
+        // delay every /api fetch so it cannot land before we inject the failure
+        m_fake->config({{u"delay_ms"_s, 3000}, {u"delay_path"_s, u"/api"_s}});
+        m_fake->config({{u"fail"_s, QJsonObject{{u"path"_s, u"/"_s}, {u"status"_s, 500},
+            {u"message"_s, u"injected failure"_s}, {u"times"_s, 10}, {u"method"_s, u"GET"_s}}}});
+        QObject *pq = m_win->findChild<QObject *>(u"pendingQuery"_s);
+        QVERIFY(pq);
+        QVERIFY(waitFor([&] { return pq->property("errorText").toString() != u""_s; }, 15000));
+        QCOMPARE(m_win->property("waitingCount").toInt(), 0);
+        QQuickItem *again = buttonWithText(m_win->contentItem(), u"Try again"_s);
+        QVERIFY(again && again->isEnabled() && again->isVisible());
+        // clear the failure and the delay: one press brings the list back
+        m_fake->config({{u"delay_ms"_s, 0}});
+        m_fake->config({{u"fail"_s, QJsonArray()}});
+        click(again);
+        QVERIFY(waitFor([&] { return m_win->property("waitingCount").toInt() == 7; }, 15000));
+        QCOMPARE(m_win->property("waitingCount").toInt(), 7);
     }
 };
 

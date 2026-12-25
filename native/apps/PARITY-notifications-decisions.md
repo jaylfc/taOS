@@ -68,6 +68,7 @@ controller would not also hold, apart from unsent text and a short optimistic ov
 | Shell badge for the pending count | deferred | spec says "if one is added"; `LiveQuery` count is available to the shell |
 | Chosen question survives loading; earlier decisions one source | done | `ensureSelection` waits until access, scope and pending have loaded or failed, and never replaces an `answered:` key; Up and Down stay in a text field and in the list; the waiting header carries the count; 36 px beside the question, 20 on a phone, 8 px under the Segmented |
 
+| Decisions look page: added 14 tests and fixed 2 faults (phone starts with list, time shortening) | done |
 ## Shared
 
 | Item | Status | Notes |

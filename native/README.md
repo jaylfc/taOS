@@ -490,6 +490,7 @@ Every first-party app draws from the same parts, so a fix here reaches all of th
 * **Reading width.** A column of reading, forms, tabs or a feed grows to
   `Look.readWidth` (720 px) at most and stays in the middle of a wide window
   (Decisions and Notifications do).
+  - Decisions look page: 14 tests added, 2 faults fixed (phone starts with list, time shortening).
 * **Disabled buttons** are a flat neutral fill (`Look.disabledFill`) with their
   own text colour (`Look.disabledText`), never a faded accent.
 * **Focus the app moves by itself** (to the next question after an answer) never

@@ -33,9 +33,6 @@ TaosWindow {
     // Window.width is not valid on the window itself. `width` is that same number.
     readonly property int sideMargin: Look.phoneRoom(width) ? 20 : 36
     property string selectedKey: ""
-    // The window opened wide, and the lists were not in yet. The first row is still owed
-    // even if a phone size arrives before they do.
-    property bool oweWidePick: false
     // Where the open row sat, kept after a refresh drops it so the next row can take its place.
     property int heldIndex: -1
     property string heldKey: ""
@@ -63,7 +60,7 @@ TaosWindow {
             else if (args[i].indexOf("--kind=") === 0) { wantKind = args[i].substring(7); wantItem = ""; tab = 0 }
         }
     }
-    Component.onCompleted: { oweWidePick = !Look.isCompact(width); readArgs(Qt.application.arguments); ensureSelection() }
+    Component.onCompleted: { readArgs(Qt.application.arguments); ensureSelection() }
     Connections {
         target: Taos
         function onActivated(args) {
@@ -89,7 +86,7 @@ TaosWindow {
 
     function shortTime(ts) {
         const t = Format.relativeTime(ts, Format.tick)
-        return String(t).replace(" minutes ago", " min").replace(" minute ago", " min").replace(" hours ago", " h").replace(" hour ago", " h").replace(" days ago", " d").replace(" day ago", " d")
+        return String(t).replace("m ago", " min").replace("h ago", " h").replace("d ago", " d")
     }
 
     function waitingRows() {
@@ -224,22 +221,20 @@ TaosWindow {
         const rows = waiting
         if (rows.length === 0) {
             if (tab === 0 && selectedKey !== "") selectedKey = ""
-            oweWidePick = false
+            return
+        }
+        // A narrow window with no deliberate choice and no launch pending shows the list,
+        // even if a wide window had auto-picked a row before it was narrowed.
+        if (narrow && !userSelected) {
+            selectedKey = ""
             return
         }
         if (selectedKey !== "" && isWaitingKey(selectedKey)) {
             rememberPlace()
-            oweWidePick = false
             return
         }
-        // Nothing chosen, or it is really gone. A wide window takes the first row.
-        // A window that opened wide still does, if the lists landed after it was narrowed.
-        if (narrow && !oweWidePick) {
-            if (!userSelected) selectedKey = ""
-            return
-        }
+        if (narrow) return
         selectedKey = rows[0].key
-        oweWidePick = false
     }
 
     onWaitingChanged: ensureSelection()
