@@ -149,14 +149,19 @@ async def test_cancelling_inside_a_pass_ends_the_loop(pace):
 async def test_the_same_error_again_is_one_line_until_a_pass_works(pace, caplog):
     caplog.set_level(logging.ERROR, logger=LOGGER)
     workers = Workers(
-        [RuntimeError("broken at 1"), RuntimeError("broken at 2"), ValueError("other")]
+        [
+            RuntimeError("broken at 1"),
+            RuntimeError("broken at 2"),
+            ValueError("other"),
+            RuntimeError("broken at 4"),
+        ]
     )
     task = await run_loop(workers)
-    await pace.step()
-    await pace.step()
+    for _ in range(3):
+        await pace.step()
 
     records = [r for r in caplog.records if r.name == LOGGER]
-    assert [bool(r.exc_info) for r in records] == [True, False, True]
+    assert [bool(r.exc_info) for r in records] == [True, False, True, False]
     assert records[1].getMessage() == (
         "Monitor loop iteration error again: RuntimeError: broken at 2"
     )
@@ -166,5 +171,5 @@ async def test_the_same_error_again_is_one_line_until_a_pass_works(pace, caplog)
     await pace.step()
 
     records = [r for r in caplog.records if r.name == LOGGER]
-    assert [bool(r.exc_info) for r in records] == [True, False, True, True]
+    assert [bool(r.exc_info) for r in records] == [True, False, True, False, True]
     await end(task)

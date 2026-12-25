@@ -24,7 +24,7 @@ class RepeatedErrorLog:
 
     def __init__(self, what: str) -> None:
         self._what = what
-        self._last: tuple[type[BaseException], str, int] | None = None
+        self._seen: set[tuple[type[BaseException], str, int]] = set()
 
     def __enter__(self) -> None:
         return None
@@ -36,7 +36,7 @@ class RepeatedErrorLog:
         tb: TracebackType | None,
     ) -> bool:
         if exc_type is None:
-            self._last = None
+            self._seen.clear()
             return False
         if not issubclass(exc_type, Exception):
             return False
@@ -47,9 +47,9 @@ class RepeatedErrorLog:
             tb.tb_frame.f_code.co_filename if tb else "",
             tb.tb_lineno if tb else 0,
         )
-        if kind == self._last:
+        if kind in self._seen:
             logger.error("%s again: %s: %s", self._what, exc_type.__name__, exc)
         else:
             logger.error(self._what, exc_info=exc)
-        self._last = kind
+        self._seen.add(kind)
         return True
