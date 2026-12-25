@@ -16,6 +16,15 @@ def account_gone(app_state, user_id: str) -> bool:
     return bool(user_id) and app_state.auth.get_user_by_id(user_id) is None
 
 
+async def dropped_with_account(app_state, user_id: str) -> bool:
+    """Call right after storing something for *user_id*: when the account was
+    removed on the way, what was stored goes too, and the answer is True."""
+    if not account_gone(app_state, user_id):
+        return False
+    await remove_account_devices(app_state, user_id)
+    return True
+
+
 async def remove_account_devices(app_state, user_id: str) -> None:
     """Leave nothing behind that can still deliver something to *user_id*.
 

@@ -20,7 +20,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field, model_validator
 
-from tinyagentos.account_cleanup import account_gone, remove_account_devices
+from tinyagentos.account_cleanup import dropped_with_account
 from tinyagentos.auth_context import CurrentUser
 from tinyagentos.project_create_guard import (
     closed_project_create_reason,
@@ -1385,17 +1385,12 @@ async def _apply_device_pairing_grant(request: Request, decision: dict, value) -
             scopes=default_scopes(record.get("platform") or "")
             | await pairing_extras(request, decision),
         )
-        if account_gone(request.app.state, decision.get("user_id") or ""):
-            # Removed while the answer was on its way: the new key goes too.
-            await remove_account_devices(request.app.state, decided_by)
-            await store.set_decision(pair_request_id, "denied", decided_by=decided_by)
-            await publish_pairing(request.app.state, record, "ended")
-            return True
+        gone = await dropped_with_account(request.app.state, decision.get("user_id") or "")
         updated = await store.set_decision(
-            pair_request_id, "accepted",
-            device_id=device["device_id"], decided_by=decided_by,
+            pair_request_id, "denied" if gone else "accepted",
+            device_id=None if gone else device["device_id"], decided_by=decided_by,
         )
-        if updated is None:
+        if updated is None or gone:
             # Lost a (should-be-impossible) race: request already decided.
             # Revoke the fresh mint so no orphan credential survives.
             await device_store.revoke(device["device_id"])

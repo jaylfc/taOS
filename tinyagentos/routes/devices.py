@@ -7,7 +7,7 @@ from fastapi import APIRouter, Depends, Request
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field, field_validator, model_validator
 
-from tinyagentos.account_cleanup import account_gone, remove_account_devices
+from tinyagentos.account_cleanup import dropped_with_account
 from tinyagentos.auth_context import CurrentUser, current_user
 from tinyagentos.device_auth import current_user_or_device
 from tinyagentos.device_removal import (
@@ -107,9 +107,7 @@ async def register_device(
         push_token=body.push_token,
         display_name=body.display_name,
     )
-    if account_gone(request.app.state, user.user_id):
-        # Removed while this request was on its way: keep nothing, tell no key.
-        await remove_account_devices(request.app.state, user.user_id)
+    if await dropped_with_account(request.app.state, user.user_id):  # tell no key
         return JSONResponse({"error": "this account no longer exists"}, status_code=401)
     await announce(request.app.state, user.user_id, ADDED, device["device_id"])
     return device  # includes scoped_token, the only time it is returned
