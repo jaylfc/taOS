@@ -1,18 +1,21 @@
-"""One switch per model: may its orb be shown on the screensavers of the
-owner's devices. Off for every model until its owner says so; the signed-in
-owner only, no agent, no device, no host token and no admin bypass.
+"""One switch per model: a model is shown until its owner switches it off. A
+model without a row counts as shown, so nobody sees a difference who never
+touches the switch. The signed-in owner only, no agent, no device, no host
+token and no admin bypass.
 """
 from __future__ import annotations
 
 import asyncio
 import sqlite3
 import time
+from types import SimpleNamespace
 
 import pytest
 from httpx import ASGITransport, AsyncClient
 
 from tinyagentos.activity.feed import ANSWER, EXCHANGE, REQUEST, ActivityFeed, note
 from tinyagentos.activity.models import PREFIX
+from tinyagentos.activity.model_switches import note_use, read_off, set_off
 from tinyagentos.activity.view import People, answer, shown
 from tinyagentos.agent_registry_store import AgentRegistryStore
 from tinyagentos.routes import activity_models
@@ -30,6 +33,11 @@ async def _agent(store, name, user_id):
 
 def _models(data):
     return {m["model"]: m for m in data["models"]}
+
+
+def _settle(app):
+    """Let the background model-use notes land before reading the database."""
+    return asyncio.gather(*list(app.state._background_tasks))
 
 
 @pytest.mark.asyncio
@@ -50,22 +58,22 @@ async def test_only_the_signed_in_owner_lists_and_switches(app, client, monkeypa
         return _models((await client.get(LIST)).json())
 
     assert "opus" not in await shown()  # not used yet and no switch
-    await store.note_model_use(me, "opus", ann, time.time())
+    await note_use(app.state, me, ann, "opus")
     assert (await shown())["opus"] == {"model": "opus", "name": "opus", "shown": True, "agents": ["Ann"]}
-    assert (await store.get_model_shown(me, "opus")) is None  # unset counts as shown
+    assert "opus" not in await read_off(app.state.agent_registry, me)  # unset counts as shown
 
     # switching off writes the same audit log as the agents' switch and calls forget
     r = await client.put(f"{LIST}/opus", json={"shown": False})
     assert r.status_code == 200
     assert r.json() == {"model": "opus", "name": "opus", "shown": False}
-    assert (await store.get_model_shown(me, "opus")) is False
+    assert "opus" in await read_off(app.state.agent_registry, me)
     assert (await shown())["opus"]["shown"] is False
     assert [(w["canonical_id"], w["actor_user_id"], w["before_shown"], w["after_shown"]) for w in said] == [
         ("opus", me, True, False)]
 
     # switching on again
     await client.put(f"{LIST}/opus", json={"shown": True})
-    assert (await store.get_model_shown(me, "opus")) is True
+    assert "opus" not in await read_off(app.state.agent_registry, me)
     assert (await shown())["opus"]["shown"] is True
 
 
@@ -76,7 +84,8 @@ async def test_model_not_in_the_list_is_refused(app, client):
         await store.init()
     me = app.state.auth.find_user("admin")["id"]
     await _agent(store, "Ann", me)
-    await store.note_model_use(me, "opus", "agent-ann-20260101-000000", time.time())
+    await note_use(app.state, me, "agent-ann-20260101-000000", "opus")
+    await _settle(app)
     # a model only somebody else used is not in this list -> 404
     assert (await client.put(f"{LIST}/sonnet", json={"shown": False})).status_code == 404
 
@@ -88,11 +97,11 @@ async def test_put_body_is_strict(app, client):
         await store.init()
     me = app.state.auth.find_user("admin")["id"]
     ann = await _agent(store, "Ann", me)
-    await store.note_model_use(me, "opus", ann, time.time())
+    await note_use(app.state, me, ann, "opus")
     assert (await client.put(f"{LIST}/opus", json={"shown": "yes"})).status_code == 422
     assert (await client.put(f"{LIST}/opus", json={"shown": True, "extra": 1})).status_code == 422
     assert (await client.put(f"{LIST}/opus", json={})).status_code == 422
-    assert (await store.get_model_shown(me, "opus")) is None
+    assert "opus" not in await read_off(app.state.agent_registry, me)
 
 
 @pytest.mark.asyncio
@@ -103,9 +112,10 @@ async def test_another_persons_models_and_agents_never_appear(app, client):
     me = app.state.auth.find_user("admin")["id"]
     ann = await _agent(store, "Ann", me)
     dan = await _agent(store, "Dan", "u2")
-    await store.note_model_use(me, "opus", ann, time.time())
-    await store.note_model_use("u2", "sonnet", dan, time.time())
-    await store.set_model_shown("u2", "sonnet", False)
+    await note_use(app.state, me, ann, "opus")
+    await note_use(app.state, "u2", dan, "sonnet")
+    await set_off(app.state.agent_registry, "u2", "sonnet", False)
+    await _settle(app)
     models = _models((await client.get(LIST)).json())
     assert "sonnet" not in models  # somebody else's model never shows here
     assert models["opus"]["agents"] == ["Ann"]  # not Dan
@@ -119,14 +129,14 @@ async def test_agent_device_and_unauth_are_each_refused(app, client, monkeypatch
         await store.init()
     me = app.state.auth.find_user("admin")["id"]
     ann = await _agent(store, "Ann", me)
-    await store.note_model_use(me, "opus", ann, time.time())
+    await note_use(app.state, me, ann, "opus")
     device = await app.state.device_store.register(user_id=me, platform="ios")
     for bearer in (device["scoped_token"], app.state.auth.get_local_token()):
         async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test",
                                headers={"Authorization": f"Bearer {bearer}"}) as c:
             assert (await c.get(LIST)).status_code in (401, 403)
             assert (await c.put(f"{LIST}/opus", json={"shown": False})).status_code in (401, 403)
-    assert (await store.get_model_shown(me, "opus")) is None
+    assert "opus" not in await read_off(app.state.agent_registry, me)
     async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as c:
         assert (await c.get(LIST)).status_code == 401
         assert (await c.put(f"{LIST}/opus", json={"shown": False})).status_code == 401
@@ -139,11 +149,12 @@ async def test_two_owners_with_the_same_model_have_separate_switches(app, client
         await store.init()
     me = app.state.auth.find_user("admin")["id"]
     ann = await _agent(store, "Ann", me)
-    await store.note_model_use(me, "opus", ann, time.time())
-    await store.note_model_use("u2", "opus", "agent-other-20260101-000000", time.time())
-    await store.set_model_shown(me, "opus", False)
-    assert (await store.get_model_shown(me, "opus")) is False
-    assert (await store.get_model_shown("u2", "opus")) is None  # u2 never touched it: still shown
+    await note_use(app.state, me, ann, "opus")
+    await note_use(app.state, "u2", "agent-other-20260101-000000", "opus")
+    await set_off(app.state.agent_registry, me, "opus", False)
+    await _settle(app)
+    assert "opus" in await read_off(app.state.agent_registry, me)
+    assert "opus" not in await read_off(app.state.agent_registry, "u2")  # u2 never touched it: still shown
     models = _models((await client.get(LIST)).json())
     assert models["opus"]["shown"] is False
     assert models["opus"]["agents"] == ["Ann"]
@@ -218,25 +229,33 @@ async def test_note_records_model_use_for_a_known_owner(app, client):
     if store._db is None:
         await store.init()
     me = app.state.auth.find_user("admin")["id"]
-    note(app.state, ANSWER, f"user:{me}", PREFIX + "opus", "claude")
-    await asyncio.sleep(0.2)
+    ann = await _agent(store, "Ann", me)
+    app.state.config = SimpleNamespace(agents=[{"name": "Ann", "user_id": me,
+                                               "registry_canonical_id": ann}])
+    # a deployed agent is noted under its NAME, as the gateway passes it
+    note(app.state, ANSWER, "Ann", PREFIX + "opus", "claude")
+    await asyncio.gather(*list(app.state._background_tasks))
     row = await store._db.execute(
         "SELECT user_id, model, canonical_id, last_at FROM activity_model_use "
         "WHERE user_id = ? AND model = ?",
         (me, "opus"))
     found = await row.fetchone()
-    assert found is not None and found[0] == me and found[1] == "opus" and found[2] == f"user:{me}"
+    assert found is not None and found[0] == me and found[1] == "opus" and found[2] == ann
     first = found[3]
     # at most once per minute per pair: a second write within a minute keeps last_at
-    note(app.state, ANSWER, f"user:{me}", PREFIX + "opus", "claude")
-    await asyncio.sleep(0.2)
+    note(app.state, ANSWER, "Ann", PREFIX + "opus", "claude")
+    await asyncio.gather(*list(app.state._background_tasks))
     row = await store._db.execute(
         "SELECT last_at FROM activity_model_use WHERE user_id = ? AND model = ? AND canonical_id = ?",
-        (me, "opus", f"user:{me}"))
+        (me, "opus", ann))
     assert (await row.fetchone())[0] == first
-    # a principal without a known owner is not recorded
-    note(app.state, ANSWER, "node:n1", PREFIX + "opus", "claude")
-    await asyncio.sleep(0.2)
+    # a principal that is not an agent notes nothing
+    for principal in (f"user:{me}", "node:n1", "local"):
+        note(app.state, ANSWER, principal, PREFIX + "opus", "claude")
+    await asyncio.gather(*list(app.state._background_tasks))
+    row = await store._db.execute("SELECT COUNT(*) FROM activity_model_use WHERE canonical_id = ?",
+                                  (f"user:{me}",))
+    assert (await row.fetchone())[0] == 0
     row = await store._db.execute("SELECT COUNT(*) FROM activity_model_use WHERE canonical_id = ?",
                                   ("node:n1",))
     assert (await row.fetchone())[0] == 0
@@ -249,10 +268,11 @@ async def test_models_used_recently_feed_the_list(app, client):
         await store.init()
     me = app.state.auth.find_user("admin")["id"]
     ann, ben = await _agent(store, "Ann", me), await _agent(store, "Ben", me)
-    await store.note_model_use(me, "opus", ann, time.time())
-    await store.note_model_use(me, "haiku", ben, time.time())
-    await store.note_model_use(me, "opus", ben, time.time())
-    await store.set_model_shown(me, "sonnet", False)
+    await note_use(app.state, me, ann, "opus")
+    await note_use(app.state, me, ben, "haiku")
+    await note_use(app.state, me, ben, "opus")
+    await set_off(app.state.agent_registry, me, "sonnet", False)
+    await _settle(app)
     models = _models((await client.get(LIST)).json())
     assert set(models) == {"opus", "haiku", "sonnet"}
     assert models["opus"]["shown"] is True
@@ -263,7 +283,14 @@ async def test_models_used_recently_feed_the_list(app, client):
     names = [m["name"] for m in (await client.get(LIST)).json()["models"]]
     assert names == sorted(names, key=str.lower)
     # a model used long ago drops out
-    await store.note_model_use(me, "opus", ann, time.time() - 40 * 86400)
+    # a model used 40 days ago is outside the 30-day window: it drops out
+    await note_use(app.state, me, ann, "oldmodel")
+    await _settle(app)
+    cur = await store._db.execute(
+        "UPDATE activity_model_use SET last_at = ? WHERE user_id = ? AND model = ? AND canonical_id = ?",
+        (time.time() - 40 * 86400, me, "oldmodel", ann))
+    await store._db.commit()
+    assert cur.rowcount == 1
     models = _models((await client.get(LIST)).json())
-    assert set(models) == {"opus", "haiku", "sonnet"}
-    assert models["opus"]["agents"] == ["Ann", "Ben"]
+    assert "oldmodel" not in models  # only a 40-day-old use: outside the window
+    assert "opus" in models and "haiku" in models

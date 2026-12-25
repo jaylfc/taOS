@@ -133,9 +133,10 @@ async def _people(request, owner_id: str) -> People:
         out.off |= {key(f"session:{s['id']}") for s in await sessions_with_agents(state, owner_id)
                     if s["agents"] and {key(a) for a in s["agents"]} <= out.off}
     if getattr(registry, "_db", None) is not None:
-        for row in await registry.list_model_shown(owner_id):
-            if not row["shown"]:
-                out.off_models.add(row["model"])
+        from tinyagentos.activity.model_switches import read_off
+
+        for model in await read_off(registry, owner_id):
+            out.off_models.add(model)
     return out
 
 

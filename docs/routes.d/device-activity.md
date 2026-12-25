@@ -43,7 +43,8 @@ and in which thread, never what was written:
   answer in a coding session is one `exchange` from `session:<id>` through the
   model and back; it needs `sessions:read` too. A model's name is short ("Opus",
   "qwen3"), and keeps its tag or its whole id where two would look the same.
-  Embeddings are not shown yet.
+  Embeddings are not shown yet. A model of a coding session that has no agent
+  linked to it is listed with no agents, so its owner can still switch it off.
 - An agent is named only when its owner switched it on (below). A message is
   shown when at least two such agents are in its thread; `about` is the
   name of that thread, at most 48 characters. It stays closed when another

@@ -14,6 +14,7 @@ from pydantic import BaseModel, ConfigDict, field_validator
 
 from tinyagentos.activity.feed import ANSWER, REQUEST, REVIEWER
 from tinyagentos.activity.models import PREFIX
+from tinyagentos.activity.model_switches import note
 from tinyagentos.agent_token_auth import check_agent_identity
 from tinyagentos.rate_limit import MovingWindowLimiter
 
@@ -103,12 +104,16 @@ async def report_review(body: ReviewStepIn, request: Request):
             raise HTTPException(status_code=422, detail="result is not accepted for this step")
 
     feed = request.app.state.activity_feed
+    model = body.model[len(PREFIX):] if body.model and body.model.startswith(PREFIX) else body.model
+    service = PREFIX + model if model else body.model
     if body.step == "asked":
         feed.record(REQUEST, canonical_id, REVIEWER, about=body.review or "")
     elif body.step == "model_asked":
-        feed.record(REQUEST, canonical_id, PREFIX + body.model, by=REVIEWER, about=body.review or "")
+        feed.record(REQUEST, canonical_id, service, by=REVIEWER, about=body.review or "")
+        note(request.app.state, body.step, canonical_id, service)
     elif body.step == "model_answered":
-        feed.record(ANSWER, canonical_id, PREFIX + body.model, by=REVIEWER, about=body.review or "")
+        feed.record(ANSWER, canonical_id, service, by=REVIEWER, about=body.review or "")
+        note(request.app.state, body.step, canonical_id, service)
     else:
         feed.record(ANSWER, canonical_id, REVIEWER, detail=body.result or "", about=body.review or "")
     return None

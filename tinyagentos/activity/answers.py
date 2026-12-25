@@ -8,6 +8,7 @@ from collections import Counter, OrderedDict
 
 from tinyagentos.activity.feed import EXCHANGE
 from tinyagentos.activity.models import PREFIX
+from tinyagentos.coding_live.agent_sessions import sessions_with_agents
 
 logger = logging.getLogger(__name__)
 
@@ -33,21 +34,33 @@ async def _record(state, who: dict, message) -> None:
         seen = state.activity_answers = OrderedDict()
     ids = await state.coding_live_store.session_ids(who["collector_id"])
     now = time.time()
+    # The link is read once per call and only when there is something new.
+    linked: dict[str, list[str]] = {}
     for row in rows:
         session = ids.get(row.key)
         if session is None:
             continue
-        # What the last window did not hold is new, whatever its time says: a
-        # helper reports late, and a machine's clock can be behind.
         window = Counter(row.answers)
         before = seen.get(session)
         fresh = window - before if before is not None else Counter(
             {one: n for one, n in window.items() if one[1] > now - _NEWS})
-        for (model, at), times in sorted(fresh.items(), key=lambda a: a[0][1]):
-            for _ in range(times):
-                # The clock of another machine: never later than now, never long ago.
-                feed.record(EXCHANGE, f"session:{session}", PREFIX + model,
-                            at=min(max(at, now - 10), now), owner=who["user_id"])
+        if fresh:
+            if not linked:
+                linked = {r["id"]: list(r["agents"]) for r in
+                          await sessions_with_agents(state, who["user_id"])}
+            for (model, at), times in sorted(fresh.items(), key=lambda a: a[0][1]):
+                agents = linked.get(session) or []
+                for _ in range(times):
+                    # The clock of another machine: never later than now, never long ago.
+                    feed.record(EXCHANGE, f"session:{session}", PREFIX + model,
+                                at=min(max(at, now - 10), now), owner=who["user_id"])
+                # Every agent this session belongs to is told the model; a session
+                # with none of them still notes it, with no canonical id, so its
+                # orb can be switched off too.
+                for agent in agents or [""]:
+                    from tinyagentos.activity.model_switches import note_use
+
+                    await note_use(state, who["user_id"], agent, model, at)
         seen[session] = window
         seen.move_to_end(session)
     while len(seen) > _MOST:
