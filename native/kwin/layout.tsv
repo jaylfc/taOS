@@ -6,6 +6,7 @@ f	755	session/taos-kwin-seed	bin/taos-kwin-seed
 f	755	session/taos-kwin-display	bin/taos-kwin-display
 f	755	session/taos-home	bin/taos-home
 f	755	session/taos-display-wake	bin/taos-display-wake
+f	755	session/taos-display-attached	bin/taos-display-attached
 f	644	session/taos-kwin.desktop	taos-kwin.desktop
 f	755	power/taos-power	bin/taos-power
 f	644	power/taos_power/__init__.py	lib/taos_power/__init__.py

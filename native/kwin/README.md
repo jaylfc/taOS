@@ -6,7 +6,7 @@ distribution's own `kwin-wayland` package (GPL-2.0-or-later, a dependency, never
 
 | Directory | What it is |
 |---|---|
-| `session/` | `taos-kwin-session` (starts KWin, then the shell), its inner program, the defaults seeder, the display apply script, the monitor wake script, the login entry |
+| `session/` | `taos-kwin-session` (starts KWin, then the shell), its inner program, the defaults seeder, the display apply script, the monitor wake script, the remote-attach display check (`taos-display-attached`), the login entry |
 | `bridge/` | the window bridge (`taos-kwin-bridge` daemon, `bridge.js` KWin script), the window rule (`window-fit.js`, see below), the tiling rule (`window-tiles.js`), the edge rule (`window-edges.js`) and the `swaymsg` stand-in for old callers. The keys live in `bridge.js`: the table maps a key to a fixed taOS command (Meta+Space the launcher, Meta+Return the terminal, Meta+D the dock's keyboard, Meta+Shift+N the notifications' keyboard, Meta+L the lock, Meta+Shift+E the sign out); the daemon maps the command to its argv, so nothing from the script is ever run as text. The screenshot verbs refuse a locked session with a clear "screen is locked" answer instead of calling Spectacle, which hangs on KWin's refused capture request |
 | `profiles/desktop/` | KWin defaults (seeded into the person's config, missing keys only), the key table, the shell component list |
 | `decoration/` | the taOS title bar (plain QML for KWin's Aurorae loader) |
@@ -190,6 +190,7 @@ While a remote attach (Pocket Commander, later taos-stream/taos-cast) holds a KW
 ## Tests
 
     native/kwin/tests/check-manifest.sh     install into an empty root; must equal the host listing minus the written differences
+    native/kwin/tests/test_layout_tools.sh  every tool taos-display-wake and taos_power look for beside themselves has a layout.tsv row
     native/kwin/tests/test_grants.sh        no restricted KWin interface is granted to an interpreter, shell or relative path
     native/kwin/tests/test_repo_hygiene.sh  no compiled binary, backup, home path, address or private name in the tree
     tests/session/test_taos_power.py        (python3 -m pytest) the power service: mapping, re-read, inhibit, never

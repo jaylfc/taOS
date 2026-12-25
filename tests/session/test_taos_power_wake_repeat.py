@@ -141,6 +141,28 @@ def test_a_disabled_or_disconnected_hdmi_output_turns_on_once(wake):
         assert w.dpms() == ["on"], w.env.calls_list()
 
 
+def test_no_hdmi_output_writes_no_skip_line(wake, capsys):
+    # A machine with no connected and enabled HDMI output at all (only DP here):
+    # _fast_hdmi finds no HDMI to repeat on and must NOT write the skip line.
+    with wake([output("DP-1", 3840, 1200, 120.0)]) as w:
+        result = w.actions._fast_hdmi()
+        err = capsys.readouterr().err
+    assert result is None
+    assert "no connected and enabled HDMI" not in err
+
+
+def test_hdmi_without_a_current_mode_keeps_the_skip_line(wake, capsys):
+    # A connected, enabled HDMI output whose current mode is missing: the skip
+    # line is kept, the machine HAS HDMI, it just cannot be repeated on yet.
+    no_mode = {"name": "HDMI-A-1", "connected": True, "enabled": True,
+               "currentModeId": "9", "modes": []}
+    with wake([no_mode]) as w:
+        result = w.actions._fast_hdmi()
+        err = capsys.readouterr().err
+    assert result is None
+    assert "no connected and enabled HDMI output with a current mode" in err
+
+
 def test_a_remote_attach_holding_the_display_turns_on_once(wake):
     assert ATTACHED.exists()
     with wake(HDMI_120) as w:
