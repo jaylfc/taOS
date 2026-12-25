@@ -6,6 +6,8 @@
 
 #include <QCoreApplication>
 #include <QJsonObject>
+#include <QMetaType>
+#include <QStringList>
 #include <QUrl>
 
 using namespace Qt::StringLiterals;
@@ -244,8 +246,24 @@ void ListsEngine::deleteEntry(const QString &entryId)
         });
 }
 
-void ListsEngine::setEntry(const QString &entryId, const QString &text, const QString &status,
-                          const QString &category)
+namespace {
+
+// A null or missing value means "do not change". An empty string is a real value (it clears a category).
+bool leaveField(const QVariant &v)
+{
+    if (!v.isValid())
+        return true;
+    const int type = v.metaType().id();
+    if (type == QMetaType::UnknownType || type == QMetaType::Nullptr)
+        return true;
+    return type == QMetaType::QString && v.toString().isNull();
+}
+
+const QStringList kStatuses{u"new"_s, u"seen"_s, u"actioned"_s, u"discuss"_s};
+
+} // namespace
+
+void ListsEngine::setEntry(const QString &entryId, const QVariantMap &fields)
 {
     Taos::Client *c = client();
     const int i = entryIndex(entryId);
@@ -255,23 +273,42 @@ void ListsEngine::setEntry(const QString &entryId, const QString &text, const QS
     const QString oldText = row.value(u"text"_s).toString();
     const QString oldStatus = row.value(u"status"_s).toString();
     const QString oldCategory = row.value(u"category"_s).toString();
-    if (text.trimmed().isEmpty())
+    QJsonObject body;
+    if (fields.contains(u"text"_s) && !leaveField(fields.value(u"text"_s))) {
+        const QString text = fields.value(u"text"_s).toString().trimmed();
+        // a blank text is not a change: the editor stays open and nothing is written
+        if (!text.isEmpty() && text != oldText) {
+            body.insert(u"text"_s, text);
+            row.insert(u"text"_s, text);
+        }
+    }
+    if (fields.contains(u"status"_s) && !leaveField(fields.value(u"status"_s))) {
+        const QString status = fields.value(u"status"_s).toString();
+        if (kStatuses.contains(status) && status != oldStatus) {
+            body.insert(u"status"_s, status);
+            row.insert(u"status"_s, status);
+        }
+    }
+    if (fields.contains(u"category"_s) && !leaveField(fields.value(u"category"_s))) {
+        const QString category = fields.value(u"category"_s).toString();
+        if (category != oldCategory) {
+            // QJsonValue turns a null QString into JSON null, which would not clear. Keep a real empty string.
+            body.insert(u"category"_s, category.isNull() ? QStringLiteral("") : category);
+            row.insert(u"category"_s, category);
+        }
+    }
+    if (body.isEmpty())
         return;
-    if (text == oldText && status == oldStatus && category == oldCategory)
-        return;
-    row.insert(u"text"_s, text.trimmed());
-    row.insert(u"status"_s, status);
-    row.insert(u"category"_s, category);
     m_entries[i] = row;
     Q_EMIT entriesChanged();
+    rebuildCategories();
     setActionError({});
     // an entries answer asked before this one does not know the new words; the counts do not move here
     dropEntriesAnswers();
     const QString project = m_projectId;
     const QString listId = m_selected;
-    c->http(u"PATCH"_s, u"%1/%2/entries/%3"_s.arg(listsPath(), enc(listId), enc(entryId)), {},
-            QJsonObject{{u"text"_s, text.trimmed()}, {u"status"_s, status}, {u"category"_s, category}})
-        ->then(this, [this, project, listId, entryId, oldText, oldStatus, oldCategory](const Taos::Result &r) {
+    c->http(u"PATCH"_s, u"%1/%2/entries/%3"_s.arg(listsPath(), enc(listId), enc(entryId)), {}, body)
+        ->then(this, [this, project, listId, entryId, oldText, oldStatus, oldCategory, body](const Taos::Result &r) {
             if (project != m_projectId) {
                 return;
             }
@@ -287,11 +324,15 @@ void ListsEngine::setEntry(const QString &entryId, const QString &text, const QS
             const int j = entryIndex(entryId);
             if (j >= 0) {
                 QVariantMap back = m_entries.at(j).toMap();
-                back.insert(u"text"_s, oldText);
-                back.insert(u"status"_s, oldStatus);
-                back.insert(u"category"_s, oldCategory);
+                if (body.contains(u"text"_s))
+                    back.insert(u"text"_s, oldText);
+                if (body.contains(u"status"_s))
+                    back.insert(u"status"_s, oldStatus);
+                if (body.contains(u"category"_s))
+                    back.insert(u"category"_s, oldCategory);
                 m_entries[j] = back;
                 Q_EMIT entriesChanged();
+                rebuildCategories();
             }
             setActionError(changeWords(Change::EditEntry, r.error));
             recoverEntries();
@@ -316,24 +357,26 @@ void ListsEngine::renameList(const QString &listId, const QString &title)
     Q_EMIT listsChanged();
     Q_EMIT selectionChanged();
     setActionError({});
+    // a lists answer asked before this rename still carries the old name
+    dropListsAnswers();
     const QString project = m_projectId;
     c->http(u"PATCH"_s, u"%1/%2"_s.arg(listsPath(), enc(listId)), {}, QJsonObject{{u"title"_s, name}})
         ->then(this, [this, project, listId, oldTitle](const Taos::Result &r) {
             if (project != m_projectId)
                 return;
-            if (r.ok()) {
-                return;
+            if (!r.ok()) {
+                logFailure("renaming a list", r);
+                const int j = listIndex(listId);
+                if (j >= 0) {
+                    QVariantMap back = m_lists.at(j).toMap();
+                    back.insert(u"title"_s, oldTitle);
+                    m_lists[j] = back;
+                    Q_EMIT listsChanged();
+                    Q_EMIT selectionChanged();
+                }
+                setActionError(changeWords(Change::RenameList, r.error));
             }
-            logFailure("renaming a list", r);
-            const int j = listIndex(listId);
-            if (j >= 0) {
-                QVariantMap back = m_lists.at(j).toMap();
-                back.insert(u"title"_s, oldTitle);
-                m_lists[j] = back;
-                Q_EMIT listsChanged();
-                Q_EMIT selectionChanged();
-            }
-            setActionError(changeWords(Change::RenameList, r.error));
+            recoverLists();
         });
 }
 

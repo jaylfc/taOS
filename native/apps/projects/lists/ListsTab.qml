@@ -23,6 +23,7 @@ Item {
     readonly property bool phoneDetail: root.narrow && root.phoneOpen && engine.selectedListId !== ""
     readonly property bool showRail: !root.narrow || !root.phoneDetail
     readonly property bool showEntries: !root.narrow || root.phoneDetail
+    readonly property bool overlayOpen: entryList.editorOpen || entryList.menuOpen || rail.renameOpen
 
     ListsEngine {
         id: engine
@@ -91,7 +92,6 @@ Item {
         if (id === "")
             return
         engine.clearActionError()
-        // on a phone the question is on the page of that list
         if (root.narrow && !root.phoneDetail)
             root.openList(id)
         root.confirmEntryId = ""
@@ -123,7 +123,7 @@ Item {
     Shortcut { sequence: "Ctrl+N"; enabled: root.active && engine.selectedListId !== ""; onActivated: root.focusQuickAdd() }
     Shortcut {
         sequence: "Escape"
-        enabled: root.active && (root.confirmListId !== "" || root.confirmEntryId !== "" || root.creating || root.phoneDetail)
+        enabled: root.active && !root.overlayOpen && (root.confirmListId !== "" || root.confirmEntryId !== "" || root.creating || root.phoneDetail)
         onActivated: {
             if (root.confirmListId !== "") root.confirmListId = ""
             else if (root.confirmEntryId !== "") root.confirmEntryId = ""
@@ -160,6 +160,13 @@ Item {
                 Accessible.name: text
             }
             TaosButton {
+                objectName: "renameListButton"
+                visible: root.phoneDetail && root.confirmListId === ""
+                glyph: "pencil"; text: qsTr("Rename"); Accessible.name: qsTr("Rename this list")
+                Layout.minimumWidth: Look.minHit; Layout.minimumHeight: Look.minHit
+                onClicked: rail.renameList(engine.selectedList)
+            }
+            TaosButton {
                 objectName: "listsRefreshButton"
                 visible: !root.narrow
                 variant: "ghost"
@@ -188,7 +195,6 @@ Item {
             Accessible.role: Accessible.AlertMessage
             onTextChanged: function(words) { if (visible && root.active && words !== "") Accessible.announce(words) }
         }
-        // above both halves: a refused change has to say so on the page of lists too, and with no list yet
         TaosText {
             objectName: "listsActionError"
             Layout.fillWidth: true
@@ -351,6 +357,13 @@ Item {
                             color: Look.text
                             elide: Text.ElideRight
                             Accessible.role: Accessible.Heading
+                        }
+                        TaosButton {
+                            objectName: "renameListButton"
+                            visible: root.confirmListId === ""
+                            variant: "ghost"; glyph: "pencil"; text: qsTr("Rename")
+                            Accessible.name: qsTr("Rename this list")
+                            onClicked: rail.renameList(engine.selectedList)
                         }
                         TaosButton {
                             objectName: "deleteListButton"

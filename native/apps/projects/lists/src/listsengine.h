@@ -33,7 +33,8 @@ class ListsEngine : public QObject
     /// The entries of the selected list in their stored order: [{id, text, originalText, done, status, category, position, pending}].
     Q_PROPERTY(QVariantList entries READ entries NOTIFY entriesChanged)
     /// The category words already used in the chosen list, in first-use order, for the category menu.
-    Q_PROPERTY(QVariantList categories READ categories NOTIFY entriesChanged)
+    /// Rebuilt after the entries change, and after an edit and its way back, so the signal is its own.
+    Q_PROPERTY(QVariantList categories READ categories NOTIFY categoriesChanged)
     /// none | loading | ready | error
     Q_PROPERTY(QString entriesState READ entriesState NOTIFY entriesStateChanged)
     Q_PROPERTY(QString entriesError READ entriesError NOTIFY entriesStateChanged)
@@ -74,14 +75,17 @@ public:
     Q_INVOKABLE void addEntry(const QString &text);
     /// Ticks an entry off or on. It shows at once and rolls back if refused.
     Q_INVOKABLE void setDone(const QString &entryId, bool done);
-    /// Saves an entry's text, status and category at once. It shows at once and rolls back if refused.
-    /// The original text is never changed, so a later edit can still be shown against the first words.
-    Q_INVOKABLE void setEntry(const QString &entryId, const QString &text, const QString &status,
-                             const QString &category);
-    /// Renames a list. It shows at once and rolls back if refused.
+    /// Saves only the fields present in `fields` (text, status, category). A field that is left out stays
+    /// as it is. "category": "" clears the category; a null value means do not change it. It shows at once
+    /// and rolls back if refused. The original text is never changed.
+    Q_INVOKABLE void setEntry(const QString &entryId, const QVariantMap &fields);
+    /// Renames a list. It shows at once and rolls back if refused. A lists answer already on its way is
+    /// dropped, so it cannot put the old name back.
     Q_INVOKABLE void renameList(const QString &listId, const QString &title);
     Q_INVOKABLE void deleteEntry(const QString &entryId);
     Q_INVOKABLE void clearActionError();
+    /// One plain line on the page, for a note that is not a refused write (an editor whose entry is gone).
+    Q_INVOKABLE void showNote(const QString &words) { setActionError(words); }
 
 Q_SIGNALS:
     void projectIdChanged();
@@ -118,6 +122,11 @@ private:
     void dropEntriesAnswers();
     /// Asks for the entries again, once, if a write dropped an answer that was on its way.
     void recoverEntries();
+    /// A rename is about to make a lists answer on its way out of date. Does nothing when none is open,
+    /// so a count already asked for another list is not thrown away.
+    void dropListsAnswers();
+    /// Asks for the lists again, once, if a rename dropped an answer that was on its way.
+    void recoverLists();
     int listIndex(const QString &listId) const;
     int entryIndex(const QString &entryId) const;
     QString listsPath() const;
@@ -140,6 +149,8 @@ private:
     int m_adding = 0;
     int m_pendingSeq = 0;
     int m_listsGen = 0;     ///< bumped on every lists request and project switch
+    int m_listsOpenGen = -1;     ///< generation of the lists request still on its way, or -1
+    bool m_listsMissed = false;  ///< a lists answer on its way was dropped by a rename: ask again
     int m_entriesGen = 0;   ///< bumped on every entries request, list choice and project switch
     int m_entriesOpenGen = -1;   ///< generation of the entries request still on its way, or -1
     bool m_entriesMissed = false; ///< an entries answer on its way was dropped by a write: ask again

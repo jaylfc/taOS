@@ -688,8 +688,8 @@ private Q_SLOTS:
         QVERIFY2(waitFor([&] { return patchBodies(u"/entries/" + id).size() == 1; }, 8000), "editing did not save");
         const QJsonObject body = patchBodies(u"/entries/" + id).first().toObject();
         QCOMPARE(body.value(u"text"_s).toString(), u"Take the recycling out"_s);
-        QCOMPARE(body.value(u"status"_s).toString(), u"new"_s);
-        QCOMPARE(body.value(u"category"_s).toString(), u"");
+        QVERIFY2(!body.contains(u"status"_s) && !body.contains(u"category"_s),
+                 qPrintable(QString::fromUtf8(QJsonDocument(body).toJson(QJsonDocument::Compact))));
         QCOMPARE(objNamed(w, u"listsEngine"_s)->property("entries").toList()
                      .first().toMap().value(u"text"_s).toString(), u"Take the recycling out"_s);
 

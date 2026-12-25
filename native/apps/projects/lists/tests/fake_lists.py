@@ -127,10 +127,11 @@ def handle(h, verb, path, q, body):
 
     if not rest:
         if verb == "GET":
-            if hold_lists:
-                time.sleep(hold_lists / 1000.0)
+            # a held answer carries the lists as they were when asked, as a slow answer does
             with lk:
                 items = [dict(x) for x in L["lists"].values() if x["project_id"] == pid]
+            if hold_lists:
+                time.sleep(hold_lists / 1000.0)
             items.sort(key=lambda x: x["created_at"])
             h.send_json({"items": items})
             return True

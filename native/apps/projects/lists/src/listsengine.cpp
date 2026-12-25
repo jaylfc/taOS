@@ -66,6 +66,8 @@ void ListsEngine::setProjectId(const QString &id)
     m_adding = 0;
     m_entriesOpenGen = -1;
     m_entriesMissed = false;
+    m_listsOpenGen = -1;
+    m_listsMissed = false;
     m_ticksOut = 0;
     m_countStamp.clear();
     m_stale = true;
@@ -158,10 +160,13 @@ void ListsEngine::refresh()
         return;
     m_stale = false;
     const int gen = ++m_listsGen;
+    m_listsOpenGen = gen;
     const QString project = m_projectId;
     if (m_lists.isEmpty() && m_state != u"ready"_s)
         setState(u"loading"_s);
     c->http(u"GET"_s, listsPath())->then(this, [this, gen, project](const Taos::Result &r) {
+        if (m_listsOpenGen == gen)
+            m_listsOpenGen = -1;
         if (gen != m_listsGen || project != m_projectId)
             return;
         if (!r.ok()) {
@@ -385,6 +390,26 @@ void ListsEngine::recoverEntries()
     m_entriesMissed = false;
     if (m_active && !m_selected.isEmpty())
         fetchEntries(m_selected, ++m_entriesGen);
+    else
+        m_stale = true;
+}
+
+void ListsEngine::dropListsAnswers()
+{
+    if (m_listsOpenGen < 0)
+        return;
+    m_listsMissed = true;
+    ++m_listsGen;
+    m_listsOpenGen = -1;
+}
+
+void ListsEngine::recoverLists()
+{
+    if (!m_listsMissed)
+        return;
+    m_listsMissed = false;
+    if (m_active && !m_projectId.isEmpty())
+        refresh();
     else
         m_stale = true;
 }

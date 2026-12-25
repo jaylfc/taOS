@@ -26,35 +26,60 @@ ListView {
     Accessible.role: Accessible.List
     Accessible.name: qsTr("Lists")
 
-    /// The list being renamed, or null. One editor serves the rail.
-    property var renameEntry: null
+    /// True while the one rename editor is open. The tab uses it so Esc does not also leave the page.
+    readonly property bool renameOpen: listEditor.visible
 
-    /// Rename a list: F2 or a double click opens the editor, Enter saves, Esc cancels. The rename goes
-    /// through the engine and shows at once, putting the old name back if the controller refuses.
+    /// Rename a list: F2, a double click, or the Rename button. Enter saves, Esc cancels. The editor keeps
+    /// what was typed across a refresh and closes with one line only when the list is gone.
     function renameList(row) {
-        if (!row || engineRef() === null)
+        if (!row || root.engine === null || root.engine === undefined)
             return
-        root.renameEntry = row
-        listEditor.show()
+        listEditor.loadList(row)
+        listEditor.open()
     }
 
-    function engineRef() {
-        return root.engine !== null && root.engine !== undefined ? root.engine : null
+    function railOnScreen() {
+        let item = root
+        while (item) {
+            if (!item.visible)
+                return false
+            item = item.parent
+        }
+        return true
     }
 
     EntryDetails {
         id: listEditor
         objectName: "listEditor"
-        entry: root.renameEntry
-        listMode: true
-        listId: root.renameId()
-        engine: root.engineRef()
+        engine: root.engine
         narrow: root.narrow
-        onEditClosed: root.renameEntry = null
+        onEditClosed: {
+            if (!root.railOnScreen())
+                return
+            const id = listEditor.listId
+            for (let i = 0; i < root.count; ++i) {
+                const it = root.itemAtIndex(i)
+                if (it && it.objectName === "listRow-" + id) {
+                    root.currentIndex = i
+                    it.forceActiveFocus()
+                    return
+                }
+            }
+        }
     }
 
-    function renameId() {
-        return root.renameEntry && root.renameEntry.id !== undefined ? root.renameEntry.id : ""
+    Connections {
+        target: root.engine
+        function onListsChanged() {
+            if (!listEditor.visible || listEditor.listId === "")
+                return
+            const rows = root.engine.lists
+            for (let i = 0; i < rows.length; ++i)
+                if (rows[i].id === listEditor.listId)
+                    return
+            listEditor.dismissBecauseGone = true
+            listEditor.close()
+        }
     }
 
     delegate: C.ItemDelegate {

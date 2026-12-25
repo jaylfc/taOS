@@ -1,175 +1,61 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 import QtQuick
-import QtQuick.Controls
 import QtQuick.Controls.Basic as C
 import QtQuick.Layouts
 import Taos.Apps 1.0
 
-// One entry being edited, or a list being renamed, in a dialog above the page. Enter saves, Esc cancels.
-// For an entry it shows the words, the status as a word (new, seen, actioned, discuss), the category as
-// text offering the ones already used, and the original text when it differs. The engine shows the change
-// at once and puts the old value back if the controller refuses it, and says so in one line.
-// The caller sets `entry` (null to rename a list), `listId`, `engine` and `open`; the dialog closes itself
-// on a save or a cancel and emits editClosed().
-Popup {
+// One editor for an entry, or for renaming a list. The caller fills it with loadEntry or loadList each time it
+// opens, so a cancelled choice is not still there the next time. It keeps those drafts across a refresh: nothing
+// here is read off a live row, which is null while the editor is closed. Enter saves, Esc cancels. Save stays
+// off while the text or the name is empty, and only the fields that differ are written.
+C.Popup {
     id: root
-    property var entry: null          // null: rename the list; otherwise the entry object
-    required property string listId
+    parent: C.Overlay.overlay
     property var engine: null
     property bool narrow: false
     property bool listMode: false
-
+    property string listId: ""
+    property string entryId: ""
+    property string draftStatus: "new"
+    property string openedText: ""
+    property string openedStatus: "new"
+    property string openedCategory: ""
+    property string originalText: ""
+    property bool dismissBecauseGone: false
     signal editClosed()
-
-    readonly property bool isList: root.listMode
-    readonly property string draftText: textField.text
-    property string _statusDraft: root.isList ? "" : (root.entry.status !== undefined ? root.entry.status : "new")
-    readonly property string draftStatus: root.isList ? "" : root._statusDraft
-    readonly property string draftCategory: root.entry.category !== undefined ? root.entry.category : ""
-
-    function statusWord(s) {
-        if (s === "new")
-            return qsTr("new");
-        if (s === "seen")
-            return qsTr("seen");
-        if (s === "actioned")
-            return qsTr("actioned");
-        if (s === "discuss")
-            return qsTr("discuss");
-        return s;
-    }
-
-    function show() { root.open() }
-
-    function save() {
-        if (!root.visible)
-            return
-        if (root.isList) {
-            root.engine.renameList(root.listId, root.draftText)
-        } else {
-            root.engine.setEntry(root.entry.id, root.draftText, root.draftStatus, root.draftCategory)
-        }
-        root.close()
-    }
-
-    function cancel() {
-        if (!root.visible)
-            return
-        root.close()
-    }
-
-    onClosed: root.editClosed()
 
     objectName: "entryEditor"
     modal: true
+    dim: true
     focus: true
-    margins: Qt.platform.os === "android" ? 0 : Look.space3
-    width: Math.min(420, (parent ? parent.width : 420) - 2 * (root.narrow ? 0 : Look.space4))
-    // on a phone the dialog is a bottom sheet that reaches the floor
-    y: root.narrow ? parent.height - implicitHeight - Look.space3 : Math.max(0, (parent.height - implicitHeight) / 2)
-    padding: 0
-    closePolicy: Popup.AutoClose
+    padding: Look.space4
+    margins: 0
+    width: root.narrow && parent ? parent.width : Math.min(420, (parent ? parent.width : 420) - 2 * Look.space4)
+    x: root.narrow ? 0 : (parent ? Math.max(0, (parent.width - width) / 2) : 0)
+    readonly property real keyboardLift: root.narrow && Qt.inputMethod.visible ? Qt.inputMethod.keyboardRectangle.height : 0
+    y: root.narrow && parent ? Math.max(0, parent.height - height - root.keyboardLift)
+                             : (parent ? Math.max(0, (parent.height - height) / 2) : 0)
+    closePolicy: C.Popup.CloseOnEscape | C.Popup.CloseOnPressOutside
+    C.Overlay.modal: Rectangle { color: Look.scrim }
     onOpened: textField.forceActiveFocus()
+    onClosed: {
+        if (root.dismissBecauseGone && root.engine)
+            root.engine.showNote(root.listMode ? qsTr("That list is no longer there.") : qsTr("That entry is no longer there."))
+        root.dismissBecauseGone = false
+        root.editClosed()
+    }
+    // The popup itself is not an item the tests can see. This fills it, so its name and its place on
+    // the screen are the editor's: a dialog in the middle, or a sheet along the bottom on a phone.
     background: Rectangle {
-        radius: Look.radiusCard
-        color: Look.card
+        objectName: root.objectName
+        radius: root.narrow ? 16 : Look.radiusCard
+        color: Look.ground
         border.width: 1
         border.color: Look.hairline
     }
-    ColumnLayout {
-        id: col
-        width: root.width
-        spacing: Look.space2
-        anchors.margins: Look.space3
 
-            TaosText {
-                id: heading
-                objectName: "editDetailsHeading"
-                text: root.isList ? qsTr("Rename list") : qsTr("Edit entry")
-                font.pixelSize: Look.title
-                font.weight: Font.DemiBold
-                color: Look.text
-                Accessible.role: Accessible.Heading
-                Accessible.name: text
-            }
-
-            TaosField {
-                id: textField
-                objectName: root.isList ? "editListField" : "editEntryField"
-                Layout.fillWidth: true
-                Layout.minimumHeight: Look.minHit
-                placeholderText: root.isList ? qsTr("List name") : qsTr("Entry text")
-                accessibleName: root.isList ? qsTr("List name") : qsTr("Entry text")
-                text: root.isList ? (root.entry && root.entry.title !== undefined ? root.entry.title : "")
-                                 : (root.entry.text !== undefined ? root.entry.text : "")
-                onAccepted: root.save()
-                Keys.onEscapePressed: root.cancel()
-            }
-
-            TaosCombo {
-                id: statusCombo
-                objectName: root.isList ? "editListStatusCombo" : "editStatusCombo"
-                visible: !root.isList
-                Layout.fillWidth: true
-                Layout.minimumHeight: Look.minHit
-                accessibleName: qsTr("Status")
-                textRole: "text"
-                valueRole: "value"
-                model: statusModel
-                currentIndex: statusIndex(root._statusDraft)
-                onActivated: function (index) { root._statusDraft = statusModel[index].value }
-                Keys.onEscapePressed: root.cancel()
-            }
-
-            TaosField {
-                id: categoryField
-                objectName: root.isList ? "editListCategoryField" : "editCategoryField"
-                visible: !root.isList
-                Layout.fillWidth: true
-                Layout.minimumHeight: Look.minHit
-                placeholderText: qsTr("Category (optional)")
-                accessibleName: qsTr("Category")
-                text: root.entry.category !== undefined ? root.entry.category : ""
-                onAccepted: root.save()
-                Keys.onEscapePressed: root.cancel()
-            }
-
-            TaosText {
-                id: originalLine
-                visible: !root.isList && root.showsOriginal
-                width: col.width
-                text: !root.isList && root.entry.originalText !== undefined ? qsTr("Original: %1").arg(root.entry.originalText) : ""
-                font.pixelSize: Look.small
-                color: Look.textSecondary
-                wrapMode: Text.Wrap
-                Accessible.role: Accessible.StaticText
-                Accessible.name: qsTr("Original text")
-            }
-
-            RowLayout {
-                Layout.fillWidth: true
-                spacing: Look.space2
-                Item { Layout.fillWidth: true }
-                TaosButton {
-                    objectName: "editCancelButton"
-                    text: qsTr("Cancel")
-                    Layout.minimumHeight: Look.minHit
-                    onClicked: root.cancel()
-                }
-                TaosButton {
-                    objectName: "editSaveButton"
-                    text: qsTr("Save")
-                    variant: "primary"
-                    Layout.minimumHeight: Look.minHit
-                    onClicked: root.save()
-                }
-            }
-        }
-
-    readonly property bool showsOriginal: !root.isList && root.entry !== null && root.entry !== undefined
-                                    && root.entry.originalText !== undefined && root.entry.originalText !== ""
-                                    && root.entry.originalText !== root.entry.text
-
+    readonly property bool canSave: textField.text.trim() !== ""
+    readonly property bool showsOriginal: !root.listMode && root.originalText !== "" && root.originalText !== root.openedText
     readonly property var statusModel: [
         ({ value: "new", text: qsTr("new") }),
         ({ value: "seen", text: qsTr("seen") }),
@@ -178,9 +64,157 @@ Popup {
     ]
 
     function statusIndex(value) {
-        for (var i = 0; i < statusModel.length; ++i)
-            if (statusModel[i].value === value)
+        for (let i = 0; i < root.statusModel.length; ++i)
+            if (root.statusModel[i].value === value)
                 return i
         return 0
+    }
+
+    function loadEntry(entry) {
+        root.listMode = false
+        root.entryId = entry && entry.id !== undefined ? entry.id : ""
+        root.listId = entry && entry.listId !== undefined ? entry.listId : ""
+        const text = entry && entry.text !== undefined ? entry.text : ""
+        const status = entry && entry.status !== undefined && entry.status !== "" ? entry.status : "new"
+        const category = entry && entry.category !== undefined && entry.category !== null ? String(entry.category) : ""
+        textField.text = text
+        categoryField.text = category
+        root.draftStatus = status
+        statusCombo.currentIndex = root.statusIndex(status)
+        root.openedText = text.trim()
+        root.openedStatus = status
+        root.openedCategory = category.trim()
+        root.originalText = entry && entry.originalText !== undefined ? entry.originalText : ""
+        root.dismissBecauseGone = false
+    }
+
+    function loadList(row) {
+        root.listMode = true
+        root.listId = row && row.id !== undefined ? row.id : ""
+        root.entryId = ""
+        const title = row && row.title !== undefined ? row.title : ""
+        textField.text = title
+        categoryField.text = ""
+        root.draftStatus = "new"
+        statusCombo.currentIndex = 0
+        root.openedText = title.trim()
+        root.openedStatus = "new"
+        root.openedCategory = ""
+        root.originalText = ""
+        root.dismissBecauseGone = false
+    }
+
+    function save() {
+        if (!root.visible || !root.canSave || !root.engine)
+            return
+        if (root.listMode) {
+            const name = textField.text.trim()
+            if (name !== root.openedText)
+                root.engine.renameList(root.listId, name)
+        } else {
+            const fields = ({})
+            const text = textField.text.trim()
+            const category = categoryField.text.trim()
+            if (text !== root.openedText)
+                fields.text = text
+            if (root.draftStatus !== root.openedStatus)
+                fields.status = root.draftStatus
+            if (category !== root.openedCategory)
+                fields.category = category
+            if (Object.keys(fields).length === 0) {
+                root.close()
+                return
+            }
+            root.engine.setEntry(root.entryId, fields)
+        }
+        root.close()
+    }
+
+    function cancel() {
+        if (root.visible)
+            root.close()
+    }
+
+    contentItem: ColumnLayout {
+        spacing: Look.space3
+        TaosText {
+            objectName: "editDetailsHeading"
+            text: root.listMode ? qsTr("Rename list") : qsTr("Edit entry")
+            font.pixelSize: Look.title
+            font.weight: Font.DemiBold
+            color: Look.text
+            Accessible.role: Accessible.Heading
+            Accessible.name: text
+        }
+        TaosField {
+            id: textField
+            objectName: root.listMode ? "editListField" : "editEntryField"
+            Layout.fillWidth: true
+            implicitHeight: root.narrow ? Look.minHit : 32
+            Layout.minimumHeight: root.narrow ? Look.minHit : 0
+            placeholderText: root.listMode ? qsTr("List name") : qsTr("Entry text")
+            accessibleName: root.listMode ? qsTr("List name") : qsTr("Entry text")
+            onAccepted: root.save()
+            Keys.onEscapePressed: root.cancel()
+        }
+        TaosCombo {
+            id: statusCombo
+            objectName: "editStatusCombo"
+            visible: !root.listMode
+            Layout.fillWidth: true
+            implicitHeight: root.narrow ? Look.minHit : 32
+            Layout.minimumHeight: root.narrow ? Look.minHit : 0
+            accessibleName: qsTr("Status")
+            textRole: "text"
+            valueRole: "value"
+            model: root.statusModel
+            onActivated: function (index) { root.draftStatus = root.statusModel[index].value }
+            Keys.onEscapePressed: root.cancel()
+        }
+        TaosField {
+            id: categoryField
+            objectName: "editCategoryField"
+            visible: !root.listMode
+            Layout.fillWidth: true
+            implicitHeight: root.narrow ? Look.minHit : 32
+            Layout.minimumHeight: root.narrow ? Look.minHit : 0
+            placeholderText: qsTr("Category (optional)")
+            accessibleName: qsTr("Category")
+            onAccepted: root.save()
+            Keys.onEscapePressed: root.cancel()
+        }
+        TaosText {
+            visible: root.showsOriginal
+            Layout.fillWidth: true
+            text: qsTr("Original: %1").arg(root.originalText)
+            font.pixelSize: Look.small
+            color: Look.textSecondary
+            wrapMode: Text.Wrap
+            Accessible.role: Accessible.StaticText
+            Accessible.name: qsTr("Original text")
+        }
+        RowLayout {
+            Layout.fillWidth: true
+            spacing: Look.space2
+            Item { Layout.fillWidth: true }
+            TaosButton {
+                objectName: "editCancelButton"
+                text: qsTr("Cancel")
+                implicitHeight: root.narrow ? Look.minHit : 34
+                Layout.minimumHeight: root.narrow ? Look.minHit : 0
+                Layout.minimumWidth: root.narrow ? Look.minHit : 0
+                onClicked: root.cancel()
+            }
+            TaosButton {
+                objectName: "editSaveButton"
+                text: qsTr("Save")
+                variant: "primary"
+                enabled: root.canSave
+                implicitHeight: root.narrow ? Look.minHit : 34
+                Layout.minimumHeight: root.narrow ? Look.minHit : 0
+                Layout.minimumWidth: root.narrow ? Look.minHit : 0
+                onClicked: root.save()
+            }
+        }
     }
 }
