@@ -91,8 +91,8 @@ async def remove_account_devices(app_state, user_id: str) -> None:
     """Leave nothing behind that can still deliver something to *user_id*.
 
     The account's devices (blocked ones included), the casts it started or
-    that run on those devices, and its browser alert subscriptions go. Each
-    part is guarded on its own: a failure in one does not stop the others, and
+    that run on those devices, its screensaver keys, computer links, opt-ins and
+    screensaver rows, and its browser alert subscriptions go. Each part is guarded on its own: a failure in one does not stop the others, and
     none changes the answer of the route.
     """
     if not user_id:
@@ -121,6 +121,20 @@ async def remove_account_devices(app_state, user_id: str) -> None:
                 casts.revoke_for_device(device_id)
         except Exception:  # noqa: BLE001
             logger.warning("could not end the casts of a removed account", exc_info=True)
+
+    keys = getattr(app_state, "saver_tokens", None)
+    if keys is not None:
+        try:
+            keys.revoke_for_user(user_id)
+        except Exception:  # noqa: BLE001
+            logger.warning("could not end the screensaver keys of a removed account", exc_info=True)
+
+    sso = getattr(app_state, "sso", None)
+    if sso is not None and getattr(sso, "_db", None) is not None:
+        try:
+            await sso.forget_saver_user(user_id=user_id)
+        except Exception:  # noqa: BLE001
+            logger.warning("could not remove the computer links of a removed account", exc_info=True)
 
     push_store = getattr(app_state, "notif_push_store", None)
     if push_store is None:

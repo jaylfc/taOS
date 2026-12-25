@@ -87,3 +87,12 @@ class SaverSsoMixin:
         )
         await self._db.commit()
         return bool(cur.rowcount)
+
+    async def forget_saver_user(self, *, user_id: str) -> None:
+        """Account removal: the person's computer links, opt-ins and screensaver rows."""
+        assert self._db is not None, "store not initialised"
+        if not user_id:
+            return
+        for table in ("sso_node_links", "sso_device_approvals", "sso_node_savers"):
+            await self._db.execute(f"DELETE FROM {table} WHERE user_id = ?", (str(user_id)[:128],))
+        await self._db.commit()
