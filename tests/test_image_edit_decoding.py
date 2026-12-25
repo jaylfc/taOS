@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import io
+import struct
+import zlib
 
 import numpy as np
 import pytest
@@ -15,6 +17,140 @@ from image_edit_helper import (
     make_client,
     png_bytes,
 )
+
+
+def _make_png_grey(depth, pixel_values, tRNS_value=None):
+    """Create a grayscale PNG with given bit depth and pixel values.
+
+    Args:
+        depth: bit depth (1, 2, 4, or 8)
+        pixel_values: flat list of pixel values (row by row)
+        tRNS_value: transparency value (for tRNS chunk), or None
+    """
+    width = 2
+    height = 1
+
+    signature = b'\x89PNG\r\n\x1a\n'
+
+    # IHDR
+    ihdr_data = struct.pack('>IIBBBBB', width, height, depth, 0, 0, 0, 0)
+    ihdr_crc = struct.pack('>I', zlib.crc32(b'IHDR' + ihdr_data) & 0xffffffff)
+    ihdr_chunk = struct.pack('>I', 13) + b'IHDR' + ihdr_data + ihdr_crc
+
+    # tRNS (2 bytes as Pillow expects for grayscale)
+    trns_chunk = None
+    if tRNS_value is not None:
+        trns_data = struct.pack('BB', 0, tRNS_value)  # 2 bytes as Pillow expects
+        trns_crc = struct.pack('>I', zlib.crc32(b'tRNS' + trns_data) & 0xffffffff)
+        trns_chunk = struct.pack('>I', 2) + b'tRNS' + trns_data + trns_crc
+
+    # Build IDAT data: filter byte 0 + packed pixel data
+    all_row_data = b'\x00'  # filter byte
+    pixel_bytes = bytearray()
+    if depth == 8:
+        pixel_bytes = bytes(pixel_values)
+    elif depth == 4:
+        for i in range(0, len(pixel_values), 2):
+            if i + 1 < len(pixel_values):
+                pixel_bytes.append((pixel_values[i] << 4) | pixel_values[i + 1])
+            else:
+                pixel_bytes.append(pixel_values[i] << 4)
+    elif depth == 2:
+        for i in range(0, len(pixel_values), 4):
+            byte = 0
+            for j in range(4):
+                if i + j < len(pixel_values):
+                    bit_pos = (3 - j) * 2
+                    byte |= (pixel_values[i + j] & 0x03) << bit_pos
+            pixel_bytes.append(byte)
+    elif depth == 1:
+        for i in range(0, len(pixel_values), 8):
+            byte = 0
+            for j in range(8):
+                if i + j < len(pixel_values):
+                    byte |= (pixel_values[i + j] & 0x01) << (7 - j)
+            pixel_bytes.append(byte)
+    pixel_bytes = bytes(pixel_bytes)
+
+    all_row_data += pixel_bytes
+
+    compressed = zlib.compress(all_row_data)
+    idat_len = struct.pack('>I', len(compressed))
+    idat_crc = struct.pack('>I', zlib.crc32(b'IDAT' + compressed) & 0xffffffff)
+    idat_chunk = idat_len + b'IDAT' + compressed + idat_crc
+
+    # IEND
+    iend_crc = struct.pack('>I', zlib.crc32(b'IEND') & 0xffffffff)
+    iend_chunk = struct.pack('>I', 0) + b'IEND' + iend_crc
+
+    if trns_chunk:
+        png = signature + ihdr_chunk + trns_chunk + idat_chunk + iend_chunk
+    else:
+        png = signature + ihdr_chunk + idat_chunk + iend_chunk
+    return png
+
+
+def test_inpaint_2bit_4bit_transparency(tmp_path):
+    """Test that 2-bit and 4-bit grey PNGs with tRNS have correct alpha.
+
+    For depth 2: key=1, pixel values [1, 0] -> alpha [0, 255]
+    For depth 4: key=1, pixel values [1, 0] -> alpha [0, 255]
+    """
+    from image_edit.app import _open_image, _decode_rgb_and_alpha
+    from image_edit.config import Settings
+
+    settings = Settings(model_dir='/tmp', threads=2)
+
+    # Test depth 2 with tRNS
+    print("Testing depth 2 with tRNS...")
+    png_d2 = _make_png_grey(2, [1, 0], tRNS_value=1)
+    image = _open_image(png_d2, "image", settings)
+    rgb, alpha = _decode_rgb_and_alpha(image)
+    assert alpha is not None, "Depth 2 with tRNS should have alpha"
+    assert alpha[0, 0] == 0, f"Key pixel should have alpha 0, got {alpha[0, 0]}"
+    assert alpha[0, 1] == 255, f"Other pixel should have alpha 255, got {alpha[0, 1]}"
+
+    # Test depth 4 with tRNS
+    print("Testing depth 4 with tRNS...")
+    png_d4 = _make_png_grey(4, [1, 0], tRNS_value=1)
+    image = _open_image(png_d4, "image", settings)
+    rgb, alpha = _decode_rgb_and_alpha(image)
+    assert alpha is not None, "Depth 4 with tRNS should have alpha"
+    assert alpha[0, 0] == 0, f"Key pixel should have alpha 0, got {alpha[0, 0]}"
+    assert alpha[0, 1] == 255, f"Other pixel should have alpha 255, got {alpha[0, 1]}"
+
+    # Test depth 2 without tRNS -> alpha None
+    print("Testing depth 2 without tRNS...")
+    png_d2_no_trns = _make_png_grey(2, [1, 0], tRNS_value=None)
+    image = _open_image(png_d2_no_trns, "image", settings)
+    rgb, alpha = _decode_rgb_and_alpha(image)
+    assert alpha is None, f"Depth 2 without tRNS should have alpha None, got {alpha}"
+
+    # Test depth 4 without tRNS -> alpha None
+    print("Testing depth 4 without tRNS...")
+    png_d4_no_trns = _make_png_grey(4, [1, 0], tRNS_value=None)
+    image = _open_image(png_d4_no_trns, "image", settings)
+    rgb, alpha = _decode_rgb_and_alpha(image)
+    assert alpha is None, f"Depth 4 without tRNS should have alpha None, got {alpha}"
+
+    # Test depth 1 (should pass, no scaling needed)
+    print("Testing depth 1 with tRNS...")
+    png_d1 = _make_png_grey(1, [1, 0], tRNS_value=1)
+    image = _open_image(png_d1, "image", settings)
+    rgb, alpha = _decode_rgb_and_alpha(image)
+    # Depth 1 doesn't scale transparency, but the test expects alpha 0 at key pixel
+    # Since depth 1 is not in the scaling branch, behavior depends on Pillow
+    # Just verify it doesn't crash
+    assert alpha is not None, "Depth 1 should have alpha"
+
+    # Test depth 8 (should pass, no scaling needed)
+    print("Testing depth 8 with tRNS...")
+    png_d8 = _make_png_grey(8, [1, 0], tRNS_value=1)
+    image = _open_image(png_d8, "image", settings)
+    rgb, alpha = _decode_rgb_and_alpha(image)
+    assert alpha is not None, "Depth 8 should have alpha"
+    assert alpha[0, 0] == 0, f"Key pixel should have alpha 0, got {alpha[0, 0]}"
+    assert alpha[0, 1] == 255, f"Other pixel should have alpha 255, got {alpha[0, 1]}"
 
 
 

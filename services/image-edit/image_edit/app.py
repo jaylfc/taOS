@@ -132,6 +132,12 @@ def _open_image(data: bytes, label: str, settings: Settings) -> Image.Image:
         image = Image.open(io.BytesIO(data))
     except Exception as exc:
         raise _RequestError(400, f"{label} could not be decoded") from exc
+    if image.format == "PNG" and image.mode == "L" and isinstance(image.info.get("transparency"), int):
+        # Scale transparency from its original range (0..2^depth-1) to 0..255
+        depth = data[24]
+        if depth in (2, 4):
+            transparency = image.info["transparency"]
+            image.info["transparency"] = transparency * (255 // (2 ** depth - 1))
     if label == "image" and max(image.size) > settings.max_dimension:
         raise _RequestError(
             413, f"image dimensions exceed the {settings.max_dimension} px limit"
