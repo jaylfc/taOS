@@ -6,7 +6,9 @@ import hashlib
 import json
 import logging
 import secrets
+import threading
 
+from tinyagentos.session_collector import antigravity_session
 from tinyagentos.session_collector.translate import wire_row
 
 logger = logging.getLogger(__name__)
@@ -40,11 +42,44 @@ class Instance:
         self._name = self._run = ""
         self._pending: dict[str, dict] = {}
         self._sessions: dict[str, str] = {}  # the tool's own ids; they never leave this machine
+        self._agy: dict[str, int] = {}  # app -> the process of agy, whose lock names its conversation
+        self._told: dict[str, tuple[str, str | None]] = {}  # app -> the state tuiui gave an agy row
         self._listing = False
+        self._one_at_a_time = threading.Lock()  # refresh() comes from other threads too
 
     def session(self, app: str) -> str | None:
         row = self.rows.get(app)
-        return self._sessions.get(app) if row is not None and row["run"] == self._run else None
+        if row is None or row["run"] != self._run:
+            return None
+        if row["tool"] == antigravity_session.TOOL:
+            try:  # looked up every time: the conversation can change while agy runs
+                return antigravity_session.conversation_id(self._agy.get(app), self.home)
+            except Exception:  # one odd session must not stop the others
+                return None
+        return self._sessions.get(app)
+
+    def refresh(self) -> bool:
+        """Give agy rows their state from the transcript while tuiui says unknown.
+        True: a row changed."""
+        changed = False
+        rows = self.rows
+        for app, row in list(rows.items()):
+            if row["tool"] != antigravity_session.TOOL or row["run"] != self._run:
+                continue
+            told = self._told.get(app, ("unknown", None))
+            if told[0] != "unknown":
+                state = told
+            else:
+                try:
+                    state = antigravity_session.state_of_session(self.session(app), self.home)
+                except Exception:  # one odd session must not stop the others
+                    state = ("unknown", None)
+            if (row["state"], row["state_since"]) != state:
+                with self._one_at_a_time:
+                    if rows.get(app) is row:  # not ended or told anew while the file was read
+                        rows[app] = {**row, "state": state[0], "state_since": state[1]}
+                        changed = True
+        return changed
 
     async def watch(self) -> None:
         while True:
@@ -66,6 +101,7 @@ class Instance:
                 self.rows = {
                     k: {**r, "state": "unknown", "state_since": None} for k, r in self.rows.items()
                 }
+                self._told = dict.fromkeys(self._told, ("unknown", None))  # tuiui vouches for nothing now
                 if code == _EXIT_USAGE:
                     logger.error("this tuiui has no `ps --watch --json`; update it")
             self.changed()
@@ -112,7 +148,9 @@ class Instance:
     def _take(self, line: bytes) -> bool:
         """False: the line could not be read. It is dropped and counted."""
         try:
-            self._event(json.loads(line))
+            msg = json.loads(line)
+            with self._one_at_a_time:
+                self._event(msg)
         except Exception:  # whatever one line holds, the list goes on
             self.dropped += 1
             if self.dropped.bit_count() == 1:  # 1, 2, 4, 8 ... so the log stays small
@@ -135,6 +173,7 @@ class Instance:
             self._run = (f"{pid}.{started}" if type(pid) is int and type(started) is int
                          else secrets.token_hex(8))
             self._pending, self._listing, self._sessions = {}, True, {}
+            self._agy, self._told = {}, {}
             self._ready = False
         elif event == "app":
             app = msg["app"]
@@ -151,15 +190,27 @@ class Instance:
                     and app.get("state") != "exited":
                 if self._listing and (held := self.rows.get(key)) and held["run"] == self._run:
                     self._pending[key] = {**held, "state": "unknown", "state_since": None}
+                    self._told[key] = ("unknown", None)
                 raise ValueError("app row")  # unreadable, which is not an ending
             if row is None:
                 target.pop(key, None)
+                self._agy.pop(key, None)
+                self._told.pop(key, None)
             else:
                 target[key] = row
+                if row["tool"] == antigravity_session.TOOL:
+                    pid = app.get("tool_pid") if type(app.get("tool_pid")) is int else app.get("pid")
+                    if type(pid) is int:
+                        self._agy[key] = pid
+                    else:
+                        self._agy.pop(key, None)
+                    self._told[key] = (row["state"], row["state_since"])
             if not self._listing:
                 self.changed()
         elif event == "gone":
             self._sessions.pop(str(msg.get("id")), None)
+            self._agy.pop(str(msg.get("id")), None)
+            self._told.pop(str(msg.get("id")), None)
             target = self._pending if self._listing else self.rows
             if target.pop(str(msg.get("id")), None) is not None and not self._listing:
                 self.changed()

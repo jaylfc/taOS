@@ -207,7 +207,7 @@ as they are. They can contain a path, a command or a password: no filter finds t
 | 403 | `device_scope_missing` | The device has no `sessions:content`. |
 | 404 | `not_found` | Not a session of this person. |
 | 409 | `moved` | The place is gone; ask again without one. |
-| 409 | `cannot_show` | No reader for this tool, or no file. Claude Code only so far. |
+| 409 | `cannot_show` | No reader for this tool, or no file. Claude Code and Antigravity so far. |
 | 429 | `rate_limited` | Over 240 pages a minute for one person. |
 | 409 | `not_shared` | A step was asked for and this machine does not share steps. |
 | 504 | `not_reachable` | No answer within 2 s, or the machine does not share text. |

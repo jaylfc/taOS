@@ -10,11 +10,13 @@ import logging
 import os
 from datetime import UTC, datetime
 
-from tinyagentos.session_collector import read_claude_code
+from tinyagentos.session_collector import read_antigravity, read_claude_code
 from tinyagentos.session_collector.read_session import CannotRead, _lines_back, _understand, _whole_end, open_own
 from tinyagentos.session_collector.run import Collector
 
 logger = logging.getLogger(__name__)
+
+READERS = {"claude": read_claude_code, "antigravity": read_antigravity}
 
 EVERY = 2.0  # seconds
 _LOOK_BACK = 512 * 1024
@@ -27,7 +29,7 @@ _KINDS = {
 }
 
 
-def now_doing(path: str) -> dict:
+def now_doing(path: str, understand=read_claude_code.understand) -> dict:
     fd = open_own(path)
     try:
         end = _whole_end(fd, os.fstat(fd).st_size)
@@ -35,7 +37,7 @@ def now_doing(path: str) -> dict:
         for _, raw in _lines_back(fd, end, max(0, end - _LOOK_BACK)):
             if raw is None:
                 continue
-            line = _understand(raw, read_claude_code.understand)
+            line = _understand(raw, understand)
             ended.update(line.finished)
             for entry in reversed(line.entries):
                 if entry["kind"] == "tool" and entry.get("call") not in ended:
@@ -58,6 +60,7 @@ class Activities:
         self.collector = collector
         self.home = home or os.environ.get("HOME") or "/nonexistent"
         self._known: dict[str, tuple[tuple, dict]] = {}  # session -> file as it was, what it said
+        self._known_agy: dict[str, tuple[tuple, dict]] = {}  # the same, for Antigravity sessions
 
     async def run(self) -> None:
         while True:
@@ -69,21 +72,28 @@ class Activities:
 
     def look(self) -> None:
         found, seen = {}, set()
-        for key, session in self.collector.working("claude"):
-            seen.add(session)
-            try:
-                found[key] = self._of(session)
-            except (CannotRead, OSError):
-                self._known.pop(session, None)
-        for session in set(self._known) - seen:
-            del self._known[session]
+        for tool, reader in READERS.items():
+            for key, session in self.collector.working(tool):
+                known = self._known if tool == "claude" else self._known_agy
+                seen.add((tool, session))
+                try:
+                    found[key] = self._of(tool, reader, session, known)
+                except (CannotRead, OSError):
+                    known.pop(session, None)
+                except Exception as exc:  # one odd session must not stop the others
+                    logger.warning("the activity of a session could not be read (%s)", type(exc).__name__)
+                    known.pop(session, None)
+        for tool, held in (("claude", self._known), ("antigravity", self._known_agy)):
+            for session in set(held) - {s for t, s in seen if t == tool}:
+                del held[session]
         self.collector.set_activity(found)
 
-    def _of(self, session: str) -> dict:
-        path = read_claude_code.session_file(session, self.home)  # each time: a second one may have come
+    def _of(self, tool: str, reader, session: str, known_files: dict) -> dict:
+        path = reader.session_file(session, self.home)  # each time: a second one may have come
         info = os.stat(path, follow_symlinks=False)
         stamp = (info.st_ino, info.st_size, info.st_mtime_ns)
-        known = self._known.get(session)
+        known = known_files.get(session)
         if known is None or known[0] != stamp:
-            known = self._known[session] = (stamp, now_doing(path))
+            doing = now_doing(path) if tool == "claude" else now_doing(path, reader.understand)
+            known = known_files[session] = (stamp, doing)
         return known[1]
