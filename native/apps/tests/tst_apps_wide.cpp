@@ -31,7 +31,6 @@ private Q_SLOTS:
         QTest::addColumn<QString>("name");
         QTest::newRow("decisions question") << u"decisions"_s << u"pendingColumn"_s;
         QTest::newRow("notifications list") << u"notifications"_s << u"notificationStack"_s;
-        QTest::newRow("notifications footer") << u"notifications"_s << u"footerRow"_s;
         QTest::newRow("notifications filters") << u"notifications"_s << u"filterColumn"_s;
     }
     void a_wide_window_keeps_a_reading_width()

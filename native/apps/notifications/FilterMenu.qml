@@ -40,32 +40,59 @@ C.Popup {
 
     readonly property var onSource: currentSource.split(",").filter(function (s) { return s !== "" })
     function isOn(id) { return onSource.indexOf(id) >= 0 }
+function levelOn(line) {
+    if (line.id === "__level_everything") return root.levelFilter === ""
+    if (line.id === "__level_newonly") return root.unreadOnly
+    if (line.id === "__level_info") return root.levelFilter === "info"
+    if (line.id === "__level_goodnews") return root.levelFilter === "success"
+    if (line.id === "__level_warnings") return root.levelFilter === "warning"
+    if (line.id === "__level_problems") return root.levelFilter === "error"
+    return false
+}
 
     // One line per distinct source name, then "Unread only", then "Mark all as read".
     // A line carries every source that shares its name, so choosing it shows all of them.
-    readonly property var lines: {
-        var groups = {}
-        var order = []
-        for (var i = 0; i < root.sources.length; i++) {
-            var id = root.sources[i]
-            var name = Logic.sourceName(id)
-            if (name === "Everything")
-                continue
-            if (groups[name] === undefined) {
-                groups[name] = { ids: [] }
-                order.push(name)
-            }
-            groups[name].ids.push(id)
+    // Level lines for filtering by notification level, bound to root.levelFilter and root.unreadOnly.
+    var levelLines = []
+    // "Everything" is on when levelFilter is ""
+    levelLines.push({ kind: "level", id: "__level_everything", text: qsTr("Everything"), on: root.levelFilter === "" })
+    // "New only" is on when unreadOnly is true
+    levelLines.push({ kind: "level", id: "__level_newonly", text: qsTr("New only"), on: root.unreadOnly })
+    // "Information" is on when levelFilter is "info"
+    levelLines.push({ kind: "level", id: "__level_info", text: qsTr("Information"), on: root.levelFilter === "info" })
+    // "Good news" is on when levelFilter is "success"
+    levelLines.push({ kind: "level", id: "__level_goodnews", text: qsTr("Good news"), on: root.levelFilter === "success" })
+    // "Warnings" is on when levelFilter is "warning"
+    levelLines.push({ kind: "level", id: "__level_warnings", text: qsTr("Warnings"), on: root.levelFilter === "warning" })
+    // "Problems" is on when levelFilter is "error"
+    levelLines.push({ kind: "level", id: "__level_problems", text: qsTr("Problems"), on: root.levelFilter === "error" })
+    var groups = {}
+    var order = []
+    for (var i = 0; i < root.sources.length; i++) {
+        var id = root.sources[i]
+        var name = Logic.sourceName(id)
+        if (name === "Everything")
+            continue
+        if (groups[name] === undefined) {
+            groups[name] = { ids: [] }
+            order.push(name)
         }
-        var out = []
-        for (var n = 0; n < order.length; n++) {
-            var name2 = order[n]
-            out.push({ kind: "source", ids: groups[name2].ids, id: groups[name2].ids[0], text: name2 })
-        }
-        out.push({ kind: "unread", ids: [], id: "__unread", text: qsTr("Unread only") })
-        out.push({ kind: "mark", ids: [], id: "__mark", text: qsTr("Mark all as read") })
-        return out
+        groups[name].ids.push(id)
     }
+    var out = []
+    // Add level lines first
+    for (var l = 0; l < levelLines.length; l++) {
+        out.push(levelLines[l])
+    }
+    // Add clear line
+    out.push({ kind: "clear", ids: [], id: "__clear", text: qsTr("Clear these"), on: feed.levelFilter !== "" || feed.sourceFilter !== "" || feed.unreadOnly })
+    for (var n = 0; n < order.length; n++) {
+        var name2 = order[n]
+        out.push({ kind: "source", ids: groups[name2].ids, id: groups[name2].ids[0], text: name2 })
+    }
+    out.push({ kind: "unread", ids: [], id: "__unread", text: qsTr("Unread only") })
+    out.push({ kind: "mark", ids: [], id: "__mark", text: qsTr("Mark all as read"), objectName: "markAllRead" })
+    return out
     readonly property int count: lines.length
     // The same lines as words, for a screen reader and for a caller that needs them.
     readonly property var lineTexts: lines.map(function (l) { return l.text })
@@ -85,6 +112,23 @@ C.Popup {
                 root.chosenSource(onSource.concat(line.ids).join(","))
         } else if (line.kind === "unread") {
             root.chosenUnread(!root.unreadOnly)
+        } else if (line.kind === "level") {
+            if (line.id === "__level_everything")
+                root.levelFilter = ""
+            else if (line.id === "__level_newonly")
+                root.unreadOnly = !root.unreadOnly
+            else if (line.id === "__level_info")
+                root.levelFilter = "info"
+            else if (line.id === "__level_goodnews")
+                root.levelFilter = "success"
+            else if (line.id === "__level_warnings")
+                root.levelFilter = "warning"
+            else if (line.id === "__level_problems")
+                root.levelFilter = "error"
+        } else if (line.kind === "clear") {
+            root.levelFilter = ""
+            root.sourceFilter = ""
+            root.unreadOnly = false
         } else {
             root.markAllReadClicked()
         }
@@ -132,9 +176,10 @@ C.Popup {
                 width: list.width
                 implicitHeight: 40
                 hoverEnabled: true
-                readonly property bool on: modelData.kind === "source" ? modelData.ids.some(function (id) { return root.isOn(id) })
-                                     : modelData.kind === "unread" ? root.unreadOnly
-                                     : root.markAllAvailable
+readonly property bool on: modelData.kind === "source" ? modelData.ids.some(function (id) { return root.isOn(id) })
+                         : modelData.kind === "unread" ? root.unreadOnly
+                         : modelData.kind === "level" ? levelOn(modelData)
+                         : root.markAllAvailable
                 readonly property bool actionEnabled: modelData.kind === "mark" ? root.markAllAvailable : true
                 enabled: row.actionEnabled
                 Accessible.role: Accessible.MenuItem

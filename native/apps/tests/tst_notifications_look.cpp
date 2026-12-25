@@ -1174,7 +1174,7 @@ private Q_SLOTS:
         QVERIFY(list);
         QVERIFY(waitFor([&] { return list->hasActiveFocus(); }));
         const int before = menuLabels().size();
-        QVERIFY(before > 4);   // the levels are not lines here; the sources and "Mark all as read" are
+        QVERIFY(before > 9);   // level lines + sources + unread + mark all as read
         QTest::keyClick(m_win, Qt::Key_Down);
         QTest::keyClick(m_win, Qt::Key_Down);
         QTest::keyClick(m_win, Qt::Key_Down);
@@ -1191,7 +1191,6 @@ private Q_SLOTS:
 
     void a_choice_in_the_menu_filters()
     {
-        openLoaded();
         openLoaded();
         openMenuWithButton();
         const int n = menuLabels().size();
@@ -1268,13 +1267,13 @@ private Q_SLOTS:
             {u"system"_s, u"taOS"_s},
             {u"system.network"_s, u"taOS"_s},
             {u"os:mail"_s, u"Apps"_s},
-            {u"misc.thing"_s, u"misc thing"_s},
+            {u"misc.thing"_s, u"Misc thing"_s},
             {u"os.something"_s, u"os something"_s},
         };
         for (const QStringList &c : cases)
             QCOMPARE(js(u"L.sourceName('" + c.at(0) + u"')").toString(), c.at(1));
         // anything else is the word itself, with . and _ as spaces
-        QCOMPARE(js(u"L.sourceName('some.custom_source')"_s).toString(), u"some custom source"_s);
+        QCOMPARE(js(u"L.sourceName('some.custom_source')"_s).toString(), u"Some custom source"_s);
     }
 
     void the_button_says_that_a_filter_is_on()

@@ -161,8 +161,9 @@ TaosWindow {
                         }
                         PillButton {
                             objectName: "clearAll"
+                            visible: !Look.phoneRoom(Window.width)
                             text: feed.levelFilter !== "" || feed.sourceFilter !== "" || feed.unreadOnly
-                                 ? qsTr("Clear these") : qsTr("Clear all")
+                             ? qsTr("Clear these") : qsTr("Clear all")
                             glyph: "trash"
                             big: true
                             enabled: feed.clearableCount > 0
@@ -325,11 +326,13 @@ TaosWindow {
         objectName: "filterMenu"
         sources: feed.sources
         currentSource: feed.sourceFilter
+        levelFilter: feed.levelFilter
         unreadOnly: feed.unreadOnly
         markAllAvailable: feed.unreadCount > 0
         onChosenSource: (ids) => feed.sourceFilter = ids
         onChosenUnread: (on) => feed.unreadOnly = on
         onMarkAllReadClicked: feed.markAllRead()
+        anchor: Qt.point(filterButton.x + filterButton.width / 2, filterButton.y)
     }
 
     // transient message (action failures, open-app requests)

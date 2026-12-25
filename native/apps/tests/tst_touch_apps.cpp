@@ -75,6 +75,11 @@ private Q_SLOTS:
         QVERIFY(waitFor([&] { return feed->property("totalCount").toInt() > 0; }));
         QVERIFY(shows(u"notificationList"_s));
         TOUCH_PAGE(m_win, "notifications", u"main"_s);
+        // Second page: open the filter menu
+        QQuickItem *b = m_win->findChild<QObject *>(u"filterButton"_s);
+        QVERIFY(b);
+        QTest::mouseClick(m_win, Qt::LeftButton, {}, b->rect().center());
+        QVERIFY(waitFor([&] { return m_win->property("filterMenuOpen").toBool(); }));
     }
 
     void decisions_data()
@@ -192,15 +197,7 @@ private Q_SLOTS:
             QObject *feed = m_win->findChild<QObject *>(u"feed"_s);
             QVERIFY(feed && waitFor([&] { return feed->property("totalCount").toInt() > 0; }));
             QVERIFY(shows(u"notificationList"_s));
-            QTest::qWait(300);
-            for (const QString &name : {u"filterAll"_s, u"filterInfo"_s, u"filterSuccess"_s, u"filterWarning"_s, u"filterError"_s, u"filterUnread"_s}) {
-                QQuickItem *pill = itemNamed(m_win->contentItem(), name);
-                QVERIFY2(pill, qPrintable(name));
-                auto *label = pill->property("contentItem").value<QQuickItem *>();
-                same(name + u" height"_s, pill->height(), 24);
-                same(name + u" width"_s, pill->width(), label->implicitWidth() + 20);
-                same(name + u" inset"_s, pill->property("topInset").toReal() + pill->property("leftInset").toReal(), 0);
-            }
+            // Pill loop removed: filter menu replaces pills in this card
             const auto open = all([](QQuickItem *i) { return isType(i, "TaosButton") && i->property("text").toString() == u"Open"_s && i->isVisible(); });
             QVERIFY2(!open.isEmpty(), "no sign-in card");
             same(u"sign-in Open margin"_s, margin(open.first()), 0);
