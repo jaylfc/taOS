@@ -16,7 +16,7 @@ namespace TaosSettings {
 //   requirePassword: minutes after the screensaver starts or the display turns off, whichever is first; 0 is
 //   immediately, -1 is never.
 // displayOff and requirePassword are what the service uses: with a screensaver on, a key that is not in the file
-// reads as 180 and 15.
+// reads as 0 (never) and 5.
 class PowerSettings : public QObject {
     Q_OBJECT
     Q_PROPERTY(int displayOff READ displayOff NOTIFY changed)
@@ -30,12 +30,13 @@ class PowerSettings : public QObject {
     Q_PROPERTY(bool serviceRunning READ serviceRunning NOTIFY changed)
     Q_PROPERTY(QString displayNote READ displayNote NOTIFY changed)
     Q_PROPERTY(QString lockNote READ lockNote NOTIFY changed)
+    Q_PROPERTY(QString saverNote READ saverNote NOTIFY changed)
     Q_PROPERTY(QString errorText READ errorText NOTIFY changed)
 public:
     static QString defaultPath();   // $TAOS_POWER_CONFIG, else $XDG_CONFIG_HOME/taos/power.json
     static constexpr int kMaxMinutes = 1440;
     static constexpr int kSaverFallback = 10;   // a saver_start that cannot be understood, as `taos-power` reads it
-    static constexpr int kRules = 2;            // settings.RULES: the service that counts the lock from saver_start
+    static constexpr int kRules = 3;            // settings.RULES: the service that keeps the lock time, with these defaults
     explicit PowerSettings(const QString &path = defaultPath(), bool watch = true,
                            const QString &supplyRoot = QStringLiteral("/sys/class/power_supply"),
                            const QStringList &lockCommand = {QStringLiteral("loginctl"), QStringLiteral("lock-session")},
@@ -52,6 +53,7 @@ public:
     // The page's footnotes. They promise a screensaver lock only when the running service counts one.
     QString displayNote() const;
     QString lockNote() const;
+    QString saverNote() const;
     QString errorText() const { return m_file.lastError(); }
     // key: display_off, require_password, saver_start, sleep_ac, sleep_battery (int), keep_on_media, dim_before_off (bool).
     // False for a bad key or an out of range value (nothing is written), or a write error.

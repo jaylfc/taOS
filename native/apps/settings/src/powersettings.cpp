@@ -65,8 +65,8 @@ int PowerSettings::waitKey(const QString &key, int def, int withSaver, int lo) c
     return intKey(key, saverOn && !m_file.object().contains(key) ? withSaver : def, lo);
 }
 
-int PowerSettings::displayOff() const { return waitKey(u"display_off"_s, 10, 180, 0); }
-int PowerSettings::requirePassword() const { return waitKey(u"require_password"_s, 0, 15, -1); }
+int PowerSettings::displayOff() const { return waitKey(u"display_off"_s, 10, 0, 0); }
+int PowerSettings::requirePassword() const { return waitKey(u"require_password"_s, 0, 5, -1); }
 int PowerSettings::sleepAc() const { return intKey(u"sleep_ac"_s, 0, 0); }
 int PowerSettings::sleepBattery() const { return intKey(u"sleep_battery"_s, 0, 0); }
 bool PowerSettings::keepOnMedia() const { return boolKey(u"keep_on_media"_s, true); }
@@ -133,6 +133,21 @@ QString PowerSettings::lockNote() const
         ? tr("Counted from when the screensaver starts or the display turns off, whichever comes first.")
         : tr("Counted from when the display turns off.");
     return from + u' ' + tr("The computer always asks before it wakes from sleep, unless this is Never.");
+}
+
+QString PowerSettings::saverNote() const
+{
+    if (saverStart() == 0)
+        return {};
+    if (saverLock() != SaverLock::Counted)
+        return {};
+    if (requirePassword() < 0)
+        return tr("Your password is not asked for.");
+    int trigger = saverStart();
+    if (displayOff() > 0 && displayOff() < trigger)
+        trigger = displayOff();
+    const int n = trigger + requirePassword();
+    return tr("Your password is needed after %1 minutes without use.").arg(n);
 }
 
 bool PowerSettings::set(const QString &key, const QVariant &value)

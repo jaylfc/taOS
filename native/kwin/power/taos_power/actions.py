@@ -14,11 +14,11 @@ import json
 import os
 import queue
 import subprocess
-import sys
 import threading
 import time
 
 from . import settings
+from .state import log
 
 # The shell's private Qt must not reach the KDE tools (the same list taos-kwin-bridge scrubs).
 SCRUB = {"LD_LIBRARY_PATH", "QT_PLUGIN_PATH", "QML_IMPORT_PATH", "QT_WAYLAND_SHELL_INTEGRATION",
@@ -37,10 +37,6 @@ REPEAT_MIN_PIXELS = 300000000
 REPEAT_ON_SECONDS = 2.0          # the first on has this long to settle before the repeat's off
 REPEAT_OFF_SECONDS = 1.5         # the repeat's off has this long before its on
 REPEAT_GAP_SECONDS = 30.0        # at most one repeat in this many seconds
-
-
-def log(msg):
-    print("taos-power: " + msg, file=sys.stderr, flush=True)
 
 
 def tool_env():
@@ -85,7 +81,8 @@ def display_held():
 
 
 class Actions:
-    def __init__(self, settle_seconds=1.0, sleeper=time.sleep):
+    def __init__(self, settle_seconds=1.0, sleeper=time.sleep, on_lock=None):
+        self.on_lock = on_lock      # the other way the lock is asked for; called at once, on the caller's thread
         self.settle = settle_seconds
         self.sleeper = sleeper
         self._jobs = queue.Queue()
@@ -128,6 +125,8 @@ class Actions:
 
     # -- the commands (each queued by its public name)
     def lock(self):
+        if self.on_lock:
+            self.on_lock()
         self._submit(run, ["loginctl", "lock-session"])
 
     def display_off(self):
@@ -160,6 +159,8 @@ class Actions:
         """Run one stage's actions in order. The lock gets a moment to appear before the screen goes dark."""
         with self._lock:
             gen = self._gen
+        if "lock" in actions and self.on_lock:
+            self.on_lock()
         self._submit(self._perform, list(actions), gen)
 
     # -- run on the worker

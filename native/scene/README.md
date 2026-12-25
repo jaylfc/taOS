@@ -80,6 +80,10 @@ the lock screen), with the packages of `kwin/tests/saver-lock/README.md` plus `k
 `TAOS_TEST_PASSWORD=... python3 tests/saver_host/run.py SAVER PLAIN PROBE`, where SAVER is built with
 `-DTAOS_SAVER_TEST_OPTIONS=ON`, PLAIN without, and PROBE is `kwin/tests/saver-lock`'s program.
 
+Together with the real `taos-power`: `kwin/tests/saver-lock/test_show_kwin.py PROBE --host PLAIN` (all scenes: start,
+lock, picture above the lock screen, key, click, pointer while open and while locked, a restarted lock screen,
+`kill -9` of the service, a full-screen window, a keep-awake).
+
 ## Speed
 
 Measured in `QJSEngine` on a 6 core desktop PC (`tst_core`, the lines with `QINFO`): a frame of core, web and draw

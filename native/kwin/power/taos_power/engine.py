@@ -4,15 +4,19 @@
 No sockets and no D-Bus here: the idle client, the actions and the inhibit table are handed in,
 so the mapping and the pause rule can be tested on their own.
 """
-from . import schedule, settings
+from . import schedule, state, settings
+
+WATCH_MS = 250          # the timer that is never armed anew, so that input is seen whatever else happens
 
 
 class Engine:
-    def __init__(self, idle, actions, inhibits, power_state, scale=60, load=settings.load):
+    def __init__(self, idle, actions, inhibits, power_state, scale=60, load=settings.load, keeper=None):
         self.idle, self.actions, self.inhibits = idle, actions, inhibits
         self.power_state = power_state          # callable: True while running on battery
         self.scale = scale
         self.load = load
+        self.keeper = keeper                    # holds the lock time once the screensaver start has passed
+        self.show = None                        # the screensaver picture (show.Show), when the service has one
         self.settings, self.settings_error = load()
         self.plan = schedule.build(self.settings, False, scale)
         self.armed = None                       # stages behind the armed timers (None: nothing armed yet)
@@ -30,12 +34,29 @@ class Engine:
     def reconcile(self, force=False):
         """Arm exactly the timers the settings and the inhibits call for now."""
         self.plan = schedule.build(self.settings, self.power_state(), self.scale)
+        if self.show and self.paused:
+            self.show.end()                     # an inhibit ends the show; a kept lock stays
         # Compare times and actions, so that the armed timers always match the whole plan.
-        want = [] if self.paused else self.plan.stages
+        want = [] if self.paused else self._timers()
+        if self.keeper:
+            self.keeper.tighten(self.plan.lock_ms, self.plan.saver_ms)
         if force or want != self.armed:
             self.wake()
             self.idle.arm([at for at, _ in want])
             self.armed = want
+        self.sync_watch()
+
+    def _timers(self):
+        stages = list(self.plan.stages)
+        saver = self.plan.saver_ms
+        if saver and saver not in self.plan.timeouts():
+            stages = sorted(stages + [(saver, [])])
+        return stages
+
+    def sync_watch(self):
+        if self.keeper:
+            wanted = self.keeper.due is not None or (self.show is not None and self.show.wants_watch())
+            self.idle.watch(WATCH_MS if wanted else 0)
 
     def wake(self):
         """Undo a dim or a display-off (an idle episode whose resume event can no longer come)."""
@@ -49,13 +70,41 @@ class Engine:
             self.dimmed = False
 
     def on_event(self, timeout_ms, event):
+        """timeout_ms 0 is the watch timer, -1 the probe, -2 the pulse. KWin sends `resumed` for input, and for a
+        program that claims activity."""
+        if event == "resumed":
+            # With the open picture up, input does not take the kept lock back: the show moves it.
+            if not (self.show and self.show.input()) and self.keeper:
+                self.keeper.input()
+            self.sync_watch()
+        if timeout_ms <= 0:
+            if event == "idled" and self.show and timeout_ms == 0:
+                self.show.quiet(WATCH_MS / 1000.0)
+            elif event == "idled" and self.show and timeout_ms == -1:
+                self.show.probe_fired()
+            return
         if self.paused:
             return
         if event == "resumed":
             self.wake()
             return
         stage = self.plan.actions_at(timeout_ms)
+        # The picture goes before the display or the machine does. Where the same stage locks, it stays until the
+        # lock is seen instead (ending it first would show the desktop), and lock_state() ends it then.
+        if self.show and "lock" not in stage and ("display-off" in stage or "sleep" in stage):
+            try:
+                self.show.end()
+            except Exception as e:              # the stage must run whatever the picture does
+                state.log("the picture could not be ended (%s)" % e)
         self.actions.perform(stage)
+        if "lock" in stage and self.keeper:
+            self.keeper.requested()
+        if self.keeper and timeout_ms == self.plan.saver_ms:
+            self.keeper.passed(self.plan.saver_ms, self.plan.lock_ms)
+            self.sync_watch()
+        if self.show and timeout_ms == self.plan.saver_ms:
+            self.show.saver_passed()
+            self.sync_watch()
         if "dim" in stage:
             self.dimmed = True
         if "display-off" in stage:

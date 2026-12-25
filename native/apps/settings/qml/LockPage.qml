@@ -23,14 +23,20 @@ PageBase {
     readonly property var offChoices: [
         { value: 1, text: qsTr("1 minute") }, { value: 2, text: qsTr("2 minutes") }, { value: 5, text: qsTr("5 minutes") },
         { value: 10, text: qsTr("10 minutes") }, { value: 15, text: qsTr("15 minutes") }, { value: 30, text: qsTr("30 minutes") },
-        { value: 60, text: qsTr("1 hour") }, { value: 0, text: qsTr("Never") }]
+        { value: 60, text: qsTr("1 hour") }, { value: 180, text: qsTr("3 hours") }, { value: 360, text: qsTr("6 hours") },
+        { value: 0, text: qsTr("Never") }]
     readonly property var sleepChoices: [
         { value: 0, text: qsTr("Never") }, { value: 5, text: qsTr("5 minutes") }, { value: 10, text: qsTr("10 minutes") },
         { value: 15, text: qsTr("15 minutes") }, { value: 30, text: qsTr("30 minutes") }, { value: 60, text: qsTr("1 hour") },
         { value: 120, text: qsTr("2 hours") }]
     readonly property var passwordChoices: [
         { value: 0, text: qsTr("Immediately") }, { value: 1, text: qsTr("After 1 minute") }, { value: 5, text: qsTr("After 5 minutes") },
-        { value: 15, text: qsTr("After 15 minutes") }, { value: -1, text: qsTr("Never") }]
+        { value: 15, text: qsTr("After 15 minutes") }, { value: 30, text: qsTr("After 30 minutes") }, { value: 60, text: qsTr("After 1 hour") },
+        { value: -1, text: qsTr("Never") }]
+    readonly property var saverChoices: [
+        { value: 0, text: qsTr("Never") }, { value: 1, text: qsTr("1 minute") }, { value: 2, text: qsTr("2 minutes") },
+        { value: 5, text: qsTr("5 minutes") }, { value: 10, text: qsTr("10 minutes") }, { value: 15, text: qsTr("15 minutes") },
+        { value: 30, text: qsTr("30 minutes") }, { value: 60, text: qsTr("1 hour") }]
 
     Txt {
         width: parent.width
@@ -45,6 +51,20 @@ PageBase {
         text: qsTr("The screen timer is not running right now. Your choices are saved and apply as soon as it starts.")
         color: TaosStyle.textSecondary
         font.pixelSize: TaosStyle.smallSize
+    }
+    Group {
+        heading: qsTr("Screensaver")
+        footnote: page.pw.saverNote
+        SRow {
+            settingId: "lock.saverStart"
+            MinutesPicker {
+                implicitWidth: page.pickerWidth
+                label: qsTr("Start screensaver after")
+                choices: page.saverChoices
+                value: page.pw.saverStart
+                onPicked: (v) => page.pw.set("saver_start", v)
+            }
+        }
     }
     Group {
         heading: qsTr("Display")
