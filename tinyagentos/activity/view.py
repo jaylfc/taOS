@@ -18,6 +18,7 @@ from tinyagentos.coding_live.agent_sessions import sessions_with_agents
 from tinyagentos.device_agents import device_agents, owned_registry_agents
 from tinyagentos.device_scopes import ACTIVITY_READ, SESSIONS_READ
 from tinyagentos.routes.device_state import _CAP_NAME, _cap
+from tinyagentos.text_repair import clean_text
 
 _PEOPLE_TTL = 10.0
 _ABOUT_CAP = 48
@@ -156,7 +157,7 @@ def shown(pulse: Pulse, who: People, owner_id: str, rights: frozenset[str]) -> l
                 else {**base, "from": pulse.service, "to": f"agent:{sender}"}]
     if not who.open(pulse.members, pulse.silent) or who.closed.intersection(pulse.to):
         return []
-    base["about"] = _cap(pulse.about, _ABOUT_CAP)
+    base["about"] = _cap(clean_text(pulse.about), _ABOUT_CAP)
     readers = [r for r in (who.name(k) for k in pulse.to) if r and r != sender]
     if not readers and any(who.who.get(k) in who.off for k in pulse.to):
         return []  # one to an agent that is off leaves no trace, also not as one to nobody

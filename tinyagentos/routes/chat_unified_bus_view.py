@@ -21,6 +21,7 @@ import logging
 from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import JSONResponse
 
+from tinyagentos.text_repair import clean_json
 from tinyagentos.a2a_bus_access import _bus_read_headers
 from tinyagentos.routes.a2a_bus import _authorize_bus_read, _bus_url
 from tinyagentos.routes.chat import caller_can_read_channel, channel_read_denied
@@ -103,6 +104,7 @@ async def _proxy_to_bus(
     params: dict | None = None,
     body: dict | None = None,
     credential: str | None = None,
+    repair: bool = True,
 ):
     """Proxy requests to the A2A bus for unified chat.
 
@@ -114,6 +116,9 @@ async def _proxy_to_bus(
     under the same crossing rule as the a2a_bus proxy (https anywhere, http
     only on loopback; never logged; never on a redirect). The two POST calls
     (read-cursor rewind, mark-read) stay credential-less as before.
+
+    ``repair=False`` gives the answer as it came, for a caller that first has
+    to compare names in it and repairs the text afterwards.
     """
     import httpx
 
@@ -137,7 +142,8 @@ async def _proxy_to_bus(
                 raise HTTPException(status_code=405, detail="Method not supported")
 
             response.raise_for_status()
-            return response.json()
+            data = response.json()
+            return clean_json(data) if repair else data
 
     except httpx.HTTPStatusError as exc:
         status = exc.response.status_code
@@ -172,9 +178,9 @@ async def list_channels_view(request: Request, member: str | None = None, archiv
 
     try:
         credential = await _bus_read_credential(request)
-        data = await _proxy_to_bus("GET", "/a2a/channels", params=params, credential=credential)
+        data = await _proxy_to_bus("GET", "/a2a/channels", params=params, credential=credential, repair=False)
         channels = data.get("channels", []) if isinstance(data, dict) else []
-        channels = [c for c in channels if caller_can_read_channel(request, c)]
+        channels = [clean_json(c) for c in channels if caller_can_read_channel(request, c)]
         for channel in channels:
             channel["unified_bus"] = True
         logger.debug("List channels view retrieved %d channels from bus", len(channels))
