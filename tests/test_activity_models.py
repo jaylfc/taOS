@@ -20,7 +20,7 @@ from tinyagentos.activity.view import People, answer, shown
 from tinyagentos.agent_registry_store import AgentRegistryStore
 from tinyagentos.routes import activity_models
 
-LIST = "/api/activity/models"
+LIST = "/api/activity/model-switches"
 
 
 async def _agent(store, name, user_id):

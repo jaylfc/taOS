@@ -46,12 +46,14 @@ async def _record(state, who: dict, message) -> None:
         before = seen.get(session)
         fresh = window - before if before is not None else Counter(
             {one: n for one, n in window.items() if one[1] > now - _NEWS})
+        # An answer from before the first report is no news, but it is a use.
+        for model, at in sorted(window if before is None else fresh, key=lambda a: a[1]):
+            used[session, model] = min(max(at, now - _NEWS), now)
         for (model, at), times in sorted(fresh.items(), key=lambda a: a[0][1]):
             for _ in range(times):
                 # The clock of another machine: never later than now, never long ago.
                 feed.record(EXCHANGE, f"session:{session}", PREFIX + model,
                             at=min(max(at, now - 10), now), owner=who["user_id"])
-            used[session, model] = min(max(at, now - _NEWS), now)
         seen[session] = window
         seen.move_to_end(session)
     while len(seen) > _MOST:

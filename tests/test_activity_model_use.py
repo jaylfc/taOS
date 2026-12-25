@@ -21,7 +21,7 @@ from tinyagentos.activity.models import PREFIX
 from tinyagentos.activity.model_switches import note_use, set_off, uses
 from tinyagentos.agent_registry_store import mint_registry_token
 from tinyagentos.coding_live.wire import Row, parse
-LIST = "/api/activity/models"
+LIST = "/api/activity/model-switches"
 
 REVIEW = "/api/activity/reviews"
 DEVICE = "/api/device/v1/activity"
@@ -438,3 +438,56 @@ async def test_the_links_are_read_once_for_a_whole_message(app, monkeypatch):
     await _tasks(app.state)
     assert reads == [me]
     assert [u[:2] for u in await uses(store, me)] == [("m1", "")]
+
+
+@pytest.mark.asyncio
+async def test_a_deployed_agent_whose_config_entry_names_no_owner(app, client):
+    """What a deploy writes: the owner stands in the registry row only."""
+    store = app.state.agent_registry
+    if store._db is None:
+        await store.init()
+    me = _me(app)
+    _feed(app)
+    ann = await _agent(store, "Ann", me)
+    app.state.config = SimpleNamespace(agents=[{"name": "ann-1", "registry_canonical_id": ann}])
+    note(app.state, ANSWER, "ann-1", "model:m1", "claude")
+    await _tasks(app.state)
+    assert _models((await client.get(LIST)).json())["m1"]["agents"] == ["Ann"]
+
+
+@pytest.mark.asyncio
+async def test_an_older_answer_of_a_first_report_is_a_use_but_no_news(app):
+    store = app.state.agent_registry
+    if store._db is None:
+        await store.init()
+    me = _me(app)
+    feed = _feed(app)
+    collector = await _collector(await _coding(app), me, "box")
+    at = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(time.time() - 600))
+    message = parse(json.dumps({"full": True, "gone": [], "sessions": [
+        {"instance": "i", "run": "r", "id": "s1", "tool": "claude", "project": "p", "state": "working",
+         "answers": [{"model": "m1", "at": at}]}]}).encode())
+    await (await _coding(app)).apply(collector["collector_id"], message)
+    before = feed.last_seq
+    await record_answers(app.state, {"collector_id": collector["collector_id"], "user_id": me}, message)
+    await _tasks(app.state)
+    assert feed.last_seq == before
+    assert [u[:2] for u in await uses(store, me)] == [("m1", "")]
+
+
+@pytest.mark.asyncio
+async def test_a_model_switched_on_again_stays_in_the_list(app, client):
+    """Its last use may be long ago: a stored switch keeps it, on or off."""
+    store = app.state.agent_registry
+    if store._db is None:
+        await store.init()
+    me = _me(app)
+    await set_off(store, me, "m1", False)
+    for shown in (True, False):
+        assert (await client.put(f"{LIST}/m1", json={"shown": shown})).status_code == 200
+        assert _models((await client.get(LIST)).json())["m1"]["shown"] is shown
+
+
+@pytest.mark.asyncio
+async def test_the_model_activity_history_keeps_its_address(app, client):
+    assert set((await client.get("/api/activity/models")).json()) == {"events", "count", "event_types"}

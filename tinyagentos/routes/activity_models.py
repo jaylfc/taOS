@@ -12,7 +12,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict
 
-from tinyagentos.activity.model_switches import read_off, uses
+from tinyagentos.activity.model_switches import set_off, switches, uses
 from tinyagentos.activity.models import short_names
 from tinyagentos.activity.view import forget
 from tinyagentos.routes.activity_agents import _own, _view
@@ -46,8 +46,8 @@ async def _listed(store, user_id: str, within: float = 30 * 86400) -> list[dict]
         by_model.setdefault(model, set())
         if cid in name_by_cid:
             by_model[model].add(cid)
-    off = await read_off(store, user_id)
-    for model in off:
+    chosen = await switches(store, user_id)
+    for model in chosen:
         by_model.setdefault(model, set())
     models = list(by_model)
     names = short_names(models)
@@ -60,7 +60,7 @@ async def _listed(store, user_id: str, within: float = 30 * 86400) -> list[dict]
         {
             "model": model,
             "name": names[model],
-            "shown": model not in off,
+            "shown": chosen.get(model, True),
             "agents": sorted(name_by_cid[c] for c in by_model[model]),
         }
         for model in models
@@ -69,12 +69,12 @@ async def _listed(store, user_id: str, within: float = 30 * 86400) -> list[dict]
     return out
 
 
-@router.get("/api/activity/models")
+@router.get("/api/activity/model-switches")
 async def list_models(request: Request, user_id: str = Depends(_signed_in_person)):
     return {"models": await _listed(_store(request), user_id)}
 
 
-@router.put("/api/activity/models/{model:path}")
+@router.put("/api/activity/model-switches/{model:path}")
 async def set_model_shown(
     model: str, body: ShownIn, request: Request, user_id: str = Depends(_signed_in_person)
 ):
@@ -83,8 +83,6 @@ async def set_model_shown(
     if model not in listed:
         return JSONResponse({"error": "not found"}, status_code=404)
     before = listed[model]["shown"]
-    from tinyagentos.activity.model_switches import set_off
-
     await set_off(store, user_id, model, body.shown)
     forget(request.app.state, user_id)
     await _audit_governance(

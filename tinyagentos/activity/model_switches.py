@@ -25,7 +25,7 @@ MINUTE = 60.0
 _CAP = 1000
 _NON_AGENTS = frozenset({"local"})
 
-__all__ = ["ensure_tables", "note", "note_use", "uses", "read_off", "set_off"]
+__all__ = ["ensure_tables", "note", "note_use", "uses", "switches", "read_off", "set_off"]
 
 
 async def ensure_tables(conn) -> None:
@@ -57,45 +57,22 @@ def _principal(principal: str) -> bool:
     return not (principal.startswith("user:") or principal.startswith("node:"))
 
 
-def _owner(state: object, principal: str) -> tuple[str, str] | None:
+async def _resolve(state: object, store, principal: str) -> tuple[str, str] | None:
     """(owner, canonical_id) for a principal that is an agent, else None.
 
-    A configured agent's name first (its registry row and its owner), then the
-    registry itself. Neither is a known agent: nothing is noted.
+    The gateway knows a configured agent by its name: its config entry gives the
+    canonical id, and the registry's row says whose it is. Any other principal
+    is looked up in the registry as it is.
     """
-    config = getattr(state, "config", None)
-    entries = getattr(config, "agents", None) or []
-    wanted = key(principal)
-    for entry in entries:
-        if isinstance(entry, dict) and key(entry.get("name")) == wanted:
-            cid = str(entry.get("registry_canonical_id") or "")
-            owner = str(entry.get("user_id") or "")
-            if cid and owner:
-                return owner, cid
-    return None
-
-
-async def _agent(store, principal: str) -> tuple[str, str] | None:
-    """(owner, canonical_id) the registry knows for *principal*, else None."""
-    try:
-        record = await store.get(principal)
-    except Exception:  # noqa: BLE001 - an unreadable registry is no known agent
-        return None
-    if record is None:
-        return None
-    owner = str(record.get("user_id") or "")
-    cid = str(record.get("canonical_id") or principal)
-    return (owner, cid) if owner and cid else None
-
-
-async def _resolve(state: object, store, principal: str) -> tuple[str, str] | None:
-    """(owner, canonical_id) for *principal*, looking it up by name first."""
     if not _principal(principal):
         return None
-    owner = _owner(state, principal)
-    if owner is not None:
-        return owner
-    return await _agent(store, principal)
+    wanted = key(principal)
+    entries = getattr(getattr(state, "config", None), "agents", None) or []
+    cid = next((str(e.get("registry_canonical_id") or "") for e in entries
+                if isinstance(e, dict) and key(e.get("name")) == wanted), "")
+    record = await store.get(cid or principal)
+    owner = str((record or {}).get("user_id") or "")
+    return (owner, str(record["canonical_id"])) if owner else None
 
 
 def _cooldown(state: object) -> dict:
@@ -235,13 +212,18 @@ async def uses(store, owner: str, model: str | None = None, within: float | None
     return [(r[0], r[1], r[2]) for r in await cur.fetchall()]
 
 
-async def read_off(store, owner: str) -> set[str]:
-    """The models this owner switched off; no row counts as shown."""
+async def switches(store, owner: str) -> dict[str, bool]:
+    """Every switch this owner has used: model -> shown. No row counts as shown."""
     if store._db is None:
-        return set()
+        return {}
     cur = await store._db.execute(
-        "SELECT model FROM activity_model_shown WHERE user_id = ? AND shown = 0", (owner,))
-    return {r[0] for r in await cur.fetchall()}
+        "SELECT model, shown FROM activity_model_shown WHERE user_id = ?", (owner,))
+    return {r[0]: bool(r[1]) for r in await cur.fetchall()}
+
+
+async def read_off(store, owner: str) -> set[str]:
+    """The models this owner switched off."""
+    return {model for model, on in (await switches(store, owner)).items() if not on}
 
 
 async def set_off(store, owner: str, model: str, shown: bool) -> None:
