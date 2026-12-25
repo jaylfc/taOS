@@ -1112,7 +1112,7 @@ function InviteExternalAgentPicker({
               disabled={submitting}
               className="px-3 py-1 bg-blue-600 rounded text-sm disabled:opacity-50"
             >
-              {selected ? "Continue" : submitting ? "Minting…" : "Mint invite"}
+              {selected ? "Continue" : submitting ? "Creating…" : "Create invite"}
             </button>
           </div>
         </form>
