@@ -164,6 +164,16 @@ class DeviceStore(BaseStore):
         )
         return [_row(_SAFE_COLS, r) for r in await cur.fetchall()]
 
+    async def list_deliverable(self) -> list[dict]:
+        """Every registered device, across users, that may receive a push:
+        not revoked and not blocked."""
+        assert self._db is not None
+        cur = await self._db.execute(
+            f"SELECT {_SAFE_COLS} FROM devices WHERE revoked = 0 AND blocked = 0 "
+            "ORDER BY registered_at DESC, device_id DESC"
+        )
+        return [_row(_SAFE_COLS, r) for r in await cur.fetchall()]
+
     async def update_push_token(self, device_id: str, push_token: str) -> dict | None:
         assert self._db is not None
         await self._db.execute(

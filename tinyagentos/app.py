@@ -1862,7 +1862,7 @@ def create_app(data_dir: Path | None = None, catalog_dir: Path | None = None) ->
                     row,
                     device_store=app.state.device_store,
                     apns_sender=app.state.apns_sender,
-                    up_sender=app.state.unifiedpush_sender,
+                    up_sender=app.state.unifiedpush_sender, delivery_check=delivery_check,
                 )
 
             notif_store.set_push_sender(_web_push_sender)

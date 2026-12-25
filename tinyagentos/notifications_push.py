@@ -34,6 +34,7 @@ import time
 from urllib.parse import urlsplit
 
 from tinyagentos.base_store import BaseStore
+from tinyagentos.device_push_audience import broadcast_devices
 
 logger = logging.getLogger(__name__)
 
@@ -539,23 +540,22 @@ async def send_device_push(
     device_store,
     apns_sender,
     up_sender,
+    delivery_check=None,
 ) -> dict:
     """Best-effort fan-out of one notification row to registered devices.
 
-    Looks up devices for ``row["user_id"]`` via ``device_store.list_for_user``.
-    When ``user_id`` is None (broadcast), returns a no-op because device push
-    is strictly per-user. For each device, dispatches to APNs or UnifiedPush
-    based on the ``platform`` column. Returns {"sent", "failed", "skipped",
-    "removed"} counts, where "removed" is a device whose push token the service
-    reported as permanently gone and which was therefore pruned (the same shape
-    send_web_push reports). Never raises.
+    Personal rows list the user's devices; a broadcast (no ``user_id``) reaches
+    every non-revoked, non-blocked device only when ``delivery_check`` says yes
+    for its person, once per person (see ``device_push_audience``; a raising
+    check counts as no).  Returns {"sent", "failed", "skipped", "removed"}.
     """
     empty = {"sent": 0, "failed": 0, "skipped": 0, "removed": 0}
     user_id = row.get("user_id")
-    if not user_id:
+    if not user_id and delivery_check is None:
         return empty
     try:
-        devices = await device_store.list_for_user(user_id)
+        getter = device_store.list_for_user(user_id) if user_id else broadcast_devices(device_store, delivery_check)
+        devices = await getter
     except Exception:  # noqa: BLE001 - store read must never break add()
         logger.warning("notif-push: failed to list devices", exc_info=True)
         return empty
