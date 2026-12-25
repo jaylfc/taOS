@@ -216,6 +216,27 @@ private Q_SLOTS:
         QCOMPARE(gone.size(), 1);
     }
 
+    // When the controller refuses an answer that carried a note, the question shows again with the note still
+    // in its field: the person's text must not be thrown away.
+    void a_refused_answer_keeps_the_note_in_the_field()
+    {
+        Rig r(fresh(), &m_now);
+        Toast t = mk(u"fd:7"_s, u"Decisions"_s, u"Decision needed"_s);
+        t.actions << ToastAction{u"approve"_s, u"Approve"_s} << ToastAction{u"deny"_s, u"Deny"_s};
+        t.hasDefault = true;
+        t.inlineReply = true;
+        t.awaitsAnswer = true;
+        r.model.add(t);
+        r.model.setReplyOpen(u"fd:7"_s, true);
+        r.model.setDraft(u"fd:7"_s, QString(u"the summary of the three papers"));
+        r.model.reply(u"fd:7"_s, QString(u"the summary of the three papers"));
+        // the answer is refused: notifyd shows the question again with the same key
+        r.model.add(t);
+        QVERIFY(r.model.contains(u"fd:7"_s));
+        QCOMPARE(r.model.draft(u"fd:7"_s), QString(u"the summary of the three papers"));
+        QVERIFY(r.model.replyOpen(u"fd:7"_s));
+    }
+
     void an_answered_toast_takes_no_second_answer_until_it_is_shown_again()
     {
         Rig r(fresh(), &m_now);

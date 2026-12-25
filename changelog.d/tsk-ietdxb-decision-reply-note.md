@@ -1,3 +1,3 @@
-## Added
+### Fixed
 
-- Decision toasts for approve/deny decisions now show an inline reply field. Clicking Approve or Deny sends the selected value; if a note is typed, the value and note are sent together in one `POST /api/decisions/{id}/answer` request (`tinyagentos/routes/decisions.py` already accepts `note`). Plain text alone never answers a decision. Session-only decisions (for example device pairing) still show no toast action buttons.
+- A decision question that takes a note no longer shows a Send button: the tick and the cross answer it and stay visible while the note field is open. Enter keeps the note and moves the focus to the tick instead of answering, and a refused answer shows the question again with the note still in the field.

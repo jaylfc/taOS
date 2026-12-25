@@ -525,6 +525,12 @@ notified (mute keeps the notification in the Notifications history; it only neve
 `~/.config/taos/notifications.json` through the shell's own `ToastSettings` (compiled in from
 `native/shell/toasts/src`), so Settings and `taos-toasts set|mute|dnd` share one set of rules, and a running
 `taos-toasts` follows every change at once. When `taos-toasts` is not installed the page says so and still saves.
+
+A decision question that takes a note (`inline_reply` and `awaits_answer`) shows no Send button in its field: the
+tick and the cross answer it and stay visible, the field takes the whole width, Enter keeps the note and moves the
+focus to the tick, and the field is named "Add a note". If the controller refuses the answer the question shows
+again with the note still in the field and the field still open. A message keeps its Send button and sends as
+before.
 Tests: `tst_settings` (`notifications*`); screenshots: `settings-shots <outdir>`.
 
 ## Sign-in on a paired worker node (pair once, signed in everywhere)

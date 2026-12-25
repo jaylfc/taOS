@@ -250,8 +250,12 @@ FocusScope {
                 width: reply.width
                 toastKey: toast.key
                 placeholder: toast.replyPlaceholder
+                noteOnly: toast.decision
+                tickButton: buttons.approveButton
                 onSent: (text) => {
                     if (toast.decision) {
+                        // A question never sends the note on its own; the tick or the cross carries it. The text
+                        // stays in the field (the model keeps the draft) until one of the two is pressed.
                         Toasts.model.setDraft(toast.key, text)
                         return
                     }

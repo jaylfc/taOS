@@ -2,19 +2,26 @@
 import QtQuick
 import Taos.Toasts
 
-// The inline reply: one line and a round Send button. Enter sends, Escape gives up. It takes the keyboard focus as
-// soon as it appears. The draft lives on the model (keyed by toastKey), so a new toast of the same app cannot wipe
+// The inline reply: one line and, for a message, a round Send button. Enter sends, Escape gives up. It takes the
+// keyboard focus as soon as it appears. The draft lives on the model (keyed by toastKey), so a new toast of the same app cannot wipe
 // it and the field reopens with the text the person had typed.
+//
+// A question of a controller takes no Send button: its answers are the tick and the cross, which stay visible while
+// the field is open. `noteOnly` is true for such a question, the field then takes the whole width, Enter only keeps
+// the text and moves the focus to the tick without pressing it, and Escape gives up. The accessible name says "Add a
+// note" rather than "Reply".
 FocusScope {
     id: f
     property string toastKey: ""
     property string placeholder: ""
+    property bool noteOnly: false // a question: no Send, the tick and the cross answer it
+    property var tickButton: null // the question's tick, from the toast, so Enter can move the focus to it
     signal sent(string text)
     signal cancelled()
 
     implicitHeight: 40
     Accessible.role: Accessible.EditableText
-    Accessible.name: placeholder.length ? placeholder : qsTr("Reply")
+    Accessible.name: f.noteOnly ? qsTr("Add a note") : (placeholder.length ? placeholder : qsTr("Reply"))
     Component.onCompleted: {
         // Restore the draft from the model (if any), then take focus.
         if (f.toastKey.length > 0) {
@@ -26,6 +33,8 @@ FocusScope {
     }
 
     function send() {
+        if (f.noteOnly)
+            return // a question answers with the tick or the cross, never with the note alone
         if (input.text.trim().length === 0) return
         // Save the draft before sending (the model clears it on reply()).
         if (f.toastKey.length > 0)
@@ -33,9 +42,15 @@ FocusScope {
         f.sent(input.text)
     }
 
+    function tick() {
+        // Enter on a question keeps the note and moves the focus to the tick, without pressing it.
+        if (f.tickButton)
+            f.tickButton.forceActiveFocus()
+    }
+
     Rectangle {
         id: pill
-        width: parent.width - sendBtn.width - 6
+        width: parent.width - (f.noteOnly ? 0 : sendBtn.width) - 6
         height: parent.height
         radius: height / 2
         color: Theme.hover
@@ -63,14 +78,24 @@ FocusScope {
             if (f.toastKey.length > 0)
                 Toasts.model.setDraft(f.toastKey, input.text)
         }
-        Keys.onReturnPressed: f.send()
-        Keys.onEnterPressed: f.send()
+        Keys.onReturnPressed: {
+            if (f.noteOnly)
+                f.tick()
+            else
+                f.send()
+        }
+        Keys.onEnterPressed: {
+            if (f.noteOnly)
+                f.tick()
+            else
+                f.send()
+        }
         Keys.onEscapePressed: f.cancelled()
         Text {
             anchors.fill: parent
             verticalAlignment: Text.AlignVCenter
             visible: input.text.length === 0
-            text: f.placeholder.length ? f.placeholder : qsTr("Reply")
+            text: f.placeholder.length ? f.placeholder : qsTr(f.noteOnly ? "Add a note" : "Reply")
             textFormat: Text.PlainText
             elide: Text.ElideRight
             color: Theme.textTertiary
@@ -81,6 +106,7 @@ FocusScope {
     ToastButton {
         id: sendBtn
         objectName: "replySend"
+        visible: !f.noteOnly
         anchors.right: parent.right
         size: 40
         glyph: "send"
