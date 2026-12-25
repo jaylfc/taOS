@@ -118,8 +118,13 @@ class TestPostReplyRetry:
         mock_sleep.assert_not_called()
 
     def test_all_503_drops_reply(self, bridge_ns):
+        """All-503: retries continue inside the 180s window and only give up
+        once it is exhausted (~16 attempts with capped 1/2/4/8/15s steps), not
+        after a fixed count. Mirrors the windowed contract in
+        test_bridge_post_reply_retry.py."""
         post_reply = bridge_ns["post_reply"]
-        client = self._make_client([503, 503, 503])
+        client = MagicMock()
+        client.post = AsyncMock(return_value=MagicMock(status_code=503, text="err"))
 
         with patch("asyncio.sleep", new_callable=AsyncMock):
             result = asyncio.run(post_reply(
@@ -127,9 +132,11 @@ class TestPostReplyRetry:
             ))
 
         assert result is False
-        assert client.post.call_count == 3
+        assert client.post.call_count == 16
 
     def test_exception_retries_then_drops(self, bridge_ns):
+        """TransportError: retried inside the 180s window, dropped once it is
+        exhausted (~16 attempts), not after a fixed count."""
         post_reply = bridge_ns["post_reply"]
         client = MagicMock()
         client.post = AsyncMock(side_effect=httpx.TransportError("refused"))
@@ -140,7 +147,7 @@ class TestPostReplyRetry:
             ))
 
         assert result is False
-        assert client.post.call_count == 3
+        assert client.post.call_count == 16
 
 
 # -- fetch_boot retry tests ----------------------------------------------------
