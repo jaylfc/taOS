@@ -5,7 +5,7 @@ import pytest
 
 from tinyagentos import a2a_names, a2a_names_sender
 
-from .test_a2a_names_sender import StandIn, _noop, _register, _sender, keypair, store  # noqa: F401
+from test_a2a_names_sender import StandIn, _noop, _register, _sender, keypair, store  # noqa: F401
 
 
 @pytest.mark.asyncio

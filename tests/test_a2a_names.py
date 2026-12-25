@@ -3,7 +3,7 @@
 RED-FIRST: these tests fail on origin/dev (tinyagentos/a2a_names.py did not
 exist, the registry had no revision storage). They check the wire form against
 the public key the same way taOSmd does, the two-pass name selection from the
-tsk-rgrmbh rework (lead msg 15903), the revision rules from the binding answers
+tsk-rgrmbh, the revision rules from the binding answers
 (bus 15389), and that no key, token or full list ever reaches a log line. The
 sending, the loop and the health outcome are in tests/test_a2a_names_sender.py.
 Every send goes to a stand-in; nothing touches the live bus.

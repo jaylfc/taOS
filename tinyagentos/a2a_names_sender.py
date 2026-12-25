@@ -1,7 +1,7 @@
 """Sending the signed agent-name list to taOSmd, and the loop that owns it.
 
 The controller runs ONE loop, started at boot, that owns all sending of the
-signed name list (tsk-rgrmbh rework, lead msg 15903): every 5 seconds it reads
+signed name list (tsk-rgrmbh): every 5 seconds it reads
 the registry, hashes the ``agents`` list alone, and sends when the hash
 differs from the last accepted one. The first pass is the send at start. That
 catches every way a name can change (consent, invite, rename, adopt, revoke,

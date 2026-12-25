@@ -1,6 +1,6 @@
 """Sending the signed name list to taOSmd: the loop, the policy, the health.
 
-tsk-rgrmbh rework (lead msg 15903). RED-FIRST against 0858b63a: the old code
+tsk-rgrmbh. What an earlier version got wrong, and these tests hold: it
 hashed the whole payload (revision + iat), so a moving clock made every build
 look new and the 400 was logged and sent again; the held_revision of a 409 was
 saved before anything was accepted; the retry loop stopped after one 60 s wait;
