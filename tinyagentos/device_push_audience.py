@@ -52,10 +52,16 @@ def broadcast_check(auth, notif_store, source: str) -> Callable[[str], Awaitable
     the person's own settings allow the source.
 
     An old install with one password has no accounts and an empty person id, so
-    an empty id is judged by the settings alone.
+    an empty id is judged by the settings alone.  A lookup that fails counts as
+    "no": ``send_web_push`` keeps a person whose check raises, so raising here
+    would send the row to an account nobody could confirm.
     """
     async def check(user_id: str) -> bool:
-        if user_id and auth.get_user_by_id(user_id) is None:
+        try:
+            if user_id and auth.get_user_by_id(user_id) is None:
+                return False
+        except Exception:  # noqa: BLE001 - an unreadable account list proves nobody
+            logger.warning("notif-push: account lookup failed", exc_info=True)
             return False
         return await notif_store.live_delivery_allowed(user_id, source)
 

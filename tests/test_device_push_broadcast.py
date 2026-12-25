@@ -16,7 +16,7 @@ import asyncio
 import pytest
 import pytest_asyncio
 
-from tinyagentos.auth import AuthManager
+from tinyagentos.auth import AuthManager, AuthStoreCorruptError
 from tinyagentos.device_push_audience import broadcast_check, is_for_everyone
 from tinyagentos.device_store import DeviceStore
 from tinyagentos.notifications import NotificationStore
@@ -248,6 +248,23 @@ async def test_a_person_whose_account_is_gone_gets_nothing(tmp_path):
         assert await check("") is True  # an old install with one password has no person ids
         await notif.set_event_pref(alice, "worker.leave", muted=True)
         assert await check(alice) is False
+    finally:
+        await notif.close()
+
+
+@pytest.mark.asyncio
+async def test_an_unreadable_account_list_sends_nobody_a_browser_alert(tmp_path):
+    """send_web_push keeps a person whose check raises, so the check itself must say no."""
+    class _Unreadable:
+        def get_user_by_id(self, user_id):
+            raise AuthStoreCorruptError("unreadable")
+
+    notif = NotificationStore(tmp_path / "notifications.db")
+    await notif.init()
+    try:
+        check = broadcast_check(_Unreadable(), notif, "worker.leave")
+        assert await check("alice") is False
+        assert await check("") is True
     finally:
         await notif.close()
 
