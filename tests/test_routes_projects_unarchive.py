@@ -117,3 +117,20 @@ async def test_unarchive_hides_the_project_from_others(client):
     assert resp.status_code == 200
     items = resp.json()["items"]
     assert any(p["id"] == pid for p in items)
+
+
+@pytest.mark.asyncio
+async def test_unarchive_never_undoes_a_delete_that_lands_in_between(client, monkeypatch):
+    pid = (await client.post("/api/projects", json={"name": "Race", "slug": "race"})).json()["id"]
+    await client.post(f"/api/projects/{pid}/archive")
+    store = client._transport.app.state.project_store
+    real = store.set_status
+
+    async def delete_first(project_id, status, **kwargs):
+        await real(project_id, "deleted")
+        return await real(project_id, status, **kwargs)
+
+    monkeypatch.setattr(store, "set_status", delete_first)
+    resp = await client.post(f"/api/projects/{pid}/unarchive")
+    assert resp.status_code == 409
+    assert (await store.get_project(pid))["status"] == "deleted"
