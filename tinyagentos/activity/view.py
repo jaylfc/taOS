@@ -177,7 +177,6 @@ def _models(seen: list[tuple[Pulse, dict]]) -> list[dict]:
     for model, name in sorted(short_names(newest).items()):
         pulses = asked[model]
         measured = [p for p in pulses if p.by == ""]
-        _reported = [p for p in pulses if p.by == "reviewer"]
         if measured:
             count = sum(p.kind in (ANSWER, EXCHANGE) for p in measured)
             facts = [{"label": "", "value": f"{count} answer{'' if count == 1 else 's'} in the last hour"}]
@@ -210,7 +209,6 @@ def _reviewer(pairs: list[tuple[Pulse, dict]], rights: frozenset[str]) -> list[d
             agent = pulse.agent
             if agent not in newest_asked_about:
                 newest_asked_about[agent] = pulse.about
-            break  # Take the last one (most recent by recording order)
 
     if talks:
         last, line = talks[-1]
@@ -230,8 +228,8 @@ def _reviewer(pairs: list[tuple[Pulse, dict]], rights: frozenset[str]) -> list[d
     if models and ACTIVITY_READ in rights:
         # Check model about against newest asked
         model_about = None
-        # Find the about from model pulses in this review - use pulse.about directly
-        for pulse, line in seen:
+        # Find the about from the newest model pulse in this review
+        for pulse, line in reversed(seen):
             if pulse.service.startswith(PREFIX) and pulse.by == REVIEWER and pulse.agent == asker:
                 model_about = pulse.about
                 break
@@ -239,6 +237,8 @@ def _reviewer(pairs: list[tuple[Pulse, dict]], rights: frozenset[str]) -> list[d
             model_short = short_names(models[-1:])[models[-1]]
             facts.append({"label": "Model", "value": model_short})
     return [{"id": REVIEWER, "kind": REVIEWER, "name": "Reviewer", "facts": facts, "last": seen[-1][1]["at"]}]
+
+
 def answer(feed: ActivityFeed, who: People, owner_id: str, rights: frozenset[str],
            boot: str | None, after: int | None) -> dict:
     pulses = feed.pulses()

@@ -1,100 +1,17 @@
 from __future__ import annotations
 
-import time
+
 
 import pytest
-import pytest_asyncio
-from httpx import ASGITransport, AsyncClient
 
-from tinyagentos import device_agents
-from tinyagentos.activity import bus as bus_mod
-from tinyagentos.activity import view
-from tinyagentos.agent_registry_store import mint_registry_token
-from tinyagentos.app import create_app
-
+from tests.test_activity_reviews import rig, _post  # noqa: F401,F811
 
 def _headers(token: str) -> dict[str, str]:
     return {"Authorization": f"Bearer {token}"}
 
 
-class Rig:
-    def __init__(self, app, token, canonical_id):
-        self.app = app
-        self.token = token
-        self.cid = canonical_id
-        self.messages = []
-        self.rooms = {}
-
-    async def get(self, path, params=None):
-        if path == "/a2a/channels":
-            return {"channels": [{"channel": c, "members": m} for c, m in self.rooms.items()]}
-        if "thread" in params:
-            return {"messages": []}
-        return {"messages": []}
-
-    async def agent(self, handle, user_id="u1", shown=1):
-        rec = await self.app.state.agent_registry.register(
-            framework="claude-code", display_name=handle, user_id=user_id, origin="external-selfjoin",
-            handle="@" + handle, allow_reserved=True, allow_taos_team_prefix=True)
-        if rec["status"] != "active":
-            await self.app.state.agent_registry.set_status(rec["canonical_id"], "active")
-        db = self.app.state.agent_registry._db
-        await db.execute("UPDATE agent_registry SET activity_shown = ? WHERE canonical_id = ?", (shown, rec["canonical_id"]))
-        await db.commit()
-        return rec["canonical_id"]
-
-    async def device(self, user_id="u1", scopes=("agents:read",)):
-        d = await self.app.state.device_store.register(user_id=user_id, platform="ios")
-        await self.app.state.device_store.set_scopes(d["device_id"], list(scopes))
-        return d
-
-    async def news(self, device, place=None):
-        params = {"boot": place["boot"], "after": place["seq"]} if place else {}
-        async with AsyncClient(transport=ASGITransport(app=self.app), base_url="http://testserver:6969") as c:
-            r = await c.get("/api/device/v1/activity", params=params,
-                            headers={"Authorization": f"Bearer {device['scoped_token']}"})
-        assert r.status_code == 200, r.text
-        return r.json()
-
-
-@pytest_asyncio.fixture
-async def rig(tmp_path, monkeypatch):
-    app = create_app(data_dir=tmp_path / "data")
-    if app.state.agent_registry._db is None:
-        await app.state.agent_registry.init()
-    app.state.auth.setup_user("admin", "Test Admin", "", "testpass")
-    rec = await app.state.agent_registry.register(
-        framework="claude-code", display_name="ann", user_id="u1", origin="external-selfjoin",
-        handle="@ann", allow_reserved=True, allow_taos_team_prefix=True)
-    await app.state.agent_registry.set_status(rec["canonical_id"], "active")
-    db = app.state.agent_registry._db
-    await db.execute("UPDATE agent_registry SET activity_shown = 1 WHERE canonical_id = ?", (rec["canonical_id"],))
-    await db.commit()
-    private_pem, _ = app.state.agent_registry_keypair
-    token = mint_registry_token(rec["canonical_id"], private_pem)
-    r = Rig(app, token, rec["canonical_id"])
-
-    async def seen(since, headers=None):
-        rows = await app.state.agent_registry.list_all()
-        return [{"from": row["canonical_id"], "ts": time.time()} for row in rows]
-
-    monkeypatch.setattr(device_agents, "_fetch_bus", seen)
-    monkeypatch.setattr(device_agents, "_BUS_TTL_S", 0.0)
-    monkeypatch.setattr(view, "_PEOPLE_TTL", 0.0)
-    monkeypatch.setattr(bus_mod, "EVERY", 0.0)
-    monkeypatch.setattr(bus_mod, "_get", r.get)
-    r.rooms["work"] = [r.cid]
-    async with app.router.lifespan_context(app):
-        yield r
-
-
-async def _post(rig, body, token=None):
-    async with AsyncClient(transport=ASGITransport(app=rig.app), base_url="http://testserver:6969") as c:
-        return await c.post("/api/activity/reviews", json=body, headers=_headers(token or rig.token))
-
-
 def _reviewer_node(nodes):
-    return next(n for n in nodes if n["id"] == "reviewer")
+    return next((n for n in nodes if n["id"] == "reviewer"), None)
 
 
 def _model_node(nodes, model_id):
@@ -109,10 +26,10 @@ async def test_measured_and_reported_answer_give_one_answer(rig):
     and the provider of the measured one in the line 'from'."""
     device = await rig.device(scopes=("agents:read", "activity:read"))
     start = await rig.news(device)
-    # Model answer measured (by="") - directly record
-    rig.app.state.activity_feed.record("answer", rig.cid, "model:claude-sonnet-4-6")
-    # Model answer reported (by="reviewer") - directly record
-    rig.app.state.activity_feed.record("answer", rig.cid, "model:claude-sonnet-4-6", by="reviewer")
+    # Model answer measured (by="") - directly record with detail
+    rig.app.state.activity_feed.record("answer", rig.cid, "model:claude-sonnet-4-6", detail="claude")
+    # Model answer reported (by="reviewer") - directly record with detail
+    rig.app.state.activity_feed.record("answer", rig.cid, "model:claude-sonnet-4-6", by="reviewer", detail="other")
     data = await rig.news(device, start)
     nodes = data["nodes"]
     model_node = _model_node(nodes, "model:claude-sonnet-4-6")
@@ -121,10 +38,10 @@ async def test_measured_and_reported_answer_give_one_answer(rig):
     count_fact = [f for f in facts if f["label"] == ""]
     assert len(count_fact) == 1, f"Expected 1 count fact, got {count_fact}"
     assert "1 answer" in count_fact[0]["value"], f"Expected '1 answer' in {count_fact[0]['value']}"
-    # The "from" fact depends on whether detail is set; for measured pulses with no detail,
-    # the fact is not shown (detail is typically empty when taOS didn't measure the answer)
-    # noqa: F841  # from_fact: may or may not be present depending on detail field
-    # May or may not be present depending on detail field
+    # The "from" fact should show the measured provider
+    from_facts = [f for f in facts if f["label"] == "from"]
+    assert len(from_facts) == 1, f"Expected 1 'from' fact, got {from_facts}"
+    assert from_facts[0]["value"] == "claude", f"Expected 'claude' in from fact, got {from_facts[0]['value']}"
 
 
 @pytest.mark.asyncio
@@ -164,6 +81,17 @@ async def test_done_with_review_r1_then_r2_no_result_then_result(rig):
     facts = reviewer["facts"]
     has_result = any(f["label"] == "Result" for f in facts)
     assert not has_result, f"Expected no Result, got facts: {facts}"
+    # Done with review r2 - about="r2" IS the newest asked, so Result should show
+    rig.app.state.activity_feed.record("answer", rig.cid, "reviewer", detail="block", about="r2", by="")
+    data2 = await rig.news(device, data)
+    nodes2 = data2["nodes"]
+    reviewer2 = _reviewer_node(nodes2)
+    assert reviewer2 is not None
+    facts2 = reviewer2["facts"]
+    has_result2 = any(f["label"] == "Result" for f in facts2)
+    assert has_result2, f"Expected Result, got facts: {facts2}"
+    result_fact = next(f for f in facts2 if f["label"] == "Result")
+    assert result_fact["value"] == "Changes needed", f"Expected 'Changes needed', got {result_fact['value']}"
 
 
 @pytest.mark.asyncio
