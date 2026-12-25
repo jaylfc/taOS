@@ -6,6 +6,8 @@ import { hash } from "../../core/num.mjs";
 import { lists, glow, disc, ring, line } from "./paint.mjs";
 import { held, path, places, drawLines, drawPoints, drawSparks, tie } from "./web.mjs";
 import { scatterPlaces, roamRoom } from "./scatter.mjs";
+import { cardViews, cardText, known, level } from "./cards.mjs";
+import { names, clockText, hourRing } from "./hud.mjs";
 
 var STILL_SECONDS = 30;
 var FADE_SECONDS = 3;
@@ -36,6 +38,46 @@ function roam(time, o, way) {
   var r = roamRoom(o.width, o.height);
   var turn = time * Math.PI * 2;
   return { x: way.x + r.x * Math.sin(turn / 170), y: way.y + r.y * Math.sin(turn / 230) };
+}
+
+// The cards, and from the front one a curved line to its ball, which a ring marks.
+function cards(out, feed, time, o, nodes, bodies) {
+  var u = Math.min(o.width, o.height) / 720;
+  var views = cardViews(feed, time, o);
+  var i;
+  var j;
+  // Oldest first: the front card is painted last, on top.
+  for (i = views.length - 1; i >= 0; i--) {
+    var v = views[i];
+    var node = nodes["$" + v.node];
+    var ball = null;
+    for (j = 0; j < bodies.length; j++) if (bodies[j].label === String(v.node)) ball = bodies[j];
+    var colour = ball ? ball.colour : "#A9ADB8";
+    var words = cardText(v.card, node, o.readable);
+    out.text.push({
+      t: "card", x: v.x, y: v.y, w: v.w, h: v.h, unit: u, alpha: v.alpha, small: v.small, colour: colour,
+      title: words.title, text: words.text, meta: words.meta
+    });
+    if (v.place > 0.5 || !ball) continue;
+    var x0 = v.x + v.w;
+    var y0 = v.y + v.h * 0.5;
+    var x1 = ball.place[0] - ball.size - 6 * u;
+    var y1 = ball.place[1];
+    var bend = Math.max(60 * u, Math.abs(x1 - x0) * 0.5);
+    var px = x0;
+    var py = y0;
+    var k;
+    for (k = 1; k <= 24; k++) {
+      var t = k / 24;
+      var s = 1 - t;
+      var x = s * s * s * x0 + 3 * s * s * t * (x0 + bend) + 3 * s * t * t * (x1 - bend) + t * t * t * x1;
+      var y = s * s * s * y0 + 3 * s * s * t * y0 + 3 * s * t * t * y1 + t * t * t * y1;
+      line(out, px, py, x, y, 2 * u, 2 * u, 0.55 * v.alpha, 0.55 * v.alpha, colour);
+      px = x;
+      py = y;
+    }
+    ring(out, ball.place[0], ball.place[1], ball.size + 6 * u, 2.4 * u, colour, 0.85 * v.alpha);
+  }
 }
 
 function body(out, piece, o, web, tied) {
@@ -128,7 +170,11 @@ function frame(feed, time, options) {
     height: options.height,
     seed: options.seed || 0,
     glow: typeof options.glow === "number" ? options.glow : 1,
-    still: options.still === true
+    still: options.still === true,
+    readable: level(options.readable),
+    // Clock, counts and ring: 0 is not drawn at all.
+    shown: typeof options.shown === "number" ? Math.max(0, Math.min(1, options.shown)) : 0,
+    clock: options.clock || null
   };
   var still = o.still ? stillness(time, o) : null;
   var at = still ? still.time : time;
@@ -140,6 +186,9 @@ function frame(feed, time, options) {
   var way;
   var i;
   var p;
+  var bodies = [];
+  var nodes = known(feed);
+  out.text = [];
   drawLines(out, web);
   drawPoints(out, web, at);
   if (!o.still) drawSparks(out, web, at, o);
@@ -159,12 +208,22 @@ function frame(feed, time, options) {
         comets.push(p);
       } else {
         body(out, p, o, web, list.length <= TIED_PIECES);
+        if (p.shape === "ball" || p.shape === "hollow" || p.shape === "hub") bodies.push(p);
       }
     }
     for (i = 0; i < comets.length; i++) streak(out, comets[i], trails[comets[i].label] || [], o);
   }
+  if (o.readable !== "none" && feed) {
+    Array.prototype.push.apply(out.text, names(bodies, nodes, o));
+    cards(out, feed, at, o, nodes, bodies);
+  }
+  if (o.shown > 0) {
+    hourRing(out, feed, at, o);
+    Array.prototype.push.apply(out.text, clockText(feed, nodes, at, o));
+  }
   if (still) shift(out, still);
   return {
+    text: out.text,
     glow: new Float32Array(out.glow).buffer,
     shape: new Float32Array(out.shape).buffer,
     line: new Float32Array(out.line).buffer,
@@ -185,6 +244,9 @@ function shift(out, still) {
   for (i = 0, a = out.line; i < a.length; i += 11) {
     a[i] += still.dx; a[i + 1] += still.dy; a[i + 2] += still.dx; a[i + 3] += still.dy;
     a[i + 6] *= still.fade; a[i + 7] *= still.fade;
+  }
+  for (i = 0, a = out.text; i < a.length; i++) {
+    a[i].x += still.dx; a[i].y += still.dy; a[i].alpha *= still.fade;
   }
 }
 
