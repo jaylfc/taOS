@@ -11,7 +11,7 @@ The rule (card tsk-ar5prv):
 
 - Every registered device that is not revoked and not blocked may receive the
   row -- ``device_store.list_deliverable()`` is the one source of that list.
-- ``delivery_check`` is an optional async callable ``(user_id) -> bool``.  It is
+- ``delivery_check`` is an async callable ``(user_id) -> bool``.  It is
   consulted ONCE per person, so a person with two phones is asked once and both
   get the row together; each person keeps their own mute / style / Do Not
   Disturb settings.
@@ -33,23 +33,19 @@ logger = logging.getLogger(__name__)
 
 async def broadcast_devices(
     device_store,
-    delivery_check: Callable[[str], Awaitable[bool]] | None,
+    delivery_check: Callable[[str], Awaitable[bool]],
 ) -> list[dict]:
     """The devices a user-less row may reach, in store order.
 
-    Returns every deliverable device when ``delivery_check`` is None (the
-    caller decides whether that means "send" or "not send"), and only the
-    devices whose person answered True when a check is given.  A check that
-    raises counts as False for that person; the rest are unaffected.
+    Only the devices whose person answered True.  A check that raises counts
+    as False for that person; the rest are unaffected.
     """
-    devices = await device_store.list_deliverable()
-    if delivery_check is None or not devices:
-        return devices
-
     allowed: dict[str, bool] = {}
     kept: list[dict] = []
-    for device in devices:
-        user_id = device.get("user_id") or ""
+    for device in await device_store.list_deliverable():
+        user_id = device.get("user_id")
+        if not user_id:
+            continue
         if user_id not in allowed:
             try:
                 allowed[user_id] = bool(await delivery_check(user_id))

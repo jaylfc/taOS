@@ -156,6 +156,20 @@ class TestBroadcastDevicePush:
         assert result["sent"] == 1
         assert sorted(checked) == ["alice"]
 
+    async def test_a_device_without_a_person_gets_nothing(self, device_store):
+        # Default settings would say yes for a person who does not exist.
+        await device_store.register(user_id="", platform="ios", push_token="nobody")
+        await device_store.register(user_id="alice", platform="ios", push_token="alice-phone")
+        checked = []
+
+        async def allow_all(user_id):
+            checked.append(user_id)
+            return True
+
+        _, tokens = await _broadcast_send(device_store, allow_all)
+        assert tokens == ["alice-phone"]
+        assert checked == ["alice"]
+
     async def test_personal_row_is_unchanged_and_ignores_the_check(self, device_store):
         await device_store.register(user_id="alice", platform="ios", push_token="alice-phone")
         await device_store.register(user_id="bob", platform="android", push_token="bob-phone")
