@@ -135,6 +135,21 @@ QString PowerSettings::lockNote() const
     return from + u' ' + tr("The computer always asks before it wakes from sleep, unless this is Never.");
 }
 
+QString PowerSettings::saverNote() const
+{
+    if (saverStart() == 0)
+        return {};
+    if (saverLock() != SaverLock::Counted)
+        return {};
+    if (requirePassword() < 0)
+        return tr("Your password is not asked for.");
+    int trigger = saverStart();
+    if (displayOff() > 0 && displayOff() < trigger)
+        trigger = displayOff();
+    const int n = trigger + requirePassword();
+    return tr("Your password is needed after %1 minutes without use.").arg(n);
+}
+
 bool PowerSettings::set(const QString &key, const QVariant &value)
 {
     if (key == u"display_off" || key == u"sleep_ac" || key == u"sleep_battery" || key == u"require_password"

@@ -118,6 +118,56 @@ private slots:
         QCOMPARE(p.requirePassword(), password);
         QCOMPARE(p.displayOff(), off);
     }
+    void saverNoteTellsTheRealLockTime() {
+        QTemporaryDir d;
+        const QByteArray before = qgetenv("XDG_RUNTIME_DIR");
+        qputenv("XDG_RUNTIME_DIR", QFile::encodeName(d.path()));
+        QCOMPARE(::prctl(PR_SET_NAME, "a) (b 1 2"), 0);
+        const auto restore = qScopeGuard([&] { qputenv("XDG_RUNTIME_DIR", before); ::prctl(PR_SET_NAME, "tst_power"); });
+        QFile stat(QStringLiteral("/proc/self/stat"));
+        QVERIFY(stat.open(QIODevice::ReadOnly));
+        const QByteArray line = stat.readAll();
+        const QByteArray start = line.mid(line.lastIndexOf(')') + 2).split(' ').value(19);
+        const auto writeState = [&](const QByteArray &tmpl) {
+            if (tmpl.isEmpty()) { QFile::remove(d.path() + "/taos-power/state.json"); return; }
+            writeText(d.path() + "/taos-power/state.json",
+                      QByteArray(tmpl).replace("%1", QByteArray::number(QCoreApplication::applicationPid())).replace("%2", start));
+        };
+        const QByteArray good = "{\"pid\":%1,\"start\":%2,\"rules\":2,\"engine\":\"running\"}";
+        writeState(good);
+
+        // saver 10 + password 5 + display never gives 15
+        writeText(d.path() + "/power.json", "{\"saver_start\":10,\"require_password\":5,\"display_off\":0}");
+        {
+            PowerSettings p(d.path() + "/power.json", false, d.path() + "/none");
+            QCOMPARE(p.property("saverNote").toString(), QStringLiteral("Your password is needed after 15 minutes without use."));
+        }
+        // saver 10 + password 5 + display 3 gives 8
+        writeText(d.path() + "/power.json", "{\"saver_start\":10,\"require_password\":5,\"display_off\":3}");
+        {
+            PowerSettings p(d.path() + "/power.json", false, d.path() + "/none");
+            QCOMPARE(p.property("saverNote").toString(), QStringLiteral("Your password is needed after 8 minutes without use."));
+        }
+        // password at once with saver 10 gives 10
+        writeText(d.path() + "/power.json", "{\"saver_start\":10,\"require_password\":0,\"display_off\":0}");
+        {
+            PowerSettings p(d.path() + "/power.json", false, d.path() + "/none");
+            QCOMPARE(p.property("saverNote").toString(), QStringLiteral("Your password is needed after 10 minutes without use."));
+        }
+        // password never gives the other sentence
+        writeText(d.path() + "/power.json", "{\"saver_start\":10,\"require_password\":-1,\"display_off\":0}");
+        {
+            PowerSettings p(d.path() + "/power.json", false, d.path() + "/none");
+            QCOMPARE(p.property("saverNote").toString(), QStringLiteral("Your password is not asked for."));
+        }
+        // service that does not count gives an empty note
+        writeState(QByteArray(good).replace("running", "waiting for the compositor"));
+        writeText(d.path() + "/power.json", "{\"saver_start\":10,\"require_password\":5,\"display_off\":0}");
+        {
+            PowerSettings p(d.path() + "/power.json", false, d.path() + "/none");
+            QVERIFY(p.property("saverNote").toString().isEmpty());
+        }
+    }
     void turningTheScreensaverOnWritesOnlyThatKey() {
         QTemporaryDir d;
         const QString file = d.path() + "/power.json";
