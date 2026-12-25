@@ -10,13 +10,13 @@ target_include_directories(taos_cluster_engine PUBLIC ${CMAKE_CURRENT_SOURCE_DIR
 target_link_libraries(taos_cluster_engine PUBLIC taosqt Qt6::Core Qt6::Gui Qt6::Qml)
 set_target_properties(taos_cluster_engine PROPERTIES POSITION_INDEPENDENT_CODE ON)
 
-set(TAOS_CLUSTER_QML Main.qml DeviceList.qml DeviceDetail.qml qmldir)
+set(TAOS_CLUSTER_QML Main.qml DeviceList.qml DeviceDetail.qml MachineList.qml MachineDetail.qml qmldir)
 taos_add_native_app(
   APP_ID my.taos.cluster
   DISPLAY_NAME "Cluster"
   COMMENT "Paired devices, and what each one may do"
   QML_MAIN Main.qml
-  QML_FILES DeviceList.qml DeviceDetail.qml qmldir
+  QML_FILES DeviceList.qml DeviceDetail.qml MachineList.qml MachineDetail.qml qmldir
   LIBS Qt6::Quick Qt6::QuickControls2 taos_cluster_engine)
 taos_apps_use_common(taos-cluster)
 set(TAOS_CLUSTER_QML ${TAOS_CLUSTER_QML} PARENT_SCOPE)

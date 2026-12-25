@@ -31,5 +31,8 @@ for theme in $THEMES; do for variant in dark light; do
   shot "devices-3840-$p" 3840x1200
   shot "devices-390-$p" 390x844
   shot "device-390-$p" 390x844 --device phone-1
+  shot "machines-1280-$p" 1280x800 --page machines
+  shot "machines-3840-$p" 3840x1200 --page machines
+  shot "machines-390-$p" 390x844 --page machines
 done; done
 ls -la "$OUT" | awk '{print $5, $9}'

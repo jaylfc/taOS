@@ -202,7 +202,9 @@ The native Cluster app (`apps/cluster`, `taos-cluster`) is the devices page. A s
 
 The switch shows the controller's answer. While a save is in flight it stays on the previous one and says it is saving. A failed save puts that answer back and says why. A reply for a device that is no longer open is dropped. After a save, and when the window becomes active, the list is read again.
 
-A narrow window (the shared compact width) shows the list or one device, with a way back. There is no sign-in form of this app's own: a signed-out session uses the shared sign-in card. An empty list, a controller that cannot be reached, and a controller without the rights route each have their own state. Removing a device, blocking one, machines and pairing are not in this app.
+A narrow window (the shared compact width) shows the list or one device, with a way back. There is no sign-in form of this app's own: a signed-out session uses the shared sign-in card. An empty list, a controller that cannot be reached, and a controller without the rights route each have their own state. Removing a device, blocking one and pairing are not in this app.
+
+The Machines page, reached with the same segmented control, lists each cluster machine - on or away, with its role - and shows its hardware: processor, memory, storage and graphics cards, but only where the controller actually sent a figure.
 
 Covered by `apps_tst_cluster_logic`, `apps_tst_cluster_ui` and `apps_tst_cluster_touch`.
 
