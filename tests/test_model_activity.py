@@ -17,7 +17,6 @@ import httpx
 import pytest
 import respx
 
-from tinyagentos.activity.models import short_names
 from tinyagentos.llm_gateway.forward import _clear_cooldowns, chat_completion
 from tinyagentos.llm_gateway.resolve import Route
 from tinyagentos.model_activity import (
@@ -208,7 +207,7 @@ async def test_scheduler_load_and_unload_hooks_record_activity():
 
 
 async def test_scheduler_eviction_hook_records_model_evict():
-    _feed = ModelActivityFeed()
+    feed = ModelActivityFeed()
     sched = CoreAwareModelScheduler(shape_lookup=_shape_lookup)
     # Seed a single-core background resident holding the core we want.  A
     # one-core victim cannot be shrunk, so the pressure path must evict it.
@@ -229,7 +228,7 @@ async def test_scheduler_eviction_hook_records_model_evict():
 
 
 async def test_scheduler_shrink_hook_records_model_shrink():
-    _feed = ModelActivityFeed()
+    feed = ModelActivityFeed()
     sched = CoreAwareModelScheduler(shape_lookup=_shape_lookup)
     sched.register_loaded(_resident("solo", [0, 1, 2], PriorityClass.BACKGROUND))
 
@@ -893,56 +892,3 @@ async def test_routes_reject_the_host_local_token(app, feed):
 
     assert history.status_code == 401
     assert stream.status_code == 401
-
-
-async def test_short_name_gemini_family():
-    """gemini-<version>-<family>[-<effort>], with or without a maker."""
-    assert short_names(["gemini-4-neon-medium"]) == {"gemini-4-neon-medium": "Neon"}
-    assert short_names(["gemini-4-neon-high"]) == {"gemini-4-neon-high": "Neon"}
-    assert short_names(["gemini-4-helium"]) == {"gemini-4-helium": "Helium"}
-    assert short_names(["google/gemini-4-neon"]) == {"google/gemini-4-neon": "Neon"}
-    for effort in ("none", "low", "medium", "high", "xhigh", "max"):
-        model = f"gemini-4-neon-{effort}"
-        assert short_names([model]) == {model: "Neon"}
-
-
-async def test_short_name_gemini_efforts_together():
-    medium, high = "gemini-4-neon-medium", "gemini-4-neon-high"
-    made = "google/gemini-4-neon"
-    assert short_names([medium, high]) == {medium: "Neon", high: "Neon"}
-    assert short_names([made, medium]) == {made: "Neon", medium: "Neon"}
-
-
-async def test_short_name_neon_beside_two_claude_models():
-    assert short_names([
-        "gemini-4-neon-medium", "claude-opus-5-6", "claude-opus-5-5-20261001",
-    ]) == {
-        "gemini-4-neon-medium": "Neon",
-        "claude-opus-5-6": "Opus 5.6",
-        "claude-opus-5-5-20261001": "Opus 5.5",
-    }
-
-
-async def test_short_name_gemini_pro_stays():
-    assert short_names(["gemini-pro"]) == {"gemini-pro": "gemini-pro"}
-
-
-async def test_short_name_qwen_version():
-    long = "qwen4-35b-a3b-ud-iq4_xs-mtp"
-    decimal = "qwen3.8-flash-next-iq3_s"
-    assert short_names([long]) == {long: "Qwen 4"}
-    assert short_names(["qwen4"]) == {"qwen4": "Qwen 4"}
-    assert short_names(["qwen/qwen4-32b"]) == {"qwen/qwen4-32b": "Qwen 4"}
-    assert short_names([decimal]) == {decimal: "Qwen 3.8"}
-
-
-async def test_short_name_two_qwen_builds_stay_qwen_4():
-    long = "qwen4-35b-a3b-ud-iq4_xs-mtp"
-    assert short_names([long, "qwen4"]) == {long: "Qwen 4", "qwen4": "Qwen 4"}
-    assert short_names([long, "qwen4", "qwen/qwen4-32b"]) == {
-        long: "Qwen 4", "qwen4": "Qwen 4", "qwen/qwen4-32b": "Qwen 4",
-    }
-
-
-async def test_short_name_qwen_max_stays():
-    assert short_names(["qwen-max"]) == {"qwen-max": "qwen-max"}

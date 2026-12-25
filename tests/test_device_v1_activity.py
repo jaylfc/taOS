@@ -264,7 +264,7 @@ async def test_the_gateway_shows_only_with_the_right(rig, monkeypatch):
     forward._record_request_finish(rig.app.state, route, rig.ann, 0.0, reason="timeout")  # no answer came
     data = await rig.news(allowed, start)
     assert ways(data) == [("agent:ann", None, "model:qwen3-4b"), ("model:qwen3-4b", None, "agent:ann")]
-    assert data["nodes"][-1]["name"] == "qwen3-4b" and data["nodes"][-1]["facts"] == [
+    assert data["nodes"][-1]["name"] == "Qwen 3" and data["nodes"][-1]["facts"] == [
         {"label": "", "value": "1 answer in the last hour"}, {"label": "from", "value": "local"}]
     data = await rig.news(device, start)
     assert data["pulses"] == [] and len(data["nodes"]) == 2

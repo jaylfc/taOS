@@ -6,7 +6,7 @@ import re
 PREFIX = "model:"
 _CLAUDE = re.compile(r"claude-(?P<old>\d+(?:-\d{1,2})?-)?(?P<family>[a-z]+)(?:-(?P<version>\d{1,2}(?:-\d{1,2})?))?(?:-\d{6,})?$")
 _GEMINI = re.compile(
-    r"gemini-(?P<version>[^-]+)-(?P<family>[a-z]+)"
+    r"gemini-(?P<version>\d[^-]*)-(?P<family>[a-z]+)"
     r"(?:-(?P<effort>none|low|medium|xhigh|high|max))?$"
 )
 _QWEN = re.compile(r"qwen(?P<version>\d+(?:\.\d+)?)(?:-(?P<build>.+))?$")
