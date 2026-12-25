@@ -13,7 +13,6 @@ from collections import deque
 from collections.abc import Iterable
 from typing import NamedTuple
 
-
 logger = logging.getLogger(__name__)
 
 MESSAGE = "message"  # agent to agent over the A2A bus

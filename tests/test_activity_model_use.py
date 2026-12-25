@@ -18,7 +18,7 @@ from httpx import ASGITransport, AsyncClient
 from tinyagentos.activity.answers import record_answers
 from tinyagentos.activity.feed import ANSWER, EXCHANGE, ActivityFeed, note
 from tinyagentos.activity.models import PREFIX
-from tinyagentos.activity.model_switches import note_use, set_off
+from tinyagentos.activity.model_switches import note_use, set_off, uses
 from tinyagentos.agent_registry_store import mint_registry_token
 from tinyagentos.coding_live.wire import Row, parse
 LIST = "/api/activity/models"
@@ -87,6 +87,15 @@ async def _collector(store, user_id, machine, link=None):
     if link is not None:
         await store.set_agent_link(user_id, link, container_id="", machine=machine, by_owner=True)
     return made
+
+
+def _clock(monkeypatch):
+    """The clock of model_switches, for the test to move on."""
+    from tinyagentos.activity import model_switches
+
+    clock = SimpleNamespace(now=time.time())
+    monkeypatch.setattr(model_switches, "time", SimpleNamespace(time=lambda: clock.now))
+    return clock
 
 
 @pytest.mark.asyncio
@@ -224,7 +233,7 @@ async def test_principal_unknown_everywhere_is_nothing(app, client):
 
 
 @pytest.mark.asyncio
-async def test_one_write_per_minute_per_pair(app, client):
+async def test_one_write_per_minute_per_pair(app, client, monkeypatch):
     store = app.state.agent_registry
     if store._db is None:
         await store.init()
@@ -240,16 +249,17 @@ async def test_one_write_per_minute_per_pair(app, client):
         writes.append((owner, model, cid))
         return await orig(state, store, owner, cid, model, now)
 
-    model_switches._use = counting
-    base = time.time()
+    monkeypatch.setattr(model_switches, "_use", counting)
+    clock = _clock(monkeypatch)
     from tinyagentos.activity.model_switches import note as note_use
-    base = time.time()
-    note_use(app.state, ANSWER, "Ann", "model:m1", "claude", at=base)
+    note_use(app.state, ANSWER, "Ann", "model:m1", "claude")
     await _tasks(app.state)
-    note_use(app.state, ANSWER, "Ann", "model:m1", "claude", at=base + 30)
+    clock.now += 30
+    note_use(app.state, ANSWER, "Ann", "model:m1", "claude")
     await _tasks(app.state)
     assert len(writes) == 1
-    note_use(app.state, ANSWER, "Ann", "model:m1", "claude", at=base + 61)
+    clock.now += 31
+    note_use(app.state, ANSWER, "Ann", "model:m1", "claude")
     await _tasks(app.state)
     assert len(writes) == 2
 
@@ -364,3 +374,67 @@ async def test_two_versions_of_a_model_have_different_names(app, client):
     r = await client.put(f"{LIST}/claude-opus-4-5", json={"shown": True})
     assert r.status_code == 200
     assert r.json()["name"] == models["claude-opus-4-5"]["name"]
+
+@pytest.mark.asyncio
+async def test_the_minute_goes_by_our_clock_and_a_late_answer_turns_nothing_back(app, monkeypatch):
+    """Answers of another machine carry their own times: they neither open the
+    minute early nor make the last use older than it is."""
+    store = app.state.agent_registry
+    if store._db is None:
+        await store.init()
+    _feed(app)
+    clock = _clock(monkeypatch)
+    start = clock.now
+
+    async def last(at):
+        await note_use(app.state, "u1", "ann", "m1", at)
+        await _tasks(app.state)
+        return (await uses(store, "u1", "m1"))[0][2]
+
+    assert await last(start - 300) == start - 300
+    assert await last(start) == start - 300  # five minutes later by its own time, the same moment by ours
+    clock.now += 61
+    assert await last(start) == start
+    clock.now += 61
+    assert await last(start - 200) == start
+
+
+def test_the_memory_of_the_last_minute_forgets(monkeypatch):
+    from tinyagentos.activity import model_switches
+
+    clock = _clock(monkeypatch)
+    state = SimpleNamespace()
+    for n in range(model_switches._CAP + 1):
+        assert model_switches._decided(state, ("ann", f"m{n}"))
+    clock.now += 61
+    assert model_switches._decided(state, ("ann", "new"))
+    assert list(state.model_use_writes) == [("ann", "new")]
+
+
+@pytest.mark.asyncio
+async def test_the_links_are_read_once_for_a_whole_message(app, monkeypatch):
+    """Also when no session has an agent: an empty answer is an answer."""
+    from tinyagentos.activity import answers
+
+    store = app.state.agent_registry
+    if store._db is None:
+        await store.init()
+    me = _me(app)
+    _feed(app)
+    collector = await _collector(await _coding(app), me, "box")
+    at = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+    message = parse(json.dumps({"full": True, "gone": [], "sessions": [
+        {"instance": "i", "run": "r", "id": f"s{n}", "tool": "claude", "project": "p", "state": "working",
+         "answers": [{"model": "m1", "at": at}]} for n in range(3)]}).encode())
+    await (await _coding(app)).apply(collector["collector_id"], message)
+    reads = []
+
+    async def none_linked(state, user_id):
+        reads.append(user_id)
+        return []
+
+    monkeypatch.setattr(answers, "sessions_with_agents", none_linked)
+    await record_answers(app.state, {"collector_id": collector["collector_id"], "user_id": me}, message)
+    await _tasks(app.state)
+    assert reads == [me]
+    assert [u[:2] for u in await uses(store, me)] == [("m1", "")]

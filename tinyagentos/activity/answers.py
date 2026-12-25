@@ -35,36 +35,32 @@ async def _record(state, who: dict, message) -> None:
         seen = state.activity_answers = OrderedDict()
     ids = await state.coding_live_store.session_ids(who["collector_id"])
     now = time.time()
-    # The link is read once per call and only when there is something new.
-    linked: dict[str, list[str]] = {}
+    used: dict[tuple[str, str], float] = {}  # (session, model): its newest answer
     for row in rows:
         session = ids.get(row.key)
         if session is None:
             continue
+        # What the last window did not hold is new, whatever its time says: a
+        # helper reports late, and a machine's clock can be behind.
         window = Counter(row.answers)
         before = seen.get(session)
         fresh = window - before if before is not None else Counter(
             {one: n for one, n in window.items() if one[1] > now - _NEWS})
-        if fresh:
-            if not linked:
-                linked = {r["id"]: list(r["agents"]) for r in
-                          await sessions_with_agents(state, who["user_id"])}
-            for (model, at), times in sorted(fresh.items(), key=lambda a: a[0][1]):
-                agents = linked.get(session) or []
-                for _ in range(times):
-                    # The clock of another machine: never later than now, never long ago.
-                    feed.record(EXCHANGE, f"session:{session}", PREFIX + model,
-                                at=min(max(at, now - 10), now), owner=who["user_id"])
-                # Every agent this session belongs to is told the model; a session
-                # with none of them still notes it, with no canonical id, so its
-                # orb can be switched off too.
-                for agent in agents or [""]:
-                    # Never a clock from another machine: a stale or future
-                    # answer must not defeat the one-write-per-minute cap or
-                    # park the use outside the 30-day window.
-                    at = min(max(at, now - _NEWS), now)
-                    await note_use(state, who["user_id"], agent, model, at)
+        for (model, at), times in sorted(fresh.items(), key=lambda a: a[0][1]):
+            for _ in range(times):
+                # The clock of another machine: never later than now, never long ago.
+                feed.record(EXCHANGE, f"session:{session}", PREFIX + model,
+                            at=min(max(at, now - 10), now), owner=who["user_id"])
+            used[session, model] = min(max(at, now - _NEWS), now)
         seen[session] = window
         seen.move_to_end(session)
     while len(seen) > _MOST:
         seen.popitem(last=False)
+    if not used:
+        return
+    linked = {s["id"]: s["agents"] for s in await sessions_with_agents(state, who["user_id"])}
+    for (session, model), at in used.items():
+        # Under every agent of the session; one without any is still noted, so
+        # that its model can be switched off too.
+        for agent in linked.get(session) or [""]:
+            await note_use(state, who["user_id"], agent, model, at)

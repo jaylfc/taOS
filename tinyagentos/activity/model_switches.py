@@ -90,11 +90,11 @@ async def _agent(store, principal: str) -> tuple[str, str] | None:
 
 async def _resolve(state: object, store, principal: str) -> tuple[str, str] | None:
     """(owner, canonical_id) for *principal*, looking it up by name first."""
+    if not _principal(principal):
+        return None
     owner = _owner(state, principal)
     if owner is not None:
         return owner
-    if not _principal(principal):
-        return None
     return await _agent(store, principal)
 
 
@@ -109,12 +109,16 @@ def _cooldown(state: object) -> dict:
     now = time.time()
     if len(cache) > _CAP:
         for old in [k for k, t in cache.items() if now - t > MINUTE]:
-            cache.pop(key, None)
+            cache.pop(old, None)
     return cache
 
 
-def _decided(state: object, k: tuple, now: float) -> bool:
-    """True when this key may write: nothing recent for it. Records the time."""
+def _decided(state: object, k: tuple) -> bool:
+    """True when this key may write: nothing recent for it. Records the time.
+
+    By this controller's clock, never by the time of the use: that one can come
+    from another machine and may lie in the past."""
+    now = time.time()
     cache = _cooldown(state)
     if k in cache and now - cache[k] < MINUTE:
         return False
@@ -153,7 +157,7 @@ def note(state: object, kind: str, principal: object, service: str,
     model = service[len(PREFIX):]
     now = at if at is not None else time.time()
     k = (principal, model)
-    if not _decided(state, k, now):
+    if not _decided(state, k):
         return  # this principal and model had a note in the last minute
     coro = _write(state, store, principal, model, now)
     try:
@@ -200,14 +204,14 @@ async def _write(state: object, store, principal: str, model: str, now: float) -
 
 async def _use(state: object, store, owner: str, cid: str, model: str, now: float) -> None:
     """One write per minute per (owner, model, agent), decided before the read."""
-    if not _decided(state, (owner, model, cid), now):
+    if not _decided(state, (owner, model, cid)):
         return
     try:
         async with store._write_lock:
             await store._db.execute(
                 "INSERT INTO activity_model_use (user_id, model, canonical_id, last_at) "
                 "VALUES (?, ?, ?, ?) "
-                "ON CONFLICT(user_id, model, canonical_id) DO UPDATE SET last_at = excluded.last_at",
+                "ON CONFLICT(user_id, model, canonical_id) DO UPDATE SET last_at = MAX(last_at, excluded.last_at)",
                 (owner, model, cid, now))
             await store._db.commit()
     except Exception as exc:  # noqa: BLE001 - the use log never disturbs the request

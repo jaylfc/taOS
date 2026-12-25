@@ -104,14 +104,13 @@ async def report_review(body: ReviewStepIn, request: Request):
             raise HTTPException(status_code=422, detail="result is not accepted for this step")
 
     feed = request.app.state.activity_feed
+    service = PREFIX + (body.model or "").removeprefix(PREFIX)
     if body.step == "asked":
         feed.record(REQUEST, canonical_id, REVIEWER, about=body.review or "")
     elif body.step == "model_asked":
-        service = PREFIX + (body.model[len(PREFIX):] if body.model and body.model.startswith(PREFIX) else body.model)
         feed.record(REQUEST, canonical_id, service, by=REVIEWER, about=body.review or "")
         note(request.app.state, body.step, canonical_id, service)
     elif body.step == "model_answered":
-        service = PREFIX + (body.model[len(PREFIX):] if body.model and body.model.startswith(PREFIX) else body.model)
         feed.record(ANSWER, canonical_id, service, by=REVIEWER, about=body.review or "")
         note(request.app.state, body.step, canonical_id, service)
     else:
