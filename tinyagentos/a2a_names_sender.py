@@ -147,8 +147,10 @@ class NameListSender:
         """One loop pass: send when the list changed, else do nothing.
 
         Returns the outcome dict, or None for an idle pass (the agents hash
-        equals the last accepted or last refused one). Never raises. One lock
-        around build + send + save, so two passes cannot cross.
+        equals the last accepted or last refused one). What taOSmd answers
+        never raises; a fault of the registry or the key does, and the loop
+        handles it. One lock around build + send + save, so two passes cannot
+        cross.
         """
         async with self._lock:
             rows = await self._registry.list_all()
@@ -163,7 +165,7 @@ class NameListSender:
 
     def _retry_in(self, status: str) -> Optional[float]:
         """When the loop should try again after *status*, or None for a 5 s tick."""
-        if status in ("unreachable", "server_error", "conflict"):
+        if status in ("unreachable", "server_error", "conflict", "local_error"):
             streak = self._fail_streak
             if streak <= len(_RETRY_BACKOFF_S):
                 return float(_RETRY_BACKOFF_S[streak - 1])
@@ -226,6 +228,11 @@ class NameListSender:
 
         logger.warning("a2a-names: taOSmd answered %s; will retry", status)
         return self._finish({"status": "server_error", "status_code": int(status)})
+
+    def pass_failed(self, exc: Exception) -> dict:
+        """The outcome of a pass that raised before taOSmd was asked or after it answered."""
+        logger.warning("a2a-names: the list could not be built or recorded (%s); will retry", type(exc).__name__)
+        return self._finish({"status": "local_error", "reason": type(exc).__name__})
 
     def _finish(self, outcome: dict) -> dict:
         """Record the outcome, keep the fail streak, add the retry hint."""
@@ -305,13 +312,18 @@ async def registry_loop(sender: NameListSender, *, sleep=None, interval: float =
     agents and sends when the hash differs from the last accepted one; the
     first pass is the send at start. A pass that could not be delivered asks
     for its own retry time (the 1, 2, 5, 15, 60... s ladder, or an hour after
-    a 404); an idle pass writes nothing and waits the interval. *max_passes*
+    a 404); an idle pass writes nothing and waits the interval. A pass that
+    fails here (a locked database, an unreadable key) is tried again on the
+    same ladder: the loop outlives it. *max_passes*
     bounds the run for tests; *sleep* is injectable for the same reason.
     """
     sleep = sleep or asyncio.sleep
     passes = 0
     while True:
-        outcome = await sender.pass_once()
+        try:
+            outcome = await sender.pass_once()
+        except Exception as exc:  # noqa: BLE001 - one bad pass must not end the loop
+            outcome = sender.pass_failed(exc)
         passes += 1
         if max_passes is not None and passes >= max_passes:
             return

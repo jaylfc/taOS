@@ -872,7 +872,8 @@ one. A display name two active agents share, or one that equals any other
 agent's handle or permanent id, is given to NOBODY, not to the first one. A
 name taOSmd would refuse (over its length limit, not printable, empty after the
 `@`, spaces around it, or reading as a human id after NFKC + casefold) is left
-out by the same rules and warned once per agent and name; an agent whose
+out by the same rules and warned once per agent and name. The handle of a
+suspended agent counts too, because that agent can come back. An agent whose
 permanent id itself is bad is left out whole. One bad name never blocks the
 list. A name that equals the permanent id of ANY other agent (active,
 suspended, revoked or rejected) is left out too, so old mail of a removed agent
@@ -904,8 +905,9 @@ again after 1, 2, 5, 15 s, then every 60 s until it is through. An older
 taOSmd without the route (404) is quiet and asked again once an hour. The last
 outcome (accepted with time and revision, refused with reason, no route, not
 reachable) is shown in the `/api/health` detailed report under the `a2a_names`
-subsystem. No key, token or full list ever reaches a log line. This is a
-stand-in path for the controller's own registry; it is never the live bus.
+subsystem. No key, token or full list ever reaches a log line. A pass that fails
+in the controller itself (a locked database, an unreadable key) is shown as
+`local_error` and tried again on the same steps; it never ends the loop.
 
 ## The OS-native agent's identity
 Every install mints an identity for the built-in taOS agent at first boot. No admin step, no prompt: if the install has an owner, the agent has an identity.

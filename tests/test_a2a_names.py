@@ -208,6 +208,17 @@ async def test_a_display_name_equal_to_any_handle_is_given_to_nobody(store, keyp
 
 
 @pytest.mark.asyncio
+async def test_a_display_name_does_not_take_the_handle_of_a_suspended_agent(store):
+    await _register(store, "resting", status="suspended")
+    other = await _register(store, "other-agent", display_name="Resting")
+    await _register(store, "gone", status="revoked")
+    free = await _register(store, "third-agent", display_name="Gone")
+    names = {e["agent_id"]: e["names"] for e in _entries(await store.list_all())}
+    assert names[other["canonical_id"]] == [other["canonical_id"], "other-agent"]
+    assert "Gone" in names[free["canonical_id"]]  # a removed agent's handle is free again
+
+
+@pytest.mark.asyncio
 async def test_bad_names_are_left_out_by_taosmd_rules(store, keypair, caplog):
     """A name taOSmd would 400 for is left out here, by the same rules, warned
     once: over the length limit, not printable, empty after the @, spaces

@@ -220,7 +220,8 @@ def filter_colliding_names(
     A name is left out, and warned once per (agent, name) pair, when taOSmd
     would refuse it, when it equals the permanent id of any other agent
     (active, suspended, revoked or rejected), when it is already given to
-    another active agent, or when it is a display name two active agents share
+    another active agent, when it is a display name equal to the handle of a
+    suspended agent, or when it is a display name two active agents share
     (given to nobody: first-come is a guess that can misroute mail). *warned*,
     when given, is a set the caller keeps across builds so the warning fires
     once per pair, not on every build.
@@ -278,6 +279,12 @@ def filter_colliding_names(
         entry = {"agent_id": cid, "names": names}
         entries.append(entry)
         by_cid[cid] = {"entry": entry, "seen": seen}
+
+    # A suspended agent can come back: its handle is not free as a display name.
+    for row in registry_rows:
+        handle = (row.get("handle") or "").strip()
+        if row.get("status") == "suspended" and handle:
+            claimed.setdefault(_normalise_name(handle), row.get("canonical_id") or "")
 
     # How many active agents carry each normalised display name. A name two of
     # them share is given to nobody, not to the first one.
