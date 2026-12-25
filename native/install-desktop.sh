@@ -99,6 +99,9 @@ pieces="taos-bar taos-dock taos-window taos-display taos-theme taos-launcher tao
 # desktop (the KWin profile starts both), the toasts (taos-toasts, the popups of taos-notifyd), and the overview and
 # frame (sway-only pieces that no KWin session starts; they go with the sway code).
 optional_pieces="taos-overview taos-frame taos-bluetooth taos-plugins taos-desktop-icons taos-overview-desktop taos-toasts taos-sound"
+# Programs of the shell build that go into the KWin component (/opt/taos/kwin/bin), where a grant names them: KWin matches
+# the running program's real path. Installed when the shell build has them.
+kwin_pieces="taos-saver-host"
 
 stage=$(mktemp -d "${TMPDIR:-/tmp}/taos-install-stage.XXXXXX")
 trap 'rm -rf "$stage"' EXIT
@@ -121,6 +124,13 @@ for p in $optional_pieces; do
     [ -n "$f" ] || { echo "install-desktop: $p not built; skipped"; continue; }
     cp "$f" "$stage/bin/$p"
     pieces="$pieces $p"
+done
+mkdir -p "$stage/kwinbin"
+for p in $kwin_pieces; do
+    f=$(find_exe "$shell_build" "$p")
+    [ -n "$f" ] || { echo "install-desktop: $p not built; skipped"; continue; }
+    cp "$f" "$stage/kwinbin/$p"
+    chmod 0755 "$stage/kwinbin/$p"
 done
 # The popups go with the notification server: started with it, never without it.
 case " $pieces " in *" taos-toasts "*) [ "$with_notifyd" -ne 1 ] || components="$components taos-toasts" ;; esac
@@ -162,7 +172,7 @@ greeter_smoke() { # <greeter binary> <qt dir> <log>: run the demo offscreen with
 rt=$stage/runtime
 mkdir -p "$rt/qt/lib" "$rt/qt/plugins" "$rt/qt/qml" "$rt/apps-lib"
 : >"$rt/elves"
-for f in "$stage"/bin/*; do is_elf "$f" && echo "$f" >>"$rt/elves"; done
+for f in "$stage"/bin/* "$stage"/kwinbin/*; do is_elf "$f" && echo "$f" >>"$rt/elves"; done
 for a in $app_names; do
     for d in $apps_builds; do
         f=$(find_exe "$d" "$a"); [ -n "$f" ] && { echo "$f" >>"$rt/elves"; break; }
@@ -244,6 +254,7 @@ if [ -n "$qt_prefix" ]; then
         setrp "$f" "\$ORIGIN/$up/lib" require
     done
     for f in "$stage"/bin/*; do setrp "$f" "$shell_runpath"; done
+    for f in "$stage"/kwinbin/*; do [ ! -f "$f" ] || setrp "$f" "$shell_runpath"; done
     for f in "$stage"/appsbin/*; do setrp "$f" "$apps_runpath"; done
     # one directory per line, like --apps-lib: joined with a space the path began with one and nothing was copied
     apps_libs="$apps_libs
@@ -263,7 +274,8 @@ if [ "$runtime_staged" -eq 1 ]; then
     free_kb=$(df -Pk "$stage" | awk 'NR==2 {print $4}')
     [ "${free_kb:-0}" -ge $((used_kb + 131072)) ] || die "the staging directory has $((free_kb / 1024)) MB free and the layout needs $((used_kb / 1024 + 128)) MB more; set TMPDIR to a disk"
     lay=$stage/layout/opt/taos
-    mkdir -p "$lay/shell/bin" "$lay/apps/bin" "$lay/apps/lib" "$lay/qt"
+    mkdir -p "$lay/shell/bin" "$lay/kwin/bin" "$lay/apps/bin" "$lay/apps/lib" "$lay/qt"
+    for f in "$stage"/kwinbin/*; do [ ! -f "$f" ] || cp "$f" "$lay/kwin/bin/"; done
     cp "$stage"/bin/* "$lay/shell/bin/"
     cp "$stage"/appsbin/* "$lay/apps/bin/"
     cp -a "$rt/apps-lib"/. "$lay/apps/lib/"
@@ -277,7 +289,7 @@ EOF
         [ -e "$lay/$need" ] || die "the runtime lacks $need (the shell and the apps need it)"
     done
     gate_fail=""
-    for f in "$lay"/shell/bin/* "$lay"/apps/bin/* "$lay"/apps/lib/*.so* $(find "$lay/qt" -type f -name '*.so*'); do
+    for f in "$lay"/shell/bin/* "$lay"/kwin/bin/* "$lay"/apps/bin/* "$lay"/apps/lib/*.so* $(find "$lay/qt" -type f -name '*.so*'); do
         is_elf "$f" || continue
         rp=$(readelf -d "$f" 2>/dev/null | sed -n 's/.*\(RUNPATH\|RPATH\).*\[\(.*\)\].*/\2/p')
         case "$rp" in *"/home/"*|*"/tmp/"*|*"$stage"*) gate_fail="$gate_fail\n  $f: RUNPATH $rp" ;; esac
@@ -552,6 +564,9 @@ fi
 # the KWin session files: the same install.sh the package uses; files written beside, then renamed into place
 ( cd "$kwin_dir" 2>/dev/null && find . -type f -o -type l | sort | xargs -r -d '\n' md5sum -- 2>/dev/null ) >"$stage/kwin-before" || true
 sh "$here/kwin/install.sh" --destdir "$R" >/dev/null || die "native/kwin/install.sh failed"
+for f in "$stage"/kwinbin/*; do
+    [ ! -f "$f" ] || put "$f" "$kwin_dir/bin/$(basename "$f")" 0755
+done
 ( cd "$kwin_dir" 2>/dev/null && find . -type f -o -type l | sort | xargs -r -d '\n' md5sum -- 2>/dev/null ) >"$stage/kwin-after" || true
 echo "installed the KWin session files to $kwin_dir"
 
@@ -587,7 +602,7 @@ done
 
 # ---------------------------------------------------------------- 3a. nothing installed may point at a build tree or a home
 bad_rp=""
-for f in "$shell_bin"/* "$apps_dir"/bin/* "$apps_dir"/lib/* ; do
+for f in "$shell_bin"/* "$kwin_dir"/bin/* "$apps_dir"/bin/* "$apps_dir"/lib/* ; do
     [ -f "$f" ] && is_elf "$f" || continue
     case $f in *.prev*|*.bak*|*.rolledback*) continue ;; esac   # old copies kept beside, never run by name
     rp=$(readelf -d "$f" 2>/dev/null | sed -n 's/.*\(RUNPATH\|RPATH\).*\[\(.*\)\].*/\2/p')

@@ -1,0 +1,96 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// taos-saver-host --open | --locked: the screensaver picture on every monitor. Only taos-power starts it.
+//
+// Exit code 0 means one thing: the person ended the open picture (key, click, tap, close button). Every
+// fault is another code, so that taos-power can lock the PC:
+//   2 wrong arguments   3 --locked without the lock screen permission   4 the graphics chip is another one
+//   5 cannot draw       6 no Wayland display or no layer shell
+// It holds no password code and no network code.
+#include "chipcheck.h"
+#include "host.h"
+#include "lockpermit.h"
+#include <QFile>
+#include <QGuiApplication>
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QJsonObject>
+#include <QQuickWindow>
+#include <csignal>
+#include <sys/prctl.h>
+#include <sys/resource.h>
+#include <unistd.h>
+
+namespace {
+
+int fail(int code, const char *why) {
+    fprintf(stderr, "taos-saver-host: %s\n", why);
+    return code;
+}
+
+#ifdef TAOS_SAVER_TEST_OPTIONS
+// An invented feed for tests and pictures. Its times count from now.
+QByteArray testFeed(const QString &path) {
+    QFile file(path);
+    if (!file.open(QIODevice::ReadOnly)) return {};
+    QJsonObject feed = QJsonDocument::fromJson(file.readAll()).object();
+    QJsonArray pulses = feed.value("pulses").toArray();
+    const double now = QDateTime::currentMSecsSinceEpoch() / 1000.0;
+    for (auto entry : pulses) {
+        QJsonObject pulse = entry.toObject();
+        pulse["at"] = pulse.value("at").toDouble() + now;
+        entry = pulse;
+    }
+    feed["pulses"] = pulses;
+    return QJsonDocument(feed).toJson(QJsonDocument::Compact);
+}
+#endif
+
+}
+
+int main(int argc, char **argv) {
+    // It dies with its parent. The parent may have gone before this was set: check once.
+    const pid_t parent = getppid();
+    prctl(PR_SET_PDEATHSIG, SIGKILL);
+    if (getppid() != parent) return fail(2, "its parent is gone");
+    // Lowest priority, before any thread exists (each thread inherits it). Other work goes first.
+    setpriority(PRIO_PROCESS, 0, 19);
+
+    QByteArray mode = argc > 1 ? QByteArray(argv[1]) : QByteArray();
+    QString feedPath, displayLink = QStringLiteral("/dev/dri/taos-display");
+    int used = 2;
+#ifdef TAOS_SAVER_TEST_OPTIONS
+    for (; used + 1 < argc; used += 2) {
+        const QByteArray option(argv[used]);
+        if (option == "--test-feed") feedPath = QString::fromLocal8Bit(argv[used + 1]);
+        else if (option == "--test-display-link") displayLink = QString::fromLocal8Bit(argv[used + 1]);
+        else break;
+    }
+#endif
+    if ((mode != "--open" && mode != "--locked") || argc != used)
+        return fail(2, "usage: taos-saver-host --open | --locked");
+
+    // Wayland, OpenGL, never Vulkan: chosen here, the environment taos-power gives carries no QT_ names.
+    qputenv("QT_QPA_PLATFORM", "wayland");
+    if (!qEnvironmentVariableIsSet("WAYLAND_DISPLAY")) return fail(6, "no Wayland display");
+    QQuickWindow::setGraphicsApi(QSGRendererInterface::OpenGL);
+
+    QGuiApplication app(argc, argv);
+    QGuiApplication::setDesktopFileName(QStringLiteral("my.taos.saver"));
+    QGuiApplication::setQuitOnLastWindowClosed(false);
+    if (!ChipCheck::openGlIsOn(displayLink)) return fail(4, "OpenGL is not on the display's graphics chip");
+    if (!compositorHas("zwlr_layer_shell_v1")) return fail(6, "the compositor has no layer shell");
+
+    LockPermit permit;
+    const bool locked = mode == "--locked";
+    if (locked && !permit.bind()) return fail(3, "no permission to show above the lock screen");
+
+    QByteArray feed;
+#ifdef TAOS_SAVER_TEST_OPTIONS
+    if (!feedPath.isEmpty()) feed = testFeed(feedPath);
+#endif
+    Host host(locked ? &permit : nullptr, feed);
+    host.start();
+    app.exec();
+    // Nothing but the person ends it with 0, and that leaves through _exit above.
+    return fail(5, "the picture stopped");
+}

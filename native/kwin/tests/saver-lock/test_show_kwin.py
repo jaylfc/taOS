@@ -1,9 +1,12 @@
 #!/usr/bin/python3
 # SPDX-License-Identifier: AGPL-3.0-or-later
 """taos-power and the screensaver on a nested real KWin with the taOS lock screen. The picture program is the
-probe of package 1, installed where taos-saver-host goes.
+probe of package 1, installed where taos-saver-host goes, or with --host the real taos-saver-host.
 
-    test_show_kwin.py <taos-saver-proof> [show] [greeter] [kill] [fullscreen] [moving] [key] [click] [awake]     (as the throwaway account 'tester', see README.md)
+    test_show_kwin.py <taos-saver-proof> [--host <taos-saver-host>] [SCENE...]
+
+SCENE: show greeter kill fullscreen moving key click awake mouse (default: all). As the throwaway account 'tester',
+see README.md.
 
 One "minute" is one second: the picture starts after 10 s without input, the lock comes 8 s later, and a quiet
 locked screen gets the picture back after 1 s.
@@ -20,9 +23,16 @@ import time
 from harness import HEIGHT, KWIN_DIR, WIDTH, Desktop, until
 from outer_input import CODES
 
+sys.path.insert(0, os.path.join(KWIN_DIR, "..", "scene", "tests", "saver_host"))
+
+SCENES = ["show", "greeter", "kill", "fullscreen", "moving", "key", "click", "awake", "mouse"]
+
 
 class Rig:
-    def __init__(self, binary):
+    def __init__(self, binary, real=None):
+        """real: the real taos-saver-host. It gets the shipped grant, and the service starts it as on a desktop:
+        with the few variables of saver.py, so it must find its Qt by its own RUNPATH."""
+        self.real, self.ticker = real, None
         self.d = d = Desktop(binary, grant=False)
         d.env.update(TAOS_POWER_SECONDS_PER_MINUTE="1", PYTHONDONTWRITEBYTECODE="1")
         prefix = os.path.join(d.dir, "prefix")
@@ -32,7 +42,7 @@ class Rig:
         os.makedirs(os.path.join(prefix, "session-bin"))
         self.power = shutil.copy(os.path.join(KWIN_DIR, "power", "taos-power"), os.path.join(prefix, "bin"))
         self.host = os.path.join(prefix, "bin", "taos-saver-host")
-        shutil.copy(binary, self.host)
+        shutil.copy(real or binary, self.host)
         # The real window bridge, so that "is a window full screen" is answered as on a desktop.
         scripts = os.path.join(prefix, "share", "kwin-scripts")
         shutil.copytree(os.path.join(KWIN_DIR, "bridge"), scripts)
@@ -42,11 +52,39 @@ class Rig:
         d.spawn([bridge, "daemon"], "bridge.log")
         self.window = os.path.join(prefix, "session-bin", "taos-window")
         until(lambda: self.windows() is not None, "the window bridge", 15)
-        d.grant(self.host)
+        if real:
+            from ticker import Ticker
+            self.shipped_grant()
+            self.ticker = Ticker(d.env["XDG_RUNTIME_DIR"], d.outer)
+        else:
+            d.grant(self.host)
         os.makedirs(os.path.join(d.env["XDG_CONFIG_HOME"], "taos"))
         with open(os.path.join(d.env["XDG_CONFIG_HOME"], "taos", "power.json"), "w") as f:
             json.dump({"saver_start": 10, "require_password": 8}, f)
         self.daemons = 0
+
+    def shipped_grant(self):
+        installed = "Exec=/opt/taos/kwin/bin/taos-saver-host\n"
+        with open(os.path.join(KWIN_DIR, "grants", "my.taos.saver.desktop")) as f:
+            text = f.read()
+        assert installed in text, "the shipped grant does not name the installed program"
+        apps = os.path.join(self.d.env["XDG_DATA_HOME"], "applications")
+        os.makedirs(apps, exist_ok=True)
+        with open(os.path.join(apps, "my.taos.saver.desktop"), "w") as f:
+            f.write(text.replace(installed, "Exec=%s\n" % self.host))
+
+    def close(self):
+        if self.ticker:
+            self.ticker.stop()
+        self.d.close()
+
+    def drawn(self):
+        """The picture is what the screen shows. The probe has a green dot; the real one is pure black in the
+        corner, where the lock screen is #0B0B0C and the stand-in desktop magenta."""
+        frame = self.d.grab()
+        if not self.real:
+            return frame.dot
+        return all(frame.pixel(x, y) == (0, 0, 0) for x in range(2, 6) for y in range(2, 6))
 
     def windows(self):
         got = subprocess.run([self.window, "list", "--json"], env=self.d.env, capture_output=True, text=True, timeout=10)
@@ -91,14 +129,14 @@ class Rig:
         until(lambda: d.grab().desktop, "the stand-in desktop on screen")
         d.input.move(100, 100, WIDTH, HEIGHT)
         daemon = self.daemon()
-        until(lambda: self.view() == "--open" and d.grab().dot, "the open picture on screen", 25)
+        until(lambda: self.view() == "--open" and self.drawn(), "the open picture on screen", 25)
         assert not d.locked() and not d.grab().desktop
         return daemon
 
     def locked_show(self):
         d = self.d
         until(d.locked, "the lock", 20)
-        until(lambda: self.view() == "--locked" and d.grab().dot and self.on_top(), "the picture over the lock screen", 10)
+        until(lambda: self.view() == "--locked" and self.drawn() and self.on_top(), "the picture over the lock screen", 10)
 
 
 def show(rig, password):
@@ -111,7 +149,7 @@ def show(rig, password):
     rig.locked_show()
     print("ok    locked, and the picture is above the lock screen")
     time.sleep(3)
-    assert rig.view() == "--locked" and rig.on_top() and d.grab().dot
+    assert rig.view() == "--locked" and rig.on_top() and rig.drawn()
     pressed = time.monotonic()
     d.input.key(CODES[password[0]])                                  # the first key of the password
     until(lambda: not rig.pictures(), "the picture ended by a key", 2)
@@ -156,7 +194,7 @@ def greeter(rig, password):
     old = greeter_of(d)
     os.kill(old, signal.SIGKILL)        # KWin starts it again
     until(lambda: rig.pictures() and not set(rig.pictures()) & before, "a new picture program", 20)
-    until(lambda: rig.view() == "--locked" and d.grab().dot and rig.on_top(), "the new picture above the new lock screen", 15)
+    until(lambda: rig.view() == "--locked" and rig.drawn() and rig.on_top(), "the new picture above the new lock screen", 15)
     assert d.locked()
     print("ok    lock screen program restarted: the picture was made again and is above it")
 
@@ -172,7 +210,7 @@ def kill(rig, password):
     until(d.locked, "the lock after kill -9 and a restart", 15)
     until(lambda: d.grab().lock_screen, "the lock screen", 10)
     print("ok    kill -9 during the show: the picture went with it, and the restarted service locked")
-    until(lambda: rig.view() == "--locked" and d.grab().dot, "the picture back over the lock screen", 15)
+    until(lambda: rig.view() == "--locked" and rig.drawn(), "the picture back over the lock screen", 15)
     print("ok    and the picture came back over the lock screen")
 
 
@@ -201,7 +239,7 @@ def moving(rig, password):
         d.input.move(x, 200, WIDTH, HEIGHT)
         time.sleep(0.05)
     stopped = time.monotonic()
-    assert not d.locked() and set(rig.pictures()) == pid and d.grab().dot, "it did not stay while the pointer moved"
+    assert not d.locked() and set(rig.pictures()) == pid and rig.drawn(), "it did not stay while the pointer moved"
     print("ok    14 s of pointer movement: the same open picture is up, not locked")
     until(d.locked, "the lock", 20)
     took = time.monotonic() - stopped
@@ -243,6 +281,36 @@ def awake(rig, password):
     print("ok    a keep-awake during the show: picture ended, lock time unchanged, locked")
 
 
+def mouse(rig, password):
+    """The pointer moves while the PC is locked: the picture goes and the lock screen shows. After a quiet minute
+    the picture is back above it. The password typed then still unlocks, and no picture stays behind."""
+    d = rig.d
+    rig.open_show()
+    rig.locked_show()
+    time.sleep(3)
+    for turn in (1, 2):
+        assert rig.view() == "--locked" and rig.on_top() and rig.drawn()
+        up = set(rig.pictures())
+        time.sleep(0.7)                                              # the control: without a move it stays
+        assert up and set(rig.pictures()) == up, "the picture went before the pointer moved"
+        moved = time.monotonic()
+        d.input.move(200 + turn * 50, 200, WIDTH, HEIGHT)
+        d.input.move(500 + turn * 50, 400, WIDTH, HEIGHT)
+        until(lambda: not rig.pictures(), "the picture ended by the pointer", 2)
+        took = time.monotonic() - moved
+        until(lambda: d.grab().lock_screen, "the lock screen", 3)
+        assert d.locked() and took < 0.8, "%.2f s" % took
+        until(lambda: rig.view() == "--locked" and rig.drawn() and rig.on_top(), "the picture back", 15)
+        assert not set(rig.pictures()) & up, "the same program is still running"
+        assert d.locked()
+        print("ok    moved while locked (%d): picture gone in %.2f s, lock screen shown, picture back after %.1f s"
+              % (turn, took, time.monotonic() - moved))
+    d.input.type_line(password)
+    until(lambda: d.locked() is False, "the password unlocking", 15)
+    until(lambda: d.grab().desktop and not rig.pictures(), "the desktop, no picture", 10)
+    print("ok    the password unlocks, and no picture is left")
+
+
 def key(rig, password):
     by_hand(rig, password, "key")
 
@@ -255,17 +323,22 @@ def main():
     password = os.environ.get("TAOS_TEST_PASSWORD")
     if not password or getpass.getuser() != "tester":
         sys.exit("run as the throwaway account 'tester' with TAOS_TEST_PASSWORD set (see README.md)")
-    for name in sys.argv[2:] or ["show", "greeter", "kill", "fullscreen", "moving", "key", "click", "awake"]:
-        rig = Rig(os.path.realpath(sys.argv[1]))
+    args, real = sys.argv[1:], None
+    if "--host" in args:
+        at = args.index("--host")
+        real = os.path.realpath(args[at + 1])
+        del args[at:at + 2]
+    for name in args[1:] or SCENES:
+        rig = Rig(os.path.realpath(args[0]), real)
         try:
             {"show": show, "greeter": greeter, "kill": kill, "fullscreen": fullscreen,
-             "moving": moving, "key": key, "click": click, "awake": awake}[name](rig, password)
+             "moving": moving, "key": key, "click": click, "awake": awake, "mouse": mouse}[name](rig, password)
         except BaseException:
             for log in ["power%d.log" % n for n in range(1, rig.daemons + 1)]:
                 print("----", log, "\n" + rig.d.read(log)[-1500:])
             raise
         finally:
-            rig.d.close()
+            rig.close()
     print("PASS")
 
 

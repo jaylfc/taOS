@@ -58,8 +58,10 @@ Design test 12: the same feed gives the same pieces as the fixture, within 0.001
 
 ## Shaders
 
-`glsl/glow.glsl` and `glsl/dust.glsl` hold the shared functions and the main body. `node shared/scene/glsl/build.mjs <out-dir>` writes `web/` (`#version 300 es`, loose uniforms) and `qt/` (`#version 440`, `layout(location = N)`, one `layout(std140, binding = 0)` block). The output is not committed. Dust reads `shaderTime`, so it repeats every 3600 seconds, and a speck fades before it leaves its cell. The glow does not breathe: the light of a piece comes from the core.
+`glsl/glow.glsl` and `glsl/dust.glsl` hold the shared functions and the main body. `node shared/scene/glsl/build.mjs <out-dir>` writes `web/` (`#version 300 es`, loose uniforms) and `qt/` (`#version 440`, `layout(location = N)`, one `layout(std140, binding = 0)` block). The output is not committed. Dust reads `shaderTime`, so it repeats every 3600 seconds, and a speck fades before it leaves its cell. The glow does not breathe: the light of a piece comes from the core, and it ends at exactly 0 inside its square.
+
+`quad.vert`, `segment.vert` and `full.vert` with `shape` and `line` draw the balls, rings and lines. The Neurons look (the living web without a feed, and the pieces on it) is `shared/scene/scenes/neurons/draw.mjs`.
 
 ## Not here
 
-The web view, the native drawer, and the live feed door are later packages. Until those land, this module changes nothing on a screen.
+The native drawer is `native/scene` (see its README). The web view and the live feed door are later packages.

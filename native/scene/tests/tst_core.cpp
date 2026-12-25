@@ -1,0 +1,404 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// The engine without drawing: the shared core in QJSEngine (design test 12), what the picture is made of
+// without a feed, reduced motion, the clock and the load guard.
+#include "scenedriver.h"
+#include "frameclock.h"
+#include "loadguard.h"
+#include "motion.h"
+#include "scenecore.h"
+#include <QElapsedTimer>
+#include <QFile>
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QJsonObject>
+#include <QSignalSpy>
+#include <QTemporaryFile>
+#include <QTest>
+#include <algorithm>
+#include <cmath>
+#include <numeric>
+
+static QList<float> floats(const QByteArray &b) {
+    QList<float> out(b.size() / 4);
+    memcpy(out.data(), b.constData(), size_t(out.size()) * 4);
+    return out;
+}
+
+static QByteArray crowd(int agents, int comets) {
+    QJsonArray nodes, pulses;
+    for (int i = 0; i < agents; ++i)
+        nodes.append(QJsonObject{{"id", QString("agent:%1").arg(i, 3, 10, QChar('0'))}, {"kind", "agent"},
+                                 {"mood", "working"}, {"activity_shown", true}});
+    nodes.append(QJsonObject{{"id", "a2a"}, {"kind", "a2a"}});
+    for (int i = 0; i < comets; ++i)
+        pulses.append(QJsonObject{{"seq", i}, {"at", 993.0}, {"from", QString("agent:%1").arg(i, 3, 10, QChar('0'))},
+                                  {"via", "a2a"}, {"to", QString("agent:%1").arg(i + 30, 3, 10, QChar('0'))}});
+    return QJsonDocument(QJsonObject{{"nodes", nodes}, {"pulses", pulses}}).toJson();
+}
+
+struct Web {
+    std::vector<double> x, y;
+    std::vector<std::pair<int, int>> links;
+};
+static const QSize webSizes[] = {{1920, 1080}, {3440, 1440}, {3840, 1200}, {5120, 1440}, {1200, 1920}};
+
+class TstCore : public QObject {
+    Q_OBJECT
+    Scene::Core core;
+
+    QJSValue webPlaces() {
+        return core.engine().importModule(QStringLiteral(":/taosscene/scenes/neurons/web.mjs")).property("places");
+    }
+    Web webAt(QJSValue &places, double time, QSize size, int seed, bool still = false) {
+        QJSValue o = core.engine().newObject();
+        o.setProperty("width", size.width());
+        o.setProperty("height", size.height());
+        o.setProperty("seed", seed);
+        o.setProperty("still", still);
+        const QJSValue got = places.call({QJSValue(time), o});
+        Web web;
+        const QJSValue points = got.property("points"), links = got.property("links");
+        for (int i = 0, n = points.property("length").toInt(); i < n; ++i) {
+            web.x.push_back(points.property(quint32(i)).property("x").toNumber());
+            web.y.push_back(points.property(quint32(i)).property("y").toNumber());
+        }
+        for (int i = 0, n = links.property("length").toInt(); i < n; i += 2)
+            web.links.emplace_back(links.property(quint32(i)).toInt(), links.property(quint32(i + 1)).toInt());
+        return web;
+    }
+
+    Scene::Frame at(double time, QSize size, bool still = false) {
+        return core.render({time, size, 7, 1.0, still});
+    }
+
+private Q_SLOTS:
+    void initTestCase() {
+        QString error;
+        QVERIFY2(core.load(&error), qPrintable(error));
+    }
+
+    // Design test 12: the recorded feed gives the fixture's pieces in QJSEngine, within 0.001.
+    void fixtureInQJSEngine() {
+        QJSEngine &js = core.engine();
+        const QJSValue scene = js.importModule(QStringLiteral(":/taosscene/core/scene.mjs"));
+        const QJSValue feeds = js.importModule(QStringLiteral(FIXTURES "/feeds.mjs"));
+        QVERIFY2(!feeds.isError(), qPrintable(feeds.toString()));
+        QFile f(QStringLiteral(FIXTURES "/expected.json"));
+        QVERIFY(f.open(QIODevice::ReadOnly));
+        const QJsonObject expected = QJsonDocument::fromJson(f.readAll()).object();
+        int compared = 0;
+        for (const char *name : {"quiet", "busy", "asks"}) {
+            const QJSValue spec = feeds.property(QLatin1String(name));
+            const QJsonArray moments = expected.value(QLatin1String(name)).toArray();
+            QVERIFY(moments.size() == 5);
+            for (int i = 0; i < moments.size(); ++i) {
+                const QJSValue got = scene.property("pieces").call(
+                    {spec.property("feed"), spec.property("times").property(quint32(i)), spec.property("options")});
+                const QJsonArray want = moments.at(i).toArray();
+                QCOMPARE(got.property("length").toInt(), int(want.size()));
+                for (int k = 0; k < want.size(); ++k) {
+                    const QJsonObject w = want.at(k).toObject();
+                    const QJSValue g = got.property(quint32(k));
+                    QCOMPARE(g.property("shape").toString(), w.value("shape").toString());
+                    QCOMPARE(g.property("colour").toString(), w.value("colour").toString());
+                    for (int axis = 0; axis < 2; ++axis)
+                        QVERIFY(std::abs(g.property("place").property(quint32(axis)).toNumber()
+                                         - w.value("place").toArray().at(axis).toDouble()) < 0.001);
+                    for (const char *key : {"size", "light"})
+                        QVERIFY(std::abs(g.property(QLatin1String(key)).toNumber()
+                                         - w.value(QLatin1String(key)).toDouble()) < 0.001);
+                    ++compared;
+                }
+            }
+        }
+        QVERIFY(compared > 100);
+    }
+
+    // What the owner sees first: points, lines and sparks, all pale, no ring, far smaller than an agent's ball.
+    void decorationWithoutFeed() {
+        QVERIFY(core.setFeed({}));
+        for (const QSize size : {QSize(3840, 1200), QSize(1920, 1080), QSize(1200, 1920)}) {
+            const double ball = 13.0 * qMin(size.width(), size.height()) / 720.0;
+            double minX = 1e9, maxX = -1e9, minY = 1e9, maxY = -1e9;
+            for (double t = 500; t < 560; t += 7.3) {
+                const Scene::Frame frame = at(t, size);
+                const QList<float> shape = floats(frame.shape), glow = floats(frame.glow), line = floats(frame.line);
+                QVERIFY(shape.size() / 9 > 100 && line.size() / 11 > 150);
+                for (int i = 0; i < shape.size(); i += 9) {
+                    QCOMPARE(shape[i + 8], 0.f);                  // never a ring
+                    QVERIFY2(shape[i + 2] - 1 <= 0.45 * ball, "a decoration as big as an agent");
+                    QVERIFY(std::abs(shape[i + 4] - shape[i + 6]) < 0.2);   // no agent colour
+                    minX = qMin(minX, double(shape[i])); maxX = qMax(maxX, double(shape[i]));
+                    minY = qMin(minY, double(shape[i + 1])); maxY = qMax(maxY, double(shape[i + 1]));
+                }
+                for (int i = 0; i < glow.size(); i += 9) QVERIFY(std::abs(glow[i + 4] - glow[i + 6]) < 0.2);
+                for (int i = 0; i < line.size(); i += 11) QVERIFY(std::abs(line[i + 8] - line[i + 10]) < 0.2);
+            }
+            const bool wide = size.width() >= size.height();
+            const double used = wide ? (qMin(maxX, double(size.width())) - qMax(minX, 0.0)) / size.width()
+                                     : (qMin(maxY, double(size.height())) - qMax(minY, 0.0)) / size.height();
+            QVERIFY2(used >= 0.8, qPrintable(QString("long side used %1").arg(used)));
+        }
+    }
+
+    void nothingStandsStill() {
+        QVERIFY(core.setFeed({}));
+        const QList<float> a = floats(at(700, {1920, 1080}).shape), b = floats(at(701, {1920, 1080}).shape);
+        const int points = 190 * 9;      // the web's points come first, in the same order (sparks come after)
+        QVERIFY(a.size() >= points && b.size() >= points);
+        int moved = 0;
+        for (int i = 0; i < points; i += 9) moved += std::abs(a[i] - b[i]) + std::abs(a[i + 1] - b[i + 1]) > 0.5;
+        QVERIFY2(moved > points / 9 * 0.9, qPrintable(QString("%1 moved").arg(moved)));
+    }
+
+    void reducedMotionHoldsThenShifts() {
+        QVERIFY(core.setFeed(crowd(6, 3)));
+        const Scene::Frame a = at(1000 + 5, {1920, 1080}, true), b = at(1000 + 12, {1920, 1080}, true),
+                           next = at(1000 + 35, {1920, 1080}, true), edge = at(1020.001, {1920, 1080}, true);
+        QVERIFY(!a.shape.isEmpty());
+        QCOMPARE(a.shape, b.shape);        // no turning, sparks, comets or dust drift
+        QCOMPARE(a.line, b.line);
+        QCOMPARE(a.dust, b.dust);
+        QVERIFY(a.shape != next.shape);    // each time shifted
+        QVERIFY(floats(edge.shape)[7] < 0.05f);   // faded out at the change (1020 = 34 * 30)
+        QVERIFY(core.setFeed({}));
+    }
+
+    // The web is one web: every point can be reached from every other, on every shape of screen.
+    void oneConnectedWeb() {
+        QJSValue places = webPlaces();
+        for (const QSize size : webSizes) {
+            for (int seed = 1; seed <= 24; ++seed) {
+                const Web web = webAt(places, 0, size, seed);
+                std::vector<int> group(web.x.size());
+                std::iota(group.begin(), group.end(), 0);
+                const auto root = [&group](int i) {
+                    while (group[i] != i) i = group[i] = group[group[i]];
+                    return i;
+                };
+                for (const auto &[a, b] : web.links) group[root(a)] = root(b);
+                int groups = 0;
+                for (int i = 0; i < int(group.size()); ++i) groups += root(i) == i;
+                QVERIFY2(groups == 1, qPrintable(QString("%1x%2 seed %3: %4 groups")
+                                                     .arg(size.width()).arg(size.height()).arg(seed).arg(groups)));
+            }
+        }
+    }
+
+    // No empty band, at any angle of the turn: a horizontal cut anywhere between 15 and 85 percent of the web's
+    // height is crossed by at least a fifth of what crosses its middle, and by 8 links or more. The sample's own
+    // worst cut has a third of its middle (with a smaller turn and a narrower web); the band this replaces had 1 to
+    // 25 links against hundreds. Only links as short as the ones that are seen count, and none runs across.
+    void noBandAtAnyAngle() {
+        QJSValue places = webPlaces();
+        for (const QSize size : webSizes) {
+            for (int seed : {1, 2, 3, 7, 8, 9}) {
+                for (double t = 0; t < 200; t += 12.5) {     // one whole turn
+                    const Web web = webAt(places, t, size, seed);
+                    const double top = *std::min_element(web.y.begin(), web.y.end()),
+                                 bottom = *std::max_element(web.y.begin(), web.y.end()),
+                                 longSide = qMax(size.width(), size.height());
+                    const auto crossing = [&web, &size](double at) {
+                        int n = 0;
+                        for (const auto &[a, b] : web.links)
+                            if ((web.y[a] - at) * (web.y[b] - at) < 0
+                                && std::hypot(web.x[a] - web.x[b], web.y[a] - web.y[b]) < 0.45 * qMin(size.width(), size.height()))
+                                ++n;
+                        return n;
+                    };
+                    const int middle = crossing(top + (bottom - top) * 0.5);
+                    for (int percent = 15; percent <= 85; percent += 1) {
+                        const int here = crossing(top + (bottom - top) * percent / 100.0);
+                        QVERIFY2(here * 5 >= middle && here >= 8,
+                                 qPrintable(QString("%1x%2 seed %3 t %4: %5 links at %6%, %7 in the middle")
+                                                .arg(size.width()).arg(size.height()).arg(seed).arg(t).arg(here)
+                                                .arg(percent).arg(middle)));
+                    }
+                    for (const auto &[a, b] : web.links)
+                        QVERIFY2(std::hypot(web.x[a] - web.x[b], web.y[a] - web.y[b]) < 0.3 * longSide, "a long line across");
+                }
+            }
+        }
+    }
+
+    // Few, large triangles, as in the sample the owner chose (190 points).
+    void asManyPointsAsTheSample() {
+        QJSValue places = webPlaces();
+        for (const QSize size : webSizes) {
+            const int n = int(webAt(places, 0, size, 2).x.size());
+            QVERIFY2(n >= 150 && n <= 220, qPrintable(QString::number(n)));
+        }
+    }
+
+    // The middle is as full as in the sample the owner chose: the share of points within half of the web's own
+    // oval is at least the sample's, its points and view computed with index.html's own formula (lines 66, 67 and
+    // 82 to 84) at the same moments. Our share is the mean of four seeds.
+    void middleAsFullAsTheSample() {
+        QJSValue places = webPlaces();
+        QJSValue sample = core.engine().evaluate(QStringLiteral(
+            "(function (t, W, H) {"
+            "  var seed = 7, rnd = function (a, b) { seed = (seed * 1664525 + 1013904223) >>> 0; return a + (b - a) * seed / 4294967296; };"
+            "  var out = [], turn = 0.6 + t * 0.1, tilt = 0.3 * Math.sin(t * 0.09), wide = Math.max(1, Math.min(2.5, W / H * 0.92));"
+            "  for (var i = 0; i < 190; i++) {"
+            "    var y = 1 - 2 * (i + 0.5) / 190, r = Math.sqrt(1 - y * y), a = i * 2.39996 + rnd(-0.25, 0.25), k = rnd(0.62, 1.06);"
+            "    rnd(0, 1);"
+            "    var X = Math.cos(a) * r * k, Y = y * k, Z = Math.sin(a) * r * k;"
+            "    var x = X * Math.cos(turn) - Z * Math.sin(turn), z = X * Math.sin(turn) + Z * Math.cos(turn);"
+            "    var v = Y * Math.cos(tilt) - z * Math.sin(tilt), z2 = Y * Math.sin(tilt) + z * Math.cos(tilt), p = 3.4 / (3.4 - z2);"
+            "    out.push(x * wide * p, v * p);"
+            "  }"
+            "  return out;"
+            "})"));
+        const auto inner = [](const std::vector<double> &x, const std::vector<double> &y) {
+            const auto [left, right] = std::minmax_element(x.begin(), x.end());
+            const auto [top, bottom] = std::minmax_element(y.begin(), y.end());
+            int n = 0;
+            for (size_t i = 0; i < x.size(); ++i)
+                n += std::hypot((x[i] - (*left + *right) / 2) / ((*right - *left) / 2),
+                                (y[i] - (*top + *bottom) / 2) / ((*bottom - *top) / 2)) < 0.5;
+            return double(n) / x.size();
+        };
+        for (const QSize size : webSizes) {
+            for (double t : {700, 750, 800, 0, 23, 61, 97, 133, 171, 260, 345, 512}) {
+                const QJSValue flat = sample.call({QJSValue(t), QJSValue(size.width()), QJSValue(size.height())});
+                std::vector<double> x, y;
+                for (int i = 0; i < 380; i += 2) {
+                    x.push_back(flat.property(quint32(i)).toNumber());
+                    y.push_back(flat.property(quint32(i + 1)).toNumber());
+                }
+                double ours = 0;
+                for (int seed : {1, 2, 3, 7}) {
+                    const Web web = webAt(places, t, size, seed);
+                    ours += inner(web.x, web.y) / 4;
+                }
+                QVERIFY2(ours >= inner(x, y) - 1e-9, qPrintable(QString("%1x%2 t %3: %4 of the points inside, the sample has %5")
+                             .arg(size.width()).arg(size.height()).arg(t).arg(ours).arg(inner(x, y))));
+            }
+        }
+    }
+
+    // No point of the web, with its glow (11 pixels at 1200 high), leaves the screen, at any moment of the slow
+    // drift. With reduced motion the whole picture is also moved by up to 2 % and 2.5 %, so it keeps that room too.
+    void webStaysOnScreen() {
+        QJSValue places = webPlaces();
+        for (const QSize size : webSizes) {
+            for (bool still : {false, true}) {
+                const double glow = 11.0 * std::min(size.width(), size.height()) / 1200;
+                const double left = glow + (still ? 0.02 * size.width() : 0);
+                const double top = glow + (still ? 0.025 * size.height() : 0);
+                double worst = -1e9;
+                QString where;
+                for (int seed : {1, 2, 3, 7}) {
+                    for (int step = 0; step <= 400; ++step) {
+                        const double t = step == 400 ? 800 : step * 6.5;
+                        const Web web = webAt(places, t, size, seed, still);
+                        for (size_t i = 0; i < web.x.size(); ++i) {
+                            const double over = std::max({left - web.x[i], web.x[i] + left - size.width(),
+                                                          top - web.y[i], web.y[i] + top - size.height()});
+                            if (over <= worst) continue;
+                            worst = over;
+                            where = QString("%1x%2 still %3 seed %4 t %5: %6 px off at %7,%8").arg(size.width())
+                                        .arg(size.height()).arg(still).arg(seed).arg(t).arg(over)
+                                        .arg(web.x[i]).arg(web.y[i]);
+                        }
+                    }
+                }
+                QVERIFY2(worst <= 0, qPrintable(where));
+            }
+        }
+    }
+
+    // The load guard reads the graphics chip's busy time from fdinfo: Intel says "render", amdgpu says "gfx".
+    void gpuBusyFromFdinfo() {
+        QByteArray client;
+        QCOMPARE(Scene::engineBusyNs("drm-driver:\ti915\ndrm-client-id:\t7\ndrm-engine-render:\t1500 ns\n"
+                                     "drm-engine-copy:\t9 ns\n", &client), qint64(1500));
+        QCOMPARE(client, QByteArray("7"));
+        QCOMPARE(Scene::engineBusyNs("drm-driver:\tamdgpu\ndrm-client-id:\t41\ndrm-engine-gfx:\t2500000 ns\n"
+                                     "drm-engine-compute:\t4 ns\n", &client), qint64(2500000));
+        QCOMPARE(client, QByteArray("41"));
+        QCOMPARE(Scene::engineBusyNs("drm-driver:\tother\ndrm-client-id:\t2\ndrm-engine-copy:\t9 ns\n", &client),
+                 qint64(-1));
+        QCOMPARE(Scene::engineBusyNs("pos:\t0\nflags:\t02\n", &client), qint64(-1));
+    }
+
+    // Reported, with a loose ceiling: the design asks 30 frames a second, so the core has 33 ms.
+    void timing200() {
+        for (int comets : {0, 2, 10}) {
+            QVERIFY(core.setFeed(crowd(200, comets)));
+            at(999, {3840, 1200});
+            QElapsedTimer timer;
+            timer.start();
+            for (int i = 0; i < 20; ++i) QVERIFY(!at(999 + i * 0.03, {3840, 1200}).shape.isEmpty());
+            const double ms = timer.nsecsElapsed() / 1e6 / 20;
+            QJSEngine &js = core.engine();
+            const QJSValue scene = js.importModule(QStringLiteral(":/taosscene/core/scene.mjs"));
+            const QJSValue feed = js.globalObject().property("JSON").property("parse")
+                                      .call({QJSValue(QString::fromUtf8(crowd(200, comets)))});
+            QJSValue options = js.newObject();
+            options.setProperty("width", 3840);
+            options.setProperty("height", 1200);
+            QElapsedTimer alone;
+            alone.start();
+            for (int i = 0; i < 20; ++i) scene.property("pieces").call({feed, QJSValue(999 + i * 0.03), options});
+            qInfo("200 nodes, %d comets: %.1f ms a frame (core, web and lists), of which the core alone %.1f ms",
+                  comets, ms, alone.nsecsElapsed() / 1e6 / 20);
+        }
+        for (int comets : {0, 2}) {
+            QVERIFY(core.setFeed(crowd(20, comets)));
+            QElapsedTimer timer;
+            timer.start();
+            for (int i = 0; i < 20; ++i) at(999 + i * 0.03, {3840, 1200});
+            qInfo("20 agents, %d comets: %.1f ms a frame", comets, timer.nsecsElapsed() / 1e6 / 20);
+        }
+        QVERIFY(core.setFeed({}));
+    }
+
+    void badFeedRefused() {
+        QVERIFY(!core.setFeed("nonsense"));
+        QVERIFY(!core.setFeed("[1]"));
+    }
+
+    void clockNeverFasterThanSet() {
+        Scene::FrameClock clock;
+        clock.setFps(120);
+        QCOMPARE(clock.fps(), 30);
+        for (int fps : {30, 20}) {
+            clock.setFps(fps);
+            QSignalSpy spy(&clock, &Scene::FrameClock::tick);
+            clock.start();
+            QTest::qWait(2000);
+            clock.stop();
+            QVERIFY2(spy.size() <= fps * 2 + 1 && spy.size() >= fps * 2 - 8,
+                     qPrintable(QString("%1 ticks in 2 s at %2").arg(spy.size()).arg(fps)));
+        }
+    }
+
+    void loadGuardSteps() {
+        Scene::LoadGuard guard;
+        double now = 0;
+        for (; now < 4.5; now += 1) QCOMPARE(guard.look(now, true), Scene::LoadGuard::Full);
+        QCOMPARE(guard.look(5, true), Scene::LoadGuard::LessGlow);
+        QVERIFY(guard.glow() < 1 && guard.scale() == 1 && guard.fps() == 30);
+        for (now = 6; now <= 30; now += 1) guard.look(now, true);
+        QCOMPARE(guard.level(), Scene::LoadGuard::SlowFrames);
+        QVERIFY(guard.scale() == 0.5 && guard.fps() == 20);
+        for (now = 31; now < 330; now += 1) QCOMPARE(guard.look(now, false), Scene::LoadGuard::SlowFrames);
+        QCOMPARE(guard.look(331.5, false), Scene::LoadGuard::HalfSize);   // one step after 5 minutes
+        QCOMPARE(guard.look(332, false), Scene::LoadGuard::HalfSize);
+    }
+
+    void systemReducedMotion() {
+        QTemporaryFile off, on;
+        QVERIFY(off.open() && on.open());
+        off.write("[KDE]\nAnimationDurationFactor=0\n");
+        on.write("[KDE]\nAnimationDurationFactor=1\n");
+        off.close();
+        on.close();
+        QVERIFY(Scene::reducedMotion(off.fileName()));
+        QVERIFY(!Scene::reducedMotion(on.fileName()));
+    }
+};
+
+QTEST_GUILESS_MAIN(TstCore)
+#include "tst_core.moc"

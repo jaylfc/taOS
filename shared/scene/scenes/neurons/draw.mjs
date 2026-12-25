@@ -1,0 +1,194 @@
+// One frame of the Neurons picture: the living web, and on it the pieces of the
+// scene core when there is a feed. What a host draws is exactly what this says.
+
+import { pieces } from "../../core/scene.mjs";
+import { hash } from "../../core/num.mjs";
+import { lists, glow, disc, ring, line } from "./paint.mjs";
+import { path, places, drawLines, drawPoints, drawSparks, tie } from "./web.mjs";
+
+var STILL_SECONDS = 30;
+var FADE_SECONDS = 3;
+// Lines from each ball into the web cost a look at every point. With a very
+// crowded feed (some 60 agents and more) they would only be a tangle: left out.
+var TIED_PIECES = 90;
+// Dust as sparse as in the chosen sample: a speck in one cell of fifty.
+var DUST_SPARSE = 0.98;
+
+// Reduced motion: one still arrangement for 30 seconds, faded out and in, each
+// time a little somewhere else.
+function stillness(time, o) {
+  var slot = Math.floor(time / STILL_SECONDS);
+  var into = time - slot * STILL_SECONDS;
+  var fade = Math.min(1, into / FADE_SECONDS, (STILL_SECONDS - into) / FADE_SECONDS);
+  return {
+    time: slot * STILL_SECONDS + 0.5 * STILL_SECONDS,
+    fade: Math.max(0, fade),
+    dx: (hash("sx:" + slot, o.seed) / 4294967296 - 0.5) * o.width * 0.04,
+    dy: (hash("sy:" + slot, o.seed) / 4294967296 - 0.5) * o.height * 0.05
+  };
+}
+
+function body(out, piece, o, web, tied) {
+  var x = piece.place[0];
+  var y = piece.place[1];
+  var r = piece.size;
+  var light = piece.light;
+  var colour = piece.colour;
+  var unit = web.unit;
+  if (piece.shape === "hub") {
+    // A ring and a soft heart below half brightness: hubs barely move.
+    tie(out, web, x, y, r, colour);
+    glow(out, x, y, r * 3.2, colour, 0.11 * light * o.glow);
+    ring(out, x, y, r, Math.max(1.5, 2.2 * unit), colour, 0.6 * light);
+    glow(out, x, y, r * 0.8, colour, 0.14 * light);
+  } else if (piece.shape === "ball") {
+    if (tied) tie(out, web, x, y, r, colour);
+    glow(out, x, y, r * 4.6, colour, 0.62 * light * o.glow);
+    disc(out, x, y, r, colour, Math.min(1, 0.45 + 0.65 * light));
+  } else if (piece.shape === "hollow") {
+    if (tied) tie(out, web, x, y, r, colour);
+    ring(out, x, y, r, Math.max(1.5, 3 * unit), colour, Math.min(1, 1.1 * light));
+  } else if (piece.shape === "ring") {
+    ring(out, x, y, r, Math.max(1.5, 2.4 * unit), colour, light);
+  } else if (piece.shape === "dot") {
+    glow(out, x, y, r * 2.4, colour, 0.6 * light * o.glow);
+    disc(out, x, y, r * 0.75, colour, light);
+  } else if (piece.shape === "spark") {
+    glow(out, x, y, r * 2.6, colour, light * o.glow);
+    disc(out, x, y, r * 0.55, colour, light * 1.4);
+  } else if (piece.shape === "head") {
+    // White hot and soft, never a crisp disc: it must not look like a ball.
+    glow(out, x, y, r * 2.6, colour, light);
+  }
+}
+
+// The core's place, drawn a little inward and carried along the slow path, so
+// that hubs, which the core hardly moves, do not rest either.
+function carry(piece, o, way) {
+  return {
+    shape: piece.shape, size: piece.size, colour: piece.colour, light: piece.light, label: piece.label,
+    place: [
+      o.width * 0.5 + (piece.place[0] - o.width * 0.5) * 0.93 + way.x,
+      o.height * 0.5 + (piece.place[1] - o.height * 0.5) * 0.9 + way.y
+    ]
+  };
+}
+
+// A comet: the core's comet and trail pieces joined into one tapering streak,
+// carried a little further back along its last step.
+function streak(out, comet, trail, o) {
+  var last = comet;
+  var before = comet;
+  var i;
+  var t;
+  var n = trail.length;
+  var a0;
+  var a1;
+  // Biggest first: the nearest step behind the comet.
+  trail.sort(function (p, q) { return q.size - p.size; });
+  for (i = 0; i < n; i++) {
+    t = trail[i];
+    a1 = 0.95 * comet.light * (1 - i / (n + 4));
+    a0 = 0.95 * comet.light * (1 - (i + 1) / (n + 4));
+    line(out, t.place[0], t.place[1], last.place[0], last.place[1],
+         t.size * 0.62, last.size * 0.72, a0, a1, comet.colour);
+    glow(out, t.place[0], t.place[1], t.size * 2.4, comet.colour, t.light * 0.34 * o.glow);
+    before = last;
+    last = t;
+  }
+  if (n) {
+    a0 = 0.95 * comet.light * (1 - n / (n + 4));
+    line(out,
+         last.place[0] + (last.place[0] - before.place[0]) * 5,
+         last.place[1] + (last.place[1] - before.place[1]) * 5,
+         last.place[0], last.place[1], 0.5, last.size * 0.62, 0, a0, comet.colour);
+  }
+  glow(out, comet.place[0], comet.place[1], comet.size * 4.2, comet.colour, 0.85 * comet.light * o.glow);
+}
+
+// frame(feed, time, options): feed may be null. options: width, height, seed,
+// glow (0 to 1), still (reduced motion).
+function frame(feed, time, options) {
+  var o = {
+    width: options.width,
+    height: options.height,
+    seed: options.seed || 0,
+    glow: typeof options.glow === "number" ? options.glow : 1,
+    still: options.still === true
+  };
+  var still = o.still ? stillness(time, o) : null;
+  var at = still ? still.time : time;
+  var out = lists();
+  var web = places(at, o);
+  var list;
+  var trails = {};
+  var comets = [];
+  var way;
+  var i;
+  var p;
+  drawLines(out, web);
+  drawPoints(out, web, at);
+  if (!o.still) drawSparks(out, web, at, o);
+  if (feed) {
+    list = pieces(feed, at, {
+      width: o.width, height: o.height, seed: o.seed,
+      brightness: 1, speed: 1, names: false, cards: false
+    });
+    way = path(at, o);
+    for (i = 0; i < list.length; i++) {
+      p = carry(list[i], o, way);
+      if (o.still && (p.shape === "spark" || p.shape === "trail" || p.shape === "comet" || p.shape === "head")) continue;
+      if (p.shape === "trail") {
+        if (!trails[p.label]) trails[p.label] = [];
+        trails[p.label].push(p);
+      } else if (p.shape === "comet") {
+        comets.push(p);
+      } else {
+        body(out, p, o, web, list.length <= TIED_PIECES);
+      }
+    }
+    for (i = 0; i < comets.length; i++) streak(out, comets[i], trails[comets[i].label] || [], o);
+  }
+  if (still) shift(out, still);
+  return {
+    glow: new Float32Array(out.glow).buffer,
+    shape: new Float32Array(out.shape).buffer,
+    line: new Float32Array(out.line).buffer,
+    dust: dust(at, o, web.unit, still ? still.fade : 1),
+    sparse: DUST_SPARSE
+  };
+}
+
+function shift(out, still) {
+  var i;
+  var a;
+  for (i = 0, a = out.glow; i < a.length; i += 9) {
+    a[i] += still.dx; a[i + 1] += still.dy; a[i + 7] *= still.fade;
+  }
+  for (i = 0, a = out.shape; i < a.length; i += 9) {
+    a[i] += still.dx; a[i + 1] += still.dy; a[i + 7] *= still.fade;
+  }
+  for (i = 0, a = out.line; i < a.length; i += 11) {
+    a[i] += still.dx; a[i + 1] += still.dy; a[i + 2] += still.dx; a[i + 3] += still.dy;
+    a[i + 6] *= still.fade; a[i + 7] *= still.fade;
+  }
+}
+
+// Three layers of dust for the dust shader, far to near: pixels per unit of the
+// shader (its u_resolution, both numbers), its time, its seed, its brightness.
+// The short side sets the unit, so a speck is as big on any screen shape.
+function dust(time, o, unit, fade) {
+  var side = Math.min(o.width, o.height);
+  var layers = [[0.9, 0.09, 2.6], [1.5, 0.17, 2.4], [2.6, 0.3, 1.5]];
+  var out = [];
+  var i;
+  var t;
+  for (i = 0; i < layers.length; i++) {
+    t = (time * layers[i][1]) % 3600;
+    if (t < 0) t += 3600;
+    out.push(side * layers[i][0], t, (o.seed % 97) + 13 * i + 1, layers[i][2] * fade);
+  }
+  return out;
+}
+
+export { frame, stillness };

@@ -224,6 +224,14 @@ nothing in the repo started; `taos-kwin-session` now only stops that old unit at
 - **Not covered**: an app inside an app group container (not a site app) talks to that container's own session bus
   (`appgroups.cpp` starts one per group), so its inhibit does not reach this service until that bus is bridged.
 
+## Screensaver program (`grants/my.taos.saver.desktop`)
+
+The screensaver's picture is drawn by `taos-saver-host` (source in `native/scene/`), installed by
+`native/install-desktop.sh` into `/opt/taos/kwin/bin`. The grant file lets that one program ask KWin to show its window
+above the lock screen (`kde_lockscreen_overlay_v1`). The grant is root-owned, but KWin also reads grant files in a
+person's own data folder, so it does not keep other programs of the same person from being granted the same.
+Only `taos-power` is meant to start the program; installing it starts nothing.
+
 ## Phone lock screen (`lock/mobile/`)
 
 `lock/mobile/org.taos.mobileshell/` is the taOS lock screen for phones: clock, tabs and a PIN keypad, drawn in plain

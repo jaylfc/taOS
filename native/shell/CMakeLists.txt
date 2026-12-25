@@ -56,6 +56,14 @@ add_subdirectory(desktop-icons)
 add_subdirectory(toasts)
 add_subdirectory(overview-desktop)
 add_subdirectory(appgroups)
+# The screensaver program (native/scene), installed into the KWin component. It needs Qt 6.12; its tests build from
+# native/scene on their own.
+if(Qt6_VERSION VERSION_GREATER_EQUAL 6.12)
+    set(TAOS_SCENE_TESTS OFF)
+    add_subdirectory(${CMAKE_CURRENT_SOURCE_DIR}/../scene scene)
+else()
+    message(STATUS "Qt ${Qt6_VERSION} is older than 6.12: taos-saver-host is not built")
+endif()
 
 # The lock screen unit test lives with the component it tests (native/kwin/lock), not
 # here; register it so the shell ctest run (and CI) executes it. Pure QML via

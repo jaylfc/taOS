@@ -27,6 +27,7 @@ lib/taos_power/locker_config.py	added	screensaver: starts, watches and ends the 
 lib/taos_power/saver.py	added	screensaver: starts, watches and ends the picture and keeps the promised lock time; not on the first host
 lib/taos_power/show.py	added	screensaver: starts, watches and ends the picture and keeps the promised lock time; not on the first host
 lib/taos_power/windows.py	added	screensaver: starts, watches and ends the picture and keeps the promised lock time; not on the first host
+share/applications/my.taos.saver.desktop	added	screensaver: lets KWin show the picture program above the lock screen; not on the first host
 lib/taos_power/schedule.py	added	display sleep, lock and inhibit service replacing the hand-placed swayidle stopgap
 lib/taos_power/settings.py	added	display sleep, lock and inhibit service replacing the hand-placed swayidle stopgap
 lib/taos_power/state.py	added	display sleep, lock and inhibit service replacing the hand-placed swayidle stopgap
