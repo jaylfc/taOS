@@ -5,25 +5,51 @@ import logging
 logger = logging.getLogger(__name__)
 
 
+def account_gone(app_state, user_id: str) -> bool:
+    """Whether *user_id* names an account that no longer exists.
+
+    Ask this right AFTER storing something for a person. The account goes
+    first and its things are swept second, so a row the sweep missed was
+    stored when the account was already gone, and this says so. An empty id
+    (an old install with one password) has no account that could go.
+    """
+    return bool(user_id) and app_state.auth.get_user_by_id(user_id) is None
+
+
 async def remove_account_devices(app_state, user_id: str) -> None:
     """Leave nothing behind that can still deliver something to *user_id*.
 
-    The account's devices (blocked ones included) and its browser alert
-    subscriptions go. Each part is guarded on its own: a failure in one does
-    not stop the other, and neither changes the answer of the route.
+    The account's devices (blocked ones included), the casts it started or
+    that run on those devices, and its browser alert subscriptions go. Each
+    part is guarded on its own: a failure in one does not stop the others, and
+    none changes the answer of the route.
     """
     if not user_id:
         return
 
+    device_ids: list[str] = []
     store = getattr(app_state, "device_store", None)
     if store is None:
         logger.warning("no device store, cannot clean up devices of a removed account")
     else:
+        try:  # only for the casts below: the devices go also when this fails
+            device_ids = [d["device_id"] for d in await store.list_for_user(user_id)]
+        except Exception:  # noqa: BLE001
+            logger.warning("could not list devices of a removed account", exc_info=True)
         try:
             removed = await store.remove_user(user_id)
             logger.info("removed %d device row(s) of removed account", removed)
         except Exception:  # noqa: BLE001
             logger.warning("could not clean up devices of a removed account", exc_info=True)
+
+    casts = getattr(app_state, "cast_tokens", None)
+    if casts is not None:
+        try:
+            casts.revoke_for_user(user_id)
+            for device_id in device_ids:
+                casts.revoke_for_device(device_id)
+        except Exception:  # noqa: BLE001
+            logger.warning("could not end the casts of a removed account", exc_info=True)
 
     push_store = getattr(app_state, "notif_push_store", None)
     if push_store is None:

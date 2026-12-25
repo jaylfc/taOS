@@ -153,10 +153,15 @@ class CastTokenStore:
         The paired-device registry's unpair path MUST call this; cast-end
         revocation alone does not cover a device that is unpaired mid-cast.
         """
+        return self._revoke_where(lambda g: g.device_id == device_id)
+
+    def revoke_for_user(self, user_id: str) -> int:
+        """Account removal: revoke every cast *user_id* started. Returns the count."""
+        return self._revoke_where(lambda g: g.user_id == user_id)
+
+    def _revoke_where(self, matches: Callable[[CastGrant], bool]) -> int:
         with self._lock:
-            doomed = [
-                h for h, g in self._by_hash.items() if g.device_id == device_id
-            ]
+            doomed = [h for h, g in self._by_hash.items() if matches(g)]
             for h in doomed:
                 grant = self._by_hash.pop(h)
                 grant.revoked = True

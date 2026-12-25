@@ -9,6 +9,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import HTMLResponse, JSONResponse
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator
 
+from tinyagentos.account_cleanup import account_gone, remove_account_devices
 from tinyagentos.agent_token_auth import check_agent_scope_for_project, registry_agent_caller
 from tinyagentos.auth import get_current_user
 from tinyagentos.notifications import DELIVERY_STYLES, VALID_LEVELS, OsIdConflict
@@ -638,6 +639,10 @@ async def subscribe_notifications_push(
         p256dh=sub.keys.p256dh,
         auth=sub.keys.auth,
     )
+    if account_gone(request.app.state, user_id):
+        # Removed while this request was on its way: keep nothing.
+        await remove_account_devices(request.app.state, user_id)
+        return JSONResponse({"error": "this account no longer exists"}, status_code=401)
     return {"ok": True}
 
 

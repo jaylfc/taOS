@@ -20,6 +20,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field, model_validator
 
+from tinyagentos.account_cleanup import account_gone, remove_account_devices
 from tinyagentos.auth_context import CurrentUser
 from tinyagentos.project_create_guard import (
     closed_project_create_reason,
@@ -1384,6 +1385,12 @@ async def _apply_device_pairing_grant(request: Request, decision: dict, value) -
             scopes=default_scopes(record.get("platform") or "")
             | await pairing_extras(request, decision),
         )
+        if account_gone(request.app.state, decision.get("user_id") or ""):
+            # Removed while the answer was on its way: the new key goes too.
+            await remove_account_devices(request.app.state, decided_by)
+            await store.set_decision(pair_request_id, "denied", decided_by=decided_by)
+            await publish_pairing(request.app.state, record, "ended")
+            return True
         updated = await store.set_decision(
             pair_request_id, "accepted",
             device_id=device["device_id"], decided_by=decided_by,

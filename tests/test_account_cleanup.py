@@ -6,6 +6,7 @@ from httpx import ASGITransport, AsyncClient
 from taos_test_csrf import csrf_event_hooks
 
 from tinyagentos.account_cleanup import remove_account_devices
+from tinyagentos.cast_tokens import CastTokenStore
 from tinyagentos.device_store import DeviceStore
 
 
@@ -314,3 +315,134 @@ class TestDeviceStoreRemovesBlocked:
             assert await store.get(blocked["device_id"]) is None
         finally:
             await store.close()
+
+
+class TestAddedWhileTheAccountGoes:
+    """A request that began before the removal and stores its row after it."""
+
+    async def _carol(self, app, client):
+        await app.state.notif_push_store.init()
+        await client.post(
+            "/auth/setup",
+            json={"username": "admin", "full_name": "Admin", "email": "", "password": "adminpass", "auto_login": False},
+        )
+        admin = await client.post(
+            "/auth/login",
+            json={"username": "admin", "password": "adminpass", "auto_login": False},
+        )
+        member = await TestRouteDeleteUser()._make_user(client, admin.cookies, "carol")
+        return admin.cookies, member.cookies, _user_id(app, "carol")
+
+    def _remove_first(self, monkeypatch, client, admin_cookies, store, name):
+        """The whole removal runs just before *store* writes the new row."""
+        write = getattr(store, name)
+        answers = []
+
+        async def late(*args, **kwargs):
+            gone = await client.delete("/auth/users/carol", cookies=admin_cookies)
+            answers.append(gone.status_code)
+            return await write(*args, **kwargs)
+
+        monkeypatch.setattr(store, name, late)
+        return answers
+
+    @pytest.mark.asyncio
+    async def test_a_late_device_is_refused_and_not_kept(self, app, auth_client, monkeypatch):
+        admin, carol, carol_id = await self._carol(app, auth_client)
+        store = app.state.device_store
+        answers = self._remove_first(monkeypatch, auth_client, admin, store, "register")
+
+        resp = await auth_client.post(
+            "/api/devices/register", json={"platform": "ios"}, cookies=carol)
+
+        assert answers == [200]
+        assert resp.status_code == 401, resp.text
+        assert "scoped_token" not in resp.text
+        assert await store.list_for_user(carol_id) == []
+
+    @pytest.mark.asyncio
+    async def test_a_late_browser_alert_is_refused_and_not_kept(self, app, auth_client, monkeypatch):
+        admin, carol, carol_id = await self._carol(app, auth_client)
+        store = app.state.notif_push_store
+        answers = self._remove_first(monkeypatch, auth_client, admin, store, "upsert")
+
+        resp = await auth_client.post(
+            "/api/notifications/push/subscribe",
+            json={"subscription": {"endpoint": "https://push.example/late", "keys": {"p256dh": "p", "auth": "a"}}},
+            cookies=carol,
+        )
+
+        assert answers == [200]
+        assert resp.status_code == 401, resp.text
+        assert await store.list_all_for_user(carol_id) == []
+
+    @pytest.mark.asyncio
+    async def test_a_late_approved_pairing_gives_no_key(self, app, client, monkeypatch):
+        pair = (await client.post(
+            "/api/devices/pair-requests", json={"platform": "ios", "display_name": "Phone"})).json()
+        pid = pair["pair_request_id"]
+        decision = next(
+            d for d in (await client.get("/api/decisions")).json()["items"]
+            if (d.get("metadata") or {}).get("pair_request_id") == pid)
+        owner, store, auth = decision["user_id"], app.state.device_store, app.state.auth
+        write, find = store.register, auth.get_user_by_id
+        made = []
+
+        async def late(**kwargs):
+            made.append(await write(**kwargs))
+            monkeypatch.setattr(
+                auth, "get_user_by_id", lambda uid: None if uid == owner else find(uid))
+            return made[-1]
+
+        monkeypatch.setattr(store, "register", late)
+        await client.post(f"/api/decisions/{decision['id']}/answer", json={"value": "approve"})
+
+        assert len(made) == 1 and made[0]["user_id"] == owner
+        assert await store.get_by_token(made[0]["scoped_token"]) is None
+        assert (await app.state.device_pair_requests.get(pid))["status"] == "denied"
+
+
+class TestCastsEnd:
+    @pytest.mark.asyncio
+    async def test_casts_of_the_person_and_to_their_devices_end(self, tmp_path):
+        store = DeviceStore(tmp_path / "devices.db")
+        await store.init()
+        try:
+            screen = await store.register(user_id="u1", platform="android")
+            casts = CastTokenStore()
+
+            def cast(user_id, device_id):
+                return casts.mint(
+                    user_id=user_id, view_kind="canvas", view_id="v", device_id=device_id)[0]
+
+            own = cast("u1", "tv-in-the-hall")
+            to_their_screen = cast("u2", screen["device_id"])
+            other = cast("u2", "tv-in-the-hall")
+            state = type("State", (), {
+                "device_store": store, "notif_push_store": None, "cast_tokens": casts})()
+
+            await remove_account_devices(state, "u1")
+
+            assert casts.resolve(own) is None
+            assert casts.resolve(to_their_screen) is None
+            assert casts.resolve(other) is not None
+        finally:
+            await store.close()
+
+    @pytest.mark.asyncio
+    async def test_a_failing_cast_store_does_not_keep_the_alerts(self, app):
+        push = app.state.notif_push_store
+        await push.init()
+        try:
+            await push.upsert(user_id="u1", endpoint="https://push.example/a", p256dh="p", auth="a")
+
+            class Broken:
+                def revoke_for_user(self, user_id):
+                    raise RuntimeError("casts down")
+
+            state = type("State", (), {
+                "device_store": None, "notif_push_store": push, "cast_tokens": Broken()})()
+            await remove_account_devices(state, "u1")
+            assert await push.list_all_for_user("u1") == []
+        finally:
+            await push.close()
