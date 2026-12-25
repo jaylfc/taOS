@@ -77,6 +77,7 @@ class Collector:
     def _message(self) -> tuple[dict, dict] | None:
         if not all(i.settled for i in self.instances):
             return None
+        self.refresh()
         now = {(r["instance"], r["run"], r["id"]): r for i in self.instances for r in i.rows.values()}
         if self._takes_activity:
             for key, doing in self.activity.items():
@@ -102,14 +103,24 @@ class Collector:
         """The controller took the last message, so it is known and the right one."""
         return self._sent is not None
 
+    def refresh(self) -> None:
+        """The state of agy rows, looked up anew. From any thread."""
+        for i in self.instances:
+            try:
+                i.refresh()
+            except Exception as exc:  # the list goes on without it
+                logger.warning("the state of Antigravity sessions could not be read (%s)", type(exc).__name__)
+
     def working(self, tool: str) -> list[tuple[tuple, str]]:
         """(row key, the tool's own session id) of its sessions that work now."""
+        self.refresh()
         return [((r["instance"], r["run"], r["id"]), session)
                 for i in self.instances for r in list(i.rows.values())
                 if r["tool"] == tool and r["state"] == "working" and (session := i.session(r["id"]))]
 
     def listed(self, tool: str) -> set[str]:
         """The tool's own ids of all its sessions in the list, at rest or not."""
+        self.refresh()
         return {session for i in self.instances for r in list(i.rows.values())
                 if r["tool"] == tool and (session := i.session(r["id"]))}
 

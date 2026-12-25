@@ -1,6 +1,6 @@
 ### Added
 
-- The live list says what a working Claude Code session does right now and since
+- The live list says what a working Claude Code or Antigravity session does right now and since
   when: command, edit, read, web, helper, tool or thinking (`activity`,
   `activity_since`). It is one word of a fixed list, checked on the controller
   too, and `sessions:read` is enough for it. The collector takes it from the last
