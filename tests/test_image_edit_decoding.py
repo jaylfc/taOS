@@ -83,14 +83,14 @@ def _make_png_grey(depth, pixel_values, tRNS_value=None):
     iend_crc = struct.pack('>I', zlib.crc32(b'IEND') & 0xffffffff)
     iend_chunk = struct.pack('>I', 0) + b'IEND' + iend_crc
 
-    if trns_chunk:
+    if trns_chunk is not None:
         png = signature + ihdr_chunk + trns_chunk + idat_chunk + iend_chunk
     else:
         png = signature + ihdr_chunk + idat_chunk + iend_chunk
     return png
 
 
-def test_inpaint_2bit_4bit_transparency(tmp_path):
+def test_open_grey_png_trns_scaling():
     """Test that 2-bit and 4-bit grey PNGs with tRNS have correct alpha.
 
     For depth 2: key=1, pixel values [1, 0] -> alpha [0, 255]
@@ -102,7 +102,6 @@ def test_inpaint_2bit_4bit_transparency(tmp_path):
     settings = Settings(model_dir='/tmp', threads=2)
 
     # Test depth 2 with tRNS
-    print("Testing depth 2 with tRNS...")
     png_d2 = _make_png_grey(2, [1, 0], tRNS_value=1)
     image = _open_image(png_d2, "image", settings)
     rgb, alpha = _decode_rgb_and_alpha(image)
@@ -111,7 +110,6 @@ def test_inpaint_2bit_4bit_transparency(tmp_path):
     assert alpha[0, 1] == 255, f"Other pixel should have alpha 255, got {alpha[0, 1]}"
 
     # Test depth 4 with tRNS
-    print("Testing depth 4 with tRNS...")
     png_d4 = _make_png_grey(4, [1, 0], tRNS_value=1)
     image = _open_image(png_d4, "image", settings)
     rgb, alpha = _decode_rgb_and_alpha(image)
@@ -120,21 +118,18 @@ def test_inpaint_2bit_4bit_transparency(tmp_path):
     assert alpha[0, 1] == 255, f"Other pixel should have alpha 255, got {alpha[0, 1]}"
 
     # Test depth 2 without tRNS -> alpha None
-    print("Testing depth 2 without tRNS...")
     png_d2_no_trns = _make_png_grey(2, [1, 0], tRNS_value=None)
     image = _open_image(png_d2_no_trns, "image", settings)
     rgb, alpha = _decode_rgb_and_alpha(image)
     assert alpha is None, f"Depth 2 without tRNS should have alpha None, got {alpha}"
 
     # Test depth 4 without tRNS -> alpha None
-    print("Testing depth 4 without tRNS...")
     png_d4_no_trns = _make_png_grey(4, [1, 0], tRNS_value=None)
     image = _open_image(png_d4_no_trns, "image", settings)
     rgb, alpha = _decode_rgb_and_alpha(image)
     assert alpha is None, f"Depth 4 without tRNS should have alpha None, got {alpha}"
 
     # Test depth 1 (should pass, no scaling needed)
-    print("Testing depth 1 with tRNS...")
     png_d1 = _make_png_grey(1, [1, 0], tRNS_value=1)
     image = _open_image(png_d1, "image", settings)
     rgb, alpha = _decode_rgb_and_alpha(image)
@@ -144,7 +139,6 @@ def test_inpaint_2bit_4bit_transparency(tmp_path):
     assert alpha is not None, "Depth 1 should have alpha"
 
     # Test depth 8 (should pass, no scaling needed)
-    print("Testing depth 8 with tRNS...")
     png_d8 = _make_png_grey(8, [1, 0], tRNS_value=1)
     image = _open_image(png_d8, "image", settings)
     rgb, alpha = _decode_rgb_and_alpha(image)

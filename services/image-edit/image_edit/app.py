@@ -132,8 +132,8 @@ def _open_image(data: bytes, label: str, settings: Settings) -> Image.Image:
         image = Image.open(io.BytesIO(data))
     except Exception as exc:
         raise _RequestError(400, f"{label} could not be decoded") from exc
-    if image.format == "PNG" and image.mode == "L" and isinstance(image.info.get("transparency"), int):
-        # Scale transparency from its original range (0..2^depth-1) to 0..255
+    if image.format == "PNG" and isinstance(image.info.get("transparency"), int):
+        # Pillow scales pixels but leaves tRNS unscaled; re-scale transparency
         depth = data[24]
         if depth in (2, 4):
             transparency = image.info["transparency"]
