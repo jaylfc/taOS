@@ -277,3 +277,7 @@ from tinyagentos.routes.cluster_sso_node import settings_router as _node_setting
 
 router.include_router(_node_router)
 approvals_router.include_router(_node_settings_router)
+
+from tinyagentos.routes.saver_settings import router as _saver_settings_router  # noqa: E402
+
+approvals_router.include_router(_saver_settings_router)
