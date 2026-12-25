@@ -4366,3 +4366,9 @@ Bearer. The key's agent decides the tool list; calls run the same code as
 is answering. Details and the per-framework table: `docs/agents/taos-skills-mcp.md`.
 
 - **Coding sessions collectors on paired workers** (`routes/coding_collector_workers.py`): `POST /api/cluster/coding-collector/containers|credential` (worker-signed) and, for a signed-in admin, `GET|POST /api/cluster/workers/{name}/containers`, `DELETE .../{id}`, `POST .../{id}/resume`. Agent tokens reach none of them. See `docs/coding-sessions-live.md`.
+
+## Screensaver settings (per person on the controller)
+
+`GET /api/desktop/screensaver` and `PUT /api/desktop/screensaver` live in `tinyagentos/routes/screensaver.py` and are mounted from `tinyagentos/routes/lock_settings.py`. A member's signed-in session can read and write their own rows. The desktop router's writes stay admin-only, so this route is not on that router. The body is `{"key", "value"}` with no account id. The host local token and an agent token are refused. `PUT` uses the session CSRF check.
+
+The rows, words, choices and defaults come from `shared/scene/settings.json`. Only rows kept for the person (`kept` P, kind choice, percent or object) are written, by `tinyagentos/screensaver_store.py`, to `data_dir/screensaver/<user id>.json`. Device rows and power rows are listed and are not written here. `agents_shown` is the existing `activity_shown` mark on `tinyagentos/routes/activity_agents.py`. A corrupt person file is HTTP 500, not the defaults. A save writes no activity event. Preview and Back to defaults are list rows, not start, stop or clear endpoints. Guide: `docs/screensaver-settings.md`. Agent note: `docs/agent-manual/repo/20-screensaver-settings.md`.
