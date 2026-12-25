@@ -165,8 +165,11 @@ class TestRoutesWithDamagedMessages:
         upstream.json.return_value = {"error": "Save\udce2", "generation": 1}
         ctx = _mock_bus_client({})
         ctx.__aenter__.return_value.post.return_value = upstream
-        with patch("tinyagentos.routes.a2a_bus_inbox.httpx.AsyncClient", return_value=ctx):
-            resp = await inbox_mod._forward_json(request, "/a2a/link/claim", frozenset({"generation"}))
+        with (
+            patch("tinyagentos.routes.a2a_bus_inbox.httpx.AsyncClient", return_value=ctx),
+            patch.object(inbox_mod, "_right_still_holds", AsyncMock(return_value=True)),
+        ):
+            resp = await inbox_mod._forward_json(request, "/a2a/link/claim", frozenset({"generation"}), "an-agent")
         assert resp.status_code == 409
         assert json.loads(resp.body) == {"error": "Save\ufffd", "generation": 1}
 
