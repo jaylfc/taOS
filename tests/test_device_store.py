@@ -105,6 +105,129 @@ async def test_find_blocked_by_push_token(store):
 
 
 @pytest.mark.asyncio
+async def test_find_blocked_by_push_token_cleared_hash(store):
+    """After clear_push_token (410), a blocked device is found by the hash of
+    its address, not the plain token."""
+    dev = await store.register(user_id="u1", platform="ios", push_token="pt1")
+    # Simulate APNs 410 clearing the token
+    assert await store.clear_push_token(dev["device_id"], "pt1") is True
+    # Block the device so find_blocked_by_push_token can find it
+    await store.block(dev["device_id"])
+    # Now find_blocked_by_push_token should match via cleared_push_hash
+    assert await store.find_blocked_by_push_token("u1", "pt1") == dev["device_id"]
+    # Different user should not match
+    assert await store.find_blocked_by_push_token("u2", "pt1") is None
+    # Empty address finds nothing
+    assert await store.find_blocked_by_push_token("u1", "") is None
+
+
+@pytest.mark.asyncio
+async def test_find_blocked_by_push_token_another_user(store):
+    """find_blocked_by_push_token is scoped to the owning user."""
+    dev = await store.register(user_id="u1", platform="ios", push_token="pt1")
+    await store.block(dev["device_id"])
+    assert await store.find_blocked_by_push_token("u2", "pt1") is None
+
+
+@pytest.mark.asyncio
+async def test_find_blocked_by_push_token_one_char_longer(store):
+    """An address one character longer than the registered one should not match."""
+    dev = await store.register(user_id="u1", platform="ios", push_token="pt1")
+    await store.clear_push_token(dev["device_id"], "pt1")
+    await store.block(dev["device_id"])
+    # "pt12" is one character longer than "pt1", should not match via push_token=
+    assert await store.find_blocked_by_push_token("u1", "pt12") is None
+
+
+@pytest.mark.asyncio
+async def test_find_blocked_by_push_token_empty_address(store):
+    """An empty address should find nothing."""
+    dev = await store.register(user_id="u1", platform="ios", push_token="pt1")
+    await store.block(dev["device_id"])
+    assert await store.find_blocked_by_push_token("u1", "") is None
+
+
+@pytest.mark.asyncio
+async def test_410_without_block(store):
+    """410 without a block: find_blocked_by_push_token returns None."""
+    dev = await store.register(user_id="u1", platform="ios", push_token="pt1")
+    # Simulate APNs 410 clearing the token (but device is not blocked)
+    assert await store.clear_push_token(dev["device_id"], "pt1") is True
+    # Device is not blocked, so should not be found
+    assert await store.find_blocked_by_push_token("u1", "pt1") is None
+
+
+@pytest.mark.asyncio
+async def test_410_then_new_address_then_block(store):
+    """After 410 and a new address, block finds the new address, not the old."""
+    dev = await store.register(user_id="u1", platform="ios", push_token="pt1")
+    # Simulate APNs 410 clearing the token
+    assert await store.clear_push_token(dev["device_id"], "pt1") is True
+    # Register a new address
+    await store.update_push_token(dev["device_id"], "pt2")
+    # Block the device
+    await store.block(dev["device_id"])
+    # Should find by the new address
+    assert await store.find_blocked_by_push_token("u1", "pt2") == dev["device_id"]
+    # Old address should not be found
+    assert await store.find_blocked_by_push_token("u1", "pt1") is None
+
+
+@pytest.mark.asyncio
+async def test_blocked_scopes_and_no_plain_address(store):
+    """After 410 + block, scopes is '' and plain address is in no column."""
+    dev = await store.register(user_id="u1", platform="ios", push_token="the-plain-address")
+    assert await store.clear_push_token(dev["device_id"], "the-plain-address") is True
+    await store.block(dev["device_id"])
+    cur = await store._db.execute(
+        "SELECT * FROM devices WHERE device_id = ?", (dev["device_id"],))
+    row = dict(zip([c[0] for c in cur.description], await cur.fetchone()))
+    assert row["scopes"] == ""
+    assert row["push_token"] == ""
+    assert row["cleared_push_hash"]
+    assert all("the-plain-address" not in str(value) for value in row.values())
+
+
+@pytest.mark.asyncio
+async def test_old_database_migration_cleared_hash(tmp_path):
+    """The cleared_push_hash column must be retrofitted onto an old database."""
+    import aiosqlite
+
+    path = tmp_path / "devices.db"
+    async with aiosqlite.connect(path) as db:
+        await db.execute(
+            """
+            CREATE TABLE devices (
+                device_id TEXT PRIMARY KEY,
+                user_id TEXT NOT NULL,
+                platform TEXT NOT NULL,
+                push_token TEXT NOT NULL DEFAULT '',
+                scoped_token TEXT NOT NULL UNIQUE,
+                display_name TEXT NOT NULL DEFAULT '',
+                registered_at INTEGER NOT NULL DEFAULT (strftime('%s','now')),
+                last_seen INTEGER NOT NULL DEFAULT (strftime('%s','now')),
+                revoked INTEGER NOT NULL DEFAULT 0
+            )
+            """
+        )
+        await db.execute(
+            "INSERT INTO devices (device_id, user_id, platform, push_token, scoped_token) "
+            "VALUES ('d-old', 'u1', 'ios', 'pt1', 'taosdev_pre_block')"
+        )
+        await db.commit()
+
+    s = DeviceStore(path)
+    await s.init()
+    try:
+        # The phone that was there before the update gets the whole protection.
+        assert await s.clear_push_token("d-old", "pt1") is True
+        await s.block("d-old")
+        assert await s.find_blocked_by_push_token("u1", "pt1") == "d-old"
+    finally:
+        await s.close()
+
+
+@pytest.mark.asyncio
 async def test_blocked_token_rejected_by_get_by_token(store):
     """A blocked device's scoped token must not resolve -- get_by_token is the
     store-level gate used by require_device (the real device-bearer auth path)."""
