@@ -1,0 +1,2 @@
+### Fixed
+- Native build checks: `.github/workflows/native.yml` now runs for every pull request into `native`. It used to run only when files under `native/` changed, while the branch requires its jobs, so a change in shared files (the screensaver's scene core, a documentation gate) could never be merged. A change in `shared/scene/` that lands on `native` also builds a new desktop bundle. Nothing changes on a computer that runs taOS.

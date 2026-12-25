@@ -34,6 +34,8 @@ Qt 6 and LayerShellQt (LGPL-3.0, dynamically linked), libwayland (MIT), GStreame
 `Cargo.lock` (each under its own licence; none is vendored here). No library source is copied
 into the tree.
 
+Qt Shader Tools (library LGPL-3.0, the `qsb` tool GPL-3.0) is installed by `ci/install-qt.sh` and used only while building, to compile shaders to `.qsb` files; it is not linked into the desktop bundle and is not shipped.
+
 ## Libraries copied into the desktop bundle
 
 The CI-built desktop bundle links Survival Studio against the build runner's libzim (`libzim.so.8`), which Debian 13 does
