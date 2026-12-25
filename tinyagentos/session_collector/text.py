@@ -10,7 +10,7 @@ import os
 
 import httpx
 
-from tinyagentos.session_collector.activity import READERS
+from tinyagentos.session_collector import read_claude_code
 from tinyagentos.session_collector.pinning import MISMATCH
 from tinyagentos.session_collector.read_session import CannotRead, Moved, read_page, read_step
 from tinyagentos.session_collector.run import _REVOKED_TRIES, Collector
@@ -70,13 +70,12 @@ class TextAnswers:
             return {"error": "not_shared"}
         try:
             tool, session = self.collector.session_of(ask.get("instance"), ask.get("run"), ask.get("id"))
-            reader = READERS.get(tool) if isinstance(tool, str) else None
-            if reader is None or session is None:
+            if tool != "claude" or session is None:
                 raise CannotRead("no reader")
-            path = reader.session_file(session, self.home)
+            path = read_claude_code.session_file(session, self.home)
             if ask.get("step") is not None:
-                return {"step": read_step(path, ask["step"], reader.step, reader.outcome)}
-            return {"page": read_page(path, reader.understand,
+                return {"step": read_step(path, ask["step"], read_claude_code.step, read_claude_code.outcome)}
+            return {"page": read_page(path, read_claude_code.understand,
                                       before=ask.get("before"), after=ask.get("after"))}
         except Moved:
             return {"error": "moved"}

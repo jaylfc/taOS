@@ -12,7 +12,7 @@ from __future__ import annotations
 
 import time
 
-from tinyagentos.activity.feed import A2A, ANSWER, EXCHANGE, MEMORY, MESSAGE, ActivityFeed, Pulse, key
+from tinyagentos.activity.feed import A2A, ANSWER, EXCHANGE, MEMORY, MESSAGE, REVIEWER, ActivityFeed, Pulse, key
 from tinyagentos.activity.models import PREFIX, short_names
 from tinyagentos.coding_live.agent_sessions import sessions_with_agents
 from tinyagentos.device_agents import device_agents, owned_registry_agents
@@ -147,6 +147,10 @@ def shown(pulse: Pulse, who: People, owner_id: str, rights: frozenset[str]) -> l
         return []
     base = {"seq": pulse.seq, "at": pulse.at, "kind": pulse.kind, "from": f"agent:{sender}"}
     if pulse.kind != MESSAGE:
+        if pulse.by:
+            if pulse.kind == ANSWER:
+                return [{"seq": pulse.seq, "at": pulse.at, "kind": pulse.kind, "from": pulse.service, "to": pulse.by}]
+            return [{"seq": pulse.seq, "at": pulse.at, "kind": pulse.kind, "from": pulse.by, "to": pulse.service}]
         return [{**base, "to": pulse.service} if pulse.kind != ANSWER
                 else {**base, "from": pulse.service, "to": f"agent:{sender}"}]
     if not who.open(pulse.members, pulse.silent) or who.closed.intersection(pulse.to):
@@ -179,6 +183,31 @@ def _models(seen: list[tuple[Pulse, dict]]) -> list[dict]:
     return nodes
 
 
+def _reviewer(pairs: list[tuple[Pulse, dict]], rights: frozenset[str]) -> list[dict]:
+    since = time.time() - _MODEL_STAYS
+    seen = [(pulse, line) for pulse, line in pairs if pulse.at >= since
+            and (pulse.service == REVIEWER or pulse.by == REVIEWER)]
+    if not seen:
+        return []
+    facts = []
+    agent_lines = [(pulse, line) for pulse, line in seen if pulse.service == REVIEWER]
+    if not agent_lines:
+        return []
+    last = agent_lines[-1][1]
+    who = last["from"] if last["to"] == REVIEWER else last["to"]
+    facts.append({"label": "Last", "value": who.removeprefix("agent:")})
+    done = [pulse for pulse, _ in agent_lines if pulse.kind == ANSWER]
+    if done:
+        result = {"pass": "Passed", "block": "Changes needed", "none": "No result"}.get(done[-1].detail, "")
+        if result:
+            facts.append({"label": "Result", "value": result})
+    if ACTIVITY_READ in rights:
+        model = [pulse.service.removeprefix(PREFIX) for pulse, _ in seen if pulse.by == REVIEWER and pulse.service.startswith(PREFIX)]
+        if model:
+            facts.append({"label": "Model", "value": short_names([model[-1]])[model[-1]]})
+    return [{"id": REVIEWER, "kind": REVIEWER, "name": "Reviewer", "facts": facts, "last": last["at"]}]
+
+
 def answer(feed: ActivityFeed, who: People, owner_id: str, rights: frozenset[str],
            boot: str | None, after: int | None) -> dict:
     pulses = feed.pulses()
@@ -198,6 +227,7 @@ def answer(feed: ActivityFeed, who: People, owner_id: str, rights: frozenset[str
             facts = [{"label": "Last", "value": " to ".join(ends)}]
         nodes.append({"id": service, "kind": service, "name": name, "facts": facts,
                       "last": last["at"] if last else None})
+    nodes += _reviewer(pairs, rights)
     nodes += _models(pairs)
     # Without a place to go on from, or after a restart: what was is no news.
     news = [p for p in seen if p["seq"] > after] if after is not None and boot == feed.boot else []

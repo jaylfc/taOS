@@ -636,6 +636,16 @@ def _is_agent_auth_broker_path(method: str, path: str) -> bool:
     """True only for the sign-in broker routes; each route verifies the caller."""
     return any(m == method and rx.match(path) for m, rx in _AGENT_AUTH_BROKER_ROUTES)
 
+# Activity review report: a registered agent posts its own review progress.
+_AGENT_ACTIVITY_REVIEW_ROUTES = (
+    ("POST", re.compile(r"^/api/activity/reviews$")),
+)
+
+
+def _is_agent_activity_review_path(method: str, path: str) -> bool:
+    """True only for POST /api/activity/reviews; the route verifies identity."""
+    return any(m == method and rx.match(path) for m, rx in _AGENT_ACTIVITY_REVIEW_ROUTES)
+
 
 def _is_agent_rotate_path(method: str, path: str) -> bool:
     """True only for POST /api/agents/registry/{id}/rotate-tokens, which an
@@ -1479,6 +1489,7 @@ class AuthMiddleware(BaseHTTPMiddleware):
                         or _is_agent_bio_path(request.method, path)
                         or _is_agent_secrets_self_path(request.method, path)
                         or _is_agent_auth_broker_path(request.method, path)
+                        or _is_agent_activity_review_path(request.method, path)
                         or _is_container_request_action_path(request.method, path)
                         or _is_agent_container_quota_path(request.method, path)
                         or _is_agent_skill_exec_path(request.method, path)
