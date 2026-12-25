@@ -373,19 +373,26 @@ async def _cli_scan() -> None:
         backend = LXCBackend()
 
     # Read the accounts from their file: an AuthManager would also tidy the
-    # sessions of the running controller.
-    accounts = data_dir / ".auth_user.json"
-    users = json.loads(accounts.read_text()).get("users", []) if accounts.exists() else []
+    # sessions of the running controller. They are read per notice, so a broken
+    # file costs a notice its owner and never the scan.
+    def list_users() -> list[dict]:
+        accounts = data_dir / ".auth_user.json"
+        return json.loads(accounts.read_text()).get("users", []) if accounts.exists() else []
+
     registry = AgentRegistryStore(data_dir / "agent_registry.db")
-    await registry.init()
+    try:
+        await registry.init()
+    except Exception:
+        logger.warning("disk_quota: agent list unreadable, notices go to the admin", exc_info=True)
     try:
         monitor = DiskQuotaMonitor(
             config, backend, notif_store,
-            registry=registry, auth=SimpleNamespace(list_users=lambda: users),
+            registry=registry, auth=SimpleNamespace(list_users=list_users),
         )
         results = await monitor.scan_all()
     finally:
         await registry.close()
+        await notif_store.close()
 
     save_config(config, data_dir / "config.yaml")
 
@@ -394,8 +401,6 @@ async def _cli_scan() -> None:
             "disk_quota: %s  %.2f/%.0f GiB  %s",
             r["name"], r["used_gib"], r["quota_gib"], r["state"],
         )
-
-    await notif_store.close()
 
 
 if __name__ == "__main__":

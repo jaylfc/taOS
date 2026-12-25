@@ -35,6 +35,7 @@ from tinyagentos.config import (
     validate_agent_name,
 )
 from tinyagentos.llm_gateway.cutover import llm_gateway_live_port, llm_gateway_models_check
+from tinyagentos.notification_recipient import person_of_request
 from tinyagentos.routes import agent_archive, agent_deploy, agent_import
 
 logger = logging.getLogger(__name__)
@@ -1109,7 +1110,7 @@ async def deploy_agent_endpoint(request: Request, body: DeployAgentRequest):
                                     message=f"Deploy failed for {body.name}: {err_msg}",
                                     level="error",
                                     source="agents.deploy",
-                                    user_id=getattr(request.state, "user_id", None),
+                                    user_id=person_of_request(request),
                                 )
                             await save_config_locked(config, config.config_path)
                             return
@@ -1227,7 +1228,7 @@ async def deploy_agent_endpoint(request: Request, body: DeployAgentRequest):
                             message=f"Deploy failed for {body.name}: {err_msg}",
                             level="error",
                             source="agents.deploy",
-                            user_id=getattr(request.state, "user_id", None),
+                            user_id=person_of_request(request),
                         )
             except Exception as exc:  # noqa: BLE001
                 agent = find_agent(config, body.name)
@@ -1251,7 +1252,7 @@ async def deploy_agent_endpoint(request: Request, body: DeployAgentRequest):
                         message=f"Deploy failed for {body.name}: {err_msg}",
                         level="error",
                         source="agents.deploy",
-                        user_id=getattr(request.state, "user_id", None),
+                        user_id=person_of_request(request),
                     )
             finally:
                 await save_config_locked(config, config.config_path)

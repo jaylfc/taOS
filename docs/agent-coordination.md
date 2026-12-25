@@ -1467,7 +1467,9 @@ a disk-quota warning, a restart timeout or resume, and a per-agent knowledge
 item all describe ONE agent, so they are scoped to that agent's owner (resolved
 through `tinyagentos/notification_recipient.py`: config stamp, then registry
 row, then first admin). An agent with no owner, or whose owner's account no
-longer exists, reaches the first admin, never every account. A machine-level row (an OS update, a whole-system status) still
+longer exists, reaches the first admin, never every account. When nobody is known
+and the accounts cannot be read, the notice is kept and logged but shown to
+nobody. A machine-level row (an OS update, a whole-system status) still
 broadcasts. The install-with-no-accounts edge (a legacy single-password setup)
 gets `None`, so its notices still broadcast there.
 
