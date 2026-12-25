@@ -35,6 +35,25 @@ class TstClusterTouch : public QObject
         return waitFor([this] { return visibleByName(u"device_phone-1"_s) && visibleByName(u"device_pixel-1"_s); });
     }
 
+    QQuickItem *machinesButton()
+    {
+        return findItem(m_win->contentItem(), [&](QQuickItem *i) {
+            return i->isVisible()
+                && QString::fromLatin1(i->metaObject()->className()).contains(u"AbstractButton"_s)
+                && findItem(i, [](QQuickItem *c) { return c->property("text").toString() == u"Machines"_s; }) != nullptr;
+        });
+    }
+    void tapMachinesButton()
+    {
+        QVERIFY(waitFor([this] { return machinesButton() != nullptr; }));
+        auto *b = machinesButton();
+        // Press at the button's lower edge, inside its touch reach but below its drawn box: without
+        // Layout.bottomMargin on the Segmented the first row below takes that press, so the page
+        // never switches and the test must fail.
+        QTest::mouseClick(m_win, Qt::LeftButton, {},
+                          b->mapToScene(QPointF(b->width() / 2, b->height() + 2)).toPoint());
+    }
+
 private Q_SLOTS:
     void initTestCase()
     {
@@ -63,6 +82,22 @@ private Q_SLOTS:
         QMetaObject::invokeMethod(m_win, "openDevice", Q_ARG(QVariant, QVariant(u"phone-1"_s)));
         QVERIFY(waitFor([this] { return visibleByName(u"right_agents-read"_s) != nullptr; }));
         TOUCH_PAGE(m_win, "cluster", u"detail"_s);
+    }
+    void machinesList()
+    {
+        open();
+        tapMachinesButton();
+        QVERIFY(waitFor([this] { return visibleByName(u"machine_local"_s); }));
+        TOUCH_PAGE(m_win, "cluster", u"machines-list"_s);
+    }
+    void machinesDetail()
+    {
+        open();
+        tapMachinesButton();
+        QVERIFY(waitFor([this] { return visibleByName(u"machine_local"_s); }));
+        QMetaObject::invokeMethod(visibleByName(u"machine_local"_s), "clicked");
+        QVERIFY(waitFor([this] { return visibleByName(u"processorName"_s) != nullptr; }));
+        TOUCH_PAGE(m_win, "cluster", u"machines-detail"_s);
     }
     void blocked()
     {

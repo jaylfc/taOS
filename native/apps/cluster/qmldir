@@ -1,3 +1,6 @@
 module cluster
 DeviceList 1.0 DeviceList.qml
 DeviceDetail 1.0 DeviceDetail.qml
+MachineList 1.0 MachineList.qml
+MachineDetail 1.0 MachineDetail.qml
+HardwareCard 1.0 HardwareCard.qml

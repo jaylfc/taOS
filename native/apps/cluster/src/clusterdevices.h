@@ -47,6 +47,8 @@ public:
     /// The platform in words. An unknown platform is returned as the controller sent it.
     /// An empty one is "Unknown platform".
     static QString kindWords(const QString &platform);
+    /// A theme hue for the round mark. Red is never one of them: red means blocked.
+    static QString kindHue(const QString &platform);
     /// The web DeviceRights label, or empty when that screen has no words for the right.
     static QString rightLabel(const QString &right);
     /// The web explaining line, or empty when there is none.
@@ -99,6 +101,7 @@ private:
     void setRightsProblem(const QString &state, const QString &text);
     static QVariantMap deviceFrom(const QJsonObject &o);
     static QVariantList labelledRights(const QJsonArray &rows, bool *understood);
+    void onPersonChanged();
 
     QPointer<Taos::Client> m_client;
     QPointer<Taos::Session> m_session;
