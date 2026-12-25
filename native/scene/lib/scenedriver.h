@@ -1,0 +1,58 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+#pragma once
+#include "frameclock.h"
+#include "loadguard.h"
+#include "scenecore.h"
+#include <QElapsedTimer>
+#include <QPointer>
+#include <QThread>
+
+namespace Scene {
+
+class Item;
+
+// The core's own thread. Every driver of the process shares it.
+class Worker : public QObject {
+    Q_OBJECT
+public:
+    explicit Worker(const QByteArray &feed = QByteArray());
+    ~Worker() override;
+    // Calls done(frame) in the thread of `context`.
+    void render(const Request &request, QObject *context, std::function<void(const Frame &)> done);
+
+private:
+    QThread m_thread;
+    QObject *m_inThread = nullptr;
+    Core *m_core = nullptr;
+    QByteArray m_feed;
+};
+
+// Feeds one item: a tick of the clock, a frame from the worker, the item draws it.
+class Driver : public QObject {
+    Q_OBJECT
+public:
+    Driver(Worker *worker, Item *item, int seed);
+    void start();
+    int ticks() const { return m_ticks; }
+    const LoadGuard &guard() const { return m_guard; }
+
+private:
+    void tick();
+    void look();
+    double now() const;
+
+    Worker *m_worker;
+    QPointer<Item> m_item;
+    FrameClock m_clock;
+    LoadGuard m_guard;
+    QElapsedTimer m_since, m_looked;
+    double m_epoch = 0, m_coreMs = 0;
+    qint64 m_gpuNs = -1;
+    int m_seed = 0, m_ticks = 0, m_missed = 0, m_wanted = 0;
+    bool m_waiting = false, m_still = false;
+};
+
+// Nanoseconds this process has used the graphics chip for drawing, from fdinfo. -1: not known.
+qint64 gpuBusyNs();
+
+}

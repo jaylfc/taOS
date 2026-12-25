@@ -1,0 +1,20 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# The screensaver: the scene engine (lib) and the program that shows it (saver).
+# The Qt and LayerShellQt prefixes come from CMAKE_PREFIX_PATH. node and qsb are needed to build.
+cmake_minimum_required(VERSION 3.22)
+project(taos_scene LANGUAGES CXX)
+set(CMAKE_CXX_STANDARD 20)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+set(CMAKE_AUTOMOC ON)
+find_package(Qt6 6.12 REQUIRED COMPONENTS Core Gui GuiPrivate Qml Quick ShaderTools Test)
+option(TAOS_SCENE_TESTS "Build the tests" ON)
+option(TAOS_SAVER_TEST_OPTIONS "Let taos-saver-host take --test-feed. Never for an installed build." OFF)
+option(TAOS_SAVER "Build taos-saver-host (needs LayerShellQt and wayland-scanner)" ON)
+add_subdirectory(lib)
+if(TAOS_SAVER)
+    add_subdirectory(saver)
+endif()
+if(TAOS_SCENE_TESTS)
+    enable_testing()
+    add_subdirectory(tests)
+endif()

@@ -93,5 +93,6 @@ function buildOne(name) {
   process.stdout.write(qtPath + "\n");
 }
 
-buildOne("glow.glsl");
-buildOne("dust.glsl");
+["glow", "dust", "shape", "line", "quad.vert", "segment.vert", "full.vert"].forEach(function (name) {
+  buildOne(name + ".glsl");
+});
