@@ -12,6 +12,8 @@ ListView {
     property bool narrow: false
     /// On a wide window the chosen list is marked; on a phone the rail is a page of its own.
     property bool markSelected: true
+    /// The lists engine, so a rename can go through it. The tab hands it over.
+    property var engine: null
     signal picked(string listId)
     signal deleteAsked(string listId)
 
@@ -23,6 +25,62 @@ ListView {
     C.ScrollBar.vertical: TaosScrollBar { interactive: Look.phoneRoom(Window.width) ? false : undefined }
     Accessible.role: Accessible.List
     Accessible.name: qsTr("Lists")
+
+    /// True while the one rename editor is open. The tab uses it so Esc does not also leave the page.
+    readonly property bool renameOpen: listEditor.visible
+
+    /// Rename a list: F2, a double click, or the Rename button. Enter saves, Esc cancels. The editor keeps
+    /// what was typed across a refresh and closes with one line only when the list is gone.
+    function renameList(row) {
+        if (!row || root.engine === null || root.engine === undefined)
+            return
+        listEditor.loadList(row)
+        listEditor.open()
+    }
+
+    function railOnScreen() {
+        let item = root
+        while (item) {
+            if (!item.visible)
+                return false
+            item = item.parent
+        }
+        return true
+    }
+
+    EntryDetails {
+        id: listEditor
+        objectName: "listEditor"
+        engine: root.engine
+        narrow: root.narrow
+        onEditClosed: {
+            if (!root.railOnScreen())
+                return
+            const id = listEditor.listId
+            for (let i = 0; i < root.count; ++i) {
+                const it = root.itemAtIndex(i)
+                if (it && it.objectName === "listRow-" + id) {
+                    root.currentIndex = i
+                    it.forceActiveFocus()
+                    return
+                }
+            }
+        }
+    }
+
+    Connections {
+        target: root.engine
+        function onListsChanged() {
+            if (!listEditor.visible || listEditor.listId === "")
+                return
+            const rows = root.engine.lists
+            for (let i = 0; i < rows.length; ++i)
+                if (rows[i].id === listEditor.listId)
+                    return
+            listEditor.dismissBecauseGone = true
+            listEditor.close()
+        }
+    }
 
     delegate: C.ItemDelegate {
         id: listRow
@@ -44,6 +102,8 @@ ListView {
         Keys.onReturnPressed: root.picked(modelData.id)
         Keys.onEnterPressed: root.picked(modelData.id)
         Keys.onDeletePressed: root.deleteAsked(modelData.id)
+        Keys.onPressed: function (event) { if (event.key === Qt.Key_F2) { event.accepted = true; root.renameList(modelData) } }
+        onDoubleClicked: root.renameList(modelData)
 
         background: Rectangle {
             radius: Look.radiusControl
