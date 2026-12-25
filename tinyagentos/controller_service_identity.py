@@ -25,16 +25,15 @@ FIVE PROPERTIES, each of which is a requirement rather than a nicety:
    (0600) on the install that minted it.  Nothing ships a credential between
    installs, and it is never read from or written to an environment variable.
 
-4. CONSERVATIVE.  One grant, ``records:write``: enough for the controller to
-   name itself as the writer of history records, and nothing else.  Scopes are
-   GRANTS in the registry grants feed (GET /api/agents/registry/grants), one
-   record per scope, exact-match; the token carries no scope claim.  The grant
-   is created once, with the identity, and never re-asserted afterwards, so
-   revoking it sticks.  Token claims (the memory service's contract): ``iss``
-   "taos-registry", ``sub`` the canonical_id, integer ``iat`` and ``exp``
-   (lifetime at most 24 hours), ``kind`` "service", ``jti``; no ``aud``.
-   taOS's own verifiers read the older ``principal_type`` claim, which is
-   emitted too.
+4. CONSERVATIVE.  Two grants, ``records:write`` and ``a2a_receive`` (tsk-oxo3uu):
+   enough to name itself as the writer of history records and to read the
+   coordination bus for the owner, and nothing else.  Scopes are GRANTS in the
+   registry grants feed (GET /api/agents/registry/grants), one record per scope,
+   exact-match; the token carries no scope claim.  The set is delivered once per
+   install and never re-asserted afterwards, so revoking a grant sticks.  Token
+   claims (the memory service's contract): ``iss`` "taos-registry", ``sub`` the
+   canonical_id, integer ``iat`` and ``exp`` (lifetime at most 24 hours), ``kind``
+   "service", ``jti``; no ``aud``.  taOS's own verifiers read ``principal_type``.
 
 5. RENEWED BY THE CONTROLLER.  The token lives ``TOKEN_TTL_SECONDS``.  Start-up
    and a background loop renew it once it is missing, malformed, not the
@@ -72,13 +71,13 @@ from tinyagentos.agent_registry_store import (
 )
 from tinyagentos.atomic_io import atomic_write_bytes
 from tinyagentos.auto_update import install_id as read_install_id
+from tinyagentos.controller_grant_upgrade import upgrade_grant_set_once
 
 logger = logging.getLogger(__name__)
 
-# The grants the controller holds: name itself as the writer of history
-# records.  Deliberately nothing else (not a2a_send: nothing requires the
-# controller to send on the bus; records:read and a2a_read are reserved).
-CONTROLLER_GRANTS = ("records:write",)
+# The grants the controller holds: write history records (records:write) and read
+# the bus for the owner (a2a_receive, tsk-oxo3uu).  Deliberately nothing else.
+CONTROLLER_GRANTS = ("records:write", "a2a_receive")
 
 # CONTROLLER_HANDLE ("service:controller") is reserved in the registry store:
 # no registration path but this module can take it.
@@ -416,13 +415,13 @@ async def _ensure_locked(
             record["canonical_id"], short, user_id,
         )
 
-    # The grant records are created with the identity, or if provisioning never
-    # got as far as a first token (a crash between the two).  They are NOT
-    # re-asserted on later starts or renewal passes: an owner who revokes
-    # ``records:write`` must find it still revoked.
-    if created or not controller_token_path(data_dir).exists():
-        for scope in CONTROLLER_GRANTS:
-            await grants.add_grant(record["canonical_id"], scope)
+    # Grant set delivered once per install (tsk-oxo3uu): a fresh identity gets the
+    # full set; an existing install picks up post-v1 scopes once, then stops.
+    await upgrade_grant_set_once(
+        grants, record, data_dir, created=created,
+        token_missing=not controller_token_path(data_dir).exists(),
+        current_grants=CONTROLLER_GRANTS,
+    )
 
     needs, has_old, iat = _token_state(
         data_dir, signing_key_pem, record["canonical_id"], time.time()
