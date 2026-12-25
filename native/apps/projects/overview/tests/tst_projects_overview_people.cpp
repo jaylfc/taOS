@@ -3,6 +3,7 @@
 // Names come from the agent registry. Recent rows are sentences from the activity words, and a card row opens that card.
 #include <algorithm>
 
+#include <QCoreApplication>
 #include <QDir>
 #include <QFile>
 #include <QKeyEvent>
@@ -43,6 +44,7 @@ class TstProjectsOverviewPeople : public QObject
     quint16 m_port = 0;
     AppHost *m_host = nullptr;
     QTemporaryDir m_cache;
+    QString m_plug;
 
     QJsonObject control(const QJsonObject &o)
     {
@@ -120,6 +122,31 @@ private Q_SLOTS:
     {
         QVERIFY(m_cache.isValid());
         qputenv("TAOS_PROJECTS_CACHE", m_cache.path().toUtf8());
+        // The shared overview fake answers community/stats with {"items": []} and is not this card's file.
+        // A plug-in under /dev/shm sorts before that fake, so this test answers the leaderboard itself.
+        m_plug = u"/dev/shm/taos-ov-people-%1"_s.arg(QCoreApplication::applicationPid());
+        QDir plugTests(m_plug + u"/tests"_s);
+        QVERIFY2(plugTests.mkpath(u"."_s), "could not create the people-card fake plug-in");
+        QFile py(plugTests.filePath(u"fake_peoplecard.py"_s));
+        QVERIFY2(py.open(QIODevice::WriteOnly), "could not write the people-card fake plug-in");
+        py.write(
+            "# SPDX-License-Identifier: AGPL-3.0-or-later\n"
+            "def handle(handler, verb, path, query, body):\n"
+            "    parts = [x for x in path.split(\"?\", 1)[0].split(\"/\") if x]\n"
+            "    if verb != \"GET\" or len(parts) != 5 or parts[0] != \"api\" or parts[1] != \"projects\" or parts[3] != \"community\" or parts[4] != \"stats\":\n"
+            "        return False\n"
+            "    handler.send_json({\n"
+            "        \"project_id\": parts[2],\n"
+            "        \"project_name\": \"taOS\" if parts[2] == \"prj-taos\" else parts[2],\n"
+            "        \"status_counts\": {},\n"
+            "        \"leaderboard\": [\n"
+            "            {\"actor\": \"ag-7f3a21\", \"claims\": 4, \"closes\": 2, \"total\": 6},\n"
+            "            {\"actor\": \"no-such-member\", \"claims\": 1, \"closes\": 3, \"total\": 4},\n"
+            "        ],\n"
+            "    })\n"
+            "    return True\n");
+        py.close();
+        qputenv("TAOS_PROJECTS_FAKE_PLUGINS", m_plug.toUtf8());
         m_fake = new FakeHost;
         QVERIFY2(m_fake->ok(), "fake projects controller did not start");
         m_port = quint16(m_fake->url().port());
@@ -130,6 +157,8 @@ private Q_SLOTS:
     {
         delete m_host;
         delete m_fake;
+        if (!m_plug.isEmpty())
+            QDir(m_plug).removeRecursively();
     }
     void init()
     {
@@ -218,12 +247,25 @@ private Q_SLOTS:
     }
 
     // Enter on a card row opens that card on the board. A row with no card does not. Escape is left to the page.
+    // A card id the board has no title for still opens, and the id is not the sentence.
     void a_card_row_opens_the_card()
     {
+        QJsonObject untitled{{u"id"_s, u"act-untitled"_s},
+                             {u"actor_id"_s, u"ag-7f3a21"_s},
+                             {u"kind"_s, u"task.closed"_s},
+                             {u"payload"_s, QJsonObject{{u"task_id"_s, u"task-9"_s}}},
+                             {u"created_at"_s, 4000000000.0}};
+        control({{u"activity"_s, QJsonObject{{u"add"_s, QJsonObject{{u"prj-taos"_s, QJsonArray{untitled}}}}}}});
         QQuickWindow *w = open();
         QVERIFY2(w, "the overview did not open");
         QVERIFY2(recent(w), "the recent card is not on the overview");
         QVERIFY2(waitFor([&] { return !rowsNamed(card(w, u"recentCard"_s), u"recentRow"_s).isEmpty(); }, 10000), "no recent rows");
+        const QString bare = u"%1 %2"_s.arg(u"taOS dev"_s, kindToWord(u"task.closed"_s));
+        QQuickItem *bareRow = recentRow(w, bare);
+        QVERIFY2(bareRow, qPrintable(u"no row for [%1]"_s.arg(bare)));
+        QCOMPARE(bareRow->property("cardId").toString(), u"task-9"_s);
+        QVERIFY2(bareRow->property("opens").toBool(), "a card id without a title does not open");
+        QVERIFY(!bareRow->property("sentence").toString().contains(u"task-9"_s));
         const QString id = claimedCard(w);
         QVERIFY(!id.isEmpty());
         const QString title = titleOf(w, id);
@@ -253,6 +295,20 @@ private Q_SLOTS:
         QVERIFY2(!esc.isAccepted(), "the row swallowed Escape");
         QTest::keyClick(w, Qt::Key_Return);
         QVERIFY2(waitFor([&] { return board(w)->property("selectedCardId").toString() == id; }, 5000), "Enter did not open the card");
+        QVERIFY2(waitFor([&] { return tabId(w) == u"board"_s; }, 5000), qPrintable(u"tab is %1"_s.arg(tabId(w))));
+
+        // The same key opens a card the board has not titled. The sentence stays free of the id.
+        QVERIFY(QMetaObject::invokeMethod(registry(w), "show", Q_ARG(QVariant, u"overview"_s)));
+        QVERIFY2(waitFor([&] { return tabId(w) == u"overview"_s; }, 5000), "did not return to the overview");
+        QVERIFY2(recent(w), "the recent card did not come back");
+        bareRow = recentRow(w, bare);
+        QVERIFY2(bareRow, qPrintable(u"the untitled row did not come back [%1]"_s.arg(bare)));
+        QVERIFY(bareRow->property("opens").toBool());
+        bareRow->forceActiveFocus();
+        QVERIFY2(bareRow->hasActiveFocus(), "the untitled card row did not take focus");
+        QTest::keyClick(w, Qt::Key_Return);
+        QVERIFY2(waitFor([&] { return board(w)->property("selectedCardId").toString() == u"task-9"_s; }, 5000),
+                 "Enter did not open the card that has no title");
         QVERIFY2(waitFor([&] { return tabId(w) == u"board"_s; }, 5000), qPrintable(u"tab is %1"_s.arg(tabId(w))));
     }
 };

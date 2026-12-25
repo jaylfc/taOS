@@ -407,7 +407,8 @@ void OverviewPeople::publishRecent()
         const QString word = Activity::kindToWord(e.kind);
         const QString title = e.cardId.isEmpty() ? QString() : m_titles.value(e.cardId).toString();
         const QString sentence = title.isEmpty() ? tr("%1 %2").arg(name, word) : tr("%1 %2 %3").arg(name, word, title);
-        const bool opens = !e.cardId.isEmpty() && !title.isEmpty();
+        // A card id is enough. The title only fills the sentence, and the board may not know it yet.
+        const bool opens = !e.cardId.isEmpty();
         out << QVariantMap{{u"sentence"_s, sentence}, {u"cardId"_s, e.cardId}, {u"opens"_s, opens},
                            {u"name"_s, name}, {u"kindWord"_s, word}, {u"title"_s, title}, {u"kind"_s, e.kind}};
     }
