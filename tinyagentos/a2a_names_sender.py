@@ -116,6 +116,8 @@ class NameListSender:
         # taOSmd refused with 400. An idle pass sends neither again.
         self._last_accepted_sha: Optional[str] = None
         self._last_refused_sha: Optional[str] = None
+        # The agents hash of the last list a pass looked at, sent or not.
+        self._last_tried_sha: Optional[str] = None
         # Consecutive retryable failures, for the 1, 2, 5, 15, 60... s ladder.
         self._fail_streak = 0
         # The last outcome that was not an idle pass (for /api/health).
@@ -156,12 +158,27 @@ class NameListSender:
             rows = await self._registry.list_all()
             entries = filter_colliding_names(rows, warned=self._warned)
             sha = agents_content_sha(entries)
+            self._last_tried_sha = sha
             if sha == self._last_accepted_sha or sha == self._last_refused_sha:
                 self._fail_streak = 0
                 return None
             signed = await self._sign_entries(entries)
-            outcome = await self._deliver(signed, sha)
-            return outcome
+            # From here taOSmd may hold this list even if the answer is lost or
+            # cannot be recorded, so the older acceptance proves nothing now.
+            self._last_accepted_sha = None
+            return await self._deliver(signed, sha)
+
+    async def changed_since_last_try(self) -> bool:
+        """True when the names differ from the list of the last pass.
+
+        Asked during a long retry wait. A registry that cannot be read is no
+        change: the wait goes on and the next pass reports the fault.
+        """
+        try:
+            rows = await self._registry.list_all()
+        except Exception:  # noqa: BLE001 - the next pass reports it
+            return False
+        return agents_content_sha(filter_colliding_names(rows, warned=self._warned)) != self._last_tried_sha
 
     def _retry_in(self, status: str) -> Optional[float]:
         """When the loop should try again after *status*, or None for a 5 s tick."""
@@ -312,7 +329,8 @@ async def registry_loop(sender: NameListSender, *, sleep=None, interval: float =
     agents and sends when the hash differs from the last accepted one; the
     first pass is the send at start. A pass that could not be delivered asks
     for its own retry time (the 1, 2, 5, 15, 60... s ladder, or an hour after
-    a 404); an idle pass writes nothing and waits the interval. A pass that
+    a 404); the registry is still read every *interval* during that wait, and
+    a changed list ends it. An idle pass writes nothing and waits the interval. A pass that
     fails here (a locked database, an unreadable key) is tried again on the
     same ladder: the loop outlives it. *max_passes*
     bounds the run for tests; *sleep* is injectable for the same reason.
@@ -327,12 +345,13 @@ async def registry_loop(sender: NameListSender, *, sleep=None, interval: float =
         passes += 1
         if max_passes is not None and passes >= max_passes:
             return
-        delay = interval
-        if outcome is not None:
-            retry_in = outcome.get("retry_in")
-            if retry_in:
-                delay = retry_in
-        await sleep(delay)
+        left = (outcome or {}).get("retry_in") or interval
+        while left > 0:
+            step = min(left, interval)
+            await sleep(step)
+            left -= step
+            if left > 0 and await sender.changed_since_last_try():
+                break
 
 
 def start_registry_loops(app) -> None:

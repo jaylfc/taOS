@@ -260,8 +260,10 @@ def filter_colliding_names(
         names = [cid]
         seen = {own}
         claimed.setdefault(own, cid)
-        handle = (row.get("handle") or "").strip()
-        if handle:
+        # Not trimmed: a name with spaces around it is refused by taOSmd, and a
+        # trimmed one could take the name of another agent.
+        handle = row.get("handle") or ""
+        if handle.strip():
             norm = _normalise_name(handle)
             if norm not in seen:
                 if _name_is_bad(handle):
@@ -293,8 +295,8 @@ def filter_colliding_names(
         cid = row.get("canonical_id") or ""
         if cid not in by_cid:
             continue
-        dn = (row.get("display_name") or "").strip()
-        if dn:
+        dn = row.get("display_name") or ""
+        if dn.strip() and not _name_is_bad(dn):
             norm = _normalise_name(dn)
             display_counts[norm] = display_counts.get(norm, 0) + 1
 
@@ -304,8 +306,8 @@ def filter_colliding_names(
         slot = by_cid.get(cid)
         if slot is None:
             continue
-        dn = (row.get("display_name") or "").strip()
-        if not dn:
+        dn = row.get("display_name") or ""
+        if not dn.strip():
             continue
         norm = _normalise_name(dn)
         if norm in slot["seen"]:
