@@ -341,6 +341,8 @@ class HeartbeatBody(BaseModel):
     # taOS #640: split-brain protection — worker echoes the controller's
     # generation. Legacy workers that don't send it get a pass.
     generation: int | None = None
+    # Worker-hosted service manifests (no secrets, no paths).
+    services: list[dict] | None = None
 
 
 class RouteRequest(BaseModel):
@@ -722,6 +724,23 @@ async def worker_heartbeat(request: Request, body: HeartbeatBody):
     if not ok:
         return JSONResponse({"error": "Worker not registered"}, status_code=404)
     cluster = request.app.state.cluster_manager
+
+    # Merge worker-hosted service records (no paths/tokens). Missing services
+    # are marked offline after 3 missed heartbeats; worker offline marks all.
+    svc_store = getattr(request.app.state, "cluster_service_store", None)
+    if svc_store is not None:
+        from tinyagentos.cluster.service_registry import merge_worker_services, mark_worker_offline
+        if body.status == "offline":
+            await mark_worker_offline(svc_store, worker=body.name)
+        elif body.services is not None:
+            await merge_worker_services(svc_store, worker=body.name, services=body.services)
+        if body.status == "offline" or body.services is not None:
+            from tinyagentos.gpu_broker.service import reconcile_worker_service_adapters
+            try:
+                records = await svc_store.list()
+                reconcile_worker_service_adapters(request.app, records)
+            except Exception:
+                logger.exception("cluster service reconcile failed for %s", body.name)
 
     # Include drain status in the response so the worker's self-update
     # orchestrator can detect when in-flight leases are all released and

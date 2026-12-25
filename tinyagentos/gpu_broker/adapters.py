@@ -41,10 +41,10 @@ class StrataCtlAdapter:
         self._token, self._poll_s, self._timeout = token, poll_s, timeout
 
     async def _call(self, method: str, path: str, body: dict | None = None, ok=(200, 202)) -> httpx.Response:
+        headers = {"Authorization": f"Bearer {self._token}"} if self._token else {}
         try:
             async with make_http_client(timeout=self._timeout) as c:
-                r = await c.request(method, f"{self.spec.url}{path}", json=body,
-                                    headers={"Authorization": f"Bearer {self._token}"})
+                r = await c.request(method, f"{self.spec.url}{path}", json=body, headers=headers)
         except EngineError:
             raise  # WorkerUnreachable: keep the worker-named error for the broker
         except httpx.HTTPError as exc:
@@ -104,8 +104,10 @@ class ComfyUIAdapter:
         self.spec, self.name = spec, spec.name
         self._poll_s = poll_s
         self._memory_mib = spec.memory_mib if spec.memory_mib is not None else DEFAULT_COMFY_MEMORY_MIB
-        # comfy-ctl lifecycle: the server exists only inside the job's swap window
-        self.ctl = ComfyCtlClient(spec.ctl_url, ctl_token, poll_s=poll_s) if spec.ctl_url and ctl_token else None
+        # comfy-ctl lifecycle: the server exists only inside the job's swap window.
+        # For taos-worker:// ctl the worker gate injects the token; controller
+        # side must not require (or send) a token.
+        self.ctl = ComfyCtlClient(spec.ctl_url, ctl_token, poll_s=poll_s) if spec.ctl_url else None
         self.client = ComfyUIClient(spec.url, poll_interval=poll_s, poll_timeout=run_timeout_s)
 
     async def checkpoints(self) -> list[str]:

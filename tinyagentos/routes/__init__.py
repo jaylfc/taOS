@@ -324,6 +324,7 @@ def register_all_routers(app):
     _mount(app, 'tinyagentos.routes.cluster_migrate', _csrf)
 
     _mount(app, 'tinyagentos.routes.cluster_capability', _csrf)
+    _mount(app, 'tinyagentos.routes.cluster_services', _csrf)
 
     _mount(app, 'tinyagentos.routes.cluster_map', _csrf)
 
