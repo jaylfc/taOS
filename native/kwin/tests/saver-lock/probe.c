@@ -3,7 +3,8 @@
 // Test program only. It logs every input event it is given, so a test can show it was given none.
 //
 //   probe [--desktop] [--opaque] [--layer overlay|top] [--allow after-role|before-role|after-map|never]
-//         [--input empty|full] [--keyboard none|exclusive]
+//         [--input empty|full] [--keyboard none|exclusive] [--inhibit]
+// --inhibit holds a Wayland idle inhibitor for its window, as a video player does.
 #define _GNU_SOURCE
 #include <stdint.h>
 #include <stdio.h>
@@ -13,6 +14,7 @@
 #include <unistd.h>
 #include <wayland-client.h>
 
+#include "idle-inhibit-client.h"
 #include "lockscreen-overlay-client.h"
 #include "wlr-layer-shell-client.h"
 
@@ -21,11 +23,12 @@ static struct wl_shm *shm;
 static struct wl_seat *seat;
 static struct zwlr_layer_shell_v1 *shell;
 static struct kde_lockscreen_overlay_v1 *overlay;
+static struct zwp_idle_inhibit_manager_v1 *inhibit_manager;
 static struct wl_surface *surface;
 static struct zwlr_layer_surface_v1 *layer_surface;
 
 static int width, height, configured, waiting;
-static int desktop, opaque, full_input, exclusive_keyboard, frames;
+static int desktop, opaque, full_input, exclusive_keyboard, inhibit, frames;
 static struct buffer { struct wl_buffer *wl; uint32_t *px; int busy; } buffers[2];
 
 #define LOG(...) (printf(__VA_ARGS__), putchar('\n'), fflush(stdout))
@@ -70,6 +73,7 @@ static void global(void *d, struct wl_registry *r, uint32_t name, const char *if
     else if (!strcmp(iface, "wl_shm")) shm = wl_registry_bind(r, name, &wl_shm_interface, 1);
     else if (!strcmp(iface, "wl_seat")) wl_seat_add_listener(seat = wl_registry_bind(r, name, &wl_seat_interface, 1), &seat_listener, NULL);
     else if (!strcmp(iface, "zwlr_layer_shell_v1")) shell = wl_registry_bind(r, name, &zwlr_layer_shell_v1_interface, 1);
+    else if (!strcmp(iface, "zwp_idle_inhibit_manager_v1")) inhibit_manager = wl_registry_bind(r, name, &zwp_idle_inhibit_manager_v1_interface, 1);
     else if (!strcmp(iface, "kde_lockscreen_overlay_v1")) overlay = wl_registry_bind(r, name, &kde_lockscreen_overlay_v1_interface, 1);
 }
 static void global_remove(void *d, struct wl_registry *r, uint32_t name) {}
@@ -143,6 +147,7 @@ int main(int argc, char **argv) {
         const char *a = argv[i], *v = i + 1 < argc ? argv[i + 1] : "";
         if (!strcmp(a, "--desktop")) desktop = 1, layer = ZWLR_LAYER_SHELL_V1_LAYER_TOP, allow = "never";
         else if (!strcmp(a, "--opaque")) opaque = 1;
+        else if (!strcmp(a, "--inhibit")) inhibit = 1;
         else if (!strcmp(a, "--layer")) layer = strcmp(v, "top") ? ZWLR_LAYER_SHELL_V1_LAYER_OVERLAY : ZWLR_LAYER_SHELL_V1_LAYER_TOP, i++;
         else if (!strcmp(a, "--allow")) allow = v, i++;
         else if (!strcmp(a, "--input")) full_input = !strcmp(v, "full"), i++;
@@ -172,6 +177,7 @@ int main(int argc, char **argv) {
         wl_surface_set_input_region(surface, none);
         wl_region_destroy(none);
     }
+    if (inhibit && inhibit_manager) zwp_idle_inhibit_manager_v1_create_inhibitor(inhibit_manager, surface), LOG("inhibiting");
     wl_surface_commit(surface);
     while (!configured)
         if (wl_display_dispatch(display) < 0) protocol_failed(display);

@@ -94,15 +94,15 @@ private slots:
         QTest::addColumn<int>("off");
         QTest::newRow("no saver key") << QByteArray("{\"display_off\":5}") << 0 << 0 << 5;
         QTest::newRow("saver off") << QByteArray("{\"saver_start\":0}") << 0 << 0 << 10;
-        QTest::newRow("saver on") << QByteArray("{\"saver_start\":10}") << 10 << 15 << 180;
-        QTest::newRow("delay set") << QByteArray("{\"saver_start\":10,\"require_password\":0}") << 10 << 0 << 180;
-        QTest::newRow("display set") << QByteArray("{\"saver_start\":10,\"display_off\":0}") << 10 << 15 << 0;
-        QTest::newRow("broken delay") << QByteArray("{\"saver_start\":10,\"require_password\":\"soon\"}") << 10 << 0 << 180;
-        QTest::newRow("broken display") << QByteArray("{\"saver_start\":10,\"display_off\":-1}") << 10 << 15 << 10;
+        QTest::newRow("saver on") << QByteArray("{\"saver_start\":10}") << 10 << 5 << 0;
+        QTest::newRow("delay set") << QByteArray("{\"saver_start\":10,\"require_password\":0}") << 10 << 0 << 0;
+        QTest::newRow("display set") << QByteArray("{\"saver_start\":10,\"display_off\":30}") << 10 << 5 << 30;
+        QTest::newRow("broken delay") << QByteArray("{\"saver_start\":10,\"require_password\":\"soon\"}") << 10 << 0 << 0;
+        QTest::newRow("broken display") << QByteArray("{\"saver_start\":10,\"display_off\":-1}") << 10 << 5 << 10;
         QTest::newRow("broken saver") << QByteArray("{\"saver_start\":\"ten\",\"display_off\":0}") << 10 << 0 << 0;
         QTest::newRow("negative saver") << QByteArray("{\"saver_start\":-1}") << 10 << 0 << 10;
         QTest::newRow("huge saver") << QByteArray("{\"saver_start\":99999}") << 10 << 0 << 10;
-        QTest::newRow("whole float saver") << QByteArray("{\"saver_start\":10.0}") << 10 << 15 << 180;
+        QTest::newRow("whole float saver") << QByteArray("{\"saver_start\":10.0}") << 10 << 5 << 0;
         QTest::newRow("half minute saver") << QByteArray("{\"saver_start\":10.5,\"display_off\":0}") << 10 << 0 << 0;
         QTest::newRow("unreadable") << QByteArray("not json") << 0 << 0 << 10;
     }
@@ -124,7 +124,8 @@ private slots:
         PowerSettings p(file, false, d.path() + "/none");
         QVERIFY(p.set("saver_start", 10));
         QCOMPARE(readJson(file), (QJsonObject{{"saver_start", 10}}));
-        QCOMPARE(p.requirePassword(), 15);
+        QCOMPARE(p.requirePassword(), 5);
+        QCOMPARE(p.displayOff(), 0);
         QVERIFY(p.set("saver_start", 0));
         QCOMPARE(p.requirePassword(), 0);
         QCOMPARE(p.displayOff(), 10);
@@ -231,12 +232,13 @@ private slots:
         QTest::addColumn<bool>("counts");
         QTest::addColumn<QString>("says");
         const QString signIn = QStringLiteral("Sign out and in once"), off = QStringLiteral("screen timer is not connected");
-        const QByteArray good = "{\"pid\":%1,\"start\":%2,\"rules\":2,\"engine\":\"running\"}";
+        const QByteArray good = "{\"pid\":%1,\"start\":%2,\"rules\":3,\"engine\":\"running\"}";
         QTest::newRow("knows the rule") << good << true << QString();
         QTest::newRow("not connected") << QByteArray(good).replace("running", "waiting for the compositor") << false << off;
         QTest::newRow("another start time") << QByteArray(good).replace("%2", "1") << false << signIn;
         QTest::newRow("no start time") << QByteArray(good).replace(",\"start\":%2", "") << false << signIn;
         QTest::newRow("old service") << QByteArray("{\"pid\":%1,\"engine\":\"running\"}") << false << signIn;
+        QTest::newRow("15 minute service") << QByteArray(good).replace("\"rules\":3", "\"rules\":2") << false << signIn;
         QTest::newRow("dead service") << QByteArray(good).replace("%1", "999999999") << false << signIn;
         QTest::newRow("no service") << QByteArray() << false << signIn;
     }

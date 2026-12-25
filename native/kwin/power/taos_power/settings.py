@@ -26,13 +26,13 @@ DEFAULTS = {
     "keep_on_media": True,
     "dim_before_off": True,
 }
-SAVER_DEFAULTS = {"require_password": 15, "display_off": 180}
+SAVER_DEFAULTS = {"require_password": 5, "display_off": 0}
 SAVER_FALLBACK = 10     # a saver_start that cannot be understood counts as this, so the PC still locks
 KINDS = {"saver_start": "minutes", "display_off": "minutes", "sleep_ac": "minutes", "sleep_battery": "minutes",
          "require_password": "delay", "keep_on_media": "bool", "dim_before_off": "bool"}
 MAX_MINUTES = 1440
 LOCK_WAIT_SECONDS = 5
-RULES = 2       # published by the service in its runtime file: 2 and up counts the lock from saver_start
+RULES = 3       # published by the service in its runtime file: 3 and up keeps the lock time, with these defaults
 _TRUE = {"true", "on", "yes", "1"}
 _FALSE = {"false", "off", "no", "0"}
 

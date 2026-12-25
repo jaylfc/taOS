@@ -2,8 +2,13 @@
 """What the running service tells `taos-power status`: a small file in the runtime folder."""
 import json
 import os
+import sys
 
 from . import settings
+
+
+def log(msg):
+    print("taos-power: " + msg, file=sys.stderr, flush=True)
 
 
 def path():

@@ -50,6 +50,7 @@ class IdleClient:
         self.buf = b""
         self.next_id = FIRST_NOTIFICATION
         self.notifications = {}      # object id -> timeout ms
+        self.watching = None         # object id of the watch timer, which arm() leaves alone
         try:
             self.sock.settimeout(5)
             self.sock.connect(path or socket_path())
@@ -83,6 +84,7 @@ class IdleClient:
         for iface in ("wl_seat", "ext_idle_notifier_v1"):
             if iface not in globals_:
                 raise Unsupported("the compositor does not offer %s" % iface)
+        self.version = globals_["ext_idle_notifier_v1"][1]      # 2 would have input-only timers (KWin 6.3.6: 1)
         for oid, iface in ((SEAT, "wl_seat"), (NOTIFIER, "ext_idle_notifier_v1")):
             name = globals_[iface][0]
             self.sock.sendall(_message(REGISTRY, 0, struct.pack("<I", name) + _string(iface) + struct.pack("<II", 1, oid)))
@@ -131,6 +133,18 @@ class IdleClient:
                 raise IdleError("lost the compositor: %s" % e)
         self.notifications.clear()
 
+    def watch(self, ms):
+        """Keep one more timer of `ms`, reported as timeout 0; ms 0 drops it. An existing one is left as it is."""
+        try:
+            if ms and self.watching is None:
+                self.watching, self.next_id = self.next_id, self.next_id + 1
+                self.sock.sendall(_message(NOTIFIER, 1, struct.pack("<III", self.watching, ms, SEAT)))
+            elif not ms and self.watching is not None:
+                self.sock.sendall(_message(self.watching, 0))
+                self.watching = None
+        except OSError as e:
+            raise IdleError("lost the compositor: %s" % e)
+
     def events(self):
         """Read what the compositor sent: [(timeout_ms, 'idled' | 'resumed')]."""
         out = []
@@ -138,6 +152,6 @@ class IdleClient:
             if obj == DISPLAY and op == 0:
                 oid, code, n = struct.unpack("<III", body[:12])
                 raise IdleError("compositor error %d: %s" % (code, body[12:12 + n - 1].decode(errors="replace")))
-            if obj in self.notifications and op in (0, 1):
-                out.append((self.notifications[obj], "idled" if op == 0 else "resumed"))
+            if (obj in self.notifications or obj == self.watching) and op in (0, 1):
+                out.append((self.notifications.get(obj, 0), "idled" if op == 0 else "resumed"))
         return out

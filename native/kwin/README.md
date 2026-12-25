@@ -110,9 +110,9 @@ nothing in the repo started; `taos-kwin-session` now only stops that old unit at
 
   | key | meaning | default |
   |---|---|---|
-  | `display_off` | minutes without input before the display turns off; `0` or `never` | 10 (180 with a screensaver) |
+  | `display_off` | minutes without input before the display turns off; `0` or `never` | 10 (never with a screensaver) |
   | `saver_start` | minutes without input before the screensaver starts; `0` or `never` is no screensaver | 0 |
-  | `require_password` | minutes after the screensaver starts or the display turns off, whichever is first, before a password is needed; `0` immediately, `-1` or `never` | 0 (15 with a screensaver) |
+  | `require_password` | minutes after the screensaver starts or the display turns off, whichever is first, before a password is needed; `0` immediately, `-1` or `never` | 0 (5 with a screensaver) |
   | `sleep_ac`, `sleep_battery` | minutes before the computer suspends (mains, battery); `never` | never |
   | `keep_on_media` | a playing video (an inhibit) keeps everything on | true |
   | `dim_before_off` | dim the screen 30 s before it turns off (needs a display timeout of 2 minutes or more) | true |
@@ -124,7 +124,7 @@ nothing in the repo started; `taos-kwin-session` now only stops that old unit at
   own timer locks first unless `require_password` is never. Nothing draws a screensaver yet: `saver_start` only
   moves the lock and the two defaults, and Settings has no row for it yet (`taos-power set saver_start 10`, `never`
   to undo).
-  - The screensaver defaults (15 and 180) stand in only for keys that are not in the file and are never written, so
+  - The screensaver defaults (password after 5 minutes, display never off) stand in only for keys that are not in the file and are never written, so
     turning it off brings the earlier plan back. A key in the file counts as the person's choice.
   - A `saver_start` that cannot be understood counts as 10 minutes with the password at once, so it still locks.
     A file without `saver_start` behaves exactly as before. A whole number written as 10.0 is read as 10.
@@ -133,6 +133,27 @@ nothing in the repo started; `taos-kwin-session` now only stops that old unit at
     `$XDG_RUNTIME_DIR/taos-power/state.json`. A screensaver lock is promised only for a live process whose start time
     matches, that knows the rule and is `running`. Otherwise `plan` shows the settings without the screensaver, and
     `status` and Settings say why: not connected to the compositor, or a sign-out and sign-in is needed.
+- **The lock time holds** once the `saver_start` time has passed. The service keeps that moment and the lock time on
+  `CLOCK_BOOTTIME` (sleep counts) in `$XDG_RUNTIME_DIR/taos-power/lock-due.json` (mode 0600) and locks by its own
+  timer. Only input clears it, and only before it is due (KWin reports the same for a program of this user that calls
+  `org.freedesktop.ScreenSaver.SimulateUserActivity`, so such a program can clear it too). An inhibit, mains or battery, a reconnect to KWin, or a
+  restart of the service never moves it later; a time already past locks at once; a file that is broken, not a private
+  file of this user, or unreadable means the lock is due (a file from an earlier boot is ignored). A changed setting
+  moves it earlier at once and later only after the next input. Input is seen through one extra 250 ms timer that is
+  never armed again. KWin reports no input at all while a window holds a Wayland idle inhibitor, so then the kept lock
+  still comes.
+- **A lock that was asked for is seen**: the service asks `loginctl lock-session` and KWin's `Lock`, and takes only
+  KWin's own lock state (`org.kde.screensaver` `GetActive` and `ActiveChanged`) as proof. logind's `LockedHint` is not
+  used: which session it is read from depends on the machine. Not locked: asked again every 5 seconds, and
+  `taos-power status` says so.
+- **Sleep from a menu or a closed lid** is locked by KWin itself: the service writes `LockOnResume` in
+  `kscreenlockerrc` (true, or false when the password is never) and has KWin read it again. KWin holds the sleep delay
+  itself, so this also works while the service is being restarted.
+- **What KWin 6.3.6 does with idle timers** (measured, `tests/saver-lock/idle_facts.py`): a timer counts from the
+  moment it is armed, not from the last input; only `ext-idle-notify` version 1 is offered, so no timer ignores
+  inhibitors; input while an inhibitor is held is not reported, and the end of an inhibitor reports nothing;
+  `SimulateUserActivity` counts as input. From its
+  source: the timers use the monotonic clock, which stands still during sleep.
 - **Changes**: the timers are armed again whenever their times or actions change, counted from that moment.
   `taos-power set` and Settings hold an flock on `power.json.lock` around read, change and write. A file that cannot be
   read is replaced (`set` keeps it as `power.json.bad`) with `require_password` 0 beside the key being set.
@@ -150,8 +171,8 @@ nothing in the repo started; `taos-kwin-session` now only stops that old unit at
   main loop turn, and display commands run on a worker thread). Which of these names this service really got is shown by
   `taos-power status`. Not checked on a running KWin session yet.
 - **kscreenlocker's own autolock** (default on, after 5 minutes) would lock regardless of these settings, so
-  `profiles/desktop/kscreenlockerrc` seeds `Autolock=false` and `LockOnResume=false` (missing keys only: a person's own
-  `~/.config/kscreenlockerrc` wins, and a machine that already has those keys must change them once).
+  `profiles/desktop/kscreenlockerrc` seeds `Autolock=false` and `LockOnResume=true` (missing keys only: a person's own
+  `~/.config/kscreenlockerrc` wins for `Autolock`; `LockOnResume` follows the password setting, see above).
 - **Dimming** uses `kscreen-doctor output.<name>.brightness.<n>` (Plasma 6.3 or newer) and always restores to 100; the
   outputs it dimmed are written to `$XDG_RUNTIME_DIR/taos-power/dimmed.json` and undone at the next start if the service
   died while dimmed. Not checked on real screens yet, and the Settings row says so.

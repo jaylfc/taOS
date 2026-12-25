@@ -10,9 +10,10 @@ import signal
 import sys
 
 from . import actions as actions_mod
-from . import settings, state, supply
+from . import kwin, locker_config, settings, state, supply
 from .engine import Engine
 from .inhibit import InhibitTable
+from .keeper import Keeper
 from .wlidle import IdleClient, IdleError, Unsupported
 
 RETRY_SECONDS = 3
@@ -31,6 +32,9 @@ class NullIdle:
     def arm(self, timeouts):
         pass
 
+    def watch(self, ms):
+        pass
+
 
 class Service:
     def __init__(self, GLib, Gio, dbus, bus):
@@ -40,11 +44,15 @@ class Service:
         self.watch = None
         self._reconcile_queued = False
         self.engine_state = "waiting for the compositor"
-        self.actions = actions_mod.Actions(settle_seconds=min(1.0, scale() / 60.0))
+        self.locker = None
+        self.actions = actions_mod.Actions(settle_seconds=min(1.0, scale() / 60.0), on_lock=lambda: self.locker.lock())
         self.table = InhibitTable(on_change=self._inhibits_changed)
-        self.engine = Engine(NullIdle(), self.actions, self.table, supply.on_battery, scale())
+        self._ticking = False
+        self.keeper = Keeper(self.actions.lock, lambda: self.locker.query())
+        self.locker = kwin.Locker(bus, self.keeper.seen)
+        self.engine = Engine(NullIdle(), self.actions, self.table, supply.on_battery, scale(), keeper=self.keeper)
         from .dbus_service import InhibitService, PA, SS
-        self.service = InhibitService(bus, self.table, self.actions.lock)
+        self.service = InhibitService(bus, self.table, self.keeper.ask)
         self.names = self.service.names()
         for name, what in self.names.items():
             if what != "ours":
@@ -56,6 +64,28 @@ class Service:
             actions_mod.log(self.engine.settings_error)
         self._watch_config()
         GLib.timeout_add_seconds(RECHECK_SECONDS, self._recheck)
+        self.keeper.on_change = self._kept_changed
+        self.keeper.load(password=self.engine.settings["require_password"] >= 0)
+        self._before_sleep()
+
+    # -- the kept lock
+    def _kept_changed(self):
+        if self.keeper.due is not None and not self._ticking:
+            self._ticking = True
+            self.GLib.timeout_add(1000, self._tick)     # a plain timer: it needs no compositor
+        self._guard(self.engine.sync_watch)
+
+    def _tick(self):
+        try:
+            self._guard(self.keeper.tick)
+        except Exception as e:      # GLib drops a timer that raises; a kept lock must keep its timer
+            actions_mod.log("the lock timer failed (%s); trying again" % e)
+        self._ticking = self.keeper.due is not None
+        return self._ticking
+
+    def _before_sleep(self):
+        if locker_config.apply(self.engine.settings["require_password"]):
+            self.locker.configure()
 
     # -- the compositor connection
     def connect(self):
@@ -139,6 +169,7 @@ class Service:
         if self.engine.settings_error:
             actions_mod.log(self.engine.settings_error)
         self._guard(self.engine.reconcile)
+        self._before_sleep()
         return False
 
     def _recheck(self):
@@ -151,9 +182,12 @@ class Service:
         self._publish()
 
     def _publish(self):
-        state.write({"pid": os.getpid(), "start": state.start_time(os.getpid()), "rules": settings.RULES, "engine": self.engine_state, "armed_ms": [at for at, _ in self.engine.armed or []],
+        try:
+            state.write({"pid": os.getpid(), "start": state.start_time(os.getpid()), "rules": settings.RULES, "engine": self.engine_state, "armed_ms": [at for at, _ in self.engine.armed or []],
                      "paused": self.engine.paused, "inhibitors": self.table.holders(), "names": self.names,
-                     "settings_error": self.engine.settings_error})
+                     "settings_error": self.engine.settings_error, "lock": self.keeper.status()})
+        except OSError as e:
+            actions_mod.log("could not write the status file: %s" % e)
 
     def run(self):
         for sig in (signal.SIGTERM, signal.SIGINT):
