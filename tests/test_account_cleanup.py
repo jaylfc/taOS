@@ -317,6 +317,16 @@ class TestDeviceStoreRemovesBlocked:
             await store.close()
 
 
+async def _open_pairing(client):
+    pair = (await client.post(
+        "/api/devices/pair-requests", json={"platform": "ios", "display_name": "Phone"})).json()
+    pid = pair["pair_request_id"]
+    decision = next(
+        d for d in (await client.get("/api/decisions")).json()["items"]
+        if (d.get("metadata") or {}).get("pair_request_id") == pid)
+    return pid, decision
+
+
 class TestAddedWhileTheAccountGoes:
     """A request that began before the removal and stores its row after it."""
 
@@ -378,12 +388,7 @@ class TestAddedWhileTheAccountGoes:
 
     @pytest.mark.asyncio
     async def test_a_late_approved_pairing_gives_no_key(self, app, client, monkeypatch):
-        pair = (await client.post(
-            "/api/devices/pair-requests", json={"platform": "ios", "display_name": "Phone"})).json()
-        pid = pair["pair_request_id"]
-        decision = next(
-            d for d in (await client.get("/api/decisions")).json()["items"]
-            if (d.get("metadata") or {}).get("pair_request_id") == pid)
+        pid, decision = await _open_pairing(client)
         owner, store, auth = decision["user_id"], app.state.device_store, app.state.auth
         write, find = store.register, auth.get_user_by_id
         made = []
@@ -402,25 +407,15 @@ class TestAddedWhileTheAccountGoes:
         assert (await app.state.device_pair_requests.get(pid))["status"] == "denied"
 
     @pytest.mark.asyncio
-    async def test_a_pairing_with_an_unreadable_account_is_closed_and_gives_no_key(
-        self, app, client, monkeypatch,
-    ):
-        pair = (await client.post(
-            "/api/devices/pair-requests", json={"platform": "ios", "display_name": "Phone"})).json()
-        pid = pair["pair_request_id"]
-        decision = next(
-            d for d in (await client.get("/api/decisions")).json()["items"]
-            if (d.get("metadata") or {}).get("pair_request_id") == pid)
+    async def test_a_pairing_with_an_unreadable_account_gives_no_key(self, app, client, monkeypatch):
+        pid, decision = await _open_pairing(client)
         store, write = app.state.device_store, app.state.device_store.register
         older = await write(user_id=decision["user_id"], platform="android")
         made = []
 
-        def unreadable(app_state, user_id):
-            raise OSError("accounts cannot be read")
-
         async def late(**kwargs):
             made.append(await write(**kwargs))
-            monkeypatch.setattr("tinyagentos.account_cleanup.account_gone", unreadable)
+            monkeypatch.setattr("tinyagentos.account_cleanup.account_gone", lambda *_: 1 / 0)
             return made[-1]
 
         monkeypatch.setattr(store, "register", late)
@@ -446,12 +441,7 @@ class TestAddedWhileTheAccountGoes:
         monkeypatch.setattr("tinyagentos.routes.cast.view_exists", view_exists)
         casts, minted = app.state.cast_tokens, []
         mint = casts.mint
-
-        def kept(**kwargs):
-            minted.append(mint(**kwargs))
-            return minted[-1]
-
-        monkeypatch.setattr(casts, "mint", kept)
+        monkeypatch.setattr(casts, "mint", lambda **kw: minted.append(mint(**kw)) or minted[-1])
         resp = await auth_client.post(
             "/api/cast/sessions", json={"view": "canvas:v1", "device_id": "tv"}, cookies=carol)
 
