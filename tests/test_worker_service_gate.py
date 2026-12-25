@@ -48,6 +48,7 @@ def _ctl_manifest(tmp_path, **overrides):
     token = tmp_path / "ctl.token"
     token.write_text("secret-token", encoding="utf-8")
     os.chmod(token, 0o600)
+    hold = overrides.pop("hold_grace_s", 60)
     base = {
         "id": "svc-ctl1",
         "label": "Comfy Ctl",
@@ -55,8 +56,7 @@ def _ctl_manifest(tmp_path, **overrides):
         "capabilities": ["image"],
         "cards": ["card0"],
         "local": {"url": "http://127.0.0.1:18189"},
-        "ctl": {"local": "http://127.0.0.1:18189", "token_file": str(token), "hold_grace_s": 60},
-        "hold_grace_s": 60,
+        "ctl": {"local": "http://127.0.0.1:18189", "token_file": str(token), "hold_grace_s": hold},
     }
     base.update(overrides)
     return base
@@ -310,14 +310,15 @@ async def test_m_comfyui_taos_worker_url_builds_ctl_without_auth_header(tmp_path
 
 @pytest.mark.asyncio
 async def test_n_proxy_socket_created_0600_in_0700_dir(tmp_path):
-    # simulate the proxy device creation hook by calling the helper
-    from tinyagentos.worker.service_proxy import ensure_proxy_socket
+    from tinyagentos.worker.service_proxy import proxy_device_settings
 
     base = tmp_path / "proxies"
-    sock = ensure_proxy_socket(base, service_id="svc-1", uid=os.getuid(), gid=os.getgid())
+    settings = proxy_device_settings(
+        base, service_id="svc-1", uid=os.getuid(), gid=os.getgid(), connect="tcp:127.0.0.1:8188")
     st = os.stat(base)
     assert stat.S_IMODE(st.st_mode) == 0o700
-    pst = os.stat(sock)
-    assert stat.S_IMODE(pst.st_mode) == 0o600
-    assert pst.st_uid == os.getuid()
-    assert pst.st_gid == os.getgid()
+    assert not (base / "svc-1.sock").exists()
+    assert settings["listen"] == f"unix:{base / 'svc-1.sock'}"
+    assert settings["connect"] == "tcp:127.0.0.1:8188"
+    assert settings["bind"] == "host" and settings["mode"] == "0600"
+    assert settings["uid"] == str(os.getuid()) and settings["gid"] == str(os.getgid())
