@@ -846,7 +846,7 @@ _CAST_MEDIA_PREFIX = "/cast/media/"
 # request.state.is_admin and short-circuit the route's check. The agent-model
 # surface (/v1/models) is credential-owned too, but its dependency reads only the
 # consent key and ignores is_admin, so it needs no exclusion here.
-_CREDENTIAL_OWNED_EXEMPT_PATHS = frozenset({_LLM_GATEWAY_MODELS, _MCP_AGENT_PATH, "/api/cluster/lock-feed"})
+_CREDENTIAL_OWNED_EXEMPT_PATHS = frozenset({_LLM_GATEWAY_MODELS, _MCP_AGENT_PATH, "/api/cluster/lock-feed", "/api/saver/v1/activity"})
 
 
 def _unauthenticated(path: str, body: dict) -> JSONResponse:
@@ -1143,7 +1143,7 @@ def _is_exempt(method: str, path: str) -> bool:
         return True
     # Cast media -- cast-token auth lives in the route (see the constants
     # block above). Read methods only.
-    if method in ("GET", "HEAD") and path.startswith(_CAST_MEDIA_PREFIX):
+    if (method == "GET" and path == "/api/saver/v1/activity") or (method in ("GET", "HEAD") and path.startswith(_CAST_MEDIA_PREFIX)):
         return True
     # Device-link wire endpoints -- authenticated by paired peer token plus
     # Ed25519 envelope signature by the wire router's SignedWireRoute (the
