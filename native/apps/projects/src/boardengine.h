@@ -146,6 +146,11 @@ public:
     Q_INVOKABLE void refresh();
     /// A project this person has just made (the controller's row): into the list, and open (create/src).
     Q_INVOKABLE void adoptProject(const QVariantMap &project);
+    /// A project that was archived or deleted: out of the list, and when it is the open one, on to the next project
+    /// or to the empty screen (settings/src).
+    Q_INVOKABLE void leaveProject(const QString &id);
+    /// The list of projects changed (a new name, one brought back): read it again. The open project stays open.
+    Q_INVOKABLE void reloadProjects();
     Q_INVOKABLE void loadMoreDone();
     Q_INVOKABLE QString neighbor(const QString &id, const QString &direction) const;
     Q_INVOKABLE QString firstCardId() const;

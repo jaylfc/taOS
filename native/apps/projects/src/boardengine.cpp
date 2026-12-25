@@ -262,7 +262,10 @@ void BoardEngine::fetchProjects()
             row.lead = o.value(u"lead_member_id"_s).toString();
             rows << row;
         }
+        const QString nameBefore = selectedProjectName();
         m_projects.setRows(rows);
+        if (selectedProjectName() != nameBefore)
+            Q_EMIT projectChanged();
         QJsonArray cached;
         for (const ProjectModel::Row &row : rows)
             cached.append(QJsonObject{{u"id"_s, row.id}, {u"name"_s, row.name}, {u"slug"_s, row.slug}, {u"status"_s, row.status}, {u"lead"_s, row.lead}});
