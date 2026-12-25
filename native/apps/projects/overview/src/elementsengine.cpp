@@ -137,8 +137,10 @@ void ElementsEngine::applyElements(const QJsonArray &rows)
         };
 
         // For now, set default counts; the real counts come from the server
-        openTasks << 0;
-        totalTasks << 0;
+        // Server does not currently provide per-element task counts;
+        // use -1 to indicate unknown (never zero)
+        openTasks << -1;
+        totalTasks << -1;
     }
 
     m_elements = elements;
@@ -190,12 +192,14 @@ void ElementsEngine::createElement(const QString &projectId, const QString &name
                 {u"id"_s, id},
                 {u"name"_s, name},
                 {u"type"_s, kind.isEmpty() ? u"generic"_s : kind},
-                {u"label"_s, kindLabel(kind.isEmpty() ? kind : kind)},
+                {u"label"_s, kindLabel(kind)},
                 {u"assigneeId"_s, assigneeId},
                 {u"description"_s, description},
                 {u"createdAt"_s, QDateTime::currentMSecsSinceEpoch() / 1000.0},
                 {u"lastUpdated"_s, QDateTime::currentMSecsSinceEpoch() / 1000.0}
             };
+            m_openTasks << -1;
+            m_totalTasks << -1;
             Q_EMIT elementsChanged();
             if (m_state != u"ready"_s)
                 setState(u"ready"_s);
@@ -269,33 +273,6 @@ void ElementsEngine::archiveElement(const QString &elementId)
                 }
             }
             Q_EMIT elementsChanged();
-            if (m_state != u"ready"_s)
-                setState(u"ready"_s);
-        });
-}
-
-void ElementsEngine::deleteElement(const QString &elementId)
-{
-    const int gen = ++m_gen;
-    client()->http(u"DELETE"_s, u"/api/projects/%1/elements/%2"_s.arg(enc(m_projectId)).arg(enc(elementId)), {})
-        ->then(this, [this, gen](const Taos::Result &r) {
-            if (gen != m_gen)
-                return;
-            if (!r.ok()) {
-                if (r.error.kind() == Taos::Error::Forbidden || r.error.kind() == Taos::Error::NotFound)
-                    setState(u"refused"_s, u"You do not have access to this project, or it no longer exists."_s);
-                else
-                    setState(u"error"_s, errorWords(r.error));
-                return;
-            }
-            // Remove the element from the local model
-            m_elements.erase(std::remove_if(m_elements.begin(), m_elements.end(),
-                [&](const QVariantMap &elem) {
-                    return elem.value(u"id"_s).toString() == elementId;
-                }),
-                m_elements.end());
-            Q_EMIT elementsChanged();
-            Q_EMIT countsChanged();
             if (m_state != u"ready"_s)
                 setState(u"ready"_s);
         });

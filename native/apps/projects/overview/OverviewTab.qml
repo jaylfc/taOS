@@ -25,7 +25,7 @@ Item {
     readonly property bool boardReady: root.board !== null && root.board.state === "ready"
     readonly property bool filtered: root.board !== null && root.board.activeFilterCount > 0
     // The page stays once the project has loaded, also when a later refresh fails.
-    readonly property bool loaded: engine.name !== "" && elementsEngine.state !== "error" && elementsEngine.state !== "refused"
+    readonly property bool loaded: engine.name !== ""
     readonly property int sideMargin: root.narrow ? Look.space4 : Look.space5
 
     // The right column takes room only once one of its parts is ready.

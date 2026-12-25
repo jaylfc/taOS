@@ -6,7 +6,7 @@ import Taos.Apps 1.0
 import Taos.Style 1.0
 
 Dialog {
-    objectName: "newElementDialog"
+    id: newElementDialog
     visible: false
     modal: true
     title: qsTr("New element")
@@ -60,7 +60,6 @@ Dialog {
             implicitWidth: 150
             implicitHeight: -1
             editable: false
-            QAbstractItemModel {}
             model: [
                 "generic",
                 "code",
@@ -71,19 +70,6 @@ Dialog {
                 "business"
             ]
             textRole: ""
-            onActivated: {
-                // Update the label display
-                const types = {
-                    "generic": "Element",
-                    "code": "Code repo",
-                    "website": "Website",
-                    "design": "Design collection",
-                    "docs": "Docs",
-                    "marketing": "Marketing",
-                    "business": "Business planning"
-                }
-                // The label is shown in the card after creation
-            }
         }
 
         TaosText {
@@ -115,17 +101,16 @@ Dialog {
         TaosButton {
             objectName: "cancelButton"
             text: qsTr("Cancel")
-            Layout.minimumHeight: root.narrow ? 44 : 0
-            onClicked: dialog.reject()
+            Layout.minimumHeight: narrow ? 44 : 0
+            onClicked: newElementDialog.reject()
         }
 
         TaosButton {
             objectName: "createButton"
             text: qsTr("Create")
-            Layout.minimumHeight: root.narrow ? 44 : 0
-            enabled: elementName.text.trimmed.length > 0
+            Layout.minimumHeight: narrow ? 44 : 0
+            enabled: elementName.text.trim().length > 0
             onClicked: {
-                // Validate and create
                 const name = elementName.text.trimmed
                 const slug = elementSlug.text.trimmed || name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "")
                 const type = elementType.currentText?.toLowerCase() || "generic"
@@ -133,7 +118,6 @@ Dialog {
                 const description = elementDescription.text.trimmed
 
                 if (!name) {
-                    dialog.reject()
                     return
                 }
 
@@ -147,7 +131,22 @@ Dialog {
                     description,
                     owner || null
                 )
-                dialog.accept()
+                // Do NOT accept here - wait for engine result
+                // Refusal will be shown in refusalText, dialog stays open
+            }
+        }
+    }
+
+    // Watch engine state change after createElement
+    Connections {
+        target: engine
+        onStateChanged: {
+            if (state === "refused") {
+                refusalText.visible = true
+                refusalText.text = errorText
+                // Keep dialog open - do not accept
+            } else if (state === "ready") {
+                newElementDialog.accept()
             }
         }
     }

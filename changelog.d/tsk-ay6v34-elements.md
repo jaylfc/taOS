@@ -1,4 +1,3 @@
-// SPDX-License-Identifier: AGPL-3.0-or-later
 ### Added
 
 - Element grid on project Overview tab: shows cards per element with name, kind, owner, open and total cards, and last change. Kinds: generic, code, website, design, docs, marketing, business; unknown kind reads as Element.
