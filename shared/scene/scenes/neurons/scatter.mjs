@@ -87,8 +87,8 @@ function grow(field, count) {
       a = random("spot-a:" + o.drawn, o.seed) * Math.PI * 2;
       r = Math.sqrt(random("spot-r:" + o.drawn, o.seed));
       spot = {
-        x: o.width * (0.5 + 0.43 * r * Math.cos(a)),
-        y: o.height * (0.5 + 0.36 * r * Math.sin(a)),
+        x: o.width * (0.5 + 0.47 * r * Math.cos(a)),
+        y: o.height * (0.5 + 0.39 * r * Math.sin(a)),
         level: o.level
       };
       if (free(spot.x, spot.y, o.width, o.height, o.unit) && clear(spot, o.spots, o.unit, o.room)) o.spots.push(spot);

@@ -25,7 +25,8 @@ function names(bodies, nodes, o) {
     var node = nodes["$" + p.label];
     var text = node ? clean(node.name, 60) : "";
     if (!text) continue;
-    var y = p.place[1] + p.size + 7 * u;
+    // Under the outer amber ring of one that needs the person.
+    var y = p.place[1] + p.size * (node.mood === "needs_you" ? 3.05 : 1) + 7 * u;
     var covered = false;
     for (j = 0; j < out.length; j++) {
       if (Math.abs(out[j].x - p.place[0]) < most && Math.abs(out[j].y - y) < size * 1.2) covered = true;
@@ -33,7 +34,8 @@ function names(bodies, nodes, o) {
     if (covered) continue;
     out.push({
       t: "name", text: text, x: p.place[0], y: y, size: size, max: most, align: "center",
-      colour: p.shape === "hub" ? p.colour : WHITE, alpha: Math.min(0.8, 0.3 + 0.45 * p.light)
+      // At most half bright, so a name never marks a panel.
+      colour: p.shape === "hub" ? p.colour : WHITE, alpha: Math.min(0.52, 0.28 + 0.26 * p.light)
     });
   }
   return out;

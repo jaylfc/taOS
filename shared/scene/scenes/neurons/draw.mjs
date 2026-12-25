@@ -6,7 +6,7 @@ import { hash } from "../../core/num.mjs";
 import { lists, glow, disc, ring, line } from "./paint.mjs";
 import { held, path, places, drawLines, drawPoints, drawSparks, tie } from "./web.mjs";
 import { scatterPlaces, roamRoom } from "./scatter.mjs";
-import { cardViews, cardText, known, level } from "./cards.mjs";
+import { cardViews, cardText, known, level, sweep } from "./cards.mjs";
 import { names, clockText, hourRing } from "./hud.mjs";
 
 var STILL_SECONDS = 30;
@@ -36,8 +36,7 @@ function stillness(time, o) {
 // and they stay apart.
 function roam(time, o, way) {
   var r = roamRoom(o.width, o.height);
-  var turn = time * Math.PI * 2;
-  return { x: way.x + r.x * Math.sin(turn / 170), y: way.y + r.y * Math.sin(turn / 230) };
+  return { x: way.x + r.x * sweep(time / 170), y: way.y + r.y * sweep(time / 230) };
 }
 
 // The cards, and from the front one a curved line to its ball, which a ring marks.
@@ -76,7 +75,7 @@ function cards(out, feed, time, o, nodes, bodies) {
       px = x;
       py = y;
     }
-    ring(out, ball.place[0], ball.place[1], ball.size + 6 * u, 2.4 * u, colour, 0.85 * v.alpha);
+    ring(out, ball.place[0], ball.place[1], ball.size + 6 * u, 2.4 * u, colour, 0.5 * v.alpha);
   }
 }
 
@@ -95,7 +94,7 @@ function body(out, piece, o, web, tied) {
     glow(out, x, y, r * 0.8, colour, 0.14 * light);
   } else if (piece.shape === "ball") {
     if (tied) tie(out, web, x, y, r, colour);
-    glow(out, x, y, r * 4.6, colour, 0.62 * light * o.glow);
+    glow(out, x, y, r * 4.6, colour, 0.44 * light * o.glow);
     disc(out, x, y, r, colour, Math.min(1, 0.45 + 0.65 * light));
   } else if (piece.shape === "hollow") {
     if (tied) tie(out, web, x, y, r, colour);

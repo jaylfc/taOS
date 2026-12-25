@@ -32,11 +32,20 @@ The picture of the taOS desktop screensaver (`lib/`, the engine) and the program
 - Without a feed: dust in three depths and a web of small pale points and thin lines with a few pale sparks. It is
   decoration: no ring, no hub, no agent colour, nothing as big as half a ball.
 - With a feed: the core's pieces on the web, with glow, long comet tails and thin lines from each ball into the web
-  (left out above some 60 agents). Cards and names are not drawn in this version.
+  (left out above some 60 agents).
+- Names, news cards, the clock and the ring of the last hour (`scenes/neurons/cards.mjs` and `hud.mjs` say which,
+  when and where; `lib/sprites.cpp` only paints the letters, always as plain text). One value says what may be read:
+  `all`; `names` (names, and cards with the kind of news but no written word); `none`, unknown or missing (no name, no
+  card). Nothing sets it in an installed program yet, so it is `none` there. A card stays in front at least 5
+  seconds and is gone after 60; a question comes first; the one before it moves up and turns pale.
+- Clock, date, counts and ring: on an OLED screen (the default) only for 3 seconds after movement, a touch or a key,
+  and never on the locked picture; with that off, always. In the open picture on an OLED screen the first key, click
+  or tap only brings them; one while they are there ends the show.
 - Agents and services are scattered over the screen (`scenes/neurons/scatter.mjs`), not on an oval and a row: each
   keeps its place while others come and go, the same names start in the same places, they are kept apart and clear of
   the clock's and the cards' corners, and they all roam together along a slow path, so none rests (`tst_picture`
-  one hour; with 16 of them the most lit pixel is at the limit, so more may need a wider path).
+  one hour, five seeds: at most 35 of 36 allowed frames, with names and a busy card feed; more than some 16 may need
+  a wider path).
 
 Pictures and films without a window, from the same renderer:
 

@@ -22,6 +22,13 @@ class TstInput : public QObject {
     std::unique_ptr<SaverWindow> open() {
         auto window = std::make_unique<SaverWindow>(qGuiApp->primaryScreen(), nullptr, &engine, &worker, 7);
         window->resize(1280, 720);
+        // Not an OLED screen: the clock is always there and a key ends at once. The OLED tests ask for the other.
+        window->setShow({QStringLiteral("none"), false, false});
+        return window;
+    }
+    std::unique_ptr<SaverWindow> openOled() {
+        auto window = open();
+        window->setShow({QStringLiteral("none"), true, false});
         return window;
     }
     static QQuickItem *button(SaverWindow &w) { return w.contentItem()->findChild<QQuickItem *>("saverClose"); }
@@ -110,6 +117,59 @@ private Q_SLOTS:
         QTest::touchEvent(w.get(), finger).press(0, {100, 500}, w.get());
         QTest::touchEvent(w.get(), finger).release(0, {100, 500}, w.get());
         QCOMPARE(ended.count(), 1);
+    }
+
+    // OLED ticked (the default): the first key, click or tap only shows the clock; one while it is there ends.
+    void onOledTheFirstInputOnlyShows() {
+        QCOMPARE(Scene::Show().oled, true);
+        QCOMPARE(Scene::Show().readable, QStringLiteral("none"));
+        for (int how = 0; how < 3; ++how) {
+            auto w = openOled();
+            QSignalSpy ended(w.get(), &SaverWindow::ended);
+            const auto once = [&] {
+                if (how == 0) key(*w, QEvent::KeyPress), key(*w, QEvent::KeyRelease);
+                if (how == 1) mouse(*w, QEvent::MouseButtonPress, {20, 700}), mouse(*w, QEvent::MouseButtonRelease, {20, 700});
+                if (how == 2) {
+                    QTest::touchEvent(w.get(), finger).press(0, {40, 600});
+                    QTest::touchEvent(w.get(), finger).release(0, {40, 600});
+                }
+            };
+            QVERIFY(!w->revealed());
+            once();
+            QVERIFY2(ended.count() == 0, qPrintable(QString::number(how)));
+            QVERIFY(w->revealed());
+            QTest::qWait(500);
+            QCOMPARE(ended.count(), 0);     // nothing late either
+            once();
+            QCOMPARE(ended.count(), 1);
+        }
+    }
+
+    void onOledItIsHiddenAgainAfterThreeSeconds() {
+        auto w = openOled();
+        QSignalSpy ended(w.get(), &SaverWindow::ended);
+        key(*w, QEvent::KeyPress);
+        key(*w, QEvent::KeyRelease);
+        QTest::qWait(3900);
+        QVERIFY(!w->revealed());
+        key(*w, QEvent::KeyPress);
+        key(*w, QEvent::KeyRelease);
+        QCOMPARE(ended.count(), 0);
+    }
+
+    void aHeldKeyDoesNotEndByRepeating() {
+        auto w = openOled();
+        QSignalSpy ended(w.get(), &SaverWindow::ended);
+        key(*w, QEvent::KeyPress);
+        for (int i = 0; i < 3; ++i) {
+            QKeyEvent again(QEvent::KeyPress, Qt::Key_A, Qt::NoModifier, QString(), true);
+            QCoreApplication::sendEvent(w.get(), &again);
+            QKeyEvent up(QEvent::KeyRelease, Qt::Key_A, Qt::NoModifier, QString(), true);
+            QCoreApplication::sendEvent(w.get(), &up);
+        }
+        QTest::qWait(500);
+        key(*w, QEvent::KeyRelease);
+        QCOMPARE(ended.count(), 0);
     }
 
     void theLockedWindowTakesNothing() {

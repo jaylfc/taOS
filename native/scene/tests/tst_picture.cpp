@@ -48,7 +48,15 @@ class TstPicture : public QObject {
     Scene::Core core;
     QByteArray testFeed;
 
-    Scene::Frame at(double time, QSize size) { return core.render({time, size, 7, 1.0, false}); }
+    static int seed() { return qEnvironmentVariableIsSet("TAOS_SEED") ? qEnvironmentVariableIntValue("TAOS_SEED") : 7; }
+    Scene::Frame at(double time, QSize size, const char *readable = "none", double shown = 0) {
+        Scene::Request request{time, size, seed(), 1.0, false};
+        request.readable = QString::fromLatin1(readable);
+        request.shown = shown;
+        request.clockTime = QStringLiteral("20:33");
+        request.clockDate = QStringLiteral("Friday 25 December");
+        return core.render(request);
+    }
 
 private Q_SLOTS:
     void initTestCase() {
@@ -154,13 +162,45 @@ private Q_SLOTS:
 
     // Design test 15: one hour of picture time, one frame every 10 seconds. No pixel brighter than half in
     // more than 10 percent of the frames; the black share on the same frames.
+    // Names, cards and the clock are painted and drawn; "names" paints no written word, "none" paints nothing.
+    void lettersAndCards() {
+        QVERIFY(core.setFeed(testFeed));
+        const QSize size(3840, 1200);
+        const auto words = [](const Scene::Frame &f) {
+            QString all;
+            for (const auto &s : f.sprites) all += s.key + QLatin1Char('\n');
+            return all;
+        };
+        const Scene::Frame none = at(812.4, size), named = at(812.4, size, "names"), full = at(812.4, size, "all");
+        QVERIFY2(none.sprites.isEmpty(), "letters at level none");
+        QVERIFY(words(full).contains(QLatin1String("card")) && words(full).contains(QLatin1String("Test ")));
+        QVERIFY(words(full).contains(QLatin1String("Test tool")));
+        QVERIFY(words(named).contains(QLatin1String("card")));
+        for (const char *secret : {"Finished", "rebuild", "Writing", "Saved", "Test tool", "test-machine", "bold"})
+            QVERIFY2(!words(named).contains(QLatin1String(secret)), secret);
+        const Scene::Frame clock = at(812.4, size, "none", 1);
+        QVERIFY(words(clock).contains(QLatin1String("20:33")));
+        QVERIFY(!words(clock).contains(QLatin1String("working")));
+        QImage with = screen.render(full);
+        Scene::Frame bare = full;
+        bare.sprites.clear();
+        const QImage without = screen.render(bare);
+        for (const auto &s : full.sprites) {
+            const QRect at(QPoint(int(s.x), int(s.y)), s.image.size());
+            QVERIFY2(with.copy(at) != without.copy(at), qPrintable("not drawn: " + s.key.left(40)));
+        }
+    }
+
     void oneHour_data() {
         QTest::addColumn<bool>("feed");
-        QTest::newRow("without a feed") << false;
-        QTest::newRow("test data") << true;
+        QTest::addColumn<QByteArray>("readable");
+        QTest::newRow("without a feed") << false << QByteArray("none");
+        QTest::newRow("test data") << true << QByteArray("none");
+        QTest::newRow("test data, names and cards") << true << QByteArray("all");
     }
     void oneHour() {
         QFETCH(bool, feed);
+        QFETCH(QByteArray, readable);
         QVERIFY(core.setFeed(feed ? testFeed : QByteArray()));
         const QSize size(3840, 1200);
         std::vector<quint16> bright(size_t(size.width()) * size.height(), 0);
@@ -169,7 +209,7 @@ private Q_SLOTS:
         QElapsedTimer timer;
         timer.start();
         for (int f = 0; f < Frames; ++f) {
-            const QImage image = screen.render(at(f * 10 + 0.3, size));
+            const QImage image = screen.render(at(f * 10 + 0.3, size, readable.constData()));
             qint64 black = 0;
             for (int y = 0; y < size.height(); ++y) {
                 const QRgb *row = reinterpret_cast<const QRgb *>(image.constScanLine(y));

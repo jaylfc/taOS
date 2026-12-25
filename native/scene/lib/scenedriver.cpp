@@ -5,6 +5,7 @@
 #include <QDateTime>
 #include <QDir>
 #include <QFile>
+#include <QLocale>
 #include <QQuickWindow>
 #include <QSet>
 
@@ -83,6 +84,13 @@ void Driver::start() {
     tick();
 }
 
+// Not an OLED screen: always. Else for 3 seconds after a reveal, then fading out in half a second.
+double Driver::shown() const {
+    if (!m_show.oled) return 1;
+    if (m_show.locked || !m_revealed.isValid()) return 0;
+    return qBound(0.0, (3500 - m_revealed.elapsed()) / 500.0, 1.0);
+}
+
 void Driver::tick() {
     ++m_ticks;
     ++m_wanted;
@@ -100,6 +108,14 @@ void Driver::tick() {
     request.seed = m_seed;
     request.glow = m_guard.glow();
     request.still = m_still;
+    request.readable = m_show.readable;
+    request.shown = shown();
+    if (request.shown > 0) {
+        // The person's language and 12 or 24 hours.
+        const QDateTime wall = QDateTime::currentDateTime();
+        request.clockTime = QLocale().toString(wall.time(), QLocale::ShortFormat);
+        request.clockDate = QLocale().toString(wall.date(), QStringLiteral("dddd d MMMM"));
+    }
     m_waiting = true;
     m_worker->render(request, this, [this](const Frame &frame) {
         m_waiting = false;

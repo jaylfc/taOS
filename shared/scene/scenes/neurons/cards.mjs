@@ -9,7 +9,7 @@ var MOVE_SECONDS = 0.6;
 var FADE_SECONDS = 0.45;
 var PAST_LIGHT = 0.38;
 // The front card's top, in parts of the height: never twice in a row at the same place.
-var SPOTS = [0.52, 0.57, 0.49, 0.55, 0.6];
+var SPOTS = [0.49, 0.62, 0.43, 0.56, 0.69];
 // On a tall screen the cards sit low on the left, so that the upper part stays with the web.
 var TALL_SPOTS = [0.77, 0.8, 0.75, 0.79, 0.82];
 
@@ -83,14 +83,16 @@ function shownCards(feed, time) {
 
 function measures(width, height) {
   var u = Math.min(width, height) / 720;
-  var w = width >= height ? Math.min(380 * Math.max(1, u * 0.8), width * 0.22) : Math.min(300 * u, width * 0.44);
+  var w = width >= height ? Math.min(380 * Math.max(1, u * 0.8), width * 0.21) : Math.min(300 * u, width * 0.38);
   var pad = 14 * u;
   var body = Math.max(12, 19 * u);
   return {
     u: u, w: w, pad: pad, body: body, title: Math.max(11, 17 * u), meta: Math.max(10, 14 * u), gap: 14 * u,
     full: pad * 2 + Math.max(11, 17 * u) * 1.4 + body * 1.35 * 3 + Math.max(10, 14 * u) * 1.8,
     small: pad * 2 + Math.max(11, 17 * u) * 1.4 + body * 1.35,
-    left: Math.max(20, width * 0.03), drift: 18 * u
+    left: Math.max(20, width * 0.03, 30 * u + 6), drift: (width >= height ? 30 : 18) * u,
+    // Cards drift up and down further than sideways, and each new one starts a little to the side of the last.
+    rise: (width >= height ? 48 : 30) * u, step: (width >= height ? 22 : 8) * u
   };
 }
 
@@ -102,10 +104,15 @@ function cardArea(width, height) {
   var most = Math.max.apply(null, spots);
   return {
     left: m.left - m.drift,
-    top: least * height - m.small - m.gap - m.drift,
-    right: m.left + m.w + m.drift,
-    bottom: most * height + m.full + m.drift
+    top: least * height - m.small - m.gap - m.rise,
+    right: m.left + m.w + m.drift + 2 * m.step,
+    bottom: most * height + m.full + m.rise
   };
+}
+
+// Back and forth at an even pace with soft turns, -1 to 1. A sine lingers at its ends and marks a panel there.
+function sweep(turns) {
+  return Math.asin(0.99 * Math.sin(turns * Math.PI * 2)) / Math.asin(0.99);
 }
 
 function soft(t) {
@@ -121,8 +128,8 @@ function cardViews(feed, time, options) {
   var list = shownCards(feed, time);
   var m = measures(width, height);
   var out = [];
-  var x = m.left + m.drift * Math.sin(time * Math.PI * 2 / 230);
-  var lift = m.drift * Math.cos(time * Math.PI * 2 / 170);
+  var x = m.left + m.drift * sweep(time / 97);
+  var lift = m.rise * sweep(time / 131 + 0.25);
   var i;
   var newer = [];
   var front = null;
@@ -154,7 +161,7 @@ function cardViews(feed, time, options) {
       y = front - m.gap - m.small - (place - 1) * (m.gap + m.small);
     }
     out.push({
-      seq: item.card.seq, node: item.card.node, card: item.card, x: x, y: y + lift, w: m.w, h: h, spot: spot,
+      seq: item.card.seq, node: item.card.node, card: item.card, x: x + m.step * ((((item.card.seq || 0) % 3) + 3) % 3), y: y + lift, w: m.w, h: h, spot: spot,
       place: place, alpha: alpha, small: small
     });
   }
@@ -178,4 +185,4 @@ function cardText(card, node, readable) {
   };
 }
 
-export { clean, level, known, shownCards, cardViews, cardArea, cardText, measures };
+export { sweep, clean, level, known, shownCards, cardViews, cardArea, cardText, measures };

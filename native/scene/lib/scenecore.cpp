@@ -42,6 +42,14 @@ Frame Core::render(const Request &request) {
     options.setProperty(QStringLiteral("seed"), request.seed);
     options.setProperty(QStringLiteral("glow"), request.glow);
     options.setProperty(QStringLiteral("still"), request.still);
+    options.setProperty(QStringLiteral("readable"), request.readable);
+    options.setProperty(QStringLiteral("shown"), request.shown);
+    if (!request.clockTime.isEmpty()) {
+        QJSValue clock = m_engine->newObject();
+        clock.setProperty(QStringLiteral("time"), request.clockTime);
+        clock.setProperty(QStringLiteral("date"), request.clockDate);
+        options.setProperty(QStringLiteral("clock"), clock);
+    }
     const QJSValue result = m_frame.call({m_feed, QJSValue(request.time), options});
     if (result.isError()) {
         qWarning("scene: %s", qUtf8Printable(result.toString()));
@@ -53,6 +61,7 @@ Frame Core::render(const Request &request) {
     const QJSValue dust = result.property(QStringLiteral("dust"));
     for (size_t i = 0; i < out.dust.size(); ++i) out.dust[i] = float(dust.property(quint32(i)).toNumber());
     out.sparse = float(result.property(QStringLiteral("sparse")).toNumber());
+    out.sprites = m_painter.paint(result.property(QStringLiteral("text")));
     out.coreMs = timer.nsecsElapsed() / 1e6;
     return out;
 }

@@ -45,6 +45,7 @@ Renderer::~Renderer() { release(); }
 void Renderer::release() {
     m_dust.reset(); m_line.reset(); m_glow.reset(); m_shape.reset();
     m_screenBinding.reset();
+    m_sprite.reset(); m_pictures.clear(); m_noPicture.reset(); m_noTexture.reset(); m_sampler.reset(); m_sprites = {};
     for (int i = 0; i < Frame::DustLayers; ++i) { m_dustBinding[i].reset(); m_dustUniform[i].reset(); }
     m_screen.reset(); m_corners.reset();
     m_lines = {}; m_glows = {}; m_shapes = {};
@@ -85,11 +86,27 @@ void Renderer::initialize(QRhi *rhi, QRhiRenderPassDescriptor *pass, int samples
     segment.setBindings({{2 * f}, {Frame::LineFloats * f, QRhiVertexInputBinding::PerInstance}});
     segment.setAttributes({{0, 0, A::Float2, 0}, {1, 1, A::Float4, 0}, {1, 2, A::Float4, 4 * f}, {1, 3, A::Float3, 8 * f}});
 
+    m_sampler.reset(rhi->newSampler(QRhiSampler::Linear, QRhiSampler::Linear, QRhiSampler::None,
+                                    QRhiSampler::ClampToEdge, QRhiSampler::ClampToEdge));
+    m_sampler->create();
+    // The pipeline is made against a binding of the same shape as each picture's.
+    m_noTexture.reset(rhi->newTexture(QRhiTexture::RGBA8, QSize(1, 1)));
+    m_noTexture->create();
+    m_noPicture.reset(rhi->newShaderResourceBindings());
+    m_noPicture->setBindings({
+        QRhiShaderResourceBinding::uniformBuffer(0, QRhiShaderResourceBinding::VertexStage, m_screen.get()),
+        QRhiShaderResourceBinding::sampledTexture(1, QRhiShaderResourceBinding::FragmentStage, m_noTexture.get(), m_sampler.get())});
+    m_noPicture->create();
+    QRhiVertexInputLayout rect;
+    rect.setBindings({{2 * f}, {5 * f, QRhiVertexInputBinding::PerInstance}});
+    rect.setAttributes({{0, 0, A::Float2, 0}, {1, 1, A::Float4, 0}, {1, 2, A::Float, 4 * f}});
+
     const auto s = [](const char *n) { return QString::fromLatin1(n); };
     m_dust = pipeline(rhi, pass, samples, s("full.vert"), s("dust.frag"), full, m_dustBinding[0].get(), Blend::Add);
     m_line = pipeline(rhi, pass, samples, s("segment.vert"), s("line.frag"), segment, m_screenBinding.get(), Blend::Add);
     m_glow = pipeline(rhi, pass, samples, s("quad.vert"), s("glow.frag"), quad, m_screenBinding.get(), Blend::Add);
     m_shape = pipeline(rhi, pass, samples, s("quad.vert"), s("shape.frag"), quad, m_screenBinding.get(), Blend::Over);
+    m_sprite = pipeline(rhi, pass, samples, s("sprite.vert"), s("sprite.frag"), rect, m_noPicture.get(), Blend::Over);
 }
 
 void Renderer::upload(QRhiResourceUpdateBatch *batch, Stream &stream, const QByteArray &data) {
@@ -123,6 +140,30 @@ void Renderer::render(QRhiCommandBuffer *cb, QRhiRenderTarget *target, const Fra
     upload(batch, m_lines, frame.line);
     upload(batch, m_glows, frame.glow);
     upload(batch, m_shapes, frame.shape);
+    QByteArray rects;
+    std::map<QString, Picture> pictures;
+    for (const Sprite &sprite : frame.sprites) {
+        const float rect[5] = {sprite.x, sprite.y, float(sprite.image.width()), float(sprite.image.height()), sprite.alpha};
+        rects.append(reinterpret_cast<const char *>(rect), sizeof(rect));
+        if (pictures.count(sprite.key)) continue;
+        if (auto had = m_pictures.find(sprite.key); had != m_pictures.end()) {
+            pictures.insert(m_pictures.extract(had));
+            continue;
+        }
+        Picture picture;
+        picture.texture.reset(m_rhi->newTexture(QRhiTexture::RGBA8, sprite.image.size()));
+        picture.texture->create();
+        batch->uploadTexture(picture.texture.get(), sprite.image);
+        picture.binding.reset(m_rhi->newShaderResourceBindings());
+        picture.binding->setBindings({
+            QRhiShaderResourceBinding::uniformBuffer(0, QRhiShaderResourceBinding::VertexStage, m_screen.get()),
+            QRhiShaderResourceBinding::sampledTexture(1, QRhiShaderResourceBinding::FragmentStage, picture.texture.get(), m_sampler.get())});
+        picture.binding->create();
+        pictures.emplace(sprite.key, std::move(picture));
+    }
+    // What is no longer shown leaves the graphics chip's memory too.
+    m_pictures = std::move(pictures);
+    upload(batch, m_sprites, rects);
 
     cb->beginPass(target, Qt::black, {1.0f, 0}, batch);
     cb->setViewport({0, 0, float(out.width()), float(out.height())});
@@ -146,6 +187,15 @@ void Renderer::render(QRhiCommandBuffer *cb, QRhiRenderTarget *target, const Fra
     instances(m_line.get(), m_lines, frame.line, Frame::LineFloats);
     instances(m_glow.get(), m_glows, frame.glow, Frame::QuadFloats);
     instances(m_shape.get(), m_shapes, frame.shape, Frame::QuadFloats);
+    if (!frame.sprites.isEmpty()) {
+        cb->setGraphicsPipeline(m_sprite.get());
+        for (int i = 0; i < frame.sprites.size(); ++i) {
+            cb->setShaderResources(m_pictures.at(frame.sprites[i].key).binding.get());
+            const QRhiCommandBuffer::VertexInput inputs[] = {corners, {m_sprites.buffer.get(), quint32(i * 5 * sizeof(float))}};
+            cb->setVertexInput(0, 2, inputs);
+            cb->draw(4);
+        }
+    }
     cb->endPass();
 }
 
