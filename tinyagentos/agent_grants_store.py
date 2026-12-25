@@ -42,6 +42,12 @@ CREATE TABLE IF NOT EXISTS agent_grants (
     expires_at   TEXT,
     UNIQUE (canonical_id, scope, project_id)
 );
+-- Which one-time grant set an identity was given; revoking leaves it here.
+CREATE TABLE IF NOT EXISTS agent_grant_deliveries (
+    canonical_id TEXT NOT NULL,
+    grant_set    TEXT NOT NULL,
+    PRIMARY KEY (canonical_id, grant_set)
+);
 """
 
 
@@ -254,6 +260,26 @@ class AgentGrantsStore(BaseStore):
                 )
             ).fetchone()
         return _row_to_dict(row)  # type: ignore[return-value]
+
+    async def deliver_set_once(
+        self, canonical_id: str, grant_set: str, scopes: tuple[str, ...]
+    ) -> None:
+        """Give *scopes* and record *grant_set* as delivered, in one transaction.
+        Does nothing when it is recorded already, so a revoked scope stays gone."""
+        now = datetime.now(timezone.utc).isoformat()
+        async with self._write_lock:
+            try:
+                cur = await self._db.execute(
+                    "INSERT OR IGNORE INTO agent_grant_deliveries VALUES (?, ?)", (canonical_id, grant_set))
+                for scope in scopes if cur.rowcount else ():
+                    await self._db.execute(
+                        "INSERT INTO agent_grants (canonical_id, scope, granted_at) "
+                        "SELECT ?1, ?2, ?3 WHERE NOT EXISTS (SELECT 1 FROM agent_grants "
+                        "WHERE canonical_id = ?1 AND scope = ?2 AND project_id IS NULL)", (canonical_id, scope, now))
+                await self._db.commit()
+            except BaseException:
+                await self._db.rollback()
+                raise
 
     # ------------------------------------------------------------------
     # Revoke

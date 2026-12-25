@@ -206,31 +206,6 @@ class TestExistingInstallUpgrade:
         assert await grants.revoke_grant(cid, scope)
         await _close(registry, grants)
 
-    @pytest.mark.parametrize("fresh", [True, False])
-    async def test_without_a_marker_the_new_grant_is_not_kept(
-        self, tmp_path, monkeypatch, fresh
-    ):
-        # Kept without a record of it, a revoked grant would come back every hour.
-        if not fresh:
-            await _seed_old_install(tmp_path)
-        real = upgrade.atomic_write_bytes
-
-        def refuse(*_args, **_kwargs):
-            raise PermissionError("read-only")
-
-        monkeypatch.setattr(upgrade, "atomic_write_bytes", refuse)
-        assert await self._pass(tmp_path) == {"records:write"}
-        assert await self._pass(tmp_path) == {"records:write"}
-        monkeypatch.setattr(upgrade, "atomic_write_bytes", real)
-        assert await self._pass(tmp_path) == {"records:write", "a2a_receive"}
-
-    async def test_an_unreadable_marker_brings_nothing_back(self, tmp_path):
-        _d, _k, rec = await _seed_old_install(tmp_path)
-        await self._pass(tmp_path)
-        await self._revoke(tmp_path, rec["canonical_id"], "a2a_receive")
-        upgrade.marker_path(tmp_path).write_bytes(b"\xff\xfe")
-        assert await self._pass(tmp_path) == {"records:write"}
-
     async def test_a_lost_token_brings_no_revoked_grant_back(self, tmp_path):
         _d, _k, rec = await _seed_old_install(tmp_path)
         await self._pass(tmp_path)
@@ -239,12 +214,14 @@ class TestExistingInstallUpgrade:
         assert await self._pass(tmp_path) == {"records:write"}
         assert controller_token_path(tmp_path).exists()
 
-    async def test_a_marker_of_an_earlier_identity_does_not_count(self, tmp_path):
+    async def test_a_delivery_to_an_earlier_identity_does_not_count(self, tmp_path):
         # Registered, then stopped before its grants and its first token.
         _d, _k, rec = await _seed_old_install(tmp_path)
         await self._revoke(tmp_path, rec["canonical_id"], "records:write")
         controller_token_path(tmp_path).unlink()
-        upgrade.marker_path(tmp_path).write_text("taos-controller-earlier\n")
+        registry, grants, _d, _k = await _stores(tmp_path)
+        await grants.deliver_set_once("taos-controller-earlier", upgrade.GRANT_SET, ("a2a_receive",))
+        await _close(registry, grants)
         assert await self._pass(tmp_path) == {"records:write", "a2a_receive"}
 
 

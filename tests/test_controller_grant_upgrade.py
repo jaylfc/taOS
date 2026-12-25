@@ -1,11 +1,11 @@
 """tsk-oxo3uu: delivering the controller's grant set when something fails."""
 from __future__ import annotations
 
+import sqlite3
 import time
 
 import pytest
 
-import tinyagentos.controller_grant_upgrade as upgrade
 import tinyagentos.controller_service_identity as csi
 from tinyagentos.agent_registry_store import mint_registry_token
 from tinyagentos.controller_service_identity import controller_token_path
@@ -19,14 +19,29 @@ from test_service_identity_controller_bus_grant import (
 BOTH = {"records:write", "a2a_receive"}
 
 
-async def _pass(data_dir, broken_grant=None):
-    """One start-up or hourly pass; returns (scopes held after it, status)."""
-    registry, grants, _d, keypair = await _stores(data_dir)
-    if broken_grant is not None:
-        async def add_grant(*_args, **_kwargs):
-            raise broken_grant
+async def _pass(data_dir, fail_at=None):
+    """One start-up or hourly pass; returns (scopes held after it, status).
 
-        grants.add_grant = add_grant
+    *fail_at* breaks the real database connection at the first statement that
+    contains it ("COMMIT" stands for the commit).
+    """
+    registry, grants, _d, keypair = await _stores(data_dir)
+    if fail_at is not None:
+        db = grants._db
+        execute = db.execute
+
+        async def broken_execute(sql, *args):
+            if fail_at in sql:
+                raise sqlite3.OperationalError("disk I/O error")
+            return await execute(sql, *args)
+
+        async def broken_commit():
+            raise sqlite3.OperationalError("disk I/O error")
+
+        if fail_at == "COMMIT":
+            db.commit = broken_commit
+        else:
+            db.execute = broken_execute
     status = {}
     try:
         rec = await csi.ensure_controller_service_identity(
@@ -39,32 +54,15 @@ async def _pass(data_dir, broken_grant=None):
         await _close(registry, grants)
 
 
+FAILURES = ["INTO agent_grant_deliveries", "INTO agent_grants ", "COMMIT"]
+
+
 @pytest.mark.asyncio
+@pytest.mark.parametrize("fail_at", FAILURES)
 class TestDeliveryUnderFailure:
-    async def test_a_new_identity_does_not_depend_on_an_old_marker(self, tmp_path):
-        upgrade.marker_path(tmp_path).write_bytes(b"\xff\xfe")
-        scopes, status = await _pass(tmp_path)
-        assert scopes == BOTH
-        assert status["status"] == "ok"
-        assert (await _pass(tmp_path))[0] == BOTH
-
-    async def test_a_write_that_fails_after_the_marker_is_in_place(
-        self, tmp_path, monkeypatch
+    async def test_an_old_install_gets_all_or_nothing_and_renews_its_token(
+        self, tmp_path, fail_at
     ):
-        # The marker stays and later passes believe it, so the grant must stay.
-        await _seed_old_install(tmp_path)
-        real = upgrade.atomic_write_bytes
-
-        def late_failure(*args, **kwargs):
-            real(*args, **kwargs)
-            raise OSError("fsync of the folder")
-
-        monkeypatch.setattr(upgrade, "atomic_write_bytes", late_failure)
-        assert (await _pass(tmp_path))[0] == BOTH
-        monkeypatch.setattr(upgrade, "atomic_write_bytes", real)
-        assert (await _pass(tmp_path))[0] == BOTH
-
-    async def test_a_failed_grant_does_not_stop_the_token_renewal(self, tmp_path):
         _d, keypair, rec = await _seed_old_install(tmp_path)
         old = mint_registry_token(
             rec["canonical_id"], keypair[0], principal_type="service",
@@ -73,7 +71,7 @@ class TestDeliveryUnderFailure:
         )
         controller_token_path(tmp_path).write_text(old)
 
-        scopes, status = await _pass(tmp_path, broken_grant=RuntimeError("store"))
+        scopes, status = await _pass(tmp_path, fail_at)
         assert controller_token_path(tmp_path).read_text() != old
         assert scopes == {"records:write"}
         assert status == {"status": "error", "reason": "grants_incomplete"}
@@ -82,10 +80,25 @@ class TestDeliveryUnderFailure:
         assert scopes == BOTH
         assert status["status"] == "ok"
 
-    async def test_a_new_identity_whose_grants_fail_gets_the_full_set_later(
-        self, tmp_path
+    async def test_a_new_identity_gets_no_token_before_its_full_set(
+        self, tmp_path, fail_at
     ):
-        with pytest.raises(RuntimeError):
-            await _pass(tmp_path, broken_grant=RuntimeError("store"))
+        with pytest.raises(sqlite3.OperationalError):
+            await _pass(tmp_path, fail_at)
         assert not controller_token_path(tmp_path).exists()
         assert (await _pass(tmp_path))[0] == BOTH
+        assert controller_token_path(tmp_path).exists()
+
+
+@pytest.mark.asyncio
+async def test_a_delivery_keeps_the_limits_of_a_grant_that_exists(tmp_path):
+    registry, grants, _d, _k = await _stores(tmp_path)
+    try:
+        until = "2099-01-01T00:00:00+00:00"
+        await grants.add_grant("c1", "a2a_receive", expires_at=until)
+        await grants.deliver_set_once("c1", "set", ("records:write", "a2a_receive"))
+        rows = {g["scope"]: g["expires_at"] for g in await grants.list_grants("c1")}
+        assert rows == {"records:write": None, "a2a_receive": until}
+        assert len(await grants.list_grants("c1")) == 2
+    finally:
+        await _close(registry, grants)
