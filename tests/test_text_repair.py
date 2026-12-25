@@ -3,13 +3,12 @@
 from __future__ import annotations
 
 import json
-import time
 from unittest.mock import AsyncMock, MagicMock, patch
 
-import httpx
 import pytest
 from starlette.requests import Request
 from test_routes_a2a_bus import _mock_bus_client
+from test_routes_a2a_gpu_lease import FakeBus, _install_fake_bus
 
 from tinyagentos.text_repair import clean_text, clean_json
 
@@ -192,32 +191,25 @@ class TestNamesAreComparedAsTheyCame:
             answer = await view_mod.list_channels_view(request)
         assert [(c["id"], c.get("title")) for c in answer["channels"]] == [("mine", "cut\ufffd")]
 
-    async def test_the_activity_feed_never_mixes_two_threads(self, monkeypatch):
-        import tinyagentos.activity.bus as bus_mod
-        from tinyagentos.activity.feed import ActivityFeed
+    async def test_the_activity_feed_shows_repaired_names_and_compares_raw_ones(self):
+        from tinyagentos.activity.feed import A2A, MESSAGE, ActivityFeed
+        from tinyagentos.activity.view import People, shown
 
-        messages: list[dict] = []
-        channels = [
-            {"channel": "room\ud800", "members": ["ann", "bob", "eve"], "member_last_ts": {}},
-            {"channel": "room\ufffd", "members": ["ann", "bob"], "member_last_ts": {}},
-        ]
-
-        def answer(request):
-            body = {"channels": channels} if request.url.path.endswith("channels") else {"messages": messages}
-            return httpx.Response(200, content=json.dumps(body))
-
-        real = httpx.AsyncClient
-        monkeypatch.setattr(
-            bus_mod.httpx, "AsyncClient", lambda **kw: real(transport=httpx.MockTransport(answer), **kw))
         feed = ActivityFeed()
-        reader = bus_mod.BusReader(feed)
-        await reader.read(["ann", "bob", "eve"])
-        now = time.time()
-        messages += [
-            {"id": 1, "ts": now, "from": "eve", "thread": "room\ud800", "body": "x"},
-            {"id": 2, "ts": now, "from": "ann", "thread": "room\ufffd", "body": "cut\udce2"},
-        ]
-        reader._next = 0.0
-        await reader.read(["ann", "bob", "eve"])
-        assert [(p.agent, p.about, sorted(p.members)) for p in feed.pulses()] == [
-            ("ann", "room\ufffd", ["ann", "bob"])]
+        feed.record(MESSAGE, "ann", A2A, members=["ann", "bob"], about="room\ud800")
+        feed.record(MESSAGE, "ann", A2A, members=["ann", "bob", "me\ud800"], about="room\ufffd")
+        who = People("me\ufffd")
+        who.who.update(ann="1", bob="2")
+        who.names.update({"1": "ann", "2": "bob"})
+        shown = [shown(p, who, "me\ufffd", set()) for p in feed.pulses()]
+        assert [s["about"] for s in shown[0] if "about" in s] == ["room\ufffd"]
+        assert shown[1] == []  # "me\\ud800" is nobody we know, so the thread is closed
+
+    async def test_a_damaged_node_name_never_releases_another_node(self, client, app, monkeypatch):
+        bus = FakeBus()
+        _install_fake_bus(monkeypatch, bus)
+        bus.seed("[GPU CLAIM] node=box\ufffd holder=@peer vram=9gb", sender="@peer")
+        bus.seed("[GPU RELEASE] node=box\ud800 holder=@peer", sender="@peer")
+        resp = await client.get("/api/a2a/gpu/check", params={"node": "box\ufffd", "vram_mb": 2048})
+        assert resp.status_code == 200, resp.text
+        assert [c["node"] for c in resp.json()["claims"]] == ["box\ufffd"]

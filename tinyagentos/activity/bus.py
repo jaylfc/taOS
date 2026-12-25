@@ -17,7 +17,6 @@ import httpx
 from tinyagentos.activity.feed import A2A, MESSAGE, ActivityFeed, key
 from tinyagentos.chat.mentions import parse_mentions
 from tinyagentos.routes.a2a_bus import _bus_url
-from tinyagentos.text_repair import clean_json
 
 logger = logging.getLogger(__name__)
 
@@ -80,8 +79,7 @@ class BusReader:
                 continue
             cursor = max(cursor, m["ts"])
             senders[m["id"]] = key(m.get("from"))
-            # The thread stays as it came: a repaired name could be the name of another thread.
-            fresh.append({**clean_json(m), "thread": m.get("thread")})
+            fresh.append(m)
         if begin or len(data.get("messages") or []) >= _LIMIT:
             self._writers.clear()  # somebody can have written unseen
         for m in fresh:
@@ -92,9 +90,7 @@ class BusReader:
         if fresh and not begin:
             for c in (await _get("/a2a/channels")).get("channels") or []:
                 if isinstance(c, dict):
-                    room = [c.get("channel"), c.get("members"), c.get("member_last_ts")]
-                    if clean_json(room) == room:  # with a damaged name nobody can say who is in it: closed
-                        rooms[room[0]], last[room[0]] = room[1:]
+                    rooms[c.get("channel")], last[c.get("channel")] = c.get("members"), c.get("member_last_ts")
         silent = {t: await self._silent(t, rooms[t], last[t], handles)
                   for t in {m["thread"] for m in fresh if isinstance(m.get("thread"), str)}
                   if isinstance(rooms.get(t), list)}

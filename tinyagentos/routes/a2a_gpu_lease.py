@@ -257,8 +257,7 @@ async def _read_channel(channel: str, actor: _Actor) -> list[dict]:
             headers=headers or None,
         )
         resp.raise_for_status()
-        data = resp.json()
-        data = clean_json(data)
+        data = resp.json()  # as it came: a repaired label could name another node
     if not isinstance(data, dict):
         raise ValueError(f"unexpected bus payload: {type(data).__name__}")
     messages = data.get("messages")
@@ -443,7 +442,7 @@ async def _check_node(
     body["claims"] = [c.as_dict() for c in node_claims]
     body["channel"] = channel
     body["resource"], body["device"] = resource, device  # the card measured
-    return body, node_claims
+    return clean_json(body), node_claims
 
 
 # ── request bodies ────────────────────────────────────────────────────────────
