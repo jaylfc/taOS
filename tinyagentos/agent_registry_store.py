@@ -792,6 +792,9 @@ class AgentRegistryStore(BaseStore):
         await _migration_v8_backfill_sponsorship(self._db)
         await _migration_v9_add_bio(self._db)
         await _migration_v10_add_activity_shown(self._db)
+        from tinyagentos.a2a_names import ensure_registry_meta
+
+        await ensure_registry_meta(self._db)
         # Created after the status migration so the partial index's WHERE clause
         # can reference the status column on the pre-status migration path.
         # Guard the index creation too: if some path we did not anticipate still
