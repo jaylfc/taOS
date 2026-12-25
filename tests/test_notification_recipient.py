@@ -369,6 +369,7 @@ async def test_knowledge_item_for_agent_reaches_owner(client):
     member = await _member(app)
     await _register_owned(app, "reader-agent", member["id"], canonical="reader-agent")
     store = MagicMock()
+    store.get_item = AsyncMock(return_value={"user_id": member["id"]})
     store.subscribers_for_categories = AsyncMock(
         return_value=[{"agent_name": "reader-agent", "category": "Tech", "auto_ingest": False}]
     )

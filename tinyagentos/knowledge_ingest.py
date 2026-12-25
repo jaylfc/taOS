@@ -16,7 +16,7 @@ if TYPE_CHECKING:
 # Import readability for extraction
 import html as _html_mod
 from readability import Document
-from tinyagentos.notification_recipient import owner_for_agent
+from tinyagentos.notification_recipient import existing_person_or_admin, owner_for_agent
 
 logger = logging.getLogger(__name__)
 
@@ -547,18 +547,22 @@ class IngestPipeline:
     # ------------------------------------------------------------------
 
     async def _notify(self, item_id: str, title: str, categories: list[str]) -> None:
-        """Emit a notification for agents subscribed to the item's categories."""
+        item = await self._store.get_item(item_id)
+        recipient = existing_person_or_admin((item or {}).get("user_id"), self._auth)
         subs = await self._store.subscribers_for_categories(categories)
-        if not subs:
+        m = [s for s in subs if await owner_for_agent(s["agent_name"], config=self._config, registry=self._registry, auth=self._auth) == recipient]
+        if m:
+            for s in m:
+                await self._notifications.emit_event(
+                    "knowledge.item.ready",
+                    title=f"New knowledge item for {s['agent_name']}: {title}",
+                    message=f"Item {item_id} matches subscribed category '{s['category']}'. auto_ingest={s['auto_ingest']}",
+                    user_id=recipient,
+                )
+        else:
             await self._notifications.emit_event(
                 "knowledge.item.ready",
                 title=f"New knowledge item: {title}",
                 message=f"Item {item_id} is ready. Categories: {', '.join(categories) or 'none'}",
-            )
-            return
-        for sub in subs:
-            await self._notifications.emit_event(
-                "knowledge.item.ready", title=f"New knowledge item for {sub['agent_name']}: {title}",
-                message=f"Item {item_id} matches subscribed category '{sub['category']}'. auto_ingest={sub['auto_ingest']}",
-                user_id=await owner_for_agent(sub["agent_name"], config=self._config, registry=self._registry, auth=self._auth),
+                user_id=recipient,
             )

@@ -102,6 +102,7 @@ async def test_knowledge_notice_ignores_another_persons_agent_of_the_same_name(t
     mine = await _register(registry, "My reader", "admin-1")
     config = SimpleNamespace(agents=[{"name": "reader", "registry_canonical_id": mine}])
     store = MagicMock()
+    store.get_item = AsyncMock(return_value={})
     store.subscribers_for_categories = AsyncMock(
         return_value=[{"agent_name": "reader", "category": "Tech", "auto_ingest": False}]
     )
