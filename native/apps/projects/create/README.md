@@ -25,5 +25,5 @@ Test: `tests/tst_projects_create.cpp` (`ctest -R apps_tst_projects_create`) agai
 |---|---|
 | Name, short name, description | yes |
 | Short name follows the name | yes, and accents are dropped instead of split |
-| "Add elements" second step | not yet |
+| "Add elements" second step | yes, route: `POST /api/projects/<id>/elements` with {\"name\", \"slug\", \"type\"}; step 2: rows of name and kind, "Add another", remove, failed rows with "Try again" |
 | Taken name: raw error text | said at the field, with the free names as buttons |
