@@ -5,6 +5,7 @@
 list(APPEND PROJECTS_QML files/TabInfo.qml files/FilesTab.qml files/FileList.qml files/FileRow.qml files/Breadcrumb.qml)
 list(APPEND PROJECTS_TAB_SOURCES ${CMAKE_CURRENT_LIST_DIR}/src/filesengine.cpp ${CMAKE_CURRENT_LIST_DIR}/src/filesengine.h)
 taos_projects_tab_test(files tests/tst_projects_files.cpp)
+taos_projects_tab_test(files_grid tests/tst_projects_files_grid.cpp)
 foreach(files_part actions upload download grid reader)
   include(${CMAKE_CURRENT_LIST_DIR}/${files_part}.cmake)
 endforeach()

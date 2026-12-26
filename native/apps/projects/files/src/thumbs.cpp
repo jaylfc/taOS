@@ -2,6 +2,7 @@
 #include "thumbs.h"
 
 #include <QFile>
+#include <QFileInfo>
 #include <QImageReader>
 #include <QImage>
 #include <QPixmap>
@@ -23,7 +24,7 @@ QPixmap thumbFor(const QString &filePath, int maxWidth, int maxHeight)
 
     // Check extension for supported image types
     QString ext = info.suffix().toLower();
-    if (ext != "png" && ext != "jpg" && ext != "jpeg" && ext != "webp" && ext != "gif")
+    if (ext != "png" && ext != "jpg" && ext != "webp" && ext != "gif")
         return result;
 
     // Try to load the image

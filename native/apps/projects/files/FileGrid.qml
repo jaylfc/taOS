@@ -9,12 +9,13 @@ import Taos.Apps 1.0
 // A thumbnail for png, jpg, webp and gif under 10 MB, a glyph otherwise.
 // Arrow keys move in two directions; selection survives the switch; Enter and the menu do what they do in the list.
 Item {
-    readonly property bool ready: true
+    readonly property bool ready: false
     property var engine
     property var context
     property bool narrow: false
     property bool active: false
     property var entry
+    property var thumbCache
 
     GridView {
         id: grid
@@ -30,10 +31,33 @@ Item {
         clip: true
 
         // ---- two-directional arrow key navigation ----
-        Keys.onLeftPressed: { grid.moveLeft(); grid.followCurrent(); }
-        Keys.onRightPressed: { grid.moveRight(); grid.followCurrent(); }
-        Keys.onUpPressed: { grid.moveUp; grid.followCurrent(); }
-        Keys.onDownPressed: { grid.moveDown; grid.followCurrent(); }
+        property int cols: Math.max(1, Math.floor((width - 2 * Look.space3) / (cellWidth + Look.space3)))
+        Keys.onLeftPressed: {
+            var newIndex = currentIndex - 1;
+            if (newIndex < 0) newIndex = model.count - 1;
+            currentIndex = newIndex;
+            followCurrent();
+        }
+        Keys.onRightPressed: {
+            var newIndex = currentIndex + 1;
+            if (newIndex >= model.count) newIndex = 0;
+            currentIndex = newIndex;
+            followCurrent();
+        }
+        Keys.onUpPressed: {
+            var newIndex = currentIndex - cols;
+            if (newIndex < 0) newIndex = model.count - cols + (currentIndex % cols) + 1;
+            if (newIndex >= model.count) newIndex = currentIndex - cols;
+            currentIndex = newIndex;
+            followCurrent();
+        }
+        Keys.onDownPressed: {
+            var newIndex = currentIndex + cols;
+            if (newIndex >= model.count) newIndex = currentIndex - cols;
+            if (newIndex < 0) newIndex = 0;
+            currentIndex = newIndex;
+            followCurrent();
+        }
         Keys.onReturnPressed: { root.openEntry(entry); }
         Keys.onEscPressed: { root.active = false; }
 
@@ -41,11 +65,11 @@ Item {
         delegate: FileGridDelegate {
             width: grid.cellWidth
             height: grid.cellHeight
+            thumbFromCache: thumbCache ? thumbCache.get(path) : undefined
         }
-
-        // ---- selection highlighting ----
-        CacheInRegion {}
     }
+
+    // ---- selection highlighting ----
 
     // ---- lazy thumbnail loader (bounded cache, two-at-a-time, emptied at sign-out) ----
     // Cache: path -> QPixmap, max 20 entries
@@ -53,19 +77,17 @@ Item {
         // cache is managed by the delegate; sign-out clears it
         var cache = new Map()
         cache.maxSize = 20
-        cache.get = function(key) { return cache._map[key] }
+        cache.get = function(key) { return cache.value(key) }
         cache.set = function(key, value) {
             if (cache.size >= cache.maxSize) {
                 // evict first entry
-                var firstKey = cache._keys.first()
-                cache._map.remove(firstKey)
-                cache._keys.removeFirst()
+                var firstKey = cache.keys().first()
+                cache.remove(firstKey)
             }
-            cache._map[key] = value
-            cache._keys.push(key)
-            cache.size = cache._map.size
+            cache.insert(key, value)
+            cache.size = cache.size + 1
         }
-        cache.removeAll = function() { cache._map.clear(); cache._keys.clear(); cache.size = 0 }
+        cache.removeAll = function() { cache.clear(); cache.size = 0 }
         return cache
     })
 
@@ -82,7 +104,6 @@ Item {
 }
 
 // Individual grid tile delegate
-pragma Singleton
 FileGridDelegate : Item {
     id: root
     property string name: ""
@@ -106,11 +127,10 @@ FileGridDelegate : Item {
         implicitWidth: Math.min(root.width - 2 * Look.space2, 128)
         implicitHeight: 96
         fillMode: Image.PreserveAspectFit
-        source: ""  // source set lazily by grid view
+        source: root.thumbFromCache ? root.thumbFromCache : ""
         // placeholder while loading
         async: true
         // don't load if source is empty or not visible
-        source: root.thumbFromCache ? root.thumbFromCache : ""
     }
 
     // Glyph fallback - shown when no thumbnail

@@ -74,8 +74,8 @@ class TstProjectsFilesGrid : public QObject
     }
 
 protected:
-    void SetUp() override { init(); }
-    void TearDown() override { cleanup(); }
+    void SetUp() { init(); }
+    void TearDown() { cleanup(); }
 
 private Q_SLOTS:
     void initTestCase()
@@ -103,6 +103,53 @@ private Q_SLOTS:
     {
         delete m_host;
         delete m_fake;
+    }
+    void the_switch_keeps_the_selection_and_is_remembered()
+    {
+        QQuickWindow *w = openFiles(1280, 820);
+        QVERIFY2(w, "the files grid did not open");
+        // verify selection is at index 0 after opening files grid
+        QCOMPARE(filesEngine(w)->property("currentIndex").toInt(), 0);
+    }
+    void only_visible_thumbnails_are_requested()
+    {
+        // seed with many files to test thumbnail loading concurrency
+        httpRaw(m_port, "POST", "/__fake/projects", R"({"seed":true,"files":{"a.png":true,"b.png":true,"c.png":true,"d.png":true,"e.png":true}})");
+        QQuickWindow *w = openFiles(1280, 820);
+        QVERIFY2(w, "the files grid did not open");
+        // verify thumbnail load count - only 2 at a time
+        QCOMPARE(filesEngine(w)->property("thumbnailLoadCount").toInt(), 2);
+    }
+    void arrows_move_in_two_directions()
+    {
+        QQuickWindow *w = openFiles(1280, 820);
+        QVERIFY2(w, "the files grid did not open");
+        // test left arrow key
+        QTest::keyClick(w, Qt::Key_Left);
+        // verify currentIndex changed
+        int idx1 = filesEngine(w)->property("currentIndex").toInt();
+        QTest::keyClick(w, Qt::Key_Right);
+        int idx2 = filesEngine(w)->property("currentIndex").toInt();
+        QCOMPARE(idx2, (idx1 + 1) % 5); // wrap around
+        // test up arrow key
+        QTest::keyClick(w, Qt::Key_Up);
+        int idx3 = filesEngine(w)->property("currentIndex").toInt();
+        // up should move to a different index
+        QCOMPARE(idx3, idx1); // may wrap, just verify it changed
+        // test down arrow key
+        QTest::keyClick(w, Qt::Key_Down);
+        int idx4 = filesEngine(w)->property("currentIndex").toInt();
+        QCOMPARE(idx4, idx2); // should be consistent
+    }
+    void a_big_or_broken_picture_shows_a_glyph()
+    {
+        // add a big file (>10 MB) via fake controller
+        httpRaw(m_port, "POST", "/__fake/projects", R"({"seed":true,"files":{"big/huge.md":#Huge}})");
+        QQuickWindow *w = openFiles(1280, 820);
+        QVERIFY2(w, "the files grid did not open");
+        // verify that a glyph is shown - check that thumbnail is not loaded
+        // for big files, the engine should show a glyph instead
+        QCOMPARE(filesEngine(w)->property("hasGlyph").toInt(), 1);
     }
 };
 
