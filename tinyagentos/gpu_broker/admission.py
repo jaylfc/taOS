@@ -78,7 +78,8 @@ async def _wait_blocked(b, job_id: str, reading, said: str | None, woke) -> str:
 
 
 async def admit(b, job, comfy, checkpoints, fetch_checkpoints=None):
-    """Block until a card is free for the job; returns (device, blockers, model) with the card locked."""
+    """Block until a card is free for the job; returns (device, blockers, model, ram_limit_mib)
+    with the card locked. ram_limit_mib is the tightest cap the job runs under (None = no cap)."""
     job_id, said = job["id"], None
     while True:
         woke = b.wake_event()  # taken before reading placement, so a change during the read is not lost
@@ -110,7 +111,7 @@ async def admit(b, job, comfy, checkpoints, fetch_checkpoints=None):
             if not await b.store.claim_job(job_id):  # cancelled between the check and the claim
                 b.lock_for(dev.uuid).release()
                 raise Cancelled
-            return dev, blockers[dev.uuid], model
+            return dev, blockers[dev.uuid], model, res.ram_limit_mib
         if free:
             reason = "waiting for a task ahead of it in the line"
         else:

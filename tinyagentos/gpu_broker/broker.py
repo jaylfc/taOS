@@ -212,7 +212,7 @@ class GpuBroker:
             checkpoints = None
             fetch = _fetch_checkpoints if comfy.ctl is None else None
             try:
-                dev, blockers, model = await admit(self, job, comfy, checkpoints, fetch)  # returns with the card locked
+                dev, blockers, model, ram_limit_mib = await admit(self, job, comfy, checkpoints, fetch)  # returns with the card locked
             finally:
                 self.live.discard(job_id)
                 self.ledger.wanting.pop(job_id, None)
@@ -224,7 +224,8 @@ class GpuBroker:
             if model:
                 checkpoints = [model]
             try:
-                image = await self._run_on_card(job, comfy, dev, blockers, checkpoints, unloaded, renewers, sw)
+                image = await self._run_on_card(job, comfy, dev, blockers, checkpoints, unloaded, renewers, sw,
+                                           ram_limit_mib)
             finally:
                 try:
                     error = await self._give_back(job_id, comfy, unloaded, renewers, sw)
@@ -244,7 +245,8 @@ class GpuBroker:
             return
         await self._finish(job, image, error)
 
-    async def _run_on_card(self, job, comfy, dev, blockers, checkpoints, unloaded, renewers, sw):
+    async def _run_on_card(self, job, comfy, dev, blockers, checkpoints, unloaded, renewers, sw,
+                          ram_limit_mib: int | None = None):
         job_id = job["id"]
         est = await comfy.estimate(job)
         need_mb = await comfy.memory_needed(job)
@@ -269,7 +271,7 @@ class GpuBroker:
             raise JobError(f"card {dev.index} did not free {need_mb} MiB in time" + (f": {why}" if why else ""))
         await self._event(job_id, "vram_free", {"need_mb": need_mb, "device": dev.uuid})
         if comfy.ctl is not None:
-            await start_comfy(self, job_id, comfy, dev, sw)
+            await start_comfy(self, job_id, comfy, dev, sw, ram_limit_mib)
             checkpoints = await comfy.checkpoints()
             if not checkpoints:
                 raise JobError(f"no image model installed in {self.label_for(comfy.name)}")

@@ -16,8 +16,15 @@ and how the GPU queue (`TAOS_GPU_QUEUE=on`) orders and shows the work.
   `Image maker has a graphics memory budget of 4096 MiB, but this job needs 8192 MiB`. A job whose
   estimate is unknown is refused too when a budget is set (unknown is never read as zero).
 - Which settings are applied, per kind (`enforcement` in `GET /api/gpu/subjects`, from
-  `ENFORCED` in `gpu_broker/placement_resolve.py`): cards and the VRAM budget for apps, engines and
-  models; the RAM cap only for models. Placement applies to work the GPU queue admits (image jobs
+  `ENFORCED` in `gpu_broker/placement_resolve.py`): cards, the VRAM budget and the RAM cap for
+  apps, engines and models alike; a job runs under the tightest cap among the layers it passes
+  through, and the broker refuses a job whose need exceeds it with a plain reason naming the cap.
+  The RAM cap is enforced as a cgroup memory cap: the broker passes it to comfy-ctl as
+  `memory_max_mib` on `POST /engine/load` and comfy-ctl starts the server in a cgroup with that
+  `memory.max` (a systemd scope, or the container's cgroup v2 when systemd is absent). A cap
+  comfy-ctl cannot apply is refused instead of starting the server uncapped, so a capped engine
+  never runs unbounded. For an installed LXC app the app's `ram_limit_mib` becomes the container's
+  `limits.memory` at install. Placement applies to work the GPU queue admits (image jobs
   today), so only the engine a job runs on is read: an engine of another kind (a chat engine behind
   `strata-ctl`) has `enforced` all false on its row. A face offers only what is applied.
 - An image job whose placement allows no usable card fails at once with a plain reason, for example
@@ -87,6 +94,11 @@ An entry may also say what one job takes. Each figure is optional and replaces o
 A card with less memory in total than `memory_mib` gets no job, so set it when a small model runs on a
 small card. The seconds set how long other engines are asked to stay unloaded. `memory_mib` is a whole
 number above 0, the seconds are 0 or more; anything else is a config error.
+
+When an engine (or its app) has a `ram_limit_mib`, the broker starts its server through comfy-ctl with
+that cap (`memory_max_mib` on `POST /engine/load`), and comfy-ctl enforces it as a cgroup memory limit:
+the server runs under a `memory.max` of that many MiB. A cap comfy-ctl cannot apply is a refusal, not a
+warning, so the job fails rather than the engine running without its limit.
 
 Engine lifecycle events are generic: `engine_starting`, `engine_ready`, `engine_stopping`,
 `engine_stopped`, `engine_stop_failed`, each with `detail.engine` and `detail.label`. They

@@ -186,8 +186,8 @@ async def test_subjects_report_which_limits_each_kind_enforces(tmp_path):
     async with _client(app) as c:
         body = (await c.get("/api/gpu/subjects", headers=MEMBER)).json()
     assert body["enforcement"] == {
-        "app": {"gpus": True, "ram_limit": False, "vram_budget": True},
-        "engine": {"gpus": True, "ram_limit": False, "vram_budget": True},
+        "app": {"gpus": True, "ram_limit": True, "vram_budget": True},
+        "engine": {"gpus": True, "ram_limit": True, "vram_budget": True},
         "model": {"gpus": True, "ram_limit": True, "vram_budget": True},
     } == ENFORCED
     for s in body["subjects"]:
