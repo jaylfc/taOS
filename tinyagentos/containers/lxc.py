@@ -321,9 +321,9 @@ class LXCBackend(ContainerBackend):
             # Attach failed after launch — delete the container this call launched,
             # then return the error.  If the delete itself fails, say so in the
             # error text so the operator knows the container may be orphaned.
-            await _run(["incus", "stop", name, "--force"])
-            await _run(["incus", "delete", name, "--force"])
-            mount_error["error"] = f"{mount_error['error']}; failed to delete container {name}"
+            del_code, del_out = await _run(["incus", "delete", name, "--force"])
+            if del_code != 0:
+                mount_error["error"] = f"{mount_error['error']}; failed to delete container {name}: {del_out}"
 
         for key, value in (env or {}).items():
             ecode, eout = await _run([

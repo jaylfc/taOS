@@ -49,7 +49,7 @@ def normalise_mount(mount: MountSpec) -> tuple[str, str, bool, str | None]:
     else:
         raise ValueError(f"mount must be tuple or dict, got {type(mount).__name__}")
 
-    # Validate host and container paths: refuse empty, not absolute, .., newline/NUL/colon
+    # Validate host and container paths: refuse empty, not absolute, .., newline/NUL/colon/space/%
     for path_name, path in [("host_path", host_path), ("container_path", container_path)]:
         if not path:
             raise ValueError(f"{path_name} path is empty")
@@ -63,6 +63,10 @@ def normalise_mount(mount: MountSpec) -> tuple[str, str, bool, str | None]:
             raise ValueError(f"{path_name} path contains NUL: {path!r}")
         if ":" in path:
             raise ValueError(f"{path_name} path contains colon (splitter for docker, apple, systemd): {path!r}")
+        if " " in path:
+            raise ValueError(f"{path_name} path contains space: {path!r}")
+        if "%" in path:
+            raise ValueError(f"{path_name} path contains %: {path!r}")
 
     return host_path, container_path, readonly, shift
 
