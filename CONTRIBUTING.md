@@ -219,6 +219,24 @@ Do not include AI tool attribution in commit messages.
 
 ## Design laws
 
+### No workarounds: it has to work on a first install
+
+If something is missing for a feature to work, file a card for the missing piece
+and build it. A fix counts only when a person who installs taOS for the first
+time gets it too, without doing anything by hand.
+
+- A flag, an edited config file, a script on one machine or an agreement between
+  two developers or agents is not a fix.
+- If a stopgap cannot be avoided because something is broken right now, call it a
+  stopgap, file the card for the real fix the same day, and remove the stopgap
+  when the fix lands.
+- Work on a GPU (jobs, benchmarks, changing an engine's model) goes through the
+  taOStask queue, where the owner can see it.
+
+Reviews bounce changes that only work because of a step done by hand.
+
+### Live, accessible surfaces
+
 Every taOS surface is a live surface: new or changed UI must auto-refresh and
 carry motion per `docs/design/live-surface-law.md`. PRs adding a static screen
 get bounced on review.
