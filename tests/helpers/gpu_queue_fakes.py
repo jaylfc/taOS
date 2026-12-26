@@ -34,6 +34,7 @@ class World:
         self.renews = 0
         self.object_info_calls = 0
         self.last_unload_body: dict = {}
+        self.last_comfyctl_load: dict = {}
         self.last_prompt: dict = {}
         # managed ComfyUI: the server only exists between comfy-ctl load and unload
         self.managed, self.ctl_unload_fails = managed, ctl_unload_fails
@@ -105,6 +106,7 @@ class World:
         path, body = req.url.path, (json.loads(req.content) if req.content else {})
         if path == "/engine/load":
             self.note("comfyctl", "load", body.get("holder"))
+            self.last_comfyctl_load = dict(body)
             # measured live: the server cannot start while Strata holds the card (CUDA OOM at startup)
             self.comfy_running, self._comfy_polls = self.strata == "unloaded", 0
             return httpx.Response(202, json={"state": "loading", "load_estimate_s": 12})

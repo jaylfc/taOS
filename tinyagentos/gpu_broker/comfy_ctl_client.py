@@ -30,8 +30,11 @@ class ComfyCtlClient:
             raise CtlError(f"comfy-ctl {path} answered {r.status_code}: {r.text[:200]}", r.status_code)
         return r
 
-    async def load(self, holder: str) -> dict:
-        return (await self._call("POST", "/engine/load", {"holder": holder})).json()
+    async def load(self, holder: str, memory_max_mib: int | None = None) -> dict:
+        body = {"holder": holder}
+        if memory_max_mib is not None:
+            body["memory_max_mib"] = memory_max_mib
+        return (await self._call("POST", "/engine/load", body)).json()
 
     async def unload(self, holder: str, wait_s: int = 30) -> dict:
         return (await self._call("POST", "/engine/unload", {"holder": holder, "wait_s": wait_s})).json()
