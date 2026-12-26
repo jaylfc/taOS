@@ -6,7 +6,7 @@ import {
   Gauge, Layers, RefreshCw, Loader2, Server,
 } from "lucide-react";
 import { Card, CardContent, Button } from "@/components/ui";
-import { HostBadge } from "@/components/HostBadge";
+import { ModelHostBadge } from "./ActivityApp.hostBadge";
 import { AiStackRecovery } from "./ActivityApp.aiStack";
 import { ModelActivityPanel } from "./ActivityApp.modelActivity";
 import { SystemHealthCard } from "./ActivityApp.systemHealth";
@@ -593,12 +593,7 @@ const { hardware, cpu, memory, npu, gpu, gpus, thermal, zram, disk, network, pro
                     <div className="flex-1 min-w-0">
                       <div className="flex items-center gap-1.5 min-w-0">
                         <span className="text-[11px] font-medium text-shell-text truncate">{m.name}</span>
-                        {m.host && (
-                          <HostBadge
-                            host={m.host}
-                            hostKind={m.host === "controller" ? "controller" : "worker"}
-                          />
-                        )}
+                        {m.host && <ModelHostBadge host={m.host} />}
                       </div>
                       <div className="flex items-center gap-2 text-[10px] text-shell-text-tertiary flex-wrap">
                         {m.purpose && <span>{m.purpose}</span>}

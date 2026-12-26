@@ -6,7 +6,7 @@ import {
 } from "lucide-react";
 import { Input } from "@/components/ui";
 import { fetchLatestFrameworks, LatestVersion } from "@/lib/framework-api";
-import type { CatalogApp, InstallTarget, InstalledEntry } from "./types";
+import type { CatalogApp, InstallTarget } from "./types";
 import { DevicePillBar, UnknownHardwareBanner } from "./DevicePillBar";
 import { BackendPillBar } from "./BackendPillBar";
 import { IncompatibleToggle } from "./IncompatibleToggle";
@@ -23,7 +23,7 @@ import { useIsMobile } from "@/hooks/use-is-mobile";
 import { MobileStore } from "./MobileStore";
 import { AppIcon, StoreCover } from "./AppIcon";
 import { HostBadge } from "@/components/HostBadge";
-import { resolveRuntimeHostName } from "./runtime-host";
+import { fetchInstallTargets, fetchRuntimeHosts, resolveRuntimeHostName } from "./runtime-host";
 import { getApp } from "@/registry/app-registry";
 import { StudiosView } from "./StudiosView";
 
@@ -564,11 +564,7 @@ export function AppCard(props: {
             </select>
           </div>
         )}
-        {app.installed && runtimeHostName && (
-          <div>
-            <HostBadge host={runtimeHostName} />
-          </div>
-        )}
+        {app.installed && runtimeHostName && <div><HostBadge host={runtimeHostName} /></div>}
         {app.installed && isFramework ? (
           <div className="flex items-center gap-1.5">
             <button
@@ -925,15 +921,8 @@ export function StoreApp({ windowId: _windowId }: { windowId: string }) {
   // fetched together: a targets request that failed is made up for by the
   // next install or uninstall.
   const refreshInstalled = useCallback(() => {
-    fetch("/api/cluster/install-targets", { headers: { Accept: "application/json" } }).then((r) => r.ok ? r.json() : null).then((data) => { if (Array.isArray(data)) setInstallTargets(data); }).catch(() => {});
-    fetch("/api/store/installed-v2", { headers: { Accept: "application/json" } })
-      .then((r) => r.ok ? r.json() : null)
-      .then((data) => {
-        const hosts: Record<string, string | null> = {};
-        for (const entry of (data?.installed ?? []) as InstalledEntry[]) hosts[entry.app_id] = entry.runtime_host ?? null;
-        setRuntimeHosts(hosts);
-      })
-      .catch(() => {});
+    void fetchInstallTargets().then((data) => { if (data) setInstallTargets(data); });
+    void fetchRuntimeHosts().then((hosts) => { if (hosts) setRuntimeHosts(hosts); });
   }, []);
 
   const fetchCatalog = useCallback(async () => {

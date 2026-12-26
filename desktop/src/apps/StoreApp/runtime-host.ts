@@ -1,4 +1,4 @@
-import type { InstallTarget } from "./types";
+import type { InstallTarget, InstalledEntry } from "./types";
 
 // #760: resolve an installed app's runtime host back to the NAME of the
 // machine it runs on, for badging with the shared HostBadge. The backend
@@ -86,4 +86,33 @@ export function resolveRuntimeHostName(
   }
   const [name] = names;
   return names.size === 1 && name ? name : null;
+}
+
+/** Fetch the install targets (the machines an app can be installed on).
+ *  Null when the request fails or the answer is not a list, so the caller
+ *  keeps the targets it already has. */
+export async function fetchInstallTargets(): Promise<InstallTarget[] | null> {
+  try {
+    const r = await fetch("/api/cluster/install-targets", { headers: { Accept: "application/json" } });
+    if (!r.ok) return null;
+    const data = await r.json();
+    return Array.isArray(data) ? (data as InstallTarget[]) : null;
+  } catch {
+    return null;
+  }
+}
+
+/** Fetch the recorded runtime host per installed app, keyed by app id.
+ *  Null when the request fails, so the caller keeps the map it has. */
+export async function fetchRuntimeHosts(): Promise<Record<string, string | null> | null> {
+  try {
+    const r = await fetch("/api/store/installed-v2", { headers: { Accept: "application/json" } });
+    if (!r.ok) return null;
+    const data = await r.json();
+    const hosts: Record<string, string | null> = {};
+    for (const entry of (data?.installed ?? []) as InstalledEntry[]) hosts[entry.app_id] = entry.runtime_host ?? null;
+    return hosts;
+  } catch {
+    return null;
+  }
 }

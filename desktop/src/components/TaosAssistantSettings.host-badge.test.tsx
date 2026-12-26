@@ -14,11 +14,15 @@ const catalog = vi.hoisted(() => ({
     { id: "worker-model", name: "Worker Model", host: "gpu-box", hostKind: "worker" as const },
   ] as { id: string; name: string; host: string; hostKind: "controller" | "worker" | "cloud" }[],
   failedSources: [] as string[],
+  gate: null as Promise<void> | null,
 }));
 
 vi.mock("@/lib/models", () => ({
   loadAgentModels: vi.fn(async () => catalog.models),
-  loadAgentModelsWithStatus: vi.fn(async () => ({ models: catalog.models, failedSources: catalog.failedSources })),
+  loadAgentModelsWithStatus: vi.fn(async () => {
+    if (catalog.gate) await catalog.gate;
+    return { models: catalog.models, failedSources: catalog.failedSources };
+  }),
 }));
 
 vi.mock("./ModelPickerFlow", () => ({ ModelPickerFlow: () => null }));
@@ -26,6 +30,7 @@ vi.mock("./ModelPickerFlow", () => ({ ModelPickerFlow: () => null }));
 const mockFetch = vi.fn();
 
 beforeEach(() => {
+  catalog.gate = null;
   catalog.failedSources = [];
   catalog.models = [
     { id: "worker-model", name: "Worker Model", host: "gpu-box", hostKind: "worker" },
@@ -66,6 +71,22 @@ describe("TaosAssistantSettings saved-state host badge (#760)", () => {
     // assert neither host was badged.
     expect(await screen.findAllByText("worker-model")).toBeTruthy();
     expect(screen.queryByRole("img", { name: /hosted on/i })).toBeNull();
+  });
+
+  it("drops the badge when a new load starts, until that load completes", async () => {
+    const { rerender } = render(<TaosAssistantSettings open={true} onClose={vi.fn()} />);
+    expect(await screen.findByRole("img", { name: "Hosted on gpu-box" })).toBeTruthy();
+    // Reopening starts a fresh load. While it is still in flight the
+    // previous load's completeness must not carry over: the catalog on
+    // screen is the old one, and the new one may yet report a missing
+    // source that makes the saved id ambiguous.
+    let release!: () => void;
+    catalog.gate = new Promise<void>((resolve) => { release = resolve; });
+    rerender(<TaosAssistantSettings open={false} onClose={vi.fn()} />);
+    rerender(<TaosAssistantSettings open={true} onClose={vi.fn()} />);
+    expect(screen.queryByRole("img", { name: /hosted on/i })).toBeNull();
+    release();
+    catalog.gate = null;
   });
 
   it("shows no badge while a source is missing from the catalog", async () => {

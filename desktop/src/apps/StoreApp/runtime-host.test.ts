@@ -1,6 +1,6 @@
 // desktop/src/apps/StoreApp/runtime-host.test.ts
-import { describe, it, expect } from "vitest";
-import { resolveRuntimeHostName, normalizeHostAddress } from "./runtime-host";
+import { describe, it, expect, vi, afterEach } from "vitest";
+import { resolveRuntimeHostName, normalizeHostAddress, fetchInstallTargets, fetchRuntimeHosts } from "./runtime-host";
 import type { InstallTarget } from "./types";
 
 // #760 review follow-up: the address-to-name lookup moves out of AppCard
@@ -67,5 +67,28 @@ describe("normalizeHostAddress (#760)", () => {
   it("writes expanded and compressed IPv6 in one canonical form", () => {
     expect(normalizeHostAddress("fd00:0:0:0:0:0:0:20")).toBe(normalizeHostAddress("fd00::20"));
     expect(normalizeHostAddress("[FD00::0020]")).toBe(normalizeHostAddress("fd00::20"));
+  });
+});
+
+describe("install-targets / runtime-host fetches (#760)", () => {
+  afterEach(() => { vi.unstubAllGlobals(); });
+
+  it("returns the targets list on success and null on failure", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () =>
+      new Response(JSON.stringify(targets), { status: 200, headers: { "content-type": "application/json" } })));
+    await expect(fetchInstallTargets()).resolves.toEqual(targets);
+    vi.stubGlobal("fetch", vi.fn(async () => new Response("no", { status: 503 })));
+    await expect(fetchInstallTargets()).resolves.toBeNull();
+  });
+
+  it("maps installed entries to their runtime hosts, null on failure", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () =>
+      new Response(JSON.stringify({ installed: [
+        { app_id: "a", runtime_host: "192.168.1.20" },
+        { app_id: "b", runtime_host: null },
+      ] }), { status: 200, headers: { "content-type": "application/json" } })));
+    await expect(fetchRuntimeHosts()).resolves.toEqual({ a: "192.168.1.20", b: null });
+    vi.stubGlobal("fetch", vi.fn(async () => { throw new Error("down"); }));
+    await expect(fetchRuntimeHosts()).resolves.toBeNull();
   });
 });

@@ -24,6 +24,9 @@ export function TaosAssistantSettings({ open, onClose }: Props) {
     let cancelled = false;
 
     async function load() {
+      // A new load starts from incomplete: the previous load's answer
+      // must not badge the saved model while this one is in flight.
+      setModelsComplete(false);
       try {
         // Same unified loader the agent deploy picker uses, so the taOS
         // agent chooser lists exactly the same models. hostKind is

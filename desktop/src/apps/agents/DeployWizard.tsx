@@ -1,8 +1,7 @@
 import { useState, useEffect } from "react";
 import { Play, X, ChevronRight, ChevronLeft, Check, Plus } from "lucide-react";
 import { fetchClusterWorkers, workersToAggregated, CLOUD_PROVIDER_TYPES } from "@/lib/models";
-import { HostBadge } from "@/components/HostBadge";
-import { uniqueModelHost } from "@/lib/model-host";
+import { FallbackModelRow, ModelHostBadge, ReviewFallbacksValue } from "./DeployWizard.modelBadges";
 import { availableKvQuantOptions, type KvQuantOptions } from "@/lib/cluster";
 import { EmojiPickerField } from "@/components/EmojiPicker";
 import {
@@ -1357,10 +1356,7 @@ export function DeployWizard({
                         <div className="text-sm font-medium truncate">
                           {models.find(m => m.id === selectedModel)?.name ?? selectedModel}
                         </div>
-                        {(() => {
-                          const h = uniqueModelHost(models, selectedModel);
-                          return h ? <HostBadge host={h.host} hostKind={h.hostKind} /> : null;
-                        })()}
+                        <ModelHostBadge models={models} modelId={selectedModel} />
                       </div>
                       <div className="text-xs text-shell-text-tertiary mt-0.5">{selectedModel}</div>
                     </div>
@@ -1552,22 +1548,7 @@ export function DeployWizard({
                 </Label>
                 <div className="space-y-1.5">
                   {fallbackModels.filter(Boolean).map((m, i) => (
-                    <div key={i} className="flex items-center gap-2 px-3 py-2 rounded-lg border border-white/10 bg-shell-bg-deep">
-                      <span className="flex-1 text-sm truncate">
-                        {models.find(mo => mo.id === m)?.name ?? m}
-                      </span>
-                      {(() => {
-                        const fh = uniqueModelHost(models, m);
-                        return fh ? <HostBadge host={fh.host} hostKind={fh.hostKind} /> : null;
-                      })()}
-                      <button
-                        onClick={() => setFallbackModels(prev => prev.filter((_, j) => j !== i))}
-                        className="text-shell-text-tertiary hover:text-red-400 transition-colors"
-                        aria-label={`Remove fallback model ${i + 1}`}
-                      >
-                        <X size={14} />
-                      </button>
-                    </div>
+                    <FallbackModelRow key={i} models={models} modelId={m} index={i} onRemove={() => setFallbackModels(prev => prev.filter((_, j) => j !== i))} />
                   ))}
                   {modelsLoaded && models.filter(mo => mo.id !== selectedModel && !fallbackModels.includes(mo.id)).length > 0 && (
                     <Button
@@ -1699,25 +1680,11 @@ export function DeployWizard({
                         <span className="w-3 h-3 rounded-full inline-block" style={{ backgroundColor: value }} />
                       )}
                       {label === "Fallbacks" && fallbackModels.filter(Boolean).length > 0 ? (
-                        <span className="inline-flex flex-wrap items-center justify-end gap-x-2 gap-y-1">
-                          {fallbackModels.filter(Boolean).map((fid, i) => {
-                            const fh = uniqueModelHost(models, fid);
-                            return (
-                              <span key={fid} className="inline-flex items-center gap-1.5">
-                                {i > 0 ? <span aria-hidden="true">,</span> : null}
-                                {models.find((mo) => mo.id === fid)?.name ?? fid}
-                                {fh ? <HostBadge host={fh.host} hostKind={fh.hostKind} /> : null}
-                              </span>
-                            );
-                          })}
-                        </span>
+                        <ReviewFallbacksValue models={models} fallbackModels={fallbackModels} />
                       ) : (
                         value
                       )}
-                      {label === "Model" && (() => {
-                        const h = uniqueModelHost(models, selectedModel);
-                        return h ? <HostBadge host={h.host} hostKind={h.hostKind} /> : null;
-                      })()}
+                      {label === "Model" && <ModelHostBadge models={models} modelId={selectedModel} />}
                     </span>
                   </div>
                 ))}
