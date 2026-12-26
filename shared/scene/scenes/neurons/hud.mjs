@@ -16,39 +16,58 @@ function pale(hex) {
   return out;
 }
 
-// Names go under their ball or hub. "bodies" are the carried pieces; hubs come first, then agents by id, and a
-// name that would cover an earlier one is left out (only when the screen is crowded).
+// Names go under their ball or hub. Names that would touch push each other apart: the higher one stays and the
+// lower one gives way downwards, softly as they close in from the side, so every name stays below its orb. At the
+// bottom edge, where there is no room left, the name of the farther orb is left out.
 function names(bodies, nodes, o) {
   var u = Math.min(o.width, o.height) / 720;
   var size = Math.max(10, 16 * u);
   var most = 118 * Math.max(0.35, u);
+  var lowest = o.height - size * 1.35;
+  var tall = size * 1.25;
+  var list = [];
   var out = [];
-  var list = bodies.slice().sort(function (a, b) {
-    return (a.shape === "hub" ? 0 : 1) - (b.shape === "hub" ? 0 : 1) || (a.label < b.label ? -1 : 1);
-  });
   var i;
   var j;
-  for (i = 0; i < list.length; i++) {
-    var p = list[i];
+  for (i = 0; i < bodies.length; i++) {
+    var p = bodies[i];
     var node = nodes["$" + p.label];
     var text = node ? clean(node.name, 60) : "";
     if (!text) continue;
     // Under the outer amber ring of one that needs the person.
     var under = p.size * (node.mood === "needs_you" ? 3.05 : 1) + 7 * u;
-    var y = p.place[1] + under;
-    // At the bottom edge it goes above instead, so it is never cut.
-    if (y + size * 1.35 > o.height) y = p.place[1] - under - size * 1.35;
+    list.push({ p: p, text: text, x: p.place[0], y: Math.min(lowest, p.place[1] + under) });
+  }
+  list.sort(function (a, b) { return a.y - b.y || (a.p.label < b.p.label ? -1 : 1); });
+  var placed = [];
+  for (i = 0; i < list.length; i++) {
+    var one = list[i];
+    for (j = 0; j < placed.length; j++) {
+      var e = placed[j];
+      var weight = Math.max(0, Math.min(1, 1 - (Math.abs(e.x - one.x) - most) / (40 * u)));
+      if (weight > 0 && e.y + tall > one.y) one.y += weight * (e.y + tall - one.y);
+    }
+    one.y = Math.min(lowest, one.y);
+    placed.push(one);
+    placed.sort(function (a, b) { return a.y - b.y; });
+  }
+  // The nearest first, so that it is the one that stays when there is no room.
+  list.sort(function (a, b) { return b.p.near - a.p.near || (a.p.label < b.p.label ? -1 : 1); });
+  var kept = [];
+  for (i = 0; i < list.length; i++) {
+    var n = list[i];
     var covered = false;
-    for (j = 0; j < out.length; j++) {
-      if (Math.abs(out[j].x - p.place[0]) < most && Math.abs(out[j].y - y) < size * 1.2) covered = true;
+    for (j = 0; j < kept.length; j++) {
+      if (Math.abs(kept[j].x - n.x) < most && Math.abs(kept[j].y - n.y) < size * 1.2) covered = true;
     }
     if (covered) continue;
+    kept.push(n);
     // A dark edge behind the letters, so no line of the web runs through them.
-    out.push({ t: "shade", text: text, x: p.place[0], y: y, size: size, max: most, align: "center", colour: WHITE, alpha: 0.9 });
+    out.push({ t: "shade", text: n.text, x: n.x, y: n.y, size: size, max: most, align: "center", colour: WHITE, alpha: 0.9 });
     out.push({
-      t: "name", text: text, x: p.place[0], y: y, size: size, max: most, align: "center",
+      t: "name", text: n.text, x: n.x, y: n.y, size: size, max: most, align: "center",
       // Below half bright also with what still shines through the dark edge, so a name never marks a panel.
-      colour: p.shape === "hub" ? pale(p.colour) : WHITE, alpha: Math.min(0.47, 0.38 + 0.12 * p.light)
+      colour: n.p.shape === "hub" ? pale(n.p.colour) : WHITE, alpha: Math.min(0.47, 0.38 + 0.12 * n.p.light)
     });
   }
   return out;

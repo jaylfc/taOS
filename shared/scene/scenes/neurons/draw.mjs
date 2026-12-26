@@ -4,16 +4,16 @@
 import { pieces } from "../../core/scene.mjs";
 import { hash } from "../../core/num.mjs";
 import { lists, glow, disc, ring, line } from "./paint.mjs";
-import { held, path, places, drawLines, drawPoints, drawSparks, tie } from "./web.mjs";
-import { scatterPlaces, roamRoom, zones, stage } from "./scatter.mjs";
-import { cardViews, measures, known, level, sweep } from "./cards.mjs";
+import { places, drawLines, drawPoints, drawSparks } from "./web.mjs";
+import { seatOrbs, zones, stage } from "./scatter.mjs";
+import { flights, fire, chatter, comet } from "./routes.mjs";
+import { cardViews, measures, known, level } from "./cards.mjs";
 import { names, clockText, hourRing } from "./hud.mjs";
 
 var STILL_SECONDS = 30;
 var FADE_SECONDS = 3;
-// Lines from each ball into the web cost a look at every point. With a very
-// crowded feed (some 60 agents and more) they would only be a tangle: left out.
-var TIED_PIECES = 90;
+// With a very crowded feed small sparks would only be a tangle: left out.
+var CHATTY = 90;
 // Dust as sparse as in the chosen sample: a speck in one cell of fifty.
 var DUST_SPARSE = 0.98;
 
@@ -29,14 +29,6 @@ function stillness(time, o) {
     dx: (hash("sx:" + slot, o.seed) / 4294967296 - 0.5) * o.width * 0.04,
     dy: (hash("sy:" + slot, o.seed) / 4294967296 - 0.5) * o.height * 0.05
   };
-}
-
-// Scattered agents and hubs do not circle the screen as they did on the oval, so
-// they all roam together, slowly, along a path that fills a patch: nothing rests,
-// and they stay apart.
-function roam(time, o, way) {
-  var r = roamRoom(o.width, o.height);
-  return { x: way.x + r.x * sweep(time / 170), y: way.y + r.y * sweep(time / 230) };
 }
 
 // The cards, and from the front one a curved line to its ball, which a ring marks.
@@ -66,7 +58,8 @@ function cards(out, feed, time, o, bodies) {
     var side = ball.place[0] - ball.size - 6 * u >= x0 + 20 * u ? -1 : 1;
     var x1 = ball.place[0] + side * (ball.size + 6 * u);
     var y1 = ball.place[1];
-    var bend = Math.max(60 * u, Math.abs(x1 - x0) * 0.5);
+    // An orb can stand close beside the card: a fixed bend would make a hook there.
+    var bend = side < 0 ? (x1 - x0) * 0.5 : Math.max(60 * u, Math.abs(x1 - x0) * 0.5);
     var px = x0;
     var py = y0;
     var k;
@@ -83,86 +76,67 @@ function cards(out, feed, time, o, bodies) {
   }
 }
 
-function body(out, piece, o, web, tied) {
-  var x = piece.place[0];
-  var y = piece.place[1];
-  var r = piece.size;
-  var light = piece.light;
-  var colour = piece.colour;
-  var unit = web.unit;
-  if (piece.shape === "hub") {
-    // A ring and a soft heart below half brightness: hubs barely move.
-    tie(out, web, x, y, r, colour);
-    glow(out, x, y, r * 3.2, colour, 0.11 * light * o.glow);
-    ring(out, x, y, r, Math.max(1.5, 2.2 * unit), colour, 0.6 * light);
-    glow(out, x, y, r * 0.8, colour, 0.14 * light);
-  } else if (piece.shape === "ball") {
-    if (tied) tie(out, web, x, y, r, colour);
-    glow(out, x, y, r * 4.6, colour, 0.44 * light * o.glow);
-    disc(out, x, y, r, colour, Math.min(1, 0.45 + 0.65 * light));
-  } else if (piece.shape === "hollow") {
-    if (tied) tie(out, web, x, y, r, colour);
-    ring(out, x, y, r, Math.max(1.5, 3 * unit), colour, Math.min(1, 1.1 * light));
-  } else if (piece.shape === "ring") {
-    ring(out, x, y, r, Math.max(1.5, 2.4 * unit), colour, light);
-  } else if (piece.shape === "dot") {
-    glow(out, x, y, r * 2.4, colour, 0.6 * light * o.glow);
-    disc(out, x, y, r * 0.75, colour, light);
-  } else if (piece.shape === "spark") {
-    glow(out, x, y, r * 2.6, colour, light * o.glow);
-    disc(out, x, y, r * 0.55, colour, light * 1.4);
-  } else if (piece.shape === "head") {
-    // White hot and soft, never a crisp disc: it must not look like a ball.
-    glow(out, x, y, r * 2.6, colour, light);
-  }
-}
-
-// The core's place, drawn a little inward and carried along the slow path, so
-// that hubs, which the core hardly moves, do not rest either. Near an edge it is
-// drawn in softly, as the web is, so a ball and the heart of its glow stay whole.
-function carry(piece, o, way) {
-  var unit = Math.min(o.width, o.height) / 720;
-  var sides = 45 * unit + (o.still ? 0.02 * o.width : 0);
-  var ends = 45 * unit + (o.still ? 0.025 * o.height : 0);
-  return {
-    shape: piece.shape, size: piece.size, colour: piece.colour, light: piece.light, label: piece.label,
-    place: [
-      held(o.width * 0.5 + (piece.place[0] - o.width * 0.5) * 0.93 + way.x, o.width, sides),
-      held(o.height * 0.5 + (piece.place[1] - o.height * 0.5) * 0.9 + way.y, o.height, ends)
-    ]
-  };
-}
-
-// A comet: the core's comet and trail pieces joined into one tapering streak,
-// carried a little further back along its last step.
-function streak(out, comet, trail, o) {
-  var last = comet;
-  var before = comet;
+// One agent, service or model on its point: bigger and brighter the nearer it is, and while it flashes.
+function body(out, orb, o, unit) {
+  var x = orb.place[0];
+  var y = orb.place[1];
+  var r = orb.size;
+  var colour = orb.colour;
+  var flash = orb.flash;
+  var light = Math.min(1, orb.light + 0.3 * flash);
+  var near = Math.min(1, 0.35 + 0.65 * orb.near + 0.35 * flash);
   var i;
-  var t;
-  var n = trail.length;
-  var a0;
-  var a1;
-  // Biggest first: the nearest step behind the comet.
-  trail.sort(function (p, q) { return q.size - p.size; });
-  for (i = 0; i < n; i++) {
-    t = trail[i];
-    a1 = 0.95 * comet.light * (1 - i / (n + 4));
-    a0 = 0.95 * comet.light * (1 - (i + 1) / (n + 4));
-    line(out, t.place[0], t.place[1], last.place[0], last.place[1],
-         t.size * 0.62, last.size * 0.72, a0, a1, comet.colour);
-    glow(out, t.place[0], t.place[1], t.size * 2.4, comet.colour, t.light * 0.34 * o.glow);
-    before = last;
-    last = t;
+  var one;
+  if (orb.shape === "hub") {
+    // A ring and a soft heart below half brightness: hubs barely move.
+    glow(out, x, y, r * 3.2, colour, (0.11 * light + 0.25 * flash) * near * o.glow);
+    ring(out, x, y, r, Math.max(1.5, 2.2 * unit), colour, Math.min(1, 0.6 * light + 0.4 * flash) * near);
+    glow(out, x, y, r * 0.8, colour, 0.14 * light * near);
+  } else if (orb.shape === "ball") {
+    glow(out, x, y, r * 4.6, colour, Math.min(1, 0.44 * light + 0.2 * flash) * near * o.glow);
+    disc(out, x, y, r, colour, Math.min(1, 0.45 + 0.65 * light) * near);
+  } else {
+    ring(out, x, y, r, Math.max(1.5, 3 * unit), colour, Math.min(1, 1.1 * light) * near);
   }
-  if (n) {
-    a0 = 0.95 * comet.light * (1 - n / (n + 4));
-    line(out,
-         last.place[0] + (last.place[0] - before.place[0]) * 5,
-         last.place[1] + (last.place[1] - before.place[1]) * 5,
-         last.place[0], last.place[1], 0.5, last.size * 0.62, 0, a0, comet.colour);
+  for (i = 0; i < orb.more.length; i++) {
+    one = orb.more[i];
+    if (one.shape === "ring") {
+      ring(out, x, y, one.size * orb.scale, Math.max(1.5, 2.4 * unit), one.colour, one.light * near);
+    } else {
+      disc(out, x + one.dx * orb.scale, y + one.dy * orb.scale, one.size * orb.scale * 0.75, one.colour,
+           Math.min(1, one.light * near));
+    }
   }
-  glow(out, comet.place[0], comet.place[1], comet.size * 4.2, comet.colour, 0.85 * comet.light * o.glow);
+}
+
+// The core's pieces of each agent, service and model, to be put on its point of the web.
+function orbsOf(feed, time, o) {
+  var list = pieces(feed, time, {
+    width: o.width, height: o.height, seed: o.seed,
+    brightness: 1, speed: 1, names: false, cards: false, flights: false
+  });
+  var out = [];
+  var found = {};
+  var i;
+  var p;
+  var orb;
+  for (i = 0; i < list.length; i++) {
+    p = list[i];
+    if (p.shape !== "hub" && p.shape !== "ball" && p.shape !== "hollow") continue;
+    orb = { shape: p.shape, label: p.label, colour: p.colour, size: p.size, light: p.light, from: p.place, more: [] };
+    found["$" + p.label] = orb;
+    out.push(orb);
+  }
+  for (i = 0; i < list.length; i++) {
+    p = list[i];
+    if (p.shape !== "dot" && p.shape !== "ring") continue;
+    orb = found["$" + p.label];
+    orb.more.push({
+      shape: p.shape, size: p.size, colour: p.colour, light: p.light,
+      dx: p.place[0] - orb.from[0], dy: p.place[1] - orb.from[1]
+    });
+  }
+  return out;
 }
 
 // frame(feed, time, options): feed may be null. options: width, height, seed,
@@ -182,48 +156,57 @@ function frame(feed, time, options) {
   var still = o.still ? stillness(time, o) : null;
   var at = still ? still.time : time;
   var out = lists();
-  // The web and the pieces on it are placed on the stage, as if it were the screen, and moved to where it is.
   var area = stage(o.width, o.height);
-  var s = { width: area.width, height: o.height, seed: o.seed, still: o.still };
-  var web = places(at, s);
-  var list;
-  var trails = {};
-  var comets = [];
-  var way;
-  var i;
-  var p;
-  var bodies = [];
   var nodes = known(feed);
+  var orbs = feed ? orbsOf(feed, at, o) : [];
+  var field = null;
+  var web;
+  var tint = {};
+  var lit = {};
+  var colours = {};
+  var moving = [];
+  var agents = [];
+  var bodies = [];
+  var unit = Math.min(o.width, o.height) / 720;
+  var i;
+  var orb;
+  var seat;
+  var point;
   out.text = [];
-  for (i = 0; i < web.points.length; i++) web.points[i].x += area.left;
-  drawLines(out, web);
-  drawPoints(out, web, at);
-  if (!o.still) drawSparks(out, web, at, o);
-  if (feed) {
-    list = pieces(feed, at, {
-      width: s.width, height: s.height, seed: s.seed,
-      brightness: 1, speed: 1, names: false, cards: false,
-      scatter: function (ids, width, height, seed, agents) {
-        return scatterPlaces(ids, width, height, seed, agents, o.width);
-      }
-    });
-    way = roam(at, s, path(at, s));
-    for (i = 0; i < list.length; i++) {
-      p = carry(list[i], s, way);
-      p.place[0] += area.left;
-      if (o.still && (p.shape === "spark" || p.shape === "trail" || p.shape === "comet" || p.shape === "head")) continue;
-      if (p.shape === "trail") {
-        if (!trails[p.label]) trails[p.label] = [];
-        trails[p.label].push(p);
-      } else if (p.shape === "comet") {
-        comets.push(p);
-      } else {
-        body(out, p, o, web, list.length <= TIED_PIECES);
-        if (p.shape === "ball" || p.shape === "hollow" || p.shape === "hub") bodies.push(p);
-      }
-    }
-    for (i = 0; i < comets.length; i++) streak(out, comets[i], trails[comets[i].label] || [], o);
+  if (orbs.length) {
+    field = seatOrbs(o.seed, orbs.map(function (one) { return { id: one.label, hub: one.shape === "hub" }; }));
   }
+  web = places(at, o, field && field.web);
+  for (i = 0; i < orbs.length; i++) {
+    orb = orbs[i];
+    seat = field.seats["$" + orb.label];
+    if (seat === undefined) continue;
+    tint[seat] = orb.colour;
+    colours["$" + orb.label] = orb.colour;
+    orb.seat = seat;
+    bodies.push(orb);
+    if (orb.shape !== "hub") agents.push({ id: orb.label, mood: nodes["$" + orb.label] ? nodes["$" + orb.label].mood : "idle" });
+  }
+  if (field && !o.still) {
+    if (bodies.length <= CHATTY) moving = chatter(field, agents, at, o.seed, colours, lit);
+    moving = moving.concat(fire(field, feed, at, colours, lit), flights(field, feed, at, colours, lit));
+  }
+  drawLines(out, web, tint, lit);
+  drawPoints(out, web, at, tint, lit);
+  if (!o.still && !bodies.length) drawSparks(out, web, at, o);
+  for (i = 0; i < moving.length; i++) comet(out, web, moving[i], unit);
+  for (i = 0; i < bodies.length; i++) {
+    orb = bodies[i];
+    point = web.points[orb.seat];
+    orb.near = point.near;
+    orb.flash = lit[orb.seat] || 0;
+    orb.scale = 0.6 + 0.6 * point.near;
+    orb.size = orb.size * orb.scale * (1 + 0.3 * orb.flash);
+    orb.place = [point.x, point.y];
+  }
+  // The far ones first, so that the near ones lie on them.
+  bodies.sort(function (a, b) { return a.near - b.near || (a.label < b.label ? -1 : 1); });
+  for (i = 0; i < bodies.length; i++) body(out, bodies[i], o, web.unit);
   if (o.readable !== "none" && feed) {
     Array.prototype.push.apply(out.text, names(bodies, nodes, o));
     cards(out, feed, at, o, bodies);
@@ -278,4 +261,4 @@ function dust(time, o, unit, fade) {
   return out;
 }
 
-export { carry, frame, stillness };
+export { frame, stillness };

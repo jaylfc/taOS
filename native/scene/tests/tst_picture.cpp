@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // The picture in pixels, drawn by the real renderer on software OpenGL: black stays black, glow ends at 0,
-// circles are round, the web uses the long side, and design test 15 (one hour, nothing bright rests).
+// circles are round, the web is a ball in the middle, and design test 15 (one hour, nothing bright rests).
 #include "offscreen.h"
 #include <QDir>
 #include <QElapsedTimer>
@@ -100,7 +100,7 @@ private Q_SLOTS:
         QCOMPARE(std::abs(lit.width() - lit.height()) <= 1, true);
     }
 
-    void mostlyBlackAndUsesTheLongSide() {
+    void mostlyBlackWithTheBallInTheMiddle() {
         QVERIFY(core.setFeed({}));
         for (const QSize size : sizes) {
             Scene::Frame frame = at(812.4, size);
@@ -110,11 +110,17 @@ private Q_SLOTS:
             QVERIFY2(all.black <= 0.99, "nothing is drawn");
             for (int i = 0; i < 3; ++i) frame.dust[4 * i + 3] = 0;   // the web alone
             const QRect lit = look(screen.render(frame)).lit;
-            // On a wide screen the web keeps to the middle, never narrower than 16:9.
-            const double middle = qMin(double(size.width()), size.height() * 16. / 9);
-            const double used = size.width() >= size.height() ? double(lit.width()) / middle
-                                                              : double(lit.height()) / size.height();
-            QVERIFY2(used >= 0.8, qPrintable(QString("long side used %1").arg(used)));
+            // The web is a ball: at least 0.6 of the short side both ways, and in the middle. Lit pixels take in the glow.
+            const double side = qMin(size.width(), size.height());
+            const double across = lit.width() / side, up = lit.height() / side;
+            const QString got = QString("%1x%2: lit %3 by %4 of the short side, middle off by %5, %6")
+                                    .arg(size.width()).arg(size.height()).arg(across).arg(up)
+                                    .arg((lit.center().x() - size.width() / 2.0) / side)
+                                    .arg((lit.center().y() - size.height() / 2.0) / side);
+            qInfo("%s", qPrintable(got));
+            QVERIFY2(across >= 0.6 && up >= 0.6 && across <= 1 && up <= 1, qPrintable(got));
+            QVERIFY2(std::abs(lit.center().x() - size.width() / 2.0) <= 0.12 * side
+                         && std::abs(lit.center().y() - size.height() / 2.0) <= 0.12 * side, qPrintable(got));
         }
     }
 
