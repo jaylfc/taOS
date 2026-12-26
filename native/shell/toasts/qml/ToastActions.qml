@@ -94,6 +94,7 @@ Flow {
     }
     ToastButton {
         objectName: "toastApprove"
+        id: approveButton
         visible: a.pair && !a.openOnly
         glyph: "check"
         style: "primary"

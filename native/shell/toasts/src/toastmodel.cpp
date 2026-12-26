@@ -109,11 +109,17 @@ Verdict ToastModel::add(const Toast &t)
     const int i = indexOf(t.key);
     if (i >= 0) {
         Held &h = m_held[i]; // a replace: same place, fresh time (and answerable again: an answer was refused)
+        // A controller question that comes back with the same key (its answer was refused) keeps the note the
+        // person typed and opens its field again, so it can be given again. An app's message is not touched:
+        // its reply was the answer and nothing is kept.
+        const bool keepNote = t.awaitsAnswer && !t.actions.isEmpty() && !h.draft.isEmpty();
         h.t = t;
         h.busy = false;
         h.deadline = 0;
         h.remaining = -1;
         h.armed = false;
+        if (keepNote)
+            h.openReply = true;
     } else {
         Held h;
         h.t = t;
@@ -391,12 +397,13 @@ void ToastModel::reply(const QString &key, const QString &text)
     // Marked answered before the signal goes out: a controller item stops its clock and refuses a second
     // answer while notifyd works on it. The signal still goes out first, so a listener can read the model as
     // it was (the QML handler runs in the row); clearing before the emit could take the row away mid-call.
-    // The draft and the open state clear here regardless: a refused answer shows the toast again, it does
-    // not keep the typed text.
+    // The draft is kept for a question (a controller answer carries its note), and its field opens again when
+    // the controller shows the same question back (see add): a refused answer comes with the note still in it.
+    // An app's message (and a plain reply) is not kept: its text was the answer.
     if (markBusy(key))
         Q_EMIT replyRequested(key, text);
-    m_held[i].draft.clear();
-    m_held[i].openReply = false;
+    if (m_held[i].t.actions.isEmpty() || !m_held[i].t.awaitsAnswer)
+        m_held[i].draft.clear();
     rebuild();
 }
 
