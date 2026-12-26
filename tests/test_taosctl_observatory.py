@@ -230,3 +230,16 @@ def test_failures_json_is_the_merged_answer(monkeypatch, capsys):
     top, = [g for g in answer["groups"] if g["count"] == 5]
     assert top["agents"] == ["ann", "bob"] and top["examples"] == ["e1", "e2", "e3"]
     assert top["first_seen"] == 1798040000.0 and top["last_seen"] == 1798050900.0
+
+
+def test_failures_example_ids_are_sanitized_before_printing(monkeypatch, capsys):
+    page = {"groups": [{"kind": "tool_result", "tool": "read", "key": "disk full",
+                        "text": "disk full", "count": 2, "agents": ["a1"],
+                        "first_seen": 1.0, "last_seen": 2.0,
+                        "examples": ["e1\x1b[2J\x1b[H", "e2"]}],
+            "total_groups": 1, "complete": True, "next_cursor": None, "unreadable": []}
+    rc = _run(monkeypatch, ["observatory", "failures"], _FailuresClient([page]))
+    assert rc == 0
+    out = capsys.readouterr().out
+    assert "\x1b" not in out
+    assert "e.g. e1" in out

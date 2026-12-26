@@ -103,11 +103,17 @@ def _search(args, client):
     return None
 
 
+def _plain(line: str) -> str:
+    """One printed line with control characters blanked: group text and
+    example ids are caller-supplied and must not carry terminal escapes."""
+    return "".join(c if c.isprintable() else " " for c in line)
+
+
 def _merge_groups(groups: list[dict], page_groups: list[dict]) -> list[dict]:
     """Add one page's groups to the ones already held: the same failure is one line."""
-    by_key = {(g["kind"], g["tool"], g["text"]): g for g in groups}
+    by_key = {(g["kind"], g["tool"], g.get("key", g["text"])): g for g in groups}
     for g in page_groups:
-        key = (g["kind"], g["tool"], g["text"])
+        key = (g["kind"], g["tool"], g.get("key", g["text"]))
         if key not in by_key:
             by_key[key] = dict(g, agents=list(g["agents"]), examples=list(g["examples"]))
             groups.append(by_key[key])
@@ -147,9 +153,9 @@ def _failures(args, client):
         at_last = datetime.fromtimestamp(g["last_seen"]).strftime("%Y-%m-%d %H:%M:%S")
         what = f"{g['kind']} {g['tool']}" if g["tool"] else g["kind"]
         line = f"{g['count']}x  {what}  {g['text']}"
-        print("".join(c if c.isprintable() else " " for c in line))
-        print(f"     agents: {', '.join(g['agents'])}  first {at_first}  last {at_last}"
-              f"  e.g. {', '.join(g['examples'])}")
+        print(_plain(line))
+        print(_plain(f"     agents: {', '.join(g['agents'])}  first {at_first}  last {at_last}"
+                     f"  e.g. {', '.join(g['examples'])}"))
     if not groups:
         print("(none)" if complete else "(none so far)")
     for u in unreadable:

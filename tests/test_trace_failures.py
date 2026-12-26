@@ -316,3 +316,94 @@ async def test_a_request_without_time_left_still_gets_further(world, monkeypatch
     merged = await _all_pages(callers["admin"])
     g, = merged
     assert g["count"] == 10
+
+
+# ---------------------------------------------------------------------------
+# CodeRabbit round on PR #5112: six findings, five change the code.
+# ---------------------------------------------------------------------------
+
+def test_full_ipv6_with_time_like_groups_is_one_address():
+    assert clean_text("connect to 2001:db8:0:12:34:0:0:1 failed") == "connect to <addr> failed"
+    assert clean_text("connect to 2001:db8:0:ab:cd:0:0:2 failed") == "connect to <addr> failed"
+    # ...while a bare time stays a time
+    assert clean_text("ran at 10:20:30 today") == "ran at <time> today"
+
+
+def test_email_cleaning_is_not_quadratic_on_dotted_text():
+    import time
+
+    text = ("a." * 24000) + " user@example.com failed"
+    start = time.monotonic()
+    out = clean_text(text)
+    assert time.monotonic() - start < 2.0
+    assert "<addr>" in out
+
+
+@pytest.mark.asyncio
+async def test_group_identity_uses_the_full_text_not_the_display_truncation(world):
+    app, callers, _ = world
+    root = app.state.data_dir
+    prefix = "context " * 30  # 240 chars, past the 200-char display cut
+    _write_db(root, "x", [
+        _err("e1", T0, f"{prefix}permission denied", "x"),
+        _err("e2", T0 + 1, f"{prefix}disk full", "x"),
+    ])
+    answer = await _failures(callers["admin"])
+    assert len(answer["groups"]) == 2
+    assert all(len(g["text"]) <= 200 for g in answer["groups"])
+    keys = {g["key"] for g in answer["groups"]}
+    assert any(k.endswith("permission denied") for k in keys)
+    assert any(k.endswith("disk full") for k in keys)
+
+
+@pytest.mark.asyncio
+async def test_failed_db_scan_does_not_suppress_the_jsonl_copy(world):
+    """The bucket's database scan fails (its table lacks a column the scan
+    needs), so nothing was counted from it; the JSONL copy of an event whose
+    id sits in that database must still count — the index of a database that
+    was never read proves nothing."""
+    app, callers, _ = world
+    root = app.state.data_dir
+    folder = root / "trace" / "x"
+    folder.mkdir(parents=True, exist_ok=True)
+    with sqlite3.connect(folder / f"{_bucket(T0)}.db") as db:
+        db.execute("CREATE TABLE trace_events (id TEXT, agent_id TEXT, kind TEXT)")
+        db.execute("INSERT INTO trace_events VALUES ('e1', 'x', 'error')")
+    db.close()
+    _write_jsonl(root, "x", [_err("e1", T0, "disk full", "x")])
+    answer = await _failures(callers["admin"])
+    g, = answer["groups"]
+    assert g["count"] == 1 and g["text"] == "disk full"
+    assert [(u["source"]) for u in answer["unreadable"]] == ["db"]
+
+
+@pytest.mark.asyncio
+async def test_failed_sidecar_read_does_not_suppress_the_late_copy(world, monkeypatch):
+    """A .jsonl read that fails part-way counts nothing from that file, so
+    its ids must not suppress the resent copies in .late.jsonl."""
+    from pathlib import Path
+
+    from tinyagentos import trace_failures as tf
+
+    real_open = tf._open_text
+
+    def flaky(path):
+        name = Path(path).name
+        if name.endswith(".jsonl") and not name.endswith(".late.jsonl"):
+            inner = iter(real_open(path))
+
+            def gen():
+                yield next(inner)
+                raise OSError("read failed")
+
+            return gen()
+        return real_open(path)
+
+    monkeypatch.setattr(tf, "_open_text", flaky)
+    app, callers, _ = world
+    root = app.state.data_dir
+    _write_jsonl(root, "x", [_err("e1", T0, "disk full", "x")])
+    _write_jsonl(root, "x", [_err("e1", T0, "disk full", "x")], ".late.jsonl")
+    answer = await _failures(callers["admin"])
+    g, = answer["groups"]
+    assert g["count"] == 1 and g["text"] == "disk full"

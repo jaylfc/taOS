@@ -20,6 +20,7 @@ here decides which agents a caller may read; the route passes only those in.
 """
 from __future__ import annotations
 
+import ipaddress
 import re
 import sqlite3
 import time
@@ -68,22 +69,71 @@ _UUID = re.compile(r"\b[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-"
 _HEX_ID = re.compile(r"\b[0-9a-fA-F]{16,}\b")
 _NUMBER = re.compile(r"\b\d+(?:\.\d+)?\b")
 
-_CLEANERS = (
-    (_URL, "<addr>"), (_EMAIL, "<addr>"),
+_CLEANERS_EARLY = (
     (_DATETIME, "<time>"), (_DATE, "<time>"),
-    # IPv4 before the bare time: 10.0.0.3:80 ends in what looks like a time,
-    # and the bare time before IPv6: 10:20:30 is a time, not an address.
-    (_IPV4, "<addr>"), (_TIME, "<time>"), (_IPV6, "<addr>"),
+    # IPv4 before the bare time: 10.0.0.3:80 ends in what looks like a time.
+    (_IPV4, "<addr>"),
+)
+_CLEANERS_LATE = (
+    (_TIME, "<time>"), (_IPV6, "<addr>"),
     (_WIN_PATH, "<path>"), (_PATH, "<path>"),
     (_UUID, "<id>"), (_HEX_ID, "<id>"), (_NUMBER, "<n>"),
 )
 
+_EMAIL_MAX = 320  # a real address is at most 254 characters
+
+
+def _sub_email(text: str) -> str:
+    """Replace email addresses in linear time. The strict pattern retries
+    the remaining suffix at every word boundary, and a token scan for the
+    @ does the same, so both are quadratic on a long dotted token that is
+    not an address. Instead, jump from @ to @ and let the strict pattern
+    see only a bounded window around each one."""
+    out: list[str] = []
+    i = 0
+    while True:
+        at = text.find("@", i)
+        if at == -1:
+            out.append(text[i:])
+            return "".join(out)
+        start = at
+        while start > i and not text[start - 1].isspace() and at - start < _EMAIL_MAX:
+            start -= 1
+        end = at + 1
+        while end < len(text) and not text[end].isspace() and end - at <= _EMAIL_MAX:
+            end += 1
+        out.append(text[i:start])
+        out.append(_EMAIL.sub("<addr>", text[start:end]))
+        i = end
+
+
+_IPV6_TOKEN = re.compile(r"(?<![0-9a-fA-F:])[0-9a-fA-F:]*:[0-9a-fA-F:]*")
+
+
+def _ipv6_or_keep(m: re.Match) -> str:
+    """Replace a colon-run only when it is a complete IPv6 address, so an
+    address whose groups look like a time (2001:db8:0:12:34:0:0:1) is
+    replaced whole, before the bare-time pattern can take a piece of it --
+    while 10:20:30, which is not an address, is left for that pattern."""
+    try:
+        ipaddress.IPv6Address(m.group(0))
+    except ValueError:
+        return m.group(0)
+    return "<addr>"
+
 
 def clean_text(text: str) -> str:
-    """One failure's text with the varying parts replaced, so copies group together."""
-    for pattern, placeholder in _CLEANERS:
+    """One failure's text with the varying parts replaced, so copies group
+    together. The full cleaned text is the group's identity; only the
+    displayed summary is truncated (see _Group.answer)."""
+    text = _URL.sub("<addr>", text)
+    text = _sub_email(text)
+    for pattern, placeholder in _CLEANERS_EARLY:
         text = pattern.sub(placeholder, text)
-    return " ".join(text.split())[:200]
+    text = _IPV6_TOKEN.sub(_ipv6_or_keep, text)
+    for pattern, placeholder in _CLEANERS_LATE:
+        text = pattern.sub(placeholder, text)
+    return " ".join(text.split())
 
 
 def _failure_text(event: dict) -> str:
@@ -132,7 +182,11 @@ class _Group:
             self.examples.append(str(event.get("id")))
 
     def answer(self) -> dict:
-        return {"kind": self.kind, "tool": self.tool, "text": self.text, "count": self.count,
+        # `key` is the group's stable identity (the full cleaned text);
+        # `text` is that text truncated for display. Callers merging pages
+        # must key on `key`: two different failures can share a `text`.
+        return {"kind": self.kind, "tool": self.tool, "text": self.text[:200],
+                "key": self.text, "count": self.count,
                 "agents": sorted(self.agents), "first_seen": self.first_seen,
                 "last_seen": self.last_seen, "examples": self.examples}
 
@@ -175,9 +229,13 @@ class _FailureBucket:
                     db = _open_db(self.files[".db"])
                     db.set_progress_handler(self.clock.expired, 10_000)
                     self.out.events += self._database(db)
-                except sqlite3.Error as exc:
+                except Exception as exc:  # a database we cannot read is named, never fatal
                     self.clock.check()  # interrupted by the clock, not broken
                     self._report("db", _reason(exc))
+                    # Nothing was counted from this database, so its index
+                    # must not suppress the JSONL copies of the same events.
+                    db.close()
+                    db = None
             seen: set[str] = set()
             for suffix in (".jsonl", ".late.jsonl"):
                 if suffix in self.files:
@@ -204,6 +262,7 @@ class _FailureBucket:
 
     def _jsonl(self, path: Path, source: str, seen: set[str], db) -> list[dict]:
         broken = 0
+        local: set[str] = set()
 
         def events() -> Iterator[dict]:
             nonlocal broken
@@ -216,8 +275,8 @@ class _FailureBucket:
                     except (ValueError, TypeError, KeyError, RecursionError):
                         broken += 1
                         continue
-                    known = event["id"] in seen
-                    seen.add(event["id"])
+                    known = event["id"] in seen or event["id"] in local
+                    local.add(event["id"])
                     # An event is written twice when a caller sends its id again: the first one counts.
                     if not known and self.f.wants(event) and not self._in_db(db, event["id"]):
                         yield event
@@ -227,6 +286,10 @@ class _FailureBucket:
         except OSError as exc:
             self._report(source, _reason(exc))
             return []
+        # The file read whole, so its ids join the bucket-wide set. A file
+        # whose read failed counted nothing, and its ids must not suppress
+        # the resent copies of the same events in the sibling file.
+        seen |= local
         if broken:
             self._report(source, f"{broken} line{'s' if broken > 1 else ''} could not be read")
         return found
