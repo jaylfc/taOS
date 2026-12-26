@@ -26,6 +26,21 @@ Item {
     // Expose engine as a property for delegates
     readonly property var engine: routinesEngine
 
+    // The routine the form is editing (null = create)
+    property var formRoutine: null
+
+    function openForm() {
+        const item = routineFormLoader.item;
+        if (item) {
+            item.engine = tabRoot.engine;
+            item.sheet = tabRoot.narrow;
+            item.routine = tabRoot.formRoutine;
+            item.open();
+        }
+    }
+    function newRoutine() { tabRoot.formRoutine = null; tabRoot.openForm(); }
+    function editRoutine(routine) { tabRoot.formRoutine = routine; tabRoot.openForm(); }
+
     // Refresh when the tab is opened (again) or the project changes. With rows on screen the list
     // stays while the new answer comes; the skeleton only shows when there is nothing yet.
     function maybeRefresh() {
@@ -42,6 +57,18 @@ Item {
     ColumnLayout {
         anchors.fill: parent
         spacing: Look.space3
+
+        TaosButton {
+            objectName: "newRoutineButton"
+            visible: engine.canManage
+            text: qsTr("New routine")
+            variant: "primary"
+            glyph: "plus"
+            accessibleName: qsTr("New routine")
+            Accessible.role: Accessible.Button
+            implicitHeight: Look.phoneRoom(Window.width) ? Look.minHit : 34
+            onClicked: tabRoot.newRoutine()
+        }
 
         // The one error banner: a refused switch, run or delete
         StatusBanner {
@@ -149,6 +176,7 @@ Item {
                         required property var modelData
                         routine: modelData
                         engine: tabRoot.engine
+                        onEdit: tabRoot.editRoutine(modelData)
                     }
                 }
 
@@ -160,9 +188,12 @@ Item {
                     Layout.maximumWidth: Math.min(list.width - Look.space6, 360)
                     glyph: "refresh"
                     title: qsTr("No routines yet")
-                    detail: qsTr("Create a routine on the web to have tasks appear on a schedule, by webhook, or manually.")
+                    detail: qsTr("Create a routine to have tasks appear on a schedule, by webhook, or manually.")
                 }
             }
         }
     }
+
+    // The create/edit form: a dialog on a desktop, a bottom sheet on a phone.
+    Loader { id: routineFormLoader; source: "RoutineForm.qml"; anchors.fill: parent }
 }

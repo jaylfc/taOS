@@ -26,6 +26,8 @@ Item {
     }
     /// This routine's Run now is on its way.
     readonly property bool running: root.engine.triggering && root.engine.triggeringId === root.routine.id
+    /// Ask the tab to open this routine in the edit form.
+    signal edit()
 
     implicitHeight: Math.max(72, content.height + Look.space3 * 2)
 
@@ -177,6 +179,17 @@ Item {
             Layout.fillWidth: true
             spacing: Look.space3
             Item { Layout.fillWidth: true }
+
+            // Edit: opens the create/edit form pre-filled with this routine.
+            TaosButton {
+                objectName: "editRoutine-" + root.routine.id
+                visible: root.engine.canManage && !root.confirmingDelete
+                text: qsTr("Edit")
+                variant: "ghost"
+                compact: root.narrow
+                onClicked: root.edit()
+                Accessible.name: qsTr("Edit %1").arg(root.routine.title)
+            }
 
             // Run now. While this routine's Run now is on its way the same button stays in its place,
             // switched off, and says "Running". The other rows keep Run now, switched off meanwhile.

@@ -12,15 +12,67 @@ authenticate solely by the opaque token embedded in the URL. An agent that knows
 webhook token can fire it without any session. The token is a high-entropy secret; treat it like
 a password.
 
+## Creating a routine (agent workflow)
+
+1. `POST /api/projects/{project_id}/routines` with body containing title, trigger_kind,
+   cron_expr (for cron), enabled, assignee_id, body_template.
+2. For cron routines, the cron_expr must be valid (the route validates it).
+3. For webhook routines, a webhook token is generated and the response includes the full
+   webhook URL.
+4. The routine appears in the project's routines list.
+
+### Request body
+
+| Field | Required | Description |
+|-------|----------|-------------|
+| `title` | yes | The routine's name |
+| `body_template` | no | Optional description/body |
+| `assignee_id` | no | The agent or person the task is assigned to |
+| `trigger_kind` | yes | "cron", "webhook", or "api" |
+| `cron_expr` | required if trigger_kind="cron" | Five-field cron expression |
+| `enabled` | no | Whether the routine is initially enabled (default: true) |
+
 ## Routes
 
 | Method | Path | Auth | Description |
 |--------|------|------|-------------|
 | GET | `/api/projects/{project_id}/routines` | Session (owner/admin) | List routines |
-| PATCH | `/api/projects/{project_id}/routines/{routine_id}` | Session (owner/admin) | Update routine (enabled) |
+| POST | `/api/projects/{project_id}/routines` | Session (owner/admin) | Create a new routine |
+| PATCH | `/api/projects/{project_id}/routines/{routine_id}` | Session (owner/admin) | Update routine (changed fields only) |
 | POST | `/api/projects/{project_id}/routines/{routine_id}/trigger` | Session (owner/admin) | Run routine now |
 | DELETE | `/api/projects/{project_id}/routines/{routine_id}` | Session (owner/admin) | Delete routine |
 | POST | `/api/webhooks/routines/{token}` | Token in URL | Fire routine via webhook |
+
+### Create routine (POST)
+
+```
+POST /api/projects/prj-taos/routines
+Content-Type: application/json
+{
+  "title": "My routine",
+  "body_template": "Run the task",
+  "assignee_id": "ag-7f3a21",
+  "trigger_kind": "cron",
+  "cron_expr": "0 3 * * *",
+  "enabled": true
+}
+```
+
+Response: the created routine object (same shape as list item). A webhook token is generated
+automatically for webhook routines.
+
+### Update routine (PATCH)
+
+```
+PATCH /api/projects/prj-taos/routines/rtn-1a2b3c
+Content-Type: application/json
+{"title": "Updated title", "enabled": false}
+```
+
+Only fields present in the body are sent; empty values are dropped. The `trigger_kind`
+cannot be changed once a routine is created - the route will refuse such an attempt.
+
+Response: the updated routine object.
 
 ## Request / Response bodies
 
@@ -137,10 +189,16 @@ For webhook firing (no session):
 
 ## Known limits for agents
 
-- Creating routines is not available via the native app; use the web UI or call the create
-  endpoint directly if it exists (`POST /api/projects/{id}/routines`).
-- Editing title, body, assignee, or cron expression is not available via the native app.
+- Editing title, body, assignee, or cron expression is not available via the native app UI
+  (use the PATCH endpoint directly if needed).
 - The `api` trigger kind (manual only) has no schedule and no webhook token.
 - Next run times shown in the UI are the controller's `next_fire`, written in the
   person's own local time; the app does not compute them. A routine with no next run
   reads "Not planned".
+- The project-scoped routes (`/api/projects/{id}/routines*`) **require a session cookie** and
+  the `require_owner_or_admin` gate. An agent token (Bearer) is **not accepted**: these routes
+  only work with the browser's cookie session. An agent cannot use its personal access token to
+  list or manage routines here.
+- The webhook route (`/api/webhooks/routines/{token}`) **does not accept session cookies or
+  agent tokens**. It only accepts the opaque token in the URL path. An agent that wants to fire
+  a routine via webhook must have the webhook URL (which contains the token).
