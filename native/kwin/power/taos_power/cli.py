@@ -6,6 +6,7 @@
   taos-power plan [--json] [--power ac|battery]   the timers these settings produce
   taos-power status [--json]      the service, the inhibits and the power source
   taos-power lock                 lock the screen now
+  taos-power picture <file.png>   save what the screensaver shows now, also while locked (never the desktop)
   taos-power daemon               the idle service (the session starts it)
 Values: minutes, 1h, never; require_password also takes immediately; keep_on_media and dim_before_off take on or off.
 saver_start is when the screensaver starts (never: no screensaver). require_password counts from that or from the
@@ -14,7 +15,7 @@ display turning off, whichever is first.
 import json
 import sys
 
-from . import actions, saver, schedule, settings, state, supply
+from . import actions, saver, schedule, settings, state, still, supply
 
 USAGE = __doc__
 
@@ -152,6 +153,8 @@ def main(argv):
         return cmd_status(rest)
     if verb == "lock":
         return 0 if actions.run(["loginctl", "lock-session"]) is not None else 1
+    if verb == "picture":
+        return still.command(rest)
     if verb == "daemon":
         from .daemon import main as daemon_main
         return daemon_main()

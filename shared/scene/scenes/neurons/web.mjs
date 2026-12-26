@@ -17,9 +17,11 @@ var SPARKS = 5;
 var JOINED = 3;
 var POINTS = 190;
 // Of them, some lie well inside, so the middle is not empty.
-var INSIDE = 0.1;
+var INSIDE = 0.2;
+// The others lie this close under the skin of the ball: a loose shell has dents, and the ball looks narrow from some sides.
+var SKIN = 0.03;
 // How far a point can look from the middle, in radii of the ball, with the depth.
-var REACH = 1.14;
+var REACH = 1.07;
 var SPARK_EVERY = 4.3;
 var SPARK_TRAVEL = 1.7;
 
@@ -125,7 +127,7 @@ function join(nodes, orbs) {
   return web;
 }
 
-// The web with nobody on it: a loose ball with depth. Fixed for one seed.
+// The web with nobody on it: a ball with an even edge and depth. Fixed for one seed.
 function build(seed) {
   var found = made[seed];
   var nodes = [];
@@ -138,9 +140,9 @@ function build(seed) {
   for (i = 0; i < POINTS; i++) {
     y = 1 - 2 * (i + 0.5) / POINTS;
     r = Math.sqrt(1 - y * y);
-    a = i * 2.39996 + (random(seed, i, "a") - 0.5) * 0.5;
+    a = i * 2.39996 + (random(seed, i, "a") - 0.5) * 0.25;
     out = random(seed, i, "in") < INSIDE ? 0.2 + 0.45 * random(seed, i, "r")
-      : 0.62 + 0.44 * random(seed, i, "r");
+      : 1 - SKIN * random(seed, i, "r");
     nodes.push({
       x: Math.cos(a) * r * out,
       y: y * out,

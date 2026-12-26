@@ -22,6 +22,7 @@ set(lockwatch ${CMAKE_CURRENT_SOURCE_DIR}/../../shell/common)
 add_library(taossaver STATIC
     saverwindow.cpp saverwindow.h lockpermit.cpp lockpermit.h chipcheck.cpp chipcheck.h
     saverfeed.cpp saverfeed.h saveraccess.cpp saveraccess.h poweroled.cpp poweroled.h
+    still.cpp still.h
     ${lockwatch}/lockwatch.cpp ${lockwatch}/lockwatch.h ${header} ${code})
 qt_add_resources(taossaver "saver_qml" PREFIX /saver FILES CloseButton.qml)
 target_include_directories(taossaver PUBLIC ${CMAKE_CURRENT_SOURCE_DIR} ${lockwatch} PRIVATE ${CMAKE_CURRENT_BINARY_DIR})

@@ -12,7 +12,7 @@ distribution's own `kwin-wayland` package (GPL-2.0-or-later, a dependency, never
 | `decoration/` | the taOS title bar (plain QML for KWin's Aurorae loader) |
 | `lock/` | the taOS lock screen, in the path kscreenlocker reads (it borrows a Plasma shell package name), plus its Qt Quick Test (`lock/tests/`, registered as the `lockscreen-unlock-order` ctest) that pins the Plasma 6 unlock order |
 | `grants/` | what KWin needs to find installed apps and their permissions: the minimal application menu, the Spectacle definitions and defaults, and `distribution-deps.list`: the programs the distribution provides that a grant may Exec while the bundle does not ship them (Spectacle, installed by the session package and the netinst first boot). `check-static.sh` accepts a grant whose program is in that list even when the install root does not have it; anything neither shipped nor declared still fails |
-| `power/` | `taos-power`: display sleep, lock and sleep. The idle service (a supervised shell component), the `taos-power get\|set\|plan\|status\|lock` command line and the inhibit service for playing video. See below |
+| `power/` | `taos-power`: display sleep, lock and sleep. The idle service (a supervised shell component), the `taos-power get\|set\|plan\|status\|lock\|picture` command line and the inhibit service for playing video. See below |
 | `wallpaper/` | the wallpaper launcher for the "desktop" layer |
 | `swaybg/` | recipe, patch and licence of the wallpaper layer binary. The binary is never committed: `swaybg/build.sh` builds it |
 | `manifest/` | `host-listing.tsv`: the read-only listing (mode, sha256, link targets) of the hand-placed tree; `deliberate-differences.tsv`: every way the repo install differs, with the reason |
@@ -152,7 +152,8 @@ nothing in the repo started; `taos-kwin-session` now only stops that old unit at
   itself, so this also works while the service is being restarted.
 - **The picture** (`saver.py`, `show.py`): the program is `/opt/taos/shell/bin/taos-saver-host` and nothing else (never
   `PATH`, the home folder or a variable). Not installed: no show, the same lock time, and `status` says
-  `no picture program installed`. It is started as `--open` (not locked) or `--locked`, never switched.
+  `no picture program installed`. `taos-power picture FILE.png` saves what it shows now, also while locked (never the
+  desktop or the lock screen; the file is readable by that account only; code 1 when no picture is up). It is started as `--open` (not locked) or `--locked`, never switched.
   - `--open` at `saver_start`: only when not locked, no inhibit, no remote display (`taos-display-attached`) and no
     full-screen window (`taos-window list --json`; if that cannot be read, no show). None of these delays the lock.
   - At the lock: the lock is asked for, the open picture is ended once KWin says locked, and `--locked` starts once
