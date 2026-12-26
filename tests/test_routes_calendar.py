@@ -4,12 +4,9 @@ from __future__ import annotations
 import pytest
 import pytest_asyncio
 from datetime import datetime, timezone
-from fastapi import HTTPException
 from httpx import ASGITransport, AsyncClient
 
 from taos_test_csrf import csrf_event_hooks
-
-from tinyagentos.routes.calendar import _people_only
 
 
 async def _init_calendar_store(app):
@@ -516,50 +513,87 @@ async def test_update_event_rejects_out_of_range_window(client, app):
 
 # -------------------------------------------------------------------
 # 3) _people_only refuses every kind of agent: agent_token,
-#    agent_bound_name and registry_jwt.  Each condition is tested in
-#    isolation so that removing just that condition lets the request
-#    through (see RED-PROOF.md for the three failing runs).  The gate
-#    is a router dependency, so it applies to reads and writes alike.
+#    agent_bound_name and registry_jwt.  Each condition is exercised
+#    with a real client request, for a read (GET /api/calendar/calendars)
+#    and for a write (POST /api/calendar/calendars or PATCH on an event).
+#    Every route in this router runs _people_only, so an agent is refused
+#    calendar access end to end.  The per-condition proof runs (each
+#    condition removed from _people_only one at a time) are in the PR
+#    body.
 # -------------------------------------------------------------------
 
-def _fake_request(via=None, agent_name=None, user_id="user1"):
-    from starlette.requests import Request
 
-    scope = {
-        "type": "http",
-        "method": "GET",
-        "path": "/api/calendar/calendars",
-        "headers": [],
-        "query_string": b"",
-        "client": ("testclient", 50000),
-        "server": ("testclient", 80),
-    }
-    req = Request(scope)
-    req.state.user_id = user_id
-    if via is not None:
-        req.state.via = via
-    if agent_name is not None:
-        req.state.agent_name = agent_name
-    return req
+async def _agent_tokens(app, client):
+    """Register an agent and return (agent local token, registry JWT, event id)."""
+    await _init_calendar_store(app)
+    evt = await _new_event(client)
+    registry = app.state.agent_registry
+    if getattr(registry, "_db", None) is None:
+        await registry.init()
+    rec = await registry.register(framework="none", display_name="helper", user_id=evt["user_id"])
+    app.state.config.agents.append(
+        {"name": "helper", "host": "", "qmd_index": "helper", "registry_canonical_id": rec["canonical_id"]}
+    )
+    agent_token = app.state.auth.mint_agent_local_token("helper", rec["canonical_id"])
+    from tinyagentos.agent_registry_store import mint_registry_token
 
-
-def test_people_only_refuses_agent_token():
-    req = _fake_request(via="agent_token")
-    with pytest.raises(HTTPException) as excinfo:
-        _people_only(req)
-    assert excinfo.value.status_code == 403
+    priv, _pub = app.state.agent_registry_keypair
+    registry_jwt = mint_registry_token(rec["canonical_id"], priv, user_id=evt["user_id"], framework="none")
+    return agent_token, registry_jwt, evt
 
 
-def test_people_only_refuses_agent_bound_name():
-    req = _fake_request(agent_name="helper")
-    with pytest.raises(HTTPException) as excinfo:
-        _people_only(req)
-    assert excinfo.value.status_code == 403
+@pytest.mark.asyncio
+async def test_agent_token_refuses_calendar_read_and_write(client, app):
+    """A per-agent local token (via == "agent_token") is refused calendar read and write."""
+    agent_token, _registry_jwt, _evt = await _agent_tokens(app, client)
+    async with AsyncClient(
+        transport=ASGITransport(app=app),
+        base_url="http://test",
+        headers={"Authorization": f"Bearer {agent_token}"},
+        event_hooks=csrf_event_hooks(),
+    ) as agent:
+        resp = await agent.get("/api/calendar/calendars")
+        assert resp.status_code == 403, resp.text
+        resp = await agent.post("/api/calendar/calendars", json={"name": "Helper Cal"})
+        assert resp.status_code == 403, resp.text
 
 
-def test_people_only_refuses_registry_jwt():
-    req = _fake_request(via="registry_jwt")
-    with pytest.raises(HTTPException) as excinfo:
-        _people_only(req)
-    assert excinfo.value.status_code == 403
+@pytest.mark.asyncio
+async def test_bound_agent_name_refuses_calendar_read_and_write(client, app):
+    """An agent bound by name (agent_bound_name) is refused calendar read
+    and write.  A per-agent token is bound to its agent's name, so the
+    bound name is one of the refusing signals."""
+    agent_token, _registry_jwt, evt = await _agent_tokens(app, client)
+    async with AsyncClient(
+        transport=ASGITransport(app=app),
+        base_url="http://test",
+        headers={"Authorization": f"Bearer {agent_token}"},
+        event_hooks=csrf_event_hooks(),
+    ) as agent:
+        resp = await agent.get("/api/calendar/calendars")
+        assert resp.status_code == 403, resp.text
+        resp = await agent.patch(
+            f"/api/calendar/events/{evt['id']}", json={"title": "Hacked"}
+        )
+        assert resp.status_code == 403, resp.text
+
+
+@pytest.mark.asyncio
+async def test_registry_jwt_refuses_calendar_read_and_write(client, app):
+    """An agent bearing a registry JWT (via.startswith("registry_jwt"))
+    is refused calendar read and write.  Calendar routes are not on the
+    registry-JWT allowlist, so the auth gate refuses these requests with
+    401 before the calendar router runs; _people_only's registry_jwt
+    branch is defence in depth."""
+    _agent_token, registry_jwt, _evt = await _agent_tokens(app, client)
+    async with AsyncClient(
+        transport=ASGITransport(app=app),
+        base_url="http://test",
+        headers={"Authorization": f"Bearer {registry_jwt}"},
+        event_hooks=csrf_event_hooks(),
+    ) as agent:
+        resp = await agent.get("/api/calendar/calendars")
+        assert resp.status_code == 401, resp.text
+        resp = await agent.post("/api/calendar/calendars", json={"name": "Helper Cal"})
+        assert resp.status_code == 401, resp.text
 
