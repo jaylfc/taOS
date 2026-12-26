@@ -652,7 +652,7 @@ def create_app(data_dir: Path | None = None, catalog_dir: Path | None = None) ->
     knowledge_ingest = IngestPipeline(
         store=knowledge_store,
         http_client=http_client,
-        notifications=notif_store,
+        notifications=notif_store, config=config, registry=agent_registry_store, auth=auth_manager,
         category_engine=knowledge_category_engine,
         qmd_base_url=config.qmd.get("url", "http://localhost:7832"),
         llm_base_url=config.backends[0].get("url", "") if config.backends else "",
@@ -1126,8 +1126,8 @@ def create_app(data_dir: Path | None = None, catalog_dir: Path | None = None) ->
                 await _asyncio.sleep(300)
 
         _create_supervised_task(_ephemeral_sweep_loop(app), app.state._background_tasks)
-        from tinyagentos.request_sweep import request_sweep_loop
-        _create_supervised_task(request_sweep_loop(app), app.state._background_tasks)
+        from tinyagentos.a2a_names_sender import start_registry_loops
+        start_registry_loops(app)
 
         async def _browser_reap_loop(app: FastAPI) -> None:
             import asyncio as _asyncio
@@ -1536,7 +1536,7 @@ def create_app(data_dir: Path | None = None, catalog_dir: Path | None = None) ->
             from tinyagentos.containers.backend import get_backend as _get_container_backend
             from tinyagentos.disk_quota import DiskQuotaMonitor
             _dq_backend = _get_container_backend()
-            app.state.disk_quota_monitor = DiskQuotaMonitor(config, _dq_backend, notif_store)
+            app.state.disk_quota_monitor = DiskQuotaMonitor(config, _dq_backend, notif_store, registry=agent_registry_store, auth=auth_manager)
         except Exception:
             logger.exception(
                 "disk quota monitor failed to initialise (likely because no container backend is "
@@ -1816,6 +1816,7 @@ def create_app(data_dir: Path | None = None, catalog_dir: Path | None = None) ->
         # best-effort: keypair-load failure disables push but never blocks
         # startup, and the sender itself is dispatched off-loop inside add().
         try:
+            from tinyagentos.device_push_audience import broadcast_check
             from tinyagentos.notifications_push import send_device_push, send_web_push
             from tinyagentos.routes.desktop_browser.vapid import load_or_create_vapid_keypair
 
@@ -1834,12 +1835,7 @@ def create_app(data_dir: Path | None = None, catalog_dir: Path | None = None) ->
                 if not row.get("user_id"):
                     _source = row.get("source") or "system"
 
-                    async def _broadcast_check(
-                        user_id: str, _src: str = _source
-                    ) -> bool:
-                        return await notif_store.live_delivery_allowed(user_id, _src)
-
-                    delivery_check = _broadcast_check
+                    delivery_check = broadcast_check(app.state.auth, notif_store, _source)
 
                     async def _broadcast_persistent(
                         user_id: str, _src: str = _source
@@ -1862,7 +1858,7 @@ def create_app(data_dir: Path | None = None, catalog_dir: Path | None = None) ->
                     row,
                     device_store=app.state.device_store,
                     apns_sender=app.state.apns_sender,
-                    up_sender=app.state.unifiedpush_sender,
+                    up_sender=app.state.unifiedpush_sender, delivery_check=delivery_check,
                 )
 
             notif_store.set_push_sender(_web_push_sender)

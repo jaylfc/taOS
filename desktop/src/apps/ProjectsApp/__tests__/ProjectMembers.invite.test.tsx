@@ -20,7 +20,7 @@ describe("mint result survives onMinted", () => {
     const onMinted = vi.fn();
     render(<InviteAgentDialog projectId="prj-x" onClose={() => {}} onMinted={onMinted} />);
 
-    fireEvent.click(screen.getByRole("button", { name: /mint invite/i }));
+    fireEvent.click(screen.getByRole("button", { name: /create invite/i }));
 
     await waitFor(() => {
       expect(screen.getByText("4321")).toBeInTheDocument();

@@ -57,6 +57,7 @@ async def youtube_ingest(request: Request, body: YoutubeIngestRequest):
             url=body.url,
             title=body.title,
             source="youtube",
+            user_id=getattr(request.state, "user_id", None) or "",
         )
         return {"id": item_id, "status": "pending"}
     except Exception as exc:

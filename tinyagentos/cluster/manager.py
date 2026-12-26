@@ -7,6 +7,7 @@ import secrets
 import time
 from typing import TYPE_CHECKING, Coroutine
 
+from tinyagentos.cluster.monitor_error import RepeatedErrorLog
 from tinyagentos.cluster.offline_alert import offline_alert_text, offline_duration_prefix
 from tinyagentos.cluster.gpu_devices import (
     apply_device_report,
@@ -163,8 +164,9 @@ class ClusterManager:
         """Monitor worker heartbeats, mark stale workers as offline, and
         sweep expired GPU leases.  Auto-completes draining workers
         whose leases have all been released (taOS #890)."""
+        errors = RepeatedErrorLog("Monitor loop iteration error")
         while True:
-            try:
+            with errors:
                 # taOS #640: controller fence — if another controller instance
                 # has advanced the durable generation beyond ours, self-disable
                 # to prevent split-brain (CodeRabbit PR #1928).
@@ -331,9 +333,7 @@ class ClusterManager:
                                         worker.name)
                 async with self._lease_lock:
                     self._sweep_expired_leases()
-                await asyncio.sleep(5)
-            except Exception:
-                logger.exception("Monitor loop iteration error")
+            await asyncio.sleep(5)
 
     def _monitor_task_done(self, task: asyncio.Task) -> None:
         """Called when _monitor_task finishes unexpectedly.

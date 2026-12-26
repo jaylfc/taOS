@@ -12,18 +12,20 @@ from __future__ import annotations
 
 import time
 
-from tinyagentos.activity.feed import A2A, ANSWER, EXCHANGE, MEMORY, MESSAGE, ActivityFeed, Pulse, key
+from tinyagentos.activity.feed import A2A, ANSWER, EXCHANGE, MEMORY, MESSAGE, REVIEWER, ActivityFeed, Pulse, key
 from tinyagentos.activity.models import PREFIX, short_names
 from tinyagentos.coding_live.agent_sessions import sessions_with_agents
 from tinyagentos.device_agents import device_agents, owned_registry_agents
 from tinyagentos.device_scopes import ACTIVITY_READ, SESSIONS_READ
 from tinyagentos.routes.device_state import _CAP_NAME, _cap
+from tinyagentos.text_repair import clean_text
 
 _PEOPLE_TTL = 10.0
 _ABOUT_CAP = 48
 _SAVED_AFTER = 1.0  # seconds: the spark to the memory leaves when the message is at the bus
 _MODEL_STAYS = 3600.0  # a model that nobody asked for longer has no place
 _MODELS = 6
+_RESULTS = {"pass": "Passed", "block": "Changes needed", "none": "No result"}  # of a review
 MOST = 10  # pulses in one answer: the newest, a picture cannot show more
 
 OWNER = "owner"
@@ -38,6 +40,7 @@ class People:
         self.closed: set[str] = set()  # other people and their agents
         self.gone: set[str] = set()  # the owner's own agents that are not active any more
         self.off: set[str] = set()  # the owner's own agents that are not switched on, and their sessions
+        self.off_models: set[str] = set()  # models the owner switched off for the screensavers
         self.chosen = False  # the owner used the switch, for whichever agent
         self.everybody: set[str] = set()  # the keys of all owners' agents: whom a message can name
 
@@ -130,6 +133,11 @@ async def _people(request, owner_id: str) -> People:
     if out.off and getattr(getattr(state, "coding_live_store", None), "_db", None) is not None:
         out.off |= {key(f"session:{s['id']}") for s in await sessions_with_agents(state, owner_id)
                     if s["agents"] and {key(a) for a in s["agents"]} <= out.off}
+    if getattr(registry, "_db", None) is not None:
+        from tinyagentos.activity.model_switches import read_off
+
+        for model in await read_off(registry, owner_id):
+            out.off_models.add(model)
     return out
 
 
@@ -137,6 +145,8 @@ def shown(pulse: Pulse, who: People, owner_id: str, rights: frozenset[str]) -> l
     """The pulse as this device of the owner sees it, [] when it is not for it."""
     if pulse.service.startswith(PREFIX) and ACTIVITY_READ not in rights:
         return []
+    if pulse.service.startswith(PREFIX) and pulse.service[len(PREFIX):] in who.off_models:
+        return []  # an off model sends no node and no pulse that starts or ends there
     if pulse.kind == EXCHANGE:
         if pulse.owner != owner_id or SESSIONS_READ not in rights or pulse.agent in who.off:
             return []
@@ -147,11 +157,15 @@ def shown(pulse: Pulse, who: People, owner_id: str, rights: frozenset[str]) -> l
         return []
     base = {"seq": pulse.seq, "at": pulse.at, "kind": pulse.kind, "from": f"agent:{sender}"}
     if pulse.kind != MESSAGE:
+        if pulse.by:
+            if pulse.kind == ANSWER:
+                return [{"seq": pulse.seq, "at": pulse.at, "kind": pulse.kind, "from": pulse.service, "to": pulse.by}]
+            return [{"seq": pulse.seq, "at": pulse.at, "kind": pulse.kind, "from": pulse.by, "to": pulse.service}]
         return [{**base, "to": pulse.service} if pulse.kind != ANSWER
                 else {**base, "from": pulse.service, "to": f"agent:{sender}"}]
     if not who.open(pulse.members, pulse.silent) or who.closed.intersection(pulse.to):
         return []
-    base["about"] = _cap(pulse.about, _ABOUT_CAP)
+    base["about"] = _cap(clean_text(pulse.about), _ABOUT_CAP)
     readers = [r for r in (who.name(k) for k in pulse.to) if r and r != sender]
     if not readers and any(who.who.get(k) in who.off for k in pulse.to):
         return []  # one to an agent that is off leaves no trace, also not as one to nobody
@@ -171,12 +185,53 @@ def _models(seen: list[tuple[Pulse, dict]]) -> list[dict]:
     nodes = []
     for model, name in sorted(short_names(newest).items()):
         pulses = asked[model]
-        count = sum(p.kind in (ANSWER, EXCHANGE) for p in pulses)
+        count = 0
+        for agent in {p.agent for p in pulses}:  # an answer that is measured and reported as well counts once
+            told = [bool(p.by) for p in pulses if p.agent == agent and p.kind in (ANSWER, EXCHANGE)]
+            count += max(told.count(False), told.count(True))
+        counted = [p for p in pulses if not p.by] or pulses
         facts = [{"label": "", "value": f"{count} answer{'' if count == 1 else 's'} in the last hour"}]
-        if pulses[-1].detail:
-            facts.append({"label": "from", "value": _cap(pulses[-1].detail, _CAP_NAME)})
+        if counted[-1].detail:
+            facts.append({"label": "from", "value": _cap(counted[-1].detail, _CAP_NAME)})
         nodes.append({"id": PREFIX + model, "kind": "model", "name": name, "facts": facts, "last": pulses[-1].at})
     return nodes
+
+
+def _reviewer(pairs: list[tuple[Pulse, dict]], rights: frozenset[str]) -> list[dict]:
+    """The Reviewer, with the facts of the newest review only: one that has begun has no result yet."""
+    since = time.time() - _MODEL_STAYS
+    seen = [(pulse, line) for pulse, line in pairs if pulse.at >= since and REVIEWER in (pulse.service, pulse.by)]
+    if not seen:
+        return []
+    talks = [(pulse, line) for pulse, line in seen if pulse.service == REVIEWER]  # with the agents, not with a model
+    newest, known, again = {}, set(), set()  # the id of each agent's newest review, also when it began before the hour
+    for p, _ in pairs:
+        if p.service != REVIEWER or p.kind == ANSWER:
+            continue
+        if p.about and (p.agent, p.about) in known:
+            again.add(p.seq)  # a start that is sent again begins nothing
+            continue
+        newest[p.agent] = p.about
+        known.add((p.agent, p.about))
+
+    def late(p: Pulse) -> bool:
+        """A step of an older review that arrives after a newer one has begun."""
+        return bool(p.about) and p.about != newest.get(p.agent, p.about)
+
+    talks = [(pulse, line) for pulse, line in talks if pulse.seq not in again and not late(pulse)]
+    facts, asker, begun = [], seen[-1][0].agent, 0
+    if talks:
+        last, line = talks[-1]
+        asker = last.agent
+        facts.append({"label": "Last", "value": (line["from"] if last.kind != ANSWER else line["to"]).removeprefix("agent:")})
+        if last.kind == ANSWER and last.detail in _RESULTS:
+            facts.append({"label": "Result", "value": _RESULTS[last.detail]})
+        begun = max((p.seq for p, _ in talks if p.agent == asker and p.kind != ANSWER), default=0)
+    models = [p.service.removeprefix(PREFIX) for p, _ in seen
+              if p.by == REVIEWER and p.agent == asker and p.seq > begun and not late(p)]
+    if models and ACTIVITY_READ in rights:
+        facts.append({"label": "Model", "value": short_names(models[-1:])[models[-1]]})
+    return [{"id": REVIEWER, "kind": REVIEWER, "name": "Reviewer", "facts": facts, "last": seen[-1][1]["at"]}]
 
 
 def answer(feed: ActivityFeed, who: People, owner_id: str, rights: frozenset[str],
@@ -198,6 +253,7 @@ def answer(feed: ActivityFeed, who: People, owner_id: str, rights: frozenset[str
             facts = [{"label": "Last", "value": " to ".join(ends)}]
         nodes.append({"id": service, "kind": service, "name": name, "facts": facts,
                       "last": last["at"] if last else None})
+    nodes += _reviewer(pairs, rights)
     nodes += _models(pairs)
     # Without a place to go on from, or after a restart: what was is no news.
     news = [p for p in seen if p["seq"] > after] if after is not None and boot == feed.boot else []

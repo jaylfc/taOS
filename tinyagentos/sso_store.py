@@ -20,6 +20,7 @@ import aiosqlite
 
 from tinyagentos.base_store import BaseStore
 from tinyagentos.sso_node_store import NODE_SCHEMA, NodeSsoMixin
+from tinyagentos.sso_saver_store import SAVER_SCHEMA, SaverSsoMixin
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS sso_sessions (
@@ -68,13 +69,14 @@ def _now() -> float:
     return time.time()
 
 
-class ClusterSsoStore(NodeSsoMixin, BaseStore):
-    SCHEMA = SCHEMA + NODE_SCHEMA
+class ClusterSsoStore(NodeSsoMixin, SaverSsoMixin, BaseStore):
+    SCHEMA = SCHEMA + NODE_SCHEMA + SAVER_SCHEMA
 
     async def _post_init(self) -> None:
         # sso_sessions.kind (tsk-4j6xcg): one live session per (node, user,
         # kind), so a by-hand "cli" acquire never ends the desktop's session.
         await self._ensure_kind_column()
+        await self._ensure_saver_columns()
 
     async def init(self) -> None:
         await super().init()

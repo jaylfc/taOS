@@ -12,10 +12,12 @@ from pydantic import BaseModel, ConfigDict
 
 from tinyagentos.activity.view import forget
 from tinyagentos.agent_registry_store import CONTROLLER_ORIGIN
+from tinyagentos.routes.activity_reviews import router as reviews_router
 from tinyagentos.routes.agent_registry import _audit_governance
 from tinyagentos.routes.device_rights import _signed_in_person
 
 router = APIRouter()
+router.include_router(reviews_router)
 
 
 def _store(request: Request):

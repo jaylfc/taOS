@@ -312,6 +312,24 @@ async def archive_project(
     return p
 
 
+@router.post("/api/projects/{project_id}/unarchive")
+async def unarchive_project(
+    project_id: str,
+    request: Request,
+    user: CurrentUser = Depends(current_user),
+):
+    pstore = request.app.state.project_store
+    project_or_err = await _get_owned_project(pstore, project_id, user)
+    if isinstance(project_or_err, JSONResponse):
+        return project_or_err
+    # One conditional write: a delete that lands in between must not be undone.
+    if not await pstore.set_status(project_id, "active", only_from="archived"):
+        return JSONResponse({"error": "project is not archived"}, status_code=409)
+    p = await pstore.get_project(project_id)
+    await pstore.log_activity(project_id, user.user_id, "project.unarchived", {})
+    return p
+
+
 @router.delete("/api/projects/{project_id}")
 async def delete_project(
     project_id: str,

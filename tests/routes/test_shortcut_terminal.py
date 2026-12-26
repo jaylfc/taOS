@@ -6,8 +6,10 @@ in the tmux attach-or-create session command).
 """
 from __future__ import annotations
 
+import asyncio
 import json
 import secrets
+import threading
 import time
 from unittest.mock import AsyncMock, patch
 
@@ -432,6 +434,102 @@ class TestTerminalDisconnectClosesPty:
                 test_client.cookies.clear()
 
         # The handler cleans up on the server's side after the disconnect, so give it time.
+        deadline = time.monotonic() + 10
+        while not fake_pty.closed and time.monotonic() < deadline:
+            time.sleep(0.02)
+        assert fake_pty.closed, "PTY handle was not closed after client disconnect"
+
+
+class BlockingPtyHandle:
+    """PTY handle for the disconnect-during-spawn test: close() records that
+    the handler retrieved and closed the handle the spawn produced late."""
+
+    def __init__(self):
+        self.closed = False
+
+    def read(self, size: int = 4096) -> bytes:
+        return b""
+
+    def write(self, data: bytes) -> None:
+        pass
+
+    def close(self) -> None:
+        self.closed = True
+
+
+class TestTerminalDisconnectDuringSpawnClosesPty:
+    def test_disconnect_while_the_pty_spawn_is_in_flight_closes_pty(
+        self, test_client, seeded_agent_factory
+    ) -> None:
+        """The client disconnects while the PTY spawn is still in flight.
+
+        The spawn runs in a worker thread and cannot be cancelled there, so on
+        the old code the handler is cancelled mid-spawn, the thread still
+        creates the PTY, and nothing ever closes it (a leak a person would have
+        too). This test makes that order happen every time: the spawn returns its
+        handle only after it has seen the handler being cancelled, then the
+        test asserts the handler still closed the handle.
+        """
+        shortcuts = [
+            {
+                "kind": "container-terminal",
+                "label": "Shell",
+                "icon": "terminal",
+                "requires_capability": "agent.shell",
+            }
+        ]
+        agent = seeded_agent_factory(framework="openclaw", shortcuts=shortcuts)
+        agent_id = agent["id"]
+        session_id = _make_terminal_session(agent_id, 0)
+        fake_pty = BlockingPtyHandle()
+        spawn_started = threading.Event()
+        cancel_seen = threading.Event()
+        handler_task: list[asyncio.Task] = []
+
+        async def tmux_available(*_args, **_kwargs) -> bool:
+            # Runs in the handler's own task, just before the spawn.
+            handler_task.append(asyncio.current_task())
+            return True
+
+        def blocking_spawn(agent_name: str, cmd):
+            # Leaving the client context waits for the handler, so nothing
+            # outside this thread could release the spawn: it watches the
+            # handler itself. The time limit only guards against a hang.
+            spawn_started.set()
+            deadline = time.monotonic() + 30
+            while time.monotonic() < deadline:
+                if handler_task[0].cancelling():
+                    cancel_seen.set()
+                    break
+                time.sleep(0.005)
+            return fake_pty
+
+        with patch(
+            "tinyagentos.routes.shortcut_proxy._get_container_pty",
+            side_effect=blocking_spawn,
+        ), patch(
+            "tinyagentos.routes.shortcut_proxy._tmux_available",
+            new=tmux_available,
+        ):
+            test_client.cookies.set("taos_shortcut", session_id)
+            try:
+                with test_client.websocket_connect(
+                    f"/shortcut/terminal/{agent_id}/0"
+                ) as ws:
+                    ws.send_text(json.dumps({"type": "ticket", "ticket": "dummy-ticket"}))
+                    # Wait until the handler has reached the spawn and is blocked
+                    # in it. No sleep: the event says the spawn is in flight.
+                    assert spawn_started.wait(timeout=10), "the spawn never started"
+                # Leaving the context disconnects the client while the spawn is
+                # still blocked, cancelling the handler mid-spawn.
+            finally:
+                test_client.cookies.clear()
+
+        assert cancel_seen.is_set(), "the handler was not cancelled during the spawn"
+
+        # The handler retrieves the late handle and closes it even though it was
+        # cancelled during the spawn. Give the cleanup time, but the close is
+        # deterministic: it happens as soon as the spawn result arrives.
         deadline = time.monotonic() + 10
         while not fake_pty.closed and time.monotonic() < deadline:
             time.sleep(0.02)

@@ -608,7 +608,10 @@ Two details of the agent path are load-bearing, so do not "tidy" either one:
   loopback `http://` host (`127.0.0.1`, `::1`, `localhost`); a non-loopback
   `http://` bus drops the credential to avoid sending it in cleartext across
   the LAN. Operators with a remote `http://` bus can restore forwarding by
-  setting `TAOS_A2A_BUS_ALLOW_INSECURE_CREDENTIAL`.
+  setting `TAOS_A2A_BUS_ALLOW_INSECURE_CREDENTIAL`. That sends every forwarded
+  credential in cleartext, the controller's own included, and that one may read
+  the bus (`a2a_receive`): use it only on a network you trust, or give the bus
+  an `https://` address.
   The send response includes `credential_forwarded: bool` so the caller can
   tell whether the proxy actually forwarded its credential.
 
@@ -687,6 +690,42 @@ withheld-credential warning names a non-loopback destination once per process,
 not on every read.
 
 The token is never written to logs or error messages.
+
+## Inbox link routes (`/api/a2a/bus/link/*`, `/api/a2a/bus/inbox/*`, `/api/a2a/bus/ack`)
+
+An agent takes and keeps a delivery **link** to the bus through the controller,
+the same way it reads and sends: its own registry JWT (scope `a2a_receive`),
+never a person session or the host local token (both get 403 on every one of
+these routes, because nobody reads another one's inbox through the controller).
+The agent is only the token's verified `sub`; a body or query field can never
+name it, and an unknown body field is a 400, not a silent pass-through.
+
+| Method | Path | Body / query |
+|--------|------|--------------|
+| POST | `/api/a2a/bus/link/claim` | `{"placement", "takeover"?, "start_after"?, "allow_many"?}` |
+| POST | `/api/a2a/bus/link/heartbeat` | `{"generation", "busy"?}` |
+| GET | `/api/a2a/bus/inbox/stream?generation=<int>` | SSE of this agent's own mail |
+| POST | `/api/a2a/bus/inbox/{id}/state` | `{"generation", "attempt", "state", "error"?}` |
+| POST | `/api/a2a/bus/ack` | `{"message_id"}` |
+
+The controller forwards the caller's own registry JWT to taOSmd and returns
+taOSmd's status and JSON body **unchanged** (a 409 above all, so a claim that
+loses to a newer placement or a stale generation is visible as-is). A 404 from
+an older bus that lacks the route, and a 401 from a bus configured with a
+shared server token, are returned plainly and are **not** retried in a loop.
+No message text and no token is ever written to a log line.
+
+The stream is one SSE connection per agent. It ends when the client goes away
+(the proxy ends it to taOSmd at once), when taOSmd ends it, or when the
+agent's right to read is taken away: the proxy re-checks the grant every 15 s
+and ends the stream at the next check, so a revoked right stops delivery within
+15 s. `Last-Event-ID` is forwarded unchanged; taOSmd ignores it (the delivery
+rows are the position) and the stream takes no `since`. After a restore from an
+older copy, claim the link again (`start_after` skips mail up to that message
+id) and open the stream with the new generation.
+
+`intent` and `kind` are passed on at send (`POST /api/a2a/bus/send`); they were
+dropped before, so a message the bus should see as a request arrived as none.
 
 ## Shared-GPU leases (`/api/a2a/gpu/*`)
 
@@ -862,6 +901,67 @@ never executes anything from the install tree; startup reports the same
 handoff in its skip log line and notification, and falls back to the old
 `scripts/install-server.sh` advice when the runner is missing.
 
+## The signed list of agent names (tsk-rgrmbh)
+
+taOSmd resolves a message's recipient names to permanent ids, so it must know
+that `taos-dev`, `@taos-dev` and the permanent id are one agent. The registry
+of the controller owns the names and sends taOSmd the full list.
+
+`tinyagentos/a2a_names.py` builds the list from `agent_registry_store` in the
+`taos-a2a-names` JWS form: `{"v": 1, "payload": <base64url>, "signatures":
+[...]}`, signed with the registry Ed25519 key (the same key that signs agent
+tokens; the private key never leaves the process). The payload carries `typ`
+`taos-a2a-names`, `iss` `taos-registry` and `aud` = the bus id, and NO `sub` (a
+payload with `sub` is what makes a token, so taOSmd refuses one). The list is
+posted to taOSmd at `POST /a2a/names`, an open route whose signature is the
+credential.
+
+Names are chosen in two passes, handles before display names. Pass one claims
+every active agent's permanent id (always a name) and its handle; pass two
+claims the display names, once every handle is settled, so a display name can
+never steal a handle: an older active agent whose display name happens to be
+another agent's handle must not take it, or that agent's mail goes to the wrong
+one. A display name two active agents share, or one that equals any other
+agent's handle or permanent id, is given to NOBODY, not to the first one. A
+name taOSmd would refuse (over its length limit, not printable, empty after the
+`@`, spaces around it, or reading as a human id after NFKC + casefold) is left
+out by the same rules and warned once per agent and name. The handle of a
+suspended agent counts too, because that agent can come back. An agent whose
+permanent id itself is bad is left out whole. One bad name never blocks the
+list. A name that equals the permanent id of ANY other agent (active,
+suspended, revoked or rejected) is left out too, so old mail of a removed agent
+cannot reach somebody who later takes its id.
+
+The revision is `max(last sent + 1, unix seconds)`, stored in the registry
+database (`registry_meta` table, key `a2a_names_last_revision`), so a controller
+restored from an old copy goes ahead by itself; the 409 that names the revision
+taOSmd holds is the second line of defence.
+
+Sending lives in `tinyagentos/a2a_names_sender.py`. One loop, started at boot
+(`start_registry_loops`, which also starts the request sweep), owns all
+sending: every 5 s it reads the registry, hashes the `agents` list alone, and
+sends when the hash differs from the last accepted one. The first pass is the
+send at start. That catches every way a name can change (consent, invite,
+rename, adopt, revoke, delete) without a hook in each route, and several
+changes at once are one list. An idle pass writes nothing. One lock around
+build + send + save means two sends cannot cross, and a down taOSmd never
+delays start.
+
+Send policy: a 200 records the revision and the accepted hash. A 409 uses the
+`held_revision` taOSmd names for ONE resend with `max(held + 1, unix seconds)`
+and never saves it; a revision is saved only after a 200, and a held revision
+that is a bool, below 1, or 2**53 and above is refused. A 400 is logged once
+with its reason, shown in the health report, and not re-sent until the agents
+list changes (the content hash covers `agents` alone, so a moving clock cannot
+make the same list look new). taOSmd not reachable, or any other status: try
+again after 1, 2, 5, 15 s, then every 60 s until it is through. An older
+taOSmd without the route (404) is quiet and asked again once an hour. The last
+outcome (accepted with time and revision, refused with reason, no route, not
+reachable) is shown in the `/api/health` detailed report under the `a2a_names`
+subsystem. No key, token or full list ever reaches a log line. A pass that fails
+in the controller itself (a locked database, an unreadable key) is shown as
+`local_error` and tried again on the same steps; it never ends the loop.
+
 ## The OS-native agent's identity
 Every install mints an identity for the built-in taOS agent at first boot. No admin step, no prompt: if the install has an owner, the agent has an identity.
 
@@ -900,7 +1000,7 @@ Every install mints a service principal for the OS-native controller at first bo
 | origin | `taos-controller` |
 | handle | `service:controller` |
 | owner | the install's primary user (`user_id`) |
-| scopes | `records:write` only |
+| scopes | `records:write`, `a2a_receive` |
 | token | `<data_dir>/.secrets/taos_controller_token`, mode 0600 |
 
 Minted by `ensure_controller_service_identity()` in `tinyagentos/controller_service_identity.py`, called from the application lifespan on every start and idempotent by install id. Never fatal on failure: an install without an owner defers until one exists, and an install without the identity is degraded, not broken.
@@ -909,7 +1009,9 @@ Minted by `ensure_controller_service_identity()` in `tinyagentos/controller_serv
 
 **The token is never in an environment variable and never logged.** It is a registry JWT (EdDSA, verified with the registry public key) written atomically (temp file, fsync, rename) to `<data_dir>/.secrets/taos_controller_token`, mode 0600. Claims: `iss` "taos-registry", `sub` the controller's canonical_id, integer `iat` and `exp` (at most 24 hours apart, `iat` never in the future), `jti`, and `kind` "service". `kind` is the claim the memory service reads. taOS's own verifiers (`agent_token_auth.py`, `auth_middleware.py`) read the older `principal_type` claim, so the token carries `principal_type` "service" too. There is no `aud` and no scope claim. A standalone install with no memory service has nothing to present it to and may keep using the server token.
 
-**Scopes are grants, not claims.** Authority is the registry grants feed (`GET /api/agents/registry/grants`), one record per scope, exact-match strings. The controller holds `records:write` only: created with the identity (or before its first token exists) and never re-asserted, so an owner who revokes it finds it still revoked on the next renewal or restart. `a2a_send` is not granted (nothing requires the controller to send on the bus), and `records:read` and `a2a_read` are reserved, not grantable, and no other new scope name is shipped: `records:write` is the only name this change adds to the grant vocabulary. `bus:send` is not a scope name anywhere; bus sending is the existing `a2a_send` grant.
+**Scopes are grants, not claims.** Authority is the registry grants feed (`GET /api/agents/registry/grants`), one record per scope, exact-match strings. The controller holds `records:write` (name itself as the writer of history records) and `a2a_receive` (read the bus for the owner, tsk-oxo3uu). The set is delivered once per install and never re-asserted, so an owner who revokes a grant finds it still revoked on the next renewal or restart. An install provisioned before `a2a_receive` picked it up once at its next start (the table `agent_grant_deliveries` in the grants database records the delivery in the same transaction as the grants, so neither exists without the other), without a new token; while the set cannot be delivered to an identity that has a token, that token is still renewed and `/api/health` shows the identity as `error`, reason `grants_incomplete`; the upgrade delivers only the scopes added since `records:write`, so a revoked `records:write` is not brought back. The one exception, as before this change: an identity with neither a recorded delivery nor a token file reads as an unfinished set-up and gets the full set, once. `a2a_send` is not granted (nothing requires the controller to send on the bus), and `records:read` and `a2a_read` are reserved, not grantable, and no other new scope name is shipped: `records:write` is the only name this area adds to the grant vocabulary (`a2a_receive` existed before). `bus:send` is not a scope name anywhere; bus sending is the existing `a2a_send` grant.
+
+**Going back to an older version does not take `a2a_receive` away.** The grant stays in the grants database, the older version keeps renewing the same identity's token, and the bus goes on accepting it. No route removes this one grant while the identity stays active. To stop the older version from reading the bus, an admin suspends the controller's identity before going back (`POST /api/agents/registry/{canonical_id}/suspend`): it gets no new token, and the last one ends by itself at most 24 hours later. This also stops the history records and shows the identity as `error` in `/api/health`; `POST /api/agents/registry/{canonical_id}/reactivate` brings both back.
 
 **Renewed by the controller.** The token lives 24 hours (the memory service's maximum, with no leeway on the bus path). Start-up and an hourly loop renew it when it is missing, malformed, not the expected shape, or two thirds through its life, so it is never presented near `exp`. The new file is written before the old token is superseded (a lock serialises this), so a failed renewal keeps the old token working; nothing here blocks start-up. A suspended or revoked controller row is left as it is: no second row, no new token.
 
@@ -1371,6 +1473,19 @@ broadcast row every user reads; only an admin can approve it. Task lifecycle
 notifications (`task.claimed`, `task.closed`, `task.reopened`,
 `task.unquarantined`) name the task and project the same way, so they go only to
 the project's owner and each admin.
+
+Notifications about one person's agent or permission carry that person's
+`user_id`, never a broadcast row. A rename, a failed deploy or import, a
+permission question, an agent's own `notify_user` notice, a paused-agent alert,
+a disk-quota warning, a restart timeout or resume, and a per-agent knowledge
+item all describe ONE agent, so they are scoped to that agent's owner (resolved
+through `tinyagentos/notification_recipient.py`: config stamp, then registry
+row, then first admin). An agent with no owner, or whose owner's account no
+longer exists, reaches the first admin, never every account. When nobody is known
+and the accounts cannot be read, the notice is kept and logged but shown to
+nobody. A machine-level row (an OS update, a whole-system status) still
+broadcasts. The install-with-no-accounts edge (a legacy single-password setup)
+gets `None`, so its notices still broadcast there.
 
 ## Lock-screen feed (`/api/cluster/lock-feed`, temporary until P3 sync)
 
@@ -4203,6 +4318,31 @@ Account linking: the first request from an unlinked uid raises ONE server-raised
 Known limit: re-confirming a worker name WITHOUT revoking it first mints a new key; the old key's node-issued sessions are not ended by that step and live until their short TTL runs out (they cannot be renewed, the old key no longer authenticates). Revoke first to end them at once.
 
 Revoke: revoking, blocking or unregistering a worker (`/api/cluster/workers/{name}...`) ends every session issued through any key of that name and forgets its links and opt-ins (`routes/cluster_sso_node.install_node_revoke_hook`, decided by whether the name still holds a live key after the call). The dead key fails HMAC, so the node can no longer renew.
+
+### Screensaver access without pairing (tsk-ygd2aw)
+
+A screensaver on a paired computer can read the live activity of the person logged in there with a key of its own. It is not a session and not a device: it opens one address, it is kept in memory only (its sha256 on the hub), it lasts one hour, it is not renewed, and at most 4 are live per computer account. A hub restart ends them all. The screensaver does not use this yet. These are not agent-token routes, and there is no settings page yet.
+
+Getting a key: the node sign-in service takes `{"op":"saver"}` (same kernel uid check as `session`) and answers `{"key","expires_in","path","user_id","base_url"}`, or `{"error": ...}`. It asks only over `https`, or plain `http` to a tailnet address or this machine. A tailnet address is known by its range (`100.64.0.0/10`, `fd7a:115c:a1e0::/48`) or `.ts.net` name, the same rule as for linked hubs; whether the computer is in that tailnet is not checked, so where a provider uses `100.64.0.0/10` for its own network the hub address must be `https`. Over any other plain `http` address it answers `insecure_link` and sends nothing, so there the screensaver has no agents. (`session` still works over plain `http`, as before.) It posts `POST /api/cluster/sso/node-saver` (worker HMAC, single-use nonce, worker kind; `{"local_uid","nonce"}`). Unlike `node-issue` it never raises a Decision and never links anybody: `403 unlinked`, `pending_approval`, `not_opted_in` or `switched_off`, and `503` when a check cannot be made. A hub without the route answers `401 Authentication required` (the path is not exempt there), which the service passes on as `remote_unavailable`; a refused pairing still reads `unpaired`. Every key that is issued is audited (`saver_issued`); a refusal (`saver_refused`) is written only when its code is new for that computer account, so a computer that keeps asking does not push the sign-in records out of the audit. That memory lasts as long as the process.
+
+Using it: `GET /api/saver/v1/activity?locked=0|1&lock=<32 hex>&boot=&after=` with `Authorization: Bearer tsaver_...`. Only that method and path are open to the key, the key counts only in the header, and no other credential opens the address. At most 2 requests a second per key (`429`). At every request the hub checks that the node's pairing key is still the live worker key, the account is still linked to the same person, the person exists, the computer is still opted in and the switch is on; whatever cannot be checked or read is refused. So revoke, block, unregister, opt-out, unlink, account removal and switching off each end a running key at the next request. A sign-out done on the hub does not end the key; it runs out within an hour.
+
+`locked` that is missing or anything but one `0` counts as locked, and then `lock` is required (a new value at every lock). The server picks the level from the person's row; the program cannot ask for more. No row or an unknown level is `none`.
+
+| Level | What the answer holds |
+| --- | --- |
+| `all` | agent, session, service and model nodes with names and facts, pulses, and cards: an open question of an agent (first line, 96 characters) and its current line (180 characters) |
+| `names` | the same without any written text: no node facts, cards only say that there is a question |
+| `none` | node ids and kinds (`agent`, `session`, `service`; all models are one service), pulses with kinds and times, `view: "locked"`; no names, no cards |
+
+No level carries the name of a thread, a message between agents, thread text, memory text, files or a question's `context`. Only agents the person switched on for activity are in it (`PUT /api/activity/agents/{canonical_id}`), and only that person's open questions. While locked, ids are replaced at every level by values that change with `lock`; `from`, `to` and `via` of every pulse are ids of nodes in the same answer. The current line is the newest of the last 20 stored messages that the agent wrote to the user or to itself, never one to or from another agent, never JSON or a tool or system event; a name that another person's agent has too gives no line. Only a deployed agent has a line, because it gets its name when it is registered and only a restore can change it: an agent from outside can take over a name at any time. There is also none when another agent may have had the name since this one was registered, for example while it was archived. Not noticed is an agent registered earlier that a restore gave the name later and that was then deleted for good. The question shown is the agent's oldest open one among the person's newest 500, asked under its id or its name, with or without `@`. The rows a paired device gets still match a deployed agent by its exact name only, so they can show another question or none. The message store keeps no person, so there is no current line at all while any admin other than the person exists, or while another person has an agent named `user`; a row written by an admin who was later demoted or removed cannot be told apart. An agent node's `mood` is `needs_you`, `paused`, `offline` or `idle`: the hub never says `working`, because nothing there measures it, so `idle` does not mean the agent is resting (the program works it out from the pulses it has seen lately from that agent).
+
+The person's switches, one row per computer account and person, made when the computer first asks (owner session + CSRF, own rows only):
+
+- `GET /api/settings/cluster-sso/savers` - `{"savers": [{"node_did","computer","local_uid","shown","open_level","locked_level","last_seen"}]}`.
+- `PUT /api/settings/cluster-sso/savers/{node_did}/{local_uid}` with any of `shown` (bool), `open_level`, `locked_level` (`all`, `names`, `none`). New rows: shown, `open_level` `all`, `locked_level` `none`. Anybody in the room can read what the locked level allows.
+
+Removing an account deletes that person's computer links, opt-ins, screensaver rows and keys.
 
 ## GPU placement and queue jobs (`/api/gpu/placement`, `/api/images/jobs`)
 

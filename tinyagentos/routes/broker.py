@@ -25,6 +25,7 @@ from tinyagentos.broker.clients.keenable import (
     public_fallback_enabled,
 )
 from tinyagentos.broker.providers import PROVIDERS
+from tinyagentos.notification_recipient import owner_for_agent
 
 router = APIRouter()
 
@@ -99,11 +100,15 @@ async def request_access(request: Request, body: AccessRequest):
     message = f"{body.agent_identity} requests {body.provider_id}"
     if body.reason:
         message += f" - {body.reason}"
+    # Only a signed-in admin can approve an access request, so the notice goes
+    # to the install owner (the first admin), never to every account.
+    owner_id = await owner_for_agent(None, auth=getattr(request.app.state, "auth", None))
     await request.app.state.notifications.add(
         title="Agent access request",
         message=message,
         level="warning",
         source="broker",
+        user_id=owner_id,
     )
     return {"grant_id": grant_id}
 

@@ -142,7 +142,7 @@ async def _stamp_local_token_identity(request: Request, auth_mgr, presented: str
 # password. See routes.auth.swipe_unlock.
 # Note /auth/pin (set/clear a PIN) is deliberately absent from this set: those
 # require a live session and must stay gated here.
-EXEMPT_PATHS = {"/auth/login", "/auth/console-ticket", "/auth/pin-login", "/auth/swipe-unlock", "/auth/osk.js", "/auth/pin-panel.js", "/auth/lock-screen.js", "/auth/lock-widgets", "/auth/lock-weather", "/auth/lock-notifications", "/auth/lock-stats", "/auth/lock-panels", "/auth/lock-events", "/auth/lock-state", "/auth/lock-power-menu", "/auth/lock-screen-off", "/auth/lock-screen-on", "/auth/lock-brightness", "/auth/lock-torch", "/auth/lock-volume", "/auth/lock-volume-key", "/auth/lock-charge", "/auth/lock-radios", "/auth/lock-usb", "/auth/lock-power-action", "/auth/lock-app", "/auth/device-agent/heartbeat", "/auth/device-agent/message", "/auth/lock-call", "/auth/lock-call/ring", "/auth/lock-call/reset", "/auth/lock-call/action", "/auth/lock-call/dismiss", "/auth/setup", "/auth/status", "/auth/me", "/auth/complete", "/auth/lock", "/api/health", "/api/version", "/setup", "/setup/complete", "/redeem", "/api/desktop/browser/push/vapid-public-key", "/api/desktop/browser/proxy-config", "/sw.js", "/desktop", "/desktop/index.html", "/chat-pwa", "/app.html", "/manifest", "/api/agents/registry/pubkey", "/api/share/destinations", "/api/cluster/sso/issue", "/api/cluster/sso/node-issue", "/api/cluster/sso/node-release", "/api/cluster/lock-feed"}
+EXEMPT_PATHS = {"/auth/login", "/auth/console-ticket", "/auth/pin-login", "/auth/swipe-unlock", "/auth/osk.js", "/auth/pin-panel.js", "/auth/lock-screen.js", "/auth/lock-widgets", "/auth/lock-weather", "/auth/lock-notifications", "/auth/lock-stats", "/auth/lock-panels", "/auth/lock-events", "/auth/lock-state", "/auth/lock-power-menu", "/auth/lock-screen-off", "/auth/lock-screen-on", "/auth/lock-brightness", "/auth/lock-torch", "/auth/lock-volume", "/auth/lock-volume-key", "/auth/lock-charge", "/auth/lock-radios", "/auth/lock-usb", "/auth/lock-power-action", "/auth/lock-app", "/auth/device-agent/heartbeat", "/auth/device-agent/message", "/auth/lock-call", "/auth/lock-call/ring", "/auth/lock-call/reset", "/auth/lock-call/action", "/auth/lock-call/dismiss", "/auth/setup", "/auth/status", "/auth/me", "/auth/complete", "/auth/lock", "/api/health", "/api/version", "/setup", "/setup/complete", "/redeem", "/api/desktop/browser/push/vapid-public-key", "/api/desktop/browser/proxy-config", "/sw.js", "/desktop", "/desktop/index.html", "/chat-pwa", "/app.html", "/manifest", "/api/agents/registry/pubkey", "/api/share/destinations", "/api/cluster/sso/issue", "/api/cluster/sso/node-issue", "/api/cluster/sso/node-release", "/api/cluster/sso/node-saver", "/api/cluster/lock-feed"}
 
 # Registry feed endpoints accept EITHER an admin session OR a registry JWT.
 # When a Bearer token is present for these paths the request bypasses the
@@ -165,6 +165,12 @@ _A2A_BUS_READ_PATHS = frozenset({
 # forwards that token to the bus so the bus can verify the sender).
 _A2A_BUS_WRITE_PATHS = frozenset({
     "/api/a2a/bus/send",
+})
+# Inbox link routes (tsk-fxom6t): claim, heartbeat, ack, inbox stream. The
+# per-message state route (dynamic id) is matched by regex in _dispatch.
+_A2A_BUS_INBOX_PATHS = frozenset({
+    "/api/a2a/bus/link/claim", "/api/a2a/bus/link/heartbeat", "/api/a2a/bus/ack",
+    "/api/a2a/bus/inbox/stream",
 })
 # Self-only chat session routes: an agent drains its own chat events and posts
 # its own replies with its registry JWT (scope chat_session, verified by the
@@ -237,6 +243,7 @@ _AGENT_TOKEN_PATHS = (
     _REGISTRY_FEED_PATHS
     | _A2A_BUS_READ_PATHS
     | _A2A_BUS_WRITE_PATHS
+    | _A2A_BUS_INBOX_PATHS
     | _AGENT_CHAT_SESSION_PATHS
     | _A2A_GPU_READ_PATHS
     | _A2A_GPU_WRITE_PATHS
@@ -839,7 +846,7 @@ _CAST_MEDIA_PREFIX = "/cast/media/"
 # request.state.is_admin and short-circuit the route's check. The agent-model
 # surface (/v1/models) is credential-owned too, but its dependency reads only the
 # consent key and ignores is_admin, so it needs no exclusion here.
-_CREDENTIAL_OWNED_EXEMPT_PATHS = frozenset({_LLM_GATEWAY_MODELS, _MCP_AGENT_PATH, "/api/cluster/lock-feed"})
+_CREDENTIAL_OWNED_EXEMPT_PATHS = frozenset({_LLM_GATEWAY_MODELS, _MCP_AGENT_PATH, "/api/cluster/lock-feed", "/api/saver/v1/activity"})
 
 
 def _unauthenticated(path: str, body: dict) -> JSONResponse:
@@ -1136,7 +1143,7 @@ def _is_exempt(method: str, path: str) -> bool:
         return True
     # Cast media -- cast-token auth lives in the route (see the constants
     # block above). Read methods only.
-    if method in ("GET", "HEAD") and path.startswith(_CAST_MEDIA_PREFIX):
+    if (method == "GET" and path == "/api/saver/v1/activity") or (method in ("GET", "HEAD") and path.startswith(_CAST_MEDIA_PREFIX)):
         return True
     # Device-link wire endpoints -- authenticated by paired peer token plus
     # Ed25519 envelope signature by the wire router's SignedWireRoute (the
@@ -1466,6 +1473,7 @@ class AuthMiddleware(BaseHTTPMiddleware):
                 else:
                     is_allowlisted = (
                         path in _AGENT_TOKEN_PATHS
+                        or (request.method == "POST" and re.match(r"^/api/a2a/bus/inbox/[0-9]+/state$", path))
                         or _is_agent_task_path(request.method, path)
                         or _is_agent_doc_review_path(request.method, path)
                         or _is_agent_notes_path(request.method, path)
@@ -1479,6 +1487,7 @@ class AuthMiddleware(BaseHTTPMiddleware):
                         or _is_agent_bio_path(request.method, path)
                         or _is_agent_secrets_self_path(request.method, path)
                         or _is_agent_auth_broker_path(request.method, path)
+                        or (request.method, path) == ("POST", "/api/activity/reviews")  # verifies the agent itself
                         or _is_container_request_action_path(request.method, path)
                         or _is_agent_container_quota_path(request.method, path)
                         or _is_agent_skill_exec_path(request.method, path)

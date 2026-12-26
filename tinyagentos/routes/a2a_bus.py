@@ -43,6 +43,8 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import JSONResponse, StreamingResponse
 from pydantic import BaseModel, Field
 
+from tinyagentos.text_repair import clean_json
+
 from tinyagentos.a2a_bus_access import (
     _DEFAULT_BUS_URL,  # noqa: F401  re-export: importers of routes.a2a_bus
     _bearer_token,
@@ -127,6 +129,7 @@ async def bus_channels(request: Request):
             resp = await client.get(f"{bus}/a2a/channels", headers=headers)
             resp.raise_for_status()
             data = resp.json()
+            data = clean_json(data)
     except Exception as exc:  # noqa: BLE001 (degrade to an offline state)
         logger.warning("A2A bus channels fetch failed (%s): %s", bus, exc)
         return JSONResponse({"channels": [], "available": False}, status_code=200)
@@ -260,6 +263,7 @@ async def bus_messages(request: Request):
             )
             resp.raise_for_status()
             data = resp.json()
+            data = clean_json(data)
     except httpx.HTTPStatusError as exc:
         # 4xx from the bus is a client error (bad cursor, unknown channel, etc.):
         # surface it with the bus's status and message so the caller can react.
@@ -268,6 +272,7 @@ async def bus_messages(request: Request):
         if 400 <= status < 500:
             try:
                 err_data = exc.response.json()
+                err_data = clean_json(err_data)
                 message = err_data.get("error", str(exc))
             except Exception:
                 message = str(exc)
@@ -475,6 +480,8 @@ class BusSendBody(BaseModel):
     thread: str
     body: str
     reply_to: int | None = None
+    intent: str | None = None
+    kind: str | None = None
     from_: str | None = Field(default=None, alias="from")
 
     model_config = {"populate_by_name": True}
@@ -595,6 +602,12 @@ async def bus_send(request: Request, body: BusSendBody):
     }
     if body.reply_to is not None:
         payload["reply_to"] = body.reply_to
+    # intent and kind are passed on at send (tsk-fxom6t point 5); today intent
+    # was dropped, so a request the bus should see as a request arrived as none.
+    if body.intent is not None:
+        payload["intent"] = body.intent
+    if body.kind is not None:
+        payload["kind"] = body.kind
 
     headers: dict[str, str] = {}
     credential_forwarded = False
@@ -617,6 +630,7 @@ async def bus_send(request: Request, body: BusSendBody):
             )
             resp.raise_for_status()
             data = resp.json()
+            data = clean_json(data)
     except Exception as exc:  # noqa: BLE001
         logger.warning("A2A bus send failed (%s): %s", bus, exc)
         raise HTTPException(status_code=502, detail="a2a bus unavailable")
@@ -659,3 +673,12 @@ async def issue_human_assertion(
 
     priv, _pub = request.app.state.agent_registry_keypair
     return {"assertion": mint_human_assertion(_user.user_id, priv, bus_id)}
+
+
+# The inbox link routes (claim, heartbeat, inbox stream, state, ack) live in
+# their own module to stay inside this file's size baseline; folding the router
+# here mounts them wherever this router mounts, with no change to app.py or
+# routes/__init__.py.
+from tinyagentos.routes.a2a_bus_inbox import router as _inbox_router  # noqa: E402
+
+router.include_router(_inbox_router)

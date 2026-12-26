@@ -23,6 +23,7 @@ SAVE = "save"  # agent gives a service something to keep
 
 A2A = "a2a"
 MEMORY = "memory"
+REVIEWER = "reviewer"
 
 
 def key(text: object) -> str:
@@ -41,6 +42,7 @@ class Pulse(NamedTuple):
     detail: str = ""  # of a model: the provider that taOS asks
     about: str = ""  # of a message: the name of its thread
     silent: frozenset[str] = frozenset()  # members that did not write there lately
+    by: str = ""  # the service that asks in the name of the agent; empty = the agent itself
 
 
 class ActivityFeed:
@@ -55,11 +57,12 @@ class ActivityFeed:
 
     def record(self, kind: str, agent: object, service: str, *, at: float | None = None,
                to: Iterable[object] = (), members: Iterable[object] = (),
-               owner: str = "", detail: str = "", about: str = "", silent: Iterable[str] = ()) -> None:
+               owner: str = "", detail: str = "", about: str = "", silent: Iterable[str] = (),
+               by: str = "") -> None:
         self._seq += 1
         self._ring.append(Pulse(
             self._seq, time.time() if at is None else at, kind, key(agent), service,
-            tuple(key(t) for t in to), frozenset(key(m) for m in members), owner, detail, about, frozenset(silent)))
+            tuple(key(t) for t in to), frozenset(key(m) for m in members), owner, detail, about, frozenset(silent), key(by)))
 
     def pulses(self) -> list[Pulse]:
         return list(self._ring)
@@ -74,3 +77,6 @@ def note(state: object, kind: str, agent: object, service: str, detail: str = ""
         feed.record(kind, agent, service, detail=str(detail or ""))
     except Exception as exc:  # noqa: BLE001
         logger.warning("activity: not recorded (%s)", type(exc).__name__)
+    from tinyagentos.activity.model_switches import note as note_use
+
+    note_use(state, kind, agent, service)
