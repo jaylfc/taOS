@@ -25,8 +25,8 @@ CREATE TABLE IF NOT EXISTS sso_node_savers (
     last_seen    REAL NOT NULL DEFAULT 0,
     open_level   TEXT NOT NULL DEFAULT 'all',
     locked_level TEXT NOT NULL DEFAULT 'all',
-    -- 1 = the person set locked_level; that the column is there says the move
-    -- of older rows to the default "all" is done (_ensure_saver_columns)
+    -- 1 = the person set locked_level since this column exists. While it is
+    -- missing, _ensure_saver_columns looks at the older rows, once.
     locked_chosen INTEGER NOT NULL DEFAULT 0,
     PRIMARY KEY (node_did, local_uid, user_id)
 );
@@ -58,7 +58,8 @@ class SaverSsoMixin:
             # changed a switch (no audit line) gets the default of today. The
             # audit has no account number, so a change for one account of a
             # computer keeps all rows of that person there; and once old lines
-            # were trimmed (the first id is gone) nobody can tell, so all stay.
+            # were trimmed (the first id is gone) nobody can tell whose they
+            # were, so all rows stay private.
             await self._db.execute(
                 "UPDATE sso_node_savers SET locked_level = 'all' WHERE locked_level = 'none' AND NOT EXISTS ("
                 "SELECT 1 FROM sso_audit a WHERE a.outcome = 'saver_settings' "

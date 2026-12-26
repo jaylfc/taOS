@@ -148,21 +148,22 @@ async def test_a_computer_from_before_gets_the_new_default_once_and_a_choice_sta
     from tinyagentos.sso_store import ClusterSsoStore
 
     path = tmp_path / "cluster_sso.db"
+    store = ClusterSsoStore(path)  # the real audit table, written by the real call
+    await store.init()
+    for did, user, outcome in (("n", "untouched", "issued"), ("n", "changed", "saver_settings"),
+                               ("other", "elsewhere", "saver_settings")):
+        await store.record_audit(node_did=did, user_id=user, outcome=outcome)
+    await store.close()
     db = sqlite3.connect(path)
-    # the table as it was shipped, with "none" as the default of the column
+    # the table as it was before, with "none" as the default of the column
+    db.execute("DROP TABLE sso_node_savers")
     db.execute("CREATE TABLE sso_node_savers (node_did TEXT NOT NULL, local_uid INTEGER NOT NULL,"
                " user_id TEXT NOT NULL, shown INTEGER NOT NULL DEFAULT 1, last_seen REAL NOT NULL DEFAULT 0,"
                " open_level TEXT NOT NULL DEFAULT 'all', locked_level TEXT NOT NULL DEFAULT 'none',"
                " PRIMARY KEY (node_did, local_uid, user_id))")
-    db.execute("CREATE TABLE sso_audit (id INTEGER PRIMARY KEY AUTOINCREMENT, ts REAL NOT NULL,"
-               " node_did TEXT NOT NULL, user_id TEXT NOT NULL DEFAULT '', username TEXT NOT NULL DEFAULT '',"
-               " outcome TEXT NOT NULL, refusal_code TEXT)")
     db.executemany("INSERT INTO sso_node_savers (node_did, local_uid, user_id, locked_level) VALUES (?, 1000, ?, ?)",
                    [("n", "untouched", "none"), ("n", "changed", "none"), ("n", "names", "names"),
                     ("n", "elsewhere", "none"), ("n", "all", "all")])
-    db.executemany("INSERT INTO sso_audit (ts, node_did, user_id, outcome) VALUES (1.0, ?, ?, ?)",
-                   [("n", "untouched", "issued"), ("n", "changed", "saver_settings"),
-                    ("other", "elsewhere", "saver_settings")])
     if trimmed:  # the oldest lines are gone, so a change may have been among them
         db.execute("DELETE FROM sso_audit WHERE id = 1")
     db.commit()
@@ -180,6 +181,8 @@ async def test_a_computer_from_before_gets_the_new_default_once_and_a_choice_sta
         await store.saver_seen(node_did="n", local_uid=1000, user_id="new")
         assert await levels(store, "new") == ["all"]
         assert await store.set_saver(node_did="n", local_uid=1000, user_id="untouched", locked_level="none")
+        row = await store.get_saver(node_did="n", local_uid=1000, user_id="untouched")
+        assert (row["locked_level"], row["locked_chosen"]) == ("none", 1)
     finally:
         await store.close()
     store = ClusterSsoStore(path)  # the next start leaves the choice alone, and so does the computer asking again
