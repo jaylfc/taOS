@@ -8,7 +8,7 @@
 
 > **Beta (2026-06-02).** This is beta software meant for testers running it on their own hardware, so expect rough edges. The install script, backend, API, memory system (taOSmd), and multi-framework group chat all work; the desktop GUI is wired up for everyday use but a few flows (some agent management, worker connections, model routing) are still being smoothed out. Star or watch the repo to follow progress and catch the next release.
 >
-> **A heads-up on the catalogs:** with 100+ apps, 16 frameworks, and a large model catalog, plenty of install manifests have not been exercised on real hardware yet, so some apps, frameworks, and models will fail to install. If one does, [open an issue](https://github.com/jaylfc/taOS/issues) with the name and the error you saw and I will fix the manifest as soon as I can. These reports are genuinely useful, most manifest fixes ship same-day.
+> **A heads-up on the catalogs:** with 109 catalog apps, 17 agent frameworks, and a large model catalog, plenty of install manifests have not been exercised on real hardware yet, so some apps, frameworks, and models will fail to install. See the [Catalog status](#catalog-status) table below and [docs/catalog-platform-status.md](docs/catalog-platform-status.md) for what has been verified so far. If one does fail, [open an issue](https://github.com/jaylfc/taOS/issues) with the name and the error you saw and I will fix the manifest as soon as I can. These reports are genuinely useful, most manifest fixes ship same-day.
 
 > **Coming next: a native taOS desktop.** We are building taOS into a full native desktop operating system (Debian 13 based, Qt apps, with phone support to follow), so it will no longer need a browser for the desktop. It is not ready to install yet. **You can keep using taOS today exactly as described below:** the current release runs on your own Linux machine or single-board computer and you use it through the browser, and it keeps getting security fixes. The engine underneath (agents, memory, files, chats, accounts) is the same one the native desktop runs on, and we are building an upgrade path for existing installs; it will be confirmed in the release notes before the native desktop ships. Follow progress in the [native desktop roadmap issue](https://github.com/jaylfc/taOS/issues/4610).
 
@@ -24,7 +24,7 @@
 
 Self-hosted AI agent platform that runs on whatever hardware you have. An old laptop, a Raspberry Pi, a gaming PC, an SBC gathering dust, or all of them at once. taOS turns your spare hardware into a distributed AI compute cluster.
 
-A full web desktop environment with 43 bundled apps, 109 catalog apps, 47 MCP plugins, 17 agent frameworks, a curated local model catalog of 120 manifests covering LLMs, vision, embeddings, audio, and image generation (including RK3588 NPU variants via c01zaut/happyme531 and Hailo-10H HEF variants via hailo-ollama), plus 167k+ searchable models from HuggingFace, agent deployment, training, image/video/audio generation, and full system monitoring, all from a single web dashboard. Supports Apple Silicon (MLX), NVIDIA, AMD, Rockchip NPU, Raspberry Pi, Android phones, and more.
+A full web desktop environment with 43 bundled apps, 109 catalog apps, 47 MCP plugins, 17 agent frameworks, a curated local model catalog of 119 manifests covering LLMs, vision, embeddings, audio, and image generation (including RK3588 NPU variants via c01zaut/happyme531 and Hailo-10H HEF variants via hailo-ollama), plus 167k+ searchable models from HuggingFace, agent deployment, training, image/video/audio generation, and full system monitoring, all from a single web dashboard. Supports Apple Silicon (MLX), NVIDIA, AMD, Rockchip NPU, Raspberry Pi, Android phones, and more.
 
 **Framework-agnostic by design.** taOS owns everything that matters: your agent's memory, files, communication channels, model access, and configuration. The agent framework is just a replaceable execution engine. Switch from SmolAgents to LangChain to OpenClaw and your agent keeps its entire history, all its Telegram/Discord/Slack connections, its trained LoRA adapters, its files, and its API keys. No migration, no data loss, no reconfiguration. This is possible because taOS manages the full agent lifecycle outside the framework.
 
@@ -252,7 +252,7 @@ lets the scheduler route work only to backends that are genuinely ready.
 See [docs/design/resource-scheduler.md](docs/design/resource-scheduler.md).
 
 ### Local Model Catalog + Live Model Browser
-A curated catalog of 120 vetted model manifests ships in-tree, every download URL is verified against its upstream host and every download is SHA256-verified against a checksum pinned in its manifest, covering LLMs (Qwen3, Qwen2.5, Llama 3.1/3.3, Gemma 2/3, Phi-4, Mistral, Mixtral, DeepSeek, Granite, Command-R), vision models (Qwen2.5-VL, MiniCPM-V 2.6, Moondream2, Florence-2, LLaVA), embeddings (nomic, bge, mxbai, snowflake-arctic), rerankers (bge-reranker-v2, qwen3-reranker), speech (Whisper tiny→large-v3-turbo, Kokoro TTS, Piper, Parakeet), image generation (SD 1.5 LCM, Dreamshaper 8 LCM, SDXL Turbo/Lightning, Flux schnell/dev, SD3.5, PixArt-Σ, Playground v2.5, Kolors, AuraFlow), and image tools (RMBG-1.4, BiRefNet, Real-ESRGAN, 4x-UltraSharp, GFPGAN, CodeFormer, ControlNet canny/depth/pose). **RK3588 NPU variants** are included via c01zaut (Qwen2.5 1.5B→14B RKLLM) and happyme531 (LCM Dreamshaper SD as multi-file RKNN). **Hailo-10H NPU variants** (Raspberry Pi 5 + AI HAT+2, served by hailo-ollama) ship as `.hef` manifests: DeepSeek-R1-Distill-Qwen 1.5B, Llama 3.2 1B, Llama 3.2 3B, Qwen2 1.5B, Qwen2.5 1.5B, Qwen2.5 Coder 1.5B, and Qwen3 1.7B. Their `hef_h10h` content hashes are verified against the layer digest reported by `hailo-ollama pull` at install time, so a tampered or wrong artefact is rejected rather than silently accepted. The live Model Browser also searches 167k+ GGUF models from HuggingFace and the Ollama library. Hardware-filtered compatibility indicators show what runs on your device (green/yellow/red).
+A curated catalog of 119 vetted model manifests ships in-tree, every download URL is verified against its upstream host and every download is SHA256-verified against a checksum pinned in its manifest, covering LLMs (Qwen3, Qwen2.5, Llama 3.1/3.3, Gemma 2/3, Phi-4, Mistral, Mixtral, DeepSeek, Granite, Command-R), vision models (Qwen2.5-VL, MiniCPM-V 2.6, Moondream2, Florence-2, LLaVA), embeddings (nomic, bge, mxbai, snowflake-arctic), rerankers (bge-reranker-v2, qwen3-reranker), speech (Whisper tiny→large-v3-turbo, Kokoro TTS, Piper, Parakeet), image generation (SD 1.5 LCM, Dreamshaper 8 LCM, SDXL Turbo/Lightning, Flux schnell/dev, SD3.5, PixArt-Σ, Playground v2.5, Kolors, AuraFlow), and image tools (RMBG-1.4, BiRefNet, Real-ESRGAN, 4x-UltraSharp, GFPGAN, CodeFormer, ControlNet canny/depth/pose). **RK3588 NPU variants** are included via c01zaut (Qwen2.5 1.5B→14B RKLLM) and happyme531 (LCM Dreamshaper SD as multi-file RKNN). **Hailo-10H NPU variants** (Raspberry Pi 5 + AI HAT+2, served by hailo-ollama) ship as `.hef` manifests: DeepSeek-R1-Distill-Qwen 1.5B, Llama 3.2 1B, Llama 3.2 3B, Qwen2 1.5B, Qwen2.5 1.5B, Qwen2.5 Coder 1.5B, and Qwen3 1.7B. Their `hef_h10h` content hashes are verified against the layer digest reported by `hailo-ollama pull` at install time, so a tampered or wrong artefact is rejected rather than silently accepted. The live Model Browser also searches 167k+ GGUF models from HuggingFace and the Ollama library. Hardware-filtered compatibility indicators show what runs on your device (green/yellow/red).
 
 ### Agent Templates (1,467 Templates)
 Pick from 1,467 agent templates, 12 built-in plus 196 from awesome-openclaw-agents and 1,259 from the System Prompt Library, and deploy in one click. Browse by category (28 categories), filter by source, or search. Each template includes a system prompt, recommended framework, model, and resource limits. All templates vendored locally so nothing depends on external services.
@@ -422,7 +422,7 @@ Search across agents, apps, messages, and shared folders from a single endpoint.
 |----------|------|
 | **Agent Frameworks (17)** | SmolAgents, PocketFlow, OpenClaw, nanoclaw, PicoClaw, ZeroClaw, MicroClaw, IronClaw, NullClaw, Moltis, Hermes, Agent Zero, OpenAI Agents SDK, Langroid, ShibaClaw, DeerFlow, OpenCrabs (beta) |
 | **Streaming Apps (13)** | Blender, LibreOffice, Code Server, GIMP, Krita, FreeCAD, Obsidian, Excalidraw, JupyterLab, Grafana, n8n, Terminal, Neko Browser |
-| **LLM Models** | 120-manifest local catalog: Qwen3 0.6B-32B, Qwen2.5 0.5B-72B (+ RKLLM 1.5B-14B for RK3588), Llama 3.1/3.2/3.3, Gemma 2/3, Phi-3.5/4/4-mini, Mistral/Nemo/Mixtral, DeepSeek, Granite, Command-R, SmolLM2, TinyLlama, plus 167k+ searchable from HuggingFace |
+| **LLM Models** | 119-manifest local catalog: Qwen3 0.6B-32B, Qwen2.5 0.5B-72B (+ RKLLM 1.5B-14B for RK3588), Llama 3.1/3.2/3.3, Gemma 2/3, Phi-3.5/4/4-mini, Mistral/Nemo/Mixtral, DeepSeek, Granite, Command-R, SmolLM2, TinyLlama, plus 167k+ searchable from HuggingFace |
 | **Vision Models** | Qwen2-VL, Qwen2.5-VL, MiniCPM-V 2.6, Moondream2, Florence-2, LLaVA 1.6 / LLaVA-Phi-3 |
 | **Embeddings / Rerankers** | nomic-embed-text-v1.5, bge-large/small/m3, mxbai-embed-large, snowflake-arctic-embed, qwen3-embedding/reranker, bge-reranker-v2-m3 |
 | **Audio Models** | Whisper tiny→large-v3-turbo, Kokoro TTS, Piper voices, Parakeet TDT |
@@ -434,6 +434,19 @@ Search across agents, apps, messages, and shared folders from a single endpoint.
 | **AI Tools** | Perplexica (AI search), Open WebUI, Dify, SearXNG |
 | **Infrastructure** | Gitea, Code Server, n8n, Docker Mailserver, Tailscale, Dynamic DNS |
 | **Home & Monitoring** | Home Assistant, Uptime Kuma, File Browser, Excalidraw, Memos, Linkwarden |
+
+### Catalog status
+
+The 109 catalog apps comprise 16 agent framework manifests, 80 service manifests, and 13 streaming app manifests (plus `opencrabs` in the adapter registry without a catalog manifest, giving 17 listed agent frameworks). Hardware verification status is tracked in [docs/catalog-platform-status.md](docs/catalog-platform-status.md), and adapter verification tiers are declared in `tinyagentos/adapters/__init__.py`. Most manifests have not yet been smoke-tested on real hardware.
+
+| Category | Total | Verified in repo docs | Details |
+| --- | --- | --- | --- |
+| **Agent frameworks** | 17 (16 manifests in `app-catalog/agents/` + `opencrabs`) | 1 ✅ in status doc (`openclaw`); 1 `tested` (`hermes`), 2 `beta` (`openclaw`, `opencrabs`), and 16 `experimental` in `tinyagentos/adapters/__init__.py` (19 entries including `generic` and `omp`); 6 verified on the shared SSE group-chat bridge | [docs/catalog-platform-status.md](docs/catalog-platform-status.md#agent-frameworks) (lists 5 of 16 catalog frameworks), `tinyagentos/adapters/__init__.py` |
+| **Services** | 80 manifests (`app-catalog/services/`) | Most pending; check per-entry rows | [docs/catalog-platform-status.md](docs/catalog-platform-status.md) |
+| **Streaming apps** | 13 manifests (`app-catalog/streaming/`) | Not yet tracked individually | `app-catalog/streaming/` |
+| **MCP plugins** | 47 manifests (`app-catalog/plugins/`) | Not yet tracked individually | `app-catalog/plugins/` |
+| **Local models** | 119 manifests (`app-catalog/models/`) | 4 catalog manifests ✅ (`qwen3-1.7b-rkllm` and `gemma-4-e2b-gguf` on Pi-NPU-16GB; `qwen3-embedding-0.6b` and `qwen3-reranker-0.6b` on Pi-NPU-16GB and Pi-NPU-32GB via `scripts/install-rknpu.sh`) plus pre-loaded `qmd-query-expansion` | [docs/catalog-platform-status.md](docs/catalog-platform-status.md) |
+| **LLM backends** | Tracked in status doc | 2 ✅ on Pi-NPU-16GB (`rkllama`, `rk-llama.cpp`) | [docs/catalog-platform-status.md](docs/catalog-platform-status.md#llm-backends) |
 
 ## Supported Hardware
 
@@ -783,7 +796,7 @@ CI runs automatically on every push (Python 3.12 and 3.13 on every PR; Python 3.
 - [x] 47 MCP server plugins in app catalog
 - [x] Desktop notifications (toast stack + notification centre)
 - [x] Widget system (Clock, Agent Status, Notes, System Stats, Weather)
-- [x] Curated local model catalog, 120 manifests, all download URLs verified against their upstream host
+- [x] Curated local model catalog, 119 manifests, all download URLs verified against their upstream host
 - [x] Activity monitor app, rktop-inspired per-core CPU/NPU/thermal/GPU/process stats
 - [x] Loaded Models panel in Model Browser, shows running models, purpose, and VRAM/RAM usage
 - [x] iOS PWA pill bar, safe-area-aware bottom nav with back / home / card-switcher / notifications
