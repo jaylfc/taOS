@@ -110,7 +110,9 @@ private Q_SLOTS:
             QVERIFY2(all.black <= 0.99, "nothing is drawn");
             for (int i = 0; i < 3; ++i) frame.dust[4 * i + 3] = 0;   // the web alone
             const QRect lit = look(screen.render(frame)).lit;
-            const double used = size.width() >= size.height() ? double(lit.width()) / size.width()
+            // On a wide screen the web keeps to the middle, never narrower than 16:9.
+            const double middle = qMin(double(size.width()), size.height() * 16. / 9);
+            const double used = size.width() >= size.height() ? double(lit.width()) / middle
                                                               : double(lit.height()) / size.height();
             QVERIFY2(used >= 0.8, qPrintable(QString("long side used %1").arg(used)));
         }

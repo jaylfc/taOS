@@ -52,9 +52,14 @@ The picture of the taOS desktop screensaver (`lib/`, the engine) and the program
 - Clock, date, counts and ring: on an OLED screen (the default) only for 3 seconds after movement, a touch or a key,
   and never on the locked picture; with that off, always. In the open picture on an OLED screen the first key, click
   or tap only brings them; one while they are there ends the show.
-- Agents and services are scattered over the screen (`scenes/neurons/scatter.mjs`), not on an oval and a row: each
-  keeps its place while others come and go, the same names start in the same places, they are kept apart and clear of
-  the clock's and the cards' corners, and they all roam together along a slow path, so none rests (`tst_picture`
+- On a wide screen the cards have the left side, the clock the right one, and the web, the agents, the services and
+  the ring keep to the middle, never narrower than 16:9 (`stage()` in `scenes/neurons/scatter.mjs`). On a usual screen
+  and on an upright one the middle is the whole width.
+- Agents, services and models are spaced evenly over that middle (`scenes/neurons/scatter.mjs`), not on an oval and a
+  row: the services and models evenly among themselves, the agents evenly between them. Each keeps its place while
+  others come and go: a newcomer takes a free place, or the one with the most room, and the next start spaces all
+  evenly again. The same names start in the same places, clear of the clock's and the cards' corners, and they all
+  roam together along a slow path, so none rests (`tst_picture`
   one hour, five seeds: at most 35 of 36 allowed frames, with names and a busy card feed; more than some 16 may need
   a wider path).
 
@@ -97,7 +102,8 @@ Tested in a nested KWin 6.3.6 on software OpenGL (`tests/saver_host/`): above th
 screen, key, click and close button, no input to `--locked`, the password still unlocks, `kill -9` leaves the lock
 screen, a monitor plugged in and taken away, SIGTERM, the parent's death, exit codes. The part `live` runs the program
 against a fake sign-in socket and a fake hub: sign-in, sign-out and lock while it plays, a silent hub, no key in
-arguments, environment, output or runtime files. Not tested there: a real
+arguments, environment, output or runtime files. It looks at the screen too: the agents' colours are there when signed
+in and gone after the sign-out. `livelocked` is the same for the picture that starts above the lock screen. Not tested there: a real
 graphics chip or monitor, touch (only `tst_input`), suspend, the installed `/opt/taos` layout. A pointer move while
 locked puts the lock screen above the picture (KWin raises it); ending the picture then is `taos-power`'s part.
 

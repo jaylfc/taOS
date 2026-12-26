@@ -9,10 +9,11 @@ import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlsplit
 
-from saver_desktop import Desktop, until
+from saver_desktop import Desktop, black_corner, coloured, until
 
 KEY = "tsaver_made-up-key-for-this-test"
 TOKEN = "made-up-session-token"
+AGENT = 40                                                   # fewer coloured pixels than one agent has
 NAMES = ("Ada", "Birch", "Cedar", "Dune", "Ember", "Fjord")
 
 
@@ -20,7 +21,7 @@ class Hub:
     """Both sides of the way in. `asked`: one entry for every feed request, `keys`: how often a key was asked for."""
 
     def __init__(self, folder):
-        self.asked, self.keys, self.level, self.silent, me = [], 0, "all", False, self
+        self.asked, self.keys, self.level, self.silent, self.nobody, me = [], 0, "all", False, False, self
         self.began = time.time()
 
         class Feed(BaseHTTPRequestHandler):
@@ -62,10 +63,10 @@ class Hub:
     def answer(self):
         now, named = time.time(), self.level != "none"
         nodes = [{"id": "agent:%s" % n, "kind": "agent", "name": n if named else "", "colour": "#7dd3fc",
-                  "mood": "working", "activity_shown": True, "facts": [], "last": now} for n in NAMES]
+                  "mood": "working", "activity_shown": True, "facts": [], "last": now} for n in NAMES if not self.nobody]
         return {"boot": "b1", "seq": 1, "time": now, "level": self.level, "nodes": nodes, "pulses": [],
                 "cards": [{"seq": int(self.began * 1000), "at": self.began, "node": "agent:Ada", "kind": "asks", "text": "May I go on?"}]
-                if named else []}
+                if named and not self.nobody else []}
 
     def close(self):
         self.silent = False
@@ -93,6 +94,8 @@ def live_picture(saver, probe, shots):
         p.drawing()
         time.sleep(3)
         assert not hub.asked and not hub.keys, "it asked although nobody is signed in"
+        alone = coloured(d.grab())
+        assert alone < AGENT, "colour in the picture although nobody is signed in: %d pixels" % alone
         session = sign_in(d, hub)
         until(lambda: hub.asked, "the first request for the feed", 45)
         first = hub.asked[0]
@@ -102,6 +105,8 @@ def live_picture(saver, probe, shots):
 
         until(lambda: len(hub.asked) >= 4, "a request every 2 seconds", 12)
         time.sleep(6)                                        # what happened is played 5 seconds later
+        there = coloured(d.grab())
+        assert there >= AGENT * len(NAMES), "the agents are not drawn: %d coloured pixels" % there
         if shots:
             d.photo(os.path.join(shots, "live-all.png"))
         for name in ("cmdline", "environ"):
@@ -129,7 +134,10 @@ def live_picture(saver, probe, shots):
         time.sleep(5)
         assert len(hub.asked) == before, "it went on asking after the sign-out"
         assert p.p.poll() is None, "the sign-out ended the picture"
-        print("ok    signed out while it plays: nothing more is asked, the picture goes on")
+        after = coloured(d.grab())
+        assert after < AGENT, "agents still drawn after the sign-out: %d coloured pixels" % after
+        print("ok    signed out while it plays: nothing more is asked, the agents are gone, the picture goes on")
+        print("      coloured pixels: %d nobody, %d signed in, %d signed out" % (alone, there, after))
 
         sign_in(d, hub)
         until(lambda: len(hub.asked) > before, "requests again after a new sign-in", 45)
@@ -146,6 +154,43 @@ def live_picture(saver, probe, shots):
         locks = {a.get("lock") for a in hub.asked if a["locked"] == "1"}
         assert len(locks) == 1 and re.fullmatch("[0-9a-f]{32}", locks.pop()), locks
         print("ok    the lock while it plays: from then on only asked for as locked, with one lock value")
+    except BaseException:
+        for s in d.savers:
+            print("---- saver%d" % s.number, s.p.poll(), s.errors[-1500:])
+        print("---- asked", hub.keys, hub.asked[-4:])
+        raise
+    finally:
+        d.close()
+        hub.close()
+
+
+def live_locked(saver, probe, shots):
+    """The picture that taos-power starts above the lock screen: `--locked` from its first moment."""
+    d = Desktop(saver, probe)
+    hub = Hub(d.dir)
+    env = {"TAOS_DESKTOP_SSO_SOCKET": hub.path}
+    try:
+        sign_in(d, hub)
+        d.lock()
+        until(lambda: d.grab().lock_screen, "the taOS lock screen", 20)
+        p = d.start_saver("--locked", env=env)
+        p.drawing()
+        until(lambda: len(hub.asked) >= 3, "requests for the feed", 45)
+        assert all(a["locked"] == "1" for a in hub.asked), "asked as an open picture: %s" % hub.asked
+        locks = {a.get("lock") for a in hub.asked}
+        assert len(locks) == 1 and re.fullmatch("[0-9a-f]{32}", locks.pop()), locks
+        until(lambda: black_corner(d.grab()), "the picture above the lock screen", 10)
+        time.sleep(6)
+        there = coloured(d.grab())
+        if shots:
+            d.photo(os.path.join(shots, "live-locked.png"))
+        assert d.locked() and there >= AGENT * len(NAMES), "the agents are not drawn: %d coloured pixels" % there
+        print("ok    --locked: only asked for as locked, with one lock value; the agents are drawn (%d pixels)" % there)
+
+        hub.nobody = True                                    # the person's setting: nothing while locked
+        until(lambda: coloured(d.grab()) < AGENT, "the agents going away", 30)
+        assert d.locked() and p.p.poll() is None
+        print("ok    --locked: an answer without agents takes them off the picture")
     except BaseException:
         for s in d.savers:
             print("---- saver%d" % s.number, s.p.poll(), s.errors[-1500:])

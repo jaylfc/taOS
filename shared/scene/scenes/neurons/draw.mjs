@@ -203,7 +203,9 @@ function frame(feed, time, options) {
     list = pieces(feed, at, {
       width: s.width, height: s.height, seed: s.seed,
       brightness: 1, speed: 1, names: false, cards: false,
-      scatter: function (ids, width, height, seed) { return scatterPlaces(ids, width, height, seed, o.width); }
+      scatter: function (ids, width, height, seed, agents) {
+        return scatterPlaces(ids, width, height, seed, agents, o.width);
+      }
     });
     way = roam(at, s, path(at, s));
     for (i = 0; i < list.length; i++) {

@@ -12,8 +12,8 @@ Qt loads `core/scene.mjs` as a module, as it is. A picture with 20 agents takes 
 
 `scenes/neurons/draw.mjs` gives one frame as flat draw lists: `frame(feed, time, { width, height, seed, glow, still })`. Without a feed it is the living web alone. Same language rules as the core.
 
-`options.scatter`, a function `(ids, width, height, seed) -> {id: {x, y}}`, makes the core place agents and hubs there
-instead of on its oval and row. It is off unless given; only `scenes/neurons` gives it (`scenes/neurons/scatter.mjs`).
+`options.scatter`, a function `(ids, width, height, seed, agents) -> {id: {x, y}}`, makes the core place agents and hubs
+there instead of on its oval and row; the first `agents` of the ids are the agents, the others the hubs. It is off unless given; only `scenes/neurons` gives it (`scenes/neurons/scatter.mjs`).
 
 ## Shaders
 

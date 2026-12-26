@@ -18,3 +18,9 @@
 - **Screensaver: the agents reach the picture.** The program starts the way in by itself and follows the lock state of
   the desktop: it counts as locked until KWin says otherwise, and on every change the names and texts go first and are
   asked for again. `taos-power set oled` now also reaches a running picture on its first change. (tsk-mkyz5b)
+- **Screensaver: cards left, web in the middle, clock right.** On a wide screen the news cards have the left side and
+  the clock with its counts the right one to themselves; the web, the agents, the services and the ring of the last hour
+  keep to the middle between them, never narrower than 16:9. Usual and upright screens look as before. (tsk-mkyz5b)
+- **Screensaver: everything evenly spaced.** Services and models are spaced evenly among themselves and the agents
+  evenly between them, on every screen shape, with room for a glow and a name. Nobody moves when an agent comes or
+  goes; a newcomer takes a free place or the one with the most room. (tsk-mkyz5b)

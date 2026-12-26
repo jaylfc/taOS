@@ -148,7 +148,9 @@ private Q_SLOTS:
                 for (int i = 0; i < line.size(); i += 11) QVERIFY(std::abs(line[i + 8] - line[i + 10]) < 0.2);
             }
             const bool wide = size.width() >= size.height();
-            const double used = wide ? (qMin(maxX, double(size.width())) - qMax(minX, 0.0)) / size.width()
+            // On a wide screen the web keeps to the middle, never narrower than 16:9.
+            const double middle = qMin(double(size.width()), size.height() * 16. / 9);
+            const double used = wide ? (qMin(maxX, double(size.width())) - qMax(minX, 0.0)) / middle
                                      : (qMin(maxY, double(size.height())) - qMax(minY, 0.0)) / size.height();
             QVERIFY2(used >= 0.8, qPrintable(QString("long side used %1").arg(used)));
         }

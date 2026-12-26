@@ -5,6 +5,8 @@ import { pieces } from "../../core/pieces.mjs";
 import { frame, carry } from "./draw.mjs";
 
 const SIZES = [[1920, 1080], [3440, 1440], [3840, 1200], [5120, 1440], [1200, 1920]];
+// A name below a ball needs more room sideways than up and down.
+const WIDER = 1.2;
 const HUBS = ["a2a", "memory", "tasks"].map((s) => ({ id: "service:" + s, kind: "service", service: s }))
   .concat([{ id: "model:big", kind: "model" }, { id: "model:small", kind: "model" }]);
 const agent = (i) => ({ id: "agent:worker-" + i, kind: "agent", activity_shown: true, mood: "working" });
@@ -172,16 +174,51 @@ describe("scattered places", () => {
     }
   });
 
+  it("spaces the services and models evenly, and the agents evenly between them", () => {
+    const nearest = (list, all, u) => list.map((a) =>
+      Math.min(...all.filter((b) => b !== a).map((b) => Math.hypot((a.x - b.x) / (WIDER * u), (a.y - b.y) / u))));
+    const even = (list) => Math.min(...list) / Math.max(...list);
+    for (const [width, height] of SIZES) {
+      const u = Math.min(width, height) / 720;
+      for (const hubs of [3, 4, 5, 7]) {
+        for (const agents of [6, 14, 24]) {
+          forgetScatter();
+          const services = Array.from({ length: hubs }, (_, i) => ({ id: "service:s" + i, kind: "service", service: "s" + i }));
+          const others = Array.from({ length: agents }, (_, i) => agent(i));
+          const at = scatterPlaces(others.concat(services).map((n) => n.id), width, height, 7, agents);
+          const h = services.map((n) => at[n.id]);
+          const a = others.map((n) => at[n.id]);
+          const where = `${width}x${height} ${hubs} services, ${agents} agents`;
+          expect(even(nearest(h, h, u)), where + ": services").toBeGreaterThan(0.5);
+          expect(even(nearest(h.concat(a), h.concat(a), u)), where + ": all").toBeGreaterThan(0.6);
+        }
+      }
+    }
+  });
+
+  it("tells the scatter which of the names are agents", () => {
+    let told;
+    places(AGENTS.concat(HUBS), 1920, 1080, 700, { scatter: (ids, w, h, seed, agents) => {
+      told = ids.slice(0, agents);
+      return scatterPlaces(ids, w, h, seed, agents);
+    } });
+    expect(told.slice().sort()).toEqual(AGENTS.map((n) => n.id).sort());
+  });
+
   it("does not line the services up", () => {
     for (const [width, height] of SIZES) {
-      const hubs = HUBS.map((h) => places(AGENTS.concat(HUBS), width, height)[h.id]);
-      // The thinnest the group is in any direction: nothing for a row.
-      let thinnest = Infinity;
-      for (let a = 0; a < Math.PI; a += 0.05) {
-        const across = hubs.map((h) => h.x * Math.cos(a) + h.y * Math.sin(a));
-        thinnest = Math.min(thinnest, Math.max(...across) - Math.min(...across));
+      for (const count of [3, 4, 5]) {
+        forgetScatter();
+        const some = HUBS.slice(0, count);
+        const hubs = some.map((h) => places(AGENTS.concat(some), width, height)[h.id]);
+        // The thinnest the group is in any direction: nothing for a row.
+        let thinnest = Infinity;
+        for (let a = 0; a < Math.PI; a += 0.05) {
+          const across = hubs.map((h) => h.x * Math.cos(a) + h.y * Math.sin(a));
+          thinnest = Math.min(thinnest, Math.max(...across) - Math.min(...across));
+        }
+        expect(thinnest, `${width}x${height} ${count} services`).toBeGreaterThan(0.12 * Math.min(width, height));
       }
-      expect(thinnest, `${width}x${height}`).toBeGreaterThan(0.12 * Math.min(width, height));
     }
   });
 

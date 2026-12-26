@@ -130,3 +130,8 @@ def button(frame):
 
 def black_corner(frame):
     return all(frame.pixel(x, y) == (0, 0, 0) for x in range(2, 6) for y in range(2, 6))
+
+
+def coloured(frame):
+    """How many pixels have a clear colour: agents do, the web, its dust and the clock are grey."""
+    return sum(max(p) > 80 and max(p) - min(p) > 50 for p in zip(*[iter(frame.data)] * 3))

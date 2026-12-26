@@ -1,21 +1,18 @@
 // Scattered places for agents and hubs, handed to the core as options.scatter.
-// Uneven spots inside the screen's oval, kept clear of the
-// clock (top right) and the cards (left), far enough apart for a glow and a name
-// below each. A name keeps its spot while others come and go: the spots already
-// given are remembered, until a newcomer takes one that is not in use. A fresh
-// start gives the same spots for the same names.
+// All are spaced evenly over the screen's oval, clear of the clock (top right) and
+// the cards (left): the services and models evenly among themselves, the agents
+// evenly between them.
+// A name keeps its spot while others come and go: a newcomer takes a spot that is
+// not in use, or the place with the most room. A fresh start gives the same spots
+// for the same names.
 
 import { hash } from "../../core/num.mjs";
 import { cardArea } from "./cards.mjs";
 
-// Room a place takes, in units of min(width, height) / 720.
-var ROOM_X = 130;
-var ROOM_Y = 90;
-var SPOTS = 36;
-var TRIES = 3000;
-// The first spots are dealt this much further apart than needed, so a few pieces
-// use the whole screen; the room shrinks step by step as more spots are wanted.
-var ROOMIEST = 2.6;
+var WIDER = 1.2;
+var GOLDEN = 2.399963229728653;
+var CANDIDATES = 900;
+var MOST_WORK = 8000000;
 
 var made = {};
 
@@ -74,43 +71,127 @@ function free(x, y, width, height, unit, screen) {
   return true;
 }
 
-function clear(spot, spots, unit, room) {
-  var i;
-  var dx;
-  var dy;
-  for (i = 0; i < spots.length; i++) {
-    dx = (spot.x - spots[i].x) / (ROOM_X * unit * room);
-    dy = (spot.y - spots[i].y) / (ROOM_Y * unit * room);
-    if (dx * dx + dy * dy < 1) return false;
-  }
-  return true;
+// How far apart two spots look: a name below a ball needs more room sideways than up and down.
+function apart(a, b) {
+  var dx = (a.x - b.x) / WIDER;
+  var dy = a.y - b.y;
+  return dx * dx + dy * dy;
 }
 
-// Adds spots until there are "count" of them. Full room first; when the screen
-// has no more, closer ones are added after them, so earlier spots never move.
-function grow(field, count) {
-  var o = field;
-  var tries;
-  var a;
+// Where a ball may be: evenly over the oval, without the parts of the clock and the cards.
+function candidates(field, count) {
+  var all = [];
+  var list = [];
+  var from = random("turn", field.seed) * Math.PI * 2;
+  var i;
   var r;
   var spot;
-  while (o.spots.length < count && o.room > 0.05) {
-    for (tries = 0; tries < TRIES && o.spots.length < count; tries++) {
-      o.drawn += 1;
-      a = random("spot-a:" + o.drawn, o.seed) * Math.PI * 2;
-      r = Math.sqrt(random("spot-r:" + o.drawn, o.seed));
-      spot = {
-        x: o.width * (0.5 + 0.47 * r * Math.cos(a)),
-        y: o.height * (0.5 + 0.39 * r * Math.sin(a)),
-        level: o.level
-      };
-      if (free(spot.x, spot.y, o.width, o.height, o.unit, o.screen) && clear(spot, o.spots, o.unit, o.room)) o.spots.push(spot);
-    }
-    if (o.spots.length < count) {
-      o.room = o.room > 1 ? Math.max(1, o.room * 0.86) : o.room * 0.8;
-      o.level += 1;
+  for (i = 0; i < count; i++) {
+    r = Math.sqrt((i + 0.5) / count);
+    spot = {
+      x: field.width * (0.5 + 0.47 * r * Math.cos(from + i * GOLDEN)),
+      y: field.height * (0.5 + 0.39 * r * Math.sin(from + i * GOLDEN))
+    };
+    all.push(spot);
+    if (free(spot.x, spot.y, field.width, field.height, field.unit, field.screen)) list.push(spot);
+  }
+  // A picture so small that the clock and the cards fill it.
+  return list.length * 4 < count ? all : list;
+}
+
+// The candidate with the most room around it.
+function roomiest(list, spots) {
+  var best = null;
+  var most = -1;
+  var i;
+  var k;
+  var near;
+  for (i = 0; i < list.length; i++) {
+    near = Infinity;
+    for (k = 0; k < spots.length && near > most; k++) near = Math.min(near, apart(list[i], spots[k]));
+    if (near > most) {
+      most = near;
+      best = list[i];
     }
   }
+  return best;
+}
+
+// How much two spots push each other away: very hard when close, hardly at all from afar.
+function push(a, b) {
+  var near = 1 / (apart(a, b) + 0.001);
+  near *= near;
+  near *= near;
+  return near * near;
+}
+
+// "count" spots, evenly over the screen: each starts where there is the most room, then moves to where the others
+// push it least, again and again until all rest.
+function spread(field, count) {
+  var list = field.list;
+  var spots = [];
+  var steps = count * count * list.length;
+  var moved = true;
+  var work;
+  var i;
+  var k;
+  var n;
+  var best;
+  var least;
+  var sum;
+  for (i = 0; i < count; i++) {
+    spots.push(i ? roomiest(list, spots) : list[Math.floor(random("first", field.seed) * list.length)]);
+  }
+  // With very many the start is even enough, and more would hold up the picture.
+  for (work = steps; moved && work <= MOST_WORK; work += steps) {
+    moved = false;
+    for (k = 0; k < count; k++) {
+      best = spots[k];
+      least = Infinity;
+      for (i = 0; i < list.length; i++) {
+        sum = 0;
+        for (n = 0; n < count && sum < least; n++) if (n !== k) sum += push(list[i], spots[n]);
+        if (sum < least) {
+          least = sum;
+          best = list[i];
+        }
+      }
+      if (best !== spots[k]) moved = true;
+      spots[k] = best;
+    }
+  }
+  return spots;
+}
+
+// The same spots, first the "count" that are spaced most evenly among themselves: those are for the services and
+// models, and the agents get the ones between them.
+function sorted(spots, count) {
+  var list = spots.slice();
+  var better = true;
+  var i;
+  var k;
+  var swap;
+  // What spot "at" would add in the place of the i-th.
+  function cost(at, i) {
+    var sum = 0;
+    var n;
+    for (n = 0; n < count; n++) if (n !== i) sum += push(list[at], list[n]);
+    return sum;
+  }
+  while (better) {
+    better = false;
+    for (i = 0; i < count; i++) {
+      for (k = count; k < list.length; k++) {
+        if (cost(k, i) < cost(i, i) * 0.999999) {
+          swap = list[i];
+          list[i] = list[k];
+          list[k] = swap;
+          better = true;
+        }
+      }
+    }
+  }
+  return list;
 }
 
 function fieldFor(width, height, seed, screen) {
@@ -118,63 +199,85 @@ function fieldFor(width, height, seed, screen) {
   if (!made[key]) {
     made[key] = {
       width: width, height: height, screen: screen, seed: seed, unit: Math.max(0.35, Math.min(width, height) / 720),
-      spots: [], room: ROOMIEST, level: 0, drawn: 0, held: {}, holder: []
+      list: [], spots: [], hubs: 0, held: {}, holder: []
     };
   }
   return made[key];
 }
 
-// The spot this name likes best of those nobody holds: roomy spots first, among
-// them by a hash of the name and the spot.
-function choose(field, id, taken) {
-  var best = -1;
-  var bestRank = Infinity;
-  var i;
-  var rank;
-  for (i = 0; i < field.spots.length; i++) {
-    if (taken[i]) continue;
-    rank = field.spots[i].level + random(id + "@" + i, field.seed);
-    if (rank < bestRank) {
-      best = i;
-      bestRank = rank;
-    }
-  }
-  return best;
+function give(field, id, at) {
+  // Who had this spot before has lost it, and takes a new one on coming back.
+  if (field.holder[at] !== undefined) delete field.held["$" + field.holder[at]];
+  field.holder[at] = id;
+  field.held["$" + id] = at;
 }
 
-// { id: {x, y} } for the given ids, on a stage of this width in the middle of a screen "screen" wide.
-function scatterPlaces(ids, width, height, seed, screen) {
+// Everybody at once.
+function deal(field, hubs, agents) {
+  var i;
+  field.spots = sorted(spread(field, hubs.length + agents.length), hubs.length);
+  field.hubs = hubs.length;
+  field.held = {};
+  field.holder = [];
+  for (i = 0; i < hubs.length; i++) give(field, hubs[i], i);
+  for (i = 0; i < agents.length; i++) give(field, agents[i], hubs.length + i);
+}
+
+// A spot for one who comes later: one that is not in use, of its own kind if there is one, else a new one where
+// there is the most room.
+function late(field, taken, hub) {
+  var other = -1;
+  var i;
+  for (i = 0; i < field.spots.length; i++) {
+    if (taken[i]) continue;
+    if (i < field.hubs === hub) return i;
+    if (other < 0) other = i;
+  }
+  if (other >= 0) return other;
+  field.spots.push(roomiest(field.list, field.spots));
+  return field.spots.length - 1;
+}
+
+// { id: {x, y} } for the given ids, on a stage of this width in the middle of a screen "screen" wide. The first
+// "agents" of the ids are agents, the others services and models; without that number all are agents.
+function scatterPlaces(ids, width, height, seed, agents, screen) {
   var field = fieldFor(width, height, seed, screen || width);
-  var order = ids.slice().sort(function (a, b) {
-    return random("first:" + a, seed) - random("first:" + b, seed) || (a < b ? -1 : 1);
-  });
+  var count = agents === undefined ? ids.length : agents;
   var taken = {};
   var out = {};
   var waiting = [];
   var i;
-  var id;
   var at;
-  grow(field, Math.max(SPOTS, ids.length));
-  for (i = 0; i < order.length; i++) {
-    at = field.held["$" + order[i]];
-    if (at !== undefined && !taken[at]) {
-      taken[at] = 1;
-      out[order[i]] = field.spots[at];
+  function sooner(a, b) {
+    return random("first:" + a.id, seed) - random("first:" + b.id, seed) || (a.id < b.id ? -1 : 1);
+  }
+  function id(one) { return one.id; }
+  for (i = 0; i < ids.length; i++) {
+    at = field.held["$" + ids[i]];
+    if (at === undefined) {
+      waiting.push({ id: ids[i], hub: i >= count });
     } else {
-      waiting.push(order[i]);
+      taken[at] = 1;
+      out[ids[i]] = field.spots[at];
     }
   }
-  for (i = 0; i < waiting.length; i++) {
-    id = waiting[i];
-    at = choose(field, id, taken);
-    if (at < 0) at = 0;
-    taken[at] = 1;
-    // Who had this spot before has lost it, and takes a new one on coming back.
-    if (field.holder[at] !== undefined) delete field.held["$" + field.holder[at]];
-    field.holder[at] = id;
-    field.held["$" + id] = at;
-    out[id] = field.spots[at];
+  if (!waiting.length) return out;
+  waiting.sort(sooner);
+  if (field.list.length < ids.length * 4) field.list = candidates(field, Math.max(CANDIDATES, ids.length * 8));
+  if (waiting.length === ids.length) {
+    // Nobody here has a place yet.
+    deal(field, waiting.filter(function (one) { return one.hub; }).map(id),
+      waiting.filter(function (one) { return !one.hub; }).map(id));
+  } else {
+    // Services and models first here too.
+    waiting.sort(function (a, b) { return b.hub - a.hub || sooner(a, b); });
+    for (i = 0; i < waiting.length; i++) {
+      at = late(field, taken, waiting[i].hub);
+      taken[at] = 1;
+      give(field, waiting[i].id, at);
+    }
   }
+  for (i = 0; i < waiting.length; i++) out[waiting[i].id] = field.spots[field.held["$" + waiting[i].id]];
   return out;
 }
 
