@@ -1,9 +1,9 @@
 [Desktop Entry]
 # The screensaver program of taOS. KWin shows its window above the lock screen only because this file names the
-# program and the interface; KWin matches the running program's real path. Without this file the locked picture is
+# program and the interface; KWin follows the links in Exec and matches the running program's real path. Without this file the locked picture is
 # refused (the program ends with code 3) and the lock screen stays as it is.
 Type=Application
 Name=taOS screensaver
-Exec=/opt/taos/kwin/bin/taos-saver-host
+Exec=/opt/taos/shell/bin/taos-saver-host
 NoDisplay=true
 X-KDE-Wayland-Interfaces=kde_lockscreen_overlay_v1
