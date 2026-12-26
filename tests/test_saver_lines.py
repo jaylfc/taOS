@@ -137,6 +137,15 @@ async def test_the_question_shown_is_the_agents_oldest_by_any_of_its_names(rig, 
     assert [c["text"] for c in body["cards"] if c["kind"] == "asks"] == ["first question"]
 
 
+@pytest.mark.asyncio
+async def test_many_newer_questions_of_another_agent_do_not_hide_an_older_one(rig):
+    await rig.ask_owner("ann", "ann asks")
+    for n in range(25):
+        await rig.ask_owner("ben", f"ben asks {n}")
+    body = (await rig.get(rig.token)).json()
+    assert sorted(c["text"] for c in body["cards"] if c["kind"] == "asks") == ["ann asks", "ben asks 0"]
+
+
 async def _rename(rig, name, new):
     """The registry's name of an agent changes, its registration time does not."""
     await rig.state.agent_registry.update(rig.ids[name], handle=new, display_name=new)

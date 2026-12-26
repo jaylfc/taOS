@@ -115,7 +115,8 @@ async def test_a_key_is_asked_for_over_a_link_nobody_can_read(tmp_path, hub):
 @pytest.mark.asyncio
 @pytest.mark.parametrize("hub", ["http://pi.example:6969", "http://192.168.1.9:6969", "http://pi:6969", "http://pi.local",
                                  "http://100.64.0.9.evil.example", "http://ts.net.evil.example", "http://[fd00::9]:6969",
-                                 "ftp://pi.example", "http://", "http://[bad"])
+                                 "ftp://pi.example", "http://", "http://[bad", "http://127.0.0.1:bad",
+                                 "https://pi.example:99999"])
 async def test_no_key_is_asked_for_in_the_clear(tmp_path, hub):
     svc, seen = _service(tmp_path, (200, GOOD), hub=hub)
     assert await svc._reply_for(1000, {"op": "saver"}) == {"error": "insecure_link"}

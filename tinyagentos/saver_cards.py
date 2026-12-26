@@ -19,6 +19,7 @@ from tinyagentos.text_repair import clean_text
 
 _CAP_TITLE = 96
 _LINE_ROWS = 20
+_PENDING = 500  # the most the decision store gives, newest first
 #: "running" and "idle" both mean only that it is there (device_agents._status),
 #: so "working" is never claimed; whatever is unknown counts as offline.
 _MOODS = {"running": "idle", "idle": "idle", "paused": "paused", "frozen": "paused"}  # frozen: incus, paused
@@ -47,7 +48,7 @@ async def devices_rows(request, owner_id: str, names: list[str]) -> dict[str, di
 async def questions(state, who: People, owner_id: str, names: list[str]) -> dict[str, dict]:
     """The open question of each shown agent that is this person's own."""
     found: dict[str, dict] = {}
-    pending = await state.decision_store.list(status="pending", user_id=owner_id, limit=20)
+    pending = await state.decision_store.list(status="pending", user_id=owner_id, limit=_PENDING)
     for dec in reversed(pending):  # the oldest of an agent, by whichever of its names it asked
         if dec.get("user_id") != owner_id:
             continue
@@ -122,12 +123,14 @@ def _had_it_since(other: dict, archived_at, since: float) -> bool:
 async def _made_at(state, row: dict) -> float | None:
     """From when on a row under this agent's name is its own, None when nobody can say.
 
-    Only for a deployed agent: its name is fixed, so that is its registration.
+    Only for a deployed agent: it gets its name at its registration, and only a
+    restore can change it.
     An agent from outside can take over a name later, and nothing says when.
     While this one was archived, another agent can have had the name. The
     registry keeps the wanted name, without the number a second "ann" gets, so
     both count. Limit: an agent that runs under another name now is not counted,
-    though a restore can have given it that name.
+    though a restore can have given it that name; nor is one registered earlier
+    that a restore gave the name later and that was then deleted for good.
     """
     if row.get("outside") or not row.get("ids"):
         return None

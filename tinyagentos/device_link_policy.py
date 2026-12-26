@@ -49,10 +49,14 @@ def _tailnet_host(host: str) -> bool:
 
 
 def link_is_private(url: str) -> bool:
-    """Whether nobody on the way can read what goes to *url*: https, or plain
-    http inside the encrypted tailnet or on this machine."""
+    """Whether *url* is https, or plain http to a tailnet address or this machine.
+
+    A tailnet address is known by its range or name only, as for a peer address
+    below: that this machine is in that tailnet is not checked.
+    """
     try:
         parsed = urlparse(url)
+        _ = parsed.port  # a malformed port raises only when it is read
         host = (parsed.hostname or "").lower().rstrip(".")
     except ValueError:
         return False
