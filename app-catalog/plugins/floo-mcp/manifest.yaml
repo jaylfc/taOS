@@ -1,0 +1,35 @@
+id: floo-mcp
+name: Floo MCP
+type: plugin
+version: 0.1.0
+description: "Floo - build and run production web apps with your agent: hosting, Postgres, auth, scheduled jobs and storage, managed through MCP"
+homepage: https://getfloo.com/docs/guides/mcp
+license: Proprietary
+
+requires:
+  ram_mb: 64
+
+install:
+  method: remote
+  url: "https://api.getfloo.com/mcp"
+  transport: streamable-http
+  note: |
+    Remote MCP server - nothing is installed locally. Connect over
+    Streamable HTTP with OAuth, or send the user's Floo API key as
+    "Authorization: Bearer $FLOO_KEY" (env var FLOO_KEY).
+
+config_schema:
+  - name: floo_key
+    type: password
+    label: Floo API Key (FLOO_KEY)
+    required: true
+    description: Floo API key sent as a Bearer token to https://api.getfloo.com/mcp
+
+hardware_tiers:
+  arm-npu-16gb: full
+  arm-npu-32gb: full
+  x86-cuda-8gb: full
+  x86-cuda-12gb: full
+  x86-vulkan-8gb: full
+  cpu-only: full
+  apple-silicon: full
