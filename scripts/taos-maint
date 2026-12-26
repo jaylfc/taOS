@@ -51,6 +51,8 @@ CHECK_TIMEOUT = 120
 APPLY_TIMEOUT = 1200
 TAIL = 4000
 STEP_ID_RE = re.compile(r"^[a-z0-9][a-z0-9.-]{0,63}$")
+# In the signed step itself: look at the machine on every run, not once per version.
+RECHECK_RE = re.compile(rb"^# TAOS-MAINT-STEP-RECHECK: always$", re.M)
 SHA_RE = re.compile(r"^[0-9a-f]{64}$")
 FPR_RE = re.compile(r"^[0-9A-F]{40,64}$")
 CONF_KEYS = {"TREE", "DATA_DIR", "SERVICE_USER", "QMD_PORT"}
@@ -317,6 +319,10 @@ def run_script(paths: Paths, conf: dict, script: Path, verb: str, timeout: int) 
         return 124, f"timed out after {timeout}s: " + _tail(exc.stdout or b"")
 
 
+def wants_recheck(body: bytes) -> bool:
+    return RECHECK_RE.search(body) is not None
+
+
 def execute_step(paths: Paths, conf: dict, step: dict, body: bytes, rec: dict | None) -> dict:
     """check -> apply -> verify, rollback on failure. Returns the new state record."""
     sid = step["id"]
@@ -420,7 +426,8 @@ def run_pending(paths: Paths, conf: dict, only: str | None = None) -> int:
                 results.append({"id": sid, "result": "refused", "detail": "older than the recorded version (downgrade)"})
                 code = max(code, 2)
                 continue
-            if rec and rec.get("status") == "applied" and rec.get("version", 0) >= step["version"]:
+            applied = bool(rec) and rec.get("status") == "applied" and rec.get("version", 0) >= step["version"]
+            if applied and not wants_recheck(body):
                 results.append({"id": sid, "result": "already-applied"})
                 continue
             if (rec and rec.get("status") == "failed" and rec.get("version") == step["version"]
@@ -429,6 +436,9 @@ def run_pending(paths: Paths, conf: dict, only: str | None = None) -> int:
                 code = max(code, 1)
                 continue
             new = execute_step(paths, conf, step, body, rec)
+            if applied and new.get("note") == "already satisfied":  # rechecked, nothing changed
+                results.append({"id": sid, "result": "already-applied"})
+                continue
             state["steps"][sid] = new
             if new["status"] == "applied":
                 results.append({"id": sid, "result": "applied", "version": step["version"]})

@@ -1,13 +1,19 @@
 {
  "format": 1,
  "min_runner": 1,
- "seq": 2,
+ "seq": 5,
  "steps": [
   {
    "file": "maint/steps/qmd-upgrade-2.8.3.sh",
    "id": "qmd-upgrade-2.8.3",
    "sha256": "a1e95c15b8bbb0293020b12a61c3d2dda853351bba420fd407aabb9fb8e1eda5",
    "version": 2
+  },
+  {
+   "file": "maint/steps/stop-artifacts-refresh.sh",
+   "id": "stop-artifacts-refresh",
+   "sha256": "4b45e55d2d8c7b5e75e852cb32137fdfe7a1545268f21e1a1b005e1350903256",
+   "version": 1
   }
  ]
 }
