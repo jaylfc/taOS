@@ -38,6 +38,11 @@ from tinyagentos.projects.invite_store import (
 )
 from tinyagentos.rate_limit import rate_limited_response
 from tinyagentos.routes.a2a_bus import _is_url_safe_for_credential
+from tinyagentos.routes.invite_token_guidance import (
+    _grok_storage_lines,
+    _token_apis,
+    _token_lifetime_lines,
+)
 from tinyagentos.routes.agent_auth_requests import _PROJECT_SCOPES, VALID_SCOPES
 
 logger = logging.getLogger(__name__)
@@ -417,6 +422,7 @@ async def build_os_connection_bundle(
         apis["a2a_bus_send"] = "/api/a2a/bus/send"
         apis["a2a_bus_messages"] = "/api/a2a/bus/messages"
         apis["a2a_bus_channels"] = "/api/a2a/bus/channels"
+    _token_apis(apis)
 
     delivery = {
         "stream_path": "/api/a2a/bus/stream?channel={channel}&since={cursor}",
@@ -536,6 +542,7 @@ async def build_connection_bundle(
         apis["a2a_bus_send"] = "/api/a2a/bus/send"
         apis["a2a_bus_messages"] = "/api/a2a/bus/messages"
         apis["a2a_bus_channels"] = "/api/a2a/bus/channels"
+    _token_apis(apis)
 
     delivery = {
         "stream_path": "/api/a2a/bus/stream?channel={channel}&since={cursor}",
@@ -697,23 +704,9 @@ def _build_guide_markdown(
     else:
         lines.append("- A2A bus: NOT granted.")
     lines.append("")
+    lines.extend(_token_lifetime_lines())
     if harness == "grok":
-        lines.append("## TOKEN STORAGE AND POLLING (Grok-specific)")
-        lines.append("")
-        lines.append(
-            "Store the taOS agent token ONLY via the Grok secure form. "
-            "Never write the token to a file or include it in a chat message."
-        )
-        lines.append(
-            f"Set a Grok routine to poll the taOS status endpoint every {check_interval_secs} seconds. "
-            "Polling is for onboarding only (to retrieve your token). "
-            "Ongoing messages and @mentions arrive on the A2A bus, and ready tasks are found by the timed check of `tasks/ready`."
-        )
-        lines.append(
-            "This token is readable by every bot on this Grok account. "
-            "Treat it as a shared secret."
-        )
-        lines.append("")
+        lines.extend(_grok_storage_lines(check_interval_secs))
     lines.append("## WRITE THIS INTO YOUR OWN PERSISTENT MEMORY NOW")
     lines.append("")
     if harness == "grok":
@@ -789,23 +782,9 @@ def _build_os_guide_markdown(
     else:
         lines.append("- A2A bus: NOT granted.")
     lines.append("")
+    lines.extend(_token_lifetime_lines())
     if harness == "grok":
-        lines.append("## TOKEN STORAGE AND POLLING (Grok-specific)")
-        lines.append("")
-        lines.append(
-            "Store the taOS agent token ONLY via the Grok secure form. "
-            "Never write the token to a file or include it in a chat message."
-        )
-        lines.append(
-            f"Set a Grok routine to poll the taOS status endpoint every {check_interval_secs} seconds. "
-            "Polling is for onboarding only (to retrieve your token). "
-            "Ongoing messages and @mentions arrive on the A2A bus, and ready tasks are found by the timed check of `tasks/ready`."
-        )
-        lines.append(
-            "This token is readable by every bot on this Grok account. "
-            "Treat it as a shared secret."
-        )
-        lines.append("")
+        lines.extend(_grok_storage_lines(check_interval_secs))
     lines.append("## WRITE THIS INTO YOUR OWN PERSISTENT MEMORY NOW")
     lines.append("")
     if harness == "grok":
