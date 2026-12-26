@@ -12,9 +12,29 @@ Deliberately not wrapped:
 """
 from __future__ import annotations
 
+import functools
+import sys
 from urllib.parse import quote
 
 from tinyagentos.cli.taosctl.client import ApiError
+
+ADMIN_PERSON_MESSAGE = (
+    "Removing a worker needs a signed-in admin in the taOS desktop (Cluster app). "
+    "The command line cannot do it."
+)
+
+
+def _admin_person_only(fn):
+    @functools.wraps(fn)
+    def wrapper(args, client):
+        try:
+            return fn(args, client)
+        except ApiError as exc:
+            if exc.status == 403:
+                print(ADMIN_PERSON_MESSAGE, file=sys.stderr)
+                raise SystemExit(1)
+            raise
+    return wrapper
 
 # Note: options named like the global --url/--token flags use a distinct dest so
 # they do not overwrite the server URL / API token the client is built from.
@@ -34,18 +54,18 @@ def register(subparsers) -> None:
     verbs.add_parser("workers", help="List cluster workers").set_defaults(func=_workers)
 
     for verb, fn, helptext in (
-        ("remove", _remove, "Unregister a worker (admin)"),
-        ("revoke", _revoke, "Revoke a worker's signing key (admin)"),
-        ("block", _block, "Revoke and block a worker (admin)"),
-        ("unblock", _unblock, "Unblock a worker (admin)"),
-        ("cancel-drain", _cancel_drain, "Cancel a worker drain (admin)"),
+        ("remove", _remove, "Unregister a worker. " + ADMIN_PERSON_MESSAGE),
+        ("revoke", _revoke, "Revoke a worker's signing key. " + ADMIN_PERSON_MESSAGE),
+        ("block", _block, "Revoke and block a worker. " + ADMIN_PERSON_MESSAGE),
+        ("unblock", _unblock, "Unblock a worker. " + ADMIN_PERSON_MESSAGE),
+        ("cancel-drain", _cancel_drain, "Cancel a worker drain. " + ADMIN_PERSON_MESSAGE),
         ("update-worker", _update_worker, "Update one worker (admin)"),
     ):
         vp = verbs.add_parser(verb, help=helptext)
         vp.add_argument("name", help="Worker name")
         vp.set_defaults(func=fn)
 
-    dp = verbs.add_parser("drain", help="Drain a worker (admin)")
+    dp = verbs.add_parser("drain", help="Drain a worker. " + ADMIN_PERSON_MESSAGE)
     dp.add_argument("name", help="Worker name")
     dp.add_argument("--force", action="store_true",
                     help="Force-release leases instead of draining gracefully")
@@ -202,33 +222,33 @@ def _workers(args, client):
     return client.get("/api/cluster/workers")
 
 
+@_admin_person_only
 def _remove(args, client):
-    try:
-        return client.delete(f"/api/cluster/workers/{_q(args.name)}")
-    except ApiError as exc:
-        if exc.status == 403:
-            print("Removing a worker needs a signed-in admin: use the Cluster app, or sign in with taosctl login")
-            raise SystemExit(1)
-        raise
+    return client.delete(f"/api/cluster/workers/{_q(args.name)}")
 
 
+@_admin_person_only
 def _revoke(args, client):
     return client.post(f"/api/cluster/workers/{_q(args.name)}/revoke")
 
 
+@_admin_person_only
 def _block(args, client):
     return client.post(f"/api/cluster/workers/{_q(args.name)}/block")
 
 
+@_admin_person_only
 def _unblock(args, client):
     return client.post(f"/api/cluster/workers/{_q(args.name)}/unblock")
 
 
+@_admin_person_only
 def _drain(args, client):
     return client.post(f"/api/cluster/workers/{_q(args.name)}/drain",
                        body={"graceful": not args.force})
 
 
+@_admin_person_only
 def _cancel_drain(args, client):
     return client.post(f"/api/cluster/workers/{_q(args.name)}/cancel-drain")
 
