@@ -1,0 +1,62 @@
+#!/bin/bash
+# tinyagentos installer for the taOS image-edit service (#4491)
+# ---------------------------------------------------------------------------
+# The taOS-owned image-editing backend (services/image-edit): LaMa erase on
+# ONNX Runtime, replacing the archived IOPaint as the fast CPU tier. Built
+# and installed into its own container, versioned with taOS.
+#
+# The image is built from this checkout's services/image-edit directory and
+# run as the container "taos-image-edit". The service has NO login, so the
+# container's port is published on the host's loopback only (127.0.0.1) —
+# the same posture as the flux-fill backend. Inside the container the
+# service binds 0.0.0.0 under TAOS_IMAGE_EDIT_ALLOW_NON_LOOPBACK=1 (set in
+# the Dockerfile): the network boundary is the host's loopback.
+#
+# The port is the service's own default, 30910 — inside the 30000-32767
+# range set for this service in part 1 of #4491. (The port allocator's hash
+# slot for app_id "image-edit" is 39830, outside that range; the service
+# refuses ports outside it, so the manifest pins 30910.)
+#
+# The LaMa weights (~208 MB) download on the first erase into the named
+# volume taos-image-edit-models, so they survive container replacement.
+# ---------------------------------------------------------------------------
+set -euo pipefail
+
+IMAGE_EDIT_VERSION="0.1.0"
+IMAGE_EDIT_IMAGE="${TAOS_IMAGE_EDIT_IMAGE:-taos-image-edit:${IMAGE_EDIT_VERSION}}"
+IMAGE_EDIT_CONTAINER="${TAOS_IMAGE_EDIT_CONTAINER:-taos-image-edit}"
+IMAGE_EDIT_PORT="${TAOS_IMAGE_EDIT_PORT:-30910}"
+IMAGE_EDIT_BIND="${TAOS_IMAGE_EDIT_BIND:-127.0.0.1}"
+IMAGE_EDIT_VOLUME="${TAOS_IMAGE_EDIT_VOLUME:-taos-image-edit-models}"
+
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+SERVICE_DIR="$SCRIPT_DIR/../services/image-edit"
+
+log() { echo -e "\033[1;34m[image-edit]\033[0m $*"; }
+die() { echo -e "\033[1;31m[image-edit]\033[0m $*" >&2; exit 1; }
+
+command -v docker >/dev/null 2>&1 || die "docker not found — the image-edit service installs into its own container"
+[ -f "$SERVICE_DIR/Dockerfile" ] || die "service sources not found at $SERVICE_DIR"
+
+# Idempotent: the right image already running under the right name is done.
+if [ "$(docker inspect -f '{{.State.Running}}' "$IMAGE_EDIT_CONTAINER" 2>/dev/null || true)" = "true" ] \
+   && [ "$(docker inspect -f '{{.Config.Image}}' "$IMAGE_EDIT_CONTAINER" 2>/dev/null || true)" = "$IMAGE_EDIT_IMAGE" ] \
+   && docker image inspect "$IMAGE_EDIT_IMAGE" >/dev/null 2>&1; then
+    log "image-edit already installed and running: $IMAGE_EDIT_IMAGE on $IMAGE_EDIT_BIND:$IMAGE_EDIT_PORT"
+    exit 0
+fi
+
+log "building $IMAGE_EDIT_IMAGE from $SERVICE_DIR"
+docker build -t "$IMAGE_EDIT_IMAGE" "$SERVICE_DIR" || die "docker build failed"
+
+docker rm -f "$IMAGE_EDIT_CONTAINER" >/dev/null 2>&1 || true
+log "starting container $IMAGE_EDIT_CONTAINER on $IMAGE_EDIT_BIND:$IMAGE_EDIT_PORT (loopback only)"
+docker run -d \
+    --name "$IMAGE_EDIT_CONTAINER" \
+    --restart unless-stopped \
+    -p "$IMAGE_EDIT_BIND:$IMAGE_EDIT_PORT:30910" \
+    -v "$IMAGE_EDIT_VOLUME:/models" \
+    "$IMAGE_EDIT_IMAGE" >/dev/null || die "docker run failed"
+
+log "image-edit installed: container $IMAGE_EDIT_CONTAINER, http://$IMAGE_EDIT_BIND:$IMAGE_EDIT_PORT"
+log "health: curl http://$IMAGE_EDIT_BIND:$IMAGE_EDIT_PORT/health"

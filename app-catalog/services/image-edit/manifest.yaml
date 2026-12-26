@@ -1,0 +1,34 @@
+id: image-edit
+name: Image Edit
+type: service
+category: image-gen
+version: 0.1.0
+description: "taOS image editing — erase objects with LaMa on ONNX Runtime. The maintained successor to IOPaint; runs on CPU including ARM."
+homepage: https://github.com/jaylfc/taOS
+license: Apache-2.0
+weights_license: Apache-2.0
+license_class: permissive
+
+requires:
+  ram_mb: 2048
+  disk_mb: 2000
+  # The service's own port, inside the 30000-32767 range set for it in
+  # part 1 of #4491 (the port allocator's hash slot for "image-edit" is
+  # 39830, outside that range, and the service refuses ports outside it).
+  ports: [30910]
+
+install:
+  method: script
+  script: scripts/install-image-edit.sh
+
+lifecycle:
+  backend_type: image-edit
+  default_url: http://127.0.0.1:30910
+
+hardware_tiers:
+  arm-npu-16gb: degraded
+  arm-npu-32gb: degraded
+  x86-cuda-8gb: full
+  x86-cuda-12gb: full
+  x86-cuda-24gb: full
+  cpu-only: full
