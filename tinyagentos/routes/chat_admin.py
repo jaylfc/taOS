@@ -70,7 +70,7 @@ async def set_channel_project(request: Request, channel_id: str):
 @router.patch("/api/chat/channels/{channel_id}")
 async def update_channel_settings(channel_id: str, body: dict, request: Request):
     """Update channel settings. Body may include: response_mode, max_hops,
-    cooldown_seconds, topic, name. Each is optional; only provided keys are
+    cooldown_seconds, topic, name, archived. Each is optional; only provided keys are
     applied. Returns 400 on validation failure."""
     state = request.app.state
     chs = state.chat_channels
@@ -98,6 +98,8 @@ async def update_channel_settings(channel_id: str, body: dict, request: Request)
             if not name or len(name) > 100:
                 return JSONResponse({"error": "name must be 1..100 chars"}, status_code=400)
             await chs.update_channel(channel_id, name=name)
+        if "archived" in body:
+            await chs.set_settings(channel_id, {"archived": bool(body["archived"])})
     except ValueError as e:
         return JSONResponse({"error": str(e)}, status_code=400)
     return JSONResponse({"ok": True}, status_code=200)
