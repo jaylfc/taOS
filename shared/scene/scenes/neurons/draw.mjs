@@ -5,8 +5,8 @@ import { pieces } from "../../core/scene.mjs";
 import { hash } from "../../core/num.mjs";
 import { lists, glow, disc, ring, line } from "./paint.mjs";
 import { held, path, places, drawLines, drawPoints, drawSparks, tie } from "./web.mjs";
-import { scatterPlaces, roamRoom } from "./scatter.mjs";
-import { cardViews, cardText, known, level, sweep } from "./cards.mjs";
+import { scatterPlaces, roamRoom, zones } from "./scatter.mjs";
+import { cardViews, measures, known, level, sweep } from "./cards.mjs";
 import { names, clockText, hourRing } from "./hud.mjs";
 
 var STILL_SECONDS = 30;
@@ -40,22 +40,22 @@ function roam(time, o, way) {
 }
 
 // The cards, and from the front one a curved line to its ball, which a ring marks.
-function cards(out, feed, time, o, nodes, bodies) {
-  var u = Math.min(o.width, o.height) / 720;
+function cards(out, feed, time, o, bodies) {
+  var m = measures(o.width, o.height);
+  var u = m.u;
   var views = cardViews(feed, time, o);
   var i;
   var j;
   // Oldest first: the front card is painted last, on top.
   for (i = views.length - 1; i >= 0; i--) {
     var v = views[i];
-    var node = nodes["$" + v.node];
     var ball = null;
     for (j = 0; j < bodies.length; j++) if (bodies[j].label === String(v.node)) ball = bodies[j];
     var colour = ball ? ball.colour : "#A9ADB8";
-    var words = cardText(v.card, node, o.readable);
     out.text.push({
-      t: "card", x: v.x, y: v.y, w: v.w, h: v.h, unit: u, alpha: v.alpha, small: v.small, colour: colour,
-      title: words.title, text: words.text, meta: words.meta
+      t: "card", x: v.x, y: v.y, w: v.w, h: v.h, unit: u, alpha: v.alpha, colour: colour, lines: v.lines,
+      pad: m.pad, titleSize: m.title, bodySize: m.body, metaSize: m.meta,
+      title: v.words.title, text: v.words.text, meta: v.words.meta
     });
     if (v.place > 0.5 || !ball) continue;
     var x0 = v.x + v.w;
@@ -216,10 +216,10 @@ function frame(feed, time, options) {
   }
   if (o.readable !== "none" && feed) {
     Array.prototype.push.apply(out.text, names(bodies, nodes, o));
-    cards(out, feed, at, o, nodes, bodies);
+    cards(out, feed, at, o, bodies);
   }
   if (o.shown > 0) {
-    hourRing(out, feed, at, o);
+    hourRing(out, feed, at, o, zones(o.width, o.height)[0]);
     Array.prototype.push.apply(out.text, clockText(feed, nodes, at, o));
   }
   if (still) shift(out, still);

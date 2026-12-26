@@ -206,9 +206,34 @@ private Q_SLOTS:
         bare.sprites.clear();
         const QImage without = screen.render(bare);
         for (const auto &s : full.sprites) {
+            if (s.key.startsWith(QLatin1String("shade"))) continue;    // black on black, see namesHideTheWeb
             const QRect at(QPoint(int(s.x), int(s.y)), s.image.size());
             QVERIFY2(with.copy(at) != without.copy(at), qPrintable("not drawn: " + s.key.left(40)));
         }
+    }
+
+    // A line of the web right through a name: beside the letters it is dark, far from them it is untouched.
+    void namesHideTheWeb() {
+        QVERIFY(core.setFeed(testFeed));
+        Scene::Frame frame = at(812.4, {3840, 1200}, "names"), bare;
+        frame.glow.clear(); frame.shape.clear(); frame.line.clear();
+        for (int i = 0; i < 3; ++i) frame.dust[4 * i + 3] = 0;
+        int seen = 0;
+        for (const auto &s : frame.sprites) {
+            if (!s.key.startsWith(QLatin1String("shade"))) continue;
+            ++seen;
+            Scene::Frame one = frame;
+            one.sprites = {s};
+            const float y = s.y + s.image.height() / 2.f;
+            const float line[] = {s.x - 40, y, s.x + s.image.width() + 40, y, 2, 2, 1, 1, 1, 1, 1};
+            one.line = QByteArray(reinterpret_cast<const char *>(line), sizeof line);
+            const QImage image = screen.render(one);
+            int dark = 0;
+            for (int x = 0; x < s.image.width(); ++x) dark += qRed(image.pixel(int(s.x) + x, int(y))) < 60;
+            QVERIFY2(qRed(image.pixel(int(s.x) - 20, int(y))) > 100, "no line beside the name");
+            QVERIFY2(dark > s.image.width() * 0.6, qPrintable(QString("%1 of %2 dark").arg(dark).arg(s.image.width())));
+        }
+        QVERIFY(seen > 10);
     }
 
     void oneHour_data() {

@@ -52,18 +52,19 @@ void lines(QPainter &p, const QString &text, const QFont &font, const QColor &co
 }
 
 struct Card {
-    double w, h, u, rest;
+    double w, h, u, pad, title, body, meta;
+    int lines;
     QColor colour;
-    QString title, text, meta;
+    QString name, text, foot;
 };
 
 QImage card(const Card &c) {
     QImage image = blank(c.w, c.h);
     QPainter p(&image);
     quality(p);
-    const double u = c.u, pad = 14 * u;
-    const QFont title = letters(qMax(11.0, 17 * u), QFont::DemiBold), body = letters(qMax(12.0, 19 * u), QFont::Normal),
-                meta = letters(qMax(10.0, 14 * u), QFont::Normal);
+    const double u = c.u, pad = c.pad;
+    const QFont title = letters(c.title, QFont::DemiBold), body = letters(c.body, QFont::Normal),
+                meta = letters(c.meta, QFont::Normal);
     const QRectF all(1, 1, c.w - 2, c.h - 2);
     QPainterPath glass;
     glass.addRoundedRect(all, 18 * u, 18 * u);
@@ -88,35 +89,31 @@ QImage card(const Card &c) {
     p.setBrush(c.colour);
     p.drawEllipse(QPointF(pad + 5 * u, pad + row / 2), 4.5 * u, 4.5 * u);
     p.setBrush(Qt::NoBrush);
-    lines(p, c.title, title, c.colour, {pad + 18 * u, pad}, room - 18 * u, 1);
-    if (c.rest >= 1) {
-        lines(p, c.text, body, kText, {pad, pad + row}, room, 3);
-    } else {
-        // Shrinking: only the first line goes along, the others and the small line fade.
-        lines(p, c.text, body, kText, {pad, pad + row}, room, 1);
-        if (c.rest > 0) {
-            p.setOpacity(c.rest);
-            p.setClipRect(QRectF(0, pad + row + body.pixelSize() * 1.35, c.w, c.h));
-            lines(p, c.text, body, kText, {pad, pad + row}, room, 3);
-            p.setClipping(false);
-        }
-    }
-    if (c.rest > 0 && !c.meta.isEmpty()) {
-        p.setOpacity(c.rest);
-        lines(p, c.meta, meta, kGrey, {pad, c.h - pad - meta.pixelSize() * 1.4}, room, 1);
-    }
+    lines(p, c.name, title, c.colour, {pad + 18 * u, pad}, room - 18 * u, 1);
+    lines(p, c.text, body, kText, {pad, pad + row}, room, c.lines);
+    if (!c.foot.isEmpty()) lines(p, c.foot, meta, kGrey, {pad, c.h - pad - meta.pixelSize() * 1.4}, room, 1);
     return image;
 }
 
-QImage plain(const QString &text, const QFont &font, const QColor &colour, double most) {
+// "edge" pixels wide, the letters' own outline in black instead of the letters.
+QImage plain(const QString &text, const QFont &font, const QColor &colour, double most, int edge = 0) {
     const QFontMetricsF metrics(font);
     const QString shown = metrics.elidedText(text, Qt::ElideRight, most);
-    QImage image = blank(qMin(most, metrics.horizontalAdvance(shown)) + 4, metrics.height() + 2);
+    QImage image = blank(qMin(most, metrics.horizontalAdvance(shown)) + 4 + 2 * edge, metrics.height() + 2 + 2 * edge);
     QPainter p(&image);
     quality(p);
     p.setFont(font);
     p.setPen(colour);
-    p.drawText(QRectF(0, 0, image.width(), image.height()), Qt::AlignCenter | Qt::TextSingleLine, shown);
+    const QRectF all(0, 0, image.width(), image.height());
+    for (int i = 0; i < 16 && edge; ++i) {
+        const double a = i * M_PI / 8, r = i % 2 ? edge : edge * 0.6;
+        p.drawText(all.translated(r * std::cos(a), r * std::sin(a)), Qt::AlignCenter | Qt::TextSingleLine, shown);
+    }
+    p.drawText(all, Qt::AlignCenter | Qt::TextSingleLine, shown);
+    if (edge) {
+        p.setCompositionMode(QPainter::CompositionMode_SourceIn);
+        p.fillRect(all, Qt::black);
+    }
     return image;
 }
 
@@ -136,12 +133,11 @@ QList<Sprite> Painter::paint(const QJSValue &items) {
         const QString kind = string("t");
         double x = number("x"), y = number("y");
         if (kind == QLatin1String("card")) {
-            Card c{number("w"), number("h"), number("unit"), 0, QColor::fromString(string("colour")),
-                   string("title"), string("text"), string("meta")};
-            c.rest = std::round(qBound(0.0, 1 - 2 * number("small"), 1.0) * 10) / 10;
+            const Card c{number("w"), number("h"), number("unit"), number("pad"), number("titleSize"), number("bodySize"),
+                         number("metaSize"), qMax(1, int(number("lines"))), QColor::fromString(string("colour")),
+                         string("title"), string("text"), string("meta")};
             s.key = QStringList{QStringLiteral("card"), QString::number(qRound(c.w)), QString::number(qRound(c.h)),
-                                QString::number(c.u), QString::number(c.rest), c.colour.name(), c.title, c.text,
-                                c.meta}.join(QChar(0x1f));
+                                QString::number(c.u), c.colour.name(), c.name, c.text, c.foot}.join(QChar(0x1f));
             s.image = m_kept.value(s.key);
             if (s.image.isNull()) s.image = card(c);
         } else {
@@ -149,10 +145,12 @@ QList<Sprite> Painter::paint(const QJSValue &items) {
             const int weight = item.property(QStringLiteral("weight")).isNumber() ? int(number("weight")) : 500;
             const QColor colour = QColor::fromString(string("colour"));
             const QString text = string("text");
-            s.key = QStringList{QStringLiteral("text"), QString::number(qRound(size)), QString::number(weight),
+            const int edge = kind == QLatin1String("shade") ? qMax(2, qRound(size * 0.18)) : 0;
+            s.key = QStringList{edge ? QStringLiteral("shade") : QStringLiteral("text"), QString::number(qRound(size)), QString::number(weight),
                                 QString::number(qRound(most)), colour.name(), text}.join(QChar(0x1f));
             s.image = m_kept.value(s.key);
-            if (s.image.isNull()) s.image = plain(text, letters(size, weight), colour, most);
+            if (s.image.isNull()) s.image = plain(text, letters(size, weight), colour, most, edge);
+            y -= edge;
             x -= string("align") == QLatin1String("right") ? s.image.width() : s.image.width() / 2.0;
         }
         // Whole pixels: letters stay sharp.

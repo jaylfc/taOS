@@ -1,6 +1,6 @@
 // Names under the balls, the clock with date and counts, and the ring of the last hour.
 
-import { line } from "./paint.mjs";
+import { line, rgb } from "./paint.mjs";
 import { clean } from "./cards.mjs";
 
 var WHITE = "#F2F2F5";
@@ -8,11 +8,19 @@ var GREY = "#A9ADB8";
 var AMBER = "#F5B841";
 var RING = "#6FA8E0";
 
+// A hub's colour half way to white: dark ones could not be read.
+function pale(hex) {
+  var c = rgb(hex);
+  var out = "#";
+  for (var i = 0; i < 3; i++) out += Math.round(255 * (0.5 + 0.5 * c[i])).toString(16);
+  return out;
+}
+
 // Names go under their ball or hub. "bodies" are the carried pieces; hubs come first, then agents by id, and a
 // name that would cover an earlier one is left out (only when the screen is crowded).
 function names(bodies, nodes, o) {
   var u = Math.min(o.width, o.height) / 720;
-  var size = Math.max(10, 15 * u);
+  var size = Math.max(10, 16 * u);
   var most = 118 * Math.max(0.35, u);
   var out = [];
   var list = bodies.slice().sort(function (a, b) {
@@ -35,10 +43,12 @@ function names(bodies, nodes, o) {
       if (Math.abs(out[j].x - p.place[0]) < most && Math.abs(out[j].y - y) < size * 1.2) covered = true;
     }
     if (covered) continue;
+    // A dark edge behind the letters, so no line of the web runs through them.
+    out.push({ t: "shade", text: text, x: p.place[0], y: y, size: size, max: most, align: "center", colour: WHITE, alpha: 0.9 });
     out.push({
       t: "name", text: text, x: p.place[0], y: y, size: size, max: most, align: "center",
       // At most half bright, so a name never marks a panel.
-      colour: p.shape === "hub" ? p.colour : WHITE, alpha: Math.min(0.52, 0.28 + 0.26 * p.light)
+      colour: p.shape === "hub" ? pale(p.colour) : WHITE, alpha: Math.min(0.52, 0.4 + 0.14 * p.light)
     });
   }
   return out;
@@ -78,8 +88,9 @@ function clockText(feed, nodes, time, o) {
   return out;
 }
 
-// One mark per minute of the last hour, longer when it was busier. Only real events: none, no marks.
-function hourRing(out, feed, time, o) {
+// One mark per minute of the last hour: short and faint, brighter and longer when something happened, never for an
+// event that was not there. "corner" is the clock's: no mark runs through it.
+function hourRing(out, feed, time, o, corner) {
   if (!feed || o.readable === "none" || !feed.pulses) return;
   var minutes = [];
   var i;
@@ -91,13 +102,14 @@ function hourRing(out, feed, time, o) {
   }
   var u = Math.min(o.width, o.height) / 720;
   for (i = 0; i < 60; i++) {
-    if (!minutes[i]) continue;
     var a = i / 60 * Math.PI * 2 - Math.PI / 2;
     var x = o.width * 0.5 + o.width * 0.46 * Math.cos(a);
     var y = o.height * 0.5 + o.height * 0.45 * Math.sin(a);
-    var long = (5 + 3 * Math.min(minutes[i], 8)) * u;
+    if (x > corner.left && y < corner.bottom) continue;
+    var long = minutes[i] ? (5 + 3 * Math.min(minutes[i], 8)) * u : 4 * u;
+    var light = (minutes[i] ? 0.55 : 0.2) * o.shown;
     line(out, x, y, x - long * Math.cos(a), y - long * Math.sin(a), 2.2 * u, 2.2 * u,
-         0.55 * o.shown, 0.55 * o.shown, RING);
+         light, light, RING);
   }
 }
 

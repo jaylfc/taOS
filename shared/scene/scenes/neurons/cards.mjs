@@ -5,8 +5,12 @@ var PLAY_AFTER = 5;
 var FRONT_AT_LEAST = 5;
 var GONE_AFTER = 60;
 var LOOK_BACK = 180;
+// One after the other, so that no two cards ever cover each other: the leaving one fades where it stood, the older one
+// moves aside, the new one comes.
+var LEAVE_SECONDS = 0.3;
 var MOVE_SECONDS = 0.6;
 var FADE_SECONDS = 0.45;
+var LINES = 3;
 var PAST_LIGHT = 0.38;
 // The front card's top, in parts of the height: never twice in a row at the same place.
 var SPOTS = [0.49, 0.62, 0.43, 0.56, 0.69];
@@ -83,17 +87,42 @@ function shownCards(feed, time) {
 
 function measures(width, height) {
   var u = Math.min(width, height) / 720;
-  var w = width >= height ? Math.min(380 * Math.max(1, u * 0.8), width * 0.21) : Math.min(300 * u, width * 0.38);
-  var pad = 14 * u;
-  var body = Math.max(12, 19 * u);
+  var w = width >= height ? Math.min(440 * Math.max(1, u * 0.8), width * 0.23) : Math.min(300 * u, width * 0.38);
   return {
-    u: u, w: w, pad: pad, body: body, title: Math.max(11, 17 * u), meta: Math.max(10, 14 * u), gap: 14 * u,
-    full: pad * 2 + Math.max(11, 17 * u) * 1.4 + body * 1.35 * 3 + Math.max(10, 14 * u) * 1.8,
-    small: pad * 2 + Math.max(11, 17 * u) * 1.4 + body * 1.35,
+    u: u, w: w, pad: 14 * u, title: Math.max(11, 16 * u), body: Math.max(12, 16 * u), meta: Math.max(10, 13 * u), gap: 14 * u,
     left: Math.max(20, width * 0.03, 30 * u + 6), drift: (width >= height ? 30 : 18) * u,
     // Cards drift up and down further than sideways, and each new one starts a little to the side of the last.
     rise: (width >= height ? 48 : 30) * u, step: (width >= height ? 22 : 8) * u
   };
+}
+
+function cardHeight(m, lines, meta) {
+  return m.pad * 2 + m.title * 1.4 + m.body * 1.35 * lines + (meta ? m.meta * 1.8 : 0);
+}
+
+// How many lines a text needs, 1 to LINES. No host can measure letters here, so they count as rather wide: a line too
+// many is a little empty room, one too few would cut the text.
+function lineCount(text, room, size) {
+  var most = room / size;
+  var words = text.split(" ");
+  var lines = 1;
+  var used = 0;
+  var i;
+  var j;
+  for (i = 0; i < words.length; i++) {
+    var wide = 0;
+    for (j = 0; j < words[i].length; j++) wide += words[i].charCodeAt(j) >= 0x2e80 ? 1 : 0.58;
+    if (used && used + 0.3 + wide > most) {
+      lines += 1;
+      used = 0;
+    }
+    used += (used ? 0.3 : 0) + wide;
+    while (used > most) {
+      lines += 1;
+      used -= most;
+    }
+  }
+  return Math.min(LINES, lines);
 }
 
 // Everywhere a card can be: balls and names stay out of it.
@@ -102,11 +131,12 @@ function cardArea(width, height) {
   var spots = spotsFor(width, height);
   var least = Math.min.apply(null, spots);
   var most = Math.max.apply(null, spots);
+  var full = cardHeight(m, LINES, true);
   return {
     left: m.left - m.drift,
-    top: least * height - m.small - m.gap - m.rise,
+    top: least * height - full - m.gap - m.rise,
     right: m.left + m.w + m.drift + 2 * m.step,
-    bottom: most * height + m.full + m.rise
+    bottom: most * height + full + m.rise
   };
 }
 
@@ -120,49 +150,65 @@ function soft(t) {
   return x * x * (3 - 2 * x);
 }
 
-// The cards on the screen, the front one first:
-// {seq, node, card, x, y, w, h, spot, place (0 front, 1 past, 2 leaving), alpha, small (0..1)}.
+function turn(seq, count) {
+  return ((seq || 0) % count + count) % count;
+}
+
+// The cards on the screen, the front one first: {seq, node, words, lines, x, y, w, h, spot, place (0 front, 1 past), alpha}.
 function cardViews(feed, time, options) {
-  var width = options.width;
-  var height = options.height;
   var list = shownCards(feed, time);
-  var m = measures(width, height);
   var out = [];
-  var x = m.left + m.drift * sweep(time / 97);
+  if (!list.length) return out;
+  var m = measures(options.width, options.height);
+  var nodes = known(feed);
+  var spots = spotsFor(options.width, options.height);
+  var newest = list[list.length - 1];
+  var last = list.length > 1 ? list[list.length - 2] : newest;
+  var since = time - newest.start;
+  var gone = soft(since / LEAVE_SECONDS);
+  var moved = soft((since - LEAVE_SECONDS) / MOVE_SECONDS);
+  var come = soft((since - LEAVE_SECONDS - MOVE_SECONDS) / FADE_SECONDS);
+  var from = spots[turn(last.card.seq, spots.length)] * options.height;
+  var to = spots[turn(newest.card.seq, spots.length)] * options.height;
+  var side = m.step * (turn(last.card.seq, 3) + (turn(newest.card.seq, 3) - turn(last.card.seq, 3)) * moved);
+  var x = m.left + m.drift * sweep(time / 97) + side;
   var lift = m.rise * sweep(time / 131 + 0.25);
+  // Whose newer card is in front of the one looked at, now and before the newest came.
+  var now = [];
+  var before = [];
   var i;
-  var newer = [];
-  var front = null;
-  for (i = list.length - 1; i >= 0 && out.length < 3; i--) {
+  for (i = list.length - 1; i >= 0 && before.length < 2; i--) {
     var item = list[i];
-    var again = newer.indexOf(item.card.node) >= 0;
-    var since = out.length ? time - newer.start : 0;
-    var place = out.length === 0 ? 0 : out.length - 1 + soft(since / MOVE_SECONDS);
-    var age = time - item.start;
-    var alpha = soft(age / FADE_SECONDS) * (1 - soft((age - GONE_AFTER) / FADE_SECONDS));
-    if (place <= 1) alpha *= 1 - (1 - PAST_LIGHT) * soft(place);
-    else alpha *= PAST_LIGHT * (1 - (place - 1));
-    newer.push(item.card.node);
-    newer.start = item.start;
-    // The same one again says something newer: its old words are not worth a place.
-    if (again && since > FADE_SECONDS) continue;
-    if (again) alpha *= 1 - soft(since / FADE_SECONDS);
-    if (alpha <= 0.004) continue;
-    var spots = spotsFor(width, height);
-    var spot = spots[((item.card.seq || 0) % spots.length + spots.length) % spots.length] * height;
-    var small = soft(place);
-    var h = m.full + (m.small - m.full) * small;
-    if (!front) front = spot;
+    var node = item.card.node;
+    var isNew = item === newest;
+    // The same one said something newer: its old words are not worth a place.
+    var old = isNew || before.indexOf(node) < 0 ? before.length : -1;
+    var place = now.indexOf(node) < 0 ? now.length : -1;
+    if (place >= 0) now.push(node);
+    if (!isNew && old >= 0) before.push(node);
+    if (old < 0) continue;
+    var words = cardText(item.card, nodes["$" + node], options.readable);
+    var lines = lineCount(words.text, m.w - 2 * m.pad, m.body);
+    var h = cardHeight(m, lines, words.meta);
+    var up = m.gap + h;
+    var alpha = 1 - soft((time - item.start - GONE_AFTER) / FADE_SECONDS);
     var y;
-    if (place <= 1) {
-      // From where it was in front to just above the new front card.
-      y = spot + (front - m.gap - m.small - spot) * small;
+    if (isNew) {
+      old = 0;
+      y = to;
+      alpha *= come;
+    } else if (place < 0 || place > 1) {
+      y = from - up * old;
+      alpha *= 1 - gone;
     } else {
-      y = front - m.gap - m.small - (place - 1) * (m.gap + m.small);
+      y = from - up * old + (to - up * place - from + up * old) * moved;
+      old += (place - old) * moved;
     }
+    alpha *= 1 - (1 - PAST_LIGHT) * old;
+    if (alpha <= 0.004) continue;
     out.push({
-      seq: item.card.seq, node: item.card.node, card: item.card, x: x + m.step * ((((item.card.seq || 0) % 3) + 3) % 3), y: y + lift, w: m.w, h: h, spot: spot,
-      place: place, alpha: alpha, small: small
+      seq: item.card.seq, node: node, words: words, lines: lines, x: x, y: y + lift, w: m.w, h: h,
+      spot: spots[turn(item.card.seq, spots.length)] * options.height, place: old, alpha: alpha
     });
   }
   return out;
@@ -185,4 +231,4 @@ function cardText(card, node, readable) {
   };
 }
 
-export { sweep, clean, level, known, shownCards, cardViews, cardArea, cardText, measures };
+export { sweep, clean, level, known, shownCards, cardViews, cardArea, measures };

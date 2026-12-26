@@ -57,6 +57,46 @@ describe("which card, and how long", () => {
   });
 });
 
+describe("cards beside each other", () => {
+  const long = "Writing the notes for the wide picture, and keeping every line of the card inside its own edges tonight";
+  // Another agent, the same one again, and one that was in front two cards ago.
+  const f = feed([[1, long], [2, "Short"], [2, long], [3, "Short"], [1, long], [2, "Short"], [1, "Short"]]
+    .map(([node, text], i) => card(i, 100 + 9 * i, node, { text, tool: i % 2 ? "Claude" : "" })));
+
+  it("never cover each other and never jump", () => {
+    for (const [width, height] of SIZES) {
+      let last = {};
+      let pairs = 0;
+      for (let t = 105; t < 200; t += 0.05) {
+        const views = cardViews(f, t, { width, height, readable: "all" });
+        const seen = {};
+        for (const v of views) {
+          seen[v.seq] = v;
+          for (const w of views) {
+            if (w === v) continue;
+            pairs += 1;
+            expect(v.y + v.h <= w.y || w.y + w.h <= v.y, `${width}x${height} t ${t}: ${v.seq} on ${w.seq}`).toBe(true);
+          }
+          const was = last[v.seq];
+          if (was) expect(Math.abs(v.y - was.y), `${v.seq} jumps at ${t}`).toBeLessThan(height * 0.06);
+          expect(was || v.alpha < 0.1, `${v.seq} pops up at ${t}`).toBeTruthy();
+        }
+        for (const seq in last) expect(seen[seq] || last[seq].alpha < 0.1, `${seq} vanishes at ${t}`).toBeTruthy();
+        last = seen;
+      }
+      expect(pairs).toBeGreaterThan(100);
+    }
+  });
+
+  it("are as high as their text needs, at most three lines", () => {
+    const at = (text) => cardViews(feed([card(1, 100, 1, { text })]), 110, { width: 3840, height: 1200, readable: "all" })[0];
+    expect(at("Short").lines).toBe(1);
+    expect(at("x".repeat(60)).lines).toBeGreaterThan(1);
+    expect(at("word ".repeat(80)).lines).toBe(3);
+    expect(at("Short").h).toBeLessThan(at(long).h);
+  });
+});
+
 describe("what is readable", () => {
   const f = feed([card(1, 100, 1, { text: "Private sentence", tool: "Claude", machine: "studio" })]);
 
@@ -109,10 +149,19 @@ describe("the clock, the counts and the ring", () => {
     expect(texts(draw({ nodes: [] }, 1000, { shown: 1, clock }))).not.toContain("working");
   });
 
-  it("marks the ring only for real events", () => {
+  it("marks every minute faintly and only real events brighter", () => {
+    const bright = (f, extra) => {
+      const all = new Float32Array(draw(f, 1000, Object.assign({ shown: 1, clock }, extra)).line);
+      let n = 0;
+      for (let i = 0; i < all.length; i += 11) if (all[i + 6] === Math.fround(0.55) && all[i + 10] === Math.fround(0xe0 / 255)) n += 1;
+      return n;
+    };
+    const none = feed([], { pulses: [] });
     const ring = (f) => width(draw(f, 1000, { shown: 1, clock })) - width(draw(f, 1000, { shown: 0, clock }));
-    expect(ring(busy)).toBeGreaterThan(0);
-    expect(ring(feed([]))).toBe(0);
+    expect(ring(none)).toBeGreaterThan(40 * 44);
+    expect(bright(none)).toBe(0);
+    expect(bright(busy)).toBe(1);
+    expect(width(draw(busy, 1000, { shown: 1, clock, readable: "none" }))).toBe(width(draw(busy, 1000, { shown: 0, clock, readable: "none" })));
   });
 
   it("keeps the clock out of where the balls are", () => {
