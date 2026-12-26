@@ -4,3 +4,9 @@
   feed is drawn from the next frame on, so the person's agents update without restarting the screensaver. `Host::setFeed`
   passes a new feed to every window at once. The readable level counts in the very next frame too: a fall to `none`
   shows no name and no card at once, and a rise draws them again from the feed the person already has. (tsk-mkyz5b)
+- **Screensaver: the person's real agents.** `SaverAccess` asks the node sign-in socket for a screensaver key while
+  the desktop's own sign-in is the person's (owner-only session file, no signed-out mark), then reads the activity
+  feed over http with that key. The key lives in memory only; the session token is never used, sent or logged.
+  `SaverFeed` merges the answers: the clock offset from the hub's clock to the PC's, the pulses of the last hour for
+  the ring, nodes and cards replaced by each answer, and the readable level set with the feed of the same answer.
+  (tsk-mkyz5b)
