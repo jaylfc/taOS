@@ -105,6 +105,31 @@ band: priority (lower first, may be negative), then people take turns, then arri
 - Past `max_wait_s` a job goes ahead of every band but band 0.
 - Every bump, aging step and settings change is written as a queue event.
 
+## Bookings
+
+GPU resource bookings are a future reservation of specific GPU(s)/device(s) (or 'whole machine
+freed') for a time window, with title, owner, and priority.
+
+- Create: `taosctl gpu bookings create <title> <start> <end> [--priority N]`
+  reserves devices for the given window. Agent-booked slots above a configurable size/length
+  need owner approval.
+- List: `taosctl gpu bookings list [--owner <id>]` shows all active bookings.
+- Cancel: `taosctl gpu bookings cancel <id>` cancels a booking.
+- Check API: `GET /api/a2a/gpu/check?node=<name>` returns upcoming bookings and the next free
+  window after all bookings.
+- The broker honours bookings mechanically: no new long jobs start on a booked device if they would
+  overlap (uses job ETA/TTL); short jobs may fill gaps; at window start the broker drains and
+  unloads that device's engines through their ctl adapters and hands it to the booking holder; at
+  window end it restores defaults.
+- Owner release/extend: the booking owner can release or extend a held booking from the owner path.
+
+| Call | CLI | What |
+| --- | --- | --- |
+| `POST /api/gpu/bookings` | `taosctl gpu bookings create <title> <start> <end> [--priority N]` | Create a new GPU resource booking |
+| `GET /api/gpu/bookings` | `taosctl gpu bookings list [--owner <id>]` | List active bookings (optionally filtered by owner) |
+| `DELETE /api/gpu/bookings/{id}` | `taosctl gpu bookings cancel <id>` | Cancel a booking
+
+
 ## API and CLI (the taOStask app reads the same)
 
 | Call | CLI | What |
@@ -161,3 +186,13 @@ paired cluster worker. Give each engine in `gpu_engines` the worker's name:
   worker; a link that drops fails every call in flight at once. Link state is separate from the
   30 s heartbeat offline mark. Until the worker service gate lands, a worker answers 404 for every
   service, so plain URLs remain the working setup today.
+
+## GPU bookings
+
+- Bookings future-reserve specific GPU(s)/device(s) for a time window, with title, owner, and priority.
+- `POST /api/gpu/bookings` creates a booking, `GET /api/gpu/bookings` lists them (filtered by user/status), and `DELETE /api/gpu/bookings/{id}` cancels one (owner or admin).
+- The broker honours bookings mechanically: no new long jobs start on a booked device if they would overlap (using job ETA/TTL); short jobs may fill gaps between bookings. At window start, the broker drains and unloads that device's engines through their ctl adapters and hands the device to the booking holder; at the end, it restores defaults.
+- `GET /api/a2a/gpu/check` returns `upcoming_bookings` and `next_free_window` so all clients see the next free slot.
+- Agent-booked slots above a configurable size/length require owner approval.
+- Owner can release or extend their own held bookings.
+- Booking data appears in taOS notifications and publishes to the bus (#build).

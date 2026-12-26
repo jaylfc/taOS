@@ -68,6 +68,7 @@ from tinyagentos.gpu_lease import (
     render_release,
     render_request,
 )
+from tinyagentos.gpu_broker.queue_store import QueueStore
 from tinyagentos.routes.a2a_bus import _bus_url, _credential_may_cross
 from tinyagentos.routes.a2a_gpu_vram import local_vram as _local_vram  # noqa: F401
 from tinyagentos.routes.a2a_gpu_vram import resolve_named_resource
@@ -613,11 +614,14 @@ def _find_lease(cluster, lease_id: str):
 
 @router.get("/api/a2a/gpu/check")
 async def gpu_check(request: Request):
-    """May the caller load on *node*? Reads the channel, folds claims, probes VRAM.
+    """May the caller load on *node? Reads the channel, folds claims, probes VRAM.
 
-    Authorized readers: an admin session / host local token, or an active agent
-    registry JWT holding ``a2a_receive``. Fails closed with 503 when the channel
-    cannot be read (an unreadable channel must never read as "free").
+    Additionally returns ``upcoming_bookings`` (bookings that overlap the
+    node's current load window) and ``next_free_window`` (the earliest
+    time slot after all active bookings).  Authorized readers: an admin
+    session / host local token, or an active agent registry JWT holding
+    ``a2a_receive``.  Fails closed with 503 when the channel cannot be
+    read (an unreadable channel must never read as "free").
     """
     actor = await _resolve_actor(request, None, "a2a_receive")
     node = (request.query_params.get("node") or "").strip()
@@ -651,6 +655,48 @@ async def gpu_check(request: Request):
         resource=request.query_params.get("resource") or "",
     )
     body["holder"] = actor.holder
+    
+    # -- add booking information --
+    qs: QueueStore = request.app.state.gpu_queue_store
+    now = time.time()
+    if qs is not None:
+        bookings = await qs.list_bookings(status="active")
+        # Filter bookings to this node device if available
+        node = (request.query_params.get("node") or "").strip()
+        if node:
+            bookings = [b for b in bookings if b.get("device") == node]
+        # Compute the next free window after all active bookings
+        bookings_by_end = sorted(bookings, key=lambda b: b["end"])
+        next_free = now
+        for b in bookings_by_end:
+            if b["end"] > next_free:
+                next_free = b["end"]
+        # Also check for gaps: the earliest free window starts at 'now' or at
+        # the end of any earlier booking that ends before the next starts
+        merged = []
+        for b in bookings_by_end:
+            if not merged or b["start"] > merged[-1]["end"]:
+                merged.append(b)
+            else:
+                merged[-1]["end"] = max(merged[-1]["end"], b["end"])
+        earliest_free = now
+        window_start = now
+        for b in merged:
+            if b["start"] > window_start:
+                earliest_free = window_start
+                break
+            window_start = max(window_start, b["end"])
+        else:
+            earliest_free = window_start
+        body["upcoming_bookings"] = [
+            {"id": b["id"], "title": b["title"], "owner": b["owner"],
+             "start": b["start"], "end": b["end"], "priority": b["priority"]}
+            for b in bookings
+        ]
+        body["next_free_window"] = earliest_free
+    else:
+        body["upcoming_bookings"] = []
+        body["next_free_window"] = now
     return body
 
 
