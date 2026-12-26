@@ -82,6 +82,7 @@ at least a fifth of the links the middle cut does), and the middle as full as th
 | `saver/chipcheck.cpp` | goes on only if OpenGL is on the chip behind `/dev/dri/taos-display` (or there is no such link) |
 | `saver/saveraccess.cpp` | the person's agents: asks the node sign-in socket for a screensaver key while the desktop's own sign-in is theirs, then reads the activity feed over http with that key. No nested event loop; the key lives in memory only; the session token is never used, sent or logged |
 | `saver/saverfeed.cpp` | merges the answers: the clock offset (the hub's clock to the PC's), the pulses of the last hour for the ring, nodes and cards replaced by each answer, the level set with the feed of the same answer |
+| `saver/live.cpp` | joins the two to the picture: the feed and level of one answer to every window; KWin's lock state (`shell/common/lockwatch`), closed until it says otherwise. On every change of the lock the text goes first, then it is asked again |
 | `saver/poweroled.cpp` | the `oled` key of `~/.config/taos/power.json`: read at start, watched; a missing or unreadable file reads as on |
 
 - `--open`: takes the keyboard and every click. A key, a click, a tap or the close button ends it with code 0.
@@ -89,12 +90,14 @@ at least a fifth of the links the middle cut does), and the middle as full as th
 - `--locked`: empty input region, no keyboard, no button.
 - Exit codes: 0 the person ended the open picture; 2 wrong arguments; 3 no lock screen permission; 4 another graphics
   chip; 5 cannot draw; 6 no Wayland display or layer shell. SIGTERM ends it at once.
-- It holds no password code and no network code. `native/shell` builds it when Qt is 6.12 or newer; CI has not built
+- It holds no password code. The only address it asks is the activity feed of the person's own hub. `native/shell` builds it when Qt is 6.12 or newer; CI has not built
   it.
 
 Tested in a nested KWin 6.3.6 on software OpenGL (`tests/saver_host/`): above the other windows and above the taOS lock
 screen, key, click and close button, no input to `--locked`, the password still unlocks, `kill -9` leaves the lock
-screen, a monitor plugged in and taken away, SIGTERM, the parent's death, exit codes. Not tested there: a real
+screen, a monitor plugged in and taken away, SIGTERM, the parent's death, exit codes. The part `live` runs the program
+against a fake sign-in socket and a fake hub: sign-in, sign-out and lock while it plays, a silent hub, no key in
+arguments, environment, output or runtime files. Not tested there: a real
 graphics chip or monitor, touch (only `tst_input`), suspend, the installed `/opt/taos` layout. A pointer move while
 locked puts the lock screen above the picture (KWin raises it); ending the picture then is `taos-power`'s part.
 

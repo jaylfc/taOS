@@ -42,6 +42,7 @@ void PowerOled::start()
         m_watcher.addPath(m_path);
     connect(&m_watcher, &QFileSystemWatcher::fileChanged, this, &PowerOled::changed);
     connect(&m_watcher, &QFileSystemWatcher::directoryChanged, this, &PowerOled::changed);
+    m_last = read();   // after the watch began, so that no change falls between
 }
 
 void PowerOled::changed()

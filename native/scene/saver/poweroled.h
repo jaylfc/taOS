@@ -17,8 +17,9 @@ public:
     static QString defaultPath();
     // Read the key now. A missing or unreadable file, or a value that is not a bool, reads as on (true).
     bool read() const;
-    // Watch the file and its folder; emit oledChanged when the key changes.
+    // Watch the file and its folder, then read: oled() holds from here on, oledChanged says every change.
     void start();
+    bool oled() const { return m_last; }
 
 Q_SIGNALS:
     void oledChanged(bool oled);

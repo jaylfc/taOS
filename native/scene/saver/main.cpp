@@ -5,10 +5,11 @@
 // fault is another code, so that taos-power can lock the PC:
 //   2 wrong arguments   3 --locked without the lock screen permission   4 the graphics chip is another one
 //   5 cannot draw       6 no Wayland display or no layer shell
-// It holds no password code and no network code.
+// It holds no password code. Its only way out is the activity feed of the person's own hub (saveraccess.h).
 #include "chipcheck.h"
 #include "scenedriver.h"
 #include "host.h"
+#include "live.h"
 #include "lockpermit.h"
 #include "poweroled.h"
 #include <QFile>
@@ -63,7 +64,7 @@ int main(int argc, char **argv) {
     // Nothing says yet what may be read: nothing of anybody. The screen is read from the power settings below;
     // an OLED screen is the safe side while that is not there.
     Scene::Show show;
-    bool oledFromSettings = false;
+    bool oledFromSettings = true;
 #ifdef TAOS_SAVER_TEST_OPTIONS
     for (; used + 1 < argc; used += 2) {
         const QByteArray option(argv[used]);
@@ -93,12 +94,14 @@ int main(int argc, char **argv) {
     const bool locked = mode == "--locked";
     if (locked && !permit.bind()) return fail(3, "no permission to show above the lock screen");
 
-    // The screen type is read from the power settings (commit 3): an OLED screen draws the clock, date, counts
-    // and ring only for a moment after movement. A missing or unreadable file reads as on. A --test-oled keeps
-    // its own answer.
+    // The screen type is read from the power settings: an OLED screen draws the clock, date, counts and ring
+    // only for a moment after movement. A missing or unreadable file reads as on. A --test-oled keeps its own
+    // answer.
     saver::PowerOled powerOled;
-    if (!oledFromSettings)
-        show.oled = powerOled.read();
+    if (oledFromSettings) {
+        powerOled.start();
+        show.oled = powerOled.oled();
+    }
 
     QByteArray feed;
 #ifdef TAOS_SAVER_TEST_OPTIONS
@@ -107,13 +110,14 @@ int main(int argc, char **argv) {
     show.locked = locked;
     Host host(locked ? &permit : nullptr, feed, show);
     host.start();
-    // Watch the power settings: a change of the screen type counts in the very next frame.
-    powerOled.start();
+    // A change of the screen type counts in the very next frame.
     QObject::connect(&powerOled, &saver::PowerOled::oledChanged, &host, [&host](bool oled) {
         Scene::Show show = host.show();
         show.oled = oled;
         host.setShow(show);
     });
+    Live live(&host, locked);
+    if (feedPath.isEmpty()) live.start();   // an invented feed stays alone on the picture
     app.exec();
     // Nothing but the person ends it with 0, and that leaves through _exit above.
     return fail(5, "the picture stopped");

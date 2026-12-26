@@ -15,16 +15,20 @@ add_custom_command(OUTPUT ${header} ${code}
     DEPENDS ${xml} VERBATIM)
 enable_language(C)
 
+# The one lock state watcher of the shell: the file itself, as this program links nothing else of the shell.
+set(lockwatch ${CMAKE_CURRENT_SOURCE_DIR}/../../shell/common)
+
 # The windows, apart from main(), so that the input test can drive the real class.
 add_library(taossaver STATIC
     saverwindow.cpp saverwindow.h lockpermit.cpp lockpermit.h chipcheck.cpp chipcheck.h
-    saverfeed.cpp saverfeed.h saveraccess.cpp saveraccess.h poweroled.cpp poweroled.h ${header} ${code})
+    saverfeed.cpp saverfeed.h saveraccess.cpp saveraccess.h poweroled.cpp poweroled.h
+    ${lockwatch}/lockwatch.cpp ${lockwatch}/lockwatch.h ${header} ${code})
 qt_add_resources(taossaver "saver_qml" PREFIX /saver FILES CloseButton.qml)
-target_include_directories(taossaver PUBLIC ${CMAKE_CURRENT_SOURCE_DIR} PRIVATE ${CMAKE_CURRENT_BINARY_DIR})
-target_link_libraries(taossaver PUBLIC taosscene Qt6::Quick Qt6::Qml Qt6::Network PRIVATE Qt6::GuiPrivate
+target_include_directories(taossaver PUBLIC ${CMAKE_CURRENT_SOURCE_DIR} ${lockwatch} PRIVATE ${CMAKE_CURRENT_BINARY_DIR})
+target_link_libraries(taossaver PUBLIC taosscene Qt6::Quick Qt6::Qml Qt6::Network Qt6::DBus PRIVATE Qt6::GuiPrivate
     LayerShellQt::Interface PkgConfig::WaylandClient OpenGL::EGL)
 
-add_executable(taos-saver-host main.cpp host.cpp host.h)
+add_executable(taos-saver-host main.cpp host.cpp host.h live.cpp live.h)
 target_link_libraries(taos-saver-host PRIVATE taossaver PkgConfig::WaylandClient)
 if(TAOS_SAVER_TEST_OPTIONS)
     target_compile_definitions(taos-saver-host PRIVATE TAOS_SAVER_TEST_OPTIONS)

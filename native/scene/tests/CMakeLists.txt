@@ -19,6 +19,10 @@ if(TAOS_SAVER)
     target_link_libraries(tst_saverfeed PRIVATE taossaver Qt6::Test)
     add_test(NAME tst_saverfeed COMMAND tst_saverfeed)
 
+    add_executable(tst_poweroled tst_poweroled.cpp)
+    target_link_libraries(tst_poweroled PRIVATE taossaver Qt6::Test)
+    add_test(NAME tst_poweroled COMMAND tst_poweroled)
+
     # The screensaver's way in (commit 2), end to end against a fake socket and a fake hub on 127.0.0.1.
     add_executable(tst_saveraccess tst_saveraccess.cpp)
     target_link_libraries(tst_saveraccess PRIVATE taossaver Qt6::Test Qt6::Network)
