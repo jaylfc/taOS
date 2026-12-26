@@ -15,6 +15,7 @@ export function getBackendStatusSingleton(): BackendStatusController {
       healthUrl: "/api/health",
       onUp: () => {
         window.dispatchEvent(new CustomEvent("taos:backend-up"));
+        window.location.reload();
       },
     });
   }
