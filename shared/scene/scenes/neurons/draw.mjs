@@ -4,7 +4,8 @@
 import { pieces } from "../../core/scene.mjs";
 import { hash } from "../../core/num.mjs";
 import { lists, glow, disc, ring, line } from "./paint.mjs";
-import { path, places, drawLines, drawPoints, drawSparks, tie } from "./web.mjs";
+import { held, path, places, drawLines, drawPoints, drawSparks, tie } from "./web.mjs";
+import { scatterPlaces, roamRoom } from "./scatter.mjs";
 
 var STILL_SECONDS = 30;
 var FADE_SECONDS = 3;
@@ -26,6 +27,15 @@ function stillness(time, o) {
     dx: (hash("sx:" + slot, o.seed) / 4294967296 - 0.5) * o.width * 0.04,
     dy: (hash("sy:" + slot, o.seed) / 4294967296 - 0.5) * o.height * 0.05
   };
+}
+
+// Scattered agents and hubs do not circle the screen as they did on the oval, so
+// they all roam together, slowly, along a path that fills a patch: nothing rests,
+// and they stay apart.
+function roam(time, o, way) {
+  var r = roamRoom(o.width, o.height);
+  var turn = time * Math.PI * 2;
+  return { x: way.x + r.x * Math.sin(turn / 170), y: way.y + r.y * Math.sin(turn / 230) };
 }
 
 function body(out, piece, o, web, tied) {
@@ -63,13 +73,17 @@ function body(out, piece, o, web, tied) {
 }
 
 // The core's place, drawn a little inward and carried along the slow path, so
-// that hubs, which the core hardly moves, do not rest either.
+// that hubs, which the core hardly moves, do not rest either. Near an edge it is
+// drawn in softly, as the web is, so a ball and the heart of its glow stay whole.
 function carry(piece, o, way) {
+  var unit = Math.min(o.width, o.height) / 720;
+  var sides = 45 * unit + (o.still ? 0.02 * o.width : 0);
+  var ends = 45 * unit + (o.still ? 0.025 * o.height : 0);
   return {
     shape: piece.shape, size: piece.size, colour: piece.colour, light: piece.light, label: piece.label,
     place: [
-      o.width * 0.5 + (piece.place[0] - o.width * 0.5) * 0.93 + way.x,
-      o.height * 0.5 + (piece.place[1] - o.height * 0.5) * 0.9 + way.y
+      held(o.width * 0.5 + (piece.place[0] - o.width * 0.5) * 0.93 + way.x, o.width, sides),
+      held(o.height * 0.5 + (piece.place[1] - o.height * 0.5) * 0.9 + way.y, o.height, ends)
     ]
   };
 }
@@ -132,9 +146,9 @@ function frame(feed, time, options) {
   if (feed) {
     list = pieces(feed, at, {
       width: o.width, height: o.height, seed: o.seed,
-      brightness: 1, speed: 1, names: false, cards: false
+      brightness: 1, speed: 1, names: false, cards: false, scatter: scatterPlaces
     });
-    way = path(at, o);
+    way = roam(at, o, path(at, o));
     for (i = 0; i < list.length; i++) {
       p = carry(list[i], o, way);
       if (o.still && (p.shape === "spark" || p.shape === "trail" || p.shape === "comet" || p.shape === "head")) continue;
@@ -191,4 +205,4 @@ function dust(time, o, unit, fade) {
   return out;
 }
 
-export { frame, stillness };
+export { carry, frame, stillness };

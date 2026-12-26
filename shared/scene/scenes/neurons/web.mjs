@@ -298,4 +298,4 @@ function tie(out, web, x, y, inner, colour) {
   }
 }
 
-export { countFor, path, places, drawLines, drawPoints, drawSparks, tie };
+export { held, countFor, path, places, drawLines, drawPoints, drawSparks, tie };
