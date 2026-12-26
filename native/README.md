@@ -351,7 +351,7 @@ once its `TabInfo.ready` is true; today none is, so the app shows Board alone.
 - Sign-out, or a session that ends by itself, forgets the project: the board engine, `ProjectContext`, the Members
   panel and the disk cache are emptied and every tab page is destroyed. A page's engine therefore belongs to the
   page (created by it, gone with it); never keep a person's data in a singleton.
-- A tab has to allow for two things. A session that ends by itself (a 401) destroys its page even when the desktop
+- **Canvas** tab: project'''s shared canvas. `TabInfo.qml` has `ready: false`, so the tab does not show. The card that builds it adds its engine under `src/`, its fake and test under `tests/`, lists them in `tab.cmake`, sets `ready: true` and rewrites this file. 'One folder per tab' rule applies. No write request is sent by this card. Elements come in z order with kind, label and author. Unknown kinds are kept and labelled. Read rights: only owner or admin can read it; others get not found. The see and edit rights are for agents only. A session that ends by itself (a 401) destroys its page even when the desktop
   signs the same person in again a moment later, so a page with text being written saves its own draft as it is typed
   (kept per person, gone at sign-out) or accepts the loss. And `active` does not look at the window: it stays true
   while the window is minimised or behind another one, so a page that polls or plays something also checks
@@ -362,6 +362,7 @@ once its `TabInfo.ready` is true; today none is, so the app shows Board alone.
 - `create/` holds the new project form (`create/README.md`). It is included like a tab folder but is not a tab. "New
   project" (sidebar, a phone's project list, the screen with no project), `Ctrl+Shift+N` and `--new-project` open
   it; `POST /api/projects` (a person's session only) creates, and the new project opens on its board.
+- **Canvas** tab: project's shared canvas. 'TabInfo.qml' has `ready: false`, so the tab does not show. The card that builds it adds its engine under `src/`, its fake and test under `tests/`, lists them in `tab.cmake`, sets `ready: true` and rewrites this file. One
 - The fake controller loads every `<tab>/tests/fake_*.py` (module names unique across tabs); see the top of
   `tests/fake_projects_controller.py`. `tests/shots.sh <build> <out> tab <id>` takes that tab's screenshots
   (desktop, 3840x1200, mid and phone, dark and light; `THEMES="parallax workbench"` repeats them per theme).
