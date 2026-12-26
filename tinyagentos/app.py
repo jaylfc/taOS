@@ -1054,6 +1054,22 @@ def create_app(data_dir: Path | None = None, catalog_dir: Path | None = None) ->
         except Exception:
             logger.exception("orphan DM channel reconcile failed")
 
+        # Guests approved before this fix: every active registry agent with a
+        # live chat_session grant gets its user DM at once on startup, idempotent
+        # so a second startup creates nothing.
+        try:
+            from tinyagentos.chat.guest_agents import ensure_guest_dm, list_guests
+            _started = 0
+            for _g in await list_guests(app.state):
+                if await ensure_guest_dm(app.state, _g["canonical_id"]):
+                    _started += 1
+            if _started:
+                logger.info(
+                    "guest DM startup: created %d DM channel(s)", _started
+                )
+        except Exception:  # noqa: BLE001
+            logger.exception("guest DM startup pass failed")
+
         # Report (do NOT auto-clean) taOS containers with no backing agent
         # record.  Cleaning destroys a live container, so startup only surfaces
         # them; an operator cleans via POST /api/agents/reconcile-orphan-containers

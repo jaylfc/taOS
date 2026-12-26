@@ -61,6 +61,7 @@ from tinyagentos.base_store import PendingCapExceeded
 from tinyagentos.config import slugify_agent_name
 from tinyagentos.notification_labels import admin_user_ids, project_label
 from tinyagentos.routes.projects import _free_suggestions
+from tinyagentos.chat.guest_agents import CHAT_SCOPE, ensure_guest_dm
 
 logger = logging.getLogger(__name__)
 
@@ -1453,6 +1454,13 @@ async def approve_request_record(
             # Also write a RelationshipManager permission edge so the existing
             # permission-check path (can_communicate etc.) is aware of the agent.
             await rel_mgr.set_permission(canonical_id, "taos-instance", scope)
+
+            # Chat access: an approved chat_session grant puts the agent in
+            # Messages at once -- its DM channel exists the moment approval
+            # lands, with no manual step and no reload. A failure there is
+            # logged and never fails the approval.
+            if CHAT_SCOPE in granted_scopes:
+                await ensure_guest_dm(request.app.state, canonical_id)
 
         # If the agent was granted project_tasks and bound to a project, add it as a
         # member of that project so it shows up in the project's Members and joins the
@@ -3012,6 +3020,13 @@ async def approve_scope_request(
                 status_code=409,
                 detail="request was decided concurrently; check current status",
             )
+
+        # Chat access: an approved chat_session grant puts the agent in Messages
+        # at once -- its DM channel exists the moment approval lands, with no
+        # manual step and no reload. A failure there is logged and never fails
+        # the approval.
+        if CHAT_SCOPE in body.granted_scopes:
+            await ensure_guest_dm(request.app.state, canonical_id)
 
     await _retire_scope_request_notification(request, req_id)
     return {
