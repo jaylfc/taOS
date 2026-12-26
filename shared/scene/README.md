@@ -12,8 +12,12 @@ Qt loads `core/scene.mjs` as a module, as it is. A picture with 20 agents takes 
 
 `scenes/neurons/draw.mjs` gives one frame as flat draw lists: `frame(feed, time, { width, height, seed, glow, still })`. Without a feed it is the living web alone. Same language rules as the core.
 
-`options.scatter`, a function `(ids, width, height, seed, agents) -> {id: {x, y}}`, makes the core place agents and hubs
-there instead of on its oval and row; the first `agents` of the ids are the agents, the others the hubs. It is off unless given; only `scenes/neurons` gives it (`scenes/neurons/scatter.mjs`).
+The web is one round ball that turns. Every agent, service and model is a point of it (`scenes/neurons/scatter.mjs`),
+and pulses, sparks and flashes run along its lines from point to point (`scenes/neurons/routes.mjs`). A pulse keeps its way
+as point numbers, so head and tail lie on lines in every frame.
+
+The core can place agents and hubs through `options.scatter`, a function `(ids, width, height, seed, agents) -> {id: {x, y}}`
+(off unless given), and `options.flights: false` leaves out its own comets and sparks. `scenes/neurons` uses only the second.
 
 ## Shaders
 

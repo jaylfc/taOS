@@ -7,8 +7,8 @@
 //
 // This computer's account is found by what the hub offers: the row whose `computer` names this machine and whose
 // `local_uid` is this account; a computer that was paired again has more than one, then the one seen last counts.
-// When there is none, the page lists the rows and the person chooses the one to change. The default stays "Nothing
-// readable" (locked_level "none").
+// When there is none, the page lists the rows and the person chooses the one to change. The hub's default while
+// locked is "Everything" (locked_level "all"), for everybody.
 #include <QJsonObject>
 #include <QObject>
 #include <QPointer>
