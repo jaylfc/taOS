@@ -57,6 +57,138 @@ describe("which card, and how long", () => {
   });
 });
 
+describe("quiet turns", () => {
+  const works = (at, node, extra) => card(Math.round(at * 1000), at, node, Object.assign({ kind: "works" }, extra));
+  const BIG = 1798300000;
+  const who = (f, time) => shownCards(f, time).map((s) => [s.card.node.slice(-1), s.start - BIG]);
+  const from = (list, start) => list.filter((x) => x[1] >= start);
+
+  it("go through everybody at work or waiting, one every 12 seconds", () => {
+    const f = feed([works(BIG - 900, 1), works(BIG - 800, 2), card(3, BIG - 700, 3, { kind: "asks" })]);
+    const shown = from(who(f, BIG + 100), 0);
+    expect(shown.map((x) => x[1]).every((t, i, all) => !i || t - all[i - 1] === 12)).toBe(true);
+    for (let i = 0; i + 3 <= shown.length; i++) expect(new Set(shown.slice(i, i + 3).map((x) => x[0])).size).toBe(3);
+  });
+
+  it("let two take turns, and somebody alone come every 24 seconds for as long as it lasts", () => {
+    const two = from(who(feed([works(BIG - 900, 1), works(BIG - 800, 2)]), BIG + 100), 0).map((x) => x[0]).join("");
+    expect(two).toMatch(/^(12)+1?$|^(21)+2?$/);
+    const alone = feed([works(BIG - 9000, 1)]);
+    const starts = from(who(alone, BIG + 170), 0).map((x) => x[1]);
+    expect(starts.length).toBeGreaterThan(5);
+    expect(starts.every((t, i) => !i || t - starts[i - 1] === 24)).toBe(true);
+  });
+
+  it("wait 12 seconds after news, and give way to it", () => {
+    const f = feed([works(BIG - 900, 1), works(BIG - 800, 2), card(5, BIG + 30, 3)]);
+    const shown = who(f, BIG + 80);
+    const at = shown.findIndex((x) => x[0] === "3");
+    expect(shown[at][1]).toBeGreaterThanOrEqual(35);
+    expect(shown[at][1]).toBeLessThan(40);
+    expect(shown[at + 1][1] - shown[at][1]).toBeGreaterThanOrEqual(12);
+  });
+
+  it("show a new step at once when the place is free, and never an old one from a line", () => {
+    expect(who(feed([works(BIG, 1)]), BIG + 5.1)).toContainEqual(["1", 5]);
+    // Three agents, each with a new step every 2 seconds.
+    const many = [];
+    for (let i = 0; i < 90; i++) many.push(works(BIG + 2 * i + 0.3 * (i % 3), 1 + (i % 3), { until: BIG + 2 * i + 6 }));
+    const shown = shownCards(feed(many), BIG + 180);
+    expect(shown.length).toBeGreaterThan(20);
+    for (let i = 0; i < shown.length; i++) {
+      expect(shown[i].start - shown[i].card.at).toBeLessThan(12);
+      if (i) expect(shown[i].start - shown[i - 1].start).toBeGreaterThanOrEqual(5);
+    }
+  });
+
+  it("say nothing that has ended, and invent nothing", () => {
+    const f = feed([works(BIG - 100, 1, { until: BIG }), card(7, BIG - 100, 2, { kind: "asks", until: BIG })]);
+    expect(from(who(f, BIG + 170), 5)).toEqual([]);
+    expect(shownCards(feed([]), BIG)).toEqual([]);
+    expect(from(who(feed([card(1, BIG - 400, 1), card(2, BIG - 400, 2, { kind: "says" })]), BIG), -180)).toEqual([]);
+    // An answered question that still stood in line.
+    const line = feed([card(1, BIG, 1), card(2, BIG + 1, 2, { kind: "asks", until: BIG + 2 })]);
+    expect(who(line, BIG + 30)).toEqual([["1", 5]]);
+  });
+
+  it("belong only to agents that are switched on", () => {
+    const off = NODES.map((n) => (n.id === "agent:a1" ? Object.assign({}, n, { activity_shown: false }) : n));
+    const f = feed([works(BIG - 900, 1, { text: "Private step" })], { nodes: off });
+    for (let t = 0; t < 100; t += 5) expect(texts(draw(f, BIG + t))).not.toContain("Private step");
+  });
+
+  it("say only that it works at level names", () => {
+    const f = feed([works(BIG - 900, 1, { text: "Private step", tool: "Claude", machine: "studio" })]);
+    const seen = [];
+    for (let t = 0; t < 60; t += 3) seen.push(texts(draw(f, BIG + t, { readable: "names" })));
+    expect(seen.join("")).toContain("Working");
+    for (const word of ["Private", "Claude", "studio"]) expect(seen.join("")).not.toContain(word);
+  });
+
+  // What a host has at "time": answers every 2 seconds, a card that is over stays 180 seconds with its end.
+  const liveFeed = (all, time) => feed(all.filter((c) => c.at <= time - 2 && !(c.until && c.until < time - 180))
+    .map((c) => (c.until && c.until > time - 2 ? Object.assign({}, c, { until: undefined }) : c)));
+
+  it("never change what was shown when old cards leave the feed, also with somebody alone", () => {
+    const busy = [];
+    for (let i = 0; i < 400; i++) busy.push(works(BIG - 300 + 2.3 * i, 1 + (i % 3), { until: BIG - 300 + 2.3 * i + 7 }));
+    for (const all of [[works(BIG - 9000, 1)], [works(BIG - 9000, 1), works(BIG - 8000, 2), card(9, BIG + 20, 2)], busy]) {
+      let was = [];
+      for (let t = 0; t < 500; t += 0.5) {
+        const now = shownCards(liveFeed(all, BIG + t), BIG + t).map((s) => [s.start, s.seq, s.spot]);
+        const seen = (list) => list.filter((x) => x[0] > BIG + t - 62 && x[0] <= BIG + t - 0.5);
+        if (t) expect(seen(now), `at ${t}`).toEqual(seen(was));
+        was = now;
+      }
+      expect(was.length).toBeGreaterThan(5);
+    }
+  });
+
+  it.each([11, 12, 13, 14, 15])("neither jump nor pop up nor vanish while a real feed changes, feed %i", (number) => {
+    const life = () => {
+      let state = number;
+      const next = () => (state = (state * 48271) % 2147483647) / 2147483647;
+      const all = [];
+      for (let who1 = 1; who1 <= 3; who1++) {
+        let at = BIG - 300 + 40 * next();
+        while (at < BIG + 320) {
+          const lasts = 1 + next() * next() * (who1 === 1 ? 20 : 200);
+          const kind = next() < 0.1 ? "asks" : "works";
+          all.push(works(at, who1, { kind, until: at + lasts, text: "Step ".repeat(1 + Math.floor(next() * 30)) }));
+          if (next() < 0.1) all.push(card(Math.round(at * 1000) + 1, at + lasts, who1, { kind: "says" }));
+          at += lasts + (next() < 0.3 ? 60 * next() : 0);
+        }
+      }
+      return all;
+    };
+    const all = life();
+    const options = { width: 3840, height: 1200, readable: "all" };
+    let last = null;
+    let spot = null;
+    const fronts = new Set();
+    for (let t = 0; t < 300; t += 0.05) {
+      const views = cardViews(liveFeed(all, BIG + t), BIG + t, options);
+      const seen = {};
+      for (const v of views) {
+        seen[v.seq] = v;
+        const was = last && last[v.seq];
+        if (was) expect(Math.abs(v.y - was.y), `${v.seq} jumps at ${t}`).toBeLessThan(72);
+        expect(!last || was || v.alpha < 0.12, `${v.seq} pops up at ${t}`).toBeTruthy();
+        if (v.place === 0 && !fronts.has(v.seq)) {
+          fronts.add(v.seq);
+          if (views.length > 1) expect(v.spot, `same place again at ${t}`).not.toBe(spot);
+          spot = v.spot;
+        }
+      }
+      for (const seq in last || {}) {
+        expect(seen[seq] || last[seq].alpha < 0.12, `${seq} vanishes at ${t}`).toBeTruthy();
+      }
+      last = seen;
+    }
+    expect(fronts.size).toBeGreaterThan(12);
+  });
+});
+
 describe("cards beside each other", () => {
   const long = "Writing the notes for the wide picture, and keeping every line of the card inside its own edges tonight";
   // Another agent, the same one again, and one that was in front two cards ago.
