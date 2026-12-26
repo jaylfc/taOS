@@ -10,6 +10,7 @@ script).
 from __future__ import annotations
 
 import asyncio
+import json
 import logging
 import re
 from dataclasses import asdict
@@ -262,6 +263,19 @@ def _get_current_user(request: Request) -> dict | None:
 def _registry_get(registry, app_id: str):
     """Look up a manifest by ID."""
     return registry.get(app_id)
+
+
+def _json_response_payload(resp) -> dict | None:
+    """Best-effort parse of a JSONResponse body into a mutable dict."""
+    if not isinstance(resp, JSONResponse):
+        return None
+    try:
+        body = resp.body
+        if isinstance(body, bytes):
+            body = body.decode("utf-8")
+        return json.loads(body)
+    except Exception:  # noqa: BLE001
+        return None
 
 
 def _verify_manifest_for_install(
@@ -982,13 +996,57 @@ async def install_app(request: Request):
         # Best-effort: read status code on the response to mark final
         # state. JSONResponse defaults to 200 on success.
         success = getattr(legacy_resp, "status_code", 200) < 400
-        progress.finish(install_id, success=success)
-        if success:
+        wiring = None
+        if success and isinstance(getattr(manifest, "gpu_queue", None), dict):
+            card = body.get("card")
+            if not card:
+                success = False
+                progress.finish(
+                    install_id, success=False,
+                    error=f"install of {manifest_id} joins the GPU queue but no card was granted",
+                )
+                return JSONResponse(
+                    {
+                        "error": (
+                            f"{manifest.name or manifest_id} joins the GPU queue, but no card was granted. "
+                            "Pass the granted card with the request, e.g. {\"card\": \"GPU-test-3090\"}."
+                        ),
+                        "install_id": install_id,
+                        "needs_gpu_queue_card": True,
+                    },
+                    status_code=422,
+                )
             try:
                 from tinyagentos.gpu_queue_wiring import wire_install
-                await wire_install(request.app, manifest, manifest_id)
+                wiring = await wire_install(request.app, manifest, manifest_id, card)
             except Exception:  # noqa: BLE001
                 logger.exception("gpu_queue_wiring: install wiring failed for %s", manifest_id)
+                success = False
+                progress.finish(
+                    install_id, success=False,
+                    error=f"gpu_queue wiring failed for {manifest_id}",
+                )
+                return JSONResponse(
+                    {
+                        "error": f"GPU queue wiring failed for {manifest_id}; the install was not completed",
+                        "install_id": install_id,
+                    },
+                    status_code=500,
+                )
+        progress.finish(install_id, success=success)
+        if success and wiring is not None:
+            payload = _json_response_payload(legacy_resp)
+            if payload is not None:
+                payload["gpu_queue"] = {
+                    "joins_queue": True,
+                    "kind": wiring["kind"],
+                    "card": wiring["card"],
+                    "consent": (
+                        f"{manifest.name or manifest_id} joins the GPU queue on card {wiring['card']}. "
+                        "The comfy-ctl sidecar is provisioned headlessly -- no first-run window needed."
+                    ),
+                }
+                return JSONResponse(payload, status_code=legacy_resp.status_code)
         return legacy_resp
 
     device = await get_device_capability(request, target_remote)
@@ -1230,16 +1288,28 @@ async def uninstall_app(request: Request):
         )
 
     store = request.app.state.installed_apps
-    removed = await store.uninstall(app_id)
-    await store.remove_runtime_location(app_id)
-    if registry is not None:
-        registry.mark_uninstalled(app_id)
     if isinstance(getattr(manifest, "gpu_queue", None), dict):
+        # Reverse the install wiring BEFORE clearing the store record so a
+        # wiring failure leaves the app installed (no leftover secret, no
+        # orphaned gpu_engines entry, no partial uninstall reported as success).
         try:
             from tinyagentos.gpu_queue_wiring import wire_uninstall
             await wire_uninstall(request.app, app_id)
         except Exception:  # noqa: BLE001
             logger.exception("gpu_queue_wiring: uninstall wiring failed for %s", app_id)
+            return JSONResponse(
+                {
+                    "ok": False,
+                    "app_id": app_id,
+                    "status": "uninstall_wiring_failed",
+                    "error": f"GPU queue unwiring failed for {app_id}; the app remains installed",
+                },
+                status_code=500,
+            )
+    removed = await store.uninstall(app_id)
+    await store.remove_runtime_location(app_id)
+    if registry is not None:
+        registry.mark_uninstalled(app_id)
     # Remove the install_registry row for local host installs (docker/pip/script).
     # LXC installs use location_kind="legacy_lxc" and are not removed here.
     # Remote installs (runtime_host != 127.0.0.1) are not removed here either,

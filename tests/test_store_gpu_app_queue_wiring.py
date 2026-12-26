@@ -5,6 +5,7 @@ reversed on uninstall (headless -- no first-run window needed)."""
 from __future__ import annotations
 
 import stat
+from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 import pytest_asyncio
@@ -89,6 +90,15 @@ async def test_store_install_wires_gpu_queue(authed_client):
     assert mode == 0o600, oct(mode)
     assert token_file.read_text(encoding="utf-8").strip() == wired["token"]
 
+    # sidecar provisioning for the app group: env file + systemd unit
+    env_file = app_state.data_dir / "comfy-ctl" / f"{APP_ID}.env"
+    assert env_file.exists()
+    assert f"COMFY_CTL_TOKEN_FILE={token_file}" in env_file.read_text(encoding="utf-8")
+    assert f"COMFY_CTL_LISTEN_PORT=30189" in env_file.read_text(encoding="utf-8")
+    unit_file = app_state.data_dir / "comfy-ctl" / f"comfy-ctl@{APP_ID}.service"
+    assert unit_file.exists()
+    assert "comfy_ctl.py" in unit_file.read_text(encoding="utf-8")
+
     # placement row for the engine pinned to the granted card
     placement = await app_state.gpu_placement_store.get("engine", APP_ID)
     assert placement.gpus == (CARD,)
@@ -116,6 +126,10 @@ async def test_store_uninstall_reverses_gpu_queue_wiring(authed_client):
     token_file = app_state.data_dir / "comfy-ctl" / f"{APP_ID}.token"
     assert not token_file.exists()
 
+    # sidecar files removed too
+    assert not (app_state.data_dir / "comfy-ctl" / f"{APP_ID}.env").exists()
+    assert not (app_state.data_dir / "comfy-ctl" / f"comfy-ctl@{APP_ID}.service").exists()
+
     # placement row gone (back to default: any card)
     placement = await app_state.gpu_placement_store.get("engine", APP_ID)
     assert placement.is_any
@@ -132,3 +146,118 @@ async def test_manifest_without_gpu_queue_wires_nothing(authed_client, app):
     resp = await client.get("/api/config")
     assert resp.status_code == 200, resp.text
     assert not any(e.get("name") == "other" for e in _engines(resp.json()["yaml"]))
+    # No side effects at all: no secret, no token file, no placement row.
+    resp = await client.get("/api/secrets/comfy-ctl-other")
+    assert resp.status_code == 404, resp.text
+    token_file = app.state.data_dir / "comfy-ctl" / "other.token"
+    assert not token_file.exists()
+    placement = await app.state.gpu_placement_store.get("engine", "other")
+    assert placement.is_any
+
+
+@pytest.mark.asyncio
+async def test_store_install_route_passes_granted_card(authed_client, app):
+    """Driving install-v2 must forward the granted card to wire_install."""
+    client, app_obj = authed_client
+    await app_obj.state.installed_apps.init()
+    manifest = _manifest()
+    reg = MagicMock()
+    reg.get = MagicMock(return_value=manifest)
+    reg.mark_installed = MagicMock()
+    app_obj.state.registry = reg
+
+    wired_calls: list[tuple[str, str]] = []
+
+    async def fake_wire_install(a, m, aid, card):
+        wired_calls.append((aid, card))
+        return {
+            "wired": True,
+            "app_id": aid,
+            "kind": "comfyui",
+            "card": card,
+            "secret_name": SECRET_NAME,
+        }
+
+    with patch(
+        "tinyagentos.routes.store_install.license_gate.enforce", new=AsyncMock(return_value=None)
+    ), patch(
+        "tinyagentos.routes.store_install.run_packaged_install",
+        new=AsyncMock(return_value={"success": True, "host_port": 31000}),
+    ), patch("tinyagentos.gpu_queue_wiring.wire_install", new=fake_wire_install):
+        r = await client.post(
+            "/api/store/install-v2",
+            json={"manifest_id": APP_ID, "card": CARD, "accepted": True},
+        )
+    assert r.status_code == 200, r.text
+    assert wired_calls == [(APP_ID, CARD)], wired_calls
+    body = r.json()
+    assert body["gpu_queue"]["joins_queue"] is True
+    assert body["gpu_queue"]["card"] == CARD
+    assert "joins the GPU queue" in body["gpu_queue"]["consent"]
+
+
+@pytest.mark.asyncio
+async def test_store_install_route_refuses_without_granted_card(authed_client, app):
+    client, app_obj = authed_client
+    await app_obj.state.installed_apps.init()
+    manifest = _manifest()
+    reg = MagicMock()
+    reg.get = MagicMock(return_value=manifest)
+    app_obj.state.registry = reg
+
+    with patch(
+        "tinyagentos.routes.store_install.license_gate.enforce", new=AsyncMock(return_value=None)
+    ), patch(
+        "tinyagentos.routes.store_install.run_packaged_install",
+        new=AsyncMock(return_value={"success": True}),
+    ), patch("tinyagentos.gpu_queue_wiring.wire_install", new=AsyncMock()):
+        r = await client.post(
+            "/api/store/install-v2",
+            json={"manifest_id": APP_ID, "accepted": True},
+        )
+    assert r.status_code == 422, r.text
+    assert r.json()["needs_gpu_queue_card"] is True
+
+
+@pytest.mark.asyncio
+async def test_store_install_route_surfaces_wiring_failure(authed_client, app):
+    client, app_obj = authed_client
+    await app_obj.state.installed_apps.init()
+    manifest = _manifest()
+    reg = MagicMock()
+    reg.get = MagicMock(return_value=manifest)
+    app_obj.state.registry = reg
+
+    async def boom(a, m, aid, card):
+        raise RuntimeError("secret backend down")
+
+    with patch(
+        "tinyagentos.routes.store_install.license_gate.enforce", new=AsyncMock(return_value=None)
+    ), patch(
+        "tinyagentos.routes.store_install.run_packaged_install",
+        new=AsyncMock(return_value={"success": True}),
+    ), patch("tinyagentos.gpu_queue_wiring.wire_install", new=boom):
+        r = await client.post(
+            "/api/store/install-v2",
+            json={"manifest_id": APP_ID, "card": CARD, "accepted": True},
+        )
+    assert r.status_code == 500, r.text
+
+
+@pytest.mark.asyncio
+async def test_store_uninstall_route_surfaces_wiring_failure(authed_client, app):
+    client, app_obj = authed_client
+    await app_obj.state.installed_apps.init()
+    manifest = _manifest()
+    reg = MagicMock()
+    reg.get = MagicMock(return_value=manifest)
+    app_obj.state.registry = reg
+
+    async def boom(a, aid):
+        raise RuntimeError("secret delete failed")
+
+    with patch(
+        "tinyagentos.routes.store_install.license_gate.enforce", new=AsyncMock(return_value=None)
+    ), patch("tinyagentos.gpu_queue_wiring.wire_uninstall", new=boom):
+        r = await client.post("/api/store/uninstall-v2", json={"app_id": APP_ID})
+    assert r.status_code == 500, r.text
