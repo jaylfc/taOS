@@ -15,7 +15,7 @@ import time
 SNAPSHOT_TIMEOUT_S = 1800
 
 from .backend import ContainerInfo, _parse_memory, detect_runtime, get_backend, set_backend
-from .bind_mounts import apply_mounts
+from .bind_mounts import apply_mounts, refuse_mount_spec
 from .docker import DockerBackend
 from .lxc import LXCBackend
 from .native import NativeBackend as NativeBackend
@@ -377,6 +377,19 @@ async def create_container(
     else:
         image_ref = image
 
+    # --- BEGIN ISSUE 1: Validate mounts BEFORE launching the container ---
+    # Check every mount spec before incus launch. If any spec is invalid,
+    # return early without launching so no running container is left behind.
+    if mounts:
+        for idx, mount in enumerate(mounts):
+            error = refuse_mount_spec(mount)
+            if error is not None:
+                return {
+                    "success": False,
+                    "error": f"mount {idx}: {error}",
+                }
+    # ----------------------------------------------------------------
+
     code, output = await _run(
         ["incus", "launch", image_ref, target], timeout=300,
     )
@@ -441,6 +454,12 @@ async def create_container(
     elif not remote:
         mount_error = await apply_mounts(target, mounts, host_uid, _run)
         if mount_error is not None:
+            # Attach failed after launch — delete the container this call launched,
+            # then return the error.  If the delete itself fails, say so in the
+            # error text so the operator knows the container may be orphaned.
+            del_code, del_out = await _run(["incus", "delete", target, "--force"])
+            if del_code != 0:
+                mount_error["error"] = f"{mount_error['error']}; failed to delete container {target}: {del_out}"
             return mount_error
     for key, value in (env or {}).items():
         ecode, eout = await _run([

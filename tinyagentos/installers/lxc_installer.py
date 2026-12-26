@@ -29,6 +29,7 @@ WorkingDirectory=/home/git
 ExecStart=/usr/local/bin/gitea web -c /etc/gitea/app.ini
 Restart=always
 Environment=USER=git HOME=/home/git GITEA_WORK_DIR=/home/git
+
 [Install]
 WantedBy=multi-user.target
 """
@@ -297,6 +298,17 @@ class LXCInstaller(AppInstaller):
         resolved_mounts = resolve_manifest_mounts(manifest_mounts, host_mounts)
         if isinstance(resolved_mounts, str):
             return {"success": False, "error": resolved_mounts}
+
+        # If targeting a remote host and there are resolved mounts, refuse before launch.
+        # Host paths do not exist on the worker, and a readonly mount would let the
+        # app run without its data silently (the mount is skipped at launch).
+        if target_remote is not None and resolved_mounts:
+            return {
+                "success": False,
+                "error": "cannot create container with mounts on a remote target: "
+                         "host paths do not exist on the worker; refuse before launch "
+                         "to avoid the app running without its data",
+            }
 
         # If GPU is requested, validate nvidia-container-toolkit and driver
         if gpu_pci_addresses:

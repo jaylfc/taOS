@@ -51,7 +51,7 @@ class TestReadonlyMounts:
             )
 
         assert result["success"] is False
-        assert "host path" in result.get("error", "").lower() or "missing" in result.get("error", "").lower()
+        assert "host_path" in result.get("error", "").lower() or "empty" in result.get("error", "").lower() or "mount spec" in result.get("error", "").lower()
 
     @pytest.mark.asyncio
     async def test_generated_device_carries_idmap_setting(self):

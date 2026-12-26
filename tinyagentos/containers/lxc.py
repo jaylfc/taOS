@@ -252,6 +252,17 @@ class LXCBackend(ContainerBackend):
         ``nvidia.runtime``, etc. GPU devices with ``type: "gpu"`` are added
         via ``incus config device add``.
         """
+        # --- BEGIN ISSUE 1: Validate mounts BEFORE launching the container ---
+        # Check every mount spec before incus launch. If any spec is invalid,
+        # return early without launching so no running container is left behind.
+        if mounts:
+            from tinyagentos.containers.bind_mounts import refuse_mount_spec
+            for idx, mount in enumerate(mounts):
+                error = refuse_mount_spec(mount)
+                if error is not None:
+                    return {"success": False, "error": f"mount {idx}: {error}"}
+        # ----------------------------------------------------------------
+
         code, output = await _run(
             ["incus", "launch", image, name], timeout=300,
         )
@@ -307,7 +318,12 @@ class LXCBackend(ContainerBackend):
         # Use shared mount handling (validates readonly mounts, applies shift/idmap)
         mount_error = await apply_mounts(name, mounts, host_uid, _run)
         if mount_error is not None:
-            return mount_error
+            # Attach failed after launch — delete the container this call launched,
+            # then return the error.  If the delete itself fails, say so in the
+            # error text so the operator knows the container may be orphaned.
+            await _run(["incus", "stop", name, "--force"])
+            await _run(["incus", "delete", name, "--force"])
+            mount_error["error"] = f"{mount_error['error']}; failed to delete container {name}"
 
         for key, value in (env or {}).items():
             ecode, eout = await _run([

@@ -48,7 +48,42 @@ def normalise_mount(mount: MountSpec) -> tuple[str, str, bool, str | None]:
             raise ValueError(f"mount tuple must have 2 or 3 elements, got {len(mount)}")
     else:
         raise ValueError(f"mount must be tuple or dict, got {type(mount).__name__}")
+
+    # Validate host and container paths: refuse empty, not absolute, .., newline/NUL/colon
+    for path_name, path in [("host_path", host_path), ("container_path", container_path)]:
+        if not path:
+            raise ValueError(f"{path_name} path is empty")
+        if not path.startswith("/"):
+            raise ValueError(f"{path_name} path is not absolute: {path!r}")
+        if ".." in path.split("/"):
+            raise ValueError(f"{path_name} path contains '..' component: {path!r}")
+        if "\n" in path or "\r" in path:
+            raise ValueError(f"{path_name} path contains newline or carriage return: {path!r}")
+        if "\x00" in path:
+            raise ValueError(f"{path_name} path contains NUL: {path!r}")
+        if ":" in path:
+            raise ValueError(f"{path_name} path contains colon (splitter for docker, apple, systemd): {path!r}")
+
     return host_path, container_path, readonly, shift
+
+
+def refuse_mount_spec(mount: MountSpec) -> str | None:
+    """Return an error string if *mount* is invalid, or ``None`` when it is fine.
+
+    This is the "normalise-and-refuse" half of the old ``apply_mounts``: it
+    validates the mount spec and rejects ones that cannot be applied (e.g. a
+    readonly mount with no host path).  Call this *before* launching the
+    container so that a failed check never leaves a running container behind.
+    """
+    try:
+        host_path, container_path, readonly, _ = normalise_mount(mount)
+    except ValueError as e:
+        return f"mount spec error: {e}"
+
+    if readonly and not host_path:
+        return f"host path is required for readonly mount"
+
+    return None
 
 
 def _disk_device_cmd(
@@ -71,7 +106,11 @@ def _disk_device_cmd(
     # Honour uid mapping: raw.idmap is set on the container when host_uid
     # is provided; shift=true on the disk device is also accepted by Incus
     # for idmapped mounts and satisfies per-device idmap/shift requirements.
-    if shift is True or (shift is None and host_uid is not None):
+    # Only add shift when the mount spec itself asks for it (shift is True).
+    # Do NOT add shift just because host_uid is set — the container already has
+    # raw.idmap set separately in create_container, and adding shift=true here
+    # would create a second id mapping.
+    if shift is True:
         cmd.append("shift=true")
     elif isinstance(shift, str) and shift:
         cmd.append(f"shift={shift}")
@@ -87,9 +126,14 @@ async def apply_mounts(
     """Attach every bind mount to ``target`` as an Incus disk device.
 
     Returns ``None`` when all mounts were applied, or the ``{"success": False,
-    "error": ...}`` dict to hand back to the caller when a readonly mount has
-    no host path (the install must be refused). ``run`` is the container
-    module's ``_run`` so the existing test patch point keeps working.
+    "error": ...}`` dict to hand back to the caller when a mount failed to
+    attach. ``run`` is the container module's ``_run`` so the existing test
+    patch point keeps working.
+
+    This is the "attach" half of the old ``apply_mounts``: it runs after the
+    container has been launched.  If any attachment fails, the caller is
+    responsible for deleting the container (the caller in
+    ``create_container`` will do that).
     """
     for idx, mount in enumerate(mounts or []):
         try:

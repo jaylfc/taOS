@@ -375,6 +375,13 @@ class NativeBackend(ContainerBackend):
                 return {"success": False, "name": name, "error": f"invalid mount spec: {e}"}
             if readonly and not host_path:
                 return {"success": False, "name": name, "error": "host path is required for readonly mount"}
+            # Validate paths for systemd: refuse spaces and % which systemd
+            # reads in its own way (ExecStart, BindPaths etc.).
+            for path_name, path in [("host_path", host_path), ("container_path", container_path)]:
+                if " " in path:
+                    return {"success": False, "name": name, "error": f"{path_name} path contains space (systemd may misparse): {path!r}"}
+                if "%" in path:
+                    return {"success": False, "name": name, "error": f"{path_name} path contains % (systemd escape): {path!r}"}
             # systemd expects host_path:container_path format
             if readonly:
                 mount_lines += f"BindReadOnlyPaths={host_path}:{container_path}\n"
