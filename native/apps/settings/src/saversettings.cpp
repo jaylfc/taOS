@@ -6,6 +6,8 @@
 #include <QJsonArray>
 #include <QSysInfo>
 
+#include <unistd.h>
+
 using namespace Qt::StringLiterals;
 
 namespace TaosSettings {
@@ -25,6 +27,9 @@ QString ownHostName()
     }
     return QSysInfo::machineHostName();
 }
+
+// "desk", "Desk" and "desk.home.arpa" are one computer.
+QString shortName(const QString &host) { return host.section(u'.', 0, 0).toLower(); }
 } // namespace
 
 SaverSettings::SaverSettings(QObject *parent) : QObject(parent) {}
@@ -75,20 +80,36 @@ void SaverSettings::refresh()
 void SaverSettings::takeRows(const QJsonObject &doc)
 {
     const QJsonArray savers = doc.value(u"savers"_s).toArray();
+    const QVariantMap before = row();
+    const QString own = shortName(ownHostName());
+    QHash<QString, int> named;   // how many rows a computer's name stands for
     m_rows.clear();
-    const QString own = ownHostName();
-    int open = -1;
-    for (int i = 0; i < savers.size(); ++i) {
-        const QJsonObject row = savers.at(i).toObject();
-        QVariantMap v = viewOf(row);
-        // This computer's account is found by what the hub offers: the row whose `computer` names this machine.
-        const bool thisOne = !own.isEmpty() && v.value(u"computer"_s).toString() == own;
-        v.insert(u"this_one"_s, thisOne);
+    m_open = -1;
+    int chosen = -1;
+    for (const QJsonValue &saver : savers) {
+        const QVariantMap v = viewOf(saver.toObject());
+        const int i = int(m_rows.size());
         m_rows << v;
-        if (thisOne && open < 0)
-            open = i;
+        ++named[v.value(u"computer"_s).toString()];
+        if (v.value(u"node_did"_s) == before.value(u"node_did"_s) && v.value(u"local_uid"_s) == before.value(u"local_uid"_s))
+            chosen = i;
+        if (own.isEmpty() || shortName(v.value(u"computer"_s).toString()) != own
+            || v.value(u"local_uid"_s).toLongLong() != qint64(::getuid()))
+            continue;
+        if (m_open < 0 || v.value(u"last_seen"_s).toDouble() > m_rows.at(m_open).toMap().value(u"last_seen"_s).toDouble())
+            m_open = i;
     }
-    m_open = open;
+    for (QVariant &entry : m_rows) {
+        QVariantMap v = entry.toMap();
+        const QString computer = v.value(u"computer"_s).toString();
+        v.insert(u"label"_s, named.value(computer) > 1
+                                 ? tr("%1 (account %2)").arg(computer, QString::number(v.value(u"local_uid"_s).toLongLong()))
+                                 : computer);
+        entry = v;
+    }
+    m_thisFound = m_open >= 0;
+    if (!m_thisFound)
+        m_open = chosen;   // what the person chose stays chosen
     if (m_rows.isEmpty()) {
         m_phase = QStringLiteral("empty");
         m_message = tr("No computer has a screensaver row yet. Start the screensaver once, then choose here.");
@@ -103,12 +124,23 @@ QVariantMap SaverSettings::viewOf(const QJsonObject &row) const
 {
     return {
         {u"node_did"_s, row.value(u"node_did"_s).toString()},
-        {u"local_uid"_s, row.value(u"local_uid"_s).toDouble()},
+        {u"local_uid"_s, row.value(u"local_uid"_s).toInteger()},
         {u"computer"_s, row.value(u"computer"_s).toString()},
         {u"shown"_s, row.value(u"shown"_s).toBool()},
         {u"open_level"_s, row.value(u"open_level"_s).toString()},
         {u"locked_level"_s, row.value(u"locked_level"_s).toString()},
+        {u"last_seen"_s, row.value(u"last_seen"_s).toDouble()},
     };
+}
+
+void SaverSettings::choose(int index)
+{
+    if (m_thisFound || m_busy || index < 0 || index >= m_rows.size() || index == m_open)
+        return;
+    m_open = index;
+    m_applyError.clear();
+    emit applyChanged();
+    emit changed();
 }
 
 void SaverSettings::set(const QString &key, const QVariant &value)
@@ -131,7 +163,7 @@ void SaverSettings::set(const QString &key, const QVariant &value)
         return;
     const QString path = QString(u"/api/settings/cluster-sso/savers/%1/%2"_s)
                              .arg(r.value(u"node_did"_s).toString())
-                             .arg(QString::number(r.value(u"local_uid"_s).toDouble()));
+                             .arg(QString::number(r.value(u"local_uid"_s).toLongLong()));
     m_busy = true;
     m_applyError.clear();
     emit applyChanged();

@@ -6,6 +6,8 @@ repo/15-content-blocks.md is. -->
 
 The shared scene core (`shared/scene/`) is the math of the screensaver picture. On the native desktop `taos-saver-host` (`native/scene/`) draws it, started by `taos-power`. It shows the signed-in person's own agents: it gets a screensaver key from the computer's sign-in service and reads `GET /api/saver/v1/activity` of their hub every 2 seconds. Nobody signed in, a computer that is not linked, or a hub that does not answer: the picture plays without agents, and nothing on it says so. The web desktop does not draw it yet.
 
+The person decides what it may show in Settings > Lock and screen, for each computer and account: "Show my agents", and "While locked, show" (everything, names and cards without messages, or nothing readable, which is the default). The hub stores the choice (`GET /api/settings/cluster-sso/savers`, `PUT /api/settings/cluster-sso/savers/{node_did}/{local_uid}`) and takes only the person's own signed-in session for it: an agent cannot change it.
+
 When the picture is running, these rules hold:
 
 - An agent is in the picture only when that agent is marked `activity_shown`. A missing mark means the agent is not there. An event that names them as one end is not drawn either.

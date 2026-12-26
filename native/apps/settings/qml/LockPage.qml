@@ -33,6 +33,9 @@ PageBase {
         { value: 0, text: qsTr("Immediately") }, { value: 1, text: qsTr("After 1 minute") }, { value: 5, text: qsTr("After 5 minutes") },
         { value: 15, text: qsTr("After 15 minutes") }, { value: 30, text: qsTr("After 30 minutes") }, { value: 60, text: qsTr("After 1 hour") },
         { value: -1, text: qsTr("Never") }]
+    readonly property var lockedLevels: [
+        { value: "all", text: qsTr("Everything") }, { value: "names", text: qsTr("Names and cards, no messages") },
+        { value: "none", text: qsTr("Nothing readable") }]
     readonly property var saverChoices: [
         { value: 0, text: qsTr("Never") }, { value: 1, text: qsTr("1 minute") }, { value: 2, text: qsTr("2 minutes") },
         { value: 5, text: qsTr("5 minutes") }, { value: 10, text: qsTr("10 minutes") }, { value: 15, text: qsTr("15 minutes") },
@@ -67,32 +70,35 @@ PageBase {
         }
     }
     // What the screensaver may show, per computer account, from the hub's own rows (SettingsContext::saver).
+    Txt {
+        width: parent.width
+        visible: text.length > 0
+        text: Settings.saver.phase === "error" ? Settings.saver.message : Settings.saver.applyError
+        color: TaosStyle.danger
+        Accessible.role: Accessible.AlertMessage
+    }
     Group {
         heading: qsTr("Screensaver, what it may show")
-        Txt {
-            width: parent.width
+        SRow {
+            title: qsTr("Nothing to choose yet")
+            description: qsTr("Start the screensaver once, then choose here.")
             visible: Settings.saver.phase === "empty"
-            text: qsTr("Start the screensaver once, then choose here.")
-            color: TaosStyle.textSecondary
-            font.pixelSize: TaosStyle.smallSize
         }
-        // More than one computer and this one cannot be found: the rows are listed with their names instead.
-        Txt {
-            width: parent.width
-            visible: Settings.saver.phase === "ready" && Settings.saver.row.node_did === undefined && Settings.saver.rows.length > 0
-            text: {
-                const names = Settings.saver.rows.map((r) => r.computer).join(", ")
-                return qsTr("This computer is not among them: %1.").arg(names)
+        // The hub knows no row for this computer's account under its name: the person chooses the computer.
+        SRow {
+            title: qsTr("Computer")
+            description: qsTr("This computer has no screensaver of yours yet. Choose the one to change.")
+            visible: Settings.saver.rows.length > 0 && !Settings.saver.thisFound
+            unavailable: Settings.saver.busy
+            Picker {
+                implicitWidth: page.pickerWidth
+                label: qsTr("Computer")
+                model: Settings.saver.rows
+                textRole: "label"
+                displayText: currentIndex < 0 ? qsTr("Choose") : currentText
+                currentIndex: Settings.saver.current
+                onActivated: (i) => { Settings.saver.choose(i); currentIndex = Qt.binding(() => Settings.saver.current) }
             }
-            color: TaosStyle.textSecondary
-            font.pixelSize: TaosStyle.smallSize
-        }
-        Txt {
-            width: parent.width
-            visible: Settings.saver.phase === "error"
-            text: Settings.saver.message
-            color: TaosStyle.danger
-            Accessible.role: Accessible.AlertMessage
         }
         SRow {
             settingId: "lock.saverAgents"
@@ -108,15 +114,19 @@ PageBase {
             settingId: "lock.saverLockedLevel"
             visible: Settings.saver.row.node_did !== undefined
             unavailable: Settings.saver.busy
-            note: qsTr("Anybody in the room can read it.")
-            Segmented {
+            note: Settings.saver.row.locked_level === "none" ? "" : qsTr("Anybody in the room can read it.")
+            Picker {
+                id: lockedLevel
+                readonly property int stored: page.lockedLevels.findIndex((l) => l.value === Settings.saver.row.locked_level)
+                implicitWidth: page.stackedPicker ? page.pickerWidth : 250
                 label: qsTr("While locked, show")
-                options: [
-                    { value: "all", label: qsTr("Everything") },
-                    { value: "names", label: qsTr("Names and cards, no messages") },
-                    { value: "none", label: qsTr("Nothing readable") }]
-                current: Settings.saver.row.locked_level !== undefined ? Settings.saver.row.locked_level : "none"
-                onPicked: (v) => Settings.saver.set("locked_level", v)
+                model: page.lockedLevels
+                textRole: "text"
+                currentIndex: stored
+                onActivated: (i) => {
+                    Settings.saver.set("locked_level", page.lockedLevels[i].value)
+                    currentIndex = Qt.binding(() => lockedLevel.stored)   // the stored value, until the hub took the new one
+                }
             }
         }
     }
