@@ -29,6 +29,7 @@ Exit code of `check` is 0 with a card id on stdout when work is available, so a
 wrapper can gate on it. Prints nothing and exits 0 when idle.
 """
 import json
+import re
 import os
 import sys
 import urllib.request
@@ -85,9 +86,26 @@ def _req(base, path, payload=None, method=None):
 
 
 def _msgs(channel, limit=5):
-    """Recent messages on an A2A channel, tolerant of list-or-dict responses."""
+    """Recent messages on an A2A channel, tolerant of list-or-dict responses.
+
+    The proxy answers a bus outage with HTTP 200 and ``available: false``;
+    that is a failed read, not an empty channel, so it raises and the
+    caller's warning names it."""
     d = _req(BUS, f"/api/a2a/bus/messages?channel={channel}&limit={limit}")
+    if isinstance(d, dict) and d.get("available") is False:
+        raise RuntimeError("the bus reports itself unavailable")
     return d if isinstance(d, list) else d.get("messages", [])
+
+
+def _mentioned(body) -> bool:
+    """True when a message addresses one of this agent's names as a whole
+    token (optionally @-prefixed): a short handle must not match inside
+    other words — 'robot' and '@bot-2' are not mentions of 'bot'."""
+    b = (body or "").lower()
+    return any(
+        re.search(r"(?<![a-z0-9-])@?" + re.escape(n.lower()) + r"(?![a-z0-9-])", b)
+        for n in NAMES
+    )
 
 
 def _claimable(t):
@@ -122,7 +140,10 @@ def cmd_check():
             c.strip() for c in (os.environ.get("TAOS_WATCH") or "").split(",") if c.strip()
         }
         try:
-            names = [c.get("channel") for c in _req(BUS, "/api/a2a/bus/channels").get("channels", [])]
+            chans = _req(BUS, "/api/a2a/bus/channels")
+            if isinstance(chans, dict) and chans.get("available") is False:
+                raise RuntimeError("the bus reports itself unavailable")
+            names = [c.get("channel") for c in chans.get("channels", [])]
             for name in names:
                 if name not in watch:
                     continue
@@ -130,7 +151,7 @@ def cmd_check():
                     print(f"[watch:{name}] {m.get('from')}: {(m.get('body') or '')[:200]}")
             for name in names:
                 for m in _msgs(name):
-                    if any(n.lower() in (m.get("body") or "").lower() for n in NAMES):
+                    if _mentioned(m.get("body")):
                         print(f"[mention:{name}] {m.get('from')}: {(m.get('body') or '')[:200]}")
         except Exception as exc:
             # A stale TAOS_BUS (the old raw-bus value) must not fail silently:

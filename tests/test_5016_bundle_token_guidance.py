@@ -235,7 +235,7 @@ def test_join_kit_readme_covers_handle_and_the_bus_upgrade():
     assert "7900" in readme and "6969" in readme
 
 
-def _stub_server(messages, fail_bus=False, channels=("general",)):
+def _stub_server(messages, fail_bus=False, channels=("general",), unavailable=False):
     seen: list[tuple[str, str, dict | None]] = []
 
     class Handler(BaseHTTPRequestHandler):
@@ -254,6 +254,10 @@ def _stub_server(messages, fail_bus=False, channels=("general",)):
             seen.append(("GET", self.path, None))
             if self.path.startswith("/api/a2a/bus/") and fail_bus:
                 self._json({"error": "nope"}, status=500)
+            elif self.path.startswith("/api/a2a/bus/channels") and unavailable:
+                self._json({"channels": [], "available": False})
+            elif self.path.startswith("/api/a2a/bus/messages") and unavailable:
+                self._json({"messages": [], "available": False})
             elif self.path.startswith("/api/a2a/bus/channels"):
                 self._json({"channels": [{"channel": c} for c in channels], "available": True})
             elif self.path.startswith("/api/a2a/bus/messages"):
@@ -311,3 +315,67 @@ def test_join_kit_check_warns_when_the_bus_cannot_be_read(tmp_path):
     assert proc.returncode == 0, proc.stderr
     assert "warning" in proc.stderr.lower()
     assert "TAOS_BUS" in proc.stderr
+
+
+# ---------------------------------------------------------------------------
+# CodeRabbit round 2 on PR #5114 (head 57c6225): four findings.
+# ---------------------------------------------------------------------------
+
+def test_join_kit_readme_grok_env_list_includes_the_handle():
+    readme = (ROOT / "docs" / "agent-join-kit" / "README.md").read_text()
+    env_sentence = next(l for l in readme.splitlines() if "as environment variables" in l)
+    window = "\n".join(readme.splitlines()[
+        readme.splitlines().index(env_sentence) - 3: readme.splitlines().index(env_sentence) + 1])
+    assert "TAOS_HANDLE" in window
+
+
+def test_join_kit_upgrade_section_also_fixes_the_canonical_id():
+    """Files written by the old kit hold the HANDLE in TAOS_CANONICAL; the
+    upgrade steps must tell the agent to replace it with the canonical id
+    from the accepted status poll (claims are rejected under any other id)."""
+    readme = (ROOT / "docs" / "agent-join-kit" / "README.md").read_text()
+    section = readme.split("## Upgrading an existing credential file", 1)[1].split("\n## ", 1)[0]
+    assert "TAOS_CANONICAL" in section
+    assert "accepted status poll" in section
+    assert "TAOS_HANDLE" in section
+
+
+def test_join_kit_check_matches_names_as_whole_tokens(tmp_path):
+    """A short handle must not match inside other words: 'robot' and
+    '@bot-2' are not mentions of the agent whose handle is 'bot'."""
+    server, _seen = _stub_server(
+        [{"from": "op", "body": "the robot works"}], channels=("general", "build"))
+    try:
+        proc = _run_script(tmp_path, server, "TAOS_HANDLE=bot\n", "check")
+    finally:
+        server.shutdown()
+    assert proc.returncode == 0, proc.stderr
+    assert "[mention:build]" not in proc.stdout
+
+    server, _seen = _stub_server(
+        [{"from": "op", "body": "ask @bot-2 about it"}], channels=("general", "build"))
+    try:
+        proc = _run_script(tmp_path, server, "TAOS_HANDLE=bot\n", "check")
+    finally:
+        server.shutdown()
+    assert "[mention:build]" not in proc.stdout
+
+    server, _seen = _stub_server(
+        [{"from": "op", "body": "ask @bot please"}], channels=("general", "build"))
+    try:
+        proc = _run_script(tmp_path, server, "TAOS_HANDLE=bot\n", "check")
+    finally:
+        server.shutdown()
+    assert "[mention:build]" in proc.stdout
+
+
+def test_join_kit_check_warns_when_the_bus_reports_unavailable(tmp_path):
+    """The proxy answers an outage with HTTP 200 and available: false, not
+    an error — `check` must still warn instead of reading it as 'no news'."""
+    server, _seen = _stub_server([], unavailable=True)
+    try:
+        proc = _run_script(tmp_path, server, "", "check")
+    finally:
+        server.shutdown()
+    assert proc.returncode == 0, proc.stderr
+    assert "warning" in proc.stderr.lower()
