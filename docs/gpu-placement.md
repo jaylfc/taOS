@@ -92,6 +92,33 @@ Engine lifecycle events are generic: `engine_starting`, `engine_ready`, `engine_
 `engine_stopped`, `engine_stop_failed`, each with `detail.engine` and `detail.label`. They
 replace `comfy_*`, which the taOStask app still accepts.
 
+## Store-installed GPU apps
+
+A Store install that declares a `gpu_queue` block in its manifest wires the app into the GPU
+queue headlessly -- no first-run window and no manual steps on the live box. At install time
+the controller:
+
+- generates the engine-ctl sidecar's bearer token and writes it mode 0600 (the token file the
+  sidecar in `tinyagentos/engine_ctl/comfy_ctl.py` reads),
+- stores the token as a controller secret (`comfy-ctl-<app-id>`, category `tokens`, write-once),
+- registers a `gpu_engines` config entry for the engine with `url`, `ctl_url`,
+  `ctl_token_secret` and `gpu` (the granted card), and
+- pins a placement row for the engine (`kind: engine`) to that granted card.
+
+The manifest block is:
+
+```yaml
+gpu_queue:
+  kind: comfyui
+  port: 8188        # ComfyUI server port -- the engine url
+  ctl:
+    port: 30189     # comfy-ctl listen port -- the ctl_url
+```
+
+Uninstall reverses all of it: the secret, the config entry, the token file and the placement
+row are removed. The consent screen shown at install says the app joins the GPU queue.
+
+
 ## Order of the waiting line
 
 Bands, lowest first: 0 a person waiting live on their own task, 1 work a person is watching

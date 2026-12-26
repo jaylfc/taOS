@@ -983,6 +983,12 @@ async def install_app(request: Request):
         # state. JSONResponse defaults to 200 on success.
         success = getattr(legacy_resp, "status_code", 200) < 400
         progress.finish(install_id, success=success)
+        if success:
+            try:
+                from tinyagentos.gpu_queue_wiring import wire_install
+                await wire_install(request.app, manifest, manifest_id)
+            except Exception:  # noqa: BLE001
+                logger.exception("gpu_queue_wiring: install wiring failed for %s", manifest_id)
         return legacy_resp
 
     device = await get_device_capability(request, target_remote)
@@ -1228,6 +1234,12 @@ async def uninstall_app(request: Request):
     await store.remove_runtime_location(app_id)
     if registry is not None:
         registry.mark_uninstalled(app_id)
+    if isinstance(getattr(manifest, "gpu_queue", None), dict):
+        try:
+            from tinyagentos.gpu_queue_wiring import wire_uninstall
+            await wire_uninstall(request.app, app_id)
+        except Exception:  # noqa: BLE001
+            logger.exception("gpu_queue_wiring: uninstall wiring failed for %s", app_id)
     # Remove the install_registry row for local host installs (docker/pip/script).
     # LXC installs use location_kind="legacy_lxc" and are not removed here.
     # Remote installs (runtime_host != 127.0.0.1) are not removed here either,
