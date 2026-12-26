@@ -10,15 +10,19 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import os
 import time
 from dataclasses import dataclass
 from pathlib import Path
 
 from tinyagentos.gpu_broker.adapters import EngineError
+from tinyagentos.gpu_broker.registry import EngineSpec
 from tinyagentos.cluster.worker_protocol import WORKER_HEARTBEAT_INTERVAL_S
 from tinyagentos.gpu_broker.admission import Cancelled, admit, choose_checkpoint
 from tinyagentos.gpu_broker.bands import default_band
 from tinyagentos.gpu_broker.card_source import read_card, read_cards, unknown_reason
+from tinyagentos.gpu_broker.generic_engine import (GENERIC_ENGINES, GenericServerError,
+                                                   GenericServerEngine, launch_default)
 from tinyagentos.gpu_broker.hub import EventHub
 from tinyagentos.gpu_broker.ledger import DeviceLedger
 from tinyagentos.gpu_broker.lifecycle import SwapState, start_comfy, stop_comfy
@@ -66,6 +70,12 @@ class GpuBroker:
         self.hub = EventHub()  # live fan-out to /api/gpu/stream
         self.live: set[str] = set()  # jobs whose admission is running in this process
         self.qcfg = None  # QueueConfig, loaded from the store on first use (queue_config.load)
+        # Generic model servers run the job payload in a server the broker starts and stops per job.
+        # None means the default subprocess launcher; the container/Incus recipe (read-only model
+        # mount + host port proxy, like cu_serve.sh) plugs in via launch_generic_server.
+        self.generic_launch = launch_default
+        self.staging_root = Path(os.environ.get("TAOS_GENERIC_MODELS", "/tmp/taos-generic-models"))
+        self.generic_ready_timeout_s = 180.0
 
     def label_for(self, engine: str | None) -> str:
         """The engine's display name from the registry (falls back to its name)."""
@@ -74,13 +84,24 @@ class GpuBroker:
 
     # -- intake ---------------------------------------------------------
     async def submit(self, *, prompt: str, size: str, chat_ref: str | None, agent: str | None = None,
-                     user_id: str | None = None, app: str | None = None, band: int | None = None) -> str:
-        """Queue an image job. ``band`` is already checked by the caller (band 0 only for a live person)."""
+                     user_id: str | None = None, app: str | None = None, band: int | None = None,
+                     payload: dict | None = None) -> str:
+        """Queue an image job, or a generic model-server job when ``payload`` declares one.
+
+        ``band`` is already checked by the caller (band 0 only for a live person). A
+        payload with an ``engine`` outside the registered engines (llama-server,
+        dexter, tts, python-server) makes the job a generic server job; its
+        ``model_files`` are SHA-verified before the card is leased.
+        """
         if band is None:
             band = default_band(live_person=False, agent=agent, chat_ref=chat_ref)
+        engine = self.image_engine
+        if payload and payload.get("engine") and payload["engine"] not in self.adapters:
+            engine = str(payload["engine"])
         job_id = await self.store.create_job(prompt=prompt, size=size, chat_ref=chat_ref, agent=agent,
-                                             user_id=user_id, engine=self.image_engine, app=app, band=band)
-        await self._event(job_id, "queued", {"engine": self.image_engine, "band": band})
+                                             user_id=user_id, engine=engine, app=app, band=band,
+                                             payload=payload)
+        await self._event(job_id, "queued", {"engine": engine, "band": band})
         self.live.add(job_id)  # only once a worker will pick it up: a live job holds the line
         self._queue.put_nowait(job_id)
         return job_id
@@ -189,9 +210,39 @@ class GpuBroker:
                 await self._event(job_id, "hold_renew_failed", {"engine": adapter.name, "error": str(exc)})
 
     # -- the job --------------------------------------------------------
+    def _generic_engine(self, job: dict) -> "GenericServerEngine | None":
+        """The generic server engine for a job that declared one, or None."""
+        payload = job.get("payload")
+        if not payload or not isinstance(payload, dict):
+            return None
+        name = payload.get("engine")
+        if not name or name in self.adapters:
+            return None
+        if name not in GENERIC_ENGINES:
+            return None
+        spec = EngineSpec(name=name, kind="generic", url="", gpu=str(payload.get("gpu_id", "0")))
+        return GenericServerEngine(name, payload, spec=spec, launch=self.generic_launch,
+                                   staging_root=self.staging_root,
+                                   ready_timeout_s=self.generic_ready_timeout_s)
+
     async def run_job(self, job_id: str) -> None:
         job = await self.store.get_job(job_id)
         if job["status"] == "cancelled":
+            return
+        # a job that declared a generic model server runs outside the image engine path
+        generic = self._generic_engine(job)
+        if generic is not None:
+            try:
+                await self._run_generic(job, generic)
+            except Cancelled:
+                return
+            except (JobError, EngineError, GenericServerError) as exc:
+                await self._fail(job_id, str(exc))
+                return
+            except Exception as exc:  # noqa: BLE001 - recorded on the job, never swallowed
+                logger.exception("generic job %s failed", job_id)
+                await self._fail(job_id, f"{type(exc).__name__}: {exc}")
+                return
             return
         # the engine the job was queued for, even if the default changed while it waited
         comfy = self.adapters.get(job.get("engine") or "") or self.adapters[self.image_engine]
@@ -243,6 +294,67 @@ class GpuBroker:
             await self._fail(job_id, f"{type(exc).__name__}: {exc}")
             return
         await self._finish(job, image, error)
+
+    async def _run_generic(self, job: dict, engine: GenericServerEngine) -> None:
+        """Lease a card for the job, start its declared server pinned to it, run, stop and free.
+
+        The model files are staged and SHA-verified BEFORE the card is leased, so a bad
+        digest never holds a GPU. The server itself runs with CUDA_VISIBLE_DEVICES set to
+        the leased card and is stopped (and its mounts/proxy torn down) even when the
+        workload fails or the server never becomes healthy.
+        """
+        job_id = job["id"]
+        staged_root = self.staging_root / job_id
+        blockers: list = []
+        dev = None
+        try:
+            files = (job.get("payload") or {}).get("model_files") or []
+            if files:
+                await engine.stage_before_lease(files, staged_root)
+            dev, blockers, _ = await admit(self, job, engine, None, None)
+        except Cancelled:
+            return
+        try:
+            self.ledger.hold(dev.uuid, job_id)
+            self.notify_placement_changed()
+            await self.store.update_job(job_id, device=dev.uuid, started_at=time.time())
+            await self._status(job_id, "running")
+            await self._event(job_id, "running", {"engine": engine.name, "gpu": dev.uuid})
+            try:
+                await engine.run(job, dev=dev)
+            finally:
+                await self._give_back_generic(job_id, engine, blockers)
+        finally:
+            self.ledger.release(dev.uuid, job_id)
+            self.lock_for(dev.uuid).release()
+            self.notify_placement_changed()
+
+    async def _give_back_generic(self, job_id: str, engine: GenericServerEngine, blockers) -> None:
+        """Free the card after a generic job: reload exclusive engines and confirm."""
+        note = None
+        if blockers:
+            await self._status(job_id, "freeing")
+            await self._event(job_id, "freeing", {"engine": engine.name})
+            await engine.free(self.t.free_timeout_s)
+            for b in blockers:
+                self.ledger.engine(b.name, "loading", job_id)
+                await self._event(job_id, "reloading", {"engine": b.name})
+                try:
+                    await b.load(holder=job_id)
+                    ok = await b.wait_ready(self.t.ready_timeout_s)
+                except EngineError as exc:
+                    ok, note = False, f"{self.label_for(b.name)} reload failed: {exc}"
+                if ok:
+                    self.ledger.engine(b.name, "ready")
+                    await self._event(job_id, "reloaded", {"engine": b.name})
+                else:
+                    self.ledger.engine(b.name, "failed")
+                    note = note or f"{self.label_for(b.name)} not ready after reload"
+                    await self._event(job_id, "reload_failed", {"engine": b.name, "error": note})
+        await self._status(job_id, "done", error=note, finished_at=time.time())
+        await self._event(job_id, "done", {"engine": engine.name})
+        if note:
+            await self._event(job_id, "failed", {"error": note})
 
     async def _run_on_card(self, job, comfy, dev, blockers, checkpoints, unloaded, renewers, sw):
         job_id = job["id"]
