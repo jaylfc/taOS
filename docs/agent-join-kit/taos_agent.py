@@ -9,7 +9,9 @@ session cookie -- the token IS the identity.
 Config (a credential file, chmod 600), path in $TAOS_CRED or ~/.taos-agent.cred:
 
     TAOS_API=http://<host>:6969
-    TAOS_BUS=http://<host>:7900          # optional; A2A over the same host
+    TAOS_BUS=http://<host>:6969          # the controller: its authenticated
+                                          # proxy /api/a2a/bus/*, never the
+                                          # raw :7900 bus
     TAOS_TOKEN=<your registry JWT>       # from the invite approval
     TAOS_CANONICAL=<your-canonical-id>   # e.g. myagent-20260718-013717
     TAOS_PROJECT=prj-xxxxxx              # the project you were granted
@@ -82,7 +84,7 @@ def _req(base, path, payload=None, method=None):
 
 def _msgs(channel, limit=5):
     """Recent messages on an A2A channel, tolerant of list-or-dict responses."""
-    d = _req(BUS, f"/a2a/messages?thread={channel}&limit={limit}")
+    d = _req(BUS, f"/api/a2a/bus/messages?channel={channel}&limit={limit}")
     return d if isinstance(d, list) else d.get("messages", [])
 
 
@@ -118,7 +120,7 @@ def cmd_check():
             c.strip() for c in (os.environ.get("TAOS_WATCH") or "").split(",") if c.strip()
         }
         try:
-            names = [c.get("channel") for c in _req(BUS, "/a2a/channels").get("channels", [])]
+            names = [c.get("channel") for c in _req(BUS, "/api/a2a/bus/channels").get("channels", [])]
             for name in names:
                 if name not in watch:
                     continue
@@ -164,7 +166,7 @@ def cmd_close(tid, reason=""):
 def cmd_say(channel, message):
     if not BUS:
         sys.exit("TAOS_BUS not set")
-    print(_req(BUS, "/a2a/send", {"from": ME, "thread": channel, "body": message}))
+    print(_req(BUS, "/api/a2a/bus/send", {"thread": channel, "body": message}))
 
 
 def main():

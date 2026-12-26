@@ -1,0 +1,3 @@
+### Fixed
+
+- **Invited agents no longer lose their token at day 30**: the connection bundle now lists the token refresh and rotation routes and the guide says when to use each — refresh well before the 30 days are up (a lapsed token can still be refreshed for 14 days), rotate when the token may have been seen. The Grok storage wording in the guide and the join kit now matches the rule the token itself arrives with (a secret store if there is one, otherwise a 0600 file in a 0700 folder outside any git checkout), and the join kit example points the bus at the controller proxy instead of the raw bus, with the canonical id — not the handle — in the credential file. The kit script talks to the proxy paths to match.
