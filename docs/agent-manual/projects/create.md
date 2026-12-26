@@ -28,3 +28,8 @@ Elements are sent one after another in the order of the rows.
 If the project creation is refused, no elements are sent.
 If an element fails, others are still sent. The form stays open with "Try again"
 for the failed rows and "Open project" to open the project and close the form.
+
+**Agents:** `taos-projects --new-project` opens the form. Fields: `projectName`, `projectSlug`,
+  `projectDescription`; buttons: `createProject`, `Add elements` and `Cancel`.
+The route takes a signed-in person's session. **An agent token is refused**, so an agent cannot create a project
+by itself: ask the owner, or open the form for them with the flag above.

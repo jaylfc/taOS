@@ -15,8 +15,10 @@ class CreateElements : public QObject
     Q_PROPERTY(QStringList rowNames READ rowNames NOTIFY rowsChanged)
     Q_PROPERTY(QStringList rowKinds READ rowKinds NOTIFY rowsChanged)
     Q_PROPERTY(QStringList rowSlugs READ rowSlugs NOTIFY rowsChanged)
-    Q_PROPERTY(bool busy READ busy NOTIFY stateChanged)
-    Q_PROPERTY(QString formError READ formError NOTIFY stateChanged)
+    Q_PROPERTY(bool busy NOTIFY stateChanged)
+    Q_PROPERTY(QString formError NOTIFY stateChanged)
+    bool busy() const { return m_busy; }
+    QString formError() const { return m_formError; }
 
 public:
     explicit CreateElements(QObject *parent = nullptr);

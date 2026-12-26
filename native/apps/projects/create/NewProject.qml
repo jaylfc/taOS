@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 import QtQuick
-import QtQuick.Controls.Basic as C
+import QtQuick.Controls 1.0 as C
 import QtQuick.Layouts
 import Taos.Apps 1.0
 import Taos.Projects 1.0
@@ -27,7 +27,6 @@ C.Popup {
     y: sheet || !parent ? 0 : Math.max(Look.space5, Math.round((parent.height - height) / 3))
     // a click beside the dialog would throw away what was typed
     closePolicy: form.busy ? C.Popup.NoAutoClose : C.Popup.CloseOnEscape
-    C.Overlay.modal: Rectangle { color: Look.scrim }
     background: Rectangle {
         radius: root.sheet ? 0 : Look.radiusCard
         color: Look.ground
@@ -76,14 +75,14 @@ C.Popup {
             spacing: Look.space4
 
             // Step 1: name, short name, description
-            C.RowLayout {
+            RowLayout {
                 id: step1
                 visible: root.step === 1
                 spacing: Look.space4
 
                 // Name field
-                C.ColumnLayout {
-                    C.FormField {
+                ColumnLayout {
+                    FormField {
                         Layout.fillWidth: true
                         label: qsTr("Name")
                         error: form.nameError
@@ -105,8 +104,8 @@ C.Popup {
                 }
 
                 // Short name field (read-only, made from name)
-                C.ColumnLayout {
-                    C.FormField {
+                ColumnLayout {
+                    FormField {
                         Layout.fillWidth: true
                         label: qsTr("Short name")
                         help: qsTr("Used in links and for the project's folder. It cannot be changed later.")
@@ -131,8 +130,8 @@ C.Popup {
                 }
 
                 // Description field
-                C.ColumnLayout {
-                    C.FormField {
+                ColumnLayout {
+                    FormField {
                         Layout.fillWidth: true
                         label: qsTr("Description (optional)")
                         TaosArea {
@@ -149,14 +148,54 @@ C.Popup {
             }
 
             // Step 2: element rows
-            C.RowLayout {
+            ColumnLayout {
                 id: step2
                 visible: root.step === 2
                 spacing: Look.space4
 
-                CreateElements {
-                    id: elements
-                    objectName: "createElements"
+                // Error display at top
+                C.RowLayout {
+                    anchors.left: parent.left
+                    anchors.right: parent.right
+                    C.Text {
+                        objectName: "elementFormError"
+                        Layout.fillWidth: true
+                        text: elements.formError
+                        wrapMode: Text.WordWrap
+                        Accessible.ignored: false
+                        Accessible.role: Accessible.AlertMessage
+                        Accessible.name: qsTr("Element form error")
+                    }
+                    visible: !elements.formError.isEmpty()
+                }
+
+                // Rows area
+                C.ColumnLayout {
+                    id: rowsLayout
+                    anchors.fill: parent
+                    anchors margins: Look.space4
+                    spacing: Look.space4
+
+                    // Rows are populated dynamically by CreateElements QObject
+                }
+
+                // "Add another" button at the bottom
+                C.RowLayout {
+                    id: addLayout
+                    anchors.bottom: parent.bottom
+                    anchors.centerIn: true
+                    spacing: Look.space2
+                    C.Button {
+                        text: qsTr("Add another element")
+                        onClicked: elements.addRow(qsTr(""))
+                        enabled: !elements.busy
+                    }
+                    C.Button {
+                        text: qsTr("Remove")
+                        visible: elements.rowCount > 0
+                        onClicked: elements.removeRow(elements.rowCount - 1)
+                        enabled: !elements.busy
+                    }
                 }
             }
 
@@ -179,6 +218,21 @@ C.Popup {
                     onClicked: root.close()
                 }
                 TaosButton {
+                    id: backButton
+                    objectName: "backButton"
+                    x: root.sheet ? Look.space2 : cancelButton.x - width - Look.space2
+                    y: createButton.y
+                    implicitHeight: root.sheet ? Look.minHit : 34
+                    text: qsTr("Back")
+                    variant: "ghost"
+                    enabled: root.step === 2 && !form.busy
+                    KeyNavigation.tab: root.step === 2 ? createButton : nameField
+                    onClicked: {
+                        root.step = 1;
+                    }
+                    visible: root.step === 2
+                }
+                TaosButton {
                     id: addElementsButton
                     objectName: "addElements"
                     x: parent.width - width - (root.sheet ? Look.space3 : Look.space5 * 2)
@@ -190,6 +244,7 @@ C.Popup {
                     onClicked: {
                         root.step = 2;
                     }
+                    visible: root.step === 1
                 }
                 TaosButton {
                     id: createButton
@@ -203,7 +258,7 @@ C.Popup {
                     enabled: form.canSubmit && (root.step !== 2 || elements.rowCount > 0)
                     onClicked: {
                         if (root.step === 1) {
-                            root.step = 2;
+                            form.submit();
                         } else {
                             // Create project and elements
                             if (form.canSubmit) {

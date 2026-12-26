@@ -15,6 +15,7 @@ import time
 
 SLUG = re.compile(r"^[a-z0-9][a-z0-9_-]{0,62}$")
 S = {}
+created_project_ids = set()
 
 def seed():
     S.clear()
@@ -33,6 +34,9 @@ def control(body):
     for key in ("fail", "hold_ms", "cut"):
         if key in c:
             S[key] = c[key]
+    if c.get("create") and not c["create"].get("none"):
+        with main.lk:
+            created_project_ids.add(body.get("slug", ""))
 
 
 def stats():
@@ -95,6 +99,9 @@ def handle(handler, verb, path, query, body):
                     break
         if not project:
             return False
+        # Only accept elements for projects created by this fake
+        if project_id not in created_project_ids:
+            return False
         S.setdefault("element_posts", []).append(body)
         if S["hold_ms"]:
             time.sleep(S["hold_ms"] / 1000.0)
@@ -104,8 +111,9 @@ def handle(handler, verb, path, query, body):
             return True
         if S["fail"]:
             if S["fail"].get("create") and S["fail"]["create"].get("fail_element"):
-                handler.send_json({"error": S["fail"]["create"]["fail_element"]}, 409)
-                return True
+                if S["fail"]["create"]["fail_element"] == name:
+                    handler.send_json({"error": S["fail"]["create"]["fail_element"]}, 409)
+                    return True
             handler.send_json(S["fail"]["body"], S["fail"]["status"])
             return True
         name, slug = body.get("name"), body.get("slug", "")
@@ -115,6 +123,12 @@ def handle(handler, verb, path, query, body):
             return True
         with main.lk:
             proj_rows = main.P.setdefault("project_elements", [])
+            # Check slug uniqueness within this project only
+            project_slugs = [p["slug"] for p in proj_rows if p.get("project_id") == project_id]
+            if slug in project_slugs:
+                handler.send_json({"error": "%s already used: %s" % ("slug", slug), "field": "slug", "taken": value,
+                                   "suggestions": _suggestions(proj_rows, "slug", slug)}, 409)
+                return True
             for field, value in (("name", name), ("slug", slug)):
                 if not _free(proj_rows, field, value):
                     handler.send_json({"error": "%s already used: %s" % (field, value), "field": field, "taken": value,
