@@ -90,8 +90,8 @@ at least a fifth of the links the middle cut does), and the middle as full as th
 - `--locked`: empty input region, no keyboard, no button.
 - Exit codes: 0 the person ended the open picture; 2 wrong arguments; 3 no lock screen permission; 4 another graphics
   chip; 5 cannot draw; 6 no Wayland display or layer shell. SIGTERM ends it at once.
-- It holds no password code. The only address it asks is the activity feed of the person's own hub. `native/shell` builds it when Qt is 6.12 or newer; CI has not built
-  it.
+- It holds no password code. The only address it asks is the activity feed of the person's own hub. `native/shell` builds it when Qt is 6.12 or newer.
+  CI builds it with the shell, but does not run the tests in `tests/`: run them by hand (below).
 
 Tested in a nested KWin 6.3.6 on software OpenGL (`tests/saver_host/`): above the other windows and above the taOS lock
 screen, key, click and close button, no input to `--locked`, the password still unlocks, `kill -9` leaves the lock
