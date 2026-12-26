@@ -49,6 +49,30 @@ def register(subparsers) -> None:
     rp.set_defaults(func=_restart)
     _gpu_queue.register(nouns)
 
+# ──────────────────────────────────────────────────────────────────────
+# Booking CRUD
+# ──────────────────────────────────────────────────────────────────────
+bc = nouns.add_parser("bookings", help="GPU resource bookings (create/list/cancel)")
+bv = bc.add_subparsers(dest="verb", required=True, metavar="<verb>")
+
+# list bookings
+lv = bv.add_parser("list", help="List bookings (optionally filtered by owner)")
+lv.add_argument("--owner", default=None, help="Filter by owner id")
+lv.set_defaults(func=_bookings_list)
+
+# create booking
+cv = bv.add_parser("create", help="Create a new GPU resource booking")
+cv.add_argument("title", help="Booking title / description")
+cv.add_argument("start", help="Start time (ISO-8601 or unix timestamp)")
+cv.add_argument("end", help="End time (ISO-8601 or unix timestamp)")
+cv.add_argument("--priority", type=int, default=0, help="Booking priority (0=normal)")
+cv.set_defaults(func=_booking_create)
+
+# cancel booking
+dv = bv.add_parser("cancel", help="Cancel a booking")
+dv.add_argument("id", help="Booking id to cancel")
+dv.set_defaults(func=_booking_cancel)
+
 
 def _path(args) -> str:
     return f"/api/gpu/placement/{args.kind}/{quote(args.id, safe='/')}"
@@ -81,3 +105,37 @@ def _subjects(args, client):
 def _restart(args, client):
     kind = "engine"  # only engines restart; the route answers 409 for the other kinds
     return client.post(f"/api/gpu/subjects/{kind}/{quote(args.id, safe='/')}/restart")
+
+
+# ── booking handlers ───────────────────────────────────────────────────
+async def _bookings_list(args, client):
+    """List bookings, optionally filtered by owner."""
+    qs = client._state.get("gpu_queue_store")
+    if qs is None:
+        return {"error": "queue store not available"}
+    owner = args.owner
+    bookings = await qs.list_bookings(user_id=owner)
+    return {"bookings": bookings}
+
+
+async def _booking_create(args, client):
+    """Create a new GPU resource booking."""
+    from datetime import datetime
+    start = datetime.fromisoformat(args.start.replace("Z", "+00:00")).timestamp() if "T" in args.start else float(args.start)
+    end = datetime.fromisoformat(args.end.replace("Z", "+00:00")).timestamp() if "T" in args.end else float(args.end)
+    body = {
+        "title": args.title,
+        "start": start,
+        "end": end,
+        "priority": args.priority,
+        "owner": client._state.get("user", {}).get("id", ""),
+    }
+    return await client.post("/api/gpu/bookings", json=body)
+
+
+async def _booking_cancel(args, client):
+    """Cancel a booking."""
+    return await client.delete(f"/api/gpu/bookings/{args.id}")
+
+
+def _path(args) -> str:

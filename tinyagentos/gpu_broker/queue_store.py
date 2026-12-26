@@ -14,6 +14,10 @@ CREATE TABLE IF NOT EXISTS gpu_queue_jobs (
     created_at REAL NOT NULL, updated_at REAL NOT NULL,
     band INTEGER, priority INTEGER NOT NULL DEFAULT 0, device TEXT, model TEXT, started_at REAL, finished_at REAL
 );
+CREATE TABLE IF NOT EXISTS gpu_bookings (
+    id TEXT PRIMARY KEY, start REAL NOT NULL, end REAL NOT NULL, title TEXT NOT NULL,
+    priority INTEGER NOT NULL DEFAULT 0, owner TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'active'
+);
 CREATE TABLE IF NOT EXISTS gpu_queue_events (
     id INTEGER PRIMARY KEY AUTOINCREMENT, job_id TEXT NOT NULL, ts REAL NOT NULL,
     state TEXT NOT NULL, detail TEXT NOT NULL DEFAULT '{}', vram TEXT NOT NULL DEFAULT 'null'
@@ -165,3 +169,52 @@ class QueueStore(BaseStore):
             rows = await cur.fetchall()
         return [{"id": i, "job_id": j, "ts": t, "state": s, "detail": json.loads(d), "vram": json.loads(v)}
                 for i, j, t, s, d, v in rows]
+
+    # -- booking CRUD -------------------------------------------------------
+
+    async def create_booking(self, *, start: float, end: float, title: str, priority: int,
+                             owner: str) -> str:
+        """Create a new booking. Returns the booking id."""
+        booking_id = f"book-{int(time.time())}"
+        now = time.time()
+        await self._db.execute(
+            "INSERT INTO gpu_bookings (id,start,end,title,priority,owner,status) "
+            "VALUES (?,?,?,?,?,?,?)",
+            (booking_id, start, end, title, priority, owner, "active"))
+        await self._db.commit()
+        return booking_id
+
+    async def list_bookings(self, *, user_id: str | None = None,
+                            status: str | None = None) -> list[dict]:
+        """List bookings, optionally filtered by user_id or status."""
+        where, args = [], []
+        if user_id is not None:
+            where.append("owner = ?")
+            args.append(user_id)
+        if status is not None:
+            where.append("status = ?")
+            args.append(status)
+        clause = f" WHERE {' AND '.join(where)}" if where else ""
+        async with self._db.execute(
+                f"SELECT id, start, end, title, priority, owner, status FROM gpu_bookings{clause}",
+                args) as cur:
+            rows = await cur.fetchall()
+        return [{"id": r[0], "start": r[1], "end": r[2], "title": r[3],
+                 "priority": r[4], "owner": r[5], "status": r[6]} for r in rows]
+
+    async def get_booking(self, booking_id: str) -> dict | None:
+        """Return one booking by id, or None."""
+        async with self._db.execute(
+                "SELECT id, start, end, title, priority, owner, status FROM gpu_bookings WHERE id = ?",
+                (booking_id,)) as cur:
+            row = await cur.fetchone()
+        return {"id": row[0], "start": row[1], "end": row[2], "title": row[3],
+                "priority": row[4], "owner": row[5], "status": row[6]} if row else None
+
+    async def cancel_booking(self, booking_id: str) -> bool:
+        """Cancel a booking (set status to 'cancelled'). Returns True if one was cancelled."""
+        cur = await self._db.execute(
+            "UPDATE gpu_bookings SET status = 'cancelled' WHERE id = ?",
+            (booking_id,))
+        await self._db.commit()
+        return cur.rowcount > 0
