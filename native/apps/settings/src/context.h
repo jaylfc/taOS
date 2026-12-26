@@ -17,6 +17,7 @@
 #include "pluginfaces.h"
 #include "powersettings.h"
 #include "pulsebackend.h"
+#include "saversettings.h"
 #include "soundengine.h"
 #include "theme.h"
 #include "thememanager.h"
@@ -63,6 +64,7 @@ class SettingsContext : public QObject {
     Q_PROPERTY(bool toastsInstalled READ toastsInstalled CONSTANT)
     Q_PROPERTY(QObject *desktop READ desktopObject CONSTANT)
     Q_PROPERTY(QObject *power READ powerObject CONSTANT)
+    Q_PROPERTY(QObject *saver READ saverObject CONSTANT)
     Q_PROPERTY(QObject *display READ displayObject CONSTANT)
     Q_PROPERTY(QObject *audio READ audioObject CONSTANT)
     Q_PROPERTY(QObject *sounds READ soundsObject CONSTANT)
@@ -85,6 +87,7 @@ public:
     bool toastsInstalled() const;
     DesktopSettings *desktop() { return &m_desktop; }
     PowerSettings *power() { return &m_power; }
+    SaverSettings *saver() { return &m_saver; }
     DisplayPage *display() { return m_display.get(); }
     Audio *audio() { return m_audio.get(); }
     NmClient *wifi() { return m_nm.get(); }
@@ -104,6 +107,7 @@ public:
     QObject *notificationsObject() { return &m_notifications; }
     QObject *desktopObject() { return &m_desktop; }
     QObject *powerObject() { return &m_power; }
+    QObject *saverObject() { return &m_saver; }
     QObject *displayObject() { return m_display.get(); }
     QObject *audioObject() { return m_audio.get(); }
     QObject *soundsObject() { return m_sounds.get(); }
@@ -132,6 +136,7 @@ private:
     ToastSettings m_notifications;
     DesktopSettings m_desktop;
     PowerSettings m_power;
+    SaverSettings m_saver;   // Lock and screen > Screensaver (its client is the app's default one)
     std::unique_ptr<SwayRunner> m_ownSway;
     std::unique_ptr<DisplayPage> m_display;
     std::unique_ptr<AudioBackend> m_ownAudio;

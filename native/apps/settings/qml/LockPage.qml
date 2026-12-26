@@ -14,7 +14,7 @@ PageBase {
     readonly property var advancedRows: ["lock.keepOnMedia", "lock.dim"]
     property bool advancedOpen: advancedRows.indexOf(Settings.nav.setting) >= 0   // a deep link to an advanced row opens it
     readonly property bool showAdvanced: advancedOpen
-    Component.onCompleted: pw.refresh()
+    Component.onCompleted: { pw.refresh(); Settings.saver.refresh() }
     Connections {
         target: Settings.nav
         function onRevealRequested(id) { if (page.advancedRows.indexOf(id) >= 0) page.advancedOpen = true }
@@ -63,6 +63,60 @@ PageBase {
                 choices: page.saverChoices
                 value: page.pw.saverStart
                 onPicked: (v) => page.pw.set("saver_start", v)
+            }
+        }
+    }
+    // What the screensaver may show, per computer account, from the hub's own rows (SettingsContext::saver).
+    Group {
+        heading: qsTr("Screensaver, what it may show")
+        Txt {
+            width: parent.width
+            visible: Settings.saver.phase === "empty"
+            text: qsTr("Start the screensaver once, then choose here.")
+            color: TaosStyle.textSecondary
+            font.pixelSize: TaosStyle.smallSize
+        }
+        // More than one computer and this one cannot be found: the rows are listed with their names instead.
+        Txt {
+            width: parent.width
+            visible: Settings.saver.phase === "ready" && Settings.saver.row.node_did === undefined && Settings.saver.rows.length > 0
+            text: {
+                const names = Settings.saver.rows.map((r) => r.computer).join(", ")
+                return qsTr("This computer is not among them: %1.").arg(names)
+            }
+            color: TaosStyle.textSecondary
+            font.pixelSize: TaosStyle.smallSize
+        }
+        Txt {
+            width: parent.width
+            visible: Settings.saver.phase === "error"
+            text: Settings.saver.message
+            color: TaosStyle.danger
+            Accessible.role: Accessible.AlertMessage
+        }
+        SRow {
+            settingId: "lock.saverAgents"
+            visible: Settings.saver.row.node_did !== undefined
+            unavailable: Settings.saver.busy
+            Toggle {
+                label: qsTr("Show my agents")
+                checked: Settings.saver.row.shown === true
+                onFlipped: (on) => { Settings.saver.set("shown", on); checked = Qt.binding(() => Settings.saver.row.shown === true) }
+            }
+        }
+        SRow {
+            settingId: "lock.saverLockedLevel"
+            visible: Settings.saver.row.node_did !== undefined
+            unavailable: Settings.saver.busy
+            note: qsTr("Anybody in the room can read it.")
+            Segmented {
+                label: qsTr("While locked, show")
+                options: [
+                    { value: "all", label: qsTr("Everything") },
+                    { value: "names", label: qsTr("Names and cards, no messages") },
+                    { value: "none", label: qsTr("Nothing readable") }]
+                current: Settings.saver.row.locked_level !== undefined ? Settings.saver.row.locked_level : "none"
+                onPicked: (v) => Settings.saver.set("locked_level", v)
             }
         }
     }

@@ -186,6 +186,10 @@ Catalog *Catalog::withBuiltins(QObject *parent)
         {tr("native"), tr("reset"), tr("default")});
     set(u"lock.saverStart", u"lock", tr("Start screensaver after"), tr("How long without use before the screensaver starts."),
         {tr("screensaver"), tr("screen saver"), tr("idle picture"), tr("visualiser"), tr("idle")});
+    set(u"lock.saverAgents", u"lock", tr("Show my agents"), tr("Whether the screensaver shows your agents and their work."),
+        {tr("screensaver"), tr("agents"), tr("privacy")});
+    set(u"lock.saverLockedLevel", u"lock", tr("While locked, show"), tr("What the screensaver may show while the screen is locked."),
+        {tr("screensaver"), tr("locked"), tr("privacy"), tr("readable")});
     set(u"lock.displayOff", u"lock", tr("Turn display off after"), tr("How long without use before the screen turns off."),
         {tr("screen"), tr("monitor"), tr("blank"), tr("timeout"), tr("idle")});
     set(u"lock.requirePassword", u"lock", tr("Require password"), tr("How soon after the screensaver starts or the display turns off a password is needed again."),
