@@ -7,7 +7,6 @@ from fastapi import APIRouter, Depends, Request
 from fastapi.responses import FileResponse, JSONResponse
 
 from tinyagentos.auth_context import require_admin
-from tinyagentos.live_changes import publish_live_change
 
 router = APIRouter()
 
@@ -29,7 +28,6 @@ async def update_settings(request: Request):
     store = request.app.state.desktop_settings
     body = await request.json()
     await store.update_settings("user", body)
-    await publish_live_change(request.app.state, kind="settings.changed", include_admins=True, payload={})
     return JSONResponse({"ok": True})
 
 
@@ -45,7 +43,6 @@ async def update_dock(request: Request):
     store = request.app.state.desktop_settings
     body = await request.json()
     await store.update_dock("user", body)
-    await publish_live_change(request.app.state, kind="settings.changed", include_admins=True, payload={})
     return JSONResponse({"ok": True})
 
 
@@ -61,7 +58,6 @@ async def save_windows(request: Request):
     store = request.app.state.desktop_settings
     body = await request.json()
     await store.save_windows("user", body.get("positions", []))
-    await publish_live_change(request.app.state, kind="settings.changed", include_admins=True, payload={})
     return JSONResponse({"ok": True})
 
 
@@ -78,7 +74,6 @@ async def save_widgets(request: Request):
     body = await request.json()
     widgets = body.get("widgets", [])
     await store.save_widgets("user", widgets)
-    await publish_live_change(request.app.state, kind="settings.changed", include_admins=True, payload={})
     return JSONResponse({"ok": True})
 
 
@@ -123,7 +118,6 @@ async def save_preference(request: Request, namespace: str):
     owner = _preference_owner(request, namespace)
     await store.save_preference(owner, namespace, body)
     recipients = [owner] if owner and owner != "user" else []
-    await publish_live_change(request.app.state, kind="settings.changed", user_ids=recipients, include_admins=True, payload={"namespace": namespace})
     return JSONResponse({"ok": True})
 
 

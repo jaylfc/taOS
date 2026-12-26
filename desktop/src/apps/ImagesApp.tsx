@@ -455,7 +455,3 @@ export function ImagesApp({ windowId: _windowId }: { windowId: string }) {
     </div>
   );
 }
->
-    </div>
-  );
-}

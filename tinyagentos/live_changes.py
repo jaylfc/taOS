@@ -8,17 +8,6 @@ from tinyagentos.notification_labels import admin_user_ids
 
 logger = logging.getLogger(__name__)
 
-_SETTINGS_KINDS = {
-    "settings.changed",
-    "secrets.changed",
-    "channels.changed",
-    "memory.changed",
-    "library.changed",
-    "images.changed",
-    "agents.skills.changed",
-    "agent_browsers.changed",
-}
-
 
 def _admin_recipients(app_state: Any) -> list[str]:
     return admin_user_ids(app_state)
@@ -34,9 +23,12 @@ async def publish_live_change(
 ) -> None:
     """Publish a content-free live-change event to specific user channels.
 
-    Events carry only kind/id/ts over the wire (SSE strips payload). We still
-    keep payload minimal (e.g. id only) and never broadcast private changes.
+    Events carry only kind/id over the wire (SSE strips payload details for the
+    client, and we keep payload minimal). Never broadcast private changes.
     Publish failure is logged and never fails the caller's write.
+
+    This helper is the single publish path used by stores/routes so web, CLI and
+    agent writes emit the same event.
     """
     bus = getattr(app_state, "event_bus", None)
     if bus is None:
@@ -57,6 +49,13 @@ async def publish_live_change(
     if not uniq:
         return
 
+    safe_payload = {"id": payload.get("id")} if payload and "id" in payload else {}
+    # Preserve non-sensitive scope hints that UIs may need for targeted refresh.
+    if payload:
+        for key in ("agent", "namespace", "item_id"):
+            if key in payload:
+                safe_payload[key] = payload[key]
+
     for uid in uniq:
         try:
             await bus.publish_to(
@@ -65,7 +64,7 @@ async def publish_live_change(
                     kind=kind,
                     source="live",
                     targets=[f"user:{uid}"],
-                    payload=payload or {},
+                    payload=safe_payload,
                 ),
             )
         except Exception:

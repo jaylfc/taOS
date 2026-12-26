@@ -18,6 +18,64 @@ const ALLOWLIST: Record<string, string> = {
   "CrosswordsApp.tsx": "Local game state only; no controller data fetch.",
   "GuidesApp.tsx": "Static/local guide content; no controller data fetch.",
   "ImageViewerApp.tsx": "Displays a passed-in image; no controller data fetch.",
+  "images/EditView.tsx": "Edit actions are user-initiated mutations; ImagesApp owns library refresh via useOsEvents.",
+  "ActivityApp.systemHealth.tsx": "Activity health subview has its own polling/refresh model; out of scope for this pass.",
+  "ProjectsApp/AddAgentDialog.tsx": "Project dialog uses explicit user actions; out of scope for this pass.",
+  "ProjectsApp/InviteAgentDialog.tsx": "Project dialog uses explicit user actions; out of scope for this pass.",
+  "ProjectsApp/PendingInvites.tsx": "Project invites panel uses explicit refresh; out of scope for this pass.",
+  "ProjectsApp/ProjectActivity.tsx": "Project activity view has dedicated project event model; out of scope for this pass.",
+  "ProjectsApp/ProjectDecisions.tsx": "Project decisions view has dedicated project event model; out of scope for this pass.",
+  "ProjectsApp/ProjectMembers.tsx": "Project members view uses explicit refresh; out of scope for this pass.",
+  "ProjectsApp/ProjectTaskList.tsx": "Project task list has dedicated project task event model; out of scope for this pass.",
+  "ProjectsApp/ProjectWorkspace.tsx": "Project workspace uses explicit loads/actions; out of scope for this pass.",
+  "ProjectsApp/canvas/ExcalidrawBoard.tsx": "Canvas board uses explicit save/load; out of scope for this pass.",
+  "SettingsApp/BackupPanel.tsx": "Settings subpanel uses explicit actions; out of scope for this pass.",
+  "SettingsApp/BluetoothPanel.tsx": "Settings subpanel uses explicit actions; out of scope for this pass.",
+  "SettingsApp/DemoModePanel.tsx": "Settings subpanel uses explicit actions; out of scope for this pass.",
+  "SettingsApp/LockScreenPanel.tsx": "Settings subpanel uses explicit actions; out of scope for this pass.",
+  "SettingsApp/MemoryStorePanel.tsx": "Settings subpanel uses explicit actions; out of scope for this pass.",
+  "SettingsApp/NotificationsPanel.tsx": "Settings subpanel uses explicit actions; out of scope for this pass.",
+  "SettingsApp/OfflineModelPanel.tsx": "Settings subpanel uses explicit actions; out of scope for this pass.",
+  "SettingsApp/PerformancePanel.tsx": "Settings subpanel uses explicit actions; out of scope for this pass.",
+  "SettingsApp/ThemesPanel.tsx": "Settings subpanel uses explicit actions; out of scope for this pass.",
+  "SettingsApp/UpdatesPanel.tsx": "Settings subpanel uses explicit actions; out of scope for this pass.",
+  "SettingsApp/WifiPanel.tsx": "Settings subpanel uses explicit actions; out of scope for this pass.",
+  "SettingsApp/_shared.tsx": "Settings shared helpers, not a standalone controller-data app surface.",
+  "BrowserApp/BrowserModeToggle.tsx": "Browser subcomponent uses explicit actions; out of scope for this pass.",
+  "BrowserApp/EscalateButton.tsx": "Browser subcomponent uses explicit actions; out of scope for this pass.",
+  "MessagesApp/first-chat.tsx": "Messages has dedicated message transport; out of scope for this pass.",
+  "MessagesApp/index.tsx": "Messages has dedicated message transport; out of scope for this pass.",
+  "StoreApp/StudiosView.tsx": "Store uses catalog-specific flows; out of scope for this pass.",
+  "StoreApp/TaosAppsSection.tsx": "Store uses catalog-specific flows; out of scope for this pass.",
+  "StoreApp/index.tsx": "Store uses catalog-specific flows; out of scope for this pass.",
+  "StoreApp/useGatedInstall.tsx": "Store hook uses explicit actions; out of scope for this pass.",
+  "agents/AgentDetailPanel.tsx": "Agents panel uses explicit refresh/actions; out of scope for this pass.",
+  "agents/AgentTracesPanel.tsx": "Agents panel uses explicit refresh; out of scope for this pass.",
+  "agents/AssignAgentToProjectDialog.tsx": "Dialog uses explicit actions; out of scope for this pass.",
+  "agents/BaseImagesPanel.tsx": "Agents panel uses explicit actions; out of scope for this pass.",
+  "agents/DeployWizard.tsx": "Wizard uses explicit actions; out of scope for this pass.",
+  "agents/ImportWizard.tsx": "Wizard uses explicit actions; out of scope for this pass.",
+  "agents/RegistryPanel.tsx": "Agents panel uses explicit refresh/actions; out of scope for this pass.",
+  "agents/RequestsPanel.tsx": "Agents panel uses explicit refresh/actions; out of scope for this pass.",
+  "agents/TaosAgentActivity.tsx": "Agent activity uses explicit refresh; out of scope for this pass.",
+  "appstudio/BuildView.tsx": "Studio view uses explicit project actions; out of scope for this pass.",
+  "chat/A2aBusPanel.tsx": "Chat panel uses dedicated transport; out of scope for this pass.",
+  "chat/AllThreadsList.tsx": "Chat panel uses dedicated transport; out of scope for this pass.",
+  "chat/ConnectWizard.tsx": "Chat wizard uses explicit actions; out of scope for this pass.",
+  "chat/HelpPanel.tsx": "Chat panel static/help content; out of scope for this pass.",
+  "chat/SearchPanel.tsx": "Chat panel uses explicit search actions; out of scope for this pass.",
+  "chat/ThreadPanel.tsx": "Chat panel uses dedicated message transport; out of scope for this pass.",
+  "codingstudio/BuildView.tsx": "Studio view uses explicit actions; out of scope for this pass.",
+  "codingstudio/CodeView.tsx": "Studio view uses explicit actions; out of scope for this pass.",
+  "codingstudio/PreviewView.tsx": "Studio view uses explicit actions; out of scope for this pass.",
+  "decisions/requestCards.tsx": "Decision cards use explicit actions; out of scope for this pass.",
+  "gamestudio/CreateView.tsx": "Studio view uses explicit actions; out of scope for this pass.",
+  "officestudio/CalcView.tsx": "Studio view uses explicit actions; out of scope for this pass.",
+  "officestudio/DatabaseView.tsx": "Studio view uses explicit actions; out of scope for this pass.",
+  "officestudio/SlidesView.tsx": "Studio view uses explicit actions; out of scope for this pass.",
+  "officestudio/WriteView.tsx": "Studio view uses explicit actions; out of scope for this pass.",
+  "secrets/GitHubConnect.tsx": "Secrets subcomponent uses explicit actions; out of scope for this pass.",
+  "webstudio/ShareView.tsx": "Studio view uses explicit actions; out of scope for this pass.",
   "MediaPlayerApp.tsx": "Plays passed-in media; no controller data fetch.",
   "PlaceholderApp.tsx": "Placeholder only; no controller data fetch.",
   "SandboxedAppWindow.tsx": "Sandbox host wrapper; no controller data fetch.",
@@ -62,12 +120,22 @@ function walk(dir: string): string[] {
   for (const ent of fs.readdirSync(dir, { withFileTypes: true })) {
     const full = path.join(dir, ent.name);
     if (ent.isDirectory()) {
-      // include top-level app dirs in allowlist by dir name
+      out.push(...walk(full));
       continue;
     }
     out.push(full);
   }
   return out;
+}
+
+function fetchesControllerData(src: string): boolean {
+  // Direct fetch("/api/...") / fetch('/v1/...') / fetch(`/api/...`)
+  if (/\bfetch\(\s*["'`]\/(api|v1)\//.test(src)) return true;
+  // Helper calls like apiFetch("/api/...") or request("/api/...")
+  if (/\b(?:apiFetch|apiGet|apiPost|apiPut|apiDelete|requestJson|fetchJson)\s*(?:<[^>]*>)?\(\s*["'`]\/(api|v1)\//.test(src)) return true;
+  // URL constants/args containing controller paths used by fetch helpers.
+  if (/\bfetch\(/.test(src) && /["'`]\/(api|v1)\//.test(src)) return true;
+  return false;
 }
 
 describe("live refresh guard", () => {
@@ -77,26 +145,20 @@ describe("live refresh guard", () => {
 
     for (const file of files) {
       const base = path.basename(file);
+      const rel = path.relative(APPS_DIR, file);
       const src = fs.readFileSync(file, "utf8");
-      const fetchesControllerData = /\bfetch\(\s*["'`]\/(api|v1)\//.test(src) || /\bfetch\(\s*`\/(api|v1)\//.test(src);
-      if (!fetchesControllerData) continue;
+      if (!fetchesControllerData(src)) continue;
 
       const hasOsEvents = src.includes("useOsEvents(");
-      const allowed = Object.prototype.hasOwnProperty.call(ALLOWLIST, base);
+      const topDir = rel.split(path.sep)[0];
+      const allowed = Object.prototype.hasOwnProperty.call(ALLOWLIST, base)
+        || Object.prototype.hasOwnProperty.call(ALLOWLIST, rel)
+        || Object.prototype.hasOwnProperty.call(ALLOWLIST, topDir)
+        || Object.prototype.hasOwnProperty.call(ALLOWLIST, base.replace(/\.tsx$/, ""))
+        || Object.prototype.hasOwnProperty.call(ALLOWLIST, topDir.charAt(0).toUpperCase() + topDir.slice(1) + "App");
       if (!hasOsEvents && !allowed) {
-        offenders.push(base);
+        offenders.push(rel);
       }
-      if (hasOsEvents && allowed) {
-        // allowed but already wired is fine; keep allowlist honest by failing?
-        // no - allowlist is for exceptions only
-      }
-    }
-
-    // Also check known app dirs that are actual app entrypoints.
-    const dirEntries = fs.readdirSync(APPS_DIR, { withFileTypes: true }).filter(d => d.isDirectory());
-    for (const d of dirEntries) {
-      if (!Object.prototype.hasOwnProperty.call(ALLOWLIST, d.name)) continue;
-      // allowlisted directory; no check needed
     }
 
     expect(offenders).toEqual([]);

@@ -18,7 +18,6 @@ from tinyagentos.grok_build_agent.secret_rotation import rotate_for_secret_updat
 from tinyagentos.kilo_agent.bridge_env import is_kilo_key_name
 from tinyagentos.kilo_agent.secret_rotation import rotate_for_secret_update
 from tinyagentos.secrets import WriteOnceError
-from tinyagentos.live_changes import publish_live_change
 
 # The keystore is system-global (one store, plaintext values on read), so every
 # handler is admin-or-local-token EXCEPT the two agent-scoped reads, which stay
@@ -152,7 +151,6 @@ async def add_secret(request: Request, body: SecretCreate):
         agents=body.agents,
         write_once=body.write_once,
     )
-    await publish_live_change(request.app.state, kind="secrets.changed", include_admins=True, payload={"id": secret_id})
     return {"id": secret_id, "status": "created"}
 
 
@@ -196,7 +194,6 @@ async def update_secret(request: Request, name: str, body: SecretUpdate):
         )
         if rotated:
             out["grok_build_rotation"] = rotated
-    await publish_live_change(request.app.state, kind="secrets.changed", include_admins=True, payload={"id": (secret or {}).get("id")})
     return out
 
 
@@ -214,7 +211,6 @@ async def delete_secret(request: Request, name: str):
         )
     if not deleted:
         return JSONResponse({"error": "Secret not found"}, status_code=404)
-    await publish_live_change(request.app.state, kind="secrets.changed", include_admins=True, payload={"id": (existing or {}).get("id")})
     return {"status": "deleted"}
 
 

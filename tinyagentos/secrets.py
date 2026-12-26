@@ -268,6 +268,15 @@ class SecretsStore(BaseStore):
         # two concurrent first reads of the same key cannot both pass
         # the membership check and write two rows.
         self._once_per_process_lock = asyncio.Lock()
+        self._on_change = None
+
+    def set_change_notifier(self, notifier) -> None:
+        self._on_change = notifier
+
+    async def _notify_change(self, secret_id: int | None) -> None:
+        if self._on_change is None:
+            return
+        await self._on_change(kind="secrets.changed", payload={"id": secret_id}, include_admins=True)
 
     async def _post_init(self) -> None:
         await self._db.execute("PRAGMA foreign_keys = ON")
@@ -341,6 +350,7 @@ class SecretsStore(BaseStore):
                     (secret_id, agent),
                 )
         await self._db.commit()
+        await self._notify_change(secret_id)
         return secret_id
 
     async def get(
@@ -474,21 +484,25 @@ class SecretsStore(BaseStore):
                     (secret["id"], agent),
                 )
         await self._db.commit()
+        await self._notify_change(secret["id"])
         return True
 
     async def delete(self, name: str, *, force: bool = False) -> bool:
-        secret = await self._db.execute(
-            "SELECT write_once FROM secrets WHERE name = ?", (name,)
-        )
-        row = await secret.fetchone()
-        if row and row[0] and not force:
+        async with self._db.execute(
+            "SELECT id, write_once FROM secrets WHERE name = ?", (name,)
+        ) as cursor:
+            row = await cursor.fetchone()
+        if row and row[1] and not force:
             raise WriteOnceError(
                 f"secret {name!r} is write_once and cannot be deleted without "
                 "an explicit force=true admin query."
             )
         cursor = await self._db.execute("DELETE FROM secrets WHERE name = ?", (name,))
         await self._db.commit()
-        return cursor.rowcount > 0
+        deleted = cursor.rowcount > 0
+        if deleted:
+            await self._notify_change(row[0] if row else None)
+        return deleted
 
     async def get_agent_secrets(self, agent_name: str, source: str = "agent") -> list[dict]:
         """Get all secrets accessible to a specific agent."""

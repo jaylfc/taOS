@@ -14,7 +14,6 @@ from fastapi.responses import JSONResponse, Response
 from pydantic import BaseModel
 
 from tinyagentos.auth_context import require_admin
-from tinyagentos.live_changes import publish_live_change
 
 logger = logging.getLogger(__name__)
 
@@ -61,7 +60,6 @@ async def create_profile(request: Request, body: CreateProfileRequest):
             agent_name=body.agent_name,
             node=body.node,
         )
-        await publish_live_change(request.app.state, kind="agent_browsers.changed", include_admins=True, payload={"id": profile.get("id")})
         return profile
     except Exception as exc:
         logger.exception("create_profile failed: %s", exc)
@@ -85,7 +83,6 @@ async def delete_profile(request: Request, profile_id: str):
     deleted = await mgr.delete_profile(profile_id)
     if not deleted:
         return JSONResponse({"error": "not found"}, status_code=404)
-    await publish_live_change(request.app.state, kind="agent_browsers.changed", include_admins=True, payload={"id": profile_id})
     return {"status": "deleted", "id": profile_id}
 
 
@@ -94,7 +91,6 @@ async def delete_profile_data(request: Request, profile_id: str):
     """Delete the Docker volume backing a profile (irreversible)."""
     mgr = request.app.state.agent_browsers
     await mgr.delete_profile_data(profile_id)
-    await publish_live_change(request.app.state, kind="agent_browsers.changed", include_admins=True, payload={"id": profile_id})
     return {"status": "volume_deleted", "id": profile_id}
 
 
@@ -109,7 +105,6 @@ async def start_browser(request: Request, profile_id: str):
     ok = await mgr.start_browser(profile_id)
     if not ok:
         return JSONResponse({"error": "failed to start or profile not found"}, status_code=400)
-    await publish_live_change(request.app.state, kind="agent_browsers.changed", include_admins=True, payload={"id": profile_id})
     return {"status": "started", "id": profile_id}
 
 
@@ -120,7 +115,6 @@ async def stop_browser(request: Request, profile_id: str):
     ok = await mgr.stop_browser(profile_id)
     if not ok:
         return JSONResponse({"error": "profile not found"}, status_code=404)
-    await publish_live_change(request.app.state, kind="agent_browsers.changed", include_admins=True, payload={"id": profile_id})
     return {"status": "stopped", "id": profile_id}
 
 
@@ -165,7 +159,6 @@ async def assign_agent(request: Request, profile_id: str, body: AssignRequest):
     ok = await mgr.assign_agent(profile_id, body.agent_name)
     if not ok:
         return JSONResponse({"error": "profile not found"}, status_code=404)
-    await publish_live_change(request.app.state, kind="agent_browsers.changed", include_admins=True, payload={"id": profile_id})
     return {"status": "assigned", "id": profile_id, "agent_name": body.agent_name}
 
 
@@ -176,5 +169,4 @@ async def move_to_node(request: Request, profile_id: str, body: MoveRequest):
     ok = await mgr.move_to_node(profile_id, body.node)
     if not ok:
         return JSONResponse({"error": "profile not found"}, status_code=404)
-    await publish_live_change(request.app.state, kind="agent_browsers.changed", include_admins=True, payload={"id": profile_id})
     return {"status": "moved", "id": profile_id, "node": body.node}
