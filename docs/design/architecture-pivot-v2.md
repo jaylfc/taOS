@@ -2,6 +2,28 @@
 
 **Status:** Decision record — complete. All phases landed.
 
+## 0. Jay's rulings on global trash (2026-12-17)
+
+Three global recycling/trash decisions were resolved by Jay on 2026-12-17, forming the foundation for the taOS three-layer recycle-bin design (see §6 of architecture-pivot-v2.md and docs/runbooks/recycle-bin.md).
+
+**D1 = A (zones):**
+- **Zone A:** Hard Landlock deny — no file within Zone A may be soft-deleted to the recycle bin; `rm` must return an error or be forwarded to `/usr/bin/rm` directly.
+- **Zone B:** `taos-rm` + 5-min snapshots + optional BPF LSM — the default recycle bin behaviour: `rm` forwards to `trash-put`, items are retained 30 days via the daily sweep timer, and btrfs/Snapper snapshots provide an additional backstop.
+- **Zone C:** Normal — recycle bin applies with the standard `/usr/local/bin/rm` wrapper and trash-cli; items obey the 30-day retention sweep.
+
+**D2 = A (per-agent 2 GiB cap, fail closed + owner alert, never evict <30d):**
+- Each agent has a per-agent disk usage cap of 2 GiB.
+- Behaviour is fail-closed: when the cap is reached, new writes are rejected (ENOSPC / hard reject).
+- An owner alert is surfaced when the agent crosses the warn threshold.
+- No agent may be evicted (hard-deleted) if they have been alive less than 30 days.
+
+**D3 = B (request + per-call Decision approval, audit trail):**
+- An agent may **REQUEST** early permanent delete/empty of recycle bin items.
+- Each REQUEST must be individually approved by Jay in the Decisions app before it runs.
+- There is **never** a standing grant or silent approval — every early delete is an explicit, auditable decision.
+- The Decisions app records who asked (from_agent) and who approved (answerer), providing a complete audit trail.
+- Permanent deletion still bypasses the recycle bin via `/usr/bin/rm` or `TAOS_TRASH_DISABLE=1`.
+
 ---
 
 ## Post-landing status

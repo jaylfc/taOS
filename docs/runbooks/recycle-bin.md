@@ -48,7 +48,12 @@ Every taOS agent container has a soft-delete recycle bin at
 rather than permanently deleting it.
 
 Items in the recycle bin are automatically purged after 30 days via the
-`tinyagentos-recycle-sweep.timer` systemd unit.
+`tinyagentos-recycle-sweep.timer` systemd unit. Purge age is measured from
+`DeletionDate=` in each item's `.trashinfo` metadata — not the file mtime,
+which is the original file's age — and items with a missing or unparseable
+date are kept, never purged (fail closed). trash-cli reaches the bin through
+a `/var/Trash -> /var/recycle-bin` symlink (`XDG_DATA_HOME=/var`), so
+`$XDG_DATA_HOME/Trash` resolves to the documented layout.
 
 ## Browsing / restoring / emptying
 
@@ -77,8 +82,7 @@ In the taOS UI: Files app → Recycle Bin tab (Phase 1.E — pending).
 
 - Force purge ALL agents' bins (host-side): loop over taos-agent-* and
   `incus exec <name> -- trash-empty -f`.
-- Change retention (default 30d): edit
-  `/usr/local/bin/taos-recycle-sweep` in the container (`-mtime +30`
-  → `-mtime +N`) and reload the timer.
+- Change retention (default 30d): edit `RETENTION_DAYS` in
+  `/usr/local/bin/taos-recycle-sweep` in the container and reload the timer.
 - Bypass entire container's recycle bin: `systemctl disable --now
   tinyagentos-recycle-sweep.timer` + `ln -sf /usr/bin/rm /usr/local/bin/rm`.
