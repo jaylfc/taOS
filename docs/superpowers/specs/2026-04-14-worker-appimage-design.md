@@ -1,5 +1,13 @@
 # Worker AppImage Packaging — Design Spec
 
+> **Status: implemented** (taOS #207, tsk-lktbg3). The pipeline lives in
+> `.github/workflows/worker-appimage.yml` and `scripts/build-worker.sh
+> appimage`. Build-base correction per Jay 2026-12-09: the AppImage builds on
+> the glibc 2.28 floor (manylinux_2_28 / AlmaLinux 8, `quay.io/almalinux:8`),
+> NOT the Ubuntu 22.04 (glibc 2.35) suggested below; `scripts/build-worker.sh`
+> checks the base before building and fails loudly on a mismatch. x86_64 is the
+> first matrix leg, arm64 runs only after x86_64 is green.
+
 ## Overview
 
 Ship the taOS worker as a single AppImage binary instead of cloning the git repo and resolving system dependencies at install time. Eliminates the entire class of "libtorrent-rasterbar-devel missing on Fedora 43" / "boost-python too new on Arch" / "python 3.14 breaks pip wheels" failures we keep hitting.
