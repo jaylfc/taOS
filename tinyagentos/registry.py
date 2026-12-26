@@ -142,6 +142,16 @@ class AppManifest(BaseModel):
     # Per-agent permissions declaration (jaylfc/taOS#133): recorded, NOT
     # enforced. Schema lives in tinyagentos/agent_permissions.py.
     permissions: "AgentPermissions | None" = None
+    # GPU queue engine declaration (Store-installed GPU apps). When present the
+    # install provisions the engine-ctl sidecar token, stores it as a controller
+    # secret, registers a gpu_engines config entry and pins a placement row for
+    # the engine to the granted card; uninstall reverses all of it.
+    #   gpu_queue:
+    #     kind: comfyui          # engine kind (one of gpu_broker/registry.KINDS)
+    #     port: 8188             # ComfyUI server port (the engine url)
+    #     ctl:
+    #       port: 30189          # comfy-ctl listen port (the ctl_url)
+    gpu_queue: dict[str, Any] = Field(default_factory=dict)
     manifest_dir: Path | None = None
 
     def container_spec(self) -> "ContainerSpec | None":

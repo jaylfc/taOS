@@ -209,6 +209,24 @@ hardware_tiers:
   cpu-only: full
 ```
 
+### GPU queue declaration (service manifests)
+
+A service manifest that runs a GPU engine (for example ComfyUI) declares a `gpu_queue`
+block so the Store install wires it into the GPU queue headlessly:
+
+```yaml
+gpu_queue:
+  kind: comfyui
+  port: 8188        # engine url: http://127.0.0.1:8188
+  ctl:
+    port: 30189     # ctl_url: http://127.0.0.1:30189
+```
+
+At install time the controller generates the engine-ctl bearer token (mode 0600), stores it
+as a controller secret, registers a `gpu_engines` config entry (`url`, `ctl_url`,
+`ctl_token_secret`, `gpu`) and pins a placement row for the engine to the granted card.
+Uninstall reverses all of it. See docs/gpu-placement.md, "Store-installed GPU apps".
+
 ## App Catalog
 
 The catalog is a Git repository (`tinyagentos/app-catalog`) containing manifest files organized by type:
