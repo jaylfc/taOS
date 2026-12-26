@@ -62,6 +62,10 @@ IMAGE_EDIT_PREVIOUS="${IMAGE_EDIT_CONTAINER}-previous"
 docker rm -f "$IMAGE_EDIT_PREVIOUS" >/dev/null 2>&1 || true
 if docker container inspect "$IMAGE_EDIT_CONTAINER" >/dev/null 2>&1; then
     docker rename "$IMAGE_EDIT_CONTAINER" "$IMAGE_EDIT_PREVIOUS" || die "could not set the existing container aside"
+    # A renamed container keeps running and holding its published port;
+    # stop it so a same-port replacement can bind. The restore path
+    # starts it again.
+    docker stop "$IMAGE_EDIT_PREVIOUS" >/dev/null 2>&1 || true
 fi
 log "starting container $IMAGE_EDIT_CONTAINER on $IMAGE_EDIT_BIND:$IMAGE_EDIT_PORT (loopback only)"
 if ! docker run -d \

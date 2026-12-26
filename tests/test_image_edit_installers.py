@@ -77,6 +77,9 @@ case "$1" in
   container)
     if [ "$2" = "inspect" ]; then
       [ "${FAKE_CONTAINER:-present}" = "present" ] && exit 0 || exit 1
+    fi
+    if [ "$2" = "ls" ]; then
+      [ -n "${FAKE_LS_NAMES:-}" ] && echo "$FAKE_LS_NAMES"
     fi ;;
   run)
     [ "${FAKE_RUN_FAIL:-0}" = "1" ] && exit 1 ;;
@@ -121,6 +124,24 @@ def test_installer_restores_the_previous_container_when_startup_fails(tmp_path):
 
 def test_uninstaller_fails_when_the_container_cannot_be_removed(tmp_path):
     proc, _log = _run_script(tmp_path, "uninstall-image-edit.sh", {"FAKE_RM_FAIL": "1"})
+    assert proc.returncode != 0
+
+
+def test_installer_stops_the_previous_container_before_starting_the_new_one(tmp_path):
+    # the renamed-aside container keeps its published port until stopped;
+    # a same-port replacement could not bind while it runs
+    proc, log = _run_script(tmp_path, "install-image-edit.sh",
+                            {"TAOS_IMAGE_EDIT_VOLUME": "other-models"})
+    assert proc.returncode == 0, proc.stderr
+    assert "stop taos-image-edit-previous" in log
+    assert log.index("stop taos-image-edit-previous") < log.index("run -d")
+
+
+def test_uninstaller_fails_when_inspection_fails_but_the_container_exists(tmp_path):
+    # inspect errors transiently while the daemon still lists the container:
+    # that is not an absent container, and must not report success
+    proc, _log = _run_script(tmp_path, "uninstall-image-edit.sh",
+                             {"FAKE_CONTAINER": "absent", "FAKE_LS_NAMES": "taos-image-edit"})
     assert proc.returncode != 0
 
 
