@@ -214,6 +214,16 @@ private Q_SLOTS:
         playing();
     }
 
+    // The node says the address as it was typed in, the session file as Qt writes it: still the same hub.
+    void theSameHubWrittenDifferently() {
+        const QString port = QString::number(m_hub->serverPort());
+        m_node->answer = [=] { return key("HTTP://LocalHost:" + port); };
+        signIn("http://localhost:" + port + "/");
+        m_access->start();
+        playing();
+        QCOMPARE(m_hub->asked.first().path, QStringLiteral("/api/saver/v1/activity"));
+    }
+
     // 30 s, 60 s and so on, in the test's short times. One question at a time.
     void asksLessAndLess() {
         m_node->answer = [] { return QByteArray("{\"error\":\"no_link\"}\n"); };

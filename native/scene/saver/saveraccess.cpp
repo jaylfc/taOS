@@ -25,11 +25,16 @@ QByteArray lockValue() {
     return bytes.toHex();
 }
 
-// An address the key may be sent to: http or https with a host, and nothing else in it.
-bool isHub(const QString &base) {
-    const QUrl url(base, QUrl::StrictMode);
-    return url.isValid() && (url.scheme() == "http" || url.scheme() == "https") && !url.host().isEmpty()
-        && url.userInfo().isEmpty() && !url.hasQuery() && !url.hasFragment();
+// The address the key may be sent to: http or https with a host, and nothing else in it, else "". Always written the
+// same way: the node names it as it was typed in, the session file holds it as QUrl writes it.
+QString hub(const QString &base) {
+    QUrl url(base, QUrl::StrictMode);
+    if (!url.isValid() || (url.scheme() != "http" && url.scheme() != "https") || url.host().isEmpty()
+        || !url.userInfo().isEmpty() || url.hasQuery() || url.hasFragment()) return {};
+    QString path = url.path(QUrl::FullyEncoded);
+    while (path.endsWith('/')) path.chop(1);
+    url.setPath(path);
+    return url.toString(QUrl::FullyEncoded);
 }
 
 bool isKey(const QByteArray &key) {
@@ -99,8 +104,7 @@ QString SaverAccess::sessionBase() const {
         || QFileInfo::exists(folder.filePath() + "/signed-out")) return {};
     QFile session(m_sessionPath);
     if (!session.open(QIODevice::ReadOnly)) return {};
-    const QString base = QJsonDocument::fromJson(session.read(MaxSessionBytes)).object().value("base_url").toString();
-    return isHub(base) ? base : QString();
+    return hub(QJsonDocument::fromJson(session.read(MaxSessionBytes)).object().value("base_url").toString());
 }
 
 void SaverAccess::askKey() {
@@ -132,7 +136,8 @@ void SaverAccess::askEnded(const QByteArray &line) {
     m_socket = nullptr;
     const QJsonObject answer = QJsonDocument::fromJson(line).object();
     const QByteArray key = answer.value("key").toString().toLatin1();
-    if (!isKey(key) || answer.value("path").toString() != ActivityPath || answer.value("base_url").toString() != m_base) {
+    if (!isKey(key) || answer.value("path").toString() != ActivityPath
+        || hub(answer.value("base_url").toString()) != m_base) {
         askLater();     // a key that is still held goes on until the hub refuses it
         return;
     }
