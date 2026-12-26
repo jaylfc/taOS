@@ -6,7 +6,9 @@ import time
 import httpx
 
 from tinyagentos.adapters.retry_policy import ROUTER_TIMEOUT_SECONDS
+from pathlib import Path
 from tinyagentos.channel_hub.message import IncomingMessage, OutgoingMessage, parse_inline_hints
+from tinyagentos.archive_spool import record_lossless
 from tinyagentos.session_turns import stamp_turn
 from tinyagentos.turn_ingest import enqueue_turn
 
@@ -51,6 +53,10 @@ class MessageRouter:
     def set_archive(self, archive) -> None:
         """Set the archive store for zero-loss message capture."""
         self._archive = archive
+
+    def set_data_dir(self, data_dir: Path) -> None:
+        """Set the data directory for spool file path."""
+        self._data_dir = data_dir
 
     async def route_message(self, agent_name: str, message: IncomingMessage) -> OutgoingMessage | None:
         port = self._agent_ports.get(agent_name)
@@ -150,35 +156,74 @@ class MessageRouter:
             )
         if not archive:
             return
-        try:
-            if isinstance(message, IncomingMessage):
-                await archive.record(
-                    "conversation",
-                    {
-                        "content": message.text,
-                        "from_id": message.from_id,
-                        "from_name": message.from_name,
-                        "platform": message.platform,
-                        "channel_id": message.channel_id,
-                        "direction": "inbound",
-                        "message_id": message.id,
-                        **fields,
-                    },
-                    agent_name=agent_name,
-                    summary=f"[{message.platform}] {message.from_name}: {message.text[:80]}",
-                )
-            else:
-                await archive.record(
-                    "conversation",
-                    {
-                        "content": message.content,
-                        "platform": platform,
-                        "channel_id": channel_id,
-                        "direction": "outbound",
-                        **fields,
-                    },
-                    agent_name=agent_name,
-                    summary=f"[{platform}→] {message.content[:80]}",
-                )
-        except Exception:
-            pass  # Never block message routing for archive failures
+        data_dir = getattr(self, "_data_dir", None)
+        if data_dir is None:
+            logger.debug("archive spool: data_dir not set on MessageRouter, skipping spool")
+            try:
+                if isinstance(message, IncomingMessage):
+                    await archive.record(
+                        "conversation",
+                        {
+                            "content": message.text,
+                            "from_id": message.from_id,
+                            "from_name": message.from_name,
+                            "platform": message.platform,
+                            "channel_id": message.channel_id,
+                            "direction": "inbound",
+                            "message_id": message.id,
+                            **fields,
+                        },
+                        agent_name=agent_name,
+                        summary=f"[{message.platform}] {message.from_name}: {message.text[:80]}",
+                    )
+                else:
+                    await archive.record(
+                        "conversation",
+                        {
+                            "content": message.content,
+                            "platform": platform,
+                            "channel_id": channel_id,
+                            "direction": "outbound",
+                            **fields,
+                        },
+                        agent_name=agent_name,
+                        summary=f"[{platform}→] {message.content[:80]}",
+                    )
+            except Exception:
+                pass  # Never block message routing for archive failures
+            return
+
+        spool_path = data_dir / "archive" / "spool.jsonl"
+        if isinstance(message, IncomingMessage):
+            await record_lossless(
+                archive,
+                "conversation",
+                {
+                    "content": message.text,
+                    "from_id": message.from_id,
+                    "from_name": message.from_name,
+                    "platform": message.platform,
+                    "channel_id": message.channel_id,
+                    "direction": "inbound",
+                    "message_id": message.id,
+                    **fields,
+                },
+                agent_name=agent_name,
+                summary=f"[{message.platform}] {message.from_name}: {message.text[:80]}",
+                spool_path=spool_path,
+            )
+        elif isinstance(message, OutgoingMessage):
+            await record_lossless(
+                archive,
+                "conversation",
+                {
+                    "content": message.content,
+                    "platform": platform,
+                    "channel_id": channel_id,
+                    "direction": "outbound",
+                    **fields,
+                },
+                agent_name=agent_name,
+                summary=f"[{platform}→] {message.content[:80]}",
+                spool_path=spool_path,
+            )
