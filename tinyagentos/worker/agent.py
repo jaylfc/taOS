@@ -524,6 +524,7 @@ class WorkerAgent:
         # reaches this worker's services through. Started after registration.
         self._link_task: asyncio.Task | None = None
         self._link_offered = False
+        self._service_gate = None
 
     async def detect_backends(self) -> list[dict]:
         """Discover locally running inference backends via live probing.
@@ -1238,6 +1239,7 @@ class WorkerAgent:
                 "status": status,
                 "drain_reason": drain_reason,
                 "generation": self._generation,
+                "services": [m.heartbeat_record() for m in (self._load_service_gate()._manifests.values() if self._link_offered else [])],
             }
             # Attach worker update-check state so the controller surfaces it
             # in the Resource Manager / cluster view.
@@ -1609,6 +1611,23 @@ class WorkerAgent:
             if self._update_service is not None:
                 await self._update_service.stop()
 
+    def _load_service_gate(self):
+        if self._service_gate is not None:
+            return self._service_gate
+        from tinyagentos.worker.service_manifest import load_manifests
+        from tinyagentos.worker.service_gate import ServiceGate, build_service_handler
+        services_dir = Path(os.environ.get("TAOS_WORKER_SERVICES_DIR", str(self._state_dir / "services")))
+        manifests = load_manifests(services_dir)
+        # controller fingerprint pin is stored locally by worker link; use it when present
+        fp = ""
+        pin = self._state_dir / "controller_fingerprint"
+        if pin.exists():
+            fp = pin.read_text(encoding="utf-8").strip()
+        gate = ServiceGate(manifests, worker_name=self.name, controller_fingerprint=fp)
+        self._service_gate = gate
+        self._service_handler = build_service_handler(gate)
+        return gate
+
     def _ensure_link(self) -> None:
         """Start the worker link once; it reconnects on its own backoff and the
         heartbeat loop never waits on it. The key is re-read per connection so
@@ -1617,7 +1636,11 @@ class WorkerAgent:
             return
         from tinyagentos.worker.link import WorkerLink
         from tinyagentos.worker.pairing import load_signing_key
-        link = WorkerLink(self.controller_url, self.name, lambda: load_signing_key(self._state_dir), self._state_dir)
+        gate = self._load_service_gate()
+        handler = getattr(self, "_service_handler", None)
+        link = WorkerLink(self.controller_url, self.name, lambda: load_signing_key(self._state_dir), self._state_dir,
+                          handler=handler, service_gate=gate)
+        self._service_gate = gate
         self._link_task = asyncio.create_task(link.run())
 
     def stop(self):

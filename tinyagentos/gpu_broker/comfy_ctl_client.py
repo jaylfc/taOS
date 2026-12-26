@@ -16,14 +16,14 @@ class CtlError(RuntimeError):
 
 
 class ComfyCtlClient:
-    def __init__(self, url: str, token: str, *, poll_s: float = 1.0, timeout: float = 60.0):
+    def __init__(self, url: str, token: str | None, *, poll_s: float = 1.0, timeout: float = 60.0):
         self._url, self._token, self._poll_s, self._timeout = url, token, poll_s, timeout
 
     async def _call(self, method: str, path: str, body: dict | None = None, ok=(200, 202)) -> httpx.Response:
+        headers = {"Authorization": f"Bearer {self._token}"} if self._token else {}
         try:
             async with make_http_client(timeout=self._timeout) as c:
-                r = await c.request(method, f"{self._url}{path}", json=body,
-                                    headers={"Authorization": f"Bearer {self._token}"})
+                r = await c.request(method, f"{self._url}{path}", json=body, headers=headers)
         except httpx.HTTPError as exc:
             raise CtlError(f"comfy-ctl unreachable: {exc}") from exc
         if r.status_code not in ok and not (path == "/engine/ready" and r.status_code == 503):
