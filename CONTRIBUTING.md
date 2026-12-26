@@ -230,8 +230,11 @@ time gets it too, without doing anything by hand.
 - If a stopgap cannot be avoided because something is broken right now, call it a
   stopgap, file the card for the real fix the same day, and remove the stopgap
   when the fix lands.
-- Work on a GPU (jobs, benchmarks, changing an engine's model) goes through the
-  taOStask queue, where the owner can see it.
+- Work on a GPU (jobs, benchmarks, changing an engine's model) belongs in the
+  taOStask queue, where the owner can see it. Today the queue takes image jobs
+  only and is off by default (`TAOS_GPU_QUEUE`). If your kind of job is not
+  supported yet, file the card for it and build it into the queue; do not add a
+  second way to start GPU work.
 
 Reviews bounce changes that only work because of a step done by hand.
 
