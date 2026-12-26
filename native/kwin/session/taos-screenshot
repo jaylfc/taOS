@@ -7,22 +7,19 @@ set -u
 
 SELF_DIR=$(dirname "$(readlink -f "$0")")
 
-# QT_QPA_PLATFORM=wayland only for the kscreen-doctor calls.
-export QT_QPA_PLATFORM=wayland
-
 was_off=0
 
 # A remote attach holds the display: leave its power state alone.
 if "$SELF_DIR/taos-display-attached" >/dev/null 2>&1; then
     :
 else
-    show=$(timeout 5 kscreen-doctor --dpms show 2>/dev/null)
+    show=$(QT_QPA_PLATFORM=wayland timeout 5 kscreen-doctor --dpms show 2>/dev/null)
     if [ $? -eq 0 ] && printf '%s\n' "$show" | grep -iqE '^dpms mode for screen.*(off|standby|suspend)$'; then
         was_off=1
-        timeout 5 kscreen-doctor --dpms on >/dev/null 2>&1
+        QT_QPA_PLATFORM=wayland timeout 5 kscreen-doctor --dpms on >/dev/null 2>&1
         i=0
         while [ $i -lt 10 ]; do
-            show=$(timeout 5 kscreen-doctor --dpms show 2>/dev/null) || true
+            show=$(QT_QPA_PLATFORM=wayland timeout 5 kscreen-doctor --dpms show 2>/dev/null) || true
             if printf '%s\n' "$show" | grep -iqE '^dpms mode for screen.*(off|standby|suspend)$'; then
                 i=$((i + 1))
                 if [ $i -lt 10 ]; then

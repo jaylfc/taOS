@@ -7,7 +7,7 @@ f	755	5adb783dd07f03d800a307b71807779333425e619aa358f661b0e22dc3f0ef94	bin/taos-
 f	755	7b4759776aca5b4758bf578158bef08975a2e88fb4394390ef7273f8761d91ef	bin/taos-kwin-session-inner	-
 f	755	8be22be9674f6f63a7c3a35a9101eb1e652003842c250186bcec3aa942b3b031	bin/taos-kwin-swaybg	-
 f	755	94554557bfbe6d593336830524619631cfd49e801c1d85f46dfc17867ab55d85	bin/taos-kwin-wallpaper	-
-f	755	d635363d3d17bf39e5c6dbd96496f229f9b15e00624e04c1d9c0f61f3dbf0783	bin/taos-screenshot	-
+f	755	e23f7fb50f517aa9895f0f797b1a692d2591afde2e5aa3f5147cfaa850f14e48	bin/taos-screenshot	-
 f	755	801279f1c600eb7ba01ceb4b3222f365cdaa6eb02833a34e575829c7e4e109f1	bin/taos-session-select	-
 f	644	1d9e4373f722189515cfcb16196fb659c0b83b091f6bd71015fc81643385e79e	etc/xdg/menus/applications.menu	-
 l	-	-	session-bin/swaymsg	../bin/swaymsg-shim

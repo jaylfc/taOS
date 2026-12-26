@@ -6,7 +6,7 @@ distribution's own `kwin-wayland` package (GPL-2.0-or-later, a dependency, never
 
 | Directory | What it is |
 |---|---|
-| `session/` | `taos-kwin-session` (starts KWin, then the shell), its inner program, the defaults seeder, the display apply script, the monitor wake script, the login entry. `taos-screenshot` wakes a DPMS-standby display before a Spectacle capture and switches the monitor off again afterwards. A capture therefore never hangs on a blank display and never leaves the monitor on. |
+| `session/` | `taos-kwin-session` (starts KWin, then the shell), its inner program, the defaults seeder, the display apply script, the monitor wake script, the login entry. `taos-screenshot` wakes a DPMS-standby display before a Spectacle capture and switches the monitor off again afterwards. Region captures (`--no-limit`) wait for a person to draw and are not time-limited, and a display held by a remote attach is left untouched. |
 | `bridge/` | the window bridge (`taos-kwin-bridge` daemon, `bridge.js` KWin script), the window rule (`window-fit.js`, see below) and the `swaymsg` stand-in for old callers. The screenshot verbs refuse a locked session with a clear "screen is locked" answer instead of calling Spectacle, which hangs on KWin's refused capture request |
 | `profiles/desktop/` | KWin defaults (seeded into the person's config, missing keys only), the key table, the shell component list |
 | `decoration/` | the taOS title bar (plain QML for KWin's Aurorae loader) |

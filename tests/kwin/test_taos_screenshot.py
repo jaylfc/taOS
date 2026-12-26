@@ -29,9 +29,8 @@ def stub_bin(tmp_path: Path) -> tuple[Path, Path]:
     bindir.mkdir()
     calls = tmp_path / "calls"
     calls.mkdir()
-    write_fake(
-        bindir,
-        "kscreen-doctor",
+    (bindir / "kscreen-doctor").write_text(
+        "#!/bin/sh\n"
         'printf "kscreen-doctor %s\\n" "$*" >> "${TAOS_TEST_CALLS_DIR}/kscreen-doctor"\n'
         'case "$*" in\n'
         '    *"--dpms show"*)\n'
@@ -41,8 +40,10 @@ def stub_bin(tmp_path: Path) -> tuple[Path, Path]:
         '        line=$(printf "%s\\n" "${TAOS_TEST_SHOW_LINES}" | sed -n "${idx}p")\n'
         '        [ -n "$line" ] && printf "%s\\n" "$line"\n'
         '        ;;\n'
-        'esac\n',
+        'esac\n'
+        'exit "${TAOS_TEST_KSCREEN_EXIT:-0}"\n'
     )
+    (bindir / "kscreen-doctor").chmod(0o755)
     write_fake(
         bindir,
         "spectacle",
