@@ -7,6 +7,6 @@ QtObject {
     property string title: qsTr("Members")
     property string glyph: "users"
     property int order: 110
-    property bool ready: false
+    property bool ready: true
     property url page: Qt.resolvedUrl("MembersTab.qml")
 }
