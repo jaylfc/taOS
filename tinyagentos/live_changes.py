@@ -1,0 +1,72 @@
+from __future__ import annotations
+
+import logging
+from typing import Any
+
+from tinyagentos.events.bus import SystemEvent
+from tinyagentos.notification_labels import admin_user_ids
+
+logger = logging.getLogger(__name__)
+
+_SETTINGS_KINDS = {
+    "settings.changed",
+    "secrets.changed",
+    "channels.changed",
+    "memory.changed",
+    "library.changed",
+    "images.changed",
+    "agents.skills.changed",
+    "agent_browsers.changed",
+}
+
+
+def _admin_recipients(app_state: Any) -> list[str]:
+    return admin_user_ids(app_state)
+
+
+async def publish_live_change(
+    app_state: Any,
+    *,
+    kind: str,
+    user_ids: list[str] | None = None,
+    include_admins: bool = False,
+    payload: dict[str, Any] | None = None,
+) -> None:
+    """Publish a content-free live-change event to specific user channels.
+
+    Events carry only kind/id/ts over the wire (SSE strips payload). We still
+    keep payload minimal (e.g. id only) and never broadcast private changes.
+    Publish failure is logged and never fails the caller's write.
+    """
+    bus = getattr(app_state, "event_bus", None)
+    if bus is None:
+        return
+
+    recipients: list[str] = []
+    if include_admins:
+        recipients.extend(_admin_recipients(app_state))
+    if user_ids:
+        recipients.extend([u for u in user_ids if u])
+    # dedupe, preserve order
+    seen: set[str] = set()
+    uniq: list[str] = []
+    for uid in recipients:
+        if uid and uid not in seen:
+            seen.add(uid)
+            uniq.append(uid)
+    if not uniq:
+        return
+
+    for uid in uniq:
+        try:
+            await bus.publish_to(
+                f"user:{uid}",
+                SystemEvent(
+                    kind=kind,
+                    source="live",
+                    targets=[f"user:{uid}"],
+                    payload=payload or {},
+                ),
+            )
+        except Exception:
+            logger.warning("live change publish failed kind=%s user=%s", kind, uid, exc_info=True)

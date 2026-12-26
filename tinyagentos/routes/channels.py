@@ -8,6 +8,7 @@ from pydantic import BaseModel
 
 from tinyagentos.auth_context import can_access_agent, is_human_admin, require_agent_access
 from tinyagentos.channels import CHANNEL_TYPES
+from tinyagentos.live_changes import publish_live_change
 
 logger = logging.getLogger(__name__)
 
@@ -63,6 +64,7 @@ async def api_add_channel(request: Request, body: AddChannelRequest):
     await require_agent_access(request, body.agent_name)
     store = request.app.state.channels
     channel_id = await store.add(body.agent_name, body.type, body.config)
+    await publish_live_change(request.app.state, kind="channels.changed", include_admins=True, payload={"id": channel_id, "agent_name": body.agent_name})
     return {"id": channel_id, "status": "added"}
 
 
@@ -73,6 +75,7 @@ async def api_remove_channel(request: Request, agent_name: str, channel_type: st
     removed = await store.remove(agent_name, channel_type)
     if not removed:
         return JSONResponse({"error": "Channel not found"}, status_code=404)
+    await publish_live_change(request.app.state, kind="channels.changed", include_admins=True, payload={"agent_name": agent_name})
     return {"status": "removed"}
 
 
@@ -87,4 +90,5 @@ async def api_toggle_channel(request: Request, channel_id: int, body: ToggleRequ
         return JSONResponse({"error": "Channel not found"}, status_code=404)
     await require_agent_access(request, channel["agent_name"])
     await store.toggle(channel_id, body.enabled)
+    await publish_live_change(request.app.state, kind="channels.changed", include_admins=True, payload={"id": channel_id, "agent_name": channel["agent_name"]})
     return {"status": "toggled", "enabled": body.enabled}

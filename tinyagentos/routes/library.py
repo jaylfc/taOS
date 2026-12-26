@@ -24,6 +24,7 @@ from tinyagentos.device_auth import current_user_or_device
 from tinyagentos.library_collections import handoff_to_collections
 from tinyagentos.library_pipeline import run_pipeline
 from tinyagentos.task_utils import _create_supervised_task
+from tinyagentos.live_changes import publish_live_change
 
 logger = logging.getLogger(__name__)
 
@@ -178,6 +179,7 @@ async def ingest(
     else:
         _create_supervised_task(coro, task_set)
 
+    await publish_live_change(request.app.state, kind="library.changed", include_admins=True, payload={"id": item_id})
     return JSONResponse({"item_id": item_id, "status": "pending"}, status_code=202)
 
 
@@ -191,6 +193,7 @@ async def _ingest_task(app, item_id: str, store, storage_dir: Path) -> None:
     except Exception:
         logger.exception("Library ingest pipeline crashed for item %s", item_id)
         await store.update_item_status(item_id, "error")
+        await publish_live_change(app.state, kind="library.changed", include_admins=True, payload={"id": item_id})
         return
 
     # Auto-download: check matching rules with auto_download=True
@@ -210,6 +213,7 @@ async def _ingest_task(app, item_id: str, store, storage_dir: Path) -> None:
                     await run_heavy_pipeline(
                         store, item_id, storage_dir, quality=quality,
                     )
+                    await publish_live_change(app.state, kind="library.changed", include_admins=True, payload={"id": item_id})
                     break  # First matching auto-download rule wins
     except Exception:
         logger.exception("Auto-download check failed for item %s", item_id)
@@ -243,6 +247,8 @@ async def _ingest_task(app, item_id: str, store, storage_dir: Path) -> None:
             )
     except Exception:
         logger.exception("Collections handoff failed for item %s", item_id)
+    finally:
+        await publish_live_change(app.state, kind="library.changed", include_admins=True, payload={"id": item_id})
 
 
 def _sanitise_filename(name: str) -> str:
@@ -337,6 +343,7 @@ async def delete_item(request: Request, item_id: str):
                            item_collection_dir, item_id)
 
     await store.delete_item(item_id)
+    await publish_live_change(request.app.state, kind="library.changed", include_admins=True, payload={"id": item_id})
     return {"status": "deleted", "item_id": item_id}
 
 
@@ -368,6 +375,7 @@ async def retry_job(request: Request, job_id: str):
         )
 
     await store.update_job(job_id, state="queued", error="")
+    await publish_live_change(request.app.state, kind="library.changed", include_admins=True, payload={"id": job.get("item_id")})
     return {"job_id": job_id, "status": "queued"}
 
 
@@ -428,6 +436,7 @@ async def reprocess_item(request: Request, item_id: str):
             {"error": "Failed to schedule reprocess"}, status_code=500,
         )
 
+    await publish_live_change(request.app.state, kind="library.changed", include_admins=True, payload={"id": item_id})
     return JSONResponse({"item_id": item_id, "status": "reprocessing"}, status_code=202)
 
 
@@ -508,6 +517,7 @@ async def trigger_download(
     else:
         _create_supervised_task(coro, task_set)
 
+    await publish_live_change(request.app.state, kind="library.changed", include_admins=True, payload={"id": item_id})
     return JSONResponse(
         {"item_id": item_id, "status": "downloading", "quality": quality_val},
         status_code=202,

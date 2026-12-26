@@ -1,5 +1,6 @@
 import { useState, useEffect, useCallback, useMemo } from "react";
 import { Sparkles, LayoutGrid, Pencil, Settings2 } from "lucide-react";
+import { useOsEvents } from "@/hooks/use-os-events";
 import { ModelBrowser } from "@/components/ModelBrowser";
 import { CreateView } from "./images/CreateView";
 import { LibraryView } from "./images/LibraryView";
@@ -109,6 +110,10 @@ export function ImagesApp({ windowId: _windowId }: { windowId: string }) {
   useEffect(() => {
     fetchImages();
   }, [fetchImages]);
+
+  useOsEvents(["images.changed"], () => {
+    void fetchImages();
+  });
 
   /* --------------------------- model catalog --------------------- */
 
@@ -447,6 +452,10 @@ export function ImagesApp({ windowId: _windowId }: { windowId: string }) {
           setSelectedVariantId(variantId);
         }}
       />
+    </div>
+  );
+}
+>
     </div>
   );
 }

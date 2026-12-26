@@ -8,6 +8,7 @@ import {
 } from "@/components/ui";
 import { GitHubConnect } from "./secrets/GitHubConnect";
 import { useRefreshOnFocus } from "@/hooks/use-refresh-on-focus";
+import { useOsEvents } from "@/hooks/use-os-events";
 import { AddEditDialog, MASKED } from "./secrets/AddEditDialog";
 
 /* ------------------------------------------------------------------ */
@@ -240,6 +241,11 @@ export function SecretsApp({ windowId: _windowId }: { windowId: string }) {
       if (openAuditSecret) void fetchAudit(openAuditSecret);
     }, [openAuditSecret]),
   );
+
+  useOsEvents(["secrets.changed"], () => {
+    void fetchSecrets();
+    if (openAuditSecret) void fetchAudit(openAuditSecret);
+  });
 
   const handleReveal = async (name: string) => {
     const secret = secrets.find((s) => s.name === name);

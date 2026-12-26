@@ -21,6 +21,7 @@ from tinyagentos.scheduler import (
     ResourceRef,
     Task,
 )
+from tinyagentos.live_changes import publish_live_change
 
 logger = logging.getLogger(__name__)
 
@@ -327,6 +328,7 @@ async def generate_image(request: Request, body: GenerateRequest):
         "guidance_scale": body.guidance_scale,
     }
     (images_dir / f"{timestamp}_{seed}.json").write_text(json.dumps(metadata, indent=2))
+    await publish_live_change(request.app.state, kind="images.changed", user_ids=[user_id] if user_id else [], include_admins=not bool(user_id), payload={"id": filename})
     return {
         "status": "generated",
         "filename": filename,
@@ -405,6 +407,7 @@ async def _legacy_generate(request: Request, body: GenerateRequest, seed: int):
         "steps": body.steps, "seed": seed, "guidance_scale": body.guidance_scale,
     }
     (images_dir / f"{timestamp}_{seed}.json").write_text(json.dumps(metadata, indent=2))
+    await publish_live_change(request.app.state, kind="images.changed", user_ids=[user_id] if user_id else [], include_admins=not bool(user_id), payload={"id": filename})
     return {"status": "generated", "filename": filename, "path": _image_url_path(filename, user_id), **metadata}
 
 
@@ -435,4 +438,6 @@ async def delete_image(request: Request, filename: str):
     if meta_path.exists():
         meta_path.unlink()
 
+    user_id = _get_user_id(request)
+    await publish_live_change(request.app.state, kind="images.changed", user_ids=[user_id] if user_id else [], include_admins=not bool(user_id), payload={"id": filename})
     return {"status": "deleted", "filename": filename}

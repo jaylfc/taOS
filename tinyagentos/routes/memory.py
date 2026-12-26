@@ -46,6 +46,8 @@ from tinyagentos.auth_context import (
 from tinyagentos.otel.trace_context import build_trace_context_headers
 from tinyagentos.qmd_service import make_index_dir, qmd_honours_dbpath
 from tinyagentos.routes.delegation import _resolve_agent_name
+from tinyagentos.live_changes import publish_live_change
+from tinyagentos.notification_recipient import person_of_request
 
 logger = logging.getLogger(__name__)
 
@@ -449,6 +451,11 @@ async def memory_delete_chunk(
             f"{_qmd_base(request)}/delete-chunk", json=payload, headers=headers, timeout=30,
         )
         resp.raise_for_status()
+        recipients = []
+        uid = person_of_request(request)
+        if uid:
+            recipients.append(uid)
+        await publish_live_change(request.app.state, kind="memory.changed", user_ids=recipients, include_admins=not bool(recipients), payload={"agent": agent})
         return resp.json()
     except Exception as e:
         logger.warning("qmd /delete-chunk failed: %s", e)
@@ -562,6 +569,11 @@ async def memory_remember(request: Request, body: RememberRequest):
         resp = await http_client.post(f"{_qmd_base(request)}/ingest", json=payload, timeout=30)
         resp.raise_for_status()
         note(request.app.state, SAVE, itself, MEMORY)
+        recipients = []
+        uid = person_of_request(request)
+        if uid:
+            recipients.append(uid)
+        await publish_live_change(request.app.state, kind="memory.changed", user_ids=recipients, include_admins=not bool(recipients), payload={"agent": agent})
         return {"stored": True, "agent": agent}
     except Exception as exc:
         logger.warning("qmd /ingest failed: %s", exc)

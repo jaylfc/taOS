@@ -4,6 +4,8 @@ from fastapi import APIRouter, Request
 from fastapi.responses import JSONResponse
 
 from tinyagentos.auth_context import require_agent_access
+from tinyagentos.live_changes import publish_live_change
+from tinyagentos.auth_context import can_access_agent
 
 router = APIRouter()
 
@@ -50,6 +52,7 @@ async def assign_skill(request: Request, agent_id: str):
     if not skill:
         return JSONResponse({"error": "Skill not found"}, status_code=404)
     await _store(request).assign_skill(agent_id, skill_id, body.get("config"))
+    await publish_live_change(request.app.state, kind="agents.skills.changed", include_admins=True, payload={"agent": agent_id, "skill_id": skill_id})
     return JSONResponse({"ok": True})
 
 
@@ -57,4 +60,5 @@ async def assign_skill(request: Request, agent_id: str):
 async def unassign_skill(request: Request, agent_id: str, skill_id: str):
     await require_agent_access(request, agent_id)
     await _store(request).unassign_skill(agent_id, skill_id)
+    await publish_live_change(request.app.state, kind="agents.skills.changed", include_admins=True, payload={"agent": agent_id, "skill_id": skill_id})
     return JSONResponse({"ok": True})
