@@ -7,6 +7,10 @@ url + image_ref is returned. Routing goes through the backend catalog by
 capability, with a fast|quality tier preference over backend type.
 
 Backends:
+  ``image-edit`` — the taOS image-edit service (services/image-edit, #4491):
+                  LaMa erase on ONNX Runtime. The fast/CPU tier's preferred
+                  backend since part 2; erase only until part 3 adds the
+                  remove-bg and upscale endpoints.
   ``iopaint``   — LaMa erase/inpaint, rembg RemoveBG plugin, RealESRGAN upscale
                   (https://github.com/Sanster/IOPaint). The fast/CPU/NPU tier.
   ``flux-fill`` — FLUX.1-Fill inpaint/outpaint behind an A1111-style server.
@@ -30,19 +34,27 @@ from PIL import Image
 from pydantic import BaseModel
 
 from tinyagentos.routes.images import _get_user_id, _image_url_path, _images_dir
+from tinyagentos.routes.image_edit_client import (
+    ImageEditClient,
+    _require_image,
+    _strip_data_uri,
+)
 
 logger = logging.getLogger(__name__)
 
 router = APIRouter()
 
 # Tier → backend-type preference per capability. Lower index = more preferred.
-# quality prefers the GPU diffusion tier (flux-fill) then falls back to iopaint;
-# fast prefers iopaint (CPU/NPU, the LaMa eraser). Background-removal / upscale
-# are iopaint-only capabilities, so both tiers resolve to iopaint there.
+# quality prefers the GPU diffusion tier (flux-fill), then the maintained
+# image-edit service, then iopaint; fast prefers image-edit (CPU, the LaMa
+# eraser), then iopaint, then flux-fill. An install with only iopaint resolves
+# exactly as it did before image-edit existed. Background-removal / upscale
+# are iopaint-only capabilities until part 3 of #4491, so both tiers resolve
+# to iopaint there.
 _TIER_PREFERENCE: dict[str, dict[str, list[str]]] = {
     "image-editing": {
-        "quality": ["flux-fill", "iopaint"],
-        "fast": ["iopaint", "flux-fill"],
+        "quality": ["flux-fill", "image-edit", "iopaint"],
+        "fast": ["image-edit", "iopaint", "flux-fill"],
     },
     "background-removal": {
         "quality": ["iopaint"],
@@ -79,7 +91,7 @@ class UpscaleRequest(BaseModel):
 #  Backend routing                                                            #
 # --------------------------------------------------------------------------- #
 def _get_edit_backend(
-    request: Request, capability: str, tier: str
+    request: Request, capability: str, tier: str, operation: str | None = None
 ) -> Optional[tuple[str, str, Optional[str]]]:
     """Pick a healthy backend for *capability*, ordered by the *tier* type
     preference. Returns (url, type, name) or None when none is available.
@@ -87,12 +99,18 @@ def _get_edit_backend(
     Mirrors ``images._get_image_backend``: capability-driven via the live
     catalog, health/enabled/running already filtered by
     ``backends_with_capability``.
+
+    ``operation`` filters by what a backend can actually do: the image-edit
+    service cannot grow the canvas, so for outpaint it is not a candidate
+    at all (its client's refusal stays as a safeguard, not the answer).
     """
     catalog = getattr(request.app.state, "backend_catalog", None)
     if catalog is None:
         return None
 
     healthy = catalog.backends_with_capability(capability)
+    if operation == "outpaint":
+        healthy = [b for b in healthy if b.type != "image-edit"]
     if not healthy:
         return None
 
@@ -230,44 +248,12 @@ class IOPaintClient:
             return _require_image(resp)
 
 
+
+
+
 # --------------------------------------------------------------------------- #
 #  FLUX Fill adapter (A1111-style sd.cpp server, async httpx client)           #
 # --------------------------------------------------------------------------- #
-def _strip_data_uri(b64: str) -> str:
-    """Drop a leading ``data:image/...;base64,`` prefix if present."""
-    if b64.startswith("data:") and "," in b64:
-        return b64.split(",", 1)[1]
-    return b64
-
-
-def _looks_like_image(data: bytes) -> bool:
-    """True if *data* starts with a known image magic signature."""
-    return (
-        data.startswith(b"\x89PNG\r\n\x1a\n")  # PNG
-        or data.startswith(b"\xff\xd8\xff")  # JPEG
-        or (data[:4] == b"RIFF" and data[8:12] == b"WEBP")  # WEBP
-        or data.startswith(b"GIF8")  # GIF
-    )
-
-
-def _require_image(resp: httpx.Response) -> bytes:
-    """Return the response body only if it is actually an image.
-
-    IOPaint can answer HTTP 200 with a JSON/text error body (missing plugin,
-    bad args, model-load failure). Those bytes would otherwise be saved as a
-    ``.png`` and reported as success, handing the user a broken image. Reject
-    such a response so it routes into ``_backend_error_response``.
-
-    Some valid backends return image bytes without an ``image/*`` content-type
-    (or with ``application/octet-stream``), so accept the body when either the
-    content-type is an image or the bytes carry an image magic signature. Only
-    raise when it is clearly not an image (e.g. a JSON/text error body).
-    """
-    content = resp.content
-    is_image_type = resp.headers.get("content-type", "").startswith("image/")
-    if is_image_type or _looks_like_image(content):
-        return content
-    raise RuntimeError(f"IOPaint returned non-image response: {resp.text[:300]}")
 
 
 # Fraction of the image's own size to grow each side by when outpainting.
@@ -386,7 +372,20 @@ class FluxFillClient:
 #  Error helpers                                                               #
 # --------------------------------------------------------------------------- #
 _NO_BACKEND = {
+    "error": "No image-editing backend installed. Install Image Edit from the Store."
+}
+
+# remove_background and upscale are served by IOPaint only (the image-edit
+# service grows those endpoints in part 3 of #4491), so their advice names it.
+_NO_BACKEND_IOPAINT = {
     "error": "No image-editing backend installed. Install IOPaint from the Store."
+}
+
+# Outpaint needs a backend that can grow the canvas; when only the
+# image-edit service is installed it is filtered out of selection, and the
+# advice must name a backend that can actually do the operation.
+_NO_BACKEND_OUTPAINT = {
+    "error": "No outpaint-capable backend installed. Install IOPaint or FLUX Fill from the Store."
 }
 
 
@@ -425,19 +424,24 @@ async def edit_image(request: Request, body: EditRequest):
     if source is None:
         return JSONResponse({"error": f"Image '{body.image_ref}' not found"}, status_code=404)
 
-    backend = _get_edit_backend(request, "image-editing", body.tier)
+    backend = _get_edit_backend(request, "image-editing", body.tier, operation=body.op)
     if backend is None:
-        return JSONResponse(_NO_BACKEND, status_code=503)
+        return JSONResponse(
+            _NO_BACKEND_OUTPAINT if body.op == "outpaint" else _NO_BACKEND,
+            status_code=503)
     url, backend_type, _name = backend
 
     image_b64 = base64.b64encode(source.read_bytes()).decode()
-    # flux-fill = the quality GPU diffusion tier (A1111 img2img inpaint); iopaint
-    # = the fast CPU/NPU tier (LaMa). _get_edit_backend falls back to iopaint
-    # when no flux-fill backend is healthy, so anything else is unexpected.
+    # flux-fill = the quality GPU diffusion tier (A1111 img2img inpaint);
+    # image-edit and iopaint = the fast CPU tier (LaMa). _get_edit_backend
+    # falls back through the tier preference when a preferred backend is not
+    # healthy, so anything else is unexpected.
     if backend_type == "flux-fill":
-        client: IOPaintClient | FluxFillClient = FluxFillClient(url)
+        client: IOPaintClient | FluxFillClient | ImageEditClient = FluxFillClient(url)
     elif backend_type == "iopaint":
         client = IOPaintClient(url)
+    elif backend_type == "image-edit":
+        client = ImageEditClient(url)
     else:
         return JSONResponse(
             {"error": f"Edit backend '{backend_type}' has no client wired yet."},
@@ -482,7 +486,7 @@ async def remove_background(request: Request, body: RemoveBgRequest):
 
     backend = _get_edit_backend(request, "background-removal", "fast")
     if backend is None:
-        return JSONResponse(_NO_BACKEND, status_code=503)
+        return JSONResponse(_NO_BACKEND_IOPAINT, status_code=503)
     url, _backend_type, _name = backend
 
     image_b64 = base64.b64encode(source.read_bytes()).decode()
@@ -506,7 +510,7 @@ async def upscale_image(request: Request, body: UpscaleRequest):
 
     backend = _get_edit_backend(request, "upscale", "fast")
     if backend is None:
-        return JSONResponse(_NO_BACKEND, status_code=503)
+        return JSONResponse(_NO_BACKEND_IOPAINT, status_code=503)
     url, _backend_type, _name = backend
 
     image_b64 = base64.b64encode(source.read_bytes()).decode()
@@ -571,6 +575,15 @@ async def edit_capabilities(request: Request):
 
     return {
         "image_editing": has("image-editing"),
+        # Outpaint is reported separately from image_editing: the image-edit
+        # service serves erase/inpaint but cannot grow the canvas, so a
+        # frontend gating Extend on image_editing alone would offer an
+        # operation every request then fails. Probed through the same
+        # operation-aware selection edit_image uses.
+        "outpaint": any(
+            _get_edit_backend(request, "image-editing", tier, operation="outpaint") is not None
+            for tier in ("fast", "quality")
+        ),
         "background_removal": has("background-removal"),
         "upscale": has("upscale"),
         "image_editing_tiers": {

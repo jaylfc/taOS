@@ -78,7 +78,10 @@ export const STAGED_TOOLS: ReadonlySet<EditTool> = new Set<EditTool>([
 export const TOOL_CAPABILITY: Partial<Record<EditTool, EditCapability>> = {
   erase: "image_editing",
   inpaint: "image_editing",
-  extend: "image_editing",
+  // Extend is its own capability: the image-edit service serves erase and
+  // inpaint but cannot grow the canvas, so gating Extend on image_editing
+  // alone would offer an operation every request then fails.
+  extend: "outpaint",
   removebg: "background_removal",
   upscale: "upscale",
 };
@@ -86,11 +89,13 @@ export const TOOL_CAPABILITY: Partial<Record<EditTool, EditCapability>> = {
 /** Capability gate returned by GET /api/images/edit/capabilities. */
 export type EditCapability =
   | "image_editing"
+  | "outpaint"
   | "background_removal"
   | "upscale";
 
 export interface EditCapabilities {
   image_editing: boolean;
+  outpaint: boolean;
   background_removal: boolean;
   upscale: boolean;
   /** Per-tier health for image-editing (quality = flux-fill, fast =

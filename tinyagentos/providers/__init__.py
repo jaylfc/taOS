@@ -40,6 +40,7 @@ ALL_TYPES: set[str] = {
     "sd-cpp",
     # -- local image-editing backends (erase/inpaint/outpaint/bg/upscale) --
     "iopaint",
+    "image-edit",
     "flux-fill",
 }
 
@@ -58,7 +59,7 @@ LOCAL_TYPES: set[str] = ALL_TYPES - CLOUD_TYPES
 # Backends where LiteLLM must receive an explicit api_base (self-hosted or
 # user-supplied endpoints). Cloud providers discover their base URL from the
 # LiteLLM provider registry.
-IMAGE_GEN_TYPES: set[str] = {"sd-cpp", "iopaint", "flux-fill"}
+IMAGE_GEN_TYPES: set[str] = {"sd-cpp", "iopaint", "image-edit", "flux-fill"}
 NEEDS_API_BASE_TYPES: set[str] = (LOCAL_TYPES - IMAGE_GEN_TYPES) | {"openai-compatible"}
 
 # Inference base path per backend type. LiteLLM's ``openai`` provider appends
