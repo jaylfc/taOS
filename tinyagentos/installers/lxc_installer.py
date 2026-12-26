@@ -2,12 +2,13 @@ from __future__ import annotations
 
 import logging
 import re
-import secrets
 import shlex
 from pathlib import Path
 
 import tinyagentos.containers as containers
+from tinyagentos.containers.bind_mounts import resolve_manifest_mounts
 from tinyagentos.installers.base import AppInstaller
+from tinyagentos.installers.gitea_ini import _render_app_ini
 from tinyagentos.installers.port_allocator import allocate_host_port
 
 logger = logging.getLogger(__name__)
@@ -32,43 +33,6 @@ Environment=USER=git HOME=/home/git GITEA_WORK_DIR=/home/git
 [Install]
 WantedBy=multi-user.target
 """
-
-_APP_INI_TEMPLATE = """\
-[server]
-HTTP_PORT = 3000
-ROOT_URL = {root_url}
-SSH_PORT = 2222
-
-[database]
-DB_TYPE = sqlite3
-PATH = /home/git/gitea.db
-
-[security]
-INSTALL_LOCK = true
-SECRET_KEY = {secret_key}
-INTERNAL_TOKEN = {internal_token}
-
-[service]
-DISABLE_REGISTRATION = true
-"""
-
-
-def _render_app_ini(app_id: str = "gitea-lxc") -> str:
-    """Render app.ini with proxy-aware ROOT_URL.
-
-    Gitea uses ROOT_URL to build absolute URLs for avatars, clone URLs, and
-    redirect targets. Hardcoding http://localhost:3000/ breaks any request
-    routed through the controller proxy at /apps/{app_id}/ — the browser
-    would be sent back to localhost:3000 which isn't reachable.
-
-    Setting ROOT_URL to /apps/{app_id}/ makes Gitea emit relative-to-root
-    URLs that the controller proxy will correctly re-route to the container.
-    """
-    return _APP_INI_TEMPLATE.format(
-        secret_key=secrets.token_hex(32),
-        internal_token=secrets.token_hex(32),
-        root_url=f"/apps/{app_id}/",
-    )
 
 
 def _build_gpu_devices(pci_addresses: list[str]) -> list[dict]:
@@ -197,6 +161,8 @@ class LXCInstaller(AppInstaller):
         restore_tarball: str | None = None,
         target_remote: str | None = None,
         gpu_pci_addresses: list[str] | None = None,
+        host_mounts: dict[str, str] | None = None,
+        host_uid: int | None = None,
     ) -> dict:
         """Install app_id into a new LXC container.
 
@@ -218,6 +184,13 @@ class LXCInstaller(AppInstaller):
             - ui_port: container port for UI (used for proxy)
             - ui_path: UI path for proxy
             - state_paths: list of container paths to create for state
+            - mounts: list of mount declarations with name, path, readonly
+            - host_mounts:
+              Per-install mapping of mount name to host path. Required when the
+              manifest declares mounts.
+            - host_uid:
+              Host UID for id mapping so non-root container services can read
+              host-owned files.
         admin_password:
             Password for the initial service admin account. Required for Gitea
             installs unless restore_tarball is set.
@@ -317,6 +290,25 @@ class LXCInstaller(AppInstaller):
         ui_port = install_config.get("ui_port")
         ui_path = install_config.get("ui_path", "/")
         state_paths = install_config.get("state_paths", [])
+        manifest_mounts = install_config.get("mounts", [])
+        # Use explicit host_mounts parameter; fall back to install_config only if not provided.
+        if host_mounts is None:
+            host_mounts = install_config.get("host_mounts")
+
+        resolved_mounts = resolve_manifest_mounts(manifest_mounts, host_mounts)
+        if isinstance(resolved_mounts, str):
+            return {"success": False, "error": resolved_mounts}
+
+        # If targeting a remote host and there are resolved mounts, refuse before launch.
+        # Host paths do not exist on the worker, and a readonly mount would let the
+        # app run without its data silently (the mount is skipped at launch).
+        if target_remote is not None and resolved_mounts:
+            return {
+                "success": False,
+                "error": "cannot create container with mounts on a remote target: "
+                         "host paths do not exist on the worker; refuse before launch "
+                         "to avoid the app running without its data",
+            }
 
         # If GPU is requested, validate nvidia-container-toolkit and driver
         if gpu_pci_addresses:
@@ -337,6 +329,8 @@ class LXCInstaller(AppInstaller):
             image=image,
             memory_limit=memory_limit,
             cpu_limit=cpu_limit,
+            mounts=resolved_mounts,
+            host_uid=host_uid,
             devices=gpu_devices,
         )
         if not result.get("success"):

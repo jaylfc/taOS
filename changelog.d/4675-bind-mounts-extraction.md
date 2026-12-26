@@ -1,0 +1,2 @@
+### Changed
+- Container bind mounts: the readonly / idmap-shift disk-device wiring that `create_container` used inline now lives in `tinyagentos/containers/bind_mounts.py` (`apply_mounts`), and the readonly-mount tests moved from `tests/test_containers.py` to `tests/test_container_mounts.py`. Behaviour changed: a failed mount is now an error that prevents container start (previously it was only logged and the agent still started); this refactor moves mount handling into `bind_mounts.py` without changing refusal logic.

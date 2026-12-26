@@ -7,6 +7,7 @@ import shutil
 import sys
 from abc import ABC, abstractmethod
 from dataclasses import dataclass
+from typing import Any
 
 from tinyagentos.size_units import BYTES_PER_MIB, parse_size_bytes_or
 
@@ -81,7 +82,7 @@ class ContainerBackend(ABC):
         image: str = "images:debian/bookworm",
         memory_limit: str | None = None,
         cpu_limit: int | None = None,
-        mounts: list[tuple[str, str]] | None = None,
+        mounts: list[tuple[str, str] | dict[str, Any]] | None = None,
         env: dict[str, str] | None = None,
         host_uid: int | None = None,
         root_size_gib: int | None = None,
@@ -89,7 +90,9 @@ class ContainerBackend(ABC):
     ) -> dict:
         """Create and start a new container.
 
-        ``mounts`` is a list of ``(host_path, container_path)`` pairs.
+        ``mounts`` is a list of ``(host_path, container_path)`` pairs or
+        dicts with ``source``/``host_path``, ``path``/``container_path``,
+        optional ``readonly``, and optional ``shift``.
 
         ``env`` is a dict of environment variables injected at container
         creation time. Used for host-service endpoints (LLM proxy, embeddings,
