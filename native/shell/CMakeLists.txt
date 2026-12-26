@@ -56,7 +56,7 @@ add_subdirectory(desktop-icons)
 add_subdirectory(toasts)
 add_subdirectory(overview-desktop)
 add_subdirectory(appgroups)
-# The screensaver program (native/scene), installed into the KWin component. It needs Qt 6.12; its tests build from
+# The screensaver program (native/scene), started by taos-power. It needs Qt 6.12; its tests build from
 # native/scene on their own.
 if(Qt6_VERSION VERSION_GREATER_EQUAL 6.12)
     set(TAOS_SCENE_TESTS OFF)

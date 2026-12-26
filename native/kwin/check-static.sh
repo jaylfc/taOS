@@ -10,7 +10,7 @@
 #   - every grant (a desktop file asking KWin for a restricted interface) runs a program that either
 #     exists under --root (default /) or is declared in the distribution dependency list (a program the
 #     distribution provides and the bundle does not ship, e.g. Spectacle), or is one the installer puts
-#     into /opt/taos/kwin/bin (its kwin_pieces): a grant to a program that is none of these grants nothing;
+#     into /opt/taos/shell/bin (its inner_pieces): a grant to a program that is none of these grants nothing;
 #   - every shell component the profile starts is a piece the installer installs or a program the
 #     component installs itself.
 # --tree DIR       the native/kwin tree to check (default: the one this script is in)
@@ -72,8 +72,8 @@ is_declared_dep() { # PATH: true when PATH is in the declared distribution depen
     grep -qxF "$1" "$dist_deps"
 }
 is_installed_piece() { # PATH: true when the installer itself puts PATH there
-    case $1 in /opt/taos/kwin/bin/*) ;; *) return 1 ;; esac
-    grep -q "^kwin_pieces=\".*\b${1##*/}\b" "$installer" 2>/dev/null
+    case $1 in /opt/taos/shell/bin/*) ;; *) return 1 ;; esac
+    grep -q "^inner_pieces=\".*\b${1##*/}\b" "$installer" 2>/dev/null
 }
 for f in $(grep -rlE '^X-KDE-(Wayland-Interfaces|DBUS-Restricted-Interfaces)=' "$tree" --include='*.desktop' 2>/dev/null); do
     for exe in $(sed -n 's/^Exec=\([^ ]*\).*/\1/p' "$f" | sort -u); do

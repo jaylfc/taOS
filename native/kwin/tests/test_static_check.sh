@@ -29,11 +29,11 @@ key_before_any_group_is_refused() {
     printf 'Stray=1\n[Windows]\nA=1\n' >"$t/kwin/profiles/desktop/kxkbrc"
     "$CHECK" --root "$r" --tree "$t/kwin" --installer "$KWIN_DIR/../install-desktop.sh"; local rc=$?; rm -rf "$r" "$t"; [ "$rc" -ne 0 ]
 }
-# The screensaver's program is put into /opt/taos/kwin/bin by the installer itself: the grant is accepted without it
+# The screensaver's program is put into /opt/taos/shell/bin by the installer itself: the grant is accepted without it
 # in the root, and refused when the installer no longer lists it.
-grant_of_an_unlisted_kwin_program_is_refused() {
+grant_of_an_unlisted_inner_program_is_refused() {
     local r t; r=$(scratch); fake_root "$r"; t=$(tree_copy)
-    sed 's/^kwin_pieces=.*/kwin_pieces=""/' "$KWIN_DIR/../install-desktop.sh" >"$t/install-desktop.sh"
+    sed 's/^inner_pieces=.*/inner_pieces=""/' "$KWIN_DIR/../install-desktop.sh" >"$t/install-desktop.sh"
     "$CHECK" --root "$r" --tree "$t/kwin" --installer "$t/install-desktop.sh"; local rc=$?; rm -rf "$r" "$t"; [ "$rc" -ne 0 ]
 }
 # A grant whose program the distribution provides (declared in
@@ -87,6 +87,6 @@ check undeclared_program_is_refused_when_a_list_exists undeclared_program_is_ref
 check non_absolute_grant_exec_is_refused non_absolute_grant_exec_is_refused
 check unknown_shell_component_is_refused unknown_shell_component_is_refused
 check layout_file_missing_from_tree_is_refused layout_file_missing_from_tree_is_refused
-check grant_of_an_unlisted_kwin_program_is_refused grant_of_an_unlisted_kwin_program_is_refused
+check grant_of_an_unlisted_inner_program_is_refused grant_of_an_unlisted_inner_program_is_refused
 check touches_nothing touches_nothing
 finish
