@@ -25,8 +25,14 @@ from tinyagentos.auth import (
     _PinAttemptLimiter,
     effective_unlock_method,
 )
+from tinyagentos.routes.screensaver import router as _screensaver_router
 
 router = APIRouter()
+
+# Not on the desktop router: that router's writes are admin-only, and a
+# member owns their own screensaver rows. Mounting here keeps the session
+# and the CSRF check the lock-screen settings already use.
+router.include_router(_screensaver_router)
 
 #: Wrong-password re-auths, keyed by user id. Same escalating, self-healing
 #: shape as the PIN throttle, but its own bucket: a mistyped password here must
