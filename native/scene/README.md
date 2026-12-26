@@ -32,7 +32,9 @@ The picture of the taOS desktop screensaver (`lib/`, the engine) and the program
 - Without a feed: dust in three depths and a web of small pale points and thin lines with a few pale sparks. It is
   decoration: no ring, no hub, no agent colour, nothing as big as half a ball.
 - With a feed: the core's pieces on the web, with glow, long comet tails and thin lines from each ball into the web
-  (left out above some 60 agents).
+  (left out above some 60 agents). The feed can change while the picture plays: `Scene::Worker::setFeed` is thread
+  safe and the new feed is drawn from the next frame on, and `Host::setFeed` passes it to every window. The level
+  counts in the very next frame too, so a fall to `none` shows no name and no card at once.
 - Names, news cards, the clock and the ring of the last hour (`scenes/neurons/cards.mjs` and `hud.mjs` say which,
   when and where; `lib/sprites.cpp` only paints the letters, always as plain text). One value says what may be read:
   `all`; `names` (names, and cards with the kind of news but no written word); `none`, unknown or missing (no name, no
