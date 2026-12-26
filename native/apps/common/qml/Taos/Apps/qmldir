@@ -43,6 +43,7 @@ SearchField 1.0 SearchField.qml
 AskCard 1.0 AskCard.qml
 SideList 1.0 SideList.qml
 StatusBanner 1.0 StatusBanner.qml
+ConfirmSheet 1.0 ConfirmSheet.qml
 CardTile 1.0 CardTile.qml
 BoardColumn 1.0 BoardColumn.qml
 MoveMenu 1.0 MoveMenu.qml
