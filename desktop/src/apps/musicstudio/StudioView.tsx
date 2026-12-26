@@ -3,7 +3,8 @@ import { Square, Play, Check, Loader2, Plus, Trash2 } from "lucide-react";
 import { INSTRUMENTS, instrumentColor } from "./instruments";
 import { PianoRoll } from "./PianoRoll";
 import { StepSequencer } from "./StepSequencer";
-import type { Note } from "./types";
+import { AudioClip, AudioNotice, formatLength } from "./AudioTrackParts";
+import { BEATS_PER_BAR, type Note, type Track } from "./types";
 import type { StudioEngineApi } from "./use-studio-engine";
 
 export interface StudioViewProps {
@@ -33,6 +34,9 @@ export function StudioView({ engine, onSave, saving, saveStatus }: StudioViewPro
     updateTrack,
     addClip,
     updateClipNotes,
+    audio,
+    preparing,
+    retryAudio,
   } = engine;
 
   const selectedTrack = song.tracks.find((t) => t.id === selectedTrackId) ?? null;
@@ -40,17 +44,27 @@ export function StudioView({ engine, onSave, saving, saveStatus }: StudioViewPro
     ? (selectedTrack.clips.find((c) => c.id === selectedClipId) ?? selectedTrack.clips[0] ?? null)
     : null;
 
+  /** How many bars an imported file covers at the song's tempo (0 if unknown). */
+  const audioBars = (t: Track) => {
+    const state = audio[t.id];
+    const seconds = state?.status === "ready" ? state.seconds : (t.audioSeconds ?? 0);
+    return (seconds * song.tempo) / 60 / BEATS_PER_BAR;
+  };
+  const furthestAudio = Math.ceil(Math.max(0, ...song.tracks.filter((t) => t.audioUrl).map(audioBars)));
+
   const totalBars = useMemo(() => {
     const furthest = song.tracks
       .flatMap((t) => t.clips)
       .reduce((max, c) => Math.max(max, c.startBar + c.lengthBars), 0);
-    return Math.max(12, furthest + 4);
-  }, [song.tracks]);
+    return Math.max(12, furthest + 4, furthestAudio + 4);
+  }, [song.tracks, furthestAudio]);
   const ruler = useMemo(() => Array.from({ length: totalBars }, (_, i) => i + 1), [totalBars]);
 
   const handleLaneClick = (trackId: string, bar: number, existingClipId: string | undefined) => {
     setSelectedTrackId(trackId);
-    if (existingClipId) {
+    if (song.tracks.find((t) => t.id === trackId)?.audioUrl) {
+      setSelectedClipId(null); // an audio track takes no note clips
+    } else if (existingClipId) {
       setSelectedClipId(existingClipId);
     } else {
       const newClipId = addClip(trackId, bar);
@@ -85,11 +99,16 @@ export function StudioView({ engine, onSave, saving, saveStatus }: StudioViewPro
             type="button"
             aria-label={playing ? "Playing" : "Play"}
             aria-pressed={playing}
+            aria-busy={preparing}
             onClick={play}
             className="flex h-9 w-9 items-center justify-center rounded-[10px] text-white"
             style={{ background: "linear-gradient(135deg, var(--color-accent-strong, #a9b0c2), var(--color-accent, #8b92a3))" }}
           >
-            <Play size={16} fill="currentColor" />
+            {preparing ? (
+              <Loader2 size={16} className="animate-spin motion-reduce:animate-none" />
+            ) : (
+              <Play size={16} fill="currentColor" />
+            )}
           </button>
         </div>
 
@@ -141,6 +160,8 @@ export function StudioView({ engine, onSave, saving, saveStatus }: StudioViewPro
           </button>
         </div>
       </div>
+
+      <AudioNotice tracks={song.tracks} audio={audio} preparing={preparing} onRetry={retryAudio} />
 
       {/* arrange area */}
       <div className="flex min-h-0 flex-1">
@@ -238,6 +259,15 @@ export function StudioView({ engine, onSave, saving, saveStatus }: StudioViewPro
                 handleLaneClick(track.id, bar, clip?.id);
               }}
             >
+              {track.audioUrl && (
+                <AudioClip
+                  track={track}
+                  state={audio[track.id]}
+                  width={Math.max(96, audioBars(track) * BAR_WIDTH)}
+                  color={instrumentColor(track.instrument)}
+                  selected={track.id === selectedTrackId}
+                />
+              )}
               {track.clips.map((clip) => (
                 <div
                   key={clip.id}
@@ -276,20 +306,31 @@ export function StudioView({ engine, onSave, saving, saveStatus }: StudioViewPro
                 {selectedTrack.name}
               </div>
 
-              <label className="flex flex-col gap-1.5 text-[11px] text-shell-text-tertiary">
-                Instrument
-                <select
-                  value={selectedTrack.instrument}
-                  onChange={(e) => updateTrack(selectedTrack.id, { instrument: e.target.value })}
-                  className="rounded-lg border border-shell-border bg-shell-surface px-2 py-1.5 text-[12.5px] text-shell-text"
-                >
-                  {INSTRUMENTS.map((i) => (
-                    <option key={i.id} value={i.id}>
-                      {i.name}
-                    </option>
-                  ))}
-                </select>
-              </label>
+              {selectedTrack.audioUrl ? (
+                <p className="text-[12px] text-shell-text-secondary">
+                  Audio file
+                  {(() => {
+                    const state = audio[selectedTrack.id];
+                    const seconds = state?.status === "ready" ? state.seconds : selectedTrack.audioSeconds;
+                    return seconds === undefined ? "" : `, ${formatLength(seconds)}`;
+                  })()}
+                </p>
+              ) : (
+                <label className="flex flex-col gap-1.5 text-[11px] text-shell-text-tertiary">
+                  Instrument
+                  <select
+                    value={selectedTrack.instrument}
+                    onChange={(e) => updateTrack(selectedTrack.id, { instrument: e.target.value })}
+                    className="rounded-lg border border-shell-border bg-shell-surface px-2 py-1.5 text-[12.5px] text-shell-text"
+                  >
+                    {INSTRUMENTS.map((i) => (
+                      <option key={i.id} value={i.id}>
+                        {i.name}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+              )}
 
               <label className="flex flex-col gap-1.5 text-[11px] text-shell-text-tertiary">
                 Pan
@@ -319,7 +360,11 @@ export function StudioView({ engine, onSave, saving, saveStatus }: StudioViewPro
       </div>
 
       {/* bottom editor: piano roll for melodic tracks, step sequencer for drums */}
-      {isDrumTrack ? (
+      {selectedTrack?.audioUrl ? (
+        <p className="flex-none border-t border-shell-border bg-shell-bg-deep px-5 py-4 text-[12px] text-shell-text-secondary">
+          This is an audio track, so there are no notes to edit.
+        </p>
+      ) : isDrumTrack ? (
         <StepSequencer clip={selectedClip} onChangeNotes={handleChangeNotes} />
       ) : (
         <PianoRoll clip={selectedClip} onChangeNotes={handleChangeNotes} color={selectedTrack ? instrumentColor(selectedTrack.instrument) : undefined} />
