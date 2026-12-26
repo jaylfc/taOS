@@ -83,12 +83,20 @@ _CLEANERS_LATE = (
 _EMAIL_MAX = 320  # a real address is at most 254 characters
 
 
+_EMAIL_LOCAL_CHARS = frozenset(
+    "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789._%+-")
+_EMAIL_DOMAIN_CHARS = frozenset(
+    "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789.-")
+
+
 def _sub_email(text: str) -> str:
     """Replace email addresses in linear time. The strict pattern retries
-    the remaining suffix at every word boundary, and a token scan for the
-    @ does the same, so both are quadratic on a long dotted token that is
-    not an address. Instead, jump from @ to @ and let the strict pattern
-    see only a bounded window around each one."""
+    the remaining suffix at every word boundary, so applying it to a whole
+    message is quadratic on dotted text that is not an address. Instead,
+    jump from @ to @ and expand over the address characters on each side
+    (bounded): neither expansion can cross an @, so no candidate is ever
+    skipped, and a candidate counts as an address when its domain side
+    holds a dot, as with the pattern."""
     out: list[str] = []
     i = 0
     while True:
@@ -97,13 +105,17 @@ def _sub_email(text: str) -> str:
             out.append(text[i:])
             return "".join(out)
         start = at
-        while start > i and not text[start - 1].isspace() and at - start < _EMAIL_MAX:
+        while start > i and text[start - 1] in _EMAIL_LOCAL_CHARS and at - start < _EMAIL_MAX:
             start -= 1
         end = at + 1
-        while end < len(text) and not text[end].isspace() and end - at <= _EMAIL_MAX:
+        while end < len(text) and text[end] in _EMAIL_DOMAIN_CHARS and end - at <= _EMAIL_MAX:
             end += 1
+        while end > at + 1 and text[end - 1] == ".":
+            end -= 1  # a trailing dot is the sentence's, not the address's
+        candidate = text[start:end]
+        domain = candidate.split("@", 1)[1] if "@" in candidate else ""
         out.append(text[i:start])
-        out.append(_EMAIL.sub("<addr>", text[start:end]))
+        out.append("<addr>" if "." in domain else candidate)
         i = end
 
 
@@ -234,8 +246,10 @@ class _FailureBucket:
                     self._report("db", _reason(exc))
                     # Nothing was counted from this database, so its index
                     # must not suppress the JSONL copies of the same events.
-                    db.close()
-                    db = None
+                    # (db is None when opening it is what failed.)
+                    if db is not None:
+                        db.close()
+                        db = None
             seen: set[str] = set()
             for suffix in (".jsonl", ".late.jsonl"):
                 if suffix in self.files:

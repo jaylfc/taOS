@@ -407,3 +407,31 @@ async def test_failed_sidecar_read_does_not_suppress_the_late_copy(world, monkey
     answer = await _failures(callers["admin"])
     g, = answer["groups"]
     assert g["count"] == 1 and g["text"] == "disk full"
+
+
+# ---------------------------------------------------------------------------
+# CodeRabbit round 2 on PR #5112 (head 77ceb1f): three more findings.
+# ---------------------------------------------------------------------------
+
+def test_email_cleaning_does_not_skip_an_address_at_a_window_edge():
+    """Two addresses in one long token: bounding the work must not skip the
+    second address — an unreplaced address splits the group."""
+    text = "a@b.co," + "x" * 312 + ",c@d.co"
+    assert clean_text(text) == "<addr>," + "x" * 312 + ",<addr>"
+
+
+@pytest.mark.asyncio
+async def test_unopenable_database_does_not_break_the_bucket(world):
+    """If the bucket's database cannot even be opened, the failure cleanup
+    must not raise in place of the real error: the bucket is named
+    unreadable and its JSONL events still count."""
+    app, callers, _ = world
+    root = app.state.data_dir
+    folder = root / "trace" / "x"
+    folder.mkdir(parents=True, exist_ok=True)
+    (folder / f"{_bucket(T0)}.db").mkdir()  # a directory: opening it as a db raises at once
+    _write_jsonl(root, "x", [_err("e1", T0, "disk full", "x")])
+    answer = await _failures(callers["admin"])
+    g, = answer["groups"]
+    assert g["count"] == 1 and g["text"] == "disk full"
+    assert [u["source"] for u in answer["unreadable"]] == ["db"]
