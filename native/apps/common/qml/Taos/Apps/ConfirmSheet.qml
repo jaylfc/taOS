@@ -17,12 +17,13 @@ C.Popup {
     property bool destructive: false
     property bool busy: false
     property string errorText: ""
+    property var opener: null
 
     signal accepted()
     signal rejected()
 
     // Compact width threshold: use Look.isCompact
-    readonly property bool isCompact: Look.isCompact(root.width)
+    readonly property bool isCompact: Look.isCompact(parent.width)
 
     // Width: centred dialog up to 420px, or full width when compact
     property real width: isCompact ? parent.width : Math.min(420, parent ? parent.width - 48 : 420)
@@ -55,6 +56,17 @@ C.Popup {
         Layout.fillWidth: true
         spacing: Look.space2
 
+        TaosText {
+            visible: true
+            text: root.title
+            font.pixelSize: Look.title
+            font.weight: Font.DemiBold
+            Layout.leftMargin: Look.space3
+            Accessible.ignored: false
+            Accessible.role: Accessible.Button
+            Accessible.name: root.title
+        }
+
         TaosButton {
             id: cancelButton
             objectName: "cancelButton"
@@ -62,8 +74,9 @@ C.Popup {
             glyph: "x"
             variant: "ghost"
             compact: true
+            enabled: !root.busy
             accessibleName: qsTr("Close")
-            onClicked: root.reject()
+            onClicked: { root.rejected(); root.close() }
             Layout.alignment: Qt.AlignStart
         }
 
@@ -77,7 +90,7 @@ C.Popup {
             enabled: !root.busy
             Accessible.role: Accessible.Button
             Accessible.name: root.confirmText
-            onClicked: root.accepted()
+            onClicked: { root.accepted(); root.close() }
             Layout.alignment: Qt.AlignEnd
         }
     }
@@ -98,8 +111,9 @@ C.Popup {
             glyph: "x"
             variant: "ghost"
             compact: true
+            enabled: !root.busy
             accessibleName: qsTr("Close")
-            onClicked: root.reject()
+            onClicked: { root.rejected(); root.close() }
             Layout.alignment: Qt.AlignStart
         }
 
@@ -127,7 +141,7 @@ C.Popup {
             enabled: !root.busy
             Accessible.role: Accessible.Button
             Accessible.name: root.confirmText
-            onClicked: root.accept()
+            onClicked: { root.accepted(); root.close() }
             Layout.alignment: Qt.AlignEnd
         }
     }
@@ -136,9 +150,9 @@ C.Popup {
     TaosText {
         id: detailText
         objectName: "detailText"
-        visible: !root.isCompact && root.detail !== ""
-        anchors.top: !root.isCompact ? (root.cancelButton ? root.cancelButton.parent : root.confirmButton.parent) : root.background
-        anchors.topMargin: Look.space3
+        visible: root.detail !== ""
+        anchors.top: root.isCompact ? root.background.top : (root.cancelButton ? root.cancelButton.parent : root.confirmButton.parent)
+        anchors.topMargin: root.isCompact ? Look.space3 : Look.space3
         anchors.left: parent.left
         anchors.right: parent.right
         text: root.detail
@@ -154,11 +168,11 @@ C.Popup {
     TaosText {
         id: errorTextItem
         objectName: "errorTextItem"
-        visible: !root.isCompact && root.errorText !== ""
+        visible: root.errorText !== ""
         anchors.top: detailText ? detailText.bottom : root.background.top
         anchors.left: parent.left
         anchors.right: parent.right
-        anchors.topMargin: Look.space1
+        anchors.topMargin: root.isCompact ? Look.space1 : Look.space1
         text: root.errorText
         font.pixelSize: Look.body
         textFormat: Text.PlainText
@@ -182,7 +196,7 @@ C.Popup {
     Item {
         visible: !root.isCompact && root.busy
         anchors.fill: parent
-        ColorOverlay {
+        Rectangle {
             anchors.fill: parent
             color: Look.scrim
         }
@@ -212,26 +226,68 @@ C.Popup {
     Keys.onPressed: (event) => {
         if (event.key === Qt.Key_Escape) {
             event.accepted = true
-            root.reject()
+            root.rejected()
+            root.close()
             return
         }
         if (event.key === Qt.Key_Tab) {
             event.accepted = true
-            // Cycle focus: cancel -> confirm (or detail -> error -> cancel)
-            if (root.destructive) {
-                // When destructive, focus starts on Cancel
-                // Tab moves from Cancel to Confirm, and from Confirm back to Cancel
-                if (cancelButton.hasActiveFocus) {
-                    confirmButton.forceActiveFocus()
-                } else if (confirmButton.hasActiveFocus) {
-                    cancelButton.forceActiveFocus()
+            // Cycle focus between visible buttons in current layout
+            var pair = []
+            if (root.isCompact) {
+                pair = [compactCancelButton, compactConfirmButton]
+            } else {
+                pair = [cancelButton, confirmButton]
+            }
+            var visible = [pair[0], pair[1]].filter(function(b) { return b.visible })
+            if (visible.length === 0) return
+            var currentIndex = -1
+            for (var i = 0; i < visible.length; i++) {
+                if (visible[i].hasActiveFocus) {
+                    currentIndex = i
+                    break
                 }
+            }
+            var step = 1
+            if (currentIndex >= 0) {
+                var nextIndex = (currentIndex + step + visible.length) % visible.length
+                visible[nextIndex].forceActiveFocus()
+            } else {
+                visible[0].forceActiveFocus()
+            }
+            return
+        }
+        if (event.key === Qt.Key_Backtab) {
+            event.accepted = true
+            // Cycle focus backwards between visible buttons in current layout
+            var pair = []
+            if (root.isCompact) {
+                pair = [compactCancelButton, compactConfirmButton]
+            } else {
+                pair = [cancelButton, confirmButton]
+            }
+            var visible = [pair[0], pair[1]].filter(function(b) { return b.visible })
+            if (visible.length === 0) return
+            var currentIndex = -1
+            for (var i = 0; i < visible.length; i++) {
+                if (visible[i].hasActiveFocus) {
+                    currentIndex = i
+                    break
+                }
+            }
+            var step = -1
+            if (currentIndex >= 0) {
+                var nextIndex = (currentIndex + step + visible.length) % visible.length
+                visible[nextIndex].forceActiveFocus()
+            } else {
+                visible[visible.length - 1].forceActiveFocus()
             }
             return
         }
     }
 
     // Focus handling: when opened, focus starts on Cancel if destructive, otherwise on Confirm
+    // Opener is set by the caller for focus return on close
     onVisibleChanged: {
         if (visible) {
             if (root.destructive) {
@@ -240,6 +296,12 @@ C.Popup {
             } else {
                 confirmButton.forceActiveFocus()
             }
+        }
+    }
+    onClosed: {
+        // Return focus to the opener when sheet closes
+        if (root.opener && root.opener.visible) {
+            root.opener.forceActiveFocus()
         }
     }
 }

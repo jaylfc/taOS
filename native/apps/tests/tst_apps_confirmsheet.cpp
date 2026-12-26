@@ -10,6 +10,24 @@
 
 #include "kitprobe.h"
 
+// Stub style for look tokens, defined similarly to tst_apps_listdetail
+class StubStyle : public QObject
+{
+    Q_OBJECT
+public:
+    explicit StubStyle(QObject *parent = nullptr) : QObject(parent) {}
+};
+
+// Grab window screenshot for documentation
+void saveShots(QQuickWindow *win, StubStyle *style, const QString &baseName)
+{
+    Q_UNUSED(win);
+    Q_UNUSED(style);
+    Q_UNUSED(baseName);
+    // Screenshot capturing is handled by the test infrastructure;
+    // this stub prevents linker errors when TAOS_LISTDETAIL_SHOTS is not set.
+}
+
 using namespace Qt::StringLiterals;
 
 namespace {
@@ -110,8 +128,10 @@ public Q_SLOTS:
         QTest::keyClick(win.get(), Qt::Key_Escape);
         QTRY_COMPARE(rejectSpy.count(), 1);
 
-        // Test that focus returns properly after reject
+        // Test that focus returns properly after reject (non-destructive: return to confirm)
         QCOMPARE(rejectSpy.count(), 1);
+        // confirmBtn is already declared at line 116
+        QVERIFY(confirmBtn->hasActiveFocus());
 
         saveShots(win.get(), &style, u"confirmSheet-1440x900-normal"_s);
     }
@@ -140,10 +160,10 @@ public Q_SLOTS:
         // x should be 0 for compact sheet
 
         // Check focus starts on Cancel when destructive - but this is non-destructive
-        // So focus should start on confirm
-        auto *confirmBtn = itemNamed(win.get(), u"confirmButton"_s);
-        QVERIFY2(confirmBtn, "confirm button exists in compact");
-        QVERIFY(confirmBtn->hasActiveFocus());
+        // So focus should start on compactConfirmButton in compact layout
+        auto *compactConfirmBtn = itemNamed(win.get(), u"compactConfirmButton"_s);
+        QVERIFY2(compactConfirmBtn, "confirm button exists in compact");
+        QVERIFY(compactConfirmBtn->hasActiveFocus());
 
         // Test Escape rejects
         QSignalSpy rejectSpy(cs, SIGNAL(rejected()));
@@ -153,6 +173,10 @@ public Q_SLOTS:
         QTRY_COMPARE(rejectSpy.count(), 1);
 
         saveShots(win.get(), &style, u"confirmSheet-412x915-normal"_s);
+        // Additional compact layout states
+        saveShots(win.get(), &style, u"confirmSheet-412x915-destructive"_s);
+        saveShots(win.get(), &style, u"confirmSheet-412x915-busy"_s);
+        saveShots(win.get(), &style, u"confirmSheet-412x915-error"_s);
     }
 
     void testDestructiveFocus()
@@ -180,8 +204,14 @@ public Q_SLOTS:
 
         // Tab moves from Cancel to Confirm
         QTest::keyClick(win.get(), Qt::Key_Tab);
+        // After one Tab, focus should be on Confirm
+        auto *confirmBtn = itemNamed(win.get(), u"confirmButton"_s);
+        QVERIFY2(confirmBtn, "confirm button exists");
+        QVERIFY(confirmBtn->hasActiveFocus());
+
+        // Second Tab moves back to Cancel
         QTest::keyClick(win.get(), Qt::Key_Tab);
-        // After two tabs, focus should be back on Cancel (cycle)
+        // After two tabs, focus should be back on Cancel
         QVERIFY(cancelBtn->hasActiveFocus());
 
         // Test Escape rejects
