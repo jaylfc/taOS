@@ -37,6 +37,7 @@ C.ItemDelegate {
     signal editAsked()
     signal statusAsked()
     signal categoryAsked()
+    signal moveRequested(bool up)
     signal focusTaken()
     onActiveFocusChanged: if (activeFocus) focusTaken()
     onEntryChanged: root.showingOriginal = false
@@ -58,6 +59,12 @@ C.ItemDelegate {
     Keys.onPressed: function (event) {
         if (root.pending)
             return
+        // Alt+Up and Alt+Down move the entry one place, keeping the hidden ones in the list
+        if (event.modifiers & Qt.AltModifier && (event.key === Qt.Key_Up || event.key === Qt.Key_Down)) {
+            event.accepted = true
+            root.moveRequested(event.key === Qt.Key_Up)
+            return
+        }
         if (event.key === Qt.Key_Return || event.key === Qt.Key_Enter || event.key === Qt.Key_F2) {
             event.accepted = true
             root.editAsked()

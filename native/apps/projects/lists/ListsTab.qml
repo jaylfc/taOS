@@ -206,6 +206,17 @@ Item {
             Accessible.role: Accessible.AlertMessage
             onTextChanged: function(words) { if (visible && root.active && words !== "") Accessible.announce(words) }
         }
+        TaosText {
+            objectName: "listsMoveAnnouncement"
+            Layout.fillWidth: true
+            visible: engine.moveAnnouncement !== ""
+            text: engine.moveAnnouncement
+            font.pixelSize: Look.small
+            color: Look.textSecondary
+            wrapMode: Text.Wrap
+            Accessible.role: Accessible.AlertMessage
+            onTextChanged: function(words) { if (visible && root.active && words !== "") Accessible.announce(words) }
+        }
         RowLayout {
             Layout.fillWidth: true
             Layout.fillHeight: true
@@ -425,6 +436,55 @@ Item {
                             enabled: quickAdd.text.trim() !== ""
                             Layout.minimumHeight: root.narrow ? Look.minHit : 0
                             onClicked: { root.submitEntry(); quickAdd.forceActiveFocus() }
+                        }
+                    }
+                    RowLayout {
+                        Layout.fillWidth: true
+                        spacing: Look.space2
+                        visible: !root.narrow
+                        TaosText {
+                            Layout.fillWidth: true
+                            text: qsTr("Show:")
+                            font.pixelSize: Look.small
+                            color: Look.textSecondary
+                            verticalAlignment: Text.AlignVCenter
+                        }
+                        TaosCombo {
+                            id: statusFilter
+                            objectName: "statusFilterCombo"
+                            Layout.preferredWidth: 150
+                            Layout.minimumWidth: 120
+                            model: ["All", qsTr("new"), qsTr("seen"), qsTr("actioned"), qsTr("discuss")]
+                            currentIndex: engine.filterStatus === "all" ? 0
+                                       : engine.filterStatus === "new" ? 1
+                                       : engine.filterStatus === "seen" ? 2
+                                       : engine.filterStatus === "actioned" ? 3 : 4
+                            onActivated: function(index) {
+                                const key = index === 0 ? "all" : index === 1 ? "new" : index === 2 ? "seen" : index === 3 ? "actioned" : "discuss"
+                                engine.setFilterStatus(key)
+                                Accessible.announce(qsTr("Showing entries with status %1").arg(model[index]))
+                            }
+                        }
+                        TaosCheck {
+                            id: hideDoneCheck
+                            objectName: "hideDoneCheck"
+                            Layout.preferredWidth: 0
+                            Layout.preferredHeight: Look.minHit
+                            checked: engine.hideDone
+                            text: qsTr("Hide done")
+                            accessibleName: qsTr("Hide done entries")
+                            onToggled: {
+                                engine.setHideDone(checked)
+                                Accessible.announce(checked ? qsTr("Done entries hidden")
+                                                          : qsTr("Done entries shown"))
+                            }
+                        }
+                        Item { Layout.fillWidth: true }
+                        TaosText {
+                            text: engine.filterNote
+                            font.pixelSize: Look.small
+                            color: Look.textSecondary
+                            verticalAlignment: Text.AlignVCenter
                         }
                     }
                     ConfirmBar {
