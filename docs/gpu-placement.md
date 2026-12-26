@@ -28,6 +28,22 @@ and how the GPU queue (`TAOS_GPU_QUEUE=on`) orders and shows the work.
 - `DELETE /api/images/jobs/{job_id}` (or `DELETE /api/gpu/jobs/{job_id}`) cancels a queued or
   blocked job (the owner or an admin).
 
+## The engine's gpu and placement combine
+
+An engine's `gpu` (the card its server starts on) is a hard constraint, not a
+preference. The broker intersects the engine's configured card with the stored
+placement (model -> engine -> app), so a job only runs on a card every layer allows:
+
+- Placement left `any`: the engine runs on its configured `gpu` card.
+- A placement that excludes the engine's card: the job fails at once with a plain
+  reason naming both, e.g. `ComfyUI is limited to RTX 3060, but its engine runs on
+  RTX 3090`. The engine never starts on a card it was not configured for.
+- A configured card that is not present: refused at once, naming it.
+
+This applies to every engine kind, including a comfy-ctl ComfyUI whose server is
+started per job: comfy-ctl starts it on the configured card only, so placement
+`any` no longer lets it land on a free card the container cannot see.
+
 ## Subjects: what can be placed
 
 `GET /api/gpu/subjects[?kind=]` (`taosctl gpu subjects`) lists, without starting the queue or calling any
