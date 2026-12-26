@@ -20,11 +20,23 @@ The Overview tab is the landing tab of a project. It shows what is going on at a
 | Community header (name, description, lead, members) | Done | No online badge |
 | Board counts | Done | From the board engine, after its filters |
 | Waiting for you | Done | Pending decisions of the project |
-| People and recent activity | Placeholder | Later cards |
+| People and recent activity | Done | Table of claims and closes, and the last 20 events in plain words |
 
 ## People
 
-`PeopleCard.qml` and `RecentCard.qml` are placeholders with `ready: false`. They load only when they say ready.
+Who does the work, and what just happened. `PeopleCard.qml` is the table. `RecentCard.qml` is the list. Both say `ready: true`, so the Overview page shows them. `src/overviewpeople.*` does the asking and the sentences. The QML only presents.
+
+- Who does the work: one row per person or agent, columns Person, Claims, Closes. No chart. The caption is "From the last 500 board events." Names come from `GET /api/agents/registry` (canonical id and handle). An id the registry does not know reads "Unknown member", never the id. A count that has not arrived reads "Unknown", never 0.
+- What just happened: the last 20 rows of the activity route, newest first, as a sentence from `activitywords` plus the card title when the board knows it. Example: "taOS dev Task claimed Fix the login page". A row about a card opens that card on the board, even when the board has not learned the title yet. Enter or Return opens it. A row that is not a card does not.
+- Keys: Tab reaches the rows and the actions. Arrow keys move in each list. Enter opens a card row. Escape is left for the page. The focus ring is Look.focusRing.
+- States: Skeleton while loading, EmptyState with "Open the board" when there is nothing, a plain refusal with no retry, and "Try again" when the request fails. The cards are created only while the Overview tab is on screen, and a late answer for the previous project is dropped.
+- Phone: one column, rows at least 44 px, no sideways scroll. The card opens as the board's full-screen sheet, and Back closes it.
+- Routes: `GET /api/projects/{id}/community/stats`, `GET /api/projects/{id}/activity?limit=20`, `GET /api/agents/registry`. Both project routes are session only today. An agent token is refused. This tab does not add a scope, and it never calls `/community/snapshot`.
+
+| Web feature | Native state | Note |
+|-------------|--------------|------|
+| Leaderboard of claims and closes | Done | A table of names, not a chart, and not ids. Last 500 board events. |
+| Latest activity on the overview | Done | Last 20 rows, plain words. A card row opens the card. |
 
 ## Elements
 
