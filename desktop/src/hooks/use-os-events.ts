@@ -14,6 +14,7 @@ export type OsEvent = {
 
 export const LAGGED_KIND = "events.lagged";
 export const HEARTBEAT_KIND = "events.heartbeat";
+export const RECONNECTED_KIND = "events.reconnected";
 
 // Server keepalive interval in seconds. Matches the 10 s keepalive emitted by
 // `tinyagentos/routes/os_events.py`.
@@ -151,7 +152,7 @@ function handleMessage(msg: MessageEvent) {
 
   if (event.kind === HEARTBEAT_KIND) return;
 
-  if (event.kind === LAGGED_KIND) {
+  if (event.kind === LAGGED_KIND || event.kind === RECONNECTED_KIND) {
     subscribers.forEach((sub) => dispatch(sub, event));
     return;
   }
@@ -210,6 +211,7 @@ function openStream(kinds: Coverage): EventSource {
   es.onopen = () => {
     clearWatchdog();
     armWatchdog();
+    const wasStale = status.stale;
     reconnectManager.reset();
     if (es === pendingEs) {
       // The widened stream is live, so the narrow one can go now -- not before.
@@ -222,6 +224,9 @@ function openStream(kinds: Coverage): EventSource {
       pendingKinds = [];
     }
     setStatus(true, false);
+    if (wasStale) {
+      subscribers.forEach((sub) => dispatch(sub, { kind: RECONNECTED_KIND, id: null, ts: Date.now() }));
+    }
   };
 
   es.onerror = () => {
@@ -347,6 +352,8 @@ export function resetOsEventsState() {
   status = DISCONNECTED;
 }
 
+const COALESCE_MS = 1000;
+
 export function useOsEvents(
   kinds: string[],
   onEvent: OsEventHandler,
@@ -354,10 +361,43 @@ export function useOsEvents(
   const onEventRef = useRef(onEvent);
   const kindsRef = useRef(kinds);
   const idRef = useRef<number | null>(null);
+  const lastRunRef = useRef(0);
+  const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const pendingEventRef = useRef<OsEvent | null>(null);
 
   useEffect(() => {
     onEventRef.current = onEvent;
   }, [onEvent]);
+
+  const emit = (event: OsEvent) => {
+    // Lagged/reconnected mean the client may have missed events; refetch now.
+    if (event.kind === LAGGED_KIND || event.kind === RECONNECTED_KIND) {
+      if (timerRef.current !== null) {
+        clearTimeout(timerRef.current);
+        timerRef.current = null;
+      }
+      pendingEventRef.current = null;
+      lastRunRef.current = Date.now();
+      onEventRef.current(event);
+      return;
+    }
+    const now = Date.now();
+    const elapsed = now - lastRunRef.current;
+    if (elapsed >= COALESCE_MS) {
+      lastRunRef.current = now;
+      onEventRef.current(event);
+      return;
+    }
+    pendingEventRef.current = event;
+    if (timerRef.current !== null) return;
+    timerRef.current = setTimeout(() => {
+      timerRef.current = null;
+      lastRunRef.current = Date.now();
+      const pending = pendingEventRef.current;
+      pendingEventRef.current = null;
+      if (pending) onEventRef.current(pending);
+    }, COALESCE_MS - elapsed);
+  };
 
   // Registration happens in an effect, never in the render body. Allocating the
   // id while rendering is a side effect inside a function React may call
@@ -374,7 +414,7 @@ export function useOsEvents(
     idRef.current = id;
     subscribers.set(id, {
       kinds: kindsRef.current,
-      onEvent: (e) => onEventRef.current(e),
+      onEvent: (e) => emit(e),
       seenIds: new Set<string>(),
       seenIdsOrder: [],
     });
@@ -384,6 +424,10 @@ export function useOsEvents(
     return () => {
       idRef.current = null;
       subscribers.delete(id);
+      if (timerRef.current !== null) {
+        clearTimeout(timerRef.current);
+        timerRef.current = null;
+      }
       stopConnectionIfIdle();
     };
   }, []);

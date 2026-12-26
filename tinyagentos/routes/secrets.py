@@ -172,6 +172,7 @@ async def update_secret(request: Request, name: str, body: SecretUpdate):
         )
     if not updated:
         return JSONResponse({"error": "Secret not found"}, status_code=404)
+    secret = await store.get(name, source="internal:secrets-route")
     out = {"status": "updated"}
     if is_kilo_key_name(name) and body.value:
         # Rewrite kilo.env and restart kilo-serve only, in each Kilo agent
@@ -200,6 +201,7 @@ async def update_secret(request: Request, name: str, body: SecretUpdate):
 async def delete_secret(request: Request, name: str):
     store = request.app.state.secrets
     force = request.query_params.get("force", "").lower() in ("1", "true", "yes")
+    existing = await store.get(name, source="internal:secrets-route")
     try:
         deleted = await store.delete(name, force=force)
     except WriteOnceError:

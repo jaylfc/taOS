@@ -33,6 +33,20 @@ class DesktopSettingsStore(BaseStore):
     );
     """
 
+    def __init__(self, db_path):
+        super().__init__(db_path)
+        self._on_change = None
+
+    def set_change_notifier(self, notifier):
+        self._on_change = notifier
+
+    async def _notify_change(self, *, user_id=None, namespace=None):
+        if self._on_change is None:
+            return
+        payload = {"namespace": namespace} if namespace else {}
+        user_ids = [user_id] if user_id else []
+        await self._on_change(kind="settings.changed", user_ids=user_ids, include_admins=True, payload=payload)
+
     async def _get(self, user_id: str, key: str, default: dict) -> dict:
         assert self._db is not None
         cursor = await self._db.execute(
@@ -69,6 +83,7 @@ class DesktopSettingsStore(BaseStore):
         current = await self._get(user_id, "settings", DEFAULT_SETTINGS)
         current.update(updates)
         await self._set(user_id, "settings", current)
+        await self._notify_change(user_id=user_id)
 
     async def get_dock(self, user_id: str) -> dict:
         return await self._get(user_id, "dock", DEFAULT_DOCK)
@@ -80,6 +95,7 @@ class DesktopSettingsStore(BaseStore):
         current = await self.get_dock(user_id)
         current.update(updates)
         await self._set(user_id, "dock", current)
+        await self._notify_change(user_id=user_id)
 
     async def get_windows(self, user_id: str) -> list:
         data = await self._get(user_id, "windows", {"positions": []})
@@ -87,6 +103,7 @@ class DesktopSettingsStore(BaseStore):
 
     async def save_windows(self, user_id: str, positions: list) -> None:
         await self._set(user_id, "windows", {"positions": positions})
+        await self._notify_change(user_id=user_id)
 
     async def get_widgets(self, user_id: str) -> list:
         data = await self._get(user_id, "widgets", {"widgets": []})
@@ -94,6 +111,7 @@ class DesktopSettingsStore(BaseStore):
 
     async def save_widgets(self, user_id: str, widgets: list) -> None:
         await self._set(user_id, "widgets", {"widgets": widgets})
+        await self._notify_change(user_id=user_id)
 
     async def get_preference(self, user_id: str, namespace: str) -> dict:
         """Get a namespaced preference blob.
@@ -114,6 +132,7 @@ class DesktopSettingsStore(BaseStore):
         """
         safe_key = f"pref:{namespace}"
         await self._set(user_id, safe_key, value)
+        await self._notify_change(user_id=user_id, namespace=namespace)
 
     async def export_all(self) -> dict:
         """Every user's settings rows, keyed by user then row key (backup

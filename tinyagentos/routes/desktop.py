@@ -115,7 +115,9 @@ async def save_preference(request: Request, namespace: str):
             {"error": "preference body must be a JSON object"},
             status_code=400,
         )
-    await store.save_preference(_preference_owner(request, namespace), namespace, body)
+    owner = _preference_owner(request, namespace)
+    await store.save_preference(owner, namespace, body)
+    recipients = [owner] if owner and owner != "user" else []
     return JSONResponse({"ok": True})
 
 

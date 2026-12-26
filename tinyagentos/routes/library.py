@@ -92,6 +92,16 @@ async def _get_library_store(request: Request):
         base = Path(data_dir) if data_dir else Path(__file__).parent.parent.parent / "data"
         store = LibraryStore(base / "library.db")
         await store.init()
+        # Wire live-change notifier so non-route writers (CLI/agent tasks) emit events.
+        try:
+            from tinyagentos.live_changes import publish_live_change
+
+            async def _notify(*, kind="library.changed", user_ids=None, include_admins=True, payload=None):
+                await publish_live_change(request.app.state, kind=kind, user_ids=user_ids, include_admins=include_admins, payload=payload)
+            if hasattr(store, "set_change_notifier"):
+                store.set_change_notifier(_notify)
+        except Exception:
+            logger.warning("library live-change notifier wiring failed", exc_info=True)
         request.app.state.library_store = store
     return store
 
@@ -243,6 +253,8 @@ async def _ingest_task(app, item_id: str, store, storage_dir: Path) -> None:
             )
     except Exception:
         logger.exception("Collections handoff failed for item %s", item_id)
+    finally:
+        pass
 
 
 def _sanitise_filename(name: str) -> str:

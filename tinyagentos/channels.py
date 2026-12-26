@@ -95,6 +95,18 @@ class ChannelStore(BaseStore):
 
     SCHEMA = CHANNELS_SCHEMA
 
+    def __init__(self, db_path):
+        super().__init__(db_path)
+        self._on_change = None
+
+    def set_change_notifier(self, notifier):
+        self._on_change = notifier
+
+    async def _notify_change(self, payload=None):
+        if self._on_change is None:
+            return
+        await self._on_change(kind="channels.changed", payload=payload or {}, include_admins=True)
+
     async def add(self, agent_name: str, channel_type: str, config: dict | None = None) -> int:
         """Add or replace a channel for an agent. Returns the row id."""
         now = int(time.time())
@@ -103,6 +115,7 @@ class ChannelStore(BaseStore):
             (agent_name, channel_type, json.dumps(config or {}), now),
         )
         await self._db.commit()
+        await self._notify_change({"id": cursor.lastrowid, "agent_name": agent_name})
         return cursor.lastrowid
 
     async def list_for_agent(self, agent_name: str) -> list[dict]:
@@ -164,6 +177,7 @@ class ChannelStore(BaseStore):
             (json.dumps(config), channel_id),
         )
         await self._db.commit()
+        await self._notify_change({"id": channel_id})
 
     async def remove(self, agent_name: str, channel_type: str) -> bool:
         """Remove a channel. Returns True if a row was deleted."""
@@ -172,7 +186,10 @@ class ChannelStore(BaseStore):
             (agent_name, channel_type),
         )
         await self._db.commit()
-        return cursor.rowcount > 0
+        deleted = cursor.rowcount > 0
+        if deleted:
+            await self._notify_change({"agent_name": agent_name})
+        return deleted
 
     async def toggle(self, channel_id: int, enabled: bool) -> None:
         """Enable or disable a channel by id."""

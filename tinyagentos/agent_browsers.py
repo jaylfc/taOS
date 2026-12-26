@@ -67,6 +67,15 @@ class AgentBrowsersManager:
         self._db: aiosqlite.Connection | None = None
         # {profile_id: (screenshot_bytes, captured_at)}
         self._screenshot_cache: dict[str, tuple[bytes, float]] = {}
+        self._on_change = None
+
+    def set_change_notifier(self, notifier):
+        self._on_change = notifier
+
+    async def _notify_change(self, profile_id: str | None = None):
+        if self._on_change is None:
+            return
+        await self._on_change(kind="agent_browsers.changed", include_admins=True, payload={"id": profile_id} if profile_id else {})
 
     # ------------------------------------------------------------------
     # Lifecycle
@@ -203,6 +212,7 @@ class AgentBrowsersManager:
             (profile_id, agent_name, profile_name, node, "stopped", None, now, now),
         )
         await db.commit()
+        await self._notify_change(profile_id)
         return {
             "id": profile_id,
             "agent_name": agent_name,
@@ -249,7 +259,10 @@ class AgentBrowsersManager:
             await self._docker_stop(profile["container_id"])
         cursor = await db.execute("DELETE FROM agent_browsers WHERE id = ?", (profile_id,))
         await db.commit()
-        return cursor.rowcount > 0
+        changed = cursor.rowcount > 0
+        if changed:
+            await self._notify_change(profile_id)
+        return changed
 
     async def delete_profile_data(self, profile_id: str) -> bool:
         """Delete the Docker volume backing the profile (irreversible)."""
@@ -283,6 +296,7 @@ class AgentBrowsersManager:
             return False
 
         await self._touch(profile_id, status="running", container_id=container_id)
+        await self._notify_change(profile_id)
         return True
 
     async def stop_browser(self, profile_id: str) -> bool:
@@ -292,6 +306,7 @@ class AgentBrowsersManager:
         if profile["container_id"]:
             await self._docker_stop(profile["container_id"])
         await self._touch(profile_id, status="stopped", container_id=None)
+        await self._notify_change(profile_id)
         return True
 
     # ------------------------------------------------------------------
@@ -303,6 +318,7 @@ class AgentBrowsersManager:
         if profile is None:
             return False
         await self._touch(profile_id, agent_name=agent_name)
+        await self._notify_change(profile_id)
         return True
 
     async def move_to_node(self, profile_id: str, node: str) -> bool:
@@ -315,6 +331,7 @@ class AgentBrowsersManager:
             await self._touch(profile_id, status="stopped", container_id=None, node=node)
         else:
             await self._touch(profile_id, node=node)
+        await self._notify_change(profile_id)
         return True
 
     # ------------------------------------------------------------------

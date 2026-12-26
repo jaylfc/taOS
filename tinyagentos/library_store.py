@@ -90,6 +90,19 @@ DEFAULT_STORAGE_CAP_BYTES = 50 * 1024 * 1024 * 1024
 class LibraryStore(BaseStore):
     SCHEMA = LIBRARY_SCHEMA
 
+    def __init__(self, db_path):
+        super().__init__(db_path)
+        self._on_change = None
+
+    def set_change_notifier(self, notifier):
+        self._on_change = notifier
+
+    async def _notify_change(self, item_id=None):
+        if self._on_change is None:
+            return
+        payload = {"id": item_id} if item_id else {}
+        await self._on_change(kind="library.changed", include_admins=True, payload=payload)
+
     async def _post_init(self) -> None:
         """Enable foreign key enforcement and apply schema migrations."""
         await self._db.execute("PRAGMA foreign_keys = ON")
@@ -145,6 +158,7 @@ class LibraryStore(BaseStore):
             ),
         )
         await self._db.commit()
+        await self._notify_change(item_id)
         return item_id
 
     async def get_item(self, item_id: str) -> dict | None:
@@ -203,11 +217,13 @@ class LibraryStore(BaseStore):
             f"UPDATE library_items SET {set_clause} WHERE id = ?", values
         )
         await self._db.commit()
+        await self._notify_change(item_id)
 
     async def delete_item(self, item_id: str) -> None:
         """Delete an item and cascade its artifacts and jobs."""
         await self._db.execute("DELETE FROM library_items WHERE id = ?", (item_id,))
         await self._db.commit()
+        await self._notify_change(item_id)
 
     async def update_item_status(self, item_id: str, status: str) -> None:
         if status not in _VALID_STATUSES:
@@ -336,6 +352,15 @@ class LibraryStore(BaseStore):
             f"UPDATE library_jobs SET {set_clause} WHERE id = ?", values
         )
         await self._db.commit()
+        item_id = None
+        try:
+            async with self._db.execute("SELECT item_id FROM library_jobs WHERE id = ?", (job_id,)) as cur:
+                row = await cur.fetchone()
+                if row:
+                    item_id = row[0]
+        except Exception:
+            item_id = None
+        await self._notify_change(item_id)
 
     # -- settings ---------------------------------------------------------
 
