@@ -43,10 +43,10 @@ def test_no_row_or_an_unknown_level_is_none():
 
 
 @pytest.mark.asyncio
-async def test_a_new_row_shows_nothing_readable_while_locked(hub):
+async def test_a_new_row_shows_everything_also_while_locked(hub):
     did = await _row(hub, await h.pair(hub), hub.owner_user_id)
     row = await _get(hub, did, hub.owner_user_id)
-    assert (row["shown"], row["open_level"], row["locked_level"]) == (1, "all", "none")
+    assert (row["shown"], row["open_level"], row["locked_level"]) == (1, "all", "all")
     assert row["last_seen"] > 0
 
 
@@ -54,11 +54,11 @@ async def test_a_new_row_shows_nothing_readable_while_locked(hub):
 async def test_a_row_does_not_pass_to_the_next_person_of_an_account(hub):
     bob, _ = h.second_person(hub)
     did = await _row(hub, await h.pair(hub), hub.owner_user_id)
-    await hub.app.state.sso.set_saver(node_did=did, local_uid=h.UID, user_id=hub.owner_user_id, locked_level="all")
+    await hub.app.state.sso.set_saver(node_did=did, local_uid=h.UID, user_id=hub.owner_user_id, locked_level="none")
     await hub.app.state.sso.set_node_link(node_did=did, local_uid=h.UID, user_id=bob)
     assert await _get(hub, did, bob) is None
     await hub.app.state.sso.saver_seen(node_did=did, local_uid=h.UID, user_id=bob)
-    assert (await _get(hub, did, bob))["locked_level"] == "none"
+    assert (await _get(hub, did, bob))["locked_level"] == "all"
 
 
 @pytest.mark.asyncio
@@ -72,14 +72,14 @@ async def test_a_person_sees_and_switches_their_own_rows_only(hub):
         assert r.status_code == 200, r.text
         [mine] = r.json()["savers"]
         assert mine == {"node_did": did, "computer": "taosdesktop", "local_uid": h.UID, "shown": True,
-                        "open_level": "all", "locked_level": "none", "last_seen": mine["last_seen"]}
+                        "open_level": "all", "locked_level": "all", "last_seen": mine["last_seen"]}
         r = await owner.put(f"{h.SETTINGS}/{did}/{h.UID}", json={"locked_level": "names", "shown": False})
         assert r.status_code == 200, r.text
         assert (r.json()["locked_level"], r.json()["shown"], r.json()["open_level"]) == ("names", False, "all")
         # another person's account on the same computer is not there for the admin either
-        r = await owner.put(f"{h.SETTINGS}/{did}/1001", json={"locked_level": "all"})
+        r = await owner.put(f"{h.SETTINGS}/{did}/1001", json={"locked_level": "none"})
         assert r.status_code == 404, r.text
-    assert (await _get(hub, did, bob, 1001))["locked_level"] == "none"
+    assert (await _get(hub, did, bob, 1001))["locked_level"] == "all"
     async with h.session_client(hub, bob_session) as c:
         assert [s["local_uid"] for s in (await c.get(h.SETTINGS)).json()["savers"]] == [1001]
 
@@ -93,7 +93,7 @@ async def test_a_bad_change_is_refused_and_changes_nothing(hub, body):
         r = await owner.put(f"{h.SETTINGS}/{did}/{h.UID}", json=body)
     assert r.status_code in (400, 422), r.text
     row = await _get(hub, did, hub.owner_user_id)
-    assert (row["shown"], row["open_level"], row["locked_level"]) == (1, "all", "none")
+    assert (row["shown"], row["open_level"], row["locked_level"]) == (1, "all", "all")
 
 
 @pytest.mark.asyncio
@@ -102,16 +102,16 @@ async def test_only_a_signed_in_person_with_csrf_reaches_the_rows(hub):
     url = f"{h.SETTINGS}/{did}/{h.UID}"
     async with h.bare_client(hub) as c:
         assert (await c.get(h.SETTINGS)).status_code == 401
-        assert (await c.put(url, json={"locked_level": "all"})).status_code == 401
+        assert (await c.put(url, json={"locked_level": "none"})).status_code == 401
         local = hub.app.state.auth.get_local_token()
         headers = {"Authorization": f"Bearer {local}"}
         assert (await c.get(h.SETTINGS, headers=headers)).status_code == 403
-        assert (await c.put(url, json={"locked_level": "all"}, headers=headers)).status_code == 403
+        assert (await c.put(url, json={"locked_level": "none"}, headers=headers)).status_code == 403
     async with h.bare_client(hub) as c:  # a session cookie without the CSRF header
         c.cookies.set("taos_session", hub.session_cookie)
-        r = await c.put(url, json={"locked_level": "all"})
+        r = await c.put(url, json={"locked_level": "none"})
         assert r.status_code == 403, r.text
-    assert (await _get(hub, did, hub.owner_user_id))["locked_level"] == "none"
+    assert (await _get(hub, did, hub.owner_user_id))["locked_level"] == "all"
 
 
 @pytest.mark.asyncio
@@ -136,7 +136,49 @@ async def test_an_older_database_upgrades_by_itself(tmp_path, older):
         if older == "no table":
             await store.saver_seen(node_did="n", local_uid=1000, user_id="u1")
         row = await store.get_saver(node_did="n", local_uid=1000, user_id="u1")
-        assert (row["open_level"], row["locked_level"]) == ("all", "none")
+        assert (row["open_level"], row["locked_level"]) == ("all", "all")
         assert row["shown"] == (1 if older == "no table" else 0)
+    finally:
+        await store.close()
+
+
+@pytest.mark.asyncio
+async def test_a_computer_from_before_gets_the_new_default_once_and_a_choice_stays(tmp_path):
+    from tinyagentos.sso_store import ClusterSsoStore
+
+    path = tmp_path / "cluster_sso.db"
+    db = sqlite3.connect(path)
+    # the table as it was shipped, with "none" as the default of the column
+    db.execute("CREATE TABLE sso_node_savers (node_did TEXT NOT NULL, local_uid INTEGER NOT NULL,"
+               " user_id TEXT NOT NULL, shown INTEGER NOT NULL DEFAULT 1, last_seen REAL NOT NULL DEFAULT 0,"
+               " open_level TEXT NOT NULL DEFAULT 'all', locked_level TEXT NOT NULL DEFAULT 'none',"
+               " PRIMARY KEY (node_did, local_uid, user_id))")
+    db.execute("CREATE TABLE sso_audit (id INTEGER PRIMARY KEY AUTOINCREMENT, ts REAL NOT NULL,"
+               " node_did TEXT NOT NULL, user_id TEXT NOT NULL DEFAULT '', username TEXT NOT NULL DEFAULT '',"
+               " outcome TEXT NOT NULL, refusal_code TEXT)")
+    db.executemany("INSERT INTO sso_node_savers (node_did, local_uid, user_id, locked_level) VALUES (?, 1000, ?, ?)",
+                   [("n", "untouched", "none"), ("n", "changed", "none"), ("n", "names", "names")])
+    db.executemany("INSERT INTO sso_audit (ts, node_did, user_id, outcome) VALUES (1.0, 'n', ?, ?)",
+                   [("changed", "saver_settings"), ("untouched", "issued")])
+    db.commit()
+    db.close()
+
+    async def levels(store, *users):
+        return [(await store.get_saver(node_did="n", local_uid=1000, user_id=u))["locked_level"] for u in users]
+
+    store = ClusterSsoStore(path)
+    await store.init()
+    try:
+        assert await levels(store, "untouched", "changed", "names") == ["all", "none", "names"]
+        await store.saver_seen(node_did="n", local_uid=1000, user_id="new")
+        assert await levels(store, "new") == ["all"]
+        assert await store.set_saver(node_did="n", local_uid=1000, user_id="untouched", locked_level="none")
+    finally:
+        await store.close()
+    store = ClusterSsoStore(path)  # the next start leaves the choice alone, and so does the computer asking again
+    await store.init()
+    try:
+        await store.saver_seen(node_did="n", local_uid=1000, user_id="untouched")
+        assert await levels(store, "untouched", "changed", "names", "new") == ["none", "none", "names", "all"]
     finally:
         await store.close()

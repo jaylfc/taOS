@@ -10,7 +10,7 @@ When the picture is running, these rules hold:
 
 - An agent is in the picture only when that agent is marked `activity_shown`. A missing mark means the agent is not there. An event that names them as one end is not drawn either.
 - The picture does not invent traffic. A comet is a pulse from the feed, played 5 seconds after `at` on the controller's clock.
-- While the view is locked, the picture has no names and no text. Names stay off unless a setting asks for them. Text stays off.
+- While the computer is locked, the picture shows what its person allows there: everything (the default), names and cards without messages, or nothing readable. When the controller gives no level, nothing readable is shown.
 - Nothing in the picture stands still. There is no drawn clock in this package. Time is an argument, not a piece.
 - A decoration spark never starts or ends on a service hub.
 

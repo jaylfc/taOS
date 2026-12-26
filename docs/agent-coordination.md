@@ -4328,7 +4328,7 @@ Cards (`cards` in the answer, levels `all` and `names`): `asks` (an open questio
 The person's switches, one row per computer account and person, made when the computer first asks (owner session + CSRF, own rows only):
 
 - `GET /api/settings/cluster-sso/savers` - `{"savers": [{"node_did","computer","local_uid","shown","open_level","locked_level","last_seen"}]}`.
-- `PUT /api/settings/cluster-sso/savers/{node_did}/{local_uid}` with any of `shown` (bool), `open_level`, `locked_level` (`all`, `names`, `none`). New rows: shown, `open_level` `all`, `locked_level` `none`. Anybody in the room can read what the locked level allows.
+- `PUT /api/settings/cluster-sso/savers/{node_did}/{local_uid}` with any of `shown` (bool), `open_level`, `locked_level` (`all`, `names`, `none`). New rows: shown, `open_level` `all`, `locked_level` `all`; a row from before that default, which its person never changed, moves to it once. Anybody in the room can read what the locked level allows.
 
 Removing an account deletes that person's computer links, opt-ins, screensaver rows and keys.
 

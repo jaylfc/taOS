@@ -34,13 +34,14 @@ def _ends(body):
 
 
 @pytest.mark.asyncio
-async def test_a_new_row_shows_all_while_open_and_nothing_readable_while_locked(rig):
+async def test_a_new_row_shows_all_while_open_and_while_locked(rig):
     await full(rig)
     opened = (await rig.news(rig.token)).json()
     assert opened["level"] == "all"
     assert _names(opened) == ["ann", "ben"]
     locked = await rig.news(rig.token, locked="1", lock=LOCK)
-    assert locked.json()["level"] == "none"
+    assert locked.json()["level"] == "all"
+    assert _names(locked.json()) == ["ann", "ben"]
     assert locked.headers["cache-control"] == "no-store"
 
 
@@ -92,6 +93,7 @@ async def test_each_level_open_and_locked(rig, level, locked):
 @pytest.mark.asyncio
 @pytest.mark.parametrize("locked", [None, "1", "", "false", "00", "no"])
 async def test_anything_but_locked_0_is_locked(rig, locked):
+    await rig.set(locked_level="none")
     params = {"lock": LOCK} if locked is None else {"lock": LOCK, "locked": locked}
     r = await rig.get(rig.token, params)
     assert r.status_code == 200 and r.json()["level"] == "none", r.text
@@ -99,6 +101,7 @@ async def test_anything_but_locked_0_is_locked(rig, locked):
 
 @pytest.mark.asyncio
 async def test_locked_twice_is_locked(rig):
+    await rig.set(locked_level="none")
     r = await rig.get(rig.token, [("locked", "1"), ("locked", "0"), ("lock", LOCK)])
     assert r.json()["level"] == "none"
 
@@ -154,6 +157,7 @@ async def test_only_answer_is_asked_and_nothing_new_of_it_passes(rig, monkeypatc
 
     monkeypatch.setattr(saver_activity, "answer", stand_in)
     monkeypatch.setattr(rig.state.activity_feed, "pulses", never)
+    await rig.set(locked_level="none")
     r = await rig.get(rig.token, {"locked": "1", "lock": LOCK})
     assert r.status_code == 200, r.text
     assert "quokka" not in r.text
