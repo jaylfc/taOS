@@ -262,6 +262,18 @@ per-agent local token (`via == "agent_token"`, never admin) lists only its own a
 sees no archives and cannot restore or purge one; and
 `resolve_agent_owner` (`tinyagentos/auth_context.py`) attributes an empty id to nobody.
 
+**Cloning an archived agent makes a new identity, not a restore.**
+`POST /api/agents/{name}/archive/{id}/clone` (owner-or-admin, same archive
+ownership check as restore/purge) copies an archived agent into an independent
+new agent: a fresh system id, a fresh slug `<name>-clone` (made unique against
+the live list), and a memory database that is COPIED to a new `{slug}-memory`
+index, never shared or symlinked, so editing the clone cannot touch the source.
+The source archive entry stays intact (it can still be restored or purged), the
+clone is added stopped and is never auto-deployed, and it carries
+`cloned_from_archive_id` / `cloned_from_name` links back to the original. This
+is the #126 decision slice: "new system id, source link, memory copied not
+shared".
+
 **A per-agent local token is the agent, not an admin.** `AuthMiddleware` stamps it
 `via == "agent_token"`, `is_admin` False and `user_id` = the agent's registry owner
 (`None` when the registry cannot attribute the agent, so user-scoped routes refuse
