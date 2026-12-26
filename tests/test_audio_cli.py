@@ -7,9 +7,9 @@ import pytest
 from tinyagentos.audio_cli import (
     parse_get_volume,
     parse_pw_dump,
-    set_volume_argv,
-    set_mute_argv,
     set_default_argv,
+    set_mute_argv,
+    set_volume_argv,
 )
 
 
