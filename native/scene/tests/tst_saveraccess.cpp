@@ -16,6 +16,7 @@
 #include <QTemporaryDir>
 #include <QTest>
 #include <QUrlQuery>
+#include <cstdio>
 #include <functional>
 #include <memory>
 
@@ -269,7 +270,7 @@ private Q_SLOTS:
         playing();
         const qsizetype dropped = m_dropped->size();
         QVERIFY(QFile::remove(session()));
-        QTRY_VERIFY(m_dropped->size() > dropped);
+        QTRY_VERIFY_WITH_TIMEOUT(m_dropped->size() > dropped, 300);     // sooner than an old answer goes by itself
         nothingLeft();
         const qsizetype asked = m_hub->asked.size(), keys = m_node->asked.size();
         QTest::qWait(300);
@@ -281,15 +282,29 @@ private Q_SLOTS:
         nothingLeft();
     }
 
-    // The desktop is signed in to another hub: the old key is never sent there.
+    // The desktop is signed in to another hub, without a moment signed out between: what the first one said is gone
+    // at once, and its key is never sent to the other, also when the new one takes its time.
     void anotherHub() {
         signIn(m_hub->base());
         m_access->start();
         playing();
         FakeHub other;
         other.answer = m_hub->answer;
+        m_node->answer = [] { return QByteArray(); };
+        QFile file(session()), next(session() + ".new");
+        QVERIFY(file.open(QIODevice::ReadOnly) && next.open(QIODevice::WriteOnly));
+        QVERIFY(next.setPermissions(QFileDevice::ReadOwner | QFileDevice::WriteOwner));
+        next.write(file.readAll().replace(m_hub->base().toLatin1(), other.base().toLatin1()));
+        next.close();
+        const qsizetype dropped = m_dropped->size();
+        QCOMPARE(std::rename(qPrintable(next.fileName()), qPrintable(session())), 0);
+        QTRY_VERIFY_WITH_TIMEOUT(m_dropped->size() > dropped, 300);     // sooner than an old answer goes by itself
+        nothingLeft();
+        const qsizetype asked = m_hub->asked.size();
+        QTest::qWait(300);
+        QVERIFY(other.asked.isEmpty());
+        QCOMPARE(m_hub->asked.size(), asked);
         m_node->answer = [&] { return key(other.base(), "/api/saver/v1/activity", "tsaver_2"); };
-        signIn(other.base());
         QTRY_VERIFY(!other.asked.isEmpty());
         playing();
         for (const Request &r : other.asked) QVERIFY(!r.head.contains("tsaver_1") && r.head.contains("tsaver_2"));

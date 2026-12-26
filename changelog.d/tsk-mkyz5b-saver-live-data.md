@@ -14,6 +14,7 @@
   with `taos-power set oled on|off`) says whether the screen is an OLED one. On an OLED screen the clock, date,
   counts and ring are drawn only for a moment after movement; off, they are always drawn, also while locked. The
   saver reads the key at start and watches the file, and a missing or unreadable file reads as on. Settings > Lock
-  and screen has the row "OLED screen". (tsk-mkyz5b)- **Screensaver: the agents reach the picture.** The program starts the way in by itself and follows the lock state of
+  and screen has the row "OLED screen". (tsk-mkyz5b)
+- **Screensaver: the agents reach the picture.** The program starts the way in by itself and follows the lock state of
   the desktop: it counts as locked until KWin says otherwise, and on every change the names and texts go first and are
   asked for again. `taos-power set oled` now also reaches a running picture on its first change. (tsk-mkyz5b)
