@@ -114,7 +114,7 @@ nothing in the repo started; `taos-kwin-session` now only stops that old unit at
   | `saver_start` | minutes without input before the screensaver starts; `0` or `never` is no screensaver | 0 |
   | `require_password` | minutes after the screensaver starts or the display turns off, whichever is first, before a password is needed; `0` immediately, `-1` or `never` | 0 (5 with a screensaver) |
   | `sleep_ac`, `sleep_battery` | minutes before the computer suspends (mains, battery); `never` | never |
-  | `keep_on_media` | a playing video (an inhibit) keeps everything on | true |
+  | `keep_on_media` | video inhibits keep everything on; other inhibits only hold back sleep | true |
   | `dim_before_off` | dim the screen 30 s before it turns off (needs a display timeout of 2 minutes or more) | true |
 
   `taos-power plan` prints the timers these settings make; `taos-power status` shows the service, its inhibits and which

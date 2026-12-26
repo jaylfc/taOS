@@ -7,6 +7,47 @@ cookies, so a dead browser can never keep the screen on.
 """
 
 
+def is_video(application, reason):
+    """Return True when *reason* or *application* identifies a video request.
+
+    Reason matches (case‑insensitive):
+      - "Video Wake Lock"       – Chromium and friends
+      - "Playing video" / "video-playing" – Firefox
+
+    Application matches (last part of the name, without ``.desktop``):
+      - mpv, vlc, org.videolan.VLC, haruna, celluloid, totem, kodi
+    """
+    if not reason:
+        return False
+
+    reason_lower = reason.lower()
+
+    if "video wake lock" in reason_lower:
+        return True
+
+    if "playing video" in reason_lower or "video-playing" in reason_lower:
+        return True
+
+    video_players = {
+        "mpv",
+        "vlc",
+        "org.videolan.vlc",
+        "haruna",
+        "celluloid",
+        "totem",
+        "kodi",
+    }
+    if "/" in application:
+        app_last = application.split("/")[-1].lower()
+    else:
+        app_last = application.lower()
+    app_last = app_last.replace(".desktop", "")
+    if app_last in video_players:
+        return True
+
+    return False
+
+
 class InhibitError(Exception):
     pass
 
@@ -21,7 +62,10 @@ class InhibitTable:
         return len(self._by_cookie)
 
     def holders(self):
-        return [{"cookie": c, "application": a, "reason": r} for c, (_, a, r) in sorted(self._by_cookie.items())]
+        return [
+            {"cookie": c, "application": a, "reason": r, "video": is_video(a, r)}
+            for c, (_, a, r) in sorted(self._by_cookie.items())
+        ]
 
     def add(self, owner, application, reason):
         cookie = self._next

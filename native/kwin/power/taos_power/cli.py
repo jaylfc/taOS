@@ -134,6 +134,10 @@ def cmd_status(args):
     print("paused by inhibit: %s (%d held)" % ("yes" if running["paused"] else "no", len(running["inhibitors"])))
     for name, what in sorted(running["names"].items()):
         print("screensaver service %s: %s" % (name, what))
+    # List each held request with video/other status
+    for held in running.get("inhibitors", []):
+        tag = "video" if held.get("video") else "other"
+        print("  inhibit: %s (%s: %s)" % (held["application"], tag, held["reason"][:40]))
     return 0
 
 
