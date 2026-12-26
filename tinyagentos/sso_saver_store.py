@@ -25,6 +25,8 @@ CREATE TABLE IF NOT EXISTS sso_node_savers (
     last_seen    REAL NOT NULL DEFAULT 0,
     open_level   TEXT NOT NULL DEFAULT 'all',
     locked_level TEXT NOT NULL DEFAULT 'all',
+    -- 1 = the person set locked_level; that the column is there says the move
+    -- of older rows to the default "all" is done (_ensure_saver_columns)
     locked_chosen INTEGER NOT NULL DEFAULT 0,
     PRIMARY KEY (node_did, local_uid, user_id)
 );
@@ -53,11 +55,15 @@ class SaverSsoMixin:
             await self._db.execute("ALTER TABLE sso_node_savers ADD COLUMN locked_level TEXT NOT NULL DEFAULT 'all'")
         if "locked_chosen" not in cols:
             # Once, in one transaction with the column: a row whose person never
-            # changed a switch (no audit line) gets the default of today.
+            # changed a switch (no audit line) gets the default of today. The
+            # audit has no account number, so a change for one account of a
+            # computer keeps all rows of that person there; and once old lines
+            # were trimmed (the first id is gone) nobody can tell, so all stay.
             await self._db.execute(
                 "UPDATE sso_node_savers SET locked_level = 'all' WHERE locked_level = 'none' AND NOT EXISTS ("
                 "SELECT 1 FROM sso_audit a WHERE a.outcome = 'saver_settings' "
-                "AND a.node_did = sso_node_savers.node_did AND a.user_id = sso_node_savers.user_id)")
+                "AND a.node_did = sso_node_savers.node_did AND a.user_id = sso_node_savers.user_id) "
+                "AND COALESCE((SELECT MIN(id) FROM sso_audit), 1) = 1")
             await self._db.execute("ALTER TABLE sso_node_savers ADD COLUMN locked_chosen INTEGER NOT NULL DEFAULT 0")
         await self._db.commit()
 

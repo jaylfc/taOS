@@ -143,7 +143,8 @@ async def test_an_older_database_upgrades_by_itself(tmp_path, older):
 
 
 @pytest.mark.asyncio
-async def test_a_computer_from_before_gets_the_new_default_once_and_a_choice_stays(tmp_path):
+@pytest.mark.parametrize("trimmed", [False, True])
+async def test_a_computer_from_before_gets_the_new_default_once_and_a_choice_stays(tmp_path, trimmed):
     from tinyagentos.sso_store import ClusterSsoStore
 
     path = tmp_path / "cluster_sso.db"
@@ -157,9 +158,13 @@ async def test_a_computer_from_before_gets_the_new_default_once_and_a_choice_sta
                " node_did TEXT NOT NULL, user_id TEXT NOT NULL DEFAULT '', username TEXT NOT NULL DEFAULT '',"
                " outcome TEXT NOT NULL, refusal_code TEXT)")
     db.executemany("INSERT INTO sso_node_savers (node_did, local_uid, user_id, locked_level) VALUES (?, 1000, ?, ?)",
-                   [("n", "untouched", "none"), ("n", "changed", "none"), ("n", "names", "names")])
-    db.executemany("INSERT INTO sso_audit (ts, node_did, user_id, outcome) VALUES (1.0, 'n', ?, ?)",
-                   [("changed", "saver_settings"), ("untouched", "issued")])
+                   [("n", "untouched", "none"), ("n", "changed", "none"), ("n", "names", "names"),
+                    ("n", "elsewhere", "none"), ("n", "all", "all")])
+    db.executemany("INSERT INTO sso_audit (ts, node_did, user_id, outcome) VALUES (1.0, ?, ?, ?)",
+                   [("n", "untouched", "issued"), ("n", "changed", "saver_settings"),
+                    ("other", "elsewhere", "saver_settings")])
+    if trimmed:  # the oldest lines are gone, so a change may have been among them
+        db.execute("DELETE FROM sso_audit WHERE id = 1")
     db.commit()
     db.close()
 
@@ -169,7 +174,9 @@ async def test_a_computer_from_before_gets_the_new_default_once_and_a_choice_sta
     store = ClusterSsoStore(path)
     await store.init()
     try:
-        assert await levels(store, "untouched", "changed", "names") == ["all", "none", "names"]
+        moved = "none" if trimmed else "all"
+        assert await levels(store, "untouched", "changed", "names", "elsewhere", "all") == [
+            moved, "none", "names", moved, "all"]
         await store.saver_seen(node_did="n", local_uid=1000, user_id="new")
         assert await levels(store, "new") == ["all"]
         assert await store.set_saver(node_did="n", local_uid=1000, user_id="untouched", locked_level="none")
