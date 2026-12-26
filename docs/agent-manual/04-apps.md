@@ -18,4 +18,5 @@
 - **Decisions**: your inbox for agent approvals and questions.
 - **Observatory**: watch the agent fleet; pause or throttle work lanes.
 - **Notifications**: the bell. Agents post to it with the `notifications_write` grant.
+- **Library**: download and store media (YouTube, podcasts, etc.). Storage has a global cap plus an optional per-source cap; when a source hits its cap its heavy downloads pause, and raising or clearing that source's cap resumes them automatically. See `docs/agent-manual/repo/17-library-per-source-cap.md`.
 - Other bundled apps (Library, Channels, Secrets, Routines, Images, MCP, Guides and more); if you do not know one, guess from its name and point to Guides.
