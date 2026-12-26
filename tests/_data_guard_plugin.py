@@ -58,7 +58,14 @@ def _guard_data_dir_mutation(request):
 
 @pytest.hookimpl(optionalhook=True)
 def pytest_testnodedown(node, error):
-    _XDIST_CONTROLLER_MUTATIONS.extend(node.workeroutput.get("data_mutations", []))
+    # A worker that crashed before publishing its output has no workeroutput
+    # (or one without the data_mutations key); reading it unguarded raised
+    # AttributeError/KeyError on the controller and masked the real failure.
+    # Tolerate both shapes and collect nothing in that case.
+    worker_output = getattr(node, "workeroutput", None)
+    if not isinstance(worker_output, dict):
+        return
+    _XDIST_CONTROLLER_MUTATIONS.extend(worker_output.get("data_mutations", []))
 
 
 def pytest_sessionfinish(session, exitstatus):
