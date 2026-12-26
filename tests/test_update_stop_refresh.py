@@ -412,3 +412,88 @@ def test_step_reloads_only_when_something_changed(tmp_path):
     tree.dropin.write_text("# hand-modified\n")
     tree.run("apply")
     assert tree.systemctl_calls() == ["systemctl daemon-reload"]
+
+
+UNIT_WITH_CONTINUED_STOP = (
+    "[Service]\n"
+    "User=taos\n"
+    "ExecStop=/usr/local/bin/taos-graceful-stop\n"
+    "ExecStop=/usr/local/bin/my-own-cleanup \\\n"
+    "# why it is quiet\n"
+    "    --quiet\n"
+    "Restart=always\n"
+)
+
+
+def test_a_stop_command_over_several_lines_is_kept_whole(tmp_path):
+    """systemd joins a line that ends in a backslash with the next one (comment
+    lines between them are skipped). The drop-in clears every ExecStop, so an
+    operator's command must come back whole, from the step and from the
+    controller's own direct write alike."""
+    tree = StepTree(tmp_path, unit_text=UNIT_WITH_CONTINUED_STOP)
+    assert tree.run("apply").returncode == 0
+    written = tree.dropin.read_text()
+    assert written.endswith(
+        "ExecStop=\n"
+        "ExecStop=/usr/local/bin/my-own-cleanup \\\n"
+        "# why it is quiet\n"
+        "    --quiet\n"
+    ), written
+    assert "Restart" not in written
+    assert settings_mod._dropin_text(UNIT_WITH_CONTINUED_STOP) == written
+
+
+def test_step_fails_when_systemd_does_not_reload(tmp_path):
+    """Without the reload systemd keeps using the old drop-in, so the step must
+    fail (the runner then rolls back) instead of being recorded as applied."""
+    tree = StepTree(tmp_path)
+    old = b"#!/bin/bash\n# old\n"
+    tree.script.write_bytes(old)
+    stub = tree.stub_bin / "systemctl"
+    stub.write_text("#!/bin/bash\nexit 1\n")
+    r = tree.run("apply")
+    assert r.returncode != 0, r.stdout
+    assert "daemon-reload failed" in r.stdout
+    assert tree.run("rollback").returncode == 0
+    assert tree.script.read_bytes() == old
+    assert not tree.dropin.exists()
+
+
+def test_a_half_written_backup_is_never_put_back(tmp_path):
+    """The disk fills up while the backup is copied: apply fails before it
+    replaced anything, and the rollback must not restore the cut-off copy."""
+    tree = StepTree(tmp_path)
+    old = b"#!/bin/bash\n# old script, long enough to be cut off\n"
+    tree.script.write_bytes(old)
+    stub = tree.stub_bin / "cp"
+    stub.write_text('#!/bin/bash\nhead -c 5 "${@: -2:1}" > "${@: -1}"\nexit 1\n')
+    stub.chmod(0o755)
+    assert tree.run("apply").returncode != 0
+    assert tree.script.read_bytes() == old, "apply replaced the script without a backup"
+    stub.unlink()
+    tree.run("rollback")
+    assert tree.script.read_bytes() == old, "the rollback restored a cut-off backup"
+
+
+def test_a_user_install_is_not_handed_to_the_root_runner(runner_stub):
+    """The root step looks after the system unit only. A per-user install must
+    keep its own error instead of being called queued."""
+    problem = "could not write /home/someone/.local/bin/taos-graceful-stop: Permission denied"
+    result = settings_mod.StopRefresh(scope="user", problems=[problem])
+    maint_mod.handoff_blocked_refresh(result)
+    assert result.problems == [problem]
+    assert runner_stub == []
+
+
+@pytest.mark.asyncio
+async def test_a_bug_in_the_handoff_is_reported_and_does_not_stop_the_update(monkeypatch):
+    async def blocked(_project_dir, _skip):
+        return settings_mod.StopRefresh(scope="system", problems=["x: Permission denied"])
+
+    def broken():
+        raise ValueError("bad runner answer")
+
+    monkeypatch.setattr(settings_mod, "_refresh_graceful_stop_artifacts", blocked)
+    monkeypatch.setattr(maint_mod, "availability", broken)
+    result = await settings_mod._refresh_stop_artifacts_for_update(PROJECT)
+    assert "bad runner answer" in " ".join(result.problems)

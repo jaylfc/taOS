@@ -194,9 +194,10 @@ def handoff_blocked_refresh(result) -> None:
     problems with the maintenance-runner handoff message (in place).
 
     ``result`` is a tinyagentos.routes.settings.StopRefresh; typed loosely to
-    avoid a circular import. No-op when the refresh did not fail on permissions.
+    avoid a circular import. No-op when the refresh did not fail on permissions, and
+    for a per-user install: the root step looks after the system unit only.
     """
-    if not _blocked_by_permissions(result.problems):
+    if result.scope == "user" or not _blocked_by_permissions(result.problems):
         return
     handoff = queue_stop_artifacts_refresh()
     if handoff["queued"]:

@@ -55,7 +55,9 @@ import re, sys
 unit_path, stop_name = sys.argv[1], sys.argv[2]
 text = open(unit_path, encoding="utf-8", errors="replace").read()
 mine, others = [], []
-for m in re.finditer(r"(?m)^[ \t]*ExecStop=(.*)$", text):
+# A line that ends in a backslash goes on (comment lines in between are skipped
+# by systemd); keep such a command whole. Same pattern as in routes/settings.py.
+for m in re.finditer(r"(?m)^[ \t]*ExecStop=((?:.*\\\n(?:[ \t]*[#;].*\n)*)*.*)$", text):
     command = m.group(1).strip()
     (mine if stop_name in command else others).append(command)
 if not mine:
@@ -99,7 +101,10 @@ reset_backups() {
 backup_existing() {
     local dest="$1"
     if [[ -f "$dest" ]]; then
-        cp -p "$dest" "$BACKUP_DIR/$(basename "$dest").bak"
+        # Named .bak only when the copy is whole: rollback trusts that name.
+        local bak="$BACKUP_DIR/$(basename "$dest").bak"
+        cp -p "$dest" "$bak.part"
+        mv -f "$bak.part" "$bak"
     else
         : > "$BACKUP_DIR/$(basename "$dest").absent"
     fi
@@ -188,7 +193,8 @@ refresh_scope() {
     # systemd re-reads its files, but only when something was written or
     # removed (what the maint README promises).
     if (( changed )); then
-        systemctl daemon-reload || say "systemctl daemon-reload failed"
+        # Without it systemd keeps the old drop-in: fail, so the runner rolls back.
+        systemctl daemon-reload || { say "systemctl daemon-reload failed"; return 1; }
     fi
 }
 
