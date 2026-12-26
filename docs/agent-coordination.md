@@ -4349,6 +4349,8 @@ Which cards an app, engine or model may use is stored per subject. The GPU queue
 
 CLI: `taosctl gpu placement list|get|set|clear --kind app|engine|model` (`set --vram-budget-mib`), `taosctl gpu subjects [--kind]`, `taosctl gpu restart <engine>`. A job whose placement allows no present card fails at once with a `blocked` event whose `reason` is plain text; a job whose cards are only busy waits with status `blocked` and is re-checked when placement changes or a card frees up.
 
+Cards (`cards` in the answer, levels `all` and `names`): `asks` (an open question, or a coding session that waits for its person), `works` (the current step of the agent's own live coding session, `at` = when the step began) and `says` (the current line). `works` and a waiting session carry `text`, `tool` and `machine` at `all` only; the text is one of a fixed list. A `works` card is in every answer for as long as the step lasts and gone afterwards. An agent with several live sessions has none, because nobody can say which one speaks for it.
+
 ### Queue jobs, cards and settings (`/api/gpu/jobs`, `/api/gpu/devices`, `/api/gpu/stream`, `/api/gpu/queue/config`)
 
 One API for every face (the taOStask app, `taosctl`, agents), authorised as the caller. All 404 unless `TAOS_GPU_QUEUE=on`, 503 when no engines are configured.

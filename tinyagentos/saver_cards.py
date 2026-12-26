@@ -13,6 +13,7 @@ from datetime import datetime, timezone
 from tinyagentos.activity.feed import key
 from tinyagentos.activity.view import People
 from tinyagentos.agent_avatars import _avatar_slug
+from tinyagentos.coding_live.agent_sessions import sessions_with_agents
 from tinyagentos.device_agents import device_agents, name_is_anothers
 from tinyagentos.routes.device_state import _CAP_LAST_RECAP, _CAP_NAME, _cap, _hue_for
 from tinyagentos.text_repair import clean_text
@@ -21,8 +22,22 @@ _CAP_TITLE = 96
 _LINE_ROWS = 20
 _PENDING = 500  # the most the decision store gives, newest first
 #: "running" and "idle" both mean only that it is there (device_agents._status),
-#: so "working" is never claimed; whatever is unknown counts as offline.
+#: so "working" is claimed only for a live coding session; whatever is unknown
+#: counts as offline.
 _MOODS = {"running": "idle", "idle": "idle", "paused": "paused", "frozen": "paused"}  # frozen: incus, paused
+
+_SESSION_MOODS = {"working": "working", "waiting": "needs_you", "idle": "idle", "paused": "paused"}
+#: The words of the Pi 4B's screensaver. A step is one of a fixed list
+#: (coding_live.wire.KNOWN_ACTIVITIES), never something a session wrote.
+_STEPS = {
+    "command": "Running a command", "edit": "Editing a file", "read": "Reading", "web": "Searching the web",
+    "helper": "Using a helper", "tool": "Using a tool", "thinking": "Thinking", "compacting": "Compacting its memory",
+}
+_TOOLS = {
+    "claude": "Claude", "kilo": "Kilo", "grok": "Grok", "antigravity": "Antigravity", "hermes": "Hermes",
+    "codex": "Codex", "cursor": "Cursor", "opencode": "OpenCode", "pi": "Pi", "command-code": "Command Code",
+    "devin": "Devin", "muse-code": "Muse Code", "amp": "Amp", "copilot": "Copilot",
+}
 
 
 def _plain(text: str) -> str:
@@ -58,11 +73,28 @@ async def questions(state, who: People, owner_id: str, names: list[str]) -> dict
     return found
 
 
-def agent_nodes(names: list[str], rows: dict[str, dict], asking: dict[str, dict]) -> list[dict]:
+async def own_sessions(state, owner_id: str, rows: dict[str, dict]) -> dict[str, dict]:
+    """The live coding session of each shown agent, by its name, as the devices
+    join them: only one that is surely its own and whose machine answers. With
+    several nobody can say which one speaks for it, so there is none."""
+    if getattr(getattr(state, "coding_live_store", None), "_db", None) is None:
+        return {}
+    found: dict[str, list[dict]] = {}
+    for session in await sessions_with_agents(state, owner_id):
+        if session["online"] and session["agent_id"]:
+            for name, row in rows.items():
+                if session["agent_id"] in (row.get("ids") or ()):
+                    found.setdefault(name, []).append(session)
+    return {name: own[0] for name, own in found.items() if len(own) == 1}
+
+
+def agent_nodes(names: list[str], rows: dict[str, dict], asking: dict[str, dict],
+                sessions: dict[str, dict]) -> list[dict]:
     nodes = []
     for name in names:
         row = rows.get(name) or {}
-        mood = "needs_you" if name in asking else _MOODS.get(str(row.get("status") or "").lower(), "offline")
+        mood = "needs_you" if name in asking else _SESSION_MOODS.get((sessions.get(name) or {}).get("state")) \
+            or _MOODS.get(str(row.get("status") or "").lower(), "offline")
         nodes.append({"id": f"agent:{name}", "kind": "agent", "name": name,
                       "colour": _colour(str(row.get("name") or name)), "mood": mood,
                       "activity_shown": True, "facts": [], "last": row.get("last_seen")})
@@ -77,6 +109,26 @@ def question_cards(asking: dict[str, dict], *, text: bool) -> list[dict]:
         if text:
             lines = str(dec.get("question") or "").strip().splitlines()
             card["text"] = _cap(_plain(lines[0] if lines else ""), _CAP_TITLE)
+        cards.append(card)
+    return cards
+
+
+def work_cards(sessions: dict[str, dict], asking: dict[str, dict], *, text: bool) -> list[dict]:
+    """What each agent does right now, or that it waits for its person. A card
+    is there for as long as that is so; its time is when the step began."""
+    cards = []
+    for name, session in sessions.items():
+        working = session["state"] == "working"
+        since = (session["activity_since"] if working else None) or session["state_since"]
+        if name in asking or not since or not (working or session["state"] == "waiting"):
+            continue
+        at = _time(since)
+        card = {"seq": int(at * 1000), "at": at, "node": f"agent:{name}", "kind": "works" if working else "asks"}
+        if text:
+            card["text"] = _STEPS.get(session["activity"], "It is working") if working \
+                else "It waits for you in the terminal"
+            card["tool"] = _TOOLS.get(session["tool"], session["tool"])
+            card["machine"] = _cap(_plain(session["machine"]), _CAP_NAME)
         cards.append(card)
     return cards
 

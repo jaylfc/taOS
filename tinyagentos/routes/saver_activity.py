@@ -59,7 +59,8 @@ async def _build(request: Request, grant, locked: bool, lock: str, boot: str | N
     names = saver_view.shown_agents(told)
     rows = await saver_cards.devices_rows(request, owner, names)
     asking = await saver_cards.questions(state, who, owner, names)
-    body = saver_view.readable(told, saver_cards.agent_nodes(names, rows, asking), facts=level == "all")
+    sessions = await saver_cards.own_sessions(state, owner, rows)
+    body = saver_view.readable(told, saver_cards.agent_nodes(names, rows, asking, sessions), facts=level == "all")
 
     def new_id(real: str) -> str:
         # Open and without a lock value, the ids last as long as the key.
@@ -67,7 +68,8 @@ async def _build(request: Request, grant, locked: bool, lock: str, boot: str | N
 
     if level == "none":
         return {**saver_view.nameless(body, new_id), "level": level}
-    body["cards"] = saver_cards.question_cards(asking, text=level == "all")
+    body["cards"] = saver_cards.question_cards(asking, text=level == "all") \
+        + saver_cards.work_cards(sessions, asking, text=level == "all")
     if level == "all":
         body["cards"] += await saver_cards.line_cards(state, owner, rows)
     if locked:
