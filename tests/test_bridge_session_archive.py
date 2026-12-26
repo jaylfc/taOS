@@ -213,6 +213,14 @@ async def test_final_reply_idempotent_archive_then_chat_failure_then_success():
         async def get_message(self, msg_id):
             return self.messages.get(msg_id)
 
+        async def get_message_by_openclaw_msg_id(self, channel_id: str, openclaw_msg_id: str):
+            for msg in self.messages.values():
+                if msg.get("channel_id") == channel_id:
+                    metadata = msg.get("metadata") or {}
+                    if metadata.get("openclaw_msg_id") == openclaw_msg_id:
+                        return msg
+            return None
+
         async def edit_message(self, msg_id, content):
             if msg_id in self.messages:
                 self.messages[msg_id]["content"] = content

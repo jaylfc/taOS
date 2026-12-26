@@ -33,6 +33,14 @@ class _FakeStore:
     async def get_message(self, message_id: str) -> dict | None:
         return self.messages.get(message_id)
 
+    async def get_message_by_openclaw_msg_id(self, channel_id: str, openclaw_msg_id: str) -> dict | None:
+        for msg in self.messages.values():
+            if msg.get("channel_id") == channel_id:
+                metadata = msg.get("metadata") or {}
+                if metadata.get("openclaw_msg_id") == openclaw_msg_id:
+                    return msg
+        return None
+
     async def edit_message(self, message_id: str, content: str) -> None:
         if message_id in self.messages:
             self.messages[message_id]["content"] = content
@@ -687,3 +695,133 @@ async def test_distinct_final_ids_are_both_ingested():
     assert len(msg_store.messages) == 2
     broadcasts = [p for _, p in hub.broadcasts if p["type"] == "message"]
     assert len(broadcasts) == 2
+
+
+# ---------------------------------------------------------------------------
+# Idempotent final reply tests (for tsk-zed7ho)
+# ---------------------------------------------------------------------------
+
+class _FailingChannelStore(_FakeChannelStore):
+    """Channel store that fails update_last_message_at on first call."""
+    def __init__(self, channels=None):
+        super().__init__(channels)
+        self._fail_once = True
+
+    async def update_last_message_at(self, channel_id: str) -> None:
+        if self._fail_once:
+            self._fail_once = False
+            raise RuntimeError("simulated update_last_message_at failure")
+        await super().update_last_message_at(channel_id)
+
+
+class _FailingMessageStore(_FakeStore):
+    """Message store that fails send_message on first call (before commit)."""
+    def __init__(self):
+        super().__init__()
+        self._fail_once = True
+
+    async def send_message(self, **kwargs) -> dict:
+        if self._fail_once:
+            self._fail_once = False
+            raise RuntimeError("simulated send_message failure before commit")
+        return await super().send_message(**kwargs)
+
+
+@pytest.mark.asyncio
+async def test_final_reply_update_last_message_at_fails_then_retries_idempotent():
+    """A final reply whose update_last_message_at raises once: the first call
+    raises, the retried call with the same id leaves exactly ONE message row
+    and the session finalized."""
+    ch_store = _FailingChannelStore([{"id": "c1", "type": "dm", "members": ["bot1"]}])
+    msg_store = _FakeStore()
+    hub = _FakeHub()
+    tr = _FakeTraceRegistry()
+    reg = BridgeSessionRegistry(
+        trace_registry=tr,
+        chat_messages=msg_store,
+        chat_channels=ch_store,
+        chat_hub=hub,
+    )
+
+    body = {
+        "kind": "final",
+        "id": "m1",
+        "trace_id": "t1",
+        "content": "hello",
+        "channel_id": "c1",
+    }
+
+    # First call should raise (update_last_message_at fails after send_message commit)
+    try:
+        await reg._handle_reply("bot1", body)
+        # If no exception, the test setup is wrong
+        assert False, "Expected exception on first call"
+    except RuntimeError as e:
+        assert "simulated update_last_message_at failure" in str(e)
+
+    # At this point, one message should have been committed to the store
+    assert len(msg_store.messages) == 1
+    msg_id = list(msg_store.messages.keys())[0]
+    # State should be 'complete' because send_message was called with state="complete"
+    assert msg_store.messages[msg_id]["state"] == "complete"
+    # But update_last_message_at was not called (it failed)
+    assert len(ch_store.last_message_at_calls) == 0
+
+    # Retry with the same id - should succeed and NOT create a second message
+    await reg._handle_reply("bot1", body)
+
+    # Exactly one message should exist
+    assert len(msg_store.messages) == 1
+    # update_last_message_at should now have been called once (on retry)
+    assert len(ch_store.last_message_at_calls) == 1
+    # Hub broadcast should have happened (message_edit broadcast on retry)
+    broadcasts = [p for _, p in hub.broadcasts if p["type"] == "message_edit"]
+    assert len(broadcasts) == 1
+
+
+@pytest.mark.asyncio
+async def test_final_reply_send_message_fails_before_commit_retries_writes_once():
+    """A final reply whose send_message raises before commit: the retry writes
+    exactly one row."""
+    msg_store = _FailingMessageStore()
+    ch_store = _FakeChannelStore([{"id": "c1", "type": "dm", "members": ["bot1"]}])
+    hub = _FakeHub()
+    tr = _FakeTraceRegistry()
+    reg = BridgeSessionRegistry(
+        trace_registry=tr,
+        chat_messages=msg_store,
+        chat_channels=ch_store,
+        chat_hub=hub,
+    )
+
+    body = {
+        "kind": "final",
+        "id": "m1",
+        "trace_id": "t1",
+        "content": "hello",
+        "channel_id": "c1",
+    }
+
+    # First call should raise (send_message fails before commit)
+    try:
+        await reg._handle_reply("bot1", body)
+        assert False, "Expected exception on first call"
+    except RuntimeError as e:
+        assert "simulated send_message failure before commit" in str(e)
+
+    # No message should have been committed (send_message failed before commit)
+    assert len(msg_store.messages) == 0
+
+    # Retry with the same id - should succeed and write exactly one message
+    await reg._handle_reply("bot1", body)
+
+    # Exactly one message should exist
+    assert len(msg_store.messages) == 1
+    msg = list(msg_store.messages.values())[0]
+    assert msg["content"] == "hello"
+    assert msg["state"] == "complete"
+    # Hub broadcast should have happened
+    broadcasts = [p for _, p in hub.broadcasts if p["type"] == "message"]
+    assert len(broadcasts) == 1
+    # update_last_message_at should have been called
+    assert len(ch_store.last_message_at_calls) == 1
