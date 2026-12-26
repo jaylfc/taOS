@@ -88,9 +88,15 @@ def _upright_for_edit(image_b64: str, limit: int = _SERVICE_UPLOAD_LIMIT) -> str
         data = buf.getvalue()
         has_alpha = upright.mode in ("RGBA", "LA", "PA") or "transparency" in upright.info
         if len(data) > limit and not has_alpha:
-            buf = io.BytesIO()
-            upright.convert("RGB").save(buf, format="JPEG", quality=90)
-            data = buf.getvalue()
+            # Step the quality down until the upload fits; if even the
+            # lowest step is over, the smallest attempt is sent and the
+            # service's own limit remains the backstop.
+            for quality in (90, 75, 60, 45, 30):
+                buf = io.BytesIO()
+                upright.convert("RGB").save(buf, format="JPEG", quality=quality)
+                data = buf.getvalue()
+                if len(data) <= limit:
+                    break
         return base64.b64encode(data).decode()
     except Exception:  # noqa: BLE001 — not ours to refuse; the service validates
         return raw
@@ -129,3 +135,24 @@ class ImageEditClient:
             resp = await client.post(f"{self.base}/v1/inpaint", json=payload)
             resp.raise_for_status()
             return _require_image(resp)
+
+
+# The no-backend answers the edit routes return, per operation. Kept here
+# so images_edit.py stays within its size baseline; the route module
+# re-exports them.
+_NO_BACKEND = {
+    "error": "No image-editing backend installed. Install Image Edit from the Store."
+}
+
+# remove_background and upscale are served by IOPaint only (the image-edit
+# service grows those endpoints in part 3 of #4491), so their advice names it.
+_NO_BACKEND_IOPAINT = {
+    "error": "No image-editing backend installed. Install IOPaint from the Store."
+}
+
+# Outpaint needs a backend that can grow the canvas; when only the
+# image-edit service is installed it is filtered out of selection, and the
+# advice must name a backend that can actually do the operation.
+_NO_BACKEND_OUTPAINT = {
+    "error": "No outpaint-capable backend installed. Install IOPaint or FLUX Fill from the Store."
+}

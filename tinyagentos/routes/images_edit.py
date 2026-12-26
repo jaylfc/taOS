@@ -381,6 +381,13 @@ _NO_BACKEND_IOPAINT = {
     "error": "No image-editing backend installed. Install IOPaint from the Store."
 }
 
+# Outpaint needs a backend that can grow the canvas; when only the
+# image-edit service is installed it is filtered out of selection, and the
+# advice must name a backend that can actually do the operation.
+_NO_BACKEND_OUTPAINT = {
+    "error": "No outpaint-capable backend installed. Install IOPaint or FLUX Fill from the Store."
+}
+
 
 def _backend_error_response(exc: Exception) -> JSONResponse:
     if isinstance(exc, httpx.ConnectError):
@@ -419,7 +426,9 @@ async def edit_image(request: Request, body: EditRequest):
 
     backend = _get_edit_backend(request, "image-editing", body.tier, operation=body.op)
     if backend is None:
-        return JSONResponse(_NO_BACKEND, status_code=503)
+        return JSONResponse(
+            _NO_BACKEND_OUTPAINT if body.op == "outpaint" else _NO_BACKEND,
+            status_code=503)
     url, backend_type, _name = backend
 
     image_b64 = base64.b64encode(source.read_bytes()).decode()
@@ -566,6 +575,15 @@ async def edit_capabilities(request: Request):
 
     return {
         "image_editing": has("image-editing"),
+        # Outpaint is reported separately from image_editing: the image-edit
+        # service serves erase/inpaint but cannot grow the canvas, so a
+        # frontend gating Extend on image_editing alone would offer an
+        # operation every request then fails. Probed through the same
+        # operation-aware selection edit_image uses.
+        "outpaint": any(
+            _get_edit_backend(request, "image-editing", tier, operation="outpaint") is not None
+            for tier in ("fast", "quality")
+        ),
         "background_removal": has("background-removal"),
         "upscale": has("upscale"),
         "image_editing_tiers": {

@@ -288,10 +288,7 @@ def test_service_allows_a_network_bind_only_with_the_explicit_flag():
 # ---------------------------------------------------------------------------
 
 import os
-import subprocess
 import threading
-
-import yaml
 
 from tinyagentos.routes import image_edit_client
 
@@ -380,52 +377,59 @@ async def test_uprighting_runs_off_the_event_loop(monkeypatch):
     assert seen["thread"] != threading.get_ident()
 
 
-def test_manifest_declares_an_uninstall_script_that_keeps_the_models():
-    manifest = ROOT / "app-catalog" / "services" / "image-edit" / "manifest.yaml"
-    data = yaml.safe_load(manifest.read_text())
-    rel = data["install"]["uninstall"]
-    script = (ROOT / rel).read_text()
-    assert "docker rm" in script and "taos-image-edit" in script
-    assert "volume rm" not in script and "docker volume" not in script
-    assert os.access(ROOT / rel, os.X_OK)
+# ---------------------------------------------------------------------------
+# CodeRabbit round 2 on PR #5113 (head 4a63e72).
+# ---------------------------------------------------------------------------
+
+from tinyagentos.routes.images_edit import edit_capabilities
 
 
-_FAKE_DOCKER = """#!/bin/bash
-echo "$@" >> "$FAKE_DOCKER_LOG"
-if [ "$1" = "inspect" ]; then
-  case "$3" in
-    *State.Running*) echo "true" ;;
-    *Config.Image*) echo "${FAKE_IMAGE:-taos-image-edit:0.1.0}" ;;
-    *PortBindings*) echo "${FAKE_BINDINGS:-127.0.0.1:30910 }" ;;
-    *Mounts*) echo "${FAKE_MOUNTS:-taos-image-edit-models:/models }" ;;
-  esac
-fi
-exit 0
-"""
+@pytest.mark.asyncio
+async def test_capabilities_report_outpaint_separately():
+    """Extend must not be enabled by erase's availability: with only the
+    image-edit service healthy, image_editing is true but outpaint is not."""
+    only_ie = _FakeCatalog({"image-editing": [_backend("ie", "image-edit")]})
+    caps = await edit_capabilities(_request_with_catalog(only_ie))
+    assert caps["image_editing"] is True
+    assert caps["outpaint"] is False
+    with_io = _FakeCatalog({"image-editing": [
+        _backend("ie", "image-edit"), _backend("io", "iopaint")]})
+    caps = await edit_capabilities(_request_with_catalog(with_io))
+    assert caps["outpaint"] is True
 
 
-def _run_installer(tmp_path, env_extra):
-    bin_dir = tmp_path / "bin"
-    bin_dir.mkdir(exist_ok=True)
-    stub = bin_dir / "docker"
-    stub.write_text(_FAKE_DOCKER)
-    stub.chmod(0o755)
-    log = tmp_path / "docker.log"
-    env = {**os.environ, "PATH": f"{bin_dir}:{os.environ['PATH']}",
-           "FAKE_DOCKER_LOG": str(log), **env_extra}
-    proc = subprocess.run(["bash", str(ROOT / "scripts" / "install-image-edit.sh")],
-                          capture_output=True, text=True, env=env, timeout=60)
-    return proc, log.read_text() if log.exists() else ""
+@pytest.mark.asyncio
+@respx.mock
+async def test_outpaint_with_only_image_edit_advises_a_capable_backend(tmp_path):
+    """The 503 for an outpaint no installed backend can do must not advise
+    installing the very service that is installed and cannot do it."""
+    user_images_dir = tmp_path / "workspace" / "users" / "u1" / "images" / "generated"
+    user_images_dir.mkdir(parents=True)
+    (user_images_dir / "src.png").write_bytes(base64.b64decode(_png_b64()))
+    catalog = _FakeCatalog({"image-editing": [_backend("ie", "image-edit")]})
+    app_state = SimpleNamespace(backend_catalog=catalog, config_path=str(tmp_path / "config.json"))
+    request = SimpleNamespace(app=SimpleNamespace(state=app_state), state=SimpleNamespace(user_id="u1"))
+    body = EditRequest(image_ref="src.png", op="outpaint", mask=_png_b64(), tier="fast")
+    result = await edit_image(request, body)
+    assert result.status_code == 503
+    error = json.loads(result.body)["error"]
+    assert "IOPaint" in error and "FLUX" in error
+    assert "Install Image Edit" not in error
 
 
-def test_installer_skips_when_the_running_config_matches(tmp_path):
-    proc, log = _run_installer(tmp_path, {})
-    assert proc.returncode == 0, proc.stderr
-    assert "run -d" not in log
-
-
-def test_installer_recreates_when_the_requested_port_differs(tmp_path):
-    proc, log = _run_installer(tmp_path, {"TAOS_IMAGE_EDIT_PORT": "30911"})
-    assert proc.returncode == 0, proc.stderr
-    assert "rm -f" in log and "run -d" in log
-    assert "127.0.0.1:30911:30910" in log
+def test_uprighting_steps_quality_down_until_within_the_limit():
+    """If the quality-90 JPEG still exceeds the service limit, the client
+    steps the quality down instead of sending an upload the service 413s."""
+    img = Image.frombytes("RGB", (800, 1000), os.urandom(800 * 1000 * 3))
+    exif = Image.Exif()
+    exif[274] = 6
+    buf = io.BytesIO()
+    img.save(buf, format="JPEG", quality=92, exif=exif)
+    # PNG of this noise is ~2.4 MB; JPEG q90 ~719 KB, q60 ~379 KB
+    out = image_edit_client._upright_for_edit(
+        base64.b64encode(buf.getvalue()).decode(), limit=400_000)
+    sent_bytes = base64.b64decode(out)
+    sent = Image.open(io.BytesIO(sent_bytes))
+    assert sent.format == "JPEG"
+    assert len(sent_bytes) <= 400_000
+    assert sent.size == (1000, 800)

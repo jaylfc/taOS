@@ -1,0 +1,129 @@
+"""The image-edit install/uninstall scripts (#4491 part 2), tested against
+a stub `docker`: idempotency, configuration drift, startup-failure restore,
+and honest uninstall exit codes.
+"""
+from __future__ import annotations
+
+import os
+import subprocess
+from pathlib import Path
+
+import yaml
+
+ROOT = Path(__file__).resolve().parent.parent
+
+
+def test_manifest_declares_an_uninstall_script_that_keeps_the_models():
+    manifest = ROOT / "app-catalog" / "services" / "image-edit" / "manifest.yaml"
+    data = yaml.safe_load(manifest.read_text())
+    rel = data["install"]["uninstall"]
+    script = (ROOT / rel).read_text()
+    assert "docker rm" in script and "taos-image-edit" in script
+    assert "volume rm" not in script and "docker volume" not in script
+    assert os.access(ROOT / rel, os.X_OK)
+
+
+_FAKE_DOCKER = """#!/bin/bash
+echo "$@" >> "$FAKE_DOCKER_LOG"
+if [ "$1" = "inspect" ]; then
+  case "$3" in
+    *State.Running*) echo "true" ;;
+    *Config.Image*) echo "${FAKE_IMAGE:-taos-image-edit:0.1.0}" ;;
+    *PortBindings*) echo "${FAKE_BINDINGS:-127.0.0.1:30910 }" ;;
+    *Mounts*) echo "${FAKE_MOUNTS:-taos-image-edit-models:/models }" ;;
+  esac
+fi
+exit 0
+"""
+
+
+def _run_installer(tmp_path, env_extra):
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir(exist_ok=True)
+    stub = bin_dir / "docker"
+    stub.write_text(_FAKE_DOCKER)
+    stub.chmod(0o755)
+    log = tmp_path / "docker.log"
+    env = {**os.environ, "PATH": f"{bin_dir}:{os.environ['PATH']}",
+           "FAKE_DOCKER_LOG": str(log), **env_extra}
+    proc = subprocess.run(["bash", str(ROOT / "scripts" / "install-image-edit.sh")],
+                          capture_output=True, text=True, env=env, timeout=60)
+    return proc, log.read_text() if log.exists() else ""
+
+
+def test_installer_skips_when_the_running_config_matches(tmp_path):
+    proc, log = _run_installer(tmp_path, {})
+    assert proc.returncode == 0, proc.stderr
+    assert "run -d" not in log
+
+
+def test_installer_recreates_when_the_requested_port_differs(tmp_path):
+    proc, log = _run_installer(tmp_path, {"TAOS_IMAGE_EDIT_PORT": "30911"})
+    assert proc.returncode == 0, proc.stderr
+    assert "rm -f" in log and "run -d" in log
+    assert "127.0.0.1:30911:30910" in log
+
+
+_FAKE_DOCKER_V2 = """#!/bin/bash
+echo "$@" >> "$FAKE_DOCKER_LOG"
+case "$1" in
+  inspect)
+    case "$3" in
+      *State.Running*) echo "true" ;;
+      *Config.Image*) echo "${FAKE_IMAGE:-taos-image-edit:0.1.0}" ;;
+      *PortBindings*) echo "${FAKE_BINDINGS:-127.0.0.1:30910 }" ;;
+      *Mounts*) echo "${FAKE_MOUNTS:-taos-image-edit-models:/models }" ;;
+    esac ;;
+  container)
+    if [ "$2" = "inspect" ]; then
+      [ "${FAKE_CONTAINER:-present}" = "present" ] && exit 0 || exit 1
+    fi ;;
+  run)
+    [ "${FAKE_RUN_FAIL:-0}" = "1" ] && exit 1 ;;
+  rm)
+    [ "${FAKE_RM_FAIL:-0}" = "1" ] && exit 1 ;;
+esac
+exit 0
+"""
+
+
+def _run_script(tmp_path, script, env_extra):
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir(exist_ok=True)
+    stub = bin_dir / "docker"
+    stub.write_text(_FAKE_DOCKER_V2)
+    stub.chmod(0o755)
+    log = tmp_path / "docker.log"
+    env = {**os.environ, "PATH": f"{bin_dir}:{os.environ['PATH']}",
+           "FAKE_DOCKER_LOG": str(log), **env_extra}
+    proc = subprocess.run(["bash", str(ROOT / "scripts" / script)],
+                          capture_output=True, text=True, env=env, timeout=60)
+    return proc, log.read_text() if log.exists() else ""
+
+
+def test_installer_recreates_when_the_volume_is_only_a_suffix_match(tmp_path):
+    """The mount check must match whole entries: asking for volume
+    'image-edit-models' must not accept the existing 'taos-image-edit-models'."""
+    proc, log = _run_script(tmp_path, "install-image-edit.sh",
+                            {"TAOS_IMAGE_EDIT_VOLUME": "image-edit-models"})
+    assert proc.returncode == 0, proc.stderr
+    assert "run -d" in log
+
+
+def test_installer_restores_the_previous_container_when_startup_fails(tmp_path):
+    proc, log = _run_script(tmp_path, "install-image-edit.sh",
+                            {"TAOS_IMAGE_EDIT_PORT": "30911", "FAKE_RUN_FAIL": "1"})
+    assert proc.returncode != 0
+    assert "rename taos-image-edit taos-image-edit-previous" in log
+    assert "rename taos-image-edit-previous taos-image-edit" in log
+    assert "start taos-image-edit" in log
+
+
+def test_uninstaller_fails_when_the_container_cannot_be_removed(tmp_path):
+    proc, _log = _run_script(tmp_path, "uninstall-image-edit.sh", {"FAKE_RM_FAIL": "1"})
+    assert proc.returncode != 0
+
+
+def test_uninstaller_is_quietly_done_when_the_container_is_absent(tmp_path):
+    proc, _log = _run_script(tmp_path, "uninstall-image-edit.sh", {"FAKE_CONTAINER": "absent"})
+    assert proc.returncode == 0, proc.stderr

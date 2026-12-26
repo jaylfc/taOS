@@ -47,7 +47,7 @@ _mounts() { docker inspect -f '{{range .Mounts}}{{.Name}}:{{.Destination}} {{end
 if [ "$(docker inspect -f '{{.State.Running}}' "$IMAGE_EDIT_CONTAINER" 2>/dev/null || true)" = "true" ] \
    && [ "$(docker inspect -f '{{.Config.Image}}' "$IMAGE_EDIT_CONTAINER" 2>/dev/null || true)" = "$IMAGE_EDIT_IMAGE" ] \
    && [ "$(echo $(_bindings))" = "$IMAGE_EDIT_BIND:$IMAGE_EDIT_PORT" ] \
-   && case "$(_mounts)" in *"$IMAGE_EDIT_VOLUME:/models"*) true ;; *) false ;; esac \
+   && case " $(_mounts) " in *" $IMAGE_EDIT_VOLUME:/models "*) true ;; *) false ;; esac \
    && docker image inspect "$IMAGE_EDIT_IMAGE" >/dev/null 2>&1; then
     log "image-edit already installed and running: $IMAGE_EDIT_IMAGE on $IMAGE_EDIT_BIND:$IMAGE_EDIT_PORT"
     exit 0
@@ -56,14 +56,29 @@ fi
 log "building $IMAGE_EDIT_IMAGE from $SERVICE_DIR"
 docker build -t "$IMAGE_EDIT_IMAGE" "$SERVICE_DIR" || die "docker build failed"
 
-docker rm -f "$IMAGE_EDIT_CONTAINER" >/dev/null 2>&1 || true
+# Keep the working container recoverable until the replacement has
+# started: it is renamed aside, and put back if the new one cannot start.
+IMAGE_EDIT_PREVIOUS="${IMAGE_EDIT_CONTAINER}-previous"
+docker rm -f "$IMAGE_EDIT_PREVIOUS" >/dev/null 2>&1 || true
+if docker container inspect "$IMAGE_EDIT_CONTAINER" >/dev/null 2>&1; then
+    docker rename "$IMAGE_EDIT_CONTAINER" "$IMAGE_EDIT_PREVIOUS" || die "could not set the existing container aside"
+fi
 log "starting container $IMAGE_EDIT_CONTAINER on $IMAGE_EDIT_BIND:$IMAGE_EDIT_PORT (loopback only)"
-docker run -d \
+if ! docker run -d \
     --name "$IMAGE_EDIT_CONTAINER" \
     --restart unless-stopped \
     -p "$IMAGE_EDIT_BIND:$IMAGE_EDIT_PORT:30910" \
     -v "$IMAGE_EDIT_VOLUME:/models" \
-    "$IMAGE_EDIT_IMAGE" >/dev/null || die "docker run failed"
+    "$IMAGE_EDIT_IMAGE" >/dev/null; then
+    log "the new container failed to start; restoring the previous one"
+    docker rm -f "$IMAGE_EDIT_CONTAINER" >/dev/null 2>&1 || true
+    if docker container inspect "$IMAGE_EDIT_PREVIOUS" >/dev/null 2>&1; then
+        docker rename "$IMAGE_EDIT_PREVIOUS" "$IMAGE_EDIT_CONTAINER" || true
+        docker start "$IMAGE_EDIT_CONTAINER" >/dev/null || true
+    fi
+    die "docker run failed — the previous container was restored"
+fi
+docker rm -f "$IMAGE_EDIT_PREVIOUS" >/dev/null 2>&1 || true
 
 log "image-edit installed: container $IMAGE_EDIT_CONTAINER, http://$IMAGE_EDIT_BIND:$IMAGE_EDIT_PORT"
 log "health: curl http://$IMAGE_EDIT_BIND:$IMAGE_EDIT_PORT/health"
