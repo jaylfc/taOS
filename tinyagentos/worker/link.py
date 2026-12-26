@@ -109,7 +109,7 @@ class WorkerLink:
     def __init__(self, controller_url: str, name: str, key: bytes | Callable[[], bytes | None], state_dir: Path, *,
                  handler: Handler | None = None, connect=None, sleep=asyncio.sleep,
                  jitter: Callable[[], float] | None = None, settings: LinkSettings | None = None,
-                 clock: Callable[[], float] = time.monotonic):
+                 clock: Callable[[], float] = time.monotonic, service_gate=None):
         self.controller_url, self.name, self._key = controller_url, name, key
         self._state_dir = Path(state_dir)
         self._handler = handler or not_found_handler
@@ -121,6 +121,7 @@ class WorkerLink:
         self._running = True
         self._verified = False
         self._up_since = 0.0
+        self._service_gate = service_gate
 
     def stop(self) -> None:
         self._running = False
@@ -163,10 +164,14 @@ class WorkerLink:
             await conn.send(encode_control("ready", mac=ready_mac(key, challenge, self.name, headers[NONCE_HEADER])))
             self._verified = True
             self._up_since = self._clock()
+            if self._service_gate is not None:
+                await self._service_gate.on_link_up()
             logger.info("worker link up to %s", self.controller_url)
             await StreamServer(conn, self._handler, self.settings, LinkRequest).serve()
             return True
         finally:
+            if self._service_gate is not None:
+                await self._service_gate.on_link_down()
             await conn.close(1000)
 
     async def _verify_controller(self, conn, key: bytes, upgrade_nonce: str) -> str | None:

@@ -159,5 +159,51 @@ paired cluster worker. Give each engine in `gpu_engines` the worker's name:
   gateway use one client factory (`make_http_client`), so no other setting changes. A call while
   the worker's link is down fails within the connect timeout with `WorkerUnreachable` naming the
   worker; a link that drops fails every call in flight at once. Link state is separate from the
-  30 s heartbeat offline mark. Until the worker service gate lands, a worker answers 404 for every
-  service, so plain URLs remain the working setup today.
+  30 s heartbeat offline mark. The worker gate forwards an allowlisted call to the
+  engine on that host. A service the worker does not host still answers 404.
+
+## Worker-hosted services (worker link gate)
+
+- A worker reads one JSON file per service from its services directory (mode 0600)
+  and picks up a file that was added, edited or removed on the next heartbeat, with
+  no restart. The id is `svc-` plus 1 to 60 characters from `a-z`, `0-9` and `-`.
+  Two files with the same id: the first name in sorted order is the one that counts.
+- The file names the kind, the capabilities, the cards, and where the engine listens:
+  a loopback `http` URL (host exactly `127.0.0.1`, `localhost` or `::1`, with a port,
+  no user and no path beyond `/`) or a unix socket. An optional `ctl` block has its
+  own address, parsed the same way, and the only `hold_grace_s`. A manifest allowlist
+  can only drop pairs the kind already allows. Each entry is an object with `method`
+  and `path`. A service with no `ctl` answers 403 for every `/engine/` path.
+- `comfyui` allows the image API plus the control calls, and its safe action is unload.
+  `comfy-ctl` allows the control calls and unloads. `strata-ctl` allows the control
+  calls and its safe action is load (its address is the control point).
+  `openai-compatible` allows GET `/v1/models` and POST under `/v1/` only. Any other
+  kind allows nothing.
+- Calls under `/engine/` go to `ctl.local`. Every other call goes to `local`. The worker
+  reads the control token on the machine and does not send it over the link. Load, unload
+  and renew need a JSON object with a holder of at most 200 characters. The worker prefixes
+  that holder with the controller pin, and it reads the pin when the call arrives (the pin
+  can be written after the worker starts). With no pin those three calls answer 409.
+  The holder is recorded only after the control point answers 2xx, and it is forgotten
+  after a successful `comfyui` unload or a successful `strata-ctl` load. GET `/engine/status`
+  shows the holder with this worker's own prefix removed, so the controller can look the
+  job up. A holder that carries a different prefix is left unchanged.
+- If the link goes down, the gate keeps one task. Each service waits its own
+  `ctl.hold_grace_s`, then runs that kind's safe action. The action counts as done only
+  when the control point answers 2xx. Otherwise the worker tries again after 5 seconds,
+  then 10, 20, and so on, capped at 60. A 409 whose operation is `loading` waits and
+  retries the same way. One service failing does not stop the others. The task is
+  cancelled when the link is up again, and it stops with the worker agent.
+- A compressed answer is unpacked before it is forwarded, and the `content-encoding`
+  header is not passed on. An engine that cannot be reached answers 502, a call that
+  exceeds its time limit answers 504, and a control token file that cannot be read
+  answers 503. Those messages name neither a path, an address, nor the token.
+- Heartbeats carry `services: [...]` (no paths, no tokens). A failure while reading the
+  services directory does not stop the heartbeat. The controller
+  upserts them into `cluster_services` (`taos-worker://<worker>/<id>`), refuses
+  a worker overwriting another worker's `svc-` id, marks missing services
+  offline after 3 missed heartbeats, and marks all of a worker's services
+  offline when the worker goes offline. Broker adapters for worker image/ctl
+  records are reconciled live (add/remove) without restart; `taos-worker://` ctl
+  adapters send no controller-side Authorization (the gate adds it).
+- `taosctl cluster services` lists records; `taosctl cluster services-rename --id ... --label ...` renames one.
