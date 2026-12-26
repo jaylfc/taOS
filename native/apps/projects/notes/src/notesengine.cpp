@@ -421,6 +421,19 @@ void NotesEngine::finishWrite()
     setBusy(false);
 }
 
+void NotesEngine::setConflict(const QVariantMap &row)
+{
+    m_conflictNote = row;
+    Q_EMIT conflictChanged();
+}
+
+void NotesEngine::dismissConflict()
+{
+    if (m_conflictNote.isEmpty())
+        return;
+    setConflict({});
+}
+
 void NotesEngine::createNote(const QString &title, const QString &body)
 {
     if (m_projectId.isEmpty() || !client() || m_busy)
@@ -464,7 +477,7 @@ void NotesEngine::createNote(const QString &title, const QString &body)
         });
 }
 
-void NotesEngine::updateNote(const QString &noteId, const QString &title, const QString &body)
+void NotesEngine::doSave(const QString &noteId, const QString &title, const QString &body)
 {
     if (m_projectId.isEmpty() || !client() || noteId.isEmpty() || m_busy)
         return;
@@ -497,9 +510,69 @@ void NotesEngine::updateNote(const QString &noteId, const QString &title, const 
             Q_EMIT notesChanged();
             rebuildVisible();
             setCurrent(row);
+            setConflict({});
             setState(u"ready"_s);
             Q_EMIT noteSaved(noteId);
         });
+}
+
+void NotesEngine::updateNote(const QString &noteId, const QString &title, const QString &body, double openedUpdatedAt)
+{
+    if (m_projectId.isEmpty() || !client() || noteId.isEmpty() || m_busy)
+        return;
+    setActionError({});
+    // Read the note as it is now before writing, so a change made elsewhere is not overwritten silently.
+    if (openedUpdatedAt > 0) {
+        setBusy(true);
+        const int gen = ++m_writeGen;
+        const QString project = m_projectId;
+        client()->http(u"GET"_s, u"/api/projects/%1/notes"_s.arg(enc(project)))
+            ->then(this, [this, gen, project, noteId, title, body, openedUpdatedAt](const Taos::Result &r) {
+                if (gen != m_writeGen || project != m_projectId)
+                    return;
+                if (!r.ok()) {
+                    finishWrite();
+                    setActionError(saveWords(r.error));
+                    return;
+                }
+                const QJsonArray rows = r.value.toObject().value(u"items"_s).toArray();
+                QJsonObject found;
+                bool present = false;
+                for (const QJsonValue &v : rows) {
+                    const QJsonObject o = v.toObject();
+                    if (o.value(u"id"_s).toString() == noteId) {
+                        found = o;
+                        present = true;
+                        break;
+                    }
+                }
+                if (!present) {
+                    finishWrite();
+                    setActionError(saveWords(Taos::Error(Taos::Error::NotFound, QStringLiteral("not found"), 404)));
+                    return;
+                }
+                const double nowUpdated = found.value(u"updated_at"_s).toDouble();
+                if (nowUpdated != openedUpdatedAt) {
+                    finishWrite();
+                    applyNotes(rows);
+                    setState(u"ready"_s);
+                    setConflict(rowOf(found));
+                    return;
+                }
+                // Same version: release the check's busy/write slot and save.
+                finishWrite();
+                doSave(noteId, title, body);
+            });
+        return;
+    }
+    doSave(noteId, title, body);
+}
+
+void NotesEngine::saveConflictMine(const QString &noteId, const QString &title, const QString &body)
+{
+    // The person chose their text after seeing the other version.
+    setConflict({});
+    doSave(noteId, title, body);
 }
 
 void NotesEngine::deleteNote(const QString &noteId)

@@ -10,6 +10,7 @@
 #include <QVariantList>
 #include <QVariantMap>
 
+#include "notedraft.h"
 #include "taosqt/client.h"
 
 namespace Taos::ProjectsApp {
@@ -65,11 +66,20 @@ public:
     Q_INVOKABLE void select(const QString &noteId);
     Q_INVOKABLE void clearSelection();
     Q_INVOKABLE void createNote(const QString &title, const QString &body);
-    Q_INVOKABLE void updateNote(const QString &noteId, const QString &title, const QString &body);
+    Q_INVOKABLE void updateNote(const QString &noteId, const QString &title, const QString &body, double openedUpdatedAt = 0);
+    /// Save again after a conflict, keeping this draft.
+    Q_INVOKABLE void saveConflictMine(const QString &noteId, const QString &title, const QString &body);
+    Q_INVOKABLE void dismissConflict();
     Q_INVOKABLE void deleteNote(const QString &noteId);
     Q_INVOKABLE void clearActionError();
     /// Opens a link only when it is http or https. Returns false, and opens nothing, for every other address.
     Q_INVOKABLE bool openLink(const QString &link);
+
+    /// The note as the controller has it now, when a save found it changed elsewhere. Empty when there is no conflict.
+    Q_PROPERTY(QVariantMap conflictNote READ conflictNote NOTIFY conflictChanged)
+    Q_PROPERTY(bool hasConflict READ hasConflict NOTIFY conflictChanged)
+    QVariantMap conflictNote() const { return m_conflictNote; }
+    bool hasConflict() const { return !m_conflictNote.isEmpty(); }
 
     /// Filter the notes by text (title, body, author). Returns the matching rows in display order.
     Q_INVOKABLE QVariantList filtered(const QString &query) const;
@@ -88,6 +98,7 @@ Q_SIGNALS:
     void currentNoteChanged();
     void busyChanged();
     void actionErrorChanged();
+    void conflictChanged();
     /// A create or an edit reached the controller. noteId is the note.
     void noteSaved(const QString &noteId);
     /// A delete reached the controller.
@@ -109,6 +120,8 @@ private:
     void fetchNames();
     bool wantedName(const QString &authorId) const;
     void finishWrite();
+    void setConflict(const QVariantMap &row);
+    void doSave(const QString &noteId, const QString &title, const QString &body);
 
     QPointer<Taos::Client> m_client;
     QString m_projectId;
@@ -120,6 +133,7 @@ private:
     QString m_search;
     QVariantMap m_current;
     QString m_currentHtml;
+    QVariantMap m_conflictNote;
     bool m_busy = false;
     bool m_deleting = false;
     QString m_actionError;

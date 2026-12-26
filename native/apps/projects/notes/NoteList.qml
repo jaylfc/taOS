@@ -11,6 +11,15 @@ ListView {
     property bool narrow: false
     signal selected(string noteId)
 
+    function previewText(s) {
+        let t = (s || "").replace(/^#{1,6}\s+/, "")
+        t = t.replace(/^[\-*+]\s+/, "")
+        t = t.replace(/^\d+\.\s+/, "")
+        t = t.replace(/[*_`~]/g, "")
+        t = t.replace(/\[([^\]]+)\]\([^)]*\)/g, "$1")
+        return t.trim()
+    }
+
     clip: true
     spacing: 0
     boundsBehavior: Flickable.StopAtBounds
@@ -46,7 +55,7 @@ ListView {
             }
             TaosText {
                 Layout.fillWidth: true
-                text: modelData.preview !== "" ? modelData.preview : qsTr("No content")
+                text: root.previewText(modelData.preview) !== "" ? root.previewText(modelData.preview) : qsTr("No content")
                 font.pixelSize: Look.small
                 color: Look.textSecondary
                 elide: Text.ElideRight
