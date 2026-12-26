@@ -331,7 +331,7 @@ def test_sleep_and_resume_lock_again_the_next_time(rig):
 
 def test_an_inhibit_holds_the_lock_back_and_releasing_it_brings_the_lock(rig):
     r = rig({"saver_start": 10, "display_off": 0})
-    cookie = r.table.add(":1.1", "player", "video")
+    cookie = r.table.add(":1.1", "player", "Playing video")
     r.seat.to(300)
     assert r.log == []
     r.table.remove(cookie, ":1.1")

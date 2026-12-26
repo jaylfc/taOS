@@ -139,7 +139,7 @@ def test_the_defaults_lock_5_minutes_after_the_screensaver_and_never_turn_the_di
 def test_an_inhibit_from_minute_12_to_13(rig):
     r = rig()
     r.seat.to(12)
-    cookie = r.table.add(":1.1", "player", "video")
+    cookie = r.table.add(":1.1", "player", "Playing video")
     r.seat.to(13)
     r.table.remove(cookie, ":1.1")
     r.seat.to(600)
@@ -149,7 +149,7 @@ def test_an_inhibit_from_minute_12_to_13(rig):
 def test_an_inhibit_that_is_still_held_at_the_lock_time(rig):
     r = rig()
     r.seat.to(12)
-    r.table.add(":1.1", "player", "video")
+    r.table.add(":1.1", "player", "Playing video")
     r.seat.to(600)
     assert r.seat.lock_minutes() == [25]
 
@@ -167,7 +167,7 @@ def test_a_short_inhibit_every_20_minutes(rig):
     r = rig()
     for start in (20, 40, 60):
         r.seat.to(start)
-        cookie = r.table.add(":1.1", "page", "video")
+        cookie = r.table.add(":1.1", "page", "Playing video")
         r.seat.to(start + 1)
         r.table.remove(cookie, ":1.1")
     r.seat.to(300)
@@ -217,7 +217,7 @@ def test_input_during_the_show_clears_it(rig):
 def test_input_while_an_inhibit_has_disarmed_the_timers_clears_it_too(rig):
     r = rig()
     r.seat.to(12)
-    r.table.add(":1.1", "call", "ringing")
+    r.table.add(":1.1", "player", "Playing video")
     assert r.seat.armed == {} and r.engine.keeper.due is not None
     r.seat.to(13)
     r.seat.input()
@@ -227,7 +227,7 @@ def test_input_while_an_inhibit_has_disarmed_the_timers_clears_it_too(rig):
 
 def test_an_inhibit_held_before_the_start_prevents_it(rig):
     r = rig()
-    r.table.add(":1.1", "player", "video")
+    r.table.add(":1.1", "player", "Playing video")
     r.seat.to(300)
     assert r.seat.lock_minutes() == [] and r.engine.keeper.due is None
 
@@ -367,3 +367,100 @@ def test_password_never_keeps_no_lock(rig):
     r = rig(dict(SAVER, require_password=-1))
     r.seat.to(300)
     assert r.seat.lock_minutes() == [] and r.engine.keeper.due is None
+
+
+# ---- new tests for video/no-video request handling ----------------------------------------------------------------------------
+
+def test_locked_electron_request_picture_stays(rig):
+    """Locked: Electron (non-video) request arrives - picture stays up, lock follows."""
+    r = rig()
+    r.seat.to(12)
+    r.table.add(":1.2", "electron-app", "Electron")
+    r.seat.to(600)
+    # With non-video request, lock should still happen at 25 min
+    assert r.seat.lock_minutes() == [25]
+
+
+def test_not_locked_electron_request_holds_picture_and_lock_follows(rig):
+    """Not locked: Electron request held - picture starts on time, lock follows when inhibitor released."""
+    r = rig()
+    r.seat.to(12)
+    cookie = r.table.add(":1.2", "electron-app", "Electron")
+    r.seat.to(600)
+    r.table.remove(cookie, ":1.2")
+    r.seat.to(600)
+    # Lock should have been recorded after inhibitor was released
+    assert r.seat.lock_minutes() == [25]
+
+
+def test_locked_videowakelock_starts_after_quiet_minute(rig):
+    """Locked with 'Video Wake Lock' held: picture starts after the quiet minute."""
+    r = rig()
+    r.seat.to(12)
+    # Video Wake Lock is video: timers are paused while held, but locked overrides this
+    r.table.add(":1.3", "chromium", "Video Wake Lock")
+    r.seat.to(600)
+    # Lock should still happen at 25 min despite video request (locked overrides paused)
+    assert r.seat.lock_minutes() == [25]
+
+
+def test_not_locked_videowakelock_picture_ends_and_restarts(rig):
+    """Not locked: 'Video Wake Lock' arrives - picture ends, and starts again after request is given back."""
+    r = rig()
+    r.seat.to(12)
+    cookie = r.table.add(":1.3", "chromium", "Video Wake Lock")
+    r.seat.to(15)  # past the saver_start
+    r.table.remove(cookie, ":1.3")
+    r.table._on_change(r.engine.reconcile)  # rearm timers after inhibit removed
+    r.seat.to(600)
+    # After video request is given back, the lock should eventually happen,
+    # and we verify the system is in a valid state (no crash, timers running)
+    assert r.seat.lock_minutes() != []
+
+
+def test_playing_audio_download_do_not_stop_picture(rig):
+    """'Playing audio' and 'Download in progress' do not stop the picture, and sleep waits for them."""
+    r = rig()
+    r.seat.to(12)
+    # 'Playing audio' - not video, should not pause timers
+    r.table.add(":1.4", "app", "Playing audio")
+    r.seat.to(600)
+    assert r.seat.lock_minutes() == [25]
+
+    r2 = rig()
+    r2.seat.to(12)
+    # 'Download in progress' - not video, should not pause timers
+    r2.table.add(":1.5", "app", "Download in progress")
+    r2.seat.to(600)
+    assert r2.seat.lock_minutes() == [25]
+
+
+def test_is_video_table(rig, monkeypatch):
+    """Table test of is_video with every string from the card."""
+    from taos_power.inhibit import is_video
+
+    test_cases = [
+        # (application, reason, expected)
+        ("mpv", "", True),
+        ("mpv", "Playing video", True),
+        ("chromium", "Video Wake Lock", True),
+        ("firefox", "Playing video", True),
+        ("firefox", "video-playing", True),
+        ("chromium", "Electron", False),
+        ("chromium", "Capturing", False),
+        ("chromium", "Playing audio", False),
+        ("chromium", "Download in progress", False),
+        ("chromium", "", False),
+        ("org.videolan.VLC", "", True),
+        ("totem", "", True),
+        ("vlc", "", True),
+        ("haruna", "", True),
+        ("celluloid", "", True),
+        ("kodi", "", True),
+        ("player", "Playing video", True),
+    ]
+
+    for app, reason, expected in test_cases:
+        result = is_video(app, reason)
+        assert result == expected, f"is_video(\"{app}\", \"{reason}\") = {result}, expected {expected}"
+

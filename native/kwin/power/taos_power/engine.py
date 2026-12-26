@@ -5,6 +5,7 @@ No sockets and no D-Bus here: the idle client, the actions and the inhibit table
 so the mapping and the pause rule can be tested on their own.
 """
 from . import schedule, state, settings
+from .inhibit import is_video
 
 WATCH_MS = 250          # the timer that is never armed anew, so that input is seen whatever else happens
 
@@ -25,7 +26,7 @@ class Engine:
 
     @property
     def paused(self):
-        return self.settings["keep_on_media"] and len(self.inhibits) > 0
+        return self.settings["keep_on_media"] and any(is_video(app, reason) for _, app, reason in self.inhibits._by_cookie.values())
 
     def reload(self):
         self.settings, self.settings_error = self.load()
