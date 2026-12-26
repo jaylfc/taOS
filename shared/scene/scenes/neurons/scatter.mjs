@@ -43,8 +43,21 @@ function zones(width, height) {
   ];
 }
 
-function free(x, y, width, height, unit) {
+// The middle of the screen, where the web, the balls and the ring are: {left, width}. On a wide screen the news
+// cards have the left side and the clock the right one to themselves, and the web keeps between them. It is never
+// narrower than 16:9, so on a usual screen, and on an upright one, it is the whole width.
+function stage(width, height) {
   var list = zones(width, height);
+  var side = Math.max(width - list[0].left, list[1].right);
+  var wide = Math.min(width, Math.max(width - 2 * side, height * 16 / 9));
+  if (width <= height) wide = width;
+  return { left: (width - wide) * 0.5, width: wide };
+}
+
+// "x" and "width" are the stage's; the zones are the whole screen's.
+function free(x, y, width, height, unit, screen) {
+  var from = (screen - width) * 0.5;
+  var list = zones(screen, height);
   var roam = roamRoom(width, height);
   // Where draw.mjs shows this spot (a little inward), and room for its own size,
   // the drift of the whole picture and the roaming.
@@ -56,7 +69,7 @@ function free(x, y, width, height, unit) {
   var z;
   for (i = 0; i < list.length; i++) {
     z = list[i];
-    if (sx > z.left - mx && sx < z.right + mx && sy > z.top - my && sy < z.bottom + my) return false;
+    if (sx > z.left - from - mx && sx < z.right - from + mx && sy > z.top - my && sy < z.bottom + my) return false;
   }
   return true;
 }
@@ -91,7 +104,7 @@ function grow(field, count) {
         y: o.height * (0.5 + 0.39 * r * Math.sin(a)),
         level: o.level
       };
-      if (free(spot.x, spot.y, o.width, o.height, o.unit) && clear(spot, o.spots, o.unit, o.room)) o.spots.push(spot);
+      if (free(spot.x, spot.y, o.width, o.height, o.unit, o.screen) && clear(spot, o.spots, o.unit, o.room)) o.spots.push(spot);
     }
     if (o.spots.length < count) {
       o.room = o.room > 1 ? Math.max(1, o.room * 0.86) : o.room * 0.8;
@@ -100,11 +113,11 @@ function grow(field, count) {
   }
 }
 
-function fieldFor(width, height, seed) {
-  var key = width + "x" + height + "|" + seed;
+function fieldFor(width, height, seed, screen) {
+  var key = width + "x" + height + "|" + seed + "|" + screen;
   if (!made[key]) {
     made[key] = {
-      width: width, height: height, seed: seed, unit: Math.max(0.35, Math.min(width, height) / 720),
+      width: width, height: height, screen: screen, seed: seed, unit: Math.max(0.35, Math.min(width, height) / 720),
       spots: [], room: ROOMIEST, level: 0, drawn: 0, held: {}, holder: []
     };
   }
@@ -129,9 +142,9 @@ function choose(field, id, taken) {
   return best;
 }
 
-// { id: {x, y} } for the given ids.
-function scatterPlaces(ids, width, height, seed) {
-  var field = fieldFor(width, height, seed);
+// { id: {x, y} } for the given ids, on a stage of this width in the middle of a screen "screen" wide.
+function scatterPlaces(ids, width, height, seed, screen) {
+  var field = fieldFor(width, height, seed, screen || width);
   var order = ids.slice().sort(function (a, b) {
     return random("first:" + a, seed) - random("first:" + b, seed) || (a < b ? -1 : 1);
   });
@@ -170,4 +183,4 @@ function forgetScatter() {
   made = {};
 }
 
-export { scatterPlaces, forgetScatter, zones, roamRoom };
+export { scatterPlaces, forgetScatter, zones, roamRoom, stage };

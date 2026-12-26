@@ -89,8 +89,8 @@ function clockText(feed, nodes, time, o) {
 }
 
 // One mark per minute of the last hour: short and faint, brighter and longer when something happened, never for an
-// event that was not there. "corner" is the clock's: no mark runs through it.
-function hourRing(out, feed, time, o, corner) {
+// event that was not there. "corner" is the clock's: no mark runs through it. It goes round the web, which is "wide" across.
+function hourRing(out, feed, time, o, corner, wide) {
   if (!feed || o.readable === "none" || !feed.pulses) return;
   var minutes = [];
   var i;
@@ -103,7 +103,7 @@ function hourRing(out, feed, time, o, corner) {
   var u = Math.min(o.width, o.height) / 720;
   for (i = 0; i < 60; i++) {
     var a = i / 60 * Math.PI * 2 - Math.PI / 2;
-    var x = o.width * 0.5 + o.width * 0.46 * Math.cos(a);
+    var x = o.width * 0.5 + Math.min(o.width * 0.46, wide * 0.5) * Math.cos(a);
     var y = o.height * 0.5 + o.height * 0.45 * Math.sin(a);
     if (x > corner.left && y < corner.bottom) continue;
     var long = minutes[i] ? (5 + 3 * Math.min(minutes[i], 8)) * u : 4 * u;

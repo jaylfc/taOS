@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it } from "vitest";
 import { placeNodes } from "../../core/layout.mjs";
-import { forgetScatter, scatterPlaces, zones, roamRoom } from "./scatter.mjs";
+import { forgetScatter, scatterPlaces, zones, roamRoom, stage } from "./scatter.mjs";
 import { pieces } from "../../core/pieces.mjs";
 import { frame, carry } from "./draw.mjs";
 
@@ -140,6 +140,35 @@ describe("scattered places", () => {
         }
       }
       expect(balls, "no ball drawn: the test proves nothing").toBeGreaterThanOrEqual(AGENTS.length);
+    }
+  });
+
+  // Cards left, web in the middle, clock right.
+  it("keeps the web, the balls and the ring between the cards and the clock on a wide screen", () => {
+    for (const [width, height] of [[1920, 1080], [1280, 720], [1200, 1920]]) {
+      expect(stage(width, height), `${width}x${height}`).toEqual({ left: 0, width });
+    }
+    expect(stage(3440, 1440).width).toBeLessThan(3440);
+    for (const [width, height] of [[3840, 1200], [5120, 1440]]) {
+      const area = stage(width, height);
+      const [clock, cards] = zones(width, height);
+      expect(area.left).toBeGreaterThan(cards.right - 0.01);
+      expect(area.left + area.width).toBeLessThan(clock.left + 0.01);
+      const pulses = Array.from({ length: 60 }, (_, i) => ({ seq: i, at: 60 * i, from: "agent:worker-1", to: "service:a2a" }));
+      const seen = [Infinity, -Infinity];
+      for (let time = 0; time < 3600; time += 61) {
+        const data = frame({ nodes: AGENTS.concat(HUBS), pulses }, time, { width, height, seed: 7, shown: 1 });
+        const look = (x) => { seen[0] = Math.min(seen[0], x); seen[1] = Math.max(seen[1], x); };
+        const lines = new Float32Array(data.line);
+        const shapes = new Float32Array(data.shape);
+        for (let i = 0; i < lines.length; i += 11) { look(lines[i]); look(lines[i + 2]); }
+        for (let i = 0; i < shapes.length; i += 9) look(shapes[i]);
+      }
+      const where = `${width}x${height} from ${seen[0]} to ${seen[1]}`;
+      expect(seen[0], where).toBeGreaterThanOrEqual(area.left - 1);
+      expect(seen[1], where).toBeLessThanOrEqual(area.left + area.width + 1);
+      // And it uses the room it has.
+      expect(seen[1] - seen[0], where).toBeGreaterThan(0.85 * area.width);
     }
   });
 
