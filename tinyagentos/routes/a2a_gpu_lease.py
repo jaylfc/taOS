@@ -658,21 +658,42 @@ async def gpu_check(request: Request):
     
     # -- add booking information --
     qs: QueueStore = request.app.state.gpu_queue_store
+    now = time.time()
     if qs is not None:
         bookings = await qs.list_bookings(status="active")
+        # Filter bookings to this node device if available
+        node = (request.query_params.get("node") or "").strip()
+        if node:
+            bookings = [b for b in bookings if b.get("device") == node]
         # Compute the next free window after all active bookings
-        now = time.time()
         bookings_by_end = sorted(bookings, key=lambda b: b["end"])
         next_free = now
         for b in bookings_by_end:
             if b["end"] > next_free:
                 next_free = b["end"]
+        # Also check for gaps: the earliest free window starts at 'now' or at
+        # the end of any earlier booking that ends before the next starts
+        merged = []
+        for b in bookings_by_end:
+            if not merged or b["start"] > merged[-1]["end"]:
+                merged.append(b)
+            else:
+                merged[-1]["end"] = max(merged[-1]["end"], b["end"])
+        earliest_free = now
+        window_start = now
+        for b in merged:
+            if b["start"] > window_start:
+                earliest_free = window_start
+                break
+            window_start = max(window_start, b["end"])
+        else:
+            earliest_free = window_start
         body["upcoming_bookings"] = [
             {"id": b["id"], "title": b["title"], "owner": b["owner"],
              "start": b["start"], "end": b["end"], "priority": b["priority"]}
             for b in bookings
         ]
-        body["next_free_window"] = next_free
+        body["next_free_window"] = earliest_free
     else:
         body["upcoming_bookings"] = []
         body["next_free_window"] = now

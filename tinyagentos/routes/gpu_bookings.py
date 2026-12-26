@@ -28,6 +28,7 @@ class BookingCreate(BaseModel):
     start: datetime = Field(..., description="Booking start (ISO-8601 or unix timestamp)")
     end: datetime = Field(..., description="Booking end (ISO-8601 or unix timestamp)")
     priority: int = Field(0, ge=0, le=10, description="Booking priority (0=normal)")
+    device: str | None = Field(None, description="Device identifier (e.g. gpu0, gpu1, whole-machine)")
 
 
 class BookingResponse(BaseModel):
@@ -77,10 +78,11 @@ async def create_booking_route(request: Request, body: BookingCreate,
     booking_id = await qs.create_booking(
         start=start, end=end, title=body.title,
         priority=body.priority, owner=user.user_id,
+        device=body.device or "whole-machine",
     )
     return {"id": booking_id, "start": start, "end": end,
             "title": body.title, "priority": body.priority,
-            "owner": user.user_id, "status": "active"}
+            "owner": user.user_id, "status": "active", "device": body.device or "whole-machine"}
 
 
 @router.get("/api/gpu/bookings")
@@ -91,7 +93,15 @@ async def list_bookings_route(request: Request,
     if qs is None:
         raise HTTPException(503, "Queue store not available")
     filter_user = user.user_id
-    bookings = await qs.list_bookings(user_id=filter_user)
+    filter_status = None  # could be extended from query params
+    # Support optional owner and status query parameters
+    owner = request.query_params.get("owner")
+    status = request.query_params.get("status")
+    if owner:
+        filter_user = owner
+    if status:
+        filter_status = status
+    bookings = await qs.list_bookings(user_id=filter_user, status=filter_status)
     return {"bookings": bookings}
 
 
@@ -115,5 +125,5 @@ async def cancel_booking_route(request: Request, booking_id: str,
     ok = await qs.cancel_booking(booking_id)
     if not ok:
         raise HTTPException(404, "no such booking")
-    from fastapi.responses import JSONResponse
-    return JSONResponse({"status": "cancelled"}, status_code=204)
+    from fastapi.responses import Response
+    return Response(status_code=204)

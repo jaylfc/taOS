@@ -95,6 +95,38 @@ async def admit(b, job, comfy, checkpoints, fetch_checkpoints=None):
         if not res.devices:
             await b._event(job_id, "blocked", {"reason": res.reason, "fatal": True})
             raise PlacementRefused(res.reason)
+        # -- booking-aware device filtering --
+        # Check each candidate device for overlapping bookings
+        from tinyagentos.gpu_broker.queue_store import QueueStore
+        now = time.time()
+        device_bookings = {}
+        for d in res.devices:
+            dev_bookings = await b.store.list_bookings(status="active", device=d.uuid)
+            device_bookings[d.uuid] = dev_bookings
+        # Estimate job hold time from its size; fall back to a default
+        job_size = job.get("size", "").lower()
+        if "512x512" in job_size or "1024x1024" in job_size:
+            hold_s = 300.0  # ~5 minute estimate for typical image jobs
+        else:
+            hold_s = 600.0  # default 10 minute estimate
+        # Filter devices with overlapping bookings
+        available_devs = []
+        for d in res.devices:
+            dev_has_overlap = False
+            for bk in device_bookings.get(d.uuid, []):
+                bk_start, bk_end = bk["start"], bk["end"]
+                # Job overlaps if its estimated window [now, now+hold_s) overlaps booking
+                if now < bk_end and now + hold_s > bk_start:
+                    dev_has_overlap = True
+                    break
+            if not dev_has_overlap:
+                available_devs.append(d)
+        if not available_devs:
+            await b._event(job_id, "blocked", {"reason": "all candidate devices have overlapping bookings",
+                                                 "fatal": True})
+            raise PlacementRefused("all candidate devices have overlapping bookings")
+        res.devices = available_devs
+        # ---------------------------------------
         first_look = job_id not in b.ledger.wanting
         b.ledger.wanting[job_id] = [d.uuid for d in res.devices]
         if first_look:
@@ -120,7 +152,7 @@ async def admit(b, job, comfy, checkpoints, fetch_checkpoints=None):
             await b._status(job_id, "blocked")
             order_in = {"band": me.band, "aged": me.aged, "position": me.position} if me else {}
             await b._event(job_id, "blocked", {"reason": reason, "fatal": False, "engine": comfy.name,
-                                               **order_in})
+                                                **order_in})
         try:
             await asyncio.wait_for(woke.wait(), timeout=b.t.blocked_poll_s)
         except asyncio.TimeoutError:

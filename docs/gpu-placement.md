@@ -127,9 +127,7 @@ freed') for a time window, with title, owner, and priority.
 | --- | --- | --- |
 | `POST /api/gpu/bookings` | `taosctl gpu bookings create <title> <start> <end> [--priority N]` | Create a new GPU resource booking |
 | `GET /api/gpu/bookings` | `taosctl gpu bookings list [--owner <id>]` | List active bookings (optionally filtered by owner) |
-| `DELETE /api/gpu/bookings/{id}` | `taosctl gpu bookings cancel <id>` | Cancel a booking |
-
-API & CLI (the taOStask app reads the same)
+| `DELETE /api/gpu/bookings/{id}` | `taosctl gpu bookings cancel <id>` | Cancel a booking
 
 
 ## API and CLI (the taOStask app reads the same)
