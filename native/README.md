@@ -515,6 +515,7 @@ focus ring.
 | `AskCard` | `question`, `detail`, signals `reply`, `approve`, `reject`, `openRequest`. When the words need more than 4 lines there is no tick, only `Open`. |
 | `SideList` | The side column: `title`, a round action, search (`query`), an optional round filter, then its children. 336 px, the whole window when narrow. |
 | `ListDetail` | A list beside one open item: `list`, `detail`, `detailOpen`, `detailTitle`, signal `backRequested` (the owner closes). It decides by its own width with `Look.isCompact`; narrow shows one pane with a back control, and the open item keeps its state. |
+| `ConfirmSheet` | A shared dialog that asks for confirmation with `title`, `detail`, `confirmText`, `destructive`, `busy` and `errorText`. Emits `accepted` and `rejected`. Regular and wider: a centred dialog up to 420 px. Compact: a sheet from the bottom, full width. Focus starts on Cancel when destructive. Tab stays inside, Escape and a press outside reject, and focus returns to the control that opened it. |
 | `ColorLabel` | A dot and a word in one of `Look.hue()`'s colours. |
 
 ```qml
