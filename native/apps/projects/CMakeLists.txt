@@ -101,6 +101,10 @@ set_tests_properties(apps_tst_projects_members PROPERTIES TIMEOUT 300)
 
 # ---- the shell and tab tests ----------------------------------------------------------------------
 get_property(_tests GLOBAL PROPERTY TAOS_PROJECTS_TESTS)
+# Ensure grid test is included (base name: files_grid)
+if(NOT _tests MATCHES ".*files_grid.*")
+  list(APPEND _tests files_grid)
+endif()
 foreach(name ${_tests})
   get_property(_src GLOBAL PROPERTY TAOS_PROJECTS_TEST_${name})
   add_executable(tst_projects_${name} ${_src})

@@ -53,7 +53,24 @@ No download button in the folder view yet. An agent reads a file with `GET /api/
 
 ## Grid
 
-Not in the native app yet.
+List or grid switch, remembered per project. A thumbnail for png, jpg, webp and gif under 10 MB, a glyph otherwise. Thumbnails load only for visible tiles, two at a time, into a bounded cache that is emptied at sign-out. Arrow keys move in two directions; the selection survives the switch; Enter and the menu do what they do in the list. Project trash is NOT in this card: the unified Trash (tsk-6446tp) covers it for native and web.
+
+- **Grid view** with picture thumbnails for png, jpg, webp and gif under 10 MB; a glyph otherwise.
+- **List/grid switch** remembered per project via the view mode setting.
+- **Thumbnail loading**: only for visible tiles, two at a time, into a bounded cache that is emptied at sign-out.
+- **Arrow keys** move in two directions (left/right/up/down); selection survives the switch between list and grid; `Enter` opens the file as in the list view.
+- **Project trash is NOT in this card**: the unified Trash (tsk-6446tp) covers it for native and web.
+
+| Web (`FilesApp.tsx`) | Native | Note |
+|---|---|---|
+| Grid with picture thumbnails | yes | Grid card |
+| List with size and date | yes | plus sorting |
+| Live updates | yes | |
+| New folder, delete, trash, rename | no | Actions card |
+| Upload, drag and drop | yes | button, drop on the list or on a folder row |
+| Download, open picture | no | Download card |
+| Read documents | yes | text and markdown; pictures not yet |
+| Review state badges | no | Review card |
 
 ## Reader
 
