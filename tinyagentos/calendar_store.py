@@ -336,6 +336,8 @@ class CalendarStore(BaseStore):
     async def shift_event(
         self, event_id: str, user_id: str, shift_days: int
     ) -> dict | None:
+        if shift_days < -36500 or shift_days > 36500:
+            raise ValueError("shift_days must be between -36500 and 36500")
         shift = shift_days * 86400
         return await self._change_event(
             event_id, user_id, lambda evt: {"start_ts": evt["start"] + shift, "end_ts": evt["end"] + shift}

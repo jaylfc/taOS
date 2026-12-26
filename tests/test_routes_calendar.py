@@ -4,9 +4,12 @@ from __future__ import annotations
 import pytest
 import pytest_asyncio
 from datetime import datetime, timezone
+from fastapi import HTTPException
 from httpx import ASGITransport, AsyncClient
 
 from taos_test_csrf import csrf_event_hooks
+
+from tinyagentos.routes.calendar import _people_only
 
 
 async def _init_calendar_store(app):
@@ -421,3 +424,142 @@ async def test_deleting_a_calendar_that_has_events_answers_409(client):
     assert (await client.delete(cal)).status_code == 200
     resp = await client.post(f"/api/calendar/events/{evt['id']}/restore")
     assert resp.status_code == 409, resp.text
+
+
+# -------------------------------------------------------------------
+# 1) patch_calendar must 404 when the calendar is gone by the time
+#    update_calendar runs (deleted between the check and the update).
+# -------------------------------------------------------------------
+
+@pytest.mark.asyncio
+async def test_patching_a_calendar_deleted_between_check_and_update_answers_404(client, app, monkeypatch):
+    await _init_calendar_store(app)
+    resp = await client.post("/api/calendar/calendars", json={"name": "C", "is_default": True})
+    assert resp.status_code == 200, resp.text
+    cal_id = resp.json()["id"]
+
+    async def fake_update(*args, **kwargs):
+        return None  # the calendar was deleted between the get check and the update
+
+    monkeypatch.setattr(app.state.calendar_store, "update_calendar", fake_update)
+
+    resp = await client.patch(f"/api/calendar/calendars/{cal_id}", json={"name": "Renamed"})
+    assert resp.status_code == 404, resp.text
+
+
+# -------------------------------------------------------------------
+# 2) shift_days is bounded; start/end are validated in create and update.
+# -------------------------------------------------------------------
+
+@pytest.mark.asyncio
+async def test_shift_days_out_of_range_is_422(client, app):
+    await _init_calendar_store(app)
+    evt = await _new_event(client)
+    url = f"/api/calendar/events/{evt['id']}/move"
+    for bad in (-36501, 36501):
+        resp = await client.post(url, json={"shift_days": bad})
+        assert resp.status_code == 422, f"{bad}: {resp.status_code} {resp.text}"
+    for good in (-36500, 36500):
+        resp = await client.post(url, json={"shift_days": good})
+        assert resp.status_code == 200, f"{good}: {resp.status_code} {resp.text}"
+
+
+@pytest.mark.asyncio
+async def test_shift_event_store_error_turns_into_400(client, app, monkeypatch):
+    await _init_calendar_store(app)
+    evt = await _new_event(client)
+    url = f"/api/calendar/events/{evt['id']}/move"
+
+    async def fake_shift(*args, **kwargs):
+        raise ValueError("shift_days must be between -36500 and 36500")
+
+    monkeypatch.setattr(app.state.calendar_store, "shift_event", fake_shift)
+    resp = await client.post(url, json={"shift_days": 7})
+    assert resp.status_code == 400, resp.text
+
+
+@pytest.mark.asyncio
+async def test_create_event_rejects_out_of_range_window(client, app):
+    await _init_calendar_store(app)
+    cal = (await client.post("/api/calendar/calendars", json={"name": "C"})).json()
+    cal_id = cal["id"]
+    for start, end in (
+        ("1899-12-31T23:59:59+00:00", "1900-01-01T00:00:00+00:00"),  # start before 1900
+        ("2200-12-31T23:59:59+00:00", "2201-01-01T00:00:00+00:00"),  # end after 2200
+        ("2026-12-22T10:00:00+00:00", "2026-12-22T09:00:00+00:00"),  # end before start
+    ):
+        resp = await client.post(
+            "/api/calendar/events",
+            json={"title": "T", "start": start, "end": end, "calendar_id": cal_id},
+        )
+        assert resp.status_code == 400, f"{start} -> {end}: {resp.status_code} {resp.text}"
+    resp = await client.post(
+        "/api/calendar/events",
+        json={"title": "T", "start": "1900-01-01T00:00:00+00:00", "end": "2200-12-31T23:59:59+00:00", "calendar_id": cal_id},
+    )
+    assert resp.status_code == 200, resp.text
+
+
+@pytest.mark.asyncio
+async def test_update_event_rejects_out_of_range_window(client, app):
+    await _init_calendar_store(app)
+    evt = await _new_event(client)
+    url = f"/api/calendar/events/{evt['id']}"
+    for patch in (
+        {"start": "1899-12-31T23:59:59+00:00"},
+        {"end": "2201-01-01T00:00:00+00:00"},
+        {"start": "2026-12-22T10:00:00+00:00", "end": "2026-12-22T09:00:00+00:00"},
+    ):
+        resp = await client.patch(url, json=patch)
+        assert resp.status_code == 400, f"{patch}: {resp.status_code} {resp.text}"
+
+
+# -------------------------------------------------------------------
+# 3) _people_only refuses every kind of agent: agent_token,
+#    agent_bound_name and registry_jwt.  Each condition is tested in
+#    isolation so that removing just that condition lets the request
+#    through (see RED-PROOF.md for the three failing runs).  The gate
+#    is a router dependency, so it applies to reads and writes alike.
+# -------------------------------------------------------------------
+
+def _fake_request(via=None, agent_name=None, user_id="user1"):
+    from starlette.requests import Request
+
+    scope = {
+        "type": "http",
+        "method": "GET",
+        "path": "/api/calendar/calendars",
+        "headers": [],
+        "query_string": b"",
+        "client": ("testclient", 50000),
+        "server": ("testclient", 80),
+    }
+    req = Request(scope)
+    req.state.user_id = user_id
+    if via is not None:
+        req.state.via = via
+    if agent_name is not None:
+        req.state.agent_name = agent_name
+    return req
+
+
+def test_people_only_refuses_agent_token():
+    req = _fake_request(via="agent_token")
+    with pytest.raises(HTTPException) as excinfo:
+        _people_only(req)
+    assert excinfo.value.status_code == 403
+
+
+def test_people_only_refuses_agent_bound_name():
+    req = _fake_request(agent_name="helper")
+    with pytest.raises(HTTPException) as excinfo:
+        _people_only(req)
+    assert excinfo.value.status_code == 403
+
+
+def test_people_only_refuses_registry_jwt():
+    req = _fake_request(via="registry_jwt")
+    with pytest.raises(HTTPException) as excinfo:
+        _people_only(req)
+    assert excinfo.value.status_code == 403
+

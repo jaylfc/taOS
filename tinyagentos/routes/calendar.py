@@ -6,7 +6,8 @@ Multi-user account-scoped with live SSE events on /api/events/stream.
 from __future__ import annotations
 
 import re
-from datetime import datetime
+import math
+from datetime import datetime, timezone
 from typing import Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
@@ -112,7 +113,7 @@ class EventPatch(BaseModel):
 class EventMove(BaseModel):
     start: Optional[str] = None
     end: Optional[str] = None
-    shift_days: Optional[int] = None
+    shift_days: Optional[int] = Field(None, ge=-36500, le=36500)
 
 
 # -------------------------------------------------------------------- helpers
@@ -134,6 +135,29 @@ def _parse_iso_ts(val: str) -> float:
     if dt.tzinfo is None:
         raise ValueError(f"datetime requires timezone offset: {val!r}")
     return dt.timestamp()
+
+
+# The calendar only renders dates between 1900 and 2200, so any event
+# timestamp must be finite and fall within that range.
+_MIN_TS = datetime(1900, 1, 1, tzinfo=timezone.utc).timestamp()
+_MAX_TS = datetime(2200, 12, 31, 23, 59, 59, tzinfo=timezone.utc).timestamp()
+
+
+def _validate_time_window(
+    start_ts: float | None, end_ts: float | None
+) -> JSONResponse | None:
+    """Return a 400 response when start/end are not finite, out of range, or
+    end is before start. None when the window is valid."""
+    for label, value in (("start", start_ts), ("end", end_ts)):
+        if value is None:
+            continue
+        if not math.isfinite(value):
+            return JSONResponse({"error": f"{label} must be a finite number"}, status_code=400)
+        if value < _MIN_TS or value > _MAX_TS:
+            return JSONResponse({"error": f"{label} must be between the years 1900 and 2200"}, status_code=400)
+    if start_ts is not None and end_ts is not None and start_ts > end_ts:
+        return JSONResponse({"error": "start must be before or equal to end"}, status_code=400)
+    return None
 
 
 # ---------------------------------------------------------------- calendars
@@ -187,7 +211,7 @@ async def patch_calendar(
     cal = await store.get_calendar(calendar_id, user.user_id)
     if cal is None:
         return JSONResponse({"error": "not found"}, status_code=404)
-    return await store.update_calendar(
+    cal = await store.update_calendar(
         calendar_id,
         user.user_id,
         name=body.name,
@@ -195,6 +219,9 @@ async def patch_calendar(
         description=body.description,
         is_default=body.is_default,
     )
+    if cal is None:
+        return JSONResponse({"error": "not found"}, status_code=404)
+    return cal
 
 
 @router.delete("/api/calendar/calendars/{calendar_id}")
@@ -256,10 +283,9 @@ async def create_event(
         end_ts = _parse_iso_ts(body.end)
     except ValueError as e:
         return JSONResponse({"error": str(e)}, status_code=400)
-    if start_ts > end_ts:
-        return JSONResponse(
-            {"error": "start must be before or equal to end"}, status_code=400
-        )
+    err = _validate_time_window(start_ts, end_ts)
+    if err is not None:
+        return err
     # Validate attendees structure
     for a in body.attendees:
         if not isinstance(a, dict) or "name" not in a or "email" not in a:
@@ -339,6 +365,10 @@ async def patch_event(
                 a["status"] = "pending"
         kwargs["attendees"] = body.attendees
 
+    err = _validate_time_window(kwargs.get("start"), kwargs.get("end"))
+    if err is not None:
+        return err
+
     try:
         evt = await store.update_event(event_id, user.user_id, **kwargs)
     except ValueError as e:
@@ -357,7 +387,10 @@ async def move_event(
 ):
     store = _get_store(request)
     if body.shift_days is not None:
-        evt = await store.shift_event(event_id, user.user_id, shift_days=body.shift_days)
+        try:
+            evt = await store.shift_event(event_id, user.user_id, shift_days=body.shift_days)
+        except ValueError as e:
+            return JSONResponse({"error": str(e)}, status_code=400)
     else:
         if body.start is None or body.end is None:
             return JSONResponse(

@@ -415,3 +415,15 @@ async def test_the_stream_says_what_changed_but_not_what_it_contains(store):
     seen = [q.get_nowait() for _ in range(q.qsize())]
     assert len(seen) == 4
     assert all(set(e.payload) == {"entity_type", "id"} for e in seen)
+
+
+@pytest.mark.asyncio
+async def test_shift_event_refuses_a_huge_shift(store):
+    evt = await _event(store)
+    for bad in (-36501, 36501):
+        with pytest.raises(ValueError, match="shift_days"):
+            await store.shift_event(evt["id"], "user1", shift_days=bad)
+    assert (await store.get_event(evt["id"], "user1"))["start"] == 1000.0
+    shifted = await store.shift_event(evt["id"], "user1", shift_days=7)
+    assert shifted["start"] == 1000.0 + 7 * 86400
+    assert shifted["end"] == 2000.0 + 7 * 86400
