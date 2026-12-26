@@ -5,6 +5,11 @@ var PLAY_AFTER = 5;
 var FRONT_AT_LEAST = 5;
 var GONE_AFTER = 60;
 var LOOK_BACK = 180;
+// No card for so long: the next agent that is at work or waits gets a turn, at full steps of this on the clock.
+var CALM = 12;
+// No step starts in the last seconds of these, so the place is free then whatever came before: without it steps in an
+// even beat would carry the start of the feed on for ever, and the picture would jump when old cards leave.
+var BEAT = 60;
 // One after the other, so that no two cards ever cover each other: the leaving one fades where it stood, the older one
 // moves aside, the new one comes.
 var LEAVE_SECONDS = 0.3;
@@ -50,37 +55,100 @@ function known(feed) {
   return out;
 }
 
-// The cards that have been in front by "time", oldest first: [{card, start}].
+// Over at "now": what a card said has ended.
+function over(card, now) {
+  return typeof card.until === "number" && card.until + PLAY_AFTER <= now;
+}
+
+function byTime(a, b) {
+  return a.at - b.at || (a.seq || 0) - (b.seq || 0) || (String(a.node) < String(b.node) ? -1 : 1);
+}
+
+// Whose turn quiet step "k" is: one after the other through the agents that were at work or waiting then, somebody
+// alone every second time. It depends on "k" and that moment only, never on what was shown before, so the picture
+// stays the same when old cards leave the feed.
+function quietCard(cards, k) {
+  var now = k * CALM;
+  var newest = {};
+  var list = [];
+  var i;
+  var id;
+  for (i = 0; i < cards.length; i++) {
+    var c = cards[i];
+    if ((c.kind !== "works" && c.kind !== "asks") || c.at + PLAY_AFTER > now || over(c, now)) continue;
+    id = "$" + c.node;
+    if (!newest[id] || byTime(newest[id], c) < 0) newest[id] = c;
+  }
+  for (id in newest) list.push(id);
+  list.sort();
+  if (!list.length || (list.length === 1 && k % 2)) return null;
+  return newest[list[k % list.length]];
+}
+
+// The cards that have been in front by "time", oldest first: [{card, start, seq, spot}]. News waits for its place.
+// A step of an agent at work does not: it comes when the place is free that moment, else its agent gets a quiet turn.
 function shownCards(feed, time) {
-  var cards = feed && feed.cards ? feed.cards : [];
+  var cards = [];
   var nodes = known(feed);
   var waiting = [];
+  var steps = [];
   var out = [];
   var i;
   var c;
-  for (i = 0; i < cards.length; i++) {
-    c = cards[i];
+  var all = feed && feed.cards ? feed.cards : [];
+  for (i = 0; i < all.length; i++) {
+    c = all[i];
     if (!c || typeof c.at !== "number" || !nodes["$" + c.node]) continue;
+    cards.push(c);
     if (c.at + PLAY_AFTER > time || c.at + PLAY_AFTER < time - LOOK_BACK) continue;
-    waiting.push(c);
+    (c.kind === "works" ? steps : waiting).push(c);
   }
-  waiting.sort(function (a, b) { return a.at - b.at || (a.seq || 0) - (b.seq || 0); });
-  var free = -Infinity;
-  while (waiting.length) {
-    var now = Math.max(free, waiting[0].at + PLAY_AFTER);
-    if (now > time) break;
-    var pick = 0;
-    for (i = 0; i < waiting.length && waiting[i].at + PLAY_AFTER <= now; i++) {
-      if (waiting[i].kind === "asks") {
-        pick = i;
-        break;
-      }
+  waiting.sort(byTime);
+  steps.sort(byTime);
+  var last = null;
+  var k = Math.ceil((time - LOOK_BACK) / CALM);
+  function put(card, start, seq) {
+    var minute = Math.floor(start / BEAT);
+    var spot = turn(minute, SPOTS.length);
+    // Not twice in a row at the same place: the first of a minute has its own, the others keep off that of the next
+    // minute and of the card before.
+    if (last && Math.floor(last.start / BEAT) === minute) {
+      var next = turn(minute + 1, SPOTS.length);
+      spot = turn(seq, SPOTS.length);
+      while (spot === last.spot || spot === next) spot = (spot + 1) % SPOTS.length;
     }
-    c = waiting.splice(pick, 1)[0];
-    // News that waited a minute is no news.
-    if (now - (c.at + PLAY_AFTER) >= GONE_AFTER) continue;
-    out.push({ card: c, start: now });
-    free = now + FRONT_AT_LEAST;
+    last = { card: card, start: start, seq: seq, spot: spot };
+    out.push(last);
+  }
+  for (;;) {
+    var free = last ? last.start + FRONT_AT_LEAST : -Infinity;
+    while (steps.length && (steps[0].at + PLAY_AFTER < free ||
+      (steps[0].at + PLAY_AFTER) % BEAT > BEAT - FRONT_AT_LEAST)) steps.shift();
+    while (k * CALM < free || (last && k * CALM - last.start < CALM)) k += 1;
+    var news = waiting.length ? Math.max(free, waiting[0].at + PLAY_AFTER) : Infinity;
+    var step = steps.length ? steps[0].at + PLAY_AFTER : Infinity;
+    var now = Math.min(news, step, k * CALM);
+    if (now > time) break;
+    if (now === news) {
+      var pick = 0;
+      for (i = 0; i < waiting.length && waiting[i].at + PLAY_AFTER <= now; i++) {
+        if (waiting[i].kind === "asks") {
+          pick = i;
+          break;
+        }
+      }
+      c = waiting.splice(pick, 1)[0];
+      // News that waited a minute is no news, and what is answered is no question.
+      if (now - (c.at + PLAY_AFTER) < GONE_AFTER && !over(c, now)) put(c, now, c.seq || 0);
+    } else if (now === step) {
+      c = steps.shift();
+      if (!over(c, now)) put(c, now, c.seq || 0);
+    } else {
+      c = quietCard(cards, k);
+      // The same one again only when it had its time twice.
+      if (c && !(last && last.card.node === c.node && now - last.start < 2 * CALM)) put(c, now, -k);
+      k += 1;
+    }
   }
   return out;
 }
@@ -168,9 +236,9 @@ function cardViews(feed, time, options) {
   var gone = soft(since / LEAVE_SECONDS);
   var moved = soft((since - LEAVE_SECONDS) / MOVE_SECONDS);
   var come = soft((since - LEAVE_SECONDS - MOVE_SECONDS) / FADE_SECONDS);
-  var from = spots[turn(last.card.seq, spots.length)] * options.height;
-  var to = spots[turn(newest.card.seq, spots.length)] * options.height;
-  var side = m.step * (turn(last.card.seq, 3) + (turn(newest.card.seq, 3) - turn(last.card.seq, 3)) * moved);
+  var from = spots[last.spot] * options.height;
+  var to = spots[newest.spot] * options.height;
+  var side = m.step * (turn(last.seq, 3) + (turn(newest.seq, 3) - turn(last.seq, 3)) * moved);
   var x = m.left + m.drift * sweep(time / 97) + side;
   var lift = m.rise * sweep(time / 131 + 0.25);
   // Whose newer card is in front of the one looked at, now and before the newest came.
@@ -207,8 +275,8 @@ function cardViews(feed, time, options) {
     alpha *= 1 - (1 - PAST_LIGHT) * old;
     if (alpha <= 0.004) continue;
     out.push({
-      seq: item.card.seq, node: node, words: words, lines: lines, x: x, y: y + lift, w: m.w, h: h,
-      spot: spots[turn(item.card.seq, spots.length)] * options.height, place: old, alpha: alpha
+      seq: item.seq, node: node, words: words, lines: lines, x: x, y: y + lift, w: m.w, h: h,
+      spot: spots[item.spot] * options.height, place: old, alpha: alpha
     });
   }
   return out;
@@ -219,7 +287,7 @@ function cardText(card, node, readable) {
   var all = level(readable) === "all";
   var asks = card.kind === "asks";
   var title = clean(node.name, 80) || clean(String(node.id), 80);
-  var kind = asks ? "Asks a question" : "Has news";
+  var kind = asks ? "Asks a question" : card.kind === "works" ? "Working" : "Has news";
   if (!all) return { title: title, text: kind, meta: asks ? "Needs you" : "" };
   var tool = clean(card.tool, 40);
   var machine = clean(card.machine, 40);
