@@ -1444,10 +1444,8 @@ async def _refresh_stop_artifacts_for_update(
     """The update routes' entry: a bug in the refresh must be REPORTED in the
     update result and must not stop the restart that follows a merge.
 
-    When this process cannot write the root-owned destinations (a service user
-    on a real controller), the refresh is handed to the root maintenance runner
-    instead of reporting Permission denied: the runner applies the signed
-    stop-artifacts-refresh step, which carries its own copies of the files.
+    Root-owned destinations this service user cannot write are handed to the root
+    maintenance runner (signed step stop-artifacts-refresh, with its own copies).
     """
     try:
         result = await _refresh_graceful_stop_artifacts(project_dir, skip)

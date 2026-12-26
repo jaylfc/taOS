@@ -18,6 +18,12 @@ root-installed services. A small root-owned runner does those things instead.
   script with a `# TAOS-MAINT-STEP-VERSION: N` line. The runner stages a
   root-only copy, runs check, and only applies when check fails; a failed apply
   rolls back.
+- A step runs once per version. A step with the line
+  `# TAOS-MAINT-STEP-RECHECK: always` is checked again on every run and applied
+  again when its check fails. Use it for files that must stay in step with the
+  machine, never for a one-time migration. A runner installed before this line
+  existed ignores it and applies the step once per version, until
+  `scripts/install-maint.sh` is run again.
 
 ## Steps
 
@@ -53,6 +59,9 @@ to derive the drop-in. It writes atomically (temp file + rename, root-owned
 0755/0644), runs `systemctl daemon-reload` only when it wrote or removed a
 file, and logs what it changed. Each apply starts from an empty backup
 directory, so a rollback never puts back a backup an older run left behind.
+
+It is rechecked on every run: an `ExecStop=` line the owner adds to the unit
+later must reach the drop-in, or the drop-in keeps clearing it.
 
 The controller update hands this step to the runner whenever the installed stop
 files differ and the controller cannot write them itself; see

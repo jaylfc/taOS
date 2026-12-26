@@ -1,6 +1,7 @@
 #!/bin/bash
 # Maintenance step stop-artifacts-refresh.
 # TAOS-MAINT-STEP-VERSION: 1
+# TAOS-MAINT-STEP-RECHECK: always
 #
 # Run ONLY by /usr/local/sbin/taos-maint, as root, from a root-only staged copy
 # whose sha256 is listed in the release-signed manifest. Never run from the git

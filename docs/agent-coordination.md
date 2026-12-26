@@ -897,7 +897,8 @@ to the root maintenance runner: a blocked refresh queues the manifest step
 scope only) and the update response reports it as "queued for the maintenance
 runner" instead of a permission problem. With no runner installed the response
 says so plainly. The step carries its own base64 copy of the stop script and
-never executes anything from the install tree; startup reports the same
+never executes anything from the install tree, and the runner checks it again
+on every run (`TAOS-MAINT-STEP-RECHECK: always`); startup reports the same
 handoff in its skip log line and notification, and falls back to the old
 `scripts/install-server.sh` advice when the runner is missing.
 
