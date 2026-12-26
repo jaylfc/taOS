@@ -116,7 +116,7 @@ class Show:
 
     def _allowed(self):
         e = self.engine
-        return e.settings["saver_start"] > 0 and not e.paused and not e.display_off and saver.program() is not None
+        return e.settings["saver_start"] > 0 and (not e.paused or e.locked) and not e.display_off and saver.program() is not None
 
     def _want(self):
         if self.picture.view or not self._allowed() or (self.locked and self.gave_up):

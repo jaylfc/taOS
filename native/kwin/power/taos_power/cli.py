@@ -137,7 +137,8 @@ def cmd_status(args):
     # List each held request with video/other status
     for held in running.get("inhibitors", []):
         tag = "video" if held.get("video") else "other"
-        print("  inhibit: %s (%s: %s)" % (held["application"], tag, held["reason"][:40]))
+        reason = held.get("reason") or ""
+        print("  inhibit: %s (%s: %s)" % (held["application"], tag, reason[:40]))
     return 0
 
 

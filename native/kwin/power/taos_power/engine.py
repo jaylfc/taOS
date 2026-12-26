@@ -26,7 +26,7 @@ class Engine:
 
     @property
     def paused(self):
-        return any(is_video(app, reason) for _, app, reason in self.inhibits._by_cookie.values())
+        return self.settings["keep_on_media"] and any(is_video(app, reason) for _, app, reason in self.inhibits._by_cookie.values())
 
     def reload(self):
         self.settings, self.settings_error = self.load()

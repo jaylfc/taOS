@@ -17,16 +17,7 @@ def is_video(application, reason):
     Application matches (last part of the name, without ``.desktop``):
       - mpv, vlc, org.videolan.VLC, haruna, celluloid, totem, kodi
     """
-    if not reason:
-        return False
-
-    reason_lower = reason.lower()
-
-    if "video wake lock" in reason_lower:
-        return True
-
-    if "playing video" in reason_lower or "video-playing" in reason_lower:
-        return True
+    reason_lower = reason.lower() if reason else ""
 
     video_players = {
         "mpv",
@@ -43,6 +34,15 @@ def is_video(application, reason):
         app_last = application.lower()
     app_last = app_last.replace(".desktop", "")
     if app_last in video_players:
+        return True
+
+    if not reason:
+        return False
+
+    if "video wake lock" in reason_lower:
+        return True
+
+    if "playing video" in reason_lower or "video-playing" in reason_lower:
         return True
 
     return False
