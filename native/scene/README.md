@@ -60,8 +60,8 @@ The picture of the taOS desktop screensaver (`lib/`, the engine) and the program
   others come and go: a newcomer takes a free place, or the one with the most room, and the next start spaces all
   evenly again. The same names start in the same places, clear of the clock's and the cards' corners, and they all
   roam together along a slow path, so none rests (`tst_picture`
-  one hour, five seeds: at most 35 of 36 allowed frames, with names and a busy card feed; more than some 16 may need
-  a wider path).
+  holds one hour at 3840x1200 to 36 of 360 frames for any pixel, with names and a busy card feed; more than some 16
+  agents and services may need a wider path).
 
 Pictures and films without a window, from the same renderer:
 
