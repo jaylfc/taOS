@@ -8,7 +8,7 @@ All routes require a signed-in session owner/admin, or an approved external agen
 
 - `GET /api/projects/{project_id}/notes` - list notes, newest change first. Returns `{"items":[{id, project_id, title, body, author_id, author_kind, created_at, updated_at}, ...]}`.
 - `POST /api/projects/{project_id}/notes` - create a note. Body: `{"title": "...", "body": "..."}`. Returns the created note row.
-- `PATCH /api/projects/{project_id}/notes/{note_id}` - update title/body. Body: `{"title"?: "...", "body"?: "..."}`. Returns the updated row.
+- `PATCH /api/projects/{project_id}/notes/{note_id}` - update title/body. Body: `{"title"?: "...", "body"?: "..."}`. Returns the updated row. The route takes no version/`updated_at`; a client that needs conflict detection must read the note first (via `GET /api/projects/{project_id}/notes`) and compare `updated_at` before writing.
 - `DELETE /api/projects/{project_id}/notes/{note_id}` - delete a note. Returns `{"ok": true}`. Deletion is final (this store has no trash).
 
 ## Native app
@@ -21,6 +21,6 @@ The Notes tab lists notes by last change with title, first line, author name, an
 
 The author is shown by name (from the agent registry, and the signed-in person's own name); a member the registry does not name, and any other author nobody knows, reads "Unknown".
 
-The new note or edit form stays open until the controller says the note was saved. When saving fails, the form keeps every letter and shows the reason inside the form. On the phone, a delete goes back to the list only after the note was deleted. The tab asks for the notes again each time it comes on screen and when another project is chosen.
+The new note or edit form stays open until the controller says the note was saved. When saving fails, the form keeps every letter and shows the reason inside the form with Try again. Before saving an edit the app reads the note again and compares `updated_at`; if it changed elsewhere it shows both versions and lets the person keep their text or take the other version. Leaving with unsaved text asks to Save, Discard, or Stay (including project switch); a tab switch keeps the draft in memory and sign-out does not write it to disk. On the phone, a delete goes back to the list only after the note was deleted. The tab asks for the notes again each time it comes on screen and when another project is chosen.
 
-The native app signs in with a person session (no agent-token flag). Agent access is through the routes above with a `project_notes`-scoped token bound to the project. Session/token refusal behavior follows the route: no session and no valid token yields a 404.
+The native app signs in with a person session (no agent-token flag). Agent access is through the routes above with a `project_notes`-scoped token bound to the project (PATCH `/api/projects/{project_id}/notes/{note_id}` for edits). Session/token refusal behavior follows the route: no session and no valid token yields a 404.

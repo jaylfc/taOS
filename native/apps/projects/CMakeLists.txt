@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
-find_package(Qt6 6.8 REQUIRED COMPONENTS Qml Quick QuickControls2 Gui Test)
+find_package(Qt6 6.8 QUIET COMPONENTS Qml Quick QuickControls2 Gui Test)
 
 # The pure logic: no Qt Quick, linked into the engine, the app and the tests.
 add_library(taos_projects_logic OBJECT src/boardlogic.cpp src/boardlogic.h ../messages/chatlogic.cpp ../messages/chatlogic.h)

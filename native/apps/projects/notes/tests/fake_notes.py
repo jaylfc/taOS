@@ -44,6 +44,15 @@ def control(b):
             _note(n.get("project_id", "prj-taos"), n.get("title", ""), n.get("body", ""),
                   author=n.get("author_id", "usr_1"), kind=n.get("author_kind", "user"),
                   updated=n.get("updated_at"))
+        rep = c.get("replace")
+        if rep:
+            with lk:
+                nid = rep.get("id")
+                row = N["notes"].get(nid)
+                if row:
+                    if "title" in rep: row["title"] = rep["title"]
+                    if "body" in rep: row["body"] = rep["body"]
+                    if "updated_at" in rep: row["updated_at"] = rep["updated_at"]
 
 
 def stats():
@@ -62,13 +71,14 @@ def _note(pid, title, body, author="usr_1", kind="user", updated=None):
         return dict(row)
 
 
-def _maybe_fail(h, path):
+def _maybe_fail(h, verb, path):
     with lk:
         fail = N.get("fail_next")
         if fail and fail.get("path", "") in path:
-            N["fail_next"] = None
-            h.send_json({"error": fail.get("error", "injected failure")}, fail.get("status", 500))
-            return True
+            if not fail.get("method") or fail.get("method") == verb:
+                N["fail_next"] = None
+                h.send_json({"error": fail.get("error", "injected failure")}, fail.get("status", 500))
+                return True
     return False
 
 
@@ -85,7 +95,7 @@ def handle(h, verb, path, q, body):
         hold_delete = N["hold_delete_ms"]
         hold_update = N["hold_update_ms"]
 
-    if _maybe_fail(h, path):
+    if _maybe_fail(h, verb, path):
         return True
 
     if not rest and verb == "GET":

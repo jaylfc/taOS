@@ -184,17 +184,6 @@ class TstProjectsNotes : public QObject
         }
         return out;
     }
-    void seedNotes(const QJsonArray &notes)
-    {
-        control({{u"notes"_s, QJsonObject{{u"seed"_s, true}}}});
-        // create notes via fake directly by posting through control-like seeding: use HTTP POST to fake endpoint
-        // easier: post through real API the fake serves
-        for (const QJsonValue &v : notes) {
-            const QJsonObject n = v.toObject();
-            const QJsonObject body{{u"title"_s, n.value(u"title"_s).toString()}, {u"body"_s, n.value(u"body"_s).toString()}};
-            httpRaw(m_port, "POST", QByteArray("/api/projects/prj-taos/notes"), QJsonDocument(body).toJson(QJsonDocument::Compact));
-        }
-    }
 
 private Q_SLOTS:
     void initTestCase()
@@ -419,8 +408,7 @@ private Q_SLOTS:
     }
     void failNext(const QString &method, int status, const QString &error)
     {
-        Q_UNUSED(method);
-        control({{u"notes"_s, QJsonObject{{u"fail_next"_s, QJsonObject{{u"status"_s, status}, {u"error"_s, error}, {u"path"_s, u"/notes"_s}}}}}});
+        control({{u"notes"_s, QJsonObject{{u"fail_next"_s, QJsonObject{{u"status"_s, status}, {u"error"_s, error}, {u"path"_s, u"/notes"_s}, {u"method"_s, method}}}}}});
     }
 
     // 2: a save the controller refuses keeps the form open with every letter, and says so in the form in plain words.
@@ -583,7 +571,8 @@ private Q_SLOTS:
         QVERIFY(countMethod(u"GET"_s, u"/api/projects/prj-site/notes"_s) >= 1);
     }
 
-    // 5: an answer for the project the person left is dropped, and a draft of the old project is not kept.
+    // 5: an answer for the project the person left is dropped. A draft from the old project is not
+    // silently saved to the new one; it is either kept/asked about or discarded.
     void an_answer_for_the_old_project_is_dropped()
     {
         addNotes({QJsonObject{{u"title"_s, u"taOS note"_s}, {u"body"_s, u"a"_s}},
@@ -598,11 +587,12 @@ private Q_SLOTS:
         selectProject(w, u"prj-site"_s);
         pick(w, u"notes"_s);
         QVERIFY(waitFor([&] { return eng->property("projectId").toString() == u"prj-site"_s; }, 8000));
-        QVERIFY2(!shown(w, u"noteTitleField"_s), "the old project's form is still open");
         QTest::qWait(2500);
         control({{u"notes"_s, QJsonObject{{u"hold_list_ms"_s, 0}}}});
         QVERIFY2(waitFor([&] { return noteIds(w) == QStringList{u"note-0002"_s}; }, 8000), qPrintable(noteIds(w).join(u","_s)));
         QVERIFY(!withText(w, u"taOS note"_s));
+        // The old draft must not be saved into the new project.
+        QCOMPARE(countMethod(u"POST"_s, u"/api/projects/prj-site/notes"_s), 0);
     }
 
     // Coming back to the tab asks again, and an unsaved draft is still there.

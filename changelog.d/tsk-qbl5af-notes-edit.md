@@ -1,0 +1,5 @@
+### Added
+
+- Projects Notes: editing a note is now safe against lost text. The note editor is plain text with Ctrl+S save and an unsaved-changes mark; leaving with unsaved text (opening another note, Back, or switching project) asks to Save, Discard, or Stay, and a tab switch keeps the draft in memory while sign-out does not write it to disk.
+- Projects Notes: a failed save keeps the draft in place and shows a Try again error in plain words; before saving an edit the app re-reads the note and, if `updated_at` changed elsewhere, shows both versions and lets the person keep their text or take the version from the controller.
+- Projects Notes: the note list preview shows plain text (Markdown markers stripped). Desktop shows the list and editor side by side; on phone the editor opens as its own page with Back and 44 px touch targets. Agent path: PATCH /api/projects/{id}/notes/{note} (project_notes scope, project-bound); the route takes no version so the client compares updated_at before writing. Session/no valid token yields 404.
