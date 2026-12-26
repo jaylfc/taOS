@@ -15,8 +15,11 @@ machine; this service only signs the request with the node's pairing key.
 Protocol (unchanged from the controller's desktop socket, plus ``base_url``):
   {"op": "session", "kind": "desktop"} -> {"session", "user_agent", "expires_in", "username", "base_url"}
   {"op": "release", "kind": "desktop"} -> {"ok": true}  (ends this uid's session of that kind on the hub)
+  {"op": "saver"} -> {"key", "expires_in", "path", "user_id", "base_url"}  (the screensaver's own
+            read-only key; never a session)
   errors -> {"error": "<code>"}: unlinked, unpaired, pending_approval, approval_denied,
-            approver_mismatch, not_opted_in, remote_unavailable, bad_request
+            approver_mismatch, not_opted_in, switched_off, remote_unavailable, bad_request,
+            insecure_link (only saver: the hub is reached over plain http outside the tailnet)
 
 Run: ``python -m tinyagentos.worker.node_signin <controller-url> --name <worker> --state-dir <dir>``
 (systemd/taos-node-signin.service).
@@ -38,18 +41,21 @@ from typing import Callable
 import httpx
 
 from tinyagentos.desktop_sso import DEFAULT_SOCKET, peer_uid
+from tinyagentos.device_link_policy import link_is_private
 from tinyagentos.worker.pairing import default_state_dir, load_signing_key, sign_request_headers
 
 logger = logging.getLogger(__name__)
 
 ISSUE_PATH = "/api/cluster/sso/node-issue"
 RELEASE_PATH = "/api/cluster/sso/node-release"
+SAVER_PATH = "/api/cluster/sso/node-saver"
 UID_MIN, UID_MAX = 1000, 60000
 _NO_LOGIN = ("nologin", "false")
 _KIND = re.compile(r"^[a-z0-9-]{1,16}$")
 _MAX_REQUEST = 4096
 #: Hub refusals passed through to the client as they are.
 _PASS_THROUGH = {"pending_approval", "approval_denied", "approver_mismatch", "not_opted_in", "unlinked"}
+_SAVER_ADDRESS = "/api/saver/v1/activity"
 
 
 def login_account(uid: int) -> str | None:
@@ -134,7 +140,9 @@ class NodeSigninService:
     async def _reply_for(self, uid: int, req: dict) -> dict:
         op = req.get("op")
         kind = str(req.get("kind") or "desktop")
-        if op not in ("session", "release") or not _KIND.match(kind):
+        if op == "saver":
+            kind = "saver"
+        if op not in ("session", "release", "saver") or not _KIND.match(kind):
             return {"error": "bad_request"}
         account = self._account(uid) if UID_MIN <= uid < UID_MAX else None
         if account is None:
@@ -146,10 +154,18 @@ class NodeSigninService:
                 if status == 200:
                     return {"ok": True}
                 return {"error": "unpaired" if status == 401 else "remote_unavailable"}
-            status, out = await self._post(ISSUE_PATH, {**payload, "local_user": account})
+            if op == "saver":
+                # A key that is asked for all day must not cross a network in the clear.
+                if not link_is_private(self.controller_url):
+                    return {"error": "insecure_link"}
+                status, out = await self._post(SAVER_PATH, payload)
+            else:
+                status, out = await self._post(ISSUE_PATH, {**payload, "local_user": account})
         except httpx.HTTPError:
             logger.warning("node sign-in: hub unreachable")
             return {"error": "remote_unavailable"}
+        if op == "saver":
+            return self._saver_reply(status, out)
         if status == 200 and out.get("session"):
             return {
                 "session": out["session"],
@@ -159,6 +175,25 @@ class NodeSigninService:
                 # The session belongs to the hub, not to anything on this machine.
                 "base_url": self.controller_url,
             }
+        return self._refusal(status, out)
+
+    def _saver_reply(self, status: int, out: dict) -> dict:
+        key, person = out.get("key"), out.get("user_id")
+        # The one address a key is for is fixed: a hub cannot send the program elsewhere.
+        if status == 200 and isinstance(key, str) and key and isinstance(person, str) and person \
+                and out.get("path") == _SAVER_ADDRESS:
+            return {"key": key, "expires_in": out.get("expires_in", 0), "path": _SAVER_ADDRESS,
+                    "user_id": person, "base_url": self.controller_url}
+        code = out.get("error")
+        # A hub without the route does not exempt the path, so it says this and
+        # not 404. The pairing is fine: a refused pairing names another error.
+        if status == 401 and code == "Authentication required":
+            return {"error": "remote_unavailable"}
+        if code == "switched_off":
+            return {"error": code}
+        return self._refusal(status, out)
+
+    def _refusal(self, status: int, out: dict) -> dict:
         if status == 401:
             return {"error": "unpaired"}
         code = out.get("error")
