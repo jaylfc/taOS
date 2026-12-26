@@ -1,112 +1,116 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 #include "saverfeed.h"
+#include <QJsonArray>
 #include <QJsonDocument>
-#include <QJsonObject>
-#include <QVector>
 #include <algorithm>
+#include <cmath>
 
 namespace saver {
 namespace {
-// The pulses kept for the ring: the last hour's, capped (commit 2 item 7).
+// The ring shows the pulses of the last hour.
 constexpr double RingSeconds = 3600.0;
 constexpr int RingCap = 2000;
-// The offset only changes when it is off by more than this (commit 2 item 8).
+// A card the hub no longer sends stays this long, so that it can end on the screen instead of vanishing.
+constexpr double CardSeconds = 180.0;
+constexpr int CardCap = 200;
+// A smaller change of the clocks is the network's.
 constexpr double OffsetJitterSeconds = 1.0;
+
+void shift(QJsonObject &object, const QString &key, double by) {
+    const QJsonValue value = object.value(key);
+    if (value.isDouble()) object[key] = value.toDouble() + by;
+}
 } // namespace
 
 bool SaverFeed::apply(const QByteArray &answer, double pcTime, const QString &level) {
     const QJsonDocument doc = QJsonDocument::fromJson(answer);
-    if (!doc.isObject()) return false;
-    const QJsonObject object = doc.object();
-    // The level is set together with the feed of the same answer, and never comes without its own feed.
-    if (level.isEmpty()) return false;
+    if (!doc.isObject() || level.isEmpty()) return false;
+    m_answer = doc.object();
 
-    // The clock offset: the PC's time at the middle of the request minus the answer's `time`.
-    if (object.contains("time") && object.value("time").isDouble()) {
-        const double raw = pcTime - object.value("time").toDouble();
-        if (!m_haveOffset || std::abs(raw - m_offset) > OffsetJitterSeconds) {
-            m_offset = raw;
-            m_haveOffset = true;
-        }
+    const QJsonValue time = m_answer.value("time");
+    if (time.isDouble()) {
+        const double offset = pcTime - time.toDouble();
+        if (!m_haveOffset || std::abs(offset - m_offset) > OffsetJitterSeconds) m_offset = offset;
+        m_haveOffset = true;
     }
+    const double now = time.isDouble() ? time.toDouble() : pcTime - m_offset;
 
-    // A new boot empties the ring.
-    const QString boot = object.value("boot").toString();
-    if (!boot.isEmpty() && boot != m_boot) {
-        m_boot = boot;
-        m_pulses = QJsonArray();
+    // Another level may show less, and a hub that started anew counts from the beginning: nothing is kept.
+    const QString boot = m_answer.value("boot").toString();
+    const bool first = m_level != level || m_boot != boot;
+    if (first) {
+        m_pulses.clear();
+        m_cards.clear();
     }
-
-    // The answer has only the pulses after `after`; merge them into the ring, dropping doubles by seq.
-    QJsonArray pulses = object.value("pulses").toArray();
-    for (const QJsonValue &value : pulses) {
-        if (!value.isObject()) continue;
-        const QJsonObject pulse = value.toObject();
-        const double seq = pulse.value("seq").toDouble(-1.0);
-        bool seen = false;
-        for (const QJsonValue &kept : m_pulses) {
-            if (kept.toObject().value("seq").toDouble(-2.0) == seq && seq >= 0.0) {
-                seen = true;
-                break;
-            }
-        }
-        if (seen) continue;
-        QJsonObject moved = pulse;
-        if (pulse.contains("at") && pulse.value("at").isDouble())
-            moved["at"] = pulse.value("at").toDouble() + m_offset;
-        m_pulses.append(moved);
-    }
-
-    // Drop pulses older than the ring hour (on the PC's clock, after the offset).
-    if (m_pulses.size() > RingCap) {
-        // Keep the newest RingCap by seq.
-        QVector<QJsonObject> sorted;
-        sorted.reserve(m_pulses.size());
-        for (const QJsonValue &kept : m_pulses) sorted.append(kept.toObject());
-        std::stable_sort(sorted.begin(), sorted.end(), [](const QJsonObject &a, const QJsonObject &b) {
-            return a.value("seq").toDouble() < b.value("seq").toDouble();
-        });
-        QJsonArray kept;
-        for (int i = sorted.size() - RingCap; i < sorted.size(); ++i) kept.append(sorted.at(i));
-        m_pulses = kept;
-    }
-
-    // Nodes and cards are replaced by each answer; move every `last` by the offset.
-    QJsonArray nodes = object.value("nodes").toArray();
-    for (int i = 0; i < nodes.size(); ++i) {
-        if (!nodes.at(i).isObject()) continue;
-        QJsonObject node = nodes.at(i).toObject();
-        if (node.contains("last") && node.value("last").isDouble())
-            node["last"] = node.value("last").toDouble() + m_offset;
-        nodes[i] = node;
-    }
-
-    QJsonArray cards = object.value("cards").toArray();
-    for (int i = 0; i < cards.size(); ++i) {
-        if (!cards.at(i).isObject()) continue;
-        QJsonObject card = cards.at(i).toObject();
-        if (card.contains("at") && card.value("at").isDouble())
-            card["at"] = card.value("at").toDouble() + m_offset;
-        cards[i] = card;
-    }
-
-    QJsonObject merged;
-    merged["boot"] = m_boot;
-    merged["seq"] = object.value("seq");
-    merged["time"] = object.value("time");
-    merged["nodes"] = nodes;
-    merged["pulses"] = m_pulses;
-    merged["cards"] = cards;
-    if (object.contains("shown")) merged["shown"] = object.value("shown");
-
-    m_feed = QJsonDocument(merged).toJson(QJsonDocument::Compact);
     m_level = level;
+    m_boot = boot;
+    mergePulses(now);
+    mergeCards(now, first);
     return true;
 }
 
-QByteArray SaverFeed::feed() const { return m_feed; }
-QString SaverFeed::level() const { return m_level; }
-double SaverFeed::clockOffset() const { return m_offset; }
-QString SaverFeed::boot() const { return m_boot; }
+void SaverFeed::mergePulses(double now) {
+    const QJsonArray pulses = m_answer.value("pulses").toArray();
+    for (const QJsonValue &value : pulses) {
+        const QJsonObject pulse = value.toObject();
+        if (pulse.value("seq").isDouble()) m_pulses.insert(pulse.value("seq").toInteger(), pulse);
+    }
+    m_pulses.removeIf([now](QMap<qint64, QJsonObject>::iterator kept) {
+        return kept.value().value("at").toDouble() < now - RingSeconds;
+    });
+    while (m_pulses.size() > RingCap) m_pulses.erase(m_pulses.begin());
+}
+
+void SaverFeed::mergeCards(double now, bool first) {
+    QHash<QString, Card> cards;
+    const QJsonArray sent = m_answer.value("cards").toArray();
+    for (const QJsonValue &value : sent) {
+        Card card{value.toObject(), value.toObject().value("at").toDouble()};
+        // seq is in milliseconds, more than 32 bits.
+        const QString id = card.card.value("node").toString() + '\n' + card.card.value("kind").toString() + '\n'
+            + QString::number(card.card.value("seq").toInteger());
+        const auto known = m_cards.constFind(id);
+        // What happened can reach the hub late. It is new when it is seen, not in the past; that time stays.
+        if (known != m_cards.constEnd()) card.at = known->at;
+        else if (!first) card.at = std::max(card.at, now);
+        cards.insert(id, card);
+    }
+    QStringList nodes;
+    for (const QJsonValue &node : m_answer.value("nodes").toArray()) nodes.append(node.toObject().value("id").toString());
+    for (auto old = m_cards.cbegin(); old != m_cards.cend(); ++old) {
+        if (cards.contains(old.key()) || !nodes.contains(old->card.value("node").toString())) continue;
+        Card card = *old;
+        if (card.until == 0.0) card.until = now;
+        if (now - card.until < CardSeconds) cards.insert(old.key(), card);
+    }
+    while (cards.size() > CardCap)
+        cards.erase(std::min_element(cards.begin(), cards.end(), [](const Card &a, const Card &b) { return a.at < b.at; }));
+    m_cards = cards;
+}
+
+QByteArray SaverFeed::feed() const {
+    QJsonObject feed = m_answer;
+    shift(feed, "time", m_offset);
+    QJsonArray nodes, pulses, cards;
+    for (const QJsonValue &value : m_answer.value("nodes").toArray()) {
+        QJsonObject node = value.toObject();
+        shift(node, "last", m_offset);
+        nodes.append(node);
+    }
+    for (QJsonObject pulse : m_pulses) {
+        shift(pulse, "at", m_offset);
+        pulses.append(pulse);
+    }
+    for (const Card &kept : m_cards) {
+        QJsonObject card = kept.card;
+        card["at"] = kept.at + m_offset;
+        if (kept.until > 0.0) card["until"] = kept.until + m_offset;
+        cards.append(card);
+    }
+    feed["nodes"] = nodes;
+    feed["pulses"] = pulses;
+    feed["cards"] = cards;
+    return QJsonDocument(feed).toJson(QJsonDocument::Compact);
+}
 
 } // namespace saver

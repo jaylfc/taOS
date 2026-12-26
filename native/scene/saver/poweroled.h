@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-// The `oled` key of ~/.config/taos/power.json (commit 3, tsk-mkyz5b): whether the screen is an OLED one, so the
+// The `oled` key of ~/.config/taos/power.json: whether the screen is an OLED one, so the
 // clock, date, counts and ring are drawn only for a moment after movement. The saver reads it at start and watches
 // it; a missing or unreadable file reads as on. The key is a bool, set with `taos-power set oled on|off`.
 #pragma once

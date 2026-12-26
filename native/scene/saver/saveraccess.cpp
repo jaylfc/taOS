@@ -1,234 +1,240 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 #include "saveraccess.h"
 #include <QDateTime>
-#include <QDir>
 #include <QFile>
-#include <QFileSystemWatcher>
+#include <QFileInfo>
 #include <QJsonDocument>
+#include <QJsonObject>
 #include <QLocalSocket>
 #include <QNetworkReply>
 #include <QRandomGenerator>
-#include <QUrl>
 #include <QUrlQuery>
+#include <algorithm>
 #include <unistd.h>
 
 namespace saver {
 namespace {
-// The activity address the key's `path` must be exactly (commit 2 item 4).
-constexpr const char *ActivityPath = "/api/saver/v1/activity";
-// Answers over 1 MiB are refused (commit 2 item 4).
+const QString ActivityPath = QStringLiteral("/api/saver/v1/activity");
 constexpr qint64 MaxAnswerBytes = 1024 * 1024;
-// The feed is read every 2 s while it plays (commit 2 item 4); the hub allows 2 requests a second per key.
-constexpr int FetchMs = 2000;
-// The key ask's backoff: 30 s, then 60 s, at most every 5 min (commit 2 item 2).
-constexpr int RetryFirstMs = 30000;
-constexpr int RetryMaxMs = 300000;
-// A 429/503 waits 5 s and keeps nothing older than 60 s (commit 2 item 4).
-constexpr int BusyWaitMs = 5000;
-constexpr qint64 BusyKeepMs = 60000;
+constexpr qint64 MaxLineBytes = 8192;
+constexpr qint64 MaxSessionBytes = 64 * 1024;
+
+QByteArray lockValue() {
+    QByteArray bytes(16, '\0');
+    for (char &byte : bytes) byte = char(QRandomGenerator::system()->bounded(256));
+    return bytes.toHex();
+}
+
+// An address the key may be sent to: http or https with a host, and nothing else in it.
+bool isHub(const QString &base) {
+    const QUrl url(base, QUrl::StrictMode);
+    return url.isValid() && (url.scheme() == "http" || url.scheme() == "https") && !url.host().isEmpty()
+        && url.userInfo().isEmpty() && !url.hasQuery() && !url.hasFragment();
+}
+
+bool isKey(const QByteArray &key) {
+    return !key.isEmpty() && std::all_of(key.begin(), key.end(), [](char c) { return c > ' ' && c < 0x7f; });
+}
+
+// Nobody else can read, change or swap it.
+bool isOwn(const QFileInfo &info) {
+    constexpr auto others = QFileDevice::ReadGroup | QFileDevice::WriteGroup | QFileDevice::ExeGroup
+        | QFileDevice::ReadOther | QFileDevice::WriteOther | QFileDevice::ExeOther;
+    return !info.isSymLink() && info.ownerId() == ::getuid() && !(info.permissions() & others);
+}
 } // namespace
 
-SaverAccess::SaverAccess(const QString &socketPath, const QString &sessionPath, bool lockedAtStart, QObject *parent)
-    : QObject(parent), m_socketPath(socketPath), m_sessionPath(sessionPath), m_lockedAtStart(lockedAtStart) {
-    // A new random `lock` value for every start with --locked (commit 2 item 5): 32 hex characters.
-    if (m_lockedAtStart) {
-        QString hex;
-        for (int i = 0; i < 32; ++i)
-            hex += QString::number(QRandomGenerator::system()->bounded(16), 16);
-        m_lock = hex;
-    }
-    m_fetchTimer.setInterval(FetchMs);
-    connect(&m_fetchTimer, &QTimer::timeout, this, &SaverAccess::fetchActivity);
-}
-
-void SaverAccess::setLockSource(LockSource source) { m_lockSource = std::move(source); }
-
-bool SaverAccess::locked() const {
-    if (m_lockedAtStart) return true;
-    return m_lockSource && m_lockSource();
-}
-
-QByteArray SaverAccess::feed() const { return m_haveFeed ? m_feed.feed() : QByteArray(); }
-QString SaverAccess::level() const { return m_level; }
-
-QString SaverAccess::sessionBaseUrl() const {
-    QFile f(m_sessionPath);
-    if (!f.open(QIODevice::ReadOnly)) return QString();
-    const QJsonDocument doc = QJsonDocument::fromJson(f.readAll());
-    if (!doc.isObject()) return QString();
-    return doc.object().value("base_url").toString();
+SaverAccess::SaverAccess(const QString &socketPath, const QString &sessionPath, bool locked, QObject *parent)
+    : QObject(parent), m_socketPath(socketPath), m_sessionPath(sessionPath), m_locked(locked) {
+    if (m_locked) m_lock = lockValue();
+    for (QTimer *timer : {&m_askTimer, &m_fetchTimer, &m_oldTimer}) timer->setSingleShot(true);
+    connect(&m_lookTimer, &QTimer::timeout, this, &SaverAccess::look);
+    connect(&m_askTimer, &QTimer::timeout, this, &SaverAccess::askKey);
+    connect(&m_fetchTimer, &QTimer::timeout, this, &SaverAccess::fetch);
+    connect(&m_oldTimer, &QTimer::timeout, this, &SaverAccess::dropText);
+    connect(&m_watcher, &QFileSystemWatcher::fileChanged, this, &SaverAccess::look);
+    connect(&m_watcher, &QFileSystemWatcher::directoryChanged, this, &SaverAccess::look);
 }
 
 void SaverAccess::start() {
     if (m_running) return;
     m_running = true;
-    // Watch the session file and its directory (commit 2 item 1): gone or a signed-out mark drops everything.
-    auto *watcher = new QFileSystemWatcher(this);
-    const QDir dir(QFileInfo(m_sessionPath).absolutePath());
-    if (dir.exists()) watcher->addPath(dir.absolutePath());
-    watcher->addPath(m_sessionPath);
-    connect(watcher, &QFileSystemWatcher::fileChanged, this, &SaverAccess::sessionChanged);
-    connect(watcher, &QFileSystemWatcher::directoryChanged, this, &SaverAccess::sessionChanged);
-    sessionChanged();
+    m_lookTimer.start(m_waits.look);
+    look();
 }
 
 void SaverAccess::stop() {
     m_running = false;
-    m_fetchTimer.stop();
-    m_keyTimer.stop();
-    m_retryTimer.stop();
-    m_key.clear();
-    m_level.clear();
-    Q_EMIT keyDropped();
+    m_lookTimer.stop();
+    m_base.clear();
+    dropAll();
 }
 
-void SaverAccess::sessionChanged() {
+void SaverAccess::setLocked(bool locked) {
+    if (locked == m_locked) return;
+    dropAll();
+    m_locked = locked;
+    m_lock = locked ? lockValue() : QByteArray();
+    askKey();
+}
+
+// Is the person signed in, and to which hub?
+void SaverAccess::look() {
     if (!m_running) return;
-    // Gone or a signed-out mark: drop the key, the feed and all text at once (commit 2 item 1).
-    const QFileInfo fi(m_sessionPath);
-    const bool signedOut = QFileInfo::exists(fi.absolutePath() + "/signed-out");
-    if (!fi.exists() || signedOut) {
-        m_key.clear();
-        m_level.clear();
-        m_fetchTimer.stop();
-        Q_EMIT keyDropped();
-        return;
-    }
-    // Owner-only checks (the DesktopSessionTokenSource rule): never trust a file someone else owns or can read.
-    constexpr auto others = QFileDevice::ReadGroup | QFileDevice::WriteGroup | QFileDevice::ExeGroup
-        | QFileDevice::ReadOther | QFileDevice::WriteOther | QFileDevice::ExeOther;
-    const QFileInfo di(fi.absolutePath());
-    if (fi.isSymLink() || fi.ownerId() != ::getuid() || (fi.permissions() & others)
-        || !di.isDir() || di.isSymLink() || di.ownerId() != ::getuid() || (di.permissions() & others)) {
-        m_key.clear();
-        m_level.clear();
-        m_fetchTimer.stop();
-        Q_EMIT keyDropped();
-        return;
-    }
-    m_baseUrl = sessionBaseUrl();
-    if (m_key.isEmpty()) askKey();
+    // The folder appears with the first sign-in: until then the one above it is watched.
+    const QString folder = QFileInfo(m_sessionPath).absolutePath();
+    for (const QString &path : {QFileInfo(folder).absolutePath(), folder, m_sessionPath})
+        if (QFileInfo::exists(path) && !m_watcher.files().contains(path) && !m_watcher.directories().contains(path))
+            m_watcher.addPath(path);
+    const QString base = sessionBase();
+    if (base == m_base) return;
+    if (!m_base.isEmpty()) dropAll();   // the key belongs to the hub it came with
+    m_base = base;
+    askKey();
+}
+
+QString SaverAccess::sessionBase() const {
+    const QFileInfo file(m_sessionPath), folder(file.absolutePath());
+    if (!file.isFile() || !isOwn(file) || !folder.isDir() || !isOwn(folder)
+        || QFileInfo::exists(folder.filePath() + "/signed-out")) return {};
+    QFile session(m_sessionPath);
+    if (!session.open(QIODevice::ReadOnly)) return {};
+    const QString base = QJsonDocument::fromJson(session.read(MaxSessionBytes)).object().value("base_url").toString();
+    return isHub(base) ? base : QString();
 }
 
 void SaverAccess::askKey() {
-    if (!m_running) return;
-    auto *socket = new QLocalSocket(this);
-    connect(socket, &QLocalSocket::connected, this, [this, socket] {
-        socket->write(QJsonDocument(QJsonObject{{"op", "saver"}}).toJson(QJsonDocument::Compact) + "\n");
-    });
-    connect(socket, &QLocalSocket::readyRead, this, [this, socket] {
-        const QByteArray line = socket->readLine();
-        if (line.isEmpty()) return;
-        keyAnswered(line);
-        socket->deleteLater();
-    });
-    connect(socket, &QLocalSocket::errorOccurred, this, [this, socket] {
-        // The socket is not there or refused: nothing on the screen says so; ask again after the backoff.
-        socket->deleteLater();
-        scheduleRetry();
-    });
-    socket->connectToServer(m_socketPath);
+    if (!m_running || m_base.isEmpty() || m_socket) return;
+    m_askTimer.stop();
+    m_socket = new QLocalSocket(this);
+    m_socket->setReadBufferSize(MaxLineBytes);
+    auto *guard = new QTimer(m_socket);
+    guard->setSingleShot(true);
+    // Whatever ends it first ends it: the node closes after its line, so an error can follow a good answer.
+    const auto read = [this] {
+        if (m_socket->canReadLine()) askEnded(m_socket->readLine());
+        else if (m_socket->bytesAvailable() >= MaxLineBytes) askEnded({});
+    };
+    connect(guard, &QTimer::timeout, this, [this] { askEnded({}); });
+    connect(m_socket, &QLocalSocket::connected, this, [this] { m_socket->write("{\"op\":\"saver\"}\n"); });
+    connect(m_socket, &QLocalSocket::readyRead, this, read);
+    connect(m_socket, &QLocalSocket::errorOccurred, this,
+            [this] { askEnded(m_socket->canReadLine() ? m_socket->readLine() : QByteArray()); });
+    guard->start(m_waits.answer);
+    m_socket->connectToServer(m_socketPath);
 }
 
-void SaverAccess::scheduleRetry() {
-    m_retryTimer.setSingleShot(true);
-    connect(&m_retryTimer, &QTimer::timeout, this, &SaverAccess::askKey, Qt::UniqueConnection);
-    m_retryTimer.start(m_retryWait);
-    m_retryWait = qMin(m_retryWait * 2, RetryMaxMs);
-}
-
-void SaverAccess::keyAnswered(const QByteArray &line) {
-    const QJsonDocument doc = QJsonDocument::fromJson(line);
-    if (!doc.isObject()) {
-        scheduleRetry();
-        return;
-    }
-    const QJsonObject answer = doc.object();
-    if (answer.contains("error")) {
-        // A scene without agents, or a refusal: ask again after the backoff. Nothing on the screen says so.
-        scheduleRetry();
-        return;
-    }
-    const QString key = answer.value("key").toString();
-    const QString path = answer.value("path").toString();
-    const QString base = answer.value("base_url").toString();
-    // The key's base_url must equal the session file's, else no key (commit 2 item 3). The path must be
-    // exactly the activity address (commit 2 item 4).
-    if (key.isEmpty() || path != QLatin1String(ActivityPath) || base != m_baseUrl) {
-        scheduleRetry();
+// The question for a key is over. An empty line: there was no answer.
+void SaverAccess::askEnded(const QByteArray &line) {
+    for (QObject *object : m_socket->findChildren<QTimer *>()) object->disconnect(this);
+    m_socket->disconnect(this);
+    m_socket->deleteLater();
+    m_socket = nullptr;
+    const QJsonObject answer = QJsonDocument::fromJson(line).object();
+    const QByteArray key = answer.value("key").toString().toLatin1();
+    if (!isKey(key) || answer.value("path").toString() != ActivityPath || answer.value("base_url").toString() != m_base) {
+        askLater();     // a key that is still held goes on until the hub refuses it
         return;
     }
     m_key = key;
-    m_keyPath = path;
-    m_retryWait = RetryFirstMs;
-    // Ask for a new key at half of expires_in (commit 2 item 4).
-    const int expiresIn = answer.value("expires_in").toInt(3600);
-    m_keyTimer.setSingleShot(true);
-    connect(&m_keyTimer, &QTimer::timeout, this, &SaverAccess::askKey, Qt::UniqueConnection);
-    m_keyTimer.start(qMax(1, expiresIn / 2) * 1000);
-    // Start reading the feed every 2 s while it plays (commit 2 item 4).
-    m_fetchTimer.start();
-    fetchActivity();
+    // The next one at half its life.
+    m_askTimer.start(std::clamp(answer.value("expires_in").toInt(), 60, 86400) * 500);
+    if (!m_reply) fetch();
 }
 
-void SaverAccess::fetchActivity() {
-    if (m_key.isEmpty() || !m_running) return;
-    QUrl url(m_baseUrl + QLatin1String(ActivityPath));
-    QUrlQuery query;
-    query.addQueryItem("locked", locked() ? "1" : "0");
-    if (!m_lock.isEmpty()) query.addQueryItem("lock", m_lock);
-    if (!m_boot.isEmpty()) query.addQueryItem("boot", m_boot);
-    if (m_after > 0) query.addQueryItem("after", QString::number(m_after));
+void SaverAccess::askLater() {
+    m_retry = m_retry ? std::min(m_retry * 2, m_waits.retryMax) : m_waits.retryFirst;
+    m_askTimer.start(m_retry);
+}
+
+void SaverAccess::fetch() {
+    if (!m_running || m_key.isEmpty() || m_reply) return;
+    m_fetchTimer.stop();
+    QUrlQuery query{{"locked", m_locked ? "1" : "0"}};
+    if (m_locked) query.addQueryItem("lock", QString::fromLatin1(m_lock));
+    if (!m_level.isEmpty()) {
+        query.addQueryItem("boot", QString::fromLatin1(QUrl::toPercentEncoding(m_feed.boot())));
+        query.addQueryItem("after", QString::number(m_after));
+    }
+    QUrl url(m_base + ActivityPath);
     url.setQuery(query);
     QNetworkRequest request(url);
-    request.setRawHeader("Authorization", QByteArray("Bearer ") + m_key.toUtf8());
-    auto *reply = m_net.get(request);
-    // The 5 s timeout (commit 2 item 4) is a timer on the reply, not a member: QNetworkReply has none.
-    auto *timeout = new QTimer(reply);
-    timeout->setSingleShot(true);
-    connect(timeout, &QTimer::timeout, reply, [reply] { reply->abort(); });
-    connect(reply, &QNetworkReply::finished, timeout, &QTimer::stop);
-    timeout->start(5000);
-    connect(reply, &QNetworkReply::finished, this, &SaverAccess::activityAnswered);
+    request.setRawHeader("Authorization", "Bearer " + m_key);
+    request.setAttribute(QNetworkRequest::RedirectPolicyAttribute, QNetworkRequest::ManualRedirectPolicy);
+    request.setAttribute(QNetworkRequest::CookieLoadControlAttribute, QNetworkRequest::Manual);
+    request.setAttribute(QNetworkRequest::CookieSaveControlAttribute, QNetworkRequest::Manual);
+    QNetworkReply *reply = m_reply = m_net.get(request);
+    const qint64 sent = QDateTime::currentMSecsSinceEpoch();
+    auto *guard = new QTimer(reply);
+    guard->setSingleShot(true);
+    connect(guard, &QTimer::timeout, this, [this, reply, sent] { fetched(reply, true, sent); });
+    connect(reply, &QNetworkReply::readyRead, this, [this, reply, sent] {
+        if (reply->bytesAvailable() > MaxAnswerBytes) fetched(reply, true, sent);
+    });
+    connect(reply, &QNetworkReply::finished, this, [this, reply, sent] { fetched(reply, false, sent); });
+    guard->start(m_waits.answer);
 }
 
-void SaverAccess::activityAnswered() {
-    auto *reply = qobject_cast<QNetworkReply *>(sender());
-    if (!reply) return;
+// The request is over. `refused`: it took too long or is too big, whatever it says.
+void SaverAccess::fetched(QNetworkReply *reply, bool refused, qint64 sent) {
+    m_reply = nullptr;
+    reply->disconnect(this);
+    for (QObject *object : reply->findChildren<QTimer *>()) object->disconnect(this);
+    if (refused) reply->abort();
     reply->deleteLater();
     const int status = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
-    const QByteArray body = reply->readAll();
-    if (body.size() > MaxAnswerBytes) {
-        // An answer over 1 MiB is refused (commit 2 item 4).
-        return;
-    }
     if (status == 401 || status == 403) {
-        // The key no longer stands: drop it and ask again after the backoff (commit 2 items 2 and 4).
-        m_key.clear();
-        m_fetchTimer.stop();
-        scheduleRetry();
+        dropAll();
+        askLater();
         return;
     }
-    if (status == 429 || status == 503) {
-        // Wait 5 s and keep nothing older than 60 s (commit 2 item 4).
-        m_fetchTimer.stop();
-        QTimer::singleShot(BusyWaitMs, this, &SaverAccess::fetchActivity);
-        return;
-    }
-    if (status != 200) return;
-    const QJsonDocument doc = QJsonDocument::fromJson(body);
-    if (!doc.isObject()) return;
-    const QJsonObject answer = doc.object();
-    // The level is set together with the feed of the same answer (commit 2 item 6).
+    const bool good = !refused && reply->error() == QNetworkReply::NoError && status == 200 && take(reply->readAll(), sent);
+    // A hub that is busy or away is asked again and again; m_oldTimer takes the last answer off the screen.
+    m_fetchTimer.start(good ? m_waits.fetch : m_waits.busy);
+    if (good) Q_EMIT feedReady(m_feed.feed(), m_level);
+}
+
+bool SaverAccess::take(const QByteArray &body, qint64 sent) {
+    const QJsonObject answer = QJsonDocument::fromJson(body).object();
     const QString level = answer.value("level").toString();
-    if (level.isEmpty()) return;
-    const double pcTime = QDateTime::currentMSecsSinceEpoch() / 1000.0;
-    if (!m_feed.apply(QJsonDocument(answer).toJson(QJsonDocument::Compact), pcTime, level)) return;
-    m_boot = answer.value("boot").toString();
-    m_after = qMax(m_after, static_cast<qint64>(answer.value("seq").toDouble()));
+    if (level != "all" && level != "names" && level != "none") return false;
+    // The hub's time was read somewhere on the way: the middle is the best guess.
+    if (!m_feed.apply(body, (sent + QDateTime::currentMSecsSinceEpoch()) / 2000.0, level)) return false;
+    // Another level kept nothing of the hour before: the next request asks for all of it.
+    m_after = m_level.isEmpty() || m_level == level ? answer.value("seq").toInteger() : 0;
     m_level = level;
-    m_haveFeed = true;
-    Q_EMIT feedReady(m_feed.feed(), level);
+    m_retry = 0;
+    m_oldTimer.start(m_waits.keep);
+    return true;
+}
+
+// What was read goes, the key stays.
+void SaverAccess::dropText() {
+    m_oldTimer.stop();
+    m_feed = SaverFeed();
+    m_level.clear();
+    m_after = 0;
+    Q_EMIT keyDropped();
+}
+
+void SaverAccess::dropAll() {
+    if (m_socket) {
+        for (QObject *object : m_socket->findChildren<QTimer *>()) object->disconnect(this);
+        m_socket->disconnect(this);
+        m_socket->deleteLater();
+        m_socket = nullptr;
+    }
+    if (m_reply) {
+        for (QObject *object : m_reply->findChildren<QTimer *>()) object->disconnect(this);
+        m_reply->disconnect(this);
+        m_reply->abort();
+        m_reply->deleteLater();
+        m_reply = nullptr;
+    }
+    m_askTimer.stop();
+    m_fetchTimer.stop();
+    m_key.clear();
+    dropText();
 }
 
 } // namespace saver

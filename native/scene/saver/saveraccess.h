@@ -1,80 +1,85 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-// The screensaver's one way in to the person's agents (commit 2). It asks the node sign-in socket for a
-// screensaver key while the desktop's own sign-in is the person's, then reads the activity feed over http with
-// that key. It does no nested event loop: the picture must not stall. The session token is never used, sent or
-// logged; the key lives in memory only.
+// The screensaver's one way in to the person's agents. While the desktop is signed in it asks the node's sign-in
+// socket for a screensaver key and reads the activity feed with it. The session file is only looked at for the
+// hub's address: its token is never used, sent or logged. The key and the texts live in memory only.
 #pragma once
 #include "saverfeed.h"
-#include <QJsonObject>
+#include <QByteArray>
+#include <QFileSystemWatcher>
 #include <QNetworkAccessManager>
 #include <QObject>
 #include <QTimer>
-#include <functional>
+#include <QUrl>
 
 class QLocalSocket;
+class QNetworkReply;
 
 namespace saver {
 
-// What the screensaver needs from the desktop's lock state, so the tests need no live KWin.
-using LockSource = std::function<bool()>;
+// How long things take, in milliseconds. Only the tests use other values.
+struct Waits {
+    int fetch = 2000;           // from an answer to the next request; the hub allows 2 a second
+    int busy = 5000;            // the same after a request that brought nothing
+    int answer = 5000;          // how long the socket and the hub may take
+    int keep = 60000;           // how old the last answer may get on the screen
+    int retryFirst = 30000;     // until the key is asked for again, doubled every time
+    int retryMax = 300000;
+    int look = 30000;           // the session file is looked at anew, whatever the watcher said
+};
 
 class SaverAccess : public QObject {
     Q_OBJECT
 public:
-    // `socketPath` is the node sign-in socket (the DesktopSso::defaultSocketPath() rule). `baseUrl` is the
-    // session file's base_url, checked against the key answer's. `lockedAtStart` is the --locked flag.
-    SaverAccess(const QString &socketPath, const QString &sessionPath, bool lockedAtStart, QObject *parent = nullptr);
+    // `socketPath`: the node sign-in socket. `sessionPath`: the desktop's session file. `locked`: until setLocked().
+    SaverAccess(const QString &socketPath, const QString &sessionPath, bool locked, QObject *parent = nullptr);
+    void setWaits(const Waits &waits) { m_waits = waits; }
 
-    // The lock state the feed is read with (commit 2 item 5): started with --locked, or the lock source says
-    // locked. It fails closed: with no source, --locked alone decides.
-    void setLockSource(LockSource source);
-    bool locked() const;
-
-    // Start watching the session file and asking for a key. Stops when the session is gone.
     void start();
-    // Stop: drop the key, the feed and all text at once.
+    // Everything that was read is gone when this returns.
     void stop();
+    // The lock state the feed is asked with. A change drops everything that was read under the other one before this
+    // returns, answers on their way included, then asks anew with a new lock value.
+    void setLocked(bool locked);
 
-    // The feed and the level of the last answer (commit 2 item 6). Emitted together, never apart.
-    QByteArray feed() const;
-    QString level() const;
-
-    // The session file's base_url, for the check against the key answer's base_url (commit 2 item 3).
-    QString sessionBaseUrl() const;
+    // The last answer, both empty when there is none or it was dropped.
+    QByteArray feed() const { return m_level.isEmpty() ? QByteArray() : m_feed.feed(); }
+    QString level() const { return m_level; }
 
 Q_SIGNALS:
-    // The feed and the level of one answer, set together.
+    // The feed and the level of one answer.
     void feedReady(const QByteArray &feed, const QString &level);
-    // The key was dropped (the session went, or the answer refused it): the feed and all text go with it.
+    // What was read must leave the screen: signed out, refused, locked, too old or stopped.
     void keyDropped();
 
 private:
-    void sessionChanged();
+    void look();
+    QString sessionBase() const;
     void askKey();
-    void scheduleRetry();
-    void keyAnswered(const QByteArray &line);
-    void fetchActivity();
-    void activityAnswered();
+    void askEnded(const QByteArray &line);
+    void askLater();
+    void fetch();
+    void fetched(QNetworkReply *reply, bool refused, qint64 sent);
+    bool take(const QByteArray &body, qint64 sent);
+    void dropText();
+    void dropAll();
 
-    QString m_socketPath;
-    QString m_sessionPath;
-    bool m_lockedAtStart;
-    LockSource m_lockSource;
-    QString m_key;          // in memory only (commit 2 item 9)
-    QString m_keyPath;      // the answer's `path`, checked to be exactly the activity address
-    QString m_baseUrl;      // the session file's base_url
-    QString m_boot;
+    const QString m_socketPath;
+    const QString m_sessionPath;
+    Waits m_waits;
+    bool m_running = false;
+    bool m_locked;
+    QByteArray m_lock;          // 32 hex characters while locked, new at every turn to locked
+    QString m_base;             // the hub's address in the session file, "" while signed out
+    QByteArray m_key;
+    int m_retry = 0;            // the next wait before the key is asked for, 0 = the first
     qint64 m_after = 0;
-    QString m_lock;         // the random lock value, new for every start with --locked
-    QTimer m_keyTimer;      // asks for a new key at half of expires_in (commit 2 item 4)
-    QTimer m_fetchTimer;    // reads the feed every 2 s while it plays (commit 2 item 4)
-    QTimer m_retryTimer;    // the key ask's backoff (commit 2 item 2)
-    int m_retryWait = 30;   // 30 s, then 60 s, at most every 5 min (commit 2 item 2)
-    QNetworkAccessManager m_net;
     SaverFeed m_feed;
     QString m_level;
-    bool m_haveFeed = false;
-    bool m_running = false;
+    QLocalSocket *m_socket = nullptr;       // the one question for a key on its way
+    QNetworkReply *m_reply = nullptr;       // the one request for the feed on its way
+    QFileSystemWatcher m_watcher;
+    QNetworkAccessManager m_net;
+    QTimer m_lookTimer, m_askTimer, m_fetchTimer, m_oldTimer;
 };
 
 } // namespace saver
