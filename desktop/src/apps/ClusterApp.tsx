@@ -4,7 +4,6 @@ import {
   Network, RefreshCw, ExternalLink, Copy, Check, Trash2, Wand2,
   Cpu, MemoryStick, HardDrive, CircuitBoard, Zap, Server, Monitor,
   X, Plus, Shield, ShieldOff, LogOut, Bluetooth, Loader2,
-  SignalHigh, SignalMedium, SignalLow, SignalZero,
 } from "lucide-react";
 import { Button, Card, CardContent, Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui";
 import { ConfirmDialog } from "@/components/ConfirmDialog";
@@ -22,13 +21,14 @@ import {
   workerShortIp,
   formatRelativeSeconds,
   normalizeBackendName,
-  bleSignalLevel,
   STATUS_PILL_CLASS,
   STATUS_LABEL,
 } from "@/lib/cluster";
 import { useRefreshOnFocus } from "@/hooks/use-refresh-on-focus";
 import { copyText } from "@/lib/clipboard";
 import { WorkerBenchmarksSection } from "./ClusterApp.benchmarks";
+import { BleSignalIcon, DeviceBadge } from "./ClusterApp.badges";
+import { AgentAccessLine } from "./ClusterApp.agentAccess";
 
 type SortKey = "name" | "status" | "last_seen";
 type Tab = "nodes" | "map" | "resources" | "devices";
@@ -49,28 +49,6 @@ function StatusPill({ status }: { status: WorkerStatus }) {
       {STATUS_LABEL[status]}
     </span>
   );
-}
-
-/** Small badge marking a node that was paired over Bluetooth and never runs jobs. */
-function DeviceBadge() {
-  return (
-    <span
-      className="text-[10px] px-1.5 py-0.5 rounded-full bg-white/[0.05] border border-white/10 text-shell-text-tertiary font-semibold"
-      aria-label="Device"
-      title="Paired device -- does not run jobs"
-    >
-      Device
-    </span>
-  );
-}
-
-function BleSignalIcon({ rssi }: { rssi?: number }) {
-  const level = bleSignalLevel(rssi);
-  const label = `Signal: ${level}`;
-  if (level === "strong") return <SignalHigh size={12} className="text-emerald-300" aria-label={label} />;
-  if (level === "medium") return <SignalMedium size={12} className="text-amber-300" aria-label={label} />;
-  if (level === "weak") return <SignalLow size={12} className="text-red-300" aria-label={label} />;
-  return <SignalZero size={12} className="text-shell-text-tertiary" aria-label={label} />;
 }
 
 function WorkerListCard({
@@ -322,6 +300,7 @@ function WorkerDetail({
   onDrain: (name: string, draining: boolean) => void;
   busy: boolean;
 }) {
+  const [accessRound, setAccessRound] = useState(0); // Refresh asks again
   const [copied, setCopied] = useState<"name" | "url" | null>(null);
   const status = workerStatus(worker);
   const isDevice = worker.kind === "device";
@@ -394,6 +373,7 @@ function WorkerDetail({
 
       {/* Body */}
       <div className="flex-1 overflow-y-auto p-4 space-y-3">
+        {!isDevice && <AgentAccessLine key={accessRound} workerName={worker.name} />}
         {/* Hardware */}
         <Section title="Hardware" icon={<Cpu size={14} className="text-blue-400" />}>
           <div className="grid grid-cols-2 md:grid-cols-3 gap-3">
@@ -605,7 +585,7 @@ function WorkerDetail({
         {/* Actions */}
         <Section title="Actions" icon={<Wand2 size={14} className="text-white/70" />}>
           <div className="flex flex-wrap gap-2">
-            <Button size="sm" variant="outline" onClick={onRefresh} aria-label="Refresh cluster workers">
+            <Button size="sm" variant="outline" onClick={() => { setAccessRound((n) => n + 1); onRefresh(); }} aria-label="Refresh cluster workers">
               <RefreshCw size={13} />
               Refresh
             </Button>
