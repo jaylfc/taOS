@@ -266,6 +266,11 @@ void MembersAdmin::applyMembers(const QJsonArray &rows, const QJsonArray &regist
             {u"displayName"_s, isHuman ? QString() : display},
         };
         m_byMember.insert(id, row);
+        // Also insert by registry keys so lookups by handle/canonical_id work
+        if (!canonical.isEmpty())
+            m_byMember.insert(canonical, row);
+        if (!handle.isEmpty() && !m_byMember.contains(handle))
+            m_byMember.insert(handle, row);
         out << row;
     }
     m_members = out;

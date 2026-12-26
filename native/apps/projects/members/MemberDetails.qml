@@ -176,7 +176,10 @@ Item {
                 objectName: "canvasReadCheck"
                 text: qsTr("Can read the canvas")
                 checked: root.canRead
-                onToggled: (on) => root.setCanvas(on, root.canEdit)
+                onToggled: (on) => {
+                    root.setCanvas(on, root.canEdit);
+                    if (!on) root.setCanvas(false, false);
+                }
             }
             TaosCheck {
                 objectName: "canvasEditCheck"

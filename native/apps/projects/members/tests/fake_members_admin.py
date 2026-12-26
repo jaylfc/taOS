@@ -182,7 +182,7 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/api/agents/registry" and verb == "GET":
             if STATE.get("agents_fails"):
                 return self.send_json({"error": "agents offline"}, 500)
-            return self.send_json(list(REGISTRY))
+            return self.send_json({"items": list(REGISTRY)})
 
         if path == "/api/agents" and verb == "GET":
             if STATE.get("agents_fails"):

@@ -254,7 +254,7 @@ FocusScope {
                                         implicitWidth: root.narrow ? 44 : implicitWidth
                                         implicitHeight: root.narrow ? 44 : implicitHeight
                                         accessibleName: qsTr("Make %1 the project lead").arg(picker.modelData.name)
-                                        onClicked: root.setLead(picker.modelData.id)
+                                        onClicked: admin.setLead(picker.modelData.id)
                                     }
                                     TaosButton {
                                         objectName: "clearlead-" + picker.modelData.id
@@ -266,7 +266,7 @@ FocusScope {
                                         implicitWidth: root.narrow ? 44 : implicitWidth
                                         implicitHeight: root.narrow ? 44 : implicitHeight
                                         accessibleName: qsTr("Clear the project lead")
-                                        onClicked: root.clearLead()
+                                        onClicked: admin.clearLead()
                                     }
                                 }
                             }
