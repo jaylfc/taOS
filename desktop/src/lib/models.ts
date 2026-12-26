@@ -9,8 +9,8 @@
  *   3. Cloud provider models (from /api/providers)
  *
  * Each entry carries a `host` field (controller name, worker name, or
- * provider display name) so the UI can show a host badge matching the
- * teal badge pattern used by the Loaded Models widget in ActivityApp.
+ * provider display name) so the UI can badge it with the shared HostBadge
+ * component (src/components/HostBadge.tsx).
  */
 import type { ClusterWorker } from "@/lib/cluster";
 
@@ -209,41 +209,56 @@ export function localProvidersToAggregated(providers: CloudProvider[]): Aggregat
   return out;
 }
 
+/** Fetch /api/cluster/workers, reporting failure separately from an
+ *  honestly empty worker list: the two look identical in the workers
+ *  array, but a caller that latches "loaded" needs to know a source
+ *  failed so it can retry instead of stranding that source's models. */
+async function fetchClusterWorkersDetailed(): Promise<{ workers: ClusterWorker[]; failed: boolean }> {
+  try {
+    const res = await fetch("/api/cluster/workers", {
+      headers: { Accept: "application/json" },
+    });
+    if (!res.ok) return { workers: [], failed: true };
+    const ct = res.headers.get("content-type") ?? "";
+    if (!ct.includes("application/json")) return { workers: [], failed: true };
+    const data = await res.json();
+    if (Array.isArray(data)) return { workers: data as ClusterWorker[], failed: false };
+    if (Array.isArray(data?.workers)) return { workers: data.workers as ClusterWorker[], failed: false };
+    return { workers: [], failed: true };
+  } catch {
+    return { workers: [], failed: true };
+  }
+}
+
 /**
  * Fetch /api/cluster/workers and return the workers list.
  * Returns [] on any failure so callers can cheerfully union it in.
  */
 export async function fetchClusterWorkers(): Promise<ClusterWorker[]> {
-  try {
-    const res = await fetch("/api/cluster/workers", {
-      headers: { Accept: "application/json" },
-    });
-    if (!res.ok) return [];
-    const ct = res.headers.get("content-type") ?? "";
-    if (!ct.includes("application/json")) return [];
-    const data = await res.json();
-    if (Array.isArray(data)) return data as ClusterWorker[];
-    if (Array.isArray(data?.workers)) return data.workers as ClusterWorker[];
-    return [];
-  } catch {
-    return [];
-  }
+  return (await fetchClusterWorkersDetailed()).workers;
 }
 
-/** Fetch /api/providers and return the raw array. */
-export async function fetchCloudProviders(): Promise<CloudProvider[]> {
+/** Fetch /api/providers, reporting failure separately from an honestly
+ *  empty list, for the same reason as fetchClusterWorkersDetailed. */
+async function fetchCloudProvidersDetailed(): Promise<{ providers: CloudProvider[]; failed: boolean }> {
   try {
     const res = await fetch("/api/providers", {
       headers: { Accept: "application/json" },
     });
-    if (!res.ok) return [];
+    if (!res.ok) return { providers: [], failed: true };
     const ct = res.headers.get("content-type") ?? "";
-    if (!ct.includes("application/json")) return [];
+    if (!ct.includes("application/json")) return { providers: [], failed: true };
     const data = await res.json();
-    return Array.isArray(data) ? (data as CloudProvider[]) : [];
+    if (Array.isArray(data)) return { providers: data as CloudProvider[], failed: false };
+    return { providers: [], failed: true };
   } catch {
-    return [];
+    return { providers: [], failed: true };
   }
+}
+
+/** Fetch /api/providers and return the raw array. Returns [] on any failure. */
+export async function fetchCloudProviders(): Promise<CloudProvider[]> {
+  return (await fetchCloudProvidersDetailed()).providers;
 }
 
 /**
@@ -257,13 +272,24 @@ export async function fetchCloudProviders(): Promise<CloudProvider[]> {
  * provider map so each entry lands under the right source (cloud / worker /
  * controller) and aliases LiteLLM exposes for routing are dropped.
  */
-export async function loadAgentModels(): Promise<AggregatedModel[]> {
+export interface LoadAgentModelsResult {
+  models: AggregatedModel[];
+  /** Sources that failed during this load ("controller" | "workers" |
+   *  "cloud"). Empty when every source answered. A failed source's models
+   *  are simply absent from `models`, so a caller must not treat the load
+   *  as complete when this is non-empty. */
+  failedSources: string[];
+}
+
+export async function loadAgentModelsWithStatus(): Promise<LoadAgentModelsResult> {
   const out: AggregatedModel[] = [];
+  const failedSources: string[] = [];
 
   // 1) Downloaded controller-catalog models.
   try {
     const res = await fetch("/api/models", { headers: { Accept: "application/json" } });
     const ct = res.headers.get("content-type") ?? "";
+    if (!res.ok || !ct.includes("application/json")) failedSources.push("controller");
     if (res.ok && ct.includes("application/json")) {
       const data = await res.json();
       const list: Record<string, unknown>[] = Array.isArray(data)
@@ -279,19 +305,20 @@ export async function loadAgentModels(): Promise<AggregatedModel[]> {
         });
       }
     }
-  } catch { /* leave controller models empty */ }
+  } catch { failedSources.push("controller"); /* leave controller models empty */ }
 
   // 2) Cluster-worker-hosted models.
   try {
-    const workers = await fetchClusterWorkers();
+    const { workers, failed } = await fetchClusterWorkersDetailed();
+    if (failed) failedSources.push("workers");
     out.push(...workersToAggregated(workers));
-  } catch { /* leave worker models empty */ }
+  } catch { failedSources.push("workers"); /* leave worker models empty */ }
 
   // 3) Cloud-provider models: LiteLLM /v1/models keyed back to a provider.
   try {
-    const [modelsRes, providers] = await Promise.all([
+    const [modelsRes, { providers, failed: providersFailed }] = await Promise.all([
       fetch("/api/providers/models?refresh=true", { headers: { Accept: "application/json" } }),
-      fetchCloudProviders(),
+      fetchCloudProvidersDetailed(),
     ]);
     const providerByModelId = new Map<string, { name: string; kind: ModelHostKind }>();
     for (const p of providers) {
@@ -305,7 +332,8 @@ export async function loadAgentModels(): Promise<AggregatedModel[]> {
       }
     }
     const mct = modelsRes.headers.get("content-type") ?? "";
-    if (modelsRes.ok && mct.includes("application/json")) {
+    const modelsOk = modelsRes.ok && mct.includes("application/json");
+    if (modelsOk) {
       const body = await modelsRes.json();
       const data: { id?: string }[] = Array.isArray(body?.data) ? body.data : [];
       for (const entry of data) {
@@ -323,7 +351,10 @@ export async function loadAgentModels(): Promise<AggregatedModel[]> {
         });
       }
     }
-  } catch { /* leave cloud models empty */ }
+    // Without the provider map every cloud model above was dropped, so a
+    // failed /api/providers counts as much as a failed model list.
+    if (providersFailed || !modelsOk) failedSources.push("cloud");
+  } catch { failedSources.push("cloud"); /* leave cloud models empty */ }
 
   // Dedupe on (hostKind, host, id); first writer wins (controller over worker).
   const seen = new Set<string>();
@@ -334,9 +365,12 @@ export async function loadAgentModels(): Promise<AggregatedModel[]> {
     seen.add(k);
     union.push(m);
   }
-  return union;
+  return { models: union, failedSources };
 }
 
-/** Teal host badge class matching the Loaded Models widget. */
-export const HOST_BADGE_CLASS =
-  "text-[9px] px-1.5 py-0.5 rounded-full bg-teal-500/15 text-teal-200 font-semibold whitespace-nowrap";
+/** The unified model list only, for callers that do not need the
+ *  per-source failure report. Same data as loadAgentModelsWithStatus. */
+export async function loadAgentModels(): Promise<AggregatedModel[]> {
+  return (await loadAgentModelsWithStatus()).models;
+}
+

@@ -5,10 +5,10 @@ import { TaosAssistantSettings } from "./TaosAssistantSettings";
 import { useTaosAgentStore } from "@/stores/taos-agent-store";
 
 vi.mock("@/lib/models", () => ({
-  loadAgentModels: vi.fn(),
+  loadAgentModelsWithStatus: vi.fn(),
 }));
 
-import { loadAgentModels } from "@/lib/models";
+import { loadAgentModelsWithStatus } from "@/lib/models";
 
 const mockFetch = vi.fn();
 
@@ -42,7 +42,7 @@ describe("TaosAssistantSettings", () => {
   beforeEach(() => {
     resetStore();
     setupFetch();
-    vi.mocked(loadAgentModels).mockResolvedValue([]);
+    vi.mocked(loadAgentModelsWithStatus).mockResolvedValue({ models: [], failedSources: [] });
   });
 
   afterEach(() => {
@@ -97,7 +97,7 @@ describe("TaosAssistantSettings", () => {
     render(<TaosAssistantSettings open={true} onClose={vi.fn()} />);
 
     await waitFor(() => {
-      expect(loadAgentModels).toHaveBeenCalledTimes(1);
+      expect(loadAgentModelsWithStatus).toHaveBeenCalledTimes(1);
     });
   });
 
@@ -105,9 +105,10 @@ describe("TaosAssistantSettings", () => {
     const onClose = vi.fn();
     useTaosAgentStore.setState({ model: "old-model" });
 
-    vi.mocked(loadAgentModels).mockResolvedValue([
-      { key: "controller:llama-3", id: "llama-3", name: "Llama 3", host: "controller", hostKind: "controller" },
-    ]);
+    vi.mocked(loadAgentModelsWithStatus).mockResolvedValue({
+      models: [{ key: "controller:llama-3", id: "llama-3", name: "Llama 3", host: "controller", hostKind: "controller" }],
+      failedSources: [],
+    });
 
     render(<TaosAssistantSettings open={true} onClose={onClose} />);
 

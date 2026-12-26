@@ -1,7 +1,9 @@
 import { useState, useEffect } from "react";
 import { X } from "lucide-react";
 import { ModelPickerFlow, type AgentModel } from "./ModelPickerFlow";
-import { loadAgentModels } from "@/lib/models";
+import { HostBadge } from "./HostBadge";
+import { uniqueModelHost } from "@/lib/model-host";
+import { loadAgentModelsWithStatus } from "@/lib/models";
 import { useTaosAgentStore } from "@/stores/taos-agent-store";
 
 interface Props {
@@ -13,22 +15,29 @@ export function TaosAssistantSettings({ open, onClose }: Props) {
   const { model, setModel } = useTaosAgentStore();
   const [models, setModels] = useState<AgentModel[]>([]);
   const [modelsLoaded, setModelsLoaded] = useState(false);
+  // Every source answered. Until then the saved model gets no badge: an id
+  // that also exists on the missing machine would look unique.
+  const [modelsComplete, setModelsComplete] = useState(false);
 
   useEffect(() => {
     if (!open) return;
     let cancelled = false;
 
     async function load() {
+      // A new load starts from incomplete: the previous load's answer
+      // must not badge the saved model while this one is in flight.
+      setModelsComplete(false);
       try {
         // Same unified loader the agent deploy picker uses, so the taOS
         // agent chooser lists exactly the same models. hostKind is
         // preserved per model, so ModelPickerFlow's source-select screen
         // still separates local / worker / cloud clearly.
-        const aggregated = await loadAgentModels();
+        const { models: aggregated, failedSources } = await loadAgentModelsWithStatus();
         if (cancelled) return;
         setModels(aggregated.map((m) => ({
           id: m.id, name: m.name, host: m.host, hostKind: m.hostKind,
         })));
+        setModelsComplete(failedSources.length === 0);
       } catch {
         // non-fatal — models just won't show
       } finally {
@@ -76,8 +85,12 @@ export function TaosAssistantSettings({ open, onClose }: Props) {
             taOS Agent — Settings
           </h2>
           {model && (
-            <span className="text-xs text-shell-text-tertiary mr-auto ml-3 truncate max-w-[120px]">
-              {model}
+            <span className="inline-flex items-center gap-1.5 text-xs text-shell-text-tertiary mr-auto ml-3 min-w-0">
+              <span className="truncate max-w-[120px]">{model}</span>
+              {(() => {
+                const h = modelsComplete ? uniqueModelHost(models, model) : null;
+                return h ? <HostBadge host={h.host} hostKind={h.hostKind} /> : null;
+              })()}
             </span>
           )}
           <button

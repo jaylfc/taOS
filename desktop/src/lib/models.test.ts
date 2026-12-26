@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { fetchClusterWorkers, fetchCloudProviders, loadAgentModels } from "./models";
+import { fetchClusterWorkers, fetchCloudProviders, loadAgentModels, loadAgentModelsWithStatus } from "./models";
 
 const originalFetch = global.fetch;
 
@@ -187,5 +187,64 @@ describe("loadAgentModels", () => {
     const g = out.find((m) => m.id === "gemma-4-e2b-gguf");
     expect(g?.hostKind).toBe("controller");
     expect(out.find((m) => m.id === "not-downloaded")).toBeUndefined();
+  });
+});
+
+describe("loadAgentModelsWithStatus (#760 review follow-up)", () => {
+  it("reports the worker source as failed when /api/cluster/workers fails, keeping other sources", async () => {
+    global.fetch = vi.fn().mockImplementation((url: string) => {
+      const json = (body: unknown, ok = true, status = 200) => Promise.resolve({
+        ok, status, headers: { get: () => "application/json" }, json: async () => body,
+      });
+      if (url === "/api/models") return json({ models: [{ id: "gemma-4-e2b-gguf", name: "Gemma 4", has_downloaded_variant: true }] });
+      if (url === "/api/cluster/workers") return json({}, false, 500);
+      if (url === "/api/providers") return json([]);
+      if (url.startsWith("/api/providers/models")) return json({ data: [] });
+      return json({});
+    });
+    const result = await loadAgentModelsWithStatus();
+    expect(result.failedSources).toContain("workers");
+    expect(result.models.find((m) => m.id === "gemma-4-e2b-gguf")).toBeDefined();
+    // The plain loader keeps working for existing callers: same models, plain array.
+    const plain = await loadAgentModels();
+    expect(Array.isArray(plain)).toBe(true);
+    expect(plain.find((m) => m.id === "gemma-4-e2b-gguf")).toBeDefined();
+  });
+
+  it.each([
+    ["an error status", () => Promise.resolve({ ok: false, status: 500, headers: { get: () => "application/json" }, json: async () => ({}) })],
+    ["no answer at all", () => Promise.reject(new Error("offline"))],
+    ["something other than a list", () => Promise.resolve({ ok: true, headers: { get: () => "application/json" }, json: async () => ({ error: "x" }) })],
+  ])("reports the cloud source as failed once when /api/providers gives %s", async (_name, providers) => {
+    global.fetch = vi.fn().mockImplementation((url: string) => {
+      const json = (body: unknown) => Promise.resolve({
+        ok: true, headers: { get: () => "application/json" }, json: async () => body,
+      });
+      if (url === "/api/models") return json({ models: [{ id: "local-one", name: "Local", has_downloaded_variant: true }] });
+      if (url === "/api/cluster/workers") return json([]);
+      if (url === "/api/providers") return providers();
+      if (url.startsWith("/api/providers/models")) return json({ data: [{ id: "cloud-one" }] });
+      return json({});
+    });
+    const result = await loadAgentModelsWithStatus();
+    expect(result.failedSources).toEqual(["cloud"]);
+    expect(result.models.map((m) => m.id)).toEqual(["local-one"]);
+    // Its other callers still just get an empty list.
+    expect(await fetchCloudProviders()).toEqual([]);
+  });
+
+  it("reports no failed sources when every source answers", async () => {
+    global.fetch = vi.fn().mockImplementation((url: string) => {
+      const json = (body: unknown) => Promise.resolve({
+        ok: true, headers: { get: () => "application/json" }, json: async () => body,
+      });
+      if (url === "/api/models") return json({ models: [] });
+      if (url === "/api/cluster/workers") return json([]);
+      if (url === "/api/providers") return json([]);
+      if (url.startsWith("/api/providers/models")) return json({ data: [] });
+      return json({});
+    });
+    const result = await loadAgentModelsWithStatus();
+    expect(result.failedSources).toEqual([]);
   });
 });
