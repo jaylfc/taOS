@@ -39,7 +39,10 @@ The picture of the taOS desktop screensaver (`lib/`, the engine) and the program
   card). There are two such
   values, one for not locked and one for while locked; nothing sets either in an installed program yet, so both are
   `none` there. Test builds only: `--test-readable`, `--test-while-locked`, `--test-oled on|off`, `--test-feed`. A card stays in front at least 5
-  seconds and is gone after 60; a question comes first. When a new one comes, the oldest fades out, then the one
+  seconds and is gone after 60; a question comes first. A new step of an agent at work (`works`) comes when the place
+  is free that moment, it never waits in line. After 12 seconds without a new card, agents that are at work or wait for
+  their person take turns, one every 12 seconds, one alone every 24. What has ended (`until`) does not come any more.
+  All of this follows from the feed and the time alone. When a new one comes, the oldest fades out, then the one
   before it moves up and turns pale, then the new one fades in: two cards never cover each other. A card is as high as
   its text, at most three lines.
 - The ring has a faint short mark for every minute and a longer, brighter one where something happened; none behind
