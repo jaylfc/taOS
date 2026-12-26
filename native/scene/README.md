@@ -79,6 +79,7 @@ at least a fifth of the links the middle cut does), and the middle as full as th
 | `saver/chipcheck.cpp` | goes on only if OpenGL is on the chip behind `/dev/dri/taos-display` (or there is no such link) |
 | `saver/saveraccess.cpp` | the person's agents: asks the node sign-in socket for a screensaver key while the desktop's own sign-in is theirs, then reads the activity feed over http with that key. No nested event loop; the key lives in memory only; the session token is never used, sent or logged |
 | `saver/saverfeed.cpp` | merges the answers: the clock offset (the hub's clock to the PC's), the pulses of the last hour for the ring, nodes and cards replaced by each answer, the level set with the feed of the same answer |
+| `saver/poweroled.cpp` | the `oled` key of `~/.config/taos/power.json`: read at start, watched; a missing or unreadable file reads as on |
 
 - `--open`: takes the keyboard and every click. A key, a click, a tap or the close button ends it with code 0.
   Movement alone only shows the button, which is not drawn before, fades after 3 seconds and comes at another place.

@@ -3,9 +3,12 @@
 // merge by seq with a boot that empties it, the node and card replacement, and the level that never comes
 // without its own feed.
 #include "saverfeed.h"
+#include "poweroled.h"
+#include <QFile>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QTemporaryDir>
 #include <QTest>
 
 using saver::SaverFeed;
@@ -125,6 +128,40 @@ class TstSaverFeed : public QObject {
         QJsonArray merged = QJsonDocument::fromJson(feed.feed()).object().value("nodes").toArray();
         QCOMPARE(merged.size(), 3);
         QVERIFY(!merged.at(2).toObject().contains("activity_shown"));
+    }
+
+    // The `oled` key of power.json (commit 3): a missing or unreadable file reads as on, a bool is read, and a
+    // value that is not a bool reads as on.
+    void oledKeyReads() {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const QString path = dir.filePath("power.json");
+        qputenv("TAOS_POWER_CONFIG", path.toUtf8());
+        // A missing file reads as on.
+        saver::PowerOled onAtMissing;
+        QVERIFY(onAtMissing.read());
+        // A file with oled false reads false.
+        QFile f(path);
+        QVERIFY(f.open(QIODevice::WriteOnly));
+        f.write("{\"oled\": false}");
+        f.close();
+        saver::PowerOled off;
+        QVERIFY(!off.read());
+        // A file with a non-bool reads as on.
+        QFile g(path);
+        QVERIFY(g.open(QIODevice::WriteOnly));
+        g.write("{\"oled\": \"yes\"}");
+        g.close();
+        saver::PowerOled notABool;
+        QVERIFY(notABool.read());
+        // A missing key reads as on.
+        QFile h(path);
+        QVERIFY(h.open(QIODevice::WriteOnly));
+        h.write("{}");
+        h.close();
+        saver::PowerOled noKey;
+        QVERIFY(noKey.read());
+        qunsetenv("TAOS_POWER_CONFIG");
     }
 };
 

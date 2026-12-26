@@ -79,6 +79,11 @@ PageBase {
                 onPicked: (v) => page.pw.set("display_off", v)
             }
         }
+        SRow {
+            settingId: "lock.oled"
+            note: qsTr("On an OLED screen the clock, date, counts and ring are drawn only for a moment after movement; off, they are always drawn.")
+            Toggle { label: qsTr("OLED screen"); checked: page.pw.oled; onFlipped: (on) => { page.pw.set("oled", on); checked = Qt.binding(() => page.pw.oled) } }
+        }
     }
     Group {
         heading: qsTr("Lock")

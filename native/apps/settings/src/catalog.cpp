@@ -199,6 +199,8 @@ Catalog *Catalog::withBuiltins(QObject *parent)
         {tr("video"), tr("inhibit"), tr("movie"), tr("stream"), tr("presentation")});
     set(u"lock.dim", u"lock", tr("Dim before turning off"), tr("The screen gets darker for a moment before it turns off."),
         {tr("brightness"), tr("dimming")});
+    set(u"lock.oled", u"lock", tr("OLED screen"), tr("On an OLED screen the clock, date, counts and ring are drawn only for a moment after movement."),
+        {tr("oled"), tr("burn-in"), tr("screen type")});
     set(u"dock.position", u"dock", tr("Position on screen"), tr("Bottom, left or right edge."), {tr("edge"), tr("side"), tr("bottom")});
     set(u"dock.attached", u"dock", tr("Attached to the edge"), tr("Off: the dock floats a little away from the edge."), {tr("floating"), tr("margin")});
     set(u"dock.autohide", u"dock", tr("Hide automatically"), tr("The dock slides away until you move to the edge."), {tr("auto-hide"), tr("autohide"), tr("hidden")});

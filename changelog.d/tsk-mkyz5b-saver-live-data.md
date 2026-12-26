@@ -10,3 +10,8 @@
   `SaverFeed` merges the answers: the clock offset from the hub's clock to the PC's, the pulses of the last hour for
   the ring, nodes and cards replaced by each answer, and the readable level set with the feed of the same answer.
   (tsk-mkyz5b)
+- **Screensaver: the OLED screen setting.** The `oled` key of `~/.config/taos/power.json` (a bool, default on, set
+  with `taos-power set oled on|off`) says whether the screen is an OLED one. On an OLED screen the clock, date,
+  counts and ring are drawn only for a moment after movement; off, they are always drawn, also while locked. The
+  saver reads the key at start and watches the file, and a missing or unreadable file reads as on. Settings > Lock
+  and screen has the row "OLED screen". (tsk-mkyz5b)

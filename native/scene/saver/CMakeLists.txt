@@ -18,7 +18,7 @@ enable_language(C)
 # The windows, apart from main(), so that the input test can drive the real class.
 add_library(taossaver STATIC
     saverwindow.cpp saverwindow.h lockpermit.cpp lockpermit.h chipcheck.cpp chipcheck.h
-    saverfeed.cpp saverfeed.h saveraccess.cpp saveraccess.h ${header} ${code})
+    saverfeed.cpp saverfeed.h saveraccess.cpp saveraccess.h poweroled.cpp poweroled.h ${header} ${code})
 qt_add_resources(taossaver "saver_qml" PREFIX /saver FILES CloseButton.qml)
 target_include_directories(taossaver PUBLIC ${CMAKE_CURRENT_SOURCE_DIR} PRIVATE ${CMAKE_CURRENT_BINARY_DIR})
 target_link_libraries(taossaver PUBLIC taosscene Qt6::Quick Qt6::Qml Qt6::Network PRIVATE Qt6::GuiPrivate
