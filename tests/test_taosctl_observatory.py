@@ -180,3 +180,75 @@ def test_search_prints_lines_and_says_what_is_missing(monkeypatch, capsys):
 def test_search_json_is_the_whole_answer(monkeypatch, capsys, argv):
     assert _run(monkeypatch, argv, _SearchClient()) == 0
     assert json.loads(capsys.readouterr().out) == _ANSWER
+
+
+_PAGE_1 = {
+    "groups": [{"kind": "error", "tool": None, "text": "connect to <addr> timed out",
+                "count": 2, "agents": ["ann"], "first_seen": 1798050000.0,
+                "last_seen": 1798050600.0, "examples": ["e1", "e2"]}],
+    "complete": False, "stopped": "files", "next_cursor": "page2", "unreadable": [],
+}
+_PAGE_2 = {
+    "groups": [{"kind": "error", "tool": None, "text": "connect to <addr> timed out",
+                "count": 3, "agents": ["bob"], "first_seen": 1798040000.0,
+                "last_seen": 1798050900.0, "examples": ["e3"]},
+               {"kind": "tool_result", "tool": "grep", "text": "grep: <path>: No such file",
+                "count": 1, "agents": ["ann"], "first_seen": 1798050100.0,
+                "last_seen": 1798050100.0, "examples": ["e9"]}],
+    "complete": True, "stopped": None, "next_cursor": None,
+    "unreadable": [{"agent": "ann", "bucket": "2026-12-23T10", "source": "db",
+                    "error": "file is not a database"}],
+}
+
+
+class _FailuresClient(_FakeClient):
+    def get(self, path, params=None):
+        self.calls.append(("GET", path, params))
+        if self._raise:
+            raise self._raise
+        return _PAGE_2 if (params or {}).get("cursor") == "page2" else _PAGE_1
+
+
+def test_failures_goes_on_until_complete_and_adds_the_counts_up(monkeypatch, capsys):
+    fake = _FailuresClient()
+    rc = _run(monkeypatch, ["observatory", "failures", "--since", "1798000000"], fake)
+    assert rc == 0
+    assert [c[2]["cursor"] for c in fake.calls] == [None, "page2"]
+    assert all(c[1] == "/api/trace/failures" for c in fake.calls)
+    out, err = capsys.readouterr()
+    assert "5x  error  connect to <addr> timed out" in out
+    assert "agents: ann, bob" in out and "e1, e2, e3" in out
+    assert "1x  tool_result grep  grep: <path>: No such file" in out
+    assert "could not read ann 2026-12-23T10 (db): file is not a database" in err
+
+
+def test_failures_json_is_the_merged_answer(monkeypatch, capsys):
+    fake = _FailuresClient()
+    assert _run(monkeypatch, ["observatory", "failures", "--json"], fake) == 0
+    answer = json.loads(capsys.readouterr().out)
+    assert answer["complete"] is True and answer["next_cursor"] is None
+    top, = [g for g in answer["groups"] if g["count"] == 5]
+    assert top["agents"] == ["ann", "bob"] and top["examples"] == ["e1", "e2", "e3"]
+    assert top["first_seen"] == 1798040000.0 and top["last_seen"] == 1798050900.0
+
+
+def test_failures_example_ids_are_sanitized_before_printing(monkeypatch, capsys):
+    page = {"groups": [{"kind": "tool_result", "tool": "read", "key": "disk full",
+                        "text": "disk full", "count": 2, "agents": ["a1"],
+                        "first_seen": 1.0, "last_seen": 2.0,
+                        "examples": ["e1\x1b[2J\x1b[H", "e2"]}],
+            "total_groups": 1, "complete": True, "next_cursor": None, "unreadable": []}
+    class _OnePage(_FailuresClient):
+        def __init__(self, page):
+            super().__init__()
+            self._page = page
+
+        def get(self, path, params=None):
+            return self._page
+
+    rc = _run(monkeypatch, ["observatory", "failures"], _OnePage(page))
+    assert rc == 0
+    out = capsys.readouterr().out
+    assert "disk full" in out  # the custom page really was served
+    assert "\x1b" not in out
+    assert "e.g. e1" in out

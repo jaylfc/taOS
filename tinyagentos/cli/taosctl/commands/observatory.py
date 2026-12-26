@@ -66,6 +66,15 @@ def register(subparsers) -> None:
     sp.add_argument("--json", action="store_true", default=argparse.SUPPRESS, help="Machine-readable JSON output")
     sp.set_defaults(func=_search)
 
+    fp2 = verbs.add_parser("failures", help="The same failures grouped: one line each, with a count")
+    fp2.add_argument("--agent", help="Only this agent")
+    fp2.add_argument("--kind", help="Only this kind of event, for example tool_result")
+    fp2.add_argument("--since", type=when, help="Unix seconds, or an age: 30m, 12h, 7d")
+    fp2.add_argument("--until", type=when, help="Unix seconds, or an age: 30m, 12h, 7d")
+    fp2.add_argument("--cursor", help="Go on from an earlier answer")
+    fp2.add_argument("--json", action="store_true", default=argparse.SUPPRESS, help="Machine-readable JSON output")
+    fp2.set_defaults(func=_failures)
+
 
 def _fleet(args, client):
     return client.get("/api/observatory/fleet")
@@ -91,6 +100,68 @@ def _search(args, client):
         output.error(f"could not read {u['agent']} {u['bucket'] or ''} ({u['source']}): {u['error']}")
     if not data["complete"]:
         output.error(f"there may be more; go on with --cursor {data['next_cursor']}")
+    return None
+
+
+def _plain(line: str) -> str:
+    """One printed line with control characters blanked: group text and
+    example ids are caller-supplied and must not carry terminal escapes."""
+    return "".join(c if c.isprintable() else " " for c in line)
+
+
+def _merge_groups(groups: list[dict], page_groups: list[dict]) -> list[dict]:
+    """Add one page's groups to the ones already held: the same failure is one line."""
+    by_key = {(g["kind"], g["tool"], g.get("key", g["text"])): g for g in groups}
+    for g in page_groups:
+        key = (g["kind"], g["tool"], g.get("key", g["text"]))
+        if key not in by_key:
+            by_key[key] = dict(g, agents=list(g["agents"]), examples=list(g["examples"]))
+            groups.append(by_key[key])
+            continue
+        held = by_key[key]
+        held["count"] += g["count"]
+        held["agents"] = sorted(set(held["agents"]) | set(g["agents"]))
+        held["first_seen"] = min(held["first_seen"], g["first_seen"])
+        held["last_seen"] = max(held["last_seen"], g["last_seen"])
+        held["examples"] = (held["examples"] + [e for e in g["examples"]
+                                                if e not in held["examples"]])[:3]
+    return groups
+
+
+def _failures(args, client):
+    # A page counts only the stretch it read, so go on until the answer is
+    # complete and add the counts up; the groups printed are the whole window.
+    groups: list[dict] = []
+    unreadable: list[dict] = []
+    cursor, complete = args.cursor, False
+    for _ in range(1000):
+        data = client.get("/api/trace/failures", params={
+            "agent": args.agent, "kind": args.kind,
+            "since": args.since, "until": args.until, "cursor": cursor,
+        })
+        groups = _merge_groups(groups, data["groups"])
+        unreadable += data["unreadable"]
+        complete, cursor = data["complete"], data["next_cursor"]
+        if complete:
+            break
+    groups.sort(key=lambda g: (-g["count"], -g["last_seen"], g["text"]))
+    if args.json:
+        return {"groups": groups, "complete": complete, "next_cursor": cursor,
+                "unreadable": unreadable}
+    for g in groups:
+        at_first = datetime.fromtimestamp(g["first_seen"]).strftime("%Y-%m-%d %H:%M:%S")
+        at_last = datetime.fromtimestamp(g["last_seen"]).strftime("%Y-%m-%d %H:%M:%S")
+        what = f"{g['kind']} {g['tool']}" if g["tool"] else g["kind"]
+        line = f"{g['count']}x  {what}  {g['text']}"
+        print(_plain(line))
+        print(_plain(f"     agents: {', '.join(g['agents'])}  first {at_first}  last {at_last}"
+                     f"  e.g. {', '.join(g['examples'])}"))
+    if not groups:
+        print("(none)" if complete else "(none so far)")
+    for u in unreadable:
+        output.error(f"could not read {u['agent']} {u['bucket'] or ''} ({u['source']}): {u['error']}")
+    if not complete:
+        output.error(f"there may be more; go on with --cursor {cursor}")
     return None
 
 
