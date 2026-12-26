@@ -288,6 +288,37 @@ class TstProjectsLists : public QObject
         return true;
     }
 
+// The bodies of the POST requests that ended in `pathEnd`, most recent last.
+    QJsonArray postBodies(const QString &pathEnd)
+    {
+        QJsonArray out;
+        for (const QJsonValue &v : listReqs()) {
+            const QJsonObject o = v.toObject();
+            if (o.value(u"method"_s).toString() == u"POST"_s && o.value(u"path"_s).toString().endsWith(pathEnd))
+                out << o.value(u"body"_s);
+        }
+        return out;
+    }
+    // the ids of the rows the engine holds, in order
+    QStringList engineOrder(QQuickWindow *w)
+    {
+        QObject *e = objNamed(w, u"listsEngine"_s);
+        QStringList out;
+        for (const QVariant &v : e->property("entries").toList())
+            out << v.toMap().value(u"id"_s).toString();
+        return out;
+    }
+    // Moves the focused row with Alt+Down and waits for the move.
+    bool moveAltDown(QQuickWindow *w, const QString &rowId)
+    {
+        QQuickItem *row = steady(w, u"entryRow-"_s + rowId);
+        if (!row)
+            return false;
+        row->forceActiveFocus();
+        QTest::keyClick(w, Qt::Key_Down, Qt::AltModifier);
+        return true;
+    }
+
 private Q_SLOTS:
     void initTestCase()
     {
@@ -822,6 +853,118 @@ private Q_SLOTS:
         QTest::qWait(400);
         QCOMPARE(patchBodies("/lists/lst-0001").size(), 1);
         QVERIFY(withText(w, u"Jobs"_s));
+    }
+
+
+
+    // A: one move sends one reorder body for the whole list, with the moved entry next.
+
+
+    // A: one move sends one reorder body for the whole list, with the moved entry next.
+    void reorder_sends_one_body()
+    {
+        addLists({u"Queue"_s});
+        addEntries(u"Queue"_s, {u"First"_s, u"Second"_s, u"Third"_s});
+        QQuickWindow *w = openReady();
+        QVERIFY2(w, "lists tab did not open");
+        QVERIFY(entriesReady(w));
+        QVERIFY(waitFor([&] { return shownIds(w, u"entryRow-"_s).size() == 3; }, 8000));
+
+        QCOMPARE(engineOrder(w).size(), 3);
+        moveAltDown(w, u"ent-0001"_s);
+        QVERIFY2(waitFor([&] { return postBodies(u"/entries/reorder"_s).size() == 1; }, 8000),
+                 "no single reorder request");
+        const QJsonArray bodies = postBodies(u"/entries/reorder"_s);
+        QCOMPARE(bodies.size(), 1);
+        const QJsonArray sent = bodies.first().toObject().value(u"entries"_s).toArray();
+        QCOMPARE(sent.size(), 3);   // one body, the whole list
+        // the moved entry went down one place, and the positions run 0..2
+        QCOMPARE(sent.at(0).toObject().value(u"id"_s).toString(), u"ent-0002"_s);
+        QCOMPARE(sent.at(1).toObject().value(u"id"_s).toString(), u"ent-0001"_s);
+        QCOMPARE(sent.at(2).toObject().value(u"id"_s).toString(), u"ent-0003"_s);
+        for (int i = 0; i < sent.size(); ++i)
+            QCOMPARE(sent.at(i).toObject().value(u"position"_s).toInt(), i);
+        // the engine order follows the answer
+        QVERIFY2(waitFor([&] { return engineOrder(w) == (QStringList{u"ent-0002"_s, u"ent-0001"_s, u"ent-0003"_s}); }, 8000),
+                 "the engine did not take the new order");
+    }
+
+    // B: a refused reorder rolls the order back and says so in plain words.
+    void a_refused_reorder_rolls_back()
+    {
+        addLists({u"Queue"_s});
+        addEntries(u"Queue"_s, {u"First"_s, u"Second"_s});
+        QQuickWindow *w = openReady();
+        QVERIFY2(w, "lists tab did not open");
+        QVERIFY(entriesReady(w));
+        QVERIFY(waitFor([&] { return shownIds(w, u"entryRow-"_s).size() == 2; }, 8000));
+        const QStringList before = engineOrder(w);
+        QCOMPARE(before.size(), 2);
+
+        listsControl({{u"fail_next"_s, QJsonObject{{u"status"_s, 400}, {u"error"_s, QStringLiteral("injected")},
+                                                    {u"method"_s, u"POST"_s}, {u"path"_s, u"/entries/reorder"_s}}}});
+        moveAltDown(w, u"ent-0001"_s);
+        QVERIFY2(waitFor([&] { return shown(w, u"listsActionError"_s) != nullptr; }, 8000), "no refusal message");
+        const QString t = shown(w, u"listsActionError"_s)->property("text").toString();
+        QVERIFY2(!t.isEmpty() && !t.contains(u'{'), qPrintable(t));
+        QCOMPARE(engineOrder(w), before);   // the order is as it was
+        QCOMPARE(postBodies(u"/entries/reorder"_s).size(), 1);   // the refused request was sent, and only that one move
+        // the next move still works once the controller is good again
+        listsControl({{u"fail_next"_s, QJsonObject{}}});
+        moveAltDown(w, u"ent-0001"_s);
+        QVERIFY2(waitFor([&] { return postBodies(u"/entries/reorder"_s).size() == 2; }, 8000), "the next move did not send");
+    }
+
+    // C: the move is announced with the new place.
+    void keyboard_reorder_announces_the_place()
+    {
+        addLists({u"Queue"_s});
+        addEntries(u"Queue"_s, {u"First"_s, u"Second"_s, u"Third"_s});
+        QQuickWindow *w = openReady();
+        QVERIFY2(w, "lists tab did not open");
+        QVERIFY(entriesReady(w));
+        QVERIFY(waitFor([&] { return shownIds(w, u"entryRow-"_s).size() == 3; }, 8000));
+        moveAltDown(w, u"ent-0001"_s);
+        QVERIFY2(waitFor([&] { return !objNamed(w, u"listsEngine"_s)->property("moveAnnouncement").toString().isEmpty(); }, 8000),
+                 "no move announcement");
+        const QString words = objNamed(w, u"listsEngine"_s)->property("moveAnnouncement").toString();
+        QVERIFY2(words.contains(u"Second"_s) || words.contains(u"2 of 3"_s), qPrintable(words));
+        QVERIFY2(words.contains(u"ent-0001"_s) || words.contains(u"First"_s), qPrintable(words));
+        // and it is shown on the page
+        QVERIFY2(shown(w, u"listsMoveAnnouncement"_s), "the announcement is not on the page");
+    }
+
+    // D: with done hidden, moving still keeps the hidden entries in their stored place and sends them.
+    void hidden_entries_keep_their_place()
+    {
+        addLists({u"Queue"_s});
+        addEntries(u"Queue"_s, {u"One"_s, u"Two"_s, u"Three"_s}, false);
+        addEntries(u"Queue"_s, {u"Done one"_s}, true);   // the fourth entry, done
+        QQuickWindow *w = openReady();
+        QVERIFY2(w, "lists tab did not open");
+        QVERIFY(entriesReady(w));
+        QVERIFY(waitFor([&] { return shownIds(w, u"entryRow-"_s).size() == 4; }, 8000));
+        // hide done
+        QMetaObject::invokeMethod(objNamed(w, u"listsEngine"_s), "setHideDone", Q_ARG(bool, true));
+        QVERIFY2(waitFor([&] { return shownIds(w, u"entryRow-"_s).size() == 3; }, 8000), "done entries were not hidden");
+        // move the first visible entry down: it goes past the hidden one but the hidden one keeps its place
+        moveAltDown(w, shownIds(w, u"entryRow-"_s).first());
+        QVERIFY2(waitFor([&] { return postBodies(u"/entries/reorder"_s).size() == 1; }, 8000), "no reorder request");
+        const QJsonArray sent = postBodies(u"/entries/reorder"_s).first().toObject().value(u"entries"_s).toArray();
+        QCOMPARE(sent.size(), 4);   // the whole list, hidden entries included
+        bool sawHidden = false;
+        for (const QJsonValue &v : sent) {
+            const QJsonObject o = v.toObject();
+            if (o.value(u"id"_s).toString() == u"ent-0004"_s)   // the done entry
+                sawHidden = true;
+        }
+        QVERIFY2(sawHidden, "the hidden entry was dropped from the reorder body");
+        // the move is in the full order, hidden entry still last, and the first visible entry moved down
+        QCOMPARE(sent.at(0).toObject().value(u"id"_s).toString(), u"ent-0002"_s);
+        QCOMPARE(sent.at(1).toObject().value(u"id"_s).toString(), u"ent-0001"_s);
+        QCOMPARE(sent.at(3).toObject().value(u"id"_s).toString(), u"ent-0004"_s);
+        for (int i = 0; i < sent.size(); ++i)
+            QCOMPARE(sent.at(i).toObject().value(u"position"_s).toInt(), i);
     }
 };
 

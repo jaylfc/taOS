@@ -25,7 +25,7 @@ ListView {
     spacing: 0
     boundsBehavior: Flickable.StopAtBounds
     keyNavigationEnabled: true
-    model: engine.entries
+    model: entryList.engine ? entryList.engine.visibleEntries : entryList.engine.entries
     C.ScrollBar.vertical: TaosScrollBar { interactive: Look.phoneRoom(Window.width) ? false : undefined }
     Accessible.role: Accessible.List
     Accessible.name: qsTr("Entries")
@@ -115,7 +115,16 @@ ListView {
             return
         entryList.entryFocusId = entry.id
         entryList.menuKind = kind
-        if (kind === "status") {
+        if (kind === "move") {
+            menu.objectName = "moveMenu-" + entry.id
+            menu.itemPrefix = "moveItem-" + entry.id + "-"
+            menu.heading = qsTr("Move")
+            menu.currentValue = ""
+            menu.options = [
+                { value: "up", text: qsTr("Move up") },
+                { value: "down", text: qsTr("Move down") }
+            ]
+        } else if (kind === "status") {
             menu.objectName = "statusMenu-" + entry.id
             menu.itemPrefix = "statusItem-" + entry.id + "-"
             menu.heading = qsTr("Status")
@@ -186,6 +195,10 @@ ListView {
                 entryList.engine.setEntry(id, ({ status: value }))
             else if (entryList.menuKind === "category")
                 entryList.engine.setEntry(id, ({ category: value }))
+            else if (value === "up")
+                entryList.engine.moveEntry(id, true)
+            else if (value === "down")
+                entryList.engine.moveEntry(id, false)
         }
         onClosed: {
             entryList.focusBackNow = true
@@ -206,6 +219,7 @@ ListView {
         onEditAsked: entryList.openEditor(modelData)
         onStatusAsked: entryList.openMenu(modelData, "status")
         onCategoryAsked: entryList.openMenu(modelData, "category")
+        onMoveRequested: (up) => entryList.engine.moveEntry(modelData.id, up)
         onFocusTaken: if (!entryList.entryFocusHeld) entryList.entryFocusId = modelData.id
     }
 }

@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 #include "listsengine.h"
+#include "listorder.h"
 #include "listsrows.h"
 
 #include <QCoreApplication>
@@ -72,6 +73,8 @@ void ListsEngine::setProjectId(const QString &id)
     m_ticksOut = 0;
     m_countStamp.clear();
     m_stale = true;
+    // the filter and the hide setting belong to this project, not to the page
+    m_filter.load(m_filters, m_projectId);
     setActionError({});
     setRefreshError({});
     Q_EMIT projectIdChanged();
@@ -319,6 +322,77 @@ void ListsEngine::fetchEntries(const QString &listId, int gen)
         applyEntries(r.value.toObject().value(u"items"_s).toArray());
         setEntriesState(u"ready"_s);
     });
+}
+
+QString ListsEngine::filterNote() const
+{
+    const int hidden = m_filter.hiddenCount(m_entries);
+    if (hidden == 0)
+        return QString();
+    return QCoreApplication::translate("ListsEngine", "%1 hidden").arg(hidden);
+}
+
+void ListsEngine::setFilterStatus(const QString &status)
+{
+    if (!ListOrder::setFilterStatus(m_filter, m_filters, m_projectId, status))
+        return;
+    Q_EMIT filterChanged();
+    Q_EMIT entriesChanged();
+}
+
+void ListsEngine::setHideDone(bool hide)
+{
+    if (!ListOrder::setHideDone(m_filter, m_filters, m_projectId, hide))
+        return;
+    Q_EMIT filterChanged();
+    Q_EMIT entriesChanged();
+}
+
+void ListsEngine::moveEntry(const QString &entryId, bool up)
+{
+    if (m_projectId.isEmpty() || m_selected.isEmpty())
+        return;
+    // the order the controller stores, not the rows shown: hidden entries keep their place
+    const QVariantList ordered = ListOrder::moveOne(m_entries, entryId, up);
+    if (ordered == m_entries)
+        return;
+    const int from = ListOrder::indexOf(m_entries, entryId);
+    const int to = ListOrder::indexOf(ordered, entryId);
+    const QVariantMap moved = m_entries.at(from).toMap();
+    const QString words = up ? QCoreApplication::translate("ListsEngine", "Moved %1 up to %2 of %3").arg(moved.value(u"text"_s).toString()).arg(to + 1).arg(ordered.size())
+                            : QCoreApplication::translate("ListsEngine", "Moved %1 down to %2 of %3").arg(moved.value(u"text"_s).toString()).arg(to + 1).arg(ordered.size());
+    Taos::Client *c = client();
+    if (!c)
+        return;
+    setActionError({});
+    const QString project = m_projectId;
+    const QString listId = m_selected;
+    const QJsonArray body = ListOrder::body(ordered);
+    // one request for the whole list
+    c->http(u"POST"_s, u"%1/%2/entries/reorder"_s.arg(listsPath(), enc(listId)), {}, QJsonObject{{u"entries"_s, body}})
+        ->then(this, [this, project, listId, words, ordered](const Taos::Result &r) {
+            if (project != m_projectId)
+                return;
+            if (!r.ok()) {
+                logFailure("reordering entries", r);
+                setActionError(changeWords(Change::Reorder, r.error));
+                return;
+            }
+            // apply the new order, keeping every row as it was except the positions
+            QVariantMap byId;
+            for (const QVariant &v : std::as_const(m_entries))
+                byId.insert(v.toMap().value(u"id"_s).toString(), v.toMap());
+            QVariantList next;
+            for (const QVariant &v : std::as_const(ordered)) {
+                const QVariantMap m = byId.value(v.toMap().value(u"id"_s).toString()).toMap();
+                next << m;
+            }
+            m_entries = next;
+            Q_EMIT entriesChanged();
+            recount(listId);
+            m_moveAnnouncement = words;
+            Q_EMIT moveAnnouncementChanged();
+        });
 }
 
 void ListsEngine::rebuildCategories()

@@ -12,6 +12,7 @@
 #include <QVariantMap>
 
 #include "taosqt/client.h"
+#include "listorder.h"
 
 namespace Taos::ProjectsApp {
 
@@ -32,6 +33,17 @@ class ListsEngine : public QObject
     Q_PROPERTY(QVariantMap selectedList READ selectedList NOTIFY selectionChanged)
     /// The entries of the selected list in their stored order: [{id, text, originalText, done, status, category, position, pending}].
     Q_PROPERTY(QVariantList entries READ entries NOTIFY entriesChanged)
+    /// The entries the list is showing: the stored order, with the status filter and Hide done applied. The same
+    /// ids as entries, in the same relative order; hidden entries are gone. Used to draw.
+    Q_PROPERTY(QVariantList visibleEntries READ visibleEntries NOTIFY entriesChanged)
+    /// Filter by status: all | new | seen | actioned | discuss. Saved per project.
+    Q_PROPERTY(QString filterStatus READ filterStatus WRITE setFilterStatus NOTIFY filterChanged)
+    /// Hide done entries. Saved per project.
+    Q_PROPERTY(bool hideDone READ hideDone WRITE setHideDone NOTIFY filterChanged)
+    /// How many entries the list holds in total and how many are hidden, for the filter row's count.
+    Q_PROPERTY(QString filterNote READ filterNote NOTIFY filterChanged)
+    /// The last place the keyboard or a move put an entry, in plain words, for the screen reader.
+    Q_PROPERTY(QString moveAnnouncement READ moveAnnouncement NOTIFY moveAnnouncementChanged)
     /// The category words already used in the chosen list, in first-use order, for the category menu.
     /// Rebuilt after the entries change, and after an edit and its way back, so the signal is its own.
     Q_PROPERTY(QVariantList categories READ categories NOTIFY categoriesChanged)
@@ -59,6 +71,13 @@ public:
     QString selectedListId() const { return m_selected; }
     QVariantMap selectedList() const;
     QVariantList entries() const { return m_entries; }
+    /// The entries shown with the current status filter and Hide done, in stored order.
+    QVariantList visibleEntries() const { return m_filter.visible(m_entries); }
+    QString filterStatus() const { return m_filter.status; }
+    bool hideDone() const { return m_filter.hideDone; }
+    /// How many entries the current settings hide, in plain words: empty when none are hidden.
+    QString filterNote() const;
+    QString moveAnnouncement() const { return m_moveAnnouncement; }
     QVariantList categories() const { return m_categories; }
     QString entriesState() const { return m_entriesState; }
     QString entriesError() const { return m_entriesError; }
@@ -79,6 +98,15 @@ public:
     /// as it is. "category": "" clears the category; a null value means do not change it. It shows at once
     /// and rolls back if refused. The original text is never changed.
     Q_INVOKABLE void setEntry(const QString &entryId, const QVariantMap &fields);
+    /// Moves one entry up or down by one place, with Alt+Up or Alt+Down, or from a move menu. It sends one
+    /// reorder for the whole list, keeps hidden entries in their place and rolls back when refused. The new
+    /// place is announced.
+    Q_INVOKABLE void moveEntry(const QString &entryId, bool up);
+    /// The status filter for the chosen list's project: all | new | seen | actioned | discuss. It is kept
+    /// per project and applies to the entries shown, not to the order the controller stores.
+    Q_INVOKABLE void setFilterStatus(const QString &status);
+    /// Shows or hides done entries for the chosen list's project. It is kept per project.
+    Q_INVOKABLE void setHideDone(bool hide);
     /// Renames a list. It shows at once and rolls back if refused. A lists answer already on its way is
     /// dropped, so it cannot put the old name back.
     Q_INVOKABLE void renameList(const QString &listId, const QString &title);
@@ -97,6 +125,8 @@ Q_SIGNALS:
     void entriesChanged();
     void entriesStateChanged();
     void categoriesChanged();
+    void filterChanged();
+    void moveAnnouncementChanged();
     void actionErrorChanged();
     void busyChanged();
     /// A list was made: the page closes its form.
@@ -158,6 +188,9 @@ private:
     int m_renamesOut = 0;   ///< renames of lists still on their way
     QHash<QString, int> m_countStamp;   ///< bumped when a list's count changes locally, so an older count answer is dropped
     QHash<QString, QPair<int, int>> m_counts;   ///< list id -> (open, all), from the last entries read
+    QHash<QString, QPair<QString, bool>> m_filters;   ///< project id -> (status filter, hide done)
+    ListOrder::FilterStore m_filter;   ///< the chosen list's project's filter, applied to what is drawn
+    QString m_moveAnnouncement;
 };
 
 } // namespace Taos::ProjectsApp

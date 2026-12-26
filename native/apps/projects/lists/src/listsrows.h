@@ -15,7 +15,7 @@ using namespace Qt::StringLiterals;
 
 inline QString enc(const QString &s) { return QString::fromLatin1(QUrl::toPercentEncoding(s)); }
 
-enum class Change { CreateList, DeleteList, AddEntry, Tick, RemoveEntry, EditEntry, RenameList };
+enum class Change { CreateList, DeleteList, AddEntry, Tick, RemoveEntry, EditEntry, RenameList, Reorder };
 
 // textBack: a refused add whose text went back into the quick add. False when another list is chosen now.
 inline QString changeWords(Change what, const Taos::Error &e, bool textBack = true)
@@ -48,6 +48,9 @@ inline QString changeWords(Change what, const Taos::Error &e, bool textBack = tr
             return QCoreApplication::translate("ListsEngine", "The list was not renamed: it is no longer there.");
         return offline ? QCoreApplication::translate("ListsEngine", "The list was not renamed: the controller cannot be reached.")
                        : QCoreApplication::translate("ListsEngine", "The list was not renamed. Try again.");
+    case Change::Reorder:
+        return offline ? QCoreApplication::translate("ListsEngine", "The order was not saved: the controller cannot be reached. The entries are as they were.")
+                       : QCoreApplication::translate("ListsEngine", "The order was not saved. The entries are as they were.");
     case Change::RemoveEntry:
         break;
     }
