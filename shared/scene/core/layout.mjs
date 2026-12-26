@@ -146,7 +146,7 @@ function placeNodes(feed, time, options) {
   // Only when the host hands in a function: it gives each id its own spot, in
   // place of the oval for agents and the row for hubs.
   var spots = options.scatter
-    ? options.scatter(agents.concat(hubs).map(function (n) { return String(n.id); }), width, height, seed)
+    ? options.scatter(agents.concat(hubs).map(function (n) { return String(n.id); }), width, height, seed, agents.length)
     : null;
   var placed = {};
   var reach = 13 * unit * 1.12 * 3.05;

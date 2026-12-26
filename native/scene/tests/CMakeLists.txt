@@ -13,6 +13,22 @@ target_link_libraries(tst_core PRIVATE taosscene Qt6::Test)
 target_compile_definitions(tst_core PRIVATE FIXTURES="${repo}/shared/scene/fixtures")
 add_test(NAME tst_core COMMAND tst_core)
 
+# The feed the screensaver merges from the hub's answers: a pure piece, no socket, no hub.
+if(TAOS_SAVER)
+    add_executable(tst_saverfeed tst_saverfeed.cpp)
+    target_link_libraries(tst_saverfeed PRIVATE taossaver Qt6::Test)
+    add_test(NAME tst_saverfeed COMMAND tst_saverfeed)
+
+    add_executable(tst_poweroled tst_poweroled.cpp)
+    target_link_libraries(tst_poweroled PRIVATE taossaver Qt6::Test)
+    add_test(NAME tst_poweroled COMMAND tst_poweroled)
+
+    # The screensaver's way in, end to end against a fake socket and a fake hub on 127.0.0.1.
+    add_executable(tst_saveraccess tst_saveraccess.cpp)
+    target_link_libraries(tst_saveraccess PRIVATE taossaver Qt6::Test Qt6::Network)
+    add_test(NAME tst_saveraccess COMMAND tst_saveraccess)
+endif()
+
 add_library(taosscene_offscreen STATIC offscreen.cpp offscreen.h)
 target_link_libraries(taosscene_offscreen PUBLIC taosscene)
 

@@ -4,6 +4,7 @@
 #include "loadguard.h"
 #include "scenecore.h"
 #include <QElapsedTimer>
+#include <QMutex>
 #include <QPointer>
 #include <QThread>
 
@@ -28,12 +29,17 @@ public:
     ~Worker() override;
     // Calls done(frame) in the thread of `context`.
     void render(const Request &request, QObject *context, std::function<void(const Frame &)> done);
+    // The feed can change while the picture plays. Thread safe: it is taken up by the next frame. False
+    // when `feed` is not a JSON object; the feed before stands. An empty feed is no feed at all.
+    bool setFeed(const QByteArray &feed);
 
 private:
     QThread m_thread;
     QObject *m_inThread = nullptr;
     Core *m_core = nullptr;
-    QByteArray m_feed;
+    QByteArray m_feed;       // the newest feed, from the constructor or the last setFeed
+    bool m_fresh = false;    // the core is to take m_feed on its next readable frame
+    QMutex m_mutex;          // guards m_feed and m_fresh, between setFeed and the core's thread
 };
 
 // Feeds one item: a tick of the clock, a frame from the worker, the item draws it.

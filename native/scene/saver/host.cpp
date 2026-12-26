@@ -35,6 +35,15 @@ void Host::start() {
     m_beat.start();
 }
 
+void Host::setFeed(const QByteArray &feed) {
+    m_worker.setFeed(feed);
+}
+
+void Host::setShow(const Scene::Show &show) {
+    m_show = show;
+    for (SaverWindow *window : std::as_const(m_windows)) window->setShow(show);
+}
+
 void Host::add(QScreen *screen) {
     // A placeholder stands in while there is no monitor at all.
     if (m_windows.contains(screen) || screen->size().isEmpty() || screen->name().isEmpty()) return;

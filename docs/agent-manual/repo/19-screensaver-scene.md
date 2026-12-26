@@ -4,13 +4,13 @@
 manual (it is at its size limit); read it in the repo, the way
 repo/15-content-blocks.md is. -->
 
-The shared scene core (`shared/scene/`) is the math of the screensaver picture. This change does not start a screensaver, draw one, or add a route. A later package supplies the live feed, and a later one draws the pieces. If someone asks whether the picture is on their screen today, say that the picture math is in the tree and the screen itself is not wired up yet.
+The shared scene core (`shared/scene/`) is the math of the screensaver picture. On the native desktop `taos-saver-host` (`native/scene/`) draws it, started by `taos-power`. It shows the signed-in person's own agents: it gets a screensaver key from the computer's sign-in service and reads `GET /api/saver/v1/activity` of their hub every 2 seconds. Nobody signed in, a computer that is not linked, or a hub that does not answer: the picture plays without agents, and nothing on it says so. The web desktop does not draw it yet.
 
 When the picture is running, these rules hold:
 
 - An agent is in the picture only when that agent is marked `activity_shown`. A missing mark means the agent is not there. An event that names them as one end is not drawn either.
 - The picture does not invent traffic. A comet is a pulse from the feed, played 5 seconds after `at` on the controller's clock.
-- While the view is locked, the picture has no names and no text. Names stay off unless a setting asks for them. Text stays off.
+- What may be read is chosen per computer and person on the hub (`docs/agent-coordination.md`), once for open and once for locked. Locked starts as `none`: no names and no text.
 - Nothing in the picture stands still. There is no drawn clock in this package. Time is an argument, not a piece.
 - A decoration spark never starts or ends on a service hub.
 

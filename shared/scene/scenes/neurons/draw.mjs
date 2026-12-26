@@ -5,7 +5,7 @@ import { pieces } from "../../core/scene.mjs";
 import { hash } from "../../core/num.mjs";
 import { lists, glow, disc, ring, line } from "./paint.mjs";
 import { held, path, places, drawLines, drawPoints, drawSparks, tie } from "./web.mjs";
-import { scatterPlaces, roamRoom, zones } from "./scatter.mjs";
+import { scatterPlaces, roamRoom, zones, stage } from "./scatter.mjs";
 import { cardViews, measures, known, level, sweep } from "./cards.mjs";
 import { names, clockText, hourRing } from "./hud.mjs";
 
@@ -182,7 +182,10 @@ function frame(feed, time, options) {
   var still = o.still ? stillness(time, o) : null;
   var at = still ? still.time : time;
   var out = lists();
-  var web = places(at, o);
+  // The web and the pieces on it are placed on the stage, as if it were the screen, and moved to where it is.
+  var area = stage(o.width, o.height);
+  var s = { width: area.width, height: o.height, seed: o.seed, still: o.still };
+  var web = places(at, s);
   var list;
   var trails = {};
   var comets = [];
@@ -192,17 +195,22 @@ function frame(feed, time, options) {
   var bodies = [];
   var nodes = known(feed);
   out.text = [];
+  for (i = 0; i < web.points.length; i++) web.points[i].x += area.left;
   drawLines(out, web);
   drawPoints(out, web, at);
   if (!o.still) drawSparks(out, web, at, o);
   if (feed) {
     list = pieces(feed, at, {
-      width: o.width, height: o.height, seed: o.seed,
-      brightness: 1, speed: 1, names: false, cards: false, scatter: scatterPlaces
+      width: s.width, height: s.height, seed: s.seed,
+      brightness: 1, speed: 1, names: false, cards: false,
+      scatter: function (ids, width, height, seed, agents) {
+        return scatterPlaces(ids, width, height, seed, agents, o.width);
+      }
     });
-    way = roam(at, o, path(at, o));
+    way = roam(at, s, path(at, s));
     for (i = 0; i < list.length; i++) {
-      p = carry(list[i], o, way);
+      p = carry(list[i], s, way);
+      p.place[0] += area.left;
       if (o.still && (p.shape === "spark" || p.shape === "trail" || p.shape === "comet" || p.shape === "head")) continue;
       if (p.shape === "trail") {
         if (!trails[p.label]) trails[p.label] = [];
@@ -221,7 +229,7 @@ function frame(feed, time, options) {
     cards(out, feed, at, o, bodies);
   }
   if (o.shown > 0) {
-    hourRing(out, feed, at, o, zones(o.width, o.height)[0]);
+    hourRing(out, feed, at, o, zones(o.width, o.height)[0], area.width);
     Array.prototype.push.apply(out.text, clockText(feed, nodes, at, o));
   }
   if (still) shift(out, still);

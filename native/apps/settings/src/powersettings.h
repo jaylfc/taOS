@@ -26,6 +26,7 @@ class PowerSettings : public QObject {
     Q_PROPERTY(int sleepBattery READ sleepBattery NOTIFY changed)
     Q_PROPERTY(bool keepOnMedia READ keepOnMedia NOTIFY changed)
     Q_PROPERTY(bool dimBeforeOff READ dimBeforeOff NOTIFY changed)
+    Q_PROPERTY(bool oled READ oled NOTIFY changed)
     Q_PROPERTY(bool hasBattery READ hasBattery CONSTANT)
     Q_PROPERTY(bool serviceRunning READ serviceRunning NOTIFY changed)
     Q_PROPERTY(QString displayNote READ displayNote NOTIFY changed)
@@ -48,6 +49,7 @@ public:
     int sleepBattery() const;
     bool keepOnMedia() const;
     bool dimBeforeOff() const;
+    bool oled() const;
     bool hasBattery() const { return m_hasBattery; }
     bool serviceRunning() const;
     // The page's footnotes. They promise a screensaver lock only when the running service counts one.

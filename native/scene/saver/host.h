@@ -16,6 +16,13 @@ class Host : public QObject {
 public:
     Host(LockPermit *permit, const QByteArray &feed, const Scene::Show &show, QObject *parent = nullptr);
     void start();
+    // The feed can change while the picture plays: every window draws the new feed from its next frame on.
+    void setFeed(const QByteArray &feed);
+    // What may be read, for every window at once. A lower level counts in the very next frame, and the text
+    // of the level before is dropped from memory (the feed is replaced first, then drawn).
+    void setShow(const Scene::Show &show);
+    // The show in force, so a caller that changes one part of it can hand the whole thing back.
+    const Scene::Show &show() const { return m_show; }
 
 private:
     void add(QScreen *screen);

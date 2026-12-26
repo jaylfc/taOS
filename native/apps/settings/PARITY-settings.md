@@ -24,6 +24,7 @@ Graphics & memory; `appgroup:<group>` opens the group's app, or lists its apps w
 | Logs | planned | not started |
 | Notifications | Notifications (pop-ups: Do Not Disturb, corner, how long, how many, which screens, per-app mute; notifications.json read live by taos-toasts). The web per-event prefs and the controller DND window are not here yet | working, partial |
 | Lock screen | Lock and screen (display off, password delay, sleep, lock now, media and dimming; power.json read by the taos-power service) | working |
+| OLED | Lock and screen (the `oled` key in power.json: an OLED screen draws the clock, date, counts and ring only for a moment after movement; the saver reads it at start and watches it) | working |
 | Demo mode | planned, only when available | not started |
 | Native first: Display | Displays (refresh, scale, recommended, 10 s keep or revert; resolution read only; arrangement diagram later) | working, partial |
 | Lock and screen | Start screensaver after (saver_start in power.json; note shows real lock time when service counts it) | working |

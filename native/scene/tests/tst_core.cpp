@@ -7,6 +7,7 @@
 #include "motion.h"
 #include "scenecore.h"
 #include <QElapsedTimer>
+#include <QEventLoop>
 #include <QFile>
 #include <QJsonArray>
 #include <QJsonDocument>
@@ -14,6 +15,9 @@
 #include <QSignalSpy>
 #include <QTemporaryFile>
 #include <QTest>
+#include <QThread>
+#include <QTimer>
+#include <QSet>
 #include <algorithm>
 #include <cmath>
 #include <numeric>
@@ -34,6 +38,15 @@ static QByteArray crowd(int agents, int comets) {
         pulses.append(QJsonObject{{"seq", i}, {"at", 993.0}, {"from", QString("agent:%1").arg(i, 3, 10, QChar('0'))},
                                   {"via", "a2a"}, {"to", QString("agent:%1").arg(i + 30, 3, 10, QChar('0'))}});
     return QJsonDocument(QJsonObject{{"nodes", nodes}, {"pulses", pulses}}).toJson();
+}
+
+// A feed whose agents carry a name, so that a readable frame paints their names (a sprite).
+static QByteArray named(int agents) {
+    QJsonArray nodes;
+    for (int i = 0; i < agents; ++i)
+        nodes.append(QJsonObject{{"id", QString("agent:%1").arg(i, 3, 10, QChar('0'))}, {"kind", "agent"},
+                                 {"name", QString("Worker %1").arg(i)}, {"mood", "working"}, {"activity_shown", true}});
+    return QJsonDocument(QJsonObject{{"nodes", nodes}, {"pulses", QJsonArray()}}).toJson();
 }
 
 struct Web {
@@ -135,7 +148,9 @@ private Q_SLOTS:
                 for (int i = 0; i < line.size(); i += 11) QVERIFY(std::abs(line[i + 8] - line[i + 10]) < 0.2);
             }
             const bool wide = size.width() >= size.height();
-            const double used = wide ? (qMin(maxX, double(size.width())) - qMax(minX, 0.0)) / size.width()
+            // On a wide screen the web keeps to the middle, never narrower than 16:9.
+            const double middle = qMin(double(size.width()), size.height() * 16. / 9);
+            const double used = wide ? (qMin(maxX, double(size.width())) - qMax(minX, 0.0)) / middle
                                      : (qMin(maxY, double(size.height())) - qMax(minY, 0.0)) / size.height();
             QVERIFY2(used >= 0.8, qPrintable(QString("long side used %1").arg(used)));
         }
@@ -411,7 +426,89 @@ private Q_SLOTS:
         QVERIFY(Scene::reducedMotion(off.fileName()));
         QVERIFY(!Scene::reducedMotion(on.fileName()));
     }
+
+    // The feed can change while the picture plays (commit 1). A Worker runs the core on its own thread;
+    // setFeed is thread safe and is taken up by the next frame. A feed of nobody is no feed at all, and a
+    // feed that is not a JSON object is refused.
+    void feedChangesWhileItPlays() {
+        Scene::Worker worker;
+        // Nothing yet: no feed, so no picture of anybody.
+        QCOMPARE(renderAgentNames(worker, request(100)), 0);
+        // A feed of two named agents, readable: their names are drawn.
+        QVERIFY(worker.setFeed(named(2)));
+        QCOMPARE(renderAgentNames(worker, request(200, QStringLiteral("all"))), 2);
+        // The feed changes while it plays: the next frame shows the new feed, not the old one.
+        QVERIFY(worker.setFeed(named(9)));
+        QCOMPARE(renderAgentNames(worker, request(300, QStringLiteral("all"))), 9);
+        // A feed of nobody is no feed at all: the text goes.
+        QVERIFY(worker.setFeed({}));
+        QCOMPARE(renderAgentNames(worker, request(400, QStringLiteral("all"))), 0);
+        // A feed that is not an object is refused, and the feed before (none) stands.
+        QVERIFY(!worker.setFeed("nonsense"));
+        QCOMPARE(renderAgentNames(worker, request(500, QStringLiteral("all"))), 0);
+    }
+
+    // The level counts in the very next frame (commit 1): with a feed, a frame at "all" carries the names and
+    // cards, and the frame after a fall to "none" carries none of them. The text is made from the feed and the
+    // level of the frame, so there is no text of the level before left to show.
+    void levelCountsInTheVeryNextFrame() {
+        Scene::Worker worker;
+        QVERIFY(worker.setFeed(named(3)));
+        QVERIFY(renderSprites(worker, request(300, QStringLiteral("all"))) > 0);
+        // The level falls to none: no text in the very next frame.
+        QCOMPARE(renderSprites(worker, request(301, QStringLiteral("none"))), 0);
+        // And back up: the feed is still the person's, so the names are drawn again.
+        QVERIFY(renderSprites(worker, request(302, QStringLiteral("all"))) > 0);
+    }
+
+    static Scene::Request request(double time, const QString &readable = QStringLiteral("none")) {
+        Scene::Request r;
+        r.time = time;
+        r.size = QSize(1920, 1080);
+        r.seed = 7;
+        r.glow = 1.0;
+        r.still = false;
+        r.readable = readable;
+        return r;
+    }
+
+    // Renders one frame on the worker's thread and counts the painted sprites (text) it returns. The frame
+    // comes back on this thread (the worker posts it here), so a short event loop waits for it without a race.
+    static int renderSprites(Scene::Worker &worker, const Scene::Request &request) {
+        int sprites = -1;
+        QEventLoop loop;
+        QTimer guard;
+        guard.setSingleShot(true);
+        worker.render(request, &worker, [&](const Scene::Frame &frame) {
+            sprites = frame.sprites.size();
+            loop.quit();
+        });
+        QObject::connect(&guard, &QTimer::timeout, &loop, &QEventLoop::quit);
+        guard.start(5000);
+        loop.exec();
+        return sprites;
+    }
+
+    // The number of distinct agents whose name is painted in one frame. A name sprite is painted twice (a
+    // shade behind it and the name itself), but both carry the same key, so each agent is counted once. The
+    // clock is a text sprite too, but its text is a time of day, never an agent name, so it is not counted.
+    static int renderAgentNames(Scene::Worker &worker, const Scene::Request &request) {
+        QSet<QString> names;
+        QEventLoop loop;
+        QTimer guard;
+        guard.setSingleShot(true);
+        worker.render(request, &worker, [&](const Scene::Frame &frame) {
+            for (const Scene::Sprite &sprite : frame.sprites)
+                if (sprite.key.startsWith(QStringLiteral("text")) && sprite.key.contains(QStringLiteral("Worker ")))
+                    names.insert(sprite.key);
+            loop.quit();
+        });
+        QObject::connect(&guard, &QTimer::timeout, &loop, &QEventLoop::quit);
+        guard.start(5000);
+        loop.exec();
+        return names.size();
+    }
 };
 
-QTEST_GUILESS_MAIN(TstCore)
+QTEST_MAIN(TstCore)
 #include "tst_core.moc"

@@ -71,6 +71,7 @@ int PowerSettings::sleepAc() const { return intKey(u"sleep_ac"_s, 0, 0); }
 int PowerSettings::sleepBattery() const { return intKey(u"sleep_battery"_s, 0, 0); }
 bool PowerSettings::keepOnMedia() const { return boolKey(u"keep_on_media"_s, true); }
 bool PowerSettings::dimBeforeOff() const { return boolKey(u"dim_before_off"_s, true); }
+bool PowerSettings::oled() const { return boolKey(u"oled"_s, true); }
 
 // When process `pid` started (field 22 of /proc/<pid>/stat), or -1. The name before it may hold spaces and brackets.
 static qint64 startTime(int pid)
@@ -161,7 +162,7 @@ bool PowerSettings::set(const QString &key, const QVariant &value)
             return false;
         return save(key, n);
     }
-    if (key == u"keep_on_media" || key == u"dim_before_off")
+    if (key == u"keep_on_media" || key == u"dim_before_off" || key == u"oled")
         return save(key, value.toBool());
     return false;
 }

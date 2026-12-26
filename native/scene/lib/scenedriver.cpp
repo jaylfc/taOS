@@ -5,13 +5,14 @@
 #include <QDateTime>
 #include <QDir>
 #include <QFile>
+#include <QJsonDocument>
 #include <QLocale>
 #include <QQuickWindow>
 #include <QSet>
 
 namespace Scene {
 
-Worker::Worker(const QByteArray &feed) : m_feed(feed) {
+Worker::Worker(const QByteArray &feed) : m_feed(feed), m_fresh(!feed.isEmpty()) {
     m_inThread = new QObject;
     m_inThread->moveToThread(&m_thread);
     m_thread.setObjectName(QStringLiteral("scene-core"));
@@ -25,6 +26,16 @@ Worker::~Worker() {
     delete m_inThread;
 }
 
+// Thread safe: the feed is checked here, on the calling thread, and taken up by the next frame. An empty
+// feed is no feed at all; a feed that is not a JSON object is refused and the feed before stands.
+bool Worker::setFeed(const QByteArray &feed) {
+    if (!feed.isEmpty() && !QJsonDocument::fromJson(feed).isObject()) return false;
+    QMutexLocker lock(&m_mutex);
+    m_feed = feed;
+    m_fresh = true;
+    return true;
+}
+
 void Worker::render(const Request &request, QObject *context, std::function<void(const Frame &)> done) {
     QPointer<QObject> alive(context);
     QMetaObject::invokeMethod(m_inThread, [this, request, alive, done] {
@@ -32,7 +43,17 @@ void Worker::render(const Request &request, QObject *context, std::function<void
             m_core = new Core;
             QString error;
             if (!m_core->load(&error)) qFatal("scene: the core does not load: %s", qUtf8Printable(error));
-            m_core->setFeed(m_feed);
+        }
+        // The feed can change while the picture plays: it is taken up here, on the core's thread, and the
+        // frame is made after the change. The feed always drives the orbs; the readable level controls
+        // whether names and cards are drawn. When the level falls to "none" the names and cards stop, but
+        // the orbs stay, because the feed still represents the person's agents.
+        {
+            QMutexLocker lock(&m_mutex);
+            if (m_fresh) {
+                m_core->setFeed(m_feed);
+                m_fresh = false;
+            }
         }
         const Frame frame = m_core->render(request);
         if (alive) QMetaObject::invokeMethod(alive.data(), [done, frame] { done(frame); }, Qt::QueuedConnection);
