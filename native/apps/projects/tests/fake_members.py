@@ -62,6 +62,43 @@ def stats():
         return {"invite_reqs": list(M["reqs"])}
 
 
+def control_extra(b):
+    """Knobs this card owns, for its own tests."""
+    with lk:
+        for k in ("lead_refused", "canvas_refused", "members_refused", "registry_refused",
+                  "agents_fails", "registry_fails"):
+            if k in b:
+                M[k] = bool(b[k])
+
+
+def _registry_handle(h, verb, path, body, admin):
+    """The registry routes this page needs: GET /api/agents/registry, PATCH one entry, and GET
+    /api/agents. A PATCH that is refused changes nothing and answers 409 with the controller's words."""
+    with lk:
+        M["reqs"].append(dict(method=verb, path=path, body=body))
+    if path == "/api/agents/registry" and verb == "GET":
+        if M["registry_fails"]:
+            return h.send_json({"error": "registry offline"}, 500)
+        return h.send_json(list(M["registry"]))
+    if path == "/api/agents" and verb == "GET":
+        if M["agents_fails"]:
+            return h.send_json({"error": "agents offline"}, 500)
+        return h.send_json(list(M["agents"]))
+    if verb == "PATCH" and path.startswith("/api/agents/registry/"):
+        cid = path.rsplit("/", 1)[1]
+        entry = next((r for r in M["registry"] if r.get("canonical_id") == cid), None)
+        if entry is None:
+            return h.send_json({"error": "not found"}, 404)
+        if M.get("registry_refused"):
+            return h.send_json({"error": "the registry is not accepting changes right now"}, 409)
+        if "display_name" in body and str(body["display_name"]).strip():
+            entry["display_name"] = str(body["display_name"]).strip()
+        return h.send_json(entry)
+    if admin is None:
+        return h.send_json({"error": "not found"}, 404)
+    return False
+
+
 def owner_of(project):
     with lk:
         return M["owner"].get(project["id"], project["user_id"])
@@ -84,6 +121,16 @@ def registry(h):
         return h.send_json(list(M["registry"]))
 
 
+def _put_member(pid, member_id, **fields):
+    with lk:
+        rows = M["members"].setdefault(pid, [])
+        for m in rows:
+            if m["member_id"] == member_id:
+                m.update(fields)
+                return dict(m)
+    raise KeyError(member_id)
+
+
 def handle(h, verb, project, rest, body, fixture_admin):
     """rest is the path after /api/projects/{pid}: ["members"...] or ["invites"...]."""
     pid = project["id"]
@@ -97,11 +144,56 @@ def handle(h, verb, project, rest, body, fixture_admin):
         if verb == "GET" and len(rest) == 1:
             with lk:
                 return h.send_json({"items": [dict(m) for m in M["members"].get(pid, [])]})
+        if verb == "PATCH" and len(rest) == 2 and rest[1] == "lead":
+            # set_project_lead: the pointer is exclusive, one lead_member_id, and a member id that is not
+            # on the project is 404. A refused PATCH leaves the rows as they were, so the page reverts.
+            if M.get("lead_refused"):
+                return h.send_json({"error": "not found"}, 404)
+            with lk:
+                _put_member(pid, rest[1], is_lead=1, role="lead")
+                for m in M["members"].get(pid, []):
+                    if m["member_id"] != rest[1] and m.get("is_lead"):
+                        m["is_lead"] = 0
+                        m["role"] = "member"
+            return h.send_json({"ok": True, "lead_member_id": rest[1]})
         if verb == "DELETE" and len(rest) == 2:
             with lk:
                 M["members"][pid] = [m for m in M["members"].get(pid, []) if m["member_id"] != rest[1]]
+                if M["members"][pid] and M.get("lead_member_id") == rest[1]:
+                    M["lead_member_id"] = None
             return h.send_json({"ok": True})
+        if verb == "PATCH" and len(rest) == 3 and rest[1] == "canvas" and rest[2] == "permissions":
+            # set_canvas_permission: both flags are written, "not a member" is 404, and a refused PATCH
+            # leaves the row exactly as it was.
+            agent = rest[2]
+            if M.get("canvas_refused"):
+                return h.send_json({"error": "only the project owner or an admin may change canvas permissions"}, 403)
+            with lk:
+                row = next((m for m in M["members"].get(pid, []) if m["member_id"] == agent), None)
+                if row is None:
+                    return h.send_json({"error": "member not found"}, 404)
+                if "read" in body:
+                    row["can_read_canvas"] = bool(body["read"])
+                if "edit" in body:
+                    row["can_edit_canvas"] = bool(body["edit"])
+            return h.send_json({"ok": True, "agent_id": agent,
+                               "can_read_canvas": bool(row.get("can_read_canvas")),
+                               "can_edit_canvas": bool(row.get("can_edit_canvas"))})
         return h.send_json({"error": "not in the fake"}, 404)
+    if verb == "POST" and len(rest) == 2 and rest[1] == "members":
+        # projects.py POST /members: mode native|clone|human, and a member id that is not in the registry
+        # is 404 (add_member's unknown agent). A refused add leaves the list as it was.
+        kind = body.get("mode", "native")
+        member_id = body.get("member_id") or body.get("agent_id")
+        if M.get("members_refused"):
+            return h.send_json({"error": "not found"}, 404)
+        if kind not in ("native", "clone", "human"):
+            return h.send_json({"error": "mode must be native|clone|human"}, 400)
+        if kind != "human" and not any(r.get("canonical_id") == member_id for r in M.get("registry", [])):
+            return h.send_json({"error": "not found"}, 404)
+        if not any(m["member_id"] == member_id for m in M["members"].get(pid, [])):
+            _put_member(pid, member_id, member_kind=kind, role="member", is_lead=0, added_at=999.0)
+        return h.send_json({"ok": True, "member_id": member_id})
     # invites
     if len(rest) == 1 and verb == "GET":
         with lk:
