@@ -111,6 +111,22 @@ async def test_sessions_that_cannot_be_read_do_not_stop_the_answer(rig, monkeypa
     assert _moods(await _body(rig)) == {"ann": "idle", "ben": "idle"}
 
 
+async def test_unreadable_sessions_with_an_agent_off_refuse_the_whole_answer(rig, monkeypatch):
+    """Which sessions belong to the agent that is off is not known then: no answer rather than one too many."""
+    from tinyagentos.activity import view
+
+    async def broken(*_a, **_kw):
+        raise RuntimeError("disk")
+
+    await rig_sessions(rig, [("hidden-heron", "working", "edit", time.time())])
+    with monkeypatch.context() as patch:
+        patch.setattr(view, "sessions_with_agents", broken)
+        view.forget(rig.state, rig.hub.owner_user_id)
+        r = await rig.get(rig.token, {"locked": "0"})
+        assert r.status_code == 503 and r.json() == {"error": "unavailable"}
+    assert "hidden-heron" not in _moods(await _body(rig)), "it recovers with the next answer"
+
+
 async def test_an_agent_that_is_off_and_somebody_elses_say_nothing(rig):
     await rig_sessions(rig, [("hidden-heron", "working", "web", time.time())])
     await rig_sessions(rig, [("bobs-badger", "working", "read", time.time())], user_id=rig.bob, keep=True)
