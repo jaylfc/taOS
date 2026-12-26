@@ -32,6 +32,7 @@ APPS_RULE_CONFIG = {
             "when_changed": ["desktop/src/apps/*/**"],
             "require_doc": ["README.md"],
             "hint": "a desktop app was added or removed",
+            "structural_scope": "new_toplevel_dir",
         },
         {
             "name": "routes",
@@ -1704,6 +1705,7 @@ class TestNewAppDirOnlyTriggersAppsRule:
             'when_changed = ["desktop/src/apps/*/**"]\n'
             'require_doc = ["README.md"]\n'
             'hint = "a desktop app was added or removed"\n'
+            'structural_scope = "new_toplevel_dir"\n'
         )
         return repo, cfg
 
@@ -1725,6 +1727,79 @@ class TestNewAppDirOnlyTriggersAppsRule:
         monkeypatch.setattr(dg, "REPO_ROOT", repo)
         rc = dg.main(["--config", str(cfg), "diff-gate", "--base", "HEAD~1"])
         assert rc == dg.EXIT_OK
+
+
+class TestAppsRuleConfigPrecision:
+    """The apps rule must fire on new top-level app directories, not on files
+    inside existing apps.
+
+    Regression: PR #2379 added ProjectLists.tsx inside the existing ProjectsApp
+    and doc-gate failed with 'a desktop app was added or removed'. The glob
+    desktop/src/apps/*/** matches every file under every app directory, so
+    adding a component or test to an existing app demands a README edit.
+
+    The fix: the config must express that the apps rule only fires for
+    genuinely new top-level app directories, not files inside existing ones.
+    """
+
+    def test_real_config_file_inside_existing_app_does_not_fire(self):
+        """RED: using the REAL doc-gate.toml config, adding a file inside an
+        existing app must NOT fire the apps rule. This is today's false
+        positive; it must go green after the fix."""
+        with open(REPO_ROOT / "docs" / "doc-gate.toml", "rb") as f:
+            import tomllib
+            config = tomllib.load(f)
+        changed = [("A", "desktop/src/apps/ProjectsApp/ProjectLists.tsx")]
+        # Pass repo_root so the code can compute existing dirs automatically
+        failures = dg.evaluate_rules(changed, [], config, repo_root=REPO_ROOT)
+        apps_fired = any(f.startswith("apps --") for f in failures)
+        assert not apps_fired, (
+            f"apps rule fired on file inside existing app (false positive): "
+            f"{[f for f in failures if f.startswith('apps')]}"
+        )
+
+    def test_real_config_new_top_level_app_fires(self):
+        """GREEN: using the REAL config, adding a genuinely new app must
+        STILL fire the apps rule. This is what the rule is for."""
+        with open(REPO_ROOT / "docs" / "doc-gate.toml", "rb") as f:
+            import tomllib
+            config = tomllib.load(f)
+        changed = [("A", "desktop/src/apps/NewApp/NewApp.tsx")]
+        failures = dg.evaluate_rules(changed, [], config, repo_root=REPO_ROOT)
+        apps_fired = any(f.startswith("apps --") for f in failures)
+        assert apps_fired, f"apps rule did NOT fire on new app: {failures}"
+
+    def test_real_config_nested_file_in_existing_app_does_not_fire(self):
+        """A new file in a nested directory inside an existing app must not
+        fire the apps rule."""
+        with open(REPO_ROOT / "docs" / "doc-gate.toml", "rb") as f:
+            import tomllib
+            config = tomllib.load(f)
+        changed = [("A", "desktop/src/apps/ProjectsApp/components/Panel.tsx")]
+        failures = dg.evaluate_rules(changed, [], config, repo_root=REPO_ROOT)
+        apps_fired = any(f.startswith("apps --") for f in failures)
+        assert not apps_fired, (
+            f"apps rule fired on nested file in existing app: "
+            f"{[f for f in failures if f.startswith('apps')]}"
+        )
+
+    def test_apps_rule_config_has_structural_scope_field(self):
+        """The apps rule in doc-gate.toml must have a field that expresses
+        it only fires for new top-level directories."""
+        with open(REPO_ROOT / "docs" / "doc-gate.toml", "rb") as f:
+            import tomllib
+            config = tomllib.load(f)
+        apps_rule = None
+        for rule in config.get("rules", []):
+            if rule.get("name") == "apps":
+                apps_rule = rule
+                break
+        assert apps_rule is not None, "apps rule not found in config"
+        # The rule must have a field that expresses structural scope
+        has_scope = "structural_scope" in apps_rule or "only_new_toplevel" in apps_rule
+        assert has_scope, (
+            f"apps rule lacks structural scope field: {apps_rule}"
+        )
 
 
 if __name__ == "__main__":
