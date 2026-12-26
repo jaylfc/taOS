@@ -94,9 +94,9 @@ public:
     // source) is never installed silently: --check reports exactly what was and was not verified, and the install
     // needs the person's confirmation (ownerNonce: action update.unverified, subject <app>@<version>#<sha256>).
     Result update(const QString &appId, bool checkOnly, const Progress &p = {}, const QString &ownerNonce = {});
-    // Placement (see placement.h): which CUDA card an app gets and an optional memory cap for its group. `gpu` is a PCI
+    // Placement (see placement.h): which graphics card an app gets and an optional memory cap for its group. `gpu` is a PCI
     // address or "auto"; `memory` is "12GiB", "4096MiB" or "none"; an empty string leaves that setting as it is. The
-    // group's devices and limit are re-applied at once. `placementGet` with an empty id lists every setting and this computer's NVIDIA cards.
+    // group's devices and limit are re-applied at once. `placementGet` with an empty id lists every setting and this computer's graphics cards.
     // `gpus` empty leaves the cards as they are; {"auto"} goes back to the default card.
     Result placementSet(const QString &appId, const QStringList &gpus, const QString &memory);
     Result placementClear(const QString &appId);

@@ -11,6 +11,7 @@
 
 #include "appgroups.h"
 #include "manifest.h"
+#include "placement.h"
 #include "owner.h"
 
 #include <memory>
@@ -39,9 +40,40 @@ const QString kCard3090 = u"0000:01:00.0"_s;
 const QString kCard3060 = u"0000:02:00.0"_s;
 } // namespace
 
+
 class TstGpuCompute : public QObject
 {
     Q_OBJECT
+    // The host fixture: a plain PCI directory (vendor, class) per address, as sysfs shows it.
+    struct HostCards
+    {
+        QStringList nv, amd, intel, displayOnly;
+        QString smiOut;
+        bool smiFails = false;
+        QString describe() const
+        {
+            return QStringLiteral("nv=%1 amd=%2 intel=%3 display=%4 smi=%5")
+                .arg(nv.join(','), amd.join(','), intel.join(','), displayOnly.join(','),
+                     smiFails ? "fail" : smiOut.isEmpty() ? "none" : smiOut);
+        }
+        void add(const QString &dir, const QString &pci, const QString &vendor, const QString &cls)
+        {
+            writeFile(dir + u"/"_s + pci + u"/vendor"_s, vendor.toUtf8() + "\n");
+            writeFile(dir + u"/"_s + pci + u"/class"_s, cls.toUtf8() + "\n");
+        }
+        // 0000:01:00.0 NVIDIA 24576, 0000:02:00.0 AMD 16384, 0000:00:02.0 Intel iGPU (display)
+        void setTwoCardFixture(const QString &dir)
+        {
+            nv = {kCard3090};
+            amd = {kCard3060};
+            intel = {u"0000:00:02.0"_s};
+            displayOnly = {u"0000:00:02.0"_s};
+            smiOut = u"00000000:01:00.0, 24576\n00000000:02:00.0, 16384\n"_s;
+            add(dir, kCard3090, u"0x10de"_s, u"0x030000"_s);
+            add(dir, kCard3060, u"0x1002"_s, u"0x030000"_s);
+            add(dir, u"0000:00:02.0"_s, u"0x8086"_s, u"0x030000"_s);
+        }
+    };
     QTemporaryDir m_tmp;
     QString fakeDir, dataDir, xdgData, catDir, pciDir, smi;
     std::unique_ptr<OwnerGate> gate;
@@ -133,14 +165,31 @@ private slots:
         // a stand-in for nvidia-smi: prints $FAKE_SMI_OUT, or fails when FAKE_SMI_FAIL is set
         writeFile(smi, "#!/bin/sh\n[ -n \"$FAKE_SMI_FAIL\" ] && exit 9\nprintf '%s' \"$FAKE_SMI_OUT\"\n", true);
         // two NVIDIA display-class cards and the Intel iGPU, as sysfs shows them
-        for (const auto &c : {std::pair<QString, QString>{kCard3090, u"0x10de"_s}, {kCard3060, u"0x10de"_s}, {u"0000:00:02.0"_s, u"0x8086"_s}}) {
+        for (const auto &c : {std::pair<QString, QString>{kCard3090, u"0x10de"_s}, {kCard3060, u"0x10de"_s}, {u"0000:00:02.0"_s, u"0x8086"_s}, {u"0000:08:00.0"_s, u"0x10de"_s}}) {
             writeFile(pciDir + u"/"_s + c.first + u"/vendor"_s, c.second.toUtf8() + "\n");
-            writeFile(pciDir + u"/"_s + c.first + u"/class"_s, "0x030000\n");
+            writeFile(pciDir + u"/"_s + c.first + u"/class"_s, c.first == u"0000:08:00.0"_s ? "0x040300\n" : "0x030000\n");
         }
     }
     void cleanupTestCase() { gate.reset(); }
+    // the default fixture: two NVIDIA cards and an Intel iGPU, as initTestCase builds them
+    void resetDefaultFixture()
+    {
+        QDir(pciDir).removeRecursively();
+        QDir().mkpath(pciDir);
+        writeFile(pciDir + u"/"_s + kCard3090 + u"/vendor"_s, "0x10de\n");
+        writeFile(pciDir + u"/"_s + kCard3090 + u"/class"_s, "0x030000\n");
+        writeFile(pciDir + u"/"_s + kCard3060 + u"/vendor"_s, "0x10de\n");
+        writeFile(pciDir + u"/"_s + kCard3060 + u"/class"_s, "0x030000\n");
+        writeFile(pciDir + u"/"_s + u"0000:00:02.0"_s + u"/vendor"_s, "0x8086\n");
+        writeFile(pciDir + u"/"_s + u"0000:00:02.0"_s + u"/class"_s, "0x030000\n");
+        // an NVIDIA audio device: a PCI device, but not a graphics card
+        writeFile(pciDir + u"/"_s + u"0000:08:00.0"_s + u"/vendor"_s, "0x10de\n");
+        writeFile(pciDir + u"/"_s + u"0000:08:00.0"_s + u"/class"_s, "0x040300\n");
+    }
     void init()
     {
+        qputenv("TAOS_APPGROUPS_PCI_DIR", pciDir.toUtf8());   // direct localCards() calls in this test see the fixture
+        resetDefaultFixture();
         always.clear();
         QFile::remove(fakeDir + u"/calls.log"_s);
         QDir(dataDir).removeRecursively();
@@ -242,17 +291,21 @@ private slots:
     {
         const Run r = installComfy({{u"FAKE_SMI_FAIL"_s, u"1"_s}});
         QVERIFY2(r.code == 0, qPrintable(r.raw + r.err));
-        QVERIFY2(r.err.contains(u"cannot tell which GPU"_s), qPrintable(r.err));
+        QVERIFY2(r.err.contains(u"cannot tell which graphics card"_s), qPrintable(r.err));
         QVERIFY(!calls().contains(u"pci="_s));
     }
     void aFailedProbeWithOneCardUsesIt()
     {
+        // leave one graphics card only (01:00): the other NVIDIA and the Intel iGPU go, so the single card is used
         QDir(pciDir + u"/"_s + kCard3060).removeRecursively();
+        QDir(pciDir + u"/"_s + u"0000:00:02.0"_s).removeRecursively();
         const Run r = installComfy({{u"FAKE_SMI_FAIL"_s, u"1"_s}});
         QVERIFY2(r.code == 0, qPrintable(r.raw + r.err));
         QVERIFY(calls().contains(u"gpu pci=0000:01:00.0 uid=1000 gid=1000"_s));
         writeFile(pciDir + u"/"_s + kCard3060 + u"/vendor"_s, "0x10de\n");
         writeFile(pciDir + u"/"_s + kCard3060 + u"/class"_s, "0x030000\n");
+        writeFile(pciDir + u"/"_s + u"0000:00:02.0"_s + u"/vendor"_s, "0x8086\n");
+        writeFile(pciDir + u"/"_s + u"0000:00:02.0"_s + u"/class"_s, "0x030000\n");
     }
     void placementChoosesAnotherCardAndReplacesTheStaleDevice()
     {
@@ -290,36 +343,129 @@ private slots:
                  (QJsonArray{kCard3090, kCard3060}));
         // auto means "the default card", so it cannot be mixed with chosen cards
         QCOMPARE(cli({u"placement"_s, u"set"_s, u"comfyui-desktop"_s, u"--gpu"_s, u"auto"_s, u"--gpu"_s, kCard3060}).code, 2);
-        // one bad card refuses the whole change and keeps what was stored
-        QCOMPARE(cli({u"placement"_s, u"set"_s, u"comfyui-desktop"_s, u"--gpu"_s, kCard3060, u"--gpu"_s, u"0000:00:02.0"_s}).code, 5);
+        // a card that is not a graphics card on this computer refuses the whole change and keeps what was stored
+        QCOMPARE(cli({u"placement"_s, u"set"_s, u"comfyui-desktop"_s, u"--gpu"_s, kCard3060, u"--gpu"_s, u"0000:09:00.0"_s}).code, 5);
         QCOMPARE(cli({u"placement"_s, u"get"_s, u"comfyui-desktop"_s, u"--json"_s}).last.value(u"gpus"_s).toArray(),
                  (QJsonArray{kCard3090, kCard3060}));
     }
     void placementGetListsThisComputersCards()
     {
-        // the cards taos-appgroups can hand to a group, with the driver's id so a page can match the controller's list
+        // the cards taos-appgroups can hand to a group (every vendor), with the driver's id for NVIDIA so a page can
+        // match the controller's list; the Intel iGPU is listed too, with empty driver fields it never gave
         const Run g = cli({u"placement"_s, u"get"_s, u"--json"_s},
                           {{u"FAKE_SMI_OUT"_s, u"00000000:01:00.0, 24576, GPU-aaaa-1111, Big Card\n00000000:02:00.0, 12288, GPU-bbbb-2222, Small Card\n"_s}});
         QCOMPARE(g.code, 0);
         const QJsonArray cards = g.last.value(u"cards"_s).toArray();
-        QCOMPARE(cards.size(), 2);
-        QCOMPARE(cards[0].toObject().value(u"pci"_s).toString(), kCard3090);
-        QCOMPARE(cards[0].toObject().value(u"uuid"_s).toString(), u"GPU-aaaa-1111"_s);
-        QCOMPARE(cards[0].toObject().value(u"name"_s).toString(), u"Big Card"_s);
-        QCOMPARE(cards[0].toObject().value(u"memory_mib"_s).toInt(), 24576);
-        QCOMPARE(cards[1].toObject().value(u"uuid"_s).toString(), u"GPU-bbbb-2222"_s);
+        QCOMPARE(cards.size(), 3);   // 01:00, 02:00 (NVIDIA, with driver fields) and 00:02 (Intel iGPU)
+        auto card = [&](const QString &pci) {
+            for (const QJsonValue &v : cards)
+                if (v.toObject().value(u"pci"_s).toString() == pci)
+                    return v.toObject();
+            return QJsonObject();
+        };
+        const QJsonObject big = card(kCard3090);
+        QCOMPARE(big.value(u"uuid"_s).toString(), u"GPU-aaaa-1111"_s);
+        QCOMPARE(big.value(u"name"_s).toString(), u"Big Card"_s);
+        QCOMPARE(big.value(u"memory_mib"_s).toInt(), 24576);
+        QCOMPARE(card(kCard3060).value(u"uuid"_s).toString(), u"GPU-bbbb-2222"_s);
+        // the Intel iGPU is listed too, with the driver fields it never gave (empty), never guessed
+        QVERIFY(card(u"0000:00:02.0"_s).value(u"uuid"_s).toString().isEmpty());
+        QVERIFY(card(u"0000:00:02.0"_s).value(u"memory_mib"_s).isNull());
         // the driver gives no answer: the cards are still listed, their ids are unknown (empty), never guessed
         const Run u = cli({u"placement"_s, u"get"_s, u"--json"_s}, {{u"FAKE_SMI_FAIL"_s, u"1"_s}});
-        QCOMPARE(u.last.value(u"cards"_s).toArray().size(), 2);
-        QVERIFY(u.last.value(u"cards"_s).toArray()[1].toObject().value(u"uuid"_s).toString().isEmpty());
+        QCOMPARE(u.last.value(u"cards"_s).toArray().size(), 3);
+        for (const QJsonValue &v : u.last.value(u"cards"_s).toArray())
+            QVERIFY(v.toObject().value(u"uuid"_s).toString().isEmpty());
     }
-    void placementRefusesWhatIsNotAnNvidiaCard()
+    void placementRefusesWhatIsNotAGraphicsCard()
     {
         QVERIFY2(installComfy().code == 0, "install");
-        QCOMPARE(cli({u"placement"_s, u"set"_s, u"comfyui-desktop"_s, u"--gpu"_s, u"0000:00:02.0"_s}).code, 5);   // the Intel iGPU
+        // the Intel iGPU is a graphics card now (any vendor), so it can be chosen
+        QCOMPARE(cli({u"placement"_s, u"set"_s, u"comfyui-desktop"_s, u"--gpu"_s, u"0000:00:02.0"_s}).code, 0);
         QCOMPARE(cli({u"placement"_s, u"set"_s, u"comfyui-desktop"_s, u"--gpu"_s, u"0000:09:00.0"_s}).code, 5);   // not on this machine
+        // a non-graphics device (an NVIDIA audio device) is refused
+        QCOMPARE(cli({u"placement"_s, u"set"_s, u"comfyui-desktop"_s, u"--gpu"_s, u"0000:08:00.0"_s}).code, 5);
         QCOMPARE(cli({u"placement"_s, u"set"_s, u"comfyui-desktop"_s, u"--gpu"_s, u"01:00.0; rm -rf /"_s}).code, 2);
         QCOMPARE(cli({u"placement"_s, u"set"_s, u"nosuchapp"_s, u"--gpu"_s, kCard3060}).code, 3);
+    }
+
+    void hostCardsAreEnumeratedByVendor()
+    {
+        HostCards h;
+        QDir(pciDir).removeRecursively();   // this test owns the machine
+        h.setTwoCardFixture(pciDir);   // NVIDIA 01:00, AMD 02:00, Intel 00:02 (display)
+        QList<LocalCard> cards = TaosAppGroups::localCards();
+        // every graphics card, whatever vendor, is a compute candidate
+        QCOMPARE(cards.size(), 3);
+        QStringList pci;
+        for (const LocalCard &c : cards)
+            pci << c.pci;
+        QVERIFY(pci.contains(kCard3090));
+        QVERIFY(pci.contains(kCard3060));
+        QVERIFY(pci.contains(u"0000:00:02.0"_s));
+        QVERIFY(!isNvidiaCard(u"0000:00:02.0"_s));   // the Intel iGPU is not NVIDIA, but is a graphics card
+        // a non-graphics NVIDIA device (an audio device, class 0x040300) is not a compute candidate
+        h.add(pciDir, u"0000:07:00.0"_s, u"0x10de"_s, u"0x040300"_s);
+        QCOMPARE(TaosAppGroups::localCards().size(), 3);
+    }
+
+    void anAmdOnlyHostOffersTheAmdCard()
+    {
+        HostCards h;
+        QDir(pciDir).removeRecursively();
+        h.add(pciDir, u"0000:01:00.0"_s, u"0x1002"_s, u"0x030000"_s);
+        h.add(pciDir, u"0000:02:00.0"_s, u"0x8086"_s, u"0x030000"_s);
+        QVERIFY2(TaosAppGroups::localCards().size() == 2, qPrintable(h.describe()));
+        QVERIFY(isNvidiaCard(u"0000:01:00.0"_s) == false);
+        // a placement can name the AMD card, and it is the card the group gets
+        QVERIFY2(installComfy().code == 0, "install");
+        QFile::remove(fakeDir + u"/calls.log"_s);
+        const Run r = cli({u"placement"_s, u"set"_s, u"comfyui-desktop"_s, u"--gpu"_s, u"0000:01:00.0"_s, u"--json"_s});
+        QVERIFY2(r.code == 0, qPrintable(r.raw + r.err));
+        QCOMPARE(r.last.value(u"gpus"_s).toArray(), QJsonArray{u"0000:01:00.0"_s});
+        const QString c = calls();
+        QVERIFY2(c.contains(u"gpu-compute-0000-01-00-0 gpu pci=0000:01:00.0 uid=1000 gid=1000"_s), qPrintable(c));
+        QVERIFY(!c.contains(u"0000:02:00.0"_s));
+    }
+
+    void anIntelOnlyHostOffersTheIntelCard()
+    {
+        HostCards h;
+        QDir(pciDir).removeRecursively();
+        h.add(pciDir, u"0000:01:00.0"_s, u"0x8086"_s, u"0x030000"_s);
+        QVERIFY2(TaosAppGroups::localCards().size() == 1, qPrintable(h.describe()));
+        QVERIFY2(installComfy().code == 0, "install");
+        QFile::remove(fakeDir + u"/calls.log"_s);
+        const Run r = cli({u"placement"_s, u"set"_s, u"comfyui-desktop"_s, u"--gpu"_s, u"0000:01:00.0"_s, u"--json"_s});
+        QVERIFY2(r.code == 0, qPrintable(r.raw + r.err));
+        QCOMPARE(r.last.value(u"gpus"_s).toArray(), QJsonArray{u"0000:01:00.0"_s});
+        QVERIFY2(calls().contains(u"gpu-compute-0000-01-00-0 gpu pci=0000:01:00.0 uid=1000 gid=1000"_s), qPrintable(calls()));
+    }
+
+    void aHostWithNoNvidiaCardStillPassesTheCardThrough()
+    {
+        HostCards h;
+        QDir(pciDir).removeRecursively();
+        h.setTwoCardFixture(pciDir);
+        // nvidia-smi absent or wrong: the cards come from sysfs, not from the driver's tool
+        always[u"FAKE_SMI_OUT"_s] = u"00000000:03:00.0, 8192\n"_s;
+        QVERIFY2(installComfy().code == 0, "install");
+        QFile::remove(fakeDir + u"/calls.log"_s);
+        const Run r = cli({u"placement"_s, u"set"_s, u"comfyui-desktop"_s, u"--gpu"_s, u"0000:02:00.0"_s, u"--json"_s});
+        QVERIFY2(r.code == 0, qPrintable(r.raw + r.err));
+        QVERIFY2(calls().contains(u"gpu-compute-0000-02-00-0 gpu pci=0000:02:00.0 uid=1000 gid=1000"_s), qPrintable(calls()));
+    }
+
+    void aHostWithNoGpuOffersNoCardsAndRefusesChoosing()
+    {
+        HostCards h;
+        QDir(pciDir).removeRecursively();   // no card at all: a machine with no GPU
+        QVERIFY2(TaosAppGroups::localCards().isEmpty(), qPrintable(h.describe()));
+        const Run r = cli({u"placement"_s, u"set"_s, u"comfyui-desktop"_s, u"--gpu"_s, u"0000:01:00.0"_s});
+        QCOMPARE(r.code, 5);   // a machine with no compute card: nothing to choose, nothing invented
+        QVERIFY2(r.err.contains(u"0000:01:00.0"_s), qPrintable(r.err));
+        const Run g = cli({u"placement"_s, u"get"_s, u"--json"_s});
+        QCOMPARE(g.last.value(u"cards"_s).toArray().size(), 0);
     }
 
     // ---- the optional memory cap

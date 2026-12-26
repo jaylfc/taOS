@@ -35,11 +35,11 @@ QString usage()
                                  this command a single-use confirmation (environment TAOS_OWNER_NONCE). Without a valid
                                  one the command exits 10 and says what the person must accept; no flag can stand in.
   placement set <app-id> [--gpu <pci address> ...|auto] [--memory <12GiB>|none|default]
-                                 which CUDA cards an app may use (repeat --gpu for several; default: the NVIDIA card
+                                 which graphics cards an app may use (repeat --gpu for several; default: the card
                                  with the most video memory) and a memory cap for its group (a new group has 8GiB);
                                  applied to the group at once
   placement get [<app-id>] | clear <app-id>
-                                 without an app: every stored setting and this computer's NVIDIA cards (pci, uuid)
+                                 without an app: every stored setting and this computer's graphics cards (pci, uuid)
   move <app-id> --to group:<name> move an installed app and its data to another group (refused while it runs);
                                  the old data is kept as a dated backup until you delete it
   open-url [--from <group>] <url> open a link the way the desktop would: web links in the chosen browser, sign-in

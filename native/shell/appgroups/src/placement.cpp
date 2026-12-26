@@ -134,31 +134,41 @@ QString normalizePci(const QString &busId)
     return (m.captured(1).right(4) + u':' + m.captured(2) + u':' + m.captured(3) + u'.' + m.captured(4)).toLower();
 }
 
-QStringList nvidiaCards()
+QStringList computeCards()
 {
+    // Every display or 3D controller on the machine, whatever vendor: NVIDIA (0x10de), AMD (0x1002), Intel (0x8086)
+    // and any other. A compute card is passed to a group by PCI address (gpu-compute), so the vendor does not
+    // decide whether one can be used: the host's driver does (see README: ROCm/oneAPI need /dev/kfd and the render
+    // node, which the group gets through the gpu-compute device's pci). 0x03xxxx is the display/3D class.
     QStringList cards;
     const QDir dir(pciDir());
     for (const QString &name : dir.entryList(QDir::Dirs | QDir::NoDotAndDotDot, QDir::Name)) {
         if (!validPci(name))
             continue;
         const QString cls = trimmedFile(dir.absoluteFilePath(name) + u"/class"_s);
-        // 0x03xxxx: display controllers (VGA 0300, 3D controller 0302 on compute-only cards)
-        if (trimmedFile(dir.absoluteFilePath(name) + u"/vendor"_s) == u"0x10de"_s && cls.startsWith(u"0x03"_s))
+        if (cls.startsWith(u"0x03"_s))
             cards << name;
     }
     return cards;
 }
 
-bool isNvidiaCard(const QString &pci) { return validPci(pci) && nvidiaCards().contains(pci); }
+bool isNvidiaCard(const QString &pci)
+{
+    // Kept as the driver's own card check: the NVIDIA vendor, display or 3D class. It is no longer what a placement
+    // accepts (see computeCards); this is for callers that mean NVIDIA specifically.
+    return validPci(pci) && trimmedFile(pciDir() + u"/"_s + pci + u"/vendor"_s) == u"0x10de"_s
+           && trimmedFile(pciDir() + u"/"_s + pci + u"/class"_s).startsWith(u"0x03"_s);
+}
 
 QList<LocalCard> localCards()
 {
     QList<LocalCard> cards;
-    for (const QString &pci : nvidiaCards())
+    for (const QString &pci : computeCards())
         cards.append(LocalCard{pci, {}, {}, -1});
     if (cards.isEmpty())
         return cards;
-    // the driver's own tool: memory first (the default card is chosen by it), then the card's id and name
+    // The driver's own tool when there is one: memory first (the default card is chosen by it), then the card's id
+    // and name. It answers for NVIDIA only, so the rest keep empty fields (never guessed).
     QString smi = qEnvironmentVariable("TAOS_APPGROUPS_NVIDIA_SMI");
     if (smi.isEmpty())
         smi = u"nvidia-smi"_s;
@@ -194,7 +204,7 @@ QString defaultComputeCard(QString *why)
 {
     const QList<LocalCard> present = localCards();
     if (present.isEmpty()) {
-        *why = u"no NVIDIA graphics card was found on this computer"_s;
+        *why = u"no graphics card was found on this computer"_s;
         return {};
     }
     QString best;
@@ -207,9 +217,11 @@ QString defaultComputeCard(QString *why)
     }
     if (!best.isEmpty())
         return best;
+    // memory figures come from the driver and only for NVIDIA; without them the first card (sysfs order) is used,
+    // never a guess about which is bigger
     if (present.size() == 1)
         return present.first().pci;
-    *why = u"cannot tell which GPU has the most video memory (nvidia-smi gave no answer); choose one with: taos-appgroups placement set <app-id> --gpu <pci address>"_s;
+    *why = u"cannot tell which graphics card has the most video memory (the driver gave no answer); choose one with: taos-appgroups placement set <app-id> --gpu <pci address>"_s;
     return {};
 }
 
@@ -289,9 +301,9 @@ Result chooseCards(const Manifest &m, const QStringList &gpus, QStringList *card
         if (!validPci(gpu))
             return Result::fail(ExitUsage, u"--gpu takes PCI addresses such as 0000:01:00.0 (repeat it for several cards), or auto alone"_s);
         if (!m.grants.gpuCompute)
-            return Result::fail(ExitRefused, u"%1 does not ask for the gpu-compute grant, so it has no CUDA card to choose"_s.arg(m.name));
-        if (!isNvidiaCard(gpu))
-            return Result::fail(ExitRefused, u"%1 is not an NVIDIA graphics card on this computer"_s.arg(gpu));
+            return Result::fail(ExitRefused, u"%1 does not ask for the gpu-compute grant, so it has no graphics card to choose"_s.arg(m.name));
+        if (!computeCards().contains(gpu))
+            return Result::fail(ExitRefused, u"%1 is not a graphics card on this computer"_s.arg(gpu));
         if (!chosen.contains(gpu))
             chosen << gpu;
     }

@@ -21,7 +21,7 @@ struct Step {
 struct Grants {
     bool network = false;
     bool gpu = false;        // the render node of the display GPU (for drawing the window)
-    bool gpuCompute = false; // one CUDA card, chosen by PCI address (see placement.h); never the display render node
+    bool gpuCompute = false; // one graphics card (any vendor), chosen by PCI address (see placement.h); never the render node
     bool audio = false;      // PulseAudio/PipeWire-pulse socket
     bool documents = false;  // "Documents for apps" folder
     bool downloads = false;  // "Downloads for apps" folder

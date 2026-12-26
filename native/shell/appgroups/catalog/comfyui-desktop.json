@@ -4,7 +4,7 @@
   "id": "comfyui-desktop",
   "name": "ComfyUI",
   "version": "1.2.5",
-  "description": "ComfyUI's official desktop app for making images and video with node graphs. It runs in the Image generation group, uses your NVIDIA card for CUDA, and sets up its own Python and ComfyUI server the first time it opens (this downloads a few gigabytes).",
+  "description": "ComfyUI's official desktop app for making images and video with node graphs. It runs in the Image generation group, uses your graphics card (CUDA on NVIDIA, ROCm on AMD, oneAPI on Intel), and sets up its own Python and ComfyUI server the first time it opens (this downloads a few gigabytes).",
   "publisher": "Comfy Org",
   "homepage": "https://www.comfy.org/",
   "package": "comfyui-desktop-2",

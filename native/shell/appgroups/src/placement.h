@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-// Placement: which CUDA cards an app may use (the gpu-compute grant) and an optional memory cap for its group. A person
-// or agent sets it per app (`taos-appgroups placement`); an app that has no setting gets the NVIDIA card with the most
+// Placement: which graphics cards an app may use (the gpu-compute grant) and an optional memory cap for its group. A
+// person or agent sets it per app (`taos-appgroups placement`); an app that has no setting gets the card with the most
 // video memory, and no memory cap. The settings live in <data>/placement.json, next to the app index.
 #pragma once
 #include "appgroups.h"
@@ -34,11 +34,13 @@ bool isComputeDeviceName(const QString &name);
 // nvidia-smi's bus id ("00000000:01:00.0") in the form Incus takes; empty when it is not a PCI address.
 QString normalizePci(const QString &busId);
 
-// The NVIDIA cards on this machine (display or 3D class, vendor 0x10de), from sysfs (TAOS_APPGROUPS_PCI_DIR in tests).
-// True when `pci` is one of them.
+// Every graphics card on this machine (display or 3D class, any vendor: NVIDIA 0x10de, AMD 0x1002, Intel 0x8086,
+// other), from sysfs (TAOS_APPGROUPS_PCI_DIR in tests). A gpu-compute placement accepts one of these; the host's
+// driver decides whether the group gets the matching runtime (ROCm/oneAPI or CUDA).
+QStringList computeCards();
+// True when `pci` is an NVIDIA graphics card (vendor 0x10de, display or 3D class) on this machine.
 bool isNvidiaCard(const QString &pci);
-QStringList nvidiaCards();
-// One NVIDIA card on this machine as a page or agent sees it: the PCI address placement takes, and what the driver
+// One graphics card on this machine as a page or agent sees it: the PCI address placement takes, and what the driver
 // says about it (uuid "GPU-..." as nvidia-smi and the controller's card list name it, name, memory). What the driver
 // did not say is empty (memoryMiB -1), never guessed.
 struct LocalCard {
@@ -49,9 +51,9 @@ QList<LocalCard> localCards();
 // [{pci, uuid, name, memory_mib}] for --json (memory_mib null when unknown).
 QJsonArray localCardsJson();
 
-// The card an app with no setting gets: the one with the most video memory (nvidia-smi; TAOS_APPGROUPS_NVIDIA_SMI in
-// tests). If memory cannot be read, a lone card is used; with several cards and no memory figures nothing is guessed:
-// the result is empty and `why` says so.
+// The card an app with no setting gets: the one with the most video memory (the driver's answer when it has one;
+// TAOS_APPGROUPS_NVIDIA_SMI in tests). Without memory figures and with several cards nothing is guessed: the result
+// is empty and `why` says so.
 QString defaultComputeCard(QString *why);
 
 AppPlacement placementOf(const QString &appId);
@@ -61,7 +63,7 @@ bool clearPlacement(const QString &appId, QString *err);
 QJsonObject allPlacements();   // {appId: {gpus, memory}}, only what is set
 
 // Applies `--gpu` to `cards`: empty leaves them, {"auto"} clears them (the default card), else every address must be an
-// NVIDIA card on this computer and the app must ask for gpu-compute. One bad card refuses the whole change.
+// Graphics card on this computer and the app must ask for gpu-compute. One bad card refuses the whole change.
 Result chooseCards(const Manifest &m, const QStringList &gpus, QStringList *cards);
 
 // The larger of two caps (a container has one limit for all its apps): "none", no cap, is the largest, and empty, nothing

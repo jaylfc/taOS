@@ -346,6 +346,35 @@ private Q_SLOTS:
     }
 
 
+    void a_gpu_compute_app_is_shown_and_installable_on_a_host_without_nvidia()
+    {
+        // The Store no longer treats the gpu-compute grant as "needs an NVIDIA card": on a cpu-only host the app is
+        // shown and installed like any other, and the engine's catalog does not hide it (the host's driver decides).
+        QTemporaryDir ag;
+        const QString d = ag.path();
+        writeFile(d + u"/catalog.json"_s, jq("{'ok':true,'apps':[{'id':'comfyui-desktop','name':'ComfyUI','type':'container-desktop-app','description':'d','publisher':'Comfy Org','homepage':'https://www.comfy.org/','licence':'AGPL-3.0-or-later','licence_url':'https://www.gnu.org/licenses/agpl-3.0.html','version':'1.2.5','categories':['Graphics'],'can_update':false,'window_app_id':'comfyui-desktop-2','hardware_tiers':{'cpu-only':'full'},'grants':{'gpu':true,'gpu-compute':true},'default_group':{'name':'image-gen','display_name':'Image generation'}}]}"));
+        writeFile(d + u"/list.json"_s, jq("{'ok':true,'apps':[]}"));
+        writeFile(d + u"/groups.json"_s, jq("{'ok':true,'groups':[{'name':'default','display_name':'My apps','state':'running','apps':[]}]}"));
+        qputenv("TAOS_APPGROUPS_BIN", QByteArray(FAKE_APPGROUPS));
+        qputenv("FAKE_AG_DIR", d.toUtf8());
+        qunsetenv("FAKE_AG_FAIL");
+        start();
+        // the engine is fed the catalog above, not the default one, so wait for that app rather than for qwen3-8b
+        QVERIFY(waitFor([this] { return !m_e->app(u"comfyui-desktop"_s).isEmpty(); }));
+        QCOMPARE(m_e->profileId(), QString(u"cpu-only"_s));
+        const QVariantMap e = m_e->app(u"comfyui-desktop"_s);
+        QVERIFY2(!e.value(u"installed"_s).toBool(), "not hidden before installing");
+        QCOMPARE(e.value(u"fit"_s).toString(), u"green"_s);   // fits this cpu-only host, so the Store does not hide or refuse it
+        // it asks for the group it suggests (image-gen) and installs through the engine with no --target
+        m_e->install(u"comfyui-desktop"_s);
+        m_e->chooseGroup(u"comfyui-desktop"_s, u"image-gen"_s);
+        m_e->acceptConsent(u"comfyui-desktop"_s);
+        QVERIFY(waitFor([this] { return stateOf(u"comfyui-desktop"_s) == u"installed"_s; }));
+        const auto log = [&] { QFile f(d + u"/args.log"_s); return f.open(QIODevice::ReadOnly) ? QString::fromUtf8(f.readAll()) : QString(); };
+        QVERIFY2(log().contains(u"install comfyui-desktop --json"_s), qPrintable(log()));
+        qputenv("TAOS_APPGROUPS_BIN", "/nonexistent/taos-appgroups");
+    }
+
     void container_update_of_a_version_only_the_feed_vouches_for_is_shown_and_needs_the_press()
     {
         QTemporaryDir ag;

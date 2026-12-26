@@ -566,7 +566,7 @@ struct AppLock {
 };
 
 // What a group's container is set up with: the union of its apps' grants, plus (not part of a manifest's grants) the
-// CUDA cards its gpu-compute apps asked for and the memory cap. A card request is a PCI address, or empty for "the
+// Graphics cards its gpu-compute apps asked for and the memory cap. A card request is a PCI address, or empty for "the
 // default card": the probe for that only runs when the devices are applied.
 struct GroupGrants : Grants {
     QStringList computeRequests;
@@ -676,14 +676,14 @@ Result applyGrants(const Engine::Impl *d, const QString &ct, const GroupGrants &
                         {u"disk"_s, u"source="_s + docsHost(), u"path=/mnt/taos/documents"_s, u"shift=true"_s});
     good = good && want(u"downloads"_s, g.downloads,
                         {u"disk"_s, u"source="_s + downloadsHost(), u"path=/mnt/taos/downloads"_s, u"shift=true"_s});
-    // gpu-compute: one Incus gpu device per chosen CUDA card (by PCI address), separate from the display render node.
+    // gpu-compute: one Incus gpu device per chosen graphics card (by PCI address), separate from the display render node.
     bool restartNeeded = false;
     QStringList cards;
     if (!g.computeRequests.isEmpty()) {
         for (const QString &req : g.computeRequests) {
             QString pci = req, why;
             if (pci.isEmpty() && (pci = defaultComputeCard(&why)).isEmpty())
-                QTextStream(stderr) << "taos-appgroups: " << why << ": the app runs without a CUDA card\n";
+                QTextStream(stderr) << "taos-appgroups: " << why << ": the app runs without a graphics card\n";
             if (!pci.isEmpty() && !cards.contains(pci))
                 cards << pci;
         }
@@ -736,7 +736,7 @@ bool restartIfIdle(Engine::Impl *d, const QString &ct, const QString &group, con
     const QJsonObject apps = readIndex().value(u"apps"_s).toObject();
     for (auto it = apps.begin(); it != apps.end(); ++it)
         if (it.key() != exceptApp && it.value().toObject().value(u"group"_s).toString() == group) {
-            QTextStream(stderr) << "taos-appgroups: the CUDA card is added, but " << ct
+            QTextStream(stderr) << "taos-appgroups: the graphics card is added, but " << ct
                                 << " has other apps; restart the group (all its apps) for the card to appear in them\n";
             return false;
         }
@@ -1253,7 +1253,7 @@ Result Engine::runRecipe(const Manifest &m, const QString &group, bool *created)
         if (!r.ok)
             return r;
         if (r.data.value(u"restart_needed"_s).toBool() && !restartIfIdle(d, ct, group, m.id))
-            QTextStream(stderr) << "taos-appgroups: " << m.name << " will not see the CUDA card until the group is restarted\n";
+            QTextStream(stderr) << "taos-appgroups: " << m.name << " will not see the graphics card until the group is restarted\n";
     }
     const QString log = dataRoot() + u"/logs/install-"_s + m.id + u".log"_s;
     QDir().mkpath(QFileInfo(log).absolutePath());

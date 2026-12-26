@@ -33,27 +33,29 @@ union of its apps: a network device, the render node of the GPU that is present 
 shared folders (`~/Documents for apps`, `~/Downloads for apps`) when asked for, and per session a proxy to the Wayland
 socket (and the pulse socket for apps with audio).
 
-### The CUDA grant (`gpu-compute`) and placement
+### The graphics-compute grant (`gpu-compute`) and placement
 
-`gpu` is the display grant: one render node, so a window can draw. `gpu-compute` is separate and is for CUDA: for each
+`gpu` is the display grant: one render node, so a window can draw. `gpu-compute` is separate and is for GPU compute: for each
 chosen card the group gets an Incus device `gpu-compute-<pci with dashes>` of type `gpu` with `pci=<address> uid=1000
 gid=1000` (the app user), and the group's config gets `nvidia.runtime=true` and `nvidia.driver.capabilities=compute,utility`
-so Incus injects the host's driver libraries. Only the named card is passed through: a second NVIDIA card on the machine
+so Incus injects the host's driver libraries when the host has NVIDIA hardware (on AMD/Intel the device is still passed
+by PCI address; the host's ROCm/oneAPI runtime and the render node give the group its compute path). Only the named
+card is passed through: a second card on the machine
 is not visible in the group. The key is read when the container starts, so a group with no installed apps is restarted
 once (nothing of the person's runs there); a group that already has apps is never restarted under them: the command says
 so and the card shows up after the group is restarted. `nvidia.runtime` needs an unprivileged container (the groups are).
 
 Which card: `taos-appgroups placement set <app-id> --gpu 0000:01:00.0` (a PCI address; `lspci` shows them), repeated for
 several cards (`--gpu 0000:01:00.0 --gpu 0000:02:00.0`), or `--gpu auto` alone. Every card is checked before anything is
-stored: one that is not an NVIDIA card on this computer refuses the whole change (exit 5), and `auto` mixed with cards
+stored: one that is not a graphics card on this computer refuses the whole change (exit 5), and `auto` mixed with cards
 is a usage error (exit 2). `placement get --json` without an app lists every stored setting (`apps: {<id>: {gpus,
-memory}}`) and this computer's NVIDIA cards (`cards: [{pci, uuid, name, memory_mib}]`, the uuid and name as
+memory}}`) and this computer's graphics cards (`cards: [{pci, uuid, name, memory_mib}]`, the uuid and name as
 `nvidia-smi` gives them, empty when it gives no answer), so a settings page can match a card from the controller's list
 by its uuid. With an app it returns `{id, gpus, memory, asks_for_gpu_compute, effective_gpus, manifest_memory}`. Every
 command with `--json` ends with `{"event":"done","ok":...}` (and `error`, `code` when it failed). A placement file from
 the first version (`{"gpu": "<pci>"}` per app) is still read.
-With no setting an app gets the NVIDIA card with the most video memory (`nvidia-smi`). If memory cannot be read and
-there is more than one card, nothing is guessed: the app gets no CUDA card and a message names the command above. A
+With no setting an app gets the graphics card with the most video memory (the driver's answer when it has one). If memory cannot be read and
+there is more than one card, nothing is guessed: the app gets no card and a message names the command above. A
 container's devices are shared by its apps, so a group holds one device per distinct card its gpu-compute apps chose, and
 the placement can only limit which cards the group can see, not separate two apps inside one group (use two groups
 for that). Settings live in `<data>/placement.json`; changing one re-applies the group at once (the device is hot-plugged,
