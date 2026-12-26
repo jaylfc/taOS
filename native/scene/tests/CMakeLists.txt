@@ -47,4 +47,9 @@ if(TAOS_SAVER)
     add_executable(tst_input tst_input.cpp)
     target_link_libraries(tst_input PRIVATE taossaver Qt6::Test)
     add_test(NAME tst_input COMMAND tst_input)
+
+    # The picture the program gives of itself.
+    add_executable(tst_still tst_still.cpp)
+    target_link_libraries(tst_still PRIVATE taossaver Qt6::Test Qt6::Network)
+    add_test(NAME tst_still COMMAND tst_still)
 endif()

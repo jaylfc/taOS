@@ -101,6 +101,7 @@ on the links. Dust is sparse (300 to
 | `saver/saveraccess.cpp` | the person's agents: asks the node sign-in socket for a screensaver key while the desktop's own sign-in is theirs, then reads the activity feed over http with that key. No nested event loop; the key lives in memory only; the session token is never used, sent or logged |
 | `saver/saverfeed.cpp` | merges the answers: the clock offset (the hub's clock to the PC's), the pulses of the last hour for the ring, nodes and cards replaced by each answer, the level set with the feed of the same answer |
 | `saver/live.cpp` | joins the two to the picture: the feed and level of one answer to every window; KWin's lock state (`shell/common/lockwatch`), closed until it says otherwise. On every change of the lock the text goes first, then it is asked again |
+| `saver/still.cpp` | a PNG of what the windows show now, for the person's own account, through `$XDG_RUNTIME_DIR/taos-saver.sock`: `taos-power picture FILE` asks for it, also above the lock screen. Only this program's windows, never the desktop or the lock screen |
 | `saver/poweroled.cpp` | the `oled` key of `~/.config/taos/power.json`: read at start, watched; a missing or unreadable file reads as on |
 
 - `--open`: takes the keyboard and every click. A key, a click, a tap or the close button ends it with code 0.

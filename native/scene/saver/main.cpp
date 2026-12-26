@@ -5,13 +5,15 @@
 // fault is another code, so that taos-power can lock the PC:
 //   2 wrong arguments   3 --locked without the lock screen permission   4 the graphics chip is another one
 //   5 cannot draw       6 no Wayland display or no layer shell
-// It holds no password code. Its only way out is the activity feed of the person's own hub (saveraccess.h).
+// It holds no password code. Its only way out to a network is the activity feed of the person's own hub
+// (saveraccess.h). The person's own account can ask it for a picture of itself (still.h).
 #include "chipcheck.h"
 #include "scenedriver.h"
 #include "host.h"
 #include "live.h"
 #include "lockpermit.h"
 #include "poweroled.h"
+#include "still.h"
 #include <QFile>
 #include <QGuiApplication>
 #include <QJsonArray>
@@ -118,6 +120,8 @@ int main(int argc, char **argv) {
     });
     Live live(&host, locked);
     if (feedPath.isEmpty()) live.start();   // an invented feed stays alone on the picture
+    saver::Still still([&host] { return host.still(); });
+    if (!still.listen(saver::Still::socketPath())) fputs("taos-saver-host: no pictures of it can be asked for\n", stderr);
     app.exec();
     // Nothing but the person ends it with 0, and that leaves through _exit above.
     return fail(5, "the picture stopped");

@@ -2,6 +2,7 @@
 #include "host.h"
 #include "saverwindow.h"
 #include <QGuiApplication>
+#include <QPainter>
 #include <QScreen>
 #include <unistd.h>
 
@@ -42,6 +43,21 @@ void Host::setFeed(const QByteArray &feed) {
 void Host::setShow(const Scene::Show &show) {
     m_show = show;
     for (SaverWindow *window : std::as_const(m_windows)) window->setShow(show);
+}
+
+QImage Host::still() const {
+    QRect all;
+    for (QScreen *screen : m_windows.keys()) all |= screen->geometry();
+    if (all.isEmpty()) return {};
+    QImage image(all.size(), QImage::Format_RGB32);
+    image.fill(Qt::black);
+    QPainter painter(&image);
+    for (auto it = m_windows.cbegin(); it != m_windows.cend(); ++it) {
+        QImage window = it.value()->grabWindow();
+        window.setDevicePixelRatio(1);
+        painter.drawImage(it.key()->geometry().translated(-all.topLeft()), window);
+    }
+    return image;
 }
 
 void Host::add(QScreen *screen) {

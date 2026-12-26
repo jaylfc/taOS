@@ -245,7 +245,7 @@ private Q_SLOTS:
         QJSValue places = webPlaces();
         for (const QSize size : webSizes) {
             const double side = qMin(size.width(), size.height());
-            double xx = 0, yy = 0, far = 0, least = 1e9, most = 0;
+            double xx = 0, yy = 0, far = 0, least = 1e9, most = 0, narrow = 9, wide = 0;
             for (int seed : {1, 2, 3, 7}) {
                 for (double t = 0; t < 200; t += 2.5) {
                     const Web web = webAt(places, t, size, seed);
@@ -261,6 +261,8 @@ private Q_SLOTS:
                     far = std::max(far, std::hypot(mx - size.width() / 2.0, my - size.height() / 2.0) / side);
                     least = std::min({least, (*right - *left) / side, (*bottom - *top) / side});
                     most = std::max({most, (*right - *left) / side, (*bottom - *top) / side});
+                    narrow = std::min(narrow, (*right - *left) / (*bottom - *top));
+                    wide = std::max(wide, (*right - *left) / (*bottom - *top));
                 }
             }
             const double round = std::sqrt(xx / yy);
@@ -270,6 +272,8 @@ private Q_SLOTS:
             QVERIFY2(round >= 0.95 && round <= 1.05, qPrintable(got));
             QVERIFY2(least >= 0.6 && most <= 1, qPrintable(got));
             QVERIFY2(far <= 0.12, qPrintable(got));
+            // At every moment, not only over a turn: the owner saw a squished ball when it was 0.9.
+            QVERIFY2(narrow >= 0.95 && wide <= 1.05, qPrintable(QString("the outline is %1 to %2 as wide as high").arg(narrow).arg(wide)));
         }
     }
 

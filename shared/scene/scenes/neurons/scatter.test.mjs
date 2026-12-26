@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, it } from "vitest";
 import { placeNodes } from "../../core/layout.mjs";
 import { forgetScatter, seatOrbs, seats, zones, stage } from "./scatter.mjs";
 import { frame } from "./draw.mjs";
+import { places } from "./web.mjs";
 
 const SIZES = [[1920, 1080], [3440, 1440], [3840, 1200], [5120, 1440], [1200, 1920]];
 const HUBS = ["a2a", "memory", "tasks"].map((s) => ({ id: "service:" + s, kind: "service", service: s }))
@@ -20,6 +21,20 @@ const angle = (a, b) => Math.acos(Math.max(-1, Math.min(1, a.dir.reduce((s, v, i
 beforeEach(() => forgetScatter());
 
 describe("places on the ball", () => {
+  it("looks as wide as it is high at every moment, with everybody on it", () => {
+    for (const seed of [1, 7, 8, 42]) {
+      const graph = seatOrbs(seed, list(AGENTS.concat(HUBS))).web;
+      for (const [width, height] of [[3840, 1200], [1200, 1920]]) {
+        for (let t = 0; t < 400; t += 7.3) {
+          const p = places(t, { width, height, seed }, graph).points;
+          const across = Math.max(...p.map((a) => a.x)) - Math.min(...p.map((a) => a.x));
+          const up = Math.max(...p.map((a) => a.y)) - Math.min(...p.map((a) => a.y));
+          expect(across / up).toBeGreaterThan(0.94);
+          expect(across / up).toBeLessThan(1.06);
+        }
+      }
+    }
+  });
   it("leaves the core's own places alone when no scatter is asked for", () => {
     const nodes = AGENTS.concat(HUBS);
     const options = { width: 3840, height: 1200, seed: 7, speed: 1, brightness: 1 };

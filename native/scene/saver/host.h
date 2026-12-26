@@ -2,6 +2,7 @@
 #pragma once
 #include "scenedriver.h"
 #include <QHash>
+#include <QImage>
 #include <QObject>
 #include <QQmlEngine>
 #include <QTimer>
@@ -23,6 +24,8 @@ public:
     void setShow(const Scene::Show &show);
     // The show in force, so a caller that changes one part of it can hand the whole thing back.
     const Scene::Show &show() const { return m_show; }
+    // What the windows show now, each at the place of its monitor. Null while there is none.
+    QImage still() const;
 
 private:
     void add(QScreen *screen);
