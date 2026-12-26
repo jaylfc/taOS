@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import colorsys
 import json
+import logging
 import re
 from datetime import datetime, timezone
 
@@ -17,6 +18,8 @@ from tinyagentos.coding_live.agent_sessions import sessions_with_agents
 from tinyagentos.device_agents import device_agents, name_is_anothers
 from tinyagentos.routes.device_state import _CAP_LAST_RECAP, _CAP_NAME, _cap, _hue_for
 from tinyagentos.text_repair import clean_text
+
+logger = logging.getLogger(__name__)
 
 _CAP_TITLE = 96
 _LINE_ROWS = 20
@@ -73,15 +76,21 @@ async def questions(state, who: People, owner_id: str, names: list[str]) -> dict
     return found
 
 
-async def own_sessions(state, owner_id: str, rows: dict[str, dict]) -> dict[str, dict]:
-    """The live coding session of each shown agent, by its name, as the devices
-    join them: only one that is surely its own and whose machine answers. With
-    several nobody can say which one speaks for it, so there is none."""
-    if getattr(getattr(state, "coding_live_store", None), "_db", None) is None:
+async def own_sessions(state, who: People, owner_id: str, rows: dict[str, dict]) -> dict[str, dict]:
+    """The live coding session of each shown agent, by its name: only one that
+    is surely its own and whose machine answers. With several nobody
+    can say which one speaks for it, so there is none. A row can hold several
+    registrations of one name: a session of one that is off never counts."""
+    if not rows or getattr(getattr(state, "coding_live_store", None), "_db", None) is None:
+        return {}
+    try:
+        sessions = await sessions_with_agents(state, owner_id)
+    except Exception:  # an extra: the rest of the answer stands without it
+        logger.warning("saver: the coding sessions cannot be read", exc_info=True)
         return {}
     found: dict[str, list[dict]] = {}
-    for session in await sessions_with_agents(state, owner_id):
-        if session["online"] and session["agent_id"]:
+    for session in sessions:
+        if session["online"] and session["agent_id"] and key(session["agent_id"]) not in who.off:
             for name, row in rows.items():
                 if session["agent_id"] in (row.get("ids") or ()):
                     found.setdefault(name, []).append(session)

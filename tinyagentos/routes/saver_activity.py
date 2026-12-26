@@ -59,7 +59,7 @@ async def _build(request: Request, grant, locked: bool, lock: str, boot: str | N
     names = saver_view.shown_agents(told)
     rows = await saver_cards.devices_rows(request, owner, names)
     asking = await saver_cards.questions(state, who, owner, names)
-    sessions = await saver_cards.own_sessions(state, owner, rows)
+    sessions = await saver_cards.own_sessions(state, who, owner, rows)
     body = saver_view.readable(told, saver_cards.agent_nodes(names, rows, asking, sessions), facts=level == "all")
 
     def new_id(real: str) -> str:

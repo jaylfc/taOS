@@ -83,6 +83,34 @@ async def test_two_sessions_of_one_agent_are_not_guessed(rig):
     assert _cards(body) == [] and _moods(body)["ann"] == "idle"
 
 
+async def test_a_registration_that_is_off_lends_nothing_to_one_of_the_same_name(rig):
+    owner, registry = rig.hub.owner_user_id, rig.state.agent_registry
+    for which, on in (("cora-on", 1), ("cora-off", 0)):
+        rec = await registry.register(framework="claude-code", display_name="cora", user_id=owner,
+                                      origin="taos-native")
+        rig.ids[which] = rec["canonical_id"]
+        await registry._db.execute("UPDATE agent_registry SET activity_shown = ? WHERE canonical_id = ?",
+                                   (on, rec["canonical_id"]))
+        await registry._db.commit()
+    await rig_sessions(rig, [("cora-on", "working", "edit", time.time())])
+    assert _cards(await _body(rig), "works"), "the one that is on speaks"
+    await rig_sessions(rig, [("cora-off", "working", "edit", time.time())])
+    body = await _body(rig)
+    assert any("cora" in name for name in _moods(body)), "its row is there"
+    assert _cards(body) == [] and "working" not in _moods(body).values()
+
+
+async def test_sessions_that_cannot_be_read_do_not_stop_the_answer(rig, monkeypatch):
+    from tinyagentos import saver_cards
+
+    async def broken(*_a, **_kw):
+        raise RuntimeError("disk")
+
+    await rig_sessions(rig, [("ann", "working", "edit", time.time())])
+    monkeypatch.setattr(saver_cards, "sessions_with_agents", broken)
+    assert _moods(await _body(rig)) == {"ann": "idle", "ben": "idle"}
+
+
 async def test_an_agent_that_is_off_and_somebody_elses_say_nothing(rig):
     await rig_sessions(rig, [("hidden-heron", "working", "web", time.time())])
     await rig_sessions(rig, [("bobs-badger", "working", "read", time.time())], user_id=rig.bob, keep=True)
