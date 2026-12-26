@@ -38,9 +38,16 @@ die() { echo -e "\033[1;31m[image-edit]\033[0m $*" >&2; exit 1; }
 command -v docker >/dev/null 2>&1 || die "docker not found — the image-edit service installs into its own container"
 [ -f "$SERVICE_DIR/Dockerfile" ] || die "service sources not found at $SERVICE_DIR"
 
-# Idempotent: the right image already running under the right name is done.
+# Idempotent: the right image already running under the right name WITH
+# the requested configuration is done. A changed port, bind or volume is
+# not "already installed" — the container is recreated below, so what the
+# script reports is what is actually published.
+_bindings() { docker inspect -f '{{range $p, $v := .HostConfig.PortBindings}}{{range $v}}{{.HostIp}}:{{.HostPort}} {{end}}{{end}}' "$IMAGE_EDIT_CONTAINER" 2>/dev/null || true; }
+_mounts() { docker inspect -f '{{range .Mounts}}{{.Name}}:{{.Destination}} {{end}}' "$IMAGE_EDIT_CONTAINER" 2>/dev/null || true; }
 if [ "$(docker inspect -f '{{.State.Running}}' "$IMAGE_EDIT_CONTAINER" 2>/dev/null || true)" = "true" ] \
    && [ "$(docker inspect -f '{{.Config.Image}}' "$IMAGE_EDIT_CONTAINER" 2>/dev/null || true)" = "$IMAGE_EDIT_IMAGE" ] \
+   && [ "$(echo $(_bindings))" = "$IMAGE_EDIT_BIND:$IMAGE_EDIT_PORT" ] \
+   && case "$(_mounts)" in *"$IMAGE_EDIT_VOLUME:/models"*) true ;; *) false ;; esac \
    && docker image inspect "$IMAGE_EDIT_IMAGE" >/dev/null 2>&1; then
     log "image-edit already installed and running: $IMAGE_EDIT_IMAGE on $IMAGE_EDIT_BIND:$IMAGE_EDIT_PORT"
     exit 0

@@ -20,6 +20,7 @@ requires:
 install:
   method: script
   script: scripts/install-image-edit.sh
+  uninstall: scripts/uninstall-image-edit.sh
 
 lifecycle:
   backend_type: image-edit

@@ -91,7 +91,7 @@ class UpscaleRequest(BaseModel):
 #  Backend routing                                                            #
 # --------------------------------------------------------------------------- #
 def _get_edit_backend(
-    request: Request, capability: str, tier: str
+    request: Request, capability: str, tier: str, operation: str | None = None
 ) -> Optional[tuple[str, str, Optional[str]]]:
     """Pick a healthy backend for *capability*, ordered by the *tier* type
     preference. Returns (url, type, name) or None when none is available.
@@ -99,12 +99,18 @@ def _get_edit_backend(
     Mirrors ``images._get_image_backend``: capability-driven via the live
     catalog, health/enabled/running already filtered by
     ``backends_with_capability``.
+
+    ``operation`` filters by what a backend can actually do: the image-edit
+    service cannot grow the canvas, so for outpaint it is not a candidate
+    at all (its client's refusal stays as a safeguard, not the answer).
     """
     catalog = getattr(request.app.state, "backend_catalog", None)
     if catalog is None:
         return None
 
     healthy = catalog.backends_with_capability(capability)
+    if operation == "outpaint":
+        healthy = [b for b in healthy if b.type != "image-edit"]
     if not healthy:
         return None
 
@@ -369,6 +375,12 @@ _NO_BACKEND = {
     "error": "No image-editing backend installed. Install Image Edit from the Store."
 }
 
+# remove_background and upscale are served by IOPaint only (the image-edit
+# service grows those endpoints in part 3 of #4491), so their advice names it.
+_NO_BACKEND_IOPAINT = {
+    "error": "No image-editing backend installed. Install IOPaint from the Store."
+}
+
 
 def _backend_error_response(exc: Exception) -> JSONResponse:
     if isinstance(exc, httpx.ConnectError):
@@ -405,7 +417,7 @@ async def edit_image(request: Request, body: EditRequest):
     if source is None:
         return JSONResponse({"error": f"Image '{body.image_ref}' not found"}, status_code=404)
 
-    backend = _get_edit_backend(request, "image-editing", body.tier)
+    backend = _get_edit_backend(request, "image-editing", body.tier, operation=body.op)
     if backend is None:
         return JSONResponse(_NO_BACKEND, status_code=503)
     url, backend_type, _name = backend
@@ -465,7 +477,7 @@ async def remove_background(request: Request, body: RemoveBgRequest):
 
     backend = _get_edit_backend(request, "background-removal", "fast")
     if backend is None:
-        return JSONResponse(_NO_BACKEND, status_code=503)
+        return JSONResponse(_NO_BACKEND_IOPAINT, status_code=503)
     url, _backend_type, _name = backend
 
     image_b64 = base64.b64encode(source.read_bytes()).decode()
@@ -489,7 +501,7 @@ async def upscale_image(request: Request, body: UpscaleRequest):
 
     backend = _get_edit_backend(request, "upscale", "fast")
     if backend is None:
-        return JSONResponse(_NO_BACKEND, status_code=503)
+        return JSONResponse(_NO_BACKEND_IOPAINT, status_code=503)
     url, _backend_type, _name = backend
 
     image_b64 = base64.b64encode(source.read_bytes()).decode()

@@ -279,3 +279,153 @@ def test_service_allows_a_network_bind_only_with_the_explicit_flag():
     assert settings.host == "0.0.0.0"
     with pytest.raises(ValueError, match="loopback"):
         mod.Settings.from_env({"TAOS_IMAGE_EDIT_HOST": "0.0.0.0"})
+
+
+# ---------------------------------------------------------------------------
+# CodeRabbit round on PR #5113: seven findings, six change the code (the
+# seventh — Store installs registering only at restart — is pre-existing
+# platform behaviour shared with IOPaint and is answered on the PR).
+# ---------------------------------------------------------------------------
+
+import os
+import subprocess
+import threading
+
+import yaml
+
+from tinyagentos.routes import image_edit_client
+
+
+def test_outpaint_never_selects_image_edit():
+    """Extend grows the canvas; the image-edit service cannot, so selection
+    must not pick it for outpaint even when it wins the tier preference."""
+    catalog = _FakeCatalog({"image-editing": [
+        _backend("io", "iopaint"), _backend("ie", "image-edit"), _backend("flux", "flux-fill")]})
+    req = _request_with_catalog(catalog)
+    assert _get_edit_backend(req, "image-editing", "fast", operation="outpaint")[1] == "iopaint"
+    catalog2 = _FakeCatalog({"image-editing": [
+        _backend("io", "iopaint"), _backend("ie", "image-edit")]})
+    req2 = _request_with_catalog(catalog2)
+    assert _get_edit_backend(req2, "image-editing", "quality", operation="outpaint")[1] == "iopaint"
+    # erase keeps the part-2 preference
+    assert _get_edit_backend(req2, "image-editing", "fast", operation="erase")[1] == "image-edit"
+    assert _get_edit_backend(req2, "image-editing", "fast")[1] == "image-edit"
+
+
+def test_no_backend_message_for_iopaint_only_operations():
+    """remove_background and upscale are served by IOPaint only in this part;
+    their no-backend message must say so, not send the user to Image Edit."""
+    from tinyagentos.routes.images_edit import _NO_BACKEND_IOPAINT
+
+    assert "IOPaint" in _NO_BACKEND_IOPAINT["error"]
+    assert "Image Edit" in _NO_BACKEND["error"]
+
+
+def test_uprighting_a_cmyk_jpeg_does_not_silently_keep_the_stored_pixels():
+    """PNG cannot encode CMYK: the uprighted copy must be converted, not
+    dropped back to the un-rotated original (which would misalign the mask)."""
+    img = Image.new("CMYK", (8, 4))
+    px = img.load()
+    for x in range(8):
+        for y in range(4):
+            px[x, y] = (0, 0, 0, 0) if x < 4 else (255, 0, 0, 0)
+    exif = Image.Exif()
+    exif[274] = 2  # mirror horizontal: dimensions stay, pixels flip
+    buf = io.BytesIO()
+    img.save(buf, format="JPEG", exif=exif)
+    out = image_edit_client._upright_for_edit(base64.b64encode(buf.getvalue()).decode())
+    sent = Image.open(io.BytesIO(base64.b64decode(out)))
+    assert sent.format == "PNG" and sent.mode == "RGB"
+    # mirrored: the left edge now carries the cyan half (R near 0 in RGB),
+    # the right edge the white half (R near 255) — JPEG noise aside
+    assert sent.getpixel((0, 1))[0] < 10
+    assert sent.getpixel((7, 1))[0] > 245
+
+
+def test_uprighted_photo_stays_within_the_service_upload_limit():
+    """A big phone photo uprighted to PNG can pass the service's 20 MiB
+    upload limit and come back as a 502; an opaque picture is re-encoded
+    as JPEG instead, which the service accepts."""
+    img = Image.frombytes("RGB", (1200, 1600), os.urandom(1200 * 1600 * 3))
+    exif = Image.Exif()
+    exif[274] = 6
+    buf = io.BytesIO()
+    img.save(buf, format="JPEG", quality=92, exif=exif)
+    # shrink the limit for the test instead of building a 26 MB picture:
+    # the noise PNG is ~5.7 MB, its JPEG ~2.9 MB, so a 4 MB limit separates them
+    out = image_edit_client._upright_for_edit(
+        base64.b64encode(buf.getvalue()).decode(), limit=4 * 1024 * 1024)
+    sent_bytes = base64.b64decode(out)
+    sent = Image.open(io.BytesIO(sent_bytes))
+    assert sent.format == "JPEG"
+    assert len(sent_bytes) <= 4 * 1024 * 1024
+    assert sent.size == (1600, 1200)  # still uprighted
+
+
+@pytest.mark.asyncio
+@respx.mock
+async def test_uprighting_runs_off_the_event_loop(monkeypatch):
+    seen = {}
+
+    def slow_upright(b64, limit=None):
+        seen["thread"] = threading.get_ident()
+        return b64
+
+    monkeypatch.setattr(image_edit_client, "_upright_for_edit", slow_upright)
+    respx.post("http://ie:30910/v1/inpaint").mock(
+        return_value=httpx.Response(200, content=base64.b64decode(_png_b64()),
+                                    headers={"content-type": "image/png"}))
+    client = ImageEditClient("http://ie:30910")
+    await client.inpaint(_png_b64(), _png_b64(color=(255, 255, 255)))
+    assert seen["thread"] != threading.get_ident()
+
+
+def test_manifest_declares_an_uninstall_script_that_keeps_the_models():
+    manifest = ROOT / "app-catalog" / "services" / "image-edit" / "manifest.yaml"
+    data = yaml.safe_load(manifest.read_text())
+    rel = data["install"]["uninstall"]
+    script = (ROOT / rel).read_text()
+    assert "docker rm" in script and "taos-image-edit" in script
+    assert "volume rm" not in script and "docker volume" not in script
+    assert os.access(ROOT / rel, os.X_OK)
+
+
+_FAKE_DOCKER = """#!/bin/bash
+echo "$@" >> "$FAKE_DOCKER_LOG"
+if [ "$1" = "inspect" ]; then
+  case "$3" in
+    *State.Running*) echo "true" ;;
+    *Config.Image*) echo "${FAKE_IMAGE:-taos-image-edit:0.1.0}" ;;
+    *PortBindings*) echo "${FAKE_BINDINGS:-127.0.0.1:30910 }" ;;
+    *Mounts*) echo "${FAKE_MOUNTS:-taos-image-edit-models:/models }" ;;
+  esac
+fi
+exit 0
+"""
+
+
+def _run_installer(tmp_path, env_extra):
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir(exist_ok=True)
+    stub = bin_dir / "docker"
+    stub.write_text(_FAKE_DOCKER)
+    stub.chmod(0o755)
+    log = tmp_path / "docker.log"
+    env = {**os.environ, "PATH": f"{bin_dir}:{os.environ['PATH']}",
+           "FAKE_DOCKER_LOG": str(log), **env_extra}
+    proc = subprocess.run(["bash", str(ROOT / "scripts" / "install-image-edit.sh")],
+                          capture_output=True, text=True, env=env, timeout=60)
+    return proc, log.read_text() if log.exists() else ""
+
+
+def test_installer_skips_when_the_running_config_matches(tmp_path):
+    proc, log = _run_installer(tmp_path, {})
+    assert proc.returncode == 0, proc.stderr
+    assert "run -d" not in log
+
+
+def test_installer_recreates_when_the_requested_port_differs(tmp_path):
+    proc, log = _run_installer(tmp_path, {"TAOS_IMAGE_EDIT_PORT": "30911"})
+    assert proc.returncode == 0, proc.stderr
+    assert "rm -f" in log and "run -d" in log
+    assert "127.0.0.1:30911:30910" in log

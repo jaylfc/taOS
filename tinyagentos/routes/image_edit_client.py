@@ -7,6 +7,7 @@ baseline; the route re-exports the names it has always carried.
 """
 from __future__ import annotations
 
+import asyncio
 import base64
 import io
 
@@ -51,7 +52,12 @@ def _require_image(resp: httpx.Response) -> bytes:
     raise RuntimeError(f"IOPaint returned non-image response: {resp.text[:300]}")
 
 
-def _upright_for_edit(image_b64: str) -> str:
+# The service's upload limit (services/image-edit MAX_UPLOAD_BYTES, 20 MiB):
+# an uprighted picture must stay within what the service accepts.
+_SERVICE_UPLOAD_LIMIT = 20 * 1024 * 1024
+
+
+def _upright_for_edit(image_b64: str, limit: int = _SERVICE_UPLOAD_LIMIT) -> str:
     """Apply the picture's EXIF orientation, if it carries one.
 
     A phone JPEG's stored pixels are sideways; the browser shows it rotated
@@ -61,6 +67,12 @@ def _upright_for_edit(image_b64: str) -> str:
     makes image and mask agree. Pictures without an orientation (and any
     bytes PIL cannot read — the service answers its own clear error for
     those) go through unchanged.
+
+    Two encoding rules keep the uprighted copy sendable: modes PNG cannot
+    encode (a CMYK phone JPEG) are converted to RGB first — silently
+    keeping the stored pixels would misalign the mask — and an opaque
+    picture whose PNG would exceed the service's upload limit is sent as
+    JPEG instead, which the service accepts just as well.
     """
     raw = _strip_data_uri(image_b64)
     try:
@@ -69,9 +81,17 @@ def _upright_for_edit(image_b64: str) -> str:
         if orientation not in (2, 3, 4, 5, 6, 7, 8):
             return raw
         upright = ImageOps.exif_transpose(img)
+        if upright.mode == "CMYK":
+            upright = upright.convert("RGB")
         buf = io.BytesIO()
         upright.save(buf, format="PNG")
-        return base64.b64encode(buf.getvalue()).decode()
+        data = buf.getvalue()
+        has_alpha = upright.mode in ("RGBA", "LA", "PA") or "transparency" in upright.info
+        if len(data) > limit and not has_alpha:
+            buf = io.BytesIO()
+            upright.convert("RGB").save(buf, format="JPEG", quality=90)
+            data = buf.getvalue()
+        return base64.b64encode(data).decode()
     except Exception:  # noqa: BLE001 — not ours to refuse; the service validates
         return raw
 
@@ -101,7 +121,10 @@ class ImageEditClient:
     ) -> bytes:
         if outpaint:
             raise RuntimeError("the image-edit backend does not support outpaint yet")
-        payload = {"image": _upright_for_edit(image_b64), "mask": _strip_data_uri(mask_b64)}
+        # Uprighting decodes and re-encodes the picture; keep that CPU
+        # work off the event loop.
+        payload = {"image": await asyncio.to_thread(_upright_for_edit, image_b64),
+                   "mask": _strip_data_uri(mask_b64)}
         async with httpx.AsyncClient(timeout=self.timeout) as client:
             resp = await client.post(f"{self.base}/v1/inpaint", json=payload)
             resp.raise_for_status()
