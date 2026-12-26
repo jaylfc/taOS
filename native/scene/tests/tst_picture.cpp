@@ -206,7 +206,8 @@ private Q_SLOTS:
         bare.sprites.clear();
         const QImage without = screen.render(bare);
         for (const auto &s : full.sprites) {
-            if (s.key.startsWith(QLatin1String("shade"))) continue;    // black on black, see namesHideTheWeb
+            // Black on black, see namesHideTheWeb and cardsHideTheWeb.
+            if (s.key.startsWith(QLatin1String("shade")) || s.key.startsWith(QLatin1String("cover"))) continue;
             const QRect at(QPoint(int(s.x), int(s.y)), s.image.size());
             QVERIFY2(with.copy(at) != without.copy(at), qPrintable("not drawn: " + s.key.left(40)));
         }
@@ -234,6 +235,35 @@ private Q_SLOTS:
             QVERIFY2(dark > s.image.width() * 0.6, qPrintable(QString("%1 of %2 dark").arg(dark).arg(s.image.width())));
         }
         QVERIFY(seen > 10);
+    }
+
+    // Nor through a card, the pale one before the newest included.
+    void cardsHideTheWeb() {
+        QVERIFY(core.setFeed(testFeed));
+        int cards = 0, pale = 0;
+        for (const double time : {817., 1500., 2100.}) {
+            Scene::Frame frame = at(time, {3840, 1200}, "all");
+            frame.glow.clear(); frame.shape.clear();
+            for (int i = 0; i < 3; ++i) frame.dust[4 * i + 3] = 0;
+            const QList<Scene::Sprite> all = frame.sprites;
+            for (const auto &s : all) {
+                if (!s.key.startsWith(QLatin1String("card")) || s.alpha < 0.3f) continue;
+                ++cards;
+                pale += s.alpha < 0.9f;
+                frame.line.clear();
+                const QImage without = screen.render(frame);
+                const float y = s.y + s.image.height() / 2.f;
+                const float line[] = {s.x - 40, y, s.x + s.image.width() + 40, y, 2, 2, 1, 1, 1, 1, 1};
+                frame.line = QByteArray(reinterpret_cast<const char *>(line), sizeof line);
+                const QImage with = screen.render(frame);
+                QVERIFY2(qRed(with.pixel(int(s.x) - 20, int(y))) > 100, "no line beside the card");
+                int most = 0;
+                for (int x = 40; x < s.image.width() - 40; ++x)
+                    most = qMax(most, qRed(with.pixel(int(s.x) + x, int(y))) - qRed(without.pixel(int(s.x) + x, int(y))));
+                QVERIFY2(most < 40, qPrintable(QString("card at alpha %1: the line shines through by %2").arg(s.alpha).arg(most)));
+            }
+        }
+        QVERIFY(cards >= 3 && pale >= 1);
     }
 
     void oneHour_data() {

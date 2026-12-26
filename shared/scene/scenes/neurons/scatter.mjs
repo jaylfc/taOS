@@ -30,7 +30,7 @@ function random(text, seed) {
 // never so far that one leaves the screen.
 function roamRoom(width, height) {
   var u = Math.min(width, height) / 720;
-  return { x: Math.min(130 * u, width * (width < 2 * height ? 0.055 : 0.066)), y: Math.min(130 * u, height * (width < height ? 0.05 : 0.095)) };
+  return { x: Math.min(152 * u, width * (width < 2 * height ? 0.055 : 0.066)), y: Math.min(130 * u, height * (width < height ? 0.05 : 0.095)) };
 }
 
 // The parts of the screen that belong to the clock and to the news cards, with a

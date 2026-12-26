@@ -95,6 +95,17 @@ QImage card(const Card &c) {
     return image;
 }
 
+// The card's shape in black.
+QImage cover(double w, double h, double u) {
+    QImage image = blank(w, h);
+    QPainter p(&image);
+    quality(p);
+    QPainterPath shape;
+    shape.addRoundedRect(QRectF(1, 1, w - 2, h - 2), 18 * u, 18 * u);
+    p.fillPath(shape, QColor(0, 0, 0, 237));
+    return image;
+}
+
 // "edge" pixels wide, the letters' own outline in black instead of the letters.
 QImage plain(const QString &text, const QFont &font, const QColor &colour, double most, int edge = 0) {
     const QFontMetricsF metrics(font);
@@ -140,6 +151,11 @@ QList<Sprite> Painter::paint(const QJSValue &items) {
                                 QString::number(c.u), c.colour.name(), c.name, c.text, c.foot}.join(QChar(0x1f));
             s.image = m_kept.value(s.key);
             if (s.image.isNull()) s.image = card(c);
+        } else if (kind == QLatin1String("cover")) {
+            const double w = number("w"), h = number("h"), u = number("unit");
+            s.key = QStringList{kind, QString::number(qRound(w)), QString::number(qRound(h)), QString::number(u)}.join(QChar(0x1f));
+            s.image = m_kept.value(s.key);
+            if (s.image.isNull()) s.image = cover(w, h, u);
         } else {
             const double size = number("size"), most = number("max");
             const int weight = item.property(QStringLiteral("weight")).isNumber() ? int(number("weight")) : 500;

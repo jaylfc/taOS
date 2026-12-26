@@ -124,24 +124,22 @@ describe("scattered places", () => {
     }
   });
 
-  it("draws every ball on the screen and clear of the clock and cards while it roams", () => {
-    for (const [width, height] of SIZES) {
-      for (let time = 0; time < 3600; time += 43) {
-        const data = frame(feed(AGENTS.concat(HUBS)), time, { width, height, seed: 7 });
-        const shapes = new Float32Array(data.shape);
-        let balls = 0;
-        for (let i = 0; i < shapes.length; i += 9) {
-          const [x, y, r] = [shapes[i], shapes[i + 1], shapes[i + 2]];
-          if (r < 10 * Math.min(width, height) / 720) continue;
-          balls += 1;
-          const where = `${width}x${height} t ${time} ${Math.round(x)},${Math.round(y)}`;
-          expect(x > 12 && x < width - 12 && y > 12 && y < height - 12, where).toBe(true);
-          for (const z of zones(width, height)) {
-            expect(x > z.left && x < z.right && y > z.top && y < z.bottom, where).toBe(false);
-          }
+  it.each(SIZES)("draws every ball on the screen and clear of the clock and cards while it roams, %ix%i", (width, height) => {
+    for (let time = 0; time < 3600; time += 43) {
+      const data = frame(feed(AGENTS.concat(HUBS)), time, { width, height, seed: 7 });
+      const shapes = new Float32Array(data.shape);
+      let balls = 0;
+      for (let i = 0; i < shapes.length; i += 9) {
+        const [x, y, r] = [shapes[i], shapes[i + 1], shapes[i + 2]];
+        if (r < 10 * Math.min(width, height) / 720) continue;
+        balls += 1;
+        const where = `${width}x${height} t ${time} ${Math.round(x)},${Math.round(y)}`;
+        expect(x > 12 && x < width - 12 && y > 12 && y < height - 12, where).toBe(true);
+        for (const z of zones(width, height)) {
+          expect(x > z.left && x < z.right && y > z.top && y < z.bottom, where).toBe(false);
         }
-        expect(balls, "no ball drawn: the test proves nothing").toBeGreaterThanOrEqual(AGENTS.length);
       }
+      expect(balls, "no ball drawn: the test proves nothing").toBeGreaterThanOrEqual(AGENTS.length);
     }
   });
 

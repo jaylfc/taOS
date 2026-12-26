@@ -52,6 +52,8 @@ function cards(out, feed, time, o, bodies) {
     var ball = null;
     for (j = 0; j < bodies.length; j++) if (bodies[j].label === String(v.node)) ball = bodies[j];
     var colour = ball ? ball.colour : "#A9ADB8";
+    // Dark behind it, also behind a pale one, so no line of the web runs through its words.
+    out.text.push({ t: "cover", x: v.x, y: v.y, w: v.w, h: v.h, unit: u, alpha: Math.min(1, v.alpha * 3) });
     out.text.push({
       t: "card", x: v.x, y: v.y, w: v.w, h: v.h, unit: u, alpha: v.alpha, colour: colour, lines: v.lines,
       pad: m.pad, titleSize: m.title, bodySize: m.body, metaSize: m.meta,

@@ -39,7 +39,11 @@ The picture of the taOS desktop screensaver (`lib/`, the engine) and the program
   card). There are two such
   values, one for not locked and one for while locked; nothing sets either in an installed program yet, so both are
   `none` there. Test builds only: `--test-readable`, `--test-while-locked`, `--test-oled on|off`, `--test-feed`. A card stays in front at least 5
-  seconds and is gone after 60; a question comes first; the one before it moves up and turns pale.
+  seconds and is gone after 60; a question comes first. When a new one comes, the oldest fades out, then the one
+  before it moves up and turns pale, then the new one fades in: two cards never cover each other. A card is as high as
+  its text, at most three lines.
+- The ring has a faint short mark for every minute and a longer, brighter one where something happened; none behind
+  the clock.
 - Clock, date, counts and ring: on an OLED screen (the default) only for 3 seconds after movement, a touch or a key,
   and never on the locked picture; with that off, always. In the open picture on an OLED screen the first key, click
   or tap only brings them; one while they are there ends the show.

@@ -47,8 +47,8 @@ function names(bodies, nodes, o) {
     out.push({ t: "shade", text: text, x: p.place[0], y: y, size: size, max: most, align: "center", colour: WHITE, alpha: 0.9 });
     out.push({
       t: "name", text: text, x: p.place[0], y: y, size: size, max: most, align: "center",
-      // At most half bright, so a name never marks a panel.
-      colour: p.shape === "hub" ? pale(p.colour) : WHITE, alpha: Math.min(0.52, 0.4 + 0.14 * p.light)
+      // Below half bright also with what still shines through the dark edge, so a name never marks a panel.
+      colour: p.shape === "hub" ? pale(p.colour) : WHITE, alpha: Math.min(0.47, 0.38 + 0.12 * p.light)
     });
   }
   return out;
