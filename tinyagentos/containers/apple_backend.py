@@ -16,6 +16,7 @@ import logging
 import os
 
 from .backend import ContainerBackend, ContainerInfo, _parse_memory
+from .bind_mounts import normalise_mount
 
 logger = logging.getLogger(__name__)
 
@@ -96,7 +97,7 @@ class AppleContainerBackend(ContainerBackend):
         image: str = "docker.io/library/debian:bookworm",
         memory_limit: str | None = None,
         cpu_limit: int | None = None,
-        mounts: list[tuple[str, str]] | None = None,
+        mounts: list[tuple[str, str] | dict] | None = None,
         env: dict[str, str] | None = None,
         host_uid: int | None = None,
         root_size_gib: int | None = None,
@@ -118,8 +119,16 @@ class AppleContainerBackend(ContainerBackend):
             argv += ["--memory", ml]
         if cpu_limit:
             argv += ["--cpus", str(cpu_limit)]
-        for host_path, guest_path in mounts or []:
-            argv += ["-v", f"{host_path}:{guest_path}"]
+        # Normalize and validate mounts using shared helper
+        for mount in mounts or []:
+            try:
+                host_path, guest_path, readonly, _shift = normalise_mount(mount)
+            except ValueError as e:
+                return {"success": False, "error": f"invalid mount spec: {e}"}
+            if readonly and not host_path:
+                return {"success": False, "error": "host path is required for readonly mount"}
+            spec = f"{host_path}:{guest_path}:ro" if readonly else f"{host_path}:{guest_path}"
+            argv += ["-v", spec]
         for key, value in (env or {}).items():
             argv += ["-e", f"{key}={value}"]
         argv.append(image)
