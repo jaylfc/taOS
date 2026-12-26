@@ -5,12 +5,13 @@ import QtQuick.Layouts
 import Taos.Apps 1.0
 import Taos.Projects 1.0
 
-// "New project": a name, a short name made from it, and a description. A dialog on a desktop; on a phone a
-// full sheet with Cancel and Create at the top, where the on-screen keyboard cannot cover them. It stays open,
-// with everything typed, until the controller has said yes.
+// "New project": a name, a short name made from it, and a description.
+// A dialog on a desktop; on a phone a full sheet with Cancel and Create at the top.
+// It stays open, with everything typed, until the controller has said yes.
 C.Popup {
     id: root
     property bool sheet: false
+    property int step: 1
     /// The project exists (the controller's row).
     signal created(var project)
 
@@ -69,14 +70,99 @@ C.Popup {
         implicitHeight: column.implicitHeight
         Accessible.role: Accessible.Dialog
         Accessible.name: qsTr("New project")
-        GridLayout {
+        ColumnLayout {
             id: column
             anchors.fill: parent
-            columns: 1
-            rowSpacing: 0
+            spacing: Look.space4
 
-            // Cancel and Create, once: the top bar of a phone's sheet, the foot of a desktop's dialog
-            Item {
+            // Step 1: name, short name, description
+            C.RowLayout {
+                id: step1
+                visible: root.step === 1
+                spacing: Look.space4
+
+                // Name field
+                C.ColumnLayout {
+                    C.FormField {
+                        Layout.fillWidth: true
+                        label: qsTr("Name")
+                        error: form.nameError
+                        errorName: "projectNameError"
+                        suggestions: form.nameSuggestions
+                        onPicked: (value) => root.take(nameField, value)
+                        TaosField {
+                            id: nameField
+                            objectName: "projectName"
+                            Layout.fillWidth: true
+                            implicitHeight: root.sheet ? Look.minHit : 34
+                            readOnly: form.busy
+                            placeholderText: qsTr("For example, Website redesign")
+                            accessibleName: qsTr("Name")
+                            onTextChanged: form.name = text
+                            onAccepted: form.submit()
+                        }
+                    }
+                }
+
+                // Short name field (read-only, made from name)
+                C.ColumnLayout {
+                    C.FormField {
+                        Layout.fillWidth: true
+                        label: qsTr("Short name")
+                        help: qsTr("Used in links and for the project's folder. It cannot be changed later.")
+                        error: form.slugError
+                        errorName: "projectSlugError"
+                        suggestions: form.slugSuggestions
+                        onPicked: (value) => root.take(slugField, value)
+                        TaosField {
+                            id: slugField
+                            objectName: "projectSlug"
+                            Layout.fillWidth: true
+                            implicitHeight: root.sheet ? Look.minHit : 34
+                            readOnly: form.busy
+                            maximumLength: 63
+                            inputMethodHints: Qt.ImhNoAutoUppercase | Qt.ImhNoPredictiveText
+                            placeholderText: qsTr("website-redesign")
+                            accessibleName: qsTr("Short name")
+                            onTextEdited: form.slug = text
+                            onAccepted: form.submit()
+                        }
+                    }
+                }
+
+                // Description field
+                C.ColumnLayout {
+                    C.FormField {
+                        Layout.fillWidth: true
+                        label: qsTr("Description (optional)")
+                        TaosArea {
+                            id: aboutField
+                            objectName: "projectDescription"
+                            Layout.fillWidth: true
+                            rows: 3
+                            placeholderText: qsTr("What is this project for?")
+                            accessibleName: qsTr("Description, optional")
+                            onEdited: form.description = text
+                        }
+                    }
+                }
+            }
+
+            // Step 2: element rows
+            C.RowLayout {
+                id: step2
+                visible: root.step === 2
+                spacing: Look.space4
+
+                CreateElements {
+                    id: elements
+                    objectName: "createElements"
+                }
+            }
+
+            // Top bar: Cancel, Add elements, and Create/Next buttons
+            C.RowLayout {
+                id: buttonBar
                 Layout.row: root.sheet ? 0 : 2
                 Layout.fillWidth: true
                 implicitHeight: root.sheet ? 56 : createButton.implicitHeight + Look.space5
@@ -92,10 +178,18 @@ C.Popup {
                     KeyNavigation.tab: createButton.enabled ? createButton : nameField
                     onClicked: root.close()
                 }
-                Heading {
-                    visible: root.sheet
-                    anchors.horizontalCenter: parent.horizontalCenter
-                    y: createButton.y + (createButton.height - height) / 2
+                TaosButton {
+                    id: addElementsButton
+                    objectName: "addElements"
+                    x: parent.width - width - (root.sheet ? Look.space3 : Look.space5 * 2)
+                    y: createButton.y
+                    implicitHeight: root.sheet ? Look.minHit : 34
+                    text: qsTr("Add elements")
+                    variant: "ghost"
+                    enabled: root.step === 1 && form.canSubmit && !form.busy
+                    onClicked: {
+                        root.step = 2;
+                    }
                 }
                 TaosButton {
                     id: createButton
@@ -103,104 +197,33 @@ C.Popup {
                     x: parent.width - width - (root.sheet ? Look.space3 : Look.space5)
                     y: root.sheet ? (parent.height - height) / 2 : 0
                     implicitHeight: root.sheet ? Look.minHit : 34
-                    text: form.busy ? qsTr("Creating\u2026") : qsTr("Create")
-                    accessibleName: form.busy ? qsTr("Creating the project") : qsTr("Create project")
+                    text: form.busy ? qsTr("Creating\u2026") : (root.step === 1 ? qsTr("Create") : qsTr("Create project & elements"))
+                    accessibleName: form.busy ? qsTr("Creating the project") : (root.step === 1 ? qsTr("Create project") : qsTr("Create project & elements"))
                     variant: "primary"
-                    enabled: form.canSubmit
-                    onClicked: form.submit()
+                    enabled: form.canSubmit && (root.step !== 2 || elements.rowCount > 0)
+                    onClicked: {
+                        if (root.step === 1) {
+                            root.step = 2;
+                        } else {
+                            // Create project and elements
+                            if (form.canSubmit) {
+                                form.busy = true;
+                                Q_EMIT stateChanged();
+                                // First create the project, then elements
+                                elements.submit(form.name, form.slug, form.description);
+                            }
+                        }
+                    }
                 }
                 Rectangle { visible: root.sheet; anchors.bottom: parent.bottom; width: parent.width; height: 1; color: Look.hairline }
             }
-            Heading { visible: !root.sheet; Layout.row: 0; Layout.margins: Look.space5; Layout.bottomMargin: 0 }
 
-            Flickable {
-                id: flick
-                Layout.row: 1
-                Layout.fillWidth: true
-                Layout.fillHeight: true
-                implicitHeight: fields.implicitHeight + 2 * fields.y
-                contentHeight: implicitHeight
-                clip: true
-                boundsBehavior: Flickable.StopAtBounds
-                ColumnLayout {
-                    id: fields
-                    x: root.sheet ? Look.space4 : Look.space5
-                    y: Look.space4
-                    width: flick.width - 2 * x
-                    spacing: Look.space4
-
-                    FormField {
-                        Layout.fillWidth: true
-                        label: qsTr("Name")
-                        error: form.nameError
-                        errorName: "projectNameError"
-                        suggestions: form.nameSuggestions
-                        onPicked: (value) => root.take(nameField, value)
-                        TaosField {
-                            id: nameField
-                            objectName: "projectName"
-                            invalid: form.nameError !== ""
-                            Layout.fillWidth: true
-                            implicitHeight: root.sheet ? Look.minHit : 34
-                            readOnly: form.busy
-                            placeholderText: qsTr("For example, Website redesign")
-                            accessibleName: qsTr("Name")
-                            onTextChanged: form.name = text
-                            onAccepted: form.submit()
-                        }
-                    }
-                    FormField {
-                        Layout.fillWidth: true
-                        label: qsTr("Short name")
-                        help: qsTr("Used in links and for the project's folder. It cannot be changed later.")
-                        error: form.slugError
-                        errorName: "projectSlugError"
-                        suggestions: form.slugSuggestions
-                        onPicked: (value) => root.take(slugField, value)
-                        TaosField {
-                            id: slugField
-                            objectName: "projectSlug"
-                            invalid: form.slugError !== ""
-                            Layout.fillWidth: true
-                            implicitHeight: root.sheet ? Look.minHit : 34
-                            readOnly: form.busy
-                            maximumLength: 63
-                            inputMethodHints: Qt.ImhNoAutoUppercase | Qt.ImhNoPredictiveText
-                            placeholderText: qsTr("website-redesign")
-                            accessibleName: qsTr("Short name")
-                            onTextEdited: form.slug = text
-                            onAccepted: form.submit()
-                        }
-                    }
-                    FormField {
-                        Layout.fillWidth: true
-                        label: qsTr("Description (optional)")
-                        TaosArea {
-                            id: aboutField
-                            objectName: "projectDescription"
-                            Layout.fillWidth: true
-                            rows: 3
-                            placeholderText: qsTr("What is this project for?")
-                            accessibleName: qsTr("Description, optional")
-                            onEdited: form.description = text
-                        }
-                    }
-                    RowLayout {
-                        visible: form.formError !== ""
-                        Layout.fillWidth: true
-                        spacing: Look.space2
-                        Glyph { Layout.alignment: Qt.AlignTop; Layout.topMargin: 2; name: "alert"; size: 16; stroke: 2; color: Look.danger }
-                        TaosText {
-                            objectName: "projectFormError"
-                            Layout.fillWidth: true
-                            text: form.formError
-                            wrapMode: Text.WordWrap
-                            Accessible.ignored: false
-                            Accessible.role: Accessible.AlertMessage
-                            Accessible.name: text
-                        }
-                    }
-                }
+            // While busy, show progress overlay
+            C.ProgressBar {
+                visible: form.busy
+                anchors.centerIn: parent
+                C.Overlay.modal: Rectangle { color: Look.scrim }
+                C.Text { text: qsTr("Creating..."); anchors.centerIn: parent }
             }
         }
     }
