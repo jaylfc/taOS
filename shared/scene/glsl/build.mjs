@@ -67,6 +67,8 @@ function qtHead(decls) {
     } else if (decl.kind === "out") {
       lines.push("layout(location = " + outAt + ") out " + decl.type + " " + decl.name + ";");
       outAt += 1;
+    } else if (decl.type.indexOf("sampler") === 0) {
+      lines.push("layout(binding = 1) uniform " + decl.type + " " + decl.name + ";");
     } else {
       uniforms.push(decl);
     }
@@ -93,6 +95,6 @@ function buildOne(name) {
   process.stdout.write(qtPath + "\n");
 }
 
-["glow", "dust", "shape", "line", "quad.vert", "segment.vert", "full.vert"].forEach(function (name) {
+["glow", "dust", "shape", "line", "quad.vert", "segment.vert", "full.vert", "sprite", "sprite.vert"].forEach(function (name) {
   buildOne(name + ".glsl");
 });

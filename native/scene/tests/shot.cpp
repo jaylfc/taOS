@@ -1,10 +1,13 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // taos-scene-shot: stills and films of the picture for people to look at. Nothing installs it.
 //   taos-scene-shot WIDTHxHEIGHT OUT.png [--time T] [--seed N] [--feed FILE]
+//   [--readable all|names|none] [--shown 0..1]   what a card may say; the clock, counts and ring
 //   taos-scene-shot WIDTHxHEIGHT - --seconds S [...]   raw RGBA frames at 30 a second on stdout
 #include "offscreen.h"
+#include <QDateTime>
 #include <QFile>
 #include <QGuiApplication>
+#include <QLocale>
 #include <cstdio>
 
 int main(int argc, char **argv) {
@@ -20,6 +23,17 @@ int main(int argc, char **argv) {
     const double time = option("--time", "812").toDouble(), seconds = option("--seconds", "0").toDouble();
     const int seed = option("--seed", "7").toInt();
     const QString feedPath = option("--feed", QString());
+    const QString readable = option("--readable", feedPath.isEmpty() ? "none" : "all");
+    const double shown = option("--shown", "0").toDouble();
+    const auto frame = [&](Scene::Core &core, double at, QSize size) {
+        Scene::Request request{at, size, seed, 1.0, false};
+        request.readable = readable;
+        request.shown = shown;
+        const QDateTime now = QDateTime::currentDateTime();
+        request.clockTime = QLocale().toString(now.time(), QLocale::ShortFormat);
+        request.clockDate = QLocale().toString(now.date(), QStringLiteral("dddd d MMMM"));
+        return core.render(request);
+    };
     if (args.size() != 2) {
         fprintf(stderr, "usage: taos-scene-shot WIDTHxHEIGHT OUT.png|- [--time T] [--seed N] [--feed FILE] [--seconds S]\n");
         return 2;
@@ -36,9 +50,9 @@ int main(int argc, char **argv) {
         QFile f(feedPath);
         if (!f.open(QIODevice::ReadOnly) || !core.setFeed(f.readAll())) return 1;
     }
-    if (args[1] != "-") return screen.render(core.render({time, size, seed, 1.0, false})).save(args[1]) ? 0 : 1;
+    if (args[1] != "-") return screen.render(frame(core, time, size)).save(args[1]) ? 0 : 1;
     for (int i = 0; i < int(seconds * 30); ++i) {
-        const QImage image = screen.render(core.render({time + i / 30.0, size, seed, 1.0, false}));
+        const QImage image = screen.render(frame(core, time + i / 30.0, size));
         if (fwrite(image.constBits(), 1, size_t(image.sizeInBytes()), stdout) != size_t(image.sizeInBytes())) return 1;
     }
     return 0;

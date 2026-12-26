@@ -7,6 +7,7 @@
 //   5 cannot draw       6 no Wayland display or no layer shell
 // It holds no password code and no network code.
 #include "chipcheck.h"
+#include "scenedriver.h"
 #include "host.h"
 #include "lockpermit.h"
 #include <QFile>
@@ -58,10 +59,15 @@ int main(int argc, char **argv) {
     QByteArray mode = argc > 1 ? QByteArray(argv[1]) : QByteArray();
     QString feedPath, displayLink = QStringLiteral("/dev/dri/taos-display");
     int used = 2;
+    // Nothing says yet what may be read or what the screen is: nothing of anybody, and an OLED screen.
+    Scene::Show show;
 #ifdef TAOS_SAVER_TEST_OPTIONS
     for (; used + 1 < argc; used += 2) {
         const QByteArray option(argv[used]);
         if (option == "--test-feed") feedPath = QString::fromLocal8Bit(argv[used + 1]);
+        else if (option == "--test-readable") show.readable = QString::fromLatin1(argv[used + 1]);
+        else if (option == "--test-while-locked") show.whileLocked = QString::fromLatin1(argv[used + 1]);
+        else if (option == "--test-oled") show.oled = QByteArray(argv[used + 1]) != "off";
         else if (option == "--test-display-link") displayLink = QString::fromLocal8Bit(argv[used + 1]);
         else break;
     }
@@ -88,7 +94,8 @@ int main(int argc, char **argv) {
 #ifdef TAOS_SAVER_TEST_OPTIONS
     if (!feedPath.isEmpty()) feed = testFeed(feedPath);
 #endif
-    Host host(locked ? &permit : nullptr, feed);
+    show.locked = locked;
+    Host host(locked ? &permit : nullptr, feed, show);
     host.start();
     app.exec();
     // Nothing but the person ends it with 0, and that leaves through _exit above.

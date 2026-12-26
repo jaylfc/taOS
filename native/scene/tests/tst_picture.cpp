@@ -6,6 +6,9 @@
 #include <QElapsedTimer>
 #include <QFile>
 #include <QGuiApplication>
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QJsonObject>
 #include <QTest>
 #include <vector>
 
@@ -48,7 +51,15 @@ class TstPicture : public QObject {
     Scene::Core core;
     QByteArray testFeed;
 
-    Scene::Frame at(double time, QSize size) { return core.render({time, size, 7, 1.0, false}); }
+    static int seed() { return qEnvironmentVariableIsSet("TAOS_SEED") ? qEnvironmentVariableIntValue("TAOS_SEED") : 7; }
+    Scene::Frame at(double time, QSize size, const char *readable = "none", double shown = 0) {
+        Scene::Request request{time, size, seed(), 1.0, false};
+        request.readable = QString::fromLatin1(readable);
+        request.shown = shown;
+        request.clockTime = QStringLiteral("20:33");
+        request.clockDate = QStringLiteral("Friday 25 December");
+        return core.render(request);
+    }
 
 private Q_SLOTS:
     void initTestCase() {
@@ -154,13 +165,117 @@ private Q_SLOTS:
 
     // Design test 15: one hour of picture time, one frame every 10 seconds. No pixel brighter than half in
     // more than 10 percent of the frames; the black share on the same frames.
+    // Names, cards and the clock are painted and drawn; "names" paints no written word, "none" paints nothing.
+    // Reported: the core with 20 agents, names, two news cards, the clock and the ring, letters painted.
+    void timingWords() {
+        QJsonArray nodes, cards;
+        for (int i = 0; i < 20; ++i)
+            nodes.append(QJsonObject{{"id", QString("agent:%1").arg(i)}, {"kind", "agent"}, {"mood", "working"},
+                                     {"name", QString("test data %1").arg(i)}, {"activity_shown", true}});
+        for (int i = 0; i < 2; ++i)
+            cards.append(QJsonObject{{"seq", 90 + i}, {"at", 980 + 10 * i}, {"node", QString("agent:%1").arg(i)},
+                                     {"kind", i ? "asks" : "did"}, {"text", "test data card"}});
+        QVERIFY(core.setFeed(QJsonDocument(QJsonObject{{"nodes", nodes}, {"cards", cards}}).toJson()));
+        QElapsedTimer timer;
+        timer.start();
+        for (int i = 0; i < 100; ++i) QVERIFY(at(999 + i / 30.0, {3840, 1200}, "all", 1).sprites.size() > 20);
+        qInfo("20 agents, 2 cards, names and clock at 3840x1200: core and letters %.1f ms a frame",
+              timer.nsecsElapsed() / 1e6 / 100);
+    }
+
+    void lettersAndCards() {
+        QVERIFY(core.setFeed(testFeed));
+        const QSize size(3840, 1200);
+        const auto words = [](const Scene::Frame &f) {
+            QString all;
+            for (const auto &s : f.sprites) all += s.key + QLatin1Char('\n');
+            return all;
+        };
+        const Scene::Frame none = at(812.4, size), named = at(812.4, size, "names"), full = at(812.4, size, "all");
+        QVERIFY2(none.sprites.isEmpty(), "letters at level none");
+        QVERIFY(words(full).contains(QLatin1String("card")) && words(full).contains(QLatin1String("Test ")));
+        QVERIFY(words(full).contains(QLatin1String("Test tool")));
+        QVERIFY(words(named).contains(QLatin1String("card")));
+        for (const char *secret : {"Finished", "rebuild", "Writing", "Saved", "Test tool", "test-machine", "bold"})
+            QVERIFY2(!words(named).contains(QLatin1String(secret)), secret);
+        const Scene::Frame clock = at(812.4, size, "none", 1);
+        QVERIFY(words(clock).contains(QLatin1String("20:33")));
+        QVERIFY(!words(clock).contains(QLatin1String("working")));
+        QImage with = screen.render(full);
+        Scene::Frame bare = full;
+        bare.sprites.clear();
+        const QImage without = screen.render(bare);
+        for (const auto &s : full.sprites) {
+            // Black on black, see namesHideTheWeb and cardsHideTheWeb.
+            if (s.key.startsWith(QLatin1String("shade")) || s.key.startsWith(QLatin1String("cover"))) continue;
+            const QRect at(QPoint(int(s.x), int(s.y)), s.image.size());
+            QVERIFY2(with.copy(at) != without.copy(at), qPrintable("not drawn: " + s.key.left(40)));
+        }
+    }
+
+    // A line of the web right through a name: beside the letters it is dark, far from them it is untouched.
+    void namesHideTheWeb() {
+        QVERIFY(core.setFeed(testFeed));
+        Scene::Frame frame = at(812.4, {3840, 1200}, "names"), bare;
+        frame.glow.clear(); frame.shape.clear(); frame.line.clear();
+        for (int i = 0; i < 3; ++i) frame.dust[4 * i + 3] = 0;
+        int seen = 0;
+        for (const auto &s : frame.sprites) {
+            if (!s.key.startsWith(QLatin1String("shade"))) continue;
+            ++seen;
+            Scene::Frame one = frame;
+            one.sprites = {s};
+            const float y = s.y + s.image.height() / 2.f;
+            const float line[] = {s.x - 40, y, s.x + s.image.width() + 40, y, 2, 2, 1, 1, 1, 1, 1};
+            one.line = QByteArray(reinterpret_cast<const char *>(line), sizeof line);
+            const QImage image = screen.render(one);
+            int dark = 0;
+            for (int x = 0; x < s.image.width(); ++x) dark += qRed(image.pixel(int(s.x) + x, int(y))) < 60;
+            QVERIFY2(qRed(image.pixel(int(s.x) - 20, int(y))) > 100, "no line beside the name");
+            QVERIFY2(dark > s.image.width() * 0.6, qPrintable(QString("%1 of %2 dark").arg(dark).arg(s.image.width())));
+        }
+        QVERIFY(seen > 10);
+    }
+
+    // Nor through a card, the pale one before the newest included.
+    void cardsHideTheWeb() {
+        QVERIFY(core.setFeed(testFeed));
+        int cards = 0, pale = 0;
+        for (const double time : {817., 1500., 2100.}) {
+            Scene::Frame frame = at(time, {3840, 1200}, "all");
+            frame.glow.clear(); frame.shape.clear();
+            for (int i = 0; i < 3; ++i) frame.dust[4 * i + 3] = 0;
+            const QList<Scene::Sprite> all = frame.sprites;
+            for (const auto &s : all) {
+                if (!s.key.startsWith(QLatin1String("card")) || s.alpha < 0.3f) continue;
+                ++cards;
+                pale += s.alpha < 0.9f;
+                frame.line.clear();
+                const QImage without = screen.render(frame);
+                const float y = s.y + s.image.height() / 2.f;
+                const float line[] = {s.x - 40, y, s.x + s.image.width() + 40, y, 2, 2, 1, 1, 1, 1, 1};
+                frame.line = QByteArray(reinterpret_cast<const char *>(line), sizeof line);
+                const QImage with = screen.render(frame);
+                QVERIFY2(qRed(with.pixel(int(s.x) - 20, int(y))) > 100, "no line beside the card");
+                int most = 0;
+                for (int x = 40; x < s.image.width() - 40; ++x)
+                    most = qMax(most, qRed(with.pixel(int(s.x) + x, int(y))) - qRed(without.pixel(int(s.x) + x, int(y))));
+                QVERIFY2(most < 40, qPrintable(QString("card at alpha %1: the line shines through by %2").arg(s.alpha).arg(most)));
+            }
+        }
+        QVERIFY(cards >= 3 && pale >= 1);
+    }
+
     void oneHour_data() {
         QTest::addColumn<bool>("feed");
-        QTest::newRow("without a feed") << false;
-        QTest::newRow("test data") << true;
+        QTest::addColumn<QByteArray>("readable");
+        QTest::newRow("without a feed") << false << QByteArray("none");
+        QTest::newRow("test data") << true << QByteArray("none");
+        QTest::newRow("test data, names and cards") << true << QByteArray("all");
     }
     void oneHour() {
         QFETCH(bool, feed);
+        QFETCH(QByteArray, readable);
         QVERIFY(core.setFeed(feed ? testFeed : QByteArray()));
         const QSize size(3840, 1200);
         std::vector<quint16> bright(size_t(size.width()) * size.height(), 0);
@@ -169,7 +284,7 @@ private Q_SLOTS:
         QElapsedTimer timer;
         timer.start();
         for (int f = 0; f < Frames; ++f) {
-            const QImage image = screen.render(at(f * 10 + 0.3, size));
+            const QImage image = screen.render(at(f * 10 + 0.3, size, readable.constData()));
             qint64 black = 0;
             for (int y = 0; y < size.height(); ++y) {
                 const QRgb *row = reinterpret_cast<const QRgb *>(image.constScanLine(y));

@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 #pragma once
+#include "scenedriver.h"
 #include <QElapsedTimer>
 #include <QQuickWindow>
 #include <QTimer>
@@ -10,7 +11,6 @@ class QQmlEngine;
 namespace Scene {
 class Item;
 class Worker;
-class Driver;
 }
 
 // One layer-shell window on the overlay layer of one monitor. Without a permit it is the open picture:
@@ -22,6 +22,8 @@ public:
     SaverWindow(QScreen *screen, LockPermit *permit, QQmlEngine *engine, Scene::Worker *worker, int seed);
     bool drewSinceLastAsked() { return m_frames.exchange(0) > 0; }
     void hideButton();
+    void setShow(const Scene::Show &show);
+    bool revealed() const;  // are the clock, counts and ring on the screen?
 
 Q_SIGNALS:
     void ended();           // the person ended the picture
@@ -38,9 +40,11 @@ private:
     void release();
 
     Scene::Item *m_picture = nullptr;
+    Scene::Driver *m_driver = nullptr;
     QQuickItem *m_button = nullptr;
     QTimer m_rest, m_late;
     QPointF m_pointer, m_touch;
     bool m_havePointer = false, m_pressed = false, m_dragged = false, m_open;
+    bool m_oled = true, m_onlyShows = false, m_tapShows = false;
     std::atomic<int> m_frames{0};
 };

@@ -11,6 +11,15 @@ namespace Scene {
 
 class Item;
 
+// What may be on the screen, for the way the picture runs (open or locked). The safe side by default.
+struct Show {
+    QString readable = QStringLiteral("none");  // "all", "names" or "none": not locked
+    QString whileLocked = QStringLiteral("none");
+    bool oled = true;       // clock, counts and ring only for 3 seconds after movement, touch or a key
+    bool locked = false;    // no input reaches a locked picture: with oled they stay away
+    QString level() const { return locked ? whileLocked : readable; }
+};
+
 // The core's own thread. Every driver of the process shares it.
 class Worker : public QObject {
     Q_OBJECT
@@ -33,6 +42,10 @@ class Driver : public QObject {
 public:
     Driver(Worker *worker, Item *item, int seed);
     void start();
+    void setShow(const Show &show) { m_show = show; }
+    void reveal() { m_revealed.start(); }
+    bool revealed() const { return shown() > 0; }
+    double shown() const;    // how much of clock, counts and ring to draw
     int ticks() const { return m_ticks; }
     const LoadGuard &guard() const { return m_guard; }
 
@@ -44,6 +57,8 @@ private:
     Worker *m_worker;
     QPointer<Item> m_item;
     FrameClock m_clock;
+    Show m_show;
+    QElapsedTimer m_revealed;
     LoadGuard m_guard;
     QElapsedTimer m_since, m_looked;
     double m_epoch = 0, m_coreMs = 0;

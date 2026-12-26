@@ -6,6 +6,7 @@
 // start gives the same spots for the same names.
 
 import { hash } from "../../core/num.mjs";
+import { cardArea } from "./cards.mjs";
 
 // Room a place takes, in units of min(width, height) / 720.
 var ROOM_X = 130;
@@ -29,21 +30,16 @@ function random(text, seed) {
 // never so far that one leaves the screen.
 function roamRoom(width, height) {
   var u = Math.min(width, height) / 720;
-  return { x: Math.min(130 * u, width * 0.066), y: Math.min(130 * u, height * (width < height ? 0.05 : 0.095)) };
+  return { x: Math.min(152 * u, width * (width < 2 * height ? 0.055 : 0.066)), y: Math.min(130 * u, height * (width < height ? 0.05 : 0.095)) };
 }
 
 // The parts of the screen that belong to the clock and to the news cards, with a
 // margin for the slow drift of the whole picture.
 function zones(width, height) {
   var u = Math.min(width, height) / 720;
-  var card = Math.min(400 * Math.max(1, u * 0.8), width * 0.27);
-  var tall = 86 * Math.max(0.85, u * 0.85);
   return [
-    { left: width - Math.max(24, width * 0.03) - 290 * u, top: 0, right: width, bottom: height * 0.08 + 130 * u },
-    {
-      left: 0, top: height * 0.58 - 2.4 * (tall + 14),
-      right: Math.max(20, width * 0.03) + card, bottom: height * 0.58 + tall * 1.3
-    }
+    { left: width - Math.max(24, width * 0.03) - 260 * u, top: 0, right: width, bottom: height * 0.05 + 165 * u },
+    cardArea(width, height)
   ];
 }
 
@@ -91,8 +87,8 @@ function grow(field, count) {
       a = random("spot-a:" + o.drawn, o.seed) * Math.PI * 2;
       r = Math.sqrt(random("spot-r:" + o.drawn, o.seed));
       spot = {
-        x: o.width * (0.5 + 0.43 * r * Math.cos(a)),
-        y: o.height * (0.5 + 0.36 * r * Math.sin(a)),
+        x: o.width * (0.5 + 0.47 * r * Math.cos(a)),
+        y: o.height * (0.5 + 0.39 * r * Math.sin(a)),
         level: o.level
       };
       if (free(spot.x, spot.y, o.width, o.height, o.unit) && clear(spot, o.spots, o.unit, o.room)) o.spots.push(spot);

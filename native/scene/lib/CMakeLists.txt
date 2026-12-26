@@ -9,13 +9,15 @@ add_library(taosscene STATIC
     scenedriver.cpp scenedriver.h
     frameclock.cpp frameclock.h
     loadguard.cpp loadguard.h
-    motion.cpp motion.h)
+    motion.cpp motion.h
+    sprites.cpp sprites.h)
 target_include_directories(taosscene PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
 target_link_libraries(taosscene PUBLIC Qt6::Core Qt6::Gui Qt6::GuiPrivate Qt6::Qml Qt6::Quick)
 
 # The scene files go into the program as they are.
 set(scripts core/scene.mjs core/pieces.mjs core/layout.mjs core/route.mjs core/num.mjs
-            scenes/neurons/draw.mjs scenes/neurons/web.mjs scenes/neurons/paint.mjs scenes/neurons/scatter.mjs)
+            scenes/neurons/draw.mjs scenes/neurons/web.mjs scenes/neurons/paint.mjs scenes/neurons/scatter.mjs
+            scenes/neurons/cards.mjs scenes/neurons/hud.mjs)
 foreach(f ${scripts})
     set_source_files_properties(${SHARED}/${f} PROPERTIES QT_RESOURCE_ALIAS ${f})
     list(APPEND script_paths ${SHARED}/${f})
@@ -24,8 +26,8 @@ qt_add_resources(taosscene "taosscene_scripts" PREFIX /taosscene BASE ${SHARED} 
 
 # Shaders: build.mjs writes the Qt text, qsb compiles it. Nothing generated is committed.
 find_program(NODE_EXECUTABLE node REQUIRED)
-set(frag glow dust shape line)
-set(vert quad full segment)
+set(frag glow dust shape line sprite)
+set(vert quad full segment sprite)
 set(gen ${CMAKE_CURRENT_BINARY_DIR}/glsl)
 set(sources ${SHARED}/glsl/build.mjs)
 set(outputs)

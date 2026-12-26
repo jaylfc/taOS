@@ -359,6 +359,19 @@ private Q_SLOTS:
         QVERIFY(!core.setFeed("[1]"));
     }
 
+    // The two settings are apart, and both say nothing until somebody sets them.
+    void whatIsReadableWhileLockedIsItsOwnValue() {
+        Scene::Show show;
+        QCOMPARE(show.level(), QStringLiteral("none"));
+        show.readable = QStringLiteral("all");
+        show.locked = true;
+        QCOMPARE(show.level(), QStringLiteral("none"));
+        show.whileLocked = QStringLiteral("names");
+        QCOMPARE(show.level(), QStringLiteral("names"));
+        show.locked = false;
+        QCOMPARE(show.level(), QStringLiteral("all"));
+    }
+
     void clockNeverFasterThanSet() {
         Scene::FrameClock clock;
         clock.setFps(120);

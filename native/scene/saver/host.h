@@ -14,7 +14,7 @@ class QScreen;
 class Host : public QObject {
     Q_OBJECT
 public:
-    Host(LockPermit *permit, const QByteArray &feed, QObject *parent = nullptr);
+    Host(LockPermit *permit, const QByteArray &feed, const Scene::Show &show, QObject *parent = nullptr);
     void start();
 
 private:
@@ -28,4 +28,5 @@ private:
     QHash<QScreen *, SaverWindow *> m_windows;
     QTimer m_beat;
     int m_seed = 7, m_silent = 0;
+    Scene::Show m_show;
 };

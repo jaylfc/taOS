@@ -82,7 +82,24 @@ def open_picture(saver, probe, shots):
             assert len(inputs(d)) == before, "%s reached the window beneath: %s" % (what, inputs(d)[before:])
             print("ok    %s ends it with 0 in %.2f s and reaches no other window" % (what, took))
 
-        ends(lambda: d.input.key(30), "a key", p)
+        # OLED ticked, the default: the first key only brings the clock, top right; the next one ends.
+        def clock():
+            frame = d.grab()
+            return sum(max(frame.pixel(x, y)) > 90 for y in range(20, 140) for x in range(WIDTH - 340, WIDTH - 20))
+
+        time.sleep(3.8)                                      # after the movement above, hidden again
+        dark, count = clock(), len(inputs(d))
+        d.input.key(30)
+        until(lambda: clock() > dark + 150, "the clock after the first key", 3)
+        time.sleep(0.5)
+        assert p.p.poll() is None and len(inputs(d)) == count, "the first key ended it or got through"
+        print("ok    the first key shows the clock and does not end the show")
+        ends(lambda: d.input.key(30), "a key while the clock is there", p)
+
+        q = d.start_saver("--open", "--test-oled", "off")
+        q.drawing()
+        until(lambda: clock() > dark + 150, "the clock, always there with OLED not ticked", 3)
+        ends(lambda: d.input.key(30), "with OLED not ticked, the first key", q)
         ends(lambda: (d.input.move(100, 600, WIDTH, HEIGHT), d.input.click()), "a click on empty space")
 
         def on_button():
