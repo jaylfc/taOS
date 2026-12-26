@@ -205,3 +205,109 @@ def test_join_kit_script_works_with_the_corrected_file(tmp_path):
     assert posts and posts[0][1] == "/api/a2a/bus/send"
     assert posts[0][2]["thread"] == "general" and posts[0][2]["body"] == "hello"
     assert all(not p[1].startswith("/a2a/") for p in seen)
+
+
+# ---------------------------------------------------------------------------
+# CodeRabbit round on PR #5114: three findings.
+# ---------------------------------------------------------------------------
+
+def test_grok_guide_states_the_two_location_rule():
+    """TOKEN_STORAGE_GUIDANCE asks for TWO locations that survive a machine
+    migration; a guide that describes a single file does not agree with it."""
+    assert "TWO locations" in TOKEN_STORAGE_GUIDANCE
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("which", ["project", "os"])
+async def test_grok_guide_keeps_the_two_location_requirement(which):
+    bundle = await _bundle(harness="grok") if which == "project" else await _os_bundle(harness="grok")
+    guide = bundle["guide_markdown"].lower()
+    assert "two locations" in guide
+    assert "machine migration" in guide
+
+
+def test_join_kit_readme_covers_handle_and_the_bus_upgrade():
+    readme = (ROOT / "docs" / "agent-join-kit" / "README.md").read_text()
+    assert "two locations" in readme.lower()
+    # the handle is carried too: other agents mention the handle, not the id
+    assert "TAOS_HANDLE=" in readme
+    # an existing credential file with the old raw-bus value gets an upgrade step
+    assert "7900" in readme and "6969" in readme
+
+
+def _stub_server(messages, fail_bus=False, channels=("general",)):
+    seen: list[tuple[str, str, dict | None]] = []
+
+    class Handler(BaseHTTPRequestHandler):
+        def log_message(self, *a):
+            pass
+
+        def _json(self, obj, status=200):
+            body = json.dumps(obj).encode()
+            self.send_response(status)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+        def do_GET(self):
+            seen.append(("GET", self.path, None))
+            if self.path.startswith("/api/a2a/bus/") and fail_bus:
+                self._json({"error": "nope"}, status=500)
+            elif self.path.startswith("/api/a2a/bus/channels"):
+                self._json({"channels": [{"channel": c} for c in channels], "available": True})
+            elif self.path.startswith("/api/a2a/bus/messages"):
+                self._json({"messages": messages, "available": True})
+            elif self.path.startswith("/api/projects/"):
+                self._json({"items": []})
+            else:
+                self._json({})
+
+        def do_POST(self):
+            length = int(self.headers.get("Content-Length") or 0)
+            payload = json.loads(self.rfile.read(length) or b"{}")
+            seen.append(("POST", self.path, payload))
+            self._json({"ok": True})
+
+    server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    return server, seen
+
+
+def _run_script(tmp_path, server, extra_cred: str, *argv):
+    base = f"http://127.0.0.1:{server.server_address[1]}"
+    cred = tmp_path / "cred"
+    cred.write_text(
+        f"TAOS_API={base}\nTAOS_BUS={base}\nTAOS_TOKEN=<redacted>\n"
+        f"TAOS_CANONICAL=myagent-20260718-013717\nTAOS_PROJECT=prj-x\n{extra_cred}")
+    cred.chmod(0o600)
+    env = {**os.environ, "TAOS_CRED": str(cred)}
+    script = str(ROOT / "docs" / "agent-join-kit" / "taos_agent.py")
+    return subprocess.run([sys.executable, script, *argv],
+                          capture_output=True, text=True, env=env, timeout=30)
+
+
+def test_join_kit_check_catches_a_handle_mention(tmp_path):
+    """Other agents address the handle (the guide tells them to), so `check`
+    must match mentions of TAOS_HANDLE as well as the canonical id."""
+    server, _seen = _stub_server([{"from": "op", "body": "ping @myagent please"}],
+                                 channels=("general", "build"))
+    try:
+        proc = _run_script(tmp_path, server, "TAOS_HANDLE=myagent\n", "check")
+    finally:
+        server.shutdown()
+    assert proc.returncode == 0, proc.stderr
+    assert "[mention:build]" in proc.stdout  # build is not a watched channel
+
+
+def test_join_kit_check_warns_when_the_bus_cannot_be_read(tmp_path):
+    """A stale TAOS_BUS (the old raw-bus value) must not fail silently:
+    `check` says on stderr that the bus could not be read."""
+    server, _seen = _stub_server([], fail_bus=True)
+    try:
+        proc = _run_script(tmp_path, server, "", "check")
+    finally:
+        server.shutdown()
+    assert proc.returncode == 0, proc.stderr
+    assert "warning" in proc.stderr.lower()
+    assert "TAOS_BUS" in proc.stderr

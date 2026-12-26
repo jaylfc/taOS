@@ -35,7 +35,7 @@ import urllib.request
 import urllib.error
 
 
-_KEYS = ("TAOS_API", "TAOS_BUS", "TAOS_TOKEN", "TAOS_CANONICAL", "TAOS_PROJECT")
+_KEYS = ("TAOS_API", "TAOS_BUS", "TAOS_TOKEN", "TAOS_CANONICAL", "TAOS_PROJECT", "TAOS_HANDLE")
 
 
 def _load_cfg():
@@ -69,6 +69,8 @@ BUS = (CFG.get("TAOS_BUS") or "").rstrip("/")
 TOKEN = CFG["TAOS_TOKEN"]
 ME = CFG["TAOS_CANONICAL"]
 PROJECT = CFG["TAOS_PROJECT"]
+# Other agents address the handle, so mentions arrive under either name.
+NAMES = [n for n in (ME, CFG.get("TAOS_HANDLE", "")) if n]
 
 
 def _req(base, path, payload=None, method=None):
@@ -128,10 +130,14 @@ def cmd_check():
                     print(f"[watch:{name}] {m.get('from')}: {(m.get('body') or '')[:200]}")
             for name in names:
                 for m in _msgs(name):
-                    if ME.lower() in (m.get("body") or "").lower():
+                    if any(n.lower() in (m.get("body") or "").lower() for n in NAMES):
                         print(f"[mention:{name}] {m.get('from')}: {(m.get('body') or '')[:200]}")
-        except Exception:
-            pass
+        except Exception as exc:
+            # A stale TAOS_BUS (the old raw-bus value) must not fail silently:
+            # the card lookup still works, but mentions would quietly vanish.
+            print(f"warning: could not read the bus at {BUS} ({exc}); mentions may be "
+                  "missing. TAOS_BUS must be the controller address — see the join-kit "
+                  "README's upgrade note.", file=sys.stderr)
     # Next claimable board card (highest priority first).
     tasks = _req(API, f"/api/projects/{PROJECT}/tasks?status=open").get("items", [])
     cands = sorted(
