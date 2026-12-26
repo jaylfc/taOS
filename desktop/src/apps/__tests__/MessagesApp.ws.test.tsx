@@ -321,3 +321,56 @@ describe("MessagesApp agent list refresh on focus (tsk-sh4djp)", () => {
     nowSpy.mockRestore();
   });
 });
+
+describe("MessagesApp guest DM live event (tsk-bkxrhu)", () => {
+  beforeEach(() => {
+    vi.useFakeTimers();
+    reset();
+    vi.stubGlobal("WebSocket", MockWebSocket);
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
+    cleanup();
+  });
+
+  it("refetches channels and agent lists on a channel_created event", async () => {
+    const { mock: fetchMock, calls } = makeFetchMock();
+    vi.stubGlobal("fetch", fetchMock);
+
+    render(<MessagesApp windowId="test" />);
+    await openFirstSocket();
+    await act(async () => {});
+
+    const before = calls.filter(
+      (u) => u.includes("/api/chat/channels") || u.includes("/api/agents")
+    ).length;
+
+    MockWebSocket.instances[0].onmessage?.({
+      data: JSON.stringify({
+        type: "channel_created",
+        channel: {
+          id: "ch-guest-dm",
+          name: "Stanley",
+          type: "dm",
+          members: ["user", "hermes"],
+        },
+      }),
+    });
+    await act(async () => {});
+
+    const after = calls.filter(
+      (u) => u.includes("/api/chat/channels") || u.includes("/api/agents")
+    ).length;
+
+    // fetchChannels (+1 channels call) and fetchAgentLists (+2 agents: live + archived)
+    expect(after).toBe(before + 3);
+    expect(fetchMock).toHaveBeenCalledWith(
+      expect.stringContaining("/api/chat/channels"),
+    );
+    expect(fetchMock).toHaveBeenCalledWith(
+      expect.stringContaining("/api/agents?include_guests=1"),
+    );
+  });
+});

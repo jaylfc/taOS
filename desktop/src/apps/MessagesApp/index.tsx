@@ -1695,6 +1695,16 @@ export function MessagesApp({
             }
             break;
 
+          // A DM channel was just created for a guest this person approved
+          // (chat access granted elsewhere, e.g. on another device). Refresh the
+          // channel list and the agent roster so it shows at once, with no
+          // reload or refocus of the open Messages window. Sent to the owner
+          // only by the chat hub (send_to_user), so other people never see it.
+          case "channel_created":
+            void fetchChannels();
+            void fetchAgentLists();
+            break;
+
           // P1b: unread_tick frames (taOStalk P1a backend) carry "something
           // newer than what you have read" for background sidebar channels.
           // Joined sockets get the message frame via hub broadcast and are
