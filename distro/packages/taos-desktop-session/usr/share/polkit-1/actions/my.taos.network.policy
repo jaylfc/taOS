@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE policyconfig PUBLIC "-//freedesktop//DTD PolicyKit Policy Configuration 1.0//EN"
+ "http://www.freedesktop.org/standards/PolicyKit/1/policyconfig.dtd">
+<policyconfig>
+  <vendor>taOS</vendor>
+  <action id="my.taos.network.take-cable">
+    <description>Let taOS manage a wired network connection</description>
+    <message>taOS needs permission to manage this wired network connection</message>
+    <defaults>
+      <allow_any>auth_admin</allow_any>
+      <allow_inactive>auth_admin</allow_inactive>
+      <allow_active>auth_admin</allow_active>
+    </defaults>
+    <annotate key="org.freedesktop.policykit.exec.path">/usr/sbin/taos-network</annotate>
+    <annotate key="org.freedesktop.policykit.exec.argv1">take-cable</annotate>
+  </action>
+</policyconfig>

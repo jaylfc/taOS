@@ -253,6 +253,7 @@ Catalog *Catalog::withBuiltins(QObject *parent)
         {tr("screenshot"), tr("trash"), tr("error"), tr("login"), tr("device"), tr("notification")});
     set(u"sound.quiet", u"sound", tr("Stay quiet"), tr("Do Not Disturb and the lock screen."), {tr("dnd"), tr("do not disturb"), tr("lock")});
     set(u"network.wifi", u"network", tr("Wi-Fi"), tr("Turn Wi-Fi on or off and join a network."), {tr("wifi"), tr("wireless"), tr("internet"), tr("password")});
+    set(u"network.ethernet", u"network", tr("Ethernet"), tr("Turn wired Ethernet on or off."), {tr("ethernet"), tr("cable"), tr("wired"), tr("lan")});
     set(u"network.status", u"network", tr("Connection"), tr("How this device is connected right now."), {tr("ethernet"), tr("cable"), tr("online")});
     set(u"network.bluetooth", u"network", tr("Bluetooth"), tr("Turn Bluetooth on or off and connect devices."), {tr("headphones"), tr("pair"), tr("keyboard"), tr("mouse")});
     set(u"controller.current", u"controller", tr("Main controller"), tr("The controller this device is signed in to."), {tr("address"), tr("server"), tr("signed in")});
