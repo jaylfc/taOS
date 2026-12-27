@@ -433,3 +433,22 @@ def test_uprighting_steps_quality_down_until_within_the_limit():
     assert sent.format == "JPEG"
     assert len(sent_bytes) <= 400_000
     assert sent.size == (1000, 800)
+
+
+
+# ---------------------------------------------------------------------------
+# jaylfc review round on PR #5113 (review 6519831081): the no-backend
+# messages must live only in the client module, not be duplicated in the
+# route. (The installer health-wait tests from the same review live in
+# tests/test_image_edit_installers.py, with the other installer tests.)
+# ---------------------------------------------------------------------------
+
+def test_route_no_backend_messages_are_the_client_objects():
+    """The route must import the three no-backend messages from the client
+    module, not keep equal-but-separate local copies."""
+    from tinyagentos.routes import image_edit_client as client
+    from tinyagentos.routes import images_edit as route
+
+    assert route._NO_BACKEND is client._NO_BACKEND
+    assert route._NO_BACKEND_IOPAINT is client._NO_BACKEND_IOPAINT
+    assert route._NO_BACKEND_OUTPAINT is client._NO_BACKEND_OUTPAINT

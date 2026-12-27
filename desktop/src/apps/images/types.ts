@@ -75,6 +75,17 @@ export const STAGED_TOOLS: ReadonlySet<EditTool> = new Set<EditTool>([
 
 /** Which editing capability each tool needs a healthy backend for.
  *  Tools absent from this map (adjust, vary) need no backend. */
+/** Install hint shown when a tool's capability has no healthy backend.
+ * Names the backend that can actually serve the tool — the same answers
+ * the routes give: Image Edit for erase/inpaint, IOPaint or FLUX Fill for
+ * Extend, IOPaint for background removal and upscale. Tools absent here
+ * fall back to the IOPaint hint. */
+export const TOOL_BACKEND_HINT: Partial<Record<EditTool, string>> = {
+  erase: "Install Image Edit from the Store to use this tool.",
+  inpaint: "Install Image Edit from the Store to use this tool.",
+  extend: "Install IOPaint or FLUX Fill from the Store to use this tool.",
+};
+
 export const TOOL_CAPABILITY: Partial<Record<EditTool, EditCapability>> = {
   erase: "image_editing",
   inpaint: "image_editing",

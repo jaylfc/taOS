@@ -37,12 +37,26 @@ exit 0
 """
 
 
+_CURL_STUB = """#!/bin/bash
+# the installer waits for /health via curl after starting a container;
+# the stub answers healthy unless a test says otherwise
+[ "${FAKE_HEALTH:-ok}" = "ok" ]
+"""
+
+
+def _write_curl_stub(bin_dir):
+    stub = bin_dir / "curl"
+    stub.write_text(_CURL_STUB)
+    stub.chmod(0o755)
+
+
 def _run_installer(tmp_path, env_extra):
     bin_dir = tmp_path / "bin"
     bin_dir.mkdir(exist_ok=True)
     stub = bin_dir / "docker"
     stub.write_text(_FAKE_DOCKER)
     stub.chmod(0o755)
+    _write_curl_stub(bin_dir)
     log = tmp_path / "docker.log"
     env = {**os.environ, "PATH": f"{bin_dir}:{os.environ['PATH']}",
            "FAKE_DOCKER_LOG": str(log), **env_extra}
@@ -96,6 +110,7 @@ def _run_script(tmp_path, script, env_extra):
     stub = bin_dir / "docker"
     stub.write_text(_FAKE_DOCKER_V2)
     stub.chmod(0o755)
+    _write_curl_stub(bin_dir)
     log = tmp_path / "docker.log"
     env = {**os.environ, "PATH": f"{bin_dir}:{os.environ['PATH']}",
            "FAKE_DOCKER_LOG": str(log), **env_extra}
@@ -148,3 +163,24 @@ def test_uninstaller_fails_when_inspection_fails_but_the_container_exists(tmp_pa
 def test_uninstaller_is_quietly_done_when_the_container_is_absent(tmp_path):
     proc, _log = _run_script(tmp_path, "uninstall-image-edit.sh", {"FAKE_CONTAINER": "absent"})
     assert proc.returncode == 0, proc.stderr
+
+
+def test_installer_restores_previous_when_new_container_never_answers_health(tmp_path):
+    """`docker run` returning only proves the container started; if the new
+    container never answers /health on the published port, the previous
+    container must be restored, not removed, and the install must fail."""
+    proc, log = _run_script(tmp_path, "install-image-edit.sh",
+                            {"TAOS_IMAGE_EDIT_PORT": "30911", "FAKE_HEALTH": "fail",
+                             "TAOS_IMAGE_EDIT_HEALTH_TIMEOUT": "2"})
+    assert proc.returncode != 0
+    assert "rename taos-image-edit-previous taos-image-edit" in log
+    assert "start taos-image-edit" in log
+
+
+def test_installer_removes_previous_once_new_container_answers_health(tmp_path):
+    proc, log = _run_script(tmp_path, "install-image-edit.sh",
+                            {"TAOS_IMAGE_EDIT_PORT": "30911", "FAKE_HEALTH": "ok"})
+    assert proc.returncode == 0, proc.stderr
+    # the -previous container is dropped only after the new one started:
+    # the final rm of it comes after "run -d" in the log
+    assert log.rindex("rm -f taos-image-edit-previous") > log.index("run -d")

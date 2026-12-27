@@ -28,6 +28,7 @@ IMAGE_EDIT_CONTAINER="${TAOS_IMAGE_EDIT_CONTAINER:-taos-image-edit}"
 IMAGE_EDIT_PORT="${TAOS_IMAGE_EDIT_PORT:-30910}"
 IMAGE_EDIT_BIND="${TAOS_IMAGE_EDIT_BIND:-127.0.0.1}"
 IMAGE_EDIT_VOLUME="${TAOS_IMAGE_EDIT_VOLUME:-taos-image-edit-models}"
+IMAGE_EDIT_HEALTH_TIMEOUT="${TAOS_IMAGE_EDIT_HEALTH_TIMEOUT:-60}"
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 SERVICE_DIR="$SCRIPT_DIR/../services/image-edit"
@@ -67,6 +68,17 @@ if docker container inspect "$IMAGE_EDIT_CONTAINER" >/dev/null 2>&1; then
     # starts it again.
     docker stop "$IMAGE_EDIT_PREVIOUS" >/dev/null 2>&1 || true
 fi
+# Put the set-aside container back under its real name and start it.
+# Used when the replacement cannot serve: a failed `docker run`, or a
+# container that starts but never answers /health.
+restore_previous() {
+    docker rm -f "$IMAGE_EDIT_CONTAINER" >/dev/null 2>&1 || true
+    if docker container inspect "$IMAGE_EDIT_PREVIOUS" >/dev/null 2>&1; then
+        docker rename "$IMAGE_EDIT_PREVIOUS" "$IMAGE_EDIT_CONTAINER" || true
+        docker start "$IMAGE_EDIT_CONTAINER" >/dev/null || true
+    fi
+}
+
 log "starting container $IMAGE_EDIT_CONTAINER on $IMAGE_EDIT_BIND:$IMAGE_EDIT_PORT (loopback only)"
 if ! docker run -d \
     --name "$IMAGE_EDIT_CONTAINER" \
@@ -75,12 +87,27 @@ if ! docker run -d \
     -v "$IMAGE_EDIT_VOLUME:/models" \
     "$IMAGE_EDIT_IMAGE" >/dev/null; then
     log "the new container failed to start; restoring the previous one"
-    docker rm -f "$IMAGE_EDIT_CONTAINER" >/dev/null 2>&1 || true
-    if docker container inspect "$IMAGE_EDIT_PREVIOUS" >/dev/null 2>&1; then
-        docker rename "$IMAGE_EDIT_PREVIOUS" "$IMAGE_EDIT_CONTAINER" || true
-        docker start "$IMAGE_EDIT_CONTAINER" >/dev/null || true
-    fi
+    restore_previous
     die "docker run failed — the previous container was restored"
+fi
+
+# `docker run` returning only proves the container started, not that the
+# service inside it is up: it may exit or crash-loop immediately. Keep the
+# previous container until the new one answers /health on the published
+# port; only then is the install a success worth dropping it for.
+log "waiting up to ${IMAGE_EDIT_HEALTH_TIMEOUT}s for http://$IMAGE_EDIT_BIND:$IMAGE_EDIT_PORT/health"
+healthy=""
+for _ in $(seq 1 "$IMAGE_EDIT_HEALTH_TIMEOUT"); do
+    if curl -fsS "http://$IMAGE_EDIT_BIND:$IMAGE_EDIT_PORT/health" >/dev/null 2>&1; then
+        healthy="yes"
+        break
+    fi
+    sleep 1
+done
+if [ -z "$healthy" ]; then
+    log "the new container did not answer /health; restoring the previous one"
+    restore_previous
+    die "the new container did not answer /health — the previous container was restored"
 fi
 docker rm -f "$IMAGE_EDIT_PREVIOUS" >/dev/null 2>&1 || true
 

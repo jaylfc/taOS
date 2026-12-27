@@ -32,6 +32,9 @@ const mockImage: GeneratedImage = {
 function makeFetchMock(opts: {
   qualityHealthy: boolean;
   outpaintAvailable?: boolean;
+  imageEditing?: boolean;
+  backgroundRemoval?: boolean;
+  upscale?: boolean;
   editResponse: Record<string, unknown>;
 }) {
   return vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
@@ -43,10 +46,10 @@ function makeFetchMock(opts: {
         ok: true,
         json: () =>
           Promise.resolve({
-            image_editing: true,
+            image_editing: opts.imageEditing ?? true,
             outpaint: opts.outpaintAvailable ?? true,
-            background_removal: true,
-            upscale: true,
+            background_removal: opts.backgroundRemoval ?? true,
+            upscale: opts.upscale ?? true,
             image_editing_tiers: {
               quality: opts.qualityHealthy,
               fast: true,
@@ -185,7 +188,64 @@ describe("EditView — outpaint availability", () => {
     render(<EditView image={mockImage} onApplyAdjust={vi.fn()} onEdited={vi.fn()} />);
     fireEvent.click(screen.getByRole("tab", { name: "Extend" }));
     // no Apply button is offered; the install-a-backend hint shows instead
-    expect(await screen.findByText(/Install an editing backend/)).toBeInTheDocument();
+    expect(
+      await screen.findByText(/Install IOPaint or FLUX Fill from the Store/),
+    ).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Apply changes" })).not.toBeInTheDocument();
+  });
+});
+
+
+describe("EditView — per-tool backend hint", () => {
+  /* The install hint must name the backend that can actually serve the
+   * tool — the same answers the routes give: Image Edit for erase/inpaint,
+   * IOPaint or FLUX Fill for Extend, IOPaint for Remove BG and Upscale. */
+  it("names Image Edit for Erase", async () => {
+    vi.stubGlobal(
+      "fetch",
+      makeFetchMock({
+        qualityHealthy: true,
+        imageEditing: false,
+        editResponse: { url: "/images/result.png", image_ref: "result.png" },
+      }),
+    );
+    render(<EditView image={mockImage} onApplyAdjust={vi.fn()} onEdited={vi.fn()} />);
+    fireEvent.click(screen.getByRole("tab", { name: "Erase" }));
+    expect(
+      await screen.findByText(/Install Image Edit from the Store/),
+    ).toBeInTheDocument();
+  });
+
+  it("names IOPaint for Remove BG", async () => {
+    vi.stubGlobal(
+      "fetch",
+      makeFetchMock({
+        qualityHealthy: true,
+        backgroundRemoval: false,
+        editResponse: { url: "/images/result.png", image_ref: "result.png" },
+      }),
+    );
+    render(<EditView image={mockImage} onApplyAdjust={vi.fn()} onEdited={vi.fn()} />);
+    fireEvent.click(screen.getByRole("tab", { name: "Remove BG" }));
+    expect(
+      await screen.findByText(/Install IOPaint from the Store/),
+    ).toBeInTheDocument();
+    expect(screen.queryByText(/Install Image Edit/)).not.toBeInTheDocument();
+  });
+
+  it("names IOPaint for Upscale", async () => {
+    vi.stubGlobal(
+      "fetch",
+      makeFetchMock({
+        qualityHealthy: true,
+        upscale: false,
+        editResponse: { url: "/images/result.png", image_ref: "result.png" },
+      }),
+    );
+    render(<EditView image={mockImage} onApplyAdjust={vi.fn()} onEdited={vi.fn()} />);
+    fireEvent.click(screen.getByRole("tab", { name: "Upscale" }));
+    expect(
+      await screen.findByText(/Install IOPaint from the Store/),
+    ).toBeInTheDocument();
   });
 });

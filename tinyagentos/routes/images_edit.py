@@ -35,6 +35,9 @@ from pydantic import BaseModel
 
 from tinyagentos.routes.images import _get_user_id, _image_url_path, _images_dir
 from tinyagentos.routes.image_edit_client import (
+    _NO_BACKEND,
+    _NO_BACKEND_IOPAINT,
+    _NO_BACKEND_OUTPAINT,
     ImageEditClient,
     _require_image,
     _strip_data_uri,
@@ -371,24 +374,6 @@ class FluxFillClient:
 # --------------------------------------------------------------------------- #
 #  Error helpers                                                               #
 # --------------------------------------------------------------------------- #
-_NO_BACKEND = {
-    "error": "No image-editing backend installed. Install Image Edit from the Store."
-}
-
-# remove_background and upscale are served by IOPaint only (the image-edit
-# service grows those endpoints in part 3 of #4491), so their advice names it.
-_NO_BACKEND_IOPAINT = {
-    "error": "No image-editing backend installed. Install IOPaint from the Store."
-}
-
-# Outpaint needs a backend that can grow the canvas; when only the
-# image-edit service is installed it is filtered out of selection, and the
-# advice must name a backend that can actually do the operation.
-_NO_BACKEND_OUTPAINT = {
-    "error": "No outpaint-capable backend installed. Install IOPaint or FLUX Fill from the Store."
-}
-
-
 def _backend_error_response(exc: Exception) -> JSONResponse:
     if isinstance(exc, httpx.ConnectError):
         return JSONResponse(
