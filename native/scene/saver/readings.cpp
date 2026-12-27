@@ -23,7 +23,6 @@ constexpr quint64 Sector = 512;
 // The few parts of nvml.h that are used; its functions and numbers are a stable interface.
 using NvmlDevice = void *;
 struct NvmlUtilization { unsigned int gpu, memory; };
-constexpr unsigned int NvmlNoAttach = 2;   // do not wake every card only by opening the library
 
 QString cardName(QString name) {
     name = name.trimmed();
@@ -41,9 +40,10 @@ QJsonObject share(const QString &id, const QString &kind, double value) {
 bool NvidiaLoad::open() {
     if (m_open || m_missing) return m_open;
     if (!m_library) m_library = dlopen("libnvidia-ml.so.1", RTLD_LAZY | RTLD_LOCAL);
-    const auto init = m_library ? reinterpret_cast<int (*)(unsigned int)>(dlsym(m_library, "nvmlInitWithFlags")) : nullptr;
+    const auto init = m_library ? reinterpret_cast<int (*)()>(dlsym(m_library, "nvmlInit_v2")) : nullptr;
     m_missing = !init;
-    return m_open = init && init(NvmlNoAttach) == 0;
+    // This start touches no card yet, only asking for one does. (With the flag "no attach" it finds no card at all.)
+    return m_open = init && init() == 0;
 }
 
 void NvidiaLoad::close() {
@@ -59,6 +59,8 @@ std::optional<int> NvidiaLoad::of(const QByteArray &pciAddress) {
     NvmlDevice device = nullptr;
     NvmlUtilization now{};
     if (find && load && find(pciAddress.constData(), &device) == 0 && load(device, &now) == 0) return int(now.gpu);
+    if (!m_told) qWarning("readings: the NVIDIA driver does not answer for %s", pciAddress.constData());
+    m_told = true;
     close();   // the driver may have been reloaded: a new start next time
     return {};
 }

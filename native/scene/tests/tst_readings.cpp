@@ -182,6 +182,11 @@ private slots:
         const QList<QJsonObject> cpu = orbs(told[1][0].toByteArray(), "cpu");
         QCOMPARE(cpu.size(), 1);
         QVERIFY(!cpu[0]["cores"].toArray().isEmpty());
+        // Each NVIDIA card of this machine: the real library must know it. A container can see the list of the cards
+        // without having them.
+        const QDir cards("/proc/driver/nvidia/gpus");
+        const qsizetype real = QFile::exists("/dev/nvidiactl") ? cards.entryList(QDir::Dirs | QDir::NoDotAndDotDot).size() : 0;
+        QVERIFY2(orbs(told[1][0].toByteArray(), "gpu").size() >= real, told[1][0].toByteArray().constData());
         qInfo("%s", told[1][0].toByteArray().constData());
     }
 };

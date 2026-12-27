@@ -27,7 +27,7 @@ public:
 private:
     bool open();
     void *m_library = nullptr;
-    bool m_open = false, m_missing = false;
+    bool m_open = false, m_missing = false, m_told = false;
 };
 
 // One look at the machine. `root` stands in for "/" in tests, `nvidia` for the driver's library.
