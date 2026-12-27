@@ -60,6 +60,7 @@ QVector<DockMenuRow> rows(const DockConfig &c, const QString &effectiveStyle) {
     v << toggle(QStringLiteral("magnify"), c.magnify, QObject::tr("Magnify icons"));
     v << toggle(QStringLiteral("autohide"), c.autohide, QObject::tr("Hide automatically"));
     v << sep();
+    v << row(QStringLiteral("overview"), QObject::tr("Overview"));
     v << row(QStringLiteral("settings"), QObject::tr("Dock settings"));
     return v;
 }

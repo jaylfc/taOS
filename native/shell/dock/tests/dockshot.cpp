@@ -66,7 +66,7 @@ int main(int argc, char **argv) {
     if (const QString from = opt("--pinned-from", QString()); !from.isEmpty()) DockConfigFile::read(from, &cfg);
     cfg.position = opt("--position", QStringLiteral("bottom"));
     cfg.attached = a.contains(QLatin1String("--attached"));
-    cfg.size = opt("--size", QStringLiteral("medium"));
+    cfg.size = opt("--size", QStringLiteral("small"));
     cfg.magnify = a.contains(QLatin1String("--magnify"));
     if (const QString zs = opt("--zone-style", QString()); !zs.isEmpty()) cfg.zoneStyle = zs;
     if (a.contains(QLatin1String("--clock"))) { DockZones::addItem(&cfg.zones, QStringLiteral("custom"), QStringLiteral("clock"), -1, nullptr); cfg.zonesSet = true; }
@@ -91,6 +91,7 @@ int main(int argc, char **argv) {
                               win(5, QStringLiteral("chromium"), QStringLiteral("taOS docs - Chromium"), false, true),
                               win(6, QStringLiteral("foot"), QStringLiteral("build log"), false, true),
                               win(7, QStringLiteral("unknown-app"), QStringLiteral("Unmatched window"))};
+    wins[3].urgent = true;
     if (!several) wins.removeAt(1);
     dock.model()->setWindows(wins);
     dock.taskbar()->setWindows(wins);
@@ -146,7 +147,9 @@ int main(int argc, char **argv) {
         dock.openStripMenu(anchor.x(), anchor.y());
         subRow = 0;   // Zones
     }
+    const QString wallPath = opt("--wallpaper", QString());
     v.setInitialProperties({{QStringLiteral("overlay"), scene == QLatin1String("dock") ? QString() : scene == QLatin1String("strip-menu") ? QStringLiteral("menu") : scene},
+                            {QStringLiteral("wallpaper"), wallPath.isEmpty() ? QString() : QFileInfo(wallPath).absoluteFilePath()},
                             {QStringLiteral("tipText"), tipText}, {QStringLiteral("tipDetail"), tipDetail},
                             {QStringLiteral("subRow"), a.contains(QLatin1String("--sub")) ? subRow : -1},
                             {QStringLiteral("sx"), pos.x()}, {QStringLiteral("sy"), pos.y()},

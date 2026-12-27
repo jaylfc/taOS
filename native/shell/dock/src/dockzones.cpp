@@ -24,6 +24,7 @@ bool validStyle(const QString &s) {
 
 QString label(const QString &zone) {
     if (zone == QLatin1String("system")) return QObject::tr("System");
+    if (zone == QLatin1String("apps")) return QObject::tr("Apps");
     if (zone == QLatin1String("pinned")) return QObject::tr("Pinned apps");
     if (zone == QLatin1String("open")) return QObject::tr("Open apps");
     if (zone == QLatin1String("custom")) return QObject::tr("Custom");
@@ -33,8 +34,8 @@ QString label(const QString &zone) {
 static DockZone defaultZone(const QString &id) {
     DockZone z;
     z.id = id;
-    if (id == QLatin1String("system")) z.items = systemItemIds();
-    else if (id == QLatin1String("custom")) z.items = {QStringLiteral("downloads")};
+    if (id == QLatin1String("system")) z.items = {QStringLiteral("status")};
+    else if (id == QLatin1String("custom")) z.items = {};
     return z;
 }
 

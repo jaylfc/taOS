@@ -18,7 +18,7 @@ struct DockConfig {
     QString position = QStringLiteral("bottom");
     bool attached = false;
     bool autohide = false;
-    QString size = QStringLiteral("medium");
+    QString size = QStringLiteral("small");
     bool magnify = false;
     bool hideInTiling = true;   // a tiling workspace auto-hides the dock (desktop.json decides which are tiling)
     QStringList pinned;

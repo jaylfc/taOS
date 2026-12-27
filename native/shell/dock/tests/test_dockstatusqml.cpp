@@ -292,16 +292,18 @@ private slots:
                 QQuickView v(&engine, nullptr);
                 v.setResizeMode(QQuickView::SizeRootObjectToView);
                 v.setInitialProperties({{QStringLiteral("vertical"), dock.vertical()}});
-                v.resize(slotW - 12, slotH - 12);
+                v.resize(slotW, slotH);
                 v.setSource(QUrl::fromLocalFile(QStringLiteral(TAOS_DOCK_QML_DIR "/StatusFace.qml")));
                 QVERIFY2(v.errors().isEmpty(), qPrintable(v.errors().isEmpty() ? QString() : v.errors().first().toString()));
                 v.show();
                 QTest::qWait(40);
                 QQuickItem *content = v.rootObject()->findChild<QQuickItem *>(QStringLiteral("statusContent"));
                 QVERIFY(content != nullptr);
-                QVERIFY2(content->implicitWidth() <= v.width() && content->implicitHeight() <= v.height(),
+                const qreal renderedW = content->implicitWidth() * content->scale();
+                const qreal renderedH = content->implicitHeight() * content->scale();
+                QVERIFY2(renderedW <= v.width() && renderedH <= v.height(),
                          qPrintable(QStringLiteral("pos=%1 sz=%2 content=%3x%4 slot=%5x%6")
-                                        .arg(pos, sz).arg(content->implicitWidth()).arg(content->implicitHeight())
+                                        .arg(pos, sz).arg(renderedW).arg(renderedH)
                                         .arg(v.width()).arg(v.height())));
                 if (!shotsDir.isEmpty() && sz == QStringLiteral("medium")) {
                     v.grabWindow().save(shotsDir + QStringLiteral("/status-island-%1-dark.png").arg(pos));

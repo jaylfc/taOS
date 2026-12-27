@@ -17,15 +17,15 @@ Item {
     readonly property bool showBt: hasBt && Bluetooth.available && Bluetooth.powered
     readonly property bool hasBattery: typeof Battery !== "undefined" && Battery !== null
     readonly property bool showBattery: hasBattery && Battery.present
-    readonly property int labelPx: Math.max(10, Math.round(Theme.fontSize * 0.85))
+    readonly property int labelPx: 14
 
-    // Horizontal layout (bottom dock)
+    // Horizontal layout (bottom dock): network, volume icon, volume number (14 px semibold), Bluetooth, optional battery.
     Row {
         id: hRow
         objectName: st.vertical ? "statusHorizontalHidden" : "statusContent"
         visible: !st.vertical
         anchors.centerIn: parent
-        spacing: 6
+        spacing: 10
 
         Loader {
             anchors.verticalCenter: parent.verticalCenter
@@ -40,7 +40,7 @@ Item {
 
         Row {
             anchors.verticalCenter: parent.verticalCenter
-            spacing: 3
+            spacing: 6
             Loader {
                 anchors.verticalCenter: parent.verticalCenter
                 active: !st.vertical && st.hasAudio
@@ -52,11 +52,11 @@ Item {
             }
             Text {
                 anchors.verticalCenter: parent.verticalCenter
-                text: (!st.hasAudio || !Audio.hasOutput) ? "--" : (Audio.muted ? qsTr("Mute") : (Audio.percent + "%"))
+                text: (!st.hasAudio || !Audio.hasOutput) ? "--" : (Audio.muted ? qsTr("Mute") : (Audio.percent + " %"))
                 color: (st.hasAudio && Audio.muted) ? st.mutedInk : st.ink
                 font.family: st.fontFamily
                 font.pixelSize: st.labelPx
-                font.weight: Font.Medium
+                font.weight: Font.DemiBold
                 font.features: { "tnum": 1 }
                 renderType: Text.NativeRendering
             }
@@ -73,7 +73,7 @@ Item {
         Row {
             visible: st.showBattery
             anchors.verticalCenter: parent.verticalCenter
-            spacing: 3
+            spacing: 4
             Loader {
                 anchors.verticalCenter: parent.verticalCenter
                 active: !st.vertical && parent.visible
@@ -85,24 +85,26 @@ Item {
             }
             Text {
                 anchors.verticalCenter: parent.verticalCenter
-                text: st.hasBattery ? (Battery.percent + "%") : ""
+                text: st.hasBattery ? (Battery.percent + " %") : ""
                 color: (st.hasBattery && Battery.percent <= 20 && !Battery.charging) ? Theme.danger : st.mutedInk
                 font.family: st.fontFamily
                 font.pixelSize: st.labelPx
-                font.weight: Font.Medium
+                font.weight: Font.DemiBold
                 font.features: { "tnum": 1 }
                 renderType: Text.NativeRendering
             }
         }
     }
 
-    // Stacked vertical layout (left/right side dock): fits inside small/default/large cross width
+    // Stacked vertical layout (left/right side dock): fits inside small/medium/large cross width
     Column {
         id: vCol
         objectName: st.vertical ? "statusContent" : "statusVerticalHidden"
         visible: st.vertical
         anchors.centerIn: parent
-        spacing: 2
+        spacing: st.height < 38 ? 1 : 2
+        scale: (implicitWidth > 0 && implicitHeight > 0 && st.width > 0 && st.height > 0)
+               ? Math.min(1.0, (st.width - 2) / implicitWidth, (st.height - 2) / implicitHeight) : 1.0
 
         Row {
             anchors.horizontalCenter: parent.horizontalCenter
