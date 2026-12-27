@@ -399,3 +399,67 @@ def test_updaterAcceptsTheNewDependencies(tmp_path: Path, monkeypatch):
     monkeypatch.setattr(session, "_run", lambda command, what: plan)
     step = session.Install(cfg, Path("taos-desktop-session_0.2.2_all.deb"), None)
     assert step is not None
+
+
+def test_undoAfterTakeCableRestoresCable(env):
+    ifaces = w(
+        env["root"] / "etc/network/interfaces",
+        "auto lo\niface lo inet loopback\nallow-hotplug enp6s0\niface enp6s0 inet dhcp\n",
+    )
+    _setup_two_links(env)
+    assert run(env, "setup").returncode == 0
+    assert run(env, "take-cable", "enp6s0").returncode == 0
+    assert "enp6s0" not in ifaces.read_text(encoding="utf-8")
+    assert run(env, "undo").returncode == 0
+    assert "iface enp6s0 inet dhcp" in ifaces.read_text(encoding="utf-8")
+    assert not (env["root"] / "etc/NetworkManager/system-connections/taos-cable-enp6s0.nmconnection").exists()
+    assert not nm_conf(env).exists()
+    assert not (env["root"] / "var/lib/taos/network/take-cable-enp6s0").exists()
+
+
+def test_undoCableStopsTimerAndClearsState(env):
+    w(
+        env["root"] / "etc/network/interfaces",
+        "allow-hotplug enp6s0\niface enp6s0 inet dhcp\n",
+    )
+    _setup_two_links(env)
+    assert run(env, "setup").returncode == 0
+    stub(env["bin"], "ping", "exit 1\n")
+    assert run(env, "take-cable", "enp6s0").returncode != 0
+    assert any("taos-network-undo-cable-enp6s0" in l and "undo-cable enp6s0" in l for l in calls(env))
+    env["log"].unlink(missing_ok=True)
+    assert run(env, "undo-cable").returncode == 0
+    assert any("systemctl stop taos-network-undo-cable-enp6s0.timer" in l for l in calls(env))
+    assert not (env["root"] / "var/lib/taos/network/last-take-cable").exists()
+    assert not (env["root"] / "var/lib/taos/network/take-cable-enp6s0").exists()
+
+
+def test_undoCableWithoutArgRestoresAllTakenCables(env):
+    ifaces = w(
+        env["root"] / "etc/network/interfaces",
+        "auto lo\niface lo inet loopback\n"
+        "allow-hotplug enp6s0\niface enp6s0 inet dhcp\n"
+        "allow-hotplug eno2\niface eno2 inet dhcp\n",
+    )
+    stub(
+        env["bin"],
+        "ip",
+        'case "$*" in\n'
+        '  *"addr show"*)\n'
+        '    echo "2: enp6s0    inet 192.168.1.50/24 scope global enp6s0"\n'
+        '    echo "3: eno2      inet 192.168.1.51/24 scope global eno2"\n'
+        '    echo "4: wlo1      inet 192.168.1.60/24 scope global wlo1" ;;\n'
+        '  *"route show default"*) echo "default via 192.168.1.1 dev enp6s0" ;;\n'
+        'esac\nexit 0\n',
+    )
+    assert run(env, "setup").returncode == 0
+    assert run(env, "take-cable", "enp6s0").returncode == 0
+    assert run(env, "take-cable", "eno2").returncode == 0
+    assert "enp6s0" not in ifaces.read_text(encoding="utf-8")
+    assert "eno2" not in ifaces.read_text(encoding="utf-8")
+    assert run(env, "undo-cable").returncode == 0
+    restored = ifaces.read_text(encoding="utf-8")
+    assert "iface enp6s0 inet dhcp" in restored
+    assert "iface eno2 inet dhcp" in restored
+    assert not (env["root"] / "etc/NetworkManager/system-connections/taos-cable-enp6s0.nmconnection").exists()
+    assert not (env["root"] / "etc/NetworkManager/system-connections/taos-cable-eno2.nmconnection").exists()

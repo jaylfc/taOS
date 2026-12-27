@@ -270,12 +270,17 @@ cmd_setup() {
 }
 
 cmd_undo() {
+    # Restore any taken cables first so removing 50-taos.conf never strands an interface.
+    if [ -f "$TAKEN_FILE" ] && [ -s "$TAKEN_FILE" ]; then
+        cmd_undo_cable
+    fi
     if [ -f "$STATE_FILE" ] && grep -Fq "created_conf=1" "$STATE_FILE"; then
         if is_our_conf; then
             rm -f "$NM_CONF"
         fi
     fi
-    rm -f "$STATE_FILE"
+    rm -f "$STATE_FILE" "$TAKEN_FILE" "$STATE_DIR/last-take-cable"
+    rm -rf "$STATE_DIR"/take-cable-*
     rmdir "$STATE_DIR" 2>/dev/null || true
 }
 
@@ -339,114 +344,128 @@ import sys
 import uuid
 from pathlib import Path
 
-iface, main_file, drop_dir, out_dir = sys.argv[1:5]
-files = []
-if os.path.isfile(main_file):
-    files.append(Path(main_file))
-if os.path.isdir(drop_dir):
-    for name in sorted(os.listdir(drop_dir)):
-        p = Path(drop_dir) / name
-        if p.is_file():
-            files.append(p)
+def main():
+    iface, main_file, drop_dir, out_dir = sys.argv[1:5]
+    files = []
+    if os.path.isfile(main_file):
+        files.append(Path(main_file))
+    if os.path.isdir(drop_dir):
+        for name in sorted(os.listdir(drop_dir)):
+            p = Path(drop_dir) / name
+            if p.is_file():
+                files.append(p)
 
-found_file = None
-mtu = None
-extra_addrs = []
-new_lines_by_file = {}
+    found_file = None
+    mtu = None
+    extra_addrs = []
+    new_lines_by_file = {}
 
-ip_add_re = re.compile(
-    r'^(?:/usr/sbin/|/sbin/)?ip\s+(?:addr|address)\s+add\s+(\S+)\s+dev\s+(\S+)(?:\s*\|\|\s*true)?$'
-)
+    ip_add_re = re.compile(
+        r'^(?:/usr/sbin/|/sbin/)?ip\s+(?:addr|address)\s+add\s+(\S+)\s+dev\s+(\S+)(?:\s*\|\|\s*true)?$'
+    )
 
-for path in files:
-    lines = path.read_text(encoding="utf-8").splitlines(keepends=True)
-    out = []
-    in_stanza = False
-    file_matched = False
-    for idx, raw in enumerate(lines, 1):
-        stripped = raw.strip()
-        if not stripped or stripped.startswith("#"):
-            if not in_stanza:
-                out.append(raw)
-            continue
-        is_indented = raw[0] in (" ", "\t")
-        if in_stanza and is_indented:
-            parts = stripped.split(None, 1)
-            key = parts[0]
-            val = parts[1].strip() if len(parts) > 1 else ""
-            if key == "mtu":
-                if not val.isdigit() or int(val) < 68 or int(val) > 65535:
-                    sys.stderr.write(f"taos-network: unsupported mtu in {path}:{idx}: {stripped}\n")
-                    sys.exit(1)
-                mtu = int(val)
-            elif key in ("post-up", "up"):
-                m = ip_add_re.match(val)
-                if not m or m.group(2) != iface:
+    for path in files:
+        lines = path.read_text(encoding="utf-8").splitlines(keepends=True)
+        out = []
+        in_stanza = False
+        file_matched = False
+        for idx, raw in enumerate(lines, 1):
+            stripped = raw.strip()
+            if not stripped or stripped.startswith("#"):
+                if not in_stanza:
+                    out.append(raw)
+                continue
+            is_indented = raw[0] in (" ", "\t")
+            if in_stanza and is_indented:
+                parts = stripped.split(None, 1)
+                key = parts[0]
+                val = parts[1].strip() if len(parts) > 1 else ""
+                if key == "mtu":
+                    if not val.isdigit() or int(val) < 68 or int(val) > 65535:
+                        sys.stderr.write(f"taos-network: unsupported mtu in {path}:{idx}: {stripped}\n")
+                        sys.exit(1)
+                    mtu = int(val)
+                elif key in ("post-up", "up"):
+                    m = ip_add_re.match(val)
+                    if not m or m.group(2) != iface:
+                        sys.stderr.write(f"taos-network: unsupported stanza directive in {path}:{idx}: {stripped}\n")
+                        sys.exit(1)
+                    extra_addrs.append(m.group(1))
+                else:
                     sys.stderr.write(f"taos-network: unsupported stanza directive in {path}:{idx}: {stripped}\n")
                     sys.exit(1)
-                extra_addrs.append(m.group(1))
-            else:
-                sys.stderr.write(f"taos-network: unsupported stanza directive in {path}:{idx}: {stripped}\n")
-                sys.exit(1)
-            continue
-        if in_stanza and not is_indented:
-            in_stanza = False
-
-        tokens = stripped.split()
-        head = tokens[0]
-        if head in ("auto", "allow-hotplug"):
-            rest = [t for t in tokens[1:] if t != iface]
-            if len(rest) != len(tokens[1:]):
-                file_matched = True
-                if rest:
-                    out.append(f"{head} {' '.join(rest)}\n")
                 continue
-            out.append(raw)
-        elif head == "iface" and len(tokens) >= 2 and tokens[1] == iface:
-            if len(tokens) != 4 or tokens[2] != "inet" or tokens[3] != "dhcp":
-                sys.stderr.write(f"taos-network: unsupported iface line in {path}:{idx}: {stripped}\n")
-                sys.exit(1)
-            in_stanza = True
-            file_matched = True
-            found_file = path
-        else:
-            out.append(raw)
+            if in_stanza and not is_indented:
+                in_stanza = False
 
-    if file_matched:
-        new_lines_by_file[path] = "".join(out)
+            tokens = stripped.split()
+            head = tokens[0]
+            if head in ("auto", "allow-hotplug"):
+                rest = [t for t in tokens[1:] if t != iface]
+                if len(rest) != len(tokens[1:]):
+                    file_matched = True
+                    if rest:
+                        out.append(f"{head} {' '.join(rest)}\n")
+                    continue
+                out.append(raw)
+            elif head == "iface" and len(tokens) >= 2 and tokens[1] == iface:
+                if len(tokens) != 4 or tokens[2] != "inet" or tokens[3] != "dhcp":
+                    sys.stderr.write(f"taos-network: unsupported iface line in {path}:{idx}: {stripped}\n")
+                    sys.exit(1)
+                in_stanza = True
+                file_matched = True
+                found_file = path
+            else:
+                out.append(raw)
 
-if found_file is None:
-    sys.stderr.write(f"taos-network: no ifupdown stanza found for {iface}\n")
+        if file_matched:
+            new_lines_by_file[path] = "".join(out)
+
+    if found_file is None:
+        sys.stderr.write(f"taos-network: no ifupdown stanza found for {iface}\n")
+        sys.exit(1)
+
+    conn_uuid = str(uuid.uuid5(uuid.NAMESPACE_DNS, f"taos-cable-{iface}"))
+    prof = [
+        "[connection]",
+        f"id=taos-cable-{iface}",
+        f"uuid={conn_uuid}",
+        "type=ethernet",
+        f"interface-name={iface}",
+        "autoconnect=true",
+        "",
+    ]
+    if mtu is not None:
+        prof += ["[ethernet]", f"mtu={mtu}", ""]
+    prof += ["[ipv4]", "method=auto"]
+    for i, cidr in enumerate(extra_addrs, 1):
+        prof.append(f"address{i}={cidr}")
+    prof += ["", "[ipv6]", "method=auto", ""]
+
+    out_p = Path(out_dir)
+    (out_p / "profile.nmconnection").write_text("\n".join(prof), encoding="utf-8")
+    manifest = []
+    for i, (src, content) in enumerate(new_lines_by_file.items()):
+        (out_p / f"new-{i}").write_text(content, encoding="utf-8")
+        manifest.append(f"{i}\t{src}\n")
+    (out_p / "manifest").write_text("".join(manifest), encoding="utf-8")
+
+try:
+    main()
+except SystemExit:
+    raise
+except Exception as exc:
+    sys.stderr.write(f"taos-network: could not parse interfaces file: {exc}\n")
     sys.exit(1)
-
-conn_uuid = str(uuid.uuid5(uuid.NAMESPACE_DNS, f"taos-cable-{iface}"))
-prof = [
-    "[connection]",
-    f"id=taos-cable-{iface}",
-    f"uuid={conn_uuid}",
-    "type=ethernet",
-    f"interface-name={iface}",
-    "autoconnect=true",
-    "",
-]
-if mtu is not None:
-    prof += ["[ethernet]", f"mtu={mtu}", ""]
-prof += ["[ipv4]", "method=auto"]
-for i, cidr in enumerate(extra_addrs, 1):
-    prof.append(f"address{i}={cidr}")
-prof += ["", "[ipv6]", "method=auto", ""]
-
-out_p = Path(out_dir)
-(out_p / "profile.nmconnection").write_text("\n".join(prof), encoding="utf-8")
-manifest = []
-for i, (src, content) in enumerate(new_lines_by_file.items()):
-    (out_p / f"new-{i}").write_text(content, encoding="utf-8")
-    manifest.append(f"{i}\t{src}\n")
-(out_p / "manifest").write_text("".join(manifest), encoding="utf-8")
 PY
 
     # Save backups of original files and previous 50-taos.conf before arming or switching.
+    unit="${ROLLBACK_UNIT}-${iface}"
     backup_dir="$STATE_DIR/take-cable-$iface"
+    if [ -d "$backup_dir" ] && command -v systemctl >/dev/null 2>&1; then
+        systemctl stop "${unit}.timer" 2>/dev/null || true
+        systemctl reset-failed "${unit}.timer" "${unit}.service" 2>/dev/null || true
+    fi
     old_umask=$(umask)
     umask 077
     mkdir -p "$backup_dir"
@@ -462,12 +481,13 @@ PY
     else
         rm -f "$backup_dir/orig-50-taos.conf"
     fi
-    printf '%s\n' "$iface" > "$STATE_DIR/last-take-cable"
 
-    # BEFORE switching: arm an independent rollback timer that survives the caller.
-    if ! systemd-run --unit="$ROLLBACK_UNIT" --on-active="${ROLLBACK_SECONDS}s" /usr/sbin/taos-network undo-cable; then
+    # BEFORE switching: arm an independent per-interface rollback timer that survives the caller.
+    if ! systemd-run --unit="$unit" --on-active="${ROLLBACK_SECONDS}s" /usr/sbin/taos-network undo-cable "$iface"; then
+        rm -rf "$backup_dir"
         die "could not arm rollback timer; nothing was changed"
     fi
+    printf '%s\n' "$iface" > "$STATE_DIR/last-take-cable"
 
     # Write NetworkManager keyfile profile (mode 0600).
     mkdir -p "$NM_CONN_DIR"
@@ -513,8 +533,8 @@ PY
     fi
 
     if [ "$addr_ok" -eq 1 ] && [ "$route_ok" -eq 1 ] && [ "$gw_ok" -eq 1 ]; then
-        systemctl stop "${ROLLBACK_UNIT}.timer" 2>/dev/null || true
-        systemctl reset-failed "${ROLLBACK_UNIT}.timer" "${ROLLBACK_UNIT}.service" 2>/dev/null || true
+        systemctl stop "${unit}.timer" 2>/dev/null || true
+        systemctl reset-failed "${unit}.timer" "${unit}.service" 2>/dev/null || true
         echo "taOS now manages $iface and verified connectivity through gateway $gw."
         return 0
     fi
@@ -523,14 +543,17 @@ PY
     exit 1
 }
 
-cmd_undo_cable() {
-    iface=${1:-}
-    if [ -z "$iface" ] && [ -f "$STATE_DIR/last-take-cable" ]; then
-        iface=$(cat "$STATE_DIR/last-take-cable")
-    fi
-    [ -n "$iface" ] || die "no previous take-cable state to undo"
+undo_one_cable() {
+    iface=$1
+    validate_iface "$iface"
     backup_dir="$STATE_DIR/take-cable-$iface"
     [ -d "$backup_dir" ] || die "backup directory missing for $iface"
+
+    unit="${ROLLBACK_UNIT}-${iface}"
+    if command -v systemctl >/dev/null 2>&1; then
+        systemctl stop "${unit}.timer" 2>/dev/null || true
+        systemctl reset-failed "${unit}.timer" "${unit}.service" 2>/dev/null || true
+    fi
 
     if [ -f "$backup_dir/manifest" ]; then
         while IFS="$(printf '\t')" read -r idx src; do
@@ -546,11 +569,25 @@ cmd_undo_cable() {
     if [ -f "$TAKEN_FILE" ]; then
         grep -Fxv "$iface" "$TAKEN_FILE" > "$TAKEN_FILE.tmp" 2>/dev/null || true
         mv "$TAKEN_FILE.tmp" "$TAKEN_FILE"
+        if [ ! -s "$TAKEN_FILE" ]; then
+            rm -f "$TAKEN_FILE"
+        fi
     fi
 
-    if [ -f "$backup_dir/orig-50-taos.conf" ]; then
+    if [ -f "$TAKEN_FILE" ] && [ -s "$TAKEN_FILE" ]; then
+        write_conf_if_needed
+    elif [ -f "$backup_dir/orig-50-taos.conf" ]; then
         cp -p "$backup_dir/orig-50-taos.conf" "$NM_CONF"
         chmod 0644 "$NM_CONF"
+    fi
+
+    rm -rf "$backup_dir"
+    if [ -f "$STATE_DIR/last-take-cable" ] && [ "$(cat "$STATE_DIR/last-take-cable")" = "$iface" ]; then
+        if [ -f "$TAKEN_FILE" ] && [ -s "$TAKEN_FILE" ]; then
+            tail -n 1 "$TAKEN_FILE" > "$STATE_DIR/last-take-cable"
+        else
+            rm -f "$STATE_DIR/last-take-cable"
+        fi
     fi
 
     if command -v nmcli >/dev/null 2>&1; then
@@ -561,6 +598,27 @@ cmd_undo_cable() {
         ifup "$iface" >/dev/null 2>&1 || true
     fi
     echo "Restored $iface to its previous network configuration."
+}
+
+cmd_undo_cable() {
+    iface=${1:-}
+    if [ -n "$iface" ]; then
+        undo_one_cable "$iface"
+        return 0
+    fi
+    if [ -f "$TAKEN_FILE" ] && [ -s "$TAKEN_FILE" ]; then
+        # Restore in reverse order (LIFO) so overlapping backups of /etc/network/interfaces unwind cleanly.
+        rev_list=$(awk '{ a[NR]=$1 } END { for (i=NR; i>=1; i--) print a[i] }' "$TAKEN_FILE")
+        for item in $rev_list; do
+            undo_one_cable "$item"
+        done
+        return 0
+    fi
+    if [ -f "$STATE_DIR/last-take-cable" ]; then
+        iface=$(cat "$STATE_DIR/last-take-cable")
+        [ -n "$iface" ] && undo_one_cable "$iface" && return 0
+    fi
+    die "no previous take-cable state to undo"
 }
 
 cmd=${1:-}
