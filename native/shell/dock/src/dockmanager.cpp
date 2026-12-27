@@ -9,8 +9,11 @@
 #include <QScreen>
 #include <cstdio>
 
+#include "glasspanels.h"
 #include "glassregion.h"
 #include "theme.h"
+#include <QSet>
+#include <QSharedPointer>
 
 // The layer-shell scope. sway matches its effects on our own names. KWin reads the scope as the window type, and
 // only a "dock" is left out of window snapping: under any other name a window's edge snaps onto the dock itself,
@@ -296,37 +299,29 @@ void DockManager::openOverlay(const QString &qml, const QPointF &p) {
     m_menuBlur->setEnabled(allow);
     if (allow && v->rootObject()) {
         QQuickItem *rootItem = v->rootObject();
-        auto syncPanels = [this, rootItem]() {
-            if (!m_menuBlur || !rootItem) return;
-            QVector<GlassRect> rects;
-            const auto panels = rootItem->findChildren<QQuickItem *>(QStringLiteral("glassPanel"));
-            for (QQuickItem *panel : panels) {
-                if (!panel || !panel->isVisible() || panel->opacity() <= 0.01) continue;
-                const QRectF r = panel->mapRectToScene(QRectF(0, 0, panel->width(), panel->height()));
-                if (r.width() <= 0 || r.height() <= 0) continue;
-                const int rad = qRound(panel->property("radius").toReal());
-                rects.append(GlassRect{qRound(r.x()), qRound(r.y()), qRound(r.width()), qRound(r.height()), rad});
-            }
-            m_menuBlur->setEnabled(!rects.isEmpty());
-            m_menuBlur->setRects(rects);
-        };
-        // Re-sync on menu cursor changes (submenu open/close) and on root panel geometry changes.
-        if (rootItem->metaObject()->indexOfSignal("curChanged()") >= 0) {
-            connect(rootItem, SIGNAL(curChanged()), v, SLOT(requestUpdate()));
-            connect(rootItem, SIGNAL(curChanged()), this, SLOT(apply()));
-        }
         auto *syncTimer = new QTimer(v);
         syncTimer->setSingleShot(true);
         syncTimer->setInterval(16);
+        auto connected = QSharedPointer<QSet<QQuickItem *>>::create();
+        auto syncPanels = [this, rootItem, syncTimer, connected]() {
+            if (!m_menuBlur || !rootItem) return;
+            const auto panels = GlassPanels::find(rootItem);
+            for (QQuickItem *panel : panels) {
+                if (!connected->contains(panel)) {
+                    connected->insert(panel);
+                    connect(panel, &QObject::destroyed, syncTimer, [connected, panel]() { connected->remove(panel); });
+                    connect(panel, &QQuickItem::xChanged, syncTimer, qOverload<>(&QTimer::start));
+                    connect(panel, &QQuickItem::yChanged, syncTimer, qOverload<>(&QTimer::start));
+                    connect(panel, &QQuickItem::widthChanged, syncTimer, qOverload<>(&QTimer::start));
+                    connect(panel, &QQuickItem::heightChanged, syncTimer, qOverload<>(&QTimer::start));
+                    connect(panel, &QQuickItem::opacityChanged, syncTimer, qOverload<>(&QTimer::start));
+                }
+            }
+            const QVector<GlassRect> rects = GlassPanels::collect(rootItem);
+            m_menuBlur->setEnabled(!rects.isEmpty());
+            m_menuBlur->setRects(rects);
+        };
         connect(syncTimer, &QTimer::timeout, v, syncPanels);
-        const auto panels = rootItem->findChildren<QQuickItem *>(QStringLiteral("glassPanel"));
-        for (QQuickItem *panel : panels) {
-            connect(panel, &QQuickItem::xChanged, syncTimer, qOverload<>(&QTimer::start));
-            connect(panel, &QQuickItem::yChanged, syncTimer, qOverload<>(&QTimer::start));
-            connect(panel, &QQuickItem::widthChanged, syncTimer, qOverload<>(&QTimer::start));
-            connect(panel, &QQuickItem::heightChanged, syncTimer, qOverload<>(&QTimer::start));
-            connect(panel, &QQuickItem::opacityChanged, syncTimer, qOverload<>(&QTimer::start));
-        }
         if (rootItem->metaObject()->indexOfSignal("curChanged()") >= 0) {
             connect(rootItem, SIGNAL(curChanged()), syncTimer, SLOT(start()));
         }

@@ -13,6 +13,7 @@
 #include <QtTest>
 
 #include "dockcontroller.h"
+#include "glasspanels.h"
 #include "theme.h"
 #include "thememanager.h"
 
@@ -207,6 +208,28 @@ private slots:
         // moving the pointer to another row closes it
         QMetaObject::invokeMethod(view->rootObject(), "hover", Q_ARG(QVariant, 0), Q_ARG(QVariant, 0), Q_ARG(QVariant, false));
         QCOMPARE(cur(), (QVariantList{0}));
+    }
+    void submenuBlurPanelsFollowOpenAndClose() {
+        setWindows({win(5, "my.taos.dashboard", "Activity", true)});
+        open(dock->model()->rowForKey(QStringLiteral("my.taos.dashboard")));
+        // Wait for openAnim to complete so panel0 opacity > 0.01.
+        QTRY_COMPARE_WITH_TIMEOUT(GlassPanels::collect(view->rootObject()).size(), 1, 1000);
+        const GlassRect rootRect = GlassPanels::collect(view->rootObject()).first();
+        QCOMPARE(rootRect.rTL, 12);
+        QCOMPARE(rootRect.w, 290);
+
+        // Open submenu -> 2 blur rects, both radius 12, at distinct scene positions.
+        const int spaces = rowOf(QStringLiteral("window-spaces:5"));
+        QMetaObject::invokeMethod(view->rootObject(), "hover", Q_ARG(QVariant, 0), Q_ARG(QVariant, spaces), Q_ARG(QVariant, true));
+        QTRY_COMPARE_WITH_TIMEOUT(GlassPanels::collect(view->rootObject()).size(), 2, 1000);
+        const QVector<GlassRect> both = GlassPanels::collect(view->rootObject());
+        QCOMPARE(both[0].rTL, 12);
+        QCOMPARE(both[1].rTL, 12);
+        QVERIFY(both[0].x != both[1].x);
+
+        // Close submenu -> back to 1 blur rect.
+        QMetaObject::invokeMethod(view->rootObject(), "hover", Q_ARG(QVariant, 0), Q_ARG(QVariant, 0), Q_ARG(QVariant, false));
+        QTRY_COMPARE_WITH_TIMEOUT(GlassPanels::collect(view->rootObject()).size(), 1, 1000);
     }
 };
 

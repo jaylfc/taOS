@@ -2,6 +2,7 @@
 #include "barmanager.h"
 
 #include <LayerShellQt/Window>
+#include "glasspanels.h"
 #include "glassregion.h"
 #include "menuhost.h"
 #include "theme.h"
@@ -129,20 +130,16 @@ void BarManager::openMenu(const QString &kind, const QString &output, qreal anch
     m_menuBlur->setDark(!m_o.theme || m_o.theme->dark());
     m_menuBlur->setEnabled(allow);
     if (allow && v->rootObject()) {
-        if (QQuickItem *panel = v->rootObject()->findChild<QQuickItem *>(QStringLiteral("glassPanel"))) {
+        QQuickItem *rootItem = v->rootObject();
+        const auto panels = GlassPanels::find(rootItem);
+        if (!panels.isEmpty()) {
+            QQuickItem *panel = panels.first();
             QQuickItem *host = panel->parentItem();
-            auto syncPanel = [this, panel, host]() {
-                if (!m_menuBlur || !panel) return;
-                if (host && host->opacity() <= 0.01) {
-                    m_menuBlur->setEnabled(false);
-                    m_menuBlur->clear();
-                    return;
-                }
-                const QRectF r = panel->mapRectToScene(QRectF(0, 0, panel->width(), panel->height()));
-                const qreal scale = host ? host->scale() : 1.0;
-                const int rad = qRound(panel->property("radius").toReal() * scale);
-                m_menuBlur->setEnabled(true);
-                m_menuBlur->setRects({GlassRect{qRound(r.x()), qRound(r.y()), qRound(r.width()), qRound(r.height()), rad}});
+            auto syncPanel = [this, rootItem]() {
+                if (!m_menuBlur || !rootItem) return;
+                const QVector<GlassRect> rects = GlassPanels::collect(rootItem);
+                m_menuBlur->setEnabled(!rects.isEmpty());
+                m_menuBlur->setRects(rects);
             };
             connect(panel, &QQuickItem::xChanged, v, syncPanel);
             connect(panel, &QQuickItem::yChanged, v, syncPanel);
@@ -199,21 +196,18 @@ void BarManager::showOsd(const QString &kind, int percent, bool muted) {
         m_osd = v;
         m_osdBlur = new GlassRegion(v, this);
         if (v->rootObject()) {
-            if (QQuickItem *card = v->rootObject()->findChild<QQuickItem *>(QStringLiteral("osdCard"))) {
-                auto syncOsd = [this, card]() {
-                    if (!m_osdBlur || !card) return;
+            QQuickItem *rootItem = v->rootObject();
+            const auto cards = GlassPanels::find(rootItem, QStringLiteral("osdCard"));
+            QQuickItem *card = cards.isEmpty() ? rootItem->findChild<QQuickItem *>(QStringLiteral("osdCard")) : cards.first();
+            if (card) {
+                auto syncOsd = [this, rootItem]() {
+                    if (!m_osdBlur || !rootItem) return;
                     const QString surfKind = m_o.theme ? m_o.theme->barSurface() : QStringLiteral("translucent");
                     const bool allow = GlassRegion::shouldBlur(surfKind, GlassRegion::reduceTransparency(), GlassRegion::isPhoneProfile());
                     m_osdBlur->setDark(!m_o.theme || m_o.theme->dark());
-                    if (!allow || card->opacity() <= 0.01) {
-                        m_osdBlur->setEnabled(false);
-                        m_osdBlur->clear();
-                        return;
-                    }
-                    const QRectF r = card->mapRectToScene(QRectF(0, 0, card->width(), card->height()));
-                    const int rad = qRound(card->height() / 2.0);
-                    m_osdBlur->setEnabled(true);
-                    m_osdBlur->setRects({GlassRect{qRound(r.x()), qRound(r.y()), qRound(r.width()), qRound(r.height()), rad}});
+                    const QVector<GlassRect> rects = allow ? GlassPanels::collect(rootItem, QStringLiteral("osdCard")) : QVector<GlassRect>{};
+                    m_osdBlur->setEnabled(!rects.isEmpty());
+                    m_osdBlur->setRects(rects);
                 };
                 connect(card, &QQuickItem::opacityChanged, v, syncOsd);
                 connect(card, &QQuickItem::widthChanged, v, syncOsd);
