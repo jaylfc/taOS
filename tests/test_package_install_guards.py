@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import io
 import zipfile
+from unittest.mock import patch
 
 import pytest
 import pytest_asyncio
@@ -324,9 +325,12 @@ async def test_start_of_taos_cleans_the_theme_folder_too(app):
     left = app.state.data_dir / "themes" / ".work-dead"
     left.mkdir(parents=True)
     (left.parent / "mine").mkdir()
-    async with app.router.lifespan_context(app):
-        assert not left.exists()
-        assert (left.parent / "mine").is_dir()
+    # A start registers the agents with taOSmd, which writes data/agents.json in
+    # the folder the tests run from.
+    with patch("taosmd.agents.register_agent"):
+        async with app.router.lifespan_context(app):
+            assert not left.exists()
+            assert (left.parent / "mine").is_dir()
 
 
 # -- themes carry pictures and fonts, never pages or scripts -----------------
