@@ -1,0 +1,578 @@
+#!/bin/sh
+# taos-network: manage NetworkManager Wi-Fi setup and safe cable handover from ifupdown.
+# Never restarts another network service. Idempotent.
+set -eu
+
+ROOT=${TAOS_ROOT:-}
+NM_CONF_DIR=${TAOS_NM_CONF_DIR:-"$ROOT/etc/NetworkManager/conf.d"}
+NM_CONF="$NM_CONF_DIR/50-taos.conf"
+NM_CONN_DIR=${TAOS_NM_CONN_DIR:-"$ROOT/etc/NetworkManager/system-connections"}
+STATE_DIR=${TAOS_STATE_DIR:-"$ROOT/var/lib/taos/network"}
+STATE_FILE="$STATE_DIR/state"
+TAKEN_FILE="$STATE_DIR/taken-cables"
+IFUPDOWN_FILE=${TAOS_IFUPDOWN_FILE:-"$ROOT/etc/network/interfaces"}
+IFUPDOWN_DIR=${TAOS_IFUPDOWN_DIR:-"$ROOT/etc/network/interfaces.d"}
+NETPLAN_DIR=${TAOS_NETPLAN_DIR:-"$ROOT/etc/netplan"}
+SYS_NET=${TAOS_SYS_NET:-"$ROOT/sys/class/net"}
+ROLLBACK_UNIT="taos-network-undo-cable"
+ROLLBACK_SECONDS=${TAOS_ROLLBACK_SECONDS:-180}
+
+MANAGED_HEADER="# Managed by taos-network. Do not edit by hand; use taos-network."
+DEFAULT_UNMANAGED="type:bridge;type:tun;type:wireguard;type:veth;interface-name:tailscale*;interface-name:incusbr*;interface-name:virbr*;interface-name:docker*;interface-name:lxdbr*;interface-name:veth*;interface-name:wg*;interface-name:tun*;interface-name:tap*;interface-name:zt*"
+
+die() {
+    echo "taos-network: $*" >&2
+    exit 1
+}
+
+is_virtual_iface() {
+    case "$1" in
+        lo|br*|incusbr*|virbr*|docker*|lxdbr*|veth*|incus*|lxc*|tailscale*|wg*|tun*|tap*|zt*)
+            return 0
+            ;;
+        *)
+            return 1
+            ;;
+    esac
+}
+
+validate_iface() {
+    case "$1" in
+        ""|-*|*[!A-Za-z0-9._-]*)
+            die "invalid interface name: $1"
+            ;;
+    esac
+    if is_virtual_iface "$1"; then
+        die "refusing to touch virtual or loopback interface: $1"
+    fi
+}
+
+list_ifupdown_files() {
+    if [ -f "$IFUPDOWN_FILE" ]; then
+        printf '%s\n' "$IFUPDOWN_FILE"
+    fi
+    if [ -d "$IFUPDOWN_DIR" ]; then
+        for f in "$IFUPDOWN_DIR"/*; do
+            [ -f "$f" ] || continue
+            printf '%s\n' "$f"
+        done
+    fi
+}
+
+ifupdown_ifaces() {
+    for f in $(list_ifupdown_files); do
+        awk '
+            /^[[:space:]]*(#|$)/ { next }
+            $1 == "iface" && $2 != "lo" { print $2 }
+        ' "$f"
+    done | sort -u
+}
+
+has_ifupdown_owner() {
+    [ -n "$(ifupdown_ifaces)" ]
+}
+
+has_networkd_owner() {
+    for d in "$ROOT/etc/systemd/network" "$ROOT/run/systemd/network" "$ROOT/usr/lib/systemd/network"; do
+        if [ -d "$d" ]; then
+            for f in "$d"/*.network; do
+                [ -f "$f" ] && return 0
+            done
+        fi
+    done
+    if command -v networkctl >/dev/null 2>&1; then
+        if networkctl list --no-legend --no-pager 2>/dev/null | awk '$4 == "configured" && $2 != "lo" { found=1 } END { exit !found }'; then
+            return 0
+        fi
+    fi
+    return 1
+}
+
+has_netplan_owner() {
+    if [ -d "$NETPLAN_DIR" ]; then
+        for f in "$NETPLAN_DIR"/*.yaml "$NETPLAN_DIR"/*.yml; do
+            [ -f "$f" ] && return 0
+        done
+    fi
+    return 1
+}
+
+detect_other_owners() {
+    owners=""
+    if has_ifupdown_owner; then
+        owners="${owners:+$owners }ifupdown"
+    fi
+    if has_networkd_owner; then
+        owners="${owners:+$owners }systemd-networkd"
+    fi
+    if has_netplan_owner; then
+        owners="${owners:+$owners }netplan"
+    fi
+    printf '%s\n' "$owners"
+}
+
+iface_is_wireless() {
+    [ -d "$SYS_NET/$1/wireless" ]
+}
+
+iface_owned_by_other() {
+    target=$1
+    for i in $(ifupdown_ifaces); do
+        [ "$i" = "$target" ] && return 0
+    done
+    if has_networkd_owner || has_netplan_owner; then
+        return 0
+    fi
+    return 1
+}
+
+default_route_wifi_other() {
+    if ! command -v ip >/dev/null 2>&1; then
+        return 0
+    fi
+    dev=$(ip route show default 2>/dev/null | awk '{ for (i=1; i<=NF; i++) if ($i == "dev") { print $(i+1); exit } }')
+    if [ -n "$dev" ] && iface_is_wireless "$dev" && iface_owned_by_other "$dev"; then
+        printf '%s\n' "$dev"
+    fi
+}
+
+taken_cables_list() {
+    if [ -f "$TAKEN_FILE" ]; then
+        awk 'NF { print $1 }' "$TAKEN_FILE" | sort -u
+    fi
+}
+
+render_conf() {
+    owners=$(detect_other_owners)
+    wifi_other=$(default_route_wifi_other)
+    taken=$(taken_cables_list)
+
+    printf '%s\n' "$MANAGED_HEADER"
+    printf '[keyfile]\n'
+    if [ -n "$owners" ]; then
+        spec="*,except:type:wifi"
+        for iface in $taken; do
+            spec="$spec,except:interface-name:$iface"
+        done
+        if [ -n "$wifi_other" ]; then
+            spec="$spec;interface-name:$wifi_other"
+        fi
+        printf 'unmanaged-devices=%s\n' "$spec"
+    else
+        spec="$DEFAULT_UNMANAGED"
+        if [ -n "$wifi_other" ]; then
+            spec="$spec;interface-name:$wifi_other"
+        fi
+        printf 'unmanaged-devices=%s\n' "$spec"
+    fi
+}
+
+nm_is_installed() {
+    if command -v dpkg-query >/dev/null 2>&1; then
+        status=$(dpkg-query -W -f='${Status}' network-manager 2>/dev/null || true)
+        [ "$status" = "install ok installed" ] && return 0
+        return 1
+    fi
+    command -v NetworkManager >/dev/null 2>&1
+}
+
+is_our_conf() {
+    [ -f "$NM_CONF" ] || return 1
+    head -n 1 "$NM_CONF" | grep -Fq "$MANAGED_HEADER"
+}
+
+write_conf_if_needed() {
+    if [ -f "$NM_CONF" ] && ! is_our_conf; then
+        echo "taos-network: leaving existing user file $NM_CONF untouched"
+        return 0
+    fi
+    desired=$(render_conf)
+    if [ -f "$NM_CONF" ]; then
+        current=$(cat "$NM_CONF")
+        if [ "$current" = "$desired" ]; then
+            return 0
+        fi
+    fi
+    mkdir -p "$NM_CONF_DIR"
+    tmp="$NM_CONF.tmp.$$"
+    printf '%s\n' "$desired" > "$tmp"
+    chmod 0644 "$tmp"
+    mv "$tmp" "$NM_CONF"
+    mkdir -p "$STATE_DIR"
+    if [ ! -f "$STATE_FILE" ] || ! grep -Fq "created_conf=1" "$STATE_FILE"; then
+        printf 'created_conf=1\n' >> "$STATE_FILE"
+    fi
+}
+
+cmd_status() {
+    owners=$(detect_other_owners)
+    echo "network-manager: $(nm_is_installed && echo installed || echo missing)"
+    if [ -f "$NM_CONF" ]; then
+        if is_our_conf; then
+            echo "config: $NM_CONF (managed by taos-network)"
+        else
+            echo "config: $NM_CONF (user file)"
+        fi
+    else
+        echo "config: not written"
+    fi
+    echo "other-network-tools: ${owners:-none}"
+    taken=$(taken_cables_list | tr '\n' ' ' | sed 's/ $//')
+    echo "taken-cables: ${taken:-none}"
+}
+
+cmd_check() {
+    owners=$(detect_other_owners)
+    wifi_other=$(default_route_wifi_other)
+    echo "Plan (no changes made):"
+    echo "  other network tools: ${owners:-none}"
+    if [ -n "$wifi_other" ]; then
+        echo "  default route Wi-Fi interface $wifi_other is owned by another tool and will be left unmanaged"
+    fi
+    echo "  config path: $NM_CONF"
+    if [ -f "$NM_CONF" ] && ! is_our_conf; then
+        echo "  config action: keep existing user file"
+    else
+        echo "  config content:"
+        render_conf | sed 's/^/    /'
+    fi
+    if nm_is_installed; then
+        echo "  packages: network-manager already installed"
+    else
+        echo "  packages: would install network-manager wpasupplicant"
+    fi
+}
+
+cmd_setup() {
+    wifi_other=$(default_route_wifi_other)
+    if [ -n "$wifi_other" ]; then
+        echo "taos-network: leaving wireless interface $wifi_other unmanaged because it carries the default route under another network tool"
+    fi
+
+    write_conf_if_needed
+
+    if ! nm_is_installed; then
+        DEBIAN_FRONTEND=noninteractive apt-get install -y network-manager wpasupplicant
+        mkdir -p "$STATE_DIR"
+        if [ ! -f "$STATE_FILE" ] || ! grep -Fq "installed_nm=1" "$STATE_FILE"; then
+            printf 'installed_nm=1\n' >> "$STATE_FILE"
+        fi
+        if command -v systemctl >/dev/null 2>&1; then
+            systemctl enable --now NetworkManager
+        fi
+    else
+        if command -v systemctl >/dev/null 2>&1; then
+            if ! systemctl is-active --quiet NetworkManager 2>/dev/null; then
+                systemctl enable --now NetworkManager
+            fi
+        fi
+    fi
+}
+
+cmd_undo() {
+    if [ -f "$STATE_FILE" ] && grep -Fq "created_conf=1" "$STATE_FILE"; then
+        if is_our_conf; then
+            rm -f "$NM_CONF"
+        fi
+    fi
+    rm -f "$STATE_FILE"
+    rmdir "$STATE_DIR" 2>/dev/null || true
+}
+
+has_other_working_link() {
+    target=$1
+    if ! command -v ip >/dev/null 2>&1; then
+        return 1
+    fi
+    ip -o addr show scope global 2>/dev/null | awk -v target="$target" '
+        {
+            iface = $2
+            sub(/:$/, "", iface)
+            if (iface == target) next
+            if (iface ~ /^(lo|br|incusbr|virbr|docker|lxdbr|veth|incus|lxc|tailscale|wg|tun|tap|zt)/) next
+            found = 1
+        }
+        END { exit !found }
+    '
+}
+
+find_gateway_for_iface() {
+    target=$1
+    gw=$(ip route show default dev "$target" 2>/dev/null | awk '$1 == "default" && $2 == "via" { print $3; exit }')
+    if [ -z "$gw" ]; then
+        gw=$(ip route show default 2>/dev/null | awk '$1 == "default" && $2 == "via" { print $3; exit }')
+    fi
+    printf '%s\n' "$gw"
+}
+
+cmd_take_cable() {
+    iface=""
+    only_link=0
+    while [ $# -gt 0 ]; do
+        case "$1" in
+            --only-link) only_link=1; shift ;;
+            -*) die "unknown option: $1" ;;
+            *)
+                if [ -z "$iface" ]; then
+                    iface=$1
+                else
+                    die "unexpected argument: $1"
+                fi
+                shift
+                ;;
+        esac
+    done
+    [ -n "$iface" ] || die "usage: taos-network take-cable IFACE [--only-link]"
+    validate_iface "$iface"
+
+    if [ "$only_link" -eq 0 ] && ! has_other_working_link "$iface"; then
+        die "This cable ($iface) is your only working connection. Connect to Wi-Fi first, or pass --only-link."
+    fi
+
+    # Parse and validate ifupdown stanza without mutating anything yet.
+    parsed_dir=$(mktemp -d "${TMPDIR:-/tmp}/taos-net-parse.XXXXXX")
+    trap 'rm -rf "$parsed_dir"' EXIT
+    python3 - "$iface" "$IFUPDOWN_FILE" "$IFUPDOWN_DIR" "$parsed_dir" <<'PY'
+import os
+import re
+import sys
+import uuid
+from pathlib import Path
+
+iface, main_file, drop_dir, out_dir = sys.argv[1:5]
+files = []
+if os.path.isfile(main_file):
+    files.append(Path(main_file))
+if os.path.isdir(drop_dir):
+    for name in sorted(os.listdir(drop_dir)):
+        p = Path(drop_dir) / name
+        if p.is_file():
+            files.append(p)
+
+found_file = None
+mtu = None
+extra_addrs = []
+new_lines_by_file = {}
+
+ip_add_re = re.compile(
+    r'^(?:/usr/sbin/|/sbin/)?ip\s+(?:addr|address)\s+add\s+(\S+)\s+dev\s+(\S+)(?:\s*\|\|\s*true)?$'
+)
+
+for path in files:
+    lines = path.read_text(encoding="utf-8").splitlines(keepends=True)
+    out = []
+    in_stanza = False
+    file_matched = False
+    for idx, raw in enumerate(lines, 1):
+        stripped = raw.strip()
+        if not stripped or stripped.startswith("#"):
+            if not in_stanza:
+                out.append(raw)
+            continue
+        is_indented = raw[0] in (" ", "\t")
+        if in_stanza and is_indented:
+            parts = stripped.split(None, 1)
+            key = parts[0]
+            val = parts[1].strip() if len(parts) > 1 else ""
+            if key == "mtu":
+                if not val.isdigit() or int(val) < 68 or int(val) > 65535:
+                    sys.stderr.write(f"taos-network: unsupported mtu in {path}:{idx}: {stripped}\n")
+                    sys.exit(1)
+                mtu = int(val)
+            elif key in ("post-up", "up"):
+                m = ip_add_re.match(val)
+                if not m or m.group(2) != iface:
+                    sys.stderr.write(f"taos-network: unsupported stanza directive in {path}:{idx}: {stripped}\n")
+                    sys.exit(1)
+                extra_addrs.append(m.group(1))
+            else:
+                sys.stderr.write(f"taos-network: unsupported stanza directive in {path}:{idx}: {stripped}\n")
+                sys.exit(1)
+            continue
+        if in_stanza and not is_indented:
+            in_stanza = False
+
+        tokens = stripped.split()
+        head = tokens[0]
+        if head in ("auto", "allow-hotplug"):
+            rest = [t for t in tokens[1:] if t != iface]
+            if len(rest) != len(tokens[1:]):
+                file_matched = True
+                if rest:
+                    out.append(f"{head} {' '.join(rest)}\n")
+                continue
+            out.append(raw)
+        elif head == "iface" and len(tokens) >= 2 and tokens[1] == iface:
+            if len(tokens) != 4 or tokens[2] != "inet" or tokens[3] != "dhcp":
+                sys.stderr.write(f"taos-network: unsupported iface line in {path}:{idx}: {stripped}\n")
+                sys.exit(1)
+            in_stanza = True
+            file_matched = True
+            found_file = path
+        else:
+            out.append(raw)
+
+    if file_matched:
+        new_lines_by_file[path] = "".join(out)
+
+if found_file is None:
+    sys.stderr.write(f"taos-network: no ifupdown stanza found for {iface}\n")
+    sys.exit(1)
+
+conn_uuid = str(uuid.uuid5(uuid.NAMESPACE_DNS, f"taos-cable-{iface}"))
+prof = [
+    "[connection]",
+    f"id=taos-cable-{iface}",
+    f"uuid={conn_uuid}",
+    "type=ethernet",
+    f"interface-name={iface}",
+    "autoconnect=true",
+    "",
+]
+if mtu is not None:
+    prof += ["[ethernet]", f"mtu={mtu}", ""]
+prof += ["[ipv4]", "method=auto"]
+for i, cidr in enumerate(extra_addrs, 1):
+    prof.append(f"address{i}={cidr}")
+prof += ["", "[ipv6]", "method=auto", ""]
+
+out_p = Path(out_dir)
+(out_p / "profile.nmconnection").write_text("\n".join(prof), encoding="utf-8")
+manifest = []
+for i, (src, content) in enumerate(new_lines_by_file.items()):
+    (out_p / f"new-{i}").write_text(content, encoding="utf-8")
+    manifest.append(f"{i}\t{src}\n")
+(out_p / "manifest").write_text("".join(manifest), encoding="utf-8")
+PY
+
+    # Save backups of original files and previous 50-taos.conf before arming or switching.
+    backup_dir="$STATE_DIR/take-cable-$iface"
+    old_umask=$(umask)
+    umask 077
+    mkdir -p "$backup_dir"
+    umask "$old_umask"
+    : > "$backup_dir/manifest"
+    while IFS="$(printf '\t')" read -r idx src; do
+        [ -n "$src" ] || continue
+        cp -p "$src" "$backup_dir/orig-$idx"
+        printf '%s\t%s\n' "$idx" "$src" >> "$backup_dir/manifest"
+    done < "$parsed_dir/manifest"
+    if [ -f "$NM_CONF" ]; then
+        cp -p "$NM_CONF" "$backup_dir/orig-50-taos.conf"
+    else
+        rm -f "$backup_dir/orig-50-taos.conf"
+    fi
+    printf '%s\n' "$iface" > "$STATE_DIR/last-take-cable"
+
+    # BEFORE switching: arm an independent rollback timer that survives the caller.
+    if ! systemd-run --unit="$ROLLBACK_UNIT" --on-active="${ROLLBACK_SECONDS}s" /usr/sbin/taos-network undo-cable; then
+        die "could not arm rollback timer; nothing was changed"
+    fi
+
+    # Write NetworkManager keyfile profile (mode 0600).
+    mkdir -p "$NM_CONN_DIR"
+    prof_dest="$NM_CONN_DIR/taos-cable-$iface.nmconnection"
+    old_umask=$(umask)
+    umask 077
+    cp "$parsed_dir/profile.nmconnection" "$prof_dest"
+    chmod 0600 "$prof_dest"
+    umask "$old_umask"
+
+    # Remove only this interface's stanza from ifupdown.
+    while IFS="$(printf '\t')" read -r idx src; do
+        [ -n "$src" ] || continue
+        cp "$parsed_dir/new-$idx" "$src"
+    done < "$parsed_dir/manifest"
+
+    # Allow NetworkManager to manage this cable in 50-taos.conf and reload NM.
+    mkdir -p "$STATE_DIR"
+    if [ ! -f "$TAKEN_FILE" ] || ! grep -Fxq "$iface" "$TAKEN_FILE"; then
+        printf '%s\n' "$iface" >> "$TAKEN_FILE"
+    fi
+    write_conf_if_needed
+
+    if command -v nmcli >/dev/null 2>&1; then
+        nmcli general reload || true
+        nmcli connection reload || true
+        nmcli connection up "taos-cable-$iface" || true
+    fi
+
+    # Proof: address on IFACE, default route present, gateway answers.
+    addr_ok=0
+    route_ok=0
+    gw_ok=0
+    if ip -o addr show dev "$iface" scope global 2>/dev/null | grep -q "inet"; then
+        addr_ok=1
+    fi
+    gw=$(find_gateway_for_iface "$iface")
+    if [ -n "$gw" ]; then
+        route_ok=1
+        if ping -c 1 -W 2 "$gw" >/dev/null 2>&1; then
+            gw_ok=1
+        fi
+    fi
+
+    if [ "$addr_ok" -eq 1 ] && [ "$route_ok" -eq 1 ] && [ "$gw_ok" -eq 1 ]; then
+        systemctl stop "${ROLLBACK_UNIT}.timer" 2>/dev/null || true
+        systemctl reset-failed "${ROLLBACK_UNIT}.timer" "${ROLLBACK_UNIT}.service" 2>/dev/null || true
+        echo "taOS now manages $iface and verified connectivity through gateway $gw."
+        return 0
+    fi
+
+    echo "taos-network: connectivity proof failed for $iface (addr=$addr_ok route=$route_ok gateway=$gw_ok); rollback timer remains armed." >&2
+    exit 1
+}
+
+cmd_undo_cable() {
+    iface=${1:-}
+    if [ -z "$iface" ] && [ -f "$STATE_DIR/last-take-cable" ]; then
+        iface=$(cat "$STATE_DIR/last-take-cable")
+    fi
+    [ -n "$iface" ] || die "no previous take-cable state to undo"
+    backup_dir="$STATE_DIR/take-cable-$iface"
+    [ -d "$backup_dir" ] || die "backup directory missing for $iface"
+
+    if [ -f "$backup_dir/manifest" ]; then
+        while IFS="$(printf '\t')" read -r idx src; do
+            [ -n "$src" ] || continue
+            if [ -f "$backup_dir/orig-$idx" ]; then
+                cp -p "$backup_dir/orig-$idx" "$src"
+            fi
+        done < "$backup_dir/manifest"
+    fi
+
+    rm -f "$NM_CONN_DIR/taos-cable-$iface.nmconnection"
+
+    if [ -f "$TAKEN_FILE" ]; then
+        grep -Fxv "$iface" "$TAKEN_FILE" > "$TAKEN_FILE.tmp" 2>/dev/null || true
+        mv "$TAKEN_FILE.tmp" "$TAKEN_FILE"
+    fi
+
+    if [ -f "$backup_dir/orig-50-taos.conf" ]; then
+        cp -p "$backup_dir/orig-50-taos.conf" "$NM_CONF"
+        chmod 0644 "$NM_CONF"
+    fi
+
+    if command -v nmcli >/dev/null 2>&1; then
+        nmcli general reload || true
+        nmcli connection reload || true
+    fi
+    if command -v ifup >/dev/null 2>&1; then
+        ifup "$iface" >/dev/null 2>&1 || true
+    fi
+    echo "Restored $iface to its previous network configuration."
+}
+
+cmd=${1:-}
+case "$cmd" in
+    status) shift; cmd_status "$@" ;;
+    check) shift; cmd_check "$@" ;;
+    setup) shift; cmd_setup "$@" ;;
+    take-cable) shift; cmd_take_cable "$@" ;;
+    undo-cable) shift; cmd_undo_cable "$@" ;;
+    undo) shift; cmd_undo "$@" ;;
+    *)
+        echo "usage: taos-network status|check|setup|take-cable IFACE [--only-link]|undo-cable [IFACE]|undo" >&2
+        exit 2
+        ;;
+esac

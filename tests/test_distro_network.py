@@ -256,8 +256,18 @@ def test_takeCableKeepsMtuAndExtraAddress(env):
     assert "iface lo inet loopback" in new_ifaces
     assert "enp6s0" not in new_ifaces
 
-    # 50-taos.conf now exempts enp6s0 so NM can manage it
-    assert "except:interface-name:enp6s0" in nm_conf(env).read_text(encoding="utf-8")
+    # 50-taos.conf now allows NM to manage enp6s0 while keeping bridges/tunnels/containers unmanaged
+    conf_text = nm_conf(env).read_text(encoding="utf-8")
+    assert "unmanaged-devices=*,except:type:wifi\n" not in conf_text
+    assert "type:bridge" in conf_text and "interface-name:tailscale*" in conf_text
+
+    # When another ifupdown interface remains, enp6s0 is explicitly exempted while the other stays unmanaged
+    w(
+        env["root"] / "etc/network/interfaces",
+        "auto lo\niface lo inet loopback\nallow-hotplug eno2\niface eno2 inet dhcp\n",
+    )
+    assert run(env, "setup").returncode == 0
+    assert "unmanaged-devices=*,except:type:wifi,except:interface-name:enp6s0" in nm_conf(env).read_text(encoding="utf-8")
 
 
 def test_takeCableArmsWayBackFirst(env):
