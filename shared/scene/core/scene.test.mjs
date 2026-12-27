@@ -534,7 +534,7 @@ describe("the core stays a pure ES2016 picture", function () {
   it("has no clock, no Math.random and no Date, and the same text parses without import or export", function () {
     var names = readdirSync(here).filter(function (name) { return name.endsWith(".mjs") && name.indexOf(".test.") < 0 && name !== "scene.mjs"; });
     names.sort();
-    expect(names).toEqual(["layout.mjs", "num.mjs", "pieces.mjs", "route.mjs"]);
+    expect(names).toEqual(["flow.mjs", "layout.mjs", "num.mjs", "pieces.mjs", "route.mjs"]);
     var src = "";
     for (var i = 0; i < names.length; i++) {
       var lines = readFileSync(join(here, names[i]), "utf8").split("\n");

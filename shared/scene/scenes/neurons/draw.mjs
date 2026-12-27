@@ -5,10 +5,12 @@ import { pieces } from "../../core/scene.mjs";
 import { hash } from "../../core/num.mjs";
 import { lists, glow, disc, ring, line } from "./paint.mjs";
 import { places, drawLines, drawPoints, drawSparks } from "./web.mjs";
-import { seatOrbs, zones, stage } from "./scatter.mjs";
+import { seatOrbs, zones } from "./scatter.mjs";
 import { flights, fire, chatter, comet } from "./routes.mjs";
 import { cardViews, measures, known, level } from "./cards.mjs";
-import { names, clockText, hourRing } from "./hud.mjs";
+import { names, clockText } from "./hud.mjs";
+import { beams } from "./beams.mjs";
+import { advance } from "../../core/flow.mjs";
 
 var STILL_SECONDS = 30;
 var FADE_SECONDS = 3;
@@ -140,7 +142,7 @@ function orbsOf(feed, time, o) {
 }
 
 // frame(feed, time, options): feed may be null. options: width, height, seed,
-// glow (0 to 1), still (reduced motion).
+// glow (0 to 1), still (reduced motion), flow (from advance(): the machine's readings), beams (which of them).
 function frame(feed, time, options) {
   var o = {
     width: options.width,
@@ -149,14 +151,14 @@ function frame(feed, time, options) {
     glow: typeof options.glow === "number" ? options.glow : 1,
     still: options.still === true,
     readable: level(options.readable),
-    // Clock, counts and ring: 0 is not drawn at all.
+    // Clock, counts and the words at the beams: 0 is not drawn at all.
     shown: typeof options.shown === "number" ? Math.max(0, Math.min(1, options.shown)) : 0,
-    clock: options.clock || null
+    clock: options.clock || null,
+    beams: Object.assign({ cpu: "one", gpu: true, ram: true, disk: true, net: false, core: true }, options.beams)
   };
   var still = o.still ? stillness(time, o) : null;
   var at = still ? still.time : time;
   var out = lists();
-  var area = stage(o.width, o.height);
   var nodes = known(feed);
   var orbs = feed ? orbsOf(feed, at, o) : [];
   var field = null;
@@ -173,6 +175,8 @@ function frame(feed, time, options) {
   var seat;
   var point;
   out.text = [];
+  out.beam = [];
+  var over = beams(out, options.flow, at, o);
   if (orbs.length) {
     field = seatOrbs(o.seed, orbs.map(function (one) { return { id: one.label, hub: one.shape === "hub" }; }));
   }
@@ -209,10 +213,10 @@ function frame(feed, time, options) {
   for (i = 0; i < bodies.length; i++) body(out, bodies[i], o, web.unit);
   if (o.readable !== "none" && feed) {
     Array.prototype.push.apply(out.text, names(bodies, nodes, o));
-    cards(out, feed, at, o, bodies);
   }
+  Array.prototype.push.apply(out.text, over);
+  if (o.readable !== "none" && feed) cards(out, feed, at, o, bodies);
   if (o.shown > 0) {
-    hourRing(out, feed, at, o, zones(o.width, o.height)[0], area.width);
     Array.prototype.push.apply(out.text, clockText(feed, nodes, at, o));
   }
   if (still) shift(out, still);
@@ -221,14 +225,30 @@ function frame(feed, time, options) {
     glow: new Float32Array(out.glow).buffer,
     shape: new Float32Array(out.shape).buffer,
     line: new Float32Array(out.line).buffer,
+    beam: new Float32Array(out.beam).buffer,
+    clear: clear(o),
     dust: dust(at, o, web.unit, still ? still.fade : 1),
     sparse: DUST_SPARSE
   };
 }
 
+// Where the clock is, for the beams to stay dark behind it: middle and half size, in parts of the picture.
+function clear(o) {
+  if (!(o.shown > 0) || !o.clock) return [0, 0, 0, 0];
+  var z = zones(o.width, o.height)[0];
+  return [
+    (z.left + z.right) * 0.5 / o.width, (z.top + z.bottom) * 0.5 / o.height,
+    (z.right - z.left) * 0.6 / o.width, (z.bottom - z.top) * 0.55 / o.height
+  ];
+}
+
 function shift(out, still) {
   var i;
   var a;
+  for (i = 0, a = out.beam; i < a.length; i += 9) {
+    a[i] += still.dx; a[i + 1] += still.dy;
+    a[i + 4] *= still.fade; a[i + 5] *= still.fade; a[i + 6] *= still.fade;
+  }
   for (i = 0, a = out.glow; i < a.length; i += 9) {
     a[i] += still.dx; a[i + 1] += still.dy; a[i + 7] *= still.fade;
   }
@@ -261,4 +281,4 @@ function dust(time, o, unit, fade) {
   return out;
 }
 
-export { frame, stillness };
+export { frame, advance, stillness };

@@ -40,6 +40,10 @@ void Host::setFeed(const QByteArray &feed) {
     m_worker.setFeed(feed);
 }
 
+void Host::setReadings(const QByteArray &readings) {
+    m_worker.setReadings(readings);
+}
+
 void Host::setShow(const Scene::Show &show) {
     m_show = show;
     for (SaverWindow *window : std::as_const(m_windows)) window->setShow(show);

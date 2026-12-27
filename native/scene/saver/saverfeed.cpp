@@ -7,7 +7,7 @@
 
 namespace saver {
 namespace {
-// The ring shows the pulses of the last hour.
+// The pulses of the last hour are kept.
 constexpr double RingSeconds = 3600.0;
 constexpr int RingCap = 2000;
 // A card the hub no longer sends stays this long, so that it can end on the screen instead of vanishing.

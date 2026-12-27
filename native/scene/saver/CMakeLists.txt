@@ -22,12 +22,12 @@ set(lockwatch ${CMAKE_CURRENT_SOURCE_DIR}/../../shell/common)
 add_library(taossaver STATIC
     saverwindow.cpp saverwindow.h lockpermit.cpp lockpermit.h chipcheck.cpp chipcheck.h
     saverfeed.cpp saverfeed.h saveraccess.cpp saveraccess.h poweroled.cpp poweroled.h
-    still.cpp still.h
+    still.cpp still.h readings.cpp readings.h
     ${lockwatch}/lockwatch.cpp ${lockwatch}/lockwatch.h ${header} ${code})
 qt_add_resources(taossaver "saver_qml" PREFIX /saver FILES CloseButton.qml)
 target_include_directories(taossaver PUBLIC ${CMAKE_CURRENT_SOURCE_DIR} ${lockwatch} PRIVATE ${CMAKE_CURRENT_BINARY_DIR})
 target_link_libraries(taossaver PUBLIC taosscene Qt6::Quick Qt6::Qml Qt6::Network Qt6::DBus PRIVATE Qt6::GuiPrivate
-    LayerShellQt::Interface PkgConfig::WaylandClient OpenGL::EGL)
+    LayerShellQt::Interface PkgConfig::WaylandClient OpenGL::EGL ${CMAKE_DL_LIBS})
 
 add_executable(taos-saver-host main.cpp host.cpp host.h live.cpp live.h)
 target_link_libraries(taos-saver-host PRIVATE taossaver PkgConfig::WaylandClient)

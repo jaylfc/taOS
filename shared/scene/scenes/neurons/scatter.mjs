@@ -31,7 +31,7 @@ function zones(width, height) {
   ];
 }
 
-// The middle of the screen, where the web and the ring are: {left, width}. On a wide screen the news
+// The middle of the screen, where the web is: {left, width}. On a wide screen the news
 // cards have the left side and the clock the right one to themselves, and the web keeps between them. It is never
 // narrower than 16:9, so on a usual screen, and on an upright one, it is the whole width.
 function stage(width, height) {
