@@ -1,13 +1,14 @@
 import { describe, it, expect, beforeEach } from "vitest";
 import { render, screen } from "@testing-library/react";
-import { WindowFrame, framePillClass, parseFrameStyleDom } from "./WindowFrame";
+import { WindowFrame } from "./WindowFrame";
 import { useLookStore } from "@/stores/look-store";
 
-// The window frame is the chrome around a window's content. Two styles ship:
-// "islands" (default) floats the buttons, tabs and tools as separate pills
-// above the window; "glass" renders the window as a pane of glass with the
-// content laid into a card. hideInactiveIslands drops the unfocused window's
-// pills to text-only.
+// Structural checks for the window frame. The real-browser behaviour (drag by
+// the title row, the three buttons clicking, no "tools" label, content that
+// does not jump on focus change, long content scrolling) is covered by
+// tests/window-frame.spec.ts, which drives the real Window in Chromium. This
+// file checks the frame's own decisions: which style renders what, the islands
+// row height, the text-only state, and that the frame uses the shared Glass.
 
 function renderFrame(props: Partial<React.ComponentProps<typeof WindowFrame>> = {}) {
   return render(
@@ -16,7 +17,7 @@ function renderFrame(props: Partial<React.ComponentProps<typeof WindowFrame>> = 
       focused
       hideInactiveIslands={false}
       title="Files"
-      appIsOurs
+      iconName="folder"
       onClose={() => {}}
       onMinimize={() => {}}
       onMaximize={() => {}}
@@ -27,100 +28,68 @@ function renderFrame(props: Partial<React.ComponentProps<typeof WindowFrame>> = 
   );
 }
 
-describe("WindowFrame frame style", () => {
+describe("WindowFrame", () => {
   beforeEach(() => {
     useLookStore.setState({ look: "glass", frameStyle: "islands", hideInactiveIslands: false });
   });
 
-  it("defaults to islands when no frame style is given", () => {
-    // parseFrameStyleDom mirrors the store default so a caller that passes
-    // undefined still gets islands.
-    expect(parseFrameStyleDom(undefined)).toBe("islands");
-    expect(parseFrameStyleDom("glass")).toBe("glass");
-    expect(parseFrameStyleDom("bogus")).toBe("islands");
-  });
-
-  it("islands style renders the title buttons as floating pills", () => {
+  it("islands style renders floating glass islands and a content box", () => {
     renderFrame({ frameStyle: "islands" });
-    // The window root carries the islands frame attribute.
-    expect(screen.getByTestId("window-frame")).toHaveAttribute("data-frame-style", "islands");
-    // Buttons, tabs and tools float as separate pills (each island has a pill).
-    const pills = screen.getAllByTestId("frame-island");
-    expect(pills.length).toBeGreaterThanOrEqual(3);
+    const frame = screen.getByTestId("window-frame");
+    expect(frame).toHaveAttribute("data-frame-style", "islands");
+    // The buttons and the app icon + name float as separate glass islands.
+    expect(screen.getByTestId("frame-island-buttons")).toBeInTheDocument();
+    expect(screen.getByTestId("frame-island-title")).toBeInTheDocument();
+    // One scroll container for the content.
+    expect(screen.getByTestId("frame-content")).toBeInTheDocument();
   });
 
-  it("glass style renders the window as a glass pane with a card body", () => {
+  it("glass style renders a glass pane with a card body", () => {
     renderFrame({ frameStyle: "glass" });
-    expect(screen.getByTestId("window-frame")).toHaveAttribute("data-frame-style", "glass");
-    // The content sits in a card laid into the glass.
-    expect(screen.getByTestId("frame-card")).toBeInTheDocument();
+    const frame = screen.getByTestId("window-frame");
+    expect(frame).toHaveAttribute("data-frame-style", "glass");
+    // The pane is the shared Glass surface.
+    expect(screen.getByTestId("frame-glass-pane")).toBeInTheDocument();
+    expect(screen.getByTestId("frame-content")).toBeInTheDocument();
     // No floating islands in the glass frame.
-    expect(screen.queryAllByTestId("frame-island")).toHaveLength(0);
+    expect(screen.queryByTestId("frame-island-buttons")).not.toBeInTheDocument();
   });
 
-  it("focused window pills are full colour, unfocused are faded", () => {
-    const { rerender } = renderFrame({ frameStyle: "islands", focused: true });
-    expect(screen.getByTestId("window-frame")).toHaveAttribute("data-focused", "true");
-    rerender(
-      <WindowFrame
-        frameStyle="islands"
-        focused={false}
-        hideInactiveIslands={false}
-        title="Files"
-        appIsOurs
-        onClose={() => {}}
-        onMinimize={() => {}}
-        onMaximize={() => {}}
-      >
-        <div data-testid="content">content</div>
-      </WindowFrame>,
-    );
-    expect(screen.getByTestId("window-frame")).toHaveAttribute("data-focused", "false");
+  it("the islands row is always 48px (h-12) so content does not jump", () => {
+    renderFrame({ frameStyle: "islands", focused: true });
+    const row = screen.getByTestId("frame-island-buttons").parentElement!;
+    expect(row.className).toContain("h-12");
   });
 
-  it("hideInactiveIslands drops the unfocused window's pills to text-only", () => {
+  it("an unfocused window with hide-inactive on shows only the app name", () => {
     renderFrame({ frameStyle: "islands", focused: false, hideInactiveIslands: true });
-    expect(screen.getByTestId("window-frame")).toHaveAttribute("data-hide-inactive", "true");
-    // With hide on and the window unfocused, the islands are text-only: no
-    // pill background class on the button group.
-    expect(screen.getByTestId("window-frame")).toHaveAttribute("data-islands-text-only", "true");
+    const frame = screen.getByTestId("window-frame");
+    expect(frame).toHaveAttribute("data-islands-text-only", "true");
+    // The buttons island is gone; only the title island (app name) remains.
+    expect(screen.queryByTestId("frame-island-buttons")).not.toBeInTheDocument();
+    expect(screen.getByTestId("frame-island-title")).toHaveTextContent("Files");
   });
 
-  it("hideInactiveIslands keeps the focused window's pills as pills", () => {
+  it("a focused window keeps its buttons island even with hide-inactive on", () => {
     renderFrame({ frameStyle: "islands", focused: true, hideInactiveIslands: true });
     expect(screen.getByTestId("window-frame")).toHaveAttribute("data-islands-text-only", "false");
+    expect(screen.getByTestId("frame-island-buttons")).toBeInTheDocument();
   });
 
-  it("islands frame adds 48px of height for the floating row", () => {
-    // The islands row reserves 48px (the card's "costs 48 px of height").
-    expect(framePillClass("islands", true, false)).toContain("h-12");
+  it("the three window buttons are present in both styles", () => {
+    const { unmount } = renderFrame({ frameStyle: "islands" });
+    expect(screen.getByRole("button", { name: "Close window" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Minimize window" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Maximize window" })).toBeInTheDocument();
+    unmount();
+    renderFrame({ frameStyle: "glass" });
+    expect(screen.getByRole("button", { name: "Close window" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Minimize window" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Maximize window" })).toBeInTheDocument();
   });
 
-  it("glass frame folds our own apps' side list but keeps foreign apps slim", () => {
-    const { rerender } = renderFrame({ frameStyle: "glass", appIsOurs: true });
-    expect(screen.getByTestId("window-frame")).toHaveAttribute("data-app-is-ours", "true");
-    expect(screen.getByTestId("frame-card").firstElementChild).toHaveAttribute(
-      "data-glass-body",
-      "folded",
-    );
-    rerender(
-      <WindowFrame
-        frameStyle="glass"
-        focused
-        hideInactiveIslands={false}
-        title="Some web app"
-        appIsOurs={false}
-        onClose={() => {}}
-        onMinimize={() => {}}
-        onMaximize={() => {}}
-      >
-        <div data-testid="content">content</div>
-      </WindowFrame>,
-    );
-    expect(screen.getByTestId("window-frame")).toHaveAttribute("data-app-is-ours", "false");
-    expect(screen.getByTestId("frame-card").firstElementChild).toHaveAttribute(
-      "data-glass-body",
-      "slim",
-    );
+  it("never renders a literal 'tools' label", () => {
+    renderFrame({ frameStyle: "islands" });
+    expect(screen.queryByText("tools")).not.toBeInTheDocument();
   });
 });

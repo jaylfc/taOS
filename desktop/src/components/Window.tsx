@@ -191,10 +191,12 @@ function WindowImpl({ win, onDrag, onDragStop }: Props) {
       onContextMenu={(e: React.MouseEvent) => e.stopPropagation()}
     >
       <motion.div
-        className={`flex flex-col h-full rounded-[var(--spacing-window-radius)] overflow-hidden border ${
-          win.focused
-            ? "border-shell-border-strong shadow-[var(--shadow-window)]"
-            : "border-shell-border shadow-[var(--shadow-window-unfocused)]"
+        className={`flex flex-col h-full ${
+          // Islands floats its pills over the wallpaper, so the motion.div must
+          // NOT paint a background, border, shadow or clip them: the frame owns
+          // those on its content box. The glass frame keeps a full-size box so
+          // its pane is not clipped by an overflow-hidden parent.
+          frameStyle === "islands" ? "" : "overflow-hidden"
         }`}
         initial={{ opacity: 0, scale: 0.96 }}
         animate={animate}
@@ -203,46 +205,39 @@ function WindowImpl({ win, onDrag, onDragStop }: Props) {
           if (win.closing) removeWindow(win.id);
         }}
         style={{
-          backgroundColor: "var(--color-shell-bg)",
+          // No background here for islands (the wallpaper must show between the
+          // pills). The glass frame paints its own pane. transformOrigin and the
+          // GPU hint stay on the motion.div so the window animation is unchanged.
+          backgroundColor: frameStyle === "islands" ? "transparent" : "var(--color-shell-bg)",
           transformOrigin: "center center",
           willChange: dragging ? "transform" : "auto",
           contain: "layout paint",
           pointerEvents: win.minimized ? "none" : undefined,
         }}
       >
-        {/* Window frame: Islands (default) floats the buttons, tabs and tools
-            as separate pills; Glass frame renders the window as a pane of glass
-            with the content laid into a card. The style and the hide-inactive
-            flag come from the look store; the frame itself is presentational. */}
+        {/* Window frame: Islands (default) floats the buttons and the app icon +
+            name as separate glass pills over the wallpaper; Glass frame renders
+            the window as a pane of glass with the content in a card. The style,
+            focus and hide-inactive flag come from the look store; the frame
+            itself is presentational and owns the drag handle (window-titlebar). */}
         <WindowFrame
           frameStyle={frameStyle}
           focused={win.focused}
           hideInactiveIslands={hideInactiveIslands}
           title={app?.name ?? win.appId}
-          appIsOurs={Boolean(app)}
+          iconName={app?.icon ?? ""}
           maximized={win.maximized}
+          onInstall={app?.pwa && !isMobile ? () => setInstallOpen(true) : undefined}
           onClose={() => closeWindow(win.id)}
           onMinimize={() => minimizeWindow(win.id)}
           onMaximize={() => maximizeWindow(win.id)}
         >
           <div className="relative h-full">
-            {app?.pwa && !isMobile && (
-              <button
-                className="absolute top-1 right-1 z-10 flex items-center justify-center w-5 h-5 rounded opacity-50 hover:opacity-90 hover:bg-shell-surface-hover transition-opacity"
-                onClick={(e) => {
-                  e.stopPropagation();
-                  setInstallOpen(true);
-                }}
-                aria-label={`Install ${app.name} as app`}
-                title={`Install ${app.name}`}
-              >
-                <svg width="11" height="11" viewBox="0 0 11 11" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round">
-                  <path d="M5.5 1v6M2.5 5l3 3 3-3" />
-                  <path d="M1 9h9" />
-                </svg>
-              </button>
-            )}
-            <div className="h-full overflow-auto bg-shell-bg-deep">
+            {/* One scroll container: the frame's content box scrolls, so this
+                wrapper must not add a second overflow-auto. The install button
+                lives in the frame (its own islands island, or the glass title
+                row), not in the content. */}
+            <div className="h-full">
               <WindowContent
                 appId={win.appId}
                 windowId={win.id}
