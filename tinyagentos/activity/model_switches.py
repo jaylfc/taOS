@@ -112,8 +112,8 @@ async def _resolve(state: object, store, principal: str) -> tuple[str, str] | No
 
 
 def _cooldown(state: object) -> dict:
-    """The in-memory last write per key, as (model, time). The key is the pair a
-    write is throttled over: (principal, route) before the owner is known, and
+    """The in-memory last write per key, as (model, time, time of the use).
+    The key is the pair a write is throttled over: (principal, route) before the owner is known, and
     (owner, cid, route) for the write itself. It forgets entries older than a
     minute once it holds more than 1000."""
     cache = getattr(state, "model_use_writes", None)
@@ -122,12 +122,12 @@ def _cooldown(state: object) -> dict:
         setattr(state, "model_use_writes", cache)
     now = time.time()
     if len(cache) > _CAP:
-        for old in [k for k, (_m, t) in cache.items() if now - t > MINUTE]:
+        for old in [k for k, (_m, t, _at) in cache.items() if now - t > MINUTE]:
             cache.pop(old, None)
     return cache
 
 
-def _decided(state: object, k: tuple, model: str) -> bool:
+def _decided(state: object, k: tuple, model: str, at: float | None = None) -> bool:
     """True when this key may write: the model changed, or nothing was written
     for it in the last minute. Records the model and the time.
 
@@ -135,15 +135,19 @@ def _decided(state: object, k: tuple, model: str) -> bool:
     must store the second A, or B would stay the newest for ever. The same model
     again inside the minute stays throttled. By this controller's clock, never by
     the time of the use: that one can come from another machine and may lie in
-    the past."""
+    the past. A late use of another model, older than the one remembered, is
+    written but not remembered: else the next real change would be dropped."""
     now = time.time()
+    at = now if at is None else at
     cache = _cooldown(state)
     held = cache.get(k)
     if held is not None and now - held[1] < MINUTE:
         if held[0] == model:
             return False  # the same model again inside the minute: throttled
+        if at < held[2]:
+            return True  # late: written, but the newer model stays remembered
         # A different model: a change goes through (fall through to record it).
-    cache[k] = (model, now)
+    cache[k] = (model, now, at)
     return True
 
 
@@ -179,7 +183,7 @@ def note(state: object, kind: str, principal: object, service: str,
     model = service[len(PREFIX):]
     now = at if at is not None else time.time()
     k = (principal, route)
-    if not _decided(state, k, model):
+    if not _decided(state, k, model, now):
         return  # this principal and route had the same model in the last minute
     coro = _write(state, store, principal, model, now, route)
     try:
@@ -235,7 +239,7 @@ async def _use(state: object, store, owner: str, cid: str, model: str, now: floa
     """One write per minute per (owner, model, agent, route), decided before the
     read, and a change of model always goes through. False only when the write
     failed: then its minute and remembered model are free again."""
-    if not _decided(state, (owner, cid, route), model):
+    if not _decided(state, (owner, cid, route), model, now):
         return True
     try:
         async with store._write_lock:

@@ -476,3 +476,25 @@ async def test_a_kept_model_does_not_list_an_agent_that_is_no_longer_active(app,
     if "keptmodel" in models:
         assert models["keptmodel"]["agents"] == [], (
             f"a suspended agent was listed under its kept model: {models['keptmodel']}")
+
+
+@pytest.mark.asyncio
+async def test_a_use_without_a_route_does_not_name_an_agent_that_has_real_ones(app, client):
+    """The picture leaves such an old row out: only Ben keeps the model."""
+    store = app.state.agent_registry
+    if store._db is None:
+        await store.init()
+    me = app.state.auth.find_user("admin")["id"]
+    ann = await _agent(store, "Ann", me)
+    ben = await _agent(store, "Ben", me)
+    app.state.config = SimpleNamespace(agents=[
+        {"name": "Ann", "user_id": me, "registry_canonical_id": ann},
+        {"name": "Ben", "user_id": me, "registry_canonical_id": ben}])
+    old = time.time() - 40 * 86400
+    await note_use(app.state, me, ann, "shared", old, "")
+    await note_use(app.state, me, ann, "own", old, "gateway")
+    await note_use(app.state, me, ben, "shared", old, "gateway")
+    await _settle(app)
+    models = _models((await client.get(LIST)).json())
+    assert models["shared"]["agents"] == ["Ben"]
+    assert models["own"]["agents"] == ["Ann"]

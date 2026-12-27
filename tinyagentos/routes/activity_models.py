@@ -15,7 +15,7 @@ from pydantic import BaseModel, ConfigDict
 from tinyagentos.activity.model_switches import set_off, switches, uses
 from tinyagentos.activity.models import short_names
 from tinyagentos.activity.view import forget, kept_models
-from tinyagentos.device_scopes import ALL_SCOPES, SESSIONS_READ
+from tinyagentos.device_scopes import ALL_SCOPES
 from tinyagentos.routes.activity_agents import _own, _view
 from tinyagentos.routes.agent_registry import _audit_governance
 from tinyagentos.routes.device_rights import _signed_in_person
@@ -56,25 +56,14 @@ async def _listed(store, user_id: str, within: float = 30 * 86400) -> list[dict]
     # no device of the owner may see it.
     all_uses = await uses(store, user_id)
     kept = kept_models(all_uses, set(name_by_cid), set(), ALL_SCOPES)
-    # A kept model lists the active agents that keep it, with the same filter the
-    # picture uses (shown agents, session answers need SESSIONS_READ), so a model
-    # kept only because it is an agent's newest is not listed with no agent under
-    # it (16903 point 3).
-    session_ok = SESSIONS_READ in ALL_SCOPES
-    keepers: dict[str, set[str]] = {}
-    newest: dict[tuple[str, str], float] = {}
-    for model, cid, route, last_at in all_uses:
-        if not cid or cid not in name_by_cid:
-            continue
-        if not session_ok and route in ("session", ""):
-            continue
-        if (cid, route) not in newest or last_at > newest[(cid, route)]:
-            newest[(cid, route)] = last_at
-    for model, cid, route, _last in all_uses:
-        if model in kept and cid in name_by_cid and newest.get((cid, route)) == _last:
-            keepers.setdefault(model, set()).add(cid)
+    # The same rule per agent says which agents keep it, so that a kept model is
+    # never listed with no agent under it.
     for model in kept:
-        by_model.setdefault(model, set()).update(keepers.get(model, set()))
+        by_model.setdefault(model, set())
+    for cid in name_by_cid:
+        own = [use for use in all_uses if use[1] == cid]
+        for model in kept_models(own, {cid}, set(), ALL_SCOPES):
+            by_model[model].add(cid)
     chosen = await switches(store, user_id)
     for model in chosen:
         by_model.setdefault(model, set())

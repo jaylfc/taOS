@@ -36,8 +36,6 @@ async def _record(state, who: dict, message) -> None:
     ids = await state.coding_live_store.session_ids(who["collector_id"])
     now = time.time()
     used: dict[tuple[str, str], float] = {}  # (session, model): its newest answer
-    stored: dict[tuple[str, str], float] = getattr(state, "activity_answer_times", None) or {}
-    state.activity_answer_times = stored
     for row in rows:
         session = ids.get(row.key)
         if session is None:
@@ -49,25 +47,15 @@ async def _record(state, who: dict, message) -> None:
         fresh = window - before if before is not None else Counter(
             {one: n for one, n in window.items() if one[1] > now - _NEWS})
         # An answer from before the first report is no news, but it is a use. ONE
-        # rule stores the time of every use, in the first report and in later ones
-        # alike (16903 point 1): a use is stored at its own time, never later than
-        # now, and a model answered several times keeps its FIRST (newest) time, so
-        # an older answer of the same model never overwrites a newer one (16881).
-        # A use whose own time falls behind a time already stored for the same
-        # session is lifted just after it, so a later report that adds an older
-        # answer never puts it behind an earlier one: the stored order always
-        # follows the order of the answers across reports. The clamp to the news
-        # window is for the pulse only (below) and stays out of what is stored.
+        # rule for every report: a use is stored at its own time, never later than
+        # now, and two models never tie. A model answered several times keeps its
+        # newest time; the table keeps the newest across reports (MAX), so a late
+        # older answer turns nothing back. The news window is for the pulse only.
         previous = now + 0.001
         for model, at in sorted(window if before is None else fresh,
                                 key=lambda a: a[1], reverse=True):
             want = min(at, previous - 0.001, now)
-            key = (session, model)
-            old = stored.get(key)
-            if old is not None and old >= want:
-                want = min(old + 0.001, now)  # a late answer stays behind its stored time
-            used.setdefault(key, want)
-            stored[key] = want
+            used.setdefault((session, model), want)
             previous = want
         for (model, at), times in sorted(fresh.items(), key=lambda a: a[0][1]):
             for _ in range(times):
@@ -81,10 +69,8 @@ async def _record(state, who: dict, message) -> None:
     if not used:
         return
     linked = {s["id"]: s["agents"] for s in await sessions_with_agents(state, who["user_id"])}
-    # Written oldest answer first: the cooldown (model_switches _decided) keeps the
-    # LAST model written per (owner, agent, route), so writing newest-first would
-    # leave it remembering the OLDEST model and drop the next real change to it
-    # (16903 point 2).
+    # Oldest answer first, so that the minute in model_switches ends with the
+    # newest model and the next real change is not dropped.
     for (session, model), at in sorted(used.items(), key=lambda kv: kv[1]):
         # Under every agent of the session; one without any is still noted, so
         # that its model can be switched off too.
