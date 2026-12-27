@@ -33,9 +33,10 @@ Rectangle {
     Accessible.name: accessibleName
     Accessible.focusable: true
     Accessible.onPressAction: if (b.enabled) b.activated()
-    Keys.onReturnPressed: if (b.enabled) b.activated()
-    Keys.onEnterPressed: if (b.enabled) b.activated()
-    Keys.onSpacePressed: if (b.enabled) b.activated()
+    // A held key repeats: only a press of its own counts (Enter in a note field moves the focus to the tick).
+    Keys.onReturnPressed: (event) => { if (b.enabled && !event.isAutoRepeat) b.activated() }
+    Keys.onEnterPressed: (event) => { if (b.enabled && !event.isAutoRepeat) b.activated() }
+    Keys.onSpacePressed: (event) => { if (b.enabled && !event.isAutoRepeat) b.activated() }
     Behavior on color { enabled: !Theme.reduceMotion; ColorAnimation { duration: 150 } }
 
     Rectangle { // keyboard focus

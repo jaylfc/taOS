@@ -404,6 +404,7 @@ void ToastModel::reply(const QString &key, const QString &text)
         Q_EMIT replyRequested(key, text);
     if (m_held[i].t.actions.isEmpty() || !m_held[i].t.awaitsAnswer)
         m_held[i].draft.clear();
+    m_held[i].openReply = false;
     rebuild();
 }
 

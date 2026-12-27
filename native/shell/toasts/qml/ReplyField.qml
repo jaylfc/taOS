@@ -3,8 +3,8 @@ import QtQuick
 import Taos.Toasts
 
 // The inline reply: one line and, for a message, a round Send button. Enter sends, Escape gives up. It takes the
-// keyboard focus as soon as it appears. The draft lives on the model (keyed by toastKey), so a new toast of the same app cannot wipe
-// it and the field reopens with the text the person had typed.
+// keyboard focus as soon as it appears. The draft lives on the model (keyed by toastKey), so a new toast of the same
+// app cannot wipe it and the field reopens with the text the person had typed.
 //
 // A question of a controller takes no Send button: its answers are the tick and the cross, which stay visible while
 // the field is open. `noteOnly` is true for such a question, the field then takes the whole width, Enter only keeps
@@ -15,7 +15,7 @@ FocusScope {
     property string toastKey: ""
     property string placeholder: ""
     property bool noteOnly: false // a question: no Send, the tick and the cross answer it
-    property var tickButton: null // the question's tick, from the toast, so Enter can move the focus to it
+    property Item tickButton: null // the question's tick, from the toast, so Enter can move the focus to it
     signal sent(string text)
     signal cancelled()
 
@@ -50,7 +50,8 @@ FocusScope {
 
     Rectangle {
         id: pill
-        width: parent.width - (f.noteOnly ? 0 : sendBtn.width) - 6
+        objectName: "replyBox"
+        width: parent.width - (f.noteOnly ? 0 : sendBtn.width + 6)
         height: parent.height
         radius: height / 2
         color: Theme.hover
@@ -78,24 +79,17 @@ FocusScope {
             if (f.toastKey.length > 0)
                 Toasts.model.setDraft(f.toastKey, input.text)
         }
-        Keys.onReturnPressed: {
-            if (f.noteOnly)
-                f.tick()
-            else
-                f.send()
-        }
-        Keys.onEnterPressed: {
-            if (f.noteOnly)
-                f.tick()
-            else
-                f.send()
-        }
+        Keys.onReturnPressed: f.noteOnly ? f.tick() : f.send()
+        Keys.onEnterPressed: f.noteOnly ? f.tick() : f.send()
         Keys.onEscapePressed: f.cancelled()
+        // A refused question opens this field again without taking the keyboard from the window the person is in by
+        // then; a press on the field asks for it.
+        TapHandler { onPressedChanged: if (pressed) Toasts.requestKeyboard(true) }
         Text {
             anchors.fill: parent
             verticalAlignment: Text.AlignVCenter
             visible: input.text.length === 0
-            text: f.placeholder.length ? f.placeholder : qsTr(f.noteOnly ? "Add a note" : "Reply")
+            text: f.placeholder.length ? f.placeholder : f.noteOnly ? qsTr("Add a note") : qsTr("Reply")
             textFormat: Text.PlainText
             elide: Text.ElideRight
             color: Theme.textTertiary
