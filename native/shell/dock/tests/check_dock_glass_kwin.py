@@ -1,6 +1,6 @@
 #!/usr/bin/python3
 # SPDX-License-Identifier: AGPL-3.0-or-later
-"""Real KWin (OpenGL) glass blur and screenshot check for taos-dock, taos-bar, menus, tip and OSD.
+"""Real KWin (OpenGL) glass blur and screenshot check for taos-dock, taos-bar, menus, tip, OSD and taos-launcher.
 
 Captures screenshots over a busy high-contrast stripe wallpaper (dark and light):
   - dock floating (dark & light), dock attached (dark), dock pills (dark)
@@ -8,6 +8,9 @@ Captures screenshots over a busy high-contrast stripe wallpaper (dark and light)
   - dock tooltip (dark)
   - bar menu after its opening animation settles (dark)
   - bar OSD while shown and 3 s after (proving blur clears when the flash fades out)
+  - launcher while open and after it is closed (dark), when TAOS_LAUNCHER_BIN is set
+
+Every panel must be even (no sharp stripes) AND light: a solid panel is even too, but lets no light through.
 
 Needs a real KWin 6 with OpenGL compositing (e.g. Debian 13 with a render device or vgem)
 and built taos-dock + taos-bar binaries.
@@ -19,11 +22,11 @@ Debian 13 apt packages:
 Build commands (from repo root, with Qt 6.12 + LayerShellQt):
     cmake -S native/shell -B build-shell -G Ninja -DCMAKE_BUILD_TYPE=Release \
         -DCMAKE_PREFIX_PATH="$QT_PREFIX;$LSQT_PREFIX"
-    cmake --build build-shell --target taos-dock taos-bar --parallel 2
+    cmake --build build-shell --target taos-dock taos-bar taos-launcher --parallel 2
 
 Run:
     TAOS_DOCK_BIN=build-shell/dock/taos-dock TAOS_BAR_BIN=build-shell/bar/taos-bar \
-        TAOS_FRAME_SHOTS_DIR=/tmp/dock-glass-shots \
+        TAOS_LAUNCHER_BIN=build-shell/launcher/taos-launcher TAOS_FRAME_SHOTS_DIR=/tmp/dock-glass-shots \
         python3 native/shell/dock/tests/check_dock_glass_kwin.py
 
 If KWin falls back to QPainter (no OpenGL/ScreenShot2 on the host), prints SKIP with the
@@ -150,6 +153,20 @@ def assert_blurred_band(img, label, x0, x1, y_min, y_max):
     return mid_y
 
 
+# The dark tint alone is 25 to 33 bright (0 to 255). Over the half white stripes real glass is far lighter, a solid panel is not.
+SOLID_DARK = 40.0
+
+
+def assert_glass(img, label, x0, x1, y):
+    """Light from behind comes through. A solid panel shows no stripes either, so an even band alone proves nothing."""
+    px = img.load()
+    vals = sorted(0.299 * px[x, y][0] + 0.587 * px[x, y][1] + 0.114 * px[x, y][2] for x in range(x0, x1))
+    mid = vals[len(vals) // 2]
+    if mid < SOLID_DARK:
+        raise AssertionError(f"{label}: the panel is solid (brightness {mid:.0f} on y={y}), no light comes through")
+    print(f"ok   {label}: glass, brightness {mid:.0f} (y={y})", flush=True)
+
+
 def assert_even_line(img, label, x0, x1, y):
     """No stripe shows through anywhere on this line of the glass, not even in a narrow gap."""
     px = img.load()
@@ -217,7 +234,8 @@ def run_gallery(root, dock_bin, bar_bin, shots_dir):
             img = capture_workspace(s)
             save_shot(img, shots_dir, f"dock-floating-pills-{variant}.png", (1200, 1040, 2640, 1200))
             if variant == "dark":
-                assert_blurred_band(img, "dock-floating-pill-dark", 1860, 1980, 1080, 1196)
+                assert_glass(img, "dock-floating-pill-dark", 1860, 1980,
+                             assert_blurred_band(img, "dock-floating-pill-dark", 1860, 1980, 1080, 1196))
 
             if variant == "dark":
                 # Attached dock
@@ -244,7 +262,8 @@ def run_gallery(root, dock_bin, bar_bin, shots_dir):
                 time.sleep(0.4)
                 menu_img = capture_workspace(s)
                 save_shot(menu_img, shots_dir, "dock-menu-submenu-dark.png", (1200, 500, 2640, 1200))
-                assert_blurred_band(menu_img, "dock-menu-dark", 1820, 2020, 520, 1140)
+                assert_glass(menu_img, "dock-menu-dark", 1820, 2020,
+                             assert_blurred_band(menu_img, "dock-menu-dark", 1820, 2020, 520, 1140))
                 ptr.key(1, True); ptr.key(1, False)      # Escape
                 ptr.key(1, True); ptr.key(1, False)
                 time.sleep(0.3)
@@ -261,7 +280,8 @@ def run_gallery(root, dock_bin, bar_bin, shots_dir):
         time.sleep(0.6)
         bmenu_img = capture_workspace(s)
         save_shot(bmenu_img, shots_dir, "bar-menu-after-anim-dark.png", (3300, 0, 3840, 620))
-        assert_blurred_band(bmenu_img, "bar-menu-dark", 3340, 3620, 42, 420)
+        assert_glass(bmenu_img, "bar-menu-dark", 3340, 3620,
+                     assert_blurred_band(bmenu_img, "bar-menu-dark", 3340, 3620, 42, 420))
         ptr.key(1, True); ptr.key(1, False)  # Escape
         time.sleep(0.4)
 
@@ -271,11 +291,29 @@ def run_gallery(root, dock_bin, bar_bin, shots_dir):
         osd_img = capture_workspace(s)
         save_shot(osd_img, shots_dir, "bar-osd-shown-dark.png", (1700, 980, 2140, 1140))
         osd_mid_y = assert_blurred_band(osd_img, "bar-osd-shown-dark", 1840, 2000, 1000, 1120)
+        assert_glass(osd_img, "bar-osd-shown-dark", 1840, 2000, osd_mid_y)
         time.sleep(3.0)
         osd_after = capture_workspace(s)
         save_shot(osd_after, shots_dir, "bar-osd-after-3s-dark.png", (1700, 980, 2140, 1140))
         assert_sharp_band(osd_after, "bar-osd-after-3s-dark", 1840, 2000, osd_mid_y)
         bar_proc.terminate()
+
+        # The launcher: glass while it is open, sharp stripes again once it is closed.
+        launcher_bin = os.environ.get("TAOS_LAUNCHER_BIN")
+        if not launcher_bin:
+            print("     (no TAOS_LAUNCHER_BIN: the launcher was not tried)", flush=True)
+            return
+        s.spawn(["env", "TAOS_THEME_VARIANT=dark", *extra_shell_env, launcher_bin, "daemon"], "launcher.log")
+        time.sleep(1.5)
+        s.spawn(["env", *extra_shell_env, launcher_bin, "show"], "launcher-show.log")
+        time.sleep(1.0)
+        launch_img = capture_workspace(s)
+        save_shot(launch_img, shots_dir, "launcher-dark.png", (1200, 60, 2640, 900))
+        launch_y = assert_blurred_band(launch_img, "launcher-dark", 1700, 2140, 150, 420)
+        assert_glass(launch_img, "launcher-dark", 1700, 2140, launch_y)
+        s.spawn(["env", *extra_shell_env, launcher_bin, "hide"], "launcher-hide.log")
+        time.sleep(1.0)
+        assert_sharp_band(capture_workspace(s), "launcher-closed-dark", 1700, 2140, launch_y)
     finally:
         s.close()
 

@@ -99,6 +99,14 @@ qt_add_resources(launcher_test_pointer pointer_test_resources
     BASE ${CMAKE_CURRENT_SOURCE_DIR}
     FILES ${TAOS_LAUNCHER_QML})
 target_link_libraries(launcher_test_pointer PRIVATE taos_common Qt6::Quick Qt6::Qml)
+# Real QML offscreen blur-panel test for Launcher.qml + Glass.qml.
+taos_launcher_test(launcher_test_glass)
+qt_add_resources(launcher_test_glass glass_test_resources
+    PREFIX /taos/launcher
+    BASE ${CMAKE_CURRENT_SOURCE_DIR}
+    FILES ${TAOS_LAUNCHER_QML})
+target_link_libraries(launcher_test_glass PRIVATE taos_common Qt6::Quick Qt6::Qml)
+set_tests_properties(launcher_test_glass PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_QUICK_BACKEND=software;LC_ALL=C" TIMEOUT 120)
 qt_add_executable(launcher_test_cli tests/launcher_test_cli.cpp)
 target_link_libraries(launcher_test_cli PRIVATE Qt6::Test)
 target_compile_definitions(launcher_test_cli PRIVATE TAOS_LAUNCHER_FIXTURES="${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures" TAOS_SEARCH_BIN="$<TARGET_FILE:taos-search>")
