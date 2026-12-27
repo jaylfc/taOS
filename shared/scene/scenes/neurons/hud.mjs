@@ -1,12 +1,11 @@
-// Names under the balls, the clock with date and counts, and the ring of the last hour.
+// Names under the balls, and the clock with date and counts.
 
-import { line, rgb } from "./paint.mjs";
+import { rgb } from "./paint.mjs";
 import { clean } from "./cards.mjs";
 
 var WHITE = "#F2F2F5";
 var GREY = "#A9ADB8";
 var AMBER = "#F5B841";
-var RING = "#6FA8E0";
 
 // A hub's colour half way to white: dark ones could not be read.
 function pale(hex) {
@@ -107,29 +106,4 @@ function clockText(feed, nodes, time, o) {
   return out;
 }
 
-// One mark per minute of the last hour: short and faint, brighter and longer when something happened, never for an
-// event that was not there. "corner" is the clock's: no mark runs through it. It goes round the web, which is "wide" across.
-function hourRing(out, feed, time, o, corner, wide) {
-  if (!feed || o.readable === "none" || !feed.pulses) return;
-  var minutes = [];
-  var i;
-  for (i = 0; i < feed.pulses.length; i++) {
-    var at = feed.pulses[i] && feed.pulses[i].at;
-    if (typeof at !== "number" || at > time || at <= time - 3600) continue;
-    var m = Math.floor(at / 60) % 60;
-    minutes[m] = (minutes[m] || 0) + 1;
-  }
-  var u = Math.min(o.width, o.height) / 720;
-  for (i = 0; i < 60; i++) {
-    var a = i / 60 * Math.PI * 2 - Math.PI / 2;
-    var x = o.width * 0.5 + Math.min(o.width * 0.46, wide * 0.5) * Math.cos(a);
-    var y = o.height * 0.5 + o.height * 0.45 * Math.sin(a);
-    if (x > corner.left && y < corner.bottom) continue;
-    var long = minutes[i] ? (5 + 3 * Math.min(minutes[i], 8)) * u : 4 * u;
-    var light = (minutes[i] ? 0.55 : 0.2) * o.shown;
-    line(out, x, y, x - long * Math.cos(a), y - long * Math.sin(a), 2.2 * u, 2.2 * u,
-         light, light, RING);
-  }
-}
-
-export { names, clockText, hourRing };
+export { names, clockText };

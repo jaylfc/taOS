@@ -36,6 +36,13 @@ bool Worker::setFeed(const QByteArray &feed) {
     return true;
 }
 
+void Worker::setReadings(const QByteArray &readings) {
+    QMutexLocker lock(&m_mutex);
+    m_readings = readings;
+    m_freshReadings = true;
+    m_readAt.start();
+}
+
 void Worker::render(const Request &request, QObject *context, std::function<void(const Frame &)> done) {
     QPointer<QObject> alive(context);
     QMetaObject::invokeMethod(m_inThread, [this, request, alive, done] {
@@ -53,6 +60,14 @@ void Worker::render(const Request &request, QObject *context, std::function<void
             if (m_fresh) {
                 m_core->setFeed(m_feed);
                 m_fresh = false;
+            }
+            if (!m_readings.isEmpty() && m_readAt.elapsed() > StaleMs) {
+                m_readings.clear();
+                m_freshReadings = true;
+            }
+            if (m_freshReadings) {
+                m_core->setReadings(m_readings);
+                m_freshReadings = false;
             }
         }
         const Frame frame = m_core->render(request);

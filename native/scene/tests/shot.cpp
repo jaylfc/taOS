@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // taos-scene-shot: stills and films of the picture for people to look at. Nothing installs it.
 //   taos-scene-shot WIDTHxHEIGHT OUT.png [--time T] [--seed N] [--feed FILE]
-//   [--readable all|names|none] [--shown 0..1]   what a card may say; the clock, counts and ring
+//   [--readings FILE]   what the machines measure, for the beams
+//   [--readable all|names|none] [--shown 0..1]   what a card may say; the clock, the counts and the words at the beams
 //   taos-scene-shot WIDTHxHEIGHT - --seconds S [...]   raw RGBA frames at 30 a second on stdout
 //   taos-scene-shot WIDTHxHEIGHT measure [--frames N] [...]   what one frame costs the graphics chip
 #include "offscreen.h"
@@ -24,7 +25,7 @@ int main(int argc, char **argv) {
     const double time = option("--time", "812").toDouble(), seconds = option("--seconds", "0").toDouble();
     const int frames = option("--frames", "300").toInt();
     const int seed = option("--seed", "7").toInt();
-    const QString feedPath = option("--feed", QString());
+    const QString feedPath = option("--feed", QString()), readingsPath = option("--readings", QString());
     const QString readable = option("--readable", feedPath.isEmpty() ? "none" : "all");
     const double shown = option("--shown", "0").toDouble();
     const auto frame = [&](Scene::Core &core, double at, QSize size) {
@@ -51,6 +52,10 @@ int main(int argc, char **argv) {
     if (!feedPath.isEmpty()) {
         QFile f(feedPath);
         if (!f.open(QIODevice::ReadOnly) || !core.setFeed(f.readAll())) return 1;
+    }
+    if (!readingsPath.isEmpty()) {
+        QFile f(readingsPath);
+        if (!f.open(QIODevice::ReadOnly) || !core.setReadings(f.readAll())) return 1;
     }
     if (args[1] == "measure") {
         double wall = 0;
