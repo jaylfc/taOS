@@ -1,5 +1,13 @@
 import { test, expect } from "@playwright/test";
 
+function firstAlphaFromGradient(bgImage: string): number | null {
+  // Matches rgba(r, g, b, a) or rgb(r g b / a) / rgb(r g b / a%)
+  const m = bgImage.match(/rgba?\(\s*[\d.]+\s*[,\s]\s*[\d.]+\s*[,\s]\s*[\d.]+\s*[,/]\s*([\d.]+)(%?)\s*\)/);
+  if (!m) return null;
+  const val = parseFloat(m[1]!);
+  return m[2] === "%" ? val / 100 : val;
+}
+
 test.describe("glass look desktop dock positioning", () => {
   test.use({
     viewport: { width: 1920, height: 1080 },
@@ -7,57 +15,58 @@ test.describe("glass look desktop dock positioning", () => {
     isMobile: false,
   });
 
-  test("desktop dock keeps computed position: fixed in glass look", async ({ page }) => {
+  test("desktop dock runs in live glass mode with computed position: fixed", async ({ page }) => {
     await page.addInitScript(() => {
-      document.documentElement.dataset.look = "glass";
+      localStorage.setItem("taos-look", "glass");
     });
     await page.goto("/desktop/");
 
-    const dock = page.locator('[data-testid="dock-variant-macos-dock"], [data-testid="dock-variant-windows-taskbar"]').first();
-    await expect(dock).toBeVisible({ timeout: 10000 });
+    const launchBtn = page.getByRole("button", { name: /launch taos/i });
+    if (await launchBtn.isVisible({ timeout: 5000 }).catch(() => false)) {
+      await launchBtn.click();
+    }
 
-    // Ensure glass look is active even if preferences hydrate after initial mount.
-    await page.evaluate(() => {
-      document.documentElement.dataset.look = "glass";
-    });
+    const dock = page
+      .locator('[data-testid="dock-variant-macos-dock"], [data-testid="dock-variant-windows-taskbar"]')
+      .first();
+    await expect(dock).toBeVisible({ timeout: 10000 });
+    await expect(dock).toHaveAttribute("data-glass", "live", { timeout: 10000 });
+
     const position = await dock.evaluate((el) => getComputedStyle(el).position);
     expect(position).toBe("fixed");
   });
 });
 
 test.describe("glass look phone dense tint on animated wallpaper", () => {
-  test("phone dock uses 0.86 background alpha in dark scheme on animated wallpaper", async ({ page }) => {
+  test("phone dock renders dense glass with 0.86 alpha in dark mode on neural-live", async ({ page }) => {
     await page.addInitScript(() => {
-      document.documentElement.dataset.look = "glass";
-      document.documentElement.dataset.themeScheme = "dark";
+      localStorage.setItem("taos-look", "glass");
     });
+    await page.route("**/api/desktop/settings", async (route) => {
+      if (route.request().method() === "GET") {
+        await route.fulfill({
+          status: 200,
+          contentType: "application/json",
+          body: JSON.stringify({ wallpaper: "neural-live" }),
+        });
+        return;
+      }
+      await route.continue();
+    });
+
     await page.goto("/desktop/");
 
     const dock = page.locator('[role="toolbar"][aria-label="Dock"]').first();
     await expect(dock).toBeVisible({ timeout: 10000 });
 
-    // Activate dark glass look + animated wallpaper fallback (dense tint, no backdrop-filter on phone).
-    await page.evaluate(() => {
-      const root = document.documentElement;
-      root.dataset.look = "glass";
-      root.dataset.themeScheme = "dark";
-      root.dataset.glassFallback = "dense";
-      root.style.setProperty("--glass-a", "0.86");
-    });
+    const glassSurface = dock.locator('[data-glass="dense"]').first();
+    const isSelfDense = await dock.getAttribute("data-glass").then((v) => v === "dense");
+    const target = isSelfDense ? dock : glassSurface;
+    await expect(target).toHaveAttribute("data-glass", "dense", { timeout: 10000 });
 
-    const bgInfo = await dock.evaluate((el) => {
-      const target = el.classList.contains("taos-glass") ? el : (el.querySelector(".taos-glass") ?? el);
-      const cs = getComputedStyle(target);
-      return {
-        backgroundColor: cs.backgroundColor,
-        backgroundImage: cs.backgroundImage,
-        glassA: cs.getPropertyValue("--glass-a").trim(),
-      };
-    });
-
-    // Extract alpha from computed rgba(...) or --glass-a.
-    const match = bgInfo.backgroundColor.match(/rgba?\([^,]+,[^,]+,[^,]+,\s*([\d.]+)\)/);
-    const alpha = match ? parseFloat(match[1]!) : parseFloat(bgInfo.glassA);
-    expect(alpha).toBeCloseTo(0.86, 2);
+    const bgImage = await target.evaluate((el) => getComputedStyle(el).backgroundImage);
+    const alpha = firstAlphaFromGradient(bgImage);
+    expect(alpha, `expected gradient alpha in backgroundImage: ${bgImage}`).not.toBeNull();
+    expect(alpha!).toBeCloseTo(0.86, 2);
   });
 });
