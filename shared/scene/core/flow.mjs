@@ -47,6 +47,17 @@ function made(known, key, value, number, count) {
   return known[key];
 }
 
+// The lowest number no other orb of this kind on this machine has. It is kept while the orb is there, so an orb stays
+// where it is when others come or go.
+function free(known, machine, kind) {
+  var taken = Object.keys(known).filter(function (key) {
+    return known[key].machine === machine && known[key].kind === kind;
+  }).map(function (key) { return known[key].nth; });
+  var nth = 0;
+  while (taken.indexOf(nth) >= 0) nth += 1;
+  return nth;
+}
+
 function number(value) {
   return typeof value === "number" && isFinite(value) ? value : null;
 }
@@ -79,9 +90,15 @@ function advance(state, readings, tokens, time, still) {
       if (value === null) continue;
       value = clamp(value, 0, 1);
       key = list[i].id + "/" + orb.id;
-      if (!now.known["$" + key]) now.count += 1;
+      var nth = null;
+      if (!now.known["$" + key]) {
+        now.count += 1;
+        nth = free(now.known, list[i].id, orb.kind);
+      }
       one = made(now.known, "$" + key, value, rate === null ? value : rate, now.count);
+      if (nth !== null) one.nth = nth;
       one.key = key;
+      one.own = list[i].own === true;
       one.machine = list[i].id;
       one.kind = orb.kind;
       one.name = orb.name;

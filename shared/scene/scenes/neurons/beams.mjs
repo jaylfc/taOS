@@ -8,6 +8,7 @@ import { clean } from "./cards.mjs";
 
 var COLOURS = { cpu: "#5C9EFF", gpu: "#FF8F3D", ram: "#A885FF", disk: "#4DDBB8", net: "#F273B8" };
 var NAMES = { cpu: "Processor", gpu: "Graphics card", ram: "Memory", disk: "Drives", net: "Network" };
+var KINDS = Object.keys(COLOURS);
 var LETTERS = "#C9CFDA";
 var GREY = "#9AA3B2";
 var MOST = 48;
@@ -94,7 +95,6 @@ function beams(out, flow, time, o) {
   var u = side / 720;
   var others = flow.machines.filter(function (m) { return !m.own; });
   var alone = others.length === 0;
-  var counts = {};
   var i;
   var j;
   var words = function (kind, text, x, y, colour) {
@@ -105,15 +105,13 @@ function beams(out, flow, time, o) {
   for (i = 0; i < orbs.length; i++) {
     var orb = orbs[i];
     if (!COLOURS[orb.kind] || !want[orb.kind] || want[orb.kind] === "off") continue;
-    var own = !others.some(function (m) { return m.id === orb.machine; });
+    var own = orb.own;
     // The own machine is on the right, the first other one on the left.
-    if (!own && orb.machine !== others[0].id) continue;
-    var group = "$" + orb.machine + "/" + orb.kind;
-    var nth = counts[group] || 0;
-    counts[group] = nth + 1;
-    var spot = place(orb, nth, own ? 1 : -1, alone, o);
+    if (!own && others.length && orb.machine !== others[0].id) continue;
+    var spot = place(orb, orb.nth, own ? 1 : -1, alone, o);
     if (!spot) continue;
-    var n = i + 1;
+    // Its own number, whatever else is there: its drift and the pattern of its rays never change.
+    var n = 1 + KINDS.indexOf(orb.kind) + KINDS.length * (orb.nth + (own ? 0 : 4));
     // Each drifts on its own slow way, so none rests.
     var x = o.width * 0.5 + side * (spot[0] + 0.022 * Math.sin(time * 0.05 + n) + 0.014 * Math.sin(time * 0.0173 + n * 2.1));
     var y = o.height * 0.5 - side * (spot[1] + 0.02 * Math.cos(time * 0.043 + n * 2) + 0.013 * Math.sin(time * 0.0211 + n * 1.3));

@@ -154,6 +154,24 @@ private slots:
         QVERIFY(orbs(sampler.look(0), "gpu").isEmpty());
     }
 
+    // One card misses an answer: the other one is still itself.
+    void aCardKeepsItsNumber() {
+        nvidia("0000:01:00.0", "NVIDIA GeForce RTX 3090", "active", "0");
+        nvidia("0000:02:00.0", "NVIDIA GeForce RTX 3060", "active", "0");
+        bool answers = true;
+        saver::Sampler sampler(m_dir->path(), [&answers](const QByteArray &a) -> std::optional<int> {
+            if (!answers && a.startsWith("0000:01")) return {};
+            return 50;
+        });
+        const QList<QJsonObject> both = orbs(sampler.look(0), "gpu");
+        QCOMPARE(both.size(), 2);
+        answers = false;
+        const QList<QJsonObject> one = orbs(sampler.look(1), "gpu");
+        QCOMPARE(one.size(), 1);
+        QCOMPARE(one[0]["id"].toString(), both[1]["id"].toString());
+        QVERIFY(both[0]["id"].toString() != both[1]["id"].toString());
+    }
+
     // The real machine, in the thread: whatever runs this test has memory and, from the second look on, a processor.
     void thisMachine() {
         saver::Readings readings;

@@ -123,8 +123,9 @@ QJsonObject Sampler::memory() const {
 
 QJsonArray Sampler::graphics(double seconds) {
     QJsonArray list;
-    const auto add = [&list](double value, const QString &name) {
-        QJsonObject orb = share("gpu" + QString::number(list.size()), "gpu", value);
+    const auto add = [&list](const QString &address, double value, const QString &name) {
+        // By its slot: a card without an answer does not hand its number to the next one.
+        QJsonObject orb = share("gpu-" + address, "gpu", value);
         if (!name.isEmpty()) orb["name"] = name;
         list.append(orb);
     };
@@ -141,7 +142,7 @@ QJsonArray Sampler::graphics(double seconds) {
             // Asking would wake it.
             sleepers = true;
             m_cards.remove(address);
-            add(0, name);
+            add(address, 0, name);
             continue;
         }
         const bool sleeper = read(power + "/runtime_suspended_time").trimmed().toULongLong() > 0;
@@ -151,7 +152,7 @@ QJsonArray Sampler::graphics(double seconds) {
             card.askedAt = seconds;
             card.load = m_nvidia ? m_nvidia(address.toLatin1()) : std::nullopt;
         }
-        if (card.load) add(*card.load / 100.0, name);
+        if (card.load) add(address, *card.load / 100.0, name);
     }
     if (sleepers && m_letGo) m_letGo();
     // AMD: the driver writes it in a file.
@@ -162,12 +163,12 @@ QJsonArray Sampler::graphics(double seconds) {
         if (!QFile::exists(m_root + device + "/gpu_busy_percent")) continue;
         const QString name = cardName(QString::fromUtf8(read(device + "/product_name")));
         if (asleep(device + "/power")) {
-            add(0, name);
+            add(card, 0, name);
             continue;
         }
         bool ok = false;
         const int load = read(device + "/gpu_busy_percent").trimmed().toInt(&ok);
-        if (ok) add(load / 100.0, name);
+        if (ok) add(card, load / 100.0, name);
     }
     return list;
 }

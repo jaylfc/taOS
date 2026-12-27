@@ -76,6 +76,22 @@ describe("beams", () => {
     }
   });
 
+  it("stay where they are, with the same rays, when others come or go", () => {
+    const some = (ids) => ({ machines: [{ ...OWN.machines[0], orbs: OWN.machines[0].orbs.filter((o) => ids.includes(o.kind) || ids.includes(o.name)) }] });
+    const where = (flow, time) => orbs(frame(null, time, { width: 3840, height: 1200, readable: "all", shown: 1, clock, flow })).map((o) => [o[0], o[1], o[8]]);
+    let flow = advance(null, OWN, null, 700, false);
+    const all = where(flow, 700);
+    expect(all).toHaveLength(5);
+    // The first card and the processor stop answering, and are gone after a while.
+    for (let i = 1; i <= 45; i++) flow = advance(flow, some(["RTX 3060", "ram", "disk"]), null, 700 + i / 30, false);
+    const left = where(flow, 700);
+    expect(left).toHaveLength(3);
+    for (const one of left) expect(all).toContainEqual(one);
+    // And back again: everything is where it was.
+    for (let i = 46; i <= 90; i++) flow = advance(flow, OWN, null, 700 + i / 30, false);
+    expect(where(flow, 700)).toEqual(expect.arrayContaining(all));
+  });
+
   it("keep their words on the screen", () => {
     for (const [width, height] of SIZES) {
       for (let t = 0; t < 1200; t += 37) {
