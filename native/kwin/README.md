@@ -273,6 +273,7 @@ While a remote attach (Pocket Commander, later taos-stream/taos-cast) holds a KW
     tests/session/test_taos_power.py        (python3 -m pytest) the power service: mapping, re-read, inhibit, never
     tests/session/test_taos_power_saver.py  (python3 -m pytest) the screensaver timing rule; old files keep their plan
     tests/session/test_taos_power_repairs.py  (python3 -m pytest) settings changes, two writers, an old service
+    tests/session/test_taos_power_beams.py  (python3 -m pytest) which orbs the screensaver shows: words, defaults, bad values
     native/kwin/tests/test_wallpaper.sh     the wallpaper starts with no monitor (kscreen-doctor then never answers)
     native/kwin/tests/test_static_check.sh  the static check the desktop installer runs (native/kwin/check-static.sh)
     native/kwin/tests/test_mobile_session.sh the phone session end to end with stub programs: locked start, no guard no session, exit codes
