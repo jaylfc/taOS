@@ -1,3 +1,8 @@
+### Added
+
+- Pop-ups: a question from an agent can take a note. "Note" opens a field under the question, and the tick or the cross sends your answer with the note in it. The note is never sent on its own.
+
 ### Fixed
 
-- A decision question that takes a note no longer shows a Send button: the tick and the cross answer it and stay visible while the note field is open. Enter keeps the note and moves the focus to the tick instead of answering, and a refused answer shows the question again with the note still in the field.
+- Pop-ups: the note field has no Send button, because the tick and the cross answer the question. Enter keeps the note and moves to the tick; press Enter once more to answer. Holding Enter down never answers.
+- Pop-ups: when an answer cannot be sent, the question comes back with your note still in the field.
