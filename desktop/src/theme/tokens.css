@@ -225,9 +225,10 @@
 }
 
 /* Shared glass surface rim edge (1 px light edge on all modes except solid) */
-.taos-glass {
-  position: relative;
-}
+/* The .taos-glass rule deliberately does NOT set position: the Glass component
+   puts `relative` on its own class list instead, so a caller's position utility
+   (absolute in the hidden islands of tsk-ujycpe round 4 point 2) wins the
+   cascade instead of being pinned by a stylesheet rule. */
 .taos-glass:not([data-glass="solid"])::before {
   content: "";
   position: absolute;
@@ -253,6 +254,16 @@
   backdrop-filter: none !important;
   -webkit-backdrop-filter: none !important;
   box-shadow: none !important;
+}
+/* Text-only islands state (tsk-ujycpe round 4 point 2): only the app NAME shows
+   (16736 point 5) — the icon goes with the buttons island, so the name sits
+   flush at the window's left edge instead of ~28 px in behind it. */
+[data-islands-text-only="true"] [data-testid="frame-island-title"] svg {
+  display: none;
+}
+[data-islands-text-only="true"] [data-testid="frame-island-title"] {
+  padding-left: 0.25rem;
+  padding-right: 0.5rem;
 }
 .taos-glass[data-text-only="true"]::before {
   opacity: 0;

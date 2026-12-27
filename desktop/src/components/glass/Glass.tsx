@@ -1,6 +1,7 @@
 import React, { forwardRef, useCallback, useEffect, useRef, useState } from "react";
 import { useDeviceMode } from "@/hooks/use-device-mode";
 import { useThemeStore } from "@/stores/theme-store";
+import { cn } from "@/lib/utils";
 import { computeGlassAlpha, glassMode, parseCssColorToRgb, type GlassOver, type Rgb } from "./glass-mode";
 import { usePreparedWallpaper } from "./prepared-wallpaper";
 
@@ -120,7 +121,12 @@ export const Glass = forwardRef<HTMLDivElement, GlassProps>(function Glass(
     glassStyle.backgroundColor = "var(--color-shell-bg-glass)";
   }
 
-  const mergedClassName = ["taos-glass", className].filter(Boolean).join(" ");
+  // `relative` lives here (not in the .taos-glass stylesheet rule) so a caller's
+  // position utility wins the cascade: the hidden islands of tsk-ujycpe round 4
+  // point 2 pass `absolute` and must actually leave the flow. cn() runs twMerge
+  // so the caller's position utility deterministically replaces `relative`
+  // instead of both landing in one class list and letting stylesheet order win.
+  const mergedClassName = cn("taos-glass", "relative", className);
 
   return (
     <div

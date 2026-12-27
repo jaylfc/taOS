@@ -130,40 +130,58 @@ function WindowButtons({
     );
   }
   // Glass frame (picture C): a 15px ring in a 24x24 button, 24px centre to
-  // centre (9px gap). The ring is the text colour (accent on the focused
-  // close); the 8px symbol inside is in the text colour and shown only when
-  // the pointer is over the group or a button has keyboard focus, so it is
-  // never a near-black mark on a black ring at rest (point 7 of bus 16761).
+  // centre (no gap; round 4 point 1 of bus 16801). The ring lives on an inner
+  // 15px span so the button keeps its own background for the hover state, and
+  // the symbol sits inside it. The ring is the text colour (accent on the
+  // focused close); the 8px symbol inside is in the text colour and shown only
+  // when the pointer is over the group or a button has keyboard focus, so it
+  // is never a near-black mark on a black ring at rest (point 7 of bus 16761).
+  // The focus ring is the SAME utility the islands variant uses
+  // (focus-visible:ring-2, box-shadow based) — round 4 point 3. It cannot
+  // collide with the resting ring: that one sits on the inner 15px span, so
+  // the button's own box-shadow is free.
+  // The symbol now sits inside the inner ring span (a grandchild of the button),
+  // so the hide/reveal selectors are descendant ([&_svg]) not direct-child
+  // ([&>svg]): at rest the symbol is opacity 0 (empty rings, as in the approved
+  // picture C), and it fades in on pointer-over the group or keyboard focus.
   const btn =
-    "w-[24px] h-[24px] flex items-center justify-center rounded-full text-shell-text [&>svg]:opacity-0 [&>svg]:transition-opacity group-hover:[&>svg]:opacity-100 group-focus-within:[&>svg]:opacity-100 focus-visible:[&>svg]:opacity-100 focus:outline-none";
+    "w-[24px] h-[24px] flex items-center justify-center rounded-full text-shell-text [&_svg]:opacity-0 [&_svg]:transition-opacity group-hover:[&_svg]:opacity-100 group-focus-within:[&_svg]:opacity-100 focus-visible:[&_svg]:opacity-100 focus:outline-none focus-visible:ring-2 focus-visible:ring-shell-border-strong";
+  const ring =
+    "w-[15px] h-[15px] rounded-full flex items-center justify-center";
   return (
-    <span className="group flex items-center gap-[9px]" data-testid="frame-buttons">
+    <span className="group flex items-center" data-testid="frame-buttons">
       <button
         className={btn}
-        style={focused ? accentRingStyle : ringStyle}
+        data-testid="frame-button"
         onClick={(e) => { e.stopPropagation(); onClose(); }}
         aria-label="Close window"
         title="Close"
       >
-        <SymbolIcon d={CLOSE_PATH} />
+        <span className={ring} style={focused ? accentRingStyle : ringStyle} data-testid="frame-ring">
+          <SymbolIcon d={CLOSE_PATH} />
+        </span>
       </button>
       <button
         className={btn}
-        style={ringStyle}
+        data-testid="frame-button"
         onClick={(e) => { e.stopPropagation(); onMinimize(); }}
         aria-label="Minimize window"
         title="Minimize"
       >
-        <SymbolIcon d={MIN_PATH} />
+        <span className={ring} style={ringStyle} data-testid="frame-ring">
+          <SymbolIcon d={MIN_PATH} />
+        </span>
       </button>
       <button
         className={btn}
-        style={ringStyle}
+        data-testid="frame-button"
         onClick={(e) => { e.stopPropagation(); onMaximize(); }}
         aria-label={maximized ? "Restore window" : "Maximize window"}
         title={maximized ? "Restore" : "Maximize"}
       >
-        <SymbolIcon d={maximized ? RESTORE_PATH : FULL_PATH} />
+        <span className={ring} style={ringStyle} data-testid="frame-ring">
+          <SymbolIcon d={maximized ? RESTORE_PATH : FULL_PATH} />
+        </span>
       </button>
     </span>
   );

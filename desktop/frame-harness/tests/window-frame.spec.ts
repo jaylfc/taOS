@@ -239,6 +239,28 @@ test.describe("window frame in a real browser", () => {
       // The title row is still reachable (the buttons are still there).
       await expect(frame.getByRole("button", { name: /Restore window/ })).toBeVisible();
     });
+
+    test("hide-inactive leaves the title text flush at the window's left edge", async ({ page }) => {
+      // Round 4 point 2 (bus 16801): with hide on and the window unfocused the
+      // buttons island is absolute, but .taos-glass { position: relative } in
+      // tokens.css beat the absolute class, so the island stayed in the flow and
+      // the name "Files" stood ~120 px in from the edge. The title text's left
+      // edge must be within 16 px of the window's left edge.
+      await openHarness(page, "islands", "on");
+      const frames = page.locator("[data-testid=window-frame]");
+      await frames.nth(1).locator("[data-testid=frame-content]").click();
+      await page.waitForTimeout(300);
+      const bottom = frames.first();
+      await expect(bottom).toHaveAttribute("data-islands-text-only", "true");
+      const gap = await bottom.evaluate((el) => {
+        const frame = el.getBoundingClientRect();
+        const title = el.querySelector("[data-testid=frame-island-title]");
+        const text = title ? title.querySelector("span.text-xs") : null;
+        return text ? text.getBoundingClientRect().left - frame.left : NaN;
+      });
+      expect(Number.isFinite(gap)).toBe(true);
+      expect(gap).toBeLessThanOrEqual(16);
+    });
   });
 
   test.describe("glass frame", () => {
@@ -286,6 +308,79 @@ test.describe("window frame in a real browser", () => {
 
     test("no literal 'tools' text is shown", async ({ page }) => {
       await expect(page.getByText("tools", { exact: true })).toHaveCount(0);
+    });
+
+    test("the ring symbols are hidden at rest and revealed on hover", async ({ page }) => {
+      // Round 4 (bus 16801) regression guard: the symbol moved inside the inner
+      // ring span, so it is a grandchild of the button. The hide/reveal must use
+      // a descendant selector ([&_svg]) or the symbol stays visible at rest,
+      // which contradicts the approved picture C (empty rings at rest) and round
+      // 3 point 7 (symbols shown only on pointer-over or keyboard focus).
+      const frame = page.locator("[data-testid=window-frame]").last();
+      const symbol = frame.locator("[data-testid=frame-ring] svg").first();
+      await expect(symbol).toBeVisible();
+      const restingOpacity = await symbol.evaluate((el) => getComputedStyle(el).opacity);
+      expect(restingOpacity, "ring symbol is visible at rest").toBe("0");
+      // Hover the button group: the symbol fades in. (The last frame is the top
+      // window; the first sits behind it and its group would not take a hover.)
+      await frame.locator("[data-testid=frame-buttons]").first().hover();
+      await page.waitForTimeout(250);
+      const hoverOpacity = await symbol.evaluate((el) => getComputedStyle(el).opacity);
+      expect(hoverOpacity, "ring symbol does not reveal on hover").toBe("1");
+    });
+
+    test("the ring buttons are a 15px ring in a 24px button, 24px apart", async ({ page }) => {
+      // Round 4 point 1 (bus 16801): measured in glass-dark.png the ring was
+      // 24px wide with centres 33px apart, because ringStyle sat on the 24px
+      // button and gap-[9px] came on top. The ring must be on an inner 15x15
+      // span (the button 24x24 with no gap), so the inner ring's bounding box
+      // is 15x15 and two neighbours' centres are 24px apart.
+      const frame = page.locator("[data-testid=window-frame]").first();
+      const ring = frame.locator("[data-testid=frame-ring]").first();
+      await expect(ring).toBeVisible();
+      const ringBox = await ring.boundingBox();
+      expect(ringBox).not.toBeNull();
+      expect(Math.round(ringBox!.width)).toBe(15);
+      expect(Math.round(ringBox!.height)).toBe(15);
+      // Two neighbouring ring buttons: their centres are 24px apart.
+      const centres = await frame.evaluate((el) => {
+        const btns = Array.from(el.querySelectorAll("[data-testid=frame-buttons] button"));
+        return btns.slice(0, 2).map((b) => {
+          const r = b.getBoundingClientRect();
+          return r.left + r.width / 2;
+        });
+      });
+      expect(centres.length).toBe(2);
+      expect(Math.round(Math.abs(centres[1] - centres[0]))).toBe(24);
+    });
+
+    test("a focused ring button shows a visible focus ring", async ({ page }) => {
+      // Round 4 point 3 (bus 16801): the glass frame's ring buttons carry
+      // focus:outline-none with no ring of its own, so keyboard focus is
+      // invisible. The islands variant has focus-visible:ring-2; the glass
+      // buttons need the same. Test (the lead's): computed style differs
+      // between the focused button and its neighbour. Min and max are
+      // identical at rest (ringStyle on the inner span, no box-shadow on the
+      // button), so the comparison cannot pass vacuously.
+      const frame = page.locator("[data-testid=window-frame]").first();
+      const min = frame.getByRole("button", { name: "Minimize window" });
+      const max = frame.getByRole("button", { name: "Maximize window" });
+      const resting = await min.evaluate((el) => getComputedStyle(el).boxShadow);
+      // Real keyboard focus so :focus-visible applies: Tab lands on close then
+      // minimize (verified by the isActive assertion below).
+      await frame.focus();
+      await page.keyboard.press("Tab");
+      await page.keyboard.press("Tab");
+      await page.waitForTimeout(200);
+      const focusedMin = await min.evaluate((el) => ({
+        shadow: getComputedStyle(el).boxShadow,
+        isActive: el === document.activeElement,
+      }));
+      expect(focusedMin.isActive, "Tab did not land on the minimize button").toBe(true);
+      expect(focusedMin.shadow, "keyboard focus shows no visible ring").not.toBe(resting);
+      // And it differs from the neighbour, per the lead's test wording.
+      const maxShadow = await max.evaluate((el) => getComputedStyle(el).boxShadow);
+      expect(focusedMin.shadow).not.toBe(maxShadow);
     });
   });
 });
