@@ -125,10 +125,10 @@ target_compile_definitions(test_netmenu PRIVATE TAOS_DBUS_DAEMON="${TAOS_DBUS_DA
 add_test(NAME test_netmenu COMMAND test_netmenu)
 set_tests_properties(test_netmenu PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_QUICK_BACKEND=software;LC_ALL=C" TIMEOUT 200)
 
-# Real QML offscreen blur-panel tests for Osd.qml and MenuFrame.qml.
-qt_add_executable(test_bar_glass tests/test_bar_glass.cpp)
-target_link_libraries(test_bar_glass PRIVATE taos_common Qt6::Quick Qt6::Qml Qt6::Test)
-target_compile_definitions(test_bar_glass PRIVATE TAOS_BAR_QML_DIR="${CMAKE_CURRENT_SOURCE_DIR}/qml")
+# Real QML offscreen blur-panel tests for Osd.qml and MenuFrame.qml, plus BarManager::showOsd -> taos-pilld.
+qt_add_executable(test_bar_glass tests/test_bar_glass.cpp src/barmanager.cpp src/barmanager.h src/menuhost.cpp src/menuhost.h)
+target_link_libraries(test_bar_glass PRIVATE taos_common taosbar_core taospilld_core LayerShellQt::Interface Qt6::Quick Qt6::Qml Qt6::Test Qt6::DBus)
+target_compile_definitions(test_bar_glass PRIVATE TAOS_BAR_QML_DIR="${CMAKE_CURRENT_SOURCE_DIR}/qml" TAOS_DBUS_DAEMON="${TAOS_DBUS_DAEMON}")
 add_test(NAME test_bar_glass COMMAND test_bar_glass)
 set_tests_properties(test_bar_glass PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_QUICK_BACKEND=software;LC_ALL=C" TIMEOUT 120)
 

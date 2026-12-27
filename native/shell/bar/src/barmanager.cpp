@@ -6,6 +6,9 @@
 #include "glassregion.h"
 #include "menuhost.h"
 #include "theme.h"
+#include <QDBusConnection>
+#include <QDBusMessage>
+#include <QDBusPendingCall>
 #include <QGuiApplication>
 #include <QQuickItem>
 #include <QQuickView>
@@ -140,6 +143,22 @@ void BarManager::openMenu(const QString &kind, const QString &output, qreal anch
 }
 
 void BarManager::showOsd(const QString &kind, int percent, bool muted) {
+    // Feed taos-pilld on the session bus (harmless no-op if taos-pilld is not running).
+    QDBusConnection bus = m_o.pilldBusName.isEmpty() ? QDBusConnection::sessionBus()
+                                                     : QDBusConnection(m_o.pilldBusName);
+    if (bus.isConnected()) {
+        if (kind == QLatin1String("volume")) {
+            QDBusMessage pm = QDBusMessage::createMethodCall(QStringLiteral("my.taos.Pilld"), QStringLiteral("/my/taos/Pilld"),
+                                                             QStringLiteral("my.taos.Pilld1"), QStringLiteral("PushVolume"));
+            pm.setArguments({percent, muted});
+            bus.asyncCall(pm);
+        } else if (kind == QLatin1String("brightness")) {
+            QDBusMessage pm = QDBusMessage::createMethodCall(QStringLiteral("my.taos.Pilld"), QStringLiteral("/my/taos/Pilld"),
+                                                             QStringLiteral("my.taos.Pilld1"), QStringLiteral("PushBrightness"));
+            pm.setArguments({percent});
+            bus.asyncCall(pm);
+        }
+    }
     if (m_o.osdUrl.isEmpty()) return;
     if (!m_osd) {
         QScreen *s = QGuiApplication::primaryScreen();
