@@ -30,8 +30,10 @@ class FakeNm : public FakeTree {
 public:
     int apSeq = 0;
     int connSeq = 0;
+    int ethSeq = 0;
     QStringList devices;
     bool denyAdd = false;
+    bool denyEthernet = false;
     DBusSettings lastAdd;
 
     explicit FakeNm(const QDBusConnection &bus) : FakeTree(bus) {
@@ -54,6 +56,15 @@ public:
         methods[NM + ".Settings.Connection.GetSettings"] = [this](const QDBusMessage &m) {
             reply(m, {QVariant::fromValue(connSettings.value(m.path()))});
         };
+        methods[NM + ".Settings.Connection.Update"] = [this](const QDBusMessage &m) {
+            const DBusSettings s = dbusutil::toSettings(m.arguments().value(0));
+            if (denyEthernet && s.value("connection").value("type").toString() == QLatin1String("802-3-ethernet")) {
+                error(m, NM + ".PermissionDenied");
+                return;
+            }
+            connSettings[m.path()] = s;
+            reply(m);
+        };
         methods[NM + ".Settings.Connection.Delete"] = [this](const QDBusMessage &m) {
             objs.remove(m.path());
             connSettings.remove(m.path());
@@ -63,10 +74,23 @@ public:
         methods[NM + ".AddAndActivateConnection"] = [this](const QDBusMessage &m) {
             if (denyAdd) { error(m, NM + ".PermissionDenied"); return; }
             lastAdd = dbusutil::toSettings(m.arguments().value(0));
+            const QString devPath = m.arguments().value(1).value<QDBusObjectPath>().path();
+            if (denyEthernet && lastAdd.value("connection").value("type").toString() == QLatin1String("802-3-ethernet")) {
+                error(m, NM + ".PermissionDenied");
+                return;
+            }
             const QString conn = SETTINGS + "/" + QString::number(100 + ++connSeq);
             objs[conn][NM + ".Settings.Connection"] = {};
             connSettings[conn] = lastAdd;
             reply(m, {opath(conn), opath(ROOT + "/ActiveConnection/1")});
+            if (lastAdd.value("connection").value("type").toString() == QLatin1String("802-3-ethernet")) {
+                const QString target = devPath.isEmpty() ? ETHDEV : devPath;
+                QTimer::singleShot(0, this, [this, target] {
+                    emitSignal(target, DEV, "StateChanged", {100u, 40u, 0u});
+                    setProp(target, DEV, "State", 100u);
+                });
+                return;
+            }
             const QString psk = lastAdd.value("802-11-wireless-security").value("psk").toString();
             const bool secured = lastAdd.contains("802-11-wireless-security");
             QTimer::singleShot(0, this, [this, psk, secured] {
@@ -76,13 +100,33 @@ public:
             });
         };
         methods[NM + ".ActivateConnection"] = [this](const QDBusMessage &m) {
+            const QString connPath = m.arguments().value(0).value<QDBusObjectPath>().path();
+            const QString devPath = m.arguments().value(1).value<QDBusObjectPath>().path();
+            const bool isEth = connSettings.value(connPath).value("connection").value("type").toString() == QLatin1String("802-3-ethernet");
+            if (denyEthernet && isEth) {
+                error(m, NM + ".PermissionDenied");
+                return;
+            }
             reply(m, {opath(ROOT + "/ActiveConnection/2")});
-            QTimer::singleShot(0, this, [this] {
-                emitSignal(WIFIDEV, DEV, "StateChanged", {100u, 40u, 0u});
-                setProp(WIFIDEV, DEV, "State", 100u);
+            const QString target = (!devPath.isEmpty() && devPath != QLatin1String("/")) ? devPath : (isEth ? ETHDEV : WIFIDEV);
+            QTimer::singleShot(0, this, [this, target] {
+                emitSignal(target, DEV, "StateChanged", {100u, 40u, 0u});
+                setProp(target, DEV, "State", 100u);
             });
         };
-        methods[DEV + ".Disconnect"] = [this](const QDBusMessage &m) { reply(m); };
+        methods[DEV + ".Disconnect"] = [this](const QDBusMessage &m) {
+            const QString devPath = m.path();
+            const bool isEth = objs.value(devPath).value(DEV).value("DeviceType").toUInt() == 1u;
+            if (denyEthernet && isEth) {
+                error(m, NM + ".PermissionDenied");
+                return;
+            }
+            reply(m);
+            QTimer::singleShot(0, this, [this, devPath] {
+                emitSignal(devPath, DEV, "StateChanged", {30u, 100u, 0u});
+                setProp(devPath, DEV, "State", 30u);
+            });
+        };
     }
     QMap<QString, DBusSettings> connSettings;
 
@@ -91,10 +135,17 @@ public:
         objs[WIFIDEV][DEV] = {{"DeviceType", 2u}, {"Interface", "wlan0"}, {"State", state}};
         objs[WIFIDEV][WL] = {{"ActiveAccessPoint", opath("/")}};
     }
-    void addEthernet(uint state, bool carrier, uint speed) {
-        devices << ETHDEV;
-        objs[ETHDEV][DEV] = {{"DeviceType", 1u}, {"Interface", "enp3s0"}, {"State", state}};
-        objs[ETHDEV][WD] = {{"Speed", speed}, {"Carrier", carrier}};
+    QString addEthernet(uint state, bool carrier, uint speed, const QString &iface = QStringLiteral("enp3s0")) {
+        const QString p = (++ethSeq == 1) ? ETHDEV : (ROOT + "/Devices/" + QString::number(10 + ethSeq));
+        devices << p;
+        objs[p][DEV] = {{"DeviceType", 1u}, {"Interface", iface}, {"State", state}};
+        objs[p][WD] = {{"Speed", speed}, {"Carrier", carrier}};
+        return p;
+    }
+    void removeDevice(const QString &path) {
+        devices.removeAll(path);
+        objs.remove(path);
+        emitSignal(ROOT, NM, "DeviceRemoved", {opath(path)});
     }
     QString addAp(const QString &ssid, int strength, bool secured) {
         const QString p = ROOT + "/AccessPoint/" + QString::number(++apSeq);
@@ -109,6 +160,15 @@ public:
         s["connection"] = {{"type", "802-11-wireless"}, {"id", ssid}};
         s["802-11-wireless"] = {{"ssid", ssid.toUtf8()}};
         connSettings[conn] = s;
+    }
+    QString addSavedEthernet(const QString &id, const QString &iface, bool autoconnect) {
+        const QString conn = SETTINGS + "/" + QString::number(++connSeq);
+        objs[conn][NM + ".Settings.Connection"] = {};
+        DBusSettings s;
+        s["connection"] = {{"type", "802-3-ethernet"}, {"id", id}, {"interface-name", iface}, {"autoconnect", autoconnect}};
+        s["802-3-ethernet"] = {};
+        connSettings[conn] = s;
+        return conn;
     }
 };
 
