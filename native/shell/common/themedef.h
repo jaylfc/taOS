@@ -61,6 +61,7 @@ struct Skin {
     int windowRadius = 0;                     // 0..32 px, corner radius of windows (compositor, swayfx only)
     int windowGap = 8;                        // 0..32 px, gap between tiled windows (compositor)
     QString wallpaper;                        // "" or a png/jpg file name inside the theme folder
+    QString wallpaperId;                      // "" or a plain wallpaper id from the wallpaper index
     bool operator==(const Skin &o) const {
         return fontDisplay == o.fontDisplay && fontData == o.fontData && fonts == o.fonts && titleCase == o.titleCase
             && titleTracking == o.titleTracking && focusBorder == o.focusBorder && brackets == o.brackets && blur == o.blur
@@ -68,7 +69,7 @@ struct Skin {
             && fontFamily == o.fontFamily && fontSize == o.fontSize && iconStroke == o.iconStroke
             && titleBarHeight == o.titleBarHeight && buttonShape == o.buttonShape && buttonSize == o.buttonSize
             && buttonOrder == o.buttonOrder && activeTitle == o.activeTitle && titleAlign == o.titleAlign && barSurface == o.barSurface && dockSurface == o.dockSurface
-            && density == o.density && windowRadius == o.windowRadius && windowGap == o.windowGap && wallpaper == o.wallpaper;
+            && density == o.density && windowRadius == o.windowRadius && windowGap == o.windowGap && wallpaper == o.wallpaper && wallpaperId == o.wallpaperId;
     }
 };
 

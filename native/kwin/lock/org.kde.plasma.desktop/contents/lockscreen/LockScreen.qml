@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // taOS lock screen for KWin's screen locker (kscreenlocker_greet). Plain QtQuick only: no Plasma modules.
 // The greeter provides `authenticator` (PAM). Colours follow the taOS graphite dark tokens (QML hex is #AARRGGBB).
+import QtCore
 import QtQuick
 import QtQuick.Controls
 
@@ -15,13 +16,23 @@ Item {
     property bool busy: false
     property string pending: ""
 
+    readonly property url defaultWallpaper: "file:///usr/share/taos/wallpapers/neural/dark-3840x1200.jpg"
+    property url wallpaperLink: StandardPaths.writableLocation(StandardPaths.HomeLocation) + "/.local/state/taos/current-wallpaper"
+
     Rectangle { anchors.fill: parent; color: "#0B0B0C" }
     Image {
+        id: wallpaperImage
+        objectName: "lock-wallpaper"
         anchors.fill: parent
-        source: "file:///usr/share/taos/wallpapers/neural/dark-3840x1200.jpg"
+        source: root.wallpaperLink
         fillMode: Image.PreserveAspectCrop
         asynchronous: true
+        cache: false
         opacity: 0.55
+        onStatusChanged: {
+            if (status === Image.Error && source !== root.defaultWallpaper)
+                source = root.defaultWallpaper
+        }
     }
 
     Column {

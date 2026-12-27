@@ -44,4 +44,102 @@ check the_monitors_size_picks_the_picture the_monitors_size_picks_the_picture
 check with_no_monitor_it_still_starts with_no_monitor_it_still_starts
 check with_no_monitor_the_last_size_counts with_no_monitor_the_last_size_counts
 check a_damaged_note_of_the_size_is_not_used a_damaged_note_of_the_size_is_not_used
+
+two_monitors_get_per_output_pictures() {
+    local d rc; d=$(scratch); prepare "$d"
+    cat >"$d/screens.json" <<'EOF'
+{"outputs":[
+  {"name":"DP-1","enabled":true,"rotation":1,"currentModeId":"1","modes":[{"id":"1","size":{"width":3440,"height":1440}}]},
+  {"name":"HDMI-A-1","enabled":true,"rotation":1,"currentModeId":"2","modes":[{"id":"2","size":{"width":1920,"height":1080}}]}
+]}
+EOF
+    run "$d"; cat "$d/drawn"
+    grep -q -- "-o DP-1 -m fill -i $d/3440x1440.png" "$d/drawn" \
+      && grep -q -- "-o HDMI-A-1 -m fill -i $d/1920x1080.png" "$d/drawn"
+    rc=$?; rm -rf "$d"; return $rc
+}
+
+rotated_monitor_swaps_width_and_height() {
+    local d rc; d=$(scratch); prepare "$d"
+    cat >"$d/screens.json" <<'EOF'
+{"outputs":[
+  {"name":"DP-2","enabled":true,"rotation":2,"currentModeId":"1","modes":[{"id":"1","size":{"width":1920,"height":1080}}]}
+]}
+EOF
+    run "$d"; cat "$d/drawn"
+    grep -q -- "-o DP-2 -m fill -i $d/1080x1920.png" "$d/drawn"
+    rc=$?; rm -rf "$d"; return $rc
+}
+
+state_symlink_points_at_active_picture() {
+    local d rc link target; d=$(scratch); prepare "$d"
+    env -u XDG_CACHE_HOME XDG_STATE_HOME="$d/state" HOME="$d/person" PATH="$d/bin:/usr/bin:/bin" timeout 20 "$d/bin/taos-kwin-wallpaper"
+    link="$d/state/taos/current-wallpaper"
+    [ -L "$link" ] && target=$(readlink -f "$link") && [ "$target" = "$d/3840x1200.png" ]
+    rc=$?; rm -rf "$d"; return $rc
+}
+
+ten_quick_live_changes_leave_no_extra_swaybg() {
+    local d rc pid count i; d=$(scratch); prepare "$d"
+    mkdir -p "$d/cfg/taos" "$d/state" "$d/pids"
+    # Stand-in swaybg that stays alive like real swaybg, records its args and pid, and cleans up on SIGTERM.
+    cat >"$d/bin/taos-kwin-swaybg" <<EOF
+#!/usr/bin/env python3
+import os, signal, sys, time
+with open("$d/drawn", "a", encoding="utf-8") as fh:
+    fh.write(" ".join(sys.argv[1:]) + "\\n")
+pf = f"$d/pids/{os.getpid()}.pid"
+with open(pf, "w", encoding="utf-8") as fh:
+    fh.write(str(os.getpid()))
+def bye(_s, _f):
+    try: os.unlink(pf)
+    except OSError: pass
+    sys.exit(0)
+signal.signal(signal.SIGTERM, bye)
+signal.signal(signal.SIGINT, bye)
+while True:
+    time.sleep(10)
+EOF
+    # Stand-in taos-theme that reads the wallpaper id written to appearance.json.
+    cat >"$d/bin/taos-theme" <<EOF
+#!/bin/sh
+wp=\$(sed -n 's/.*"wp": *"\\([^"]*\\)".*/\\1/p' "$d/cfg/taos/appearance.json" 2>/dev/null | head -n 1)
+[ -n "\$wp" ] || wp=neural
+echo "{\\"variant\\": \\"dark\\", \\"wallpaper\\": \\"\$wp\\"}"
+EOF
+    # Stand-in taos-wallpaper that encodes both id and size in the filename.
+    cat >"$d/bin/taos-wallpaper" <<EOF
+#!/bin/sh
+f="$d/\${6:-neural}-\$5.png"; : >"\$f"; echo "\$f"
+EOF
+    chmod 755 "$d/bin/taos-kwin-swaybg" "$d/bin/taos-theme" "$d/bin/taos-wallpaper"
+
+    echo '{"wp": "w0"}' >"$d/cfg/taos/appearance.json"
+    env -u XDG_CACHE_HOME XDG_CONFIG_HOME="$d/cfg" XDG_STATE_HOME="$d/state" HOME="$d/person" PATH="$d/bin:/usr/bin:/bin" \
+        "$d/bin/taos-kwin-wallpaper" &
+    pid=$!
+    # Wait for initial swaybg
+    for _ in $(seq 1 40); do [ -s "$d/drawn" ] && break; sleep 0.05; done
+    # 10 rapid atomic appearance.json updates
+    for i in $(seq 1 10); do
+        printf '{"wp": "w%d"}\n' "$i" >"$d/cfg/taos/appearance.json.tmp"
+        mv -f "$d/cfg/taos/appearance.json.tmp" "$d/cfg/taos/appearance.json"
+        sleep 0.06
+    done
+    # Wait for final w10 to be applied
+    for _ in $(seq 1 50); do grep -q "w10-3840x1200.png" "$d/drawn" && break; sleep 0.05; done
+    sleep 0.15
+    count=$(ls "$d/pids"/*.pid 2>/dev/null | wc -l)
+    kill "$pid" 2>/dev/null; wait "$pid" 2>/dev/null || true
+    grep -q "w10-3840x1200.png" "$d/drawn" && [ "$count" -eq 1 ] \
+        && [ "$(readlink -f "$d/state/taos/current-wallpaper")" = "$d/w10-3840x1200.png" ]
+    rc=$?
+    [ $rc -eq 0 ] || echo "count=$count drawn=$(tail -n 3 "$d/drawn")"
+    rm -rf "$d"; return $rc
+}
+
+check two_monitors_get_per_output_pictures two_monitors_get_per_output_pictures
+check rotated_monitor_swaps_width_and_height rotated_monitor_swaps_width_and_height
+check state_symlink_points_at_active_picture state_symlink_points_at_active_picture
+check ten_quick_live_changes_leave_no_extra_swaybg ten_quick_live_changes_leave_no_extra_swaybg
 finish

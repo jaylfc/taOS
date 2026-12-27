@@ -77,6 +77,124 @@ PageBase {
     }
 
     Group {
+        heading: qsTr("Wallpaper")
+        SBlock {
+            settingId: "appearance.wallpaper"
+            Flow {
+                id: wpFlow
+                objectName: "wallpaper-flow"
+                width: parent.width
+                spacing: 12
+                // At phone width (< 380 px), fit two tiles per row; on wider screens, 132 px tiles.
+                readonly property int tileWidth: width < 380 ? Math.max(100, Math.floor((width - spacing) / 2)) : 132
+                readonly property int thumbHeight: Math.round(tileWidth * 9 / 16)
+
+                FocusScope {
+                    id: followCard
+                    objectName: "wallpaper-tile-theme"
+                    readonly property bool selected: page.themes.wallpaperChoice === "theme"
+                    width: wpFlow.tileWidth
+                    height: wpFlow.thumbHeight + 28
+                    activeFocusOnTab: true
+                    Accessible.role: Accessible.RadioButton
+                    Accessible.name: qsTr("Follow theme")
+                    Accessible.description: page.themes.themeWallpaperTitle
+                    Accessible.checked: selected
+                    Keys.onReturnPressed: pick()
+                    Keys.onSpacePressed: pick()
+                    function pick() {
+                        if (page.themes.setWallpaper("theme"))
+                            Settings.announce(page, qsTr("Wallpaper: follow theme"))
+                    }
+                    Rectangle {
+                        id: followPreview
+                        width: parent.width; height: wpFlow.thumbHeight
+                        radius: 9; clip: true
+                        color: TaosStyle.surface
+                        border.width: followCard.selected ? 2 : 1
+                        border.color: followCard.selected ? TaosStyle.accent : TaosStyle.hairline
+                        Image {
+                            anchors.fill: parent
+                            anchors.margins: followCard.selected ? 2 : 1
+                            source: page.themes.themeWallpaperPreview
+                            sourceSize.width: 320
+                            sourceSize.height: 180
+                            fillMode: Image.PreserveAspectCrop
+                            asynchronous: true
+                        }
+                        Rectangle {
+                            anchors.fill: parent; anchors.margins: -3
+                            radius: followPreview.radius + 3; color: "transparent"
+                            border.width: followCard.activeFocus ? 2 : 0; border.color: TaosStyle.focusRing
+                        }
+                        MouseArea { anchors.fill: parent; onClicked: { followCard.forceActiveFocus(); followCard.pick() } }
+                    }
+                    Txt {
+                        y: wpFlow.thumbHeight + 6; width: parent.width
+                        text: qsTr("Follow theme")
+                        font.pixelSize: 12
+                        font.weight: followCard.selected ? Font.DemiBold : Font.Normal
+                        horizontalAlignment: Text.AlignHCenter
+                        elide: Text.ElideRight; wrapMode: Text.NoWrap
+                    }
+                }
+
+                Repeater {
+                    model: page.themes.wallpapers
+                    delegate: FocusScope {
+                        id: wpCard
+                        required property var modelData
+                        objectName: "wallpaper-tile-" + modelData.id
+                        width: wpFlow.tileWidth
+                        height: wpFlow.thumbHeight + 28
+                        activeFocusOnTab: true
+                        Accessible.role: Accessible.RadioButton
+                        Accessible.name: modelData.title
+                        Accessible.checked: modelData.current
+                        Keys.onReturnPressed: pick()
+                        Keys.onSpacePressed: pick()
+                        function pick() {
+                            if (page.themes.setWallpaper(modelData.id))
+                                Settings.announce(page, qsTr("Wallpaper: %1").arg(modelData.title))
+                        }
+                        Rectangle {
+                            id: wpPreview
+                            width: parent.width; height: wpFlow.thumbHeight
+                            radius: 9; clip: true
+                            color: TaosStyle.surface
+                            border.width: modelData.current ? 2 : 1
+                            border.color: modelData.current ? TaosStyle.accent : TaosStyle.hairline
+                            Image {
+                                anchors.fill: parent
+                                anchors.margins: modelData.current ? 2 : 1
+                                source: modelData.preview
+                                sourceSize.width: 320
+                                sourceSize.height: 180
+                                fillMode: Image.PreserveAspectCrop
+                                asynchronous: true
+                            }
+                            Rectangle {
+                                anchors.fill: parent; anchors.margins: -3
+                                radius: wpPreview.radius + 3; color: "transparent"
+                                border.width: wpCard.activeFocus ? 2 : 0; border.color: TaosStyle.focusRing
+                            }
+                            MouseArea { anchors.fill: parent; onClicked: { wpCard.forceActiveFocus(); wpCard.pick() } }
+                        }
+                        Txt {
+                            y: wpFlow.thumbHeight + 6; width: parent.width
+                            text: modelData.title
+                            font.pixelSize: 12
+                            font.weight: modelData.current ? Font.DemiBold : Font.Normal
+                            horizontalAlignment: Text.AlignHCenter
+                            elide: Text.ElideRight; wrapMode: Text.NoWrap
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    Group {
         heading: qsTr("Windows and motion")
         SRow {
             settingId: "appearance.windowButtons"

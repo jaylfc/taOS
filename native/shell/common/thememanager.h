@@ -10,6 +10,7 @@
 #include "appearance.h"
 #include "theme.h"
 #include "themecatalog.h"
+#include "wallpaperindex.h"
 
 // ThemeManager: the choice of theme and mode, live. It reads appearance.json, watches it (and
 // its folder, and the theme folders), resolves "auto" against the clock, and drives a Theme so
@@ -34,6 +35,11 @@ class ThemeManager : public QObject {
     Q_PROPERTY(QString windowButtonsChoice READ windowButtonsChoice NOTIFY appearanceChanged)
     Q_PROPERTY(QVariantList options READ options NOTIFY appearanceChanged)
     Q_PROPERTY(QStringList notes READ notes NOTIFY appearanceChanged)
+    Q_PROPERTY(QVariantList wallpapers READ wallpapers NOTIFY wallpapersChanged)
+    Q_PROPERTY(QString wallpaperId READ wallpaperId NOTIFY appearanceChanged)
+    Q_PROPERTY(QString wallpaperChoice READ wallpaperChoice NOTIFY appearanceChanged)
+    Q_PROPERTY(QString themeWallpaperPreview READ themeWallpaperPreview NOTIFY appearanceChanged)
+    Q_PROPERTY(QString themeWallpaperTitle READ themeWallpaperTitle NOTIFY appearanceChanged)
 public:
     enum class Role { Session, Greeter };
     struct Options {
@@ -43,6 +49,7 @@ public:
         QString mirrorDir;                      // default: AppearanceFile::mirrorDir()
         QStringList themeDirs;                  // default: ThemeCatalog::standardDirs(role == Session)
         QString builtinDir;                     // default: ThemeCatalog::builtinDir()
+        QString wallpaperDir;                   // default: WallpaperCatalog::defaultDir()
         QString pinnedTheme;                    // set: wins over the file (command line, screenshots)
         QString pinnedVariant;                  // "dark" | "light" | "auto": wins over the file
         bool reduceMotion = false;
@@ -64,7 +71,13 @@ public:
     const Appearance &requested() const { return m_app; }
     QVariantList themes() const;     // [{id,name,description,swatches:[css,css,css],current}]
     QVariantList modes() const;      // [{id,label,current}] dark, light, auto
+    QVariantList wallpapers() const; // [{id,title,preview,current}]
+    QString wallpaperId() const { return m_theme->wallpaperId(); }
+    QString wallpaperChoice() const; // "theme" or the wallpaper id chosen for the current theme
+    QString themeWallpaperPreview() const;
+    QString themeWallpaperTitle() const;
     const ThemeCatalog &catalog() const { return m_cat; }
+    const WallpaperCatalog &wallpaperCatalog() const { return m_wallpapers; }
     // "Theme: Graphite + Ice, dark" (auto: "Theme: Graphite, auto, light now").
     QString announcementText() const;
 
@@ -73,6 +86,7 @@ public:
     Q_INVOKABLE bool setMode(const QString &mode);
     // The side of the window buttons: "left", "right" or "theme" (follow the theme's windowButtons). Live and saved.
     Q_INVOKABLE bool setWindowButtons(const QString &choice);
+    Q_INVOKABLE bool setWallpaper(const QString &choice);
     QString windowButtons() const { return m_theme->windowButtons(); }                 // the side in effect
     QString windowButtonsChoice() const { return m_app.windowButtons.isEmpty() ? QStringLiteral("theme") : m_app.windowButtons; }
     Q_INVOKABLE bool choose(const QString &id, const QString &mode);
@@ -96,6 +110,7 @@ public:
 signals:
     void appearanceChanged();
     void themesChanged();
+    void wallpapersChanged();
     void announce(const QString &text);   // spoken by the picker after a choice
 
 private:
@@ -110,11 +125,13 @@ private:
     Theme *m_theme;
     Options m_o;
     ThemeCatalog m_cat;
+    WallpaperCatalog m_wallpapers;
     Appearance m_app;
     ThemeDef m_good;
     QStringList m_notes;
     bool m_haveGood = false;
     QString m_lastError;
+    QString m_lastWallpaperWarning;
     QString m_shownId, m_variant = QStringLiteral("dark"), m_writeError;
     int m_previewUid = -1;
     QFileSystemWatcher m_watch;

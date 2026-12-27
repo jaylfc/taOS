@@ -10,6 +10,7 @@
 
 Wallpaper::Wallpaper(Theme *theme, QObject *parent) : QObject(parent), m_theme(theme) {
     connect(m_theme, &Theme::changed, this, &Wallpaper::refresh);
+    connect(m_theme, &Theme::skinChanged, this, &Wallpaper::refresh);
     connect(&m_proc, &QProcess::finished, this, [this](int code, QProcess::ExitStatus st) {
         const QString p = QString::fromLocal8Bit(m_proc.readAllStandardOutput()).trimmed();
         const QString s = st == QProcess::NormalExit && code == 0 && QFileInfo(p).isFile() ? QUrl::fromLocalFile(p).toString() : QString();
@@ -36,7 +37,9 @@ void Wallpaper::refresh() {
         return;
     }
     if (m_proc.state() != QProcess::NotRunning || QStandardPaths::findExecutable(QStringLiteral("taos-wallpaper")).isEmpty()) return;
-    m_proc.start(QStringLiteral("taos-wallpaper"), {QStringLiteral("path"), QStringLiteral("--variant"),
-                                                     m_theme->dark() ? QStringLiteral("dark") : QStringLiteral("light"),
-                                                     QStringLiteral("--size"), m_size});
+    QStringList args{QStringLiteral("path"), QStringLiteral("--variant"),
+                     m_theme->dark() ? QStringLiteral("dark") : QStringLiteral("light"),
+                     QStringLiteral("--size"), m_size};
+    if (!m_theme->wallpaperId().isEmpty()) args << m_theme->wallpaperId();
+    m_proc.start(QStringLiteral("taos-wallpaper"), args);
 }

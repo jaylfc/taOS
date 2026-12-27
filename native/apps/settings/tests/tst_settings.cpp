@@ -343,6 +343,38 @@ private slots:
         QVERIFY2(joined.contains("17 GB") || joined.contains("16 GB"), qPrintable(joined));
         QVERIFY2(joined.contains("Storage="), qPrintable(joined));
     }
+
+    // ---- wallpaper chooser, search and deep link ----------------------------------------------
+    void wallpaperSearchDeepLinkAndChoice() {
+        Rig r;
+        const QString wpDir = r.path("wallpapers");
+        QDir().mkpath(wpDir + QStringLiteral("/neural"));
+        QDir().mkpath(wpDir + QStringLiteral("/fjord"));
+        writeText(wpDir + QStringLiteral("/neural/dark-3840x2160.jpg"), "jpg");
+        writeText(wpDir + QStringLiteral("/fjord/dark-3840x2160.jpg"), "jpg");
+        writeText(wpDir + QStringLiteral("/index.json"),
+                  "{\"default\":\"neural\",\"wallpapers\":["
+                  "{\"id\":\"neural\",\"title\":\"Neural\",\"default\":true,\"variants\":[\"dark\"],\"files\":{\"dark\":{\"3840x2160\":\"neural/dark-3840x2160.jpg\"}}},"
+                  "{\"id\":\"fjord\",\"title\":\"Fjord\",\"default\":false,\"variants\":[\"dark\"],\"files\":{\"dark\":{\"3840x2160\":\"fjord/dark-3840x2160.jpg\"}}}"
+                  "]}");
+        qputenv("TAOS_WALLPAPER_DIR", wpDir.toUtf8());
+
+        // Search finds appearance.wallpaper by title and keyword.
+        const QVariantList hits = r.ctx->catalog()->search(QStringLiteral("wallpaper"));
+        bool found = false;
+        for (const QVariant &v : hits) {
+            if (v.toMap()["id"].toString() == QStringLiteral("appearance.wallpaper")) found = true;
+        }
+        QVERIFY(found);
+
+        // Deep link --setting appearance.wallpaper opens Appearance and focuses appearance.wallpaper.
+        Navigator nav(r.ctx->catalog());
+        QVERIFY(nav.applyArguments({QStringLiteral("--setting"), QStringLiteral("appearance.wallpaper")}));
+        QCOMPARE(nav.section(), QStringLiteral("appearance"));
+        QCOMPARE(nav.setting(), QStringLiteral("appearance.wallpaper"));
+
+        qunsetenv("TAOS_WALLPAPER_DIR");
+    }
 };
 
 QTEST_MAIN(TestSettings)

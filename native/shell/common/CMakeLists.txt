@@ -36,6 +36,7 @@ add_library(taos_common STATIC
     theme.cpp theme.h glass.cpp glass.h glassregion.cpp glassregion.h contrast.cpp contrast.h
     themedef.cpp themedef.h themecatalog.cpp themecatalog.h
     appearance.cpp appearance.h thememanager.cpp thememanager.h
+    wallpaperindex.cpp wallpaperindex.h
     desktopview.cpp desktopview.h
     lockwatch.cpp lockwatch.h
     cli/themecli.cpp cli/themecli.h)

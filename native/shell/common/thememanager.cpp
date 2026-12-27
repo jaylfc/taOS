@@ -3,6 +3,7 @@
 
 #include <QDir>
 #include <QFileInfo>
+#include <QUrl>
 #include <cstdio>
 #include <unistd.h>
 
@@ -12,6 +13,7 @@ ThemeManager::ThemeManager(Theme *theme, const Options &o, QObject *parent) : QO
     if (m_o.mirrorDir.isEmpty()) m_o.mirrorDir = AppearanceFile::mirrorDir();
     if (m_o.themeDirs.isEmpty()) m_o.themeDirs = ThemeCatalog::standardDirs(m_o.role == Role::Session);
     if (m_o.builtinDir.isEmpty()) m_o.builtinDir = ThemeCatalog::builtinDir();
+    if (m_o.wallpaperDir.isEmpty()) m_o.wallpaperDir = WallpaperCatalog::defaultDir();
     if (m_o.uid < 0) m_o.uid = int(getuid());
     m_debounce.setSingleShot(true);
     m_debounce.setInterval(25);
@@ -28,6 +30,7 @@ ThemeManager::ThemeManager(Theme *theme, const Options &o, QObject *parent) : QO
 bool ThemeManager::start(QString *error) {
     m_theme->setTransitionMs(0);  // the first paint is not a fade
     m_cat.scan(m_o.themeDirs, m_o.builtinDir);
+    m_wallpapers.load(m_o.wallpaperDir);
     m_app = readSource();
     const bool ok = [&] {
         const ThemeDef *d = m_cat.resolve(m_app.theme);
@@ -45,6 +48,7 @@ bool ThemeManager::start(QString *error) {
     m_tick.start();
     if (m_o.role == Role::Session) writeMirror();
     emit themesChanged();
+    emit wallpapersChanged();
     return true;
 }
 
@@ -90,12 +94,20 @@ void ThemeManager::showCurrent(bool announceIt) {
     m_haveGood = true;
     d = &m_good;
     const QString oldVariant = m_variant, oldId = m_shownId;
+    const QString oldWpId = m_theme->wallpaperId(), oldWpPath = m_theme->wallpaperPath();
     const QString v = AppearanceFile::resolveVariant(m_app.mode, now());
-    m_theme->apply(*d, v, m_o.reduceMotion);
+    const ResolvedWallpaper rw = resolveWallpaper(m_app, *d, m_wallpapers);
+    if (!rw.warning.isEmpty() && rw.warning != m_lastWallpaperWarning) {
+        fprintf(stderr, "%s\n", qPrintable(rw.warning));
+    }
+    m_lastWallpaperWarning = rw.warning;
+    m_theme->apply(*d, v, m_o.reduceMotion, rw.id, rw.file);
     m_theme->setWindowButtonsOverride(m_app.windowButtons);
     m_shownId = m_theme->id();
     m_variant = m_theme->variant();
-    if (m_variant != oldVariant || m_shownId != oldId || announceIt) emitAppearance();
+    if (m_variant != oldVariant || m_shownId != oldId ||
+        m_theme->wallpaperId() != oldWpId || m_theme->wallpaperPath() != oldWpPath || announceIt)
+        emitAppearance();
     if (announceIt) emit announce(announcementText());
 }
 
@@ -103,6 +115,7 @@ void ThemeManager::reload() {
     if (!m_started) return;
     const QStringList before = [&] { QStringList l; for (const ThemeDef &d : m_cat.themes()) l << d.id + d.source; return l; }();
     m_cat.scan(m_o.themeDirs, m_o.builtinDir);
+    m_wallpapers.load(m_o.wallpaperDir);
     QStringList after;
     for (const ThemeDef &d : m_cat.themes()) after << d.id + d.source;
     if (before != after) emit themesChanged();
@@ -117,7 +130,9 @@ void ThemeManager::reload() {
 
 void ThemeManager::rescanThemes() {
     m_cat.scan(m_o.themeDirs, m_o.builtinDir);
+    m_wallpapers.load(m_o.wallpaperDir);
     emit themesChanged();
+    emit wallpapersChanged();
     showCurrent(false);
 }
 
@@ -159,6 +174,7 @@ void ThemeManager::previewUser(int uid) {
 void ThemeManager::emitAppearance() {
     emit appearanceChanged();
     emit themesChanged();  // the chips' current mark and swatches follow the variant
+    emit wallpapersChanged();
 }
 
 QString ThemeManager::themeName() const {
@@ -214,6 +230,7 @@ bool ThemeManager::choose(const QString &id, const QString &mode) {
     a.mode = mode;
     a.windowButtons = m_app.windowButtons;   // a theme or mode choice keeps the person's button side
     a.options = m_app.options;               // and their choices inside themes
+    a.wallpaper = m_app.wallpaper;           // and their wallpaper picks per theme
     m_writeError.clear();
     m_app = a;
     showCurrent(true);  // live first, then the file: the screen must not wait for the disk
@@ -237,6 +254,65 @@ bool ThemeManager::setWindowButtons(const QString &choice) {
     if (m_o.role == Role::Session) {
         if (!AppearanceFile::write(m_o.appearancePath, m_app, &m_writeError)) {
             emit announce(tr("Could not save the setting: %1").arg(m_writeError));
+            return false;
+        }
+        writeMirror();
+        if (m_o.watch) rewatch();
+    }
+    emitAppearance();
+    return true;
+}
+
+QString ThemeManager::wallpaperChoice() const {
+    const QString tid = m_shownId.isEmpty() ? m_app.theme : m_shownId;
+    const QString pick = m_app.wallpaper.value(tid);
+    return (!pick.isEmpty() && m_wallpapers.hasId(pick)) ? pick : QStringLiteral("theme");
+}
+
+QString ThemeManager::themeWallpaperPreview() const {
+    if (!m_haveGood) return {};
+    Appearance noOverride = m_app;
+    noOverride.wallpaper.remove(m_good.id);
+    const ResolvedWallpaper rw = resolveWallpaper(noOverride, m_good, m_wallpapers);
+    const QString file = !rw.file.isEmpty() ? rw.file : m_wallpapers.previewFile(rw.id, m_variant);
+    return file.isEmpty() ? QString() : QUrl::fromLocalFile(file).toString();
+}
+
+QString ThemeManager::themeWallpaperTitle() const {
+    if (!m_haveGood) return tr("Follow theme");
+    Appearance noOverride = m_app;
+    noOverride.wallpaper.remove(m_good.id);
+    const ResolvedWallpaper rw = resolveWallpaper(noOverride, m_good, m_wallpapers);
+    if (!rw.file.isEmpty()) return m_good.name;
+    if (const WallpaperEntry *e = m_wallpapers.find(rw.id)) return e->title;
+    return tr("Follow theme");
+}
+
+QVariantList ThemeManager::wallpapers() const {
+    QVariantList out;
+    const QString choice = wallpaperChoice();
+    for (const WallpaperEntry &e : m_wallpapers.entries()) {
+        QVariantMap m;
+        m.insert(QStringLiteral("id"), e.id);
+        m.insert(QStringLiteral("title"), e.title);
+        const QString file = m_wallpapers.previewFile(e.id, m_variant);
+        m.insert(QStringLiteral("preview"), file.isEmpty() ? QString() : QUrl::fromLocalFile(file).toString());
+        m.insert(QStringLiteral("current"), choice == e.id);
+        out << m;
+    }
+    return out;
+}
+
+bool ThemeManager::setWallpaper(const QString &choice) {
+    const QString tid = m_shownId.isEmpty() ? m_app.theme : m_shownId;
+    if (choice != QLatin1String("theme") && !m_wallpapers.hasId(choice)) return false;
+    m_writeError.clear();
+    if (choice == QLatin1String("theme")) m_app.wallpaper.remove(tid);
+    else m_app.wallpaper.insert(tid, choice);
+    showCurrent(false);
+    if (m_o.role == Role::Session) {
+        if (!AppearanceFile::write(m_o.appearancePath, m_app, &m_writeError)) {
+            emit announce(tr("Could not save the wallpaper: %1").arg(m_writeError));
             return false;
         }
         writeMirror();

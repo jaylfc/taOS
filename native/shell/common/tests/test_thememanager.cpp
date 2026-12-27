@@ -324,6 +324,67 @@ private slots:
         QCOMPARE(m.themeId(), QStringLiteral("graphite"));
         QCOMPARE(m.variant(), QStringLiteral("dark"));
     }
+    void wallpaperResolutionAndPerThemePersistence() {
+        TestHome h;
+        const QString wpDir = h.dir.path() + QStringLiteral("/wallpapers");
+        QDir().mkpath(wpDir + QStringLiteral("/neural"));
+        QDir().mkpath(wpDir + QStringLiteral("/fjord"));
+        auto touch = [](const QString &p) { QFile f(p); if (f.open(QIODevice::WriteOnly)) f.write("jpg"); };
+        touch(wpDir + QStringLiteral("/neural/dark-3840x2160.jpg"));
+        touch(wpDir + QStringLiteral("/neural/light-3840x2160.jpg"));
+        touch(wpDir + QStringLiteral("/fjord/dark-3840x2160.jpg"));
+        touch(wpDir + QStringLiteral("/fjord/light-3840x2160.jpg"));
+        {
+            QFile idx(wpDir + QStringLiteral("/index.json"));
+            QVERIFY(idx.open(QIODevice::WriteOnly));
+            idx.write(R"({
+              "default": "neural",
+              "wallpapers": [
+                {"id": "neural", "title": "Neural", "default": true, "variants": ["dark", "light"],
+                 "files": {"dark": {"3840x2160": "neural/dark-3840x2160.jpg"}, "light": {"3840x2160": "neural/light-3840x2160.jpg"}}},
+                {"id": "fjord", "title": "Fjord", "default": false, "variants": ["dark", "light"],
+                 "files": {"dark": {"3840x2160": "fjord/dark-3840x2160.jpg"}, "light": {"3840x2160": "fjord/light-3840x2160.jpg"}}}
+              ]
+            })");
+        }
+        // Theme with skin.wallpaperId = "fjord"
+        QJsonObject nordic = goodTheme("nordic");
+        nordic["skin"] = QJsonObject{{"wallpaperId", "fjord"}};
+        writeTheme(h.userThemes(), "nordic", nordic);
+
+        Theme t;
+        ThemeManager::Options o = baseOpts();
+        o.wallpaperDir = wpDir;
+        ThemeManager m(&t, o);
+        QVERIFY(m.start());
+        // Default theme has no skin.wallpaperId -> falls through to index default "neural".
+        QCOMPARE(m.wallpaperChoice(), QStringLiteral("theme"));
+        QCOMPARE(m.wallpaperId(), QStringLiteral("neural"));
+        QCOMPARE(m.wallpapers().size(), 2);
+
+        // Pick "fjord" for graphite -> saved per theme.
+        QVERIFY(m.setWallpaper(QStringLiteral("fjord")));
+        QCOMPARE(m.wallpaperChoice(), QStringLiteral("fjord"));
+        QCOMPARE(m.wallpaperId(), QStringLiteral("fjord"));
+        QVERIFY(!m.setWallpaper(QStringLiteral("nonexistent-wp")));
+
+        // Switch to nordic -> follows nordic's skin.wallpaperId ("fjord"), choice is "theme".
+        QVERIFY(m.setTheme(QStringLiteral("nordic")));
+        QCOMPARE(m.wallpaperChoice(), QStringLiteral("theme"));
+        QCOMPARE(m.wallpaperId(), QStringLiteral("fjord"));
+
+        // Override nordic to "neural", then switch back to graphite -> graphite still remembers "fjord"!
+        QVERIFY(m.setWallpaper(QStringLiteral("neural")));
+        QCOMPARE(m.wallpaperId(), QStringLiteral("neural"));
+        QVERIFY(m.setTheme(QStringLiteral("graphite")));
+        QCOMPARE(m.wallpaperChoice(), QStringLiteral("fjord"));
+        QCOMPARE(m.wallpaperId(), QStringLiteral("fjord"));
+
+        // Reset graphite to follow theme -> returns to index default "neural".
+        QVERIFY(m.setWallpaper(QStringLiteral("theme")));
+        QCOMPARE(m.wallpaperChoice(), QStringLiteral("theme"));
+        QCOMPARE(m.wallpaperId(), QStringLiteral("neural"));
+    }
 };
 
 QTEST_MAIN(TestThemeManager)

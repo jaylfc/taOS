@@ -5,6 +5,7 @@
 // What can unlock: the greeter's `authenticator` reporting success. Nothing else sets `unlocked`.
 // What it sends: GET requests to the local taOS controller for the widgets below (never anything a person
 // typed), and the torch POST. A failed or slow request hides that widget and never touches the keypad.
+import QtCore
 import QtQuick
 import QtQuick.Shapes
 import "icons.js" as Icons
@@ -305,12 +306,29 @@ Item {
         onPointChanged: { if (active) { x1 = point.scenePosition.x; y1 = point.scenePosition.y } }
     }
 
+    readonly property url defaultWallpaper: "file:///usr/share/taos/wallpapers/neural/dark-1080x2400.jpg"
+    property url wallpaperLink: StandardPaths.writableLocation(StandardPaths.HomeLocation) + "/.local/state/taos/current-wallpaper"
+
     // ---- look ---------------------------------------------------------------------------------------------
     Rectangle {
         anchors.fill: parent
         gradient: Gradient {
             GradientStop { position: 0.0; color: "#141415" }
             GradientStop { position: 1.0; color: "#1D1D21" }
+        }
+    }
+    Image {
+        id: wallpaperImage
+        objectName: "lock-wallpaper"
+        anchors.fill: parent
+        source: root.wallpaperLink
+        fillMode: Image.PreserveAspectCrop
+        asynchronous: true
+        cache: false
+        opacity: status === Image.Ready ? 0.55 : 0
+        onStatusChanged: {
+            if (status === Image.Error && source !== root.defaultWallpaper)
+                source = root.defaultWallpaper
         }
     }
 

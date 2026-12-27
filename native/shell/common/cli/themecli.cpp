@@ -9,12 +9,15 @@
 
 #include "appearance.h"
 #include "themecatalog.h"
+#include "wallpaperindex.h"
 
 static int usage(QTextStream &err) {
     err << "usage: taos-theme list [--json]\n"
            "       taos-theme get [--json]\n"
            "       taos-theme set <theme> [--mode dark|light|auto]\n"
            "       taos-theme set --mode dark|light|auto\n"
+           "       taos-theme wallpapers [--json]\n"
+           "       taos-theme set-wallpaper <id>|theme       (wallpaper for the current theme; theme = follow the theme)\n"
            "       taos-theme export foot|button-layout      (for other apps: foot's [csd] section, GTK's button-layout string)\n"
            "       taos-theme set-buttons left|right|theme   (which side the window buttons are on; theme = the theme's own)\n"
            "       taos-theme validate <theme.json | theme folder>   (check a theme file; changes nothing)\n"
@@ -46,6 +49,8 @@ int runThemeCli(const QStringList &argsIn, QTextStream &out, QTextStream &err) {
     }
     ThemeCatalog cat;
     cat.scan(ThemeCatalog::standardDirs(true));
+    WallpaperCatalog wpCat;
+    wpCat.load();
     Appearance cur;
     AppearanceFile::read(AppearanceFile::userPath(), &cur);
     const ThemeDef *shown = cat.resolve(cur.theme);
@@ -164,16 +169,81 @@ int runThemeCli(const QStringList &argsIn, QTextStream &out, QTextStream &err) {
                 << ": the theme keeps showing " << opt->find(opt->defaultChoice)->label << ".\n";
         return 0;
     }
+    if (cmd == QLatin1String("wallpapers")) {
+        if (!pos.isEmpty() || !mode.isEmpty()) return usage(err);
+        const ThemeDef eff = shown ? applyOptions(*shown, cur.options.value(shown->id)) : ThemeDef{};
+        const ResolvedWallpaper rw = shown ? resolveWallpaper(cur, eff, wpCat) : ResolvedWallpaper{wpCat.defaultId(), {}, {}};
+        const QString id = shown ? shown->id : cur.theme;
+        const QString pick = cur.wallpaper.value(id);
+        const QString choice = (!pick.isEmpty() && wpCat.hasId(pick)) ? pick : QStringLiteral("theme");
+        if (json) {
+            QJsonArray arr;
+            for (const WallpaperEntry &e : wpCat.entries()) {
+                QJsonObject o;
+                o.insert(QStringLiteral("id"), e.id);
+                o.insert(QStringLiteral("title"), e.title);
+                o.insert(QStringLiteral("default"), e.isDefault);
+                o.insert(QStringLiteral("variants"), QJsonArray::fromStringList(e.variants));
+                o.insert(QStringLiteral("current"), rw.id == e.id);
+                arr << o;
+            }
+            QJsonObject root;
+            root.insert(QStringLiteral("current"), rw.id);
+            root.insert(QStringLiteral("choice"), choice);
+            root.insert(QStringLiteral("wallpapers"), arr);
+            out << QJsonDocument(root).toJson(QJsonDocument::Indented);
+            return 0;
+        }
+        for (const WallpaperEntry &e : wpCat.entries()) {
+            out << (rw.id == e.id ? "* " : "  ") << e.id.leftJustified(16) << e.title << (e.isDefault ? " (default)" : "") << "\n";
+        }
+        return 0;
+    }
+    if (cmd == QLatin1String("set-wallpaper")) {
+        if (pos.size() != 1 || json || !mode.isEmpty()) return usage(err);
+        const QString choice = pos[0];
+        if (choice != QLatin1String("theme") && !wpCat.hasId(choice)) {
+            err << "taos-theme: no wallpaper called '" << choice << "'. Installed:";
+            for (const WallpaperEntry &e : wpCat.entries()) err << " " << e.id;
+            err << "\n";
+            return 1;
+        }
+        Appearance next = cur;
+        if (shown) next.theme = shown->id;
+        if (choice == QLatin1String("theme")) next.wallpaper.remove(next.theme);
+        else next.wallpaper.insert(next.theme, choice);
+        QString e;
+        if (!AppearanceFile::write(AppearanceFile::userPath(), next, &e)) {
+            err << "taos-theme: " << e << "\n";
+            return 1;
+        }
+        if (choice == QLatin1String("theme")) {
+            out << "Wallpaper for " << (shown ? shown->name : next.theme) << ": follow theme\n";
+        } else {
+            const WallpaperEntry *wp = wpCat.find(choice);
+            out << "Wallpaper for " << (shown ? shown->name : next.theme) << ": " << (wp ? wp->title : choice) << "\n";
+        }
+        return 0;
+    }
     if (cmd == QLatin1String("get")) {
         if (!pos.isEmpty() || !mode.isEmpty()) return usage(err);
         const QString v = AppearanceFile::resolveVariant(cur.mode, QDateTime::currentDateTime());
         const QString id = shown ? shown->id : cur.theme;
         const QString side = validButtonSide(cur.windowButtons) ? cur.windowButtons : (shown ? shown->windowButtons : QStringLiteral("left"));
+        const ThemeDef eff = shown ? applyOptions(*shown, cur.options.value(shown->id)) : ThemeDef{};
+        const ResolvedWallpaper rw = shown ? resolveWallpaper(cur, eff, wpCat) : ResolvedWallpaper{wpCat.defaultId(), {}, {}};
+        if (!rw.warning.isEmpty()) err << rw.warning << "\n";
+        const QString pick = cur.wallpaper.value(id);
+        const QString wpChoice = (!pick.isEmpty() && wpCat.hasId(pick)) ? pick : QStringLiteral("theme");
+        const QString wpFile = !rw.file.isEmpty() ? rw.file : wpCat.fileFor(rw.id, v);
         if (json) {
             QJsonObject o{{QStringLiteral("theme"), id}, {QStringLiteral("mode"), cur.mode}, {QStringLiteral("variant"), v},
                           {QStringLiteral("name"), shown ? shown->name : id},
                           {QStringLiteral("windowButtons"), side},
-                          {QStringLiteral("windowButtonsSetting"), cur.windowButtons.isEmpty() ? QStringLiteral("theme") : cur.windowButtons}};
+                          {QStringLiteral("windowButtonsSetting"), cur.windowButtons.isEmpty() ? QStringLiteral("theme") : cur.windowButtons},
+                          {QStringLiteral("wallpaper"), rw.id},
+                          {QStringLiteral("wallpaperChoice"), wpChoice},
+                          {QStringLiteral("wallpaperFile"), wpFile}};
             out << QJsonDocument(o).toJson(QJsonDocument::Indented);
         } else {
             out << id << " " << cur.mode << "\n";
