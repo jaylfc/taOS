@@ -22,7 +22,7 @@ sys.dont_write_bytecode = True
 sys.path.insert(0, str(ROOT / "native" / "kwin" / "power"))
 from taos_power import actions, keeper, settings  # noqa: E402
 from taos_power.engine import Engine  # noqa: E402
-from taos_power.inhibit import InhibitTable  # noqa: E402
+from taos_power.inhibit import InhibitTable, is_video  # noqa: E402
 
 SAVER = {"saver_start": 10, "require_password": 15, "display_off": 0}      # lock at 25
 
@@ -139,7 +139,7 @@ def test_the_defaults_lock_5_minutes_after_the_screensaver_and_never_turn_the_di
 def test_an_inhibit_from_minute_12_to_13(rig):
     r = rig()
     r.seat.to(12)
-    cookie = r.table.add(":1.1", "player", "video")
+    cookie = r.table.add(":1.1", "player", "Playing video")
     r.seat.to(13)
     r.table.remove(cookie, ":1.1")
     r.seat.to(600)
@@ -149,7 +149,7 @@ def test_an_inhibit_from_minute_12_to_13(rig):
 def test_an_inhibit_that_is_still_held_at_the_lock_time(rig):
     r = rig()
     r.seat.to(12)
-    r.table.add(":1.1", "player", "video")
+    r.table.add(":1.1", "player", "Playing video")
     r.seat.to(600)
     assert r.seat.lock_minutes() == [25]
 
@@ -167,7 +167,7 @@ def test_a_short_inhibit_every_20_minutes(rig):
     r = rig()
     for start in (20, 40, 60):
         r.seat.to(start)
-        cookie = r.table.add(":1.1", "page", "video")
+        cookie = r.table.add(":1.1", "page", "Playing video")
         r.seat.to(start + 1)
         r.table.remove(cookie, ":1.1")
     r.seat.to(300)
@@ -217,7 +217,7 @@ def test_input_during_the_show_clears_it(rig):
 def test_input_while_an_inhibit_has_disarmed_the_timers_clears_it_too(rig):
     r = rig()
     r.seat.to(12)
-    r.table.add(":1.1", "call", "ringing")
+    r.table.add(":1.1", "player", "Playing video")
     assert r.seat.armed == {} and r.engine.keeper.due is not None
     r.seat.to(13)
     r.seat.input()
@@ -227,7 +227,7 @@ def test_input_while_an_inhibit_has_disarmed_the_timers_clears_it_too(rig):
 
 def test_an_inhibit_held_before_the_start_prevents_it(rig):
     r = rig()
-    r.table.add(":1.1", "player", "video")
+    r.table.add(":1.1", "player", "Playing video")
     r.seat.to(300)
     assert r.seat.lock_minutes() == [] and r.engine.keeper.due is None
 
@@ -367,3 +367,27 @@ def test_password_never_keeps_no_lock(rig):
     r = rig(dict(SAVER, require_password=-1))
     r.seat.to(300)
     assert r.seat.lock_minutes() == [] and r.engine.keeper.due is None
+
+
+# ---- only a video holds the lock back --------------------------------------------------------------------------
+
+OTHER = ["Electron", "Capturing", "Playing audio", "Screen lock", "Download in progress", ""]
+
+
+@pytest.mark.parametrize("reason", OTHER)
+def test_a_request_that_is_no_video_leaves_the_lock_where_it_is(rig, reason):
+    r = rig()
+    r.table.add(":1.1", "/usr/bin/some-app", reason)
+    r.seat.to(600)
+    assert r.seat.lock_minutes() == [25]
+
+
+@pytest.mark.parametrize("application,reason,video", [
+    ("/usr/bin/chromium", "Video Wake Lock", True), ("electron", "VIDEO WAKE LOCK", True),
+    ("firefox", "Playing video", True), ("firefox", "video-playing", True)] + [
+    (player, "", True) for player in ("mpv", "/usr/bin/vlc", "org.videolan.VLC", "haruna", "org.kde.haruna.desktop",
+                                      "celluloid", "totem", "org.gnome.Totem", "Kodi")] + [
+    ("/usr/bin/claude-desktop", reason, False) for reason in OTHER] + [
+    ("", "", False), ("vlc-helper", "", False), ("/opt/mpv/updater", "", False)])
+def test_what_counts_as_a_video(application, reason, video):
+    assert is_video(application, reason) is video

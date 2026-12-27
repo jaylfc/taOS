@@ -18,6 +18,7 @@ class Plan:
         self.lock_before_sleep = lock_before_sleep
         self.saver_ms = saver_ms                # when the screensaver starts (None: no screensaver)
         self.lock_ms = next((at for at, acts in stages if "lock" in acts), None)
+        self.sleep_ms = next((at for at, acts in stages if "sleep" in acts), None)
 
     def timeouts(self):
         return [at for at, _ in self.stages]
