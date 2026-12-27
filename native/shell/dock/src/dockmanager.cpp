@@ -9,6 +9,7 @@
 #include <QScreen>
 #include <cstdio>
 
+#include "dockpresence.h"
 #include "glasspanels.h"
 #include "glassregion.h"
 #include "theme.h"
@@ -44,9 +45,11 @@ void DockManager::rebuild() {
     }
     m_views.clear();
     for (QScreen *s : QGuiApplication::screens()) addScreen(s);
+    syncPresence();
 }
 
 DockManager::~DockManager() {
+    if (m_presence) m_presence->stop();
     if (m_menu) { delete m_menuBlur; m_menuBlur = nullptr; m_menu->destroy(); delete m_menu; }
     if (m_tip) { delete m_tipBlur; m_tipBlur = nullptr; m_tip->destroy(); delete m_tip; }
     for (QQuickView *v : std::as_const(m_views)) { delete m_blurs.take(v); v->destroy(); delete v; }
@@ -70,6 +73,9 @@ void DockManager::start() {
     connect(m_c, &DockController::layoutChanged, this, &DockManager::apply);
     connect(m_c, &DockController::revealedChanged, this, &DockManager::apply);
     connect(m_c, &DockController::menuRequested, this, &DockManager::openMenu);
+    connect(m_c, &DockController::quickSettingsRequested, this, [this](qreal x, qreal y) {
+        openOverlay(QStringLiteral("QuickSettings.qml"), QPointF(x, y));
+    });
     connect(m_c, &DockController::shrunkChanged, this, &DockManager::apply);
     connect(m_c, &DockController::tipRequested, this, &DockManager::showTip);
     connect(m_c, &DockController::tipHidden, this, &DockManager::hideTip);
@@ -88,7 +94,25 @@ void DockManager::start() {
         for (QScreen *s : QGuiApplication::screens())
             if (wanted(s) && !m_views.contains(s)) addScreen(s);
     });
+    if (!m_presence) {
+        m_presence = new DockPresenceServer(QDBusConnection::sessionBus(), this);
+        m_presence->start();
+    }
     for (QScreen *s : QGuiApplication::screens()) addScreen(s);
+    syncPresence();
+}
+
+void DockManager::syncPresence() {
+    if (!m_presence) return;
+    if (taskbar()) {
+        m_presence->setActiveOutputs({});
+        return;
+    }
+    QStringList outs;
+    for (auto it = m_views.cbegin(); it != m_views.cend(); ++it) {
+        if (it.key()) outs << it.key()->name();
+    }
+    m_presence->setActiveOutputs(outs);
 }
 
 void DockManager::addScreen(QScreen *s) {
@@ -112,6 +136,7 @@ void DockManager::addScreen(QScreen *s) {
     configure(v, s);
     v->show();
     m_views.insert(s, v);
+    syncPresence();
     fprintf(stderr, "taos-dock: dock added on output %s\n", qPrintable(s->name()));
 }
 
@@ -122,6 +147,7 @@ void DockManager::removeScreen(QScreen *s) {
     delete m_blurs.take(v);
     v->destroy();
     delete v;
+    syncPresence();
 }
 
 void DockManager::configure(QQuickView *v, QScreen *s) {

@@ -41,8 +41,10 @@ qt_add_resources(taos-dock dock_resources
         qml/DockGlass.qml
         qml/ItemFace.qml
         qml/ZoneGlyph.qml
-        qml/ClockFace.qml)
-target_link_libraries(taos-dock PRIVATE taosdock_core LayerShellQt::Interface)
+        qml/ClockFace.qml
+        qml/StatusFace.qml
+        qml/QuickSettings.qml)
+target_link_libraries(taos-dock PRIVATE taosdock_core taosbar_core LayerShellQt::Interface)
 install(TARGETS taos-dock RUNTIME DESTINATION bin)
 
 function(taos_dock_test name)
@@ -93,3 +95,8 @@ target_compile_definitions(test_dockmenuqml PRIVATE TAOS_DOCK_FIXTURES="${CMAKE_
     TAOS_DOCK_QML_DIR="${CMAKE_CURRENT_SOURCE_DIR}/qml")
 add_test(NAME test_dockmenuqml COMMAND test_dockmenuqml)
 set_tests_properties(test_dockmenuqml PROPERTIES ENVIRONMENT "LC_ALL=C" TIMEOUT 120)
+qt_add_executable(test_dockstatusqml tests/test_dockstatusqml.cpp)
+target_link_libraries(test_dockstatusqml PRIVATE taosdock_core taosbar_core Qt6::Test Qt6::Quick Qt6::Qml Qt6::DBus)
+target_compile_definitions(test_dockstatusqml PRIVATE TAOS_DOCK_QML_DIR="${CMAKE_CURRENT_SOURCE_DIR}/qml")
+add_test(NAME test_dockstatusqml COMMAND test_dockstatusqml)
+set_tests_properties(test_dockstatusqml PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_QUICK_BACKEND=software;LC_ALL=C" TIMEOUT 120)

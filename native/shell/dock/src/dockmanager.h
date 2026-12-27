@@ -8,6 +8,7 @@
 
 class QQuickView;
 class QScreen;
+class DockPresenceServer;
 class GlassRegion;
 class Theme;
 
@@ -32,12 +33,14 @@ private:
     void removeScreen(QScreen *s);
     void configure(QQuickView *v, QScreen *s);
     void updateBlur(QQuickView *v);
+    void syncPresence();
     bool wanted(QScreen *s) const;
     bool taskbar() const;
     QRect taskbarRect(const QSize &out) const;   // the taskbar surface in output coordinates
     DockController *m_c;
     QQmlEngine *m_engine;
     Theme *m_theme;
+    DockPresenceServer *m_presence = nullptr;
     QHash<QScreen *, QQuickView *> m_views;
     QHash<QQuickView *, GlassRegion *> m_blurs;
     QQuickView *m_menu = nullptr;

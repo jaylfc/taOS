@@ -18,8 +18,15 @@
 #include "iconprovider.h"
 #include "livesources.h"
 #include "decisioncount.h"
+#include "audio.h"
+#include "battery.h"
+#include "bluezclient.h"
+#include "network.h"
+#include "nmclient.h"
+#include "pulsebackend.h"
 #include "theme.h"
 #include "thememanager.h"
+#include <QDBusConnection>
 
 static int g_sigPipe[2] = {-1, -1};
 static void onSignal(int) { const char c = 1; const ssize_t r = write(g_sigPipe[1], &c, 1); (void)r; }
@@ -98,9 +105,25 @@ int main(int argc, char **argv) {
     if (qEnvironmentVariable("TAOS_DOCK_NOTIFY_COUNT") != QLatin1String("off")) notifyCount.start();
     if (qEnvironmentVariable("TAOS_DOCK_NOTIFY_COUNT") != QLatin1String("off")) DecisionCountSource::attach(dock.model(), &app);
 
+    NmClient nm(QDBusConnection::systemBus());
+    BluezClient bluez(QDBusConnection::systemBus());
+    Network network;
+    network.attachNm(&nm);
+    nm.start();
+    bluez.start();
+    PulseBackend pulse;
+    Audio audio(&pulse);
+    Battery battery;
+
     qmlRegisterSingletonInstance("Taos.Dock", 1, 0, "Theme", &theme);
+    qmlRegisterSingletonInstance("Taos.Dock", 1, 0, "Themes", &themes);
     qmlRegisterSingletonInstance("Taos.Dock", 1, 0, "Dock", &dock);
     qmlRegisterSingletonInstance("Taos.Dock", 1, 0, "DockSettings", dock.settings());
+    qmlRegisterSingletonInstance("Taos.Dock", 1, 0, "Network", &network);
+    qmlRegisterSingletonInstance("Taos.Dock", 1, 0, "Wifi", &nm);
+    qmlRegisterSingletonInstance("Taos.Dock", 1, 0, "Bluetooth", &bluez);
+    qmlRegisterSingletonInstance("Taos.Dock", 1, 0, "Audio", &audio);
+    qmlRegisterSingletonInstance("Taos.Dock", 1, 0, "Battery", &battery);
     QQmlEngine engine;
     engine.addImageProvider(QStringLiteral("dockicon"), new DockIconProvider);
     DockManager mgr(&dock, &engine, &theme);

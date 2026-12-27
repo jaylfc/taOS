@@ -8,7 +8,7 @@
 namespace DockZones {
 
 QStringList zoneIds() { return {QStringLiteral("system"), QStringLiteral("pinned"), QStringLiteral("open"), QStringLiteral("custom")}; }
-QStringList systemItemIds() { return {QStringLiteral("apps"), QStringLiteral("search"), QStringLiteral("overview"), QStringLiteral("notifications")}; }
+QStringList systemItemIds() { return {QStringLiteral("apps"), QStringLiteral("search"), QStringLiteral("overview"), QStringLiteral("notifications"), QStringLiteral("status")}; }
 QStringList customItemIds() { return {QStringLiteral("downloads"), QStringLiteral("clock")}; }
 
 QStringList itemIdsOf(const QString &zone) {

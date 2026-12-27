@@ -257,7 +257,7 @@ private slots:
         dock->openMenu(search, 10, 10);
         dock->invokePath({2});
         QCOMPARE(dock->model()->rowForKey(QStringLiteral("system:search")), -1);
-        QCOMPARE(dock->settings()->config().zones[0].items, (QStringList{QStringLiteral("apps"), QStringLiteral("overview"), QStringLiteral("notifications")}));
+        QCOMPARE(dock->settings()->config().zones[0].items, (QStringList{QStringLiteral("apps"), QStringLiteral("overview"), QStringLiteral("notifications"), QStringLiteral("status")}));
         DockConfig c = dock->settings()->config();
         DockZones::addItem(&c.zones, QStringLiteral("system"), QStringLiteral("search"), 1, nullptr);
         QVERIFY(dock->settings()->replace(c));

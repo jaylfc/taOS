@@ -28,7 +28,7 @@ void DockController::zoneInput(LayoutInput *in) {
     for (const DockModel::ZoneRun &run : m_model.zoneRuns()) {
         QVector<int> lengths;
         for (int i = run.first; i < run.first + run.count; ++i)
-            lengths << (items[i].itemId == QLatin1String("clock") ? 3 : 2);
+            lengths << ((items[i].itemId == QLatin1String("clock") || items[i].itemId == QLatin1String("status")) ? 3 : 2);
         in->zones << lengths;
     }
     if (in->zones.isEmpty()) in->zones << QVector<int>{};   // every zone hidden: an empty strip, still a place to right click
@@ -95,6 +95,9 @@ void DockController::runSystemItem(const QString &id) {
         else launch(QLatin1String(kNotificationsApp), false);
     } else if (id == QLatin1String("downloads")) {
         m_spawn(QStringLiteral("xdg-open"), {QStandardPaths::writableLocation(QStandardPaths::DownloadLocation)});
+    } else if (id == QLatin1String("status")) {
+        const QPoint c = m_layout.strip.center();
+        emit quickSettingsRequested(c.x(), c.y());
     }
 }
 

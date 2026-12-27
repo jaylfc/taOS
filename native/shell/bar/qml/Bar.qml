@@ -10,6 +10,8 @@ Item {
     property int barHeight: 40
     property string barEdge: "top"          // top | bottom (layout.barEdge)
     property string outputName: ""
+    // Network, sound and battery move into the dock's status island only while the floating dock is shown on this screen.
+    readonly property bool statusInDock: root.outputName.length > 0 && typeof DockPresence !== "undefined" && DockPresence !== null && DockPresence.activeOutputs.indexOf(root.outputName) >= 0
     readonly property int sidePadding: Math.round((12) * Theme.spacingFactor)
     readonly property int itemSpacing: Math.round((4) * Theme.spacingFactor)
 
@@ -134,6 +136,7 @@ Item {
         }
         BarItem {
             id: networkItem
+            visible: !root.statusInDock
             interactive: true
             accessibleName: Network.description
             accessibleHint: qsTr("Opens the Wi-Fi, Ethernet and Bluetooth menu")
@@ -142,6 +145,7 @@ Item {
         }
         BarItem {
             id: audioItem
+            visible: !root.statusInDock
             // Always there, like the network icon: with no sound server it shows the "none" glyph and the menu says why.
             interactive: true
             accessibleName: Audio.description
@@ -162,7 +166,7 @@ Item {
             }
         }
         BarItem {
-            visible: Battery.present
+            visible: Battery.present && !root.statusInDock
             accessibleName: Battery.description
             BatteryIcon { percent: Battery.percent; charging: Battery.charging; anchors.verticalCenter: parent.verticalCenter }
             Text {

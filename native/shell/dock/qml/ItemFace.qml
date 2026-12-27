@@ -11,7 +11,7 @@ Item {
     id: face
     property Item slot
     readonly property bool cells: slot.cells
-    readonly property bool glyph: slot.kind === "system" || (slot.kind === "widget" && slot.itemId !== "clock")
+    readonly property bool glyph: (slot.kind === "system" && slot.itemId !== "status") || (slot.kind === "widget" && slot.itemId !== "clock")
 
     // the cell: a hexagon (pointy top) or a square, the accent at 16 percent, 34 percent on hover, solid for the focused app
     Shape {
@@ -92,6 +92,11 @@ Item {
         width: Math.round(parent.width * 0.78)
         height: width
         color: face.cells ? Theme.accent : Theme.text
+    }
+    Loader {
+        anchors.fill: parent
+        active: slot.itemId === "status"
+        source: active ? "StatusFace.qml" : ""
     }
     Rectangle {   // bundled fallback glyph: an app with no icon
         visible: !img.ok && (slot.kind === "app" || slot.kind === "minimised")
