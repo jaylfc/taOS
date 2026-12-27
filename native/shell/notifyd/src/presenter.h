@@ -42,6 +42,7 @@ public:
     explicit PresenterHub(QObject *parent = nullptr);
     /// Export /my/taos/Notifyd on `bus` and remember it for the signals. False when the path is taken.
     bool attach(const QDBusConnection &bus);
+    void setTrustedDirs(const QStringList &dirs) { m_trustedDirs = dirs; }
     bool hasPresenter() const { return !m_presenter.isEmpty(); }
     QString presenter() const { return m_presenter; }
     int liveCount() const { return int(m_live.size()); }
@@ -85,11 +86,15 @@ private:
     bool callerIsPresenter();
     void toApp(const QString &sender, const QString &signal, const QVariantList &args);
     void toPresenter(const QString &signal, const QVariantList &args);
+    void pushToPilld(quint32 id, const Live &l);
+    void closeInPilld(quint32 id);
     void close(quint32 id, quint32 reason);
 
     QDBusConnection m_bus{QString()};
     QDBusServiceWatcher m_watch;
+    QDBusServiceWatcher m_pilldWatch;
     QString m_presenter;
+    QStringList m_trustedDirs;
     QHash<quint32, Live> m_live;
     QList<quint32> m_order; ///< oldest first
 };

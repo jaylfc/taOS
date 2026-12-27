@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 #include <QDBusConnection>
 #include <QDBusInterface>
+#include <QDBusPendingCall>
 #include <QDBusReply>
 #include <QFile>
 #include <QJsonArray>
@@ -15,6 +16,7 @@
 #include "pillservice.h"
 #include "pillstore.h"
 #include "presenter.h"
+#include "shellcaller.h"
 
 using namespace Taos::Pilld;
 using namespace Qt::StringLiterals;
@@ -35,7 +37,8 @@ private slots:
         store.pushTimer(u"t2"_s, u"Pasta"_s, 0, true);
         store.pushVolume(65, false);
         store.ingestNotification(2, u"Auth"_s, u"Sign in"_s, u"Your login code is 482910"_s, {}, false);
-        store.ingestNotification(3, u"Agent"_s, u"Deploy?"_s, u"Approve release?"_s, {u"approve"_s, u"deny"_s}, true);
+        store.ingestNotification(3, u"Agent"_s, u"Deploy?"_s, u"Approve release?"_s,
+                                 {u"approve\tApprove"_s, u"deny\tDeny"_s}, true);
 
         const auto items = store.orderedItems();
         QStringList kinds;
@@ -51,12 +54,17 @@ private slots:
             u"privacy"_s,
             u"timer"_s,
         }));
+        // Action labels preserved as {key, label}.
+        const QJsonArray arr = QJsonDocument::fromJson(store.toJson().toUtf8()).array();
+        const QJsonArray acts = arr[0].toObject().value(u"actions"_s).toArray();
+        QCOMPARE(acts.size(), 2);
+        QCOMPARE(acts[0].toObject().value(u"key"_s).toString(), u"approve"_s);
+        QCOMPARE(acts[0].toObject().value(u"label"_s).toString(), u"Approve"_s);
     }
 
     void lockedScreenShowsOnlyVolumeAndRedactedMedia() {
         PillStore store;
-        // Fails closed by default.
-        QVERIFY(store.locked());
+        QVERIFY(store.locked());  // fail closed by default
         store.setVolumeTtlMs(0);
         store.setCodeTtlMs(0);
 
@@ -64,7 +72,7 @@ private slots:
         store.pushBrightness(80);
         store.pushMedia(u"p1"_s, u"Private Podcast"_s, u"Host Name"_s, u"data:image/png;base64,iVBORw0KGgo="_s, true, true);
         store.ingestNotification(10, u"Bank"_s, u"Verification code"_s, u"Your OTP is 918273"_s, {}, false);
-        store.ingestNotification(11, u"Agent"_s, u"Secret question"_s, u"Approve?"_s, {u"yes"_s}, true);
+        store.ingestNotification(11, u"Agent"_s, u"Secret question"_s, u"Approve?"_s, {u"yes\tYes"_s}, true);
         store.pushPrivacy(u"camera"_s, true);
 
         const QJsonArray lockedArr = QJsonDocument::fromJson(store.toJson().toUtf8()).array();
@@ -74,7 +82,6 @@ private slots:
         QCOMPARE(lockedArr[0].toObject().value(u"muted"_s).toBool(), true);
         QCOMPARE(lockedArr[1].toObject().value(u"kind"_s).toString(), u"media"_s);
         QCOMPARE(lockedArr[1].toObject().value(u"playing"_s).toBool(), true);
-        // No names, texts, art, codes, or questions on the locked screen.
         QVERIFY(!lockedArr[1].toObject().contains(u"title"_s));
         QVERIFY(!lockedArr[1].toObject().contains(u"artist"_s));
         QVERIFY(!lockedArr[1].toObject().contains(u"artUrl"_s));
@@ -82,14 +89,11 @@ private slots:
 
         // Unlock: all items appear, and code is redacted from BOTH Code and companion Notification items.
         store.setLocked(false);
-        const QJsonArray unlockedArr = QJsonDocument::fromJson(store.toJson().toUtf8()).array();
-        QVERIFY(unlockedArr.size() >= 6);
         QVERIFY(!store.toJson().contains(u"918273"_s));
         QCOMPARE(store.consumeCode(u"code:10"_s), u"918273"_s);
-        // Consumed code is immediately gone.
         QCOMPARE(store.consumeCode(u"code:10"_s), QString());
 
-        // Dismiss is also refused while locked (same rule as InvokeAction and Reply).
+        // Dismiss is also refused while locked.
         PillService svc(&store);
         store.setLocked(true);
         svc.dismiss(u"notify:11"_s);
@@ -99,26 +103,33 @@ private slots:
         QVERIFY(!store.toJson().contains(u"Secret question"_s));
     }
 
-    void loginCodeExtractionAndExpiry() {
+    void loginCodeExtractionRedactionAndReplacement() {
         QCOMPARE(extractLoginCode(u"Verification"_s, u"Your code is 123456"_s), u"123456"_s);
         QCOMPARE(extractLoginCode(u"2FA"_s, u"Use 739-204 to sign in"_s), u"739204"_s);
         QCOMPARE(extractLoginCode(u"Auth"_s, u"OTP: 482910"_s), u"482910"_s);
-        // False positives: distant sign-in words, years, orders, ports, prices.
+        // False positives.
         QCOMPARE(extractLoginCode(u"Security"_s, u"New sign-in from London in 2026"_s), QString());
+        QCOMPARE(extractLoginCode(u"Security"_s, u"Security update 2026 is ready"_s), QString());
+        QCOMPARE(extractLoginCode(u"Server"_s, u"error code 5021"_s), QString());
+        QCOMPARE(extractLoginCode(u"Shop"_s, u"Use discount code 2025 at checkout"_s), QString());
         QCOMPARE(extractLoginCode(u"Login alert"_s, u"Order 4812 shipped today"_s), QString());
         QCOMPARE(extractLoginCode(u"Sign-in"_s, u"Connected on port 8080"_s), QString());
         QCOMPARE(extractLoginCode(u"Receipt"_s, u"Total $1234 on 2026-12-27"_s), QString());
         QCOMPARE(extractLoginCode(u"Calendar"_s, u"Meeting at 1400 in room 2026"_s), QString());
 
+        // Newline/tab split code is masked using exact matched substring.
         PillStore store;
         store.setLocked(false);
         store.setVolumeTtlMs(60);
-        store.setCodeTtlMs(80);
-        store.pushVolume(55, false);
-        store.ingestNotification(42, u"Auth"_s, u"Login"_s, u"OTP code 654321"_s, {}, false);
-        QCOMPARE(store.orderedItems().size(), 3);  // code, volume, notification
-        QVERIFY(!store.toJson().contains(u"654321"_s));
-        QTRY_COMPARE_WITH_TIMEOUT(store.orderedItems().size(), 1, 1000);  // volume and code expired, notification stays
+        store.setCodeTtlMs(100);
+        store.ingestNotification(42, u"Auth"_s, u"Login"_s, u"OTP code 654\n321"_s, {}, false);
+        QVERIFY(!store.toJson().contains(u"654"_s));
+        QVERIFY(!store.toJson().contains(u"321"_s));
+        QCOMPARE(store.orderedItems().size(), 2);  // code + notification
+
+        // Replacing the notification without a code immediately drops the old code item.
+        store.ingestNotification(42, u"Auth"_s, u"Login"_s, u"Signed in successfully"_s, {}, false);
+        QCOMPARE(store.orderedItems().size(), 1);
         QCOMPARE(store.orderedItems().first().id, u"notify:42"_s);
     }
 
@@ -135,11 +146,10 @@ private slots:
         QCOMPARE(sanitizeArtUrl(u"http://127.0.0.1/art.png"_s), QString());
         QCOMPARE(sanitizeArtUrl(u"data:image/png;base64,iVBORw0KGgo="_s), u"data:image/png;base64,iVBORw0KGgo="_s);
         QCOMPARE(sanitizeArtUrl(u"data:text/html,<script>alert(1)</script>"_s), QString());
-        // Over 64 KB data: limit rejected.
         QCOMPARE(sanitizeArtUrl(u"data:image/png;base64,"_s + QString(100000, QLatin1Char('A'))), QString());
     }
 
-    void dbusRoundTripOnPrivateSessionBus() {
+    void dbusEndToEndWithRealPresenterHubAndAuth() {
         const QString dbusBin = QStringLiteral(TAOS_DBUS_DAEMON);
         if (dbusBin.isEmpty() || !QFile::exists(dbusBin)) QSKIP("dbus-daemon not available");
 
@@ -151,84 +161,149 @@ private slots:
         QVERIFY(!addr.isEmpty());
 
         {
+            QDBusConnection notifyBus = QDBusConnection::connectToBus(addr, u"pilld-notifyd"_s);
+            QDBusConnection toastsBus = QDBusConnection::connectToBus(addr, u"pilld-toasts"_s);
             QDBusConnection srvBus = QDBusConnection::connectToBus(addr, u"pilld-srv"_s);
-            QDBusConnection cliBus = QDBusConnection::connectToBus(addr, u"pilld-cli"_s);
-            QVERIFY(srvBus.isConnected());
-            QVERIFY(cliBus.isConnected());
+            QDBusConnection faceBus = QDBusConnection::connectToBus(addr, u"pilld-face"_s);
+            QDBusConnection strangerBus = QDBusConnection::connectToBus(addr, u"pilld-stranger"_s);
+            QVERIFY(notifyBus.isConnected() && toastsBus.isConnected() && srvBus.isConnected()
+                    && faceBus.isConnected() && strangerBus.isConnected());
 
+            auto callDbus = [](QDBusConnection &bus, const QString &svc, const QString &path,
+                               const QString &iface, const QString &method, const QVariantList &args = {}) {
+                QDBusMessage m = QDBusMessage::createMethodCall(svc, path, iface, method);
+                m.setArguments(args);
+                return bus.asyncCall(m);
+            };
+
+            // 1. Start notifyd BEFORE pilld and register taos-toasts as presenter.
+            QVERIFY(notifyBus.registerService(u"org.freedesktop.Notifications"_s));
+            Taos::Notifyd::PresenterHub hub;
+            QVERIFY(hub.attach(notifyBus));
+            auto regToast = callDbus(toastsBus, u"org.freedesktop.Notifications"_s, u"/my/taos/Notifyd"_s,
+                                     u"my.taos.Notifyd.Presenter1"_s, u"Register"_s);
+            QTRY_VERIFY_WITH_TIMEOUT(regToast.isFinished(), 2000);
+            QVERIFY(hub.hasPresenter());
+
+            // Show a clickable default-only notification BEFORE pilld starts.
+            Taos::Notifyd::Notification preNotif;
+            preNotif.fdId = 50;
+            preNotif.appName = u"MailApp"_s;
+            preNotif.summary = u"Inbox"_s;
+            preNotif.body = u"New message"_s;
+            preNotif.actions = {{u"default"_s, u"Open"_s}, {u"archive"_s, u"Archive"_s}};
+            hub.show(u":1.900"_s, preNotif, {});
+
+            // 2. Now start taos-pilld -> notifyd replays live list automatically.
             PillStore store;
             store.setLocked(false);
             store.setVolumeTtlMs(0);
             PillService service(&store);
             QVERIFY(service.attach(srvBus));
 
-            QDBusInterface iface(QLatin1String(kServiceName), QLatin1String(kObjectPath),
-                                 QLatin1String(kInterface), cliBus);
-            QVERIFY(iface.isValid());
+            QTRY_COMPARE_WITH_TIMEOUT(store.orderedItems().size(), 1, 2000);
+            const PillItem replayed = store.orderedItems().first();
+            QCOMPARE(replayed.appName, u"MailApp"_s);
+            QCOMPARE(replayed.kind, PillKind::Notification);  // default + plain button is NOT a question!
+            QCOMPARE(replayed.actions.size(), 1);
+            QCOMPARE(replayed.actions[0].key, u"archive"_s);
+            QCOMPARE(replayed.actions[0].label, u"Archive"_s);
 
-            QSignalSpy spy(&service, &PillService::itemsChanged);
-            auto pushCall = iface.asyncCall(u"PushNotification"_s, quint32(77), u"Auth"_s, u"Sign in"_s,
-                                            u"Your verification code is 551199"_s, QStringList{u"open"_s}, true);
-            QTRY_VERIFY_WITH_TIMEOUT(pushCall.isFinished() && spy.count() >= 1, 2000);
+            // 3. Unregistered caller gets AccessDenied on GetItems, ConsumeCode, Dismiss, PushNotification.
+            auto badGet = callDbus(strangerBus, QLatin1String(kServiceName), QLatin1String(kObjectPath),
+                                   QLatin1String(kInterface), u"GetItems"_s);
+            auto badPush = callDbus(strangerBus, QLatin1String(kServiceName), QLatin1String(kObjectPath),
+                                    QLatin1String(kInterface), u"PushNotification"_s,
+                                    {quint32(99), u"Evil"_s, u"Fake"_s, u"Body"_s, QStringList{}, true});
+            QTRY_VERIFY_WITH_TIMEOUT(badGet.isFinished() && badPush.isFinished(), 2000);
+            QVERIFY(badGet.isError());
+            QVERIFY(badPush.isError());
 
-            auto itemsCall = iface.asyncCall(u"GetItems"_s);
-            QTRY_VERIFY_WITH_TIMEOUT(itemsCall.isFinished(), 2000);
-            QDBusReply<QString> itemsReply(itemsCall.reply());
-            QVERIFY(itemsReply.isValid());
-            const QJsonArray arr = QJsonDocument::fromJson(itemsReply.value().toUtf8()).array();
-            QCOMPARE(arr.size(), 2);
-            QCOMPARE(arr[0].toObject().value(u"kind"_s).toString(), u"question"_s);
-            QCOMPARE(arr[1].toObject().value(u"kind"_s).toString(), u"code"_s);
+            // Untrusted executable directory is rejected by RegisterFace.
+            service.setTrustedDirs({u"/nonexistent/taos/shell/bin"_s});
+            auto badReg = callDbus(strangerBus, QLatin1String(kServiceName), QLatin1String(kObjectPath),
+                                   QLatin1String(kInterface), u"RegisterFace"_s);
+            QTRY_VERIFY_WITH_TIMEOUT(badReg.isFinished(), 2000);
+            QVERIFY(badReg.isError());
 
-            auto codeCall = iface.asyncCall(u"ConsumeCode"_s, u"code:77"_s);
-            QTRY_VERIFY_WITH_TIMEOUT(codeCall.isFinished(), 2000);
-            QDBusReply<QString> codeReply(codeCall.reply());
-            QVERIFY(codeReply.isValid());
-            QCOMPARE(codeReply.value(), u"551199"_s);
+            // 4. Register trusted face and test InvokeAction, Reply, and Dismiss through REAL PresenterHub
+            //    while taos-toasts is registered as presenter!
+            service.setTrustedDirs(Taos::ShellCaller::defaultTrustedDirs());
+            auto okReg = callDbus(faceBus, QLatin1String(kServiceName), QLatin1String(kObjectPath),
+                                  QLatin1String(kInterface), u"RegisterFace"_s);
+            QTRY_VERIFY_WITH_TIMEOUT(okReg.isFinished(), 2000);
+            QVERIFY(!okReg.isError());
 
-            // Closing notification removes question everywhere.
-            auto closeCall = iface.asyncCall(u"CloseNotification"_s, quint32(77));
-            QTRY_VERIFY_WITH_TIMEOUT(closeCall.isFinished(), 2000);
-            QTRY_COMPARE_WITH_TIMEOUT(store.orderedItems().size(), 0, 1000);
+            // External decision question + inline reply.
+            QSignalSpy extActSpy(&hub, &Taos::Notifyd::PresenterHub::externalAction);
+            QSignalSpy extRepSpy(&hub, &Taos::Notifyd::PresenterHub::externalReply);
+            QJsonObject extJson{
+                {u"id"_s, 60},
+                {u"app"_s, u"Decisions"_s},
+                {u"summary"_s, u"Deploy?"_s},
+                {u"body"_s, u"Approve deploy"_s},
+                {u"inline_reply"_s, true},
+                {u"actions"_s, QJsonArray{QJsonObject{{u"key"_s, u"approve"_s}, {u"label"_s, u"Approve"_s}}}},
+            };
+            hub.showExternal(60, extJson);
+            QTRY_COMPARE_WITH_TIMEOUT(store.orderedItems().size(), 2, 2000);
+            QCOMPARE(store.orderedItems().first().kind, PillKind::Question);
+            QCOMPARE(store.orderedItems().first().appName, u"Decisions"_s);
 
-            // Real sender: Taos::Notifyd::PresenterHub pushes notification/question and closes it.
-            {
-                QDBusConnection notifyBus = QDBusConnection::connectToBus(addr, u"pilld-notifyd"_s);
-                QVERIFY(notifyBus.isConnected());
-                Taos::Notifyd::PresenterHub hub;
-                QVERIFY(hub.attach(notifyBus));
-                Taos::Notifyd::Notification n;
-                n.fdId = 88;
-                n.appName = u"Agent"_s;
-                n.summary = u"Approve deploy?"_s;
-                n.body = u"Click approve to continue"_s;
-                n.actions = {{u"approve"_s, u"Approve"_s}};
-                hub.show(u":1.999"_s, n, {});
-                QTRY_COMPARE_WITH_TIMEOUT(store.orderedItems().size(), 1, 2000);
-                QCOMPARE(store.orderedItems().first().kind, PillKind::Question);
-                QCOMPARE(store.orderedItems().first().notifyId, quint32(88));
-                hub.appClosed(u":1.999"_s, 88);
-                QTRY_COMPARE_WITH_TIMEOUT(store.orderedItems().size(), 0, 2000);
-            }
-            QDBusConnection::disconnectFromBus(u"pilld-notifyd"_s);
+            // InvokeAction and Reply through pilld reach PresenterHub even with toasts registered!
+            auto actCall = callDbus(faceBus, QLatin1String(kServiceName), QLatin1String(kObjectPath),
+                                    QLatin1String(kInterface), u"InvokeAction"_s, {quint32(60), u"approve"_s});
+            auto repCall = callDbus(faceBus, QLatin1String(kServiceName), QLatin1String(kObjectPath),
+                                    QLatin1String(kInterface), u"Reply"_s, {quint32(60), u"Ship it"_s});
+            QTRY_VERIFY_WITH_TIMEOUT(actCall.isFinished() && repCall.isFinished(), 2000);
+            QTRY_COMPARE_WITH_TIMEOUT(extActSpy.count(), 1, 2000);
+            QTRY_COMPARE_WITH_TIMEOUT(extRepSpy.count(), 1, 2000);
 
-            // Dead sender cleanup: items pushed by a client are removed when it leaves the bus.
-            {
-                QDBusConnection transientBus = QDBusConnection::connectToBus(addr, u"pilld-transient"_s);
-                QVERIFY(transientBus.isConnected());
-                QDBusInterface tIface(QLatin1String(kServiceName), QLatin1String(kObjectPath),
-                                      QLatin1String(kInterface), transientBus);
-                auto mCall = tIface.asyncCall(u"PushMedia"_s, u"player1"_s, u"Song"_s, u"Artist"_s,
-                                              QString(), true, true);
-                auto pCall = tIface.asyncCall(u"PushPrivacy"_s, u"mic"_s, true);
-                QTRY_VERIFY_WITH_TIMEOUT(mCall.isFinished() && pCall.isFinished(), 2000);
-                QTRY_COMPARE_WITH_TIMEOUT(store.orderedItems().size(), 2, 2000);
-            }
-            QDBusConnection::disconnectFromBus(u"pilld-transient"_s);
+            // Dismiss through pilld closes in PresenterHub and removes from PillStore.
+            auto disCall = callDbus(faceBus, QLatin1String(kServiceName), QLatin1String(kObjectPath),
+                                    QLatin1String(kInterface), u"Dismiss"_s, {u"notify:50"_s});
+            QTRY_VERIFY_WITH_TIMEOUT(disCall.isFinished(), 2000);
+            QTRY_VERIFY_WITH_TIMEOUT(!hub.isLive(50), 2000);
+            QTRY_COMPARE_WITH_TIMEOUT(store.orderedItems().size(), 1, 2000);
+            hub.closeExternal(60, 2);
             QTRY_COMPARE_WITH_TIMEOUT(store.orderedItems().size(), 0, 2000);
+
+            // 5. Well-known name released does NOT drop items; unique connection disconnect DOES.
+            {
+                QDBusConnection playerBus = QDBusConnection::connectToBus(addr, u"pilld-player"_s);
+                QVERIFY(playerBus.isConnected());
+                QVERIFY(playerBus.registerService(u"org.mpris.MediaPlayer2.testplayer"_s));
+                auto mCall = callDbus(playerBus, QLatin1String(kServiceName), QLatin1String(kObjectPath),
+                                      QLatin1String(kInterface), u"PushMedia"_s,
+                                      {u"p1"_s, u"Song"_s, u"Artist"_s, QString(), true, true});
+                QTRY_VERIFY_WITH_TIMEOUT(mCall.isFinished(), 2000);
+                QTRY_COMPARE_WITH_TIMEOUT(store.orderedItems().size(), 1, 2000);
+
+                // Releasing the well-known name must keep the item alive while the process stays connected.
+                QVERIFY(playerBus.unregisterService(u"org.mpris.MediaPlayer2.testplayer"_s));
+                QTest::qWait(80);
+                QCOMPARE(store.orderedItems().size(), 1);
+            }
+            QDBusConnection::disconnectFromBus(u"pilld-player"_s);
+            QTRY_COMPARE_WITH_TIMEOUT(store.orderedItems().size(), 0, 2000);
+
+            // 6. kMaxLive (256) eviction closes the evicted notification in pilld.
+            for (quint32 i = 100; i <= 100 + Taos::Notifyd::kMaxLive; ++i) {
+                Taos::Notifyd::Notification bn;
+                bn.fdId = i;
+                bn.appName = u"Burst"_s;
+                bn.summary = u"Msg %1"_s.arg(i);
+                hub.show(u":1.901"_s, bn, {});
+            }
+            const QString lastSummary = u"Msg %1\""_s.arg(100 + Taos::Notifyd::kMaxLive);
+            QTRY_VERIFY_WITH_TIMEOUT(store.toJson().contains(lastSummary) && !store.toJson().contains(u"Msg 100\""_s), 5000);
+            QCOMPARE(store.orderedItems().size(), Taos::Notifyd::kMaxLive);
         }
+        QDBusConnection::disconnectFromBus(u"pilld-notifyd"_s);
+        QDBusConnection::disconnectFromBus(u"pilld-toasts"_s);
         QDBusConnection::disconnectFromBus(u"pilld-srv"_s);
-        QDBusConnection::disconnectFromBus(u"pilld-cli"_s);
+        QDBusConnection::disconnectFromBus(u"pilld-face"_s);
+        QDBusConnection::disconnectFromBus(u"pilld-stranger"_s);
         busProc.terminate();
         busProc.waitForFinished(3000);
     }

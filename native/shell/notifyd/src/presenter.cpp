@@ -7,6 +7,8 @@
 #include <QJsonArray>
 #include <QJsonDocument>
 
+#include "shellcaller.h"
+
 using namespace Qt::StringLiterals;
 
 namespace Taos::Notifyd {
@@ -48,7 +50,8 @@ QJsonObject presenterJson(const Notification &n, const QVariantMap &hints)
     };
 }
 
-PresenterHub::PresenterHub(QObject *parent) : QObject(parent)
+PresenterHub::PresenterHub(QObject *parent)
+    : QObject(parent), m_trustedDirs(Taos::ShellCaller::defaultTrustedDirs())
 {
     new PresenterAdaptor(this);
     m_watch.setWatchMode(QDBusServiceWatcher::WatchForUnregistration);
@@ -59,12 +62,23 @@ PresenterHub::PresenterHub(QObject *parent) : QObject(parent)
         m_watch.setWatchedServices({});
         Q_EMIT presenterChanged();
     });
+    m_pilldWatch.setWatchMode(QDBusServiceWatcher::WatchForRegistration);
+    m_pilldWatch.setWatchedServices({u"my.taos.Pilld"_s});
+    connect(&m_pilldWatch, &QDBusServiceWatcher::serviceRegistered, this, [this](const QString &) {
+        // Replay every live notification when taos-pilld starts or restarts.
+        for (quint32 id : std::as_const(m_order)) {
+            if (m_live.contains(id)) pushToPilld(id, m_live.value(id));
+        }
+    });
+    // Single place for all four ways a notification ends (kMaxLive eviction, appClosed, close, closeExternal).
+    connect(this, &PresenterHub::hidden, this, [this](quint32 id, quint32) { closeInPilld(id); });
 }
 
 bool PresenterHub::attach(const QDBusConnection &bus)
 {
     m_bus = bus;
     m_watch.setConnection(bus);
+    m_pilldWatch.setConnection(bus);
     return m_bus.registerObject(kPath, this, QDBusConnection::ExportAdaptors);
 }
 
@@ -72,9 +86,14 @@ bool PresenterHub::callerIsPresenter()
 {
     if (!calledFromDBus())
         return true; // an in-process call (tests, the daemon itself)
-    if (!m_presenter.isEmpty() && message().service() == m_presenter)
+    const QString who = message().service();
+    if (!m_presenter.isEmpty() && who == m_presenter)
         return true;
-    sendErrorReply(QDBusError::AccessDenied, u"only the registered presenter may answer a notification"_s);
+    // Allow taos-pilld as a second, verified caller alongside the registered presenter (taos-toasts).
+    const QString pilldOwner = m_bus.interface() ? m_bus.interface()->serviceOwner(u"my.taos.Pilld"_s).value() : QString();
+    if (!pilldOwner.isEmpty() && who == pilldOwner && Taos::ShellCaller::isTrustedCaller(m_bus, who, m_trustedDirs))
+        return true;
+    sendErrorReply(QDBusError::AccessDenied, u"only the registered presenter or taos-pilld may answer a notification"_s);
     return false;
 }
 
@@ -131,6 +150,34 @@ void PresenterHub::closeExternal(quint32 id, quint32 reason)
         close(id, reason);
 }
 
+void PresenterHub::pushToPilld(quint32 id, const Live &l)
+{
+    if (!m_bus.isConnected()) return;
+    QStringList encodedActions;
+    const QJsonArray arr = l.json[u"actions"_s].toArray();
+    for (const QJsonValue &av : arr) {
+        const QJsonObject ao = av.toObject();
+        const QString key = ao[u"key"_s].toString();
+        const QString label = ao[u"label"_s].toString();
+        if (!key.isEmpty() && key != kDefault && key != kReply) {
+            encodedActions << (key + QLatin1Char('\t') + (label.isEmpty() ? key : label));
+        }
+    }
+    const bool isQuestion = (l.external && (!encodedActions.isEmpty() || l.inlineReply)) || l.inlineReply;
+    QDBusMessage pm = QDBusMessage::createMethodCall(u"my.taos.Pilld"_s, u"/my/taos/Pilld"_s, u"my.taos.Pilld1"_s, u"PushNotification"_s);
+    pm.setArguments({id, l.json[u"app"_s].toString(), l.json[u"summary"_s].toString(),
+                     l.json[u"body"_s].toString(), encodedActions, isQuestion});
+    m_bus.asyncCall(pm);
+}
+
+void PresenterHub::closeInPilld(quint32 id)
+{
+    if (!m_bus.isConnected()) return;
+    QDBusMessage pm = QDBusMessage::createMethodCall(u"my.taos.Pilld"_s, u"/my/taos/Pilld"_s, u"my.taos.Pilld1"_s, u"CloseNotification"_s);
+    pm.setArguments({id});
+    m_bus.asyncCall(pm);
+}
+
 void PresenterHub::insert(quint32 id, const Live &l)
 {
     if (!m_live.contains(id))
@@ -149,13 +196,7 @@ void PresenterHub::insert(quint32 id, const Live &l)
         Q_EMIT hidden(gone, 2u);
     }
     toPresenter(u"Show"_s, {QString::fromUtf8(QJsonDocument(l.json).toJson(QJsonDocument::Compact))});
-    if (m_bus.isConnected()) {
-        QDBusMessage pm = QDBusMessage::createMethodCall(u"my.taos.Pilld"_s, u"/my/taos/Pilld"_s, u"my.taos.Pilld1"_s, u"PushNotification"_s);
-        const bool isQuestion = l.external || l.inlineReply || !l.actionKeys.isEmpty();
-        pm.setArguments({id, l.json[u"app_name"_s].toString(), l.json[u"summary"_s].toString(),
-                         l.json[u"body"_s].toString(), l.actionKeys, isQuestion});
-        m_bus.asyncCall(pm);
-    }
+    pushToPilld(id, l);
     Q_EMIT shown(l.json);
 }
 
@@ -169,11 +210,6 @@ bool PresenterHub::appClosed(const QString &sender, quint32 id)
     m_live.erase(it);
     m_order.removeAll(id);
     toPresenter(u"Hide"_s, {id, 3u});
-    if (m_bus.isConnected()) {
-        QDBusMessage pm = QDBusMessage::createMethodCall(u"my.taos.Pilld"_s, u"/my/taos/Pilld"_s, u"my.taos.Pilld1"_s, u"CloseNotification"_s);
-        pm.setArguments({id});
-        m_bus.asyncCall(pm);
-    }
     Q_EMIT hidden(id, 3u);
     return true;
 }
@@ -184,11 +220,6 @@ void PresenterHub::close(quint32 id, quint32 reason)
     m_order.removeAll(id);
     toApp(l.sender, u"NotificationClosed"_s, {id, reason});
     toPresenter(u"Hide"_s, {id, reason});
-    if (m_bus.isConnected()) {
-        QDBusMessage pm = QDBusMessage::createMethodCall(u"my.taos.Pilld"_s, u"/my/taos/Pilld"_s, u"my.taos.Pilld1"_s, u"CloseNotification"_s);
-        pm.setArguments({id});
-        m_bus.asyncCall(pm);
-    }
     Q_EMIT hidden(id, reason);
 }
 

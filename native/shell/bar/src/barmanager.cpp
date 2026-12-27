@@ -144,7 +144,9 @@ void BarManager::openMenu(const QString &kind, const QString &output, qreal anch
 
 void BarManager::showOsd(const QString &kind, int percent, bool muted) {
     // Feed taos-pilld on the session bus (harmless no-op if taos-pilld is not running).
-    if (QDBusConnection bus = QDBusConnection::sessionBus(); bus.isConnected()) {
+    QDBusConnection bus = m_o.pilldBusName.isEmpty() ? QDBusConnection::sessionBus()
+                                                     : QDBusConnection(m_o.pilldBusName);
+    if (bus.isConnected()) {
         if (kind == QLatin1String("volume")) {
             QDBusMessage pm = QDBusMessage::createMethodCall(QStringLiteral("my.taos.Pilld"), QStringLiteral("/my/taos/Pilld"),
                                                              QStringLiteral("my.taos.Pilld1"), QStringLiteral("PushVolume"));

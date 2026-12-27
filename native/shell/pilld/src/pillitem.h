@@ -23,6 +23,11 @@ enum class PillKind {
     Timer,
 };
 
+struct PillAction {
+    QString key;
+    QString label;
+};
+
 struct PillItem {
     QString id;
     QString sender;  // D-Bus unique name of the sender (items are removed when sender disconnects)
@@ -37,7 +42,7 @@ struct PillItem {
 
     // Notification / question fields (routed through notifyd's single id/answer path)
     quint32 notifyId = 0;
-    QStringList actions;
+    QVector<PillAction> actions;
 
     // Login code (never logged, never written to clipboard, expires after 2 min or on use)
     QString code;
@@ -48,7 +53,7 @@ struct PillItem {
 
     // Media (MPRIS)
     QString artist;
-    QString artUrl;  // sanitized: only file: or data: (<= 4 MB), never http(s)
+    QString artUrl;  // sanitized: only file: (<= 4 MB) or data:image/... (<= 64 KB), never http(s)
     bool playing = false;
     bool canControl = false;
 
@@ -63,13 +68,14 @@ struct PillItem {
 int priorityFor(PillKind kind);
 QString kindName(PillKind kind);
 
-// Extracts a 4-8 digit login/verification code from a notification when an OTP context word
-// appears within a few words of the number. Never logs the code.
-QString extractLoginCode(const QString &title, const QString &body);
+// Extracts a 4-8 digit login/verification code from a notification when an OTP context phrase
+// appears within a few words of the number. If matchedRaw is non-null, stores the exact matched
+// substring (including whitespace/hyphen separators) for redaction. Never logs the code.
+QString extractLoginCode(const QString &title, const QString &body, QString *matchedRaw = nullptr);
 
-// Replaces the extracted login code (including hyphen/space-split form) in text so the companion
+// Replaces the extracted login code (and exact matchedRaw substring) in text so the companion
 // notification item never broadcasts the secret in ItemsChanged / GetItems.
-QString redactLoginCode(const QString &text, const QString &code);
+QString redactLoginCode(const QString &text, const QString &code, const QString &matchedRaw = QString());
 
 // Allows only file: (local file <= maxFileBytes) or data:image/... (<= maxDataBytes). Rejects http(s) and other schemes.
 QString sanitizeArtUrl(const QString &raw, qint64 maxFileBytes = kMaxArtBytes, qint64 maxDataBytes = kMaxDataArtBytes);

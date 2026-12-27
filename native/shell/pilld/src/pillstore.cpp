@@ -91,9 +91,15 @@ void PillStore::pushBrightness(int percent, const QString &sender) {
 void PillStore::ingestNotification(quint32 notifyId, const QString &appName, const QString &title,
                                    const QString &body, const QStringList &actions, bool isQuestion,
                                    const QString &sender) {
+    // Always drop any stale code item when a notification is replaced.
+    const QString cid = u"code:%1"_s.arg(notifyId);
+    cancelTimer(cid);
+    m_items.remove(cid);
+
     // Login codes: extracted locally from notifications only, never logged, expire in 2 minutes or on use.
-    // When a code is found, redact it from the companion notification item so it is never broadcast in ItemsChanged.
-    const QString code = extractLoginCode(title, body);
+    // When a code is found, redact the exact matched text from the companion notification item.
+    QString matchedRaw;
+    const QString code = extractLoginCode(title, body, &matchedRaw);
 
     PillItem it;
     it.id = u"notify:%1"_s.arg(notifyId);
@@ -101,14 +107,20 @@ void PillStore::ingestNotification(quint32 notifyId, const QString &appName, con
     it.kind = isQuestion ? PillKind::Question : PillKind::Notification;
     it.notifyId = notifyId;
     it.appName = appName;
-    it.title = code.isEmpty() ? title : redactLoginCode(title, code);
-    it.body = code.isEmpty() ? body : redactLoginCode(body, code);
-    it.actions = actions;
+    it.title = code.isEmpty() ? title : redactLoginCode(title, code, matchedRaw);
+    it.body = code.isEmpty() ? body : redactLoginCode(body, code, matchedRaw);
+    for (const QString &entry : actions) {
+        const int tab = entry.indexOf(QLatin1Char('\t'));
+        const QString key = tab >= 0 ? entry.left(tab) : entry;
+        const QString label = tab >= 0 ? entry.mid(tab + 1) : entry;
+        if (key.isEmpty() || key == u"default"_s || key == u"inline-reply"_s) continue;
+        it.actions.append(PillAction{key, label});
+    }
     upsert(std::move(it));
 
     if (!code.isEmpty()) {
         PillItem ci;
-        ci.id = u"code:%1"_s.arg(notifyId);
+        ci.id = cid;
         ci.sender = sender;
         ci.kind = PillKind::Code;
         ci.notifyId = notifyId;

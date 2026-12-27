@@ -4,6 +4,8 @@
 #include <QDBusConnection>
 #include <QDBusContext>
 #include <QObject>
+#include <QSet>
+#include <QStringList>
 
 #include "pillstore.h"
 
@@ -19,10 +21,15 @@ public:
     explicit PillService(PillStore *store, QObject *parent = nullptr);
     bool attach(const QDBusConnection &bus);
 
+    // Override trusted executable directories (tests). Default: /opt/taos/shell/bin + self dir.
+    void setTrustedDirs(const QStringList &dirs) { m_trustedDirs = dirs; }
+
     PillStore *store() const { return m_store; }
     QString itemsJson() const { return m_store->toJson(); }
     bool locked() const { return m_store->locked(); }
 
+    QString registerFace();
+    QString getItems();
     void pushVolume(int percent, bool muted);
     void pushBrightness(int percent);
     void pushNotification(quint32 notifyId, const QString &appName, const QString &title,
@@ -40,6 +47,7 @@ public:
     void reply(quint32 notifyId, const QString &text);
 
 Q_SIGNALS:
+    // In-process observation signals (tests); on D-Bus, signals are sent ONLY as targeted signals to registered faces.
     void itemsChanged(const QString &json);
     void lockedChanged(bool locked);
 
@@ -48,25 +56,27 @@ private Q_SLOTS:
 
 private:
     QString currentSender() const;
-    void callNotifyd(const QString &method, const QVariantList &args);
+    bool requireFace();
+    bool requireNotifyd();
+    void toFaces(const QString &signal, const QVariantList &args);
+    void callNotifyd(const QString &method, const QVariantList &args,
+                     std::function<void(bool ok)> onDone = {});
 
     PillStore *m_store;
     QDBusConnection m_bus{QString()};
+    QSet<QString> m_faces;
+    QStringList m_trustedDirs;
 };
 
 class PillAdaptor : public QDBusAbstractAdaptor {
     Q_OBJECT
     Q_CLASSINFO("D-Bus Interface", "my.taos.Pilld1")
-    Q_PROPERTY(QString ItemsJson READ itemsJson)
-    Q_PROPERTY(bool Locked READ locked)
 public:
     explicit PillAdaptor(PillService *svc);
 
-    QString itemsJson() const { return m_svc->itemsJson(); }
-    bool locked() const { return m_svc->locked(); }
-
 public Q_SLOTS:
-    QString GetItems() const { return m_svc->itemsJson(); }
+    QString RegisterFace() { return m_svc->registerFace(); }
+    QString GetItems() { return m_svc->getItems(); }
     void PushVolume(int percent, bool muted) { m_svc->pushVolume(percent, muted); }
     void PushBrightness(int percent) { m_svc->pushBrightness(percent); }
     void PushNotification(quint32 notifyId, const QString &appName, const QString &title,
@@ -88,10 +98,6 @@ public Q_SLOTS:
     void Dismiss(const QString &id) { m_svc->dismiss(id); }
     void InvokeAction(quint32 notifyId, const QString &key) { m_svc->invokeAction(notifyId, key); }
     void Reply(quint32 notifyId, const QString &text) { m_svc->reply(notifyId, text); }
-
-Q_SIGNALS:
-    void ItemsChanged(const QString &json);
-    void LockedChanged(bool locked);
 
 private:
     PillService *m_svc;
