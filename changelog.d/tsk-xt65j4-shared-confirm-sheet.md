@@ -1,3 +1,6 @@
 ### Added
 
-- Added shared ConfirmSheet component (`ConfirmSheet.qml`) with title, detail, confirmText, destructive, busy and errorText properties, and accepted/rejected signals. Regular and wider: centred dialog up to 420 px. Compact: sheet from bottom, full width. Focus starts on Cancel when destructive. Tab navigation stays inside, Escape and press outside reject, focus returns to the control that opened it. Busy disables both buttons and keeps the sheet open; errorText is shown inside and announced.
+- One shared "are you sure?" window for the native apps (`ConfirmSheet`). On a wide window it stands in the middle, on a narrow one it comes from the bottom edge over the full width.
+  - For something that cannot be undone the keyboard starts on Cancel. Tab stays inside, Escape, Cancel and a press outside say no, and the keyboard goes back to the button that opened it. A held Enter never answers.
+  - It stays open after a yes until the app is done: meanwhile it says "Working..." and nothing can be pressed. When it failed, the reason stands in the window, is read out by a screen reader, and you can try again.
+  - A long text scrolls and the buttons stay in view.

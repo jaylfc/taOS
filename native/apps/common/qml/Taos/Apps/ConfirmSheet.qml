@@ -31,7 +31,11 @@ C.Popup {
         rejected()
     }
     function focusStart() {
-        (destructive ? cancel : confirm).forceActiveFocus(Qt.TabFocusReason)
+        if (!opened || busy)
+            return
+        const button = destructive ? cancel : confirm
+        button.forceActiveFocus(Qt.TabFocusReason)
+        button.focusReason = Qt.TabFocusReason // it may have had the focus back already, and then without its ring
     }
 
     parent: C.Overlay.overlay
@@ -41,22 +45,12 @@ C.Popup {
     padding: 0
     // Escape and a press outside are answered below: left to the popup they would close it without a word to the owner
     closePolicy: C.Popup.NoAutoClose
-    width: !parent ? 420 : compactLayout ? parent.width : Math.min(420, parent.width - 2 * Look.space5)
-    height: Math.min(implicitHeight, parent ? parent.height - 2 * Look.space5 : implicitHeight)
-    x: parent ? Math.round((parent.width - width) / 2) : 0
-    y: !parent ? 0 : compactLayout ? parent.height - height : Math.round((parent.height - height) / 2)
+    // The popup covers the window and the box stands in it: Overlay's own `pressed` does not say where the press was
+    width: parent ? parent.width : 0
+    height: parent ? parent.height : 0
 
     C.Overlay.modal: Rectangle { color: Look.scrim }
-    C.Overlay.onPressed: root.reject()
-    background: Rectangle {
-        topLeftRadius: Look.radiusCard
-        topRightRadius: Look.radiusCard
-        bottomLeftRadius: root.compactLayout ? 0 : Look.radiusCard
-        bottomRightRadius: bottomLeftRadius
-        color: Look.ground
-        border.width: 1
-        border.color: Look.hairline
-    }
+    background: null
     enter: Transition { NumberAnimation { property: "opacity"; from: 0; to: 1; duration: Look.base; easing.type: Look.ease } }
 
     onAboutToShow: {
@@ -75,114 +69,130 @@ C.Popup {
         if (busy)
             contentItem.Accessible.announce(working.text)
         else
-            focusStart() // the buttons lost the focus while they were off
+            Qt.callLater(focusStart) // the buttons lost the focus while they were off, and are on again only after this
     }
     onErrorTextChanged: if (visible && errorText !== "") contentItem.Accessible.announce(errorText, Accessible.Assertive)
 
     contentItem: FocusScope {
-        implicitHeight: column.implicitHeight + 2 * Look.space5
         Accessible.role: Accessible.Dialog
         Accessible.name: root.title
         Accessible.description: root.detail
         Keys.onEscapePressed: root.reject()
 
-        ColumnLayout {
-            id: column
-            anchors.fill: parent
-            anchors.margins: Look.space5
-            spacing: Look.space4
+        MouseArea { anchors.fill: parent; onClicked: root.reject() }
+        Rectangle {
+            objectName: "confirmBox"
+            width: root.compactLayout ? parent.width : Math.min(420, parent.width - 2 * Look.space5)
+            height: Math.min(column.implicitHeight + 2 * Look.space5, parent.height - 2 * Look.space5)
+            x: Math.round((parent.width - width) / 2)
+            y: root.compactLayout ? parent.height - height : Math.round((parent.height - height) / 2)
+            topLeftRadius: Look.radiusCard
+            topRightRadius: Look.radiusCard
+            bottomLeftRadius: root.compactLayout ? 0 : Look.radiusCard
+            bottomRightRadius: bottomLeftRadius
+            color: Look.surface
+            border.width: 1
+            border.color: Look.hairline
 
-            Flickable { // a long text scrolls, and the buttons stay
-                Layout.fillWidth: true
-                Layout.fillHeight: true
-                implicitHeight: words.implicitHeight
-                contentHeight: words.implicitHeight
-                boundsBehavior: Flickable.StopAtBounds
-                clip: true
-                C.ScrollBar.vertical: TaosScrollBar {}
-                ColumnLayout {
-                    id: words
-                    width: parent.width
-                    spacing: Look.space2
-                    TaosText {
-                        objectName: "confirmTitle"
-                        Layout.fillWidth: true
-                        text: root.title
-                        textFormat: Text.PlainText
-                        wrapMode: Text.Wrap
-                        font.pixelSize: Look.heading
-                        font.weight: Font.DemiBold
-                        Accessible.ignored: false
-                        Accessible.role: Accessible.Heading
-                        Accessible.name: text
-                    }
-                    TaosText {
-                        objectName: "confirmDetail"
-                        Layout.fillWidth: true
-                        visible: text !== ""
-                        text: root.detail
-                        textFormat: Text.PlainText
-                        wrapMode: Text.Wrap
-                        color: Look.textSecondary
-                        Accessible.ignored: false
-                        Accessible.role: Accessible.StaticText
-                        Accessible.name: text
-                    }
-                }
-            }
-            TaosText {
-                id: working
-                objectName: "confirmWorking"
-                Layout.fillWidth: true
-                visible: root.busy
-                text: qsTr("Working...")
-                color: Look.textSecondary
-            }
-            RowLayout {
-                Layout.fillWidth: true
-                visible: root.errorText !== "" && !root.busy
-                spacing: Look.space2
-                Glyph { name: "alert"; size: 16; color: Look.danger; Layout.alignment: Qt.AlignTop }
-                TaosText {
-                    objectName: "confirmError"
+            MouseArea { anchors.fill: parent } // a press on the box, beside the buttons, is no answer
+            ColumnLayout {
+                id: column
+                anchors.fill: parent
+                anchors.margins: Look.space5
+                spacing: Look.space4
+
+                Flickable { // a long text scrolls, and the buttons stay
                     Layout.fillWidth: true
-                    text: root.errorText
-                    textFormat: Text.PlainText
-                    wrapMode: Text.Wrap
-                    color: Look.danger
-                    Accessible.ignored: false
-                    Accessible.role: Accessible.AlertMessage
-                    Accessible.name: text
+                    Layout.fillHeight: true
+                    implicitHeight: words.implicitHeight
+                    contentHeight: words.implicitHeight
+                    boundsBehavior: Flickable.StopAtBounds
+                    clip: true
+                    C.ScrollBar.vertical: TaosScrollBar {}
+                    ColumnLayout {
+                        id: words
+                        width: parent.width
+                        spacing: Look.space2
+                        TaosText {
+                            objectName: "confirmTitle"
+                            Layout.fillWidth: true
+                            text: root.title
+                            textFormat: Text.PlainText
+                            wrapMode: Text.Wrap
+                            font.pixelSize: Look.heading
+                            font.weight: Font.DemiBold
+                            Accessible.ignored: false
+                            Accessible.role: Accessible.Heading
+                            Accessible.name: text
+                        }
+                        TaosText {
+                            objectName: "confirmDetail"
+                            Layout.fillWidth: true
+                            visible: text !== ""
+                            text: root.detail
+                            textFormat: Text.PlainText
+                            wrapMode: Text.Wrap
+                            color: Look.textSecondary
+                            Accessible.ignored: false
+                            Accessible.role: Accessible.StaticText
+                            Accessible.name: text
+                        }
+                    }
                 }
-            }
-            RowLayout {
-                Layout.fillWidth: true
-                spacing: Look.space2
-                Item { Layout.fillWidth: true; visible: !root.compactLayout }
-                TaosButton {
-                    id: cancel
-                    objectName: "confirmCancel"
-                    Layout.fillWidth: root.compactLayout
-                    Layout.preferredWidth: root.compactLayout ? 1 : implicitWidth // two equal halves on a sheet
-                    Layout.preferredHeight: root.compactLayout ? 48 : implicitHeight
-                    enabled: !root.busy
-                    text: qsTr("Cancel")
-                    onClicked: root.reject()
-                    Keys.onReturnPressed: (event) => { if (!event.isAutoRepeat) clicked() }
-                    Keys.onEnterPressed: (event) => { if (!event.isAutoRepeat) clicked() }
+                TaosText {
+                    id: working
+                    objectName: "confirmWorking"
+                    Layout.fillWidth: true
+                    visible: root.busy
+                    text: qsTr("Working...")
+                    color: Look.textSecondary
                 }
-                TaosButton {
-                    id: confirm
-                    objectName: "confirmAccept"
-                    Layout.fillWidth: root.compactLayout
-                    Layout.preferredWidth: root.compactLayout ? 1 : implicitWidth
-                    Layout.preferredHeight: root.compactLayout ? 48 : implicitHeight
-                    enabled: !root.busy
-                    variant: root.destructive ? "danger" : "primary"
-                    text: root.confirmText
-                    onClicked: root.accepted()
-                    Keys.onReturnPressed: (event) => { if (!event.isAutoRepeat) clicked() }
-                    Keys.onEnterPressed: (event) => { if (!event.isAutoRepeat) clicked() }
+                RowLayout {
+                    Layout.fillWidth: true
+                    visible: root.errorText !== "" && !root.busy
+                    spacing: Look.space2
+                    Glyph { name: "alert"; size: 16; color: Look.danger; Layout.alignment: Qt.AlignTop }
+                    TaosText {
+                        objectName: "confirmError"
+                        Layout.fillWidth: true
+                        text: root.errorText
+                        textFormat: Text.PlainText
+                        wrapMode: Text.Wrap
+                        color: Look.danger
+                        Accessible.ignored: false
+                        Accessible.role: Accessible.AlertMessage
+                        Accessible.name: text
+                    }
+                }
+                RowLayout {
+                    Layout.fillWidth: true
+                    spacing: Look.space2
+                    Item { Layout.fillWidth: true; visible: !root.compactLayout }
+                    TaosButton {
+                        id: cancel
+                        objectName: "confirmCancel"
+                        Layout.fillWidth: root.compactLayout
+                        Layout.preferredWidth: root.compactLayout ? 1 : implicitWidth // two equal halves on a sheet
+                        Layout.preferredHeight: root.compactLayout ? 48 : implicitHeight
+                        enabled: !root.busy
+                        text: qsTr("Cancel")
+                        onClicked: root.reject()
+                        Keys.onReturnPressed: (event) => { if (!event.isAutoRepeat) clicked() }
+                        Keys.onEnterPressed: (event) => { if (!event.isAutoRepeat) clicked() }
+                    }
+                    TaosButton {
+                        id: confirm
+                        objectName: "confirmAccept"
+                        Layout.fillWidth: root.compactLayout
+                        Layout.preferredWidth: root.compactLayout ? 1 : implicitWidth
+                        Layout.preferredHeight: root.compactLayout ? 48 : implicitHeight
+                        enabled: !root.busy
+                        variant: root.destructive ? "danger" : "primary"
+                        text: root.confirmText
+                        onClicked: root.accepted()
+                        Keys.onReturnPressed: (event) => { if (!event.isAutoRepeat) clicked() }
+                        Keys.onEnterPressed: (event) => { if (!event.isAutoRepeat) clicked() }
+                    }
                 }
             }
         }
