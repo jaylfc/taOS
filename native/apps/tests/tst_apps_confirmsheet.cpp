@@ -1,294 +1,200 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-#include <QCoreApplication>
-#include <QColor>
+// ConfirmSheet in a real window: where it stands, where the focus starts, stays and returns, and what closes it.
 #include <QDir>
-#include <QPointer>
-#include <QQmlEngine>
-#include <QQuickItem>
 #include <QSignalSpy>
 #include <QtTest>
 
 #include "kitprobe.h"
 
-// Stub style for look tokens, defined similarly to tst_apps_listdetail
-class StubStyle : public QObject
-{
-    Q_OBJECT
-public:
-    explicit StubStyle(QObject *parent = nullptr) : QObject(parent) {}
-};
-
-// Grab window screenshot for documentation
-void saveShots(QQuickWindow *win, StubStyle *style, const QString &baseName)
-{
-    Q_UNUSED(win);
-    Q_UNUSED(style);
-    Q_UNUSED(baseName);
-    // Screenshot capturing is handled by the test infrastructure;
-    // this stub prevents linker errors when TAOS_LISTDETAIL_SHOTS is not set.
-}
-
 using namespace Qt::StringLiterals;
-
-namespace {
-
-QQuickItem *findItem(QQuickItem *root, const std::function<bool(QQuickItem *)> &pred)
-{
-    if (!root)
-        return nullptr;
-    if (pred(root))
-        return root;
-    const auto kids = root->childItems();
-    for (QQuickItem *c : kids)
-        if (QQuickItem *hit = findItem(c, pred))
-            return hit;
-    return nullptr;
-}
-
-QQuickItem *itemNamed(QQuickWindow *w, const QString &name)
-{
-    return findItem(w->contentItem(), [&](QQuickItem *i) { return i->objectName() == name; });
-}
-
-QList<QQuickItem *> visibleItems(QQuickItem *root)
-{
-    QList<QQuickItem *> out;
-    if (!root)
-        return out;
-    const auto kids = root->childItems();
-    for (QQuickItem *c : kids) {
-        if (c->isVisible() && c->width() > 0 && c->height() > 0)
-            out << c;
-        out << visibleItems(c);
-    }
-    return out;
-}
-
-bool rightEdgesInside(QQuickWindow *w)
-{
-    const qreal winW = w->width();
-    const auto all = visibleItems(w->contentItem());
-    for (QQuickItem *it : all) {
-        const QPointF topLeft = it->mapToScene(QPointF(0, 0));
-        const qreal right = topLeft.x() + it->width();
-        if (right > winW + 1.0)
-            return false;
-    }
-    return true;
-}
-
-} // namespace
 
 class TstAppsConfirmSheet : public QObject
 {
     Q_OBJECT
 
-public Q_SLOTS:
-    void init()
+    std::unique_ptr<KitProbe> k;
+    std::unique_ptr<QQuickWindow> win;
+    QObject *sheet = nullptr;
+
+    /// A page with one button that opens the sheet, as an app has it. The sheet is declared deep in the page on purpose.
+    bool open(int w, int h, const QString &extra = {})
     {
-        // stub style for look tokens
+        win.reset();
+        k = std::make_unique<KitProbe>();
+        win = k->window(w, h, QStringLiteral(
+            "property alias sheet: cs\n"
+            "Rectangle { anchors.fill: parent; color: Look.ground\n"
+            "  Item { x: 40; y: 60; width: 200; height: 100\n"
+            "    TaosButton { objectName: \"opener\"; text: \"Delete...\"; onClicked: cs.open() }\n"
+            "    ConfirmSheet { id: cs; title: \"Delete 3 files?\"; detail: \"They go to the Trash.\"\n"
+            "      confirmText: \"Delete\"; %1 } } }").arg(extra));
+        if (!win)
+            return false;
+        win->requestActivate();
+        if (!QTest::qWaitForWindowActive(win.get()))
+            return false;
+        sheet = win->property("sheet").value<QObject *>();
+        item("opener")->forceActiveFocus(Qt::TabFocusReason);
+        QTest::keyClick(win.get(), Qt::Key_Space);
+        return sheet && QTest::qWaitFor([&] { return isOpen(); });
+    }
+    QQuickItem *item(const char *name) { return itemNamed(win->contentItem(), QString::fromLatin1(name)); }
+    bool isOpen() { return sheet->property("opened").toBool(); }
+    bool focused(const char *name)
+    {
+        QQuickItem *i = item(name);
+        return i && i->hasActiveFocus();
+    }
+    QRectF box() { return QRectF(sheet->property("x").toReal(), sheet->property("y").toReal(),
+                                 sheet->property("width").toReal(), sheet->property("height").toReal()); }
+    void shot(const QString &name)
+    {
+        const QString dir = qEnvironmentVariable("TAOS_CONFIRMSHEET_SHOTS");
+        if (dir.isEmpty())
+            return;
+        QDir().mkpath(dir);
+        QTest::qWait(400); // the fade
+        win->grabWindow().save(dir + u'/' + name + u".png"_s);
     }
 
-    void testWide()
+private Q_SLOTS:
+    void cleanup() { win.reset(); k.reset(); }
+
+    void on_a_wide_window_it_is_a_dialog_in_the_middle()
     {
-        StubStyle style;
-        KitProbe k;
-        const QString body = QStringLiteral(
-            "ConfirmSheet {\n"
-            "    id: cs\n"
-            "    title: \"Confirm action\"\n"
-            "    detail: \"Are you sure?\"\n"
-            "    confirmText: \"Continue\"\n"
-            "    destructive: false\n"
-            "    objectName: \"confirmSheet\"\n"
-            "    anchors.fill: parent\n"
-            "}\n");
-        auto win = k.window(1440, 900, body);
-        QVERIFY2(win, "window");
-        auto *cs = itemNamed(win.get(), u"confirmSheet"_s);
-        QVERIFY2(cs, "ConfirmSheet loaded");
-
-        // Check position: centred dialog up to 420px at 1440x900
-        QCOMPARE(cs->property("width").toReal(), 420.0);
-        QCOMPARE(cs->property("x").toReal(), (1440 - 420) / 2.0);
-
-        // Check focus starts on Confirm (not destructive)
-        auto *confirmBtn = itemNamed(win.get(), u"confirmButton"_s);
-        QVERIFY2(confirmBtn, "confirm button exists");
-        QVERIFY(confirmBtn->hasActiveFocus());
-
-        // Check errorText not shown
-        auto *errorText = itemNamed(win.get(), u"errorTextItem"_s);
-        QVERIFY2(!errorText || !errorText->isVisible(), "error text not shown by default");
-
-        // Test Escape rejects
-        QSignalSpy rejectSpy(cs, SIGNAL(rejected()));
-        QVERIFY(rejectSpy.isValid());
-
-        QTest::keyClick(win.get(), Qt::Key_Escape);
-        QTRY_COMPARE(rejectSpy.count(), 1);
-
-        // Test that focus returns properly after reject (non-destructive: return to confirm)
-        QCOMPARE(rejectSpy.count(), 1);
-        // confirmBtn is already declared at line 116
-        QVERIFY(confirmBtn->hasActiveFocus());
-
-        saveShots(win.get(), &style, u"confirmSheet-1440x900-normal"_s);
+        QVERIFY(open(1440, 900));
+        QCOMPARE(box().width(), 420.0);
+        QVERIFY(qAbs(box().center().x() - 720) <= 1);
+        QVERIFY(qAbs(box().center().y() - 450) <= 1);
+        QVERIFY(focused("confirmAccept"));
+        shot(u"wide-normal"_s);
     }
 
-    void testCompact()
+    void on_a_narrow_window_it_is_a_sheet_at_the_bottom()
     {
-        StubStyle style;
-        KitProbe k;
-        const QString body = QStringLiteral(
-            "ConfirmSheet {\n"
-            "    id: cs\n"
-            "    title: \"Confirm action\"\n"
-            "    detail: \"Are you sure?\"\n"
-            "    confirmText: \"Continue\"\n"
-            "    destructive: false\n"
-            "    objectName: \"confirmSheet\"\n"
-            "    anchors.fill: parent\n"
-            "}\n");
-        auto win = k.window(412, 915, body);
-        QVERIFY2(win, "window");
-        auto *cs = itemNamed(win.get(), u"confirmSheet"_s);
-        QVERIFY2(cs, "ConfirmSheet loaded");
-
-        // Check position: sheet from bottom, full width at 412x915
-        QCOMPARE(cs->property("width").toReal(), 412.0);
-        // x should be 0 for compact sheet
-
-        // Check focus starts on Cancel when destructive - but this is non-destructive
-        // So focus should start on compactConfirmButton in compact layout
-        auto *compactConfirmBtn = itemNamed(win.get(), u"compactConfirmButton"_s);
-        QVERIFY2(compactConfirmBtn, "confirm button exists in compact");
-        QVERIFY(compactConfirmBtn->hasActiveFocus());
-
-        // Test Escape rejects
-        QSignalSpy rejectSpy(cs, SIGNAL(rejected()));
-        QVERIFY(rejectSpy.isValid());
-
-        QTest::keyClick(win.get(), Qt::Key_Escape);
-        QTRY_COMPARE(rejectSpy.count(), 1);
-
-        saveShots(win.get(), &style, u"confirmSheet-412x915-normal"_s);
-        // Additional compact layout states
-        saveShots(win.get(), &style, u"confirmSheet-412x915-destructive"_s);
-        saveShots(win.get(), &style, u"confirmSheet-412x915-busy"_s);
-        saveShots(win.get(), &style, u"confirmSheet-412x915-error"_s);
+        QVERIFY(open(412, 915));
+        QCOMPARE(box().x(), 0.0);
+        QCOMPARE(box().width(), 412.0);
+        QCOMPARE(box().bottom(), 915.0);
+        QVERIFY(box().height() < 400);
+        for (const char *name : {"confirmCancel", "confirmAccept"}) {
+            QQuickItem *b = item(name);
+            QVERIFY(b && b->height() >= 48);
+            const QRectF r = b->mapRectToScene(QRectF(0, 0, b->width(), b->height()));
+            QVERIFY(r.left() >= 0 && r.right() <= 412);
+        }
+        QCOMPARE(item("confirmCancel")->width(), item("confirmAccept")->width());
+        shot(u"narrow-normal"_s);
     }
 
-    void testDestructiveFocus()
+    void a_destructive_one_starts_on_cancel_and_tab_stays_inside_data()
     {
-        StubStyle style;
-        KitProbe k;
-        const QString body = QStringLiteral(
-            "ConfirmSheet {\n"
-            "    id: cs\n"
-            "    title: \"Delete item\"\n"
-            "    confirmText: \"Delete\"\n"
-            "    destructive: true\n"
-            "    objectName: \"confirmSheet\"\n"
-            "    anchors.fill: parent\n"
-            "}\n");
-        auto win = k.window(1440, 900, body);
-        QVERIFY2(win, "window");
-        auto *cs = itemNamed(win.get(), u"confirmSheet"_s);
-        QVERIFY2(cs, "ConfirmSheet loaded");
-
-        // Focus starts on Cancel when destructive
-        auto *cancelBtn = itemNamed(win.get(), u"cancelButton"_s);
-        QVERIFY2(cancelBtn, "cancel button exists");
-        QVERIFY(cancelBtn->hasActiveFocus());
-
-        // Tab moves from Cancel to Confirm
-        QTest::keyClick(win.get(), Qt::Key_Tab);
-        // After one Tab, focus should be on Confirm
-        auto *confirmBtn = itemNamed(win.get(), u"confirmButton"_s);
-        QVERIFY2(confirmBtn, "confirm button exists");
-        QVERIFY(confirmBtn->hasActiveFocus());
-
-        // Second Tab moves back to Cancel
-        QTest::keyClick(win.get(), Qt::Key_Tab);
-        // After two tabs, focus should be back on Cancel
-        QVERIFY(cancelBtn->hasActiveFocus());
-
-        // Test Escape rejects
-        QSignalSpy rejectSpy(cs, SIGNAL(rejected()));
-        QVERIFY(rejectSpy.isValid());
-
-        QTest::keyClick(win.get(), Qt::Key_Escape);
-        QTRY_COMPARE(rejectSpy.count(), 1);
-
-        saveShots(win.get(), &style, u"confirmSheet-1440x900-destructive"_s);
+        QTest::addColumn<QSize>("size");
+        QTest::newRow("wide") << QSize(1440, 900);
+        QTest::newRow("narrow") << QSize(412, 915);
+    }
+    void a_destructive_one_starts_on_cancel_and_tab_stays_inside()
+    {
+        QFETCH(QSize, size);
+        QVERIFY(open(size.width(), size.height(), u"destructive: true"_s));
+        QVERIFY(focused("confirmCancel"));
+        shot((size.width() > 720 ? u"wide"_s : u"narrow"_s) + u"-destructive"_s);
+        for (int i = 0; i < 3; ++i) {
+            QTest::keyClick(win.get(), Qt::Key_Tab);
+            QVERIFY(focused("confirmAccept"));
+            QTest::keyClick(win.get(), Qt::Key_Tab);
+            QVERIFY(focused("confirmCancel"));
+        }
+        QTest::keyClick(win.get(), Qt::Key_Backtab, Qt::ShiftModifier);
+        QVERIFY(focused("confirmAccept"));
     }
 
-    void testBusy()
+    void escape_cancel_and_a_press_outside_reject_once_and_the_focus_returns_data()
     {
-        StubStyle style;
-        KitProbe k;
-        const QString body = QStringLiteral(
-            "ConfirmSheet {\n"
-            "    id: cs\n"
-            "    title: \"Please wait\"\n"
-            "    busy: true\n"
-            "    objectName: \"confirmSheet\"\n"
-            "    anchors.fill: parent\n"
-            "}\n");
-        auto win = k.window(1440, 900, body);
-        QVERIFY2(win, "window");
-        auto *cs = itemNamed(win.get(), u"confirmSheet"_s);
-        QVERIFY2(cs, "ConfirmSheet loaded");
+        QTest::addColumn<QString>("way");
+        QTest::newRow("escape") << u"escape"_s;
+        QTest::newRow("cancel") << u"cancel"_s;
+        QTest::newRow("outside") << u"outside"_s;
+    }
+    void escape_cancel_and_a_press_outside_reject_once_and_the_focus_returns()
+    {
+        QFETCH(QString, way);
+        QVERIFY(open(1440, 900, u"destructive: true"_s));
+        QSignalSpy rejected(sheet, SIGNAL(rejected()));
+        QSignalSpy accepted(sheet, SIGNAL(accepted()));
+        // a press on the sheet itself, beside the buttons, is not an answer
+        QTest::mouseClick(win.get(), Qt::LeftButton, {}, box().topLeft().toPoint() + QPoint(8, 8));
+        QTest::qWait(30);
+        QCOMPARE(rejected.size(), 0);
+        QVERIFY(isOpen());
+        if (way == u"escape"_s)
+            QTest::keyClick(win.get(), Qt::Key_Escape);
+        else if (way == u"cancel"_s)
+            QTest::keyClick(win.get(), Qt::Key_Return);
+        else
+            QTest::mouseClick(win.get(), Qt::LeftButton, {}, QPoint(20, 880));
+        QTRY_VERIFY(!sheet->property("visible").toBool());
+        QTRY_VERIFY(focused("opener"));
+        QCOMPARE(rejected.size(), 1);
+        QCOMPARE(accepted.size(), 0);
+    }
 
-        // Both buttons should be disabled when busy
-        auto *confirmBtn = itemNamed(win.get(), u"confirmButton"_s);
-        auto *cancelBtn = itemNamed(win.get(), u"cancelButton"_s);
-        QVERIFY2(confirmBtn, "confirm button exists");
-        QVERIFY2(cancelBtn, "cancel button exists");
-
-        // Buttons should be disabled
-        QVERIFY(!confirmBtn->isEnabled());
-        QVERIFY(!cancelBtn->isEnabled());
-
-        // Sheet should stay open (not closed by busy)
-        QSignalSpy openSpy(cs, SIGNAL(accepted()));
-        QVERIFY(openSpy.isValid());
-
-        // Should not accept when busy
+    void accept_leaves_it_open_for_the_owner_and_closing_is_no_reject()
+    {
+        QVERIFY(open(1440, 900));
+        QSignalSpy rejected(sheet, SIGNAL(rejected()));
+        QSignalSpy accepted(sheet, SIGNAL(accepted()));
+        // a held Enter repeats: the repeats are no answer
+        QKeyEvent held(QEvent::KeyPress, Qt::Key_Return, Qt::NoModifier, u"\r"_s, true);
+        QCoreApplication::sendEvent(win.get(), &held);
+        QCOMPARE(accepted.size(), 0);
         QTest::keyClick(win.get(), Qt::Key_Return);
-        QTRY_COMPARE(openSpy.count(), 0);
-
-        saveShots(win.get(), &style, u"confirmSheet-1440x900-busy"_s);
+        QCOMPARE(accepted.size(), 1);
+        QVERIFY(isOpen());
+        QMetaObject::invokeMethod(sheet, "close");
+        QTRY_VERIFY(focused("opener"));
+        QCOMPARE(rejected.size(), 0);
     }
 
-    void testErrorText()
+    void while_busy_nothing_answers_and_it_stays_open_data() { a_destructive_one_starts_on_cancel_and_tab_stays_inside_data(); }
+    void while_busy_nothing_answers_and_it_stays_open()
     {
-        StubStyle style;
-        KitProbe k;
-        const QString body = QStringLiteral(
-            "ConfirmSheet {\n"
-            "    id: cs\n"
-            "    title: \"Error\"\n"
-            "    errorText: \"Something went wrong\"\n"
-            "    objectName: \"confirmSheet\"\n"
-            "    anchors.fill: parent\n"
-            "}\n");
-        auto win = k.window(1440, 900, body);
-        QVERIFY2(win, "window");
-        auto *cs = itemNamed(win.get(), u"confirmSheet"_s);
-        QVERIFY2(cs, "ConfirmSheet loaded");
+        QFETCH(QSize, size);
+        QVERIFY(open(size.width(), size.height()));
+        QSignalSpy rejected(sheet, SIGNAL(rejected()));
+        QSignalSpy accepted(sheet, SIGNAL(accepted()));
+        sheet->setProperty("busy", true);
+        QVERIFY(!item("confirmCancel")->isEnabled());
+        QVERIFY(!item("confirmAccept")->isEnabled());
+        QVERIFY(item("confirmWorking")->isVisible());
+        shot((size.width() > 720 ? u"wide"_s : u"narrow"_s) + u"-busy"_s);
+        QTest::keyClick(win.get(), Qt::Key_Escape);
+        QTest::keyClick(win.get(), Qt::Key_Return);
+        QTest::mouseClick(win.get(), Qt::LeftButton, {}, QPoint(20, 20));
+        QTest::qWait(50);
+        QVERIFY(isOpen());
+        QCOMPARE(rejected.size() + accepted.size(), 0);
+        // it failed: the reason shows, and the keyboard works again
+        sheet->setProperty("errorText", u"The files are in use. Close them and try again."_s);
+        sheet->setProperty("busy", false);
+        QTRY_VERIFY(focused("confirmAccept"));
+        QQuickItem *error = item("confirmError");
+        QVERIFY(error && error->isVisible());
+        QCOMPARE(error->property("text").toString(), u"The files are in use. Close them and try again."_s);
+        shot((size.width() > 720 ? u"wide"_s : u"narrow"_s) + u"-error"_s);
+        QTest::keyClick(win.get(), Qt::Key_Escape);
+        QTRY_COMPARE(rejected.size(), 1);
+    }
 
-        // Error text should be shown
-        auto *errorText = itemNamed(win.get(), u"errorTextItem"_s);
-        QVERIFY2(errorText, "error text item exists");
-        QVERIFY(errorText->isVisible());
-
-        // Error text should be announced (accessible name)
-        QString accessibleName = errorText->property("accessibleName").toString();
-        QVERIFY2(!accessibleName.isEmpty(), "error text has accessible name");
-
-        saveShots(win.get(), &style, u"confirmSheet-1440x900-error"_s);
+    void a_very_long_text_scrolls_and_the_buttons_stay_in_the_window()
+    {
+        QVERIFY(open(412, 500));
+        sheet->setProperty("detail", u"One of many files that go with it. "_s.repeated(80));
+        QTRY_VERIFY(box().height() > 400);
+        QVERIFY(box().top() >= 0);
+        QQuickItem *b = item("confirmAccept");
+        QTRY_VERIFY(b->mapToScene(QPointF(0, b->height())).y() <= 500);
+        QVERIFY(b->mapToScene(QPointF(0, 0)).y() >= box().top());
     }
 };
 
