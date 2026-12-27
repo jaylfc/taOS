@@ -31,6 +31,14 @@ export interface Wallpaper {
   lightImage?: string;
   lightMobileImage?: string;
   lightFallback?: string;
+  // tsk-eklkjk: per-size picture files for this wallpaper, keyed "WxH" -> CSS
+  // url(...), split by scheme. When present, the desktop, the phone shell and
+  // the Settings thumbnail pick the file that fits the viewport with
+  // pickWallpaperFile() instead of using the single `image`/`lightImage`. The
+  // six shapes on disk: 1080x2400, 3440x1440, 3840x1200, 3840x2160, 3840x2400,
+  // 5120x1440, plus a 480px-wide thumb.jpg for the picker tiles.
+  files?: { dark: Record<string, string>; light: Record<string, string> };
+  thumb?: string; // small picture for the picker tile (never the 4K file)
 }
 
 // Section of wallpaper items shown in the picker, grouped by source.
@@ -38,6 +46,37 @@ export interface WallpaperSection {
   id: string;
   label: string;
   items: Wallpaper[];
+}
+
+// tsk-eklkjk: build the per-size picture map for one of the five owner-requested
+// wallpapers. The files live at static/wallpapers/<id>/<dark|light>-<WxH>.jpg
+// (six shapes) with a 480px-wide thumb.jpg for the picker tiles. Kept here so
+// the catalogue stays declarative and the six sizes are spelled once.
+const WP_SIZES = [
+  "1080x2400",
+  "3440x1440",
+  "3840x1200",
+  "3840x2160",
+  "3840x2400",
+  "5120x1440",
+] as const;
+function wallpaperFiles(id: string, fallbackDark: string, fallbackLight: string) {
+  const dark: Record<string, string> = {};
+  const light: Record<string, string> = {};
+  for (const s of WP_SIZES) {
+    dark[s] = `url('/static/wallpapers/${id}/dark-${s}.jpg')`;
+    light[s] = `url('/static/wallpapers/${id}/light-${s}.jpg')`;
+  }
+  return {
+    files: { dark, light },
+    // A sensible default image (the 4K dark) for contexts that do not call
+    // pickWallpaperFile, plus the fallback colours behind the picture.
+    image: `url('/static/wallpapers/${id}/dark-3840x2160.jpg')`,
+    lightImage: `url('/static/wallpapers/${id}/light-3840x2160.jpg')`,
+    fallback: fallbackDark,
+    lightFallback: fallbackLight,
+    thumb: `url('/static/wallpapers/${id}/thumb.jpg')`,
+  };
 }
 
 const WALLPAPERS: Wallpaper[] = [
@@ -123,6 +162,41 @@ const WALLPAPERS: Wallpaper[] = [
     image: "linear-gradient(165deg, #16181f 0%, #1f232c 50%, #252a35 100%)",
     fallback: "#16181f",
   },
+  // tsk-eklkjk: the five owner-requested wallpapers. Each carries per-size
+  // picture files (dark + light) that pickWallpaperFile() matches to the
+  // viewport, so an ultrawide gets the ultrawide picture and a phone the
+  // portrait one. The fallback colours sit behind the picture (and letterbox
+  // the fit/center modes), sampled from each picture's dominant tone.
+  {
+    id: "fjord",
+    label: "Fjord",
+    ...wallpaperFiles("fjord", "#052623", "#d6f0e8"),
+    kind: "image",
+  },
+  {
+    id: "dune",
+    label: "Dune",
+    ...wallpaperFiles("dune", "#321013", "#fee7d4"),
+    kind: "image",
+  },
+  {
+    id: "flow",
+    label: "Flow",
+    ...wallpaperFiles("flow", "#17161b", "#eeedf2"),
+    kind: "image",
+  },
+  {
+    id: "mesh",
+    label: "Mesh",
+    ...wallpaperFiles("mesh", "#1d1d24", "#e3e2e8"),
+    kind: "image",
+  },
+  {
+    id: "terrain",
+    label: "Terrain",
+    ...wallpaperFiles("terrain", "#0e0e10", "#f0eff4"),
+    kind: "image",
+  },
 ];
 
 // Default wallpaper for taOS Dark: the animated graphite field.
@@ -140,6 +214,10 @@ function wallpaperFields(wp: Wallpaper, id: string) {
     wallpaperLightImage: wp.lightImage ?? "",
     wallpaperLightMobileImage: wp.lightMobileImage ?? wp.lightImage ?? "",
     wallpaperLightFallback: wp.lightFallback ?? wp.fallback,
+    // tsk-eklkjk: the per-size picture files (dark + light) so a consumer can
+    // pick the picture that fits the viewport with pickWallpaperFile(). Undefined
+    // for the wallpapers that ship a single image (they have no files map).
+    wallpaperFiles: wp.files,
     wallpaperKind: wp.kind ?? "image",
     wallpaperComponent: wp.component ?? null,
     wallpaperOverlayText: wp.overlayText ?? null,
@@ -244,6 +322,10 @@ interface ThemeStore {
   wallpaperLightImage: string;
   wallpaperLightMobileImage: string;
   wallpaperLightFallback: string;
+  // tsk-eklkjk: per-size picture files (dark + light) of the active wallpaper,
+  // or undefined for wallpapers that ship a single image. Consumers feed this to
+  // pickWallpaperFile() with the viewport in device pixels.
+  wallpaperFiles: { dark: Record<string, string>; light: Record<string, string> } | undefined;
   scheme: "light" | "dark";
   wallpaperKind: "image" | "animated";
   wallpaperComponent: string | null;
@@ -285,6 +367,7 @@ export const useThemeStore = create<ThemeStore>((set, get) => ({
   wallpaperLightImage: DEFAULT_WP.lightImage ?? "",
   wallpaperLightMobileImage: DEFAULT_WP.lightMobileImage ?? DEFAULT_WP.lightImage ?? "",
   wallpaperLightFallback: DEFAULT_WP.lightFallback ?? DEFAULT_WP.fallback,
+  wallpaperFiles: DEFAULT_WP.files,
   scheme: "dark",
   wallpaperKind: DEFAULT_WP.kind ?? "image",
   wallpaperComponent: DEFAULT_WP.component ?? null,

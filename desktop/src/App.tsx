@@ -9,6 +9,7 @@ import { SearchPalette } from "@/components/SearchPalette";
 import { ShortcutProvider, useShortcut } from "@/hooks/use-shortcut-registry";
 import { useSessionPersistence } from "@/hooks/use-session-persistence";
 import { useDeviceMode } from "@/hooks/use-device-mode";
+import { usePickedWallpaper } from "@/hooks/use-picked-wallpaper";
 import { useMobileControl } from "@/hooks/use-desktop-control";
 import { useIsPwa } from "@/hooks/use-is-pwa";
 import { useLayoutStore } from "@/stores/layout-store";
@@ -203,6 +204,7 @@ export function App() {
   const wallpaperLightImage = useThemeStore((s) => s.wallpaperLightImage);
   const wallpaperLightMobileImage = useThemeStore((s) => s.wallpaperLightMobileImage);
   const wallpaperLightFallback = useThemeStore((s) => s.wallpaperLightFallback);
+  const wallpaperFiles = useThemeStore((s) => s.wallpaperFiles);
   const scheme = useThemeStore((s) => s.scheme);
   const wallpaperKind = useThemeStore((s) => s.wallpaperKind);
   const wallpaperComponent = useThemeStore((s) => s.wallpaperComponent);
@@ -212,8 +214,12 @@ export function App() {
   const wallpaperFit = useThemeStore((s) => s.wallpaperFit);
   const isAnimatedWallpaper = wallpaperKind === "animated";
   const useLightWallpaper = scheme === "light" && !!wallpaperLightImage;
-  const effWallpaperImage = useLightWallpaper ? wallpaperLightImage : wallpaperImage;
-  const effWallpaperMobile = useLightWallpaper ? wallpaperLightMobileImage : wallpaperMobileImage;
+  // tsk-eklkjk: a wallpaper that ships per-size files picks the picture that
+  // fits the viewport instead of using the single image (the picker already
+  // accounts for orientation, so it covers the phone case too).
+  const { url: pickedWallpaperUrl } = usePickedWallpaper(wallpaperFiles, scheme);
+  const effWallpaperImage = pickedWallpaperUrl ?? (useLightWallpaper ? wallpaperLightImage : wallpaperImage);
+  const effWallpaperMobile = pickedWallpaperUrl ?? (useLightWallpaper ? wallpaperLightMobileImage : wallpaperMobileImage);
   const effWallpaperFallback = useLightWallpaper ? wallpaperLightFallback : wallpaperFallback;
   const windows = useProcessStore((s) => s.windows);
   const openWindow = useProcessStore((s) => s.openWindow);

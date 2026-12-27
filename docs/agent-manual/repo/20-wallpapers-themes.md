@@ -1,0 +1,52 @@
+# Wallpapers and themes (web desktop)
+
+<!-- How the web desktop's wallpaper and theme choices work. NOT compiled into
+the agent manual (it is at its size limit); read it in the repo, the way
+repo/19-screensaver-scene.md is. -->
+
+The web desktop ships picture wallpapers and builtin themes for the new look. When
+someone asks what wallpapers or themes exist, or why a wallpaper looks a certain way
+on their screen, these rules hold.
+
+## Wallpapers
+
+- Five picture wallpapers ship with the desktop: Fjord, Dune, Flow, Mesh and Terrain.
+  Each has a dark and a light version, and every version comes in six screen shapes
+  (1080x2400 portrait, 3840x1200, 1920x1080, 1920x1200, 2560x1080, 3440x1440,
+  3840x2160, 3840x2400 and 5120x1440 ultrawide) plus a small 480 px thumb for the
+  picker tiles. The pictures live in `static/wallpapers/<id>/`.
+- The older built-in gradients, including the Graphite default, are unchanged and
+  stay available. Graphite is still the default wallpaper.
+- A wallpaper is not one picture stretched to every screen. The desktop picks the
+  file that fits the viewport the way the native desktop's `taos-wallpaper path`
+  does: the same orientation first, then the nearest aspect ratio, then the smallest
+  picture that is large enough, else the largest. The picker is re-run when the
+  window changes size (debounced 250 ms), and a picture is only swapped when the
+  answer changes, with the new one loaded before the old one goes, so there is no
+  flash. Do not describe the wallpaper as a single fixed image.
+- The picker tiles in Settings load the small thumb, never the 4K picture.
+- A wallpaper chosen from Wallhaven, and a wallpaper remembered per theme
+  (`wallpaperIdByTheme`), keep working as before.
+
+## Themes
+
+- Four builtin themes ship for the new look: Fjord, Fjord Light, Dune and Dune
+  Light. Each carries the tokens of taOS Dark or taOS Light with only the accent
+  tokens changed, and sets its own wallpaper as the theme default.
+- Dark then light accent: Fjord `#4fd8b4` and `#0d7f68`; Dune `#ff9d66` and
+  `#b8501c`. Where the accent is text or carries text it reads at 4.5:1 contrast or
+  better on the theme's body colour.
+- Dark and light follow the system scheme, as the Graphite default does.
+
+## Where this lives
+
+- `desktop/src/stores/theme-store.ts` — the `Wallpaper` type (with its per-size
+  `files`), the wallpaper list, and the per-theme wallpaper memory.
+- `desktop/src/stores/pick-wallpaper-file.ts` — the pure `pickWallpaperFile` picker.
+- `desktop/src/hooks/use-picked-wallpaper.ts` — the resize-debounced, no-flash hook
+  the desktop, phone and settings surfaces use.
+- `desktop/src/theme/builtin-themes.ts` — the four builtin themes.
+- `desktop/src/components/WallpaperPicker.tsx` — the picker, with its thumb tiles.
+
+A contributor changing the wallpaper or theme work should read
+`docs/design/desktop-shell.md` (the Wallpaper and Theme Engine sections).
