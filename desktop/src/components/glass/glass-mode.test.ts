@@ -106,4 +106,25 @@ describe("computeGlassAlpha (tint step for 4.5:1 contrast)", () => {
     });
     expect(alpha).toBeCloseTo(0.72, 5);
   });
+
+  it("requires a higher tint for 0.85-alpha text than opaque text on a borderline wallpaper", () => {
+    const sample: [number, number, number] = [225, 225, 225];
+    const opaqueAlpha = computeGlassAlpha({
+      scheme: "dark",
+      baseAlpha: 0.55,
+      tintRgb: darkBg,
+      textRgb: [255, 255, 255],
+      textAlpha: 1,
+      sampleRgb: sample,
+    });
+    const translucentAlpha = computeGlassAlpha({
+      scheme: "dark",
+      baseAlpha: 0.55,
+      tintRgb: darkBg,
+      textRgb: [255, 255, 255],
+      textAlpha: 0.85,
+      sampleRgb: sample,
+    });
+    expect(translucentAlpha).toBeGreaterThan(opaqueAlpha);
+  });
 });

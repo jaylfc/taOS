@@ -1,7 +1,7 @@
 import React, { forwardRef, useCallback, useEffect, useRef, useState } from "react";
 import { useDeviceMode } from "@/hooks/use-device-mode";
 import { useThemeStore } from "@/stores/theme-store";
-import { computeGlassAlpha, glassMode, parseCssColorToRgb, type GlassOver, type Rgb } from "./glass-mode";
+import { computeGlassAlpha, glassMode, parseCssColorToRgb, parseCssColorToRgba, type GlassOver, type Rgb } from "./glass-mode";
 import { usePreparedWallpaper } from "./prepared-wallpaper";
 
 export interface GlassProps extends React.HTMLAttributes<HTMLDivElement> {
@@ -83,16 +83,20 @@ export const Glass = forwardRef<HTMLDivElement, GlassProps>(function Glass(
   } else if (mode === "prepared" && preparedAsset) {
     const baseAlpha = scheme === "light" ? 0.72 : 0.55;
     let tintRgb: Rgb = scheme === "light" ? [245, 245, 247] : [29, 29, 31];
-    let textRgb: Rgb = scheme === "light" ? [29, 29, 31] : [225, 225, 227];
+    let textRgb: Rgb = scheme === "light" ? [0, 0, 0] : [255, 255, 255];
+    let textAlpha = 0.85;
     if (typeof window !== "undefined" && typeof getComputedStyle === "function") {
       const rootStyle = getComputedStyle(document.documentElement);
       const parsedBg = parseCssColorToRgb(rootStyle.getPropertyValue("--color-shell-bg"));
-      const parsedText = parseCssColorToRgb(rootStyle.getPropertyValue("--color-shell-text"));
+      const parsedText = parseCssColorToRgba(rootStyle.getPropertyValue("--color-shell-text"));
       if (parsedBg) tintRgb = parsedBg;
-      if (parsedText) textRgb = parsedText;
+      if (parsedText) {
+        textRgb = [parsedText[0], parsedText[1], parsedText[2]];
+        textAlpha = parsedText[3];
+      }
     }
     const sampleRgb = scheme === "light" ? preparedAsset.minRgb : preparedAsset.maxRgb;
-    alphaOverride = computeGlassAlpha({ scheme, baseAlpha, tintRgb, textRgb, sampleRgb });
+    alphaOverride = computeGlassAlpha({ scheme, baseAlpha, tintRgb, textRgb, textAlpha, sampleRgb });
   } else if (mode === "dense") {
     alphaOverride = scheme === "light" ? 0.9 : 0.86;
   }

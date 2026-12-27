@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { useThemeStore } from "@/stores/theme-store";
-import { resolveEffectiveWallpaper, type Rgb } from "./glass-mode";
+import { parseCssColorToRgba, relativeLuminance, resolveEffectiveWallpaper, type Rgb } from "./glass-mode";
 
 export type WallpaperFitMode = "fill" | "fit" | "stretch" | "center" | "tile";
 
@@ -14,28 +14,31 @@ export function computePlacement(
   dstW: number,
   dstH: number,
   fit: WallpaperFitMode,
+  scale = 1,
 ): PlacementResult {
   if (fit === "tile") {
-    return { kind: "tile", tileW: srcW, tileH: srcH };
+    return { kind: "tile", tileW: srcW * scale, tileH: srcH * scale };
   }
   if (fit === "stretch") {
     return { kind: "draw", dx: 0, dy: 0, dw: dstW, dh: dstH };
   }
   if (fit === "center") {
+    const dw = srcW * scale;
+    const dh = srcH * scale;
     return {
       kind: "draw",
-      dx: (dstW - srcW) / 2,
-      dy: (dstH - srcH) / 2,
-      dw: srcW,
-      dh: srcH,
+      dx: (dstW - dw) / 2,
+      dy: (dstH - dh) / 2,
+      dw,
+      dh,
     };
   }
-  const scale =
+  const fitScale =
     fit === "fit"
       ? Math.min(dstW / srcW, dstH / srcH)
       : Math.max(dstW / srcW, dstH / srcH);
-  const dw = srcW * scale;
-  const dh = srcH * scale;
+  const dw = srcW * fitScale;
+  const dh = srcH * fitScale;
   return {
     kind: "draw",
     dx: (dstW - dw) / 2,
@@ -171,10 +174,11 @@ export function createPreparedWallpaperBuilder<TKey = string>(
           if (result && !result.isGradient) revokeUrl(result.url);
           return null;
         }
-        if (active && !active.isGradient && active.url !== result?.url) {
-          revokeUrl(active.url);
-        }
+        const prev = active;
         active = result;
+        if (prev && !prev.isGradient && prev.url !== result?.url) {
+          setTimeout(() => revokeUrl(prev.url), 0);
+        }
         return result;
       } catch {
         if (mySeq === seq) {
@@ -213,16 +217,55 @@ interface RenderParams {
   height: number;
 }
 
+export function extractGradientExtremes(
+  cssValue: string,
+  scheme: "dark" | "light",
+): { minRgb: Rgb; maxRgb: Rgb } {
+  const ground: Rgb = scheme === "light" ? [245, 245, 247] : [29, 29, 31];
+  const colorRe = /#[0-9a-f]{3,8}\b|rgba?\([^)]+\)/gi;
+  const matches = cssValue.match(colorRe) ?? [];
+  let minLum = Infinity;
+  let maxLum = -Infinity;
+  let minRgb: Rgb | null = null;
+  let maxRgb: Rgb | null = null;
+  for (const token of matches) {
+    const parsed = parseCssColorToRgba(token);
+    if (!parsed) continue;
+    const [r, g, b, a] = parsed;
+    const rgb: Rgb =
+      a >= 1
+        ? [r, g, b]
+        : [
+            Math.round(r * a + ground[0] * (1 - a)),
+            Math.round(g * a + ground[1] * (1 - a)),
+            Math.round(b * a + ground[2] * (1 - a)),
+          ];
+    const lum = relativeLuminance(rgb);
+    if (lum < minLum) {
+      minLum = lum;
+      minRgb = rgb;
+    }
+    if (lum > maxLum) {
+      maxLum = lum;
+      maxRgb = rgb;
+    }
+  }
+  if (minRgb && maxRgb) return { minRgb, maxRgb };
+  // Unparseable gradient: assume worst case (black in light, white in dark).
+  return { minRgb: [0, 0, 0], maxRgb: [255, 255, 255] };
+}
+
 async function renderPreparedInBrowser(params: RenderParams): Promise<PreparedWallpaperAsset | null> {
   const { source, fallback, scheme, fit, width, height } = params;
   if (!source || source === "none" || width <= 0 || height <= 0) return null;
 
   if (isCssGradient(source)) {
+    const { minRgb, maxRgb } = extractGradientExtremes(source, scheme);
     return {
       url: source,
       isGradient: true,
-      minRgb: scheme === "light" ? [220, 220, 224] : [20, 20, 24],
-      maxRgb: scheme === "light" ? [250, 250, 252] : [48, 48, 54],
+      minRgb,
+      maxRgb,
     };
   }
 
@@ -255,7 +298,7 @@ async function renderPreparedInBrowser(params: RenderParams): Promise<PreparedWa
   ctx.fillStyle = fallback || "#1d1d1f";
   ctx.fillRect(0, 0, cw, ch);
 
-  const placement = computePlacement(srcW, srcH, cw, ch, fit);
+  const placement = computePlacement(srcW, srcH, cw, ch, fit, scale);
   if (placement.kind === "tile") {
     const pattern = ctx.createPattern(img, "repeat");
     if (pattern) {
