@@ -46,9 +46,15 @@ async def _record(state, who: dict, message) -> None:
         before = seen.get(session)
         fresh = window - before if before is not None else Counter(
             {one: n for one, n in window.items() if one[1] > now - _NEWS})
-        # An answer from before the first report is no news, but it is a use.
-        for model, at in sorted(window if before is None else fresh, key=lambda a: a[1]):
-            used[session, model] = min(max(at, now - _NEWS), now)
+        # An answer from before the first report is no news, but it is a use. Its
+        # stored time keeps the order of the answers: the clamp to now-_NEWS would
+        # tie every old answer to the same moment and uses() would pick by chance,
+        # so each use is walked newest to oldest and given a time at least 0.001 s
+        # before the next newer one, never later than now.
+        for i, (model, at) in enumerate(sorted(window if before is None else fresh,
+                                               key=lambda a: a[1], reverse=True)):
+            floor = now - _NEWS if before is None else at
+            used[session, model] = min(max(at, floor, now - i * 0.001), now)
         for (model, at), times in sorted(fresh.items(), key=lambda a: a[0][1]):
             for _ in range(times):
                 # The clock of another machine: never later than now, never long ago.

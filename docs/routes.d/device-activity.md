@@ -40,9 +40,13 @@ and in which thread, never what was written:
 - Models (`model:<name>`) only with the right `activity:read`, off by default:
   each one asked in the last hour, or the newest model of its agent and route
   for an agent the owner shows, at most twelve, with the number of answers and
-  for the gateway the provider. A model whose last answer is older than the
-  hour stays while its agent is shown, with `No answers in the last hour`; it
-  leaves when the owner hides it or its agent is switched off or stopped. A
+  for the gateway the provider. The stay rule counts the `session` and `''`
+  routes only when the device holds `sessions:read`, the permission an answer in
+  a coding session needs; a device without it sees neither such a model's node
+  nor its last time. The gateway and review routes are not gated. A model whose
+  last answer is older than the hour stays while its agent is shown, with
+  `No answers in the last hour`; it leaves when the owner hides it or its agent
+  is switched off or stopped. A
   request through the LLM gateway is a
   `request` and an `answer`; one that failed or broke off has no `answer`. An
   answer in a coding session is one `exchange` from `session:<id>` through the

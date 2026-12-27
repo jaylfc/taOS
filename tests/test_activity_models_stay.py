@@ -40,7 +40,11 @@ class Rig:
         await db.commit()
         return cid
 
-    async def device(self, user_id="u1", scopes=("agents:read", "activity:read")):
+    async def device(self, user_id="u1", scopes=("agents:read", "activity:read", "sessions:read")):
+        # sessions:read is in the default now: rule (b) keeps the session and ''
+        # routes only with it (16786 point 1), so the stay tests that assert a
+        # stored session model asks a device that may see it. The security tests
+        # build an explicit device WITHOUT it.
         d = await self.app.state.device_store.register(user_id=user_id, platform="ios")
         await self.app.state.device_store.set_scopes(d["device_id"], list(scopes))
         return d
@@ -185,25 +189,140 @@ async def test_the_reviewer_stays_while_a_review_use_is_stored(rig):
 
 
 @pytest.mark.asyncio
-async def test_an_old_table_is_upgraded_and_keeps_its_rows(rig):
-    """A database made with the old table (no route column) is upgraded in place, no row lost."""
+async def test_an_old_database_is_copied_into_the_route_table_and_left_unchanged(rig):
+    """16787(a): a database from dev (old table, no route column) opens; every row
+    is there in activity_model_use_route as route '', and the old table is
+    unchanged -- still three columns, still the same rows."""
     db = rig.app.state.agent_registry._db
-    await db.executescript("DROP TABLE IF EXISTS activity_model_use;")
+    await db.executescript("DROP TABLE IF EXISTS activity_model_use; DROP TABLE IF EXISTS activity_model_use_route;")
     await db.executescript(
         "CREATE TABLE activity_model_use ("
         " user_id TEXT NOT NULL, model TEXT NOT NULL, canonical_id TEXT NOT NULL,"
         " last_at REAL NOT NULL, PRIMARY KEY (user_id, model, canonical_id));")
-    await db.execute(
-        "INSERT INTO activity_model_use (user_id, model, canonical_id, last_at) VALUES (?,?,?,?)",
-        ("u1", "model:old", "cid-ann", 12345.0))
+    await db.execute("INSERT INTO activity_model_use VALUES (?,?,?,?)", ("u1", "model:old", "cid-ann", 12345.0))
     await db.commit()
     from tinyagentos.activity.model_switches import ensure_tables
-    await ensure_tables(db)  # upgrades in place
-    cols = {r[1] for r in await (await db.execute("PRAGMA table_info(activity_model_use)")).fetchall()}
-    assert "route" in cols, "the route column was not added"
-    rows = [tuple(r) for r in (await (await db.execute(
-        "SELECT user_id, model, canonical_id, last_at, route FROM activity_model_use")).fetchall())]
-    assert ("u1", "model:old", "cid-ann", 12345.0, "") in rows, "the old row was lost"# --- tsk-5bddp2 round 2 (16716): three MUST and three SMALL ------------------
+    await ensure_tables(db)
+    old_cols = [r[1] for r in await (await db.execute("PRAGMA table_info(activity_model_use)")).fetchall()]
+    assert old_cols == ["user_id", "model", "canonical_id", "last_at"], (
+        f"the old table changed shape: {old_cols}")
+    old_rows = [tuple(r) for r in await (await db.execute(
+        "SELECT user_id, model, canonical_id, last_at FROM activity_model_use")).fetchall()]
+    assert ("u1", "model:old", "cid-ann", 12345.0) in old_rows, "the old row was lost"
+    new_rows = [tuple(r) for r in await (await db.execute(
+        "SELECT user_id, model, canonical_id, route, last_at FROM activity_model_use_route")).fetchall()]
+    assert ("u1", "model:old", "cid-ann", "", 12345.0) in new_rows, (
+        "the old row was not copied into the route table as route ''")
+
+
+@pytest.mark.asyncio
+async def test_opening_twice_gives_the_same_rows(rig):
+    """16787(b): two openers of the same old database do no harm -- the copy is
+    idempotent, the rows are the same after the second start."""
+    db = rig.app.state.agent_registry._db
+    await db.executescript("DROP TABLE IF EXISTS activity_model_use; DROP TABLE IF EXISTS activity_model_use_route;")
+    await db.executescript(
+        "CREATE TABLE activity_model_use ("
+        " user_id TEXT NOT NULL, model TEXT NOT NULL, canonical_id TEXT NOT NULL,"
+        " last_at REAL NOT NULL, PRIMARY KEY (user_id, model, canonical_id));")
+    await db.execute("INSERT INTO activity_model_use VALUES (?,?,?,?)", ("u1", "model:old", "cid-ann", 12345.0))
+    await db.commit()
+    from tinyagentos.activity.model_switches import ensure_tables
+    await ensure_tables(db)
+    first = [tuple(r) for r in await (await db.execute(
+        "SELECT user_id, model, canonical_id, route, last_at FROM activity_model_use_route ORDER BY model")).fetchall()]
+    await ensure_tables(db)  # a second start
+    second = [tuple(r) for r in await (await db.execute(
+        "SELECT user_id, model, canonical_id, route, last_at FROM activity_model_use_route ORDER BY model")).fetchall()]
+    assert first == second, "opening twice changed the rows"
+    assert len(first) == 1, f"the copy is not idempotent: {first}"
+
+
+@pytest.mark.asyncio
+async def test_an_old_program_row_written_afterwards_is_seen_at_the_next_start(rig):
+    """16787(c): after the new program has run, an old program (brought back by a
+    rollback) writes its upsert into the OLD table; the next start copies that row
+    into the route table, so it is seen."""
+    db = rig.app.state.agent_registry._db
+    from tinyagentos.activity.model_switches import ensure_tables
+    await ensure_tables(db)  # the new program's tables, fresh and empty
+    # An old program's upsert, ON CONFLICT over the three old columns, into the OLD table.
+    await db.execute(
+        "INSERT INTO activity_model_use (user_id, model, canonical_id, last_at) VALUES (?,?,?,?) "
+        "ON CONFLICT(user_id, model, canonical_id) DO UPDATE SET last_at = MAX(last_at, excluded.last_at)",
+        ("u1", "model:rollback", "cid-ann", 999.0))
+    await db.commit()
+    cur = await db.execute(
+        "SELECT COUNT(*) FROM activity_model_use_route WHERE model = 'model:rollback'")
+    seen_before = (await cur.fetchone())[0]
+    assert seen_before == 0, "the old table's row leaked into the route table without a start"
+    await ensure_tables(db)  # the next start of the new program
+    seen = [tuple(r) for r in await (await db.execute(
+        "SELECT user_id, model, canonical_id, route, last_at FROM activity_model_use_route")).fetchall()]
+    assert ("u1", "model:rollback", "cid-ann", "", 999.0) in seen, (
+        "a row an old program wrote during a rollback was not seen after the next start")
+
+
+@pytest.mark.asyncio
+async def test_a_fresh_database_has_both_tables_and_no_rows(rig):
+    """16788(b): a fresh install gets the old table (dev shape) AND the route
+    table, both empty; the copy of nothing changes nothing."""
+    db = rig.app.state.agent_registry._db
+    names = {r[0] for r in await (await db.execute(
+        "SELECT name FROM sqlite_master WHERE type = 'table' AND name LIKE 'activity_model_use%'")).fetchall()}
+    assert {"activity_model_use", "activity_model_use_route"} <= names, f"missing a table: {names}"
+    old_cols = [r[1] for r in await (await db.execute("PRAGMA table_info(activity_model_use)")).fetchall()]
+    assert "route" not in old_cols, "the fresh old table must keep the dev shape (no route column)"
+    for table in ("activity_model_use", "activity_model_use_route"):
+        n = (await (await db.execute(f"SELECT COUNT(*) FROM {table}")).fetchone())[0]
+        assert n == 0, f"{table} is not empty on a fresh install: {n} rows"
+
+
+@pytest.mark.asyncio
+async def test_thirteen_agents_show_twelve_models_the_oldest_gone(rig):
+    """16786 point 6: at most 12 model nodes. Thirteen agents each the newest of
+    their own (agent, route); the oldest model leaves, the twelve ids stay sorted."""
+    names = [f"a{i:02d}" for i in range(13)]
+    agents = [await rig.agent("a-" + n) for n in names]
+    rig.app.state.config.agents = [
+        {"name": "a-" + n, "user_id": "u1", "registry_canonical_id": c} for n, c in zip(names, agents)
+    ]
+    now = time.time()
+    for i, (name, cid) in enumerate(zip(names, agents)):
+        await rig.use("u1", cid, f"model:{name}", "session", at=now - i)  # a00 newest ... a12 oldest
+    data = await rig.ask(await rig.device())
+    ids = [n["id"] for n in data["nodes"] if n["kind"] == "model"]
+    assert len(ids) == 12, f"expected twelve model nodes, got {len(ids)}: {ids}"
+    assert PREFIX + "model:a12" not in ids, "the oldest model did not leave"
+    assert ids == sorted(ids), f"the model nodes are not sorted by id: {ids}"
+
+
+@pytest.mark.asyncio
+async def test_a_sessions_read_device_keeps_the_model_a_plain_device_must_not(rig):
+    """16786 point 1 (SECURITY): rule (b) needs SESSIONS_READ for the session and
+    '' routes. A device without it must not see a stored session model's node;
+    one with it does."""
+    ann = await rig.agent("ann")
+    rig.app.state.config.agents = [{"name": "ann", "user_id": "u1", "registry_canonical_id": ann}]
+    await rig.use("u1", ann, "model:secret", "session", at=time.time())
+    plain = await rig.device(scopes=("agents:read", "activity:read"))  # no sessions:read
+    with_sessions = await rig.device(scopes=("agents:read", "activity:read", "sessions:read"))
+    assert PREFIX + "model:secret" not in _models(await rig.ask(plain)), (
+        "a device without sessions:read kept a stored session model's node")
+    assert PREFIX + "model:secret" in _models(await rig.ask(with_sessions)), (
+        "a device with sessions:read lost the model it should keep")
+
+
+@pytest.mark.asyncio
+async def test_a_gateway_model_is_kept_without_sessions_read(rig):
+    """16786 point 1: the gateway and review routes are NOT gated by SESSIONS_READ
+    -- only session and '' are. A gateway model stays for a plain device."""
+    ann = await rig.agent("ann")
+    rig.app.state.config.agents = [{"name": "ann", "user_id": "u1", "registry_canonical_id": ann}]
+    await rig.use("u1", ann, "model:gw", "gateway", at=time.time())
+    plain = await rig.device(scopes=("agents:read", "activity:read"))
+    assert PREFIX + "model:gw" in _models(await rig.ask(plain)), (
+        "a gateway model was dropped though its route is not session or ''")
 
 
 @pytest.mark.asyncio
@@ -292,55 +411,21 @@ async def test_stored_last_ignores_agents_that_are_not_shown(rig):
 
 
 @pytest.mark.asyncio
-async def test_a_failed_rebuild_rolls_back_and_keeps_the_old_table(rig):
-    """SMALL 5: when a statement fails mid-rebuild (disk full), the open
-    transaction must not stay on the shared connection. ROLLBACK, then raise."""
-    db = rig.app.state.agent_registry._db
-    await db.executescript("DROP TABLE IF EXISTS activity_model_use;")
-    await db.executescript(
-        "CREATE TABLE activity_model_use ("
-        " user_id TEXT NOT NULL, model TEXT NOT NULL, canonical_id TEXT NOT NULL,"
-        " last_at REAL NOT NULL, PRIMARY KEY (user_id, model, canonical_id));")
-    await db.execute(
-        "INSERT INTO activity_model_use (user_id, model, canonical_id, last_at) VALUES (?,?,?,?)",
-        ("u1", "model:old", "cid-ann", 12345.0))
-    await db.commit()
-    from tinyagentos.activity import model_switches
-    # Make the rebuild fail after BEGIN: the INSERT into the new table raises.
-    orig = db.execute
-    fired = {"n": 0}
-
-    async def flaky(sql, *a, **k):
-        if "INSERT INTO activity_model_use_new" in sql:
-            fired["n"] += 1
-            raise RuntimeError("disk full")
-        return await orig(sql, *a, **k)
-
-    db.execute = flaky
-    try:
-        with pytest.raises(RuntimeError):
-            await model_switches._rebuild_with_route(db)
-    finally:
-        db.execute = orig
-    assert fired["n"] == 1, "the rebuild did not reach the INSERT"
-    # The old table must still be there and intact: the rollback unwound it.
-    cols = {r[1] for r in (await (await db.execute("PRAGMA table_info(activity_model_use)")).fetchall())}
-    assert "route" not in cols, "the rebuild left a half-migrated table"
-    rows = [tuple(r) for r in (await (await db.execute(
-        "SELECT user_id, model, canonical_id, last_at FROM activity_model_use")).fetchall())]
-    assert ("u1", "model:old", "cid-ann", 12345.0) in rows, "the rollback lost the old row"
-
-
-@pytest.mark.asyncio
 async def test_the_reviewer_sends_its_stored_last_at_not_a_null(rig):
-    """SMALL 6: a Reviewer with last None. The faces that read it must not see a
-    null: the node sends its stored last_at (the newest stored review use), so
-    the web, the native saver and Slate all read a real time."""
+    """16786 point 6 + SMALL 6: the Reviewer node sends its stored last_at (the
+    NEWEST stored review use over the shown agents), not None, so the web, the
+    native saver and Slate all read a real time."""
     from tinyagentos.activity.feed import REVIEWER
     ann = await rig.agent("ann")
-    rig.app.state.config.agents = [{"name": "ann", "user_id": "u1", "registry_canonical_id": ann}]
-    when = time.time() - 2 * 3600
-    await rig.use("u1", ann, "model:rev", "review", at=when)
+    ben = await rig.agent("ben")  # a second shown agent, with a newer review
+    rig.app.state.config.agents = [
+        {"name": "ann", "user_id": "u1", "registry_canonical_id": ann},
+        {"name": "ben", "user_id": "u1", "registry_canonical_id": ben},
+    ]
+    older = time.time() - 3 * 3600
+    newest = time.time() - 2 * 3600
+    await rig.use("u1", ann, "model:rev", "review", at=older)
+    await rig.use("u1", ben, "model:rev", "review", at=newest)
     data = await rig.ask(await rig.device())
     reviewer = [n for n in data["nodes"] if n["id"] == REVIEWER]
     assert reviewer, "the Reviewer node left though a review use is stored"
@@ -348,3 +433,5 @@ async def test_the_reviewer_sends_its_stored_last_at_not_a_null(rig):
     assert reviewer[0]["last"] is not None, (
         "the Reviewer reports last None; it must send its stored last_at so the "
         "web, native saver and Slate do not read a null")
+    assert reviewer[0]["last"] == newest, (
+        f"the Reviewer's last is not the newest stored review use: {reviewer[0]['last']} != {newest}")

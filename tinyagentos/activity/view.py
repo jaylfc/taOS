@@ -176,6 +176,49 @@ def shown(pulse: Pulse, who: People, owner_id: str, rights: frozenset[str]) -> l
     return [*lines, {"seq": pulse.seq, "at": pulse.at + _SAVED_AFTER, "kind": "save", "from": A2A, "to": MEMORY}]
 
 
+def kept_models(used: list[tuple[str, str, str, float]], agents: set[str],
+                hidden: set[str], rights: frozenset[str]) -> dict[str, float]:
+    """The models rule (b) keeps, from the owner's stored uses: model -> its newest
+    last_at.
+
+    A model has a node when it is the newest of its (agent, route) for an agent
+    the owner shows. A session answer (EXCHANGE in shown()) needs SESSIONS_READ,
+    so without it the ``session`` and ``''`` routes do not count for rule (b),
+    neither for the node nor for its last time; the gateway and review routes do
+    (16786 point 1). ``real_route_agents`` is built from ALL rows first, so a
+    hidden session row does not bring an old ``''`` row back. The hidden check
+    stands AFTER the choice of the newest, so hiding the newest does not promote
+    an older model into its place. The rights are a parameter: the screensaver
+    view passes the device's, the owner's list passes all of them (16788c), so a
+    model kept by a session is in the owner's list even when no device may see
+    it. ACTIVITY_READ not in rights: rule (b) is the screensaver picture right,
+    so nothing is kept."""
+    if ACTIVITY_READ not in rights:
+        return {}
+    session_ok = SESSIONS_READ in rights
+    real_route_agents: set[str] = set()
+    for _model, cid, route, _last_at in used:
+        if route and cid in agents:
+            real_route_agents.add(cid)
+    newest: dict[tuple[str, str], tuple[str, float]] = {}  # (agent, route) -> (model, last_at)
+    for model, cid, route, last_at in used:
+        if not cid or cid not in agents:
+            continue
+        if not session_ok and route in ("session", ""):
+            continue  # a session answer needs SESSIONS_READ (16786 point 1)
+        place = (cid, route)
+        if place not in newest or last_at > newest[place][1]:
+            newest[place] = (model, last_at)
+    kept: dict[str, float] = {}
+    for (cid, route), (model, last_at) in newest.items():
+        if route == "" and cid in real_route_agents:
+            continue  # a '' row of an agent that has a real-route row does not count
+        if model in hidden:
+            continue  # the hidden check stands AFTER the choice of the newest
+        kept[model] = max(kept.get(model, 0.0), last_at)
+    return kept
+
+
 def _models(seen: list[tuple[Pulse, dict]], who: People, rights: frozenset[str]) -> list[dict]:
     """The models that were asked lately, or that their agent still uses, always
     in the same order.
@@ -197,31 +240,10 @@ def _models(seen: list[tuple[Pulse, dict]], who: People, rights: frozenset[str])
     for pulse, _ in seen:
         if pulse.at >= since and pulse.service.startswith(PREFIX):
             asked.setdefault(pulse.service.removeprefix(PREFIX), []).append(pulse)
-    # (b) the newest model of each (agent, route) of a shown agent, from storage.
-    # A '' route (rows from before the upgrade) counts for rule (b) only while
-    # that agent has no row with a real route: once the agent has a real-route
-    # row, its newest real-route model is the one that stays, and the old '' row
-    # must not hold a model for ever.
-    real_route_agents: set[str] = set()
-    newest: dict[tuple[str, str], tuple[str, float]] = {}  # (agent, route) -> (model, last_at)
-    if ACTIVITY_READ in rights:
-        for model, cid, route, last_at in who.used:
-            if not cid or cid not in who.names:
-                continue
-            if route:
-                real_route_agents.add(cid)
-            place = (cid, route)
-            if place not in newest or last_at > newest[place][1]:
-                newest[place] = (model, last_at)
-    kept: set[tuple[str, float]] = set()  # (model, last_at) pairs that rule (b) holds
-    for (cid, route), (model, last_at) in newest.items():
-        if route == "" and cid in real_route_agents:
-            continue  # a '' row of an agent that has a real-route row does not count
-        kept.add((model, last_at))
-    # The hidden check stands AFTER the choice of the newest: a model the owner
-    # switched off is dropped here, so hiding the newest does not promote an
-    # older model of the same (agent, route) into its place.
-    kept = {(m, at) for (m, at) in kept if m not in who.off_models}
+    # (b) the newest model of each (agent, route) of a shown agent, from storage,
+    # through the one shared rule (kept_models) the owner's list also uses, so the
+    # two never drift. The rights gate the session and '' routes (16786 point 1).
+    kept = kept_models(who.used, set(who.names), who.off_models, rights)
     # A model qualifies through (a) when it was asked in the last hour, or through
     # (b) when it is the newest of its (agent, route) and no agent of it is off.
     qualify: dict[str, float] = {}  # model -> last seen (pulse or stored)
@@ -229,9 +251,7 @@ def _models(seen: list[tuple[Pulse, dict]], who: People, rights: frozenset[str])
         if model in who.off_models:
             continue
         qualify[model] = max(qualify.get(model, 0.0), pulses[-1].at)
-    for (model, last_at) in kept:
-        if model in who.off_models:
-            continue
+    for model, last_at in kept.items():
         qualify[model] = max(qualify.get(model, 0.0), last_at)
     # Of what qualifies, the _MODELS most recently asked win; the picture then
     # returns them sorted by model id, so the nodes never change places from one

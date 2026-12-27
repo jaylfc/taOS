@@ -355,6 +355,7 @@ async def test_registry_export_holds_nothing_of_the_tables(app):
     text = str(bundle)
     assert "activity_model_shown" not in text
     assert "activity_model_use" not in text
+    assert "activity_model_use_route" not in text
 
 
 @pytest.mark.asyncio
@@ -399,15 +400,109 @@ async def test_the_minute_goes_by_our_clock_and_a_late_answer_turns_nothing_back
     assert await last(start - 200) == start
 
 
+@pytest.mark.asyncio
+async def test_a_change_of_model_within_the_minute_goes_through(app, client, monkeypatch):
+    """16786 point 2: A then B then A inside one minute on one route. The second A
+    is a CHANGE (the remembered model is B), so it goes through and becomes the
+    newest; on the old code the second A was throttled and B stayed newest."""
+    store = app.state.agent_registry
+    if store._db is None:
+        await store.init()
+    me = _me(app)
+    _feed(app)
+    ann = await _agent(store, "Ann", me)
+    app.state.config = SimpleNamespace(agents=[_entry("Ann", me, ann)])
+    from tinyagentos.activity.model_switches import note as note_gw
+    clock = _clock(monkeypatch)
+    base = clock.now
+    note_gw(app.state, ANSWER, "Ann", "model:a", "claude")
+    await _tasks(app.state)
+    clock.now = base + 10
+    note_gw(app.state, ANSWER, "Ann", "model:b", "claude")
+    await _tasks(app.state)
+    clock.now = base + 20
+    note_gw(app.state, ANSWER, "Ann", "model:a", "claude")
+    await _tasks(app.state)
+    rows = {m: t for m, _c, _r, t in await uses(store, me)}
+    assert rows.get("a") == base + 20, (
+        f"the second A (a change of model) was throttled: {rows}")
+    assert rows.get("b") == base + 10, f"B was not recorded: {rows}"
+
+
+@pytest.mark.asyncio
+async def test_a_failed_write_frees_the_minute_and_the_remembered_model(app, client, monkeypatch):
+    """16786 point 2: a failed write frees its minute AND the remembered model, so
+    the next use of the same model is tried again at once."""
+    store = app.state.agent_registry
+    if store._db is None:
+        await store.init()
+    me = _me(app)
+    _feed(app)
+    ann = await _agent(store, "Ann", me)
+    app.state.config = SimpleNamespace(agents=[_entry("Ann", me, ann)])
+    from tinyagentos.activity.model_switches import note as note_gw
+    import sqlite3
+    orig = store._db.execute
+    failed = {"n": 0}
+
+    async def flaky(sql, *a, **k):
+        if "INSERT INTO activity_model_use_route" in str(sql) and failed["n"] == 0:
+            failed["n"] += 1
+            raise sqlite3.OperationalError("disk full")
+        return await orig(sql, *a, **k)
+
+    monkeypatch.setattr(store._db, "execute", flaky)
+    note_gw(app.state, ANSWER, "Ann", "model:m1", "claude")
+    await _tasks(app.state)
+    assert await uses(store, me) == [], "the failed write stored a row"
+    # the minute and the remembered model are free: the same model is tried again
+    note_gw(app.state, ANSWER, "Ann", "model:m1", "claude")
+    await _tasks(app.state)
+    assert len(await uses(store, me)) == 1, "the minute was not freed after a failed write"
+
+
+@pytest.mark.asyncio
+async def test_first_report_keeps_the_newest_of_two_old_answers(app, client):
+    """16786 point 3: the clamp to now-20 gave two old answers the same time and
+    uses() picked by chance. a-old at now-120 and z-current at now-60: the newest
+    (z-current) must be stored with a strictly newer time, so rule (b) keeps it."""
+    store = app.state.agent_registry
+    if store._db is None:
+        await store.init()
+    me = _me(app)
+    _feed(app)
+    ann = await _agent(store, "Ann", me)
+    app.state.config = SimpleNamespace(agents=[_entry("Ann", me, ann)])
+    collector = await _collector(await _coding(app), me, "box", link=ann)
+    now = time.time()
+
+    def iso(t):
+        return time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(t))
+
+    message = parse(json.dumps({"full": True, "gone": [], "sessions": [
+        {"instance": "i", "run": "r", "id": "s1", "tool": "claude", "project": "p", "state": "working",
+         "answers": [{"model": "a-old", "at": iso(now - 120)}, {"model": "z-current", "at": iso(now - 60)}]}]}).encode())
+    await (await _coding(app)).apply(collector["collector_id"], message)
+    await record_answers(app.state, {"collector_id": collector["collector_id"], "user_id": me}, message)
+    await _tasks(app.state)
+    rows = {m: t for m, _c, _r, t in await uses(store, me)}
+    assert rows.get("a-old") is not None and rows.get("z-current") is not None, f"answers not recorded: {rows}"
+    assert rows["z-current"] > rows["a-old"], (
+        f"the two old answers were stored with the same time (the clamp tied them): {rows}")
+
+
 def test_the_memory_of_the_last_minute_forgets(monkeypatch):
     from tinyagentos.activity import model_switches
 
     clock = _clock(monkeypatch)
     state = SimpleNamespace()
+    # The key is (principal, route); the model is a separate argument now (the
+    # cooldown must let a CHANGE of model through). Each n is a distinct route, so
+    # a distinct key fills the cap.
     for n in range(model_switches._CAP + 1):
-        assert model_switches._decided(state, ("ann", f"m{n}"))
+        assert model_switches._decided(state, ("ann", f"r{n}"), f"m{n}")
     clock.now += 61
-    assert model_switches._decided(state, ("ann", "new"))
+    assert model_switches._decided(state, ("ann", "new"), "new")
     assert list(state.model_use_writes) == [("ann", "new")]
 
 

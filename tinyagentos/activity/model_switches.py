@@ -6,8 +6,15 @@ every use of a model: the LLM gateway, a coding session and a code review all
 say which model answered and under which principal, and only a known owner's
 use is recorded.
 
-A write is at most one per minute per (owner, model, agent), decided in memory
-before anything is read, and it never disturbs the request it belongs to.
+A write is at most one per minute per (owner, model, agent, route), decided in
+memory before anything is read, and it never disturbs the request it belongs to.
+
+Uses live in ``activity_model_use_route``, keyed over (owner, model, agent,
+route). The old three-column ``activity_model_use`` is left exactly as it is on
+dev and is never dropped, renamed or written by this program: a rollback brings
+back the old program, which needs that table, and ``ensure_tables`` copies its
+rows into the route table on every start so a use the old program noted during a
+rollback comes along afterwards.
 """
 from __future__ import annotations
 
@@ -24,59 +31,21 @@ logger = logging.getLogger(__name__)
 MINUTE = 60.0
 _CAP = 1000
 _NON_AGENTS = frozenset({"local"})
-_USE_COLUMNS = ("user_id", "model", "canonical_id", "route", "last_at")
 
 __all__ = ["ensure_tables", "note", "note_use", "uses", "switches", "read_off", "set_off"]
 
 
-async def _has_route(conn) -> bool:
-    """Whether activity_model_use exists and already holds the route column."""
-    cur = await conn.execute(
-        "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'activity_model_use'")
-    if await cur.fetchall() == []:
-        return False  # no table yet: ensure_tables just made it with route
-    cur = await conn.execute("PRAGMA table_info(activity_model_use)")
-    return "route" in {row[1] for row in await cur.fetchall()}
-
-
-async def _rebuild_with_route(conn) -> None:
-    """Add route to an old activity_model_use, in place, losing no row: a new
-    table with the new primary key, the rows copied with route '', then swap.
-    The swap is one transaction, so a crash anywhere leaves the old table.
-
-    The statements run one at a time inside an explicit transaction (not
-    executescript, which commits on its own and gives no handle to roll back),
-    so a failure part-way (a full disk, say) rolls the whole thing back and
-    leaves the old table intact, instead of leaving an open transaction on the
-    shared connection."""
-    statements = (
-        "PRAGMA legacy_alter_table=OFF",
-        "BEGIN IMMEDIATE",
-        """CREATE TABLE activity_model_use_new (
-            user_id       TEXT    NOT NULL,
-            model         TEXT    NOT NULL,
-            canonical_id  TEXT    NOT NULL,
-            route         TEXT    NOT NULL DEFAULT '',
-            last_at       REAL    NOT NULL,
-            PRIMARY KEY (user_id, model, canonical_id, route)
-        )""",
-        """INSERT INTO activity_model_use_new (user_id, model, canonical_id, route, last_at)
-            SELECT user_id, model, canonical_id, '', last_at FROM activity_model_use""",
-        "DROP TABLE activity_model_use",
-        "ALTER TABLE activity_model_use_new RENAME TO activity_model_use",
-        "COMMIT",
-    )
-    try:
-        for sql in statements:
-            await conn.execute(sql)
-    except Exception:
-        await conn.rollback()
-        raise
-
-
 async def ensure_tables(conn) -> None:
-    """The two tables, idempotently: shown and used. An activity_model_use made
-    before route gained its column is upgraded in place, no row lost."""
+    """The tables, idempotently: shown, used (dev shape, for a rollback) and the
+    route table this program reads and writes.
+
+    The old ``activity_model_use`` keeps its dev shape (three-column key, no
+    route column) and is never written by this program. Its rows are copied into
+    ``activity_model_use_route`` on EVERY start, as route '', with
+    ``ON CONFLICT DO UPDATE SET last_at = MAX(...)``: it can run twice, two
+    openers do no harm, and a use an old program wrote during a rollback comes
+    along at the next start (16787). MAX keeps the newer last_at, so re-copying
+    is idempotent and never loses a newer time."""
     await conn.executescript(
         """
         CREATE TABLE IF NOT EXISTS activity_model_shown (
@@ -89,6 +58,13 @@ async def ensure_tables(conn) -> None:
             user_id       TEXT    NOT NULL,
             model         TEXT    NOT NULL,
             canonical_id  TEXT    NOT NULL,
+            last_at       REAL    NOT NULL,
+            PRIMARY KEY (user_id, model, canonical_id)
+        );
+        CREATE TABLE IF NOT EXISTS activity_model_use_route (
+            user_id       TEXT    NOT NULL,
+            model         TEXT    NOT NULL,
+            canonical_id  TEXT    NOT NULL,
             route         TEXT    NOT NULL DEFAULT '',
             last_at       REAL    NOT NULL,
             PRIMARY KEY (user_id, model, canonical_id, route)
@@ -96,8 +72,18 @@ async def ensure_tables(conn) -> None:
         """
     )
     await conn.commit()
-    if not await _has_route(conn):
-        await _rebuild_with_route(conn)
+    # Copy the old rows in on every start (16787). SQLite needs "WHERE true" in
+    # the SELECT before ON CONFLICT (verified on 3.46.1: without it the upsert is
+    # a syntax error). MAX keeps the newer last_at, so running every start is
+    # idempotent and monotonic: a use an old program wrote during a rollback is
+    # picked up at the next start without ever losing a newer time.
+    await conn.execute(
+        """INSERT INTO activity_model_use_route (user_id, model, canonical_id, route, last_at)
+           SELECT user_id, model, canonical_id, '', last_at FROM activity_model_use WHERE true
+           ON CONFLICT(user_id, model, canonical_id, route)
+           DO UPDATE SET last_at = MAX(last_at, excluded.last_at)"""
+    )
+    await conn.commit()
 
 
 def _principal(principal: str) -> bool:
@@ -126,30 +112,38 @@ async def _resolve(state: object, store, principal: str) -> tuple[str, str] | No
 
 
 def _cooldown(state: object) -> dict:
-    """The in-memory last-write time per (owner, model, agent), and the
-    per-(principal, model) key before the owner is known. It forgets entries
-    older than a minute once it holds more than 1000."""
+    """The in-memory last write per key, as (model, time). The key is the pair a
+    write is throttled over: (principal, route) before the owner is known, and
+    (owner, cid, route) for the write itself. It forgets entries older than a
+    minute once it holds more than 1000."""
     cache = getattr(state, "model_use_writes", None)
     if cache is None:
         cache = {}
         setattr(state, "model_use_writes", cache)
     now = time.time()
     if len(cache) > _CAP:
-        for old in [k for k, t in cache.items() if now - t > MINUTE]:
+        for old in [k for k, (_m, t) in cache.items() if now - t > MINUTE]:
             cache.pop(old, None)
     return cache
 
 
-def _decided(state: object, k: tuple) -> bool:
-    """True when this key may write: nothing recent for it. Records the time.
+def _decided(state: object, k: tuple, model: str) -> bool:
+    """True when this key may write: the model changed, or nothing was written
+    for it in the last minute. Records the model and the time.
 
-    By this controller's clock, never by the time of the use: that one can come
-    from another machine and may lie in the past."""
+    A CHANGE of model always goes through, even inside a minute: A then B then A
+    must store the second A, or B would stay the newest for ever. The same model
+    again inside the minute stays throttled. By this controller's clock, never by
+    the time of the use: that one can come from another machine and may lie in
+    the past."""
     now = time.time()
     cache = _cooldown(state)
-    if k in cache and now - cache[k] < MINUTE:
-        return False
-    cache[k] = now
+    held = cache.get(k)
+    if held is not None and now - held[1] < MINUTE:
+        if held[0] == model:
+            return False  # the same model again inside the minute: throttled
+        # A different model: a change goes through (fall through to record it).
+    cache[k] = (model, now)
     return True
 
 
@@ -167,7 +161,8 @@ def note(state: object, kind: str, principal: object, service: str,
     Nothing is noted for a non-agent principal or an unknown agent. Whatever
     fails here is logged by type only and never reaches the request, the list of
     session answers or the review. The write is at most one per minute per
-    (owner, model, agent, route), decided before any read.
+    (owner, model, agent, route), decided before any read, and a change of model
+    always goes through.
     """
     if not service.startswith(PREFIX):
         return
@@ -183,9 +178,9 @@ def note(state: object, kind: str, principal: object, service: str,
         return  # no task set or no running loop: note nothing, never warn
     model = service[len(PREFIX):]
     now = at if at is not None else time.time()
-    k = (principal, model, route)
-    if not _decided(state, k):
-        return  # this principal and model had a note in the last minute
+    k = (principal, route)
+    if not _decided(state, k, model):
+        return  # this principal and route had the same model in the last minute
     coro = _write(state, store, principal, model, now, route)
     try:
         _create_supervised_task(coro, task_set)
@@ -219,39 +214,40 @@ async def _use_coro(state: object, store, owner: str, cid: str, model: str, now:
 async def _write(state: object, store, principal: str, model: str, now: float,
                  route: str = "") -> None:
     """Resolve the owner and write the use once, unless this minute already
-    wrote it. A failure is logged by type only and frees the minute, so the next
-    use is tried again."""
+    wrote the same model. A failure is logged by type only and frees the minute
+    and the remembered model, so the next use is tried again."""
     try:
         resolved = await _resolve(state, store, principal)
     except Exception as exc:  # noqa: BLE001
         logger.warning("activity: model use not resolved (%s)", type(exc).__name__)
-        _cooldown(state).pop((principal, model, route), None)
+        _cooldown(state).pop((principal, route), None)
         return
     if resolved is None:
         return
     # The coarse key above already holds the principal; the write is one per
     # (owner, model, agent, route) so a second agent of the same owner is its own.
     if not await _use(state, store, resolved[0], resolved[1], model, now, route):
-        _cooldown(state).pop((principal, model, route), None)
+        _cooldown(state).pop((principal, route), None)
 
 
 async def _use(state: object, store, owner: str, cid: str, model: str, now: float,
                route: str = "") -> bool:
     """One write per minute per (owner, model, agent, route), decided before the
-    read. False only when the write failed: then its minute is free again."""
-    if not _decided(state, (owner, model, cid, route)):
+    read, and a change of model always goes through. False only when the write
+    failed: then its minute and remembered model are free again."""
+    if not _decided(state, (owner, cid, route), model):
         return True
     try:
         async with store._write_lock:
             await store._db.execute(
-                "INSERT INTO activity_model_use (user_id, model, canonical_id, route, last_at) "
+                "INSERT INTO activity_model_use_route (user_id, model, canonical_id, route, last_at) "
                 "VALUES (?, ?, ?, ?, ?) "
                 "ON CONFLICT(user_id, model, canonical_id, route) DO UPDATE SET last_at = MAX(last_at, excluded.last_at)",
                 (owner, model, cid, route, now))
             await store._db.commit()
     except Exception as exc:  # noqa: BLE001 - the use log never disturbs the request
         logger.warning("activity: model use write failed (%s)", type(exc).__name__)
-        _cooldown(state).pop((owner, model, cid, route), None)
+        _cooldown(state).pop((owner, cid, route), None)
         return False
     return True
 
@@ -260,7 +256,7 @@ async def uses(store, owner: str, model: str | None = None, within: float | None
     """(model, canonical_id, route, last_at) the owner used, optionally one model."""
     if store._db is None:
         return []
-    sql = "SELECT model, canonical_id, route, last_at FROM activity_model_use WHERE user_id = ?"
+    sql = "SELECT model, canonical_id, route, last_at FROM activity_model_use_route WHERE user_id = ?"
     params: list = [owner]
     if model is not None:
         sql += " AND model = ?"
