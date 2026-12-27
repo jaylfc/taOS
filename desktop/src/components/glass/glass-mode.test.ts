@@ -1,0 +1,109 @@
+import { describe, it, expect } from "vitest";
+import { glassMode, computeGlassAlpha, contrastRatio } from "./glass-mode";
+
+describe("glassMode", () => {
+  it("covers every row of the mode table", () => {
+    // Phone layout, over wallpaper, prepared ready -> prepared (regardless of reduceEffects)
+    expect(glassMode({ phone: true, reduceEffects: false, over: "wallpaper", prepared: true })).toBe("prepared");
+    expect(glassMode({ phone: true, reduceEffects: true, over: "wallpaper", prepared: true })).toBe("prepared");
+
+    // Phone layout, anything else -> dense (regardless of reduceEffects)
+    expect(glassMode({ phone: true, reduceEffects: false, over: "wallpaper", prepared: false })).toBe("dense");
+    expect(glassMode({ phone: true, reduceEffects: true, over: "wallpaper", prepared: false })).toBe("dense");
+    expect(glassMode({ phone: true, reduceEffects: false, over: "app", prepared: true })).toBe("dense");
+    expect(glassMode({ phone: true, reduceEffects: true, over: "app", prepared: true })).toBe("dense");
+    expect(glassMode({ phone: true, reduceEffects: false, over: "app", prepared: false })).toBe("dense");
+    expect(glassMode({ phone: true, reduceEffects: true, over: "app", prepared: false })).toBe("dense");
+
+    // Desktop, reduce effects off -> live
+    expect(glassMode({ phone: false, reduceEffects: false, over: "wallpaper", prepared: false })).toBe("live");
+    expect(glassMode({ phone: false, reduceEffects: false, over: "wallpaper", prepared: true })).toBe("live");
+    expect(glassMode({ phone: false, reduceEffects: false, over: "app", prepared: false })).toBe("live");
+    expect(glassMode({ phone: false, reduceEffects: false, over: "app", prepared: true })).toBe("live");
+
+    // Desktop, reduce effects on -> solid
+    expect(glassMode({ phone: false, reduceEffects: true, over: "wallpaper", prepared: false })).toBe("solid");
+    expect(glassMode({ phone: false, reduceEffects: true, over: "wallpaper", prepared: true })).toBe("solid");
+    expect(glassMode({ phone: false, reduceEffects: true, over: "app", prepared: false })).toBe("solid");
+    expect(glassMode({ phone: false, reduceEffects: true, over: "app", prepared: true })).toBe("solid");
+  });
+
+  it("never returns live for phone under any combination of inputs", () => {
+    for (const reduceEffects of [false, true]) {
+      for (const over of ["wallpaper", "app"] as const) {
+        for (const prepared of [false, true]) {
+          expect(glassMode({ phone: true, reduceEffects, over, prepared })).not.toBe("live");
+        }
+      }
+    }
+  });
+});
+
+describe("computeGlassAlpha (tint step for 4.5:1 contrast)", () => {
+  const darkBg: [number, number, number] = [29, 29, 31];
+  const darkText: [number, number, number] = [225, 225, 227];
+  const lightBg: [number, number, number] = [245, 245, 247];
+  const lightText: [number, number, number] = [29, 29, 31];
+
+  it("raises alpha on a white wallpaper in dark mode until contrast >= 4.5:1", () => {
+    const white: [number, number, number] = [255, 255, 255];
+    const alpha = computeGlassAlpha({
+      scheme: "dark",
+      baseAlpha: 0.55,
+      tintRgb: darkBg,
+      textRgb: darkText,
+      sampleRgb: white,
+    });
+    expect(alpha).toBeGreaterThan(0.55);
+    expect(alpha).toBeLessThanOrEqual(0.9);
+    const blended: [number, number, number] = [
+      Math.round(darkBg[0] * alpha + white[0] * (1 - alpha)),
+      Math.round(darkBg[1] * alpha + white[1] * (1 - alpha)),
+      Math.round(darkBg[2] * alpha + white[2] * (1 - alpha)),
+    ];
+    expect(contrastRatio(darkText, blended)).toBeGreaterThanOrEqual(4.5);
+  });
+
+  it("keeps dark base alpha at 0.55 on a black wallpaper", () => {
+    const black: [number, number, number] = [0, 0, 0];
+    const alpha = computeGlassAlpha({
+      scheme: "dark",
+      baseAlpha: 0.55,
+      tintRgb: darkBg,
+      textRgb: darkText,
+      sampleRgb: black,
+    });
+    expect(alpha).toBeCloseTo(0.55, 5);
+  });
+
+  it("raises alpha on a black wallpaper in light mode until contrast >= 4.5:1", () => {
+    const black: [number, number, number] = [0, 0, 0];
+    const alpha = computeGlassAlpha({
+      scheme: "light",
+      baseAlpha: 0.72,
+      tintRgb: lightBg,
+      textRgb: lightText,
+      sampleRgb: black,
+    });
+    expect(alpha).toBeGreaterThanOrEqual(0.72);
+    expect(alpha).toBeLessThanOrEqual(0.9);
+    const blended: [number, number, number] = [
+      Math.round(lightBg[0] * alpha + black[0] * (1 - alpha)),
+      Math.round(lightBg[1] * alpha + black[1] * (1 - alpha)),
+      Math.round(lightBg[2] * alpha + black[2] * (1 - alpha)),
+    ];
+    expect(contrastRatio(lightText, blended)).toBeGreaterThanOrEqual(4.5);
+  });
+
+  it("keeps light base alpha at 0.72 on a white wallpaper", () => {
+    const white: [number, number, number] = [255, 255, 255];
+    const alpha = computeGlassAlpha({
+      scheme: "light",
+      baseAlpha: 0.72,
+      tintRgb: lightBg,
+      textRgb: lightText,
+      sampleRgb: white,
+    });
+    expect(alpha).toBeCloseTo(0.72, 5);
+  });
+});

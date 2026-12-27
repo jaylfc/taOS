@@ -1,0 +1,146 @@
+import { describe, it, expect, vi } from "vitest";
+import {
+  computePlacement,
+  boxBlurRgba,
+  createPreparedWallpaperBuilder,
+  type WallpaperFitMode,
+} from "./prepared-wallpaper";
+
+describe("computePlacement", () => {
+  const dstW = 120;
+  const dstH = 240;
+
+  it("handles all five fits for a wide image", () => {
+    const srcW = 400;
+    const srcH = 200;
+
+    const fill = computePlacement(srcW, srcH, dstW, dstH, "fill");
+    expect(fill.kind).toBe("draw");
+    expect(fill.dw).toBeGreaterThanOrEqual(dstW);
+    expect(fill.dh).toBeGreaterThanOrEqual(dstH);
+    expect(fill.dx).toBeLessThanOrEqual(0);
+
+    const fit = computePlacement(srcW, srcH, dstW, dstH, "fit");
+    expect(fit.kind).toBe("draw");
+    expect(fit.dw).toBeCloseTo(dstW, 3);
+    expect(fit.dh).toBeLessThan(dstH);
+    expect(fit.dy).toBeGreaterThan(0);
+
+    const stretch = computePlacement(srcW, srcH, dstW, dstH, "stretch");
+    expect(stretch).toEqual({ kind: "draw", dx: 0, dy: 0, dw: dstW, dh: dstH });
+
+    const center = computePlacement(srcW, srcH, dstW, dstH, "center");
+    expect(center.kind).toBe("draw");
+    expect(center.dw).toBe(srcW);
+    expect(center.dh).toBe(srcH);
+    expect(center.dx).toBe((dstW - srcW) / 2);
+
+    const tile = computePlacement(srcW, srcH, dstW, dstH, "tile");
+    expect(tile.kind).toBe("tile");
+  });
+
+  it("handles all five fits for a tall image", () => {
+    const srcW = 100;
+    const srcH = 400;
+    const fits: WallpaperFitMode[] = ["fill", "fit", "stretch", "center", "tile"];
+    for (const f of fits) {
+      const p = computePlacement(srcW, srcH, dstW, dstH, f);
+      if (f === "tile") {
+        expect(p.kind).toBe("tile");
+      } else {
+        expect(p.kind).toBe("draw");
+        expect(p.dw).toBeGreaterThan(0);
+        expect(p.dh).toBeGreaterThan(0);
+      }
+    }
+    const fit = computePlacement(srcW, srcH, dstW, dstH, "fit");
+    expect(fit.dh).toBeCloseTo(dstH, 3);
+    expect(fit.dw).toBeLessThan(dstW);
+    expect(fit.dx).toBeGreaterThan(0);
+  });
+});
+
+describe("boxBlurRgba", () => {
+  it("keeps an even colour exact and does not darken the edge", () => {
+    const w = 11;
+    const h = 11;
+    const buf = new Uint8ClampedArray(w * h * 4);
+    for (let i = 0; i < w * h; i++) {
+      buf[i * 4] = 80;
+      buf[i * 4 + 1] = 140;
+      buf[i * 4 + 2] = 200;
+      buf[i * 4 + 3] = 255;
+    }
+    const out = boxBlurRgba(buf, w, h, 2);
+    for (let i = 0; i < w * h; i++) {
+      expect(out[i * 4]).toBe(80);
+      expect(out[i * 4 + 1]).toBe(140);
+      expect(out[i * 4 + 2]).toBe(200);
+      expect(out[i * 4 + 3]).toBe(255);
+    }
+  });
+
+  it("spreads one bright centre point evenly to both sides", () => {
+    const w = 11;
+    const h = 11;
+    const buf = new Uint8ClampedArray(w * h * 4);
+    for (let i = 0; i < w * h; i++) buf[i * 4 + 3] = 255;
+    const cx = 5;
+    const cy = 5;
+    const cidx = (cy * w + cx) * 4;
+    buf[cidx] = 255;
+    buf[cidx + 1] = 255;
+    buf[cidx + 2] = 255;
+
+    const out = boxBlurRgba(buf, w, h, 1);
+    const left = out[(cy * w + (cx - 1)) * 4];
+    const right = out[(cy * w + (cx + 1)) * 4];
+    const up = out[((cy - 1) * w + cx) * 4];
+    const down = out[((cy + 1) * w + cx) * 4];
+    expect(left).toBeGreaterThan(0);
+    expect(left).toBe(right);
+    expect(up).toBe(down);
+    expect(left).toBe(up);
+  });
+});
+
+describe("createPreparedWallpaperBuilder", () => {
+  it("drops a slow older build that finishes after a newer one", async () => {
+    let resolveSlow!: (v: { url: string; minRgb: [number, number, number]; maxRgb: [number, number, number] } | null) => void;
+    let resolveFast!: (v: { url: string; minRgb: [number, number, number]; maxRgb: [number, number, number] } | null) => void;
+    const slowP = new Promise<{ url: string; minRgb: [number, number, number]; maxRgb: [number, number, number] } | null>((r) => {
+      resolveSlow = r;
+    });
+    const fastP = new Promise<{ url: string; minRgb: [number, number, number]; maxRgb: [number, number, number] } | null>((r) => {
+      resolveFast = r;
+    });
+
+    const revoked: string[] = [];
+    const render = vi
+      .fn()
+      .mockReturnValueOnce(slowP)
+      .mockReturnValueOnce(fastP);
+
+    const builder = createPreparedWallpaperBuilder(render, (u) => revoked.push(u));
+    const p1 = builder.build("url(/a.jpg)");
+    const p2 = builder.build("url(/b.jpg)");
+
+    resolveFast({ url: "blob:fast", minRgb: [10, 10, 10], maxRgb: [20, 20, 20] });
+    const r2 = await p2;
+    expect(r2?.url).toBe("blob:fast");
+
+    resolveSlow({ url: "blob:slow", minRgb: [10, 10, 10], maxRgb: [20, 20, 20] });
+    const r1 = await p1;
+    expect(r1).toBeNull();
+    expect(builder.current()?.url).toBe("blob:fast");
+    expect(revoked).toContain("blob:slow");
+  });
+
+  it("returns null when image loading fails without throwing", async () => {
+    const builder = createPreparedWallpaperBuilder(async () => {
+      throw new Error("404");
+    });
+    await expect(builder.build("url(/missing.jpg)")).resolves.toBeNull();
+    expect(builder.current()).toBeNull();
+  });
+});
