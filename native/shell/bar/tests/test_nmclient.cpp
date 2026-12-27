@@ -63,12 +63,20 @@ private slots:
 
     void missingBackendSaysSo() {
         nm->bus().unregisterService(NM);
-        startClient();
+        QTemporaryDir d;
+        client.reset(new NmClient(clientBus, d.path()));
+        client->start();
         QTRY_VERIFY(!client->wifiMessage().isEmpty());
         QVERIFY(!client->available());
-        QCOMPARE(client->wifiMessage(), QStringLiteral("Wi-Fi is not available on this computer"));
+        QCOMPARE(client->reason(), QStringLiteral("no_adapter"));
+        QCOMPARE(client->wifiMessage(), QStringLiteral("This computer has no Wi-Fi adapter"));
         QVERIFY(!client->switchVisible());
         QCOMPARE(client->kind(), QString());
+
+        QDir().mkpath(d.path() + "/sys/class/net/wlo1/wireless");
+        client->setSysRoot(d.path());
+        QCOMPARE(client->reason(), QStringLiteral("service_missing"));
+        QCOMPARE(client->wifiMessage(), QStringLiteral("Wi-Fi is not set up on this computer yet. Run the taOS update to finish it."));
     }
     void noWifiAdapter() {
         nm->addEthernet(20, false, 0);

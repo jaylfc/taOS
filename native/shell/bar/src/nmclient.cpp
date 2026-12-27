@@ -4,10 +4,12 @@
 #include <QDBusObjectPath>
 #include <QDBusVariant>
 #include <QLocale>
+#include <QProcess>
 #include <QUuid>
 #include <algorithm>
 
 #include "dbusutil.h"
+#include "network.h"
 
 using namespace dbusutil;
 
@@ -23,7 +25,7 @@ const char *kSettingsIface = "org.freedesktop.NetworkManager.Settings";
 const char *kConn = "org.freedesktop.NetworkManager.Settings.Connection";
 
 enum { DevEthernet = 1, DevWifi = 2 };
-enum { StUnavailable = 20, StDisconnected = 30, StPrepare = 40, StSecondaries = 90, StActivated = 100, StFailed = 120 };
+enum { StUnmanaged = 10, StUnavailable = 20, StDisconnected = 30, StPrepare = 40, StSecondaries = 90, StActivated = 100, StFailed = 120 };
 enum { KeyPsk = 0x100, KeyEap = 0x200, KeySae = 0x400 };
 
 QString q(const QString &ssid) { return QStringLiteral("“") + ssid + QStringLiteral("”"); }
@@ -32,8 +34,8 @@ bool authReason(uint r) { return r >= 7 && r <= 11; }
 
 // ---- client --------------------------------------------------------------
 
-NmClient::NmClient(const QDBusConnection &bus, QObject *parent)
-    : QObject(parent), m_bus(bus), m_watcher(m_service, bus, QDBusServiceWatcher::WatchForOwnerChange) {
+NmClient::NmClient(const QDBusConnection &bus, const QString &sysRoot, QObject *parent)
+    : QObject(parent), m_bus(bus), m_sysRoot(sysRoot), m_watcher(m_service, bus, QDBusServiceWatcher::WatchForOwnerChange) {
     registerTypes();
     m_rebuild.setSingleShot(true);
     m_rebuild.setInterval(60);
@@ -43,6 +45,18 @@ NmClient::NmClient(const QDBusConnection &bus, QObject *parent)
     connect(&m_scanTimer, &QTimer::timeout, this, &NmClient::scan);
     connect(&m_watcher, &QDBusServiceWatcher::serviceRegistered, this, [this] { refreshAll(); });
     connect(&m_watcher, &QDBusServiceWatcher::serviceUnregistered, this, [this] { clearAll(); });
+}
+
+NmClient::NmClient(const QDBusConnection &bus, QObject *parent)
+    : NmClient(bus, QString(), parent) {}
+
+void NmClient::setSysRoot(const QString &root) {
+    m_sysRoot = root;
+    emit changed();
+}
+
+void NmClient::setTakeCableRunner(std::function<QString(const QString &iface, bool *ok)> runner) {
+    m_takeCableRunner = std::move(runner);
 }
 
 void NmClient::start() {
@@ -73,9 +87,16 @@ void NmClient::start() {
 
 void NmClient::clearAll() {
     m_available = false;
-    m_wifiDev.clear(); m_ethDev.clear(); m_activeAp.clear();
-    m_aps.clear(); m_known.clear();
-    m_wifiOn = false; m_wifiHw = true; m_wifiState = m_ethState = 0;
+    m_wifiDev.clear();
+    m_ethDevs.clear();
+    m_ethConns.clear();
+    m_activeAp.clear();
+    m_aps.clear();
+    m_known.clear();
+    m_wifiOn = false;
+    m_wifiHw = true;
+    m_wifiState = 0;
+    m_ethConfirmPending = false;
     m_attemptSsid.clear();
     m_model.setRows({});
     emit changed();
@@ -103,6 +124,7 @@ void NmClient::loadDevice(const QString &path) {
         if (!ok) return;
         const int type = p.value(QStringLiteral("DeviceType")).toInt();
         const int state = p.value(QStringLiteral("State")).toInt();
+        const QString iface = p.value(QStringLiteral("Interface")).toString();
         if (type == DevWifi && m_wifiDev.isEmpty()) {
             m_wifiDev = path;
             m_wifiState = state;
@@ -117,13 +139,16 @@ void NmClient::loadDevice(const QString &path) {
                      if (isError(r)) return;
                      for (const QString &a : toPaths(r.arguments().value(0))) loadAp(a);
                  });
-        } else if (type == DevEthernet && m_ethDev.isEmpty()) {
-            m_ethDev = path;
-            m_ethState = state;
-            getAll(m_bus, m_service, path, QString::fromLatin1(kWired), this, [this](const QVariantMap &w, bool ok2) {
-                if (!ok2) return;
-                m_ethSpeed = w.value(QStringLiteral("Speed")).toInt();
-                m_ethCarrier = w.value(QStringLiteral("Carrier")).toBool();
+        } else if (type == DevEthernet) {
+            EthDev &ed = m_ethDevs[path];
+            ed.path = path;
+            ed.iface = iface;
+            ed.state = state;
+            getAll(m_bus, m_service, path, QString::fromLatin1(kWired), this, [this, path](const QVariantMap &w, bool ok2) {
+                if (!ok2 || !m_ethDevs.contains(path)) return;
+                EthDev &e = m_ethDevs[path];
+                e.speed = w.value(QStringLiteral("Speed")).toInt();
+                e.carrier = w.value(QStringLiteral("Carrier")).toBool();
                 scheduleRebuild();
             });
         }
@@ -155,22 +180,34 @@ void NmClient::loadKnown() {
          QStringLiteral("ListConnections"), {}, this, [this](const QDBusMessage &r) {
              if (isError(r)) return;
              const QStringList paths = toPaths(r.arguments().value(0));
-             auto acc = QSharedPointer<QHash<QString, QString>>::create();
+             auto accWifi = QSharedPointer<QHash<QString, QString>>::create();
+             auto accEth = QSharedPointer<QHash<QString, DBusSettings>>::create();
              auto left = QSharedPointer<int>::create(int(paths.size()));
-             if (paths.isEmpty()) { m_known.clear(); scheduleRebuild(); }
+             if (paths.isEmpty()) {
+                 m_known.clear();
+                 m_ethConns.clear();
+                 scheduleRebuild();
+                 return;
+             }
              for (const QString &c : paths) {
                  call(m_bus, m_service, c, QString::fromLatin1(kConn), QStringLiteral("GetSettings"), {}, this,
-                      [this, c, acc, left](const QDBusMessage &g) {
+                      [this, c, accWifi, accEth, left](const QDBusMessage &g) {
                           if (!isError(g)) {
                               const DBusSettings s = toSettings(g.arguments().value(0));
-                              const QVariantMap w = s.value(QStringLiteral("802-11-wireless"));
-                              if (s.value(QStringLiteral("connection")).value(QStringLiteral("type")).toString()
-                                      == QLatin1String("802-11-wireless")) {
+                              const QString type = s.value(QStringLiteral("connection")).value(QStringLiteral("type")).toString();
+                              if (type == QLatin1String("802-11-wireless")) {
+                                  const QVariantMap w = s.value(QStringLiteral("802-11-wireless"));
                                   const QString ssid = QString::fromUtf8(toBytes(w.value(QStringLiteral("ssid"))));
-                                  if (!ssid.isEmpty()) acc->insert(ssid, c);
+                                  if (!ssid.isEmpty()) accWifi->insert(ssid, c);
+                              } else if (type == QLatin1String("802-3-ethernet")) {
+                                  accEth->insert(c, s);
                               }
                           }
-                          if (--*left == 0) { m_known = *acc; scheduleRebuild(); }
+                          if (--*left == 0) {
+                              m_known = *accWifi;
+                              m_ethConns = *accEth;
+                              scheduleRebuild();
+                          }
                       });
              }
          });
@@ -185,7 +222,7 @@ void NmClient::onDeviceAdded(const QDBusMessage &m) {
 void NmClient::onDeviceRemoved(const QDBusMessage &m) {
     const QString p = toPaths(m.arguments().value(0)).value(0);
     if (p == m_wifiDev) { m_wifiDev.clear(); m_aps.clear(); m_activeAp.clear(); m_wifiState = 0; }
-    if (p == m_ethDev) { m_ethDev.clear(); m_ethState = 0; }
+    m_ethDevs.remove(p);
     scheduleRebuild();
 }
 
@@ -218,10 +255,12 @@ void NmClient::onProps(const QDBusMessage &m) {
             m_activeAp = toPaths(p.value(QStringLiteral("ActiveAccessPoint"))).value(0);
             if (m_activeAp == QLatin1String("/")) m_activeAp.clear();
         }
-    } else if (path == m_ethDev) {
-        if (p.contains(QStringLiteral("State"))) m_ethState = p.value(QStringLiteral("State")).toInt();
-        if (p.contains(QStringLiteral("Speed"))) m_ethSpeed = p.value(QStringLiteral("Speed")).toInt();
-        if (p.contains(QStringLiteral("Carrier"))) m_ethCarrier = p.value(QStringLiteral("Carrier")).toBool();
+    } else if (m_ethDevs.contains(path)) {
+        EthDev &ed = m_ethDevs[path];
+        if (p.contains(QStringLiteral("State"))) ed.state = p.value(QStringLiteral("State")).toInt();
+        if (p.contains(QStringLiteral("Interface"))) ed.iface = p.value(QStringLiteral("Interface")).toString();
+        if (p.contains(QStringLiteral("Speed"))) ed.speed = p.value(QStringLiteral("Speed")).toInt();
+        if (p.contains(QStringLiteral("Carrier"))) ed.carrier = p.value(QStringLiteral("Carrier")).toBool();
     } else if (m_aps.contains(path)) {
         Ap &ap = m_aps[path];
         fillAp(p, &ap.ssid, &ap.strength, &ap.flags, &ap.wpa, &ap.rsn);
@@ -232,23 +271,29 @@ void NmClient::onProps(const QDBusMessage &m) {
 }
 
 void NmClient::onDeviceState(const QDBusMessage &m) {
-    if (m.path() != m_wifiDev) return;
     const QList<QVariant> a = m.arguments();
     if (a.size() < 3) return;
     const uint ns = a.at(0).toUInt(), os = a.at(1).toUInt(), reason = a.at(2).toUInt();
-    m_wifiState = int(ns);
-    if (!m_attemptSsid.isEmpty()) {
-        if (ns == StActivated) {
-            const QString s = m_attemptSsid;
-            m_attemptSsid.clear(); m_attemptConn.clear(); m_attemptCreated = false;
-            m_error.clear();
-            emit errorChanged();
-            announce(tr("Connected to %1").arg(q(s)));
-        } else if (ns == StFailed || (ns == StDisconnected && os >= StPrepare && os <= StSecondaries)) {
-            fail(m_attemptSsid, reason);
+    if (m.path() == m_wifiDev) {
+        m_wifiState = int(ns);
+        if (!m_attemptSsid.isEmpty()) {
+            if (ns == StActivated) {
+                const QString s = m_attemptSsid;
+                m_attemptSsid.clear(); m_attemptConn.clear(); m_attemptCreated = false;
+                m_error.clear();
+                emit errorChanged();
+                announce(tr("Connected to %1").arg(q(s)));
+            } else if (ns == StFailed || (ns == StDisconnected && os >= StPrepare && os <= StSecondaries)) {
+                fail(m_attemptSsid, reason);
+            }
         }
+        scheduleRebuild();
+        return;
     }
-    scheduleRebuild();
+    if (m_ethDevs.contains(m.path())) {
+        m_ethDevs[m.path()].state = int(ns);
+        scheduleRebuild();
+    }
 }
 
 void NmClient::fail(QString ssid, uint reason) {
@@ -294,17 +339,72 @@ void NmClient::clearError() {
 
 // ---- derived state -------------------------------------------------------
 
+QString NmClient::reason() const {
+    if (!m_available)
+        return Network::hasWirelessAdapter(m_sysRoot) ? QStringLiteral("service_missing") : QStringLiteral("no_adapter");
+    if (!wifiPresent()) return QStringLiteral("no_adapter");
+    if (m_wifiState == StUnmanaged) return QStringLiteral("unmanaged");
+    if (!m_wifiHw) return QStringLiteral("hardware_off");
+    if (!m_wifiOn) return QStringLiteral("off");
+    return QStringLiteral("ok");
+}
+
+bool NmClient::switchEnabled() const {
+    return m_available && wifiPresent() && m_wifiHw && m_wifiState != StUnmanaged;
+}
+
 QString NmClient::wifiMessage() const {
-    if (!m_available) return tr("Wi-Fi is not available on this computer");
-    if (!wifiPresent()) return tr("This computer has no Wi-Fi adapter");
-    if (!m_wifiHw) return tr("Wi-Fi is turned off by a switch on this computer");
-    if (!m_wifiOn) return tr("Wi-Fi is off");
+    const QString r = reason();
+    if (r == QLatin1String("service_missing"))
+        return tr("Wi-Fi is not set up on this computer yet. Run the taOS update to finish it.");
+    if (r == QLatin1String("no_adapter")) return tr("This computer has no Wi-Fi adapter");
+    if (r == QLatin1String("unmanaged")) return tr("Wi-Fi is managed by another program on this computer");
+    if (r == QLatin1String("hardware_off")) return tr("Wi-Fi is turned off by a switch on this computer");
+    if (r == QLatin1String("off")) return tr("Wi-Fi is off");
     return {};
+}
+
+const NmClient::EthDev *NmClient::bestEthernet() const {
+    const EthDev *best = nullptr;
+    auto rank = [](const EthDev &d) {
+        if (d.state == StActivated) return 5;
+        if (d.state > StDisconnected && d.state < StActivated) return 4;
+        if (d.state == StUnmanaged && d.carrier) return 3;
+        if (d.carrier) return 2;
+        if (d.state == StUnmanaged) return 1;
+        return 0;
+    };
+    for (auto it = m_ethDevs.cbegin(); it != m_ethDevs.cend(); ++it) {
+        if (!best || rank(it.value()) > rank(*best)) best = &it.value();
+    }
+    return best;
+}
+
+bool NmClient::hasManagedEthernet() const {
+    for (auto it = m_ethDevs.cbegin(); it != m_ethDevs.cend(); ++it) {
+        if (it.value().state != StUnmanaged) return true;
+    }
+    return false;
+}
+
+bool NmClient::hasUnmanagedEthernet() const {
+    for (auto it = m_ethDevs.cbegin(); it != m_ethDevs.cend(); ++it) {
+        if (it.value().state == StUnmanaged) return true;
+    }
+    return false;
+}
+
+bool NmClient::hasOtherWorkingConnection() const {
+    return m_wifiState == StActivated;
 }
 
 QString NmClient::kind() const {
     if (!m_available) return {};
-    if (m_ethState == StActivated) return QStringLiteral("wired");
+    for (auto it = m_ethDevs.cbegin(); it != m_ethDevs.cend(); ++it) {
+        if (it.value().state == StActivated) return QStringLiteral("wired");
+    }
+    if (hasUnmanagedEthernet() && Network::read(m_sysRoot).kind == Network::Wired)
+        return QStringLiteral("wired");
     if (m_wifiState == StActivated) return QStringLiteral("wifi");
     return QStringLiteral("offline");
 }
@@ -320,16 +420,60 @@ int NmClient::activeStrength() const {
 }
 
 QString NmClient::ethernetText() const {
-    if (m_ethDev.isEmpty()) return {};
-    if (m_ethState == StActivated) {
-        if (m_ethSpeed >= 1000) return tr("Connected, %1 Gbit/s").arg(QLocale().toString(m_ethSpeed / 1000.0, 'g', 3));
-        if (m_ethSpeed > 0) return tr("Connected, %1 Mbit/s").arg(m_ethSpeed);
+    const EthDev *ed = bestEthernet();
+    if (!ed) return {};
+    if (ed->state == StActivated) {
+        if (ed->speed >= 1000) return tr("Connected, %1 Gbit/s").arg(QLocale().toString(ed->speed / 1000.0, 'g', 3));
+        if (ed->speed > 0) return tr("Connected, %1 Mbit/s").arg(ed->speed);
         return tr("Connected");
     }
-    if (m_ethState > StDisconnected && m_ethState < StActivated) return tr("Connecting");
-    if (m_ethState == StFailed) return tr("Connection failed");
-    if (!m_ethCarrier) return tr("Cable unplugged");
+    if (ed->state == StUnmanaged) {
+        const Network::Ethernet sysEth = Network::readEthernet(m_sysRoot);
+        if (sysEth.present && !sysEth.text.isEmpty()) return sysEth.text;
+        if (ed->carrier) {
+            if (ed->speed >= 1000) return tr("Connected, %1 Gbit/s").arg(QLocale().toString(ed->speed / 1000.0, 'g', 3));
+            if (ed->speed > 0) return tr("Connected, %1 Mbit/s").arg(ed->speed);
+            return tr("Connected");
+        }
+        return tr("Cable unplugged");
+    }
+    if (ed->state > StDisconnected && ed->state < StActivated) return tr("Connecting");
+    if (ed->state == StFailed) return tr("Connection failed");
+    if (!ed->carrier) return tr("Cable unplugged");
     return tr("Not connected");
+}
+
+bool NmClient::ethernetSwitchEnabled() const {
+    return m_available && hasManagedEthernet();
+}
+
+bool NmClient::ethernetEnabled() const {
+    for (auto it = m_ethDevs.cbegin(); it != m_ethDevs.cend(); ++it) {
+        const int st = it.value().state;
+        if (st == StActivated || (st > StDisconnected && st < StActivated)) return true;
+    }
+    return false;
+}
+
+bool NmClient::ethernetUnmanaged() const {
+    return m_available && hasUnmanagedEthernet() && !hasManagedEthernet();
+}
+
+QString NmClient::ethernetUnmanagedInterface() const {
+    for (auto it = m_ethDevs.cbegin(); it != m_ethDevs.cend(); ++it) {
+        if (it.value().state == StUnmanaged && !it.value().iface.isEmpty()) return it.value().iface;
+    }
+    return {};
+}
+
+QString NmClient::ethernetMessage() const {
+    if (ethernetUnmanaged()) return tr("The cable is managed by another program on this computer");
+    return {};
+}
+
+QString NmClient::ethernetConfirmText() const {
+    if (m_ethConfirmPending) return tr("This is your only connection. Turn it off?");
+    return {};
 }
 
 void NmClient::scheduleRebuild() {
@@ -338,7 +482,7 @@ void NmClient::scheduleRebuild() {
 
 void NmClient::rebuild() {
     QHash<QString, WifiEntry> by;
-    const bool wifiUp = m_available && m_wifiOn && !m_wifiDev.isEmpty();
+    const bool wifiUp = m_available && m_wifiOn && m_wifiHw && m_wifiState != StUnmanaged && !m_wifiDev.isEmpty();
     if (wifiUp) {
         for (const Ap &ap : std::as_const(m_aps)) {
             if (ap.ssid.isEmpty()) continue;
@@ -382,12 +526,13 @@ void NmClient::setActive(bool on) {
 }
 
 void NmClient::scan() {
-    if (m_wifiDev.isEmpty() || !m_wifiOn) return;
+    if (m_wifiDev.isEmpty() || !m_wifiOn || !m_wifiHw || m_wifiState == StUnmanaged) return;
     call(m_bus, m_service, m_wifiDev, QString::fromLatin1(kWireless), QStringLiteral("RequestScan"),
          {QVariant(QVariantMap())}, this);  // errors (rate limited, busy) are not worth showing
 }
 
 void NmClient::setWifiEnabled(bool on) {
+    if (!switchEnabled()) return;
     dbusutil::setProperty(m_bus, m_service, QString::fromLatin1(kRoot), QString::fromLatin1(kNm), QStringLiteral("WirelessEnabled"), on,
                 this, [this, on](const QDBusMessage &r) {
                     if (isError(r)) {
@@ -399,6 +544,163 @@ void NmClient::setWifiEnabled(bool on) {
                     scheduleRebuild();
                     announce(on ? tr("Wi-Fi turned on") : tr("Wi-Fi turned off"));
                 });
+}
+
+void NmClient::setEthernetEnabled(bool on, bool confirmed) {
+    if (!ethernetSwitchEnabled()) return;
+    if (!on) {
+        if (!confirmed && !hasOtherWorkingConnection()) {
+            m_ethConfirmPending = true;
+            emit changed();
+            return;
+        }
+        m_ethConfirmPending = false;
+        clearError();
+        // Set autoconnect=false on every wired profile so Ethernet stays off after restart.
+        for (auto it = m_ethConns.begin(); it != m_ethConns.end(); ++it) {
+            DBusSettings updated = it.value();
+            QVariantMap conn = updated.value(QStringLiteral("connection"));
+            conn.insert(QStringLiteral("autoconnect"), false);
+            updated.insert(QStringLiteral("connection"), conn);
+            call(m_bus, m_service, it.key(), QString::fromLatin1(kConn), QStringLiteral("Update"),
+                 {QVariant::fromValue(updated)}, this, [this](const QDBusMessage &r) {
+                     if (isError(r)) {
+                         setError(tr("This account is not allowed to turn Ethernet on or off."));
+                         emit changed();
+                     }
+                 });
+        }
+        for (auto it = m_ethDevs.cbegin(); it != m_ethDevs.cend(); ++it) {
+            if (it.value().state == StUnmanaged) continue;
+            call(m_bus, m_service, it.key(), QString::fromLatin1(kDevice), QStringLiteral("Disconnect"), {}, this,
+                 [this](const QDBusMessage &r) {
+                     if (isError(r)) {
+                         setError(tr("This account is not allowed to turn Ethernet on or off."));
+                         emit changed();
+                     } else {
+                         announce(tr("Ethernet turned off"));
+                     }
+                 });
+        }
+        emit changed();
+        return;
+    }
+
+    // Turning Ethernet on never asks for confirmation.
+    m_ethConfirmPending = false;
+    clearError();
+
+    QList<QString> managedPaths;
+    for (auto it = m_ethDevs.cbegin(); it != m_ethDevs.cend(); ++it) {
+        if (it.value().state != StUnmanaged) managedPaths << it.key();
+    }
+    if (managedPaths.isEmpty()) return;
+
+    if (!m_ethConns.isEmpty()) {
+        for (auto it = m_ethConns.begin(); it != m_ethConns.end(); ++it) {
+            const QString connPath = it.key();
+            DBusSettings updated = it.value();
+            QVariantMap conn = updated.value(QStringLiteral("connection"));
+            conn.insert(QStringLiteral("autoconnect"), true);
+            updated.insert(QStringLiteral("connection"), conn);
+            const QString wantIface = conn.value(QStringLiteral("interface-name")).toString();
+            QString devPath = managedPaths.first();
+            if (!wantIface.isEmpty()) {
+                for (const QString &mp : managedPaths) {
+                    if (m_ethDevs.value(mp).iface == wantIface) { devPath = mp; break; }
+                }
+            }
+            call(m_bus, m_service, connPath, QString::fromLatin1(kConn), QStringLiteral("Update"),
+                 {QVariant::fromValue(updated)}, this, [this, connPath, devPath](const QDBusMessage &r) {
+                     if (isError(r)) {
+                         setError(tr("This account is not allowed to turn Ethernet on or off."));
+                         emit changed();
+                         return;
+                     }
+                     call(m_bus, m_service, QString::fromLatin1(kRoot), QString::fromLatin1(kNm),
+                          QStringLiteral("ActivateConnection"),
+                          {QVariant::fromValue(QDBusObjectPath(connPath)),
+                           QVariant::fromValue(QDBusObjectPath(devPath)),
+                           QVariant::fromValue(QDBusObjectPath(QStringLiteral("/")))},
+                          this, [this](const QDBusMessage &ar) {
+                              if (isError(ar)) {
+                                  setError(tr("Could not turn Ethernet on."));
+                                  emit changed();
+                              } else {
+                                  announce(tr("Ethernet turned on"));
+                              }
+                          });
+                 });
+        }
+    } else {
+        for (const QString &devPath : managedPaths) {
+            const QString iface = m_ethDevs.value(devPath).iface;
+            QVariantMap conn{{QStringLiteral("id"), iface.isEmpty() ? QStringLiteral("Wired") : QStringLiteral("taos-cable-") + iface},
+                             {QStringLiteral("type"), QStringLiteral("802-3-ethernet")},
+                             {QStringLiteral("uuid"), QUuid::createUuid().toString(QUuid::WithoutBraces)},
+                             {QStringLiteral("autoconnect"), true}};
+            if (!iface.isEmpty()) conn.insert(QStringLiteral("interface-name"), iface);
+            DBusSettings s;
+            s.insert(QStringLiteral("connection"), conn);
+            s.insert(QStringLiteral("802-3-ethernet"), QVariantMap{});
+            call(m_bus, m_service, QString::fromLatin1(kRoot), QString::fromLatin1(kNm),
+                 QStringLiteral("AddAndActivateConnection"),
+                 {QVariant::fromValue(s), QVariant::fromValue(QDBusObjectPath(devPath)),
+                  QVariant::fromValue(QDBusObjectPath(QStringLiteral("/")))},
+                 this, [this](const QDBusMessage &ar) {
+                     if (isError(ar)) {
+                         setError(tr("This account is not allowed to turn Ethernet on or off."));
+                         emit changed();
+                     } else {
+                         announce(tr("Ethernet turned on"));
+                     }
+                 });
+        }
+    }
+    emit changed();
+}
+
+void NmClient::confirmEthernetOff() {
+    if (!m_ethConfirmPending) return;
+    setEthernetEnabled(false, true);
+}
+
+void NmClient::cancelEthernetOff() {
+    if (!m_ethConfirmPending) return;
+    m_ethConfirmPending = false;
+    emit changed();
+}
+
+void NmClient::takeOverEthernet() {
+    const QString iface = ethernetUnmanagedInterface();
+    if (iface.isEmpty()) return;
+    clearError();
+    if (m_takeCableRunner) {
+        bool ok = false;
+        const QString out = m_takeCableRunner(iface, &ok);
+        m_ethActionResult = out;
+        if (!ok) setError(out.isEmpty() ? tr("Could not take over %1.").arg(iface) : out);
+        else announce(out.isEmpty() ? tr("taOS now manages %1.").arg(iface) : out);
+        emit changed();
+        return;
+    }
+    auto *proc = new QProcess(this);
+    connect(proc, QOverload<int, QProcess::ExitStatus>::of(&QProcess::finished), this,
+            [this, proc, iface](int code, QProcess::ExitStatus status) {
+                const QString out = QString::fromUtf8(proc->readAllStandardOutput()).trimmed();
+                const QString err = QString::fromUtf8(proc->readAllStandardError()).trimmed();
+                const QString msg = !out.isEmpty() ? out : err;
+                proc->deleteLater();
+                if (status == QProcess::NormalExit && code == 0) {
+                    m_ethActionResult = msg.isEmpty() ? tr("taOS now manages %1.").arg(iface) : msg;
+                    announce(m_ethActionResult);
+                } else {
+                    m_ethActionResult = msg.isEmpty() ? tr("Could not let taOS manage %1.").arg(iface) : msg;
+                    setError(m_ethActionResult);
+                }
+                emit changed();
+            });
+    proc->start(QStringLiteral("pkexec"), {QStringLiteral("/usr/sbin/taos-network"), QStringLiteral("take-cable"), iface});
 }
 
 void NmClient::connectTo(const QString &ssid) {

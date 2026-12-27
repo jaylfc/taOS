@@ -8,6 +8,9 @@
 #include <QHash>
 #include <QTimer>
 #include <QVariantMap>
+#include <functional>
+
+#include "dbusutil.h"
 
 // One row of the Wi-Fi list: every access point that shares an SSID is folded
 // into one network.
@@ -39,13 +42,15 @@ private:
     QList<WifiEntry> m_rows;
 };
 
-// NetworkManager over D-Bus: Wi-Fi list and connect flow, Ethernet state.
+// NetworkManager over D-Bus: Wi-Fi list and connect flow, Ethernet state and switch.
 // Signal driven: nothing runs while nothing changes. `bus` is the system bus
 // in the bar and a private bus in the tests.
 class NmClient : public QObject {
     Q_OBJECT
     Q_PROPERTY(bool available READ available NOTIFY changed)
+    Q_PROPERTY(QString reason READ reason NOTIFY changed)
     Q_PROPERTY(bool switchVisible READ switchVisible NOTIFY changed)
+    Q_PROPERTY(bool switchEnabled READ switchEnabled NOTIFY changed)
     Q_PROPERTY(bool wifiEnabled READ wifiEnabled NOTIFY changed)
     Q_PROPERTY(QString wifiMessage READ wifiMessage NOTIFY changed)
     Q_PROPERTY(WifiModel *networks READ networks CONSTANT)
@@ -54,25 +59,48 @@ class NmClient : public QObject {
     Q_PROPERTY(int activeStrength READ activeStrength NOTIFY changed)
     Q_PROPERTY(bool ethernetPresent READ ethernetPresent NOTIFY changed)
     Q_PROPERTY(QString ethernetText READ ethernetText NOTIFY changed)
+    Q_PROPERTY(bool ethernetSwitchVisible READ ethernetSwitchVisible NOTIFY changed)
+    Q_PROPERTY(bool ethernetSwitchEnabled READ ethernetSwitchEnabled NOTIFY changed)
+    Q_PROPERTY(bool ethernetEnabled READ ethernetEnabled NOTIFY changed)
+    Q_PROPERTY(bool ethernetUnmanaged READ ethernetUnmanaged NOTIFY changed)
+    Q_PROPERTY(QString ethernetUnmanagedInterface READ ethernetUnmanagedInterface NOTIFY changed)
+    Q_PROPERTY(QString ethernetMessage READ ethernetMessage NOTIFY changed)
+    Q_PROPERTY(bool ethernetConfirmPending READ ethernetConfirmPending NOTIFY changed)
+    Q_PROPERTY(QString ethernetConfirmText READ ethernetConfirmText NOTIFY changed)
+    Q_PROPERTY(QString ethernetActionResult READ ethernetActionResult NOTIFY changed)
     Q_PROPERTY(QString passwordSsid READ passwordSsid NOTIFY passwordChanged)
     Q_PROPERTY(bool passwordRetry READ passwordRetry NOTIFY passwordChanged)
     Q_PROPERTY(QString errorText READ errorText NOTIFY errorChanged)
     Q_PROPERTY(QString connectingSsid READ connectingSsid NOTIFY changed)
 public:
-    explicit NmClient(const QDBusConnection &bus, QObject *parent = nullptr);
+    explicit NmClient(const QDBusConnection &bus, const QString &sysRoot = QString(), QObject *parent = nullptr);
+    explicit NmClient(const QDBusConnection &bus, QObject *parent);
+    void setSysRoot(const QString &root);
+    void setTakeCableRunner(std::function<QString(const QString &iface, bool *ok)> runner);
     void start();  // subscribe and read the initial state
 
     bool available() const { return m_available; }
+    QString reason() const;
     bool wifiPresent() const { return !m_wifiDev.isEmpty(); }
-    bool switchVisible() const { return m_available && wifiPresent() && m_wifiHw; }
+    bool switchVisible() const { return m_available && wifiPresent(); }
+    bool switchEnabled() const;
     bool wifiEnabled() const { return m_wifiOn; }
     QString wifiMessage() const;
     WifiModel *networks() { return &m_model; }
     QString kind() const;  // "wired", "wifi", "offline"; empty when NetworkManager is absent
     QString activeSsid() const;
     int activeStrength() const;
-    bool ethernetPresent() const { return !m_ethDev.isEmpty(); }
+    bool ethernetPresent() const { return !m_ethDevs.isEmpty(); }
     QString ethernetText() const;
+    bool ethernetSwitchVisible() const { return m_available && !m_ethDevs.isEmpty(); }
+    bool ethernetSwitchEnabled() const;
+    bool ethernetEnabled() const;
+    bool ethernetUnmanaged() const;
+    QString ethernetUnmanagedInterface() const;
+    QString ethernetMessage() const;
+    bool ethernetConfirmPending() const { return m_ethConfirmPending; }
+    QString ethernetConfirmText() const;
+    QString ethernetActionResult() const { return m_ethActionResult; }
     QString passwordSsid() const { return m_passwordSsid; }
     bool passwordRetry() const { return m_passwordRetry; }
     QString errorText() const { return m_error; }
@@ -82,6 +110,10 @@ public:
     Q_INVOKABLE void setActive(bool on);
     Q_INVOKABLE void scan();
     Q_INVOKABLE void setWifiEnabled(bool on);
+    Q_INVOKABLE void setEthernetEnabled(bool on, bool confirmed = false);
+    Q_INVOKABLE void confirmEthernetOff();
+    Q_INVOKABLE void cancelEthernetOff();
+    Q_INVOKABLE void takeOverEthernet();
     Q_INVOKABLE void connectTo(const QString &ssid);                       // saved: activate; open: join; secured: asks for a password
     Q_INVOKABLE void submitPassword(const QString &ssid, const QString &password);
     Q_INVOKABLE void cancelPassword();
@@ -107,6 +139,11 @@ private slots:
 
 private:
     struct Ap { QString path, ssid; int strength = 0, flags = 0, wpa = 0, rsn = 0; };
+    struct EthDev { QString path, iface; int state = 0, speed = 0; bool carrier = false; };
+    const EthDev *bestEthernet() const;
+    bool hasManagedEthernet() const;
+    bool hasUnmanagedEthernet() const;
+    bool hasOtherWorkingConnection() const;
     void refreshAll();
     void clearAll();
     void loadDevice(const QString &path);
@@ -122,12 +159,17 @@ private:
     QString service() const { return m_service; }
 
     QDBusConnection m_bus;
+    QString m_sysRoot;
     QString m_service = QStringLiteral("org.freedesktop.NetworkManager");
     QDBusServiceWatcher m_watcher;
     bool m_available = false, m_wifiOn = false, m_wifiHw = true, m_active = false;
-    QString m_wifiDev, m_ethDev;
-    int m_wifiState = 0, m_ethState = 0, m_ethSpeed = 0;
-    bool m_ethCarrier = false;
+    QString m_wifiDev;
+    int m_wifiState = 0;
+    QHash<QString, EthDev> m_ethDevs;
+    QHash<QString, DBusSettings> m_ethConns;  // conn path -> settings
+    bool m_ethConfirmPending = false;
+    QString m_ethActionResult;
+    std::function<QString(const QString &iface, bool *ok)> m_takeCableRunner;
     QString m_activeAp;
     QHash<QString, Ap> m_aps;
     QHash<QString, QString> m_known;  // ssid -> saved connection path

@@ -112,6 +112,7 @@ FocusScope {
                     }
                     MenuSwitch {
                         visible: Wifi.switchVisible
+                        enabled: Wifi.switchEnabled
                         anchors.right: parent.right; anchors.rightMargin: 10
                         anchors.verticalCenter: parent.verticalCenter
                         label: qsTr("Wi-Fi")
@@ -226,16 +227,96 @@ FocusScope {
                 Rectangle { width: parent.width; height: 1; color: Theme.stroke; opacity: 0.8 }
 
                 // ---- Ethernet ----
-                MenuRow {
-                    visible: Network.ethernetPresent
-                    height: visible ? 44 : 0
-                    interactive: false
-                    title: qsTr("Ethernet")
-                    subtitle: Network.ethernetText
-                    accessibleName: qsTr("Ethernet, %1").arg(Network.ethernetText)
-                    NetworkIcon { kind: "wired"; anchors.centerIn: parent; scale: 0.9 }
+                Item {
+                    visible: Network.ethernetPresent || Wifi.ethernetSwitchVisible
+                    width: parent.width
+                    height: visible ? 32 : 0
+                    Text {
+                        anchors.left: parent.left; anchors.leftMargin: 10
+                        anchors.verticalCenter: parent.verticalCenter
+                        text: qsTr("Ethernet")
+                        color: Theme.text
+                        font.family: root.fontFamily; font.pixelSize: 13; font.weight: Font.Bold
+                        Accessible.role: Accessible.Heading
+                        Accessible.name: text
+                    }
+                    MenuSwitch {
+                        visible: Wifi.ethernetSwitchVisible
+                        enabled: Wifi.ethernetSwitchEnabled
+                        anchors.right: parent.right; anchors.rightMargin: 10
+                        anchors.verticalCenter: parent.verticalCenter
+                        label: qsTr("Ethernet")
+                        checked: Wifi.ethernetEnabled
+                        onToggled: function (on) { Wifi.setEthernetEnabled(on) }
+                    }
                 }
-                Rectangle { visible: Network.ethernetPresent; width: parent.width; height: 1; color: Theme.stroke; opacity: 0.8 }
+                Text {
+                    visible: (Network.ethernetPresent || Wifi.ethernetSwitchVisible) && Network.ethernetText.length > 0
+                    width: parent.width
+                    leftPadding: 10; rightPadding: 10; bottomPadding: 4
+                    wrapMode: Text.WordWrap
+                    text: Network.ethernetText
+                    color: Theme.textSecondary
+                    font.family: root.fontFamily; font.pixelSize: 12
+                    Accessible.role: Accessible.StaticText
+                    Accessible.name: qsTr("Ethernet, %1").arg(text)
+                }
+                Text {
+                    visible: Wifi.ethernetMessage.length > 0
+                    width: parent.width
+                    leftPadding: 10; rightPadding: 10; bottomPadding: 4
+                    wrapMode: Text.WordWrap
+                    text: Wifi.ethernetMessage
+                    color: Theme.textSecondary
+                    font.family: root.fontFamily; font.pixelSize: 12
+                    Accessible.role: Accessible.StaticText
+                    Accessible.name: text
+                }
+                Item {
+                    visible: Wifi.ethernetUnmanaged
+                    width: parent.width
+                    height: visible ? 34 : 0
+                    PillButton {
+                        anchors.left: parent.left; anchors.leftMargin: 10
+                        anchors.verticalCenter: parent.verticalCenter
+                        text: qsTr("Let taOS manage it")
+                        onActivated: Wifi.takeOverEthernet()
+                    }
+                }
+                Text {
+                    visible: Wifi.ethernetActionResult.length > 0
+                    width: parent.width
+                    leftPadding: 10; rightPadding: 10; bottomPadding: 4
+                    wrapMode: Text.WordWrap
+                    text: Wifi.ethernetActionResult
+                    color: Theme.textSecondary
+                    font.family: root.fontFamily; font.pixelSize: 12
+                    Accessible.role: Accessible.StaticText
+                    Accessible.name: text
+                }
+                Column {
+                    visible: Wifi.ethernetConfirmPending
+                    width: parent.width
+                    spacing: 6
+                    topPadding: 2; bottomPadding: 6
+                    Text {
+                        width: parent.width
+                        leftPadding: 10; rightPadding: 10
+                        wrapMode: Text.WordWrap
+                        text: Wifi.ethernetConfirmText
+                        color: Theme.text
+                        font.family: root.fontFamily; font.pixelSize: 12
+                        Accessible.role: Accessible.AlertMessage
+                        Accessible.name: text
+                    }
+                    Row {
+                        x: 10
+                        spacing: 8
+                        PillButton { text: qsTr("Cancel"); onActivated: Wifi.cancelEthernetOff() }
+                        PillButton { text: qsTr("Turn off"); onActivated: Wifi.confirmEthernetOff() }
+                    }
+                }
+                Rectangle { visible: Network.ethernetPresent || Wifi.ethernetSwitchVisible; width: parent.width; height: 1; color: Theme.stroke; opacity: 0.8 }
 
                 // ---- Bluetooth ----
                 Item {

@@ -40,10 +40,17 @@ PageBase {
         SRow {
             settingId: "network.wifi"
             note: page.wifi.wifiMessage
-            Toggle { label: qsTr("Wi-Fi"); checked: page.wifi.wifiEnabled; onFlipped: (on) => page.wifi.setWifiEnabled(on) }
+            Toggle {
+                id: wifiToggle
+                label: qsTr("Wi-Fi")
+                enabled: page.wifi.switchEnabled
+                checked: page.wifi.wifiEnabled
+                onFlipped: (on) => { wifiToggle.checked = page.wifi.wifiEnabled; page.wifi.setWifiEnabled(on) }
+                Binding { target: wifiToggle; property: "checked"; value: page.wifi.wifiEnabled }
+            }
         }
         Repeater {
-            model: page.wifi.wifiEnabled ? page.wifi.networks : null
+            model: page.wifi.wifiEnabled && page.wifi.switchEnabled ? page.wifi.networks : null
             delegate: Item {
                 id: net
                 required property string ssid
@@ -117,9 +124,55 @@ PageBase {
     }
     Txt {
         width: parent.width
-        visible: !page.wifi.switchVisible
-        text: page.wifi.available ? qsTr("This device has no Wi-Fi.") : qsTr("Wi-Fi settings need NetworkManager, which is not running.")
+        visible: !page.wifi.switchVisible && page.wifi.wifiMessage.length > 0
+        text: page.wifi.wifiMessage
         color: TaosStyle.textSecondary
+    }
+
+    Group {
+        heading: qsTr("Ethernet")
+        visible: page.wifi.ethernetPresent || page.wifi.ethernetSwitchVisible
+        SRow {
+            settingId: "network.ethernet"
+            note: page.wifi.ethernetMessage.length > 0 ? page.wifi.ethernetMessage : page.wifi.ethernetText
+            Toggle {
+                id: ethToggle
+                visible: page.wifi.ethernetSwitchVisible
+                enabled: page.wifi.ethernetSwitchEnabled
+                label: qsTr("Ethernet")
+                checked: page.wifi.ethernetEnabled
+                onFlipped: (on) => { ethToggle.checked = page.wifi.ethernetEnabled; page.wifi.setEthernetEnabled(on) }
+                Binding { target: ethToggle; property: "checked"; value: page.wifi.ethernetEnabled }
+            }
+        }
+        SRow {
+            visible: page.wifi.ethernetUnmanaged
+            title: qsTr("Cable management")
+            note: page.wifi.ethernetActionResult
+            Btn {
+                text: qsTr("Let taOS manage it")
+                onClicked: page.wifi.takeOverEthernet()
+            }
+        }
+        Rectangle {
+            width: parent.width
+            visible: page.wifi.ethernetConfirmPending
+            height: visible ? ethConfirmCol.implicitHeight + 24 : 0
+            color: TaosStyle.raised
+            Accessible.role: Accessible.AlertMessage
+            Accessible.name: page.wifi.ethernetConfirmText
+            ColumnLayout {
+                id: ethConfirmCol
+                x: 16; y: 12; width: parent.width - 32
+                spacing: 8
+                Txt { Layout.fillWidth: true; text: page.wifi.ethernetConfirmText; font.weight: Font.DemiBold }
+                RowLayout {
+                    spacing: 8
+                    Btn { text: qsTr("Cancel"); onClicked: page.wifi.cancelEthernetOff() }
+                    Btn { text: qsTr("Turn off"); kind: "accent"; onClicked: page.wifi.confirmEthernetOff() }
+                }
+            }
+        }
     }
 
     Txt {

@@ -714,17 +714,20 @@ run only while it is open.
 
 | Section | Backend | Shows |
 |---|---|---|
-| Wi-Fi | NetworkManager (`org.freedesktop.NetworkManager`, system bus) | on/off switch, current network first with a tick, others by signal, padlock on secured ones, saved ones can be forgotten, "Other network..." for hidden SSIDs, password asked in a pill field and sent only over D-Bus |
-| Ethernet | NetworkManager, or `/sys/class/net` without it | "Connected, 1 Gbit/s", "Cable unplugged"; hidden when the machine has no wired port |
+| Wi-Fi | NetworkManager (`org.freedesktop.NetworkManager`, system bus) | on/off switch (visible and disabled when the hardware switch is off or Wi-Fi is unmanaged), current network first with a tick, others by signal, padlock on secured ones, saved ones can be forgotten, "Other network..." for hidden SSIDs, password asked in a pill field and sent only over D-Bus |
+| Ethernet | NetworkManager (all wired ports tracked; connected port wins), or `/sys/class/net` when unmanaged or when NetworkManager is absent | on/off switch (sets `connection.autoconnect` so off stays off after restart; asks "This is your only connection. Turn it off?" before turning off the sole active link; disabled with "The cable is managed by another program on this computer" and a "Let taOS manage it" button calling `pkexec /usr/sbin/taos-network take-cable IFACE` when unmanaged); hidden when the machine has no wired port |
 | Bluetooth | BlueZ (`org.bluez`, system bus) | on/off switch, paired devices with connected state and battery, "Nearby" while discovering, pair; passkey confirm, PIN and permission requests are answered in the menu (a BlueZ `Agent1` registered while the menu is open) |
 
-The menu needs NetworkManager and BlueZ running. Without them it says so in
-plain words and does not fail: "Wi-Fi is not available on this computer",
-"This computer has no Wi-Fi adapter", "Bluetooth is not available on this
-computer", "This computer has no Bluetooth adapter". Without NetworkManager the
-bar icon falls back to the `/sys` reading (and polls it every 5 s, as before),
-and Ethernet still shows from `/sys`. Passwords, PSKs and link keys are never
-logged; BlueZ keeps the link keys itself.
+The menu needs NetworkManager and BlueZ running. Without NetworkManager it
+checks `/sys/class/net/*/wireless` and says "Wi-Fi is not set up on this
+computer yet. Run the taOS update to finish it." when a wireless adapter is
+present, or "This computer has no Wi-Fi adapter" when none exists (never
+"not available" when an adapter exists). `NmClient.reason` reports `ok`,
+`service_missing`, `no_adapter`, `hardware_off`, `off`, or `unmanaged`. When a
+wired device is unmanaged (state 10) or NetworkManager is absent, the bar icon
+and Ethernet text read from `/sys` so a live cable never reads as offline. The
+5 s `/sys` timer runs only while NetworkManager is absent. Passwords, PSKs and
+link keys are never logged; BlueZ keeps the link keys itself.
 
 Permissions (Debian 13, NetworkManager 1.52): scanning and the Wi-Fi switch are
 allowed for the active local user; saving a connection needs
