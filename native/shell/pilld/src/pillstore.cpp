@@ -52,9 +52,25 @@ bool PillStore::remove(const QString &id) {
     return true;
 }
 
-void PillStore::pushVolume(int percent, bool muted) {
+int PillStore::removeBySender(const QString &sender) {
+    if (sender.isEmpty()) return 0;
+    QStringList gone;
+    for (auto it = m_items.cbegin(); it != m_items.cend(); ++it) {
+        if (it->sender == sender) gone << it.key();
+    }
+    if (gone.isEmpty()) return 0;
+    for (const QString &id : gone) {
+        cancelTimer(id);
+        m_items.remove(id);
+    }
+    Q_EMIT changed();
+    return int(gone.size());
+}
+
+void PillStore::pushVolume(int percent, bool muted, const QString &sender) {
     PillItem it;
     it.id = u"volume"_s;
+    it.sender = sender;
     it.kind = PillKind::Volume;
     it.percent = qBound(0, percent, 150);
     it.muted = muted;
@@ -62,9 +78,10 @@ void PillStore::pushVolume(int percent, bool muted) {
     upsert(std::move(it));
 }
 
-void PillStore::pushBrightness(int percent) {
+void PillStore::pushBrightness(int percent, const QString &sender) {
     PillItem it;
     it.id = u"brightness"_s;
+    it.sender = sender;
     it.kind = PillKind::Brightness;
     it.percent = qBound(0, percent, 100);
     it.ttlMs = m_volumeTtlMs;
@@ -72,22 +89,27 @@ void PillStore::pushBrightness(int percent) {
 }
 
 void PillStore::ingestNotification(quint32 notifyId, const QString &appName, const QString &title,
-                                   const QString &body, const QStringList &actions, bool isQuestion) {
+                                   const QString &body, const QStringList &actions, bool isQuestion,
+                                   const QString &sender) {
+    // Login codes: extracted locally from notifications only, never logged, expire in 2 minutes or on use.
+    // When a code is found, redact it from the companion notification item so it is never broadcast in ItemsChanged.
+    const QString code = extractLoginCode(title, body);
+
     PillItem it;
     it.id = u"notify:%1"_s.arg(notifyId);
+    it.sender = sender;
     it.kind = isQuestion ? PillKind::Question : PillKind::Notification;
     it.notifyId = notifyId;
     it.appName = appName;
-    it.title = title;
-    it.body = body;
+    it.title = code.isEmpty() ? title : redactLoginCode(title, code);
+    it.body = code.isEmpty() ? body : redactLoginCode(body, code);
     it.actions = actions;
     upsert(std::move(it));
 
-    // Login codes: extracted locally from notifications only, never logged, expire in 2 minutes or on use.
-    const QString code = extractLoginCode(title, body);
     if (!code.isEmpty()) {
         PillItem ci;
         ci.id = u"code:%1"_s.arg(notifyId);
+        ci.sender = sender;
         ci.kind = PillKind::Code;
         ci.notifyId = notifyId;
         ci.appName = appName;
@@ -109,9 +131,10 @@ void PillStore::closeNotification(quint32 notifyId) {
 }
 
 void PillStore::pushMedia(const QString &playerId, const QString &title, const QString &artist,
-                          const QString &artUrl, bool playing, bool canControl) {
+                          const QString &artUrl, bool playing, bool canControl, const QString &sender) {
     PillItem it;
     it.id = u"media:%1"_s.arg(playerId.isEmpty() ? u"default"_s : playerId);
+    it.sender = sender;
     it.kind = PillKind::Media;
     it.title = title;
     it.artist = artist;
@@ -125,9 +148,11 @@ void PillStore::clearMedia(const QString &playerId) {
     remove(u"media:%1"_s.arg(playerId.isEmpty() ? u"default"_s : playerId));
 }
 
-void PillStore::pushTimer(const QString &timerId, const QString &label, qint64 remainingMs, bool ended) {
+void PillStore::pushTimer(const QString &timerId, const QString &label, qint64 remainingMs, bool ended,
+                          const QString &sender) {
     PillItem it;
     it.id = u"timer:%1"_s.arg(timerId.isEmpty() ? u"default"_s : timerId);
+    it.sender = sender;
     it.kind = ended ? PillKind::TimerEnd : PillKind::Timer;
     it.title = label;
     it.remainingMs = qMax<qint64>(0, remainingMs);
@@ -139,7 +164,7 @@ void PillStore::clearTimer(const QString &timerId) {
     remove(u"timer:%1"_s.arg(timerId.isEmpty() ? u"default"_s : timerId));
 }
 
-void PillStore::pushPrivacy(const QString &kind, bool active) {
+void PillStore::pushPrivacy(const QString &kind, bool active, const QString &sender) {
     const QString id = u"privacy:%1"_s.arg(kind);
     if (!active) {
         remove(id);
@@ -147,6 +172,7 @@ void PillStore::pushPrivacy(const QString &kind, bool active) {
     }
     PillItem it;
     it.id = id;
+    it.sender = sender;
     it.kind = PillKind::Privacy;
     it.privacyKind = kind;
     upsert(std::move(it));

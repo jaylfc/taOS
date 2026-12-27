@@ -23,18 +23,21 @@ public:
 
     void upsert(PillItem item);
     bool remove(const QString &id);
+    int removeBySender(const QString &sender);
 
-    void pushVolume(int percent, bool muted);
-    void pushBrightness(int percent);
+    void pushVolume(int percent, bool muted, const QString &sender = QString());
+    void pushBrightness(int percent, const QString &sender = QString());
     void ingestNotification(quint32 notifyId, const QString &appName, const QString &title,
-                            const QString &body, const QStringList &actions, bool isQuestion);
+                            const QString &body, const QStringList &actions, bool isQuestion,
+                            const QString &sender = QString());
     void closeNotification(quint32 notifyId);
     void pushMedia(const QString &playerId, const QString &title, const QString &artist,
-                   const QString &artUrl, bool playing, bool canControl);
+                   const QString &artUrl, bool playing, bool canControl, const QString &sender = QString());
     void clearMedia(const QString &playerId);
-    void pushTimer(const QString &timerId, const QString &label, qint64 remainingMs, bool ended);
+    void pushTimer(const QString &timerId, const QString &label, qint64 remainingMs, bool ended,
+                   const QString &sender = QString());
     void clearTimer(const QString &timerId);
-    void pushPrivacy(const QString &kind, bool active);
+    void pushPrivacy(const QString &kind, bool active, const QString &sender = QString());
 
     // Returns the login code once (empty if locked, missing, or expired) and deletes it immediately.
     QString consumeCode(const QString &id);

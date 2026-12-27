@@ -7,6 +7,7 @@
 namespace Taos::Pilld {
 
 constexpr qint64 kMaxArtBytes = 4 * 1024 * 1024;
+constexpr qint64 kMaxDataArtBytes = 64 * 1024;
 constexpr int kVolumeBrightnessTtlMs = 1500;
 constexpr int kLoginCodeTtlMs = 120000;
 
@@ -24,6 +25,7 @@ enum class PillKind {
 
 struct PillItem {
     QString id;
+    QString sender;  // D-Bus unique name of the sender (items are removed when sender disconnects)
     PillKind kind = PillKind::Notification;
     qint64 updatedAtMs = 0;
     int ttlMs = 0;  // 0 = persistent until cleared
@@ -61,12 +63,16 @@ struct PillItem {
 int priorityFor(PillKind kind);
 QString kindName(PillKind kind);
 
-// Extracts a 4-8 digit login/verification code from a notification when OTP context words are present.
-// Returns empty string when no code is found. Never logs the code.
+// Extracts a 4-8 digit login/verification code from a notification when an OTP context word
+// appears within a few words of the number. Never logs the code.
 QString extractLoginCode(const QString &title, const QString &body);
 
-// Allows only file: (local file <= maxBytes) or data:image/... (<= maxBytes). Rejects http(s) and other schemes.
-QString sanitizeArtUrl(const QString &raw, qint64 maxBytes = kMaxArtBytes);
+// Replaces the extracted login code (including hyphen/space-split form) in text so the companion
+// notification item never broadcasts the secret in ItemsChanged / GetItems.
+QString redactLoginCode(const QString &text, const QString &code);
+
+// Allows only file: (local file <= maxFileBytes) or data:image/... (<= maxDataBytes). Rejects http(s) and other schemes.
+QString sanitizeArtUrl(const QString &raw, qint64 maxFileBytes = kMaxArtBytes, qint64 maxDataBytes = kMaxDataArtBytes);
 
 // Serializes one item for faces. When locked == true: only Volume and Media are permitted,
 // and Media names/texts/art are redacted so no personal text leaks on the lock screen.

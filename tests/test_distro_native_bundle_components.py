@@ -16,7 +16,7 @@ CHECK = NATIVE / "ci" / "check-bundle-components.py"
 
 PIECES = (
     "taos-bar taos-dock taos-window taos-display taos-theme taos-launcher taos-search taos-notifyd "
-    "taos-appgroups taos-desktop-icons taos-toasts taos-saver-host"
+    "taos-pilld taos-appgroups taos-desktop-icons taos-toasts taos-saver-host"
 ).split()
 APPS = (
     "taos-dashboard taos-notifications taos-decisions taos-settings taos-agents taos-messages "
@@ -67,6 +67,8 @@ def test_bundle_with_the_overview_desktop_passes(tmp_path):
     ).stdout.split()
     assert "opt/taos/shell/bin/taos-overview-desktop" in listing
     assert "usr/local/bin/taos-overview-desktop" in listing
+    assert "opt/taos/shell/bin/taos-pilld" in listing
+    assert "usr/local/bin/taos-pilld" in listing
     r = _check(archive)
     assert r.returncode == 0, r.stdout + r.stderr
 

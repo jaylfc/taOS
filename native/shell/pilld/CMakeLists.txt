@@ -17,7 +17,7 @@ install(TARGETS taos-pilld RUNTIME DESTINATION bin)
 
 find_program(TAOS_PILLD_DBUS_DAEMON dbus-daemon)
 qt_add_executable(test_pilld tests/test_pilld.cpp)
-target_link_libraries(test_pilld PRIVATE taospilld_core Qt6::Test Qt6::DBus)
+target_link_libraries(test_pilld PRIVATE taospilld_core taosnotifyd_core Qt6::Test Qt6::DBus)
 target_compile_definitions(test_pilld PRIVATE TAOS_DBUS_DAEMON="${TAOS_PILLD_DBUS_DAEMON}")
 add_test(NAME test_pilld COMMAND test_pilld)
 set_tests_properties(test_pilld PROPERTIES ENVIRONMENT "LC_ALL=C" TIMEOUT 120)

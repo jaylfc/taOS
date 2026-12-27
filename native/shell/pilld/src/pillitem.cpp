@@ -42,18 +42,37 @@ QString kindName(PillKind kind) {
 
 QString extractLoginCode(const QString &title, const QString &body) {
     const QString combined = title + QLatin1Char(' ') + body;
-    static const QRegularExpression kContextRe(
-        uR"(\b(code|otp|passcode|verify|verification|login|log in|sign[- ]?in|2fa|mfa|one[- ]?time|security code|pin|token|authenticate)\b)"_s,
+    // Context words that specifically denote an authentication/verification code.
+    static const QRegularExpression kCodeWordRe(
+        uR"(\b(code|otp|passcode|pass-code|pin|2fa|mfa|one[- ]?time|verification|verify|token|security)\b)"_s,
         QRegularExpression::CaseInsensitiveOption);
-    if (!kContextRe.match(combined).hasMatch()) return {};
+    // Secondary action words that count only when immediately adjacent (e.g. "Use 739-204 to sign in").
+    static const QRegularExpression kSignInRe(
+        uR"(\b(sign[- ]?in|log[- ]?in|authenticate)\b)"_s,
+        QRegularExpression::CaseInsensitiveOption);
+    // Reject obvious non-OTP qualifiers immediately before the number ("in 2026", "on 2026", "port 8080", "order 4812", "room 2026", "#1234").
+    static const QRegularExpression kNonCodeBeforeRe(
+        uR"(\b(in|on|at|port|order|room|year|ext|id|no|num|number|apt|suite|floor|line|page|step|item)\s+$)"_s,
+        QRegularExpression::CaseInsensitiveOption);
 
-    // Match 4 to 8 consecutive digits (optionally with a single middle space or hyphen like 123-456)
-    // bounded so we do not match inside longer numbers, prices ($1234), or ISO dates (2026-12-27).
     static const QRegularExpression kCodeRe(
-        uR"((?<![\d$£€¥\.\-])(\d{4,8}|\d{3}[-\s]\d{3})(?![\d\.\-]))"_s);
+        uR"((?<![\d$£€¥#\.\-])(\d{4,8}|\d{3}[-\s]\d{3})(?![\d\.\-]))"_s);
     auto it = kCodeRe.globalMatch(combined);
     while (it.hasNext()) {
-        const QString raw = it.next().captured(1);
+        const auto m = it.next();
+        const int start = m.capturedStart(1);
+        const int end = m.capturedEnd(1);
+        const QString beforeShort = combined.mid(qMax(0, start - 20), qMin(start, 20));
+        if (kNonCodeBeforeRe.match(beforeShort).hasMatch()) continue;
+
+        // Check a tight window around the number: up to 40 chars (~5 words) before or 28 chars (~4 words) after.
+        const QString windowBefore = combined.mid(qMax(0, start - 40), qMin(start, 40));
+        const QString windowAfter = combined.mid(end, 28);
+        const bool nearCodeWord = kCodeWordRe.match(windowBefore).hasMatch() || kCodeWordRe.match(windowAfter).hasMatch();
+        const bool nearSignIn = kSignInRe.match(windowAfter).hasMatch();
+        if (!nearCodeWord && !nearSignIn) continue;
+
+        const QString raw = m.captured(1);
         QString digits;
         digits.reserve(raw.size());
         for (const QChar c : raw) {
@@ -64,7 +83,19 @@ QString extractLoginCode(const QString &title, const QString &body) {
     return {};
 }
 
-QString sanitizeArtUrl(const QString &raw, qint64 maxBytes) {
+QString redactLoginCode(const QString &text, const QString &code) {
+    if (text.isEmpty() || code.isEmpty()) return text;
+    QString out = text;
+    const QString mask(code.size(), QChar(0x2022));
+    out.replace(code, mask);
+    if (code.size() == 6) {
+        out.replace(code.left(3) + QLatin1Char('-') + code.mid(3), mask);
+        out.replace(code.left(3) + QLatin1Char(' ') + code.mid(3), mask);
+    }
+    return out;
+}
+
+QString sanitizeArtUrl(const QString &raw, qint64 maxFileBytes, qint64 maxDataBytes) {
     const QString trimmed = raw.trimmed();
     if (trimmed.isEmpty()) return {};
     const QUrl url(trimmed);
@@ -74,7 +105,7 @@ QString sanitizeArtUrl(const QString &raw, qint64 maxBytes) {
         const QString local = url.toLocalFile();
         if (local.isEmpty()) return {};
         const QFileInfo fi(local);
-        if (!fi.exists() || !fi.isFile() || fi.size() <= 0 || fi.size() > maxBytes) return {};
+        if (!fi.exists() || !fi.isFile() || fi.size() <= 0 || fi.size() > maxFileBytes) return {};
         return QUrl::fromLocalFile(fi.canonicalFilePath()).toString();
     }
     if (scheme == u"data"_s) {
@@ -85,7 +116,7 @@ QString sanitizeArtUrl(const QString &raw, qint64 maxBytes) {
         const qint64 payloadLen = trimmed.size() - comma - 1;
         const bool isBase64 = header.endsWith(u";base64"_s);
         const qint64 estimatedBytes = isBase64 ? (payloadLen * 3) / 4 : payloadLen;
-        if (payloadLen <= 0 || estimatedBytes > maxBytes) return {};
+        if (payloadLen <= 0 || estimatedBytes > maxDataBytes) return {};
         return trimmed;
     }
     // http:, https:, ftp:, etc. are never fetched.

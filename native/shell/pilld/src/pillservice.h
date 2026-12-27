@@ -2,6 +2,7 @@
 #pragma once
 #include <QDBusAbstractAdaptor>
 #include <QDBusConnection>
+#include <QDBusContext>
 #include <QObject>
 
 #include "pillstore.h"
@@ -12,7 +13,7 @@ constexpr const char *kServiceName = "my.taos.Pilld";
 constexpr const char *kObjectPath = "/my/taos/Pilld";
 constexpr const char *kInterface = "my.taos.Pilld1";
 
-class PillService : public QObject {
+class PillService : public QObject, public QDBusContext {
     Q_OBJECT
 public:
     explicit PillService(PillStore *store, QObject *parent = nullptr);
@@ -42,7 +43,11 @@ Q_SIGNALS:
     void itemsChanged(const QString &json);
     void lockedChanged(bool locked);
 
+private Q_SLOTS:
+    void onNameOwnerChanged(const QString &name, const QString &oldOwner, const QString &newOwner);
+
 private:
+    QString currentSender() const;
     void callNotifyd(const QString &method, const QVariantList &args);
 
     PillStore *m_store;

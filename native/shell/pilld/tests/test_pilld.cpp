@@ -14,6 +14,7 @@
 #include "pillitem.h"
 #include "pillservice.h"
 #include "pillstore.h"
+#include "presenter.h"
 
 using namespace Taos::Pilld;
 using namespace Qt::StringLiterals;
@@ -79,26 +80,33 @@ private slots:
         QVERIFY(!lockedArr[1].toObject().contains(u"artUrl"_s));
         QCOMPARE(store.consumeCode(u"code:10"_s), QString());
 
-        // Unlock: all items appear, and code can be consumed once.
+        // Unlock: all items appear, and code is redacted from BOTH Code and companion Notification items.
         store.setLocked(false);
         const QJsonArray unlockedArr = QJsonDocument::fromJson(store.toJson().toUtf8()).array();
         QVERIFY(unlockedArr.size() >= 6);
-        // Raw code is never placed on the Code item JSON; only codeLength is shown.
-        QJsonObject codeObj;
-        for (const auto &v : unlockedArr) {
-            if (v.toObject().value(u"kind"_s).toString() == u"code"_s) codeObj = v.toObject();
-        }
-        QVERIFY(!codeObj.isEmpty());
-        QCOMPARE(codeObj.value(u"codeLength"_s).toInt(), 6);
-        QVERIFY(!QJsonDocument(codeObj).toJson().contains("918273"));
+        QVERIFY(!store.toJson().contains(u"918273"_s));
         QCOMPARE(store.consumeCode(u"code:10"_s), u"918273"_s);
         // Consumed code is immediately gone.
         QCOMPARE(store.consumeCode(u"code:10"_s), QString());
+
+        // Dismiss is also refused while locked (same rule as InvokeAction and Reply).
+        PillService svc(&store);
+        store.setLocked(true);
+        svc.dismiss(u"notify:11"_s);
+        store.setLocked(false);
+        QVERIFY(store.toJson().contains(u"Secret question"_s));
+        svc.dismiss(u"notify:11"_s);
+        QVERIFY(!store.toJson().contains(u"Secret question"_s));
     }
 
     void loginCodeExtractionAndExpiry() {
         QCOMPARE(extractLoginCode(u"Verification"_s, u"Your code is 123456"_s), u"123456"_s);
         QCOMPARE(extractLoginCode(u"2FA"_s, u"Use 739-204 to sign in"_s), u"739204"_s);
+        QCOMPARE(extractLoginCode(u"Auth"_s, u"OTP: 482910"_s), u"482910"_s);
+        // False positives: distant sign-in words, years, orders, ports, prices.
+        QCOMPARE(extractLoginCode(u"Security"_s, u"New sign-in from London in 2026"_s), QString());
+        QCOMPARE(extractLoginCode(u"Login alert"_s, u"Order 4812 shipped today"_s), QString());
+        QCOMPARE(extractLoginCode(u"Sign-in"_s, u"Connected on port 8080"_s), QString());
         QCOMPARE(extractLoginCode(u"Receipt"_s, u"Total $1234 on 2026-12-27"_s), QString());
         QCOMPARE(extractLoginCode(u"Calendar"_s, u"Meeting at 1400 in room 2026"_s), QString());
 
@@ -109,6 +117,7 @@ private slots:
         store.pushVolume(55, false);
         store.ingestNotification(42, u"Auth"_s, u"Login"_s, u"OTP code 654321"_s, {}, false);
         QCOMPARE(store.orderedItems().size(), 3);  // code, volume, notification
+        QVERIFY(!store.toJson().contains(u"654321"_s));
         QTRY_COMPARE_WITH_TIMEOUT(store.orderedItems().size(), 1, 1000);  // volume and code expired, notification stays
         QCOMPARE(store.orderedItems().first().id, u"notify:42"_s);
     }
@@ -126,8 +135,8 @@ private slots:
         QCOMPARE(sanitizeArtUrl(u"http://127.0.0.1/art.png"_s), QString());
         QCOMPARE(sanitizeArtUrl(u"data:image/png;base64,iVBORw0KGgo="_s), u"data:image/png;base64,iVBORw0KGgo="_s);
         QCOMPARE(sanitizeArtUrl(u"data:text/html,<script>alert(1)</script>"_s), QString());
-        // Over 4 MB limit rejected.
-        QCOMPARE(sanitizeArtUrl(u"data:image/png;base64,"_s + QString(64, QLatin1Char('A')), 16), QString());
+        // Over 64 KB data: limit rejected.
+        QCOMPARE(sanitizeArtUrl(u"data:image/png;base64,"_s + QString(100000, QLatin1Char('A'))), QString());
     }
 
     void dbusRoundTripOnPrivateSessionBus() {
@@ -181,6 +190,42 @@ private slots:
             auto closeCall = iface.asyncCall(u"CloseNotification"_s, quint32(77));
             QTRY_VERIFY_WITH_TIMEOUT(closeCall.isFinished(), 2000);
             QTRY_COMPARE_WITH_TIMEOUT(store.orderedItems().size(), 0, 1000);
+
+            // Real sender: Taos::Notifyd::PresenterHub pushes notification/question and closes it.
+            {
+                QDBusConnection notifyBus = QDBusConnection::connectToBus(addr, u"pilld-notifyd"_s);
+                QVERIFY(notifyBus.isConnected());
+                Taos::Notifyd::PresenterHub hub;
+                QVERIFY(hub.attach(notifyBus));
+                Taos::Notifyd::Notification n;
+                n.fdId = 88;
+                n.appName = u"Agent"_s;
+                n.summary = u"Approve deploy?"_s;
+                n.body = u"Click approve to continue"_s;
+                n.actions = {{u"approve"_s, u"Approve"_s}};
+                hub.show(u":1.999"_s, n, {});
+                QTRY_COMPARE_WITH_TIMEOUT(store.orderedItems().size(), 1, 2000);
+                QCOMPARE(store.orderedItems().first().kind, PillKind::Question);
+                QCOMPARE(store.orderedItems().first().notifyId, quint32(88));
+                hub.appClosed(u":1.999"_s, 88);
+                QTRY_COMPARE_WITH_TIMEOUT(store.orderedItems().size(), 0, 2000);
+            }
+            QDBusConnection::disconnectFromBus(u"pilld-notifyd"_s);
+
+            // Dead sender cleanup: items pushed by a client are removed when it leaves the bus.
+            {
+                QDBusConnection transientBus = QDBusConnection::connectToBus(addr, u"pilld-transient"_s);
+                QVERIFY(transientBus.isConnected());
+                QDBusInterface tIface(QLatin1String(kServiceName), QLatin1String(kObjectPath),
+                                      QLatin1String(kInterface), transientBus);
+                auto mCall = tIface.asyncCall(u"PushMedia"_s, u"player1"_s, u"Song"_s, u"Artist"_s,
+                                              QString(), true, true);
+                auto pCall = tIface.asyncCall(u"PushPrivacy"_s, u"mic"_s, true);
+                QTRY_VERIFY_WITH_TIMEOUT(mCall.isFinished() && pCall.isFinished(), 2000);
+                QTRY_COMPARE_WITH_TIMEOUT(store.orderedItems().size(), 2, 2000);
+            }
+            QDBusConnection::disconnectFromBus(u"pilld-transient"_s);
+            QTRY_COMPARE_WITH_TIMEOUT(store.orderedItems().size(), 0, 2000);
         }
         QDBusConnection::disconnectFromBus(u"pilld-srv"_s);
         QDBusConnection::disconnectFromBus(u"pilld-cli"_s);

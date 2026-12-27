@@ -18,35 +18,51 @@ bool PillService::attach(const QDBusConnection &bus) {
     new PillAdaptor(this);
     if (!m_bus.registerObject(QLatin1String(kObjectPath), this)) return false;
     if (!m_bus.registerService(QLatin1String(kServiceName))) return false;
+    // Remove any items owned by a sender that disconnects from the session bus.
+    m_bus.connect(u"org.freedesktop.DBus"_s, u"/org/freedesktop/DBus"_s,
+                  u"org.freedesktop.DBus"_s, u"NameOwnerChanged"_s,
+                  this, SLOT(onNameOwnerChanged(QString,QString,QString)));
     return true;
 }
 
-void PillService::pushVolume(int percent, bool muted) { m_store->pushVolume(percent, muted); }
-void PillService::pushBrightness(int percent) { m_store->pushBrightness(percent); }
+QString PillService::currentSender() const {
+    return calledFromDBus() ? message().service() : QString();
+}
+
+void PillService::onNameOwnerChanged(const QString &name, const QString &oldOwner, const QString &newOwner) {
+    Q_UNUSED(name);
+    if (!oldOwner.isEmpty() && newOwner.isEmpty()) {
+        m_store->removeBySender(oldOwner);
+    }
+}
+
+void PillService::pushVolume(int percent, bool muted) { m_store->pushVolume(percent, muted, currentSender()); }
+void PillService::pushBrightness(int percent) { m_store->pushBrightness(percent, currentSender()); }
 
 void PillService::pushNotification(quint32 notifyId, const QString &appName, const QString &title,
                                    const QString &body, const QStringList &actions, bool isQuestion) {
-    m_store->ingestNotification(notifyId, appName, title, body, actions, isQuestion);
+    m_store->ingestNotification(notifyId, appName, title, body, actions, isQuestion, currentSender());
 }
 
 void PillService::closeNotification(quint32 notifyId) { m_store->closeNotification(notifyId); }
 
 void PillService::pushMedia(const QString &playerId, const QString &title, const QString &artist,
                             const QString &artUrl, bool playing, bool canControl) {
-    m_store->pushMedia(playerId, title, artist, artUrl, playing, canControl);
+    m_store->pushMedia(playerId, title, artist, artUrl, playing, canControl, currentSender());
 }
 
 void PillService::clearMedia(const QString &playerId) { m_store->clearMedia(playerId); }
 
 void PillService::pushTimer(const QString &timerId, const QString &label, qint64 remainingMs, bool ended) {
-    m_store->pushTimer(timerId, label, remainingMs, ended);
+    m_store->pushTimer(timerId, label, remainingMs, ended, currentSender());
 }
 
 void PillService::clearTimer(const QString &timerId) { m_store->clearTimer(timerId); }
-void PillService::pushPrivacy(const QString &kind, bool active) { m_store->pushPrivacy(kind, active); }
+void PillService::pushPrivacy(const QString &kind, bool active) { m_store->pushPrivacy(kind, active, currentSender()); }
 QString PillService::consumeCode(const QString &id) { return m_store->consumeCode(id); }
 
 void PillService::dismiss(const QString &id) {
+    if (m_store->locked()) return;
     if (id.startsWith(u"notify:"_s)) {
         bool ok = false;
         const quint32 nid = id.mid(7).toUInt(&ok);
