@@ -28,6 +28,37 @@
 #include "theme.h"
 #include "thememanager.h"
 
+namespace {
+class ShotNet : public QObject {
+    Q_OBJECT
+    Q_PROPERTY(QString kind READ kind CONSTANT)
+    Q_PROPERTY(int strength READ strength CONSTANT)
+public:
+    QString kind() const { return QStringLiteral("ethernet"); }
+    int strength() const { return 100; }
+};
+class ShotAudio : public QObject {
+    Q_OBJECT
+    Q_PROPERTY(bool hasOutput READ hasOutput CONSTANT)
+    Q_PROPERTY(bool muted READ muted CONSTANT)
+    Q_PROPERTY(int percent READ percent CONSTANT)
+    Q_PROPERTY(qreal level READ level CONSTANT)
+public:
+    bool hasOutput() const { return true; }
+    bool muted() const { return false; }
+    int percent() const { return 63; }
+    qreal level() const { return 0.63; }
+};
+class ShotBt : public QObject {
+    Q_OBJECT
+    Q_PROPERTY(bool available READ available CONSTANT)
+    Q_PROPERTY(bool powered READ powered CONSTANT)
+public:
+    bool available() const { return true; }
+    bool powered() const { return true; }
+};
+}  // namespace
+
 static WindowInfo win(int id, const QString &app, const QString &title, bool focused = false, bool min = false) {
     WindowInfo w;
     w.id = id; w.appId = app; w.title = title; w.focused = focused; w.minimised = min; w.workspace = QStringLiteral("1"); w.pid = 100 + id;
@@ -98,15 +129,23 @@ int main(int argc, char **argv) {
     dock.model()->setSpaces({{QStringLiteral("1"), true, true, 3}, {QStringLiteral("2"), false, false, 1}, {QStringLiteral("3"), false, false, 0}});
     dock.setOutputSize(size);
     dock.setThemeStyle(theme.dockZones(), theme.dockMode() == QLatin1String("cells"));
+    dock.setStatusIndicators(true, false);
     if (const QString n = opt("--notify", QString()); !n.isEmpty()) dock.model()->setNotificationCount(n.toInt());
     if (const QString n = opt("--decisions", QString()); !n.isEmpty()) dock.model()->setDecisionCount(n.toInt());
     if (const QString n = opt("--downloads", QString()); !n.isEmpty()) dock.model()->setDownloads(n.toInt(), QStringLiteral("quarterly-report.pdf"));
 
+    ShotNet shotNet;
+    ShotAudio shotAudio;
+    ShotBt shotBt;
     qmlRegisterSingletonInstance("Taos.Dock", 1, 0, "Theme", &theme);
     qmlRegisterSingletonInstance("Taos.Dock", 1, 0, "Dock", &dock);
     qmlRegisterSingletonInstance("Taos.Dock", 1, 0, "DockSettings", dock.settings());
+    qmlRegisterSingletonInstance("Taos.Dock", 1, 0, "Network", &shotNet);
+    qmlRegisterSingletonInstance("Taos.Dock", 1, 0, "Audio", &shotAudio);
+    qmlRegisterSingletonInstance("Taos.Dock", 1, 0, "Bluetooth", &shotBt);
+    qmlRegisterSingletonInstance("Taos.Bar", 1, 0, "Theme", &theme);
     QQmlEngine engine;
-    engine.addImageProvider(QStringLiteral("dockicon"), new DockIconProvider);
+    engine.addImageProvider(QStringLiteral("dockicon"), new DockIconProvider(&theme));
     QQuickView v(&engine, nullptr);
     v.setColor(Qt::black);
     v.setResizeMode(QQuickView::SizeRootObjectToView);
@@ -181,3 +220,4 @@ int main(int argc, char **argv) {
     });
     return app.exec();
 }
+#include "dockshot.moc"

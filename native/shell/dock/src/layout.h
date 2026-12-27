@@ -62,6 +62,9 @@ struct Layout {
     int physicalExclusive(qreal scale) const;
     // Offset that moves the strip fully off the screen along its cross axis (auto-hide slide).
     int slideDistance() const { return stripCross + gap + band + 2; }
+    // Input region in surface coordinates: the strip plus the way down to the screen edge so edge clicks still hit an
+    // icon, while transparent hover headroom and side shadow margins never steal clicks from the desktop or windows.
+    QRect inputRect() const;
 };
 
 namespace DockLayout {

@@ -63,6 +63,17 @@ bool read(const QString &path, DockConfig *out, QString *error) {
                 out->zones[si].items << QStringLiteral("status");
             out->statusMigrated = true;
         }
+        out->appsFirstMigrated = o.value(QStringLiteral("appsFirstMigrated")).toBool(false);
+        if (!out->appsFirstMigrated) {
+            // One-time migration: an existing dock.json still holding the old default order
+            // (system pinned open custom) moves over to apps-first (pinned open system custom);
+            // any order a person has customised stays untouched.
+            if (DockZones::summary(out->zones) == QLatin1String("system pinned open custom")) {
+                const DockZone sys = out->zones.takeAt(0);
+                out->zones.insert(2, sys);
+            }
+            out->appsFirstMigrated = true;
+        }
     }
     const QString style = o.value(QStringLiteral("zoneStyle")).toString();
     if (DockZones::validStyle(style)) out->zoneStyle = style;
@@ -91,6 +102,7 @@ bool write(const QString &path, const DockConfig &c, QString *error) {
     if (c.zonesSet) {
         o[QStringLiteral("zones")] = DockZones::toJson(c.zones);
         o[QStringLiteral("statusMigrated")] = true;
+        o[QStringLiteral("appsFirstMigrated")] = true;
     }
     if (c.zoneStyle != QLatin1String("theme")) o[QStringLiteral("zoneStyle")] = c.zoneStyle;
     QSaveFile f(path);   // temp file next to the target, renamed over it on commit

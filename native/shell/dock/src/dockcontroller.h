@@ -124,6 +124,12 @@ public:
     Q_INVOKABLE void closeMenu();
     Q_INVOKABLE void openSettings();        // the Dock settings popover
     Q_INVOKABLE void setPointerInside(bool inside);
+    QString hoveredZone() const { return m_hoveredZone; }
+    Q_INVOKABLE void setHoveredZone(const QString &zone) {
+        if (m_hoveredZone == zone) return;
+        m_hoveredZone = zone;
+        emit hoveredZoneChanged();
+    }
     Q_INVOKABLE void reveal();
     Q_INVOKABLE void hideNow();
     // x, y: item centre in surface coordinates; detail: an optional second, secondary line (the app's location)
@@ -151,6 +157,7 @@ public:
 signals:
     void iconsChanged();
     void layoutChanged();
+    void hoveredZoneChanged();
     void revealedChanged();
     void keyboardActiveChanged();
     void shrunkChanged();
@@ -188,6 +195,7 @@ private:
     bool m_shrunk = false;
     bool m_kbd = false;
     bool m_inside = false, m_menuOpen = false, m_revealed = true;
+    QString m_hoveredZone;
     bool m_statusBtOn = false, m_statusBatteryPresent = false;
     QVariantList m_menuRows;
     QVector<DockMenuRow> m_menu;

@@ -101,11 +101,11 @@ private slots:
         QCOMPARE(root->property("focusIndex").toInt(), -1);
         dock->handleCommand(QStringLiteral("focus"));
         QVERIFY(dock->keyboardActive());
-        QCOMPARE(root->property("focusIndex").toInt(), 0);              // the status island, first in the row
+        QCOMPARE(root->property("focusIndex").toInt(), 0);              // the apps island launcher, first in the row
         QTest::keyClick(view, Qt::Key_Right);
         QCOMPARE(root->property("focusIndex").toInt(), 1);
         QTest::keyClick(view, Qt::Key_Left);
-        QTest::keyClick(view, Qt::Key_Left);                           // wraps to the last item
+        QTest::keyClick(view, Qt::Key_Left);                           // wraps to the last item (status)
         const int last = root->property("focusIndex").toInt();
         QCOMPARE(last, dock->model()->rowCount() - 1);
         QTest::keyClick(view, Qt::Key_Right);
@@ -116,26 +116,23 @@ private slots:
         QCOMPARE(root->property("focusIndex").toInt(), 0);
         // across islands: Ctrl+arrow (or Page Down) jumps to the next island's first item
         QTest::keyClick(view, Qt::Key_Right, Qt::ControlModifier);
-        QCOMPARE(dock->model()->items()[root->property("focusIndex").toInt()].key, QStringLiteral("apps:apps"));
+        QCOMPARE(dock->model()->items()[root->property("focusIndex").toInt()].key, QStringLiteral("system:status"));
         QTest::keyClick(view, Qt::Key_PageDown);
         QCOMPARE(root->property("focusIndex").toInt(), 0);
         QTest::keyClick(view, Qt::Key_Left, Qt::ControlModifier);
-        QCOMPARE(dock->model()->items()[root->property("focusIndex").toInt()].key, QStringLiteral("apps:apps"));
+        QCOMPARE(dock->model()->items()[root->property("focusIndex").toInt()].key, QStringLiteral("system:status"));
         QTest::keyClick(view, Qt::Key_Escape);                        // leaves
         QVERIFY(!dock->keyboardActive());
         QCOMPARE(root->property("focusIndex").toInt(), -1);
     }
-    // ---- the apps item: 2x2 accent dots, first in the unified apps island (after status)
+    // ---- the apps item: 2x2 accent dots, leftmost item on the dock (far left of the apps island)
     void appsCellIsLeftmostAndNamed() {
         QQuickItem *a = appsCell();
         QVERIFY2(a, "the dock has no apps item");
         QCOMPARE(a->property("kind").toString(), QStringLiteral("apps"));
         QCOMPARE(a->property("accessibleText").toString(), QStringLiteral("Apps, open the app menu"));
-        for (QQuickItem *b : slotItems()) {
-            const QString zone = b->property("zone").toString();
-            if (b != a && (zone == QLatin1String("pinned") || zone == QLatin1String("open")))
-                QVERIFY2(a->mapToScene(QPointF(0, 0)).x() < b->mapToScene(QPointF(0, 0)).x(), "the apps item must come before pinned and open apps");
-        }
+        for (QQuickItem *b : slotItems())
+            if (b != a) QVERIFY2(a->mapToScene(QPointF(0, 0)).x() < b->mapToScene(QPointF(0, 0)).x(), "the apps item must come first on the far left");
     }
     void clickingTheAppsCellOpensTheLauncher() {
         QStringList spawned, args;
@@ -163,8 +160,7 @@ private slots:
         QTest::keyClick(view, Qt::Key_End);
         QTest::keyClick(view, Qt::Key_Home);
         QCOMPARE(view->rootObject()->property("focusIndex").toInt(), 0);
-        QTest::keyClick(view, Qt::Key_Right, Qt::ControlModifier);   // jumps to apps island (launcher)
-        QCOMPARE(dock->model()->items()[view->rootObject()->property("focusIndex").toInt()].key, QStringLiteral("apps:apps"));
+        QCOMPARE(dock->model()->items()[0].key, QStringLiteral("apps:apps"));
         QTest::keyClick(view, Qt::Key_Return);
         QCOMPARE(spawned, QStringList{QStringLiteral("taos-launcher")});
         dock->releaseKeyboard();
@@ -189,7 +185,6 @@ private slots:
         QStringList spawned;
         dock->setLauncherForTests([&](const QString &p, const QStringList &) { spawned << p; });
         dock->handleCommand(QStringLiteral("focus"));
-        QTest::keyClick(view, Qt::Key_Right, Qt::ControlModifier);       // to the apps island: launcher
         QTest::keyClick(view, Qt::Key_Right);                            // first pinned app: Files, not running
         QCOMPARE(dock->model()->items()[view->rootObject()->property("focusIndex").toInt()].key, QStringLiteral("my.taos.files"));
         QTest::keyClick(view, Qt::Key_Return);
@@ -199,7 +194,6 @@ private slots:
     }
     void menuKeyOpensTheMenu() {
         dock->handleCommand(QStringLiteral("focus"));
-        QTest::keyClick(view, Qt::Key_Right, Qt::ControlModifier);
         QSignalSpy spy(dock, &DockController::menuRequested);
         QTest::keyClick(view, Qt::Key_Menu);
         QCOMPARE(spy.count(), 1);
@@ -223,7 +217,7 @@ private slots:
             walk(root);
             return z;
         };
-        QTRY_COMPARE(pills(), (QStringList{QStringLiteral("system"), QStringLiteral("apps")}));
+        QTRY_COMPARE(pills(), (QStringList{QStringLiteral("apps"), QStringLiteral("system")}));
         // a right click between the two pills: the dock's own menu
         const QVariantList z = dock->zoneRects();
         const int gapX = (z[0].toMap().value(QStringLiteral("x")).toInt() + z[0].toMap().value(QStringLiteral("width")).toInt()
@@ -249,14 +243,14 @@ private slots:
     void menuRowsEditTheZonesThroughTheSameFile() {
         // the dock menu's Zones > Open apps switch: written to dock.json, the Open zone goes, the switch then reads off
         dock->openStripMenu(10, 10);
-        QCOMPARE(dock->menuRows().first().toMap().value(QStringLiteral("children")).toList().at(2).toMap().value(QStringLiteral("id")).toString(),
+        QCOMPARE(dock->menuRows().first().toMap().value(QStringLiteral("children")).toList().at(1).toMap().value(QStringLiteral("id")).toString(),
                  QStringLiteral("zone-toggle:open"));
-        dock->invokePath({0, 2});
-        QVERIFY(!dock->settings()->config().zones[2].show);
+        dock->invokePath({0, 1});
+        QVERIFY(!dock->settings()->config().zones[1].show);
         QVERIFY(dock->settings()->config().zonesSet);
         DockConfig onDisk;
         QVERIFY(DockConfigFile::read(dock->settings()->path(), &onDisk));
-        QCOMPARE(DockZones::summary(onDisk.zones), QStringLiteral("system pinned -open custom"));
+        QCOMPARE(DockZones::summary(onDisk.zones), QStringLiteral("pinned -open system custom"));
         QVERIFY(dock->settings()->setZoneShown(QStringLiteral("open"), true));
         // an item's Remove from Dock
         DockConfig c = dock->settings()->config();

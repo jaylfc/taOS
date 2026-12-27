@@ -183,6 +183,21 @@ private slots:
         in.output = QSize(800, 600);
         QVERIFY(DockLayout::compute(in).surface.width() <= 800);
     }
+    void inputMaskExcludesTransparentHoverAndShadowMargins() {
+        LayoutInput in;
+        in.position = QStringLiteral("bottom");
+        in.size = QStringLiteral("small");
+        in.zones = {{2, 2, 2}, {6}};
+        const Layout l = DockLayout::compute(in);
+        const QRect mask = l.inputRect();
+        // Inside the strip and at the bottom screen edge directly below the strip: accepted.
+        QVERIFY(mask.contains(l.strip.center()));
+        QVERIFY(mask.contains(QPoint(l.strip.center().x(), l.surface.height() - 1)));
+        // 10 px beside the strip (in the 20 px side shadow) and 10 px above the strip (hover headroom): ignored.
+        QVERIFY(!mask.contains(QPoint(l.strip.x() - 10, l.strip.center().y())));
+        QVERIFY(!mask.contains(QPoint(l.strip.x() + l.strip.width() + 10, l.strip.center().y())));
+        QVERIFY(!mask.contains(QPoint(l.strip.center().x(), l.strip.y() - 10)));
+    }
 };
 QTEST_APPLESS_MAIN(LayoutTest)
 #include "test_dock_layout.moc"

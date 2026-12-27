@@ -12,14 +12,17 @@ Item {
     readonly property color ink: Theme.text
     readonly property color mutedInk: Theme.textSecondary
     readonly property bool hasNet: typeof Network !== "undefined" && Network !== null
+    readonly property bool showNet: hasNet && Network.kind !== ""
     readonly property bool hasAudio: typeof Audio !== "undefined" && Audio !== null
+    readonly property bool showAudio: hasAudio && Audio.hasOutput
     readonly property bool hasBt: typeof Bluetooth !== "undefined" && Bluetooth !== null
     readonly property bool showBt: hasBt && Bluetooth.available && Bluetooth.powered
     readonly property bool hasBattery: typeof Battery !== "undefined" && Battery !== null
     readonly property bool showBattery: hasBattery && Battery.present
-    readonly property int labelPx: 14
+    readonly property int labelPx: Math.max(11, Math.round(Theme.fontSize))
 
     // Horizontal layout (bottom dock): network, volume icon, volume number (14 px semibold), Bluetooth, optional battery.
+    // Unreadable marks are left out completely (never "--").
     Row {
         id: hRow
         objectName: st.vertical ? "statusHorizontalHidden" : "statusContent"
@@ -29,7 +32,8 @@ Item {
 
         Loader {
             anchors.verticalCenter: parent.verticalCenter
-            active: !st.vertical && st.hasNet
+            visible: st.showNet
+            active: !st.vertical && visible
             source: active ? "qrc:/taos/bar/qml/NetworkIcon.qml" : ""
             onLoaded: {
                 item.kind = Qt.binding(function () { return Network.kind })
@@ -39,11 +43,12 @@ Item {
         }
 
         Row {
+            visible: st.showAudio
             anchors.verticalCenter: parent.verticalCenter
             spacing: 6
             Loader {
                 anchors.verticalCenter: parent.verticalCenter
-                active: !st.vertical && st.hasAudio
+                active: !st.vertical && parent.visible
                 source: active ? "qrc:/taos/bar/qml/VolumeIcon.qml" : ""
                 onLoaded: {
                     item.level = Qt.binding(function () { return Audio.level })
@@ -52,8 +57,8 @@ Item {
             }
             Text {
                 anchors.verticalCenter: parent.verticalCenter
-                text: (!st.hasAudio || !Audio.hasOutput) ? "--" : (Audio.muted ? qsTr("Mute") : (Audio.percent + " %"))
-                color: (st.hasAudio && Audio.muted) ? st.mutedInk : st.ink
+                text: st.showAudio ? (Audio.muted ? qsTr("Mute") : (Audio.percent + " %")) : ""
+                color: (st.showAudio && Audio.muted) ? st.mutedInk : st.ink
                 font.family: st.fontFamily
                 font.pixelSize: st.labelPx
                 font.weight: Font.DemiBold
@@ -111,7 +116,8 @@ Item {
             spacing: 4
             Loader {
                 anchors.verticalCenter: parent.verticalCenter
-                active: st.vertical && st.hasNet
+                visible: st.showNet
+                active: st.vertical && visible
                 source: active ? "qrc:/taos/bar/qml/NetworkIcon.qml" : ""
                 onLoaded: {
                     item.kind = Qt.binding(function () { return Network.kind })
@@ -121,7 +127,8 @@ Item {
             }
             Loader {
                 anchors.verticalCenter: parent.verticalCenter
-                active: st.vertical && st.hasAudio
+                visible: st.showAudio
+                active: st.vertical && visible
                 source: active ? "qrc:/taos/bar/qml/VolumeIcon.qml" : ""
                 onLoaded: {
                     item.level = Qt.binding(function () { return Audio.level })
@@ -151,13 +158,13 @@ Item {
                 }
             }
             Text {
-                visible: !st.showBt && !st.showBattery
+                visible: !st.showBt && !st.showBattery && st.showAudio
                 anchors.verticalCenter: parent.verticalCenter
-                text: (!st.hasAudio || !Audio.hasOutput) ? "--" : (Audio.muted ? qsTr("Mute") : (Audio.percent + "%"))
-                color: (st.hasAudio && Audio.muted) ? st.mutedInk : st.ink
+                text: st.showAudio ? (Audio.muted ? qsTr("Mute") : (Audio.percent + " %")) : ""
+                color: (st.showAudio && Audio.muted) ? st.mutedInk : st.ink
                 font.family: st.fontFamily
                 font.pixelSize: Math.max(9, st.labelPx - 1)
-                font.weight: Font.Medium
+                font.weight: Font.DemiBold
                 font.features: { "tnum": 1 }
                 renderType: Text.NativeRendering
             }

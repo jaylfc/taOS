@@ -53,7 +53,11 @@ Item {
         id: img
         anchors.fill: parent
         visible: ok
-        source: slot.icon !== "" && (slot.kind === "app" || slot.kind === "minimised") ? "image://dockicon/" + slot.icon + (Dock.iconRevision ? "?r=" + Dock.iconRevision : "") : ""
+        source: (slot.kind === "app" || slot.kind === "minimised")
+                ? "image://dockicon/" + (slot.icon !== "" ? slot.icon : "taos-app-fallback")
+                  + "?v=" + (Theme.dark ? "dark" : "light")
+                  + (Dock.iconRevision ? "&r=" + Dock.iconRevision : "")
+                : ""
         sourceSize.width: Dock.iconSize * 2
         sourceSize.height: Dock.iconSize * 2
         fillMode: Image.PreserveAspectFit

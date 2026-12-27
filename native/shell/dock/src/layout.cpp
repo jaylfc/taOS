@@ -112,3 +112,9 @@ QSize Layout::physical(qreal scale) const {
 }
 
 int Layout::physicalExclusive(qreal scale) const { return int(std::ceil(reserved() * scale)); }
+
+QRect Layout::inputRect() const {
+    if (anchorLeft) return QRect(0, strip.y(), strip.x() + strip.width(), strip.height());
+    if (anchorRight) return QRect(strip.x(), strip.y(), surface.width() - strip.x(), strip.height());
+    return QRect(strip.x(), strip.y(), strip.width(), surface.height() - strip.y());
+}

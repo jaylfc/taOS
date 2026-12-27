@@ -71,8 +71,8 @@ private slots:
         QVERIFY(!c.zonesSet);
         QCOMPARE(c.zones, DockZones::defaults());
         QCOMPARE(c.zoneStyle, QStringLiteral("theme"));
-        QCOMPARE(DockZones::summary(c.zones), QStringLiteral("system pinned open custom"));
-        QCOMPARE(c.zones.first().items, QStringList{QStringLiteral("status")});
+        QCOMPARE(DockZones::summary(c.zones), QStringLiteral("pinned open system custom"));
+        QCOMPARE(c.zones[2].items, QStringList{QStringLiteral("status")});
         QVERIFY(c.zones.last().items.isEmpty());
         QCOMPARE(c.pinned, (QStringList{QStringLiteral("kitty"), QStringLiteral("my.taos.dashboard")}));
         // Reading never writes: the file is byte for byte what it was.
@@ -106,7 +106,9 @@ private slots:
         writeFile(p, R"({"zones":[{"id":"system","show":true,"items":["apps","search","overview","notifications"]}]})");
         DockConfig c;
         QVERIFY(DockConfigFile::read(p, &c));
-        QVERIFY(c.zones[0].items.contains(QStringLiteral("status")));
+        const int si = DockZones::indexOf(c.zones, QStringLiteral("system"));
+        QVERIFY(si >= 0);
+        QVERIFY(c.zones[si].items.contains(QStringLiteral("status")));
         QVERIFY(c.statusMigrated);
 
         // Removing "status" and saving remembers the choice on subsequent reads.
@@ -115,7 +117,9 @@ private slots:
         QVERIFY(DockConfigFile::write(p, c));
         DockConfig r;
         QVERIFY(DockConfigFile::read(p, &r));
-        QVERIFY(!r.zones[0].items.contains(QStringLiteral("status")));
+        const int rsi = DockZones::indexOf(r.zones, QStringLiteral("system"));
+        QVERIFY(rsi >= 0);
+        QVERIFY(!r.zones[rsi].items.contains(QStringLiteral("status")));
         QVERIFY(r.statusMigrated);
 
         // Model reflects removal and hidden system zone (so DockManager::showsStatusIsland() drops presence).
@@ -141,7 +145,31 @@ private slots:
         DockConfig r;
         QVERIFY(DockConfigFile::read(p, &r));
         QVERIFY(r == c);
-        QCOMPARE(DockZones::summary(r.zones), QStringLiteral("open system pinned -custom"));
+        QCOMPARE(DockZones::summary(r.zones), QStringLiteral("open pinned system -custom"));
+    }
+    void appsFirstDefaultMigrationAndCustomOrder() {
+        QTemporaryDir d;
+        // 1. New install (no zones in dock.json): apps island (pinned+open) is first, status (system) follows.
+        const QString pNew = d.path() + QStringLiteral("/new.json");
+        writeFile(pNew, R"({"size":"small"})");
+        DockConfig cNew;
+        QVERIFY(DockConfigFile::read(pNew, &cNew));
+        QCOMPARE(DockZones::summary(cNew.zones), QStringLiteral("pinned open system custom"));
+
+        // 2. Existing dock.json still holding the old default order (system pinned open custom) migrates to apps first.
+        const QString pOld = d.path() + QStringLiteral("/old.json");
+        writeFile(pOld, R"({"zones":[{"id":"system","show":true,"items":["status"]},{"id":"pinned","show":true},{"id":"open","show":true},{"id":"custom","show":true,"items":[]}]})");
+        DockConfig cOld;
+        QVERIFY(DockConfigFile::read(pOld, &cOld));
+        QCOMPARE(DockZones::summary(cOld.zones), QStringLiteral("pinned open system custom"));
+        QVERIFY(cOld.appsFirstMigrated);
+
+        // 3. An order a person has changed stays untouched.
+        const QString pCustom = d.path() + QStringLiteral("/custom.json");
+        writeFile(pCustom, R"({"zones":[{"id":"system","show":true,"items":["status"]},{"id":"custom","show":true,"items":["downloads"]},{"id":"pinned","show":true},{"id":"open","show":true}]})");
+        DockConfig cCustom;
+        QVERIFY(DockConfigFile::read(pCustom, &cCustom));
+        QCOMPARE(DockZones::summary(cCustom.zones), QStringLiteral("system custom pinned open"));
     }
     void editsRefuseWhatTheZoneCannotHold() {
         QVector<DockZone> z = DockZones::defaults();
@@ -178,7 +206,7 @@ private slots:
         QCOMPARE(out.trimmed(), QStringLiteral("pinned system -open custom"));
         DockConfig c;
         QVERIFY(DockConfigFile::read(p, &c));
-        QCOMPARE(c.zones[1].items, DockZones::defaults()[0].items);   // System kept its items
+        QCOMPARE(c.zones[1].items, DockZones::defaults()[2].items);   // System kept its items
         QVERIFY(c.zonesSet);
         QCOMPARE(run({QStringLiteral("set"), QStringLiteral("zones"), QStringLiteral("pinned system")}), 1);   // all four, once each
         QVERIFY2(err.contains(QStringLiteral("system, pinned, open and custom")), qPrintable(err));
@@ -193,7 +221,7 @@ private slots:
         QString out, err;
         auto run = [&](QStringList a) { out.clear(); err.clear(); return DockCli::run(a, p, &out, &err, {QStringLiteral(TAOS_DOCK_FIXTURES "/applications")}); };
         QCOMPARE(run({QStringLiteral("zones")}), 0);
-        QVERIFY(out.startsWith(QStringLiteral("system\ton\tstatus\n")));
+        QVERIFY(out.contains(QStringLiteral("system\ton\tstatus\n")));
         QCOMPARE(run({QStringLiteral("zone"), QStringLiteral("hide"), QStringLiteral("open")}), 0);
         QCOMPARE(run({QStringLiteral("zone"), QStringLiteral("move"), QStringLiteral("custom"), QStringLiteral("0")}), 0);
         QCOMPARE(run({QStringLiteral("zone"), QStringLiteral("add"), QStringLiteral("custom"), QStringLiteral("downloads")}), 0);
@@ -201,7 +229,7 @@ private slots:
         QCOMPARE(run({QStringLiteral("zone"), QStringLiteral("remove"), QStringLiteral("system"), QStringLiteral("status")}), 0);
         QCOMPARE(run({QStringLiteral("set"), QStringLiteral("zoneStyle"), QStringLiteral("gaps")}), 0);
         QCOMPARE(run({QStringLiteral("get"), QStringLiteral("zones")}), 0);
-        QCOMPARE(out, QStringLiteral("custom system pinned -open\n"));
+        QCOMPARE(out, QStringLiteral("custom pinned -open system\n"));
         QCOMPARE(run({QStringLiteral("get"), QStringLiteral("zoneStyle")}), 0);
         QCOMPARE(out, QStringLiteral("gaps\n"));
         QCOMPARE(run({QStringLiteral("zones"), QStringLiteral("--json")}), 0);
@@ -209,11 +237,11 @@ private slots:
         QCOMPARE(a.size(), 4);
         QCOMPARE(a[0].toObject().value(QStringLiteral("items")).toArray().size(), 2);   // downloads, clock
         QCOMPARE(a[0].toObject().value(QStringLiteral("label")).toString(), QStringLiteral("Custom"));
-        QCOMPARE(a[3].toObject().value(QStringLiteral("show")).toBool(), false);
+        QCOMPARE(a[2].toObject().value(QStringLiteral("show")).toBool(), false);
         // `get` with no key lists the new keys too
         QCOMPARE(run({QStringLiteral("get")}), 0);
         QVERIFY(out.contains(QStringLiteral("zoneStyle gaps\n")));
-        QVERIFY(out.contains(QStringLiteral("zones custom system pinned -open\n")));
+        QVERIFY(out.contains(QStringLiteral("zones custom pinned -open system\n")));
         // refusals say why and change nothing
         QCOMPARE(run({QStringLiteral("zone"), QStringLiteral("add"), QStringLiteral("pinned"), QStringLiteral("clock")}), 1);
         QVERIFY(err.contains(QStringLiteral("pinned")));
@@ -228,29 +256,27 @@ private slots:
         m.setIndex(&idx);
         m.setPinned({QStringLiteral("files"), QStringLiteral("foot")});
         m.setWindows({win(2, "foot", "sh", true), win(4, "browser", "docs"), win(5, "browser", "min", false, true)});
-        // Default mockup row order: status island, then one apps island (2x2 launcher + pinned + open). No empty custom island.
-        QCOMPARE(keys(m), (QStringList{QStringLiteral("system:status"), QStringLiteral("apps:apps"),
-                                       QStringLiteral("files"), QStringLiteral("foot"),
-                                       QStringLiteral("browser"), QStringLiteral("win:5")}));
-        QCOMPARE(zonesOf(m), (QStringList{QStringLiteral("system"), QStringLiteral("apps"),
-                                          QStringLiteral("pinned"), QStringLiteral("pinned"),
-                                          QStringLiteral("open"), QStringLiteral("open")}));
-        QCOMPARE(m.data(m.index(0), DockModel::KindRole).toString(), QStringLiteral("system"));
-        QCOMPARE(m.data(m.index(1), DockModel::KindRole).toString(), QStringLiteral("apps"));
-        QCOMPARE(m.data(m.index(5), DockModel::KindRole).toString(), QStringLiteral("minimised"));
-        QCOMPARE(m.data(m.index(4), DockModel::RowRole).toInt(), 4);
-        QCOMPARE(m.pinnedStart(), 2);
+        // Default row order: apps island FIRST (2x2 launcher + pinned + open), then status island. No empty custom island.
+        QCOMPARE(keys(m), (QStringList{QStringLiteral("apps:apps"), QStringLiteral("files"), QStringLiteral("foot"),
+                                       QStringLiteral("browser"), QStringLiteral("win:5"), QStringLiteral("system:status")}));
+        QCOMPARE(zonesOf(m), (QStringList{QStringLiteral("apps"), QStringLiteral("pinned"), QStringLiteral("pinned"),
+                                          QStringLiteral("open"), QStringLiteral("open"), QStringLiteral("system")}));
+        QCOMPARE(m.data(m.index(0), DockModel::KindRole).toString(), QStringLiteral("apps"));
+        QCOMPARE(m.data(m.index(4), DockModel::KindRole).toString(), QStringLiteral("minimised"));
+        QCOMPARE(m.data(m.index(5), DockModel::KindRole).toString(), QStringLiteral("system"));
+        QCOMPARE(m.data(m.index(3), DockModel::RowRole).toInt(), 3);
+        QCOMPARE(m.pinnedStart(), 1);
         QCOMPARE(m.pinnedCount(), 2);
         const QVector<DockModel::ZoneRun> runs = m.zoneRuns();
         QCOMPARE(runs.size(), 2);
-        QCOMPARE(runs[0].zone, QStringLiteral("system"));
-        QCOMPARE(runs[0].count, 1);
-        QCOMPARE(runs[1].zone, QStringLiteral("apps"));
-        QCOMPARE(runs[1].first, 1);
-        QCOMPARE(runs[1].count, 5);
-        // the apps cell is a model row: a click on it asks for the launcher
-        QCOMPARE(m.primaryAction(1).type, DockAction::System);
-        QCOMPARE(m.primaryAction(1).item, QStringLiteral("apps"));
+        QCOMPARE(runs[0].zone, QStringLiteral("apps"));
+        QCOMPARE(runs[0].first, 0);
+        QCOMPARE(runs[0].count, 5);
+        QCOMPARE(runs[1].zone, QStringLiteral("system"));
+        QCOMPARE(runs[1].count, 1);
+        // the apps cell is first: a click on it asks for the launcher
+        QCOMPARE(m.primaryAction(0).type, DockAction::System);
+        QCOMPARE(m.primaryAction(0).item, QStringLiteral("apps"));
     }
     void storedDockJsonKeepsZonesAndSize() {
         QTemporaryDir d;
@@ -275,9 +301,9 @@ private slots:
         // no custom run (empty), no pinned run (hidden); the running pinned app still shows in the apps island
         QStringList runZones;
         for (const DockModel::ZoneRun &r : m.zoneRuns()) runZones << r.zone;
-        QCOMPARE(runZones, (QStringList{QStringLiteral("system"), QStringLiteral("apps")}));
-        QCOMPARE(keys(m), (QStringList{QStringLiteral("system:status"), QStringLiteral("apps:apps"), QStringLiteral("foot")}));
-        QCOMPARE(m.items()[2].zone, QStringLiteral("open"));
+        QCOMPARE(runZones, (QStringList{QStringLiteral("apps"), QStringLiteral("system")}));
+        QCOMPARE(keys(m), (QStringList{QStringLiteral("apps:apps"), QStringLiteral("foot"), QStringLiteral("system:status")}));
+        QCOMPARE(m.items()[1].zone, QStringLiteral("open"));
         QCOMPARE(m.pinnedStart(), -1);
         // no open zone: a running app that is not pinned has nowhere to go
         DockZones::setShown(&z, QStringLiteral("pinned"), true, nullptr);
@@ -336,8 +362,10 @@ private slots:
         QCOMPARE(m.data(m.index(dl), DockModel::AccessibleRole).toString(), QStringLiteral("Downloads"));
         m.setDownloads(2, QStringLiteral("report.pdf"));
         QCOMPARE(m.data(m.index(dl), DockModel::AccessibleRole).toString(), QStringLiteral("Downloads, 2 items, newest report.pdf"));
-        QCOMPARE(m.data(m.index(0), DockModel::AccessibleRole).toString(), QStringLiteral("Apps, open the app menu"));
-        QCOMPARE(m.data(m.index(1), DockModel::AccessibleRole).toString(), QStringLiteral("Overview, show all windows and desktops"));
+        const int appsIdx = m.rowForKey(QStringLiteral("system:apps"));
+        const int ovIdx = m.rowForKey(QStringLiteral("system:overview"));
+        QCOMPARE(m.data(m.index(appsIdx), DockModel::AccessibleRole).toString(), QStringLiteral("Apps, open the app menu"));
+        QCOMPARE(m.data(m.index(ovIdx), DockModel::AccessibleRole).toString(), QStringLiteral("Overview, show all windows and desktops"));
     }
 
     // ---------------------------------------------------------------- menus
@@ -368,8 +396,8 @@ private slots:
         QVERIFY(top.contains(QStringLiteral("position")));
         QVERIFY(top.contains(QStringLiteral("settings")));
         const DockMenuRow &zones = rows[top.indexOf(QStringLiteral("zones"))];
-        QCOMPARE(ids(zones.children), (QStringList{QStringLiteral("zone-toggle:system"), QStringLiteral("zone-toggle:pinned"),
-                                                   QStringLiteral("zone-toggle:open"), QStringLiteral("zone-toggle:custom")}));
+        QCOMPARE(ids(zones.children), (QStringList{QStringLiteral("zone-toggle:pinned"), QStringLiteral("zone-toggle:open"),
+                                                   QStringLiteral("zone-toggle:system"), QStringLiteral("zone-toggle:custom")}));
         QVERIFY(zones.children[0].checkable && zones.children[0].current);
         const DockMenuRow &style = rows[top.indexOf(QStringLiteral("zone-style"))];
         QCOMPARE(ids(style.children), (QStringList{QStringLiteral("dock-set:zoneStyle:theme"), QStringLiteral("dock-set:zoneStyle:pills"),
@@ -380,7 +408,7 @@ private slots:
         DockConfig e = c;
         QVERIFY(DockStripMenu::apply(QStringLiteral("zone-toggle:open"), &e));
         QVERIFY(e.zonesSet);
-        QCOMPARE(DockZones::summary(e.zones), QStringLiteral("system pinned -open custom"));
+        QCOMPARE(DockZones::summary(e.zones), QStringLiteral("pinned -open system custom"));
         QVERIFY(DockStripMenu::apply(QStringLiteral("dock-set:zoneStyle:dividers"), &e));
         QCOMPARE(e.zoneStyle, QStringLiteral("dividers"));
         QVERIFY(DockStripMenu::apply(QStringLiteral("dock-set:magnify:true"), &e));

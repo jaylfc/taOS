@@ -21,6 +21,7 @@ Item {
     // Pointer position along the strip (in the strip's coordinates), for magnification, and hovered island for 2 px lift.
     property real ptrMain: -10000
     property string hoveredZone: ""
+    onHoveredZoneChanged: Dock.setHoveredZone(hoveredZone)
     HoverHandler {
         id: hover
         onHoveredChanged: { Dock.setPointerInside(hovered); if (!hovered) { root.ptrMain = -10000; root.hoveredZone = "" } }
