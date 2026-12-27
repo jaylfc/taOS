@@ -12,7 +12,13 @@ NoteDraft NoteDraft::of(const QVariantMap &row)
     NoteDraft d;
     d.noteId = row.value(u"id"_s).toString();
     d.title = d.openedTitle = row.value(u"title"_s).toString();
-    d.body = d.openedBody = row.value(u"body"_s).toString();
+    // as the text field gives it back: a note with other line ends or hard spaces is not "changed" by opening it
+    QString body = row.value(u"body"_s).toString();
+    body.replace(u"\r\n"_s, u"\n"_s);
+    for (const char16_t c : {u'\r', u'\u2028', u'\u2029'})
+        body.replace(QChar(c), u'\n');
+    body.replace(QChar::Nbsp, u' ');
+    d.body = d.openedBody = body;
     d.openedUpdatedAt = row.value(u"updatedAt"_s).toDouble();
     return d;
 }

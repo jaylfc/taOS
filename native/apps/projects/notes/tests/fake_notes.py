@@ -5,8 +5,9 @@ list returns {"items":[...]}, create/update return the note row, delete returns
 {"ok": true}. Notes are ordered by updated_at desc (last change first).
 
 Control (POST /__fake/projects): {"notes": {"hold_list_ms": n, "hold_create_ms": n,
-"hold_delete_ms": n, "hold_update_ms": n, "fail_next": {"status": 500, "error": "text", "path": "/notes"},
-"add": [{"project_id"?: "prj-taos", "title", "body", "author_id"?, "author_kind"?, "updated_at"?}]}: adds notes
+"hold_delete_ms": n, "hold_update_ms": n, "fail_next": {"status": 500, "error": "text", "path": "/notes", "method"?: "PATCH"},
+"replace": {"id", "title"?, "body"?, "updated_at"?}: a change made somewhere else, "remove": "<id>": a delete made
+somewhere else, "add": [{"project_id"?: "prj-taos", "title", "body", "author_id"?, "author_kind"?, "updated_at"?}]}: adds notes
 the way the store holds them (ids note-0001, note-0002, ... in the order added), without a request.
 GET /__fake/projects adds {"note_reqs": [...]}.
 
@@ -45,14 +46,9 @@ def control(b):
                   author=n.get("author_id", "usr_1"), kind=n.get("author_kind", "user"),
                   updated=n.get("updated_at"))
         rep = c.get("replace")
-        if rep:
-            with lk:
-                nid = rep.get("id")
-                row = N["notes"].get(nid)
-                if row:
-                    if "title" in rep: row["title"] = rep["title"]
-                    if "body" in rep: row["body"] = rep["body"]
-                    if "updated_at" in rep: row["updated_at"] = rep["updated_at"]
+        if rep and rep.get("id") in N["notes"]:
+            N["notes"][rep["id"]].update({k: rep[k] for k in ("title", "body", "updated_at") if k in rep})
+        N["notes"].pop(c.get("remove"), None)
 
 
 def stats():

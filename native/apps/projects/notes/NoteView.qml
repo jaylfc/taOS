@@ -17,6 +17,7 @@ ColumnLayout {
     signal requestDelete()
     signal confirmDeleteNow()
     signal cancelDelete()
+    function focusStart() { if (visible) editButton.forceActiveFocus() }
 
     spacing: Look.space3
 
@@ -32,6 +33,7 @@ ColumnLayout {
             wrapMode: Text.Wrap
         }
         TaosButton {
+            id: editButton
             objectName: "editNoteButton"
             visible: !root.confirmDelete
             enabled: !root.busy

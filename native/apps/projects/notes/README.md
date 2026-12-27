@@ -9,14 +9,24 @@ Read, create, edit, and delete notes for a project.
 - Shows a read view with markdown rendering. Raw HTML is escaped as text; remote images are not loaded.
 - Opens only http and https links, checked in C++ by `NotesEngine.openLink`. Any other address is shown as plain text and opens nothing. Web links are drawn in the accent colour.
 - Shows the author's name from the agent registry; the signed-in person's own notes show their name. A member neither of them names, and any other author nobody knows, reads "Unknown", never a raw id.
-- Creates a note with a title and plain text body, and edits an existing note (Edit) in a plain-text editor (Ctrl+S saves). An unsaved-changes mark shows while the draft differs from the note as opened.
-- Leaving the editor with unsaved text (opening another note, Back, or a project switch) asks to Save, Discard, or Stay. A tab switch keeps the draft in memory; sign-out does not write the draft to disk.
-- Before saving an edit, the app reads the note again. If `updated_at` differs from the version that was opened, it shows both versions and lets the person keep their text or take the version from the controller.
-- The form stays open while the note is saved (Save says "Saving..." and cannot be pressed twice). It closes only when the note was saved. When saving fails, the form stays open with every letter and a Try again action in the form, in plain words.
+- Creates a note with a title and plain text body, and edits an existing one (Edit) as plain text. Ctrl+S saves. "Unsaved changes" shows while the text differs from the note as it was opened.
+- **Unsaved text is never dropped without a question.** The draft lives in `NotesEngine`, one per project, in memory only. Opening another note, New note, Back, Cancel or Escape asks "Save, Discard or Stay". Changing project asks "Save, Discard or Keep for later": a kept draft waits in its project and is there again on the way back. Closing the window asks too, and closes once the text is saved or thrown away. Changing tab asks nothing and keeps the draft. Signing out drops it, and it is never written to disk.
+- A save belongs to the project of its draft, also when another project is on screen by the time it is answered.
+- **A change made somewhere else is never overwritten unseen.** Before saving an edit the app reads the note again. If `updated_at` is not the version that was opened, the form shows the other title and the whole other text under your own, and saves nothing until you choose "Use theirs" or "Keep mine". A third change made meanwhile is shown again. The route takes no version, so a change in the moment between that read and the write is not seen.
+- A note deleted somewhere else keeps your text in the form; saving again makes a new note.
+- The form stays open while the note is saved (Save says "Saving..." and cannot be pressed twice) and closes only when it was saved. When saving fails, every letter stays and the reason is in the form in plain words, with "Try again".
+- The first line in the list is plain words: Markdown marks are left out, `snake_case` and `2 * 3` stay as written.
 - Deletes a note only after confirmation with an explicit "cannot be undone" warning (this store has no trash). On the phone the note page goes back to the list only after the note was deleted; when deleting fails it stays and says so.
 - Asks for the notes each time the tab comes on screen, and when another project is chosen while the tab is open.
 - Desktop: list and note side by side. Phone: list page, then the note or the form as its own page with Back.
 - One object tree for desktop and phone; `root.narrow` changes its shape.
+
+## Files
+
+- `src/notedraft.*` - a draft and the plain first line of a note, no network
+- `src/notesengine.cpp` - the list, the open note, names, delete
+- `src/notesengine_draft.cpp` - drafts, the question before leaving, saving, conflicts
+- `NotesTab.qml`, `NoteList.qml`, `NoteView.qml`, `NoteEditor.qml`, `NoteLeaveDialog.qml` - the screens; they hold no draft text of their own
 
 ## Routes
 
@@ -37,8 +47,8 @@ These routes accept the signed-in project owner/admin or an approved external ag
 - `noteTitleField`, `noteBodyField`, `saveNoteButton`, `cancelNoteButton` - compose form
 - `noteUnsavedMark` - shown when the draft has unsaved changes
 - `noteFormError` - why a save failed, inside the form
-- `noteConflictBox`, `noteConflictKeepMine`, `noteConflictShowTheirs` - conflict between local draft and a newer version on the controller
-- `noteLeaveDialog`, `noteLeaveSave`, `noteLeaveDiscard`, `noteLeaveStay` - confirm leaving with unsaved text
+- `noteConflictBox`, `noteConflictTheirTitle`, `noteConflictTheirs`, `noteConflictUseTheirs`, `noteConflictKeepMine` - the note was changed somewhere else
+- `noteLeaveDialog`, `noteLeaveTitle`, `noteLeaveSave`, `noteLeaveDiscard`, `noteLeaveStay`, `noteLeaveError` - the question before unsaved text is left behind (`noteLeaveStay` says "Keep for later" after a project change)
 - `noteBodyView` - markdown read view
 - `editNoteButton` - edit the open note
 - `deleteNoteButton`, `confirmDeleteNoteButton`, `cancelDeleteNoteButton` - delete confirmation
@@ -55,7 +65,7 @@ These routes accept the signed-in project owner/admin or an approved external ag
 | Filter notes | Done | Client-side text filter over title, body and author name. |
 | Read note with markdown | Done | Markdown rendered via shared chat markdown; raw HTML escaped; no remote image loading; only web links open. |
 | Create note (title + plain text) | Done | One Save button posts title/body; the form waits for the answer. |
-| Edit note | Done | Edit opens the form with the note; Save sends PATCH. |
+| Edit note | Done | Edit opens the form with the note; Save reads the note again, then sends PATCH. Unsaved text and changes made elsewhere are asked about, which the web page does not do. |
 | Delete note with confirmation | Done | Confirm step states deletion cannot be undone. |
 | Desktop split view | Done | List and note side by side. |
 | Phone two-page flow | Done | List then detail page with Back. |

@@ -4,44 +4,48 @@ import QtQuick.Controls.Basic as C
 import QtQuick.Layouts
 import Taos.Apps 1.0
 
-// Editor for a note. Plain text, with an unsaved mark and a save action.
-// The draft lives in the engine/draft state owned by NotesTab; this view only shows it.
+// The form for a note: title and plain text. The text itself lives in the engine's draft; this only shows and edits it.
 ColumnLayout {
     id: root
     required property var engine
     required property bool narrow
-    required property bool saving
-    required property string draftTitle
-    required property string draftBody
-    required property bool dirty
-    required property bool editingExisting
-    property string conflictTitle: ""
-    property string conflictBody: ""
-    property double conflictUpdatedAt: 0
-    property bool hasConflict: false
-
-    signal titleEdited(string text)
-    signal bodyEdited(string text)
-    signal saveRequested()
-    signal cancelRequested()
-    signal keepMineRequested()
-    signal showTheirsRequested()
+    readonly property bool saving: engine.busy && !engine.deleting
+    readonly property bool failed: engine.actionError !== "" && !engine.deleting
 
     spacing: Look.space3
+    Keys.onEscapePressed: engine.leave()
+
+    // a new note starts at its title, an existing one at its text
+    function focusStart() {
+        if (visible && engine.draftOpen && engine.asking === "")
+            (engine.draftIsEdit ? bodyField : titleField).forceActiveFocus()
+    }
+    onVisibleChanged: if (visible) Qt.callLater(focusStart)
+    Connections {
+        target: root.engine
+        function onActionErrorChanged() {
+            if (root.visible && root.failed)
+                bodyField.Accessible.announce(root.engine.actionError, Accessible.Assertive)
+        }
+        function onConflictChanged() {
+            if (root.visible && root.engine.hasConflict)
+                bodyField.Accessible.announce(conflictTitle.text, Accessible.Assertive)
+        }
+    }
 
     RowLayout {
         Layout.fillWidth: true
         spacing: Look.space2
         TaosText {
             Layout.fillWidth: true
-            text: root.editingExisting ? qsTr("Edit note") : qsTr("New note")
+            text: root.engine.draftIsEdit ? qsTr("Edit note") : qsTr("New note")
             font.pixelSize: Look.heading
             font.weight: Font.DemiBold
             color: Look.text
         }
         TaosText {
             objectName: "noteUnsavedMark"
-            visible: root.dirty && !root.saving
+            visible: root.engine.draftDirty && !root.saving
             text: qsTr("Unsaved changes")
             color: Look.textSecondary
             font.pixelSize: Look.small
@@ -58,103 +62,123 @@ ColumnLayout {
         placeholderText: qsTr("Title")
         accessibleName: qsTr("Note title")
         readOnly: root.saving
-        text: root.draftTitle
-        onTextChanged: root.titleEdited(text)
-        Keys.onPressed: (event) => {
-            if ((event.modifiers & Qt.ControlModifier) && event.key === Qt.Key_S) {
-                root.saveRequested()
-                event.accepted = true
-            }
-        }
+        text: root.engine.draftTitle
+        onTextChanged: root.engine.draftTitle = text
     }
 
     C.ScrollView {
         Layout.fillWidth: true
         Layout.fillHeight: true
-        C.ScrollBar.vertical.interactive: Look.phoneRoom(Window.width) ? false : undefined
+        Layout.minimumHeight: 88
+        C.ScrollBar.vertical.interactive: !Look.phoneRoom(Window.width)
         C.TextArea {
             id: bodyField
             objectName: "noteBodyField"
             placeholderText: qsTr("Write the note in plain text.")
-            text: root.draftBody
-            onTextChanged: root.bodyEdited(text)
+            textFormat: TextEdit.PlainText
+            text: root.engine.draftBody
+            onTextChanged: root.engine.draftBody = text
             readOnly: root.saving
             wrapMode: TextEdit.Wrap
             color: Look.text
+            selectionColor: Look.selection
+            selectedTextColor: Look.text
             placeholderTextColor: Look.textTertiary
             background: Rectangle {
                 radius: Look.radiusControl
                 color: Look.field
-                border.width: parent.activeFocus ? 2 : 1
-                border.color: parent.activeFocus ? Look.focusRing : Look.hairline
+                border.width: bodyField.activeFocus ? 2 : 1
+                border.color: bodyField.activeFocus ? Look.focusRing : Look.hairline
             }
             Accessible.role: Accessible.EditableText
             Accessible.name: qsTr("Note body")
-            Keys.onPressed: (event) => {
-                if ((event.modifiers & Qt.ControlModifier) && event.key === Qt.Key_S) {
-                    root.saveRequested()
-                    event.accepted = true
-                }
-            }
         }
     }
 
     Rectangle {
         objectName: "noteConflictBox"
         Layout.fillWidth: true
-        visible: root.hasConflict
+        visible: root.engine.hasConflict
         radius: Look.radiusControl
         color: Look.tint(Look.warning, 0.12)
         border.width: 1
         border.color: Look.tint(Look.warning, 0.35)
-        implicitHeight: conflictCol.implicitHeight + Look.space4
+        implicitHeight: conflictCol.implicitHeight + 2 * Look.space3
         ColumnLayout {
             id: conflictCol
             anchors.fill: parent
             anchors.margins: Look.space3
             spacing: Look.space2
             TaosText {
+                id: conflictTitle
                 objectName: "noteConflictTitle"
                 Layout.fillWidth: true
-                text: qsTr("This note changed somewhere else while you were editing.")
-                color: Look.text
+                text: qsTr("This note was changed somewhere else while you were writing.")
                 wrapMode: Text.Wrap
-                font.pixelSize: Look.body
                 font.weight: Font.DemiBold
             }
             TaosText {
                 Layout.fillWidth: true
-                text: qsTr("Your text is still here. You can keep your version, or see the version from the controller.")
+                text: qsTr("Your text is above and theirs is below. Nothing is saved until you choose. Text you want to keep from both can be copied first.")
                 color: Look.textSecondary
                 wrapMode: Text.Wrap
                 font.pixelSize: Look.small
             }
             TaosText {
-                objectName: "noteConflictTheirs"
+                objectName: "noteConflictTheirTitle"
                 Layout.fillWidth: true
-                visible: root.conflictTitle !== "" || root.conflictBody !== ""
-                text: qsTr("Their version: %1").arg(root.conflictTitle !== "" ? root.conflictTitle : qsTr("Untitled note"))
-                color: Look.textSecondary
+                text: root.engine.conflictNote.title || qsTr("Untitled note")
+                textFormat: Text.PlainText
+                font.weight: Font.DemiBold
                 wrapMode: Text.Wrap
-                font.pixelSize: Look.small
-                elide: Text.ElideRight
                 maximumLineCount: 2
+                elide: Text.ElideRight
+            }
+            C.ScrollView {
+                Layout.fillWidth: true
+                Layout.preferredHeight: Math.min(theirs.implicitHeight, root.narrow ? 140 : 200)
+                C.ScrollBar.vertical.interactive: !Look.phoneRoom(Window.width)
+                C.TextArea {
+                    id: theirs
+                    objectName: "noteConflictTheirs"
+                    readOnly: true
+                    selectByMouse: true
+                    textFormat: TextEdit.PlainText
+                    text: root.engine.conflictNote.body || ""
+                    placeholderText: qsTr("No content")
+                    placeholderTextColor: Look.textTertiary
+                    wrapMode: TextEdit.Wrap
+                    color: Look.text
+                    selectionColor: Look.selection
+                    selectedTextColor: Look.text
+                    background: Rectangle {
+                        radius: Look.radiusControl
+                        color: Look.field
+                        border.width: theirs.activeFocus ? 2 : 1
+                        border.color: theirs.activeFocus ? Look.focusRing : Look.hairline
+                    }
+                    Accessible.role: Accessible.StaticText
+                    Accessible.name: qsTr("Their version")
+                    Accessible.description: text
+                }
             }
             RowLayout {
                 Layout.alignment: Qt.AlignRight
                 spacing: Look.space2
                 TaosButton {
-                    objectName: "noteConflictShowTheirs"
-                    text: qsTr("Show theirs")
+                    objectName: "noteConflictUseTheirs"
+                    text: qsTr("Use theirs")
+                    Accessible.description: qsTr("Throws away what you wrote")
                     Layout.minimumHeight: root.narrow ? Look.minHit : 0
-                    onClicked: root.showTheirsRequested()
+                    onClicked: root.engine.useTheirs()
                 }
                 TaosButton {
                     objectName: "noteConflictKeepMine"
                     variant: "primary"
                     text: qsTr("Keep mine")
+                    Accessible.description: qsTr("Saves your text over theirs")
                     Layout.minimumHeight: root.narrow ? Look.minHit : 0
-                    onClicked: root.keepMineRequested()
+                    onClicked: root.engine.keepMine()
                 }
             }
         }
@@ -162,13 +186,14 @@ ColumnLayout {
 
     TaosText {
         objectName: "noteFormError"
-        visible: root.engine.actionError !== "" && !root.engine.deleting
+        visible: root.failed
         text: root.engine.actionError
         color: Look.danger
         font.pixelSize: Look.small
         wrapMode: Text.Wrap
         Layout.fillWidth: true
         Accessible.role: Accessible.AlertMessage
+        Accessible.name: text
     }
 
     RowLayout {
@@ -179,15 +204,15 @@ ColumnLayout {
             text: qsTr("Cancel")
             enabled: !root.saving
             Layout.minimumHeight: root.narrow ? Look.minHit : 0
-            onClicked: root.cancelRequested()
+            onClicked: root.engine.leave()
         }
         TaosButton {
             objectName: "saveNoteButton"
             variant: "primary"
-            text: root.saving ? qsTr("Saving...") : qsTr("Save note")
-            enabled: !root.saving
+            text: root.saving ? qsTr("Saving...") : root.failed ? qsTr("Try again") : qsTr("Save note")
+            enabled: !root.saving && !root.engine.hasConflict
             Layout.minimumHeight: root.narrow ? Look.minHit : 0
-            onClicked: root.saveRequested()
+            onClicked: root.engine.saveDraft()
         }
     }
 }
