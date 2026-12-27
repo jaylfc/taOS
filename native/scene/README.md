@@ -55,7 +55,10 @@ The picture of the taOS desktop screensaver (`lib/`, the engine) and the program
   `core/flow.mjs` makes the readings flow: light in two soft steps, numbers as an average over 3 seconds. A reading
   that is missing or older than 5 seconds has no orb; nothing is made up. All beams share a fixed amount of light, so
   the black share holds at full load. They are added up at a quarter of the size in a float texture and laid under
-  everything else; a graphics chip that cannot do that gets the picture without beams.
+  everything else; a graphics chip that cannot do that gets the picture without beams. Which orbs there are is the
+  person's choice for this computer (Settings, Lock and screen, or `taos-power set`): `beam_cpu` `one`, `cores` or
+  `off`; `beam_gpu`, `beam_ram`, `beam_disk`, `beam_net` (off by default) and `beam_core` `on` or `off`. The running
+  picture takes a change at once.
 - Clock, date, counts and the words at the beams: on an OLED screen (the default) only for 3 seconds after movement, a touch or a key,
   and never on the locked picture; with that off, always. In the open picture on an OLED screen the first key, click
   or tap only brings them; one while they are there ends the show.
@@ -109,7 +112,7 @@ on the links. Dust is sparse (300 to
 | `saver/live.cpp` | joins the two to the picture: the feed and level of one answer to every window; KWin's lock state (`shell/common/lockwatch`), closed until it says otherwise. On every change of the lock the text goes first, then it is asked again |
 | `saver/readings.cpp` | what this PC measures of itself for the beams, once a second in its own thread: `/proc/stat`, `/proc/meminfo`, whole drives and real network cards in `/sys`, NVIDIA through the driver's own library (opened only when there is a card), AMD through `gpu_busy_percent`. No helper program, no hub, also while locked. A sleeping card is shown dark and not woken |
 | `saver/still.cpp` | a PNG of what the windows show now, for the person's own account, through `$XDG_RUNTIME_DIR/taos-saver.sock`: `taos-power picture FILE` asks for it, also above the lock screen. Only this program's windows, never the desktop or the lock screen |
-| `saver/poweroled.cpp` | the `oled` key of `~/.config/taos/power.json`: read at start, watched; a missing or unreadable file reads as on |
+| `saver/poweroled.cpp` | the `oled` and `beam_*` keys of `~/.config/taos/power.json`: read at start, watched. Without a file `oled` is on; a `beam_*` key that is missing or not understood keeps the default of `beams.mjs` |
 
 - `--open`: takes the keyboard and every click. A key, a click, a tap or the close button ends it with code 0.
   Movement alone only shows the button, which is not drawn before, fades after 3 seconds and comes at another place.

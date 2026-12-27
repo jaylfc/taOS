@@ -33,6 +33,24 @@ bool PowerOled::read() const
     return v.isBool() ? v.toBool() : true;   // a value that is not a bool reads as on
 }
 
+QVariantMap PowerOled::readBeams() const
+{
+    QVariantMap beams;
+    QFile f(m_path);
+    if (!f.open(QIODevice::ReadOnly))
+        return beams;
+    const QJsonObject all = QJsonDocument::fromJson(f.readAll()).object();
+    const QString cpu = all.value("beam_cpu").toString();
+    if (cpu == "one" || cpu == "cores" || cpu == "off")
+        beams.insert("cpu", cpu);
+    for (const char *name : {"gpu", "ram", "disk", "net", "core"}) {
+        const QJsonValue v = all.value(QLatin1String("beam_") + QLatin1String(name));
+        if (v.isBool())
+            beams.insert(QLatin1String(name), v.toBool());
+    }
+    return beams;
+}
+
 void PowerOled::start()
 {
     const QString dir = QFileInfo(m_path).absolutePath();
@@ -43,6 +61,7 @@ void PowerOled::start()
     connect(&m_watcher, &QFileSystemWatcher::fileChanged, this, &PowerOled::changed);
     connect(&m_watcher, &QFileSystemWatcher::directoryChanged, this, &PowerOled::changed);
     m_last = read();   // after the watch began, so that no change falls between
+    m_beams = readBeams();
 }
 
 void PowerOled::changed()
@@ -54,6 +73,11 @@ void PowerOled::changed()
     if (now != m_last) {
         m_last = now;
         Q_EMIT oledChanged(now);
+    }
+    const QVariantMap beams = readBeams();
+    if (beams != m_beams) {
+        m_beams = beams;
+        Q_EMIT beamsChanged(beams);
     }
 }
 

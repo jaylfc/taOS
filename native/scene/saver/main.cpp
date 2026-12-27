@@ -104,6 +104,7 @@ int main(int argc, char **argv) {
     if (oledFromSettings) {
         powerOled.start();
         show.oled = powerOled.oled();
+        show.beams = powerOled.beams();
     }
 
     QByteArray feed;
@@ -117,6 +118,11 @@ int main(int argc, char **argv) {
     QObject::connect(&powerOled, &saver::PowerOled::oledChanged, &host, [&host](bool oled) {
         Scene::Show show = host.show();
         show.oled = oled;
+        host.setShow(show);
+    });
+    QObject::connect(&powerOled, &saver::PowerOled::beamsChanged, &host, [&host](const QVariantMap &beams) {
+        Scene::Show show = host.show();
+        show.beams = beams;
         host.setShow(show);
     });
     // Also above the lock screen: how busy the PC is says nothing about anybody.

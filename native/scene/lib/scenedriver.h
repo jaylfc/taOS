@@ -7,6 +7,7 @@
 #include <QMutex>
 #include <QPointer>
 #include <QThread>
+#include <QVariantMap>
 
 namespace Scene {
 
@@ -18,6 +19,7 @@ struct Show {
     QString whileLocked = QStringLiteral("none");
     bool oled = true;       // clock, counts and the words at the beams only for 3 seconds after movement, touch or a key
     bool locked = false;    // no input reaches a locked picture: with oled they stay away
+    QVariantMap beams;      // which orbs with beams to draw, as Request::beams
     QString level() const { return locked ? whileLocked : readable; }
 };
 

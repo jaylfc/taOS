@@ -65,6 +65,34 @@ private slots:
         QCOMPARE(p.requirePassword(), -1);
         QVERIFY(!p.keepOnMedia());
     }
+    void theOrbsWithBeams() {
+        QTemporaryDir d;
+        const QString file = d.path() + "/power.json";
+        PowerSettings p(file, false, d.path() + "/none");
+        QCOMPARE(p.beamCpu(), QString("one"));
+        QVERIFY(p.beamGpu() && p.beamRam() && p.beamDisk() && p.beamCore());
+        QVERIFY(!p.beamNet());
+        QVERIFY(!p.set("beam_cpu", "all"));
+        QVERIFY(!QFile::exists(file));
+        QVERIFY(p.set("beam_cpu", "cores"));
+        QCOMPARE(p.beamCpu(), QString("cores"));
+        const auto check = [&](const QString &key, bool (PowerSettings::*read)() const) {
+            for (const bool on : {false, true}) {
+                QVERIFY(p.set(key, on));
+                QCOMPARE((p.*read)(), on);
+                QCOMPARE(readJson(file)[key].toBool(!on), on);
+            }
+        };
+        check("beam_gpu", &PowerSettings::beamGpu);
+        check("beam_ram", &PowerSettings::beamRam);
+        check("beam_disk", &PowerSettings::beamDisk);
+        check("beam_net", &PowerSettings::beamNet);
+        check("beam_core", &PowerSettings::beamCore);
+        writeText(file, "{\"beam_cpu\":3,\"beam_gpu\":\"off\"}");   // not understood: the default
+        PowerSettings again(file, false, d.path() + "/none");
+        QCOMPARE(again.beamCpu(), QString("one"));
+        QVERIFY(again.beamGpu());
+    }
     void badValuesAreRefusedAndWriteNothing() {
         QTemporaryDir d;
         const QString file = d.path() + "/power.json";

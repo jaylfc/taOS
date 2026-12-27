@@ -9,6 +9,7 @@
   taos-power picture <file.png>   save what the screensaver shows now, also while locked (never the desktop)
   taos-power daemon               the idle service (the session starts it)
 Values: minutes, 1h, never; require_password also takes immediately; keep_on_media and dim_before_off take on or off.
+beam_cpu (one, cores, off) and beam_gpu, beam_ram, beam_disk, beam_net, beam_core (on, off): the orbs the screensaver shows.
 saver_start is when the screensaver starts (never: no screensaver). require_password counts from that or from the
 display turning off, whichever is first.
 """

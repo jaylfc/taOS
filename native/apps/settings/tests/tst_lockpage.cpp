@@ -136,6 +136,21 @@ private slots:
         QCOMPARE(o["sleep_ac"].toInt(-1), 30);
         QCOMPARE(o["keep_on_media"].toBool(true), false);
 
+        // the orbs with beams, by hand: the processor's drop down and a switch
+        QQuickItem *cpu = labelled(w->contentItem(), u"Processor"_s);
+        QQuickItem *net = labelled(w->contentItem(), u"Network"_s);
+        QVERIFY(cpu && net);
+        QCOMPARE(cpu->property("displayText").toString(), u"One orb"_s);
+        QVERIFY(!net->property("checked").toBool());
+        cpu->forceActiveFocus();
+        QTest::keyClick(w, Qt::Key_Down);
+        QCOMPARE(rig.ctx->power()->beamCpu(), u"cores"_s);
+        QCOMPARE(cpu->property("displayText").toString(), u"Every core"_s);
+        net->forceActiveFocus();
+        QTest::keyClick(w, Qt::Key_Space);
+        QVERIFY(rig.ctx->power()->beamNet());
+        QVERIFY(net->property("checked").toBool());
+
         // every row of the page has an accessible name
         const QList<QQuickItem *> rows = settingRows(w->contentItem());
         QVERIFY(!rows.isEmpty());

@@ -9,6 +9,7 @@
 #include <QQmlEngine>
 #include <QTemporaryDir>
 #include <QTest>
+#include <QTimer>
 #include <sys/stat.h>
 
 class TstStill : public QObject {
@@ -105,6 +106,40 @@ private Q_SLOTS:
         QTRY_VERIFY_WITH_TIMEOUT(bright() > 300, 10000);
         window.drewSinceLastAsked();
         QVERIFY(draws());
+    }
+
+    // An orb that is switched off leaves the running picture, and comes back.
+    void switchedOffOrbsAreNotDrawn() {
+        QQmlEngine engine;
+        Scene::Worker worker{QByteArray()};
+        const auto measure = [&worker] {   // again and again, as an old reading does not count
+            worker.setReadings(R"({"machines":[{"id":"pc","own":true,"orbs":[{"id":"gpu0","kind":"gpu","value":1}]}]})");
+        };
+        measure();
+        QTimer again;
+        connect(&again, &QTimer::timeout, this, measure);
+        again.start(500);
+        SaverWindow window(qGuiApp->primaryScreen(), nullptr, &engine, &worker, 7);
+        window.resize(1280, 720);
+        Scene::Show show;
+        window.setShow(show);
+        const auto orange = [&window] {
+            const QImage image = window.grabWindow();
+            int n = 0;
+            for (int y = 0; y < image.height(); ++y)
+                for (int x = 0; x < image.width(); ++x) {
+                    const QRgb c = image.pixel(x, y);
+                    n += qRed(c) > 90 && qRed(c) > qBlue(c) + 60;
+                }
+            return n;
+        };
+        QTRY_VERIFY_WITH_TIMEOUT(orange() > 50, 15000);
+        show.beams = {{"gpu", false}};
+        window.setShow(show);
+        QTRY_COMPARE_WITH_TIMEOUT(orange(), 0, 10000);
+        show.beams = {{"gpu", true}};
+        window.setShow(show);
+        QTRY_VERIFY_WITH_TIMEOUT(orange() > 50, 10000);
     }
 };
 
