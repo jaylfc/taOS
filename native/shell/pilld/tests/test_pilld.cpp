@@ -221,12 +221,20 @@ private slots:
             QVERIFY(badGet.isError());
             QVERIFY(badPush.isError());
 
-            // Untrusted executable directory is rejected by RegisterFace.
+            // Untrusted executable directory is rejected by RegisterFace and PushPrivacy.
+            service.pushPrivacy(u"camera"_s, true);
+            QTRY_VERIFY_WITH_TIMEOUT(store.toJson().contains(u"privacy:camera"_s), 2000);
             service.setTrustedDirs({u"/nonexistent/taos/shell/bin"_s});
             auto badReg = callDbus(strangerBus, QLatin1String(kServiceName), QLatin1String(kObjectPath),
                                    QLatin1String(kInterface), u"RegisterFace"_s);
-            QTRY_VERIFY_WITH_TIMEOUT(badReg.isFinished(), 2000);
+            auto badPriv = callDbus(strangerBus, QLatin1String(kServiceName), QLatin1String(kObjectPath),
+                                    QLatin1String(kInterface), u"PushPrivacy"_s, {u"camera"_s, false});
+            QTRY_VERIFY_WITH_TIMEOUT(badReg.isFinished() && badPriv.isFinished(), 2000);
             QVERIFY(badReg.isError());
+            QVERIFY(badPriv.isError());
+            QVERIFY(store.toJson().contains(u"privacy:camera"_s));
+            service.pushPrivacy(u"camera"_s, false);
+            QTRY_VERIFY_WITH_TIMEOUT(!store.toJson().contains(u"privacy:camera"_s), 2000);
 
             // 4. Register trusted face and test InvokeAction, Reply, and Dismiss through REAL PresenterHub
             //    while taos-toasts is registered as presenter!

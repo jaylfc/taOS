@@ -119,7 +119,13 @@ void PillService::pushTimer(const QString &timerId, const QString &label, qint64
 }
 
 void PillService::clearTimer(const QString &timerId) { m_store->clearTimer(timerId); }
-void PillService::pushPrivacy(const QString &kind, bool active) { m_store->pushPrivacy(kind, active, currentSender()); }
+void PillService::pushPrivacy(const QString &kind, bool active) {
+    if (calledFromDBus() && !Taos::ShellCaller::isTrustedCaller(m_bus, message().service(), m_trustedDirs)) {
+        sendErrorReply(QDBusError::AccessDenied, u"only trusted taOS shell components may update privacy indicators"_s);
+        return;
+    }
+    m_store->pushPrivacy(kind, active, currentSender());
+}
 
 QString PillService::consumeCode(const QString &id) {
     if (!requireFace()) return {};
