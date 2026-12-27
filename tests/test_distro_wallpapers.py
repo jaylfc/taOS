@@ -18,7 +18,8 @@ WALLS = PKG / "usr" / "share" / "taos" / "wallpapers"
 INDEX = WALLS / "index.json"
 SETUP = REPO / "distro" / "setup.sh"
 SHELLS = ["sh"] + (["/bin/dash"] if Path("/bin/dash").exists() else [])
-SIZES = {"3840x2160", "3840x1200", "1080x2400"}
+SIZES = {"3840x2160", "3840x2400", "3440x1440", "3840x1200", "5120x1440", "1080x2400"}
+IDS = ["neural", "flow", "mesh", "terrain", "fjord", "dune"]
 
 
 def jpeg_size(path: Path) -> tuple[int, int]:
@@ -47,7 +48,7 @@ def run(*args, shell="sh", root: Path = WALLS):
 
 def test_index_valid_and_files_exist():
     idx = json.loads(INDEX.read_text())
-    assert [w["id"] for w in idx["wallpapers"]] == ["neural", "flow", "mesh", "terrain"]
+    assert [w["id"] for w in idx["wallpapers"]] == IDS
     ids = {w["id"] for w in idx["wallpapers"]}
     assert idx["default"] in ids
     assert [w["id"] for w in idx["wallpapers"] if w["default"]] == [idx["default"]]
@@ -87,7 +88,7 @@ def test_images_are_not_blank():
 def test_list_marks_default():
     res = run("list")
     assert res.returncode == 0, res.stderr
-    assert res.stdout.splitlines() == ["neural (default)", "flow", "mesh", "terrain"]
+    assert res.stdout.splitlines() == ["neural (default)", *IDS[1:]]
 
 
 @pytest.mark.parametrize("shell", SHELLS)
@@ -97,8 +98,11 @@ def test_path_defaults_and_sizes(shell):
     cases = [
         ("3840x2160", "3840x2160"), ("3840x1200", "3840x1200"), ("1080x2400", "1080x2400"),
         ("2560x1440", "3840x2160"), ("1920x1080", "3840x2160"),
-        ("1170x2532", "1080x2400"), ("720x1600", "1080x2400"), ("5120x1440", "3840x1200"),
+        ("1170x2532", "1080x2400"), ("720x1600", "1080x2400"), ("5120x1440", "5120x1440"),
         ("7680x4320", "3840x2160"),
+        # 16:10, 21:9 and 32:9 monitors each get the picture drawn for their shape
+        ("1920x1200", "3840x2400"), ("2560x1600", "3840x2400"), ("3440x1440", "3440x1440"),
+        ("2560x1080", "3440x1440"), ("3840x1600", "3440x1440"), ("3840x1080", "5120x1440"),
     ]
     for want, got in cases:
         res = run("path", "--variant", "light", "--size", want, "mesh", shell=shell)
@@ -126,11 +130,11 @@ def test_scripts_pass_sh_n_and_dash():
 
 def test_control_and_tree():
     ctl = (PKG / "DEBIAN/control").read_text().splitlines()
-    for line in ("Package: taos-wallpapers", "Version: 0.1.0", "Architecture: all",
+    for line in ("Package: taos-wallpapers", "Version: 0.2.0", "Architecture: all",
                  "Maintainer: jaylfc <jaylfc25@gmail.com>"):
         assert line in ctl
     assert {p.name for p in (PKG / "DEBIAN").iterdir()} == {"control"}
-    assert {p.name for p in WALLS.iterdir()} == {"index.json", "neural", "flow", "mesh", "terrain"}
+    assert {p.name for p in WALLS.iterdir()} == {"index.json", *IDS}
 
 
 @pytest.mark.skipif(shutil.which("dpkg-deb") is None, reason="dpkg-deb not installed")
@@ -142,7 +146,9 @@ def test_package_builds(tmp_path: Path):
                              capture_output=True, text=True).stdout
     for f in ("./usr/bin/taos-wallpaper", "./usr/share/taos/wallpapers/index.json",
               "./usr/share/taos/wallpapers/neural/dark-3840x2160.jpg",
-              "./usr/share/taos/wallpapers/terrain/light-1080x2400.jpg"):
+              "./usr/share/taos/wallpapers/terrain/light-1080x2400.jpg",
+              "./usr/share/taos/wallpapers/fjord/dark-3440x1440.jpg",
+              "./usr/share/taos/wallpapers/dune/light-5120x1440.jpg"):
         assert f in listing
 
 
