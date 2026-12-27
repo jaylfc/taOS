@@ -311,7 +311,11 @@ private slots:
 
         // Cells theme: status item inside Dock.qml must still show a visible statusContent (never empty).
         {
-            QVERIFY(themes.setTheme(QStringLiteral("parallax")));
+            const ThemeDef *baseDef = themes.catalog().find(QStringLiteral("graphite"));
+            QVERIFY(baseDef != nullptr);
+            ThemeDef cellsDef = *baseDef;
+            cellsDef.layout.dock = QStringLiteral("cells");
+            QVERIFY(theme.apply(cellsDef, QStringLiteral("dark"), true));
             QCOMPARE(theme.dockMode(), QStringLiteral("cells"));
             dock.setThemeStyle(theme.dockZones(), true);
             dock.settings()->set(QStringLiteral("position"), QStringLiteral("bottom"));
@@ -331,7 +335,7 @@ private slots:
             QCOMPARE(sc.size(), 1);
             QVERIFY(sc.first()->isVisible());
             if (!shotsDir.isEmpty()) dv.grabWindow().save(shotsDir + QStringLiteral("/dock-cells-status.png"));
-            QVERIFY(themes.setTheme(QStringLiteral("graphite")));
+            QVERIFY(theme.apply(*baseDef, QStringLiteral("dark"), true));
             dock.setThemeStyle(theme.dockZones(), false);
 
             // Side dock full strip screenshot
