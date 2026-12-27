@@ -1632,7 +1632,9 @@ cookie plus the CSRF double-submit on writes; no registry scope reaches them.
   `/api/userspace-apps/install`, `/{app_id}/permissions`, `/enable`, `/disable`
   and `DELETE`, `/api/themes/install` and `DELETE /api/themes/{theme_id}`,
   `/api/apps/optional/{app_id}/install` and `/uninstall`,
-  `/api/setup/install-backend` and `/install-npu-backend`, and every
+  `/api/setup/install-backend` and `/install-npu-backend`,
+  `POST /api/taosmd/setup`, `PUT /api/taosmd/default`,
+  `/api/mcp/tools/create_theme`, and every
   `/api/archive/*` route. Reading the app and theme lists stays open to members.
 - App and theme packages are unpacked in a staging folder and swapped in only
   after every check passes. An app update keeps `apps/<id>/files`. A theme may

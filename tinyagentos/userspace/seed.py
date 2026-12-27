@@ -68,9 +68,11 @@ async def seed_bundled_apps(store, apps_root: Path, seed_dir: Path | None = None
                 continue
 
             # Re-seed (new app, version bump, or a non-first-party row claiming
-            # this id): remove any previously extracted files first so a smaller
-            # new version cannot inherit stale files from the old one, then extract.
-            shutil.rmtree(apps_root / app_id, ignore_errors=True)
+            # this id). Extracting replaces the old program files and keeps what
+            # the app saved. Files of another app that claimed this id are not ours
+            # to keep: remove that folder first.
+            if existing is None or existing.get("trust") != "first-party":
+                shutil.rmtree(apps_root / app_id, ignore_errors=True)
             zip_bytes = _build_zip_from_dir(app_dir)
             extract_package(zip_bytes, apps_root)
             await store.install(

@@ -237,7 +237,7 @@ def put_in_place(staged: Path, target: Path, *, keep: str | None = None) -> Iter
     had_previous = target.exists()
     if had_previous and keep and (target / keep).is_dir():
         shipped = staged / keep
-        merged = staged / f"{_WORK_PREFIX}{keep}"
+        merged = staged / f"{_WORK_PREFIX}{uuid.uuid4().hex}"
         shutil.copytree(target / keep, merged, symlinks=True)
         if shipped.is_dir():
             shutil.copytree(shipped, merged, dirs_exist_ok=True)

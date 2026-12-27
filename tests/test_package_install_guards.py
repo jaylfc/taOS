@@ -82,6 +82,10 @@ def _calls():
         ("app-uninstall", "DELETE", "/api/userspace-apps/seeded", {}),
         ("theme-install", "POST", "/api/themes/install", _upload(_theme_pkg())),
         ("theme-remove", "DELETE", "/api/themes/some-theme", {}),
+        ("theme-create", "POST", "/api/mcp/tools/create_theme",
+         {"json": {"theme_id": "made", "name": "Made", "config": {}}}),
+        ("memory-setup", "POST", "/api/taosmd/setup", {"json": {"device_id": "d", "tier": "lite"}}),
+        ("memory-default", "PUT", "/api/taosmd/default", {"json": {"device_id": "d", "tier_id": "lite"}}),
         ("optional-install", "POST", "/api/apps/optional/web-studio/install", {}),
         ("optional-uninstall", "POST", "/api/apps/optional/web-studio/uninstall", {}),
         ("archive-record", "POST", "/api/archive/record", {"json": {"event_type": "note"}}),
@@ -117,6 +121,7 @@ async def stubs(ready, app, monkeypatch):
     monkeypatch.setattr(app.state, "archive", archive, raising=False)
     # No accelerator: both backend installs answer 400 themselves and start nothing.
     monkeypatch.setattr("tinyagentos.routes.setup._accel_for_profile", lambda profile: "none")
+    monkeypatch.setattr("tinyagentos.routes.taosmd._run_setup", AsyncMock())
 
 
 async def _statuses(caller) -> dict[str, int]:
@@ -127,6 +132,13 @@ async def _statuses(caller) -> dict[str, int]:
 async def test_member_is_refused(stubs, member):
     got = await _statuses(member)
     assert {name: code for name, code in got.items() if code != 403} == {}
+
+
+@pytest.mark.asyncio
+async def test_refusal_carries_the_word_the_desktop_looks_for(stubs, member):
+    """desktop/src/lib/userspace-apps.ts turns exactly this answer into its message."""
+    resp = await member.post("/api/userspace-apps/install", **_upload(_app_pkg()))
+    assert (resp.status_code, resp.json()) == (403, {"detail": "forbidden"})
 
 
 @pytest.mark.asyncio
@@ -208,6 +220,38 @@ async def test_update_drops_stale_code_and_keeps_saved_files(ready, app):
     assert not (folder / "old.js").exists()
     assert (folder / "files" / "deep" / "note.txt").read_text() == "mine"
     assert [p.name for p in folder.parent.iterdir()] == ["guard-app"]
+
+
+@pytest.mark.asyncio
+async def test_package_may_ship_a_file_with_the_work_prefix(ready, app):
+    pkg = _app_pkg(**{".work-files/a.txt": "x"})
+    for _ in range(2):
+        assert (await ready.post("/api/userspace-apps/install", **_upload(pkg))).status_code == 200
+        saved = app.state.data_dir / "apps" / "guard-app" / "files"
+        saved.mkdir(exist_ok=True)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("trust,kept", [("first-party", True), ("community", False)])
+async def test_bundled_app_update_keeps_only_its_own_saved_files(ready, app, tmp_path, trust, kept):
+    from tinyagentos.userspace.seed import seed_bundled_apps
+
+    source = tmp_path / "seed" / "core-app"
+    source.mkdir(parents=True)
+    (source / "manifest.yaml").write_text("id: core-app\nname: Core\nversion: 2.0.0\napp_type: web\n")
+    (source / "index.html").write_text("two")
+    root = app.state.data_dir / "apps"
+    (root / "core-app" / "files").mkdir(parents=True)
+    (root / "core-app" / "files" / "note.txt").write_text("saved")
+    (root / "core-app" / "old.js").write_text("1")
+    await app.state.userspace_apps.install(
+        app_id="core-app", name="Core", version="1", app_type="web", entry="index.html", icon="",
+        permissions_requested=[], trust=trust,
+    )
+    await seed_bundled_apps(app.state.userspace_apps, root, tmp_path / "seed")
+    assert (root / "core-app" / "index.html").read_text() == "two"
+    assert not (root / "core-app" / "old.js").exists()
+    assert (root / "core-app" / "files" / "note.txt").exists() is kept
 
 
 @pytest.mark.asyncio
