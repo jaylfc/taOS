@@ -3,6 +3,7 @@
 //   taos-scene-shot WIDTHxHEIGHT OUT.png [--time T] [--seed N] [--feed FILE]
 //   [--readable all|names|none] [--shown 0..1]   what a card may say; the clock, counts and ring
 //   taos-scene-shot WIDTHxHEIGHT - --seconds S [...]   raw RGBA frames at 30 a second on stdout
+//   taos-scene-shot WIDTHxHEIGHT measure [--frames N] [...]   what one frame costs the graphics chip
 #include "offscreen.h"
 #include <QDateTime>
 #include <QFile>
@@ -21,6 +22,7 @@ int main(int argc, char **argv) {
         return value;
     };
     const double time = option("--time", "812").toDouble(), seconds = option("--seconds", "0").toDouble();
+    const int frames = option("--frames", "300").toInt();
     const int seed = option("--seed", "7").toInt();
     const QString feedPath = option("--feed", QString());
     const QString readable = option("--readable", feedPath.isEmpty() ? "none" : "all");
@@ -49,6 +51,12 @@ int main(int argc, char **argv) {
     if (!feedPath.isEmpty()) {
         QFile f(feedPath);
         if (!f.open(QIODevice::ReadOnly) || !core.setFeed(f.readAll())) return 1;
+    }
+    if (args[1] == "measure") {
+        double wall = 0;
+        const double gpu = screen.measure(frame(core, time, size), qMax(1, frames), &wall);
+        printf("%s: graphics chip %.3f ms, clock %.3f ms a frame\n", qPrintable(screen.device()), gpu, wall);
+        return 0;
     }
     if (args[1] != "-") return screen.render(frame(core, time, size)).save(args[1]) ? 0 : 1;
     for (int i = 0; i < int(seconds * 30); ++i) {
