@@ -15,8 +15,12 @@ whatever their own surface raises or returns.
 
 from __future__ import annotations
 
+import contextlib
+import shutil
 import tarfile
+import uuid
 import zipfile
+from collections.abc import Iterator
 from pathlib import Path
 
 # Bomb defenses: cap the declared uncompressed total, the per-member size and
@@ -198,3 +202,76 @@ def extract_tar_safely(
         tar.extractall(dest, filter=tarfile.data_filter)
     except _FILTER_ERRORS as exc:
         raise ArchiveError(f"{kind} contains an unsafe member: {exc}") from exc
+
+
+# Work folders sit next to the installed packages (same filesystem, so putting
+# one in place is a rename). The leading dot keeps them out of reach: no
+# package id may start with one.
+_WORK_PREFIX = ".work-"
+
+
+@contextlib.contextmanager
+def staging_dir(root: Path) -> Iterator[Path]:
+    """An empty folder under *root* to unpack and check a package in.
+
+    Whatever is still there on exit is removed, so a refused package leaves
+    nothing behind.
+    """
+    root.mkdir(parents=True, exist_ok=True)
+    staged = root / f"{_WORK_PREFIX}{uuid.uuid4().hex}"
+    staged.mkdir()
+    try:
+        yield staged
+    finally:
+        shutil.rmtree(staged, ignore_errors=True)
+
+
+@contextlib.contextmanager
+def put_in_place(staged: Path, target: Path, *, keep: str | None = None) -> Iterator[None]:
+    """Replace *target* with *staged*; undo it if the body raises.
+
+    *keep* names a subfolder of the installed package that holds the person's
+    own data. It is carried over; a file the new package ships there wins.
+    """
+    previous = target.with_name(f"{_WORK_PREFIX}{uuid.uuid4().hex}")
+    had_previous = target.exists()
+    if had_previous and keep and (target / keep).is_dir():
+        shipped = staged / keep
+        merged = staged / f"{_WORK_PREFIX}{keep}"
+        shutil.copytree(target / keep, merged, symlinks=True)
+        if shipped.is_dir():
+            shutil.copytree(shipped, merged, dirs_exist_ok=True)
+            shutil.rmtree(shipped)
+        merged.rename(shipped)
+    if had_previous:
+        target.rename(previous)
+    try:
+        staged.rename(target)
+        yield
+    except BaseException:
+        shutil.rmtree(target, ignore_errors=True)
+        if had_previous:
+            previous.rename(target)
+        raise
+    shutil.rmtree(previous, ignore_errors=True)
+
+
+def sweep_work_dirs(root: Path) -> None:
+    """Remove work folders a crash left under *root*. Call at start-up only."""
+    for leftover in root.glob(f"{_WORK_PREFIX}*"):
+        shutil.rmtree(leftover, ignore_errors=True)
+
+
+def unpack_members(zf: zipfile.ZipFile, staged: Path) -> None:
+    """Write every file of *zf* below *staged*; refuse a path that leaves it."""
+    base = staged.resolve()
+    for member in zf.namelist():
+        if member.endswith("/"):
+            continue
+        dest = (base / member).resolve()
+        # dest must be a file strictly inside base -- reject traversals and
+        # members that resolve to base itself (e.g. "." -> IsADirectoryError)
+        if dest == base or not dest.is_relative_to(base):
+            raise ArchiveError(f"unsafe path in package: {member}")
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        dest.write_bytes(zf.read(member))

@@ -81,6 +81,9 @@ export async function installUserspaceApp(file: File, provenance?: string): Prom
     try {
       const body = await res.json();
       if (body?.error) detail = body.error;
+      else if (res.status === 403 && body?.detail === "forbidden") {
+        detail = "Only an administrator can install apps. Ask an administrator of this taOS to install it for you.";
+      }
     } catch {
       // non-JSON error body; keep the status-based message
     }

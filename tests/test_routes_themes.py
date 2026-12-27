@@ -132,10 +132,10 @@ class TestThemesRoutes:
         themes_root = app.state.data_dir / "themes"
         asset_dir = themes_root / "asset-theme" / "assets"
         asset_dir.mkdir(parents=True, exist_ok=True)
-        (asset_dir / "style.css").write_text("body { color: red; }")
-        resp = await client.get("/api/themes/asset-theme/assets/style.css")
+        (asset_dir / "wall.png").write_bytes(b"PIXELS")
+        resp = await client.get("/api/themes/asset-theme/assets/wall.png")
         assert resp.status_code == 200
-        assert resp.text == "body { color: red; }"
+        assert resp.text == "PIXELS"
 
     @pytest.mark.asyncio
     async def test_theme_asset_missing_file_returns_404(self, client, app):
