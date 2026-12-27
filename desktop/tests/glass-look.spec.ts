@@ -1,11 +1,24 @@
 import { test, expect } from "@playwright/test";
 
 function firstAlphaFromGradient(bgImage: string): number | null {
-  // Matches rgba(r, g, b, a) or rgb(r g b / a) / rgb(r g b / a%)
-  const m = bgImage.match(/rgba?\(\s*[\d.]+\s*[,\s]\s*[\d.]+\s*[,\s]\s*[\d.]+\s*[,/]\s*([\d.]+)(%?)\s*\)/);
-  if (!m) return null;
-  const val = parseFloat(m[1]!);
-  return m[2] === "%" ? val / 100 : val;
+  // Inspect only the first colour stop (rgb()/rgba() or color(srgb ...));
+  // an omitted alpha counts as 1 so an opaque first stop never slides onto the second.
+  const stopMatch = bgImage.match(/rgba?\([^)]*\)|color\([^)]*\)/);
+  if (!stopMatch) return null;
+  const stop = stopMatch[0];
+  if (stop.startsWith("color(")) {
+    const alphaMatch = stop.match(/\/\s*([\d.]+)(%?)\s*\)$/);
+    if (!alphaMatch) return 1;
+    const val = parseFloat(alphaMatch[1]!);
+    return alphaMatch[2] === "%" ? val / 100 : val;
+  }
+  const alphaMatch = stop.match(
+    /rgba?\(\s*[\d.]+\s*[,\s]\s*[\d.]+\s*[,\s]\s*[\d.]+\s*(?:[,/]\s*([\d.]+)(%?))?\s*\)/,
+  );
+  if (!alphaMatch) return null;
+  if (alphaMatch[1] === undefined) return 1;
+  const val = parseFloat(alphaMatch[1]);
+  return alphaMatch[2] === "%" ? val / 100 : val;
 }
 
 test.describe("glass look desktop dock positioning", () => {
@@ -22,13 +35,14 @@ test.describe("glass look desktop dock positioning", () => {
     await page.goto("/desktop/");
 
     const launchBtn = page.getByRole("button", { name: /launch taos/i });
-    if (await launchBtn.isVisible({ timeout: 5000 }).catch(() => false)) {
-      await launchBtn.click();
-    }
-
     const dock = page
       .locator('[data-testid="dock-variant-macos-dock"], [data-testid="dock-variant-windows-taskbar"]')
       .first();
+    await expect(launchBtn.or(dock).first()).toBeVisible({ timeout: 10000 });
+    if (await launchBtn.isVisible()) {
+      await launchBtn.click();
+    }
+
     await expect(dock).toBeVisible({ timeout: 10000 });
     await expect(dock).toHaveAttribute("data-glass", "live", { timeout: 10000 });
 
