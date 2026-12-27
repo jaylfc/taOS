@@ -1,9 +1,9 @@
 // tsk-eklkjk: the five owner-requested wallpapers, split out of theme-store so
-// that file stays within its size baseline (lead decision on bus 16890). Each
-// entry carries per-size picture files (dark + light) that pickWallpaperFile()
-// matches to the viewport, so an ultrawide gets the ultrawide picture and a
-// phone the portrait one. The fallback colours sit behind the picture (and
-// letterbox the fit/center modes), sampled from each picture's dominant tone.
+// that file stays within its size baseline. Each entry carries per-size picture
+// files (dark + light) that pickWallpaperFile() matches to the viewport, so an
+// ultrawide gets the ultrawide picture and a phone the portrait one. The
+// fallback colours sit behind the picture (and letterbox the fit/center modes),
+// sampled from each picture's dominant tone.
 
 export interface Wallpaper {
   id: string;

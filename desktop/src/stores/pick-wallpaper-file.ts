@@ -1,7 +1,12 @@
 // Pick which picture file of a wallpaper fits a viewport, the same way the
 // native desktop's `taos-wallpaper path` does: same orientation first, then the
-// nearest aspect ratio, then the smallest picture that is large enough, else the
-// largest. Pure and deterministic so it can be tested without a DOM.
+// nearest aspect ratio, then within that ratio the smallest picture that is
+// large enough, else the largest of that ratio. Pure and deterministic so it
+// can be tested without a DOM.
+//
+// Aspect ratios are compared on a log scale (|ln(a/b)|) so a picture that is
+// wider than the target counts the same as one that is narrower by the same
+// factor; a linear difference would favour narrower pictures.
 //
 // `files` maps a "WxH" size key to a CSS url(...) string, split by scheme
 // (dark/light). `width`/`height` are the viewport in device pixels (the caller
@@ -45,11 +50,15 @@ function entriesOf(map: Record<string, string>): Entry[] {
  * Order (matching `taos-wallpaper path`):
  *   1. same orientation as the target (landscape target -> landscape pictures,
  *      portrait target -> portrait pictures);
- *   2. then the smallest picture that is at least as large as the target in both
- *      dimensions, nearest aspect ratio first among equals (so a 1080p screen
- *      does not pull a 5K picture);
- *   3. if none is large enough, the largest picture available, nearest aspect
- *      ratio first.
+ *   2. then the nearest aspect ratio, compared on a log scale so wider and
+ *      narrower count the same;
+ *   3. within that ratio, the smallest picture that is at least as large as the
+ *      target in both dimensions;
+ *   4. if none is large enough, the largest of that ratio.
+ *
+ * The aspect ratio dominates the pixel count: a 1080p screen asks for the
+ * nearest 16:9 picture, not the smallest picture that happens to cover it, so
+ * it does not pull a 4:3 or 21:9 file.
  */
 export function pickWallpaperFile(
   files: WallpaperFiles | undefined | null,
@@ -68,23 +77,35 @@ export function pickWallpaperFile(
   const pool = oriented.length > 0 ? oriented : all;
 
   const targetAspect = width / height;
-  // Nearest aspect ratio first, then smaller pixel count: used as the tie-break
-  // within each branch below so equal-aspect pictures resolve deterministically.
-  const byAspect = (a: Entry, b: Entry) => {
-    const da = Math.abs(a.w / a.h - targetAspect);
-    const db = Math.abs(b.w / b.h - targetAspect);
+  // Aspect distance on a log scale: |ln((e.w/e.h) / (width/height))|. Wider and
+  // narrower count the same. Tie-break on pixel count so equal-aspect pictures
+  // resolve deterministically (smaller first).
+  const aspectDistance = (e: Entry) => Math.abs(Math.log((e.w / e.h) / targetAspect));
+  const byAspectThenSize = (a: Entry, b: Entry) => {
+    const da = aspectDistance(a);
+    const db = aspectDistance(b);
     if (da !== db) return da - db;
     return a.w * a.h - b.w * b.h;
   };
 
-  // 2. smallest picture large enough in both dimensions
-  const bigEnough = pool.filter((e) => e.w >= width && e.h >= height);
-  if (bigEnough.length > 0) {
-    bigEnough.sort((a, b) => a.w * a.h - b.w * b.h || byAspect(a, b));
-    return bigEnough[0]!.url;
+  // 2. order the pool by nearest aspect ratio first.
+  const ordered = [...pool].sort(byAspectThenSize);
+
+  // 3. within that order, the smallest picture large enough in both dimensions.
+  //    Nearest aspect ratio dominates: among the large-enough pictures take the
+  //    one with the nearest aspect ratio, and among equal ratios the smallest
+  //    pixel count. (`ordered` is already aspect-then-size sorted, so the first
+  //    large-enough entry is exactly that pick.)
+  const bigEnough = ordered.find((e) => e.w >= width && e.h >= height);
+  if (bigEnough) {
+    return bigEnough.url;
   }
 
-  // 3. none large enough: the largest available, nearest aspect first
-  const sorted = [...pool].sort((a, b) => b.w * b.h - a.w * a.h || byAspect(a, b));
-  return sorted[0]!.url;
+  // 4. none large enough: the largest of the nearest ratio. `ordered` is
+  //    aspect-sorted, so the first entry is the nearest ratio; among entries of
+  //    that ratio take the largest by pixel count.
+  const nearestAspect = aspectDistance(ordered[0]!);
+  const nearestRatio = ordered.filter((e) => aspectDistance(e) === nearestAspect);
+  const largest = [...nearestRatio].sort((a, b) => b.w * b.h - a.w * a.h)[0]!;
+  return largest.url;
 }

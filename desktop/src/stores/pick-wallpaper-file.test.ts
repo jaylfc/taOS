@@ -74,6 +74,60 @@ describe("pickWallpaperFile", () => {
       expect(SIZES, `${w}x${h} -> ${picked}`).toContain(size);
     }
   });
+
+  // tsk-eklkjk round 2: the picking order is orientation, THEN the nearest
+  // aspect ratio (log scale so wider and narrower count the same), THEN within
+  // that ratio the smallest that is large enough, else the largest of that
+  // ratio. Each of these is an exact expected pick.
+  it("picks by nearest aspect ratio, not by pixel count", () => {
+    const sizeOf = (w: number, h: number) => {
+      const picked = pickWallpaperFile(FJORD, w, h);
+      expect(picked, `${w}x${h}`).not.toBeNull();
+      return picked!.match(/-(\d+x\d+)\.jpg/)![1];
+    };
+    // 16:9 viewports: the nearest 16:9 picture that is large enough.
+    expect(sizeOf(1280, 720)).toBe("3840x2160");
+    expect(sizeOf(1920, 1080)).toBe("3840x2160");
+    expect(sizeOf(2560, 1440)).toBe("3840x2160");
+    expect(sizeOf(3840, 2160)).toBe("3840x2160");
+    // 16:10 viewport: the nearest 16:10 picture (3840x2400), not the 16:9 one.
+    expect(sizeOf(1920, 1200)).toBe("3840x2400");
+    // ultrawide-ish viewports: nearest is the 2.39:1 3440x1440.
+    expect(sizeOf(2560, 1080)).toBe("3440x1440");
+    expect(sizeOf(3440, 1440)).toBe("3440x1440");
+    // 5120x2160 has no large-enough landscape picture (max landscape height is
+    // 1440), so it falls to the nearest aspect ratio: 3440x1440.
+    expect(sizeOf(5120, 2160)).toBe("3440x1440");
+    // exact ratio matches pick that exact size.
+    expect(sizeOf(3840, 1200)).toBe("3840x1200");
+    expect(sizeOf(5120, 1440)).toBe("5120x1440");
+    // portrait viewports pick the portrait picture.
+    expect(sizeOf(1170, 2532)).toBe("1080x2400");
+    expect(sizeOf(1080, 1920)).toBe("1080x2400");
+  });
+
+  it("with two same-ratio pictures picks the small when the target is small, the large when big", () => {
+    // Two 16:9 pictures only.
+    const two = {
+      dark: {
+        "1920x1080": "url('/a/dark-1920x1080.jpg')",
+        "3840x2160": "url('/a/dark-3840x2160.jpg')",
+      },
+      light: {},
+    };
+    const sizeOf = (w: number, h: number) => {
+      const picked = pickWallpaperFile(two, w, h);
+      expect(picked, `${w}x${h}`).not.toBeNull();
+      return picked!.match(/(\d+x\d+)\.jpg/)![1];
+    };
+    // 1600x900 is large enough only for 1920x1080 -> the small one.
+    expect(sizeOf(1600, 900)).toBe("1920x1080");
+    // 2560x1440 is large enough only for 3840x2160 -> the large one.
+    expect(sizeOf(2560, 1440)).toBe("3840x2160");
+    // 5120x2880 is larger than both, no picture is large enough -> nearest ratio
+    // (both 16:9), largest of that ratio -> 3840x2160.
+    expect(sizeOf(5120, 2880)).toBe("3840x2160");
+  });
 });
 
 describe("every catalogue address has its file in the repo", () => {

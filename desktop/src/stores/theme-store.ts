@@ -5,8 +5,8 @@ import { BUILTIN_THEMES } from "@/theme/builtin-themes";
 import { randomId } from "@/lib/uid";
 // tsk-eklkjk: the Wallpaper type and the five owner-requested wallpapers live
 // in builtin-wallpapers.ts (split out so this file stays within its size
-// baseline, lead decision on bus 16890). Re-exported so existing importers of
-// `Wallpaper` from theme-store keep working.
+// baseline). Re-exported so existing importers of `Wallpaper` from theme-store
+// keep working.
 import { BUILTIN_WALLPAPERS } from "@/stores/builtin-wallpapers";
 
 export type { Wallpaper } from "@/stores/builtin-wallpapers";

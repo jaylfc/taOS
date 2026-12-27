@@ -1,10 +1,10 @@
 // tsk-eklkjk: the wallpaper resolution the phone shell (App.tsx) needs, folded
-// into one hook so App.tsx does not grow (lead decision on bus 16890). It reads
-// the active wallpaper from the theme store and resolves the picture that fits
-// the current viewport with pickWallpaperFile (via usePickedWallpaper), the
-// same way the desktop surface does. Returns exactly the values App.tsx paints
-// with: the effective image / mobile image / fallback, whether the wallpaper is
-// animated, and the component / overlay / fit / perf knobs the render reads.
+// into one hook so App.tsx does not grow. It reads the active wallpaper from the
+// theme store and resolves the picture that fits the current viewport with
+// pickWallpaperFile (via usePickedWallpaper), the same way the desktop surface
+// does. Returns exactly the values App.tsx paints with: the effective image /
+// mobile image / fallback, whether the wallpaper is animated, and the component /
+// overlay / fit / perf knobs the render reads.
 import { useThemeStore } from "@/stores/theme-store";
 import { usePickedWallpaper } from "@/hooks/use-picked-wallpaper";
 

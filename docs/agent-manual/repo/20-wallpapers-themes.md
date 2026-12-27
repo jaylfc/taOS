@@ -12,18 +12,20 @@ on their screen, these rules hold.
 
 - Five picture wallpapers ship with the desktop: Fjord, Dune, Flow, Mesh and Terrain.
   Each has a dark and a light version, and every version comes in six screen shapes
-  (1080x2400 portrait, 3840x1200, 1920x1080, 1920x1200, 2560x1080, 3440x1440,
-  3840x2160, 3840x2400 and 5120x1440 ultrawide) plus a small 480 px thumb for the
-  picker tiles. The pictures live in `static/wallpapers/<id>/`.
+  (1080x2400 portrait, 3440x1440, 3840x1200, 3840x2160, 3840x2400 and 5120x1440
+  ultrawide) plus a small 480 px thumb for the picker tiles. The pictures live in
+  `static/wallpapers/<id>/`.
 - The older built-in gradients, including the Graphite default, are unchanged and
   stay available. Graphite is still the default wallpaper.
 - A wallpaper is not one picture stretched to every screen. The desktop picks the
   file that fits the viewport the way the native desktop's `taos-wallpaper path`
-  does: the same orientation first, then the nearest aspect ratio, then the smallest
-  picture that is large enough, else the largest. The picker is re-run when the
-  window changes size (debounced 250 ms), and a picture is only swapped when the
-  answer changes, with the new one loaded before the old one goes, so there is no
-  flash. Do not describe the wallpaper as a single fixed image.
+  does: the same orientation first, then the nearest aspect ratio (compared on a
+  log scale so wider and narrower count the same), then within that ratio the
+  smallest picture that is large enough, else the largest of that ratio. The
+  picker is re-run when the window changes size (debounced 250 ms), and a picture
+  is only swapped when the answer changes, with the new one loaded before the old
+  one goes, so there is no flash. Do not describe the wallpaper as a single fixed
+  image.
 - The picker tiles in Settings load the small thumb, never the 4K picture.
 - A wallpaper chosen from Wallhaven, and a wallpaper remembered per theme
   (`wallpaperIdByTheme`), keep working as before.
@@ -40,13 +42,15 @@ on their screen, these rules hold.
 
 ## Where this lives
 
-- `desktop/src/stores/theme-store.ts` — the `Wallpaper` type (with its per-size
-  `files`), the wallpaper list, and the per-theme wallpaper memory.
-- `desktop/src/stores/pick-wallpaper-file.ts` — the pure `pickWallpaperFile` picker.
-- `desktop/src/hooks/use-picked-wallpaper.ts` — the resize-debounced, no-flash hook
+- `desktop/src/stores/builtin-wallpapers.ts`: the `Wallpaper` type (with its
+  per-size `files`), the five picture wallpapers, and `wallpaperFiles`.
+- `desktop/src/stores/theme-store.ts`: the wallpaper list state, the per-theme
+  wallpaper memory, and the theme store.
+- `desktop/src/stores/pick-wallpaper-file.ts`: the pure `pickWallpaperFile` picker.
+- `desktop/src/hooks/use-picked-wallpaper.ts`: the resize-debounced, no-flash hook
   the desktop, phone and settings surfaces use.
-- `desktop/src/theme/builtin-themes.ts` — the four builtin themes.
-- `desktop/src/components/WallpaperPicker.tsx` — the picker, with its thumb tiles.
+- `desktop/src/theme/builtin-themes.ts`: the four builtin themes.
+- `desktop/src/components/WallpaperPicker.tsx`: the picker, with its thumb tiles.
 
 A contributor changing the wallpaper or theme work should read
 `docs/design/desktop-shell.md` (the Wallpaper and Theme Engine sections).

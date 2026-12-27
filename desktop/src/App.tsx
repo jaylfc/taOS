@@ -200,7 +200,7 @@ export function App() {
   const mode = useDeviceMode();
   // tsk-eklkjk: the wallpaper resolution (active wallpaper, the picture that
   // fits the viewport, and the render knobs) lives in useWallpaperSurface so
-  // this file does not grow (lead decision on bus 16890).
+  // this file does not grow.
   const {
     effWallpaperImage,
     effWallpaperMobile,
