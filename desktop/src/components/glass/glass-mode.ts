@@ -142,6 +142,16 @@ export interface EffectiveWallpaper {
 }
 
 /**
+ * Matches the exact stylesheet breakpoint in tokens.css for switching from
+ * --wallpaper-desktop to --wallpaper-mobile.
+ */
+export const MOBILE_WALLPAPER_MEDIA_QUERY = "(max-width: 767px), (orientation: portrait)";
+
+export function shouldUseMobileWallpaper(width: number, height: number): boolean {
+  return width <= 767 || height >= width;
+}
+
+/**
  * Single shared resolver for the active desktop/mobile wallpaper and fallback.
  * Used by both App.tsx and prepared-wallpaper.ts so both always agree.
  */
@@ -155,4 +165,17 @@ export function resolveEffectiveWallpaper(s: WallpaperThemeSlice): EffectiveWall
     mobileImage: (useLight ? s.wallpaperLightMobileImage : s.wallpaperMobileImage) ?? "",
     fallback: (useLight ? s.wallpaperLightFallback : s.wallpaperFallback) ?? "#1d1d1f",
   };
+}
+
+/**
+ * Choose the exact wallpaper image that the stylesheet is painting for the
+ * current viewport (portrait / <= 767 px uses mobileImage when present;
+ * landscape > 767 px uses desktopImage).
+ */
+export function resolveDisplayedWallpaperSource(eff: EffectiveWallpaper, useMobile: boolean): string {
+  if (eff.isAnimated) return "";
+  if (useMobile && eff.mobileImage && eff.mobileImage !== "none") {
+    return eff.mobileImage;
+  }
+  return eff.desktopImage && eff.desktopImage !== "none" ? eff.desktopImage : "";
 }

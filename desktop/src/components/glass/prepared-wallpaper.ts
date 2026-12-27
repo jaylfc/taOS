@@ -1,6 +1,14 @@
 import { useEffect, useRef, useState } from "react";
 import { useThemeStore } from "@/stores/theme-store";
-import { parseCssColorToRgba, relativeLuminance, resolveEffectiveWallpaper, type Rgb } from "./glass-mode";
+import {
+  MOBILE_WALLPAPER_MEDIA_QUERY,
+  parseCssColorToRgba,
+  relativeLuminance,
+  resolveDisplayedWallpaperSource,
+  resolveEffectiveWallpaper,
+  shouldUseMobileWallpaper,
+  type Rgb,
+} from "./glass-mode";
 
 export type WallpaperFitMode = "fill" | "fit" | "stretch" | "center" | "tile";
 
@@ -347,6 +355,33 @@ export function usePreparedWallpaper(
 
   const [asset, setAsset] = useState<PreparedWallpaperAsset | null>(null);
   const [size, setSize] = useState<{ w: number; h: number }>({ w: 0, h: 0 });
+  const [useMobileMedia, setUseMobileMedia] = useState<boolean>(() => {
+    if (typeof window !== "undefined" && typeof window.matchMedia === "function") {
+      return window.matchMedia(MOBILE_WALLPAPER_MEDIA_QUERY).matches;
+    }
+    return false;
+  });
+
+  useEffect(() => {
+    if (!enabled || typeof window === "undefined" || typeof window.matchMedia !== "function") return;
+    const mql = window.matchMedia(MOBILE_WALLPAPER_MEDIA_QUERY);
+    const update = () => setUseMobileMedia(mql.matches);
+    update();
+    if (typeof mql.addEventListener === "function") {
+      mql.addEventListener("change", update);
+    } else if (typeof mql.addListener === "function") {
+      mql.addListener(update);
+    }
+    window.addEventListener("orientationchange", update);
+    return () => {
+      if (typeof mql.removeEventListener === "function") {
+        mql.removeEventListener("change", update);
+      } else if (typeof mql.removeListener === "function") {
+        mql.removeListener(update);
+      }
+      window.removeEventListener("orientationchange", update);
+    };
+  }, [enabled]);
   const builderRef = useRef<PreparedWallpaperBuilder<RenderParams> | null>(null);
 
   useEffect(() => {
@@ -402,8 +437,12 @@ export function usePreparedWallpaper(
       setAsset(null);
       return;
     }
-    const source = eff.mobileImage || eff.desktopImage;
-    if (!source || source === "none") {
+    const useMobile =
+      typeof window !== "undefined" && typeof window.matchMedia === "function"
+        ? useMobileMedia
+        : shouldUseMobileWallpaper(size.w, size.h);
+    const source = resolveDisplayedWallpaperSource(eff, useMobile);
+    if (!source) {
       setAsset(null);
       return;
     }
@@ -427,6 +466,7 @@ export function usePreparedWallpaper(
     enabled,
     size.w,
     size.h,
+    useMobileMedia,
     scheme,
     wallpaperKind,
     wallpaperImage,

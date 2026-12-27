@@ -1,5 +1,13 @@
 import { describe, it, expect } from "vitest";
-import { glassMode, computeGlassAlpha, contrastRatio } from "./glass-mode";
+import {
+  MOBILE_WALLPAPER_MEDIA_QUERY,
+  glassMode,
+  computeGlassAlpha,
+  contrastRatio,
+  resolveDisplayedWallpaperSource,
+  resolveEffectiveWallpaper,
+  shouldUseMobileWallpaper,
+} from "./glass-mode";
 
 describe("glassMode", () => {
   it("covers every row of the mode table", () => {
@@ -126,5 +134,45 @@ describe("computeGlassAlpha (tint step for 4.5:1 contrast)", () => {
       sampleRgb: sample,
     });
     expect(translucentAlpha).toBeGreaterThan(opaqueAlpha);
+  });
+});
+
+describe("responsive wallpaper choice (matches tokens.css @media)", () => {
+  const eff = resolveEffectiveWallpaper({
+    scheme: "dark",
+    wallpaperKind: "image",
+    wallpaperImage: "url(/wallpapers/wide.jpg)",
+    wallpaperMobileImage: "url(/wallpapers/portrait.jpg)",
+    wallpaperFallback: "#141415",
+  });
+
+  it("uses the exact same media query as tokens.css", () => {
+    expect(MOBILE_WALLPAPER_MEDIA_QUERY).toBe("(max-width: 767px), (orientation: portrait)");
+  });
+
+  it("picks portrait on phone portrait (412x915), wide on phone landscape (915x412), and portrait on tablet portrait (800x1280)", () => {
+    expect(shouldUseMobileWallpaper(412, 915)).toBe(true);
+    expect(resolveDisplayedWallpaperSource(eff, shouldUseMobileWallpaper(412, 915))).toBe(
+      "url(/wallpapers/portrait.jpg)",
+    );
+
+    expect(shouldUseMobileWallpaper(915, 412)).toBe(false);
+    expect(resolveDisplayedWallpaperSource(eff, shouldUseMobileWallpaper(915, 412))).toBe(
+      "url(/wallpapers/wide.jpg)",
+    );
+
+    expect(shouldUseMobileWallpaper(800, 1280)).toBe(true);
+    expect(resolveDisplayedWallpaperSource(eff, shouldUseMobileWallpaper(800, 1280))).toBe(
+      "url(/wallpapers/portrait.jpg)",
+    );
+  });
+
+  it("switches image when turning the phone from portrait to landscape and back", () => {
+    const before = resolveDisplayedWallpaperSource(eff, shouldUseMobileWallpaper(412, 915));
+    const turned = resolveDisplayedWallpaperSource(eff, shouldUseMobileWallpaper(915, 412));
+    const back = resolveDisplayedWallpaperSource(eff, shouldUseMobileWallpaper(412, 915));
+    expect(before).toBe("url(/wallpapers/portrait.jpg)");
+    expect(turned).toBe("url(/wallpapers/wide.jpg)");
+    expect(back).toBe("url(/wallpapers/portrait.jpg)");
   });
 });
