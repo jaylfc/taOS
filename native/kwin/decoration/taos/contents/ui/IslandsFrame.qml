@@ -41,20 +41,21 @@ Item {
     readonly property real island1W: Math.max(0, visibleButtons > 0 ? visibleButtons * 32 + 12 : 0)
     readonly property real island2X: island1W > 0 ? island1X + island1W + islandGap : island1X
     readonly property real maxIsland2W: Math.max(0, root.px + root.winW - sideInset - island2X)
-    readonly property real naturalIsland2W: Math.ceil(titleMetrics.advanceWidth) + 46
+    // 12 + 14 margins, 16 icon, 8 between them, and 2 so that rounding never cuts a title that fits.
+    readonly property real naturalIsland2W: Math.ceil(titleMetrics.advanceWidth) + 52
     readonly property real island2W: Math.min(maxIsland2W, Math.max(88, naturalIsland2W))
 
-    // Blur rectangles in KWin's mask coordinates (shifted by -padding.left + 1, -padding.top + 1).
+    // Blur rectangles in item coordinates: KWin's Aurorae moves the mask by the padding itself (updateBlur),
+    // and adds 1 px both ways, which is taken off here so that the blur lies exactly under the glass.
     readonly property var blurRects: {
         if (hideNow) return [];
         var list = [];
-        var ox = maxed ? 0 : (-root.padding.left + 1);
-        var oy = maxed ? 0 : (-root.padding.top + 1);
+        var o = maxed ? 0 : -1;
         if (island1W > 0) {
-            list.push({ x: island1X + ox, y: topY + oy, width: island1W, height: islandH, radius: islandR });
+            list.push({ x: island1X + o, y: topY + o, width: island1W, height: islandH, radius: islandR });
         }
         if (island2W > 0) {
-            list.push({ x: island2X + ox, y: topY + oy, width: island2W, height: islandH, radius: islandR });
+            list.push({ x: island2X + o, y: topY + o, width: island2W, height: islandH, radius: islandR });
         }
         return list;
     }

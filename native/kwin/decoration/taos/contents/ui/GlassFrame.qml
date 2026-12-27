@@ -28,11 +28,10 @@ Item {
     readonly property bool canMin: deco.client.minimizeable !== undefined ? deco.client.minimizeable : true
     readonly property bool canMax: deco.client.maximizeable !== undefined ? deco.client.maximizeable : true
 
-    // Blur shape = the entire glass frame pane.
+    // Blur shape = the entire glass frame pane, in item coordinates (see IslandsFrame.qml).
     readonly property var blurRects: {
-        var ox = maxed ? 0 : (-root.padding.left + 1);
-        var oy = maxed ? 0 : (-root.padding.top + 1);
-        return [{ x: root.px + ox, y: root.py + oy, width: root.winW, height: root.winH, radius: frameRadius }];
+        var o = maxed ? 0 : -1;
+        return [{ x: root.px + o, y: root.py + o, width: root.winW, height: root.winH, radius: frameRadius }];
     }
 
     // Main glass pane behind/around client area (KWin's blur clips out client area automatically).

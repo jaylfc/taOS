@@ -121,8 +121,10 @@ Decoration {
             readonly property int i: index + 1
             readonly property real k: 1 - index / root.shadowSize
             readonly property int baseR: root.isGlassFrame ? 24 : 10
-            x: root.px - i; y: root.py - i + root.shadowOffset * k * 0.5
-            width: root.winW + 2 * i; height: root.winH + 2 * i
+            // Islands: the shadow belongs to the window body, not to the empty strip the islands float in.
+            readonly property int bodyTop: root.isGlassFrame ? 0 : root.titleHeight
+            x: root.px - i; y: root.py + bodyTop - i + root.shadowOffset * k * 0.5
+            width: root.winW + 2 * i; height: root.winH - bodyTop + 2 * i
             color: "transparent"
             border.width: 1
             border.color: Qt.rgba(0, 0, 0, (root.active ? 0.05 : 0.025) * k * k)

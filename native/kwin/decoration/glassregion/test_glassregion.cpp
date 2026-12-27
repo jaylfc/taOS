@@ -206,7 +206,14 @@ private slots:
         QCOMPARE(maskVar.typeId(), QMetaType::QRegion);
         QRegion islandsMask = maskVar.value<QRegion>();
         QVERIFY2(!islandsMask.isEmpty(), "Islands decorationMask must not be empty");
-        // Island 1 is [1..108], gap is [109..116], Island 2 starts at 117 (shifted by -padding.left + 1 = +1).
+        // As KWin 6.3's Aurorae Decoration::updateBlur does before it uses the mask.
+        QObject *padding = root->property("padding").value<QObject *>();
+        QVERIFY(padding != nullptr);
+        const QPoint kwinOffset(-padding->property("left").toInt() + 1, -padding->property("top").toInt() + 1);
+        islandsMask.translate(kwinOffset);
+        // In window coordinates: Island 1 is [0..107], the gap [108..115], Island 2 starts at 116, all 40 px high.
+        QCOMPARE(islandsMask.boundingRect().topLeft(), QPoint(0, 0));
+        QCOMPARE(islandsMask.boundingRect().height(), 40);
         QVERIFY(islandsMask.contains(QPoint(50, 20)));
         QVERIFY(!islandsMask.contains(QPoint(112, 20)));
         QVERIFY(islandsMask.contains(QPoint(160, 20)));
@@ -222,6 +229,8 @@ private slots:
         QRegion glassMask = maskVar.value<QRegion>();
         QVERIFY2(!glassMask.isEmpty(), "Glass decorationMask must not be empty");
         QVERIFY(glassMask.contains(QPoint(400, 300)));
+        // The whole window and nothing of the shadow around it: 852x660 less the padding of 26+26 and 18+34.
+        QCOMPARE(glassMask.translated(kwinOffset).boundingRect(), QRect(0, 0, 800, 608));
 
         // Switch back to Islands with hideInactive=true and active=false -> decorationMask must become empty.
         QVERIFY(root->setProperty("frameStyle", QStringLiteral("islands")));
