@@ -245,9 +245,9 @@ async def test_one_write_per_minute_per_pair(app, client, monkeypatch):
     writes = []
     orig = model_switches._use
 
-    async def counting(state, store, owner, cid, model, now):
+    async def counting(state, store, owner, cid, model, now, route=""):
         writes.append((owner, model, cid))
-        return await orig(state, store, owner, cid, model, now)
+        return await orig(state, store, owner, cid, model, now, route)
 
     monkeypatch.setattr(model_switches, "_use", counting)
     clock = _clock(monkeypatch)
@@ -389,7 +389,7 @@ async def test_the_minute_goes_by_our_clock_and_a_late_answer_turns_nothing_back
     async def last(at):
         await note_use(app.state, "u1", "ann", "m1", at)
         await _tasks(app.state)
-        return (await uses(store, "u1", "m1"))[0][2]
+        return (await uses(store, "u1", "m1"))[0][3]
 
     assert await last(start - 300) == start - 300
     assert await last(start) == start - 300  # five minutes later by its own time, the same moment by ours

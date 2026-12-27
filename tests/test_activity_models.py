@@ -329,4 +329,4 @@ async def test_a_use_that_failed_is_tried_again_at_once(app, monkeypatch, broken
         await use()
     assert await model_switches.uses(store, "u1") == []
     await use()
-    assert [(m, c) for m, c, _ in await model_switches.uses(store, "u1")] == [("m1", ann)]
+    assert [(m, c) for m, c, _r, _ in await model_switches.uses(store, "u1")] == [("m1", ann)]

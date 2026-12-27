@@ -24,12 +24,49 @@ logger = logging.getLogger(__name__)
 MINUTE = 60.0
 _CAP = 1000
 _NON_AGENTS = frozenset({"local"})
+_USE_COLUMNS = ("user_id", "model", "canonical_id", "route", "last_at")
 
 __all__ = ["ensure_tables", "note", "note_use", "uses", "switches", "read_off", "set_off"]
 
 
+async def _has_route(conn) -> bool:
+    """Whether activity_model_use exists and already holds the route column."""
+    cur = await conn.execute(
+        "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'activity_model_use'")
+    if await cur.fetchall() == []:
+        return False  # no table yet: ensure_tables just made it with route
+    cur = await conn.execute("PRAGMA table_info(activity_model_use)")
+    return "route" in {row[1] for row in await cur.fetchall()}
+
+
+async def _rebuild_with_route(conn) -> None:
+    """Add route to an old activity_model_use, in place, losing no row: a new
+    table with the new primary key, the rows copied with route '', then swap.
+    The swap is one transaction, so a crash anywhere leaves the old table."""
+    await conn.executescript(
+        """
+        PRAGMA legacy_alter_table=OFF;
+        BEGIN IMMEDIATE;
+        CREATE TABLE activity_model_use_new (
+            user_id       TEXT    NOT NULL,
+            model         TEXT    NOT NULL,
+            canonical_id  TEXT    NOT NULL,
+            route         TEXT    NOT NULL DEFAULT '',
+            last_at       REAL    NOT NULL,
+            PRIMARY KEY (user_id, model, canonical_id, route)
+        );
+        INSERT INTO activity_model_use_new (user_id, model, canonical_id, route, last_at)
+            SELECT user_id, model, canonical_id, '', last_at FROM activity_model_use;
+        DROP TABLE activity_model_use;
+        ALTER TABLE activity_model_use_new RENAME TO activity_model_use;
+        COMMIT;
+        """
+    )
+
+
 async def ensure_tables(conn) -> None:
-    """The two tables, idempotently: shown and used."""
+    """The two tables, idempotently: shown and used. An activity_model_use made
+    before route gained its column is upgraded in place, no row lost."""
     await conn.executescript(
         """
         CREATE TABLE IF NOT EXISTS activity_model_shown (
@@ -42,12 +79,15 @@ async def ensure_tables(conn) -> None:
             user_id       TEXT    NOT NULL,
             model         TEXT    NOT NULL,
             canonical_id  TEXT    NOT NULL,
+            route         TEXT    NOT NULL DEFAULT '',
             last_at       REAL    NOT NULL,
-            PRIMARY KEY (user_id, model, canonical_id)
+            PRIMARY KEY (user_id, model, canonical_id, route)
         );
         """
     )
     await conn.commit()
+    if not await _has_route(conn):
+        await _rebuild_with_route(conn)
 
 
 def _principal(principal: str) -> bool:
@@ -111,13 +151,13 @@ def _loop() -> asyncio.AbstractEventLoop | None:
 
 
 def note(state: object, kind: str, principal: object, service: str,
-         detail: str = "", at: float | None = None) -> None:
+         detail: str = "", at: float | None = None, route: str = "") -> None:
     """Record that a principal used *service*, under a background task.
 
     Nothing is noted for a non-agent principal or an unknown agent. Whatever
     fails here is logged by type only and never reaches the request, the list of
     session answers or the review. The write is at most one per minute per
-    (owner, model, agent), decided before any read.
+    (owner, model, agent, route), decided before any read.
     """
     if not service.startswith(PREFIX):
         return
@@ -133,10 +173,10 @@ def note(state: object, kind: str, principal: object, service: str,
         return  # no task set or no running loop: note nothing, never warn
     model = service[len(PREFIX):]
     now = at if at is not None else time.time()
-    k = (principal, model)
+    k = (principal, model, route)
     if not _decided(state, k):
         return  # this principal and model had a note in the last minute
-    coro = _write(state, store, principal, model, now)
+    coro = _write(state, store, principal, model, now, route)
     try:
         _create_supervised_task(coro, task_set)
     except RuntimeError:  # no running loop: the coroutine was never awaited
@@ -144,7 +184,8 @@ def note(state: object, kind: str, principal: object, service: str,
         logger.warning("activity: model use not scheduled (no loop)")
 
 
-async def note_use(state: object, owner: str, cid: str, model: str, at: float | None = None) -> None:
+async def note_use(state: object, owner: str, cid: str, model: str, at: float | None = None,
+                   route: str = "") -> None:
     """Note a use for an owner you already know, with that canonical id (which
     may be empty for a session whose agent is not linked). Runs as a task."""
     store = getattr(state, "agent_registry", None)
@@ -153,18 +194,20 @@ async def note_use(state: object, owner: str, cid: str, model: str, at: float | 
     task_set = getattr(state, "_background_tasks", None)
     if task_set is None or _loop() is None:
         return
-    coro = _use_coro(state, store, owner, cid, model, at if at is not None else time.time())
+    coro = _use_coro(state, store, owner, cid, model, at if at is not None else time.time(), route)
     try:
         _create_supervised_task(coro, task_set)
     except RuntimeError:
         coro.close()
 
 
-async def _use_coro(state: object, store, owner: str, cid: str, model: str, now: float):
-    await _use(state, store, owner, cid, model, now)
+async def _use_coro(state: object, store, owner: str, cid: str, model: str, now: float,
+                    route: str = "") -> None:
+    await _use(state, store, owner, cid, model, now, route)
 
 
-async def _write(state: object, store, principal: str, model: str, now: float) -> None:
+async def _write(state: object, store, principal: str, model: str, now: float,
+                 route: str = "") -> None:
     """Resolve the owner and write the use once, unless this minute already
     wrote it. A failure is logged by type only and frees the minute, so the next
     use is tried again."""
@@ -172,41 +215,42 @@ async def _write(state: object, store, principal: str, model: str, now: float) -
         resolved = await _resolve(state, store, principal)
     except Exception as exc:  # noqa: BLE001
         logger.warning("activity: model use not resolved (%s)", type(exc).__name__)
-        _cooldown(state).pop((principal, model), None)
+        _cooldown(state).pop((principal, model, route), None)
         return
     if resolved is None:
         return
     # The coarse key above already holds the principal; the write is one per
-    # (owner, model, agent) so a second agent of the same owner is its own.
-    if not await _use(state, store, resolved[0], resolved[1], model, now):
-        _cooldown(state).pop((principal, model), None)
+    # (owner, model, agent, route) so a second agent of the same owner is its own.
+    if not await _use(state, store, resolved[0], resolved[1], model, now, route):
+        _cooldown(state).pop((principal, model, route), None)
 
 
-async def _use(state: object, store, owner: str, cid: str, model: str, now: float) -> bool:
-    """One write per minute per (owner, model, agent), decided before the read.
-    False only when the write failed: then its minute is free again."""
-    if not _decided(state, (owner, model, cid)):
+async def _use(state: object, store, owner: str, cid: str, model: str, now: float,
+               route: str = "") -> bool:
+    """One write per minute per (owner, model, agent, route), decided before the
+    read. False only when the write failed: then its minute is free again."""
+    if not _decided(state, (owner, model, cid, route)):
         return True
     try:
         async with store._write_lock:
             await store._db.execute(
-                "INSERT INTO activity_model_use (user_id, model, canonical_id, last_at) "
-                "VALUES (?, ?, ?, ?) "
-                "ON CONFLICT(user_id, model, canonical_id) DO UPDATE SET last_at = MAX(last_at, excluded.last_at)",
-                (owner, model, cid, now))
+                "INSERT INTO activity_model_use (user_id, model, canonical_id, route, last_at) "
+                "VALUES (?, ?, ?, ?, ?) "
+                "ON CONFLICT(user_id, model, canonical_id, route) DO UPDATE SET last_at = MAX(last_at, excluded.last_at)",
+                (owner, model, cid, route, now))
             await store._db.commit()
     except Exception as exc:  # noqa: BLE001 - the use log never disturbs the request
         logger.warning("activity: model use write failed (%s)", type(exc).__name__)
-        _cooldown(state).pop((owner, model, cid), None)
+        _cooldown(state).pop((owner, model, cid, route), None)
         return False
     return True
 
 
 async def uses(store, owner: str, model: str | None = None, within: float | None = None):
-    """(model, canonical_id, last_at) the owner used, optionally one model."""
+    """(model, canonical_id, route, last_at) the owner used, optionally one model."""
     if store._db is None:
         return []
-    sql = "SELECT model, canonical_id, last_at FROM activity_model_use WHERE user_id = ?"
+    sql = "SELECT model, canonical_id, route, last_at FROM activity_model_use WHERE user_id = ?"
     params: list = [owner]
     if model is not None:
         sql += " AND model = ?"
@@ -216,7 +260,7 @@ async def uses(store, owner: str, model: str | None = None, within: float | None
         params.append(time.time() - within)
     sql += " ORDER BY last_at"
     cur = await store._db.execute(sql, params)
-    return [(r[0], r[1], r[2]) for r in await cur.fetchall()]
+    return [(r[0], r[1], r[2], r[3]) for r in await cur.fetchall()]
 
 
 async def switches(store, owner: str) -> dict[str, bool]:

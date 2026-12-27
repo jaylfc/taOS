@@ -14,5 +14,6 @@ When the picture is running, these rules hold:
 - How much a computer may show while it is locked is decided before the feed reaches the scene core: the controller applies the `locked_level` of that computer and person (`all` by default, `names`, or `none`) to what it sends. See the screensaver part of `docs/agent-coordination.md`.
 - Nothing in the picture stands still. There is no drawn clock in this package. Time is an argument, not a piece.
 - A decoration spark never starts or ends on a service hub.
+- A model leaves the picture only when the owner hides it or its agent is switched off or stopped; while the agent is shown, the model stays even after its last answer is older than the hour.
 
 A contributor who is changing the picture should read `docs/scene-core.md`.

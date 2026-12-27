@@ -40,7 +40,7 @@ async def _listed(store, user_id: str, within: float = 30 * 86400) -> list[dict]
     active = await _own(store, user_id)
     name_by_cid = {r["canonical_id"]: _view(r)["name"] for r in active}
     by_model: dict[str, set[str]] = {}
-    for model, cid, _last in await uses(store, user_id, within=within):
+    for model, cid, _route, _last in await uses(store, user_id, within=within):
         # Every use is the owner's; a session with no linked agent has no
         # canonical id and is still listed, with no agent under it.
         by_model.setdefault(model, set())

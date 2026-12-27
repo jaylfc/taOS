@@ -65,4 +65,4 @@ async def _record(state, who: dict, message) -> None:
         # Under every agent of the session; one without any is still noted, so
         # that its model can be switched off too.
         for agent in linked.get(session) or [""]:
-            await note_use(state, who["user_id"], agent, model, at)
+            await note_use(state, who["user_id"], agent, model, at, route="session")
