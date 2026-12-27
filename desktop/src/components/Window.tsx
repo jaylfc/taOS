@@ -2,10 +2,12 @@ import { memo, useCallback, useRef, useState } from "react";
 import { Rnd } from "react-rnd";
 import { motion, useReducedMotion } from "motion/react";
 import { useProcessStore, type WindowState, type SnapPosition } from "@/stores/process-store";
+import { useLookStore } from "@/stores/look-store";
 import { getApp } from "@/registry/app-registry";
 import { getSnapBounds } from "@/hooks/use-snap-zones";
 import { useIsMobile } from "@/hooks/use-is-mobile";
 import { WindowContent } from "./WindowContent";
+import { WindowFrame } from "./window/WindowFrame";
 import { InstallHelperPanel } from "./InstallHelperPanel";
 
 interface Props {
@@ -28,6 +30,8 @@ function WindowImpl({ win, onDrag, onDragStop }: Props) {
   const updatePosition = useProcessStore((s) => s.updatePosition);
   const updateBounds = useProcessStore((s) => s.updateBounds);
   const snapWindow = useProcessStore((s) => s.snapWindow);
+  const frameStyle = useLookStore((s) => s.frameStyle);
+  const hideInactiveIslands = useLookStore((s) => s.hideInactiveIslands);
   const app = getApp(win.appId);
   const preSnapRef = useRef<{ x: number; y: number; w: number; h: number } | null>(null);
   const isMobile = useIsMobile();
@@ -206,75 +210,25 @@ function WindowImpl({ win, onDrag, onDragStop }: Props) {
           pointerEvents: win.minimized ? "none" : undefined,
         }}
       >
-        {/* Titlebar — macOS-style traffic lights. Icons appear inside each
-            button when the user hovers anywhere on the group (matches the
-            macOS pattern where hover state is shared across all three). */}
-        <div className="window-titlebar flex items-center h-8 px-3 shrink-0 bg-shell-surface select-none cursor-default">
-          <div className="flex gap-1.5 items-center group/traffic">
-            <button
-              className="w-3 h-3 rounded-full bg-traffic-close hover:brightness-110 flex items-center justify-center"
-              onClick={(e) => { e.stopPropagation(); closeWindow(win.id); }}
-              aria-label="Close window"
-              title="Close"
-            >
-              <svg
-                className="opacity-0 group-hover/traffic:opacity-100 transition-opacity duration-100"
-                width="7" height="7" viewBox="0 0 7 7"
-                style={{ color: "rgba(0,0,0,0.55)" }}
-              >
-                <path d="M1.5 1.5L5.5 5.5M5.5 1.5L1.5 5.5" stroke="currentColor" strokeWidth="1.25" strokeLinecap="round" />
-              </svg>
-            </button>
-            <button
-              className="w-3 h-3 rounded-full bg-traffic-minimize hover:brightness-110 flex items-center justify-center"
-              onClick={(e) => { e.stopPropagation(); minimizeWindow(win.id); }}
-              aria-label="Minimize window"
-              title="Minimize"
-            >
-              <svg
-                className="opacity-0 group-hover/traffic:opacity-100 transition-opacity duration-100"
-                width="7" height="7" viewBox="0 0 7 7"
-                style={{ color: "rgba(0,0,0,0.55)" }}
-              >
-                <path d="M1 3.5H6" stroke="currentColor" strokeWidth="1.25" strokeLinecap="round" />
-              </svg>
-            </button>
-            <button
-              className="w-3 h-3 rounded-full bg-traffic-maximize hover:brightness-110 flex items-center justify-center"
-              onClick={(e) => { e.stopPropagation(); maximizeWindow(win.id); }}
-              aria-label={win.maximized ? "Restore window" : "Maximize window"}
-              title={win.maximized ? "Restore" : "Maximize"}
-            >
-              {win.maximized ? (
-                /* Inward arrows = restore */
-                <svg
-                  className="opacity-0 group-hover/traffic:opacity-100 transition-opacity duration-100"
-                  width="7" height="7" viewBox="0 0 7 7"
-                  style={{ color: "rgba(0,0,0,0.55)" }}
-                >
-                  <path d="M4.5 1V2.5H6M6 2.5L4 4.5" stroke="currentColor" strokeWidth="1.1" strokeLinecap="round" strokeLinejoin="round" fill="none" />
-                  <path d="M2.5 6V4.5H1M1 4.5L3 2.5" stroke="currentColor" strokeWidth="1.1" strokeLinecap="round" strokeLinejoin="round" fill="none" />
-                </svg>
-              ) : (
-                /* Outward arrows = maximize */
-                <svg
-                  className="opacity-0 group-hover/traffic:opacity-100 transition-opacity duration-100"
-                  width="7" height="7" viewBox="0 0 7 7"
-                  style={{ color: "rgba(0,0,0,0.55)" }}
-                >
-                  <path d="M1 3V1H3M1 1L3 3" stroke="currentColor" strokeWidth="1.1" strokeLinecap="round" strokeLinejoin="round" fill="none" />
-                  <path d="M6 4V6H4M6 6L4 4" stroke="currentColor" strokeWidth="1.1" strokeLinecap="round" strokeLinejoin="round" fill="none" />
-                </svg>
-              )}
-            </button>
-          </div>
-          <div className="flex-1 text-center text-xs text-shell-text-secondary truncate">
-            {app?.name ?? win.appId}
-          </div>
-          <div className="w-12 flex items-center justify-end">
+        {/* Window frame: Islands (default) floats the buttons, tabs and tools
+            as separate pills; Glass frame renders the window as a pane of glass
+            with the content laid into a card. The style and the hide-inactive
+            flag come from the look store; the frame itself is presentational. */}
+        <WindowFrame
+          frameStyle={frameStyle}
+          focused={win.focused}
+          hideInactiveIslands={hideInactiveIslands}
+          title={app?.name ?? win.appId}
+          appIsOurs={Boolean(app)}
+          maximized={win.maximized}
+          onClose={() => closeWindow(win.id)}
+          onMinimize={() => minimizeWindow(win.id)}
+          onMaximize={() => maximizeWindow(win.id)}
+        >
+          <div className="relative h-full">
             {app?.pwa && !isMobile && (
               <button
-                className="flex items-center justify-center w-5 h-5 rounded opacity-50 hover:opacity-90 hover:bg-shell-surface-hover transition-opacity"
+                className="absolute top-1 right-1 z-10 flex items-center justify-center w-5 h-5 rounded opacity-50 hover:opacity-90 hover:bg-shell-surface-hover transition-opacity"
                 onClick={(e) => {
                   e.stopPropagation();
                   setInstallOpen(true);
@@ -288,6 +242,14 @@ function WindowImpl({ win, onDrag, onDragStop }: Props) {
                 </svg>
               </button>
             )}
+            <div className="h-full overflow-auto bg-shell-bg-deep">
+              <WindowContent
+                appId={win.appId}
+                windowId={win.id}
+                props={win.props}
+                launchNonce={win.launchNonce}
+              />
+            </div>
             {installOpen && app && (
               <InstallHelperPanel
                 appId={win.appId}
@@ -296,17 +258,7 @@ function WindowImpl({ win, onDrag, onDragStop }: Props) {
               />
             )}
           </div>
-        </div>
-
-        {/* Content */}
-        <div className="flex-1 overflow-auto bg-shell-bg-deep">
-          <WindowContent
-            appId={win.appId}
-            windowId={win.id}
-            props={win.props}
-            launchNonce={win.launchNonce}
-          />
-        </div>
+        </WindowFrame>
       </motion.div>
     </Rnd>
   );

@@ -1,0 +1,6 @@
+### Added
+
+- Window frame choice for web windows (`tsk-ujycpe`): Islands (default) and Glass frame, set in Settings > Desktop & Dock and applied to every window.
+  - `useLookStore` (`desktop/src/stores/look-store.ts`) gains `frameStyle` (`"islands"` default, `"glass"`, persisted in `taos-frame-style`) and `hideInactiveIslands` (persisted in `taos-hide-inactive-islands`), with the same cross-window `storage` sync and throwing-storage safety as the existing `look` value. These mirror the `auroraerc` keys `style` (islands, glass) and `hideInactive`.
+  - New `WindowFrame` (`desktop/src/components/window/WindowFrame.tsx`): Islands floats the window's buttons, tabs and tools as separate rounded pills above the window (48 px row), the focused window's pills full colour and an unfocused window's faded; with `hideInactiveIslands` on, an unfocused window's pills drop to text-only. Glass frame renders the window as a pane of glass with the content laid into a card. `Window.tsx` delegates its chrome to it and stays under the file-size limit.
+  - New `WindowFrameSection` (`desktop/src/apps/SettingsApp/WindowFrameSection.tsx`) adds the Islands / Glass frame buttons and the hide-inactive toggle to Desktop & Dock.
