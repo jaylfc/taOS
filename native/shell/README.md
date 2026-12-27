@@ -16,6 +16,7 @@ untouched by this directory.
 | `common/` | theme loader, glass style and the shared app location model (`location.h`) used by the bar, the greeter, the overview, the launcher and the dock |
 | `common/menu/` | `taos_menu_core`: DBusMenu client, model, caps and private-bus fake server. Its tests reuse the bar's D-Bus test fakes (`bar/tests/fakebus.h`), so they compile `bar/src/dbusutil.cpp` and add `bar/src` to the include path rather than linking the whole bar core. |
 | `protocols/` | vendored Wayland protocol XML (ext-foreign-toplevel-list, ext-image-capture-source, ext-image-copy-capture) |
+| `powermenu/` : `taos-power-menu`, Restart and Power off behind the phone's power key | version 0 ([its README](powermenu/README.md)), started by no session |
 | `taos-shell-session` | session entry point and supervisor |
 | `appgroups/` : `taos-appgroups`, app groups over Incus containers | version 0 (section below); the session-start health check never creates the host session directory |
 
@@ -347,6 +348,7 @@ RUN_TESTS=1 native/shell/dev-build.sh ...      # also runs ctest
 `TAOS_EXTRA_CXX_FLAGS` passes compiler flags; on a Debian 13 host with Qt 6.12
 (its private headers mention `struct wl_fixes`, a libwayland 1.24 type, while
 Debian ships 1.23) use `-include shim.h` where `shim.h` holds `struct wl_fixes;`.
+`-DTAOS_BUILD_SCENE=OFF` leaves the screensaver program out (it needs libOpenGL and `node`; the phone's bundle has neither).
 Needs Qt >= 6.8 (Core, Gui, Network, DBus, Qml, Quick, Test) and LayerShellQt. LayerShellQt 6.6
 added `Window::setScreen()` and `Window::setDesiredSize()`; a CMake compile probe detects which
 API the found library has, so the shell builds against both the 6.6 the CI pins and the older
