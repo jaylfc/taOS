@@ -411,22 +411,28 @@ def test_folder_default_is_thunar_and_respects_user_override(tmp_path):
         "XDG_CONFIG_HOME": str(cfg),
     }
 
+    gio = shutil.which("gio")
+
+    def assert_default(expected: str) -> None:
+        r = subprocess.run([xdg_mime, "query", "default", "inode/directory"], env=env, capture_output=True, text=True)
+        assert r.returncode == 0, r.stderr
+        assert r.stdout.strip() == expected
+        if gio:
+            g = subprocess.run([gio, "mime", "inode/directory"], env=env, capture_output=True, text=True)
+            assert g.returncode == 0, g.stderr
+            first_line = g.stdout.splitlines()[0] if g.stdout.splitlines() else ""
+            assert expected in first_line, g.stdout
+
     # 1. New user with no ~/.config/mimeapps.list gets Thunar, not Kate.
-    r = subprocess.run([xdg_mime, "query", "default", "inode/directory"], env=env, capture_output=True, text=True)
-    assert r.returncode == 0, r.stderr
-    assert r.stdout.strip() == "thunar.desktop"
+    assert_default("thunar.desktop")
 
     # 2. Existing user whose mimeapps.list does not set inode/directory still gets Thunar.
     (cfg / "mimeapps.list").write_text("[Default Applications]\ntext/plain=org.kde.kate.desktop\n")
-    r = subprocess.run([xdg_mime, "query", "default", "inode/directory"], env=env, capture_output=True, text=True)
-    assert r.returncode == 0, r.stderr
-    assert r.stdout.strip() == "thunar.desktop"
+    assert_default("thunar.desktop")
 
     # 3. User who explicitly chose another file manager keeps their choice.
     (cfg / "mimeapps.list").write_text("[Default Applications]\ninode/directory=custom-fm.desktop\n")
-    r = subprocess.run([xdg_mime, "query", "default", "inode/directory"], env=env, capture_output=True, text=True)
-    assert r.returncode == 0, r.stderr
-    assert r.stdout.strip() == "custom-fm.desktop"
+    assert_default("custom-fm.desktop")
 
 
 def test_setup_sh_step8_never_enables():
