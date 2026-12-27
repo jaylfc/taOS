@@ -101,12 +101,14 @@ void PillStore::ingestNotification(quint32 notifyId, const QString &appName, con
     QString matchedRaw;
     const QString code = extractLoginCode(title, body, &matchedRaw);
 
+    const QString safeApp = code.isEmpty() ? appName : redactLoginCode(appName, code, matchedRaw);
+
     PillItem it;
     it.id = u"notify:%1"_s.arg(notifyId);
     it.sender = sender;
     it.kind = isQuestion ? PillKind::Question : PillKind::Notification;
     it.notifyId = notifyId;
-    it.appName = appName;
+    it.appName = safeApp;
     it.title = code.isEmpty() ? title : redactLoginCode(title, code, matchedRaw);
     it.body = code.isEmpty() ? body : redactLoginCode(body, code, matchedRaw);
     for (const QString &entry : actions) {
@@ -124,7 +126,7 @@ void PillStore::ingestNotification(quint32 notifyId, const QString &appName, con
         ci.sender = sender;
         ci.kind = PillKind::Code;
         ci.notifyId = notifyId;
-        ci.appName = appName;
+        ci.appName = safeApp;
         ci.code = code;
         ci.ttlMs = m_codeTtlMs;
         upsert(std::move(ci));

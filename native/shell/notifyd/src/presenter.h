@@ -88,12 +88,14 @@ private:
     void toPresenter(const QString &signal, const QVariantList &args);
     void pushToPilld(quint32 id, const Live &l);
     void closeInPilld(quint32 id);
+    void refreshPilldOwner(const QString &newOwner);
     void close(quint32 id, quint32 reason);
 
     QDBusConnection m_bus{QString()};
     QDBusServiceWatcher m_watch;
     QDBusServiceWatcher m_pilldWatch;
     QString m_presenter;
+    QString m_pilldUnique;
     QStringList m_trustedDirs;
     QHash<quint32, Live> m_live;
     QList<quint32> m_order; ///< oldest first

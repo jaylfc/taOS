@@ -17,6 +17,8 @@
 #include "pillstore.h"
 #include "presenter.h"
 #include "shellcaller.h"
+#include <sys/stat.h>
+#include "shellcaller.h"
 
 using namespace Taos::Pilld;
 using namespace Qt::StringLiterals;
@@ -298,14 +300,91 @@ private slots:
             const QString lastSummary = u"Msg %1\""_s.arg(100 + Taos::Notifyd::kMaxLive);
             QTRY_VERIFY_WITH_TIMEOUT(store.toJson().contains(lastSummary) && !store.toJson().contains(u"Msg 100\""_s), 5000);
             QCOMPARE(store.orderedItems().size(), Taos::Notifyd::kMaxLive);
+
+            // 7. After pilld is verified, an on-disk update (which would fail a fresh exe check)
+            //    must NOT break answers from the already-verified unique name.
+            hub.setTrustedDirs({u"/nonexistent/after-update"_s});
+            Taos::Notifyd::Notification afterUpd;
+            afterUpd.fdId = 500;
+            afterUpd.appName = u"Mail"_s;
+            afterUpd.summary = u"After update"_s;
+            hub.show(u":1.902"_s, afterUpd, {});
+            QTRY_VERIFY_WITH_TIMEOUT(hub.isLive(500), 2000);
+            auto updDismiss = callDbus(faceBus, QLatin1String(kServiceName), QLatin1String(kObjectPath),
+                                       QLatin1String(kInterface), u"Dismiss"_s, {u"notify:500"_s});
+            QTRY_VERIFY_WITH_TIMEOUT(updDismiss.isFinished(), 2000);
+            QTRY_VERIFY_WITH_TIMEOUT(!hub.isLive(500), 2000);
         }
         QDBusConnection::disconnectFromBus(u"pilld-notifyd"_s);
         QDBusConnection::disconnectFromBus(u"pilld-toasts"_s);
         QDBusConnection::disconnectFromBus(u"pilld-srv"_s);
         QDBusConnection::disconnectFromBus(u"pilld-face"_s);
         QDBusConnection::disconnectFromBus(u"pilld-stranger"_s);
+
+        // 8. Untrusted owner of my.taos.Pilld must NOT receive PushNotification or replay.
+        {
+            QDBusConnection notifydBus2 = QDBusConnection::connectToBus(addr, u"pilld-notifyd-untrusted"_s);
+            QDBusConnection fakePilldBus = QDBusConnection::connectToBus(addr, u"pilld-fake"_s);
+            QVERIFY(notifydBus2.isConnected() && fakePilldBus.isConnected());
+            QVERIFY(notifydBus2.registerService(u"org.freedesktop.Notifications"_s));
+
+            Taos::Notifyd::PresenterHub hub2;
+            hub2.setTrustedDirs({u"/nonexistent/trusted"_s});
+            QVERIFY(hub2.attach(notifydBus2));
+
+            PillStore untrustedStore;
+            PillService untrustedSvc(&untrustedStore);
+            QVERIFY(untrustedSvc.attach(fakePilldBus));
+
+            Taos::Notifyd::Notification un;
+            un.fdId = 601;
+            un.appName = u"SecretApp"_s;
+            un.summary = u"Private text"_s;
+            hub2.show(u":1.903"_s, un, {});
+            QTest::qWait(150);
+            QCOMPARE(untrustedStore.orderedItems().size(), 0);
+        }
+        QDBusConnection::disconnectFromBus(u"pilld-notifyd-untrusted"_s);
+        QDBusConnection::disconnectFromBus(u"pilld-fake"_s);
         busProc.terminate();
         busProc.waitForFinished(3000);
+    }
+
+    void codeInAppNameRedacted() {
+        PillStore store;
+        store.setLocked(false);
+        store.ingestNotification(99, u"Auth 482910"_s, u"Your login code is 482910"_s, u""_s, {}, false, u":1.9"_s);
+        const auto items = store.orderedItems();
+        QCOMPARE(items.size(), 2);
+        for (const PillItem &it : items) {
+            QVERIFY2(!it.appName.contains(u"482910"_s), qPrintable(it.appName));
+        }
+    }
+
+    void spoofedExePathWithDifferentInodeRefused() {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const QString trustedBin = dir.path() + u"/taos-dock"_s;
+        const QString otherBin = dir.path() + u"/other-bin"_s;
+        {
+            QFile f(trustedBin);
+            QVERIFY(f.open(QIODevice::WriteOnly));
+            f.write("trusted");
+        }
+        {
+            QFile f(otherBin);
+            QVERIFY(f.open(QIODevice::WriteOnly));
+            f.write("spoofed");
+        }
+        struct stat trustedSt {}, otherSt {};
+        QCOMPARE(::stat(QFile::encodeName(trustedBin).constData(), &trustedSt), 0);
+        QCOMPARE(::stat(QFile::encodeName(otherBin).constData(), &otherSt), 0);
+        QVERIFY(trustedSt.st_ino != otherSt.st_ino);
+
+        // Matching path AND matching (st_dev, st_ino) is accepted.
+        QVERIFY(Taos::ShellCaller::isTrustedExeIdentity(trustedBin, trustedSt.st_dev, trustedSt.st_ino, {dir.path()}));
+        // Same trusted path text, but different inode (mount-namespace bind mount spoof) is REFUSED.
+        QVERIFY(!Taos::ShellCaller::isTrustedExeIdentity(trustedBin, otherSt.st_dev, otherSt.st_ino, {dir.path()}));
     }
 };
 
