@@ -1627,6 +1627,16 @@ cookie plus the CSRF double-submit on writes; no registry scope reaches them.
   arriving -- a handler cannot do it, because FastAPI has already spooled a
   multipart file part to temporary storage by the time it runs -- and answer
   `413`.
+- Changing what is installed needs an administrator session or the host local
+  token; a member or a per-agent token gets 403. This covers
+  `/api/userspace-apps/install`, `/{app_id}/permissions`, `/enable`, `/disable`
+  and `DELETE`, `/api/themes/install` and `DELETE /api/themes/{theme_id}`,
+  `/api/apps/optional/{app_id}/install` and `/uninstall`,
+  `/api/setup/install-backend` and `/install-npu-backend`, and every
+  `/api/archive/*` route. Reading the app and theme lists stays open to members.
+- App and theme packages are unpacked in a staging folder and swapped in only
+  after every check passes. An app update keeps `apps/<id>/files`. A theme may
+  hold `theme.yaml` and, in `assets/`, png, jpg, jpeg, webp, woff2 and ttf files.
 
 **Both write paths REBUILD `AppConfig` field by field**, and a field missing
 from either rebuild is silently dropped on the next save, wiping whatever the
