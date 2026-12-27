@@ -16,6 +16,7 @@ from fastapi import APIRouter, Request
 from fastapi.responses import JSONResponse
 
 from tinyagentos import saver_cards, saver_view
+from tinyagentos.activity.tokens import TokenRate
 from tinyagentos.activity.view import answer, people
 from tinyagentos.device_scopes import ACTIVITY_READ, AGENTS_READ, SESSIONS_READ
 from tinyagentos.routes.cluster_sso_saver import ACTIVITY_PATH
@@ -48,6 +49,17 @@ async def _stands(state, grant) -> bool:
     return await person_refusal(state, grant.node_did, grant.local_uid, grant.user_id) is None
 
 
+def _tokens(state, owner: str) -> dict:
+    """The model servers belong to the hub, not to one person: only an admin sees how busy they are."""
+    if not (state.auth.get_user_by_id(owner) or {}).get("is_admin"):
+        return {}
+    counter = getattr(state, "token_rate", None)
+    if counter is None:
+        counter = state.token_rate = TokenRate()
+    rate = counter.rate(state.config.backends or [], getattr(state, "http_client", None))
+    return {} if rate is None else {"tokens": {"rate": rate}}
+
+
 async def _build(request: Request, grant, locked: bool, lock: str, boot: str | None, after: int | None) -> dict:
     state, owner = request.app.state, grant.user_id
     row = await state.sso.get_saver(node_did=grant.node_did, local_uid=grant.local_uid, user_id=owner)
@@ -72,6 +84,7 @@ async def _build(request: Request, grant, locked: bool, lock: str, boot: str | N
         + saver_cards.work_cards(sessions, asking, text=level == "all")
     if level == "all":
         body["cards"] += await saver_cards.line_cards(state, owner, rows)
+        body.update(_tokens(state, owner))
     if locked:
         body = saver_view.hidden(body, new_id)
     return {**body, "level": level}
