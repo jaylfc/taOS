@@ -171,6 +171,12 @@ def assert_login_path(root: Root) -> None:
 
 # ---------------------------------------------------------------- the package description
 
+def test_control_names_the_module_the_window_overview_needs():
+    """KWin's window overview loads org.kde.kcmutils and does not open without it. KWin's own packages do not
+    depend on it; today only kde-spectacle (the screenshot tool) brings it, so the package names it itself."""
+    assert "qml6-module-org-kde-kcmutils" in depends(PKG / "DEBIAN/control")
+
+
 def test_control_depends_on_no_sway_and_no_terminal():
     deps = set(depends(PKG / "DEBIAN/control"))
     assert not deps & SWAYISH, deps & SWAYISH
