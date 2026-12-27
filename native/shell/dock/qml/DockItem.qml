@@ -197,7 +197,8 @@ Item {
             slot.longPressed = true   // swallow the click that follows a drag
             // pinned rows are counted from the zone's first row
             var from = slot.index - Dock.model.pinnedStart
-            var target = Math.max(0, Math.min(Dock.model.pinnedCount - 1, from + Math.round(slot.dragDelta / Dock.cell)))
+            var step = Dock.cell + (Dock.zoneStyle === "pills" && !slot.cells ? Math.round(Dock.iconSize * 9 / 28) : 0)
+            var target = Math.max(0, Math.min(Dock.model.pinnedCount - 1, from + Math.round(slot.dragDelta / step)))
             slot.dragDelta = 0
             if (target !== from) Dock.movePinned(from, target)
         }

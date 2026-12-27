@@ -30,6 +30,7 @@ static int layoutZones(const LayoutInput &in, Layout &l) {
     const int unit = cells ? Layout::cellsSlot : l.cell;
     const int between = pills ? Layout::pillGap : cells ? Layout::cellsZoneGap : Layout::zoneSlot;
     const int inner = pills ? Layout::pillPadding : 0;
+    const int itemGap = pills ? int(std::lround(l.iconSize * double(Layout::pillItemGap) / 28.0)) : 0;
     int pos = pills ? 0 : l.padding;
     for (int z = 0; z < in.zones.size(); ++z) {
         if (z > 0) {
@@ -38,7 +39,9 @@ static int layoutZones(const LayoutInput &in, Layout &l) {
         }
         const int start = pos;
         pos += inner;
-        for (int half : in.zones[z]) {
+        for (int i = 0; i < in.zones[z].size(); ++i) {
+            if (i > 0) pos += itemGap;
+            const int half = in.zones[z][i];
             // a wide item (half > 2) only along a horizontal strip; on a side dock every item is one cell tall
             const int len = l.vertical ? unit : half * unit / 2;
             l.itemSlots << QPoint(pos, len);

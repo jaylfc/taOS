@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 import QtQuick
+import QtQuick.Shapes
 import Taos.Dock
 
-// Status island inside the dock's System zone: reuses the bar's NetworkIcon,
-// VolumeIcon, BluetoothGlyph and BatteryIcon (no dots). Horizontal on bottom docks,
-// compact stacked 2-row grid on side docks (like ClockFace.vertical).
+// Status island inside the dock's System zone: thin 1.6-stroke line glyphs on a 24x24 grid drawn at 18x18 px
+// (matching mock/src/page.html const P for eth, wifi, snd, bt, bat). Unreadable marks are omitted (never "--").
 Item {
     id: st
     property bool vertical: false
@@ -21,8 +21,38 @@ Item {
     readonly property bool showBattery: hasBattery && Battery.present
     readonly property int labelPx: Math.max(11, Math.round(Theme.fontSize))
 
-    // Horizontal layout (bottom dock): network, volume icon, volume number (14 px semibold), Bluetooth, optional battery.
-    // Unreadable marks are left out completely (never "--").
+    component LineGlyph: Item {
+        id: g
+        property string svgPath: ""
+        property color color: st.ink
+        width: 18
+        height: 18
+        Shape {
+            width: 24
+            height: 24
+            scale: g.width / 24.0
+            transformOrigin: Item.TopLeft
+            antialiasing: true
+            preferredRendererType: Shape.CurveRenderer
+            ShapePath {
+                strokeColor: g.color
+                strokeWidth: 1.6
+                fillColor: "transparent"
+                capStyle: ShapePath.RoundCap
+                joinStyle: ShapePath.RoundJoin
+                PathSvg { path: g.svgPath }
+            }
+        }
+    }
+
+    readonly property string ethPath: "M4 4h16v11h-4v4H8v-4H4zM8 4v4M12 4v4M16 4v4"
+    readonly property string wifiPath: "M2 9a15 15 0 0 1 20 0M5.5 12.8a10 10 0 0 1 13 0M9 16.4a5 5 0 0 1 6 0M12 20h.01"
+    readonly property string sndPath: "M4 9v6h4l5 4V5L8 9zM16.5 8.5a5 5 0 0 1 0 7M19 6a8.5 8.5 0 0 1 0 12"
+    readonly property string mutePath: "M4 9v6h4l5 4V5L8 9zM16 9l5 6M21 9l-5 6"
+    readonly property string btPath: "M7 7l10 10-5 4V3l5 4L7 17"
+    readonly property string batPath: "M3 8h15v8H3zM21 11v2"
+
+    // Horizontal layout (bottom dock): network, volume icon, volume number (semibold), Bluetooth, optional battery.
     Row {
         id: hRow
         objectName: st.vertical ? "statusHorizontalHidden" : "statusContent"
@@ -30,30 +60,21 @@ Item {
         anchors.centerIn: parent
         spacing: 10
 
-        Loader {
+        LineGlyph {
             anchors.verticalCenter: parent.verticalCenter
             visible: st.showNet
-            active: !st.vertical && visible
-            source: active ? "qrc:/taos/bar/qml/NetworkIcon.qml" : ""
-            onLoaded: {
-                item.kind = Qt.binding(function () { return Network.kind })
-                item.strength = Qt.binding(function () { return Network.strength })
-                item.color = Qt.binding(function () { return Network.kind === "offline" ? st.mutedInk : st.ink })
-            }
+            svgPath: (st.hasNet && Network.kind === "ethernet") ? st.ethPath : st.wifiPath
+            color: (st.hasNet && Network.kind === "offline") ? st.mutedInk : st.ink
         }
 
         Row {
             visible: st.showAudio
             anchors.verticalCenter: parent.verticalCenter
             spacing: 6
-            Loader {
+            LineGlyph {
                 anchors.verticalCenter: parent.verticalCenter
-                active: !st.vertical && parent.visible
-                source: active ? "qrc:/taos/bar/qml/VolumeIcon.qml" : ""
-                onLoaded: {
-                    item.level = Qt.binding(function () { return Audio.level })
-                    item.color = Qt.binding(function () { return Audio.muted ? st.mutedInk : st.ink })
-                }
+                svgPath: (st.hasAudio && Audio.muted) ? st.mutePath : st.sndPath
+                color: (st.hasAudio && Audio.muted) ? st.mutedInk : st.ink
             }
             Text {
                 anchors.verticalCenter: parent.verticalCenter
@@ -67,26 +88,21 @@ Item {
             }
         }
 
-        Loader {
+        LineGlyph {
             anchors.verticalCenter: parent.verticalCenter
             visible: st.showBt
-            active: !st.vertical && visible
-            source: active ? "qrc:/taos/bar/qml/BluetoothGlyph.qml" : ""
-            onLoaded: { item.color = Qt.binding(function () { return st.ink }) }
+            svgPath: st.btPath
+            color: st.ink
         }
 
         Row {
             visible: st.showBattery
             anchors.verticalCenter: parent.verticalCenter
             spacing: 4
-            Loader {
+            LineGlyph {
                 anchors.verticalCenter: parent.verticalCenter
-                active: !st.vertical && parent.visible
-                source: active ? "qrc:/taos/bar/qml/BatteryIcon.qml" : ""
-                onLoaded: {
-                    item.percent = Qt.binding(function () { return Battery.percent })
-                    item.charging = Qt.binding(function () { return Battery.charging })
-                }
+                svgPath: st.batPath
+                color: (st.hasBattery && Battery.percent <= 20 && !Battery.charging) ? Theme.danger : st.ink
             }
             Text {
                 anchors.verticalCenter: parent.verticalCenter
@@ -101,7 +117,7 @@ Item {
         }
     }
 
-    // Stacked vertical layout (left/right side dock): fits inside small/medium/large cross width
+    // Stacked vertical layout (left/right side dock): fits inside small/medium/large cross width.
     Column {
         id: vCol
         objectName: st.vertical ? "statusContent" : "statusVerticalHidden"
@@ -114,48 +130,38 @@ Item {
         Row {
             anchors.horizontalCenter: parent.horizontalCenter
             spacing: 4
-            Loader {
+            LineGlyph {
+                width: 15; height: 15
                 anchors.verticalCenter: parent.verticalCenter
                 visible: st.showNet
-                active: st.vertical && visible
-                source: active ? "qrc:/taos/bar/qml/NetworkIcon.qml" : ""
-                onLoaded: {
-                    item.kind = Qt.binding(function () { return Network.kind })
-                    item.strength = Qt.binding(function () { return Network.strength })
-                    item.color = Qt.binding(function () { return Network.kind === "offline" ? st.mutedInk : st.ink })
-                }
+                svgPath: (st.hasNet && Network.kind === "ethernet") ? st.ethPath : st.wifiPath
+                color: (st.hasNet && Network.kind === "offline") ? st.mutedInk : st.ink
             }
-            Loader {
+            LineGlyph {
+                width: 15; height: 15
                 anchors.verticalCenter: parent.verticalCenter
                 visible: st.showAudio
-                active: st.vertical && visible
-                source: active ? "qrc:/taos/bar/qml/VolumeIcon.qml" : ""
-                onLoaded: {
-                    item.level = Qt.binding(function () { return Audio.level })
-                    item.color = Qt.binding(function () { return Audio.muted ? st.mutedInk : st.ink })
-                }
+                svgPath: (st.hasAudio && Audio.muted) ? st.mutePath : st.sndPath
+                color: (st.hasAudio && Audio.muted) ? st.mutedInk : st.ink
             }
         }
 
         Row {
             anchors.horizontalCenter: parent.horizontalCenter
             spacing: 4
-            Loader {
+            LineGlyph {
+                width: 15; height: 15
                 anchors.verticalCenter: parent.verticalCenter
                 visible: st.showBt
-                active: st.vertical && visible
-                source: active ? "qrc:/taos/bar/qml/BluetoothGlyph.qml" : ""
-                onLoaded: { item.color = Qt.binding(function () { return st.ink }) }
+                svgPath: st.btPath
+                color: st.ink
             }
-            Loader {
+            LineGlyph {
+                width: 15; height: 15
                 anchors.verticalCenter: parent.verticalCenter
                 visible: st.showBattery
-                active: st.vertical && visible
-                source: active ? "qrc:/taos/bar/qml/BatteryIcon.qml" : ""
-                onLoaded: {
-                    item.percent = Qt.binding(function () { return Battery.percent })
-                    item.charging = Qt.binding(function () { return Battery.charging })
-                }
+                svgPath: st.batPath
+                color: (st.hasBattery && Battery.percent <= 20 && !Battery.charging) ? Theme.danger : st.ink
             }
             Text {
                 visible: !st.showBt && !st.showBattery && st.showAudio

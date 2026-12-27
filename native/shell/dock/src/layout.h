@@ -47,6 +47,7 @@ struct Layout {
     QVector<int> dividers;        // dividers: the centre of each hairline between two zones
     static constexpr int pillPadding = 14;     // inside a pill, at both ends
     static constexpr int pillGap = 9;          // between two pills
+    static constexpr int pillItemGap = 9;      // between items inside a pill at small (32 slot + 9 gap = 41 pitch)
     static constexpr int zoneSlot = 16;        // dividers and gaps: the room between two zones
     static constexpr int cellsZoneGap = 10;    // cells: zones split by a gap, no hairline
     static constexpr int cellsSlot = 52;       // cells: one cell along the strip

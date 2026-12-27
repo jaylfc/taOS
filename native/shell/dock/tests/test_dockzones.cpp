@@ -442,25 +442,26 @@ private slots:
     // ---------------------------------------------------------------- geometry
     void pillsAreSeparateSegmentsOnTheFourPixelGrid() {
         LayoutInput in;
-        in.size = QStringLiteral("small");                  // cell 32, stripCross 40, pillPadding 14, pillGap 9
+        in.size = QStringLiteral("small");                  // cell 32, stripCross 40, pillPadding 14, pillGap 9, pillItemGap 9 (41 px pitch)
         in.zoneStyle = QStringLiteral("pills");
         in.zones = {{2, 2}, {2, 2, 2}, {2}, {3}};           // half-cell units: a clock is a cell and a half
         const Layout l = DockLayout::compute(in);
         QCOMPARE(l.zoneRects.size(), 4);
-        // pill 0: 14 + 2*32 + 14 = 92; then a 9 px gap
-        QCOMPARE(l.zoneRects[0], QRect(0, 0, 92, 40));
-        QCOMPARE(l.zoneRects[1].x(), 101);
-        QCOMPARE(l.zoneRects[1].width(), 14 + 3 * 32 + 14);
+        // pill 0: 14 + 32 + 9 + 32 + 14 = 101; then a 9 px gap -> pill 1 at 110
+        QCOMPARE(l.zoneRects[0], QRect(0, 0, 101, 40));
+        QCOMPARE(l.zoneRects[1].x(), 110);
+        QCOMPARE(l.zoneRects[1].width(), 14 + 3 * 32 + 2 * 9 + 14);
         QCOMPARE(l.zoneRects[3].width(), 14 + 48 + 14);
         QCOMPARE(l.stripMain, l.zoneRects[3].x() + l.zoneRects[3].width());
         QCOMPARE(l.itemSlots.size(), 7);
         QCOMPARE(l.itemSlots[0], QPoint(14, 32));
-        QCOMPARE(l.itemSlots[2], QPoint(101 + 14, 32));
+        QCOMPARE(l.itemSlots[1], QPoint(14 + 32 + 9, 32));  // 41 px pitch between icons
+        QCOMPARE(l.itemSlots[2], QPoint(110 + 14, 32));
         QCOMPARE(l.itemSlots[6].y(), 48);
         // vertical: the pills stack top to bottom
         in.position = QStringLiteral("left");
         const Layout v = DockLayout::compute(in);
-        QCOMPARE(v.zoneRects[1], QRect(0, 101, 40, 14 + 3 * 32 + 14));
+        QCOMPARE(v.zoneRects[1], QRect(0, 110, 40, 14 + 3 * 32 + 2 * 9 + 14));
         QCOMPARE(v.itemSlots[6].y(), 32);                   // a widget is one cell tall on a side dock
     }
     void aLongDockShrinksItsIconsToFitTheScreen() {
