@@ -135,7 +135,9 @@ def test_wifiDefaultRouteIsLeftAlone(env):
     res = run(env, "setup")
     assert res.returncode == 0, res.stderr
     text = nm_conf(env).read_text(encoding="utf-8")
-    assert "interface-name:wlo1" in text
+    assert "unmanaged-devices=*\n" in text
+    assert "except:type:wifi" not in text
+    assert "except:interface-name:wlo1" not in text
     assert "wlo1" in (res.stdout + res.stderr)
 
 
@@ -463,3 +465,171 @@ def test_undoCableWithoutArgRestoresAllTakenCables(env):
     assert "iface eno2 inet dhcp" in restored
     assert not (env["root"] / "etc/NetworkManager/system-connections/taos-cable-enp6s0.nmconnection").exists()
     assert not (env["root"] / "etc/NetworkManager/system-connections/taos-cable-eno2.nmconnection").exists()
+
+
+def test_stockUsrLibNetworkdFilesDoNotCountAsOtherOwner(env):
+    w(env["root"] / "usr/lib/systemd/network/80-container-ve.network", "[Match]\nDriver=veth\n[Network]\nDHCPServer=yes\n")
+    w(env["root"] / "usr/lib/systemd/network/80-container-vz.network", "[Match]\nDriver=vz\n")
+    res = run(env, "setup")
+    assert res.returncode == 0, res.stderr
+    text = nm_conf(env).read_text(encoding="utf-8")
+    assert "unmanaged-devices=*,except:type:wifi" not in text
+    assert "type:bridge" in text
+
+
+def test_wifiDefaultRouteOtherOwnerUsesPerInterfaceExceptNotTypeWifi(env):
+    w(
+        env["root"] / "etc/network/interfaces",
+        "allow-hotplug wlo1\niface wlo1 inet dhcp\n",
+    )
+    (env["root"] / "sys/class/net/wlo1/wireless").mkdir(parents=True)
+    (env["root"] / "sys/class/net/wlo2/wireless").mkdir(parents=True)
+    stub(
+        env["bin"],
+        "ip",
+        'if [ "$1" = "route" ]; then echo "default via 192.168.1.1 dev wlo1"; fi\nexit 0\n',
+    )
+    res = run(env, "setup")
+    assert res.returncode == 0, res.stderr
+    text = nm_conf(env).read_text(encoding="utf-8")
+    assert "except:type:wifi" not in text
+    assert "except:interface-name:wlo2" in text
+    assert "except:interface-name:wlo1" not in text
+
+
+def test_networkdOwnsOnlyMatchingPortNotWifi(env):
+    w(
+        env["root"] / "etc/systemd/network/10-enp6s0.network",
+        "[Match]\nName=enp6s0\n[Network]\nDHCP=yes\n",
+    )
+    (env["root"] / "sys/class/net/wlo1/wireless").mkdir(parents=True)
+    stub(
+        env["bin"],
+        "ip",
+        'if [ "$1" = "route" ]; then echo "default via 192.168.1.1 dev wlo1"; fi\nexit 0\n',
+    )
+    res = run(env, "setup")
+    assert res.returncode == 0, res.stderr
+    text = nm_conf(env).read_text(encoding="utf-8")
+    # wlo1 is NOT owned by networkd, so NM must still manage Wi-Fi!
+    assert "unmanaged-devices=*,except:type:wifi" in text
+    assert "interface-name:wlo1" not in text
+
+
+def test_undoOneCablePreservesUserEditsAndOtherTakenCable(env):
+    ifaces = w(
+        env["root"] / "etc/network/interfaces",
+        "auto lo\niface lo inet loopback\n"
+        "allow-hotplug enp6s0\niface enp6s0 inet dhcp\n"
+        "allow-hotplug eno2\niface eno2 inet dhcp\n",
+    )
+    stub(
+        env["bin"],
+        "ip",
+        'case "$*" in\n'
+        '  *"addr show"*)\n'
+        '    echo "2: enp6s0    inet 192.168.1.50/24 scope global enp6s0"\n'
+        '    echo "3: eno2      inet 192.168.1.51/24 scope global eno2"\n'
+        '    echo "4: wlo1      inet 192.168.1.60/24 scope global wlo1" ;;\n'
+        '  *"route show default"*)\n'
+        '    case "$*" in\n'
+        '      *"dev eno2"*) echo "default via 192.168.1.1 dev eno2" ;;\n'
+        '      *) echo "default via 192.168.1.1 dev enp6s0" ;;\n'
+        '    esac ;;\n'
+        'esac\nexit 0\n',
+    )
+    assert run(env, "setup").returncode == 0
+    assert run(env, "take-cable", "enp6s0").returncode == 0
+    assert run(env, "take-cable", "eno2").returncode == 0
+    # User adds a comment after both take-cables
+    ifaces.write_text(ifaces.read_text(encoding="utf-8") + "# kept user comment\n", encoding="utf-8")
+    # Undo ONLY enp6s0: enp6s0 comes back, user comment stays, eno2 stays removed!
+    assert run(env, "undo-cable", "enp6s0").returncode == 0
+    txt = ifaces.read_text(encoding="utf-8")
+    assert "iface enp6s0 inet dhcp" in txt
+    assert "# kept user comment" in txt
+    assert "iface eno2 inet dhcp" not in txt
+
+
+def test_unindentedOptionsInStanzaAndInvalidExtraAddress(env):
+    ifaces = w(
+        env["root"] / "etc/network/interfaces",
+        "auto lo\niface lo inet loopback\n"
+        "allow-hotplug enp6s0\n"
+        "iface enp6s0 inet dhcp\n"
+        "mtu 1480\n"
+        "post-up ip addr add 10.20.30.40/24 dev enp6s0\n",
+    )
+    _setup_two_links(env)
+    assert run(env, "setup").returncode == 0
+    res = run(env, "take-cable", "enp6s0")
+    assert res.returncode == 0, res.stderr
+    ptxt = (env["root"] / "etc/NetworkManager/system-connections/taos-cable-enp6s0.nmconnection").read_text(encoding="utf-8")
+    assert "mtu=1480" in ptxt
+    assert "10.20.30.40/24" in ptxt
+    assert "mtu 1480" not in ifaces.read_text(encoding="utf-8")
+
+    # Invalid extra IP address must be refused
+    bad = w(
+        env["root"] / "etc/network/interfaces",
+        "allow-hotplug eno2\niface eno2 inet dhcp\n    post-up ip addr add 999.999.1.1/24 dev eno2\n",
+    )
+    res2 = run(env, "take-cable", "eno2")
+    assert res2.returncode != 0
+    assert "999.999.1.1/24" in bad.read_text(encoding="utf-8")
+
+
+def test_takeCableReloadOrderAndIfdownBeforeRemove(env):
+    ifaces = w(
+        env["root"] / "etc/network/interfaces",
+        "auto lo\niface lo inet loopback\nallow-hotplug enp6s0\niface enp6s0 inet dhcp\n",
+    )
+    _setup_two_links(env)
+    # Record whether enp6s0 is still in /etc/network/interfaces when ifdown runs.
+    stub(
+        env["bin"],
+        "ifdown",
+        f'if grep -q "iface enp6s0" "{ifaces}"; then echo "ifdown-with-stanza $*" >> "{env["log"]}"; else echo "ifdown-without-stanza $*" >> "{env["log"]}"; fi\nexit 0\n',
+    )
+    assert run(env, "setup").returncode == 0
+    env["log"].unlink(missing_ok=True)
+    res = run(env, "take-cable", "enp6s0")
+    assert res.returncode == 0, res.stderr
+    log = calls(env)
+    assert any("ifdown-with-stanza enp6s0" in c for c in log), log
+    idx_conn = next(i for i, c in enumerate(log) if "nmcli connection reload" in c)
+    idx_gen = next(i for i, c in enumerate(log) if "nmcli general reload" in c)
+    assert idx_conn < idx_gen, log
+
+
+def test_takeCableFailureMessageWhenNmcliUpFails(env):
+    w(
+        env["root"] / "etc/network/interfaces",
+        "auto lo\niface lo inet loopback\nallow-hotplug enp6s0\niface enp6s0 inet dhcp\n",
+    )
+    _setup_two_links(env)
+    stub(
+        env["bin"],
+        "nmcli",
+        f'echo "nmcli $*" >> "{env["log"]}"\nif [ "$1" = "connection" ] && [ "$2" = "up" ]; then exit 4; fi\nexit 0\n',
+    )
+    assert run(env, "setup").returncode == 0
+    res = run(env, "take-cable", "enp6s0")
+    assert res.returncode != 0
+    assert "The cable did not come up through taOS. The old setting comes back within 3 minutes." in (res.stdout + res.stderr)
+
+
+def test_lockRefusesConcurrentTakeCable(env):
+    import fcntl
+    w(
+        env["root"] / "etc/network/interfaces",
+        "auto lo\niface lo inet loopback\nallow-hotplug enp6s0\niface enp6s0 inet dhcp\n",
+    )
+    _setup_two_links(env)
+    lock_path = env["root"] / "var/lib/taos/network/lock"
+    lock_path.parent.mkdir(parents=True, exist_ok=True)
+    with open(lock_path, "w") as lf:
+        fcntl.flock(lf.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+        res = run(env, "take-cable", "enp6s0")
+    assert res.returncode != 0
+    assert "already in progress" in (res.stdout + res.stderr).lower()

@@ -22,7 +22,7 @@ case "$1" in
                 fi
             done
             if [ "$other" -eq 0 ]; then
-                for d in "$root/etc/systemd/network" "$root/run/systemd/network" "$root/usr/lib/systemd/network"; do
+                for d in "$root/etc/systemd/network" "$root/run/systemd/network"; do
                     [ -d "$d" ] || continue
                     for f in "$d"/*.network; do
                         if [ -f "$f" ]; then
