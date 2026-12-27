@@ -210,26 +210,41 @@ private slots:
         QCOMPARE(cur(), (QVariantList{0}));
     }
     void submenuBlurPanelsFollowOpenAndClose() {
+        QVERIFY(!theme->reduceMotion());
         setWindows({win(5, "my.taos.dashboard", "Activity", true)});
-        open(dock->model()->rowForKey(QStringLiteral("my.taos.dashboard")));
-        // Wait for openAnim to complete so panel0 opacity > 0.01.
-        QTRY_COMPARE_WITH_TIMEOUT(GlassPanels::collect(view->rootObject()).size(), 1, 1000);
-        const GlassRect rootRect = GlassPanels::collect(view->rootObject()).first();
-        QCOMPARE(rootRect.rTL, 12);
-        QCOMPARE(rootRect.w, 290);
+        const int row = dock->model()->rowForKey(QStringLiteral("my.taos.dashboard"));
 
-        // Open submenu -> 2 blur rects, both radius 12, at distinct scene positions.
+        QQuickView v(engine, nullptr);
+        v.setResizeMode(QQuickView::SizeRootObjectToView);
+        v.resize(1280, 720);
+        dock->openMenu(row, 400, 300);
+        v.setInitialProperties({{QStringLiteral("anchorX"), 400}, {QStringLiteral("anchorY"), 600}});
+        v.setSource(QUrl::fromLocalFile(QStringLiteral(TAOS_DOCK_QML_DIR "/DockMenu.qml")));
+        QVERIFY2(v.status() == QQuickView::Ready, qPrintable(v.errors().isEmpty() ? QString() : v.errors().first().toString()));
+        v.show();
+
+        // Attach tracker right after show() with motion ON, touch nothing:
+        // panel0 starts at opacity 0 (0 rects), then openAnim brings it to 1 rect at full width.
+        QVector<GlassRect> latest;
+        GlassPanels::Tracker tracker(v.rootObject(), [&](const QVector<GlassRect> &r) { latest = r; },
+                                     QStringLiteral("glassPanel"), &v);
+        QCOMPARE(latest.size(), 0);
+
+        QVERIFY(QTest::qWaitForWindowExposed(&v));
+        QTRY_VERIFY_WITH_TIMEOUT(latest.size() == 1 && latest.first().w == 290, 1500);
+        QCOMPARE(latest.first().rTL, 12);
+
+        // Open submenu -> tracker delivers 2 blur rects, both radius 12, at distinct scene positions.
         const int spaces = rowOf(QStringLiteral("window-spaces:5"));
-        QMetaObject::invokeMethod(view->rootObject(), "hover", Q_ARG(QVariant, 0), Q_ARG(QVariant, spaces), Q_ARG(QVariant, true));
-        QTRY_COMPARE_WITH_TIMEOUT(GlassPanels::collect(view->rootObject()).size(), 2, 1000);
-        const QVector<GlassRect> both = GlassPanels::collect(view->rootObject());
-        QCOMPARE(both[0].rTL, 12);
-        QCOMPARE(both[1].rTL, 12);
-        QVERIFY(both[0].x != both[1].x);
+        QMetaObject::invokeMethod(v.rootObject(), "hover", Q_ARG(QVariant, 0), Q_ARG(QVariant, spaces), Q_ARG(QVariant, true));
+        QTRY_COMPARE_WITH_TIMEOUT(latest.size(), 2, 1500);
+        QCOMPARE(latest[0].rTL, 12);
+        QCOMPARE(latest[1].rTL, 12);
+        QVERIFY(latest[0].x != latest[1].x);
 
-        // Close submenu -> back to 1 blur rect.
-        QMetaObject::invokeMethod(view->rootObject(), "hover", Q_ARG(QVariant, 0), Q_ARG(QVariant, 0), Q_ARG(QVariant, false));
-        QTRY_COMPARE_WITH_TIMEOUT(GlassPanels::collect(view->rootObject()).size(), 1, 1000);
+        // Close submenu -> tracker drops back to 1 blur rect.
+        QMetaObject::invokeMethod(v.rootObject(), "hover", Q_ARG(QVariant, 0), Q_ARG(QVariant, 0), Q_ARG(QVariant, false));
+        QTRY_COMPARE_WITH_TIMEOUT(latest.size(), 1, 1500);
     }
 };
 

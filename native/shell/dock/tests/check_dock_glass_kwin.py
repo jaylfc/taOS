@@ -117,6 +117,47 @@ def save_shot(img, shots_dir, name, box=None):
     out.save(os.path.join(shots_dir, name))
 
 
+def line_spread(img, x0, x1, y):
+    """Luminance std dev along a horizontal scanline across the vertical stripes."""
+    px = img.load()
+    vals = []
+    for x in range(max(0, x0), min(img.width, x1)):
+        r, g, b = px[x, y]
+        vals.append(0.299 * r + 0.587 * g + 0.114 * b)
+    if len(vals) < 2:
+        return 0.0
+    mean = sum(vals) / len(vals)
+    return (sum((v - mean) ** 2 for v in vals) / len(vals)) ** 0.5
+
+
+def assert_blurred_band(img, label, x0, x1, y_min, y_max):
+    """Find a blurred horizontal band inside [y_min, y_max] and verify sharp stripes 2 px outside."""
+    spreads = [(y, line_spread(img, x0, x1, y)) for y in range(y_min, y_max)]
+    blurred = [y for y, s in spreads if s < 45.0]
+    if len(blurred) < 12:
+        min_y, min_s = min(spreads, key=lambda p: p[1])
+        raise AssertionError(f"{label}: expected blurred band (<45), min spread={min_s:.1f} at y={min_y}")
+    top_y = blurred[0]
+    mid_y = blurred[len(blurred) // 2]
+    inside_s = line_spread(img, x0, x1, mid_y)
+    out_y = top_y - 2 if top_y - 2 >= y_min else blurred[-1] + 2
+    outside_s = line_spread(img, x0, x1, out_y)
+    if outside_s < 75.0 or inside_s * 2.0 >= outside_s:
+        raise AssertionError(
+            f"{label}: blur edge failed (inside y={mid_y} spread={inside_s:.1f}, outside y={out_y} spread={outside_s:.1f})"
+        )
+    print(f"ok   {label}: inside={inside_s:.1f} (y={mid_y}) outside={outside_s:.1f} (y={out_y})", flush=True)
+    return mid_y
+
+
+def assert_sharp_band(img, label, x0, x1, y):
+    """Verify vertical stripes are sharp again (no lingering blur)."""
+    s = line_spread(img, x0, x1, y)
+    if s < 75.0:
+        raise AssertionError(f"{label}: expected sharp stripes (>=75) at y={y}, got spread={s:.1f}")
+    print(f"ok   {label}: sharp={s:.1f} (y={y})", flush=True)
+
+
 def start_session(root):
     with open(os.path.join(KWIN_DIR, "profiles/desktop/kwinrc"), encoding="utf-8") as f:
         kwinrc = f.read()
@@ -164,6 +205,8 @@ def run_gallery(root, dock_bin, bar_bin, shots_dir):
             time.sleep(1.2)
             img = capture_workspace(s)
             save_shot(img, shots_dir, f"dock-floating-pills-{variant}.png", (1200, 1040, 2640, 1200))
+            if variant == "dark":
+                assert_blurred_band(img, "dock-floating-pill-dark", 1860, 1980, 1080, 1196)
 
             if variant == "dark":
                 # Attached dock
@@ -185,7 +228,9 @@ def run_gallery(root, dock_bin, bar_bin, shots_dir):
                 time.sleep(0.2)
                 ptr.key(106, True); ptr.key(106, False)  # Right (open submenu)
                 time.sleep(0.4)
-                save_shot(capture_workspace(s), shots_dir, "dock-menu-submenu-dark.png", (1200, 500, 2640, 1200))
+                menu_img = capture_workspace(s)
+                save_shot(menu_img, shots_dir, "dock-menu-submenu-dark.png", (1200, 500, 2640, 1200))
+                assert_blurred_band(menu_img, "dock-menu-dark", 1820, 2020, 520, 1140)
                 ptr.key(1, True); ptr.key(1, False)      # Escape
                 ptr.key(1, True); ptr.key(1, False)
                 time.sleep(0.3)
@@ -200,16 +245,22 @@ def run_gallery(root, dock_bin, bar_bin, shots_dir):
         # Click network icon near right side of 3840-wide bar to open NetMenu, wait for 190 ms animation
         ptr.click(3640, 20)
         time.sleep(0.6)
-        save_shot(capture_workspace(s), shots_dir, "bar-menu-after-anim-dark.png", (3300, 0, 3840, 620))
+        bmenu_img = capture_workspace(s)
+        save_shot(bmenu_img, shots_dir, "bar-menu-after-anim-dark.png", (3300, 0, 3840, 620))
+        assert_blurred_band(bmenu_img, "bar-menu-dark", 3440, 3720, 42, 420)
         ptr.key(1, True); ptr.key(1, False)  # Escape
         time.sleep(0.4)
 
         # Trigger volume OSD via bar IPC, capture while shown, then capture 3 s later
         s.spawn(["env", *extra_shell_env, bar_bin, "volume", "up"], "bar-osd.log")
         time.sleep(0.35)
-        save_shot(capture_workspace(s), shots_dir, "bar-osd-shown-dark.png", (1700, 980, 2140, 1140))
+        osd_img = capture_workspace(s)
+        save_shot(osd_img, shots_dir, "bar-osd-shown-dark.png", (1700, 980, 2140, 1140))
+        osd_mid_y = assert_blurred_band(osd_img, "bar-osd-shown-dark", 1840, 2000, 1000, 1120)
         time.sleep(3.0)
-        save_shot(capture_workspace(s), shots_dir, "bar-osd-after-3s-dark.png", (1700, 980, 2140, 1140))
+        osd_after = capture_workspace(s)
+        save_shot(osd_after, shots_dir, "bar-osd-after-3s-dark.png", (1700, 980, 2140, 1140))
+        assert_sharp_band(osd_after, "bar-osd-after-3s-dark", 1840, 2000, osd_mid_y)
         bar_proc.terminate()
     finally:
         s.close()

@@ -130,31 +130,11 @@ void BarManager::openMenu(const QString &kind, const QString &output, qreal anch
     m_menuBlur->setDark(!m_o.theme || m_o.theme->dark());
     m_menuBlur->setEnabled(allow);
     if (allow && v->rootObject()) {
-        QQuickItem *rootItem = v->rootObject();
-        const auto panels = GlassPanels::find(rootItem);
-        if (!panels.isEmpty()) {
-            QQuickItem *panel = panels.first();
-            QQuickItem *host = panel->parentItem();
-            auto syncPanel = [this, rootItem]() {
-                if (!m_menuBlur || !rootItem) return;
-                const QVector<GlassRect> rects = GlassPanels::collect(rootItem);
-                m_menuBlur->setEnabled(!rects.isEmpty());
-                m_menuBlur->setRects(rects);
-            };
-            connect(panel, &QQuickItem::xChanged, v, syncPanel);
-            connect(panel, &QQuickItem::yChanged, v, syncPanel);
-            connect(panel, &QQuickItem::widthChanged, v, syncPanel);
-            connect(panel, &QQuickItem::heightChanged, v, syncPanel);
-            if (host) {
-                connect(host, &QQuickItem::xChanged, v, syncPanel);
-                connect(host, &QQuickItem::yChanged, v, syncPanel);
-                connect(host, &QQuickItem::widthChanged, v, syncPanel);
-                connect(host, &QQuickItem::heightChanged, v, syncPanel);
-                connect(host, &QQuickItem::scaleChanged, v, syncPanel);
-                connect(host, &QQuickItem::opacityChanged, v, syncPanel);
-            }
-            syncPanel();
-        }
+        new GlassPanels::Tracker(v->rootObject(), [this](const QVector<GlassRect> &rects) {
+            if (!m_menuBlur) return;
+            m_menuBlur->setEnabled(!rects.isEmpty());
+            m_menuBlur->setRects(rects);
+        }, QStringLiteral("glassPanel"), v);
     }
     if (m_o.host) m_o.host->setOpen(true, kind);
 }
@@ -196,24 +176,15 @@ void BarManager::showOsd(const QString &kind, int percent, bool muted) {
         m_osd = v;
         m_osdBlur = new GlassRegion(v, this);
         if (v->rootObject()) {
-            QQuickItem *rootItem = v->rootObject();
-            const auto cards = GlassPanels::find(rootItem, QStringLiteral("osdCard"));
-            QQuickItem *card = cards.isEmpty() ? rootItem->findChild<QQuickItem *>(QStringLiteral("osdCard")) : cards.first();
-            if (card) {
-                auto syncOsd = [this, rootItem]() {
-                    if (!m_osdBlur || !rootItem) return;
-                    const QString surfKind = m_o.theme ? m_o.theme->barSurface() : QStringLiteral("translucent");
-                    const bool allow = GlassRegion::shouldBlur(surfKind, GlassRegion::reduceTransparency(), GlassRegion::isPhoneProfile());
-                    m_osdBlur->setDark(!m_o.theme || m_o.theme->dark());
-                    const QVector<GlassRect> rects = allow ? GlassPanels::collect(rootItem, QStringLiteral("osdCard")) : QVector<GlassRect>{};
-                    m_osdBlur->setEnabled(!rects.isEmpty());
-                    m_osdBlur->setRects(rects);
-                };
-                connect(card, &QQuickItem::opacityChanged, v, syncOsd);
-                connect(card, &QQuickItem::widthChanged, v, syncOsd);
-                connect(card, &QQuickItem::heightChanged, v, syncOsd);
-                syncOsd();
-            }
+            new GlassPanels::Tracker(v->rootObject(), [this](const QVector<GlassRect> &rects) {
+                if (!m_osdBlur) return;
+                const QString surfKind = m_o.theme ? m_o.theme->barSurface() : QStringLiteral("translucent");
+                const bool allow = GlassRegion::shouldBlur(surfKind, GlassRegion::reduceTransparency(), GlassRegion::isPhoneProfile());
+                m_osdBlur->setDark(!m_o.theme || m_o.theme->dark());
+                const QVector<GlassRect> out = allow ? rects : QVector<GlassRect>{};
+                m_osdBlur->setEnabled(!out.isEmpty());
+                m_osdBlur->setRects(out);
+            }, QStringLiteral("osdCard"), v);
         }
     }
     QMetaObject::invokeMethod(static_cast<QObject *>(m_osd->rootObject()), "flash", Q_ARG(QVariant, kind), Q_ARG(QVariant, percent), Q_ARG(QVariant, muted));

@@ -57,27 +57,31 @@ private slots:
         view.show();
         QVERIFY(QTest::qWaitForWindowExposed(&view));
 
-        // Before flash: card opacity is 0 -> 0 blur rects.
-        QCOMPARE(GlassPanels::collect(view.rootObject(), QStringLiteral("osdCard")).size(), 0);
+        QVector<GlassRect> latest;
+        GlassPanels::Tracker tracker(view.rootObject(), [&](const QVector<GlassRect> &r) { latest = r; },
+                                     QStringLiteral("osdCard"), &view);
 
-        // Flash volume -> 1 inset pill rect (12, 12, 236, 60, r=30).
+        // Before flash: card opacity is 0 -> 0 blur rects.
+        QCOMPARE(latest.size(), 0);
+
+        // Flash volume -> tracker automatically delivers 1 inset pill rect (12, 12, 236, 60, r=30).
         QMetaObject::invokeMethod(static_cast<QObject *>(view.rootObject()), "flash",
                                   Q_ARG(QVariant, QStringLiteral("volume")),
                                   Q_ARG(QVariant, 50),
                                   Q_ARG(QVariant, false));
-        QTRY_COMPARE_WITH_TIMEOUT(GlassPanels::collect(view.rootObject(), QStringLiteral("osdCard")).size(), 1, 1000);
-        const GlassRect r = GlassPanels::collect(view.rootObject(), QStringLiteral("osdCard")).first();
+        QTRY_COMPARE_WITH_TIMEOUT(latest.size(), 1, 1000);
+        const GlassRect r = latest.first();
         QCOMPARE(r.x, 12);
         QCOMPARE(r.y, 12);
         QCOMPARE(r.w, 236);
         QCOMPARE(r.h, 60);
         QCOMPARE(r.rTL, 30);
 
-        // Wait for hideTimer (1400 ms) + fade (260 ms) -> 0 blur rects.
-        QTRY_COMPARE_WITH_TIMEOUT(GlassPanels::collect(view.rootObject(), QStringLiteral("osdCard")).size(), 0, 3000);
+        // Wait for hideTimer (1400 ms) + fade (260 ms) -> tracker delivers 0 blur rects.
+        QTRY_COMPARE_WITH_TIMEOUT(latest.size(), 0, 3000);
     }
 
-    void barMenuBlurReachesFinalRestingRectAfterAnimation() {
+    void barMenuTrackerReachesFinalRestingRectWithMotionOn() {
         QQuickView view(engine, nullptr);
         view.setResizeMode(QQuickView::SizeRootObjectToView);
         view.resize(1280, 720);
@@ -90,15 +94,17 @@ private slots:
         view.setSource(QUrl::fromLocalFile(QStringLiteral(TAOS_BAR_QML_DIR "/MenuFrame.qml")));
         QVERIFY2(view.status() == QQuickView::Ready, qPrintable(view.errors().isEmpty() ? QString() : view.errors().first().toString()));
         view.show();
-        QVERIFY(QTest::qWaitForWindowExposed(&view));
 
-        // Wait for openAnim (190 ms) to finish so panel is at scale=1 and y=restY (46).
-        QTest::qWait(350);
-        const QVector<GlassRect> rects = GlassPanels::collect(view.rootObject());
-        QCOMPARE(rects.size(), 1);
-        const GlassRect r = rects.first();
-        QCOMPARE(r.w, 348);
-        QCOMPARE(r.y, 46);  // barHeight (40) + 6, NOT the initial 38 (-8 px) or scaled width (334)
+        // Attach tracker right after show() with motion ON, touch nothing:
+        // panel starts at opacity 0 (0 rects), then openAnim brings it to full scale at y == restY (46).
+        QVector<GlassRect> latest;
+        GlassPanels::Tracker tracker(view.rootObject(), [&](const QVector<GlassRect> &r) { latest = r; },
+                                     QStringLiteral("glassPanel"), &view);
+        QCOMPARE(latest.size(), 0);
+
+        QVERIFY(QTest::qWaitForWindowExposed(&view));
+        QTRY_VERIFY_WITH_TIMEOUT(latest.size() == 1 && latest.first().w == 348 && latest.first().y == 46, 1500);
+        const GlassRect r = latest.first();
         QCOMPARE(r.x, 1240 - 348);
         QVERIFY(r.rTL >= 12);
     }
