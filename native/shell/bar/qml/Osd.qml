@@ -30,6 +30,8 @@ Item {
 
     Item {
         id: card
+        objectName: "osdCard"
+        readonly property real radius: height / 2
         anchors.fill: parent
         anchors.margins: 12
         opacity: 0

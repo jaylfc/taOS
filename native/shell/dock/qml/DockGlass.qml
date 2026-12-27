@@ -37,25 +37,38 @@ Item {
         antialiasing: true
         readonly property color topC: Theme.glassRimTop
         readonly property color botC: Theme.glassRimBottom
+        readonly property real rTL: glass.flatLeft ? 0 : glass.r
+        readonly property real rTR: glass.flatRight ? 0 : glass.r
+        readonly property real rBL: (glass.flatLeft || glass.flatBottom) ? 0 : glass.r
+        readonly property real rBR: (glass.flatRight || glass.flatBottom) ? 0 : glass.r
         onWidthChanged: requestPaint()
         onHeightChanged: requestPaint()
         onTopCChanged: requestPaint()
         onBotCChanged: requestPaint()
+        onRTLChanged: requestPaint()
+        onRTRChanged: requestPaint()
+        onRBLChanged: requestPaint()
+        onRBRChanged: requestPaint()
         onPaint: {
             var ctx = getContext("2d");
             ctx.clearRect(0, 0, width, height);
             if (width <= 1 || height <= 1) return;
             var x = 0.5, y = 0.5, w = width - 1, h = height - 1;
-            var r = Math.max(0, Math.min(glass.r, Math.min(w, h) / 2));
+            var lim = Math.min(w, h) / 2;
+            var tl = Math.max(0, Math.min(rTL, lim));
+            var tr = Math.max(0, Math.min(rTR, lim));
+            var br = Math.max(0, Math.min(rBR, lim));
+            var bl = Math.max(0, Math.min(rBL, lim));
             ctx.beginPath();
-            if (r > 0) {
-                ctx.moveTo(x + r, y); ctx.lineTo(x + w - r, y); ctx.arcTo(x + w, y, x + w, y + r, r);
-                ctx.lineTo(x + w, y + h - r); ctx.arcTo(x + w, y + h, x + w - r, y + h, r);
-                ctx.lineTo(x + r, y + h); ctx.arcTo(x, y + h, x, y + h - r, r);
-                ctx.lineTo(x, y + r); ctx.arcTo(x, y, x + r, y, r);
-            } else {
-                ctx.rect(x, y, w, h);
-            }
+            ctx.moveTo(x + tl, y);
+            ctx.lineTo(x + w - tr, y);
+            if (tr > 0) ctx.arcTo(x + w, y, x + w, y + tr, tr); else ctx.lineTo(x + w, y);
+            ctx.lineTo(x + w, y + h - br);
+            if (br > 0) ctx.arcTo(x + w, y + h, x + w - br, y + h, br); else ctx.lineTo(x + w, y + h);
+            ctx.lineTo(x + bl, y + h);
+            if (bl > 0) ctx.arcTo(x, y + h, x, y + h - bl, bl); else ctx.lineTo(x, y + h);
+            ctx.lineTo(x, y + tl);
+            if (tl > 0) ctx.arcTo(x, y, x + tl, y, tl); else ctx.lineTo(x, y);
             ctx.closePath();
             var grad = ctx.createLinearGradient(0, 0, 0, height);
             grad.addColorStop(0.0, topC);

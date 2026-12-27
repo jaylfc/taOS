@@ -13,9 +13,20 @@ struct GlassRect {
     int y = 0;
     int w = 0;
     int h = 0;
-    int radius = 0;
+    int rTL = 0;
+    int rTR = 0;
+    int rBL = 0;
+    int rBR = 0;
+
+    GlassRect() = default;
+    GlassRect(int x_, int y_, int w_, int h_, int radius_)
+        : x(x_), y(y_), w(w_), h(h_), rTL(radius_), rTR(radius_), rBL(radius_), rBR(radius_) {}
+    GlassRect(int x_, int y_, int w_, int h_, int tl, int tr, int bl, int br)
+        : x(x_), y(y_), w(w_), h(h_), rTL(tl), rTR(tr), rBL(bl), rBR(br) {}
+
     bool operator==(const GlassRect &o) const {
-        return x == o.x && y == o.y && w == o.w && h == o.h && radius == o.radius;
+        return x == o.x && y == o.y && w == o.w && h == o.h
+            && rTL == o.rTL && rTR == o.rTR && rBL == o.rBL && rBR == o.rBR;
     }
     bool operator!=(const GlassRect &o) const { return !(*this == o); }
 };
@@ -54,6 +65,8 @@ public:
     void setRects(const QVector<GlassRect> &rects);
     void clear();
 
+    bool enabled() const { return m_enabled; }
+    const QVector<GlassRect> &rects() const { return m_rects; }
     bool active() const;
 
 protected:
@@ -62,6 +75,7 @@ protected:
 private:
     void apply();
     void releaseSurfaceObjects();
+    void scheduleWindowCommit();
 
     QPointer<QWindow> m_window;
     bool m_enabled = false;

@@ -202,8 +202,21 @@ void DockManager::updateBlur(QQuickView *v) {
     }
     const Layout &l = m_c->layout();
     const bool cells = m_theme && m_theme->dockMode() == QLatin1String("cells");
-    const bool pills = m_c->zoneStyle() == QLatin1String("pills") && !cells;
+    if (cells) {
+        // DockGlass is hidden in cells mode (cells draw their own shapes).
+        blur->setEnabled(false);
+        blur->clear();
+        return;
+    }
+    const bool pills = m_c->zoneStyle() == QLatin1String("pills");
     const int rad = qRound(m_c->radius() * (m_theme ? m_theme->radiusScale() : 1.0));
+    const bool flatBottom = m_c->attached() && m_c->position() == QLatin1String("bottom");
+    const bool flatLeft = m_c->attached() && m_c->position() == QLatin1String("left");
+    const bool flatRight = m_c->attached() && m_c->position() == QLatin1String("right");
+    const int rTL = flatLeft ? 0 : rad;
+    const int rTR = flatRight ? 0 : rad;
+    const int rBL = (flatLeft || flatBottom) ? 0 : rad;
+    const int rBR = (flatRight || flatBottom) ? 0 : rad;
     QVector<GlassRect> rects;
     if (pills) {
         const QVariantList zones = m_c->zoneRects();
@@ -213,11 +226,11 @@ void DockManager::updateBlur(QQuickView *v) {
             const int zy = l.strip.y() + zm.value(QStringLiteral("y")).toInt();
             const int zw = zm.value(QStringLiteral("width")).toInt();
             const int zh = zm.value(QStringLiteral("height")).toInt();
-            if (zw > 0 && zh > 0) rects.append(GlassRect{zx, zy, zw, zh, rad});
+            if (zw > 0 && zh > 0) rects.append(GlassRect{zx, zy, zw, zh, rTL, rTR, rBL, rBR});
         }
     }
     if (rects.isEmpty() && l.strip.width() > 0 && l.strip.height() > 0) {
-        rects.append(GlassRect{l.strip.x(), l.strip.y(), l.strip.width(), l.strip.height(), rad});
+        rects.append(GlassRect{l.strip.x(), l.strip.y(), l.strip.width(), l.strip.height(), rTL, rTR, rBL, rBR});
     }
     blur->setEnabled(!rects.isEmpty());
     blur->setRects(rects);
@@ -282,19 +295,42 @@ void DockManager::openOverlay(const QString &qml, const QPointF &p) {
     m_menuBlur->setDark(!m_theme || m_theme->dark());
     m_menuBlur->setEnabled(allow);
     if (allow && v->rootObject()) {
-        if (QQuickItem *panel = v->rootObject()->findChild<QQuickItem *>(QStringLiteral("glassPanel"))) {
-            auto syncPanel = [this, panel]() {
-                if (!m_menuBlur || !panel) return;
-                const QPointF p = panel->mapToScene(QPointF(0, 0));
+        QQuickItem *rootItem = v->rootObject();
+        auto syncPanels = [this, rootItem]() {
+            if (!m_menuBlur || !rootItem) return;
+            QVector<GlassRect> rects;
+            const auto panels = rootItem->findChildren<QQuickItem *>(QStringLiteral("glassPanel"));
+            for (QQuickItem *panel : panels) {
+                if (!panel || !panel->isVisible() || panel->opacity() <= 0.01) continue;
+                const QRectF r = panel->mapRectToScene(QRectF(0, 0, panel->width(), panel->height()));
+                if (r.width() <= 0 || r.height() <= 0) continue;
                 const int rad = qRound(panel->property("radius").toReal());
-                m_menuBlur->setRects({GlassRect{qRound(p.x()), qRound(p.y()), qRound(panel->width()), qRound(panel->height()), rad}});
-            };
-            connect(panel, &QQuickItem::xChanged, v, syncPanel);
-            connect(panel, &QQuickItem::yChanged, v, syncPanel);
-            connect(panel, &QQuickItem::widthChanged, v, syncPanel);
-            connect(panel, &QQuickItem::heightChanged, v, syncPanel);
-            syncPanel();
+                rects.append(GlassRect{qRound(r.x()), qRound(r.y()), qRound(r.width()), qRound(r.height()), rad});
+            }
+            m_menuBlur->setEnabled(!rects.isEmpty());
+            m_menuBlur->setRects(rects);
+        };
+        // Re-sync on menu cursor changes (submenu open/close) and on root panel geometry changes.
+        if (rootItem->metaObject()->indexOfSignal("curChanged()") >= 0) {
+            connect(rootItem, SIGNAL(curChanged()), v, SLOT(requestUpdate()));
+            connect(rootItem, SIGNAL(curChanged()), this, SLOT(apply()));
         }
+        auto *syncTimer = new QTimer(v);
+        syncTimer->setSingleShot(true);
+        syncTimer->setInterval(16);
+        connect(syncTimer, &QTimer::timeout, v, syncPanels);
+        const auto panels = rootItem->findChildren<QQuickItem *>(QStringLiteral("glassPanel"));
+        for (QQuickItem *panel : panels) {
+            connect(panel, &QQuickItem::xChanged, syncTimer, qOverload<>(&QTimer::start));
+            connect(panel, &QQuickItem::yChanged, syncTimer, qOverload<>(&QTimer::start));
+            connect(panel, &QQuickItem::widthChanged, syncTimer, qOverload<>(&QTimer::start));
+            connect(panel, &QQuickItem::heightChanged, syncTimer, qOverload<>(&QTimer::start));
+            connect(panel, &QQuickItem::opacityChanged, syncTimer, qOverload<>(&QTimer::start));
+        }
+        if (rootItem->metaObject()->indexOfSignal("curChanged()") >= 0) {
+            connect(rootItem, SIGNAL(curChanged()), syncTimer, SLOT(start()));
+        }
+        syncPanels();
     }
 }
 
@@ -363,7 +399,7 @@ void DockManager::showTip(const QString &text, qreal x, qreal y, const QString &
     const bool allow = GlassRegion::shouldBlur(surfKind, GlassRegion::reduceTransparency(), GlassRegion::isPhoneProfile());
     m_tipBlur->setDark(!m_theme || m_theme->dark());
     m_tipBlur->setEnabled(allow);
-    if (allow) m_tipBlur->setRects({GlassRect{0, 0, ts.width(), ts.height(), 8}});
+    if (allow) m_tipBlur->setRects({GlassRect{0, 0, ts.width(), ts.height(), 7}});
 }
 
 void DockManager::hideTip() {

@@ -74,6 +74,14 @@ wl_surface *surfaceForWindow(QWindow *window) {
 }
 #endif
 
+int cornerInset(int radius, int rowFromEdge) {
+    if (radius <= 0 || rowFromEdge >= radius) return 0;
+    const double r = double(radius);
+    const double dy = r - (double(rowFromEdge) + 0.5);
+    const double dx = std::sqrt(std::max(0.0, r * r - dy * dy));
+    return std::clamp(int(std::lround(r - dx)), 0, radius);
+}
+
 }  // namespace
 
 GlassRegion::GlassRegion(QWindow *window, QObject *parent) : QObject(parent), m_window(window) {
@@ -126,24 +134,35 @@ QVector<QRect> GlassRegion::roundedRectStrips(const GlassRect &rect) {
     QVector<QRect> out;
     if (rect.w <= 0 || rect.h <= 0) return out;
     const int maxR = std::min(rect.w, rect.h) / 2;
-    const int rr = std::clamp(rect.radius, 0, maxR);
-    if (rr <= 0) {
+    const int tl = std::clamp(rect.rTL, 0, maxR);
+    const int tr = std::clamp(rect.rTR, 0, maxR);
+    const int bl = std::clamp(rect.rBL, 0, maxR);
+    const int br = std::clamp(rect.rBR, 0, maxR);
+    const int topBand = std::max(tl, tr);
+    const int botBand = std::max(bl, br);
+    if (topBand <= 0 && botBand <= 0) {
         out.append(QRect(rect.x, rect.y, rect.w, rect.h));
         return out;
     }
-    if (rect.h > 2 * rr) {
-        out.append(QRect(rect.x, rect.y + rr, rect.w, rect.h - 2 * rr));
+
+    for (int row = 0; row < topBand; ++row) {
+        const int left = cornerInset(tl, row);
+        const int right = cornerInset(tr, row);
+        const int spanW = rect.w - left - right;
+        if (spanW > 0) out.append(QRect(rect.x + left, rect.y + row, spanW, 1));
     }
-    const double r2 = double(rr) * double(rr);
-    for (int row = 0; row < rr; ++row) {
-        const double dy = double(rr) - (double(row) + 0.5);
-        const double dx = std::sqrt(std::max(0.0, r2 - dy * dy));
-        const int inset = std::clamp(int(std::lround(double(rr) - dx)), 0, rr);
-        const int spanW = rect.w - 2 * inset;
-        if (spanW > 0) {
-            out.append(QRect(rect.x + inset, rect.y + row, spanW, 1));
-            out.append(QRect(rect.x + inset, rect.y + rect.h - 1 - row, spanW, 1));
-        }
+
+    const int midY = rect.y + topBand;
+    const int midH = rect.h - topBand - botBand;
+    if (midH > 0) {
+        out.append(QRect(rect.x, midY, rect.w, midH));
+    }
+
+    for (int row = 0; row < botBand; ++row) {
+        const int left = cornerInset(bl, row);
+        const int right = cornerInset(br, row);
+        const int spanW = rect.w - left - right;
+        if (spanW > 0) out.append(QRect(rect.x + left, rect.y + rect.h - 1 - row, spanW, 1));
     }
     return out;
 }
@@ -220,6 +239,15 @@ bool GlassRegion::eventFilter(QObject *watched, QEvent *event) {
     return QObject::eventFilter(watched, event);
 }
 
+void GlassRegion::scheduleWindowCommit() {
+    if (!m_window) return;
+    // Let Qt's render thread commit the wl_surface cleanly (never call wl_surface_commit
+    // directly from the GUI thread, which can race between Qt's attach and damage).
+    m_window->requestUpdate();
+    // QQuickWindow::update() ensures a frame is scheduled even when nothing new needs painting (e.g. clearing blur).
+    QMetaObject::invokeMethod(m_window.data(), "update", Qt::DirectConnection);
+}
+
 void GlassRegion::releaseSurfaceObjects() {
 #ifdef TAOS_HAS_WAYLAND_GLASS
     auto &g = globals();
@@ -235,7 +263,7 @@ void GlassRegion::releaseSurfaceObjects() {
     if (surf && m_window && surfaceForWindow(m_window) == surf) {
         if (g.blurManager) org_kde_kwin_blur_manager_unset(g.blurManager, surf);
         if (g.contrastManager) org_kde_kwin_contrast_manager_unset(g.contrastManager, surf);
-        wl_surface_commit(surf);
+        scheduleWindowCommit();
     }
     m_boundSurface = nullptr;
 #endif
@@ -300,6 +328,6 @@ void GlassRegion::apply() {
 
     wl_region_destroy(region);
     m_boundSurface = surf;
-    wl_surface_commit(surf);
+    scheduleWindowCommit();
 #endif
 }

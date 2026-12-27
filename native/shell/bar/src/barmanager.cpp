@@ -130,16 +130,32 @@ void BarManager::openMenu(const QString &kind, const QString &output, qreal anch
     m_menuBlur->setEnabled(allow);
     if (allow && v->rootObject()) {
         if (QQuickItem *panel = v->rootObject()->findChild<QQuickItem *>(QStringLiteral("glassPanel"))) {
-            auto syncPanel = [this, panel]() {
+            QQuickItem *host = panel->parentItem();
+            auto syncPanel = [this, panel, host]() {
                 if (!m_menuBlur || !panel) return;
-                const QPointF p = panel->mapToScene(QPointF(0, 0));
-                const int rad = qRound(panel->property("radius").toReal());
-                m_menuBlur->setRects({GlassRect{qRound(p.x()), qRound(p.y()), qRound(panel->width()), qRound(panel->height()), rad}});
+                if (host && host->opacity() <= 0.01) {
+                    m_menuBlur->setEnabled(false);
+                    m_menuBlur->clear();
+                    return;
+                }
+                const QRectF r = panel->mapRectToScene(QRectF(0, 0, panel->width(), panel->height()));
+                const qreal scale = host ? host->scale() : 1.0;
+                const int rad = qRound(panel->property("radius").toReal() * scale);
+                m_menuBlur->setEnabled(true);
+                m_menuBlur->setRects({GlassRect{qRound(r.x()), qRound(r.y()), qRound(r.width()), qRound(r.height()), rad}});
             };
             connect(panel, &QQuickItem::xChanged, v, syncPanel);
             connect(panel, &QQuickItem::yChanged, v, syncPanel);
             connect(panel, &QQuickItem::widthChanged, v, syncPanel);
             connect(panel, &QQuickItem::heightChanged, v, syncPanel);
+            if (host) {
+                connect(host, &QQuickItem::xChanged, v, syncPanel);
+                connect(host, &QQuickItem::yChanged, v, syncPanel);
+                connect(host, &QQuickItem::widthChanged, v, syncPanel);
+                connect(host, &QQuickItem::heightChanged, v, syncPanel);
+                connect(host, &QQuickItem::scaleChanged, v, syncPanel);
+                connect(host, &QQuickItem::opacityChanged, v, syncPanel);
+            }
             syncPanel();
         }
     }
@@ -182,11 +198,29 @@ void BarManager::showOsd(const QString &kind, int percent, bool muted) {
         v->show();  // stays mapped and clear between flashes: no map/unmap churn
         m_osd = v;
         m_osdBlur = new GlassRegion(v, this);
-        const QString surfKind = m_o.theme ? m_o.theme->barSurface() : QStringLiteral("translucent");
-        const bool allow = GlassRegion::shouldBlur(surfKind, GlassRegion::reduceTransparency(), GlassRegion::isPhoneProfile());
-        m_osdBlur->setDark(!m_o.theme || m_o.theme->dark());
-        m_osdBlur->setEnabled(allow);
-        if (allow) m_osdBlur->setRects({GlassRect{0, 0, 260, 84, 18}});
+        if (v->rootObject()) {
+            if (QQuickItem *card = v->rootObject()->findChild<QQuickItem *>(QStringLiteral("osdCard"))) {
+                auto syncOsd = [this, card]() {
+                    if (!m_osdBlur || !card) return;
+                    const QString surfKind = m_o.theme ? m_o.theme->barSurface() : QStringLiteral("translucent");
+                    const bool allow = GlassRegion::shouldBlur(surfKind, GlassRegion::reduceTransparency(), GlassRegion::isPhoneProfile());
+                    m_osdBlur->setDark(!m_o.theme || m_o.theme->dark());
+                    if (!allow || card->opacity() <= 0.01) {
+                        m_osdBlur->setEnabled(false);
+                        m_osdBlur->clear();
+                        return;
+                    }
+                    const QRectF r = card->mapRectToScene(QRectF(0, 0, card->width(), card->height()));
+                    const int rad = qRound(card->height() / 2.0);
+                    m_osdBlur->setEnabled(true);
+                    m_osdBlur->setRects({GlassRect{qRound(r.x()), qRound(r.y()), qRound(r.width()), qRound(r.height()), rad}});
+                };
+                connect(card, &QQuickItem::opacityChanged, v, syncOsd);
+                connect(card, &QQuickItem::widthChanged, v, syncOsd);
+                connect(card, &QQuickItem::heightChanged, v, syncOsd);
+                syncOsd();
+            }
+        }
     }
     QMetaObject::invokeMethod(static_cast<QObject *>(m_osd->rootObject()), "flash", Q_ARG(QVariant, kind), Q_ARG(QVariant, percent), Q_ARG(QVariant, muted));
 }

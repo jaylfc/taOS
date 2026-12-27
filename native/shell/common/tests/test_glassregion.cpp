@@ -77,6 +77,56 @@ private slots:
         QVERIFY(!gr.active());
         gr.clear();
     }
+
+    void perCornerRadiiKeepAttachedEdgeSquare() {
+        // Attached bottom dock: top corners rounded (r=16), bottom corners flat (0).
+        const QVector<QRect> strips = GlassRegion::roundedRectStrips(GlassRect(0, 0, 100, 40, 16, 16, 0, 0));
+        QRegion r;
+        for (const QRect &s : strips) r += s;
+        QCOMPARE(r.boundingRect(), QRect(0, 0, 100, 40));
+        // Top corners must be cut out.
+        QVERIFY(!r.contains(QPoint(0, 0)));
+        QVERIFY(!r.contains(QPoint(99, 0)));
+        // Bottom corners must stay square (attached to screen edge).
+        QVERIFY(r.contains(QPoint(0, 39)));
+        QVERIFY(r.contains(QPoint(99, 39)));
+        // Attached left dock: left corners flat, right corners rounded.
+        const QVector<QRect> leftStrips = GlassRegion::roundedRectStrips(GlassRect(0, 0, 40, 100, 0, 14, 0, 14));
+        QRegion rl;
+        for (const QRect &s : leftStrips) rl += s;
+        QVERIFY(rl.contains(QPoint(0, 0)));
+        QVERIFY(rl.contains(QPoint(0, 99)));
+        QVERIFY(!rl.contains(QPoint(39, 0)));
+        QVERIFY(!rl.contains(QPoint(39, 99)));
+    }
+
+    void qmlPanelContractsForOsdDockMenuAndTip() {
+        const QString shellDir = QStringLiteral(TAOS_COMMON_DIR) + QStringLiteral("/..");
+        auto readText = [&](const QString &rel) {
+            QFile f(shellDir + QLatin1Char('/') + rel);
+            if (!f.open(QIODevice::ReadOnly)) return QString();
+            return QString::fromUtf8(f.readAll());
+        };
+        // Finding 1: Osd.qml exposes inset osdCard (margins 12, radius height/2).
+        const QString osd = readText(QStringLiteral("bar/qml/Osd.qml"));
+        QVERIFY(osd.contains(QStringLiteral("objectName: \"osdCard\"")));
+        // Finding 2: barmanager tracks parent scale/y/opacity and uses mapRectToScene.
+        const QString barMgr = readText(QStringLiteral("bar/src/barmanager.cpp"));
+        QVERIFY(barMgr.contains(QStringLiteral("mapRectToScene")));
+        QVERIFY(barMgr.contains(QStringLiteral("scaleChanged")));
+        // Finding 3: dock/qml/MenuPanel.qml declares objectName "glassPanel" and radius 12 + blur gradient.
+        const QString dockMenu = readText(QStringLiteral("dock/qml/MenuPanel.qml"));
+        QVERIFY(dockMenu.contains(QStringLiteral("objectName: \"glassPanel\"")));
+        QVERIFY(dockMenu.contains(QStringLiteral("property real radius: 12")));
+        QVERIFY(dockMenu.contains(QStringLiteral("Theme.glassBlurTop")));
+        // Finding 4: Tip.qml uses blur gradient and radius 7.
+        const QString tip = readText(QStringLiteral("dock/qml/Tip.qml"));
+        QVERIFY(tip.contains(QStringLiteral("radius: 7")));
+        QVERIFY(tip.contains(QStringLiteral("Theme.glassBlurTop")));
+        // Finding 6: glassregion.cpp lets Qt commit (no raw wl_surface_commit from GUI thread).
+        const QString gr = readText(QStringLiteral("common/glassregion.cpp"));
+        QVERIFY(!gr.contains(QStringLiteral("wl_surface_commit(")));
+    }
 };
 
 QTEST_MAIN(TestGlassRegionCommon)
