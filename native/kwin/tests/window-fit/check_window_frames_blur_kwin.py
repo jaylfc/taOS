@@ -30,17 +30,29 @@ from test_window_feel_kwin import Desk, tile
 from test_window_fit_kwin import CLIENT, KWIN_DIR
 
 
+class NoOpenGLScreenshot(RuntimeError):
+    pass
+
+
 def capture_workspace(session):
-    """Capture the virtual KWin workspace via org.kde.KWin.ScreenShot2 -> PIL Image."""
+    """Capture the virtual KWin workspace via org.kde.KWin /org/kde/KWin/ScreenShot2 -> PIL Image."""
     bus = dbus.bus.BusConnection(session.env["DBUS_SESSION_BUS_ADDRESS"])
-    obj = bus.get_object("org.kde.KWin.ScreenShot2", "/org/kde/KWin/ScreenShot2")
-    iface = dbus.Interface(obj, "org.kde.KWin.ScreenShot2")
-    r_fd, w_fd = os.pipe()
     try:
-        meta = iface.CaptureWorkspace(
-            dbus.Dictionary({"include-cursor": dbus.Boolean(False)}, signature="sv"),
-            dbus.types.UnixFd(w_fd),
-        )
+        obj = bus.get_object("org.kde.KWin", "/org/kde/KWin/ScreenShot2")
+        iface = dbus.Interface(obj, "org.kde.KWin.ScreenShot2")
+        r_fd, w_fd = os.pipe()
+    except dbus.exceptions.DBusException as exc:
+        raise NoOpenGLScreenshot(str(exc)) from exc
+    try:
+        try:
+            meta = iface.CaptureWorkspace(
+                dbus.Dictionary({"include-cursor": dbus.Boolean(False)}, signature="sv"),
+                dbus.types.UnixFd(w_fd),
+            )
+        except dbus.exceptions.DBusException as exc:
+            if "UnknownObject" in str(exc) or "No such object" in str(exc):
+                raise NoOpenGLScreenshot(str(exc)) from exc
+            raise
         os.close(w_fd)
         w_fd = -1
         chunks = []
@@ -88,6 +100,15 @@ def start_wallpaper(desk, pattern="stripes"):
 GL_ENV = {"LIBGL_ALWAYS_SOFTWARE": "1", "GALLIUM_DRIVER": "llvmpipe", "KWIN_COMPOSE": "O2ES"}
 
 
+def kwin_compositor_summary(session):
+    lines = [
+        ln.strip()
+        for ln in session.read("kwin.log").splitlines()
+        if any(k in ln.lower() for k in ("opengl", "qpainter", "egl", "gl", "scene", "screenshot", "blur", "compositing"))
+    ]
+    return " | ".join(lines[:6]) or "no compositor lines in kwin.log"
+
+
 def run_blur_test(root, shots_dir):
     desk = Desk(root, dock=False, style="islands", hide_inactive=False, scheme="dark", compose="", extra_env=GL_ENV)
     try:
@@ -95,7 +116,10 @@ def run_blur_test(root, shots_dir):
         desk.window("sample", "800x520")
         w = desk.place(400, 180, 800, 568, app="sample")
         time.sleep(0.5)
-        img = capture_workspace(desk.s)
+        try:
+            img = capture_workspace(desk.s)
+        except NoOpenGLScreenshot as exc:
+            raise NoOpenGLScreenshot(f"{exc} ({kwin_compositor_summary(desk.s)})") from exc
         save_crop(img, shots_dir, "islands-blur-stripes.png", (360, 140, 1240, 320))
 
         # Raw stripes above the window.
@@ -204,6 +228,10 @@ def main():
             try:
                 fn()
                 print("ok   " + label, flush=True)
+            except NoOpenGLScreenshot as e:
+                print(f"SKIP {label}: KWin has no OpenGL/ScreenShot2 on this host: {e}", flush=True)
+                if os.environ.get("TAOS_TEST_REQUIRE_GL") == "1":
+                    failed += 1
             except Exception as e:
                 failed += 1
                 print(f"FAIL {label}: {e}", flush=True)
