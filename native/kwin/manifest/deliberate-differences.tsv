@@ -48,4 +48,10 @@ share/kwin-scripts/window-edges.js	added	taOS edge rule: a resized edge stops at
 share/kwin-scripts/window-tiles.js	added	taOS tiling rule: top and bottom quick tiles get equal heights, loaded by the bridge in the desktop session only
 share/kwin-scripts/window-fit.js	added	taOS window rule: a new window fits the usable area (above the dock, below the bar), loaded by the bridge in the desktop session only
 share/kwin-scripts/bridge.js	changed	toasts: the shortcut list gains Meta+Shift+N, which moves the keyboard to the notifications
-share/kwin/decorations/taos/contents/ui/main.qml	changed	the title area is in window coordinates, so only the top 3 px of the bar resize and every row below moves
+share/kwin/decorations/taos/contents/ui/main.qml	changed	tsk-hppksc: Islands (default) and Glass frame styles with live auroraerc reload, hideInactive, and optional GlassRegion blur mask
+share/kwin/decorations/taos/contents/ui/IslandsFrame.qml	added	tsk-hppksc: Islands (style B, default) KWin decoration view
+share/kwin/decorations/taos/contents/ui/GlassFrame.qml	added	tsk-hppksc: Glass frame (style C) KWin decoration view
+share/kwin/decorations/taos/contents/ui/GlassRegionBridge.qml	added	tsk-hppksc: optional Loader bridge to org.taos.kwin.glassregion C++ QML plugin
+share/kwin/decorations/taos/contents/ui/RimBorder.qml	added	tsk-hppksc: 1 px top-to-bottom fading glass rim border without interior alpha bleed
+share/kwin/decorations/taos/contents/ui/AppIcon.qml	added	tsk-hppksc: optional Loader bridge to Kirigami.Icon for real app icons with monogram fallback
+share/kwin/decorations/taos/contents/ui/IconCheckBridge.qml	added	tsk-hppksc: optional Loader bridge to IconCheck of org.taos.kwin.glassregion: a letter for an app icon that draws nothing

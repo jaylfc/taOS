@@ -57,7 +57,7 @@ Item {
             Item {
                 width: 124; height: 6
                 anchors.verticalCenter: parent.verticalCenter
-                visible: root.kind === "volume"
+                visible: root.kind === "volume" && !root.noDevice  // no level to show, and the words need the room
                 Rectangle { anchors.fill: parent; radius: 3; color: Qt.rgba(Theme.text.r, Theme.text.g, Theme.text.b, 0.22) }
                 Rectangle {
                     height: parent.height; radius: 3

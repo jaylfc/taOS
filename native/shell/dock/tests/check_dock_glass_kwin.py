@@ -150,6 +150,17 @@ def assert_blurred_band(img, label, x0, x1, y_min, y_max):
     return mid_y
 
 
+def assert_even_line(img, label, x0, x1, y):
+    """No stripe shows through anywhere on this line of the glass, not even in a narrow gap."""
+    px = img.load()
+    vals = [0.299 * px[x, y][0] + 0.587 * px[x, y][1] + 0.114 * px[x, y][2] for x in range(x0, x1)]
+    mid = sorted(vals)[len(vals) // 2]
+    off = [(x0 + i, round(v)) for i, v in enumerate(vals) if abs(v - mid) > 25]
+    if off:
+        raise AssertionError(f"{label}: {len(off)} pixels on y={y} are not blurred (middle {mid:.0f}), first {off[:4]}")
+    print(f"ok   {label}: even on y={y}", flush=True)
+
+
 def assert_sharp_band(img, label, x0, x1, y):
     """Verify vertical stripes are sharp again (no lingering blur)."""
     s = line_spread(img, x0, x1, y)
@@ -211,8 +222,11 @@ def run_gallery(root, dock_bin, bar_bin, shots_dir):
             if variant == "dark":
                 # Attached dock
                 write_dock_cfg(s, attached=True, zoneStyle="dividers")
-                time.sleep(0.8)
-                save_shot(capture_workspace(s), shots_dir, "dock-attached-dark.png", (1200, 1040, 2640, 1200))
+                time.sleep(1.5)  # the zones melt into one panel; look once that has settled
+                att_img = capture_workspace(s)
+                save_shot(att_img, shots_dir, "dock-attached-dark.png", (1200, 1040, 2640, 1200))
+                # One strip now: the old pills' blur must not stay behind (sharp stripes between the zones).
+                assert_even_line(att_img, "dock-attached-one-strip-dark", 1610, 2230, 1194)
                 write_dock_cfg(s, attached=False, zoneStyle="pills")
                 time.sleep(0.6)
 
@@ -247,7 +261,7 @@ def run_gallery(root, dock_bin, bar_bin, shots_dir):
         time.sleep(0.6)
         bmenu_img = capture_workspace(s)
         save_shot(bmenu_img, shots_dir, "bar-menu-after-anim-dark.png", (3300, 0, 3840, 620))
-        assert_blurred_band(bmenu_img, "bar-menu-dark", 3440, 3720, 42, 420)
+        assert_blurred_band(bmenu_img, "bar-menu-dark", 3340, 3620, 42, 420)
         ptr.key(1, True); ptr.key(1, False)  # Escape
         time.sleep(0.4)
 

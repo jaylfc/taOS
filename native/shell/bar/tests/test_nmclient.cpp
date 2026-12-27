@@ -63,12 +63,20 @@ private slots:
 
     void missingBackendSaysSo() {
         nm->bus().unregisterService(NM);
-        startClient();
+        QTemporaryDir d;
+        client.reset(new NmClient(clientBus, d.path()));
+        client->start();
         QTRY_VERIFY(!client->wifiMessage().isEmpty());
         QVERIFY(!client->available());
-        QCOMPARE(client->wifiMessage(), QStringLiteral("Wi-Fi is not available on this computer"));
+        QCOMPARE(client->reason(), QStringLiteral("no_adapter"));
+        QCOMPARE(client->wifiMessage(), QStringLiteral("This computer has no Wi-Fi adapter"));
         QVERIFY(!client->switchVisible());
         QCOMPARE(client->kind(), QString());
+
+        QDir().mkpath(d.path() + "/sys/class/net/wlo1/wireless");
+        client->setSysRoot(d.path());
+        QCOMPARE(client->reason(), QStringLiteral("service_missing"));
+        QCOMPARE(client->wifiMessage(), QStringLiteral("Wi-Fi is not set up on this computer yet. Run the taOS update to finish it."));
     }
     void noWifiAdapter() {
         nm->addEthernet(20, false, 0);
@@ -249,6 +257,164 @@ private slots:
         nm->setProp(a, APIF, "Strength", QVariant::fromValue(uchar(58)));  // same ten point bucket: same order
         QTRY_VERIFY(data.count() >= 1);
         QCOMPARE(reset.count(), 0);
+    }
+    void unmanagedCableStillReadsWired() {
+        QTemporaryDir d;
+        const QString base = d.path() + "/sys/class/net/enp6s0";
+        QDir().mkpath(base + "/device");
+        QFile f(base + "/operstate"); f.open(QIODevice::WriteOnly); f.write("up\n"); f.close();
+        QFile sp(base + "/speed"); sp.open(QIODevice::WriteOnly); sp.write("1000\n"); sp.close();
+        nm->addEthernet(10, true, 1000, QStringLiteral("enp6s0"));
+        client.reset(new NmClient(clientBus, d.path()));
+        client->start();
+        QTRY_VERIFY(client->ethernetPresent());
+        QCOMPARE(client->kind(), QStringLiteral("wired"));
+        QCOMPARE(client->ethernetText(), QStringLiteral("Connected, 1 Gbit/s"));
+    }
+    void secondCablePortWins() {
+        nm->addEthernet(20, false, 0, QStringLiteral("eno2"));
+        const QString dev2 = nm->addEthernet(100, true, 2500, QStringLiteral("enp6s0"));
+        startClient();
+        QTRY_COMPARE(client->ethernetText(), QStringLiteral("Connected, 2.5 Gbit/s"));
+        QCOMPARE(client->kind(), QStringLiteral("wired"));
+        nm->removeDevice(dev2);
+        QTRY_COMPARE(client->ethernetText(), QStringLiteral("Cable unplugged"));
+        QCOMPARE(client->kind(), QStringLiteral("offline"));
+    }
+    void hardwareSwitchOffIsNotNoAdapter() {
+        nm->objs[ROOT][NM]["WirelessHardwareEnabled"] = false;
+        nm->objs[ROOT][NM]["WirelessEnabled"] = false;
+        nm->addWifi(20);
+        startClient();
+        QTRY_COMPARE(client->reason(), QStringLiteral("hardware_off"));
+        QVERIFY(client->switchVisible());
+        QVERIFY(!client->switchEnabled());
+        QCOMPARE(client->wifiMessage(), QStringLiteral("Wi-Fi is turned off by a switch on this computer"));
+    }
+    void unmanagedWifiSaysSo() {
+        nm->addWifi(10);
+        startClient();
+        QTRY_COMPARE(client->reason(), QStringLiteral("unmanaged"));
+        QVERIFY(client->switchVisible());
+        QVERIFY(!client->switchEnabled());
+        QCOMPARE(client->wifiMessage(), QStringLiteral("Wi-Fi is managed by another program on this computer"));
+    }
+    void ethernetOffStaysOff() {
+        nm->addWifi(100);
+        nm->addEthernet(100, true, 1000, QStringLiteral("enp6s0"));
+        const QString conn = nm->addSavedEthernet(QStringLiteral("Wired connection 1"), QStringLiteral("enp6s0"), true);
+        startClient();
+        QTRY_VERIFY(client->ethernetEnabled());
+        client->setEthernetEnabled(false);
+        QTRY_VERIFY(!client->ethernetEnabled());
+        QVERIFY(nm->called(DEV + ".Disconnect"));
+        QVERIFY(nm->called(NM + ".Settings.Connection.Update"));
+        QCOMPARE(nm->connSettings.value(conn).value("connection").value("autoconnect").toBool(), false);
+    }
+    void ethernetOnConnects() {
+        nm->addEthernet(30, true, 0, QStringLiteral("enp6s0"));
+        const QString conn = nm->addSavedEthernet(QStringLiteral("Wired connection 1"), QStringLiteral("enp6s0"), false);
+        startClient();
+        QTRY_VERIFY(client->ethernetSwitchVisible());
+        QVERIFY(!client->ethernetEnabled());
+        client->setEthernetEnabled(true);
+        QTRY_VERIFY(client->ethernetEnabled());
+        QVERIFY(nm->called(NM + ".Settings.Connection.Update"));
+        QVERIFY(nm->called(NM + ".ActivateConnection"));
+        QCOMPARE(nm->connSettings.value(conn).value("connection").value("autoconnect").toBool(), true);
+    }
+    void refusedSwitchGoesBack() {
+        nm->addWifi(100);
+        nm->addEthernet(100, true, 1000, QStringLiteral("enp6s0"));
+        nm->addSavedEthernet(QStringLiteral("Wired connection 1"), QStringLiteral("enp6s0"), true);
+        nm->denyEthernet = true;
+        startClient();
+        QTRY_VERIFY(client->ethernetEnabled());
+        client->setEthernetEnabled(false);
+        QTRY_VERIFY(!client->errorText().isEmpty());
+        QVERIFY(client->ethernetEnabled());
+    }
+    void unmanagedCableDisablesSwitch() {
+        nm->addEthernet(10, true, 1000, QStringLiteral("enp6s0"));
+        startClient();
+        QTRY_VERIFY(client->ethernetSwitchVisible());
+        QVERIFY(client->ethernetUnmanaged());
+        QVERIFY(!client->ethernetSwitchEnabled());
+        QCOMPARE(client->ethernetMessage(), QStringLiteral("The cable is managed by another program on this computer"));
+        QCOMPARE(client->ethernetUnmanagedInterface(), QStringLiteral("enp6s0"));
+    }
+    void lastConnectionAsksFirst() {
+        nm->addEthernet(100, true, 1000, QStringLiteral("enp6s0"));
+        nm->addSavedEthernet(QStringLiteral("Wired connection 1"), QStringLiteral("enp6s0"), true);
+        startClient();
+        QTRY_VERIFY(client->ethernetEnabled());
+        client->setEthernetEnabled(false);
+        QVERIFY(client->ethernetConfirmPending());
+        QCOMPARE(client->ethernetConfirmText(), QStringLiteral("This is your only connection. Turn it off?"));
+        QVERIFY(!nm->called(DEV + ".Disconnect"));
+        client->confirmEthernetOff();
+        QTRY_VERIFY(!client->ethernetEnabled());
+        QVERIFY(!client->ethernetConfirmPending());
+        QVERIFY(nm->called(DEV + ".Disconnect"));
+    }
+    void savedEthernetProfileForOtherPortIsSkipped() {
+        nm->addEthernet(30, true, 0, QStringLiteral("enp6s0"));
+        nm->addSavedEthernet(QStringLiteral("Other cable"), QStringLiteral("eno9"), false);
+        startClient();
+        QTRY_VERIFY(client->ethernetSwitchVisible());
+        client->setEthernetEnabled(true);
+        QTRY_VERIFY(client->errorText().contains(QStringLiteral("eno9")));
+        QVERIFY(!nm->called(NM + ".ActivateConnection"));
+    }
+    void twoPortsAnnounceOffOnce() {
+        nm->addWifi(100);
+        nm->addEthernet(100, true, 1000, QStringLiteral("enp6s0"));
+        nm->addEthernet(100, true, 1000, QStringLiteral("eno2"));
+        startClient();
+        QTRY_VERIFY(client->ethernetEnabled());
+        QSignalSpy ann(client.get(), &NmClient::announcement);
+        client->setEthernetEnabled(false);
+        QTRY_VERIFY(!client->ethernetEnabled());
+        QTest::qWait(100);
+        int offCount = 0;
+        for (const auto &callArgs : ann) {
+            if (callArgs.at(0).toString() == QStringLiteral("Ethernet turned off")) ++offCount;
+        }
+        QCOMPARE(offCount, 1);
+    }
+    void secondUnpluggedPortDoesNotFailDisconnectWithNotActive() {
+        nm->addWifi(100);
+        nm->addEthernet(100, true, 1000, QStringLiteral("enp6s0"));
+        nm->addEthernet(20, false, 0, QStringLiteral("eno2"));
+        startClient();
+        QTRY_VERIFY(client->ethernetEnabled());
+        client->setEthernetEnabled(false);
+        QTRY_VERIFY(!client->ethernetEnabled());
+        QTest::qWait(100);
+        QCOMPARE(client->errorText(), QString());
+    }
+    void takeOverEthernetBusyGuardAndCancel126() {
+        nm->addEthernet(10, true, 1000, QStringLiteral("enp6s0"));
+        startClient();
+        QTRY_VERIFY(client->ethernetUnmanaged());
+        client->setTakeCableProgram(QStringLiteral("/bin/sh"), {QStringLiteral("-c"), QStringLiteral("sleep 0.15; exit 126"), QStringLiteral("--")});
+        client->takeOverEthernet();
+        QVERIFY(client->ethernetTakingOver());
+        // Second click while busy must be ignored.
+        client->takeOverEthernet();
+        QVERIFY(client->ethernetTakingOver());
+        QTRY_VERIFY(!client->ethernetTakingOver());
+        QCOMPARE(client->errorText(), QString());
+        QCOMPARE(client->ethernetActionResult(), QString());
+    }
+    void takeOverEthernetNotAllowed127() {
+        nm->addEthernet(10, true, 1000, QStringLiteral("enp6s0"));
+        startClient();
+        QTRY_VERIFY(client->ethernetUnmanaged());
+        client->setTakeCableProgram(QStringLiteral("/bin/sh"), {QStringLiteral("-c"), QStringLiteral("exit 127"), QStringLiteral("--")});
+        client->takeOverEthernet();
+        QTRY_VERIFY(!client->ethernetTakingOver());
+        QCOMPARE(client->errorText(), QStringLiteral("This account is not allowed to change network management."));
     }
 };
 QTEST_MAIN(TestNmClient)

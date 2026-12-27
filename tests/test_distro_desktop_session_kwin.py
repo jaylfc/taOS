@@ -176,7 +176,7 @@ def test_control_depends_on_no_sway_and_no_terminal():
     assert not deps & SWAYISH, deps & SWAYISH
     assert not deps & TERMINALS, deps & TERMINALS
     for needed in ("greetd", "kwin-wayland", "kwin-common", "libkscreen-bin", "xdg-desktop-portal-kde",
-                   "kde-spectacle", "qt6-wayland", "cage", "xwayland", "python3", "taos-wallpapers", "taos-gpu"):
+                   "kde-spectacle", "qt6-wayland", "qt6-svg-plugins", "cage", "xwayland", "python3", "taos-wallpapers", "taos-gpu"):
         assert needed in deps, f"{needed} missing from Depends"
 
 
@@ -477,7 +477,7 @@ def test_only_removes_just_its_own_old_deb_and_fails_when_nothing_matches(tmp_pa
                        capture_output=True, text=True, stdin=subprocess.DEVNULL, timeout=120)
     assert r.returncode == 0, r.stderr
     assert keep.exists() and keep.read_text() == "other package, must survive"
-    assert not stale.exists() and (out / "taos-desktop-session_0.2.1_all.deb").exists()
+    assert not stale.exists() and (out / "taos-desktop-session_0.2.2_all.deb").exists()
     r = subprocess.run(["sh", str(BUILD), "--out", str(out), "--only", "no-such-package"],
                        capture_output=True, text=True, stdin=subprocess.DEVNULL, timeout=60)
     assert r.returncode != 0 and "no-such-package" in r.stderr

@@ -43,6 +43,8 @@ public:
 
     struct Ethernet { bool present = false; QString text; };
     static Ethernet readEthernet(const QString &root);
+    static bool hasWirelessAdapter(const QString &root);
+    static QString offlineWifiMessage(const QString &root);
 
     static QString kindName(Kind k);
     // `root` is a prefix for /sys and /proc (empty on a real system).
