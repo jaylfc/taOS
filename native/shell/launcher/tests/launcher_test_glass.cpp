@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Real QML offscreen test for GlassPanels::Tracker on taos-launcher (Launcher.qml + Glass.qml)
-// with motion ON: 0 blur rects when closed, 1+ rounded blur rects when opened, 0 when closed again.
+// with motion ON: 0 blur rects when closed, 1+ rounded blur rects when opened, 0 when closed again,
+// and 0 for the full screen style, whose panel is solid.
 #include <QQmlEngine>
 #include <QQuickItem>
 #include <QQuickView>
@@ -68,6 +69,15 @@ private slots:
         // Close the launcher: once closed/hidden, tracker delivers 0 rects.
         controller.hide();
         QTRY_COMPARE_WITH_TIMEOUT(latest.size(), 0, 1500);
+
+        // A narrow window is the full screen style: its panel is solid, so nothing is blurred behind it.
+        view.resize(600, 900);
+        controller.show();
+        QTRY_COMPARE_WITH_TIMEOUT(GlassPanels::find(view.rootObject()).size(), 1, 1500);
+        QTest::qWait(300);
+        QCOMPARE(GlassPanels::find(view.rootObject()).size(), 1);
+        QCOMPARE(GlassPanels::collect(view.rootObject()).size(), 0);
+        QCOMPARE(latest.size(), 0);
     }
 };
 

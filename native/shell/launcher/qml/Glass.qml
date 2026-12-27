@@ -16,24 +16,32 @@ Item {
     readonly property int bw: frame ? Style.borderWidth : 0
     readonly property bool ring: Style.launcherPlace === "ring"       // the command ring: an accent outline with a soft glow
     readonly property bool blurred: Style.compositorBlur && gp.kind === "translucent"
+    readonly property bool wantsBlur: gp.kind === "translucent"       // a solid or full screen panel asks for no blur (GlassPanels::collect)
 
-    Rectangle {
+    // MultiEffect draws its source as well. With real blur that opaque copy would hide the glass, so the mask cuts the
+    // panel out and only the shadow around it stays. The source has its own margin: source and mask are the same picture.
+    Item {
         id: shadowSource
         anchors.fill: parent
-        radius: gp.radius
-        color: Style.ground
+        anchors.margins: -48
         visible: false
         layer.enabled: true
+        Rectangle { anchors.fill: parent; anchors.margins: 48; radius: gp.radius; color: Style.ground }
     }
     MultiEffect {
         anchors.fill: shadowSource
         source: shadowSource
-        autoPaddingEnabled: true
+        autoPaddingEnabled: false
         shadowEnabled: gp.frame && Style.shadowStrength > 0
         shadowColor: gp.ring ? Style.accent : "black"
         shadowOpacity: gp.ring ? 0.28 : Math.min(1, (Style.dark ? 0.45 : 0.28) * Style.shadowStrength)
         shadowBlur: 1.0
         shadowVerticalOffset: 10
+        maskEnabled: gp.blurred
+        maskSource: shadowSource
+        maskInverted: true
+        maskThresholdMin: 0.5
+        maskSpreadAtMin: 1.0
     }
     Rectangle {
         anchors.fill: parent

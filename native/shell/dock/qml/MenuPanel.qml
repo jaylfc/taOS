@@ -21,23 +21,30 @@ Item {
     readonly property bool dark: menu ? menu.dark : (Theme.variant !== "light")
     readonly property bool blurred: Theme.compositorBlur && Theme.dockSurface === "translucent"
 
-    Rectangle {
+    // MultiEffect draws its source as well. With real blur that opaque copy would hide the glass, so the mask cuts the
+    // panel out and only the shadow around it stays. The source has its own margin: source and mask are the same picture.
+    Item {
         id: shadowSource
         anchors.fill: parent
-        radius: 12
-        color: Theme.ground
+        anchors.margins: -48
         visible: false
         layer.enabled: true
+        Rectangle { anchors.fill: parent; anchors.margins: 48; radius: panel.radius; color: Theme.ground }
     }
     MultiEffect {
         anchors.fill: shadowSource
         source: shadowSource
-        autoPaddingEnabled: true
+        autoPaddingEnabled: false
         shadowEnabled: Theme.shadowStrength > 0
         shadowColor: Theme.shadow
         shadowOpacity: Math.min(1, (panel.dark ? 0.45 : 0.28) * Theme.shadowStrength)
         shadowBlur: 1.0
         shadowVerticalOffset: 8
+        maskEnabled: panel.blurred
+        maskSource: shadowSource
+        maskInverted: true
+        maskThresholdMin: 0.5
+        maskSpreadAtMin: 1.0
     }
     Rectangle {
         anchors.fill: parent
