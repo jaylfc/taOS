@@ -34,11 +34,28 @@ class NotesEngine : public QObject
     Q_PROPERTY(QString currentNoteId READ currentNoteId NOTIFY currentNoteChanged)
     /// The note body as rendered HTML (markdown subset, raw HTML escaped, only web links are links). Empty when no note is selected.
     Q_PROPERTY(QString currentNoteHtml READ currentNoteHtml NOTIFY currentNoteChanged)
-    /// A create, an edit or a delete is on its way.
+    /// A save or a delete in this project is on its way.
     Q_PROPERTY(bool busy READ busy NOTIFY busyChanged)
     /// A delete is on its way.
     Q_PROPERTY(bool deleting READ deleting NOTIFY busyChanged)
     Q_PROPERTY(QString actionError READ actionError NOTIFY actionErrorChanged)
+
+    // The text being written. Each project keeps its own draft until it is saved or thrown away, in memory only.
+    Q_PROPERTY(bool draftOpen READ draftOpen NOTIFY draftChanged)
+    Q_PROPERTY(bool draftIsEdit READ draftIsEdit NOTIFY draftChanged)
+    Q_PROPERTY(bool draftDirty READ draftDirty NOTIFY draftChanged)
+    Q_PROPERTY(QString draftTitle READ draftTitle WRITE setDraftTitle NOTIFY draftChanged)
+    Q_PROPERTY(QString draftBody READ draftBody WRITE setDraftBody NOTIFY draftChanged)
+    /// The note as the controller has it now, when a save found it changed elsewhere. Empty when there is no conflict.
+    Q_PROPERTY(QVariantMap conflictNote READ conflictNote NOTIFY conflictChanged)
+    Q_PROPERTY(bool hasConflict READ hasConflict NOTIFY conflictChanged)
+    /// The question before unsaved text is left behind: leave | project | close, or empty when nothing is asked.
+    Q_PROPERTY(QString asking READ asking NOTIFY askChanged)
+    /// The title of the note the question is about.
+    Q_PROPERTY(QString askTitle READ askTitle NOTIFY askChanged)
+    /// Why Save did not work, when the draft is not on screen to say so.
+    Q_PROPERTY(QString askError READ askError NOTIFY askChanged)
+    Q_PROPERTY(bool askSaving READ askSaving NOTIFY askChanged)
 public:
     explicit NotesEngine(QObject *parent = nullptr);
     static void registerTypes();
@@ -65,26 +82,44 @@ public:
     Q_INVOKABLE void refresh();
     Q_INVOKABLE void select(const QString &noteId);
     Q_INVOKABLE void clearSelection();
-    Q_INVOKABLE void createNote(const QString &title, const QString &body);
-    Q_INVOKABLE void updateNote(const QString &noteId, const QString &title, const QString &body, double openedUpdatedAt = 0);
-    /// Save again after a conflict, keeping this draft.
-    Q_INVOKABLE void saveConflictMine(const QString &noteId, const QString &title, const QString &body);
-    Q_INVOKABLE void dismissConflict();
+    // Each of these three asks first when there is unsaved text.
+    Q_INVOKABLE void startNew();
+    Q_INVOKABLE void openNote(const QString &noteId);
+    /// Back: from the form to the note, from the note to the list.
+    Q_INVOKABLE void leave();
+    Q_INVOKABLE void startEdit();
+    Q_INVOKABLE void saveDraft();
+    /// After a conflict: save my text over the version that was shown.
+    Q_INVOKABLE void keepMine();
+    /// After a conflict: take the other version and drop my text.
+    Q_INVOKABLE void useTheirs();
+    // The answers to `asking`. Staying keeps the draft, also the one of a project that was left.
+    Q_INVOKABLE void answerSave();
+    Q_INVOKABLE void answerDiscard();
+    Q_INVOKABLE void answerStay();
+    /// True when the window may close. Otherwise it asks, and closeAllowed() follows once nothing is unsaved.
+    Q_INVOKABLE bool mayClose();
     Q_INVOKABLE void deleteNote(const QString &noteId);
     Q_INVOKABLE void clearActionError();
     /// Opens a link only when it is http or https. Returns false, and opens nothing, for every other address.
     Q_INVOKABLE bool openLink(const QString &link);
 
-    /// The note as the controller has it now, when a save found it changed elsewhere. Empty when there is no conflict.
-    Q_PROPERTY(QVariantMap conflictNote READ conflictNote NOTIFY conflictChanged)
-    Q_PROPERTY(bool hasConflict READ hasConflict NOTIFY conflictChanged)
+    bool draftOpen() const { return m_drafts.contains(m_projectId); }
+    bool draftIsEdit() const { return !draft().noteId.isEmpty(); }
+    bool draftDirty() const { return draft().dirty(); }
+    QString draftTitle() const { return draft().title; }
+    void setDraftTitle(const QString &s);
+    QString draftBody() const { return draft().body; }
+    void setDraftBody(const QString &s);
+    QString asking() const { return m_ask.kind; }
+    QString askTitle() const { return m_drafts.value(m_ask.project).title; }
+    QString askError() const { return m_ask.error; }
+    bool askSaving() const { return !m_ask.kind.isEmpty() && m_saves.contains(m_ask.project); }
     QVariantMap conflictNote() const { return m_conflictNote; }
     bool hasConflict() const { return !m_conflictNote.isEmpty(); }
 
     /// Filter the notes by text (title, body, author). Returns the matching rows in display order.
     Q_INVOKABLE QVariantList filtered(const QString &query) const;
-    /// First line of a note body, for the list preview.
-    static QString firstLine(const QString &body);
     /// The rendered note with every link that is not http or https turned into its address as plain text.
     static QString webLinksOnly(const QString &html);
 
@@ -99,6 +134,9 @@ Q_SIGNALS:
     void busyChanged();
     void actionErrorChanged();
     void conflictChanged();
+    void draftChanged();
+    void askChanged();
+    void closeAllowed();
     /// A create or an edit reached the controller. noteId is the note.
     void noteSaved(const QString &noteId);
     /// A delete reached the controller.
@@ -107,7 +145,8 @@ Q_SIGNALS:
 private:
     Taos::Client *client() const;
     void setState(const QString &s, const QString &err = {});
-    void setBusy(bool b, bool deleting = false);
+    void setDeleting(bool on);
+    void updateBusy();
     void setActionError(const QString &e);
     void applyNotes(const QJsonArray &rows);
     QVariantMap rowOf(const QJsonObject &o) const;
@@ -119,9 +158,22 @@ private:
     void setCurrent(const QVariantMap &row);
     void fetchNames();
     bool wantedName(const QString &authorId) const;
-    void finishWrite();
     void setConflict(const QVariantMap &row);
-    void doSave(const QString &noteId, const QString &title, const QString &body);
+
+    /// What is asked, about which project's draft, and what happens once that draft is saved or thrown away.
+    struct Ask { QString kind, project, next, nextNote, error; };
+    NoteDraft draft() const { return m_drafts.value(m_projectId); }
+    bool askBefore(const QString &next, const QString &noteId = {});
+    void setAsk(const Ask &ask);
+    void go(const QString &next, const QString &noteId);
+    void dropDraft(const QString &project);
+    void draftSettled(const QString &project);
+    // A save belongs to the project of its draft, also when another project is on screen by the time it is answered.
+    void save(const QString &project);
+    void write(const QString &project);
+    void saved(const QString &project, const QJsonObject &note);
+    void saveFailed(const QString &project, const QString &words);
+    void foundChanged(const QString &project, const QJsonArray &rows, const QJsonObject &note);
 
     QPointer<Taos::Client> m_client;
     QString m_projectId;
@@ -134,11 +186,14 @@ private:
     QVariantMap m_current;
     QString m_currentHtml;
     QVariantMap m_conflictNote;
+    QHash<QString, NoteDraft> m_drafts;  ///< project id -> its draft
+    QSet<QString> m_saves;               ///< projects with a save on its way
+    Ask m_ask;
     bool m_busy = false;
     bool m_deleting = false;
     QString m_actionError;
     int m_loadGen = 0;    ///< bumped on every list request and project switch: an older list answer is dropped
-    int m_writeGen = 0;   ///< bumped on every write and project switch: an older write answer is dropped
+    int m_deleteGen = 0;  ///< bumped on every delete and project switch: an older answer is dropped
     QHash<QString, QString> m_names;   ///< author id -> the name a person reads
     QHash<QString, QString> m_alias;   ///< agent handle -> canonical id
     QSet<QString> m_askedNames;        ///< authors the names were asked for again

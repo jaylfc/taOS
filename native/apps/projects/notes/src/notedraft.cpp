@@ -1,63 +1,57 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 #include "notedraft.h"
 
+#include <QRegularExpression>
+
 using namespace Qt::StringLiterals;
 
 namespace Taos::ProjectsApp {
 
-NoteDraft::NoteDraft(QObject *parent) : QObject(parent) {}
-
-void NoteDraft::setTitle(const QString &s)
+NoteDraft NoteDraft::of(const QVariantMap &row)
 {
-    if (s == m_title)
-        return;
-    m_title = s;
-    Q_EMIT changed();
+    NoteDraft d;
+    d.noteId = row.value(u"id"_s).toString();
+    d.title = d.openedTitle = row.value(u"title"_s).toString();
+    d.body = d.openedBody = row.value(u"body"_s).toString();
+    d.openedUpdatedAt = row.value(u"updatedAt"_s).toDouble();
+    return d;
 }
 
-void NoteDraft::setBody(const QString &s)
+void NoteDraft::becomeNew()
 {
-    if (s == m_body)
-        return;
-    m_body = s;
-    Q_EMIT changed();
+    noteId.clear();
+    openedTitle.clear();
+    openedBody.clear();
+    openedUpdatedAt = 0;
 }
 
-void NoteDraft::setAll(const QString &noteId, const QString &title, const QString &body, double openedUpdatedAt)
+QString notePreview(const QString &body)
 {
-    m_noteId = noteId;
-    m_title = title;
-    m_body = body;
-    m_originalTitle = title;
-    m_originalBody = body;
-    m_openedUpdatedAt = openedUpdatedAt;
-    Q_EMIT changed();
-}
-
-void NoteDraft::beginNew()
-{
-    setAll(QString(), QString(), QString(), 0);
-}
-
-void NoteDraft::beginEdit(const QVariantMap &note)
-{
-    setAll(note.value(u"id"_s).toString(), note.value(u"title"_s).toString(), note.value(u"body"_s).toString(),
-           note.value(u"updatedAt"_s).toDouble());
-}
-
-void NoteDraft::markSaved(const QVariantMap &note)
-{
-    // Keep the note id and the text the person sees, but record the new base.
-    m_noteId = note.value(u"id"_s).toString();
-    m_originalTitle = m_title;
-    m_originalBody = m_body;
-    m_openedUpdatedAt = note.value(u"updatedAt"_s).toDouble();
-    Q_EMIT changed();
-}
-
-void NoteDraft::clear()
-{
-    setAll(QString(), QString(), QString(), 0);
+    // what a line starts with: quote, heading, list and task marks
+    static const QRegularExpression start(u"^\\s*(?:>\\s*)*(?:#{1,6}\\s+|(?:[-*+]|\\d+[.)])\\s+(?:\\[[ xX]\\]\\s+)?)?"_s);
+    static const QRegularExpression rule(u"^\\s*(?:[-*_=]\\s*){3,}$|^\\s*(?:```|~~~).*$"_s);
+    static const QRegularExpression link(u"!?\\[([^\\]]*)\\]\\([^)]*\\)"_s);
+    static const QRegularExpression code(u"`+([^`]+)`+"_s);
+    // marks in pairs around words only, so 2 * 3 and snake_case stay as they are
+    static const QRegularExpression strong(u"(\\*\\*|__|~~)(?=\\S)(.+?)(?<=\\S)\\1"_s);
+    static const QRegularExpression soft(u"(?<![\\w*])([*_])(?=[^\\s*_])(.+?)(?<=[^\\s*_])\\1(?![\\w*])"_s);
+    QString text = body;
+    text.replace(u"\r\n"_s, u"\n"_s);
+    text.replace(u'\r', u'\n');
+    const QStringList lines = text.split(u'\n');
+    for (QString line : lines) {
+        if (rule.match(line).hasMatch())
+            continue;
+        line.remove(start);
+        line.replace(link, u"\\1"_s);
+        line.replace(code, u"\\1"_s);
+        line.replace(strong, u"\\2"_s);
+        line.replace(soft, u"\\2"_s);
+        line = line.trimmed();
+        if (!line.isEmpty())
+            return line.left(140);
+    }
+    return {};
 }
 
 } // namespace Taos::ProjectsApp
