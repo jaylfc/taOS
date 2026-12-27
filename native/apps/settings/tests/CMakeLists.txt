@@ -27,6 +27,14 @@ add_test(NAME settings_power_page COMMAND ${CMAKE_COMMAND} -E env QT_QPA_PLATFOR
          XDG_RUNTIME_DIR=${CMAKE_CURRENT_BINARY_DIR}/rt_lock $<TARGET_FILE:tst_lockpage>)
 set_tests_properties(settings_power_page PROPERTIES TIMEOUT 120)
 
+# Lock and screen > Screensaver: the rows of this computer's account, the switches, and the states.
+taos_settings_test(tst_saversettings)
+target_include_directories(tst_saversettings PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../../tests)
+target_compile_definitions(tst_saversettings PRIVATE FAKE_APPS_PY="${CMAKE_CURRENT_SOURCE_DIR}/fake_saver_controller.py")
+add_test(NAME settings_savers COMMAND ${CMAKE_COMMAND} -E env QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software
+         XDG_RUNTIME_DIR=${CMAKE_CURRENT_BINARY_DIR}/rt_saver $<TARGET_FILE:tst_saversettings>)
+set_tests_properties(settings_savers PROPERTIES TIMEOUT 120)
+
 # Graphics cards & memory: rules on the GPU fixtures, the controller and taos-appgroups bindings, and the page.
 taos_settings_test(tst_gpuplacementpage)
 target_include_directories(tst_gpuplacementpage PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../../tests)

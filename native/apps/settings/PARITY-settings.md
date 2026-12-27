@@ -24,9 +24,11 @@ Graphics & memory; `appgroup:<group>` opens the group's app, or lists its apps w
 | Logs | planned | not started |
 | Notifications | Notifications (pop-ups: Do Not Disturb, corner, how long, how many, which screens, per-app mute; notifications.json read live by taos-toasts). The web per-event prefs and the controller DND window are not here yet | working, partial |
 | Lock screen | Lock and screen (display off, password delay, sleep, lock now, media and dimming; power.json read by the taos-power service) | working |
+| OLED | Lock and screen (the `oled` key in power.json: an OLED screen draws the clock, date, counts and ring only for a moment after movement; the saver reads it at start and watches it) | working |
 | Demo mode | planned, only when available | not started |
 | Native first: Display | Displays (refresh, scale, recommended, 10 s keep or revert; resolution read only; arrangement diagram later) | working, partial |
 | Lock and screen | Start screensaver after (saver_start in power.json; note shows real lock time when service counts it) | working |
+| Lock and screen | Screensaver, what it may show (per computer account from the hub's own rows: "Show my agents", and "While locked, show" Everything / Names and cards, no messages / Nothing readable; the row is the one of this computer and this account, else the person chooses the computer from a list; a refused save says so on the page) | working |
 | Native first: wallpaper, keyboard, navigation | planned | not started |
 | Native first: Graphics & memory | cards with live memory use; per app, engine, model and app in an app group: Any card or chosen cards, memory limit (models and apps in app groups), VRAM budget and Combine memory shown as coming later; applies through /api/gpu/placement or `taos-appgroups placement set\|clear <app-id>` after a confirm | working (apps in app groups need the taos-appgroups placement verb from #4837; cards are matched by uuid through `placement get --json`) |
 

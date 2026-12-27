@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 #include "offscreen.h"
+#include "scenedriver.h"
+#include <QElapsedTimer>
 #include <rhi/qrhi_platform.h>
 
 bool Offscreen::create(QString *error) {
@@ -23,8 +25,7 @@ bool Offscreen::openGl() const { return m_rhi && m_rhi->backend() == QRhi::OpenG
 
 QString Offscreen::device() const { return QString::fromUtf8(m_rhi->driverInfo().deviceName); }
 
-QImage Offscreen::render(const Scene::Frame &frame, const QSize &target) {
-    const QSize size = target.isEmpty() ? frame.size : target;
+void Offscreen::prepare(const QSize &size) {
     if (!m_texture || m_texture->pixelSize() != size) {
         m_renderer.reset();
         m_texture.reset(m_rhi->newTexture(QRhiTexture::RGBA8, size, 1,
@@ -37,6 +38,11 @@ QImage Offscreen::render(const Scene::Frame &frame, const QSize &target) {
         m_renderer = std::make_unique<Scene::Renderer>();
         m_renderer->initialize(m_rhi.get(), m_pass.get());
     }
+}
+
+QImage Offscreen::render(const Scene::Frame &frame, const QSize &target) {
+    const QSize size = target.isEmpty() ? frame.size : target;
+    prepare(size);
     QRhiCommandBuffer *cb = nullptr;
     if (m_rhi->beginOffscreenFrame(&cb) != QRhi::FrameOpSuccess) return {};
     m_renderer->render(cb, m_target.get(), frame);
@@ -49,4 +55,25 @@ QImage Offscreen::render(const Scene::Frame &frame, const QSize &target) {
                        QImage::Format_RGBA8888_Premultiplied);
     // OpenGL counts rows from the bottom.
     return m_rhi->isYUpInFramebuffer() ? image.mirrored() : image.copy();
+}
+
+double Offscreen::measure(const Scene::Frame &frame, int count, double *wall) {
+    prepare(frame.size);
+    const auto draw = [&](int times) {
+        for (int i = 0; i < times; ++i) {
+            QRhiCommandBuffer *cb = nullptr;
+            if (m_rhi->beginOffscreenFrame(&cb) != QRhi::FrameOpSuccess) return;
+            m_renderer->render(cb, m_target.get(), frame);
+            m_rhi->endOffscreenFrame();
+            m_rhi->finish();
+        }
+    };
+    draw(5);   // the first ones make buffers and compile shaders
+    const qint64 before = Scene::gpuBusyNs();
+    QElapsedTimer timer;
+    timer.start();
+    draw(count);
+    if (wall) *wall = timer.nsecsElapsed() / 1e6 / count;
+    const qint64 after = Scene::gpuBusyNs();
+    return before < 0 || after < 0 ? -1 : double(after - before) / 1e6 / count;
 }

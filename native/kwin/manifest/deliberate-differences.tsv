@@ -32,6 +32,7 @@ share/applications/my.taos.saver.desktop	added	screensaver: lets KWin show the p
 lib/taos_power/schedule.py	added	display sleep, lock and inhibit service replacing the hand-placed swayidle stopgap
 lib/taos_power/settings.py	added	display sleep, lock and inhibit service replacing the hand-placed swayidle stopgap
 lib/taos_power/state.py	added	display sleep, lock and inhibit service replacing the hand-placed swayidle stopgap
+lib/taos_power/still.py	added	a picture of the running screensaver for taos-power picture
 lib/taos_power/supply.py	added	display sleep, lock and inhibit service replacing the hand-placed swayidle stopgap
 lib/taos_power/wlidle.py	added	display sleep, lock and inhibit service replacing the hand-placed swayidle stopgap
 session-bin/taos-power	added	display sleep, lock and inhibit service replacing the hand-placed swayidle stopgap

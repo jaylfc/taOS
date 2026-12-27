@@ -103,6 +103,8 @@ int main(int argc, char *argv[])
         // Lock and screen: the advanced group opens for a deep link, at narrow desktop width, and at phone width.
         rig.ctx->nav()->navigate(QStringLiteral("lock"), QStringLiteral("lock.keepOnMedia"));
         shot(QStringLiteral("lock-advanced-") + mode);
+        rig.ctx->nav()->navigate(QStringLiteral("lock"), QStringLiteral("lock.beamCpu"));
+        shot(QStringLiteral("lock-beams-") + mode);
         w->resize(640, 640);
         rig.ctx->nav()->navigate(QStringLiteral("appearance"));
         rig.ctx->nav()->navigate(QStringLiteral("lock"));
@@ -114,6 +116,8 @@ int main(int argc, char *argv[])
         rig.ctx->nav()->navigate(QStringLiteral("lock"));
         w->setProperty("inDetail", true);
         shot(QStringLiteral("lock-phone-") + mode);
+        rig.ctx->nav()->navigate(QStringLiteral("lock"), QStringLiteral("lock.beamCpu"));
+        shot(QStringLiteral("lock-beams-phone-") + mode);
         w->resize(900, 640);
         rig.ctx->nav()->setQuery(QStringLiteral("zoom"));
         shot(QStringLiteral("search-zoom-") + mode);
