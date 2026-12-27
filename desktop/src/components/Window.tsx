@@ -191,13 +191,7 @@ function WindowImpl({ win, onDrag, onDragStop }: Props) {
       onContextMenu={(e: React.MouseEvent) => e.stopPropagation()}
     >
       <motion.div
-        className={`flex flex-col h-full ${
-          // Islands floats its pills over the wallpaper, so the motion.div must
-          // NOT paint a background, border, shadow or clip them: the frame owns
-          // those on its content box. The glass frame keeps a full-size box so
-          // its pane is not clipped by an overflow-hidden parent.
-          frameStyle === "islands" ? "" : "overflow-hidden"
-        }`}
+        className="flex flex-col h-full"
         initial={{ opacity: 0, scale: 0.96 }}
         animate={animate}
         transition={transition}
@@ -205,13 +199,17 @@ function WindowImpl({ win, onDrag, onDragStop }: Props) {
           if (win.closing) removeWindow(win.id);
         }}
         style={{
-          // No background here for islands (the wallpaper must show between the
-          // pills). The glass frame paints its own pane. transformOrigin and the
-          // GPU hint stay on the motion.div so the window animation is unchanged.
-          backgroundColor: frameStyle === "islands" ? "transparent" : "var(--color-shell-bg)",
+          // Transparent in BOTH styles: the frame owns every painted surface
+          // (islands: the pills and the content box; glass: the pane), so no
+          // opaque sheet can lie behind the glass pane and stick out square
+          // behind its rounded corners. No overflow-hidden here either, so the
+          // pane and the content box paint their shadows past the box edge.
+          backgroundColor: "transparent",
           transformOrigin: "center center",
           willChange: dragging ? "transform" : "auto",
-          contain: "layout paint",
+          // Layout containment only. `paint` would cut everything the children
+          // draw outside this box, which removed the window shadow entirely.
+          contain: "layout",
           pointerEvents: win.minimized ? "none" : undefined,
         }}
       >

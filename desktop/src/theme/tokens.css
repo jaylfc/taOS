@@ -242,6 +242,22 @@
   pointer-events: none;
 }
 
+/* Islands title in text-only mode (hide-inactive, unfocused window): just the
+   icon and the name as text, no pane, no rim, no blur. The Glass component
+   paints its surface, rim and blur after any inline style and the rim is a
+   pseudo-element, so the suppression lives here, keyed on the data attribute
+   the frame writes (tsk-ujycpe, point 4 of bus 16761). */
+.taos-glass[data-text-only="true"] {
+  background: transparent !important;
+  background-image: none !important;
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+  box-shadow: none !important;
+}
+.taos-glass[data-text-only="true"]::before {
+  opacity: 0;
+}
+
 /* Hover overlays: re-assert the inverted fill on :hover so the affordance
    does not flatten under the base-state override. */
 :root[data-scheme="light"] [class~="hover:bg-white/5"]:hover  { background-color: rgba(0, 0, 0, 0.05); }

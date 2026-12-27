@@ -65,9 +65,25 @@ describe("WindowFrame", () => {
     renderFrame({ frameStyle: "islands", focused: false, hideInactiveIslands: true });
     const frame = screen.getByTestId("window-frame");
     expect(frame).toHaveAttribute("data-islands-text-only", "true");
-    // The buttons island is gone; only the title island (app name) remains.
-    expect(screen.queryByTestId("frame-island-buttons")).not.toBeInTheDocument();
+    // The title island drops to text only (point 4 of bus 16761): no pane,
+    // no rim, no blur, marked so the CSS can strip the glass surface.
+    expect(screen.getByTestId("frame-island-title")).toHaveAttribute("data-text-only", "true");
     expect(screen.getByTestId("frame-island-title")).toHaveTextContent("Files");
+    // The buttons island stays MOUNTED but hidden (opacity 0, out of the
+    // flow), so keyboard focus is never unmounted out from under the user
+    // (point 6 of bus 16761). It must not be visible or interactive.
+    const buttons = screen.getByTestId("frame-island-buttons");
+    expect(buttons.className).toContain("opacity-0");
+    expect(buttons.className).toContain("pointer-events-none");
+  });
+
+  it("a focused window with hide-inactive on keeps both islands full", () => {
+    renderFrame({ frameStyle: "islands", focused: true, hideInactiveIslands: true });
+    expect(screen.getByTestId("window-frame")).toHaveAttribute("data-islands-text-only", "false");
+    const title = screen.getByTestId("frame-island-title");
+    expect(title).not.toHaveAttribute("data-text-only", "true");
+    expect(title.className).not.toContain("opacity-0");
+    expect(screen.getByTestId("frame-island-buttons").className).not.toContain("opacity-0");
   });
 
   it("a focused window keeps its buttons island even with hide-inactive on", () => {
