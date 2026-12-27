@@ -11,6 +11,7 @@ untouched by this directory.
 | `overview/` : `taos-overview`, the Alt+Tab window switcher and the workspace overview | version 0 (section below) |
 | `weather/` : `taos-weather-cache` and its systemd units | opt-in weather for the login screen |
 | `notifyd/` : `taos-notifyd`, the freedesktop notification server | version 0 (section below) |
+| `pilld/` : `taos-pilld`, the headless pill state daemon (`my.taos.Pilld`) | version 0 ([its README](pilld/README.md)); started by the KWin profile and fed by `taos-notifyd` and `taos-bar` |
 | `desktop-icons/` : `taos-desktop-icons`, Home, Trash and `~/Desktop` on the desktop with the rich menu | version 0 ([its README](desktop-icons/README.md): keys, menus, settings, CLI); started by the KWin profile; hidden while the desktop view (`common/desktopview.h`) is the overview; Properties shows sizes as "347 kB" |
 | `toasts/` : `taos-toasts`, the toast surface (interactive notification popups) | version 0 (section below) |
 | `common/` | theme loader, glass style, compositor blur/contrast (`glassregion.h` using `org_kde_kwin_blur_manager` v1 and `org_kde_kwin_contrast_manager` v2), and the shared app location model (`location.h`) used by the bar, the greeter, the overview, the launcher and the dock. KWin reads the blur region only when a new blur object is attached to the surface, so `GlassRegion` attaches a new one for every change of shape. A panel that draws its own drop shadow must cut itself out of it (see `Glass.qml`): `MultiEffect` also draws its source, and that solid copy hides the blur |

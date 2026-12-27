@@ -15,7 +15,7 @@ tmp=$(mktemp -d "${TMPDIR:-/tmp}/taos-install-desktop.XXXXXX")
 trap '[ -n "${KEEP:-}" ] || rm -rf "$tmp"' EXIT
 mkdir -p "$tmp/shell" "$tmp/apps with space" "$tmp/second apps" "$tmp/root/usr/bin"
 # the pieces the installer needs; taos-overview and taos-frame (sway only) are deliberately not built
-for p in taos-bar taos-dock taos-window taos-display taos-theme taos-launcher taos-search taos-notifyd taos-appgroups taos-overview-desktop taos-sound taos-saver-host; do
+for p in taos-bar taos-dock taos-window taos-display taos-theme taos-launcher taos-search taos-notifyd taos-pilld taos-appgroups taos-overview-desktop taos-sound taos-saver-host; do
     printf '#!/bin/sh\nexit 0\n' >"$tmp/shell/$p"; chmod 755 "$tmp/shell/$p"
 done
 for a in taos-dashboard taos-notifications taos-decisions taos-settings taos-agents; do

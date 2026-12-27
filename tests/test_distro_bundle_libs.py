@@ -16,7 +16,7 @@ CHECK = NATIVE / "ci" / "check-bundle-libs.py"
 LIST = NATIVE / "ci" / "runtime-libs.list"
 CONTROL = REPO / "distro" / "packages" / "taos-desktop-session" / "DEBIAN" / "control"
 
-PIECES = "taos-bar taos-dock taos-window taos-display taos-theme taos-launcher taos-search taos-notifyd taos-appgroups"
+PIECES = "taos-bar taos-dock taos-window taos-display taos-theme taos-launcher taos-search taos-notifyd taos-pilld taos-appgroups"
 APPS = ("taos-dashboard taos-notifications taos-decisions taos-settings taos-agents taos-messages "
         "taos-projects")
 
