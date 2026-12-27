@@ -9,7 +9,9 @@ import Taos.Bar
 // denser than the greeter's; if it ever blurs, lower `tintAlpha`.
 Item {
     id: gp
+    objectName: "glassPanel"
     property real radius: Math.round((14) * Theme.radiusScale)
+    readonly property bool blurred: Theme.compositorBlur && Theme.barSurface === "translucent"
     property real tintAlpha: Theme.variant === "light" ? 0.90 : 0.86
     readonly property bool dark: Theme.variant !== "light"
 
@@ -37,9 +39,16 @@ Item {
     Rectangle {
         anchors.fill: parent
         radius: gp.radius
-        color: Qt.rgba(Theme.ground.r, Theme.ground.g, Theme.ground.b, gp.tintAlpha)
+        color: gp.blurred ? "transparent" : Qt.rgba(Theme.ground.r, Theme.ground.g, Theme.ground.b, gp.tintAlpha)
+        gradient: gp.blurred ? menuBlurGrad : null
+        Gradient {
+            id: menuBlurGrad
+            GradientStop { position: 0.0; color: Theme.glassBlurTop }
+            GradientStop { position: 1.0; color: Theme.glassBlurBottom }
+        }
     }
     Rectangle {
+        visible: !gp.blurred
         anchors.fill: parent
         radius: gp.radius
         gradient: Gradient {
@@ -60,10 +69,45 @@ Item {
         }
     }
     Rectangle {
+        visible: !gp.blurred
         anchors.fill: parent
         radius: gp.radius
         color: "transparent"
         border.width: Theme.borderWidth
         border.color: Theme.glassStroke
+    }
+    Canvas {
+        visible: gp.blurred && Theme.borderWidth > 0
+        anchors.fill: parent
+        antialiasing: true
+        readonly property color topC: Theme.glassRimTop
+        readonly property color botC: Theme.glassRimBottom
+        onWidthChanged: requestPaint()
+        onHeightChanged: requestPaint()
+        onTopCChanged: requestPaint()
+        onBotCChanged: requestPaint()
+        onPaint: {
+            var ctx = getContext("2d");
+            ctx.clearRect(0, 0, width, height);
+            if (width <= 1 || height <= 1) return;
+            var x = 0.5, y = 0.5, w = width - 1, h = height - 1;
+            var r = Math.max(0, Math.min(gp.radius, Math.min(w, h) / 2));
+            ctx.beginPath();
+            if (r > 0) {
+                ctx.moveTo(x + r, y); ctx.lineTo(x + w - r, y); ctx.arcTo(x + w, y, x + w, y + r, r);
+                ctx.lineTo(x + w, y + h - r); ctx.arcTo(x + w, y + h, x + w - r, y + h, r);
+                ctx.lineTo(x + r, y + h); ctx.arcTo(x, y + h, x, y + h - r, r);
+                ctx.lineTo(x, y + r); ctx.arcTo(x, y, x + r, y, r);
+            } else {
+                ctx.rect(x, y, w, h);
+            }
+            ctx.closePath();
+            var grad = ctx.createLinearGradient(0, 0, 0, height);
+            grad.addColorStop(0.0, topC);
+            grad.addColorStop(1.0, botC);
+            ctx.lineWidth = 1;
+            ctx.strokeStyle = grad;
+            ctx.stroke();
+        }
     }
 }

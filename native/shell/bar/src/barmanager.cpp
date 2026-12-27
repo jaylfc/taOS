@@ -2,6 +2,7 @@
 #include "barmanager.h"
 
 #include <LayerShellQt/Window>
+#include "glassregion.h"
 #include "menuhost.h"
 #include "theme.h"
 #include <QGuiApplication>
@@ -15,13 +16,15 @@
 BarManager::BarManager(const Options &o, QObject *parent) : QObject(parent), m_o(o) {}
 
 BarManager::~BarManager() {
-    if (m_menu) { m_menu->destroy(); delete m_menu; }
-    if (m_osd) { m_osd->destroy(); delete m_osd; }
+    if (m_menu) { delete m_menuBlur; m_menuBlur = nullptr; m_menu->destroy(); delete m_menu; }
+    if (m_osd) { delete m_osdBlur; m_osdBlur = nullptr; m_osd->destroy(); delete m_osd; }
     for (QQuickView *v : std::as_const(m_views)) {
+        delete m_blurs.take(v);
         v->destroy();
         delete v;
     }
     for (QQuickView *v : std::as_const(m_trays)) {
+        delete m_blurs.take(v);
         v->destroy();
         delete v;
     }
@@ -37,11 +40,32 @@ static bool bottomEdge(const Theme *t) { return t && t->barEdge() == QLatin1Stri
 // wanted ones again (the process, its menus and its volume key socket stay up).
 void BarManager::rebuild() {
     closeMenu();
-    for (QQuickView *v : std::as_const(m_views)) { v->destroy(); delete v; }
-    for (QQuickView *v : std::as_const(m_trays)) { v->destroy(); delete v; }
+    for (QQuickView *v : std::as_const(m_views)) { delete m_blurs.take(v); v->destroy(); delete v; }
+    for (QQuickView *v : std::as_const(m_trays)) { delete m_blurs.take(v); v->destroy(); delete v; }
     m_views.clear();
     m_trays.clear();
     for (QScreen *s : QGuiApplication::screens()) addScreen(s);
+}
+
+void BarManager::updateSurfaceBlur(QQuickView *v, const QString &surfaceKind, int radius) {
+    GlassRegion *blur = m_blurs.value(v);
+    if (!blur) return;
+    const bool allow = GlassRegion::shouldBlur(surfaceKind, GlassRegion::reduceTransparency(), GlassRegion::isPhoneProfile());
+    blur->setDark(!m_o.theme || m_o.theme->dark());
+    if (!allow || v->width() <= 0 || v->height() <= 0) {
+        blur->setEnabled(false);
+        blur->clear();
+        return;
+    }
+    blur->setEnabled(true);
+    blur->setRects({GlassRect{0, 0, v->width(), v->height(), radius}});
+}
+
+void BarManager::syncAllBlurs() {
+    const QString barKind = m_o.theme ? m_o.theme->barSurface() : QStringLiteral("translucent");
+    const QString dockKind = m_o.theme ? m_o.theme->dockSurface() : QStringLiteral("translucent");
+    for (QQuickView *v : std::as_const(m_views)) updateSurfaceBlur(v, barKind, 0);
+    for (QQuickView *v : std::as_const(m_trays)) updateSurfaceBlur(v, dockKind, 0);
 }
 
 QString BarManager::describeOutputs() const {
@@ -99,6 +123,26 @@ void BarManager::openMenu(const QString &kind, const QString &output, qreal anch
     m_menu = v;
     m_menuScreen = s;
     m_menuKind = kind;
+    m_menuBlur = new GlassRegion(v, this);
+    const QString surfKind = m_o.theme ? m_o.theme->barSurface() : QStringLiteral("translucent");
+    const bool allow = GlassRegion::shouldBlur(surfKind, GlassRegion::reduceTransparency(), GlassRegion::isPhoneProfile());
+    m_menuBlur->setDark(!m_o.theme || m_o.theme->dark());
+    m_menuBlur->setEnabled(allow);
+    if (allow && v->rootObject()) {
+        if (QQuickItem *panel = v->rootObject()->findChild<QQuickItem *>(QStringLiteral("glassPanel"))) {
+            auto syncPanel = [this, panel]() {
+                if (!m_menuBlur || !panel) return;
+                const QPointF p = panel->mapToScene(QPointF(0, 0));
+                const int rad = qRound(panel->property("radius").toReal());
+                m_menuBlur->setRects({GlassRect{qRound(p.x()), qRound(p.y()), qRound(panel->width()), qRound(panel->height()), rad}});
+            };
+            connect(panel, &QQuickItem::xChanged, v, syncPanel);
+            connect(panel, &QQuickItem::yChanged, v, syncPanel);
+            connect(panel, &QQuickItem::widthChanged, v, syncPanel);
+            connect(panel, &QQuickItem::heightChanged, v, syncPanel);
+            syncPanel();
+        }
+    }
     if (m_o.host) m_o.host->setOpen(true, kind);
 }
 
@@ -137,12 +181,19 @@ void BarManager::showOsd(const QString &kind, int percent, bool muted) {
         }
         v->show();  // stays mapped and clear between flashes: no map/unmap churn
         m_osd = v;
+        m_osdBlur = new GlassRegion(v, this);
+        const QString surfKind = m_o.theme ? m_o.theme->barSurface() : QStringLiteral("translucent");
+        const bool allow = GlassRegion::shouldBlur(surfKind, GlassRegion::reduceTransparency(), GlassRegion::isPhoneProfile());
+        m_osdBlur->setDark(!m_o.theme || m_o.theme->dark());
+        m_osdBlur->setEnabled(allow);
+        if (allow) m_osdBlur->setRects({GlassRect{0, 0, 260, 84, 18}});
     }
     QMetaObject::invokeMethod(static_cast<QObject *>(m_osd->rootObject()), "flash", Q_ARG(QVariant, kind), Q_ARG(QVariant, percent), Q_ARG(QVariant, muted));
 }
 
 void BarManager::closeMenu() {
     if (!m_menu) return;
+    if (m_menuBlur) { m_menuBlur->clear(); delete m_menuBlur; m_menuBlur = nullptr; }
     QQuickView *v = m_menu;
     m_menu = nullptr;
     m_menuScreen = nullptr;
@@ -156,7 +207,11 @@ void BarManager::start() {
         connect(m_o.host, &MenuHost::openRequested, this, &BarManager::openMenu);
         connect(m_o.host, &MenuHost::closeFinished, this, &BarManager::closeMenu, Qt::QueuedConnection);
     }
-    if (m_o.theme) connect(m_o.theme, &Theme::layoutChanged, this, &BarManager::rebuild);
+    if (m_o.theme) {
+        connect(m_o.theme, &Theme::layoutChanged, this, &BarManager::rebuild);
+        connect(m_o.theme, &Theme::changed, this, &BarManager::syncAllBlurs);
+        connect(m_o.theme, &Theme::skinChanged, this, &BarManager::syncAllBlurs);
+    }
     connect(qGuiApp, &QGuiApplication::screenAdded, this, &BarManager::addScreen);
     connect(qGuiApp, &QGuiApplication::screenRemoved, this, &BarManager::removeScreen);
     for (QScreen *s : QGuiApplication::screens()) addScreen(s);
@@ -198,6 +253,8 @@ void BarManager::addTray(QScreen *s) {
         lw->setKeyboardInteractivity(LayerShellQt::Window::KeyboardInteractivityOnDemand);
     }
     v->show();
+    m_blurs.insert(v, new GlassRegion(v, this));
+    updateSurfaceBlur(v, m_o.theme->dockSurface(), 0);
     m_trays.insert(s, v);
     fprintf(stderr, "taos-bar: tray added on output %s\n", qPrintable(s->name()));
 }
@@ -248,16 +305,19 @@ void BarManager::addScreen(QScreen *s) {
                 qPrintable(s->name()));
     }
     v->show();
+    m_blurs.insert(v, new GlassRegion(v, this));
+    updateSurfaceBlur(v, m_o.theme ? m_o.theme->barSurface() : QStringLiteral("translucent"), 0);
     m_views.insert(s, v);
     fprintf(stderr, "taos-bar: bar added on output %s\n", qPrintable(s->name()));
 }
 
 void BarManager::removeScreen(QScreen *s) {
     if (s == m_menuScreen) closeMenu();
-    if (QQuickView *t = m_trays.take(s)) { t->destroy(); delete t; }
+    if (QQuickView *t = m_trays.take(s)) { delete m_blurs.take(t); t->destroy(); delete t; }
     QQuickView *v = m_views.take(s);
     if (!v) return;
     fprintf(stderr, "taos-bar: bar removed from output %s\n", qPrintable(s->name()));
+    delete m_blurs.take(v);
     v->destroy();
     delete v;
 }

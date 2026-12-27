@@ -7,6 +7,7 @@
 #include <QGuiApplication>
 #include <cstdio>
 
+#include "glassregion.h"
 #include "themecatalog.h"
 
 Theme::Theme(QObject *parent) : QObject(parent) {
@@ -153,6 +154,29 @@ QColor Theme::glassVeil() const {
     return c;
 }
 QColor Theme::glassStroke() const { QColor c = text(); c.setAlphaF(dark() ? 0.24 : 0.30); return c; }
+bool Theme::compositorBlur() const {
+    return GlassRegion::compositorSupportsBlur() && !GlassRegion::reduceTransparency() && !GlassRegion::isPhoneProfile();
+}
+QColor Theme::glassBlurTop() const {
+    QColor c = dark() ? surface() : raised();
+    c.setAlphaF(dark() ? 0.55 : 0.72);
+    return GlassRegion::ensureReadableTint(c, text(), 4.5);
+}
+QColor Theme::glassBlurBottom() const {
+    QColor c = ground();
+    c.setAlphaF(dark() ? 0.69 : 0.55);
+    return GlassRegion::ensureReadableTint(c, text(), 4.5);
+}
+QColor Theme::glassRimTop() const {
+    QColor c = dark() ? text() : raised();
+    c.setAlphaF(dark() ? 0.36 : 0.95);
+    return c;
+}
+QColor Theme::glassRimBottom() const {
+    QColor c = dark() ? text() : raised();
+    c.setAlphaF(dark() ? 0.10 : 0.44);
+    return c;
+}
 QColor Theme::glassHighlight() const {  // the one pixel specular line along the top edge of glass
     QColor c = dark() ? text() : raised();
     c.setAlphaF(dark() ? 0.22 : 0.80);

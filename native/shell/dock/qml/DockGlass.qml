@@ -2,11 +2,12 @@
 import QtQuick
 import Taos.Dock
 
-// The dock's glass: tint, veil and hairline (the bar menus' recipe; the compositor adds blur and shadow). One strip in
-// the dividers and gaps styles, one per zone in the pills style. The outer corners flatten where the dock is attached.
+// The dock's glass: tint, veil and hairline (real compositor blur + contrast via GlassRegion when KWin advertises them,
+// denser fallback tint otherwise). One strip in dividers/gaps styles, one per zone in pills style.
 Item {
     id: glass
     readonly property bool dark: Theme.variant !== "light"
+    readonly property bool blurred: Theme.compositorBlur && Theme.dockSurface === "translucent"
     readonly property int r: Math.round(Dock.radius * Theme.radiusScale)
     readonly property bool flatBottom: Dock.attached && Dock.position === "bottom"
     readonly property bool flatLeft: Dock.attached && Dock.position === "left"
@@ -18,12 +19,54 @@ Item {
         topRightRadius: glass.flatRight ? 0 : glass.r
         bottomRightRadius: glass.flatRight || glass.flatBottom ? 0 : glass.r
         color: Theme.dockSurface === "solid" ? Theme.ground : Theme.dockSurface === "raised" ? Theme.surface
+               : glass.blurred ? "transparent"
                : Qt.rgba(Theme.ground.r, Theme.ground.g, Theme.ground.b, glass.dark ? 0.86 : 0.90)
-        border.width: Theme.borderWidth
+        gradient: glass.blurred ? blurGrad : null
+        Gradient {
+            id: blurGrad
+            GradientStop { position: 0.0; color: Theme.glassBlurTop }
+            GradientStop { position: 1.0; color: Theme.glassBlurBottom }
+        }
+        border.width: glass.blurred ? 0 : Theme.borderWidth
         border.color: Theme.dockSurface === "raised" ? Theme.bevelDark : Theme.glassStroke
     }
+    Canvas {
+        id: blurRim
+        visible: glass.blurred && Theme.borderWidth > 0
+        anchors.fill: parent
+        antialiasing: true
+        readonly property color topC: Theme.glassRimTop
+        readonly property color botC: Theme.glassRimBottom
+        onWidthChanged: requestPaint()
+        onHeightChanged: requestPaint()
+        onTopCChanged: requestPaint()
+        onBotCChanged: requestPaint()
+        onPaint: {
+            var ctx = getContext("2d");
+            ctx.clearRect(0, 0, width, height);
+            if (width <= 1 || height <= 1) return;
+            var x = 0.5, y = 0.5, w = width - 1, h = height - 1;
+            var r = Math.max(0, Math.min(glass.r, Math.min(w, h) / 2));
+            ctx.beginPath();
+            if (r > 0) {
+                ctx.moveTo(x + r, y); ctx.lineTo(x + w - r, y); ctx.arcTo(x + w, y, x + w, y + r, r);
+                ctx.lineTo(x + w, y + h - r); ctx.arcTo(x + w, y + h, x + w - r, y + h, r);
+                ctx.lineTo(x + r, y + h); ctx.arcTo(x, y + h, x, y + h - r, r);
+                ctx.lineTo(x, y + r); ctx.arcTo(x, y, x + r, y, r);
+            } else {
+                ctx.rect(x, y, w, h);
+            }
+            ctx.closePath();
+            var grad = ctx.createLinearGradient(0, 0, 0, height);
+            grad.addColorStop(0.0, topC);
+            grad.addColorStop(1.0, botC);
+            ctx.lineWidth = 1;
+            ctx.strokeStyle = grad;
+            ctx.stroke();
+        }
+    }
     Rectangle {
-        visible: Theme.dockSurface === "translucent"
+        visible: Theme.dockSurface === "translucent" && !glass.blurred
         anchors.fill: parent
         radius: glass.r
         gradient: Gradient {

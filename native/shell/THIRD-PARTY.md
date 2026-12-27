@@ -20,5 +20,7 @@ subscription or its own weather source.
 
 Wayland protocols vendored in `protocols/` (XML with their licence headers intact; the client glue is
 generated from them at build time with `wayland-scanner`): `ext-foreign-toplevel-list-v1`,
-`ext-image-capture-source-v1` and `ext-image-copy-capture-v1`, from wayland-protocols (MIT licence).
-`taos-overview` also links libwayland-client (MIT).
+`ext-image-capture-source-v1` and `ext-image-copy-capture-v1`, from wayland-protocols (MIT licence);
+`blur.xml` (`org_kde_kwin_blur_manager`) and `contrast.xml` (`org_kde_kwin_contrast_manager`), from
+KDE `plasma-wayland-protocols` (LGPL-2.1-or-later).
+`taos-overview` and `taos_common` also link libwayland-client (MIT).

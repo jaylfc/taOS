@@ -96,11 +96,19 @@ FocusScope {
             shadowVerticalOffset: 8
         }
         Rectangle {
+            objectName: "glassPanel"
             anchors.fill: parent
             radius: 14
-            color: Qt.rgba(Theme.ground.r, Theme.ground.g, Theme.ground.b, root.dark ? 0.90 : 0.94)
+            color: (Theme.compositorBlur && Theme.dockSurface === "translucent") ? "transparent"
+                 : Qt.rgba(Theme.ground.r, Theme.ground.g, Theme.ground.b, root.dark ? 0.90 : 0.94)
+            gradient: (Theme.compositorBlur && Theme.dockSurface === "translucent") ? settingsBlurGrad : null
+            Gradient {
+                id: settingsBlurGrad
+                GradientStop { position: 0.0; color: Theme.glassBlurTop }
+                GradientStop { position: 1.0; color: Theme.glassBlurBottom }
+            }
             border.width: 1
-            border.color: Theme.glassStroke
+            border.color: (Theme.compositorBlur && Theme.dockSurface === "translucent") ? Theme.glassRimTop : Theme.glassStroke
         }
         Column {
             id: col
