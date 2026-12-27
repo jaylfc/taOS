@@ -26,6 +26,14 @@ class PowerSettings : public QObject {
     Q_PROPERTY(int sleepBattery READ sleepBattery NOTIFY changed)
     Q_PROPERTY(bool keepOnMedia READ keepOnMedia NOTIFY changed)
     Q_PROPERTY(bool dimBeforeOff READ dimBeforeOff NOTIFY changed)
+    Q_PROPERTY(bool oled READ oled NOTIFY changed)
+    // Which orbs with beams the screensaver draws: beamCpu is "one", "cores" or "off".
+    Q_PROPERTY(QString beamCpu READ beamCpu NOTIFY changed)
+    Q_PROPERTY(bool beamGpu READ beamGpu NOTIFY changed)
+    Q_PROPERTY(bool beamRam READ beamRam NOTIFY changed)
+    Q_PROPERTY(bool beamDisk READ beamDisk NOTIFY changed)
+    Q_PROPERTY(bool beamNet READ beamNet NOTIFY changed)
+    Q_PROPERTY(bool beamCore READ beamCore NOTIFY changed)
     Q_PROPERTY(bool hasBattery READ hasBattery CONSTANT)
     Q_PROPERTY(bool serviceRunning READ serviceRunning NOTIFY changed)
     Q_PROPERTY(QString displayNote READ displayNote NOTIFY changed)
@@ -48,6 +56,13 @@ public:
     int sleepBattery() const;
     bool keepOnMedia() const;
     bool dimBeforeOff() const;
+    bool oled() const;
+    QString beamCpu() const;
+    bool beamGpu() const;
+    bool beamRam() const;
+    bool beamDisk() const;
+    bool beamNet() const;
+    bool beamCore() const;
     bool hasBattery() const { return m_hasBattery; }
     bool serviceRunning() const;
     // The page's footnotes. They promise a screensaver lock only when the running service counts one.
@@ -55,7 +70,8 @@ public:
     QString lockNote() const;
     QString saverNote() const;
     QString errorText() const { return m_file.lastError(); }
-    // key: display_off, require_password, saver_start, sleep_ac, sleep_battery (int), keep_on_media, dim_before_off (bool).
+    // key: display_off, require_password, saver_start, sleep_ac, sleep_battery (int), keep_on_media, dim_before_off, oled,
+    // beam_gpu, beam_ram, beam_disk, beam_net, beam_core (bool), beam_cpu ("one", "cores", "off").
     // False for a bad key or an out of range value (nothing is written), or a write error.
     Q_INVOKABLE bool set(const QString &key, const QVariant &value);
     Q_INVOKABLE void lockNow();

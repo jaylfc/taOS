@@ -44,7 +44,7 @@ def test_a_change_that_alters_nothing_in_the_plan_does_not_arm_again(rig):
     armed = []
     real = r.seat.arm
     r.seat.arm = lambda timeouts: (armed.append(list(timeouts)), real(timeouts))
-    r.change(dict(BEFORE, keep_on_media=False, sleep_battery=30, another_key=1))
+    r.change(dict(BEFORE, keep_on_media=False, sleep_battery=30, another_key=1, beam_cpu="cores", beam_net=True))
     assert armed == []
     r.seat.to(15)
     assert r.log[-2:] == [(15, "lock"), (15, "sleep")], r.log

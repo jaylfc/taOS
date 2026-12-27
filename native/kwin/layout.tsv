@@ -25,6 +25,7 @@ f	644	power/taos_power/windows.py	lib/taos_power/windows.py
 f	644	power/taos_power/schedule.py	lib/taos_power/schedule.py
 f	644	power/taos_power/settings.py	lib/taos_power/settings.py
 f	644	power/taos_power/state.py	lib/taos_power/state.py
+f	644	power/taos_power/still.py	lib/taos_power/still.py
 f	644	power/taos_power/supply.py	lib/taos_power/supply.py
 f	644	power/taos_power/wlidle.py	lib/taos_power/wlidle.py
 f	755	bridge/taos-kwin-bridge	bin/taos-kwin-bridge

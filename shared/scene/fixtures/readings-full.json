@@ -1,0 +1,118 @@
+{
+ "machines": [
+  {
+   "id": "this",
+   "name": "Test PC",
+   "own": true,
+   "orbs": [
+    {
+     "id": "cpu",
+     "kind": "cpu",
+     "value": 1,
+     "cores": [
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1
+     ]
+    },
+    {
+     "id": "disk",
+     "kind": "disk",
+     "rate": 1000000000.0
+    },
+    {
+     "id": "gpu0",
+     "kind": "gpu",
+     "name": "RTX 3090",
+     "value": 1
+    },
+    {
+     "id": "gpu1",
+     "kind": "gpu",
+     "name": "RTX 3060",
+     "value": 1
+    },
+    {
+     "id": "net",
+     "kind": "net",
+     "rate": 1000000000.0
+    },
+    {
+     "id": "ram",
+     "kind": "ram",
+     "value": 1
+    }
+   ]
+  },
+  {
+   "id": "other",
+   "name": "Other PC",
+   "own": false,
+   "orbs": [
+    {
+     "id": "cpu",
+     "kind": "cpu",
+     "value": 1,
+     "cores": [
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1
+     ]
+    },
+    {
+     "id": "disk",
+     "kind": "disk",
+     "rate": 1000000000.0
+    },
+    {
+     "id": "gpu0",
+     "kind": "gpu",
+     "name": "RTX 3090",
+     "value": 1
+    },
+    {
+     "id": "gpu1",
+     "kind": "gpu",
+     "name": "RTX 3060",
+     "value": 1
+    },
+    {
+     "id": "net",
+     "kind": "net",
+     "rate": 1000000000.0
+    },
+    {
+     "id": "ram",
+     "kind": "ram",
+     "value": 1
+    }
+   ]
+  }
+ ]
+}
