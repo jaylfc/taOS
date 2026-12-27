@@ -1,5 +1,7 @@
 import type { WindowState } from "@/stores/process-store";
 import type { DockIconSize, DockPosition } from "@/stores/dock-store";
+import { useLookStore } from "@/stores/look-store";
+import { Glass } from "@/components/glass/Glass";
 import { DockIcon } from "../DockIcon";
 import { pinnedAppId } from "@/registry/app-registry";
 
@@ -20,6 +22,7 @@ export function MacosDock({
   iconSize = "medium",
   position = "bottom",
 }: DockVariantProps) {
+  const look = useLookStore((s) => s.look);
   const runningAppIds = windows.map((w) => w.appId);
   // A pin is matched by the app it launches, not by its own id: a legacy pin
   // id is not an app id, so comparing the two directly would leave its icon
@@ -29,22 +32,12 @@ export function MacosDock({
   const isLeft = position === "left";
   const dividerClassName = isLeft ? "h-px w-8 bg-shell-border my-1" : "w-px h-8 bg-shell-border mx-1";
 
-  return (
-    <div
-      data-testid="dock-variant-macos-dock"
-      className={
-        isLeft
-          ? "fixed left-3 top-1/2 -translate-y-1/2 flex flex-col items-center gap-1.5 py-3 rounded-2xl z-[9999] select-none"
-          : "fixed bottom-3 left-1/2 -translate-x-1/2 flex items-center gap-1.5 px-3 rounded-2xl z-[9999] select-none"
-      }
-      style={{
-        [isLeft ? "width" : "height"]: "var(--spacing-dock-h)",
-        padding: "var(--spacing-dock-padding)",
-        backgroundColor: "var(--color-dock-bg)",
-        border: "1px solid var(--color-dock-border)",
-        boxShadow: "var(--shadow-dock)",
-      }}
-    >
+  const containerClassName = isLeft
+    ? "fixed left-3 top-1/2 -translate-y-1/2 flex flex-col items-center gap-1.5 py-3 rounded-2xl z-[9999] select-none"
+    : "fixed bottom-3 left-1/2 -translate-x-1/2 flex items-center gap-1.5 px-3 rounded-2xl z-[9999] select-none";
+
+  const content = (
+    <>
       <button
         onClick={onLaunchpadOpen}
         className="flex items-center justify-center w-10 h-10 rounded-lg bg-shell-surface hover:bg-shell-surface-active transition-all hover:scale-110"
@@ -84,6 +77,38 @@ export function MacosDock({
       {runningNotPinned.map((appId) => (
         <DockIcon key={appId} appId={appId} isRunning={true} onClick={() => onAppClick(appId)} size={iconSize} />
       ))}
+    </>
+  );
+
+  if (look === "glass") {
+    return (
+      <Glass
+        data-testid="dock-variant-macos-dock"
+        radius="var(--spacing-dock-radius)"
+        className={containerClassName}
+        style={{
+          [isLeft ? "width" : "height"]: "var(--spacing-dock-h)",
+          padding: "var(--spacing-dock-padding)",
+        }}
+      >
+        {content}
+      </Glass>
+    );
+  }
+
+  return (
+    <div
+      data-testid="dock-variant-macos-dock"
+      className={containerClassName}
+      style={{
+        [isLeft ? "width" : "height"]: "var(--spacing-dock-h)",
+        padding: "var(--spacing-dock-padding)",
+        backgroundColor: "var(--color-dock-bg)",
+        border: "1px solid var(--color-dock-border)",
+        boxShadow: "var(--shadow-dock)",
+      }}
+    >
+      {content}
     </div>
   );
 }

@@ -1,6 +1,8 @@
 import * as icons from "lucide-react";
 import { useMobileHomeStore } from "@/stores/mobile-home-store";
 import { useProcessStore } from "@/stores/process-store";
+import { useLookStore } from "@/stores/look-store";
+import { Glass } from "@/components/glass/Glass";
 import { getApp } from "@/registry/app-registry";
 import { appRuntime } from "@/lib/app-runtime";
 import { AppTypeBadge } from "@/components/AppTypeBadge";
@@ -25,57 +27,32 @@ function resolveIcon(iconName: string): icons.LucideIcon {
 
 // Dock geometry in one place, so overlays that must stop at the dock's top
 // edge (Launchpad, toasts) use the same numbers the dock renders with.
-// Height = paddingTop + 44px button row + paddingBottom.
+// Classic height = paddingTop + 44px button row + paddingBottom.
+// Glass height = paddingTop + 66px bar + paddingBottom.
 const DOCK_PADDING_TOP = 6;
 const DOCK_ROW_HEIGHT = 44;
+const DOCK_GLASS_HEIGHT = 66;
 
 export function useMobileDockMetrics(isBrowserMobile = false) {
   const isSquareViewport = useIsSquareViewport();
+  const look = useLookStore((s) => s.look);
   const browserGap = isSquareViewport ? 12 : 54;
   const dockBaseGap = isBrowserMobile ? browserGap : 12;
+  const barHeight = look === "glass" ? DOCK_GLASS_HEIGHT : DOCK_ROW_HEIGHT;
   return {
     paddingBottom: `calc(env(safe-area-inset-bottom, 0px) + ${dockBaseGap}px)`,
-    height: `calc(env(safe-area-inset-bottom, 0px) + ${DOCK_PADDING_TOP + DOCK_ROW_HEIGHT + dockBaseGap}px)`,
+    height: `calc(env(safe-area-inset-bottom, 0px) + ${DOCK_PADDING_TOP + barHeight + dockBaseGap}px)`,
   };
 }
 
 export function MobileDock({ onOpenApp, onToggleSwitcher, onOpenLaunchpad, activeAppId, isBrowserMobile = false }: Props) {
   const dockApps = useMobileHomeStore((s) => s.dockApps);
   const windows = useProcessStore((s) => s.windows);
-
-  // The dock is the bottom-most element in the mobile column, so it owns the
-  // home-indicator / browser-chrome clearance for everything above it. We add
-  // env(safe-area-inset-bottom) on TOP of a base gap so the dock (and the app
-  // content that ends just above it) always clears the home indicator. In PWA
-  // mode the inset is non-zero (notch devices); in browser mode it is 0, so we
-  // add extra room to keep the dock above Safari's ~50 px URL/tab bar.
-  //
-  // That browser reserve is a fixed guess, and on a square screen it is a bad
-  // trade. The root is already sized with 100dvh (see .taos-mobile-root), and
-  // the dynamic viewport unit ALREADY excludes whatever browser chrome is
-  // showing — so the reserve is belt-and-braces on top of a fit that is
-  // correct. On a tall phone the extra 54px is barely noticeable; on a roughly
-  // square display it strands the dock well above the bottom edge, because the
-  // same fixed cost is a much larger share of a much shorter screen.
-  //
-  // So keep the full reserve where it was measured and is cheap, and shrink it
-  // to the PWA gap on square screens, where dvh is doing the real work anyway.
+  const look = useLookStore((s) => s.look);
   const { paddingBottom: dockPaddingBottom } = useMobileDockMetrics(isBrowserMobile);
 
-  return (
-    <div
-      role="toolbar"
-      aria-label="Dock"
-      className="shrink-0"
-      style={{
-        display: "flex",
-        alignItems: "center",
-        justifyContent: "center",
-        gap: 8,
-        paddingTop: DOCK_PADDING_TOP,
-        paddingBottom: dockPaddingBottom,
-      }}
-    >
+  const buttons = (
+    <>
       {/* Launchpad / All Apps button */}
       <button
         onClick={onOpenLaunchpad}
@@ -188,6 +165,58 @@ export function MobileDock({ onOpenApp, onToggleSwitcher, onOpenLaunchpad, activ
       >
         <icons.Layers size={20} style={{ color: "rgba(255,255,255,0.7)" }} />
       </button>
+    </>
+  );
+
+  if (look === "glass") {
+    return (
+      <div
+        role="toolbar"
+        aria-label="Dock"
+        className="shrink-0"
+        style={{
+          display: "flex",
+          alignItems: "center",
+          justifyContent: "center",
+          paddingTop: DOCK_PADDING_TOP,
+          paddingBottom: dockPaddingBottom,
+          paddingLeft: 12,
+          paddingRight: 12,
+        }}
+      >
+        <Glass
+          radius={28}
+          over="wallpaper"
+          style={{
+            width: "100%",
+            height: DOCK_GLASS_HEIGHT,
+            display: "flex",
+            alignItems: "center",
+            justifyContent: "space-evenly",
+            padding: "0 8px",
+          }}
+        >
+          {buttons}
+        </Glass>
+      </div>
+    );
+  }
+
+  return (
+    <div
+      role="toolbar"
+      aria-label="Dock"
+      className="shrink-0"
+      style={{
+        display: "flex",
+        alignItems: "center",
+        justifyContent: "center",
+        gap: 8,
+        paddingTop: DOCK_PADDING_TOP,
+        paddingBottom: dockPaddingBottom,
+      }}
+    >
+      {buttons}
     </div>
   );
 }
