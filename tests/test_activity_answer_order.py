@@ -8,8 +8,8 @@ import time
 from types import SimpleNamespace
 
 import pytest
+from test_activity_model_use import _agent, _coding, _collector, _entry, _feed, _me, _tasks
 
-from tests.test_activity_model_use import _agent, _coding, _collector, _entry, _feed, _me, _tasks
 from tinyagentos.activity.answers import record_answers
 from tinyagentos.activity.model_switches import uses
 from tinyagentos.coding_live.wire import parse
