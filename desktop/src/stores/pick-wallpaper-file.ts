@@ -88,24 +88,12 @@ export function pickWallpaperFile(
     return a.w * a.h - b.w * b.h;
   };
 
-  // 2. order the pool by nearest aspect ratio first.
+  // 2. only the pictures of the nearest aspect ratio, smallest first.
   const ordered = [...pool].sort(byAspectThenSize);
+  const nearest = aspectDistance(ordered[0]!);
+  const sameRatio = ordered.filter((e) => aspectDistance(e) === nearest);
 
-  // 3. within that order, the smallest picture large enough in both dimensions.
-  //    Nearest aspect ratio dominates: among the large-enough pictures take the
-  //    one with the nearest aspect ratio, and among equal ratios the smallest
-  //    pixel count. (`ordered` is already aspect-then-size sorted, so the first
-  //    large-enough entry is exactly that pick.)
-  const bigEnough = ordered.find((e) => e.w >= width && e.h >= height);
-  if (bigEnough) {
-    return bigEnough.url;
-  }
-
-  // 4. none large enough: the largest of the nearest ratio. `ordered` is
-  //    aspect-sorted, so the first entry is the nearest ratio; among entries of
-  //    that ratio take the largest by pixel count.
-  const nearestAspect = aspectDistance(ordered[0]!);
-  const nearestRatio = ordered.filter((e) => aspectDistance(e) === nearestAspect);
-  const largest = [...nearestRatio].sort((a, b) => b.w * b.h - a.w * a.h)[0]!;
-  return largest.url;
+  // 3. the smallest that is large enough in both dimensions, else 4. the largest.
+  const bigEnough = sameRatio.find((e) => e.w >= width && e.h >= height);
+  return (bigEnough ?? sameRatio[sameRatio.length - 1]!).url;
 }

@@ -226,6 +226,9 @@ export function WallpaperPicker({ open, onClose }: Props) {
                             wallpaperLightImage: image,
                             wallpaperLightMobileImage: image,
                             wallpaperLightFallback: "#f0f0f0",
+                            // One picture for every size: files left from the last
+                            // wallpaper would win over it.
+                            wallpaperFiles: undefined,
                             wallpaperKind: "image",
                             wallpaperOverlayText: label,
                             wallpaperIdByTheme: {

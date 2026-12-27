@@ -94,8 +94,8 @@ describe("tsk-eklkjk wallpaper themes", () => {
 
   it("the accent reads at 4.5:1 or better on its theme's body colour", () => {
     const bodyOf: Record<string, string> = {
-      "fjord": "#1a1b2b", // taOS Dark body
-      "dune": "#1a1b2b",
+      "fjord": "#1d1d1f", // the dark body of tokens.css, which they inherit
+      "dune": "#1d1d1f",
       "fjord-light": "#f4f5f7", // taOS Light body
       "dune-light": "#f4f5f7",
     };

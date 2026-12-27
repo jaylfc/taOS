@@ -1,6 +1,12 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { render, screen, fireEvent } from "@testing-library/react";
 import { WallpaperPicker } from "./WallpaperPicker";
+
+vi.mock("./WallhavenBrowser", () => ({
+  WallhavenBrowser: ({ onSelect }: { onSelect: (url: string, label: string) => void }) => (
+    <button onClick={() => onSelect("https://w.example/full/pic.jpg", "Wallhaven: pic")}>pick online</button>
+  ),
+}));
 import { useThemeStore } from "@/stores/theme-store";
 
 describe("WallpaperPicker", () => {
@@ -153,5 +159,18 @@ describe("WallpaperPicker", () => {
     render(<WallpaperPicker open={true} onClose={vi.fn()} />);
     expect(screen.getByText("Upload an image")).toBeInTheDocument();
     expect(screen.getByText("Search Wallhaven")).toBeInTheDocument();
+  });
+
+  it("an online picture replaces a wallpaper that has a file per size", () => {
+    // The per-size files win over the single image on every surface, so files left
+    // from Fjord would keep Fjord on the screen.
+    useThemeStore.getState().setWallpaper("fjord");
+    expect(useThemeStore.getState().wallpaperFiles).toBeDefined();
+    render(<WallpaperPicker open={true} onClose={vi.fn()} />);
+    fireEvent.click(screen.getByRole("button", { name: "Browse online wallpapers" }));
+    fireEvent.click(screen.getByText("pick online"));
+    const s = useThemeStore.getState();
+    expect(s.wallpaperImage).toBe("url('https://w.example/full/pic.jpg')");
+    expect(s.wallpaperFiles).toBeUndefined();
   });
 });

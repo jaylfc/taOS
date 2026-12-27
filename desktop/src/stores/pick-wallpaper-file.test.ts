@@ -98,6 +98,9 @@ describe("pickWallpaperFile", () => {
     // 5120x2160 has no large-enough landscape picture (max landscape height is
     // 1440), so it falls to the nearest aspect ratio: 3440x1440.
     expect(sizeOf(5120, 2160)).toBe("3440x1440");
+    // a little larger than the nearest picture: still that one, as the native
+    // desktop does, never a 16:9 picture because it happens to cover the screen.
+    expect(sizeOf(3600, 1440)).toBe("3440x1440");
     // exact ratio matches pick that exact size.
     expect(sizeOf(3840, 1200)).toBe("3840x1200");
     expect(sizeOf(5120, 1440)).toBe("5120x1440");

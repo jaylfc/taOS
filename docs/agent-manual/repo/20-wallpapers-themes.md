@@ -38,7 +38,8 @@ on their screen, these rules hold.
 - Dark then light accent: Fjord `#4fd8b4` and `#0d7f68`; Dune `#ff9d66` and
   `#b8501c`. Where the accent is text or carries text it reads at 4.5:1 contrast or
   better on the theme's body colour.
-- Dark and light follow the system scheme, as the Graphite default does.
+- Dark or light follows the selected taOS theme, not the system scheme: Fjord Light
+  stays light, and shows the light pictures, when the system is dark.
 
 ## Where this lives
 
