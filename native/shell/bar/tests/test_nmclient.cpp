@@ -357,6 +357,31 @@ private slots:
         QVERIFY(!client->ethernetConfirmPending());
         QVERIFY(nm->called(DEV + ".Disconnect"));
     }
+    void savedEthernetProfileForOtherPortIsSkipped() {
+        nm->addEthernet(30, true, 0, QStringLiteral("enp6s0"));
+        nm->addSavedEthernet(QStringLiteral("Other cable"), QStringLiteral("eno9"), false);
+        startClient();
+        QTRY_VERIFY(client->ethernetSwitchVisible());
+        client->setEthernetEnabled(true);
+        QTRY_VERIFY(client->errorText().contains(QStringLiteral("eno9")));
+        QVERIFY(!nm->called(NM + ".ActivateConnection"));
+    }
+    void twoPortsAnnounceOffOnce() {
+        nm->addWifi(100);
+        nm->addEthernet(100, true, 1000, QStringLiteral("enp6s0"));
+        nm->addEthernet(100, true, 1000, QStringLiteral("eno2"));
+        startClient();
+        QTRY_VERIFY(client->ethernetEnabled());
+        QSignalSpy ann(client.get(), &NmClient::announcement);
+        client->setEthernetEnabled(false);
+        QTRY_VERIFY(!client->ethernetEnabled());
+        QTest::qWait(100);
+        int offCount = 0;
+        for (const auto &callArgs : ann) {
+            if (callArgs.at(0).toString() == QStringLiteral("Ethernet turned off")) ++offCount;
+        }
+        QCOMPARE(offCount, 1);
+    }
 };
 QTEST_MAIN(TestNmClient)
 #include "test_nmclient.moc"

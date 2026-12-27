@@ -570,14 +570,16 @@ void NmClient::setEthernetEnabled(bool on, bool confirmed) {
                      }
                  });
         }
+        auto announcedOff = QSharedPointer<bool>::create(false);
         for (auto it = m_ethDevs.cbegin(); it != m_ethDevs.cend(); ++it) {
             if (it.value().state == StUnmanaged) continue;
             call(m_bus, m_service, it.key(), QString::fromLatin1(kDevice), QStringLiteral("Disconnect"), {}, this,
-                 [this](const QDBusMessage &r) {
+                 [this, announcedOff](const QDBusMessage &r) {
                      if (isError(r)) {
                          setError(tr("This account is not allowed to turn Ethernet on or off."));
                          emit changed();
-                     } else {
+                     } else if (!*announcedOff) {
+                         *announcedOff = true;
                          announce(tr("Ethernet turned off"));
                      }
                  });
@@ -596,22 +598,32 @@ void NmClient::setEthernetEnabled(bool on, bool confirmed) {
     }
     if (managedPaths.isEmpty()) return;
 
+    auto announcedOn = QSharedPointer<bool>::create(false);
     if (!m_ethConns.isEmpty()) {
+        int activatedCount = 0;
+        QStringList skippedIfaces;
         for (auto it = m_ethConns.begin(); it != m_ethConns.end(); ++it) {
             const QString connPath = it.key();
             DBusSettings updated = it.value();
             QVariantMap conn = updated.value(QStringLiteral("connection"));
-            conn.insert(QStringLiteral("autoconnect"), true);
-            updated.insert(QStringLiteral("connection"), conn);
             const QString wantIface = conn.value(QStringLiteral("interface-name")).toString();
-            QString devPath = managedPaths.first();
+            QString devPath;
             if (!wantIface.isEmpty()) {
                 for (const QString &mp : managedPaths) {
                     if (m_ethDevs.value(mp).iface == wantIface) { devPath = mp; break; }
                 }
+                if (devPath.isEmpty()) {
+                    skippedIfaces << wantIface;
+                    continue;
+                }
+            } else {
+                devPath = managedPaths.first();
             }
+            ++activatedCount;
+            conn.insert(QStringLiteral("autoconnect"), true);
+            updated.insert(QStringLiteral("connection"), conn);
             call(m_bus, m_service, connPath, QString::fromLatin1(kConn), QStringLiteral("Update"),
-                 {QVariant::fromValue(updated)}, this, [this, connPath, devPath](const QDBusMessage &r) {
+                 {QVariant::fromValue(updated)}, this, [this, connPath, devPath, announcedOn](const QDBusMessage &r) {
                      if (isError(r)) {
                          setError(tr("This account is not allowed to turn Ethernet on or off."));
                          emit changed();
@@ -622,15 +634,19 @@ void NmClient::setEthernetEnabled(bool on, bool confirmed) {
                           {QVariant::fromValue(QDBusObjectPath(connPath)),
                            QVariant::fromValue(QDBusObjectPath(devPath)),
                            QVariant::fromValue(QDBusObjectPath(QStringLiteral("/")))},
-                          this, [this](const QDBusMessage &ar) {
+                          this, [this, announcedOn](const QDBusMessage &ar) {
                               if (isError(ar)) {
                                   setError(tr("Could not turn Ethernet on."));
                                   emit changed();
-                              } else {
+                              } else if (!*announcedOn) {
+                                  *announcedOn = true;
                                   announce(tr("Ethernet turned on"));
                               }
                           });
                  });
+        }
+        if (!skippedIfaces.isEmpty() && activatedCount == 0) {
+            setError(tr("Saved Ethernet profile for %1 does not match any managed port.").arg(skippedIfaces.join(QStringLiteral(", "))));
         }
     } else {
         for (const QString &devPath : managedPaths) {
@@ -647,11 +663,12 @@ void NmClient::setEthernetEnabled(bool on, bool confirmed) {
                  QStringLiteral("AddAndActivateConnection"),
                  {QVariant::fromValue(s), QVariant::fromValue(QDBusObjectPath(devPath)),
                   QVariant::fromValue(QDBusObjectPath(QStringLiteral("/")))},
-                 this, [this](const QDBusMessage &ar) {
+                 this, [this, announcedOn](const QDBusMessage &ar) {
                      if (isError(ar)) {
                          setError(tr("This account is not allowed to turn Ethernet on or off."));
                          emit changed();
-                     } else {
+                     } else if (!*announcedOn) {
+                         *announcedOn = true;
                          announce(tr("Ethernet turned on"));
                      }
                  });
