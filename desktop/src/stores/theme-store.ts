@@ -3,80 +3,25 @@ import type { ThemeConfig } from "@/theme/theme-config";
 import { ALLOWED_TOKENS } from "@/theme/theme-config";
 import { BUILTIN_THEMES } from "@/theme/builtin-themes";
 import { randomId } from "@/lib/uid";
+// tsk-eklkjk: the Wallpaper type and the five owner-requested wallpapers live
+// in builtin-wallpapers.ts (split out so this file stays within its size
+// baseline, lead decision on bus 16890). Re-exported so existing importers of
+// `Wallpaper` from theme-store keep working.
+import { BUILTIN_WALLPAPERS } from "@/stores/builtin-wallpapers";
+
+export type { Wallpaper } from "@/stores/builtin-wallpapers";
+import type { Wallpaper } from "@/stores/builtin-wallpapers";
 
 // Wallpapers are split into (image, fallback) pairs rather than a single
 // background-shorthand so CSS media queries can control background-size
 // per viewport (cover on desktop, contain on mobile so the full image is
 // visible instead of cropped at the edges).
 
-export interface Wallpaper {
-  id: string;
-  label: string;
-  image: string; // desktop background-image (empty for animated wallpapers)
-  mobileImage?: string; // portrait-cropped variant, falls back to `image` if absent
-  fallback: string; // background-color used as a fallback colour behind the image
-  // "image" = CSS background (url/gradient); "animated" = a live render component
-  // selected by `component`. Defaults to "image" when absent.
-  kind?: "image" | "animated";
-  // Render component id for animated wallpapers (e.g. "neural"). New animated
-  // wallpapers register a renderer and reference it here.
-  component?: string;
-  // Optional default slogan overlaid (centered) on top of this wallpaper. null /
-  // absent = no slogan. The overlay is generic, not tied to any wallpaper kind;
-  // the user can toggle it off. Styling (colour/size/effects) defaults for now.
-  overlayText?: string | null;
-  // Optional light-scheme variants. When the active theme reads as light, these
-  // are used instead so the wallpaper inverts with the theme. Fall back to the
-  // dark image when absent.
-  lightImage?: string;
-  lightMobileImage?: string;
-  lightFallback?: string;
-  // tsk-eklkjk: per-size picture files for this wallpaper, keyed "WxH" -> CSS
-  // url(...), split by scheme. When present, the desktop, the phone shell and
-  // the Settings thumbnail pick the file that fits the viewport with
-  // pickWallpaperFile() instead of using the single `image`/`lightImage`. The
-  // six shapes on disk: 1080x2400, 3440x1440, 3840x1200, 3840x2160, 3840x2400,
-  // 5120x1440, plus a 480px-wide thumb.jpg for the picker tiles.
-  files?: { dark: Record<string, string>; light: Record<string, string> };
-  thumb?: string; // small picture for the picker tile (never the 4K file)
-}
-
 // Section of wallpaper items shown in the picker, grouped by source.
 export interface WallpaperSection {
   id: string;
   label: string;
   items: Wallpaper[];
-}
-
-// tsk-eklkjk: build the per-size picture map for one of the five owner-requested
-// wallpapers. The files live at static/wallpapers/<id>/<dark|light>-<WxH>.jpg
-// (six shapes) with a 480px-wide thumb.jpg for the picker tiles. Kept here so
-// the catalogue stays declarative and the six sizes are spelled once.
-const WP_SIZES = [
-  "1080x2400",
-  "3440x1440",
-  "3840x1200",
-  "3840x2160",
-  "3840x2400",
-  "5120x1440",
-] as const;
-function wallpaperFiles(id: string, fallbackDark: string, fallbackLight: string) {
-  const dark: Record<string, string> = {};
-  const light: Record<string, string> = {};
-  for (const s of WP_SIZES) {
-    dark[s] = `url('/static/wallpapers/${id}/dark-${s}.jpg')`;
-    light[s] = `url('/static/wallpapers/${id}/light-${s}.jpg')`;
-  }
-  return {
-    files: { dark, light },
-    // A sensible default image (the 4K dark) for contexts that do not call
-    // pickWallpaperFile, plus the fallback colours behind the picture.
-    image: `url('/static/wallpapers/${id}/dark-3840x2160.jpg')`,
-    lightImage: `url('/static/wallpapers/${id}/light-3840x2160.jpg')`,
-    fallback: fallbackDark,
-    lightFallback: fallbackLight,
-    thumb: `url('/static/wallpapers/${id}/thumb.jpg')`,
-  };
 }
 
 const WALLPAPERS: Wallpaper[] = [
@@ -162,41 +107,10 @@ const WALLPAPERS: Wallpaper[] = [
     image: "linear-gradient(165deg, #16181f 0%, #1f232c 50%, #252a35 100%)",
     fallback: "#16181f",
   },
-  // tsk-eklkjk: the five owner-requested wallpapers. Each carries per-size
-  // picture files (dark + light) that pickWallpaperFile() matches to the
-  // viewport, so an ultrawide gets the ultrawide picture and a phone the
-  // portrait one. The fallback colours sit behind the picture (and letterbox
-  // the fit/center modes), sampled from each picture's dominant tone.
-  {
-    id: "fjord",
-    label: "Fjord",
-    ...wallpaperFiles("fjord", "#052623", "#d6f0e8"),
-    kind: "image",
-  },
-  {
-    id: "dune",
-    label: "Dune",
-    ...wallpaperFiles("dune", "#321013", "#fee7d4"),
-    kind: "image",
-  },
-  {
-    id: "flow",
-    label: "Flow",
-    ...wallpaperFiles("flow", "#17161b", "#eeedf2"),
-    kind: "image",
-  },
-  {
-    id: "mesh",
-    label: "Mesh",
-    ...wallpaperFiles("mesh", "#1d1d24", "#e3e2e8"),
-    kind: "image",
-  },
-  {
-    id: "terrain",
-    label: "Terrain",
-    ...wallpaperFiles("terrain", "#0e0e10", "#f0eff4"),
-    kind: "image",
-  },
+  // tsk-eklkjk: the five owner-requested wallpapers (builtin-wallpapers.ts),
+  // each carrying per-size picture files that pickWallpaperFile() matches to
+  // the viewport.
+  ...BUILTIN_WALLPAPERS,
 ];
 
 // Default wallpaper for taOS Dark: the animated graphite field.
