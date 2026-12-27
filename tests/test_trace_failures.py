@@ -352,8 +352,11 @@ async def test_group_identity_uses_the_full_text_not_the_display_truncation(worl
     assert len(answer["groups"]) == 2
     assert all(len(g["text"]) <= 200 for g in answer["groups"])
     keys = {g["key"] for g in answer["groups"]}
-    assert any(k.endswith("permission denied") for k in keys)
-    assert any(k.endswith("disk full") for k in keys)
+    import hashlib
+    assert keys == {
+        hashlib.sha256(f"{prefix}permission denied".encode()).hexdigest(),
+        hashlib.sha256(f"{prefix}disk full".encode()).hexdigest(),
+    }
 
 
 @pytest.mark.asyncio
@@ -435,3 +438,44 @@ async def test_unopenable_database_does_not_break_the_bucket(world):
     g, = answer["groups"]
     assert g["count"] == 1 and g["text"] == "disk full"
     assert [u["source"] for u in answer["unreadable"]] == ["db"]
+
+
+# ---------------------------------------------------------------------------
+# Jay's review on PR #5112 (2026-12-27): `key` must not carry the full text.
+# ---------------------------------------------------------------------------
+
+@pytest.mark.asyncio
+async def test_long_failure_text_gives_a_short_hashed_key(world):
+    import hashlib
+
+    app, callers, _ = world
+    long_text = "failure " + "x" * 5000
+    _write_db(app.state.data_dir, "x", [_err("e1", T0, long_text, "x")])
+    answer = await _failures(callers["admin"])
+    g, = answer["groups"]
+    assert g["key"] == hashlib.sha256(clean_text(long_text).encode()).hexdigest()
+    assert len(g["key"]) == 64
+    assert all(c in "0123456789abcdef" for c in g["key"])
+    assert g["key"] != long_text
+    assert len(g["text"]) <= 200
+
+
+@pytest.mark.asyncio
+async def test_two_long_texts_with_the_same_start_stay_two_groups(world):
+    import hashlib
+
+    app, callers, _ = world
+    prefix = "shared start " + "y" * 300  # well past the 200-char display cut
+    first = prefix + " first ending"
+    second = prefix + " second ending"
+    _write_db(app.state.data_dir, "x", [
+        _err("e1", T0, first, "x"),
+        _err("e2", T0 + 1, second, "x"),
+    ])
+    answer = await _failures(callers["admin"])
+    assert len(answer["groups"]) == 2
+    keys = {g["key"] for g in answer["groups"]}
+    assert keys == {
+        hashlib.sha256(clean_text(first).encode()).hexdigest(),
+        hashlib.sha256(clean_text(second).encode()).hexdigest(),
+    }

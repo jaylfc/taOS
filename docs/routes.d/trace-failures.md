@@ -26,6 +26,7 @@ failure is one line with a count. CLI: `taosctl observatory failures` with the s
   the failure's words are replaced by `<n>`, `<id>`, `<path>`, `<time>` and `<addr>`, so copies
   that differ only in those parts are one group. Per group: `count`, `agents`, `first_seen`,
   `last_seen` and up to 3 example ids; the full events stay behind the per-agent route.
+- **`key`** is the sha256 of the group's full cleaned text: a short, stable identity callers merging pages key on, however long the failure itself was.
 - **Access** is that of `GET /api/agents/{name}/trace`, asked for each agent. Agents the caller
   may not read are left out without a word; naming one in `agent` is a `403`.
 - **`complete: false`** means the scan stopped early -- `stopped` says why: `files` (200 files

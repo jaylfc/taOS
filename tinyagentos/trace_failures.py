@@ -20,6 +20,7 @@ here decides which agents a caller may read; the route passes only those in.
 """
 from __future__ import annotations
 
+import hashlib
 import ipaddress
 import re
 import sqlite3
@@ -194,11 +195,13 @@ class _Group:
             self.examples.append(str(event.get("id")))
 
     def answer(self) -> dict:
-        # `key` is the group's stable identity (the full cleaned text);
+        # `key` is the group's stable identity: the sha256 of the full
+        # cleaned text, so a long failure does not make a long answer.
         # `text` is that text truncated for display. Callers merging pages
         # must key on `key`: two different failures can share a `text`.
         return {"kind": self.kind, "tool": self.tool, "text": self.text[:200],
-                "key": self.text, "count": self.count,
+                "key": hashlib.sha256(self.text.encode()).hexdigest(),
+                "count": self.count,
                 "agents": sorted(self.agents), "first_seen": self.first_seen,
                 "last_seen": self.last_seen, "examples": self.examples}
 
