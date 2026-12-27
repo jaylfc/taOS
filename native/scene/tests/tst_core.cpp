@@ -7,6 +7,7 @@
 #include "motion.h"
 #include "scenecore.h"
 #include <QElapsedTimer>
+#include <QEventLoop>
 #include <QFile>
 #include <QJsonArray>
 #include <QJsonDocument>
@@ -14,6 +15,9 @@
 #include <QSignalSpy>
 #include <QTemporaryFile>
 #include <QTest>
+#include <QThread>
+#include <QTimer>
+#include <QSet>
 #include <algorithm>
 #include <cmath>
 #include <numeric>
@@ -34,6 +38,15 @@ static QByteArray crowd(int agents, int comets) {
         pulses.append(QJsonObject{{"seq", i}, {"at", 993.0}, {"from", QString("agent:%1").arg(i, 3, 10, QChar('0'))},
                                   {"via", "a2a"}, {"to", QString("agent:%1").arg(i + 30, 3, 10, QChar('0'))}});
     return QJsonDocument(QJsonObject{{"nodes", nodes}, {"pulses", pulses}}).toJson();
+}
+
+// A feed whose agents carry a name, so that a readable frame paints their names (a sprite).
+static QByteArray named(int agents) {
+    QJsonArray nodes;
+    for (int i = 0; i < agents; ++i)
+        nodes.append(QJsonObject{{"id", QString("agent:%1").arg(i, 3, 10, QChar('0'))}, {"kind", "agent"},
+                                 {"name", QString("Worker %1").arg(i)}, {"mood", "working"}, {"activity_shown", true}});
+    return QJsonDocument(QJsonObject{{"nodes", nodes}, {"pulses", QJsonArray()}}).toJson();
 }
 
 struct Web {
@@ -134,10 +147,14 @@ private Q_SLOTS:
                 for (int i = 0; i < glow.size(); i += 9) QVERIFY(std::abs(glow[i + 4] - glow[i + 6]) < 0.2);
                 for (int i = 0; i < line.size(); i += 11) QVERIFY(std::abs(line[i + 8] - line[i + 10]) < 0.2);
             }
-            const bool wide = size.width() >= size.height();
-            const double used = wide ? (qMin(maxX, double(size.width())) - qMax(minX, 0.0)) / size.width()
-                                     : (qMin(maxY, double(size.height())) - qMax(minY, 0.0)) / size.height();
-            QVERIFY2(used >= 0.8, qPrintable(QString("long side used %1").arg(used)));
+            // The web is a ball: at least 0.6 of the short side both ways, in the middle, clear of the edges.
+            const double side = qMin(size.width(), size.height());
+            const double across = (maxX - minX) / side, up = (maxY - minY) / side;
+            QVERIFY2(across >= 0.6 && up >= 0.6 && across <= 1 && up <= 1,
+                     qPrintable(QString("the ball is %1 by %2 of the short side").arg(across).arg(up)));
+            const double offX = (minX + maxX - size.width()) / 2 / side, offY = (minY + maxY - size.height()) / 2 / side;
+            QVERIFY2(std::abs(offX) <= 0.12 && std::abs(offY) <= 0.12,
+                     qPrintable(QString("off the middle by %1, %2 of the short side").arg(offX).arg(offY)));
         }
     }
 
@@ -193,7 +210,7 @@ private Q_SLOTS:
         QJSValue places = webPlaces();
         for (const QSize size : webSizes) {
             for (int seed : {1, 2, 3, 7, 8, 9}) {
-                for (double t = 0; t < 200; t += 12.5) {     // one whole turn
+                for (double t = 0; t < 200; t += 12.5) {     // some five turns
                     const Web web = webAt(places, t, size, seed);
                     const double top = *std::min_element(web.y.begin(), web.y.end()),
                                  bottom = *std::max_element(web.y.begin(), web.y.end()),
@@ -219,6 +236,114 @@ private Q_SLOTS:
                 }
             }
         }
+    }
+
+    // One round ball in the middle: over a turn it is as wide as it is high within 5 percent (the spread of its
+    // points about their middle, mean of four seeds), at least 0.6 of the short side at every moment and never far from the
+    // middle of the screen it is given.
+    void roundBallInTheMiddle() {
+        QJSValue places = webPlaces();
+        for (const QSize size : webSizes) {
+            const double side = qMin(size.width(), size.height());
+            double xx = 0, yy = 0, far = 0, least = 1e9, most = 0, narrow = 9, wide = 0;
+            for (int seed : {1, 2, 3, 7}) {
+                for (double t = 0; t < 200; t += 2.5) {
+                    const Web web = webAt(places, t, size, seed);
+                    const double n = double(web.x.size());
+                    const double mx = std::accumulate(web.x.begin(), web.x.end(), 0.0) / n;
+                    const double my = std::accumulate(web.y.begin(), web.y.end(), 0.0) / n;
+                    for (size_t i = 0; i < web.x.size(); ++i) {
+                        xx += (web.x[i] - mx) * (web.x[i] - mx);
+                        yy += (web.y[i] - my) * (web.y[i] - my);
+                    }
+                    const auto [left, right] = std::minmax_element(web.x.begin(), web.x.end());
+                    const auto [top, bottom] = std::minmax_element(web.y.begin(), web.y.end());
+                    far = std::max(far, std::hypot(mx - size.width() / 2.0, my - size.height() / 2.0) / side);
+                    least = std::min({least, (*right - *left) / side, (*bottom - *top) / side});
+                    most = std::max({most, (*right - *left) / side, (*bottom - *top) / side});
+                    narrow = std::min(narrow, (*right - *left) / (*bottom - *top));
+                    wide = std::max(wide, (*right - *left) / (*bottom - *top));
+                }
+            }
+            const double round = std::sqrt(xx / yy);
+            const QString got = QString("%1x%2: across/up %3, %4 to %5 of the short side, middle off by %6")
+                                    .arg(size.width()).arg(size.height()).arg(round).arg(least).arg(most).arg(far);
+            qInfo("%s", qPrintable(got));
+            QVERIFY2(round >= 0.95 && round <= 1.05, qPrintable(got));
+            QVERIFY2(least >= 0.6 && most <= 1, qPrintable(got));
+            QVERIFY2(far <= 0.12, qPrintable(got));
+            // At every moment, not only over a turn: the owner saw a squished ball when it was 0.9.
+            QVERIFY2(narrow >= 0.95 && wide <= 1.05, qPrintable(QString("the outline is %1 to %2 as wide as high").arg(narrow).arg(wide)));
+        }
+    }
+
+    // A pulse in Qt's own engine runs along the web: what it adds to the draw lists in its sender's colour lies
+    // on a link, and the orbs are points of the web. The links are the lines of the same moment without the pulse.
+    void pulseRunsOnALink() {
+        const QJsonArray colours{"#FF2020", "#20FF20", "#2020FF", "#FFE020", "#20FFE0", "#FF20FF"};
+        QJsonArray nodes;
+        for (int i = 0; i < colours.size(); ++i)
+            nodes.append(QJsonObject{{"id", QString("agent:%1").arg(i)}, {"kind", "agent"}, {"mood", "idle"},
+                                     {"colour", colours.at(i)}, {"activity_shown", true}});
+        nodes.append(QJsonObject{{"id", "a2a"}, {"kind", "a2a"}});
+        const auto feed = [&nodes](bool pulse) {
+            QJsonArray pulses;
+            if (pulse)
+                pulses.append(QJsonObject{{"seq", 1}, {"at", 1000.0}, {"from", "agent:0"}, {"via", "a2a"},
+                                          {"to", "agent:3"}});
+            return QJsonDocument(QJsonObject{{"nodes", nodes}, {"pulses", pulses}}).toJson();
+        };
+        const auto pale = [](const float *c) { return std::abs(c[0] - c[2]) < 0.2 && std::abs(c[0] - c[1]) < 0.2; };
+        const auto red = [](const float *c) { return c[0] - c[1] > 0.2 && c[0] - c[2] > 0.2; };
+        // How far the point is from the stretch between the two ends of a line of the draw list.
+        const auto off = [](double x, double y, const float *l) {
+            const double dx = l[2] - l[0], dy = l[3] - l[1], len = dx * dx + dy * dy;
+            const double u = len > 0 ? std::clamp(((x - l[0]) * dx + (y - l[1]) * dy) / len, 0.0, 1.0) : 0;
+            return std::hypot(x - l[0] - u * dx, y - l[1] - u * dy);
+        };
+        for (const QSize size : {QSize(3840, 1200), QSize(1920, 1080), QSize(1200, 1920)}) {
+            // The pulse plays 5 seconds after "at" and takes 1.5 seconds or more.
+            for (double t : {1005.3, 1005.7, 1006.1, 1006.4}) {
+                QVERIFY(core.setFeed(feed(false)));
+                const Scene::Frame quiet = at(t, size);
+                QVERIFY(core.setFeed(feed(true)));
+                const Scene::Frame busy = at(t, size);
+                const QList<float> before = floats(quiet.line), after = floats(busy.line), shape = floats(busy.shape);
+                QList<const float *> links;   // a link of an orb has the orb's colour, so every line counts
+                for (int i = 0; i < before.size(); i += 11) links.append(before.constData() + i);
+                int added = 0;
+                for (int i = 0; i < after.size(); i += 11) {
+                    const float *l = after.constData() + i;
+                    if (!red(l + 8)) continue;
+                    bool there = false;
+                    for (int j = 0; j < before.size() && !there; j += 11)
+                        there = std::equal(l, l + 4, before.constData() + j);
+                    if (there) continue;
+                    ++added;
+                    double best = 1e9;
+                    for (const float *k : links) best = std::min(best, std::max(off(l[0], l[1], k), off(l[2], l[3], k)));
+                    QVERIFY2(best <= 1, qPrintable(QString("%1x%2 t %3: a piece of the pulse from %4,%5 to %6,%7 is %8 px off the web")
+                                                       .arg(size.width()).arg(size.height()).arg(t)
+                                                       .arg(l[0]).arg(l[1]).arg(l[2]).arg(l[3]).arg(best)));
+                }
+                QVERIFY2(added > 0, qPrintable(QString("%1x%2 t %3: no pulse on the web").arg(size.width())
+                                                   .arg(size.height()).arg(t)));
+                // Every agent's ball sits where links of the web end.
+                int orbs = 0;
+                for (int i = 0; i < shape.size(); i += 9) {
+                    const float *c = shape.constData() + i;
+                    if (c[8] != 0 || pale(c + 4) || c[2] < 6 * qMin(size.width(), size.height()) / 720.0) continue;
+                    ++orbs;
+                    int ends = 0;
+                    for (const float *k : links)
+                        ends += std::hypot(k[0] - c[0], k[1] - c[1]) <= 1 || std::hypot(k[2] - c[0], k[3] - c[1]) <= 1;
+                    QVERIFY2(ends >= 1, qPrintable(QString("%1x%2 t %3: an orb at %4,%5 is not on the web")
+                                                       .arg(size.width()).arg(size.height()).arg(t).arg(c[0]).arg(c[1])));
+                }
+                QVERIFY2(orbs >= colours.size(), qPrintable(QString("%1 orbs").arg(orbs)));
+            }
+        }
+        QVERIFY(core.setFeed({}));
     }
 
     // Few, large triangles, as in the sample the owner chose (190 points).
@@ -338,12 +463,20 @@ private Q_SLOTS:
             QJSValue options = js.newObject();
             options.setProperty("width", 3840);
             options.setProperty("height", 1200);
+            options.setProperty("flights", false);       // as the picture calls it
             QElapsedTimer alone;
             alone.start();
             for (int i = 0; i < 20; ++i) scene.property("pieces").call({feed, QJSValue(999 + i * 0.03), options});
             qInfo("200 nodes, %d comets: %.1f ms a frame (core, web and lists), of which the core alone %.1f ms",
                   comets, ms, alone.nsecsElapsed() / 1e6 / 20);
         }
+        // Ten pulses on the web at once, every end of them seated.
+        QVERIFY(core.setFeed(crowd(60, 10)));
+        at(999, {3840, 1200});
+        QElapsedTimer busy;
+        busy.start();
+        for (int i = 0; i < 20; ++i) at(999 + i * 0.03, {3840, 1200});
+        qInfo("60 agents, 10 comets: %.1f ms a frame", busy.nsecsElapsed() / 1e6 / 20);
         for (int comets : {0, 2}) {
             QVERIFY(core.setFeed(crowd(20, comets)));
             QElapsedTimer timer;
@@ -357,6 +490,19 @@ private Q_SLOTS:
     void badFeedRefused() {
         QVERIFY(!core.setFeed("nonsense"));
         QVERIFY(!core.setFeed("[1]"));
+    }
+
+    // The two settings are apart, and both say nothing until somebody sets them.
+    void whatIsReadableWhileLockedIsItsOwnValue() {
+        Scene::Show show;
+        QCOMPARE(show.level(), QStringLiteral("none"));
+        show.readable = QStringLiteral("all");
+        show.locked = true;
+        QCOMPARE(show.level(), QStringLiteral("none"));
+        show.whileLocked = QStringLiteral("names");
+        QCOMPARE(show.level(), QStringLiteral("names"));
+        show.locked = false;
+        QCOMPARE(show.level(), QStringLiteral("all"));
     }
 
     void clockNeverFasterThanSet() {
@@ -398,7 +544,89 @@ private Q_SLOTS:
         QVERIFY(Scene::reducedMotion(off.fileName()));
         QVERIFY(!Scene::reducedMotion(on.fileName()));
     }
+
+    // The feed can change while the picture plays (commit 1). A Worker runs the core on its own thread;
+    // setFeed is thread safe and is taken up by the next frame. A feed of nobody is no feed at all, and a
+    // feed that is not a JSON object is refused.
+    void feedChangesWhileItPlays() {
+        Scene::Worker worker;
+        // Nothing yet: no feed, so no picture of anybody.
+        QCOMPARE(renderAgentNames(worker, request(100)), 0);
+        // A feed of two named agents, readable: their names are drawn.
+        QVERIFY(worker.setFeed(named(2)));
+        QCOMPARE(renderAgentNames(worker, request(200, QStringLiteral("all"))), 2);
+        // The feed changes while it plays: the next frame shows the new feed, not the old one.
+        QVERIFY(worker.setFeed(named(9)));
+        QCOMPARE(renderAgentNames(worker, request(300, QStringLiteral("all"))), 9);
+        // A feed of nobody is no feed at all: the text goes.
+        QVERIFY(worker.setFeed({}));
+        QCOMPARE(renderAgentNames(worker, request(400, QStringLiteral("all"))), 0);
+        // A feed that is not an object is refused, and the feed before (none) stands.
+        QVERIFY(!worker.setFeed("nonsense"));
+        QCOMPARE(renderAgentNames(worker, request(500, QStringLiteral("all"))), 0);
+    }
+
+    // The level counts in the very next frame (commit 1): with a feed, a frame at "all" carries the names and
+    // cards, and the frame after a fall to "none" carries none of them. The text is made from the feed and the
+    // level of the frame, so there is no text of the level before left to show.
+    void levelCountsInTheVeryNextFrame() {
+        Scene::Worker worker;
+        QVERIFY(worker.setFeed(named(3)));
+        QVERIFY(renderSprites(worker, request(300, QStringLiteral("all"))) > 0);
+        // The level falls to none: no text in the very next frame.
+        QCOMPARE(renderSprites(worker, request(301, QStringLiteral("none"))), 0);
+        // And back up: the feed is still the person's, so the names are drawn again.
+        QVERIFY(renderSprites(worker, request(302, QStringLiteral("all"))) > 0);
+    }
+
+    static Scene::Request request(double time, const QString &readable = QStringLiteral("none")) {
+        Scene::Request r;
+        r.time = time;
+        r.size = QSize(1920, 1080);
+        r.seed = 7;
+        r.glow = 1.0;
+        r.still = false;
+        r.readable = readable;
+        return r;
+    }
+
+    // Renders one frame on the worker's thread and counts the painted sprites (text) it returns. The frame
+    // comes back on this thread (the worker posts it here), so a short event loop waits for it without a race.
+    static int renderSprites(Scene::Worker &worker, const Scene::Request &request) {
+        int sprites = -1;
+        QEventLoop loop;
+        QTimer guard;
+        guard.setSingleShot(true);
+        worker.render(request, &worker, [&](const Scene::Frame &frame) {
+            sprites = frame.sprites.size();
+            loop.quit();
+        });
+        QObject::connect(&guard, &QTimer::timeout, &loop, &QEventLoop::quit);
+        guard.start(5000);
+        loop.exec();
+        return sprites;
+    }
+
+    // The number of distinct agents whose name is painted in one frame. A name sprite is painted twice (a
+    // shade behind it and the name itself), but both carry the same key, so each agent is counted once. The
+    // clock is a text sprite too, but its text is a time of day, never an agent name, so it is not counted.
+    static int renderAgentNames(Scene::Worker &worker, const Scene::Request &request) {
+        QSet<QString> names;
+        QEventLoop loop;
+        QTimer guard;
+        guard.setSingleShot(true);
+        worker.render(request, &worker, [&](const Scene::Frame &frame) {
+            for (const Scene::Sprite &sprite : frame.sprites)
+                if (sprite.key.startsWith(QStringLiteral("text")) && sprite.key.contains(QStringLiteral("Worker ")))
+                    names.insert(sprite.key);
+            loop.quit();
+        });
+        QObject::connect(&guard, &QTimer::timeout, &loop, &QEventLoop::quit);
+        guard.start(5000);
+        loop.exec();
+        return names.size();
+    }
 };
 
-QTEST_GUILESS_MAIN(TstCore)
+QTEST_MAIN(TstCore)
 #include "tst_core.moc"

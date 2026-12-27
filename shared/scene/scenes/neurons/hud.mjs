@@ -1,0 +1,109 @@
+// Names under the balls, and the clock with date and counts.
+
+import { rgb } from "./paint.mjs";
+import { clean } from "./cards.mjs";
+
+var WHITE = "#F2F2F5";
+var GREY = "#A9ADB8";
+var AMBER = "#F5B841";
+
+// A hub's colour half way to white: dark ones could not be read.
+function pale(hex) {
+  var c = rgb(hex);
+  var out = "#";
+  for (var i = 0; i < 3; i++) out += Math.round(255 * (0.5 + 0.5 * c[i])).toString(16);
+  return out;
+}
+
+// Names go under their ball or hub. Names that would touch push each other apart: the higher one stays and the
+// lower one gives way downwards, softly as they close in from the side, so every name stays below its orb. At the
+// bottom edge, where there is no room left, the name of the farther orb is left out.
+function names(bodies, nodes, o) {
+  var u = Math.min(o.width, o.height) / 720;
+  var size = Math.max(10, 16 * u);
+  var most = 118 * Math.max(0.35, u);
+  var lowest = o.height - size * 1.35;
+  var tall = size * 1.25;
+  var list = [];
+  var out = [];
+  var i;
+  var j;
+  for (i = 0; i < bodies.length; i++) {
+    var p = bodies[i];
+    var node = nodes["$" + p.label];
+    var text = node ? clean(node.name, 60) : "";
+    if (!text) continue;
+    // Under the outer amber ring of one that needs the person.
+    var under = p.size * (node.mood === "needs_you" ? 3.05 : 1) + 7 * u;
+    list.push({ p: p, text: text, x: p.place[0], y: Math.min(lowest, p.place[1] + under) });
+  }
+  list.sort(function (a, b) { return a.y - b.y || (a.p.label < b.p.label ? -1 : 1); });
+  var placed = [];
+  for (i = 0; i < list.length; i++) {
+    var one = list[i];
+    for (j = 0; j < placed.length; j++) {
+      var e = placed[j];
+      var weight = Math.max(0, Math.min(1, 1 - (Math.abs(e.x - one.x) - most) / (40 * u)));
+      if (weight > 0 && e.y + tall > one.y) one.y += weight * (e.y + tall - one.y);
+    }
+    one.y = Math.min(lowest, one.y);
+    placed.push(one);
+    placed.sort(function (a, b) { return a.y - b.y; });
+  }
+  // The nearest first, so that it is the one that stays when there is no room.
+  list.sort(function (a, b) { return b.p.near - a.p.near || (a.p.label < b.p.label ? -1 : 1); });
+  var kept = [];
+  for (i = 0; i < list.length; i++) {
+    var n = list[i];
+    var covered = false;
+    for (j = 0; j < kept.length; j++) {
+      if (Math.abs(kept[j].x - n.x) < most && Math.abs(kept[j].y - n.y) < size * 1.2) covered = true;
+    }
+    if (covered) continue;
+    kept.push(n);
+    // A dark edge behind the letters, so no line of the web runs through them.
+    out.push({ t: "shade", text: n.text, x: n.x, y: n.y, size: size, max: most, align: "center", colour: WHITE, alpha: 0.9 });
+    out.push({
+      t: "name", text: n.text, x: n.x, y: n.y, size: size, max: most, align: "center",
+      // Below half bright also with what still shines through the dark edge, so a name never marks a panel.
+      colour: n.p.shape === "hub" ? pale(n.p.colour) : WHITE, alpha: Math.min(0.47, 0.38 + 0.12 * n.p.light)
+    });
+  }
+  return out;
+}
+
+// Clock, date and counts, top right. They wander a little all the time.
+function clockText(feed, nodes, time, o) {
+  var u = Math.min(o.width, o.height) / 720;
+  var right = o.width - Math.max(24, o.width * 0.03) - 14 * u + 14 * u * Math.sin(time * Math.PI * 2 / 310);
+  var y = o.height * 0.05 + 12 * u * Math.sin(time * Math.PI * 2 / 190);
+  var out = [];
+  var add = function (text, size, colour, weight) {
+    out.push({
+      t: "plain", text: text, x: right, y: y, size: size * u, max: 240 * u, align: "right", colour: colour,
+      alpha: o.shown, weight: weight
+    });
+    y += size * u * 1.4;
+  };
+  if (o.clock) {
+    add(clean(o.clock.time, 16), 54, WHITE, 300);
+    add(clean(o.clock.date, 48), 16, GREY, 400);
+  }
+  if (!feed || o.readable === "none") return out;
+  var working = 0;
+  var needs = 0;
+  var agents = 0;
+  var id;
+  for (id in nodes) {
+    var mood = nodes[id].mood;
+    if (typeof mood !== "string") continue;
+    agents += 1;
+    if (mood === "working") working += 1;
+    if (mood === "needs_you") needs += 1;
+  }
+  if (agents) add(working + " working", 16, GREY, 400);
+  if (needs) add(needs + " needs you", 16, AMBER, 400);
+  return out;
+}
+
+export { names, clockText };

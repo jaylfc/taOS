@@ -12,6 +12,13 @@ Qt loads `core/scene.mjs` as a module, as it is. A picture with 20 agents takes 
 
 `scenes/neurons/draw.mjs` gives one frame as flat draw lists: `frame(feed, time, { width, height, seed, glow, still })`. Without a feed it is the living web alone. Same language rules as the core.
 
+The web is one round ball that turns. Every agent, service and model is a point of it (`scenes/neurons/scatter.mjs`),
+and pulses, sparks and flashes run along its lines from point to point (`scenes/neurons/routes.mjs`). A pulse keeps its way
+as point numbers, so head and tail lie on lines in every frame.
+
+The core can place agents and hubs through `options.scatter`, a function `(ids, width, height, seed, agents) -> {id: {x, y}}`
+(off unless given), and `options.flights: false` leaves out its own comets and sparks. `scenes/neurons` uses only the second.
+
 ## Shaders
 
 The files in `glsl/` hold the shared functions and the main body. They are not a finished shader for either host. `node shared/scene/glsl/build.mjs <out-dir>` writes both versions and does not commit them:

@@ -28,7 +28,10 @@ function optionsOf(options) {
     brightness: typeof o.brightness === "number" ? o.brightness : 0.7,
     speed: typeof o.speed === "number" ? o.speed : 1,
     names: o.names === true,
-    cards: o.cards !== false
+    cards: o.cards !== false,
+    scatter: typeof o.scatter === "function" ? o.scatter : null,
+    // Off: no comets and no sparks, for a picture that draws its own.
+    flights: o.flights !== false
   };
 }
 
@@ -304,8 +307,10 @@ function pieces(feed, time, options) {
       out.push(piece([rec.x, rec.y], rec.size * 3.05, AMBER, 0.55 * settings.brightness, "ring", rec.id, null));
     }
   }
-  addSpark(out, feed || {}, placed, time, settings);
-  addComets(out, feed || {}, time, placed, settings);
+  if (settings.flights) {
+    addSpark(out, feed || {}, placed, time, settings);
+    addComets(out, feed || {}, time, placed, settings);
+  }
   addCards(out, feed || {}, time, placed, settings);
   out.sort(function (a, b) {
     var ao = SHAPE_ORDER[a.shape];

@@ -5,10 +5,16 @@
 // fault is another code, so that taos-power can lock the PC:
 //   2 wrong arguments   3 --locked without the lock screen permission   4 the graphics chip is another one
 //   5 cannot draw       6 no Wayland display or no layer shell
-// It holds no password code and no network code.
+// It holds no password code. Its only way out to a network is the activity feed of the person's own hub
+// (saveraccess.h). The person's own account can ask it for a picture of itself (still.h).
 #include "chipcheck.h"
+#include "scenedriver.h"
 #include "host.h"
+#include "live.h"
 #include "lockpermit.h"
+#include "poweroled.h"
+#include "readings.h"
+#include "still.h"
 #include <QFile>
 #include <QGuiApplication>
 #include <QJsonArray>
@@ -58,10 +64,17 @@ int main(int argc, char **argv) {
     QByteArray mode = argc > 1 ? QByteArray(argv[1]) : QByteArray();
     QString feedPath, displayLink = QStringLiteral("/dev/dri/taos-display");
     int used = 2;
+    // Nothing says yet what may be read: nothing of anybody. The screen is read from the power settings below;
+    // an OLED screen is the safe side while that is not there.
+    Scene::Show show;
+    bool oledFromSettings = true;
 #ifdef TAOS_SAVER_TEST_OPTIONS
     for (; used + 1 < argc; used += 2) {
         const QByteArray option(argv[used]);
         if (option == "--test-feed") feedPath = QString::fromLocal8Bit(argv[used + 1]);
+        else if (option == "--test-readable") show.readable = QString::fromLatin1(argv[used + 1]);
+        else if (option == "--test-while-locked") show.whileLocked = QString::fromLatin1(argv[used + 1]);
+        else if (option == "--test-oled") { show.oled = QByteArray(argv[used + 1]) != "off"; oledFromSettings = false; }
         else if (option == "--test-display-link") displayLink = QString::fromLocal8Bit(argv[used + 1]);
         else break;
     }
@@ -84,12 +97,42 @@ int main(int argc, char **argv) {
     const bool locked = mode == "--locked";
     if (locked && !permit.bind()) return fail(3, "no permission to show above the lock screen");
 
+    // The screen type is read from the power settings: an OLED screen draws the clock, date, counts and
+    // the words at the beams only for a moment after movement. A missing or unreadable file reads as on. A --test-oled keeps its own
+    // answer.
+    saver::PowerOled powerOled;
+    if (oledFromSettings) {
+        powerOled.start();
+        show.oled = powerOled.oled();
+        show.beams = powerOled.beams();
+    }
+
     QByteArray feed;
 #ifdef TAOS_SAVER_TEST_OPTIONS
     if (!feedPath.isEmpty()) feed = testFeed(feedPath);
 #endif
-    Host host(locked ? &permit : nullptr, feed);
+    show.locked = locked;
+    Host host(locked ? &permit : nullptr, feed, show);
     host.start();
+    // A change of the screen type counts in the very next frame.
+    QObject::connect(&powerOled, &saver::PowerOled::oledChanged, &host, [&host](bool oled) {
+        Scene::Show show = host.show();
+        show.oled = oled;
+        host.setShow(show);
+    });
+    QObject::connect(&powerOled, &saver::PowerOled::beamsChanged, &host, [&host](const QVariantMap &beams) {
+        Scene::Show show = host.show();
+        show.beams = beams;
+        host.setShow(show);
+    });
+    // Also above the lock screen: how busy the PC is says nothing about anybody.
+    saver::Readings readings;
+    QObject::connect(&readings, &saver::Readings::measured, &host, &Host::setReadings);
+    readings.start();
+    Live live(&host, locked);
+    if (feedPath.isEmpty()) live.start();   // an invented feed stays alone on the picture
+    saver::Still still([&host] { return host.still(); });
+    if (!still.listen(saver::Still::socketPath())) fputs("taos-saver-host: no pictures of it can be asked for\n", stderr);
     app.exec();
     // Nothing but the person ends it with 0, and that leaves through _exit above.
     return fail(5, "the picture stopped");

@@ -43,7 +43,7 @@ SaverWindow::SaverWindow(QScreen *screen, LockPermit *permit, QQmlEngine *engine
 
     m_picture = new Scene::Item(contentItem());
     m_picture->setSize(size());
-    auto *driver = new Scene::Driver(worker, m_picture, seed);
+    m_driver = new Scene::Driver(worker, m_picture, seed);
 
     if (m_open) {
         setCursor(Qt::BlankCursor);
@@ -86,7 +86,7 @@ SaverWindow::SaverWindow(QScreen *screen, LockPermit *permit, QQmlEngine *engine
                     [permit, wayland] { permit->allow(wayland->surface()); });
     }
     show();
-    driver->start();
+    m_driver->start();
 }
 
 void SaverWindow::resizeEvent(QResizeEvent *event) {
@@ -94,6 +94,13 @@ void SaverWindow::resizeEvent(QResizeEvent *event) {
     if (m_picture) m_picture->setSize(event->size());
     if (m_button) hideButton();
 }
+
+void SaverWindow::setShow(const Scene::Show &show) {
+    m_oled = show.oled;
+    m_driver->setShow(show);
+}
+
+bool SaverWindow::revealed() const { return !m_oled || m_driver->revealed(); }
 
 void SaverWindow::hideButton() {
     if (!m_button) return;
@@ -123,17 +130,27 @@ void SaverWindow::pointerAt(const QPointF &at) {
     const bool moved = m_havePointer && (at - m_pointer).manhattanLength() > Moved;
     if (!m_havePointer || moved) m_pointer = at;
     m_havePointer = true;
-    if (moved) showButton();
+    if (moved) {
+        m_driver->reveal();
+        showButton();
+    }
 }
 
 void SaverWindow::press() {
-    if (m_pressed) return;
+    if (m_pressed || m_onlyShows) return;
+    // OLED screen with the clock not drawn: this one only brings it.
+    if (!revealed()) {
+        m_onlyShows = true;
+        m_driver->reveal();
+        return;
+    }
     m_pressed = true;
     m_late.start();
 }
 
 void SaverWindow::release() {
-    if (m_pressed) Q_EMIT ended();
+    if (m_onlyShows) m_onlyShows = false;
+    else if (m_pressed) Q_EMIT ended();
 }
 
 // The open picture swallows every input: nothing of it reaches an app. A key, a click, a tap on empty
@@ -142,7 +159,7 @@ bool SaverWindow::event(QEvent *event) {
     if (!m_open) return QQuickWindow::event(event);
     switch (event->type()) {
     case QEvent::KeyPress:
-        press();
+        if (!static_cast<QKeyEvent *>(event)->isAutoRepeat()) press();
         return true;
     case QEvent::KeyRelease:
         if (!static_cast<QKeyEvent *>(event)->isAutoRepeat()) release();
@@ -162,23 +179,27 @@ bool SaverWindow::event(QEvent *event) {
         release();
         return true;
     case QEvent::Wheel:
+        m_driver->reveal();
         showButton();
         return true;
     case QEvent::TouchBegin:
         m_touch = static_cast<QTouchEvent *>(event)->points().constFirst().position();
         m_dragged = false;
+        m_tapShows = !revealed();
+        m_driver->reveal();
         showButton();
         event->accept();
         return true;
     case QEvent::TouchUpdate:
         if ((static_cast<QTouchEvent *>(event)->points().constFirst().position() - m_touch).manhattanLength() > 24) {
             m_dragged = true;    // a finger moving over the screen is movement, not a tap
+            m_driver->reveal();
             showButton();
         }
         event->accept();
         return true;
     case QEvent::TouchEnd:
-        if (!m_dragged) Q_EMIT ended();
+        if (!m_dragged && !m_tapShows) Q_EMIT ended();
         event->accept();
         return true;
     case QEvent::TouchCancel:
