@@ -8,12 +8,14 @@ import Taos.Launcher
 // top, a 1 px highlight, a hairline and a soft drop shadow that follows the corners.
 Item {
     id: gp
+    objectName: "glassPanel"
     property real radius: Math.round((22) * Style.radiusScale)
     property string kind: Style.dockSurface        // translucent (frosted glass, the default) | solid | raised (bevelled)
     property real tintAlpha: kind === "translucent" ? (Style.dark ? 0.86 : 0.90) : 1.0
     property bool frame: true                        // false: a full screen surface has no edge and no shadow
     readonly property int bw: frame ? Style.borderWidth : 0
     readonly property bool ring: Style.launcherPlace === "ring"       // the command ring: an accent outline with a soft glow
+    readonly property bool blurred: Style.compositorBlur && gp.kind === "translucent"
 
     Rectangle {
         id: shadowSource
@@ -36,10 +38,17 @@ Item {
     Rectangle {
         anchors.fill: parent
         radius: gp.radius
-        color: gp.kind === "raised" ? Style.surface : Qt.rgba(Style.ground.r, Style.ground.g, Style.ground.b, gp.tintAlpha)
+        color: gp.blurred ? "transparent"
+             : gp.kind === "raised" ? Style.surface : Qt.rgba(Style.ground.r, Style.ground.g, Style.ground.b, gp.tintAlpha)
+        gradient: gp.blurred ? blurGrad : null
+        Gradient {
+            id: blurGrad
+            GradientStop { position: 0.0; color: Style.glassBlurTop }
+            GradientStop { position: 1.0; color: Style.glassBlurBottom }
+        }
     }
     Rectangle {
-        visible: gp.kind === "translucent"
+        visible: gp.kind === "translucent" && !gp.blurred
         anchors.fill: parent
         radius: gp.radius
         gradient: Gradient {
@@ -48,7 +57,7 @@ Item {
         }
     }
     Rectangle {
-        visible: gp.kind === "translucent"
+        visible: gp.kind === "translucent" && !gp.blurred
         height: 1
         y: 1
         x: gp.radius * 0.6
@@ -60,11 +69,41 @@ Item {
             GradientStop { position: 1.0; color: "transparent" }
         }
     }
+    Canvas {
+        visible: gp.blurred && gp.bw > 0 && !gp.ring
+        anchors.fill: parent
+        antialiasing: true
+        readonly property color topC: Style.glassRimTop
+        readonly property color botC: Style.glassRimBottom
+        onWidthChanged: requestPaint()
+        onHeightChanged: requestPaint()
+        onTopCChanged: requestPaint()
+        onBotCChanged: requestPaint()
+        onPaint: {
+            var ctx = getContext("2d");
+            ctx.clearRect(0, 0, width, height);
+            if (width <= 1 || height <= 1) return;
+            var x = 0.5, y = 0.5, w = width - 1, h = height - 1;
+            var r = Math.max(0, Math.min(gp.radius, Math.min(w, h) / 2));
+            ctx.beginPath();
+            ctx.moveTo(x + r, y); ctx.lineTo(x + w - r, y); ctx.arcTo(x + w, y, x + w, y + r, r);
+            ctx.lineTo(x + w, y + h - r); ctx.arcTo(x + w, y + h, x + w - r, y + h, r);
+            ctx.lineTo(x + r, y + h); ctx.arcTo(x, y + h, x, y + h - r, r);
+            ctx.lineTo(x, y + r); ctx.arcTo(x, y, x + r, y, r);
+            ctx.closePath();
+            var grad = ctx.createLinearGradient(0, 0, 0, height);
+            grad.addColorStop(0.0, topC);
+            grad.addColorStop(1.0, botC);
+            ctx.lineWidth = 1;
+            ctx.strokeStyle = grad;
+            ctx.stroke();
+        }
+    }
     Rectangle {
         anchors.fill: parent
         radius: gp.radius
         color: "transparent"
-        border.width: gp.bw
+        border.width: (gp.blurred && !gp.ring) ? 0 : gp.bw
         border.color: gp.ring ? Style.accent : gp.kind === "raised" ? Style.bevelDark : Style.glassStroke
     }
     // raised: the lit top and left edges inside the dark outline
