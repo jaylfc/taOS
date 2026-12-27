@@ -1,6 +1,5 @@
-### Fixed: only video inhibit stops the screensaver
+### Fixed
 
-- `is_video(application, reason)` function determines video requests: "Video Wake Lock" (Chromium), "Playing video"/"video-playing" (Firefox), or video player apps (mpv, vlc, org.videolan.VLC, haruna, celluloid, totem, kodi)
-- Non-video requests no longer pause timers or stop the picture; they only hold back sleep
-- Video requests still pause timers and stop the picture as before
-- `taos-power status` lists each held request with its program and "video" or "other" tag
+- **Only a playing video stops the screensaver**: a program that asked to keep the screen awake, such as a chat app, used to end the screensaver, and the screen did not lock either. Now only a video does that. Music, a call or a download still keeps the computer from going to sleep; when it is finished, the sleep time counts again from the start.
+- **The screensaver also runs on a locked screen while a video is open behind it.**
+- `taos-power status` names each program that asks to keep the screen awake, and says whether it counts as a video.

@@ -131,3 +131,68 @@ def test_no_screensaver_no_picture(rig):
     r.kwin.tell("drawn")
     time.sleep(2)
     assert r.host.exists() and r.starts() == 0
+
+
+# ---- a program asks to keep the screen awake: only a video ends the picture, and nothing does behind the lock ----
+
+def hold(r, reason, app="/usr/bin/some-app"):
+    return r.hold(app=app, reason=reason)
+
+
+def give_back(holder):
+    holder.stdin.write("uninhibit\n")
+    holder.stdin.flush()
+    assert holder.stdout.readline().strip() == "released"
+
+
+@pytest.mark.parametrize("reason", ["Electron", "Video Wake Lock"])
+def test_locked_no_request_ends_the_picture(rig, reason):
+    r = rig(require_password=2)
+    r.locked_show()
+    hold(r, reason)
+    wait_for(lambda: reason in r.status(), what="the request is known")
+    time.sleep(2.5)                                     # longer than the picture's check, once a second
+    assert r.alive() and r.starts("--locked") == 1
+
+
+def test_not_locked_a_chat_app_keeps_neither_the_picture_nor_the_lock_away(rig):
+    r = rig(require_password=2)
+    hold(r, "Electron")
+    wait_for(lambda: "Electron" in r.status(), what="the request is known")
+    r.locked_show()
+    assert r.log().index("picture start --open") < r.log().index("loginctl lock-session")
+
+
+def test_locked_with_a_video_held_the_picture_starts_after_the_quiet_minute(rig):
+    r = rig(require_password=30)
+    hold(r, "Video Wake Lock")
+    wait_for(lambda: "Video Wake Lock" in r.status(), what="the video is known")
+    r.comp.input()
+    r.kwin.tell("lock")
+    time.sleep(0.2)
+    r.kwin.tell("drawn")
+    wait_for(lambda: r.starts("--locked") == 1, timeout=5, what="the picture after a quiet minute")
+    time.sleep(2.5)
+    assert r.alive() and r.starts("--locked") == 1
+
+
+def test_not_locked_a_video_ends_the_picture_and_it_comes_back_after_the_video(rig):
+    r = rig(require_password=30)
+    r.show()
+    video = hold(r, "Video Wake Lock")
+    wait_for(lambda: not r.alive(), what="the picture ended")
+    assert 10000 not in r.comp.timeouts()
+    give_back(video)
+    wait_for(lambda: 10000 in r.comp.timeouts(), what="the timers are back")
+    r.comp.fire(10000, "idled")
+    wait_for(lambda: r.starts("--open") == 2 and r.alive(), what="the picture is back")
+
+
+def test_music_and_a_download_leave_the_open_picture_alone(rig):
+    r = rig(require_password=30)
+    r.show()
+    hold(r, "Playing audio")
+    hold(r, "Download in progress")
+    wait_for(lambda: "Download in progress" in r.status(), what="both are known")
+    time.sleep(2.5)
+    assert r.alive() and r.starts() == 1

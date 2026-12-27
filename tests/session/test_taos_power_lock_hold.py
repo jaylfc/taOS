@@ -22,7 +22,7 @@ sys.dont_write_bytecode = True
 sys.path.insert(0, str(ROOT / "native" / "kwin" / "power"))
 from taos_power import actions, keeper, settings  # noqa: E402
 from taos_power.engine import Engine  # noqa: E402
-from taos_power.inhibit import InhibitTable  # noqa: E402
+from taos_power.inhibit import InhibitTable, is_video  # noqa: E402
 
 SAVER = {"saver_start": 10, "require_password": 15, "display_off": 0}      # lock at 25
 
@@ -369,98 +369,25 @@ def test_password_never_keeps_no_lock(rig):
     assert r.seat.lock_minutes() == [] and r.engine.keeper.due is None
 
 
-# ---- new tests for video/no-video request handling ----------------------------------------------------------------------------
+# ---- only a video holds the lock back --------------------------------------------------------------------------
 
-def test_locked_electron_request_picture_stays(rig):
-    """Locked: Electron (non-video) request arrives - picture stays up, lock follows."""
+OTHER = ["Electron", "Capturing", "Playing audio", "Screen lock", "Download in progress", ""]
+
+
+@pytest.mark.parametrize("reason", OTHER)
+def test_a_request_that_is_no_video_leaves_the_lock_where_it_is(rig, reason):
     r = rig()
-    r.seat.to(12)
-    r.table.add(":1.2", "electron-app", "Electron")
+    r.table.add(":1.1", "/usr/bin/some-app", reason)
     r.seat.to(600)
-    # With non-video request, lock should still happen at 25 min
     assert r.seat.lock_minutes() == [25]
 
 
-def test_not_locked_electron_request_holds_picture_and_lock_follows(rig):
-    """Not locked: Electron request held - picture starts on time, lock follows when inhibitor released."""
-    r = rig()
-    r.seat.to(12)
-    cookie = r.table.add(":1.2", "electron-app", "Electron")
-    r.seat.to(600)
-    r.table.remove(cookie, ":1.2")
-    r.seat.to(600)
-    # Lock should have been recorded after inhibitor was released
-    assert r.seat.lock_minutes() == [25]
-
-
-def test_locked_videowakelock_starts_after_quiet_minute(rig):
-    """Locked with 'Video Wake Lock' held: picture starts after the quiet minute."""
-    r = rig()
-    r.seat.to(12)
-    # Video Wake Lock is video: timers are paused while held, but locked overrides this
-    r.table.add(":1.3", "chromium", "Video Wake Lock")
-    r.seat.to(600)
-    # Lock should still happen at 25 min despite video request (locked overrides paused)
-    assert r.seat.lock_minutes() == [25]
-
-
-def test_not_locked_videowakelock_picture_ends_and_restarts(rig):
-    """Not locked: 'Video Wake Lock' arrives - picture ends, and starts again after request is given back."""
-    r = rig()
-    r.seat.to(12)
-    cookie = r.table.add(":1.3", "chromium", "Video Wake Lock")
-    r.seat.to(15)  # past the saver_start
-    r.table.remove(cookie, ":1.3")
-    r.table._on_change(r.engine.reconcile)  # rearm timers after inhibit removed
-    r.seat.to(600)
-    # After video request is given back, the lock should eventually happen,
-    # and we verify the system is in a valid state (no crash, timers running)
-    assert r.seat.lock_minutes() != []
-
-
-def test_playing_audio_download_do_not_stop_picture(rig):
-    """'Playing audio' and 'Download in progress' do not stop the picture, and sleep waits for them."""
-    r = rig()
-    r.seat.to(12)
-    # 'Playing audio' - not video, should not pause timers
-    r.table.add(":1.4", "app", "Playing audio")
-    r.seat.to(600)
-    assert r.seat.lock_minutes() == [25]
-
-    r2 = rig()
-    r2.seat.to(12)
-    # 'Download in progress' - not video, should not pause timers
-    r2.table.add(":1.5", "app", "Download in progress")
-    r2.seat.to(600)
-    assert r2.seat.lock_minutes() == [25]
-
-
-def test_is_video_table(rig, monkeypatch):
-    """Table test of is_video with every string from the card."""
-    from taos_power.inhibit import is_video
-
-    test_cases = [
-        # (application, reason, expected)
-        ("mpv", "", True),
-        ("mpv", "Playing video", True),
-        ("chromium", "Video Wake Lock", True),
-        ("firefox", "Playing video", True),
-        ("firefox", "video-playing", True),
-        ("chromium", "Electron", False),
-        ("chromium", "Capturing", False),
-        ("chromium", "Playing audio", False),
-        ("chromium", "Download in progress", False),
-        ("chromium", "", False),
-        ("org.videolan.VLC", "", True),
-        ("totem", "", True),
-        ("vlc", "", True),
-        ("haruna", "", True),
-        ("celluloid", "", True),
-        ("kodi", "", True),
-        ("player", "Playing video", True),
-    ]
-
-    for app, reason, expected in test_cases:
-        result = is_video(app, reason)
-        assert result == expected, f"is_video(\"{app}\", \"{reason}\") = {result}, expected {expected}"
-
+@pytest.mark.parametrize("application,reason,video", [
+    ("/usr/bin/chromium", "Video Wake Lock", True), ("electron", "VIDEO WAKE LOCK", True),
+    ("firefox", "Playing video", True), ("firefox", "video-playing", True)] + [
+    (player, "", True) for player in ("mpv", "/usr/bin/vlc", "org.videolan.VLC", "haruna", "org.kde.haruna.desktop",
+                                      "celluloid", "totem", "org.gnome.Totem", "Kodi")] + [
+    ("/usr/bin/claude-desktop", reason, False) for reason in OTHER] + [
+    ("", "", False), ("vlc-helper", "", False), ("/opt/mpv/updater", "", False)])
+def test_what_counts_as_a_video(application, reason, video):
+    assert is_video(application, reason) is video

@@ -53,6 +53,7 @@ class IdleClient:
         self.watching = None         # object id of the watch timer, which arm() leaves alone
         self.probing = None          # object id of the probe timer
         self.pulsing = None          # object id of the pulse timer
+        self.waiting = None          # object id of the moved sleep timer
         try:
             self.sock.settimeout(5)
             self.sock.connect(path or socket_path())
@@ -157,6 +158,16 @@ class IdleClient:
         except OSError as e:
             raise IdleError("lost the compositor: %s" % e)
 
+    def later(self, ms):
+        """A new timer of `ms`, reported as timeout -3; the one before it is dropped. arm() leaves it alone."""
+        try:
+            if self.waiting is not None:
+                self.sock.sendall(_message(self.waiting, 0))
+            self.waiting, self.next_id = self.next_id, self.next_id + 1
+            self.sock.sendall(_message(NOTIFIER, 1, struct.pack("<III", self.waiting, ms, SEAT)))
+        except OSError as e:
+            raise IdleError("lost the compositor: %s" % e)
+
     def pulse(self):
         """A new timer of 1 ms, reported as timeout -2, to hear of input that goes on: it goes idle in the first gap
         and the next input resumes it. Dropped at that first resume, so a moving pointer is not a stream of events."""
@@ -175,8 +186,9 @@ class IdleClient:
             if obj == DISPLAY and op == 0:
                 oid, code, n = struct.unpack("<III", body[:12])
                 raise IdleError("compositor error %d: %s" % (code, body[12:12 + n - 1].decode(errors="replace")))
-            if (obj in self.notifications or obj in (self.watching, self.probing, self.pulsing)) and op in (0, 1):
-                ms = -1 if obj == self.probing else -2 if obj == self.pulsing else self.notifications.get(obj, 0)
+            if (obj in self.notifications or obj in (self.watching, self.probing, self.pulsing, self.waiting)) and op in (0, 1):
+                ms = (-1 if obj == self.probing else -2 if obj == self.pulsing else -3 if obj == self.waiting
+                      else self.notifications.get(obj, 0))
                 out.append((ms, "idled" if op == 0 else "resumed"))
                 if ms == -2 and op == 1:
                     try:

@@ -239,17 +239,24 @@ class Seat:
     def __init__(self):
         self.now, self.last_input = 0.0, 0.0
         self.armed, self.fired = {}, []
+        self.moved = None                   # the timer of its own for a sleep that was held back: (ms, armed at)
         self.engine = None
 
     def arm(self, timeouts):
         self.armed = {ms: self.now for ms in timeouts}
-        self.fired = []
+        self.fired = [ms for ms in self.fired if ms == -3]
+
+    def later(self, ms):
+        self.moved = (ms, self.now)
+        self.fired = [t for t in self.fired if t != -3]
 
     def to(self, minutes):
         """Let time pass until `minutes` on the clock, with no input."""
         end = minutes * 60.0
         while True:
             due = sorted((max(since, self.last_input) + ms / 1000.0, ms) for ms, since in self.armed.items() if ms not in self.fired)
+            if self.moved and -3 not in self.fired:
+                due = sorted(due + [(max(self.moved[1], self.last_input) + self.moved[0] / 1000.0, -3)])
             if not due or due[0][0] > end:
                 break
             self.now, ms = due[0]
@@ -337,6 +344,64 @@ def test_an_inhibit_holds_the_lock_back_and_releasing_it_brings_the_lock(rig):
     r.table.remove(cookie, ":1.1")
     r.seat.to(600)
     assert r.log == [(315, "lock")]
+
+
+# ---- a request that is no video holds back sleep, and nothing else ---------------------------------------------
+
+SLEEPS = {"saver_start": 10, "require_password": 5, "display_off": 12, "dim_before_off": False, "sleep_ac": 20}
+
+
+def test_sleep_waits_for_a_download_and_comes_a_full_sleep_time_after_it(rig):
+    r = rig(SLEEPS)
+    cookie = r.table.add(":1.1", "browser", "Download in progress")
+    r.seat.to(60)
+    assert r.log == [(12, "display off"), (15, "lock")]
+    r.table.remove(cookie, ":1.1")
+    r.engine.reconcile()                             # the service looks again every now and then: no new count
+    r.seat.to(70)
+    r.engine.reconcile()
+    r.seat.to(600)
+    assert r.log == [(12, "display off"), (15, "lock"), (80, "sleep")]      # and the display was not turned on
+
+
+def test_the_gap_between_two_songs_is_not_the_end(rig):
+    r = rig(SLEEPS)
+    for start in range(0, 100, 5):
+        cookie = r.table.add(":1.1", "music", "Playing audio")
+        r.seat.to(start + 4.9)
+        r.table.remove(cookie, ":1.1")
+        r.seat.to(start + 5)
+    assert "sleep" not in [what for _, what in r.log]
+    r.seat.to(600)
+    assert r.log[-1] == (119.9, "sleep") and [what for _, what in r.log].count("sleep") == 1
+
+
+def test_input_starts_the_sleep_time_again(rig):
+    r = rig(SLEEPS)
+    cookie = r.table.add(":1.1", "browser", "Download in progress")
+    r.seat.to(30)
+    r.table.remove(cookie, ":1.1")
+    r.seat.to(35)
+    r.seat.input()
+    r.seat.to(600)
+    assert [entry for entry in r.log if entry[1] == "sleep"] == [(55, "sleep")]
+
+
+def test_a_call_that_ends_before_the_sleep_time_moves_only_sleep(rig):
+    r = rig(SLEEPS)
+    r.seat.to(13)
+    cookie = r.table.add(":1.1", "call", "Capturing")
+    r.seat.to(18)
+    r.table.remove(cookie, ":1.1")
+    r.seat.to(600)
+    assert r.log == [(12, "display off"), (15, "lock"), (38, "sleep")]
+
+
+def test_the_setting_off_lets_nothing_hold_sleep_back(rig):
+    r = rig(dict(SLEEPS, keep_on_media=False))
+    r.table.add(":1.1", "browser", "Download in progress")
+    r.seat.to(600)
+    assert r.log[-1] == (20, "sleep")
 
 
 def test_turning_the_screensaver_on_while_idle_still_locks(rig):
