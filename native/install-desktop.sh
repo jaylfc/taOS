@@ -99,6 +99,10 @@ pieces="taos-bar taos-dock taos-window taos-display taos-theme taos-launcher tao
 # desktop (the KWin profile starts both), the toasts (taos-toasts, the popups of taos-notifyd), and the overview and
 # frame (sway-only pieces that no KWin session starts; they go with the sway code).
 optional_pieces="taos-overview taos-frame taos-bluetooth taos-plugins taos-desktop-icons taos-overview-desktop taos-toasts taos-sound"
+# Programs of the shell build that only another taOS program starts: beside the pieces in /opt/taos/shell/bin, with no
+# command in usr/local/bin. Never into /opt/taos/kwin: a desktop update takes that folder from the session package alone,
+# which has no compiled program. Installed when the shell build has them.
+inner_pieces="taos-saver-host"
 
 stage=$(mktemp -d "${TMPDIR:-/tmp}/taos-install-stage.XXXXXX")
 trap 'rm -rf "$stage"' EXIT
@@ -121,6 +125,11 @@ for p in $optional_pieces; do
     [ -n "$f" ] || { echo "install-desktop: $p not built; skipped"; continue; }
     cp "$f" "$stage/bin/$p"
     pieces="$pieces $p"
+done
+for p in $inner_pieces; do
+    f=$(find_exe "$shell_build" "$p")
+    [ -n "$f" ] || { echo "install-desktop: $p not built; skipped"; continue; }
+    cp "$f" "$stage/bin/$p"
 done
 # The popups go with the notification server: started with it, never without it.
 case " $pieces " in *" taos-toasts "*) [ "$with_notifyd" -ne 1 ] || components="$components taos-toasts" ;; esac
@@ -277,7 +286,7 @@ EOF
         [ -e "$lay/$need" ] || die "the runtime lacks $need (the shell and the apps need it)"
     done
     gate_fail=""
-    for f in "$lay"/shell/bin/* "$lay"/apps/bin/* "$lay"/apps/lib/*.so* $(find "$lay/qt" -type f -name '*.so*'); do
+    for f in "$lay"/shell/bin/* "$lay"/kwin/bin/* "$lay"/apps/bin/* "$lay"/apps/lib/*.so* $(find "$lay/qt" -type f -name '*.so*'); do
         is_elf "$f" || continue
         rp=$(readelf -d "$f" 2>/dev/null | sed -n 's/.*\(RUNPATH\|RPATH\).*\[\(.*\)\].*/\2/p')
         case "$rp" in *"/home/"*|*"/tmp/"*|*"$stage"*) gate_fail="$gate_fail\n  $f: RUNPATH $rp" ;; esac
@@ -424,6 +433,7 @@ mkdir -p "$shell_bin" "$local_bin"
 for f in "$stage"/bin/*; do
     n=$(basename "$f")
     put "$f" "$shell_bin/$n" 0755
+    case " $inner_pieces " in *" $n "*) continue ;; esac   # only another program starts it
     # a wrapper: the Qt prefix and plugin paths come from shell.env, like the apps' wrappers
     sed -e "s|@NAME@|$n|g" -e "s|@APP_DIR@|/opt/taos/shell|g" "$here/apps/packaging/app-wrapper.in" >"$stage/wrapper"
     put "$stage/wrapper" "$local_bin/$n" 0755
@@ -587,7 +597,7 @@ done
 
 # ---------------------------------------------------------------- 3a. nothing installed may point at a build tree or a home
 bad_rp=""
-for f in "$shell_bin"/* "$apps_dir"/bin/* "$apps_dir"/lib/* ; do
+for f in "$shell_bin"/* "$kwin_dir"/bin/* "$apps_dir"/bin/* "$apps_dir"/lib/* ; do
     [ -f "$f" ] && is_elf "$f" || continue
     case $f in *.prev*|*.bak*|*.rolledback*) continue ;; esac   # old copies kept beside, never run by name
     rp=$(readelf -d "$f" 2>/dev/null | sed -n 's/.*\(RUNPATH\|RPATH\).*\[\(.*\)\].*/\2/p')

@@ -29,6 +29,21 @@ qt_add_resources(taos-store "taos-store_art" PREFIX "/my.taos.store" BASE ${CMAK
                  FILES ${TAOS_STORE_ART} ${CMAKE_CURRENT_SOURCE_DIR}/catalog/snapshot.json
                  ${CMAKE_CURRENT_SOURCE_DIR}/catalog/art-index.json ${CMAKE_CURRENT_SOURCE_DIR}/catalog/curated.json)
 taos_apps_use_common(taos-store)
+
+# The picture scripts start this build. It is the same program with the test lookup of the confirmation
+# directory (TAOS_APPGROUPS_OWNER_DIR) in place of the real one, so the scripts never touch /run/user/<uid>/taos.
+# Never installed.
+add_executable(taos-store-for-tests src/main.cpp)
+target_link_libraries(taos-store-for-tests PRIVATE taosqt taos_store_core Qt6::Quick Qt6::QuickControls2
+                      taos_appgroups_ownerdir_for_tests)
+target_compile_definitions(taos-store-for-tests PRIVATE TAOS_APP_ID="my.taos.store" TAOS_APP_NAME="Store")
+qt_add_resources(taos-store-for-tests "taos-store-for-tests_qml" PREFIX "/my.taos.store" BASE ${CMAKE_CURRENT_SOURCE_DIR}/qml FILES ${TAOS_STORE_QML_ABS})
+qt_add_resources(taos-store-for-tests "taos-store-for-tests_catalog" PREFIX "/my.taos.store/catalog" BASE ${CMAKE_CURRENT_SOURCE_DIR}/catalog
+                 FILES ${CMAKE_CURRENT_SOURCE_DIR}/catalog/webapps.json)
+qt_add_resources(taos-store-for-tests "taos-store-for-tests_art" PREFIX "/my.taos.store" BASE ${CMAKE_CURRENT_SOURCE_DIR}
+                 FILES ${TAOS_STORE_ART} ${CMAKE_CURRENT_SOURCE_DIR}/catalog/snapshot.json
+                 ${CMAKE_CURRENT_SOURCE_DIR}/catalog/art-index.json ${CMAKE_CURRENT_SOURCE_DIR}/catalog/curated.json)
+taos_apps_use_common(taos-store-for-tests)
 set(TAOS_STORE_QML ${TAOS_STORE_QML} PARENT_SCOPE)
 add_test(NAME store_binary_has_no_owner_env
          COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/../../shell/appgroups/tests/check-no-owner-env.sh $<TARGET_FILE:taos-store>

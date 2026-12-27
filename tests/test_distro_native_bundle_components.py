@@ -16,7 +16,7 @@ CHECK = NATIVE / "ci" / "check-bundle-components.py"
 
 PIECES = (
     "taos-bar taos-dock taos-window taos-display taos-theme taos-launcher taos-search taos-notifyd "
-    "taos-appgroups taos-desktop-icons taos-toasts"
+    "taos-appgroups taos-desktop-icons taos-toasts taos-saver-host"
 ).split()
 APPS = (
     "taos-dashboard taos-notifications taos-decisions taos-settings taos-agents taos-messages "
@@ -86,6 +86,41 @@ def test_programs_built_for_tests_stay_out_of_the_bundle(tmp_path):
     assert "opt/taos/shell/bin/taos-appgroups-for-tests is for tests only" in r.stderr
 
 
+def _unpacked(tmp_path: Path, archive: Path) -> Path:
+    root = tmp_path / "unpacked"
+    root.mkdir()
+    subprocess.run(["tar", "--zstd", "-xf", str(archive), "-C", str(root)], check=True)
+    return root
+
+
+def _session_package(tmp_path: Path) -> Path:
+    out = tmp_path / "debs"
+    r = subprocess.run(["sh", str(REPO / "distro/build-debs.sh"), "--only", "taos-desktop-session", "--out", str(out)],
+                       capture_output=True, text=True, umask=0o022)
+    assert r.returncode == 0, r.stdout + r.stderr
+    (package,) = out.glob("taos-desktop-session_*.deb")
+    return package
+
+
+def test_a_program_an_update_would_not_bring_is_refused(tmp_path):
+    """The screensaver program was in opt/taos/kwin/bin of the bundle, which an update takes from the package alone."""
+    root = _unpacked(tmp_path, _bundle(tmp_path, [*PIECES, "taos-overview-desktop"]))
+    command = ["python3", str(CHECK), str(root), str(_session_package(tmp_path))]
+    r = subprocess.run(command, capture_output=True, text=True)
+    assert r.returncode == 0, r.stdout + r.stderr
+    _stand_in(root / "opt/taos/kwin/bin/taos-only-in-the-bundle")
+    r = subprocess.run(command, capture_output=True, text=True)
+    assert r.returncode == 1, r.stdout + r.stderr
+    assert "opt/taos/kwin/bin/taos-only-in-the-bundle is not in the session package" in r.stderr
+
+
+def test_a_granted_program_must_be_in_the_bundle(tmp_path):
+    r = _check(_bundle(tmp_path, [p for p in PIECES if p != "taos-saver-host"] + ["taos-overview-desktop"]))
+    assert r.returncode == 1, r.stdout + r.stderr
+    assert "opt/taos/shell/bin/taos-saver-host (granted by my.taos.saver.desktop)" in r.stderr
+
+
 def test_ci_checks_the_packed_bundle():
     workflow = (REPO / ".github" / "workflows" / "native.yml").read_text()
+    assert '"$RUNNER_TEMP"/bundle/taos-desktop-session_*.deb' in workflow
     assert "native/ci/check-bundle-components.py" in workflow

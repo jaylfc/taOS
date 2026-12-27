@@ -4,6 +4,9 @@ __pycache__/
 dist/
 build/
 !mac/build/
+# Local CMake tree for native/apps (cmake -S native/apps -B build-apps).
+# Machine paths and compiler probes. Never commit.
+/build-apps/
 # Compiled SPA bundle — built by `cd desktop && npm run build` on install
 # (see scripts/install-server.sh) or on dev (`npm run dev`). Committing it
 # means every frontend-touching PR conflicts on hashed asset filenames.

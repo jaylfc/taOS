@@ -55,7 +55,8 @@ include(${CMAKE_CURRENT_SOURCE_DIR}/../../shell/appgroups/ownerdir.cmake)
 
 add_library(settings_core STATIC
   src/catalog.cpp src/navigator.cpp src/instance.cpp src/filesettings.cpp src/powersettings.cpp src/displaypage.cpp
-  src/aboutinfo.cpp src/shortcuts.cpp src/context.cpp src/gpuplacement.cpp src/gpugroupapp.cpp src/gpupage.cpp src/gpupagegroups.cpp src/updatepage.cpp)
+  src/aboutinfo.cpp src/shortcuts.cpp src/context.cpp src/gpuplacement.cpp src/gpugroupapp.cpp src/gpupage.cpp src/gpupagegroups.cpp src/updatepage.cpp
+  src/saversettings.cpp)
 target_sources(settings_core PRIVATE src/inputdevices.cpp)   # is a keyboard one can type on attached?
 target_include_directories(settings_core PUBLIC src)
 target_link_libraries(settings_core PUBLIC settings_engines taos_store_core taosqt Qt6::Core Qt6::Qml Qt6::Network)
@@ -73,6 +74,15 @@ taos_add_native_app(
   SOURCES src/main.cpp
   LIBS settings_core Qt6::Quick Qt6::QuickControls2 Qt6::QuickShapes taos_appgroups_ownerdir)
 qt_add_resources(taos-settings "settings_qml" PREFIX "/my.taos.settings" BASE ${SETTINGS_RES_BASE} FILES ${SETTINGS_QML_ABS})
+
+# The picture script of Settings > Apps starts this build. It is the same program with the test lookup of the
+# confirmation directory (TAOS_APPGROUPS_OWNER_DIR) in place of the real one, so the script never touches
+# /run/user/<uid>/taos. Never installed.
+add_executable(taos-settings-for-tests src/main.cpp)
+target_link_libraries(taos-settings-for-tests PRIVATE settings_core Qt6::Quick Qt6::QuickControls2 Qt6::QuickShapes
+                      taos_appgroups_ownerdir_for_tests)
+target_compile_definitions(taos-settings-for-tests PRIVATE TAOS_APP_ID="my.taos.settings" TAOS_APP_NAME="Settings")
+qt_add_resources(taos-settings-for-tests "taos-settings-for-tests_qml" PREFIX "/my.taos.settings" BASE ${SETTINGS_RES_BASE} FILES ${SETTINGS_QML_ABS})
 install(FILES ${CMAKE_CURRENT_SOURCE_DIR}/icons/my.taos.settings.svg
         DESTINATION share/icons/hicolor/scalable/apps)
 

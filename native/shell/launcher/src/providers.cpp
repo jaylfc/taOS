@@ -14,6 +14,7 @@
 
 #include "calc.h"
 #include "fuzzy.h"
+#include "units.h"
 
 namespace taos::search {
 
@@ -375,7 +376,30 @@ QList<Result> CalcProvider::query(const QString &text, const CancelToken &) {
     const QString q = text.trimmed();
     if (q.isEmpty()) return {};
     const CalcResult c = evaluate(q);
-    if (!c.ok || !c.isExpression) return {};
+    if (!c.ok || !c.isExpression) {
+        // not maths: try a unit conversion, "5 ft 11 in cm"
+        const UnitResult u = convert(q);
+        if (!u.ok) return {};
+        Result r;
+        r.id = QStringLiteral("calc:convert");
+        r.provider = id();
+        r.kind = QStringLiteral("calc");
+        r.title = u.text;
+        r.subtitle = u.from;
+        r.icon = QStringLiteral("accessories-calculator");
+        r.score = 1.0;
+        r.actions << Action{QStringLiteral("copy"), QStringLiteral("Copy"), QStringLiteral("copy"), {}, u.text};
+        QList<Result> out{r};
+        if (!u.also.isEmpty()) {
+            Result a = r;
+            a.id = QStringLiteral("calc:convert-also");
+            a.title = u.also;
+            a.score = 0.9;
+            a.actions[0].data = u.also;
+            out << a;
+        }
+        return out;
+    }
     Result r;
     r.id = QStringLiteral("calc:result");
     r.provider = id();

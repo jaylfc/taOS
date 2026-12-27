@@ -16,7 +16,8 @@ apt-get install --no-install-recommends kwin-wayland kwin-common kwin-data kwin-
   libkscreen-bin libkf6service-bin libkscreenlocker6 layer-shell-qt qt6-wayland xdg-desktop-portal-kde kde-spectacle \
   milou qml6-module-qtquick qml6-module-qtquick-controls qml6-module-qtquick-templates qml6-module-qtquick-window \
   qml6-module-qtqml-workerscript libgl1-mesa-dri fonts-dejavu-core dbus-daemon dbus-bin sway grim python3 \
-  gcc libc6-dev libwayland-dev libwayland-bin wayland-protocols plasma-wayland-protocols pkg-config
+  gcc libc6-dev libwayland-dev libwayland-bin wayland-protocols plasma-wayland-protocols pkg-config \
+  python3-dbus python3-gi
 ./build.sh /opt/proof
 # as tester, from a readable copy of native/kwin:
 TAOS_TEST_PASSWORD=... python3 test_saver_lock.py /opt/proof/taos-saver-proof --runs 20 --shots shots
@@ -27,6 +28,23 @@ the greeter cannot load the taOS lock screen.
 
 Every test can fail: `--red NAME` breaks one thing and the run must end in `FAIL` (names in `test_saver_lock.py`).
 Give red runs their own `--shots` folder.
+
+## The idle timers and taos-power
+
+The same build and account, one command each:
+
+```sh
+python3 idle_facts.py /opt/proof/taos-saver-proof       # what KWin's idle timers do (probe --inhibit holds an inhibitor)
+python3 test_power_kwin.py /opt/proof/taos-saver-proof  # the real taos-power daemon: the kept lock, and lock on sleep
+TAOS_TEST_PASSWORD=... python3 test_show_kwin.py /opt/proof/taos-saver-proof   # the picture around the lock
+```
+
+In the last one the probe stands in for `taos-saver-host` (`--open`, `--locked`), and
+as a full-screen window (`--window`). As `--open` it exits 0 on a key, click or touch and stays on motion.
+With `--host <taos-saver-host>` the real picture program takes that place, with the shipped grant. The service hands
+it no library paths, so it must find its Qt by its own RUNPATH, as an installed one does.
+
+`fake_login.py` stands in for logind on a system bus of the test's own, so that KWin hears `PrepareForSleep`.
 
 ## What it shows about KWin 6.3.6
 

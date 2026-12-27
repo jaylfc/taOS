@@ -19,6 +19,7 @@ Installed installDefaultProviders(SearchEngine *engine, const Deps &d) {
     engine->addProvider(std::make_shared<FilesProvider>(files));
     engine->addProvider(std::make_shared<SettingsProvider>());
     engine->addProvider(std::make_shared<MentionProvider>(d.agents ? d.agents : std::make_shared<UnavailableDirectory>(), in.config, d.multiSend));
+    engine->addProvider(std::make_shared<WebProvider>(in.config));
     engine->addProvider(std::make_shared<AskProvider>(in.config, [apps] { return apps->entries(); }));
     return in;
 }

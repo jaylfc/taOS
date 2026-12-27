@@ -48,6 +48,12 @@ class TstAppsReal : public QObject
     QString m_agentToken, m_agentCid;
     const QString m_tag = QString::number(QDateTime::currentSecsSinceEpoch());
 
+    void choose(QQuickWindow *w, const QString &key)
+    {
+        w->setProperty("selectedKey", key);
+        QTest::qWait(100);
+    }
+
     Taos::Result api(const QString &method, const QString &path, const QJsonValue &body = {}, const QJsonObject &query = {})
     {
         return await(client()->http(method, path, query, body));
@@ -161,8 +167,9 @@ private Q_SLOTS:
         QVERIFY(!rid.isEmpty());
         QQuickWindow *w = m_host->load(u"qrc:/my.taos.decisions/Main.qml"_s);
         QVERIFY(w);
+        choose(w, u"access:"_s + rid);
         QPointer<QQuickItem> c;
-        QVERIFY(waitFor([&] { return (c = consentFor(w->contentItem(), rid)) != nullptr; }, 20000));
+        QVERIFY(waitFor([&] { return (c = consentFor(w->contentItem(), rid)) != nullptr && c->isVisible(); }, 20000));
         // the server's vocabulary says project_tasks needs a project (the picker shows)
         QVERIFY(waitFor([&] { return c->property("needsProject").toBool(); }, 15000));
         QQuickItem *allow = nullptr;
@@ -198,8 +205,9 @@ private Q_SLOTS:
         QVERIFY(!s1.isEmpty());
         QQuickWindow *w = m_host->load(u"qrc:/my.taos.decisions/Main.qml"_s);
         QVERIFY(w);
+        choose(w, u"scope:"_s + s1);
         QQuickItem *c = nullptr;
-        QVERIFY(waitFor([&] { return (c = consentFor(w->contentItem(), s1)) != nullptr; }, 20000));
+        QVERIFY(waitFor([&] { return (c = consentFor(w->contentItem(), s1)) != nullptr && c->isVisible(); }, 20000));
         QQuickItem *deny = nullptr;
         QVERIFY(waitFor([&] { return (deny = buttonNamed(c, u"Deny cluster_read"_s)) != nullptr; }, 15000));
         QMetaObject::invokeMethod(deny, "clicked");
@@ -208,7 +216,8 @@ private Q_SLOTS:
         QMetaObject::invokeMethod(c, "decide", Q_ARG(QVariant, false));
         QVERIFY(waitFor([&] { return !consentFor(w->contentItem(), s1); }, 20000));
         const QString s2 = raise();
-        QVERIFY(waitFor([&] { return (c = consentFor(w->contentItem(), s2)) != nullptr; }, 20000));
+        choose(w, u"scope:"_s + s2);
+        QVERIFY(waitFor([&] { return (c = consentFor(w->contentItem(), s2)) != nullptr && c->isVisible(); }, 20000));
         QQuickItem *allow = nullptr;
         QVERIFY(waitFor([&] { return (allow = buttonNamed(c, u"Allow cluster_read"_s)) && allow->isEnabled(); }, 15000));
         QCOMPARE(c->property("needsProject").toBool(), false);    // cluster_read is global: no project picker
@@ -226,10 +235,11 @@ private Q_SLOTS:
         QVERIFY(!id.isEmpty());
         QQuickWindow *w = m_host->load(u"qrc:/my.taos.decisions/Main.qml"_s);
         QVERIFY(w);
+        choose(w, u"decision:"_s + id);
         QQuickItem *card = nullptr;
         QVERIFY(waitFor([&] { return (card = findItem(w->contentItem(), [&](QQuickItem *i) {
             return i->property("noteBusy").isValid() && i->property("model").isValid() && i->property("type").toString() == u"single_select"_s
-                && i->property("errorText").isValid(); })) != nullptr; }, 20000));
+                && i->property("errorText").isValid() && i->isVisible(); })) != nullptr; }, 20000));
         card->setProperty("selectedSingle", u"red"_s);
         QQuickItem *submit = findItem(card, [](QQuickItem *i) { return i->property("text").toString() == u"Send answer"_s && i->metaObject()->indexOfSignal("clicked()") >= 0; });
         QVERIFY(submit);

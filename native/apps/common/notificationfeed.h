@@ -9,6 +9,7 @@
 #include <QSet>
 #include <QSortFilterProxyModel>
 #include <QStringList>
+#include <QTimer>
 #include <QVariantMap>
 
 #include "taosqt/client.h"
@@ -31,6 +32,7 @@ OpenTarget routeFor(const QString &source, const QJsonObject &data);
 
 /// Sources whose rows are consent requests: pinned first, never archived by a dismiss.
 bool isPinnedSource(const QString &source);
+bool waitsForAnswer(const QString &source);
 
 /// Pinned rows first (newest first), then the rest newest first, with the 100 cap
 /// applied to the rest only (`notification-store.ts:76-103`). Filters by level,
@@ -93,6 +95,9 @@ class NotificationFeed : public QObject
     Q_PROPERTY(int pinnedCount READ pinnedCount NOTIFY countsChanged)
     Q_PROPERTY(int totalCount READ totalCount NOTIFY countsChanged)
     Q_PROPERTY(QStringList sources READ sources NOTIFY countsChanged)
+    Q_PROPERTY(int clearableCount READ clearableCount NOTIFY clearableCountChanged)
+    Q_PROPERTY(int clearDelayMs READ clearDelayMs WRITE setClearDelayMs NOTIFY clearDelayMsChanged)
+    Q_PROPERTY(int clearPending READ clearPending NOTIFY clearPendingChanged)
     Q_PROPERTY(QString levelFilter READ levelFilter WRITE setLevelFilter NOTIFY filtersChanged)
     Q_PROPERTY(QString sourceFilter READ sourceFilter WRITE setSourceFilter NOTIFY filtersChanged)
     Q_PROPERTY(bool unreadOnly READ unreadOnly WRITE setUnreadOnly NOTIFY filtersChanged)
@@ -110,7 +115,11 @@ public:
     int unreadCount() const { return m_proxy->unreadCount(); }
     int pinnedCount() const { return m_proxy->pinnedCount(); }
     int totalCount() const { return m_proxy->totalCount(); }
+    int clearableCount() const;
     QStringList sources() const { return m_proxy->sources(); }
+    int clearDelayMs() const { return m_clearDelayMs; }
+    void setClearDelayMs(int);
+    int clearPending() const { return m_clearPendingIds.size(); }
     QString levelFilter() const { return m_level; }
     void setLevelFilter(const QString &v);
     QString sourceFilter() const { return m_source; }
@@ -126,8 +135,9 @@ public:
     /// A consent or sign-in row was resolved: archive it (web `archiveRead`).
     Q_INVOKABLE void resolved(qint64 id);
     Q_INVOKABLE void markAllRead();
-    /// Archive everything except pending consent rows (`notifications.clear`).
     Q_INVOKABLE void clearAll();
+    Q_INVOKABLE void undoClear();
+    Q_INVOKABLE void flushClear();
     Q_INVOKABLE void refresh();
     /// Row tap: open the target app (a request for the shell, logged) and mark read.
     Q_INVOKABLE void activate(qint64 id);
@@ -145,11 +155,17 @@ Q_SIGNALS:
     void openAppRequested(const QString &appId, const QVariantMap &props);
     void actionFailed(const QString &text);
     void notice(const QString &text);
+    void clearFinished();
+    void clearPendingChanged();
+    void clearableCountChanged();
+    void clearDelayMsChanged();
 
 private:
     Taos::Client *client() const;
     void ensureQuery();
     void afterAction(Taos::Reply *r, qint64 id, bool hide, const QString &failText);
+    QList<qint64> clearableIds() const;
+    void startClearTimer();
 
     QPointer<Taos::Client> m_client;
     Taos::LiveQuery *m_query = nullptr;
@@ -158,6 +174,11 @@ private:
     bool m_loadedOnce = false;
     QString m_level, m_source;
     bool m_unreadOnly = false;
+    QList<qint64> m_clearPendingIds;
+    int m_clearDelayMs = 6000;
+    int m_flushRemaining = 0;
+    QString m_clearFailText;
+    QTimer *m_clearTimer = nullptr;
 };
 
 void registerAppsQmlTypes();

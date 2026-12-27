@@ -3,6 +3,7 @@
 bin/taos-kwin-session	changed	tsk-maaqnm: session start runs `taos-appgroups health` so app-group sockets lost to a reboot are re-applied; tsk-apzyiv: logout closes open windows via `taos-window close` before stopping KWin so site apps flush cookies cleanly; the display sleep stopgap service is stopped at session start, not restarted (taos-power replaces it); `--profile mobile` starts the phone session (locked, overlay defaults, screen guard required); one comment line reworded earlier (it named a person)
 bin/taos-kwin-bridge	changed	tsk-um3td6: the screenshot verbs refuse a locked session (screen_locked/locked_refusal before the spectacle call); the desktop session also loads the window-fit KWin script (not the phone session), starts scripts with Scripting.start and not by number, and checks that bridge.js answers
 bin/taos-kwin-swaybg	built	compiled binary, never committed: swaybg/build.sh builds it from the upstream tarball plus swaybg/taos-swaybg-namespace.patch
+bin/taos-kwin-wallpaper	changed	tsk-7j5n25: with no monitor kscreen-doctor never answers: the question ends after five seconds and the size of the last monitor seen is used, so an update goes through while the monitor sleeps
 bin/taos-session-select	omitted	chose between sway and KWin; the greeter wrapper starts taos-kwin-session directly (spec 4)
 session-bin/taos-session-select	omitted	link to the omitted selector
 session-bin/taos-kwin-bridge	link	the host held a second byte-identical copy of the bridge; one copy in the repo, linked here
@@ -21,15 +22,24 @@ lib/taos_power/daemon.py	added	display sleep, lock and inhibit service replacing
 lib/taos_power/dbus_service.py	added	display sleep, lock and inhibit service replacing the hand-placed swayidle stopgap
 lib/taos_power/engine.py	added	display sleep, lock and inhibit service replacing the hand-placed swayidle stopgap
 lib/taos_power/inhibit.py	added	display sleep, lock and inhibit service replacing the hand-placed swayidle stopgap
+lib/taos_power/keeper.py	added	screensaver: starts, watches and ends the picture and keeps the promised lock time; not on the first host
+lib/taos_power/kwin.py	added	screensaver: starts, watches and ends the picture and keeps the promised lock time; not on the first host
+lib/taos_power/locker_config.py	added	screensaver: starts, watches and ends the picture and keeps the promised lock time; not on the first host
+lib/taos_power/saver.py	added	screensaver: starts, watches and ends the picture and keeps the promised lock time; not on the first host
+lib/taos_power/show.py	added	screensaver: starts, watches and ends the picture and keeps the promised lock time; not on the first host
+lib/taos_power/windows.py	added	screensaver: starts, watches and ends the picture and keeps the promised lock time; not on the first host
+share/applications/my.taos.saver.desktop	added	screensaver: lets KWin show the picture program above the lock screen; not on the first host
 lib/taos_power/schedule.py	added	display sleep, lock and inhibit service replacing the hand-placed swayidle stopgap
 lib/taos_power/settings.py	added	display sleep, lock and inhibit service replacing the hand-placed swayidle stopgap
 lib/taos_power/state.py	added	display sleep, lock and inhibit service replacing the hand-placed swayidle stopgap
+lib/taos_power/still.py	added	a picture of the running screensaver for taos-power picture
 lib/taos_power/supply.py	added	display sleep, lock and inhibit service replacing the hand-placed swayidle stopgap
 lib/taos_power/wlidle.py	added	display sleep, lock and inhibit service replacing the hand-placed swayidle stopgap
 session-bin/taos-power	added	display sleep, lock and inhibit service replacing the hand-placed swayidle stopgap
 shell.env	changed	the component list starts taos-power (display sleep, lock and sleep) and its argument
-share/defaults/kscreenlockerrc	added	kscreenlocker locks by itself after 5 minutes by default; the taOS power settings own locking, so its own autolock and lock on resume start off (missing keys only, a person's own choice is kept)
+share/defaults/kscreenlockerrc	added	kscreenlocker locks by itself after 5 minutes by default; the taOS power settings own locking, so its own autolock starts off and lock on resume starts on, kept in step by taos-power (missing keys only, a person's own choice is kept)
 bin/taos-home	added	the phone's home button
+bin/taos-display-attached	added	remote-attach display check: taos-display-wake and taos-power ask for it beside themselves, so it installs next to them; not on the first host
 session-bin/taos-home	added	the phone's home button, on the session PATH
 share/profiles/mobile/kwinrc	added	phone defaults for KWin, read only by the phone session
 share/profiles/mobile/kscreenlockerrc	added	phone lock timing, read only by the phone session

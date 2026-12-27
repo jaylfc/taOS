@@ -111,6 +111,7 @@ private Q_SLOTS:
         control({{u"seed"_s, true}, {u"unreachable"_s, false}, {u"forbid"_s, QJsonArray()}});
         for (const QString &f : QDir(m_cache.path()).entryList({u"*.json"_s}))
             QFile::remove(m_cache.path() + u'/' + f);
+        QFile::remove(m_cache.path() + u"/hide-finished.ini"_s);   // each test starts with Hide finished off
     }
 
     void narrow_and_wide_layouts_load()
@@ -340,6 +341,148 @@ private Q_SLOTS:
             }
         QVERIFY(files >= 25);
     }
+    void hide_finished_removes_the_done_column_and_back()
+    {
+        QQuickWindow *w = open(1280, 820);
+        QVERIFY(w);
+        QVERIFY(ready(w));
+        QObject *e = engineOf(w);
+        // initially Done column exists and is visible
+        auto *doneCol = byName(w, u"column-done"_s);
+        QVERIFY(doneCol);
+        QVERIFY(doneCol->property("visible").toBool());
+        // open filter panel and toggle Hide finished
+        auto *filterBtn = byName(w, u"filterButton"_s);
+        QVERIFY(filterBtn);
+        clickItem(w, filterBtn);
+        // on desktop the filter panel is in a Popup (filterPop), not a Sheet
+        QVERIFY(waitFor([&] { auto *p = w->findChild<QObject *>(u"filterPop"_s); return p && p->property("opened").toBool(); }));
+        // the Pick has objectName "hideFinished"
+        auto *hideFinishedPick = w->findChild<QObject *>(u"hideFinished"_s);
+        QVERIFY(hideFinishedPick);
+        QVERIFY(!hideFinishedPick->property("on").toBool());
+        QMetaObject::invokeMethod(hideFinishedPick, "clicked");
+        QVERIFY(waitFor([&] { return e->property("hideFinished").toBool(); }));
+        QTest::qWait(500); // allow QML bindings to propagate
+        QVERIFY(waitFor([&] { return !doneCol->property("visible").toBool(); }));
+        QVERIFY(byName(w, u"column-ready"_s));
+        QVERIFY(byName(w, u"column-inprogress"_s));
+        // toggle back
+        QMetaObject::invokeMethod(hideFinishedPick, "clicked");
+        QVERIFY(waitFor([&] { return !e->property("hideFinished").toBool(); }));
+        QTest::qWait(500); // allow QML bindings to propagate
+        QVERIFY(waitFor([&] { return doneCol->property("visible").toBool(); }));
+    }
+    void clear_switches_it_off()
+    {
+        QQuickWindow *w = open(1280, 820);
+        QVERIFY(w);
+        QVERIFY(ready(w));
+        QObject *e = engineOf(w);
+        // open filter panel and toggle Hide finished
+        auto *filterBtn = byName(w, u"filterButton"_s);
+        QVERIFY(filterBtn);
+        clickItem(w, filterBtn);
+        QVERIFY(waitFor([&] { auto *p = w->findChild<QObject *>(u"filterPop"_s); return p && p->property("opened").toBool(); }));
+        // the Pick has objectName "hideFinished"
+        auto *hideFinishedPick = w->findChild<QObject *>(u"hideFinished"_s);
+        QVERIFY(hideFinishedPick);
+        QMetaObject::invokeMethod(hideFinishedPick, "clicked");
+        QVERIFY(waitFor([&] { return e->property("hideFinished").toBool(); }));
+        QVERIFY(e->property("activeFilterCount").toInt() > 0);
+        // click Clear
+        auto *clearBtn = w->findChild<QObject *>(u"clearFilters"_s);
+        QVERIFY(clearBtn);
+        QMetaObject::invokeMethod(clearBtn, "clicked");
+        QVERIFY(waitFor([&] { return !e->property("hideFinished").toBool(); }));
+        QCOMPARE(e->property("activeFilterCount").toInt(), 0);
+    }
+    void the_phone_drops_the_done_segment()
+    {
+        QQuickWindow *w = open(390, 844);
+        QVERIFY(w);
+        QVERIFY(ready(w));
+        QObject *e = engineOf(w);
+        QVERIFY(waitFor([&] { return byName(w, u"phoneLayout"_s) != nullptr; }));
+        // initially three segments
+        auto *seg = byName(w, u"seg"_s);
+        QVERIFY(seg);
+        QCOMPARE(seg->property("model").toList().size(), 3);
+        // toggle Hide finished via filter sheet
+        auto *filterBtn = byName(w, u"phoneFilterButton"_s);
+        QVERIFY(filterBtn);
+        clickItem(w, filterBtn);
+        QVERIFY(waitFor([&] { auto *s = objNamed(w, u"filterSheet"_s); return s && s->property("visible").toBool(); }));
+        // the Pick has objectName "hideFinished"
+        auto *hideFinishedPick = w->findChild<QObject *>(u"hideFinished"_s);
+        QVERIFY(hideFinishedPick);
+        QMetaObject::invokeMethod(hideFinishedPick, "clicked");
+        QVERIFY(waitFor([&] { return e->property("hideFinished").toBool(); }));
+        // close filter sheet
+        auto *doneBtn = w->findChild<QObject *>(u"filterDone"_s);
+        QVERIFY(doneBtn);
+        QMetaObject::invokeMethod(doneBtn, "clicked");
+        QVERIFY(waitFor([&] { return !objNamed(w, u"filterSheet"_s)->property("visible").toBool(); }));
+        // now only two segments
+        QVERIFY(waitFor([&] { return seg->property("model").toList().size() == 2; }));
+        QStringList segTexts;
+        for (const QVariant &v : seg->property("model").toList()) {
+            segTexts << v.toMap().value(u"text"_s).toString();
+        }
+        QVERIFY(segTexts[0].contains(u"Ready"_s));
+        QVERIFY(segTexts[1].contains(u"In progress"_s));
+        QVERIFY(!segTexts.join(u" "_s).contains(u"Done"_s));
+    }
+    void the_cursor_never_points_at_a_hidden_card()
+    {
+        QQuickWindow *w = open(1280, 820);
+        QVERIFY(w);
+        QVERIFY(ready(w));
+        QObject *e = engineOf(w);
+        QObject *desk = byName(w, u"desktopLayout"_s);
+        QVERIFY(desk);
+        QVERIFY(waitFor([&] { return w->isActive() && byName(w, u"tile-"_s + firstReady(w)) != nullptr; }));
+        if (!e->property("hideFinished").toBool())
+            QMetaObject::invokeMethod(e, "toggleHideFinished");
+        QVERIFY(waitFor([&] { return e->property("hideFinished").toBool(); }));
+        QTest::qWait(300);
+        const QString id = firstReady(w);
+        QTest::keyClick(w, Qt::Key_Down); // the cursor lands on the first card
+        QVERIFY(waitFor([&] { auto *t = byName(w, u"tile-"_s + id); return t && t->property("cursor").toBool(); }));
+        QTest::keyClick(w, Qt::Key_Return); // and it is selected
+        QVERIFY(waitFor([&] { return e->property("selectedCardId").toString() == id; }));
+        QTest::keyClick(w, Qt::Key_C); // claim: Ready to In progress
+        QVERIFY(waitFor([&] {
+            QVariantMap m;
+            QMetaObject::invokeMethod(e, "cardInfo", Q_RETURN_ARG(QVariantMap, m), Q_ARG(QString, id));
+            return m.value(u"status"_s).toString() == u"claimed"_s && !m.value(u"pending"_s).toBool();
+        }));
+        QTest::qWait(300);
+        // keep the cursor on it after the move
+        if (desk->property("cursorId").toString() != id)
+            desk->setProperty("cursorId", id);
+        QTest::keyClick(w, Qt::Key_X); // close: it goes to Done, which is hidden
+        QVERIFY(waitFor([&] {
+            QVariantMap m;
+            QMetaObject::invokeMethod(e, "cardInfo", Q_RETURN_ARG(QVariantMap, m), Q_ARG(QString, id));
+            return m.value(u"status"_s).toString() == u"closed"_s;
+        }));
+        QTest::qWait(600);
+        const QString cursor = desk->property("cursorId").toString();
+        const QString selected = e->property("selectedCardId").toString();
+        QVERIFY2(cursor != id, "the keyboard cursor still points at the card that went to the hidden Done column");
+        QVERIFY2(selected != id, "the selection still points at the card that went to the hidden Done column");
+        auto shown = [&](const QString &c) {
+            if (c.isEmpty())
+                return true;
+            auto *t = byName(w, u"tile-"_s + c);
+            return t && t->isVisible();
+        };
+        QVERIFY2(shown(cursor), qPrintable(u"the cursor is on %1, which is not shown"_s.arg(cursor)));
+        QVERIFY2(shown(selected), qPrintable(u"the selection is on %1, which is not shown"_s.arg(selected)));
+        QVERIFY2(!cursor.isEmpty(), "the cursor went nowhere although cards are still shown");
+    }
+
 };
 
 QTEST_MAIN(TstProjectsUi)

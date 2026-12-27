@@ -536,9 +536,11 @@ def _is_test_path(path: str) -> bool:
     etc.), so adding or removing one must not trip a doc-gate structural rule.
     Covers frontend co-located tests and Python test modules (#171)."""
     base = path.rsplit("/", 1)[-1]
-    if "/__tests__/" in path:
+    if "/__tests__/" in path or "/tests/" in path:
         return True
     if base.startswith("test_") and base.endswith(".py"):
+        return True
+    if base.startswith("tst_") and base.endswith(".cpp"):
         return True
     return base.endswith(
         (".test.tsx", ".test.ts", ".test.jsx", ".test.js", ".spec.tsx", ".spec.ts", ".spec.jsx", ".spec.js")

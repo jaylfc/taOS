@@ -259,7 +259,7 @@ def test_the_session_turns_the_kde_screen_locker_autolock_off(tmp_path):
     env = dict(os.environ, TAOS_KWIN_PREFIX=str(root / "opt/taos/kwin"), XDG_CONFIG_HOME=str(cfg))
     subprocess.run([str(root / "opt/taos/kwin/bin/taos-kwin-seed")], env=env, check=True, capture_output=True)
     text = (cfg / "kscreenlockerrc").read_text()
-    assert "[Daemon]" in text and "Autolock=false" in text and "LockOnResume=false" in text
+    assert "[Daemon]" in text and "Autolock=false" in text and "LockOnResume=true" in text
 
 
 def test_lock_now_runs_loginctl_lock_session(env):

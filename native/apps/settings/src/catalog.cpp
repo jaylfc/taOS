@@ -184,9 +184,27 @@ Catalog *Catalog::withBuiltins(QObject *parent)
         {tr("hz"), tr("hertz"), tr("fps"), tr("smooth")});
     set(u"display.recommended", u"display", tr("Use recommended settings"), tr("The screen's own resolution and a comfortable size."),
         {tr("native"), tr("reset"), tr("default")});
+    set(u"lock.saverStart", u"lock", tr("Start screensaver after"), tr("How long without use before the screensaver starts."),
+        {tr("screensaver"), tr("screen saver"), tr("idle picture"), tr("visualiser"), tr("idle")});
+    set(u"lock.saverAgents", u"lock", tr("Show my agents"), tr("Whether the screensaver shows your agents and their work."),
+        {tr("screensaver"), tr("agents"), tr("privacy")});
+    set(u"lock.saverLockedLevel", u"lock", tr("While locked, show"), tr("What the screensaver may show while the screen is locked."),
+        {tr("screensaver"), tr("locked"), tr("privacy"), tr("readable")});
+    set(u"lock.beamCpu", u"lock", tr("Processor"), tr("One orb for the whole processor, or one for each core."),
+        {tr("screensaver"), tr("beams"), tr("orb"), tr("cores"), tr("cpu")});
+    set(u"lock.beamGpu", u"lock", tr("Graphics cards"), tr("One orb for each graphics card."),
+        {tr("screensaver"), tr("beams"), tr("orb"), tr("gpu"), tr("video card")});
+    set(u"lock.beamRam", u"lock", tr("Memory (RAM)"), tr("How full this computer's memory is."),
+        {tr("screensaver"), tr("beams"), tr("orb"), tr("ram"), tr("memory")});
+    set(u"lock.beamDisk", u"lock", tr("Drives"), tr("How much is read and written."),
+        {tr("screensaver"), tr("beams"), tr("orb"), tr("disk"), tr("ssd"), tr("storage")});
+    set(u"lock.beamNet", u"lock", tr("Network"), tr("How much comes in and goes out."),
+        {tr("screensaver"), tr("beams"), tr("orb"), tr("internet"), tr("traffic")});
+    set(u"lock.beamCore", u"lock", tr("AI tokens a second"), tr("The light in the middle of the ball grows with what your AI models write."),
+        {tr("screensaver"), tr("beams"), tr("orb"), tr("ai"), tr("tokens"), tr("model")});
     set(u"lock.displayOff", u"lock", tr("Turn display off after"), tr("How long without use before the screen turns off."),
         {tr("screen"), tr("monitor"), tr("blank"), tr("timeout"), tr("idle")});
-    set(u"lock.requirePassword", u"lock", tr("Require password"), tr("How soon after the display turns off a password is needed again."),
+    set(u"lock.requirePassword", u"lock", tr("Require password"), tr("How soon after the screensaver starts or the display turns off a password is needed again."),
         {tr("lock"), tr("unlock"), tr("sign in"), tr("secure")});
     set(u"lock.lockNow", u"lock", tr("Lock now"), tr("Lock the screen right away."), {tr("lock screen"), tr("secure")});
     set(u"lock.sleep", u"lock", tr("Sleep the computer after"), tr("How long without use before the computer goes to sleep."),
@@ -197,6 +215,8 @@ Catalog *Catalog::withBuiltins(QObject *parent)
         {tr("video"), tr("inhibit"), tr("movie"), tr("stream"), tr("presentation")});
     set(u"lock.dim", u"lock", tr("Dim before turning off"), tr("The screen gets darker for a moment before it turns off."),
         {tr("brightness"), tr("dimming")});
+    set(u"lock.oled", u"lock", tr("OLED screen"), tr("On an OLED screen the clock, date, counts and the words at the orbs are drawn only for a moment after movement."),
+        {tr("oled"), tr("burn-in"), tr("screen type")});
     set(u"dock.position", u"dock", tr("Position on screen"), tr("Bottom, left or right edge."), {tr("edge"), tr("side"), tr("bottom")});
     set(u"dock.attached", u"dock", tr("Attached to the edge"), tr("Off: the dock floats a little away from the edge."), {tr("floating"), tr("margin")});
     set(u"dock.autohide", u"dock", tr("Hide automatically"), tr("The dock slides away until you move to the edge."), {tr("auto-hide"), tr("autohide"), tr("hidden")});

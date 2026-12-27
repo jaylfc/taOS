@@ -65,12 +65,27 @@ int PowerSettings::waitKey(const QString &key, int def, int withSaver, int lo) c
     return intKey(key, saverOn && !m_file.object().contains(key) ? withSaver : def, lo);
 }
 
-int PowerSettings::displayOff() const { return waitKey(u"display_off"_s, 10, 180, 0); }
-int PowerSettings::requirePassword() const { return waitKey(u"require_password"_s, 0, 15, -1); }
+int PowerSettings::displayOff() const { return waitKey(u"display_off"_s, 10, 0, 0); }
+int PowerSettings::requirePassword() const { return waitKey(u"require_password"_s, 0, 5, -1); }
 int PowerSettings::sleepAc() const { return intKey(u"sleep_ac"_s, 0, 0); }
 int PowerSettings::sleepBattery() const { return intKey(u"sleep_battery"_s, 0, 0); }
 bool PowerSettings::keepOnMedia() const { return boolKey(u"keep_on_media"_s, true); }
 bool PowerSettings::dimBeforeOff() const { return boolKey(u"dim_before_off"_s, true); }
+bool PowerSettings::oled() const { return boolKey(u"oled"_s, true); }
+
+static bool isBeamCpu(const QString &v) { return v == u"one" || v == u"cores" || v == u"off"; }
+
+QString PowerSettings::beamCpu() const
+{
+    const QString v = m_file.object().value(u"beam_cpu"_s).toString();
+    return isBeamCpu(v) ? v : u"one"_s;
+}
+
+bool PowerSettings::beamGpu() const { return boolKey(u"beam_gpu"_s, true); }
+bool PowerSettings::beamRam() const { return boolKey(u"beam_ram"_s, true); }
+bool PowerSettings::beamDisk() const { return boolKey(u"beam_disk"_s, true); }
+bool PowerSettings::beamNet() const { return boolKey(u"beam_net"_s, false); }
+bool PowerSettings::beamCore() const { return boolKey(u"beam_core"_s, true); }
 
 // When process `pid` started (field 22 of /proc/<pid>/stat), or -1. The name before it may hold spaces and brackets.
 static qint64 startTime(int pid)
@@ -135,6 +150,21 @@ QString PowerSettings::lockNote() const
     return from + u' ' + tr("The computer always asks before it wakes from sleep, unless this is Never.");
 }
 
+QString PowerSettings::saverNote() const
+{
+    if (saverStart() == 0)
+        return {};
+    if (saverLock() != SaverLock::Counted)
+        return {};
+    if (requirePassword() < 0)
+        return tr("Your password is not asked for.");
+    int trigger = saverStart();
+    if (displayOff() > 0 && displayOff() < trigger)
+        trigger = displayOff();
+    const int n = trigger + requirePassword();
+    return tr("Your password is needed after %1 minutes without use.").arg(n);
+}
+
 bool PowerSettings::set(const QString &key, const QVariant &value)
 {
     if (key == u"display_off" || key == u"sleep_ac" || key == u"sleep_battery" || key == u"require_password"
@@ -146,7 +176,10 @@ bool PowerSettings::set(const QString &key, const QVariant &value)
             return false;
         return save(key, n);
     }
-    if (key == u"keep_on_media" || key == u"dim_before_off")
+    if (key == u"beam_cpu")
+        return isBeamCpu(value.toString()) && save(key, value.toString());
+    if (key == u"keep_on_media" || key == u"dim_before_off" || key == u"oled" || key == u"beam_gpu" || key == u"beam_ram"
+        || key == u"beam_disk" || key == u"beam_net" || key == u"beam_core")
         return save(key, value.toBool());
     return false;
 }

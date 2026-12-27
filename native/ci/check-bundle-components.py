@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 """Fail when the native bundle lacks a component its own KWin session profile starts.
 
-    check-bundle-components.py <bundle.tar.zst | unpacked root>
+    check-bundle-components.py <bundle.tar.zst | unpacked root> [taos-desktop-session.deb]
 
 The installer takes some shell pieces only when the build has them, and its static check reads the
 installer's lists, not what was built: without this check a bundle that lost a piece still packs, and
@@ -12,10 +12,16 @@ usr/local/bin) or as a program of the KWin component (opt/taos/kwin/bin).
 
 A program built for the tests only (its name ends in -for-tests) must not be in the bundle: such a program
 takes settings from its caller that the shipped one refuses.
+
+A program that a grant of ours names (opt/taos/kwin/share/applications) must be in the bundle. With the session
+package given, every file under opt/taos/kwin must be in that package too: a desktop update takes the folder from
+the package alone, so a file that is only in the bundle never reaches a desktop that updates.
 """
+import io
 import re
 import subprocess
 import sys
+import tarfile
 import tempfile
 from pathlib import Path
 
@@ -39,13 +45,34 @@ def missing_components(root):
     return missing
 
 
+def missing_granted(root):
+    """The programs under /opt/taos that our own grants name and the bundle lacks."""
+    missing = []
+    for grant in sorted((root / "opt/taos/kwin/share/applications").glob("*.desktop")):
+        for program in re.findall(r"^Exec=/(opt/taos/\S+)", grant.read_text(), re.M):
+            if not (root / program).is_file():
+                missing.append(f"{program} (granted by {grant.name})")
+    return missing
+
+
+def not_in_package(root, package):
+    """Files under opt/taos/kwin that an update would not bring, because the session package has no such file."""
+    tar = subprocess.run(["dpkg-deb", "--fsys-tarfile", str(package)], capture_output=True, check=True).stdout
+    with tarfile.open(fileobj=io.BytesIO(tar)) as files:
+        packaged = {m.name.removeprefix("./") for m in files if not m.isdir()}
+    if PROFILE not in packaged:
+        return [PROFILE]
+    found = (p for p in (root / "opt/taos/kwin").rglob("*") if p.is_symlink() or not p.is_dir())
+    return sorted(name for name in (str(p.relative_to(root)) for p in found) if name not in packaged)
+
+
 def test_programs(root):
     return sorted(str(p.relative_to(root)) for p in root.rglob("*-for-tests"))
 
 
 def main(argv):
-    if len(argv) != 2:
-        print("usage: check-bundle-components.py <bundle.tar.zst | unpacked root>", file=sys.stderr)
+    if len(argv) not in (2, 3):
+        print("usage: check-bundle-components.py <bundle.tar.zst | unpacked root> [session package]", file=sys.stderr)
         return 2
     source = Path(argv[1])
     with tempfile.TemporaryDirectory(prefix="taos-bundle-components-") as tmp:
@@ -54,13 +81,16 @@ def main(argv):
         else:
             root = Path(tmp)
             subprocess.run(["tar", "--zstd", "-xf", str(source), "-C", tmp], check=True)
-        missing = missing_components(root)
+        missing = missing_components(root) + missing_granted(root)
+        unpackaged = not_in_package(root, Path(argv[2])) if len(argv) == 3 else []
         unwanted = test_programs(root)
     for path in missing:
         print(f"check-bundle-components: the bundle lacks {path}", file=sys.stderr)
     for path in unwanted:
         print(f"check-bundle-components: {path} is for tests only and must not be in the bundle", file=sys.stderr)
-    if missing or unwanted:
+    for path in unpackaged:
+        print(f"check-bundle-components: {path} is not in the session package, so no update brings it", file=sys.stderr)
+    if missing or unwanted or unpackaged:
         return 1
     print("check-bundle-components: ok")
     return 0

@@ -22,6 +22,7 @@ QString RowModel::kindLabel(const QString &k) {
     if (k == QLatin1String("setting")) return QStringLiteral("setting");
     if (k == QLatin1String("ask")) return QStringLiteral("ask your agent");
     if (k == QLatin1String("mention")) return QStringLiteral("agent");
+    if (k == QLatin1String("web")) return QStringLiteral("web search");
     return k;
 }
 

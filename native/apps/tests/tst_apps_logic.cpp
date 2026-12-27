@@ -153,6 +153,46 @@ private Q_SLOTS:
         QCOMPARE(p.rowCount(), 1);
     }
 
+    void proxy_filters_by_several_sources()
+    {
+        Taos::JsonListModel src(kRoles);
+        src.setRows({row(1, 100, u"auth_requests"_s), row(2, 200, u"decisions"_s), row(3, 300, u"app.installed"_s),
+                     row(4, 400, u"pair_requests"_s), row(5, 500, u"auth_broker"_s)});
+        NotificationProxy p;
+        p.setSourceModelChecked(&src);
+        QTRY_COMPARE(p.rowCount(), 5);
+        p.setFilters({}, u"auth_requests,decisions"_s, false);
+        QTRY_COMPARE(p.rowCount(), 2);
+        QList<int> got;
+        for (int r = 0; r < p.rowCount(); ++r)
+            got << p.index(r, 0).data(p.roleOf("id")).toInt();
+        std::sort(got.begin(), got.end());
+        QCOMPARE(got, (QList<int>{1, 2}));
+        p.setFilters({}, u""_s, false);
+        QTRY_COMPARE(p.rowCount(), 5);
+        p.setFilters({}, u"auth_requests"_s, false);
+        QTRY_COMPARE(p.rowCount(), 1);
+    }
+
+    void hidden_clear_rows_survive_the_refetch()
+    {
+        Taos::JsonListModel src(kRoles);
+        src.setRows({row(1, 100), row(2, 200), row(3, 300)});
+        NotificationProxy p;
+        p.setSourceModelChecked(&src);
+        QTRY_COMPARE(p.rowCount(), 3);
+        p.overlayHide(2, false);              // unsettled: hidden by a clear inside the delay
+        QTRY_COMPARE(p.rowCount(), 2);
+        src.setRows({row(1, 100), row(2, 200), row(3, 300), row(4, 400)});  // the refetch arrives
+        p.pruneSettled();                     // leaves the unsettled hide in place
+        QTRY_COMPARE(p.rowCount(), 3);        // 2 still hidden, 4 shown
+        QList<int> got;
+        for (int r = 0; r < p.rowCount(); ++r)
+            got << p.index(r, 0).data(p.roleOf("id")).toInt();
+        std::sort(got.begin(), got.end());
+        QCOMPARE(got, (QList<int>{1, 3, 4}));
+    }
+
     void relative_time_matches_the_web_function()
     {
         const double now = 1.8e12;

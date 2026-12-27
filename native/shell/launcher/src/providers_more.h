@@ -39,6 +39,21 @@ private:
     std::function<bool(const QString &)> m_exists;
 };
 
+// Web search: one row that opens a web search for the text in the browser. Nothing is sent anywhere while typing:
+// the address is only built, and opened on Enter through xdg-open as one argument. Short words ("yt lofi") search one site.
+class WebProvider : public Provider {
+public:
+    explicit WebProvider(std::shared_ptr<LauncherConfig> cfg) : m_cfg(std::move(cfg)) {}
+    QString id() const override { return QStringLiteral("web"); }
+    QString name() const override { return QStringLiteral("Web"); }
+    int timeBudgetMs() const override { return 60; }
+    QList<Result> query(const QString &text, const CancelToken &cancel) override;
+    // The id of a short word row, which the engine makes the top hit.
+    static constexpr const char *wordId = "web:word";
+private:
+    std::shared_ptr<LauncherConfig> m_cfg;
+};
+
 // 7. Ask taOS: the last row, always. Hand-off, in order: the configured askCommand (placeholder
 // {query}); else a Messages/chat desktop entry is opened with the question put on the clipboard;
 // else a stub that says agent chat is not set up. NO controller API is called from here.

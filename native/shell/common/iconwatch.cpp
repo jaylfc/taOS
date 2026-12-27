@@ -4,12 +4,15 @@
 #include <QDateTime>
 #include <QDir>
 #include <QFileInfo>
+#include <QHash>
 #include <QIcon>
 #include <QStandardPaths>
 
 namespace taos {
 namespace {
 int g_revision = 0;
+// Fixed seed, so the same names always hash the same way.
+constexpr size_t kNameSeed = 0x9e3779b9u;
 }
 
 int IconWatch::revision() { return g_revision; }
@@ -67,7 +70,15 @@ QString IconWatch::stamp() const {
     QString s;
     for (const QString &f : folders()) {
         const QFileInfo info(f);
-        if (info.isDir()) s += f + u'@' + QString::number(info.lastModified().toMSecsSinceEpoch()) + u'\n';
+        if (!info.isDir()) continue;
+        // The time moves in steps of a few milliseconds, and a copy can set it back, so two icons in the same step
+        // share a time. The names are what still differ. Hidden entries are left out.
+        const QStringList names = QDir(f).entryList(QDir::Files | QDir::Dirs | QDir::NoDotAndDotDot, QDir::Name);
+        size_t hash = kNameSeed;
+        for (const QString &name : names)
+            hash = qHash(name, hash);
+        s += f + u'@' + QString::number(info.lastModified().toMSecsSinceEpoch())
+             + u'#' + QString::number(names.size()) + u':' + QString::number(qulonglong(hash)) + u'\n';
     }
     return s;
 }

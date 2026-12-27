@@ -82,6 +82,7 @@ bool parse(const QByteArray &data, const QString &id, DesktopEntry *out) {
             else if (key == QLatin1String("Icon")) e.icon = val;
             else if (key == QLatin1String("Exec")) e.exec = val;
             else if (key == QLatin1String("StartupWMClass")) e.startupWMClass = val;
+            else if (key == QLatin1String("Categories")) e.categories = val.split(QLatin1Char(';'), Qt::SkipEmptyParts);
             else if (key == QLatin1String("X-taOS-AppId")) e.taosAppId = val;
             else if (key == QLatin1String("X-taOS-ContainerApp")) e.containerApp = val;
             else if (key == QLatin1String("X-taOS-AppGroup")) e.appGroup = val;

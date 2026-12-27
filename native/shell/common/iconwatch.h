@@ -6,7 +6,8 @@
 //    search paths again (even to the same list) is what drops them (QIconLoader::setThemeSearchPath);
 //  - QML keeps a picture per URL, so every image:// icon URL carries revision();
 //  - a part with a cache of its own drops it on changed().
-// Driven by folder notifications only, never a timer poll, and nothing reloads unless a watched folder's time moved.
+// Driven by folder notifications only, never a timer poll. A folder is reloaded when its time moved or the names in it
+// changed: two files can arrive in the same clock step, so the time alone is not enough.
 #pragma once
 
 #include <QFileSystemWatcher>
@@ -28,7 +29,7 @@ signals:
     void changed();
 private:
     QStringList folders() const;   // every folder an icon or an entry can arrive in, existing or not
-    QString stamp() const;         // the existing ones and when they last changed
+    QString stamp() const;         // existing folders, their time, and the names inside
     void rewatch();
     void check();
     QStringList m_appDirs;

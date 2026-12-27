@@ -20,7 +20,7 @@ function(taos_apps_test name)
     FILES ${APPS_DIR}/notifications/Main.qml ${APPS_DIR}/notifications/NotificationRow.qml)
   qt_add_resources(${name} "${name}_decisions" PREFIX "/my.taos.decisions" BASE ${APPS_DIR}/decisions
     FILES ${APPS_DIR}/decisions/Main.qml ${APPS_DIR}/decisions/OptionRow.qml ${APPS_DIR}/decisions/DecisionCard.qml
-          ${APPS_DIR}/decisions/ArchiveCard.qml ${APPS_DIR}/decisions/RequestCards.qml)
+          ${APPS_DIR}/decisions/ArchiveCard.qml ${APPS_DIR}/decisions/RequestCards.qml ${APPS_DIR}/decisions/DecisionSide.qml)
   # a private runtime dir: the desktop session file of another app must not be touched
   add_test(NAME apps_${name} COMMAND ${CMAKE_COMMAND} -E env XDG_RUNTIME_DIR=${CMAKE_CURRENT_BINARY_DIR}/rt_${name}
            QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software $<TARGET_FILE:${name}>)
@@ -30,6 +30,7 @@ endfunction()
 foreach(t tst_apps_logic tst_apps_ui tst_apps_wide tst_apps_real tst_scrollbar tst_taosbutton tst_glyphs tst_kit tst_signinform tst_touch_kit tst_touch_apps tst_text_figures tst_apps_listdetail tst_decisions_look)
   taos_apps_test(${t})
 endforeach()
+taos_apps_test(tst_notifications_look)
 # the shared parts of the look: their tests and the gallery
 include(${APPS_DIR}/common/tests/CMakeLists.txt)
 # the glyph test reads every app's source for the names it asks for

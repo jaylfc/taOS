@@ -358,6 +358,24 @@ private Q_SLOTS:
         QVERIFY(!m->property("minting").toBool());
     }
 
+    // A person reads "A project member" while no route gives their name; never their id.
+    void a_person_never_shows_as_an_id()
+    {
+        QQuickWindow *w = openPanel(1280, 820);
+        QVERIFY2(w, "the Members button did not open the Members panel");
+        QObject *m = w->findChild<QObject *>(u"membersEngine"_s);
+        QVERIFY(m);
+        QStringList people;
+        QVERIFY2(waitFor([&] {
+            people.clear();
+            for (const QVariant &v : m->property("members").toList())
+                if (v.toMap().value(u"kind"_s).toString() == u"person"_s)
+                    people << v.toMap().value(u"name"_s).toString();
+            return !people.isEmpty();
+        }), diag(w).constData());
+        QCOMPARE(people, QStringList{u"A project member"_s});
+    }
+
     void remove_member_asks_first()
     {
         // the open invites answer after the members, as on a slow controller: the panel must not move under the pointer
