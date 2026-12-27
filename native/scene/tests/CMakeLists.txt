@@ -23,6 +23,10 @@ if(TAOS_SAVER)
     target_link_libraries(tst_poweroled PRIVATE taossaver Qt6::Test)
     add_test(NAME tst_poweroled COMMAND tst_poweroled)
 
+    add_executable(tst_readings tst_readings.cpp)
+    target_link_libraries(tst_readings PRIVATE taossaver Qt6::Test)
+    add_test(NAME tst_readings COMMAND tst_readings)
+
     # The screensaver's way in, end to end against a fake socket and a fake hub on 127.0.0.1.
     add_executable(tst_saveraccess tst_saveraccess.cpp)
     target_link_libraries(tst_saveraccess PRIVATE taossaver Qt6::Test Qt6::Network)
@@ -34,7 +38,7 @@ target_link_libraries(taosscene_offscreen PUBLIC taosscene)
 
 add_executable(tst_picture tst_picture.cpp)
 target_link_libraries(tst_picture PRIVATE taosscene_offscreen Qt6::Test)
-target_compile_definitions(tst_picture PRIVATE TESTFEED="${testfeed}")
+target_compile_definitions(tst_picture PRIVATE TESTFEED="${testfeed}" FIXTURES="${repo}/shared/scene/fixtures")
 add_test(NAME tst_picture COMMAND tst_picture)
 set_tests_properties(tst_picture PROPERTIES TIMEOUT 900)
 

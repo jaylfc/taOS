@@ -176,7 +176,7 @@ function frame(feed, time, options) {
   var point;
   out.text = [];
   out.beam = [];
-  beams(out, options.flow, at, o);
+  var over = beams(out, options.flow, at, o);
   if (orbs.length) {
     field = seatOrbs(o.seed, orbs.map(function (one) { return { id: one.label, hub: one.shape === "hub" }; }));
   }
@@ -213,8 +213,9 @@ function frame(feed, time, options) {
   for (i = 0; i < bodies.length; i++) body(out, bodies[i], o, web.unit);
   if (o.readable !== "none" && feed) {
     Array.prototype.push.apply(out.text, names(bodies, nodes, o));
-    cards(out, feed, at, o, bodies);
   }
+  Array.prototype.push.apply(out.text, over);
+  if (o.readable !== "none" && feed) cards(out, feed, at, o, bodies);
   if (o.shown > 0) {
     Array.prototype.push.apply(out.text, clockText(feed, nodes, at, o));
   }

@@ -61,6 +61,7 @@ Frame Core::render(const Request &request) {
         clock.setProperty(QStringLiteral("date"), request.clockDate);
         options.setProperty(QStringLiteral("clock"), clock);
     }
+    options.setProperty(QStringLiteral("beams"), m_engine->toScriptValue(request.beams));
     const QJSValue tokens = m_feed.isObject() ? m_feed.property(QStringLiteral("tokens")) : QJSValue(QJSValue::NullValue);
     const QJSValue flow = m_advance.call({m_flow, m_readings, tokens, QJSValue(request.time), QJSValue(request.still)});
     if (flow.isError()) qWarning("scene: %s", qUtf8Printable(flow.toString()));

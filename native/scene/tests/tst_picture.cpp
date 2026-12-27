@@ -9,6 +9,7 @@
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QScopeGuard>
 #include <QTest>
 #include <vector>
 
@@ -49,7 +50,7 @@ class TstPicture : public QObject {
     Q_OBJECT
     Offscreen screen;
     Scene::Core core;
-    QByteArray testFeed;
+    QByteArray testFeed, tokenFeed, full;   // tokenFeed: the same with a token count; full: two machines at full load
 
     static int seed() { return qEnvironmentVariableIsSet("TAOS_SEED") ? qEnvironmentVariableIntValue("TAOS_SEED") : 7; }
     Scene::Frame at(double time, QSize size, const char *readable = "none", double shown = 0) {
@@ -71,6 +72,12 @@ private Q_SLOTS:
         QFile f(QStringLiteral(TESTFEED));
         QVERIFY(f.open(QIODevice::ReadOnly));
         testFeed = f.readAll();
+        QJsonObject counted = QJsonDocument::fromJson(testFeed).object();
+        counted["tokens"] = QJsonObject{{"rate", 1000}};
+        tokenFeed = QJsonDocument(counted).toJson(QJsonDocument::Compact);
+        QFile r(QStringLiteral(FIXTURES "/readings-full.json"));
+        QVERIFY(r.open(QIODevice::ReadOnly));
+        full = r.readAll();
     }
 
     // A circle is as wide as it is high, on every shape of screen, and lands where it was asked for.
@@ -124,6 +131,32 @@ private Q_SLOTS:
         }
     }
 
+    // Everything at full load, on every shape of screen, also with an orb for each core: the beams are really there,
+    // and still most of the picture is black.
+    void beamsLeaveMostOfItBlack() {
+        const auto done = qScopeGuard([this] { core.setReadings({}); core.setFeed({}); });
+        for (const QSize size : sizes) {
+            for (const char *cpu : {"one", "cores"}) {
+                QVERIFY(core.setFeed(tokenFeed) && core.setReadings(full));
+                Scene::Request request{812.4, size, seed(), 1.0, false};
+                request.readable = QStringLiteral("all");
+                request.shown = 1;
+                request.beams = {{"cpu", QString::fromLatin1(cpu)}, {"net", true}};
+                Scene::Frame frame = core.render(request);
+                const int orbs = int(frame.beam.size() / (Scene::Frame::QuadFloats * sizeof(float)));
+                QVERIFY2(orbs >= (qstrcmp(cpu, "one") ? 20 : 6), qPrintable(QString("only %1 orbs").arg(orbs)));
+                const Look with = look(screen.render(frame));
+                frame.beam.clear();
+                const Look without = look(screen.render(frame));
+                const QString got = QString("%1x%2 %3: black %4, %5 without beams").arg(size.width()).arg(size.height())
+                                        .arg(cpu).arg(with.black).arg(without.black);
+                qInfo("%s", qPrintable(got));
+                QVERIFY2(with.black >= 0.6, qPrintable(got));
+                QVERIFY2(with.black <= without.black - 0.02, qPrintable(got));
+            }
+        }
+    }
+
     // The background without anything on it is 0,0,0 and dust is really there.
     void blackGroundAndDust() {
         Scene::Frame empty;
@@ -174,7 +207,7 @@ private Q_SLOTS:
     // Design test 15: one hour of picture time, one frame every 10 seconds. No pixel brighter than half in
     // more than 10 percent of the frames; the black share on the same frames.
     // Names, cards and the clock are painted and drawn; "names" paints no written word, "none" paints nothing.
-    // Reported: the core with 20 agents, names, two news cards, the clock and the ring, letters painted.
+    // Reported: the core with 20 agents, names, two news cards, and the clock, letters painted.
     void timingWords() {
         QJsonArray nodes, cards;
         for (int i = 0; i < 20; ++i)
@@ -277,14 +310,18 @@ private Q_SLOTS:
     void oneHour_data() {
         QTest::addColumn<bool>("feed");
         QTest::addColumn<QByteArray>("readable");
-        QTest::newRow("without a feed") << false << QByteArray("none");
-        QTest::newRow("test data") << true << QByteArray("none");
-        QTest::newRow("test data, names and cards") << true << QByteArray("all");
+        QTest::addColumn<bool>("beams");
+        QTest::newRow("without a feed") << false << QByteArray("none") << false;
+        QTest::newRow("test data") << true << QByteArray("none") << false;
+        QTest::newRow("test data, names and cards") << true << QByteArray("all") << false;
+        QTest::newRow("beams at full load") << true << QByteArray("none") << true;
     }
     void oneHour() {
         QFETCH(bool, feed);
         QFETCH(QByteArray, readable);
-        QVERIFY(core.setFeed(feed ? testFeed : QByteArray()));
+        QFETCH(bool, beams);
+        const auto done = qScopeGuard([this] { core.setReadings({}); });
+        QVERIFY(core.setFeed(beams ? tokenFeed : feed ? testFeed : QByteArray()) && core.setReadings(beams ? full : QByteArray()));
         const QSize size(3840, 1200);
         std::vector<quint16> bright(size_t(size.width()) * size.height(), 0);
         double worstBlack = 1;

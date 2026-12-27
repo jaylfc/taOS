@@ -13,6 +13,7 @@
 #include "live.h"
 #include "lockpermit.h"
 #include "poweroled.h"
+#include "readings.h"
 #include "still.h"
 #include <QFile>
 #include <QGuiApplication>
@@ -96,8 +97,8 @@ int main(int argc, char **argv) {
     const bool locked = mode == "--locked";
     if (locked && !permit.bind()) return fail(3, "no permission to show above the lock screen");
 
-    // The screen type is read from the power settings: an OLED screen draws the clock, date, counts and ring
-    // only for a moment after movement. A missing or unreadable file reads as on. A --test-oled keeps its own
+    // The screen type is read from the power settings: an OLED screen draws the clock, date, counts and
+    // the words at the beams only for a moment after movement. A missing or unreadable file reads as on. A --test-oled keeps its own
     // answer.
     saver::PowerOled powerOled;
     if (oledFromSettings) {
@@ -118,6 +119,10 @@ int main(int argc, char **argv) {
         show.oled = oled;
         host.setShow(show);
     });
+    // Also above the lock screen: how busy the PC is says nothing about anybody.
+    saver::Readings readings;
+    QObject::connect(&readings, &saver::Readings::measured, &host, &Host::setReadings);
+    readings.start();
     Live live(&host, locked);
     if (feedPath.isEmpty()) live.start();   // an invented feed stays alone on the picture
     saver::Still still([&host] { return host.still(); });

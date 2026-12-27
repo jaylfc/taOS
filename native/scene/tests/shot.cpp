@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // taos-scene-shot: stills and films of the picture for people to look at. Nothing installs it.
 //   taos-scene-shot WIDTHxHEIGHT OUT.png [--time T] [--seed N] [--feed FILE]
-//   [--readings FILE]   what the machines measure, for the beams
+//   [--readings FILE] [--cpu one|cores|off]   what the machines measure, for the beams
 //   [--readable all|names|none] [--shown 0..1]   what a card may say; the clock, the counts and the words at the beams
 //   taos-scene-shot WIDTHxHEIGHT - --seconds S [...]   raw RGBA frames at 30 a second on stdout
 //   taos-scene-shot WIDTHxHEIGHT measure [--frames N] [...]   what one frame costs the graphics chip
@@ -28,10 +28,12 @@ int main(int argc, char **argv) {
     const QString feedPath = option("--feed", QString()), readingsPath = option("--readings", QString());
     const QString readable = option("--readable", feedPath.isEmpty() ? "none" : "all");
     const double shown = option("--shown", "0").toDouble();
+    const QString cpu = option("--cpu", "one");
     const auto frame = [&](Scene::Core &core, double at, QSize size) {
         Scene::Request request{at, size, seed, 1.0, false};
         request.readable = readable;
         request.shown = shown;
+        request.beams = {{"cpu", cpu}};
         const QDateTime now = QDateTime::currentDateTime();
         request.clockTime = QLocale().toString(now.time(), QLocale::ShortFormat);
         request.clockDate = QLocale().toString(now.date(), QStringLiteral("dddd d MMMM"));

@@ -37,7 +37,7 @@ The picture of the taOS desktop screensaver (`lib/`, the engine) and the program
   The feed can change while the picture plays: `Scene::Worker::setFeed` is thread
   safe and the new feed is drawn from the next frame on, and `Host::setFeed` passes it to every window. The level
   counts in the very next frame too, so a fall to `none` shows no name and no card at once.
-- Names, news cards, the clock and the ring of the last hour (`scenes/neurons/cards.mjs` and `hud.mjs` say which,
+- Names, news cards and the clock (`scenes/neurons/cards.mjs` and `hud.mjs` say which,
   when and where; `lib/sprites.cpp` only paints the letters, always as plain text). One value says what may be read:
   `all`; `names` (names, and cards with the kind of news but no written word); `none`, unknown or missing (no name, no
   card). There are two such
@@ -49,9 +49,14 @@ The picture of the taOS desktop screensaver (`lib/`, the engine) and the program
   All of this follows from the feed and the time alone. When a new one comes, the oldest fades out, then the one
   before it moves up and turns pale, then the new one fades in: two cards never cover each other. A card is as high as
   its text, at most three lines.
-- The ring has a faint short mark for every minute and a longer, brighter one where something happened; none behind
-  the clock.
-- Clock, date, counts and ring: on an OLED screen (the default) only for 3 seconds after movement, a touch or a key,
+- Beams (`scenes/neurons/beams.mjs`): every resource of a machine is an orb with its own rays, longer and brighter with
+  its load: processor (one orb, or one for each core), each graphics card, memory, drives and, when switched on, the
+  network. The heart of the ball gives light for AI tokens a second, only when the feed has a count (`tokens.rate`).
+  `core/flow.mjs` makes the readings flow: light in two soft steps, numbers as an average over 3 seconds. A reading
+  that is missing or older than 5 seconds has no orb; nothing is made up. All beams share a fixed amount of light, so
+  the black share holds at full load. They are added up at a quarter of the size in a float texture and laid under
+  everything else; a graphics chip that cannot do that gets the picture without beams.
+- Clock, date, counts and the words at the beams: on an OLED screen (the default) only for 3 seconds after movement, a touch or a key,
   and never on the locked picture; with that off, always. In the open picture on an OLED screen the first key, click
   or tap only brings them; one while they are there ends the show.
 - The web is in the middle of the screen, as large as the shorter side allows. On a wide screen the cards have the left
@@ -76,7 +81,8 @@ The picture of the taOS desktop screensaver (`lib/`, the engine) and the program
 
 Pictures and films without a window, from the same renderer:
 
-    <build>/tests/taos-scene-shot 3840x1200 shot.png [--time T] [--seed N] [--feed FILE]
+    <build>/tests/taos-scene-shot 3840x1200 shot.png [--time T] [--seed N] [--feed FILE] [--readings FILE] [--cpu cores]
+    <build>/tests/taos-scene-shot 3840x1200 measure [--frames N]      what one frame costs the graphics chip
 
 The web is one round ball of 190 points on every screen shape, in the middle of the screen: most points in an outer
 shell, a few well inside, each joined to its three nearest, any group left over by its shortest link. It turns at
@@ -99,8 +105,9 @@ on the links. Dust is sparse (300 to
 | `saver/lockpermit.cpp` | `kde_lockscreen_overlay_v1`, `--locked` only: after the surface has its role, before the first buffer |
 | `saver/chipcheck.cpp` | goes on only if OpenGL is on the chip behind `/dev/dri/taos-display` (or there is no such link) |
 | `saver/saveraccess.cpp` | the person's agents: asks the node sign-in socket for a screensaver key while the desktop's own sign-in is theirs, then reads the activity feed over http with that key. No nested event loop; the key lives in memory only; the session token is never used, sent or logged |
-| `saver/saverfeed.cpp` | merges the answers: the clock offset (the hub's clock to the PC's), the pulses of the last hour for the ring, nodes and cards replaced by each answer, the level set with the feed of the same answer |
+| `saver/saverfeed.cpp` | merges the answers: the clock offset (the hub's clock to the PC's), the pulses of the last hour, nodes and cards replaced by each answer, the level set with the feed of the same answer |
 | `saver/live.cpp` | joins the two to the picture: the feed and level of one answer to every window; KWin's lock state (`shell/common/lockwatch`), closed until it says otherwise. On every change of the lock the text goes first, then it is asked again |
+| `saver/readings.cpp` | what this PC measures of itself for the beams, once a second in its own thread: `/proc/stat`, `/proc/meminfo`, whole drives and real network cards in `/sys`, NVIDIA through the driver's own library (opened only when there is a card), AMD through `gpu_busy_percent`. No helper program, no hub, also while locked. A sleeping card is shown dark and not woken |
 | `saver/still.cpp` | a PNG of what the windows show now, for the person's own account, through `$XDG_RUNTIME_DIR/taos-saver.sock`: `taos-power picture FILE` asks for it, also above the lock screen. Only this program's windows, never the desktop or the lock screen |
 | `saver/poweroled.cpp` | the `oled` key of `~/.config/taos/power.json`: read at start, watched; a missing or unreadable file reads as on |
 

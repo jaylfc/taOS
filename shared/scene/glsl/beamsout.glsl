@@ -18,11 +18,11 @@ float hash(vec2 p) {
 void main() {
   vec3 c = texture(u_picture, gl_FragCoord.xy / u_resolution).rgb;
   float most = max(c.r, max(c.g, c.b));
-  if (most < 0.0139) {
+  if (most < 0.0309) {
     fragColour = vec4(0.0);
     return;
   }
-  c = max(1.0 - exp(-c * 1.15) - 0.016, 0.0);
+  c = max(1.0 - exp(-c * 1.15) - 0.035, 0.0);
   if (u_clock.z > 0.0) {
     vec2 at = vec2(gl_FragCoord.x / u_resolution.x, 1.0 - gl_FragCoord.y / u_resolution.y);
     vec2 q = (at - u_clock.xy) / u_clock.zw;

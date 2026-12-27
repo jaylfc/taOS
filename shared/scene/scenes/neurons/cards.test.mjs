@@ -264,7 +264,7 @@ describe("what is readable", () => {
   });
 });
 
-describe("the clock, the counts and the ring", () => {
+describe("the clock and the counts", () => {
   const clock = { time: "20:33", date: "Friday 25 December" };
   const busy = feed([], { pulses: [{ seq: 1, at: 990, from: "agent:a1", to: "service:tasks" }] });
   const width = (data) => data.line.byteLength;
@@ -281,19 +281,9 @@ describe("the clock, the counts and the ring", () => {
     expect(texts(draw({ nodes: [] }, 1000, { shown: 1, clock }))).not.toContain("working");
   });
 
-  it("marks every minute faintly and only real events brighter", () => {
-    const bright = (f, extra) => {
-      const all = new Float32Array(draw(f, 1000, Object.assign({ shown: 1, clock }, extra)).line);
-      let n = 0;
-      for (let i = 0; i < all.length; i += 11) if (all[i + 6] === Math.fround(0.55) && all[i + 10] === Math.fround(0xe0 / 255)) n += 1;
-      return n;
-    };
-    const none = feed([], { pulses: [] });
-    const ring = (f) => width(draw(f, 1000, { shown: 1, clock })) - width(draw(f, 1000, { shown: 0, clock }));
-    expect(ring(none)).toBeGreaterThan(40 * 44);
-    expect(bright(none)).toBe(0);
-    expect(bright(busy)).toBe(1);
-    expect(width(draw(busy, 1000, { shown: 1, clock, readable: "none" }))).toBe(width(draw(busy, 1000, { shown: 0, clock, readable: "none" })));
+  it("draws no line for the hour that has passed", () => {
+    const lines = (shown) => width(draw(busy, 1000, { shown, clock }));
+    expect(lines(1)).toBe(lines(0));
   });
 
   it("keeps the clock out of where the balls are", () => {

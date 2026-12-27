@@ -6,6 +6,7 @@
 #include <QJSValue>
 #include <QObject>
 #include <QSize>
+#include <QVariantMap>
 #include <array>
 #include <memory>
 
@@ -20,6 +21,7 @@ struct Request {
     QString readable = QStringLiteral("none");   // "all", "names" or "none"; anything else is none
     double shown = 0;     // clock, counts and the words at the beams: 0 is not drawn at all
     QString clockTime, clockDate;                // already in the person's language
+    QVariantMap beams;    // which beams to draw (scenes/neurons/beams.mjs); what is not named keeps its default
 };
 
 // The draw lists of one frame, as the shaders take them. See shared/scene/scenes/neurons/paint.mjs.

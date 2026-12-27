@@ -11,6 +11,8 @@ var NAMES = { cpu: "Processor", gpu: "Graphics card", ram: "Memory", disk: "Driv
 var LETTERS = "#C9CFDA";
 var GREY = "#9AA3B2";
 var MOST = 48;
+// All squares together may cover so many pictures; more of them share it, so most of the screen stays black.
+var SHARE = 3.2;
 var CORES = 16;
 // Places in parts of the screen's short side, from the middle: right and up. The wide places are for a picture
 // with 1.6 of them on each side of the middle; a narrower one pushes them together towards the ball.
@@ -19,13 +21,13 @@ var RIGHT = {
   gpu: [[1.13, -0.09], [1.04, -0.35], [1.32, -0.33], [1.1, 0.2]],
   ram: [[1.36, 0.07]],
   disk: [[0.73, -0.2]],
-  net: [[1.37, -0.3]]
+  net: [[0.6, -0.35]]
 };
 // One machine alone has both sides: memory, drives and network go to the left, beside the news cards.
-var LEFT_ALONE = { ram: [[-0.78, 0.21]], disk: [[-0.74, -0.13]], net: [[-0.6, -0.37]] };
+var LEFT_ALONE = { ram: [[-0.78, 0.21]], disk: [[-0.74, -0.13]], net: [[-0.6, -0.35]] };
 var UPRIGHT = {
-  cpu: [[-0.34, 0.68]], gpu: [[-0.14, 0.55], [0.12, -0.52], [0.36, -0.66]], ram: [[0.02, 0.69]],
-  disk: [[0.12, -0.68]], net: [[0.36, -0.52]]
+  cpu: [[-0.34, 0.68]], gpu: [[-0.14, 0.55], [0.1, -0.5], [0.4, -0.64]], ram: [[0.02, 0.69]],
+  disk: [[0.2, -0.64]], net: [[0.38, -0.49]]
 };
 var BALL = 0.44;
 
@@ -65,15 +67,27 @@ function reach(size, value) {
   return size * (3 + 17 * value) * 2.3;
 }
 
+// The squares get smaller together when there is much light at once: evenly, with no step.
+function fit(list, area) {
+  var all = 0;
+  var i;
+  for (i = 0; i < list.length; i += 9) all += 4 * list[i + 2] * list[i + 2] * Math.max(list[i + 4], list[i + 5], list[i + 6]);
+  var part = all / (area * SHARE);
+  if (part <= 1) return;
+  for (i = 0; i < list.length; i += 9) list[i + 2] /= Math.sqrt(part);
+}
+
 function add(out, x, y, half, phase, colour, there, value, kind) {
   if (there <= 0.004 || out.beam.length >= MOST * 9) return;
   var c = rgb(colour);
   out.beam.push(x, y, half, phase, c[0] * there, c[1] * there, c[2] * there, value, kind);
 }
 
+// Gives back the words at the heart, for the caller to lay over the names of the balls.
 // options.beams: { cpu: "one", "cores" or "off", gpu, ram, disk, net: true or false, core: true or false }.
 function beams(out, flow, time, o) {
-  if (!flow) return;
+  var over = [];
+  if (!flow) return over;
   var want = o.beams;
   var side = Math.min(o.width, o.height);
   var letters = o.readable !== "none" && o.shown > 0;
@@ -83,8 +97,8 @@ function beams(out, flow, time, o) {
   var counts = {};
   var i;
   var j;
-  var say = function (text, x, y, size, colour) {
-    out.text.push({ t: "plain", text: text, x: x, y: y, size: size * u, max: 200 * u, align: "center", colour: colour, alpha: 0.85 * o.shown });
+  var words = function (kind, text, x, y, colour) {
+    return { t: kind, text: text, x: x, y: y, size: 16 * u, max: 200 * u, align: "center", colour: colour, alpha: 0.85 * o.shown };
   };
   // Always the same order, so that each keeps its place.
   var orbs = flow.orbs.slice().sort(function (a, b) { return a.key < b.key ? -1 : 1; });
@@ -118,20 +132,28 @@ function beams(out, flow, time, o) {
       add(out, x, y, reach(size, orb.v), orb.p, COLOURS[orb.kind], orb.there, orb.v, n * 17);
     }
     if (!letters || orb.there < 1) continue;
-    say(clean(orb.name || NAMES[orb.kind], 40), x, y + low * side, 16, LETTERS);
-    say(amount(orb), x, y + low * side + 22 * u, 16, GREY);
+    out.text.push(words("plain", clean(orb.name || NAMES[orb.kind], 40), x, y + low * side, LETTERS));
+    out.text.push(words("plain", amount(orb), x, y + low * side + 22 * u, GREY));
   }
   if (flow.core && want.core) {
     var at = ball(o);
     var way = path(time, o);
     var heart = flow.core;
+    // The ball's own way turns slowly at its corners: a drift of its own, so that this bright point never rests.
+    var hx = at.x + way.x + side * (0.014 * Math.sin(time * 0.0531) + 0.009 * Math.sin(time * 0.0197 + 2));
+    var hy = at.y + way.y + side * (0.014 * Math.cos(time * 0.0467) + 0.009 * Math.sin(time * 0.0229 + 1));
     // The kind below 0 tells the shader that this is the heart; it reaches as far as the screen goes.
-    add(out, at.x + way.x, at.y + way.y, side * 5 / (4.6 - 2.9 * heart.v), heart.p, "#FFFFFF", heart.there, heart.v, -1);
+    add(out, hx, hy, side * 5 / (4.6 - 2.9 * heart.v), heart.p, "#FFFFFF", heart.there, heart.v, -1);
     if (letters && heart.there === 1) {
       var rate = heart.shown < 9.95 ? Math.round(heart.shown * 10) / 10 : Math.round(heart.shown);
-      say(rate + " tokens a second", at.x + way.x, at.y + way.y + 0.055 * side, 16, LETTERS);
+      // A dark edge first: names of balls pass here.
+      ["shade", "plain"].forEach(function (kind) {
+        over.push(words(kind, rate + " tokens a second", hx, hy + 0.055 * side, LETTERS));
+      });
     }
   }
+  fit(out.beam, o.width * o.height);
+  return over;
 }
 
-export { beams, amount, reach, MOST };
+export { beams, amount, reach, MOST, SHARE };
