@@ -2721,7 +2721,9 @@ member-visible view of what is loaded.
 `GET /api/activity/model-switches` (signed-in person only) lists every model the
 person's agents used in the last 30 days, every model with a switch, and every
 model the screensaver picture still keeps: the newest one of each agent and
-route stays there after its hour, until the person hides it. Models used in a
+route stays there after its hour, until the person hides it. A kept model lists
+the active agents that keep it, under the same filter the picture uses, so it is
+never listed with no agent under it. Models used in a
 coding session count for a device only when it holds `sessions:read`. The uses
 stay on this controller when an agent is moved to another one. Details:
 [`routes.d/device-activity.md`](routes.d/device-activity.md).

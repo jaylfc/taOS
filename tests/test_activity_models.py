@@ -417,3 +417,62 @@ async def test_a_use_that_failed_is_tried_again_at_once(app, monkeypatch, broken
     assert await model_switches.uses(store, "u1") == []
     await use()
     assert [(m, c) for m, c, _r, _ in await model_switches.uses(store, "u1")] == [("m1", ann)]
+
+
+@pytest.mark.asyncio
+async def test_a_kept_model_lists_the_agent_that_keeps_it(app, client):
+    """16903 point 3: a model kept only because it is an agent's newest (its last
+    use is older than the 30-day window) was listed with "agents": []. It must
+    list the agent that keeps it, with the same active-owner filter: an agent that
+    is no longer active (or is stopped) does not appear."""
+    store = app.state.agent_registry
+    if store._db is None:
+        await store.init()
+    me = app.state.auth.find_user("admin")["id"]
+    ann = await _agent(store, "Ann", me)
+    ben = await _agent(store, "Ben", me)
+    db = store._db
+    await db.execute("UPDATE agent_registry SET activity_shown = 1 WHERE canonical_id = ?", (ann,))
+    await db.commit()
+    app.state.config = SimpleNamespace(agents=[
+        {"name": "Ann", "user_id": me, "registry_canonical_id": ann},
+        {"name": "Ben", "user_id": me, "registry_canonical_id": ben}])
+    # Ann's newest model, last used 40 days ago: outside the 30-day window, but
+    # the picture still keeps it as the newest of its (agent, route).
+    await note_use(app.state, me, ann, "oldkeeper", time.time() - 40 * 86400, "gateway")
+    # Ben used a model long ago that is NOT his newest, so rule (b) does not keep
+    # it and it must not appear under Ben.
+    await note_use(app.state, me, ben, "benold", time.time() - 50 * 86400, "gateway")
+    await note_use(app.state, me, ben, "bennew", time.time() - 45 * 86400, "gateway")
+    await _settle(app)
+    models = _models((await client.get(LIST)).json())
+    assert "oldkeeper" in models, (
+        f"a kept model dropped out of the owner's list: {sorted(models)}")
+    assert models["oldkeeper"]["agents"] == ["Ann"], (
+        f"the kept model does not list the agent that keeps it: {models['oldkeeper']}")
+    # Ben's older, non-newest model is not kept and not listed.
+    assert "benold" not in models, f"a non-kept model was listed: {sorted(models)}"
+
+
+@pytest.mark.asyncio
+async def test_a_kept_model_does_not_list_an_agent_that_is_no_longer_active(app, client):
+    """16903 point 3, the active-owner filter: a kept model must not list an agent
+    that was stopped (no longer active), even though its use is stored."""
+    store = app.state.agent_registry
+    if store._db is None:
+        await store.init()
+    me = app.state.auth.find_user("admin")["id"]
+    ann = await _agent(store, "Ann", me)
+    db = store._db
+    await db.execute("UPDATE agent_registry SET activity_shown = 1 WHERE canonical_id = ?", (ann,))
+    await db.commit()
+    app.state.config = SimpleNamespace(agents=[{"name": "Ann", "user_id": me, "registry_canonical_id": ann}])
+    await note_use(app.state, me, ann, "keptmodel", time.time() - 40 * 86400, "gateway")
+    await _settle(app)
+    # Suspend the agent: its stored use remains, but it is no longer an active
+    # owner (_own lists only status "active"), so it must not appear.
+    await store.set_status(ann, "suspended")
+    models = _models((await client.get(LIST)).json())
+    if "keptmodel" in models:
+        assert models["keptmodel"]["agents"] == [], (
+            f"a suspended agent was listed under its kept model: {models['keptmodel']}")
