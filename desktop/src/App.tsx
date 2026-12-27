@@ -20,7 +20,7 @@ import { useProcessStore } from "@/stores/process-store";
 import { useDockStore } from "@/stores/dock-store";
 import { getApp, pinnedAppId, pinnedLaunchProps } from "@/registry/app-registry";
 import { MobileDock, useMobileDockMetrics } from "@/components/mobile/MobileDock";
-import { resolveEffectiveWallpaper } from "@/components/glass/glass-mode";
+import { useEffectiveWallpaper } from "@/components/glass/use-effective-wallpaper";
 import { CardSwitcher } from "@/components/mobile/CardSwitcher";
 import { MobileTopBar, MOBILE_TOP_BAR_HEIGHT } from "@/components/mobile/MobileTopBar";
 import { MobileAppWindow } from "@/components/mobile/MobileAppWindow";
@@ -198,33 +198,17 @@ export function App() {
   const [activeWindowId, setActiveWindowId] = useState<string | null>(null);
 
   const mode = useDeviceMode();
-  const wallpaperImage = useThemeStore((s) => s.wallpaperImage);
-  const wallpaperMobileImage = useThemeStore((s) => s.wallpaperMobileImage);
-  const wallpaperFallback = useThemeStore((s) => s.wallpaperFallback);
-  const wallpaperLightImage = useThemeStore((s) => s.wallpaperLightImage);
-  const wallpaperLightMobileImage = useThemeStore((s) => s.wallpaperLightMobileImage);
-  const wallpaperLightFallback = useThemeStore((s) => s.wallpaperLightFallback);
-  const scheme = useThemeStore((s) => s.scheme);
-  const wallpaperKind = useThemeStore((s) => s.wallpaperKind);
   const wallpaperComponent = useThemeStore((s) => s.wallpaperComponent);
   const wallpaperOverlayText = useThemeStore((s) => s.wallpaperOverlayText);
   const showOverlayText = useThemeStore((s) => s.showOverlayText);
   const reduceEffects = useThemeStore((s) => s.reduceEffects);
   const wallpaperFit = useThemeStore((s) => s.wallpaperFit);
-  const effWallpaper = resolveEffectiveWallpaper({
-    scheme,
-    wallpaperKind,
-    wallpaperImage,
-    wallpaperMobileImage,
-    wallpaperFallback,
-    wallpaperLightImage,
-    wallpaperLightMobileImage,
-    wallpaperLightFallback,
-  });
-  const isAnimatedWallpaper = effWallpaper.isAnimated;
-  const effWallpaperImage = effWallpaper.desktopImage;
-  const effWallpaperMobile = effWallpaper.mobileImage;
-  const effWallpaperFallback = effWallpaper.fallback;
+  const {
+    isAnimated: isAnimatedWallpaper,
+    desktopImage: effWallpaperImage,
+    mobileImage: effWallpaperMobile,
+    fallback: effWallpaperFallback,
+  } = useEffectiveWallpaper();
   const windows = useProcessStore((s) => s.windows);
   const openWindow = useProcessStore((s) => s.openWindow);
   const removeWindow = useProcessStore((s) => s.removeWindow);
