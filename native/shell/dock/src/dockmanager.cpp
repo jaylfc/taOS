@@ -9,6 +9,8 @@
 #include <QScreen>
 #include <cstdio>
 
+#include "glasspanels.h"
+#include "glassregion.h"
 #include "theme.h"
 
 // The layer-shell scope. sway matches its effects on our own names. KWin reads the scope as the window type, and
@@ -35,15 +37,19 @@ QRect DockManager::taskbarRect(const QSize &out) const {
 void DockManager::rebuild() {
     closeMenu();
     hideTip();
-    for (QQuickView *v : std::as_const(m_views)) { v->destroy(); delete v; }
+    for (QQuickView *v : std::as_const(m_views)) {
+        delete m_blurs.take(v);
+        v->destroy();
+        delete v;
+    }
     m_views.clear();
     for (QScreen *s : QGuiApplication::screens()) addScreen(s);
 }
 
 DockManager::~DockManager() {
-    if (m_menu) { m_menu->destroy(); delete m_menu; }
-    if (m_tip) { m_tip->destroy(); delete m_tip; }
-    for (QQuickView *v : std::as_const(m_views)) { v->destroy(); delete v; }
+    if (m_menu) { delete m_menuBlur; m_menuBlur = nullptr; m_menu->destroy(); delete m_menu; }
+    if (m_tip) { delete m_tipBlur; m_tipBlur = nullptr; m_tip->destroy(); delete m_tip; }
+    for (QQuickView *v : std::as_const(m_views)) { delete m_blurs.take(v); v->destroy(); delete v; }
 }
 
 bool DockManager::wanted(QScreen *s) const {
@@ -58,6 +64,8 @@ void DockManager::start() {
         sync();
         connect(m_theme, &Theme::layoutChanged, this, sync);
         connect(m_theme, &Theme::layoutChanged, this, &DockManager::rebuild);
+        connect(m_theme, &Theme::changed, this, &DockManager::apply);
+        connect(m_theme, &Theme::skinChanged, this, &DockManager::apply);
     }
     connect(m_c, &DockController::layoutChanged, this, &DockManager::apply);
     connect(m_c, &DockController::revealedChanged, this, &DockManager::apply);
@@ -100,6 +108,7 @@ void DockManager::addScreen(QScreen *s) {
         return;
     }
     v->create();
+    m_blurs.insert(v, new GlassRegion(v, this));
     configure(v, s);
     v->show();
     m_views.insert(s, v);
@@ -110,6 +119,7 @@ void DockManager::removeScreen(QScreen *s) {
     if (s == m_menuScreen) closeMenu();
     QQuickView *v = m_views.take(s);
     if (!v) return;
+    delete m_blurs.take(v);
     v->destroy();
     delete v;
 }
@@ -136,6 +146,7 @@ void DockManager::configure(QQuickView *v, QScreen *s) {
                                                               : LayerShellQt::Window::KeyboardInteractivityNone);
         }
         v->resize(r.size());
+        updateBlur(v);
         return;
     }
     const Layout &l = m_c->layout();
@@ -165,6 +176,65 @@ void DockManager::configure(QQuickView *v, QScreen *s) {
                                                           : LayerShellQt::Window::KeyboardInteractivityNone);
     }
     v->resize(size);
+    updateBlur(v);
+}
+
+void DockManager::updateBlur(QQuickView *v) {
+    GlassRegion *blur = m_blurs.value(v);
+    if (!blur) return;
+    const QString surfKind = m_theme ? m_theme->dockSurface() : QStringLiteral("translucent");
+    const bool allow = GlassRegion::shouldBlur(surfKind, GlassRegion::reduceTransparency(), GlassRegion::isPhoneProfile());
+    blur->setDark(!m_theme || m_theme->dark());
+    if (!allow) {
+        blur->setEnabled(false);
+        blur->clear();
+        return;
+    }
+    if (taskbar()) {
+        blur->setEnabled(true);
+        blur->setRects({GlassRect{0, 0, v->width(), v->height(), 0}});
+        return;
+    }
+    const bool hidden = m_c->autohide() && !m_c->revealed();
+    if (hidden) {
+        blur->setEnabled(false);
+        blur->clear();
+        return;
+    }
+    const Layout &l = m_c->layout();
+    const bool cells = m_theme && m_theme->dockMode() == QLatin1String("cells");
+    if (cells) {
+        // DockGlass is hidden in cells mode (cells draw their own shapes).
+        blur->setEnabled(false);
+        blur->clear();
+        return;
+    }
+    const bool pills = m_c->zoneStyle() == QLatin1String("pills");
+    const int rad = qRound(m_c->radius() * (m_theme ? m_theme->radiusScale() : 1.0));
+    const bool flatBottom = m_c->attached() && m_c->position() == QLatin1String("bottom");
+    const bool flatLeft = m_c->attached() && m_c->position() == QLatin1String("left");
+    const bool flatRight = m_c->attached() && m_c->position() == QLatin1String("right");
+    const int rTL = flatLeft ? 0 : rad;
+    const int rTR = flatRight ? 0 : rad;
+    const int rBL = (flatLeft || flatBottom) ? 0 : rad;
+    const int rBR = (flatRight || flatBottom) ? 0 : rad;
+    QVector<GlassRect> rects;
+    if (pills) {
+        const QVariantList zones = m_c->zoneRects();
+        for (const QVariant &zv : zones) {
+            const QVariantMap zm = zv.toMap();
+            const int zx = l.strip.x() + zm.value(QStringLiteral("x")).toInt();
+            const int zy = l.strip.y() + zm.value(QStringLiteral("y")).toInt();
+            const int zw = zm.value(QStringLiteral("width")).toInt();
+            const int zh = zm.value(QStringLiteral("height")).toInt();
+            if (zw > 0 && zh > 0) rects.append(GlassRect{zx, zy, zw, zh, rTL, rTR, rBL, rBR});
+        }
+    }
+    if (rects.isEmpty() && l.strip.width() > 0 && l.strip.height() > 0) {
+        rects.append(GlassRect{l.strip.x(), l.strip.y(), l.strip.width(), l.strip.height(), rTL, rTR, rBL, rBR});
+    }
+    blur->setEnabled(!rects.isEmpty());
+    blur->setRects(rects);
 }
 
 void DockManager::apply() {
@@ -220,10 +290,23 @@ void DockManager::openOverlay(const QString &qml, const QPointF &p) {
     v->show();
     m_menu = v;
     m_menuScreen = s;
+    m_menuBlur = new GlassRegion(v, this);
+    const QString surfKind = m_theme ? m_theme->dockSurface() : QStringLiteral("translucent");
+    const bool allow = GlassRegion::shouldBlur(surfKind, GlassRegion::reduceTransparency(), GlassRegion::isPhoneProfile());
+    m_menuBlur->setDark(!m_theme || m_theme->dark());
+    m_menuBlur->setEnabled(allow);
+    if (allow && v->rootObject()) {
+        new GlassPanels::Tracker(v->rootObject(), [this](const QVector<GlassRect> &rects) {
+            if (!m_menuBlur) return;
+            m_menuBlur->setEnabled(!rects.isEmpty());
+            m_menuBlur->setRects(rects);
+        }, QStringLiteral("glassPanel"), v);
+    }
 }
 
 void DockManager::closeMenu() {
     if (!m_menu) return;
+    if (m_menuBlur) { m_menuBlur->clear(); delete m_menuBlur; m_menuBlur = nullptr; }
     QQuickView *v = m_menu;
     m_menu = nullptr;
     m_menuScreen = nullptr;
@@ -281,10 +364,17 @@ void DockManager::showTip(const QString &text, qreal x, qreal y, const QString &
     }
     v->show();
     m_tip = v;
+    m_tipBlur = new GlassRegion(v, this);
+    const QString surfKind = m_theme ? m_theme->dockSurface() : QStringLiteral("translucent");
+    const bool allow = GlassRegion::shouldBlur(surfKind, GlassRegion::reduceTransparency(), GlassRegion::isPhoneProfile());
+    m_tipBlur->setDark(!m_theme || m_theme->dark());
+    m_tipBlur->setEnabled(allow);
+    if (allow) m_tipBlur->setRects({GlassRect{0, 0, ts.width(), ts.height(), 7}});
 }
 
 void DockManager::hideTip() {
     if (!m_tip) return;
+    if (m_tipBlur) { m_tipBlur->clear(); delete m_tipBlur; m_tipBlur = nullptr; }
     QQuickView *v = m_tip;
     m_tip = nullptr;
     v->hide();

@@ -8,6 +8,7 @@
 
 class QQuickView;
 class QScreen;
+class GlassRegion;
 class Theme;
 
 // The layer-shell surfaces: one dock strip per output (the primary, or all) and the menu overlay.
@@ -30,6 +31,7 @@ private:
     void addScreen(QScreen *s);
     void removeScreen(QScreen *s);
     void configure(QQuickView *v, QScreen *s);
+    void updateBlur(QQuickView *v);
     bool wanted(QScreen *s) const;
     bool taskbar() const;
     QRect taskbarRect(const QSize &out) const;   // the taskbar surface in output coordinates
@@ -37,7 +39,10 @@ private:
     QQmlEngine *m_engine;
     Theme *m_theme;
     QHash<QScreen *, QQuickView *> m_views;
+    QHash<QQuickView *, GlassRegion *> m_blurs;
     QQuickView *m_menu = nullptr;
+    GlassRegion *m_menuBlur = nullptr;
     QQuickView *m_tip = nullptr;
+    GlassRegion *m_tipBlur = nullptr;
     QScreen *m_menuScreen = nullptr;
 };

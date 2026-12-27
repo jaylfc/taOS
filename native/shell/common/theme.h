@@ -50,6 +50,12 @@ class Theme : public QObject {
     Q_PROPERTY(QColor glassTint READ glassTint NOTIFY changed)
     Q_PROPERTY(QColor glassVeil READ glassVeil NOTIFY changed)
     Q_PROPERTY(QColor glassStroke READ glassStroke NOTIFY changed)
+    // Real-blur glass tokens (used when KWin advertises blur + contrast): vertical tint guaranteed >= 4.5:1 text contrast, and fading 1 px rim.
+    Q_PROPERTY(bool compositorBlur READ compositorBlur CONSTANT)
+    Q_PROPERTY(QColor glassBlurTop READ glassBlurTop NOTIFY changed)
+    Q_PROPERTY(QColor glassBlurBottom READ glassBlurBottom NOTIFY changed)
+    Q_PROPERTY(QColor glassRimTop READ glassRimTop NOTIFY changed)
+    Q_PROPERTY(QColor glassRimBottom READ glassRimBottom NOTIFY changed)
     // Colour of drop shadows under menus and panels (opaque; the caller sets the opacity).
     Q_PROPERTY(QColor shadow READ shadow NOTIFY changed)
     Q_PROPERTY(QColor glassHighlight READ glassHighlight NOTIFY changed)
@@ -154,6 +160,11 @@ public:
     QColor glassTint() const;
     QColor glassVeil() const;
     QColor glassStroke() const;
+    bool compositorBlur() const;
+    QColor glassBlurTop() const;
+    QColor glassBlurBottom() const;
+    QColor glassRimTop() const;
+    QColor glassRimBottom() const;
     QColor shadow() const { return QColor(0, 0, 0); }
     QColor glassHighlight() const;
     QColor scrim() const;
