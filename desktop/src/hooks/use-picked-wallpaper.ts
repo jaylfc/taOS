@@ -14,7 +14,7 @@
 // the wallpaper never flashes a blank or a half-drawn image; a late load of an
 // older choice never wins over a newer one. The first picture shows at once.
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useState } from "react";
 import { pickWallpaperFile, type WallpaperFiles, type WallpaperScheme } from "@/stores/pick-wallpaper-file";
 
 function viewportDevicePixels(): { width: number; height: number } {
@@ -26,25 +26,17 @@ function viewportDevicePixels(): { width: number; height: number } {
   };
 }
 
-// Load a picture so the swap never flashes. Resolves true on success, false on
-// error; the caller swaps anyway rather than stick on a broken image.
-function preload(url: string): Promise<boolean> {
+// Load a picture so the swap never flashes. `cssUrl` is the CSS url(...) text of
+// the catalogue; an Image needs the bare address inside it. Settles on an error
+// too: the caller swaps anyway rather than stay on the old picture.
+function preload(cssUrl: string): Promise<void> {
   return new Promise((resolve) => {
-    if (typeof Image === "undefined") {
-      resolve(true);
-      return;
-    }
     const img = new Image();
-    const done = (ok: boolean) => resolve(ok);
     img.onload = () => {
-      if (typeof img.decode === "function") {
-        img.decode().then(() => done(true)).catch(() => done(true));
-      } else {
-        done(true);
-      }
+      img.decode().then(() => resolve(), () => resolve());
     };
-    img.onerror = () => done(false);
-    img.src = url;
+    img.onerror = () => resolve();
+    img.src = cssUrl.replace(/^url\(\s*(['"]?)(.*?)\1\s*\)$/, "$2");
   });
 }
 
@@ -70,72 +62,51 @@ export function usePickedWallpaper(
   files: WallpaperFiles | undefined,
   scheme: WallpaperScheme,
 ): { url: string | undefined } {
-  // The picture on screen. The first pick is computed synchronously in the
-  // initializer so the first paint already has it.
-  const [shown, setShown] = useState<string | undefined>(() => {
+  const pick = (): string | undefined => {
     if (!files) return undefined;
     const { width, height } = viewportDevicePixels();
     return pickWallpaperFile(files, width, height, scheme) ?? undefined;
-  });
+  };
 
-  // Monotonic token: a preload whose token is no longer current is discarded,
-  // so a late load of an older choice never wins over a newer one.
-  const tokenRef = useRef(0);
+  // Picked in the initializer, so the first paint already has the picture.
+  const [shown, setShown] = useState(pick);
 
-  // Adjust state during render (the React "derive state from props" pattern):
-  // when `files` changes, remember it; when it becomes undefined, clear the
-  // shown picture in the SAME render so no stale wallpaper survives a paint.
+  // To or from a wallpaper without files there is nothing to wait for: adjust
+  // during render, so no paint has the previous wallpaper's picture.
   const [lastFiles, setLastFiles] = useState(files);
   if (files !== lastFiles) {
     setLastFiles(files);
-    if (!files) {
-      tokenRef.current += 1;
-      setShown(undefined);
-    }
+    if (!files || !lastFiles) setShown(pick());
   }
 
   useEffect(() => {
-    // No files: already cleared synchronously above; nothing to preload.
     if (!files) return;
-
-    const token = ++tokenRef.current;
+    let live = true;
     let timer: ReturnType<typeof setTimeout> | undefined;
+    // The newest choice. A load that ends after another choice was made is
+    // dropped, also when the choice went back to the picture on screen.
+    let wanted: string | null | undefined = null;
 
     const apply = async () => {
-      const { width, height } = viewportDevicePixels();
-      const next = pickWallpaperFile(files, width, height, scheme) ?? undefined;
-      if (next === shown) return; // same picture: no swap, no reload
-      if (next === undefined) {
-        if (tokenRef.current === token) setShown(undefined);
-        return;
-      }
-      // Nothing on screen yet (first picture, or switching back from a
-      // wallpaper without files): show it at once and warm the cache.
-      if (shown === undefined) {
-        if (tokenRef.current === token) setShown(next);
-        void preload(next);
-        return;
-      }
-      // Otherwise preload, then swap only if this is still the latest choice.
-      await preload(next);
-      if (tokenRef.current !== token) return; // a newer choice won
-      const settled = pickWallpaperFile(files, viewportDevicePixels().width, viewportDevicePixels().height, scheme) ?? undefined;
-      setShown(settled ?? undefined);
+      const next = pick();
+      if (next === wanted) return;
+      wanted = next;
+      if (next) await preload(next);
+      if (live && wanted === next) setShown(next);
     };
 
-    // A wallpaper or scheme change re-picks at once; a resize is debounced.
     void apply();
     const onResize = () => {
-      if (timer) clearTimeout(timer);
-      timer = setTimeout(() => {
-        void apply();
-      }, 250);
+      clearTimeout(timer);
+      timer = setTimeout(() => void apply(), 250);
     };
     window.addEventListener("resize", onResize);
     return () => {
-      if (timer) clearTimeout(timer);
+      live = false;
+      clearTimeout(timer);
       window.removeEventListener("resize", onResize);
     };
+    // `pick` only reads `files` and `scheme`.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [files, scheme]);
 

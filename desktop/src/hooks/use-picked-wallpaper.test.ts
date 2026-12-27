@@ -1,8 +1,6 @@
-// desktop/src/hooks/use-picked-wallpaper.test.ts
-// tsk-eklkjk round 2: the picture hook preloads the new file before swapping,
-// returns undefined in the same render when the active wallpaper has no files,
-// debounces resize, and never lets a late load of an older choice win over a
-// newer one.
+// The wallpaper picture hook: loads the new file before it swaps, no picture in
+// the same render for a wallpaper without files, debounced resize, and a late
+// load of an older choice never wins.
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { renderHook, act } from "@testing-library/react";
 import { usePickedWallpaper } from "./use-picked-wallpaper";
@@ -54,8 +52,32 @@ function resolveAllImages() {
   queue.length = 0;
   snap.forEach((q) => q.onLoad());
 }
-function pendingCount() {
-  return queue.length;
+async function finishLoad(name: string) {
+  const i = queue.findIndex((q) => q.src.includes(name));
+  expect(i, `no load of ${name} is waiting`).toBeGreaterThanOrEqual(0);
+  const [q] = queue.splice(i, 1);
+  await act(async () => {
+    q!.onLoad();
+    await vi.advanceTimersByTimeAsync(0);
+  });
+}
+const PORTRAIT = "1080x2400";
+const LANDSCAPE = "3840x2160";
+const shapes = (id: string): WallpaperFiles => {
+  const map = (v: string) =>
+    Object.fromEntries([PORTRAIT, LANDSCAPE].map((s) => [s, `url('/static/wallpapers/${id}/${v}-${s}.jpg')`]));
+  return { dark: map("dark"), light: map("light") };
+};
+function setViewport(w: number, h: number) {
+  Object.defineProperty(window, "innerWidth", { configurable: true, writable: true, value: w });
+  Object.defineProperty(window, "innerHeight", { configurable: true, writable: true, value: h });
+}
+async function turnTo(w: number, h: number, wait = 250) {
+  setViewport(w, h);
+  await act(async () => {
+    window.dispatchEvent(new Event("resize"));
+    await vi.advanceTimersByTimeAsync(wait);
+  });
 }
 
 describe("usePickedWallpaper", () => {
@@ -82,7 +104,7 @@ describe("usePickedWallpaper", () => {
     if (origDpr) Object.defineProperty(window, "devicePixelRatio", origDpr);
   });
 
-  // point 3: a wallpaper without files returns undefined in the SAME render.
+  // a wallpaper without files returns undefined in the SAME render.
   it("returns undefined in the same render when the active wallpaper has no files", () => {
     const { result, rerender } = renderHook(
       ({ files, scheme }: { files: WallpaperFiles | undefined; scheme: "dark" | "light" }) =>
@@ -101,13 +123,13 @@ describe("usePickedWallpaper", () => {
     expect(result.current.url).toBeUndefined();
   });
 
-  // point 2: the first picture shows at once.
+  // the first picture shows at once.
   it("shows the first picture at once", () => {
     const { result } = renderHook(() => usePickedWallpaper(fjordFiles, "dark"));
     expect(result.current.url).toContain("fjord");
   });
 
-  // point 3: a resize that lands on the same picture does not swap (no reload).
+  // a resize that lands on the same picture does not swap (no reload).
   it("does not swap on a resize that lands on the same picture", () => {
     const { result } = renderHook(() => usePickedWallpaper(fjordFiles, "dark"));
     const first = result.current.url;
@@ -121,36 +143,64 @@ describe("usePickedWallpaper", () => {
     expect(result.current.url).toBe(first);
   });
 
-  // point 3: resize is debounced 250 ms (the swap does not run before 250 ms).
-  it("debounces resize by 250 ms", () => {
-    const { result } = renderHook(() => usePickedWallpaper(fjordFiles, "dark"));
-    // shrink to a viewport that picks a DIFFERENT picture (ultrawide not in map;
-    // use 3840x2160 viewport -> still 3840x2160 picture, same file). Instead
-    // verify the debounce by checking the resize handler does not fire apply
-    // before 250 ms: change viewport to one that picks 3840x2160 from 1920x1080
-    // (same file, so no swap) is not observable. Use a scheme-independent check:
-    // fire resize, advance 249 ms, assert no preload queued for a swap; advance
-    // the last ms, assert the debounce fired.
-    Object.defineProperty(window, "innerWidth", { configurable: true, writable: true, value: 3840 });
-    Object.defineProperty(window, "innerHeight", { configurable: true, writable: true, value: 2160 });
-    act(() => {
-      window.dispatchEvent(new Event("resize"));
+  it("waits 250 ms after a resize, loads the bare address, and swaps only when it is loaded", async () => {
+    setViewport(390, 844);
+    const files = shapes("fjord");
+    const { result } = renderHook(() => usePickedWallpaper(files, "dark"));
+    await finishLoad(PORTRAIT);
+    await turnTo(844, 390, 249);
+    expect(queue).toHaveLength(0);
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(1);
     });
-    const before = pendingCount();
-    act(() => {
-      vi.advanceTimersByTime(249);
-    });
-    // 249 ms: the debounced apply has NOT run, so no new preload for a swap
-    expect(pendingCount()).toBe(before);
-    act(() => {
-      vi.advanceTimersByTime(2);
-    });
-    // after 250 ms the debounce fired; the pick is the same file so still no
-    // swap-driven preload, but the handler ran without error
-    expect(result.current.url).toContain("fjord");
+    expect(queue.map((q) => q.src)).toEqual([`/static/wallpapers/fjord/dark-${LANDSCAPE}.jpg`]);
+    expect(result.current.url).toContain(PORTRAIT);
+    await finishLoad(LANDSCAPE);
+    expect(result.current.url).toContain(LANDSCAPE);
   });
 
-  // point 3: light/dark change re-picks at once (after the preload resolves).
+  it("follows a phone that is turned and turned back", async () => {
+    setViewport(390, 844);
+    const files = shapes("fjord");
+    const { result } = renderHook(() => usePickedWallpaper(files, "dark"));
+    await turnTo(844, 390);
+    await finishLoad(LANDSCAPE);
+    expect(result.current.url).toContain(LANDSCAPE);
+    queue.length = 0;
+    await turnTo(390, 844);
+    await finishLoad(PORTRAIT);
+    expect(result.current.url).toContain(PORTRAIT);
+  });
+
+  it("swaps also when the new picture cannot be loaded", async () => {
+    setViewport(390, 844);
+    const files = shapes("fjord");
+    const { result } = renderHook(() => usePickedWallpaper(files, "dark"));
+    await turnTo(844, 390);
+    const q = queue.find((x) => x.src.includes(LANDSCAPE))!;
+    await act(async () => {
+      q.onError();
+      await vi.advanceTimersByTimeAsync(0);
+    });
+    expect(result.current.url).toContain(LANDSCAPE);
+  });
+
+  it("shows the picture in the same render when the wallpaper before had none", () => {
+    const seen: (string | undefined)[] = [];
+    const { rerender } = renderHook(
+      ({ files }: { files: WallpaperFiles | undefined }) => {
+        const { url } = usePickedWallpaper(files, "dark");
+        seen.push(url);
+      },
+      { initialProps: { files: undefined as WallpaperFiles | undefined } },
+    );
+    seen.length = 0;
+    rerender({ files: fjordFiles });
+    expect(seen.at(-1)).toContain("fjord");
+    expect(queue.length).toBe(1);
+  });
+
+  // light/dark change re-picks at once (after the preload resolves).
   it("re-picks immediately on a scheme change", async () => {
     const { result, rerender } = renderHook(
       ({ scheme }: { scheme: "dark" | "light" }) => usePickedWallpaper(fjordFiles, scheme),
@@ -168,24 +218,18 @@ describe("usePickedWallpaper", () => {
     expect(result.current.url).toContain("/light-");
   });
 
-  // point 2: two quick changes, the first load finishing last, must not let the
-  // older picture win.
   it("a late load of an older choice does not win over a newer one", async () => {
+    const [fjord, dune, flow] = [shapes("fjord"), shapes("dune"), shapes("flow")];
     const { result, rerender } = renderHook(
-      ({ files }: { files: WallpaperFiles | undefined }) => usePickedWallpaper(files, "dark"),
-      { initialProps: { files: fjordFiles } },
+      ({ files }: { files: WallpaperFiles }) => usePickedWallpaper(files, "dark"),
+      { initialProps: { files: fjord } },
     );
+    rerender({ files: dune });
+    rerender({ files: flow });
     expect(result.current.url).toContain("fjord");
-    // switch to dune (newer choice); its preload is queued
-    rerender({ files: duneFiles });
-    // a stale fjord preload from an earlier run may still be in the queue; the
-    // dune pick is the newer token. Resolve everything: only the newest token
-    // applies, so the result must be dune.
-    await act(async () => {
-      resolveAllImages();
-      await Promise.resolve();
-      await Promise.resolve();
-    });
-    expect(result.current.url).toContain("dune");
+    await finishLoad("flow");
+    expect(result.current.url).toContain("flow");
+    await finishLoad("dune");
+    expect(result.current.url).toContain("flow");
   });
 });
