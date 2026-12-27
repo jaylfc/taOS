@@ -6,10 +6,10 @@ import { TaosAppsSection } from "./TaosAppsSection";
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
 
 /** The server's answer to a member who installs something. */
-function refuseInstalls() {
+function refuseInstalls(body: unknown = { detail: "forbidden" }) {
   vi.stubGlobal("fetch", vi.fn(async (_url: string, init?: RequestInit) =>
     init?.method === "POST"
-      ? { ok: false, status: 403, json: async () => ({ detail: "forbidden" }) }
+      ? { ok: false, status: 403, json: async () => body }
       : { ok: true, status: 200, json: async () => ({ installed: [] }) }));
 }
 
@@ -19,6 +19,13 @@ describe("a member installs from the Store", () => {
     render(<StudiosView />);
     fireEvent.click(screen.getAllByRole("button", { name: "Get" })[0]);
     expect(await screen.findByRole("alert")).toHaveTextContent(/Only an administrator/);
+  });
+
+  it("does not send people to an administrator for another refusal", async () => {
+    refuseInstalls({ error: "request refused" });
+    render(<StudiosView />);
+    fireEvent.click(screen.getAllByRole("button", { name: "Get" })[0]);
+    expect(await screen.findByRole("alert")).toHaveTextContent("request refused");
   });
 
   it("is told that an administrator has to do it, for a taOS app", async () => {

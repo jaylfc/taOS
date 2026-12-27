@@ -5,7 +5,7 @@ import { useInstalledOptionalApps } from "@/hooks/use-installed-optional-apps";
 import { useProcessStore } from "@/stores/process-store";
 import { getApp } from "@/registry/app-registry";
 import { emitAppEvent, APP_OPTIONAL_CHANGED } from "@/lib/app-event-bus";
-import { ADMIN_ONLY_INSTALL } from "@/lib/userspace-apps";
+import { installRefusal } from "@/lib/userspace-apps";
 
 /* The studio catalog card id maps 1:1 to the registry app id, except Images
    Studio whose registry app id is "images". */
@@ -532,7 +532,7 @@ export function StudiosView() {
       headers: { Accept: "application/json" },
     });
     if (!res.ok) {
-      const message = res.status === 403 ? ADMIN_ONLY_INSTALL : `install failed (${res.status})`;
+      const message = await installRefusal(res);
       setInstallError(message);
       throw new Error(message);
     }

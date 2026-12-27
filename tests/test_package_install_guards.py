@@ -319,6 +319,16 @@ async def test_start_up_removes_work_left_by_a_crash(ready, app):
     assert {"mine", "taos-welcome"} <= names
 
 
+@pytest.mark.asyncio
+async def test_start_of_taos_cleans_the_theme_folder_too(app):
+    left = app.state.data_dir / "themes" / ".work-dead"
+    left.mkdir(parents=True)
+    (left.parent / "mine").mkdir()
+    async with app.router.lifespan_context(app):
+        assert not left.exists()
+        assert (left.parent / "mine").is_dir()
+
+
 # -- themes carry pictures and fonts, never pages or scripts -----------------
 
 
