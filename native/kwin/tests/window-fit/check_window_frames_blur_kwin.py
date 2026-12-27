@@ -33,7 +33,7 @@ from test_window_fit_kwin import CLIENT, KWIN_DIR
 def capture_workspace(session):
     """Capture the virtual KWin workspace via org.kde.KWin.ScreenShot2 -> PIL Image."""
     bus = dbus.bus.BusConnection(session.env["DBUS_SESSION_BUS_ADDRESS"])
-    obj = bus.get_object("org.kde.KWin", "/org/kde/KWin/ScreenShot2")
+    obj = bus.get_object("org.kde.KWin.ScreenShot2", "/org/kde/KWin/ScreenShot2")
     iface = dbus.Interface(obj, "org.kde.KWin.ScreenShot2")
     r_fd, w_fd = os.pipe()
     try:
@@ -85,9 +85,11 @@ def start_wallpaper(desk, pattern="stripes"):
     time.sleep(0.4)
 
 
+GL_ENV = {"LIBGL_ALWAYS_SOFTWARE": "1", "GALLIUM_DRIVER": "llvmpipe", "KWIN_COMPOSE": "O2ES"}
+
+
 def run_blur_test(root, shots_dir):
-    os.environ["LIBGL_ALWAYS_SOFTWARE"] = "1"
-    desk = Desk(root, dock=False, style="islands", hide_inactive=False, scheme="dark", compose="")
+    desk = Desk(root, dock=False, style="islands", hide_inactive=False, scheme="dark", compose="", extra_env=GL_ENV)
     try:
         start_wallpaper(desk, "stripes")
         desk.window("sample", "800x520")
@@ -117,8 +119,7 @@ def run_blur_test(root, shots_dir):
 
 
 def run_hide_inactive_mask_test(root):
-    os.environ["LIBGL_ALWAYS_SOFTWARE"] = "1"
-    desk = Desk(root, dock=False, style="islands", hide_inactive=True, scheme="dark", compose="")
+    desk = Desk(root, dock=False, style="islands", hide_inactive=True, scheme="dark", compose="", extra_env=GL_ENV)
     try:
         start_wallpaper(desk, "stripes")
         desk.window("back", "700x480")
@@ -140,10 +141,9 @@ def run_hide_inactive_mask_test(root):
 def capture_gallery(root, shots_dir):
     if not shots_dir:
         return
-    os.environ["LIBGL_ALWAYS_SOFTWARE"] = "1"
     for style in ("islands", "glass"):
         for scheme in ("dark", "light"):
-            desk = Desk(root, dock=False, style=style, hide_inactive=False, scheme=scheme, compose="")
+            desk = Desk(root, dock=False, style=style, hide_inactive=False, scheme=scheme, compose="", extra_env=GL_ENV)
             try:
                 start_wallpaper(desk, scheme)
                 desk.window("sample", "820x520")

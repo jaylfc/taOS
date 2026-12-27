@@ -45,18 +45,6 @@ def missing_components(root):
     return missing
 
 
-def missing_kwin_qml(root):
-    """The KWin decoration blur QML module (built against system Qt, installed outside opt/taos/kwin)."""
-    base = root / "opt/taos/shell/kwin-qml/org/taos/kwin/glassregion"
-    missing = []
-    for name in ("qmldir", "qt-abi"):
-        if not (base / name).is_file():
-            missing.append(f"opt/taos/shell/kwin-qml/org/taos/kwin/glassregion/{name}")
-    if not list(base.glob("*.so")):
-        missing.append("opt/taos/shell/kwin-qml/org/taos/kwin/glassregion/*.so")
-    return missing
-
-
 def missing_granted(root):
     """The programs under /opt/taos that our own grants name and the bundle lacks."""
     missing = []

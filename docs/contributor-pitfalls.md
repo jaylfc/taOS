@@ -276,3 +276,9 @@ For both, then:
 
 Reviewer's job: ask where the fixture came from. A green test over a fictional
 contract is worse than no test, because it certifies the bug.
+
+**24. KWin window frame and blur checks require Debian 13 system Qt and real KWin.**
+To test the taOS Aurorae decoration locally on a Debian 13 machine with `kwin_wayland`,
+build `native/kwin/decoration/glassregion` against the system Qt (`cmake -S native/kwin/decoration/glassregion -B build && cmake --install build --prefix /tmp/kwin-qml`)
+and run `TAOS_KWIN_QML_DIR=/tmp/kwin-qml python3 native/kwin/tests/window-fit/test_window_feel_kwin.py`
+and `TAOS_KWIN_QML_DIR=/tmp/kwin-qml python3 native/kwin/tests/window-fit/check_window_frames_blur_kwin.py`.

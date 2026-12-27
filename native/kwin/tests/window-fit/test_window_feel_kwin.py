@@ -29,7 +29,7 @@ BASE = (400, 200, 1200, 600)
 
 
 class Desk:
-    def __init__(self, root, dock=(), style=None, hide_inactive=False, scheme="dark", compose="Q"):
+    def __init__(self, root, dock=(), style=None, hide_inactive=False, scheme="dark", compose="Q", extra_env=None):
         """dock: None = the plain stand-in dock of the other tests; () = the same; a tuple of wlclient's dock
         arguments = that dock; False = no dock at all."""
         self.style = style or os.environ.get("TAOS_FRAME_STYLE", "islands")
@@ -41,12 +41,15 @@ class Desk:
         own = {} if dock == () else {"dock": None}
         env = {
             "KWIN_WAYLAND_NO_PERMISSION_CHECKS": "1",
+            "KWIN_SCREENSHOT_NO_PERMISSION_CHECKS": "1",
             "XDG_DATA_DIRS": share + ":" + os.environ.get("XDG_DATA_DIRS", "/usr/local/share:/usr/share"),
         }
         if compose:
             env["KWIN_COMPOSE"] = compose
         if os.path.isdir(qml_dir):
             env["QML_IMPORT_PATH"] = qml_dir
+        if extra_env:
+            env.update(extra_env)
         auroraerc = (
             f"[taos]\nstyle={self.style}\n"
             f"hideInactive={'true' if hide_inactive else 'false'}\n"
