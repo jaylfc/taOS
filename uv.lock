@@ -2780,7 +2780,7 @@ wheels = [
 
 [[package]]
 name = "tinyagentos"
-version = "1.0.0b63"
+version = "1.0.0b64"
 source = { editable = "." }
 dependencies = [
     { name = "aiosqlite" },
