@@ -8,9 +8,12 @@ import org.kde.kirigami as Kirigami
 Kirigami.Icon {
     id: appIcon
     property var iconSource: null
-    readonly property bool hasIcon: valid
+    // "valid" is also true for an icon that draws nothing (a missing theme icon), so the pixels decide.
+    readonly property bool hasIcon: checkLoader.item ? checkLoader.item.draws(iconSource) : valid
     source: iconSource
     fallback: ""
     isMask: false
     smooth: true
+
+    Loader { id: checkLoader; source: "IconCheckBridge.qml" }
 }

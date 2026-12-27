@@ -52,6 +52,7 @@ f	644	decoration/taos/contents/ui/GlassFrame.qml	share/kwin/decorations/taos/con
 f	644	decoration/taos/contents/ui/GlassRegionBridge.qml	share/kwin/decorations/taos/contents/ui/GlassRegionBridge.qml
 f	644	decoration/taos/contents/ui/RimBorder.qml	share/kwin/decorations/taos/contents/ui/RimBorder.qml
 f	644	decoration/taos/contents/ui/AppIcon.qml	share/kwin/decorations/taos/contents/ui/AppIcon.qml
+f	644	decoration/taos/contents/ui/IconCheckBridge.qml	share/kwin/decorations/taos/contents/ui/IconCheckBridge.qml
 f	644	lock/org.kde.plasma.desktop/metadata.json	share/plasma/shells/org.kde.plasma.desktop/metadata.json
 f	644	lock/org.kde.plasma.desktop/contents/lockscreen/LockScreen.qml	share/plasma/shells/org.kde.plasma.desktop/contents/lockscreen/LockScreen.qml
 f	644	lock/mobile/org.taos.mobileshell/metadata.json	share/plasma/shells/org.taos.mobileshell/metadata.json

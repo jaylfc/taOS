@@ -54,3 +54,4 @@ share/kwin/decorations/taos/contents/ui/GlassFrame.qml	added	tsk-hppksc: Glass f
 share/kwin/decorations/taos/contents/ui/GlassRegionBridge.qml	added	tsk-hppksc: optional Loader bridge to org.taos.kwin.glassregion C++ QML plugin
 share/kwin/decorations/taos/contents/ui/RimBorder.qml	added	tsk-hppksc: 1 px top-to-bottom fading glass rim border without interior alpha bleed
 share/kwin/decorations/taos/contents/ui/AppIcon.qml	added	tsk-hppksc: optional Loader bridge to Kirigami.Icon for real app icons with monogram fallback
+share/kwin/decorations/taos/contents/ui/IconCheckBridge.qml	added	tsk-hppksc: optional Loader bridge to IconCheck of org.taos.kwin.glassregion: a letter for an app icon that draws nothing

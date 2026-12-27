@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 #include <QDir>
 #include <QFile>
+#include <QIcon>
+#include <QPixmap>
 #include <QQmlComponent>
 #include <QQmlEngine>
 #include <QRegion>
@@ -9,6 +11,7 @@
 #include <QtTest>
 
 #include "glassregion.h"
+#include "iconcheck.h"
 
 static QVariantMap makeRect(qreal x, qreal y, qreal w, qreal h, qreal r) {
     return {
@@ -29,6 +32,18 @@ static bool writeFile(const QString &path, const QByteArray &content) {
 class TestGlassRegion : public QObject {
     Q_OBJECT
 private slots:
+    void iconCheckSeesPixelsNotNames() {
+        QPixmap red(16, 16);
+        red.fill(Qt::red);
+        QPixmap clear(16, 16);
+        clear.fill(Qt::transparent);
+        QVERIFY(IconCheck::draws(QVariant::fromValue(QIcon(red))));
+        QVERIFY(!IconCheck::draws(QVariant::fromValue(QIcon(clear))));
+        QVERIFY(!IconCheck::draws(QVariant::fromValue(QIcon())));
+        QVERIFY(!IconCheck::draws(QVariant::fromValue(QIcon(QStringLiteral("/no/such/icon.svg")))));
+        QVERIFY(!IconCheck::draws(QVariant()));
+    }
+
     void emptyGivesNullRegion() {
         GlassRegion gr;
         gr.setRects({});

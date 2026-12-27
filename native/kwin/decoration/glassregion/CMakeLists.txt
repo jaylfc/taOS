@@ -19,6 +19,8 @@ qt_add_qml_module(taosglassregion
     SOURCES
         glassregion.h
         glassregion.cpp
+        iconcheck.h
+        iconcheck.cpp
 )
 target_link_libraries(taosglassregion PRIVATE Qt6::Core Qt6::Gui Qt6::Qml)
 set_target_properties(taosglassregion taosglassregionplugin PROPERTIES
@@ -42,7 +44,7 @@ install(FILES
 
 if(Qt6Test_FOUND)
     enable_testing()
-    qt_add_executable(test_glassregion test_glassregion.cpp glassregion.cpp glassregion.h)
+    qt_add_executable(test_glassregion test_glassregion.cpp glassregion.cpp glassregion.h iconcheck.cpp iconcheck.h)
     target_link_libraries(test_glassregion PRIVATE Qt6::Core Qt6::Gui Qt6::Qml Qt6::Test)
     target_compile_definitions(test_glassregion PRIVATE
         TAOS_DECO_UI_DIR="${CMAKE_CURRENT_SOURCE_DIR}/../taos/contents/ui"

@@ -11,7 +11,8 @@ and the compiled org.taos.kwin.glassregion QML module:
      two islands remains sharp.
   4. Proves that with hideInactive=true on an inactive window, the hidden island area
      returns to sharp raw stripes (empty decorationMask).
-  5. Saves PNG screenshots to $TAOS_FRAME_SHOTS_DIR (when set) for Islands and Glass
+  5. Proves that the title shows the app's icon (PNG and SVG), and a letter when the icon is missing.
+  6. Saves PNG screenshots to $TAOS_FRAME_SHOTS_DIR (when set) for Islands and Glass
      styles across dark/light, active/inactive, dialog, tiled, and maximised states.
 """
 import os
@@ -162,6 +163,48 @@ def run_hide_inactive_mask_test(root):
         desk.s.close()
 
 
+ICON_SVG = '<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64"><rect width="64" height="64" fill="#e63c3c"/></svg>'
+
+
+def run_icon_test(root, shots_dir):
+    """The title shows the app's icon (PNG and SVG), and the first letter of the title when the icon is missing."""
+    share = os.path.join(root, "opt/taos/kwin/share")
+    apps = os.path.join(share, "applications")
+    os.makedirs(apps, exist_ok=True)
+    Image.new("RGB", (64, 64), (230, 60, 60)).save(os.path.join(share, "probe.png"))
+    with open(os.path.join(share, "probe.svg"), "w") as f:
+        f.write(ICON_SVG)
+    icons = {"probe.png": os.path.join(share, "probe.png"), "probe.svg": os.path.join(share, "probe.svg"),
+             "probe.missing": "no-such-icon-taos"}
+    for app, icon in icons.items():
+        with open(os.path.join(apps, app + ".desktop"), "w") as f:
+            f.write(f"[Desktop Entry]\nType=Application\nName={app}\nExec=true\nIcon={icon}\n")
+    desk = Desk(root, dock=False, style="islands", hide_inactive=False, scheme="light", compose="", extra_env=GL_ENV)
+    try:
+        start_wallpaper(desk, "light")
+        places = {}
+        for i, app in enumerate(icons):
+            desk.window(app, "600x160")
+            places[app] = desk.place(200, 60 + i * 240, 600, 208, app=app)
+        time.sleep(0.6)
+        img = capture_workspace(desk.s)
+        save_crop(img, shots_dir, "islands-light-icons.png", (160, 30, 840, 780))
+        for app, w in places.items():
+            # The title island starts at x 116 with a 12 px margin; the icon is 16 px wide, in the middle of 40 px.
+            spot = img.crop((w["x"] + 128, w["y"] + 12, w["x"] + 144, w["y"] + 28))
+            pixels = list(spot.getdata())
+            red = sum(1 for r, g, b in pixels if r > 180 and g < 110 and b < 110)
+            sd = statistics.pstdev([0.2126 * r + 0.7152 * g + 0.0722 * b for r, g, b in pixels])
+            print(f"     icon spot of {app}: red={red} of {len(pixels)}, stddev={sd:.1f}", flush=True)
+            if app == "probe.missing":
+                if red or sd < 8.0:
+                    raise AssertionError(f"no letter in place of a missing icon: stddev={sd:.1f}")
+            elif red < 200:
+                raise AssertionError(f"the icon of {app} is not drawn: {red} of {len(pixels)} pixels")
+    finally:
+        desk.s.close()
+
+
 def capture_gallery(root, shots_dir):
     if not shots_dir:
         return
@@ -223,6 +266,7 @@ def main():
         for label, fn in (
             ("islands_blur_vs_sharp_gap", lambda: run_blur_test(root, shots_dir)),
             ("hide_inactive_clears_blur_mask", lambda: run_hide_inactive_mask_test(root)),
+            ("title_shows_icon_or_letter", lambda: run_icon_test(root, shots_dir)),
             ("frame_screenshot_gallery", lambda: capture_gallery(root, shots_dir)),
         ):
             try:
