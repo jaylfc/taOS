@@ -36,6 +36,8 @@ PageBase {
     readonly property var lockedLevels: [
         { value: "all", text: qsTr("Everything") }, { value: "names", text: qsTr("Names and cards, no messages") },
         { value: "none", text: qsTr("Nothing readable") }]
+    readonly property var cpuBeams: [
+        { value: "one", text: qsTr("One orb") }, { value: "cores", text: qsTr("Every core") }, { value: "off", text: qsTr("Off") }]
     readonly property var saverChoices: [
         { value: 0, text: qsTr("Never") }, { value: 1, text: qsTr("1 minute") }, { value: 2, text: qsTr("2 minutes") },
         { value: 5, text: qsTr("5 minutes") }, { value: 10, text: qsTr("10 minutes") }, { value: 15, text: qsTr("15 minutes") },
@@ -67,6 +69,47 @@ PageBase {
                 value: page.pw.saverStart
                 onPicked: (v) => page.pw.set("saver_start", v)
             }
+        }
+    }
+    // The orbs with beams: this computer's own file, so they work without the hub and change in the running picture.
+    Group {
+        heading: qsTr("Screensaver, orbs with beams")
+        footnote: qsTr("What this computer does, as light. Changes show at once.")
+        SRow {
+            settingId: "lock.beamCpu"
+            Picker {
+                id: beamCpu
+                readonly property int stored: page.cpuBeams.findIndex((c) => c.value === page.pw.beamCpu)
+                implicitWidth: page.pickerWidth
+                label: qsTr("Processor")
+                model: page.cpuBeams
+                textRole: "text"
+                currentIndex: stored
+                onActivated: (i) => {
+                    page.pw.set("beam_cpu", page.cpuBeams[i].value)
+                    currentIndex = Qt.binding(() => beamCpu.stored)
+                }
+            }
+        }
+        SRow {
+            settingId: "lock.beamGpu"
+            Toggle { label: qsTr("Graphics cards"); checked: page.pw.beamGpu; onFlipped: (on) => { page.pw.set("beam_gpu", on); checked = Qt.binding(() => page.pw.beamGpu) } }
+        }
+        SRow {
+            settingId: "lock.beamRam"
+            Toggle { label: qsTr("Memory (RAM)"); checked: page.pw.beamRam; onFlipped: (on) => { page.pw.set("beam_ram", on); checked = Qt.binding(() => page.pw.beamRam) } }
+        }
+        SRow {
+            settingId: "lock.beamDisk"
+            Toggle { label: qsTr("Drives"); checked: page.pw.beamDisk; onFlipped: (on) => { page.pw.set("beam_disk", on); checked = Qt.binding(() => page.pw.beamDisk) } }
+        }
+        SRow {
+            settingId: "lock.beamNet"
+            Toggle { label: qsTr("Network"); checked: page.pw.beamNet; onFlipped: (on) => { page.pw.set("beam_net", on); checked = Qt.binding(() => page.pw.beamNet) } }
+        }
+        SRow {
+            settingId: "lock.beamCore"
+            Toggle { label: qsTr("AI tokens a second"); checked: page.pw.beamCore; onFlipped: (on) => { page.pw.set("beam_core", on); checked = Qt.binding(() => page.pw.beamCore) } }
         }
     }
     // What the screensaver may show, per computer account, from the hub's own rows (SettingsContext::saver).
@@ -145,7 +188,7 @@ PageBase {
         }
         SRow {
             settingId: "lock.oled"
-            note: qsTr("On an OLED screen the clock, date, counts and ring are drawn only for a moment after movement; off, they are always drawn.")
+            note: qsTr("On an OLED screen the clock, date, counts and the words at the orbs are drawn only for a moment after movement; off, they are always drawn.")
             Toggle { label: qsTr("OLED screen"); checked: page.pw.oled; onFlipped: (on) => { page.pw.set("oled", on); checked = Qt.binding(() => page.pw.oled) } }
         }
     }

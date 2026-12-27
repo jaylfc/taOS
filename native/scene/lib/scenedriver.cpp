@@ -146,6 +146,7 @@ void Driver::tick() {
     request.still = m_still;
     request.readable = m_show.level();
     request.shown = shown();
+    request.beams = m_show.beams;
     if (request.shown > 0) {
         // The person's language and 12 or 24 hours.
         const QDateTime wall = QDateTime::currentDateTime();
