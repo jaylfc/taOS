@@ -56,7 +56,16 @@ int PillStore::removeBySender(const QString &sender) {
     if (sender.isEmpty()) return 0;
     QStringList gone;
     for (auto it = m_items.cbegin(); it != m_items.cend(); ++it) {
-        if (it->sender == sender) gone << it.key();
+        if (it->kind != PillKind::Privacy && it->sender == sender) gone << it.key();
+    }
+    for (auto it = m_privacySenders.begin(); it != m_privacySenders.end();) {
+        if (it.value().remove(sender) && it.value().isEmpty()) {
+            const QString pid = u"privacy:%1"_s.arg(it.key());
+            if (m_items.contains(pid)) gone << pid;
+            it = m_privacySenders.erase(it);
+        } else {
+            ++it;
+        }
     }
     if (gone.isEmpty()) return 0;
     for (const QString &id : gone) {
@@ -181,12 +190,18 @@ void PillStore::clearTimer(const QString &timerId) {
 void PillStore::pushPrivacy(const QString &kind, bool active, const QString &sender) {
     const QString id = u"privacy:%1"_s.arg(kind);
     if (!active) {
-        remove(id);
+        auto it = m_privacySenders.find(kind);
+        if (it == m_privacySenders.end() || !it.value().remove(sender)) return;
+        if (it.value().isEmpty()) {
+            m_privacySenders.erase(it);
+            remove(id);
+        }
         return;
     }
+    m_privacySenders[kind].insert(sender);
+    if (m_items.contains(id)) return;
     PillItem it;
     it.id = id;
-    it.sender = sender;
     it.kind = PillKind::Privacy;
     it.privacyKind = kind;
     upsert(std::move(it));

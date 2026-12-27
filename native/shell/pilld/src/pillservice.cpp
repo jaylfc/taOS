@@ -72,6 +72,7 @@ void PillService::onNameOwnerChanged(const QString &name, const QString &oldOwne
     // Act only when a unique connection itself disconnects (not when a process releases a well-known name).
     if (name == oldOwner && !oldOwner.isEmpty() && newOwner.isEmpty()) {
         m_faces.remove(oldOwner);
+        m_privacyCallers.remove(oldOwner);
         m_store->removeBySender(oldOwner);
     }
 }
@@ -120,9 +121,15 @@ void PillService::pushTimer(const QString &timerId, const QString &label, qint64
 
 void PillService::clearTimer(const QString &timerId) { m_store->clearTimer(timerId); }
 void PillService::pushPrivacy(const QString &kind, bool active) {
-    if (calledFromDBus() && !Taos::ShellCaller::isTrustedCaller(m_bus, message().service(), m_trustedDirs)) {
-        sendErrorReply(QDBusError::AccessDenied, u"only trusted taOS shell components may update privacy indicators"_s);
-        return;
+    if (calledFromDBus()) {
+        const QString who = message().service();
+        if (!m_privacyCallers.contains(who)) {
+            if (!Taos::ShellCaller::isTrustedCaller(m_bus, who, m_trustedDirs)) {
+                sendErrorReply(QDBusError::AccessDenied, u"only trusted taOS shell components may update privacy indicators"_s);
+                return;
+            }
+            m_privacyCallers.insert(who);
+        }
     }
     m_store->pushPrivacy(kind, active, currentSender());
 }

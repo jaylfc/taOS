@@ -65,6 +65,7 @@ private:
     PillStore *m_store;
     QDBusConnection m_bus{QString()};
     QSet<QString> m_faces;
+    QSet<QString> m_privacyCallers;
     QStringList m_trustedDirs;
 };
 

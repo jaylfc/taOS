@@ -2,6 +2,7 @@
 #pragma once
 #include <QHash>
 #include <QObject>
+#include <QSet>
 #include <QTimer>
 
 #include "pillitem.h"
@@ -59,6 +60,7 @@ private:
     qint64 m_seq = 0;
     QHash<QString, PillItem> m_items;
     QHash<QString, QTimer *> m_timers;
+    QHash<QString, QSet<QString>> m_privacySenders;
 };
 
 }  // namespace Taos::Pilld

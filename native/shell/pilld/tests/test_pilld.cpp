@@ -18,7 +18,6 @@
 #include "presenter.h"
 #include "shellcaller.h"
 #include <sys/stat.h>
-#include "shellcaller.h"
 
 using namespace Taos::Pilld;
 using namespace Qt::StringLiterals;
@@ -322,6 +321,64 @@ private slots:
                                        QLatin1String(kInterface), u"Dismiss"_s, {u"notify:500"_s});
             QTRY_VERIFY_WITH_TIMEOUT(updDismiss.isFinished(), 2000);
             QTRY_VERIFY_WITH_TIMEOUT(!hub.isLive(500), 2000);
+
+            // 7b. Privacy sender-set rules: (a) two trusted senders set camera, one clears -> stays,
+            //     second clears -> goes; (b) one disconnects -> stays, second clears -> goes;
+            //     (c) a third trusted sender that never set it cannot clear it;
+            //     (d) after trusted dirs no longer fit (on-disk update), clearing still works via remembered unique name.
+            service.setTrustedDirs(Taos::ShellCaller::defaultTrustedDirs());
+            {
+                QDBusConnection p1 = QDBusConnection::connectToBus(addr, u"pilld-priv-1"_s);
+                QDBusConnection p2 = QDBusConnection::connectToBus(addr, u"pilld-priv-2"_s);
+                QDBusConnection p3 = QDBusConnection::connectToBus(addr, u"pilld-priv-3"_s);
+                QVERIFY(p1.isConnected() && p2.isConnected() && p3.isConnected());
+
+                // (a) p1 and p2 both set camera; p1 clears -> stays; (c) p3 (never set) tries to clear -> stays; p2 clears -> goes.
+                auto s1 = callDbus(p1, QLatin1String(kServiceName), QLatin1String(kObjectPath), QLatin1String(kInterface), u"PushPrivacy"_s, {u"camera"_s, true});
+                auto s2 = callDbus(p2, QLatin1String(kServiceName), QLatin1String(kObjectPath), QLatin1String(kInterface), u"PushPrivacy"_s, {u"camera"_s, true});
+                QTRY_VERIFY_WITH_TIMEOUT(s1.isFinished() && s2.isFinished(), 2000);
+                QVERIFY(!s1.isError() && !s2.isError());
+                QTRY_VERIFY_WITH_TIMEOUT(store.toJson().contains(u"privacy:camera"_s), 2000);
+
+                auto c1 = callDbus(p1, QLatin1String(kServiceName), QLatin1String(kObjectPath), QLatin1String(kInterface), u"PushPrivacy"_s, {u"camera"_s, false});
+                QTRY_VERIFY_WITH_TIMEOUT(c1.isFinished(), 2000);
+                QVERIFY(!c1.isError());
+                QTest::qWait(50);
+                QVERIFY(store.toJson().contains(u"privacy:camera"_s));
+
+                auto c3 = callDbus(p3, QLatin1String(kServiceName), QLatin1String(kObjectPath), QLatin1String(kInterface), u"PushPrivacy"_s, {u"camera"_s, false});
+                QTRY_VERIFY_WITH_TIMEOUT(c3.isFinished(), 2000);
+                QVERIFY(!c3.isError());
+                QTest::qWait(50);
+                QVERIFY(store.toJson().contains(u"privacy:camera"_s));
+
+                auto c2 = callDbus(p2, QLatin1String(kServiceName), QLatin1String(kObjectPath), QLatin1String(kInterface), u"PushPrivacy"_s, {u"camera"_s, false});
+                QTRY_VERIFY_WITH_TIMEOUT(c2.isFinished(), 2000);
+                QVERIFY(!c2.isError());
+                QTRY_VERIFY_WITH_TIMEOUT(!store.toJson().contains(u"privacy:camera"_s), 2000);
+
+                // (b) p1 and p2 both set mic; p2 disconnects -> stays; (d) trusted dirs change (update) -> p1 clears -> goes.
+                auto m1 = callDbus(p1, QLatin1String(kServiceName), QLatin1String(kObjectPath), QLatin1String(kInterface), u"PushPrivacy"_s, {u"mic"_s, true});
+                {
+                    QDBusConnection p2b = QDBusConnection::connectToBus(addr, u"pilld-priv-2b"_s);
+                    QVERIFY(p2b.isConnected());
+                    auto m2 = callDbus(p2b, QLatin1String(kServiceName), QLatin1String(kObjectPath), QLatin1String(kInterface), u"PushPrivacy"_s, {u"mic"_s, true});
+                    QTRY_VERIFY_WITH_TIMEOUT(m1.isFinished() && m2.isFinished(), 2000);
+                    QTRY_VERIFY_WITH_TIMEOUT(store.toJson().contains(u"privacy:mic"_s), 2000);
+                }
+                QDBusConnection::disconnectFromBus(u"pilld-priv-2b"_s);
+                QTest::qWait(80);
+                QVERIFY(store.toJson().contains(u"privacy:mic"_s));
+
+                service.setTrustedDirs({u"/nonexistent/after-update"_s});
+                auto mc1 = callDbus(p1, QLatin1String(kServiceName), QLatin1String(kObjectPath), QLatin1String(kInterface), u"PushPrivacy"_s, {u"mic"_s, false});
+                QTRY_VERIFY_WITH_TIMEOUT(mc1.isFinished(), 2000);
+                QVERIFY(!mc1.isError());
+                QTRY_VERIFY_WITH_TIMEOUT(!store.toJson().contains(u"privacy:mic"_s), 2000);
+            }
+            QDBusConnection::disconnectFromBus(u"pilld-priv-1"_s);
+            QDBusConnection::disconnectFromBus(u"pilld-priv-2"_s);
+            QDBusConnection::disconnectFromBus(u"pilld-priv-3"_s);
         }
         QDBusConnection::disconnectFromBus(u"pilld-notifyd"_s);
         QDBusConnection::disconnectFromBus(u"pilld-toasts"_s);
