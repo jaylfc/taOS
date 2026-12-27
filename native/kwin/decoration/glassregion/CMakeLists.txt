@@ -8,10 +8,14 @@ set(CMAKE_AUTOMOC ON)
 
 find_package(Qt6 6.5 REQUIRED COMPONENTS Core Gui Qml)
 find_package(Qt6 6.5 QUIET COMPONENTS Test)
+if(COMMAND qt_policy)
+    qt_policy(SET QTP0001 NEW)
+endif()
 
 qt_add_qml_module(taosglassregion
     URI org.taos.kwin.glassregion
     VERSION 1.0
+    OUTPUT_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}/org/taos/kwin/glassregion
     SOURCES
         glassregion.h
         glassregion.cpp

@@ -1,30 +1,27 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-// taOS window title bar for KWin (an Aurorae QML theme). Built on KWin's Aurorae decoration API
-// (org.kde.kwin.decoration, GPL-2.0-or-later, KDE); the drawing here is our own.
-// Colours and sizes follow the taOS graphite theme (native/shell/common/resources/themes/graphite,
-// dark variant) and the taos-frame window buttons (round shape: monochrome discs, close turns to the
-// danger colour on hover).
+// taOS window title bar for KWin (Aurorae QML theme).
+// Supports two styles selected via auroraerc:
+//   - "islands" (B, default): floating glass button + title islands (48 px top, 0 sides/bottom)
+//   - "glass"   (C): one glass pane around the window (44 px top, 8 px sides/bottom, radius 24)
+// Real blur behind the glass is passed to KWin via supportsMask + decorationMask using the
+// optional org.taos.kwin.glassregion C++ QML module loaded through a Loader.
 import QtQuick
 import org.kde.kwin.decoration
 
 Decoration {
     id: root
-    // ---- tokens (graphite, dark) ------------------------------------------------------------------
-    readonly property color barActive: "#1A1A1C"      // raised
-    readonly property color barInactive: "#131314"    // surface
-    readonly property color hairline: Qt.rgba(1, 1, 1, 0.08)
-    readonly property color ink: "#EDEDEE"            // text
-    readonly property color inkInactive: "#8F8F94"    // textTertiary
-    readonly property color danger: "#E0786F"
-    readonly property int titleHeight: 34
-    readonly property int radius: 10
-    readonly property int buttonSize: 12
-    readonly property int buttonCell: 20
-    readonly property int buttonGap: 0     // 12 px discs, 20 px apart (the macOS rhythm)
-    readonly property int edgeGap: 8
+
+    // ---- configuration (live-updated on KWin reconfigure) ----
+    property string frameStyle: "islands"
+    property bool hideInactive: false
+    property bool lightScheme: false
+    property bool animationsEnabled: true
+
+    readonly property bool isGlassFrame: frameStyle === "glass"
+    readonly property int titleHeight: isGlassFrame ? 44 : 48
+    readonly property int resizeStrip: 3
     readonly property int shadowSize: 26
     readonly property int shadowOffset: 8
-    readonly property int resizeStrip: 3   // the top rows of the bar that resize; every row below them moves
 
     readonly property bool maxed: decoration.client.maximized
     readonly property bool active: decoration.client.active
@@ -34,55 +31,78 @@ Decoration {
     readonly property real winH: height - (maxed ? 0 : padding.top + padding.bottom)
 
     alpha: true
-    Component.onCompleted: {
-        borders.left = 1; borders.right = 1; borders.bottom = 1; borders.top = titleHeight;
-        maximizedBorders.left = 0; maximizedBorders.right = 0; maximizedBorders.bottom = 0; maximizedBorders.top = titleHeight;
-        // invisible grab area outside the window for resizing from the sides, the bottom and the corners. Aurorae
-        // passes no top one on to KWin, so the top edge is grabbed inside, on the bar's first rows (titleRect).
+    supportsMask: true
+
+    // Exposed to KWin's Aurorae Decoration::updateBlur as a real QRegion (or null when plugin absent).
+    property var decorationMask: blurLoader.item ? blurLoader.item.region : null
+
+    function parseStyle(raw) {
+        var s = String(raw || "islands").toLowerCase();
+        return s === "glass" ? "glass" : "islands";
+    }
+
+    function parseBool(raw, fallback) {
+        if (raw === true || raw === "true" || raw === "1" || raw === 1) return true;
+        if (raw === false || raw === "false" || raw === "0" || raw === 0) return false;
+        return fallback;
+    }
+
+    function applyBorders() {
+        if (isGlassFrame) {
+            borders.left = 8; borders.right = 8; borders.bottom = 8; borders.top = 44;
+            maximizedBorders.left = 0; maximizedBorders.right = 0; maximizedBorders.bottom = 0; maximizedBorders.top = 44;
+        } else {
+            borders.left = 0; borders.right = 0; borders.bottom = 0; borders.top = 48;
+            maximizedBorders.left = 0; maximizedBorders.right = 0; maximizedBorders.bottom = 0; maximizedBorders.top = 48;
+        }
         extendedBorders.left = 7; extendedBorders.right = 7; extendedBorders.bottom = 7;
         padding.left = shadowSize; padding.right = shadowSize;
         padding.top = shadowSize - shadowOffset; padding.bottom = shadowSize + shadowOffset;
     }
+
+    function reloadConfig() {
+        frameStyle = parseStyle(decoration.readConfig("style", "islands"));
+        hideInactive = parseBool(decoration.readConfig("hideInactive", false), false);
+        var schemeVal = String(decoration.readConfig("scheme", "")).toLowerCase();
+        if (schemeVal === "light") {
+            lightScheme = true;
+        } else if (schemeVal === "dark") {
+            lightScheme = false;
+        } else {
+            // Fall back to active palette luminance when scheme is not explicitly set.
+            var c = options.titleBarColor;
+            lightScheme = (0.2126 * c.r + 0.7152 * c.g + 0.0722 * c.b) > 0.5;
+        }
+        animationsEnabled = parseBool(decoration.readConfig("animations", true), true);
+        applyBorders();
+    }
+
+    Component.onCompleted: reloadConfig()
+
+    Connections {
+        target: decoration
+        function onConfigChanged() { root.reloadConfig() }
+    }
+
     DecorationOptions { id: options; deco: decoration }
 
-    // ---- shadow: rings fading out from the window edge (no client area fill) ------------------------
+    // ---- shadow rings around window body (none when maximised) ----
     Repeater {
         model: root.maxed ? 0 : root.shadowSize
         Rectangle {
             readonly property int i: index + 1
             readonly property real k: 1 - index / root.shadowSize
+            readonly property int baseR: root.isGlassFrame ? 24 : 10
             x: root.px - i; y: root.py - i + root.shadowOffset * k * 0.5
             width: root.winW + 2 * i; height: root.winH + 2 * i
             color: "transparent"
             border.width: 1
-            border.color: Qt.rgba(0, 0, 0, (root.active ? 0.055 : 0.03) * k * k)
-            topLeftRadius: root.radius + i; topRightRadius: root.radius + i
-            bottomLeftRadius: i; bottomRightRadius: i
+            border.color: Qt.rgba(0, 0, 0, (root.active ? 0.05 : 0.025) * k * k)
+            radius: baseR + i
         }
     }
 
-    // ---- window body outline and title bar ------------------------------------------------------------
-    Rectangle {   // 1 px hairline around the whole window; the client covers the inside
-        x: root.px; y: root.py; width: root.winW; height: root.winH
-        visible: !root.maxed
-        color: "transparent"
-        border.width: 1
-        border.color: root.hairline
-        topLeftRadius: root.radius; topRightRadius: root.radius
-    }
-    Rectangle {
-        id: bar
-        x: root.px + (root.maxed ? 0 : 1); y: root.py + (root.maxed ? 0 : 1)
-        width: root.winW - (root.maxed ? 0 : 2); height: root.titleHeight - (root.maxed ? 0 : 1)
-        color: root.active ? root.barActive : root.barInactive
-        topLeftRadius: root.maxed ? 0 : root.radius - 1; topRightRadius: root.maxed ? 0 : root.radius - 1
-        Behavior on color { ColorAnimation { duration: 150 } }
-        Rectangle { anchors { left: parent.left; right: parent.right; bottom: parent.bottom } height: 1; color: root.hairline }
-    }
-
-    // KWin's title area (drag to move, double-click to maximise, right-click for the window menu). KWin reads its
-    // rectangle in the window's own coordinates, which do not include the shadow's padding around this scene: with
-    // the padding added the title area began 18 px down, and a drag on the upper half of the bar resized instead.
+    // ---- KWin title area (window coordinates: top 3 px resize, every row below moves) ----
     Item {
         id: titleRect
         x: 0; y: root.maxed ? 0 : root.resizeStrip
@@ -90,68 +110,40 @@ Decoration {
         Component.onCompleted: decoration.installTitleItem(titleRect)
     }
 
-    // ---- window buttons: close, minimise, maximise (left) ------------------------------------------
-    Row {
-        id: buttons
-        x: root.px + root.edgeGap; y: root.py + Math.round((root.titleHeight - root.buttonCell) / 2)
-        spacing: root.buttonGap
-        property bool groupHovered: closeB.hovered || minB.hovered || maxB.hovered
-        TaosButton { id: closeB; buttonType: DecorationOptions.DecorationButtonClose; glyph: "close" }
-        TaosButton { id: minB; buttonType: DecorationOptions.DecorationButtonMinimize; glyph: "minimise" }
-        TaosButton { id: maxB; buttonType: DecorationOptions.DecorationButtonMaximizeRestore; glyph: root.maxed ? "restore" : "maximise" }
-    }
-
-    Text {
-        id: caption
-        text: decoration.client.caption
-        textFormat: Text.PlainText
-        // centred on the window, never running under the buttons
-        readonly property real side: buttons.x - root.px + buttons.width + 12
-        x: root.px + side; width: Math.max(0, root.winW - 2 * side)
-        y: root.py; height: root.titleHeight
-        horizontalAlignment: Text.AlignHCenter
-        verticalAlignment: Text.AlignVCenter
-        elide: Text.ElideRight
-        color: root.active ? root.ink : root.inkInactive
-        // the taOS title type: Inter 13 px semibold. KWin's title font setting (kdeglobals [WM]) reached
-        // the decoration as a plain regular face, so the type is set here like the colours above.
-        font.family: "Inter"
-        font.pixelSize: 13
-        font.weight: Font.DemiBold
-        renderType: Text.NativeRendering
-        Behavior on color { ColorAnimation { duration: 150 } }
-    }
-
-    component TaosButton: DecorationButton {
-        id: b
-        property string glyph: "close"
-        width: root.buttonCell; height: root.buttonCell
-        // glyphs show only while the pointer is over the button group (as on macOS); the discs alone otherwise
-        readonly property real inkA: buttons.groupHovered ? (root.active ? 0.9 : 0.7) : 0
-        Rectangle {
-            anchors.centerIn: parent
-            width: root.buttonSize; height: root.buttonSize; radius: width / 2
-            color: !b.enabled ? Qt.rgba(0.93, 0.93, 0.93, 0.08)
-                 : (b.hovered && b.glyph === "close") ? (b.pressed ? Qt.darker(root.danger, 1.2) : root.danger)
-                 : b.pressed ? Qt.rgba(0.93, 0.93, 0.93, 0.60)
-                 : b.hovered ? Qt.rgba(0.93, 0.93, 0.93, 0.46)
-                 : buttons.groupHovered ? Qt.rgba(0.93, 0.93, 0.93, 0.34)
-                 : Qt.rgba(0.93, 0.93, 0.93, root.active ? 0.26 : 0.12)
-            Behavior on color { ColorAnimation { duration: 90 } }
-            Item {
-                anchors.centerIn: parent
-                width: 7; height: 7
-                visible: b.enabled
-                opacity: b.inkA
-                Behavior on opacity { NumberAnimation { duration: 120; easing.type: Easing.OutCubic } }
-                readonly property color c: (b.hovered && b.glyph === "close") ? "#0B0B0C" : root.ink
-                Rectangle { visible: b.glyph === "close"; anchors.centerIn: parent; width: 8; height: 1.3; rotation: 45; color: parent.c; antialiasing: true }
-                Rectangle { visible: b.glyph === "close"; anchors.centerIn: parent; width: 8; height: 1.3; rotation: -45; color: parent.c; antialiasing: true }
-                Rectangle { visible: b.glyph === "minimise"; anchors.centerIn: parent; width: 7; height: 1.3; color: parent.c; antialiasing: true }
-                Rectangle { visible: b.glyph === "maximise"; anchors.centerIn: parent; width: 6; height: 6; color: "transparent"; border.width: 1.2; border.color: parent.c; antialiasing: true }
-                Rectangle { visible: b.glyph === "restore"; x: 2; y: 0; width: 5; height: 5; color: "transparent"; border.width: 1.2; border.color: parent.c; antialiasing: true }
-                Rectangle { visible: b.glyph === "restore"; x: 0; y: 2; width: 5; height: 5; color: root.active ? root.barActive : root.barInactive; border.width: 1.2; border.color: parent.c; antialiasing: true }
+    // ---- active style view (Islands or Glass frame) ----
+    Loader {
+        id: styleLoader
+        anchors.fill: parent
+        source: root.isGlassFrame ? "GlassFrame.qml" : "IslandsFrame.qml"
+        onLoaded: {
+            if (item) {
+                item.root = root;
+                item.deco = decoration;
             }
         }
     }
+
+    // ---- optional C++ GlassRegion blur shape (never a hard import so frame loads without it) ----
+    Loader {
+        id: blurLoader
+        source: "GlassRegionBridge.qml"
+        onLoaded: syncBlur()
+        onStatusChanged: {
+            if (status === Loader.Error) {
+                // Gracefully continue without blur when the C++ plugin is absent.
+            }
+        }
+        function syncBlur() {
+            if (!item) return;
+            item.rects = (styleLoader.item && styleLoader.item.blurRects) ? styleLoader.item.blurRects : [];
+        }
+    }
+
+    Connections {
+        target: styleLoader.item
+        ignoreUnknownSignals: true
+        function onBlurRectsChanged() { blurLoader.syncBlur() }
+    }
+    onFrameStyleChanged: blurLoader.syncBlur()
+    onHideInactiveChanged: blurLoader.syncBlur()
 }

@@ -22,22 +22,36 @@ import time
 from pointer import Pointer
 from test_window_fit_kwin import CLIENT, KWIN_DIR, Session
 
-TITLE = 34                  # the taOS title bar (decoration/taos)
+TITLE_BY_STYLE = {"islands": 48, "glass": 44}
+TITLE = TITLE_BY_STYLE[os.environ.get("TAOS_FRAME_STYLE", "islands")]
 STRIP = 3                   # its rows that resize
 BASE = (400, 200, 1200, 600)
 
 
 class Desk:
-    def __init__(self, root, dock=()):
+    def __init__(self, root, dock=(), style=None, hide_inactive=False, compose="Q"):
         """dock: None = the plain stand-in dock of the other tests; () = the same; a tuple of wlclient's dock
         arguments = that dock; False = no dock at all."""
+        self.style = style or os.environ.get("TAOS_FRAME_STYLE", "islands")
+        self.title_height = TITLE_BY_STYLE.get(self.style, 48)
         with open(os.path.join(KWIN_DIR, "profiles/desktop/kwinrc")) as f:
             kwinrc = f.read()
         share = os.path.join(root, "opt/taos/kwin/share")
+        qml_dir = os.path.join(root, "opt/taos/kwin/lib/qml")
         own = {} if dock == () else {"dock": None}
-        self.s = Session(root, kwinrc=kwinrc, **own, extra_env={
-            "KWIN_WAYLAND_NO_PERMISSION_CHECKS": "1", "KWIN_COMPOSE": "Q",
-            "XDG_DATA_DIRS": share + ":" + os.environ.get("XDG_DATA_DIRS", "/usr/local/share:/usr/share")})
+        env = {
+            "KWIN_WAYLAND_NO_PERMISSION_CHECKS": "1",
+            "KWIN_COMPOSE": compose,
+            "XDG_DATA_DIRS": share + ":" + os.environ.get("XDG_DATA_DIRS", "/usr/local/share:/usr/share"),
+        }
+        if os.path.isdir(qml_dir):
+            env["QML_IMPORT_PATH"] = qml_dir
+        self.s = Session(root, kwinrc=kwinrc, **own, extra_env=env)
+        # Write auroraerc for the requested frame style and hideInactive option.
+        cfg_dir = self.s.env.get("XDG_CONFIG_HOME", os.path.join(self.s.dir, "config"))
+        os.makedirs(cfg_dir, exist_ok=True)
+        with open(os.path.join(cfg_dir, "auroraerc"), "w", encoding="utf-8") as af:
+            af.write(f"[taos]\nstyle={self.style}\nhideInactive={'true' if hide_inactive else 'false'}\n")
         if dock:
             self.s.spawn([sys.executable, CLIENT, "dock", *map(str, dock)], "dock.log")
             self.s.until(lambda: "dock mapped" in self.s.read("dock.log"), "the dock")
@@ -77,8 +91,9 @@ def what(before, after):
 def t_every_row_of_the_title_bar_below_the_strip_moves(d):
     d.window()
     wrong = []
-    for row in (STRIP, STRIP + 1, 6, 10, 14, 17, 18, 24, 30, TITLE - 1):
-        for col in (3, 90, 600, -3):
+    th = d.title_height
+    for row in (STRIP, STRIP + 1, 6, 10, 14, 17, 18, 24, 30, th - 1):
+        for col in (3, 112, 600, -3):
             w = d.place(*BASE)
             a = d.drag(w["x"] + (col if col >= 0 else w["w"] + col), w["y"] + row, 30, 25)
             if what(w, a) != "move":
@@ -108,15 +123,21 @@ def t_the_strip_and_the_corners_resize(d):
 def t_the_title_bar_buttons_work(d):
     d.window()
     w = d.place(*BASE)
-    d.pointer.click(w["x"] + 58, w["y"] + 17)     # maximise: the third disc
+    if d.style == "glass":
+        close_pt = (28, 22)
+        max_pt = (80, 22)
+    else:
+        close_pt = (22, 20)
+        max_pt = (86, 20)
+    d.pointer.click(w["x"] + max_pt[0], w["y"] + max_pt[1])     # maximise: the third button
     a = d.get()
     if a["max"] != 3:
         raise AssertionError("the maximise button did nothing: %s" % a)
-    d.pointer.click(a["x"] + 58, a["y"] + 17)
+    d.pointer.click(a["x"] + max_pt[0], a["y"] + max_pt[1])
     a = d.get()
     if a["max"] != 0 or frame(a) != frame(w):
         raise AssertionError("the restore button did not restore: %s" % a)
-    d.pointer.click(w["x"] + 18, w["y"] + 8)      # close, near the top of its cell
+    d.pointer.click(w["x"] + close_pt[0], w["y"] + close_pt[1])      # close
     time.sleep(0.5)
     if any(v["app"] == "bar" for v in d.s.script()):
         raise AssertionError("the close button did nothing")

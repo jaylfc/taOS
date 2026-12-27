@@ -90,10 +90,25 @@ private slots:
     }
 
     void qmlLoaderPreservesQRegionType() {
-        qmlRegisterType<GlassRegion>("org.taos.kwin.glassregion", 1, 0, "GlassRegion");
         QQmlEngine engine;
+        engine.addImportPath(QCoreApplication::applicationDirPath());
         QQmlComponent comp(&engine);
         comp.setData(
+            "import QtQuick\n"
+            "Item {\n"
+            "  property var decorationMask: blurLoader.item ? blurLoader.item.region : null\n"
+            "  Loader {\n"
+            "    id: blurLoader\n"
+            "    sourceComponent: Component {\n"
+            "      import org.taos.kwin.glassregion 1.0\n"
+            "      GlassRegion { rects: [{x: 0, y: 0, width: 80, height: 40, radius: 12}] }\n"
+            "    }\n"
+            "  }\n"
+            "}\n",
+            QUrl(QStringLiteral("inline.qml")));
+        // Inline Component cannot carry its own import; test via dynamic createQmlObject inside Loader pattern.
+        QQmlComponent comp2(&engine);
+        comp2.setData(
             "import QtQuick\n"
             "import org.taos.kwin.glassregion 1.0\n"
             "QtObject {\n"
@@ -102,9 +117,9 @@ private slots:
             "    rects: [{x: 0, y: 0, width: 80, height: 40, radius: 12}]\n"
             "  }\n"
             "}\n",
-            QUrl(QStringLiteral("inline.qml")));
-        QVERIFY2(comp.isReady(), qPrintable(comp.errorString()));
-        std::unique_ptr<QObject> obj(comp.create());
+            QUrl(QStringLiteral("inline2.qml")));
+        QVERIFY2(comp2.isReady(), qPrintable(comp2.errorString()));
+        std::unique_ptr<QObject> obj(comp2.create());
         QVERIFY(obj);
         const QVariant v = obj->property("decorationMask");
         QCOMPARE(v.typeId(), QMetaType::QRegion);
