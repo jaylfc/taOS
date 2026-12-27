@@ -68,6 +68,7 @@ class NmClient : public QObject {
     Q_PROPERTY(bool ethernetConfirmPending READ ethernetConfirmPending NOTIFY changed)
     Q_PROPERTY(QString ethernetConfirmText READ ethernetConfirmText NOTIFY changed)
     Q_PROPERTY(QString ethernetActionResult READ ethernetActionResult NOTIFY changed)
+    Q_PROPERTY(bool ethernetTakingOver READ ethernetTakingOver NOTIFY changed)
     Q_PROPERTY(QString passwordSsid READ passwordSsid NOTIFY passwordChanged)
     Q_PROPERTY(bool passwordRetry READ passwordRetry NOTIFY passwordChanged)
     Q_PROPERTY(QString errorText READ errorText NOTIFY errorChanged)
@@ -77,6 +78,7 @@ public:
     explicit NmClient(const QDBusConnection &bus, QObject *parent);
     void setSysRoot(const QString &root);
     void setTakeCableRunner(std::function<QString(const QString &iface, bool *ok)> runner);
+    void setTakeCableProgram(const QString &program, const QStringList &prefixArgs = {});
     void start();  // subscribe and read the initial state
 
     bool available() const { return m_available; }
@@ -101,6 +103,7 @@ public:
     bool ethernetConfirmPending() const { return m_ethConfirmPending; }
     QString ethernetConfirmText() const;
     QString ethernetActionResult() const { return m_ethActionResult; }
+    bool ethernetTakingOver() const { return m_ethTakingOver; }
     QString passwordSsid() const { return m_passwordSsid; }
     bool passwordRetry() const { return m_passwordRetry; }
     QString errorText() const { return m_error; }
@@ -168,8 +171,11 @@ private:
     QHash<QString, EthDev> m_ethDevs;
     QHash<QString, DBusSettings> m_ethConns;  // conn path -> settings
     bool m_ethConfirmPending = false;
+    bool m_ethTakingOver = false;
     QString m_ethActionResult;
     std::function<QString(const QString &iface, bool *ok)> m_takeCableRunner;
+    QString m_takeCableProgram = QStringLiteral("pkexec");
+    QStringList m_takeCablePrefixArgs = {QStringLiteral("/usr/sbin/taos-network"), QStringLiteral("take-cable")};
     QString m_activeAp;
     QHash<QString, Ap> m_aps;
     QHash<QString, QString> m_known;  // ssid -> saved connection path

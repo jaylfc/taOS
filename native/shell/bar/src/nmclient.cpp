@@ -557,26 +557,36 @@ void NmClient::setEthernetEnabled(bool on, bool confirmed) {
         m_ethConfirmPending = false;
         clearError();
         // Set autoconnect=false on every wired profile so Ethernet stays off after restart.
+        auto isPermErr = [](const QDBusMessage &r) {
+            return r.errorName().contains(QLatin1String("PermissionDenied"))
+                || r.errorName().contains(QLatin1String("AccessDenied"));
+        };
         for (auto it = m_ethConns.begin(); it != m_ethConns.end(); ++it) {
             DBusSettings updated = it.value();
             QVariantMap conn = updated.value(QStringLiteral("connection"));
             conn.insert(QStringLiteral("autoconnect"), false);
             updated.insert(QStringLiteral("connection"), conn);
             call(m_bus, m_service, it.key(), QString::fromLatin1(kConn), QStringLiteral("Update"),
-                 {QVariant::fromValue(updated)}, this, [this](const QDBusMessage &r) {
+                 {QVariant::fromValue(updated)}, this, [this, isPermErr](const QDBusMessage &r) {
                      if (isError(r)) {
-                         setError(tr("This account is not allowed to turn Ethernet on or off."));
+                         setError(isPermErr(r)
+                                      ? tr("This account is not allowed to turn Ethernet on or off.")
+                                      : tr("Could not turn Ethernet off."));
                          emit changed();
                      }
                  });
         }
         auto announcedOff = QSharedPointer<bool>::create(false);
         for (auto it = m_ethDevs.cbegin(); it != m_ethDevs.cend(); ++it) {
-            if (it.value().state == StUnmanaged) continue;
+            // Only disconnect managed ports that are actually connecting or connected (state > StDisconnected).
+            if (it.value().state <= StDisconnected) continue;
             call(m_bus, m_service, it.key(), QString::fromLatin1(kDevice), QStringLiteral("Disconnect"), {}, this,
-                 [this, announcedOff](const QDBusMessage &r) {
+                 [this, announcedOff, isPermErr](const QDBusMessage &r) {
                      if (isError(r)) {
-                         setError(tr("This account is not allowed to turn Ethernet on or off."));
+                         if (r.errorName().contains(QLatin1String("NotActive"))) return;
+                         setError(isPermErr(r)
+                                      ? tr("This account is not allowed to turn Ethernet on or off.")
+                                      : tr("Could not turn Ethernet off."));
                          emit changed();
                      } else if (!*announcedOff) {
                          *announcedOff = true;
@@ -688,7 +698,13 @@ void NmClient::cancelEthernetOff() {
     emit changed();
 }
 
+void NmClient::setTakeCableProgram(const QString &program, const QStringList &prefixArgs) {
+    m_takeCableProgram = program;
+    m_takeCablePrefixArgs = prefixArgs;
+}
+
 void NmClient::takeOverEthernet() {
+    if (m_ethTakingOver) return;
     const QString iface = ethernetUnmanagedInterface();
     if (iface.isEmpty()) return;
     clearError();
@@ -701,9 +717,25 @@ void NmClient::takeOverEthernet() {
         emit changed();
         return;
     }
+    m_ethTakingOver = true;
+    m_ethActionResult.clear();
+    emit changed();
     auto *proc = new QProcess(this);
+    auto finished = QSharedPointer<bool>::create(false);
+    connect(proc, &QProcess::errorOccurred, this, [this, proc, iface, finished](QProcess::ProcessError err) {
+        if (err != QProcess::FailedToStart || *finished) return;
+        *finished = true;
+        m_ethTakingOver = false;
+        proc->deleteLater();
+        m_ethActionResult = tr("Could not ask for permission to manage %1.").arg(iface);
+        setError(m_ethActionResult);
+        emit changed();
+    });
     connect(proc, QOverload<int, QProcess::ExitStatus>::of(&QProcess::finished), this,
-            [this, proc, iface](int code, QProcess::ExitStatus status) {
+            [this, proc, iface, finished](int code, QProcess::ExitStatus status) {
+                if (*finished) return;
+                *finished = true;
+                m_ethTakingOver = false;
                 const QString out = QString::fromUtf8(proc->readAllStandardOutput()).trimmed();
                 const QString err = QString::fromUtf8(proc->readAllStandardError()).trimmed();
                 const QString msg = !out.isEmpty() ? out : err;
@@ -711,13 +743,22 @@ void NmClient::takeOverEthernet() {
                 if (status == QProcess::NormalExit && code == 0) {
                     m_ethActionResult = msg.isEmpty() ? tr("taOS now manages %1.").arg(iface) : msg;
                     announce(m_ethActionResult);
+                } else if (status == QProcess::NormalExit && code == 126) {
+                    // User dismissed the permission prompt: not an error.
+                    m_ethActionResult.clear();
+                    clearError();
+                } else if (status == QProcess::NormalExit && code == 127) {
+                    m_ethActionResult = tr("This account is not allowed to change network management.");
+                    setError(m_ethActionResult);
                 } else {
                     m_ethActionResult = msg.isEmpty() ? tr("Could not let taOS manage %1.").arg(iface) : msg;
                     setError(m_ethActionResult);
                 }
                 emit changed();
             });
-    proc->start(QStringLiteral("pkexec"), {QStringLiteral("/usr/sbin/taos-network"), QStringLiteral("take-cable"), iface});
+    QStringList args = m_takeCablePrefixArgs;
+    args << iface;
+    proc->start(m_takeCableProgram, args);
 }
 
 void NmClient::connectTo(const QString &ssid) {

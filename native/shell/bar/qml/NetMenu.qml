@@ -279,7 +279,8 @@ FocusScope {
                     PillButton {
                         anchors.left: parent.left; anchors.leftMargin: 10
                         anchors.verticalCenter: parent.verticalCenter
-                        text: qsTr("Let taOS manage it")
+                        enabled: !Wifi.ethernetTakingOver
+                        text: Wifi.ethernetTakingOver ? qsTr("Asking for permission") : qsTr("Let taOS manage it")
                         onActivated: Wifi.takeOverEthernet()
                     }
                 }

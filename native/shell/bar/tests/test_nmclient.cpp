@@ -382,6 +382,40 @@ private slots:
         }
         QCOMPARE(offCount, 1);
     }
+    void secondUnpluggedPortDoesNotFailDisconnectWithNotActive() {
+        nm->addWifi(100);
+        nm->addEthernet(100, true, 1000, QStringLiteral("enp6s0"));
+        nm->addEthernet(20, false, 0, QStringLiteral("eno2"));
+        startClient();
+        QTRY_VERIFY(client->ethernetEnabled());
+        client->setEthernetEnabled(false);
+        QTRY_VERIFY(!client->ethernetEnabled());
+        QTest::qWait(100);
+        QCOMPARE(client->errorText(), QString());
+    }
+    void takeOverEthernetBusyGuardAndCancel126() {
+        nm->addEthernet(10, true, 1000, QStringLiteral("enp6s0"));
+        startClient();
+        QTRY_VERIFY(client->ethernetUnmanaged());
+        client->setTakeCableProgram(QStringLiteral("/bin/sh"), {QStringLiteral("-c"), QStringLiteral("sleep 0.15; exit 126"), QStringLiteral("--")});
+        client->takeOverEthernet();
+        QVERIFY(client->ethernetTakingOver());
+        // Second click while busy must be ignored.
+        client->takeOverEthernet();
+        QVERIFY(client->ethernetTakingOver());
+        QTRY_VERIFY(!client->ethernetTakingOver());
+        QCOMPARE(client->errorText(), QString());
+        QCOMPARE(client->ethernetActionResult(), QString());
+    }
+    void takeOverEthernetNotAllowed127() {
+        nm->addEthernet(10, true, 1000, QStringLiteral("enp6s0"));
+        startClient();
+        QTRY_VERIFY(client->ethernetUnmanaged());
+        client->setTakeCableProgram(QStringLiteral("/bin/sh"), {QStringLiteral("-c"), QStringLiteral("exit 127"), QStringLiteral("--")});
+        client->takeOverEthernet();
+        QTRY_VERIFY(!client->ethernetTakingOver());
+        QCOMPARE(client->errorText(), QStringLiteral("This account is not allowed to change network management."));
+    }
 };
 QTEST_MAIN(TestNmClient)
 #include "test_nmclient.moc"

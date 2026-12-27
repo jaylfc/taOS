@@ -117,8 +117,13 @@ public:
         methods[DEV + ".Disconnect"] = [this](const QDBusMessage &m) {
             const QString devPath = m.path();
             const bool isEth = objs.value(devPath).value(DEV).value("DeviceType").toUInt() == 1u;
+            const uint st = objs.value(devPath).value(DEV).value("State").toUInt();
             if (denyEthernet && isEth) {
                 error(m, NM + ".PermissionDenied");
+                return;
+            }
+            if (st <= 30u) {
+                error(m, NM + ".Device.NotActive");
                 return;
             }
             reply(m);

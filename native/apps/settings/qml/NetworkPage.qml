@@ -150,7 +150,8 @@ PageBase {
             title: qsTr("Cable management")
             note: page.wifi.ethernetActionResult
             Btn {
-                text: qsTr("Let taOS manage it")
+                enabled: !page.wifi.ethernetTakingOver
+                text: page.wifi.ethernetTakingOver ? qsTr("Asking for permission") : qsTr("Let taOS manage it")
                 onClicked: page.wifi.takeOverEthernet()
             }
         }
