@@ -786,7 +786,7 @@ undo_one_cable() {
         if command -v systemd-run >/dev/null 2>&1 && [ -d /run/systemd/system ]; then
             systemctl stop "${ifup_unit}.service" 9>&- >/dev/null 2>&1 || true
             systemctl reset-failed "${ifup_unit}.service" 9>&- >/dev/null 2>&1 || true
-            if ! ifup_out=$(systemd-run --wait --unit="$ifup_unit" --property=Type=oneshot --property=RemainAfterExit=yes ifup "$iface" 9>&- 2>&1); then
+            if ! ifup_out=$(systemd-run --unit="$ifup_unit" --property=Type=oneshot --property=RemainAfterExit=yes ifup "$iface" 9>&- 2>&1); then
                 log_detail "systemd-run ifup $iface failed: $ifup_out"
                 ifup_rc=1
             fi

@@ -654,3 +654,7 @@ def test_duplicateAddressReasonAndTimerAccuracyAndIfupUnitStop(env):
     log = calls(env)
     assert any("--timer-property=AccuracySec=1s" in c for c in log), log
     assert any("systemctl stop taos-ifup-enp6s0.service" in c for c in log), log
+    # Guard against systemd-run --wait + RemainAfterExit=yes deadlock.
+    script_text = (Path(__file__).resolve().parents[1] / "distro/packages/taos-desktop-session/usr/sbin/taos-network").read_text(encoding="utf-8")
+    assert "RemainAfterExit=yes" in script_text
+    assert "--wait" not in script_text

@@ -48,6 +48,13 @@ check_no_lock_refusal() {
     fi
 }
 
+dhcp_client_running() {
+    ps -eo comm=,args= | awk -v iface="$IFACE" '
+        ($1 == "dhcpcd" || $1 == "dhclient") && index($0, iface) > 0 { found=1 }
+        END { exit !found }
+    '
+}
+
 assert_ifupdown_restored() {
     label=$1
     # dhcpcd/dhclient needs 5-10s to acquire lease and run post-up hooks
@@ -69,7 +76,7 @@ assert_ifupdown_restored() {
         flock -n /var/lib/taos/network/lock true || fail "$label: /var/lib/taos/network/lock is still held!"
     fi
     # DHCP client must still be alive (not killed by systemd cgroup teardown)
-    if ! pgrep -af "(dhcpcd|dhclient).*$IFACE" >/dev/null 2>&1; then
+    if ! dhcp_client_running; then
         fail "$label: no live dhcpcd/dhclient process for $IFACE after restore"
     fi
     pass "$label: all addresses ($cur_addrs), mtu=$cur_mtu, lock free, DHCP client alive"
@@ -106,7 +113,7 @@ uuid=$(sed -n 's/^uuid=//p' "/etc/NetworkManager/system-connections/taos-cable-$
 dev_info=$(nmcli -g GENERAL.STATE,GENERAL.CON-UUID device show "$IFACE")
 printf '%s\n' "$dev_info" | grep -q "100" || fail "device not activated after take-cable: $dev_info"
 printf '%s\n' "$dev_info" | grep -Fq "$uuid" || fail "device not using our uuid $uuid: $dev_info"
-if pgrep -af "(dhcpcd|dhclient).*$IFACE" >/dev/null 2>&1; then
+if dhcp_client_running; then
     fail "old DHCP client still running for $IFACE after take-cable"
 fi
 pass "take-cable active under NM uuid=$uuid and old DHCP client gone"
@@ -122,7 +129,7 @@ case "$st_off" in
 esac
 
 echo "=== 5. undo-cable restores addresses, mtu, free lock, and live DHCP client ==="
-out=$(/usr/sbin/taos-network undo-cable "$IFACE" 2>&1) || fail "undo-cable failed: $out"
+out=$(timeout 60 /usr/sbin/taos-network undo-cable "$IFACE" 2>&1) || fail "undo-cable failed or timed out (>60s): $out"
 check_no_lock_refusal "$out"
 assert_ifupdown_restored "manual undo-cable"
 
@@ -138,7 +145,7 @@ systemctl start NetworkManager
 echo "=== 7. Second take-cable + undo-cable after rescue (proves lock is free and repeatable) ==="
 out=$(/usr/sbin/taos-network take-cable "$IFACE" --only-link 2>&1) || fail "second take-cable failed: $out"
 check_no_lock_refusal "$out"
-out=$(/usr/sbin/taos-network undo-cable "$IFACE" 2>&1) || fail "second undo-cable failed: $out"
+out=$(timeout 60 /usr/sbin/taos-network undo-cable "$IFACE" 2>&1) || fail "second undo-cable failed or timed out (>60s): $out"
 check_no_lock_refusal "$out"
 assert_ifupdown_restored "second undo-cable"
 
