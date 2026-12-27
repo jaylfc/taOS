@@ -483,7 +483,9 @@ def test_only_removes_just_its_own_old_deb_and_fails_when_nothing_matches(tmp_pa
                        capture_output=True, text=True, stdin=subprocess.DEVNULL, timeout=120)
     assert r.returncode == 0, r.stderr
     assert keep.exists() and keep.read_text() == "other package, must survive"
-    assert not stale.exists() and (out / "taos-desktop-session_0.2.2_all.deb").exists()
+    ctl = (REPO / "distro/packages/taos-desktop-session/DEBIAN/control").read_text()
+    ver = next(l.split(":", 1)[1].strip() for l in ctl.splitlines() if l.startswith("Version:"))
+    assert not stale.exists() and (out / f"taos-desktop-session_{ver}_all.deb").exists()
     r = subprocess.run(["sh", str(BUILD), "--out", str(out), "--only", "no-such-package"],
                        capture_output=True, text=True, stdin=subprocess.DEVNULL, timeout=60)
     assert r.returncode != 0 and "no-such-package" in r.stderr
