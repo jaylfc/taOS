@@ -60,6 +60,9 @@ export function toAppManifest(row: UserspaceAppRow): AppManifest {
   };
 }
 
+export const ADMIN_ONLY_INSTALL =
+  "Only an administrator can install or remove apps. Ask an administrator of this taOS to do it for you.";
+
 export interface InstallResult {
   app_id: string;
   permissions_requested: string[];
@@ -82,7 +85,7 @@ export async function installUserspaceApp(file: File, provenance?: string): Prom
       const body = await res.json();
       if (body?.error) detail = body.error;
       else if (res.status === 403 && body?.detail === "forbidden") {
-        detail = "Only an administrator can install apps. Ask an administrator of this taOS to install it for you.";
+        detail = ADMIN_ONLY_INSTALL;
       }
     } catch {
       // non-JSON error body; keep the status-based message

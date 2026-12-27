@@ -4,6 +4,7 @@ import { Check, Download, Loader2, Trash2 } from "lucide-react";
 import { OPTIONAL_APPS, type OptionalAppMeta } from "@/registry/optional-apps";
 import { useInstalledOptionalApps } from "@/hooks/use-installed-optional-apps";
 import { emitAppEvent, APP_OPTIONAL_CHANGED } from "@/lib/app-event-bus";
+import { ADMIN_ONLY_INSTALL } from "@/lib/userspace-apps";
 
 /**
  * "taOS Apps" — the optional, frontend-only apps (Reddit / YouTube / GitHub /
@@ -53,7 +54,7 @@ function OptionalAppCard({ meta, installed }: { meta: OptionalAppMeta; installed
         method: "POST",
         headers: { Accept: "application/json" },
       });
-      if (!res.ok) throw new Error(`${verb} failed (${res.status})`);
+      if (!res.ok) throw new Error(res.status === 403 ? ADMIN_ONLY_INSTALL : `${verb} failed (${res.status})`);
       emitAppEvent(APP_OPTIONAL_CHANGED, meta.id);
     } catch (e) {
       setError(e instanceof Error ? e.message : "Something went wrong");
