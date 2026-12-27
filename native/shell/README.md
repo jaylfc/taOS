@@ -16,6 +16,7 @@ untouched by this directory.
 | `common/` | theme loader, glass style, compositor blur/contrast (`glassregion.h` using `org_kde_kwin_blur_manager` v1 and `org_kde_kwin_contrast_manager` v2), and the shared app location model (`location.h`) used by the bar, the greeter, the overview, the launcher and the dock |
 | `common/menu/` | `taos_menu_core`: DBusMenu client, model, caps and private-bus fake server. Its tests reuse the bar's D-Bus test fakes (`bar/tests/fakebus.h`), so they compile `bar/src/dbusutil.cpp` and add `bar/src` to the include path rather than linking the whole bar core. |
 | `protocols/` | vendored Wayland protocol XML (ext-foreign-toplevel-list, ext-image-capture-source, ext-image-copy-capture, KDE blur and contrast) |
+| `powermenu/` : `taos-power-menu`, Restart and Power off behind the phone's power key | version 0 ([its README](powermenu/README.md)), started by no session |
 | `taos-shell-session` | session entry point and supervisor |
 | `appgroups/` : `taos-appgroups`, app groups over Incus containers | version 0 (section below); the session-start health check never creates the host session directory |
 
@@ -347,6 +348,7 @@ RUN_TESTS=1 native/shell/dev-build.sh ...      # also runs ctest
 `TAOS_EXTRA_CXX_FLAGS` passes compiler flags; on a Debian 13 host with Qt 6.12
 (its private headers mention `struct wl_fixes`, a libwayland 1.24 type, while
 Debian ships 1.23) use `-include shim.h` where `shim.h` holds `struct wl_fixes;`.
+`-DTAOS_BUILD_SCENE=OFF` leaves the screensaver program out (it needs libOpenGL and `node`; the phone's bundle has neither).
 Needs Qt >= 6.8 (Core, Gui, Network, DBus, Qml, Quick, Test) and LayerShellQt. LayerShellQt 6.6
 added `Window::setScreen()` and `Window::setDesiredSize()`; a CMake compile probe detects which
 API the found library has, so the shell builds against both the 6.6 the CI pins and the older
@@ -714,17 +716,20 @@ run only while it is open.
 
 | Section | Backend | Shows |
 |---|---|---|
-| Wi-Fi | NetworkManager (`org.freedesktop.NetworkManager`, system bus) | on/off switch, current network first with a tick, others by signal, padlock on secured ones, saved ones can be forgotten, "Other network..." for hidden SSIDs, password asked in a pill field and sent only over D-Bus |
-| Ethernet | NetworkManager, or `/sys/class/net` without it | "Connected, 1 Gbit/s", "Cable unplugged"; hidden when the machine has no wired port |
+| Wi-Fi | NetworkManager (`org.freedesktop.NetworkManager`, system bus) | on/off switch (visible and disabled when the hardware switch is off or Wi-Fi is unmanaged), current network first with a tick, others by signal, padlock on secured ones, saved ones can be forgotten, "Other network..." for hidden SSIDs, password asked in a pill field and sent only over D-Bus |
+| Ethernet | NetworkManager (all wired ports tracked; connected port wins), or `/sys/class/net` when unmanaged or when NetworkManager is absent | on/off switch (sets `connection.autoconnect` so off stays off after restart; asks "This is your only connection. Turn it off?" before turning off the sole active link; disabled with "The cable is managed by another program on this computer" and a "Let taOS manage it" button calling `pkexec /usr/sbin/taos-network take-cable IFACE` when unmanaged); hidden when the machine has no wired port |
 | Bluetooth | BlueZ (`org.bluez`, system bus) | on/off switch, paired devices with connected state and battery, "Nearby" while discovering, pair; passkey confirm, PIN and permission requests are answered in the menu (a BlueZ `Agent1` registered while the menu is open) |
 
-The menu needs NetworkManager and BlueZ running. Without them it says so in
-plain words and does not fail: "Wi-Fi is not available on this computer",
-"This computer has no Wi-Fi adapter", "Bluetooth is not available on this
-computer", "This computer has no Bluetooth adapter". Without NetworkManager the
-bar icon falls back to the `/sys` reading (and polls it every 5 s, as before),
-and Ethernet still shows from `/sys`. Passwords, PSKs and link keys are never
-logged; BlueZ keeps the link keys itself.
+The menu needs NetworkManager and BlueZ running. Without NetworkManager it
+checks `/sys/class/net/*/wireless` and says "Wi-Fi is not set up on this
+computer yet. Run the taOS update to finish it." when a wireless adapter is
+present, or "This computer has no Wi-Fi adapter" when none exists (never
+"not available" when an adapter exists). `NmClient.reason` reports `ok`,
+`service_missing`, `no_adapter`, `hardware_off`, `off`, or `unmanaged`. When a
+wired device is unmanaged (state 10) or NetworkManager is absent, the bar icon
+and Ethernet text read from `/sys` so a live cable never reads as offline. The
+5 s `/sys` timer runs only while NetworkManager is absent. Passwords, PSKs and
+link keys are never logged; BlueZ keeps the link keys itself.
 
 Permissions (Debian 13, NetworkManager 1.52): scanning and the Wi-Fi switch are
 allowed for the active local user; saving a connection needs
