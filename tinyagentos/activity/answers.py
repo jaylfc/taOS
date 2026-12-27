@@ -59,7 +59,7 @@ async def _record(state, who: dict, message) -> None:
             floor = now - _NEWS if before is None else at
             stored = min(max(at, floor), previous - 0.001, now)
             used.setdefault((session, model), stored)
-            previous = used[(session, model)]
+            previous = stored
         for (model, at), times in sorted(fresh.items(), key=lambda a: a[0][1]):
             for _ in range(times):
                 # The clock of another machine: never later than now, never long ago.

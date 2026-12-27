@@ -525,6 +525,31 @@ async def test_a_model_answered_twice_in_a_first_report_keeps_its_newer_time(app
 
 
 @pytest.mark.asyncio
+async def test_a_repeated_model_does_not_tie_the_answers_around_it(app, client):
+    """c, a, b, a, oldest first: b is newer than c and stays so, although the older
+    a between them is skipped."""
+    store = app.state.agent_registry
+    if store._db is None:
+        await store.init()
+    me = _me(app)
+    _feed(app)
+    ann = await _agent(store, "Ann", me)
+    app.state.config = SimpleNamespace(agents=[_entry("Ann", me, ann)])
+    collector = await _collector(await _coding(app), me, "box", link=ann)
+    now = time.time()
+    answers = [{"model": m, "at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(now - ago))}
+               for m, ago in (("c", 200), ("a", 180), ("b", 120), ("a", 60))]
+    message = parse(json.dumps({"full": True, "gone": [], "sessions": [
+        {"instance": "i", "run": "r", "id": "s1", "tool": "claude", "project": "p", "state": "working",
+         "answers": answers}]}).encode())
+    await (await _coding(app)).apply(collector["collector_id"], message)
+    await record_answers(app.state, {"collector_id": collector["collector_id"], "user_id": me}, message)
+    await _tasks(app.state)
+    rows = {m: t for m, _c, _r, t in await uses(store, me)}
+    assert rows["a"] > rows["b"] > rows["c"], rows
+
+
+@pytest.mark.asyncio
 async def test_a_model_answered_twice_in_a_later_report_keeps_its_newer_time(app, client):
     """16881 MUST, later report (before is not None): the fresh window of a later
     report can hold the SAME model at two times. Walked newest to oldest, the older
