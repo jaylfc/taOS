@@ -302,28 +302,31 @@ void GlassRegion::apply() {
         }
     }
 
-    if (!m_blurObj) {
-        m_blurObj = org_kde_kwin_blur_manager_create(g.blurManager, surf);
-    }
-    if (m_blurObj) {
-        auto *blur = static_cast<org_kde_kwin_blur *>(m_blurObj);
+    // KWin looks at the region again only when a NEW object is attached to the surface: a commit on the one it
+    // already has changes nothing on the screen (blur.cpp and surface.cpp, blurIsSet). So every change gets a new
+    // object, and the old one is released after it is replaced, so there is no moment without blur.
+    auto *oldBlur = static_cast<org_kde_kwin_blur *>(m_blurObj);
+    auto *blur = org_kde_kwin_blur_manager_create(g.blurManager, surf);
+    m_blurObj = blur;
+    if (blur) {
         org_kde_kwin_blur_set_region(blur, region);
         org_kde_kwin_blur_commit(blur);
     }
+    if (oldBlur) org_kde_kwin_blur_release(oldBlur);
 
     if (g.contrastManager) {
-        if (!m_contrastObj) {
-            m_contrastObj = org_kde_kwin_contrast_manager_create(g.contrastManager, surf);
-        }
-        if (m_contrastObj) {
+        auto *oldContrast = static_cast<org_kde_kwin_contrast *>(m_contrastObj);
+        auto *ct = org_kde_kwin_contrast_manager_create(g.contrastManager, surf);
+        m_contrastObj = ct;
+        if (ct) {
             const ContrastSpec cs = contrastForVariant(m_dark);
-            auto *ct = static_cast<org_kde_kwin_contrast *>(m_contrastObj);
             org_kde_kwin_contrast_set_region(ct, region);
             org_kde_kwin_contrast_set_contrast(ct, wl_fixed_from_double(cs.contrast));
             org_kde_kwin_contrast_set_intensity(ct, wl_fixed_from_double(cs.intensity));
             org_kde_kwin_contrast_set_saturation(ct, wl_fixed_from_double(cs.saturation));
             org_kde_kwin_contrast_commit(ct);
         }
+        if (oldContrast) org_kde_kwin_contrast_release(oldContrast);
     }
 
     wl_region_destroy(region);
