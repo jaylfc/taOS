@@ -93,11 +93,6 @@ Item {
         height: width
         color: face.cells ? Theme.accent : Theme.text
     }
-    Loader {
-        anchors.fill: parent
-        active: slot.itemId === "status"
-        source: active ? "StatusFace.qml" : ""
-    }
     Rectangle {   // bundled fallback glyph: an app with no icon
         visible: !img.ok && (slot.kind === "app" || slot.kind === "minimised")
         anchors.fill: parent

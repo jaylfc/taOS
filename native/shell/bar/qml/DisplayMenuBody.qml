@@ -6,6 +6,7 @@ import Taos.Bar
 // and taos-dock (QuickSettings.qml) so nothing is written twice.
 Column {
     id: root
+    objectName: "displayMenuBody"
     readonly property string fontFamily: Theme.fontStack
     readonly property bool confirmVisible: confirmBox.visible
     spacing: 2

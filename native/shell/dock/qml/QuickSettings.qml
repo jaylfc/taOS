@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 import QtQuick
 import Taos.Dock
+import Taos.Bar as Bar
 import "qrc:/taos/bar/qml" as BarQml
 
 // Quick settings glass panel opened above the dock's status island (radius 28,
@@ -28,35 +29,74 @@ FocusScope {
         var n = cur ? cur.nextItemInFocusChain(forward) : null
         if (n) n.forceActiveFocus()
     }
-    Keys.onEscapePressed: {
-        if (root.subpage !== "") {
+    function syncMenuHost() {
+        if (root.subpage === "net") Bar.MenuHost.setOpen(true, "network")
+        else if (root.subpage === "audio") Bar.MenuHost.setOpen(true, "audio")
+        else if (root.subpage === "display") Bar.MenuHost.setOpen(true, "display")
+        else Bar.MenuHost.setOpen(false, "")
+    }
+    function handleDismiss(closeWhole) {
+        if (Bar.Display.trialActive) {
+            Bar.Display.revert()
+            return
+        }
+        if (closeWhole) {
+            Dock.closeMenu()
+        } else {
             if (subLoader.item && typeof subLoader.item.clearSecrets === "function") subLoader.item.clearSecrets()
             root.subpage = ""
-        } else {
-            Dock.closeMenu()
+            flick.contentY = 0
         }
     }
+    onSubpageChanged: syncMenuHost()
+    Keys.onEscapePressed: handleDismiss(root.subpage === "")
     Keys.onDownPressed: moveFocus(true)
     Keys.onUpPressed: moveFocus(false)
 
     Component.onCompleted: {
         forceActiveFocus()
         Network.refresh()
-        Wifi.setActive(true)
-        Bluetooth.setActive(true)
-        Audio.setMenuOpen(true)
+        if (Bar.Display.trialActive) root.subpage = "display"
+        syncMenuHost()
     }
     Component.onDestruction: {
         if (subLoader.item && typeof subLoader.item.clearSecrets === "function") subLoader.item.clearSecrets()
-        Wifi.setActive(false)
-        Bluetooth.setActive(false)
-        Audio.setMenuOpen(false)
+        Bar.MenuHost.setOpen(false, "")
     }
+
+    Connections {
+        target: Bar.MenuHost
+        function onOpenRequested(kind, output, anchorRight) {
+            if (kind === "network") root.subpage = "net"
+            else if (kind === "audio") root.subpage = "audio"
+            else if (kind === "display") root.subpage = "display"
+        }
+    }
+    Connections {
+        target: Bar.Display
+        function onTrialChanged() {
+            if (Bar.Display.trialActive) {
+                root.subpage = "display"
+                Qt.callLater(function () {
+                    if (subLoader.item && typeof subLoader.item.focusConfirm === "function")
+                        subLoader.item.focusConfirm()
+                })
+            }
+        }
+    }
+
+    // Spoken announcements for screen readers across all Quick Settings backends.
+    Item { id: live; width: 1; height: 1; Accessible.role: Accessible.StaticText; Accessible.name: "" }
+    Connections { target: Wifi; function onAnnouncement(t) { Bar.MenuHost.announce(live, t) } }
+    Connections { target: Bluetooth; function onAnnouncement(t) { Bar.MenuHost.announce(live, t) } }
+    Connections { target: Audio; function onAnnouncement(t) { Bar.MenuHost.announce(live, t) } }
+    Connections { target: Bar.Display; function onAnnouncement(t) { Bar.MenuHost.announce(live, t) } }
+    Connections { target: Bar.Plugins; function onAnnouncement(t) { Bar.MenuHost.announce(live, t) } }
 
     MouseArea {
         anchors.fill: parent
         acceptedButtons: Qt.AllButtons
-        onPressed: Dock.closeMenu()
+        onPressed: root.handleDismiss(true)
         Accessible.ignored: true
     }
 
@@ -147,6 +187,7 @@ FocusScope {
                         rowSpacing: 8
 
                         QsTile {
+                            id: wifiTile
                             width: (parent.width - 8) / 2
                             title: qsTr("Wi-Fi")
                             subtitle: !Wifi.available ? qsTr("Unavailable")
@@ -158,10 +199,11 @@ FocusScope {
                             icon: BarQml.NetworkIcon {
                                 kind: "wifi"
                                 strength: Wifi.activeStrength > 0 ? Wifi.activeStrength : 80
-                                color: parent.parent.active ? Theme.accentText : Theme.text
+                                color: wifiTile.iconColor
                             }
                         }
                         QsTile {
+                            id: ethTile
                             width: (parent.width - 8) / 2
                             title: qsTr("Ethernet")
                             subtitle: Wifi.ethernetUnmanaged ? qsTr("Unmanaged")
@@ -173,10 +215,11 @@ FocusScope {
                             onOpened: root.subpage = "net"
                             icon: BarQml.NetworkIcon {
                                 kind: "wired"
-                                color: parent.parent.active ? Theme.accentText : Theme.text
+                                color: ethTile.iconColor
                             }
                         }
                         QsTile {
+                            id: btTile
                             width: (parent.width - 8) / 2
                             title: qsTr("Bluetooth")
                             subtitle: !Bluetooth.available ? qsTr("Unavailable") : (Bluetooth.powered ? qsTr("On") : qsTr("Off"))
@@ -185,10 +228,11 @@ FocusScope {
                             onToggled: Bluetooth.setPowered(!Bluetooth.powered)
                             onOpened: root.subpage = "net"
                             icon: BarQml.BluetoothGlyph {
-                                color: parent.parent.active ? Theme.accentText : Theme.text
+                                color: btTile.iconColor
                             }
                         }
                         QsTile {
+                            id: soundTile
                             width: (parent.width - 8) / 2
                             title: qsTr("Sound")
                             subtitle: !Audio.hasOutput ? qsTr("No output") : (Audio.muted ? qsTr("Muted") : (Audio.percent + "%"))
@@ -198,7 +242,7 @@ FocusScope {
                             onOpened: root.subpage = "audio"
                             icon: BarQml.VolumeIcon {
                                 level: Audio.level
-                                color: parent.parent.active ? Theme.accentText : Theme.text
+                                color: soundTile.iconColor
                             }
                         }
                     }
@@ -261,7 +305,14 @@ FocusScope {
                             width: (parent.width - 24) / 5
                             label: qsTr("Display")
                             glyphKind: "display"
-                            onClicked: root.subpage = "display"
+                            onClicked: {
+                                if (Bar.Display.outputs.length > 0) {
+                                    root.subpage = "display"
+                                } else {
+                                    Dock.closeMenu()
+                                    Dock.runCommand("taos-settings", ["--section", "display"])
+                                }
+                            }
                         }
                         QsAction {
                             width: (parent.width - 24) / 5
@@ -305,11 +356,7 @@ FocusScope {
                             Accessible.name: qsTr("Back to quick settings")
                             Accessible.focusable: true
                             Accessible.onPressAction: backBtn.goBack()
-                            function goBack() {
-                                if (subLoader.item && typeof subLoader.item.clearSecrets === "function") subLoader.item.clearSecrets()
-                                root.subpage = ""
-                                flick.contentY = 0
-                            }
+                            function goBack() { root.handleDismiss(false) }
                             Keys.onReturnPressed: goBack()
                             Keys.onEnterPressed: goBack()
                             Keys.onSpacePressed: goBack()
@@ -332,12 +379,17 @@ FocusScope {
 
                     Loader {
                         id: subLoader
+                        objectName: "subLoader"
                         width: parent.width
                         active: root.subpage !== ""
                         source: root.subpage === "net" ? "qrc:/taos/bar/qml/NetMenuBody.qml"
                               : root.subpage === "audio" ? "qrc:/taos/bar/qml/AudioMenuBody.qml"
                               : root.subpage === "display" ? "qrc:/taos/bar/qml/DisplayMenuBody.qml"
                               : ""
+                        onLoaded: {
+                            if (root.subpage === "display" && Bar.Display.trialActive && item && typeof item.focusConfirm === "function")
+                                Qt.callLater(function () { if (item) item.focusConfirm() })
+                        }
                     }
                 }
             }
@@ -425,6 +477,7 @@ FocusScope {
         property string title: ""
         property string subtitle: ""
         property bool active: false
+        readonly property color iconColor: active ? Theme.accentText : Theme.text
         default property alias icon: iconSlot.data
         signal toggled()
         signal opened()

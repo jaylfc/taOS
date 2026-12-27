@@ -19,16 +19,30 @@ void DockController::setThemeStyle(const QString &dockZones, bool cells) {
     relayout();
 }
 
-// The rows' lengths, zone by zone, in half cells: a clock is a cell and a half wide on a horizontal strip.
+void DockController::setStatusIndicators(bool bluetoothOn, bool batteryPresent) {
+    if (m_statusBtOn == bluetoothOn && m_statusBatteryPresent == batteryPresent) return;
+    m_statusBtOn = bluetoothOn;
+    m_statusBatteryPresent = batteryPresent;
+    relayout();
+}
+
+// The rows' lengths, zone by zone, in half cells: a clock is a cell and a half wide on a horizontal strip,
+// and the status island grows in half-cells to fit its visible indicators (net + volume, +Bluetooth, +Battery).
 void DockController::zoneInput(LayoutInput *in) {
     const QString style = DockZones::effectiveStyle(m_settings.zoneStyle(), m_themeZones, m_cells);
     m_zoneStyle = style;
     in->zoneStyle = m_cells ? QStringLiteral("cells") : style;
+    const int nominalCell = DockLayout::iconFor(m_settings.size()) + 12;
+    const int statusReqPx = 104 + (m_statusBtOn ? 24 : 0) + (m_statusBatteryPresent ? 64 : 0);
+    const int statusHalves = std::max(3, (statusReqPx * 2 + nominalCell - 1) / nominalCell);
     const auto &items = m_model.items();
     for (const DockModel::ZoneRun &run : m_model.zoneRuns()) {
         QVector<int> lengths;
-        for (int i = run.first; i < run.first + run.count; ++i)
-            lengths << ((items[i].itemId == QLatin1String("clock") || items[i].itemId == QLatin1String("status")) ? 3 : 2);
+        for (int i = run.first; i < run.first + run.count; ++i) {
+            if (items[i].itemId == QLatin1String("clock")) lengths << 3;
+            else if (items[i].itemId == QLatin1String("status")) lengths << statusHalves;
+            else lengths << 2;
+        }
         in->zones << lengths;
     }
     if (in->zones.isEmpty()) in->zones << QVector<int>{};   // every zone hidden: an empty strip, still a place to right click

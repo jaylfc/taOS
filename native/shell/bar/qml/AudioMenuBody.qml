@@ -6,6 +6,7 @@ import Taos.Bar
 // and taos-dock (QuickSettings.qml) so nothing is written twice.
 Column {
     id: root
+    objectName: "audioMenuBody"
     readonly property string fontFamily: Theme.fontStack
     property bool pairing: false
     onPairingChanged: { Bluetooth.setAgent(pairing); Bluetooth.setScan(pairing) }

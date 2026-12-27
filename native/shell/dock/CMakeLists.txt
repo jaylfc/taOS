@@ -144,6 +144,7 @@ qt_add_resources(test_dockstatusqml dockstatus_bar_resources
     BASE ${CMAKE_CURRENT_SOURCE_DIR}/../bar
     FILES ${TAOS_DOCK_SHARED_BAR_QML})
 target_link_libraries(test_dockstatusqml PRIVATE taosdock_core taosbar_core taosplugins_core Qt6::Test Qt6::Quick Qt6::Qml Qt6::DBus)
-target_compile_definitions(test_dockstatusqml PRIVATE TAOS_DOCK_QML_DIR="${CMAKE_CURRENT_SOURCE_DIR}/qml")
+target_include_directories(test_dockstatusqml PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../bar/tests)
+target_compile_definitions(test_dockstatusqml PRIVATE TAOS_DOCK_QML_DIR="${CMAKE_CURRENT_SOURCE_DIR}/qml" TAOS_DBUS_DAEMON="dbus-daemon")
 add_test(NAME test_dockstatusqml COMMAND test_dockstatusqml)
 set_tests_properties(test_dockstatusqml PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_QUICK_BACKEND=software;LC_ALL=C" TIMEOUT 120)

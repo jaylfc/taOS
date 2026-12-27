@@ -37,6 +37,7 @@ Item {
     readonly property bool isMin: kind === "minimised"
     readonly property bool isApp: kind === "app" || kind === "minimised"
     readonly property bool isClock: itemId === "clock"
+    readonly property bool isStatus: itemId === "status"
     readonly property bool hovered: press.containsMouse
     readonly property bool pressed: press.pressed
 
@@ -91,9 +92,9 @@ Item {
             NumberAnimation { to: 0.45; duration: 600; easing.type: Easing.InOutSine }
             NumberAnimation { to: 1.0; duration: 600; easing.type: Easing.InOutSine }
         }
-        // Magnification: grows towards the pointer, away from the screen edge. Off under reduced motion; never the clock.
+        // Magnification: grows towards the pointer, away from the screen edge. Off under reduced motion; never the clock or status island.
         readonly property real along: slot.geom.main + slot.geom.length / 2
-        readonly property real mag: (Dock.magnify && !Theme.reduceMotion && !slot.isClock && host.ptrMain > -5000)
+        readonly property real mag: (Dock.magnify && !Theme.reduceMotion && !slot.isClock && !slot.isStatus && host.ptrMain > -5000)
             ? 1 + 0.55 * Math.exp(-Math.pow((along - host.ptrMain) / (Dock.cell * 1.25), 2)) : 1
         // cells: a hovered cell lifts 3 px
         anchors.topMargin: slot.cells && press.containsMouse ? -3 : 0
@@ -107,7 +108,7 @@ Item {
         // The icon sits towards the outer side, the indicator dot on the inner edge.
         ItemFace {
             id: iconBox
-            visible: !slot.isClock
+            visible: !slot.isClock && !slot.isStatus
             slot: slot
             width: slot.cells ? 24 : Dock.iconSize
             height: width
@@ -120,6 +121,23 @@ Item {
             vertical: Dock.vertical
             anchors.fill: parent
             anchors.margins: 4
+        }
+        Rectangle {
+            visible: slot.isStatus && !slot.cells
+            anchors.fill: parent
+            anchors.margins: 4
+            radius: Math.round(10 * Theme.radiusScale)
+            color: slot.pressed ? Theme.pressed : slot.hovered ? Theme.hover : "transparent"
+            border.width: slot.kbd ? 2 : 0
+            border.color: Theme.focusRing
+            Behavior on color { enabled: !Theme.reduceMotion; ColorAnimation { duration: 120 } }
+            StatusFace {
+                id: statusFace
+                visible: slot.isStatus
+                vertical: Dock.vertical
+                anchors.fill: parent
+                anchors.margins: 2
+            }
         }
         Rectangle {   // cells: a small tick under a running app's cell
             visible: slot.cells && slot.running && slot.kind === "app"

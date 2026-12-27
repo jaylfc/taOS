@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 #include <QDBusConnection>
 #include <QDir>
+#include <QFile>
 #include <QQmlEngine>
 #include <QQuickItem>
 #include <QQuickView>
@@ -13,6 +14,7 @@
 #include "displayconfig.h"
 #include "displaycontroller.h"
 #include "dockcontroller.h"
+#include "fakenm.h"
 #include "glasspanels.h"
 #include "menuhost.h"
 #include "network.h"
@@ -26,24 +28,97 @@
 namespace {
 class FakeAudioBackend final : public AudioBackend {
 public:
-    explicit FakeAudioBackend(QObject *parent = nullptr) : AudioBackend(parent) {}
+    explicit FakeAudioBackend(QObject *parent = nullptr) : AudioBackend(parent) {
+        m_state.connected = true;
+        AudioDevice sink;
+        sink.isSink = true;
+        sink.index = 1;
+        sink.name = QStringLiteral("speakers");
+        sink.description = QStringLiteral("Built-in Speakers");
+        sink.volume = 68;
+        sink.mute = false;
+        m_state.sinks << sink;
+        m_state.defaultSink = sink.name;
+
+        AudioDevice src;
+        src.isSink = false;
+        src.index = 2;
+        src.name = QStringLiteral("mic");
+        src.description = QStringLiteral("Built-in Mic");
+        src.volume = 80;
+        src.mute = false;
+        m_state.sources << src;
+        m_state.defaultSource = src.name;
+    }
     const AudioState &state() const override { return m_state; }
     void setDefault(bool, const QString &) override {}
     void setVolume(bool, quint32, int) override {}
     void setMute(bool, quint32, bool) override {}
     void setPort(bool, quint32, const QString &) override {}
     void setCardProfile(quint32, const QString &) override {}
-    void startMeter(const QString &) override {}
-    void stopMeter() override {}
+    void startMeter(const QString &) override { ++startMeterCalls; }
+    void stopMeter() override { ++stopMeterCalls; }
+    int startMeterCalls = 0;
+    int stopMeterCalls = 0;
 private:
     AudioState m_state;
 };
+
+class FakeSwayRunner final : public SwayRunner {
+public:
+    bool withOutput = false;
+    int currentRefresh = 60000;
+    Result run(const QStringList &args) override {
+        Result r;
+        if (!withOutput) {
+            r.ok = false;
+            r.error = QStringLiteral("not running under sway");
+            return r;
+        }
+        r.ok = true;
+        if (args.contains(QStringLiteral("get_outputs"))) {
+            r.out = QByteArray(
+                "[{\"name\":\"DP-1\",\"active\":true,\"make\":\"Demo\",\"model\":\"Screen\",\"scale\":1.0,"
+                "\"current_mode\":{\"width\":2560,\"height\":1440,\"refresh\":" + QByteArray::number(currentRefresh) + "},"
+                "\"modes\":[{\"width\":2560,\"height\":1440,\"refresh\":60000},"
+                "{\"width\":2560,\"height\":1440,\"refresh\":120000}]}]");
+        } else if (args.contains(QStringLiteral("get_tree"))) {
+            r.out = QByteArray("{\"nodes\":[]}");
+        } else {
+            for (const QString &a : args) {
+                if (a.contains(QStringLiteral("120"))) currentRefresh = 120000;
+                else if (a.contains(QStringLiteral("60"))) currentRefresh = 60000;
+            }
+            r.out = QByteArray("[{\"success\":true}]");
+        }
+        return r;
+    }
+};
+
+static void collectItems(QQuickItem *item, const std::function<bool(QQuickItem *)> &pred, QList<QQuickItem *> &out) {
+    if (!item) return;
+    if (pred(item)) out << item;
+    for (QQuickItem *c : item->childItems()) collectItems(c, pred, out);
+}
+
+static QString makeFakeBatterySys(const QString &base, int pct, bool charging) {
+    const QString bat = base + QStringLiteral("/sys/class/power_supply/BAT0");
+    QDir().mkpath(bat);
+    auto write = [&](const QString &name, const QByteArray &val) {
+        QFile f(bat + QLatin1Char('/') + name);
+        if (f.open(QIODevice::WriteOnly)) f.write(val);
+    };
+    write(QStringLiteral("type"), "Battery\n");
+    write(QStringLiteral("capacity"), QByteArray::number(pct) + "\n");
+    write(QStringLiteral("status"), charging ? "Charging\n" : "Discharging\n");
+    return base;
+}
 }   // namespace
 
 class DockStatusQmlTest : public QObject {
     Q_OBJECT
 private slots:
-    void statusFaceAndQuickSettingsReuseBarMenusAndClip() {
+    void statusFaceAndQuickSettingsReviewPoints() {
         QTemporaryDir tmp;
         Theme theme;
         ThemeManager::Options to;
@@ -55,15 +130,35 @@ private slots:
         DockController::Options opt;
         opt.engine = QStringLiteral("fake");
         DockController dock(opt);
+        QStringList launched;
+        dock.setLauncherForTests([&](const QString &prog, const QStringList &args) {
+            launched << (prog + QLatin1Char(' ') + args.join(QLatin1Char(' ')));
+        });
         Network network;
-        NmClient nm(QDBusConnection::systemBus());
+        PrivateBus pbus;
+        QVERIFY2(pbus.start(), "dbus-daemon");
+        QDBusConnection fakeSrvBus = pbus.connect(QStringLiteral("dockstatus-nm-srv"));
+        QDBusConnection fakeCliBus = pbus.connect(QStringLiteral("dockstatus-nm-cli"));
+        QVERIFY(fakeSrvBus.isConnected() && fakeCliBus.isConnected());
+        FakeNm fakeNm(fakeSrvBus);
+        fakeNm.addWifi(30);
+        fakeNm.addAp(QStringLiteral("Office-5G"), 85, true);
+        fakeNm.addAp(QStringLiteral("Guest"), 50, false);
+        QVERIFY(fakeSrvBus.registerService(NM));
+        NmClient nm(fakeCliBus);
+        network.attachNm(&nm);
+        nm.start();
+        QTRY_COMPARE_WITH_TIMEOUT(nm.networks()->rowCount(), 2, 3000);
         BluezClient bluez(QDBusConnection::systemBus());
         FakeAudioBackend backend;
         Audio audio(&backend);
         MenuHost menuHost(&nm, &bluez, &audio);
-        Battery battery;
-        SwayMsg swayMsg;
-        DisplayController display(&swayMsg, DisplayConfigFile());
+        const QString batRoot = makeFakeBatterySys(tmp.path() + QStringLiteral("/batsys"), 82, false);
+        Battery battery(batRoot);
+        QVERIFY(battery.present());
+        FakeSwayRunner swayMsg;
+        DisplayController display(&swayMsg, DisplayConfigFile(tmp.path() + QStringLiteral("/display.json")));
+        display.setSettleMs(0);
         PluginFaces plugins(PluginRegistry::Paths::defaults(), QDBusConnection::sessionBus());
 
         qmlRegisterSingletonInstance("Taos.Dock", 1, 0, "Theme", &theme);
@@ -90,20 +185,7 @@ private slots:
         const QString shotsDir = qEnvironmentVariable("TAOS_G2_SHOTS_DIR");
         if (!shotsDir.isEmpty()) QDir().mkpath(shotsDir);
 
-        // 1. StatusFace.qml loads cleanly with real NetworkIcon and VolumeIcon.
-        {
-            QQuickView v(&engine, nullptr);
-            v.setResizeMode(QQuickView::SizeRootObjectToView);
-            v.resize(130, 40);
-            v.setSource(QUrl::fromLocalFile(QStringLiteral(TAOS_DOCK_QML_DIR "/StatusFace.qml")));
-            QVERIFY2(v.errors().isEmpty(), qPrintable(v.errors().isEmpty() ? QString() : v.errors().first().toString()));
-            QVERIFY(v.rootObject() != nullptr);
-            v.show();
-            QTest::qWait(60);
-            if (!shotsDir.isEmpty()) v.grabWindow().save(shotsDir + QStringLiteral("/status-island-dark.png"));
-        }
-
-        // 2. QuickSettings.qml loads cleanly, exposes glassPanel, embeds real Net/Audio/DisplayMenuBody, and clips.
+        // Point 1, 2, 3, 5, 7, 8 on QuickSettings.qml
         {
             QQuickView v(&engine, nullptr);
             v.setResizeMode(QQuickView::SizeRootObjectToView);
@@ -117,27 +199,141 @@ private slots:
             v.show();
             QTest::qWait(60);
 
-            const QVector<GlassRect> mainRects = GlassPanels::collect(root);
-            QCOMPARE(mainRects.size(), 1);
-            QVERIFY(mainRects[0].w >= 340);
-            QVERIFY(mainRects[0].h >= 180);
-            QVERIFY(mainRects[0].rTL >= 16);
-            if (!shotsDir.isEmpty()) v.grabWindow().save(shotsDir + QStringLiteral("/quicksettings-dark.png"));
+            // Point 1: Opening QuickSettings on main page must NOT start the mic meter.
+            QCOMPARE(backend.startMeterCalls, 0);
 
-            // Second-level pages embed the real bar menu bodies (NetMenuBody, AudioMenuBody, DisplayMenuBody).
-            for (const QString &page : {QStringLiteral("net"), QStringLiteral("audio"), QStringLiteral("display")}) {
-                root->setProperty("subpage", page);
-                QTest::qWait(60);
-                const QVector<GlassRect> subRects = GlassPanels::collect(root);
-                QCOMPARE(subRects.size(), 1);
-                QVERIFY(subRects[0].h > 60);
-                QVERIFY(subRects[0].h <= 720 - 32);
+            // Point 5: Switched-on tile (Sound is active because Audio hasOutput && !muted) icon colour must be Theme.accentText.
+            QList<QQuickItem *> soundIcons;
+            collectItems(root, [](QQuickItem *i) { return i->property("level").isValid() && i->property("color").isValid(); }, soundIcons);
+            QVERIFY(!soundIcons.isEmpty());
+            QCOMPARE(soundIcons.first()->property("color").value<QColor>(), theme.accentText());
+
+            // Point 7: With Display.outputs empty (KWin), clicking Display opens taos-settings --section display instead of empty subpage.
+            QCOMPARE(display.outputs().size(), 0);
+            QList<QQuickItem *> dispBtns;
+            collectItems(root, [](QQuickItem *i) { return i->property("glyphKind").toString() == QStringLiteral("display"); }, dispBtns);
+            QCOMPARE(dispBtns.size(), 1);
+            QMetaObject::invokeMethod(dispBtns.first(), "clicked");
+            QTest::qWait(40);
+            QCOMPARE(root->property("subpage").toString(), QString());
+            QVERIFY2(launched.contains(QStringLiteral("taos-settings --section display")), qPrintable(launched.join(QStringLiteral(", "))));
+
+            // Point 1 (entering audio starts meter) + subLoader holds AudioMenuBody.
+            root->setProperty("subpage", QStringLiteral("audio"));
+            QTest::qWait(60);
+            QVERIFY(backend.startMeterCalls >= 1);
+            QQuickItem *loader = root->findChild<QQuickItem *>(QStringLiteral("subLoader"));
+            QVERIFY(loader != nullptr);
+            QQuickItem *loadedAudio = qobject_cast<QQuickItem *>(loader->property("item").value<QObject *>());
+            QVERIFY(loadedAudio != nullptr);
+            QVERIFY(loadedAudio->objectName() == QStringLiteral("audioMenuBody"));
+
+            // Point 2: MenuHost openRequested("network") while on another page switches to "net" (with BtRequestCard).
+            menuHost.openNetwork(QStringLiteral("DP-1"), 1200);
+            QTest::qWait(60);
+            QCOMPARE(root->property("subpage").toString(), QStringLiteral("net"));
+            QQuickItem *loadedNet = qobject_cast<QQuickItem *>(loader->property("item").value<QObject *>());
+            QVERIFY(loadedNet != nullptr);
+            QVERIFY(loadedNet->objectName() == QStringLiteral("netMenuBody"));
+
+            // Point 8: Wi-Fi rows in NetMenuBody inside QuickSettings must have full body width (not 0).
+            QList<QQuickItem *> wifiRows;
+            collectItems(loadedNet, [](QQuickItem *i) {
+                const QString t = i->property("title").toString();
+                return t == QStringLiteral("Office-5G") || t == QStringLiteral("Guest");
+            }, wifiRows);
+            QCOMPARE(wifiRows.size(), 2);
+            for (QQuickItem *r : wifiRows) {
+                QVERIFY2(r->width() >= loadedNet->width() - 2 && r->width() > 200,
+                         qPrintable(QStringLiteral("row width=%1 body width=%2").arg(r->width()).arg(loadedNet->width())));
             }
 
-            // Escape from a subpage returns to the main page without closing the popup.
+            // Point 3: Display trial active -> Escape, Back, and outside click revert instead of losing the question.
+            swayMsg.withOutput = true;
+            QVERIFY(display.refresh());
+            QVERIFY(display.outputs().size() == 1);
+            QVERIFY(display.setRefresh(QStringLiteral("DP-1"), 120000));
+            QVERIFY(display.trialActive());
+            QTest::qWait(60);
+            QCOMPARE(root->property("subpage").toString(), QStringLiteral("display"));
+            QQuickItem *loadedDisp = qobject_cast<QQuickItem *>(loader->property("item").value<QObject *>());
+            QVERIFY(loadedDisp != nullptr);
+            QVERIFY(loadedDisp->objectName() == QStringLiteral("displayMenuBody"));
             QTest::keyClick(&v, Qt::Key_Escape);
-            QTest::qWait(30);
-            QCOMPARE(root->property("subpage").toString(), QString());
+            QTest::qWait(40);
+            QVERIFY(!display.trialActive());
+            QCOMPARE(swayMsg.currentRefresh, 60000);
+        }
+
+        // Point 4: StatusFace content fits inside its slot for small, default, large, bottom and side, with BT + battery.
+        dock.setStatusIndicators(true, battery.present());
+        for (const QString &pos : {QStringLiteral("bottom"), QStringLiteral("left")}) {
+            for (const QString &sz : {QStringLiteral("small"), QStringLiteral("medium"), QStringLiteral("large")}) {
+                dock.settings()->set(QStringLiteral("position"), pos);
+                dock.settings()->set(QStringLiteral("size"), sz);
+                const int row = dock.model()->rowForKey(QStringLiteral("system:status"));
+                QVERIFY(row >= 0);
+                const QVariantMap slotGeom = dock.itemSlots().at(row).toMap();
+                const int slotW = dock.vertical() ? dock.layout().strip.width() : slotGeom.value(QStringLiteral("length")).toInt();
+                const int slotH = dock.vertical() ? slotGeom.value(QStringLiteral("length")).toInt() : dock.layout().strip.height();
+
+                QQuickView v(&engine, nullptr);
+                v.setResizeMode(QQuickView::SizeRootObjectToView);
+                v.setInitialProperties({{QStringLiteral("vertical"), dock.vertical()}});
+                v.resize(slotW - 12, slotH - 12);
+                v.setSource(QUrl::fromLocalFile(QStringLiteral(TAOS_DOCK_QML_DIR "/StatusFace.qml")));
+                QVERIFY2(v.errors().isEmpty(), qPrintable(v.errors().isEmpty() ? QString() : v.errors().first().toString()));
+                v.show();
+                QTest::qWait(40);
+                QQuickItem *content = v.rootObject()->findChild<QQuickItem *>(QStringLiteral("statusContent"));
+                QVERIFY(content != nullptr);
+                QVERIFY2(content->implicitWidth() <= v.width() && content->implicitHeight() <= v.height(),
+                         qPrintable(QStringLiteral("pos=%1 sz=%2 content=%3x%4 slot=%5x%6")
+                                        .arg(pos, sz).arg(content->implicitWidth()).arg(content->implicitHeight())
+                                        .arg(v.width()).arg(v.height())));
+                if (!shotsDir.isEmpty() && sz == QStringLiteral("medium")) {
+                    v.grabWindow().save(shotsDir + QStringLiteral("/status-island-%1-dark.png").arg(pos));
+                }
+            }
+        }
+
+        // Capture requested screenshots when TAOS_G2_SHOTS_DIR is set (dark + light, all 3 subpages, side dock).
+        if (!shotsDir.isEmpty()) {
+            swayMsg.withOutput = true;
+            display.refresh();
+            for (const QString &mode : {QStringLiteral("dark"), QStringLiteral("light")}) {
+                themes.setMode(mode);
+                QTest::qWait(40);
+                QQuickView v(&engine, nullptr);
+                v.setResizeMode(QQuickView::SizeRootObjectToView);
+                v.setInitialProperties({{QStringLiteral("anchorX"), 640}, {QStringLiteral("anchorY"), 700},
+                                        {QStringLiteral("edge"), QStringLiteral("bottom")}});
+                v.resize(1280, 720);
+                v.setSource(QUrl::fromLocalFile(QStringLiteral(TAOS_DOCK_QML_DIR "/QuickSettings.qml")));
+                v.show();
+                QTest::qWait(80);
+                v.grabWindow().save(shotsDir + QStringLiteral("/quicksettings-main-%1.png").arg(mode));
+                for (const QString &sp : {QStringLiteral("net"), QStringLiteral("audio"), QStringLiteral("display")}) {
+                    v.rootObject()->setProperty("subpage", sp);
+                    QTest::qWait(80);
+                    v.grabWindow().save(shotsDir + QStringLiteral("/quicksettings-%1-%2.png").arg(sp, mode));
+                }
+            }
+            themes.setMode(QStringLiteral("light"));
+            QTest::qWait(40);
+            dock.settings()->set(QStringLiteral("position"), QStringLiteral("bottom"));
+            dock.settings()->set(QStringLiteral("size"), QStringLiteral("medium"));
+            const int row = dock.model()->rowForKey(QStringLiteral("system:status"));
+            const int sw = dock.itemSlots().at(row).toMap().value(QStringLiteral("length")).toInt();
+            const int sh = dock.layout().strip.height();
+            QQuickView vl(&engine, nullptr);
+            vl.setResizeMode(QQuickView::SizeRootObjectToView);
+            vl.setInitialProperties({{QStringLiteral("vertical"), false}});
+            vl.resize(sw - 12, sh - 12);
+            vl.setSource(QUrl::fromLocalFile(QStringLiteral(TAOS_DOCK_QML_DIR "/StatusFace.qml")));
+            vl.show();
+            QTest::qWait(60);
+            vl.grabWindow().save(shotsDir + QStringLiteral("/status-island-bottom-light.png"));
         }
     }
 };

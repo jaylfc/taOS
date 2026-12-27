@@ -6,6 +6,7 @@ import Taos.Bar
 // and taos-dock (QuickSettings.qml) so nothing is written twice.
 Column {
     id: root
+    objectName: "netMenuBody"
     property bool closing: false
     readonly property string fontFamily: Theme.fontStack
     spacing: 2
@@ -60,7 +61,7 @@ Column {
             required property bool connecting
             required property bool supported
             required property string description
-            width: col.width
+            width: root.width
             MenuRow {
                 title: wd.ssid
                 accessibleName: wd.description

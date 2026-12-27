@@ -289,7 +289,28 @@ void DockManager::openSettings() {
     openOverlay(QStringLiteral("DockSettings.qml"), QPointF(s.center()));
 }
 
-void DockManager::openOverlay(const QString &qml, const QPointF &p, QScreen *targetScreen) {
+void DockManager::openQuickSettingsPage(const QString &kind, const QString &outputName) {
+    const QString sub = kind == QLatin1String("network") ? QStringLiteral("net")
+                      : kind == QLatin1String("audio") ? QStringLiteral("audio")
+                      : kind == QLatin1String("display") ? QStringLiteral("display")
+                      : QString();
+    if (m_menu && m_menu->rootObject() && m_menu->source().fileName() == QLatin1String("QuickSettings.qml")) {
+        m_menu->rootObject()->setProperty("subpage", sub);
+        return;
+    }
+    QScreen *target = nullptr;
+    if (!outputName.isEmpty()) {
+        for (auto it = m_views.cbegin(); it != m_views.cend(); ++it) {
+            if (it.key() && it.key()->name() == outputName) { target = it.key(); break; }
+        }
+    }
+    const QRect s = taskbar() ? taskbarRect(QSize(1920, 1080)).translated(0, -taskbarRect(QSize(1920, 1080)).top()) : m_c->layout().strip;
+    QVariantMap extra;
+    if (!sub.isEmpty()) extra.insert(QStringLiteral("subpage"), sub);
+    openOverlay(QStringLiteral("QuickSettings.qml"), QPointF(s.center()), target, extra);
+}
+
+void DockManager::openOverlay(const QString &qml, const QPointF &p, QScreen *targetScreen, const QVariantMap &extraProps) {
     closeMenu();
     QScreen *s = targetScreen ? targetScreen : (m_views.isEmpty() ? QGuiApplication::primaryScreen() : m_views.constBegin().key());
     if (!s) return;
@@ -307,6 +328,7 @@ void DockManager::openOverlay(const QString &qml, const QPointF &p, QScreen *tar
         props[QStringLiteral("edge")] = m_theme->dockEdge();
         props[QStringLiteral("clearance")] = m_theme->taskbarHeight() / 2 + 6;
     }
+    for (auto it = extraProps.cbegin(); it != extraProps.cend(); ++it) props.insert(it.key(), it.value());
     v->setInitialProperties(props);
     v->resize(s->geometry().size());
     v->setSource(QUrl(QStringLiteral("qrc:/taos/dock/qml/") + qml));

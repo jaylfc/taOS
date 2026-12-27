@@ -19,6 +19,7 @@ public:
     DockManager(DockController *c, QQmlEngine *engine, Theme *theme, QObject *parent = nullptr);
     ~DockManager() override;
     void start();
+    void openQuickSettingsPage(const QString &kind, const QString &outputName = QString());
 private slots:
     void apply();
     void rebuild();      // the layout changed (dock or taskbar, edge, tray): make the surfaces again
@@ -28,7 +29,8 @@ private slots:
     void showTip(const QString &text, qreal x, qreal y, const QString &detail);
     void hideTip();
 private:
-    void openOverlay(const QString &qml, const QPointF &anchorInSurface, QScreen *targetScreen = nullptr);
+    void openOverlay(const QString &qml, const QPointF &anchorInSurface, QScreen *targetScreen = nullptr,
+                     const QVariantMap &extraProps = {});
     void addScreen(QScreen *s);
     void removeScreen(QScreen *s);
     void configure(QQuickView *v, QScreen *s);

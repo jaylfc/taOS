@@ -149,6 +149,14 @@ int main(int argc, char **argv) {
     QQmlEngine engine;
     engine.addImageProvider(QStringLiteral("dockicon"), new DockIconProvider);
     DockManager mgr(&dock, &engine, &theme);
+    auto syncStatusSize = [&] {
+        dock.setStatusIndicators(bluez.available() && bluez.powered(), battery.present());
+    };
+    QObject::connect(&bluez, &BluezClient::changed, &dock, syncStatusSize);
+    QObject::connect(&battery, &Battery::changed, &dock, syncStatusSize);
+    syncStatusSize();
+    QObject::connect(&menuHost, &MenuHost::openRequested, &mgr,
+                     [&](const QString &kind, const QString &output, qreal) { mgr.openQuickSettingsPage(kind, output); });
     DockIpc ipc;
     if (!ipc.listen()) fprintf(stderr, "taos-dock: cannot listen on %s: Super+D will not work\n", qPrintable(DockIpc::socketPath()));
     QObject::connect(&ipc, &DockIpc::command, &dock, &DockController::handleCommand);
