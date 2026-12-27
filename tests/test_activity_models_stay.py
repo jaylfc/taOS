@@ -203,4 +203,148 @@ async def test_an_old_table_is_upgraded_and_keeps_its_rows(rig):
     assert "route" in cols, "the route column was not added"
     rows = [tuple(r) for r in (await (await db.execute(
         "SELECT user_id, model, canonical_id, last_at, route FROM activity_model_use")).fetchall())]
-    assert ("u1", "model:old", "cid-ann", 12345.0, "") in rows, "the old row was lost"
+    assert ("u1", "model:old", "cid-ann", 12345.0, "") in rows, "the old row was lost"# --- tsk-5bddp2 round 2 (16716): three MUST and three SMALL ------------------
+
+
+@pytest.mark.asyncio
+async def test_the_twelve_are_returned_sorted_by_model_id(rig):
+    """MUST 1: the picture's nodes must not change places on every answer. The
+    old code returned sorted(short_names(...).items()), always the same order;
+    the recency pick must not leak into the order. Choose the 12 by recency,
+    then return them sorted by model id.
+
+    Nine agents, each the newest of its own (agent, route), asked in an order
+    that is NOT alphabetical, so rule (b) holds all nine and the picture shows
+    nine nodes whose order must not depend on who was asked last."""
+    names = ["zeta", "alpha", "mike", "bravo", "yankee", "charlie", "delta", "foxtrot", "golf"]
+    agents = [await rig.agent("a-" + n) for n in names]
+    rig.app.state.config.agents = [
+        {"name": "a-" + n, "user_id": "u1", "registry_canonical_id": c} for n, c in zip(names, agents)
+    ]
+    now = time.time()
+    for i, (name, cid) in enumerate(zip(names, agents)):
+        await rig.use("u1", cid, f"model:{name}", "session", at=now - i)
+    data = await rig.ask(await rig.device())
+    ids = [n["id"] for n in data["nodes"] if n["kind"] == "model"]
+    assert len(ids) == 9, f"expected nine model nodes, got {len(ids)}: {ids}"
+    assert ids == sorted(ids), f"the model nodes are not sorted by id: {ids}"
+
+
+@pytest.mark.asyncio
+async def test_an_empty_route_row_stops_counting_once_a_real_route_row_exists(rig):
+    """MUST 2: a '' row from before the upgrade may count for rule (b) only while
+    that agent has no row with a real route. Once ann has a 'session' row, the
+    old '' row of the same (agent, '') must not hold a model forever."""
+    ann = await rig.agent("ann")
+    rig.app.state.config.agents = [{"name": "ann", "user_id": "u1", "registry_canonical_id": ann}]
+    now = time.time()
+    # An old '' row (pre-upgrade shape) for model:legacy, two hours ago.
+    await rig.use("u1", ann, "model:legacy", "", at=now - 2 * 3600)
+    # A real 'session' row for model:current, now. Same agent.
+    await rig.use("u1", ann, "model:current", "session", at=now)
+    data = await rig.ask(await rig.device())
+    models = _models(data)
+    assert PREFIX + "model:current" in models, "the agent's current model left"
+    assert PREFIX + "model:legacy" not in models, (
+        "the '' row still counts for rule (b) though the agent has a real-route row")
+
+
+@pytest.mark.asyncio
+async def test_hiding_the_newest_does_not_promote_last_weeks_model(rig):
+    """MUST 3: the hidden check must stand AFTER the choice of the newest. Hide
+    the agent's current model and last week's model must NOT come back in its
+    place."""
+    ann = await rig.agent("ann")
+    rig.app.state.config.agents = [{"name": "ann", "user_id": "u1", "registry_canonical_id": ann}]
+    now = time.time()
+    await rig.use("u1", ann, "model:lastweek", "session", at=now - 7 * 24 * 3600)
+    await rig.use("u1", ann, "model:current", "session", at=now)
+    from tinyagentos.activity.model_switches import set_off
+    await set_off(rig.app.state.agent_registry, "u1", "model:current", False)
+    data = await rig.ask(await rig.device())
+    models = _models(data)
+    assert PREFIX + "model:current" not in models, "the hidden model still has a node"
+    assert PREFIX + "model:lastweek" not in models, (
+        "hiding the newest promoted last week's model into its place")
+
+
+@pytest.mark.asyncio
+async def test_stored_last_ignores_agents_that_are_not_shown(rig):
+    """SMALL 4: stored_last must not read uses of agents that are not shown, so
+    their time cannot leak into `last`. Take qualify[model]."""
+    ann = await rig.agent("ann", shown=1)
+    bob = await rig.agent("bob", shown=0)  # not shown
+    rig.app.state.config.agents = [{"name": "ann", "user_id": "u1", "registry_canonical_id": ann}]
+    now = time.time()
+    # ann's own model, asked two hours ago (no pulse), so its `last` comes from
+    # storage. bob (unshown) used the SAME model far more recently; that must not
+    # leak into ann's node `last`.
+    await rig.use("u1", ann, "model:shared", "session", at=now - 2 * 3600)
+    await rig.use("u1", bob, "model:shared", "session", at=now - 60)
+    rig.app.state.activity_feed = ActivityFeed()  # no pulses in memory
+    data = await rig.ask(await rig.device())
+    models = _models(data)
+    node = models.get(PREFIX + "model:shared")
+    assert node is not None, "the shown agent's model left"
+    # `last` must be ann's stored time (two hours ago), not bob's newer one.
+    assert node["last"] <= now - 2 * 3600 + 5, (
+        f"an unshown agent's use leaked into last: {node['last']}")
+
+
+@pytest.mark.asyncio
+async def test_a_failed_rebuild_rolls_back_and_keeps_the_old_table(rig):
+    """SMALL 5: when a statement fails mid-rebuild (disk full), the open
+    transaction must not stay on the shared connection. ROLLBACK, then raise."""
+    db = rig.app.state.agent_registry._db
+    await db.executescript("DROP TABLE IF EXISTS activity_model_use;")
+    await db.executescript(
+        "CREATE TABLE activity_model_use ("
+        " user_id TEXT NOT NULL, model TEXT NOT NULL, canonical_id TEXT NOT NULL,"
+        " last_at REAL NOT NULL, PRIMARY KEY (user_id, model, canonical_id));")
+    await db.execute(
+        "INSERT INTO activity_model_use (user_id, model, canonical_id, last_at) VALUES (?,?,?,?)",
+        ("u1", "model:old", "cid-ann", 12345.0))
+    await db.commit()
+    from tinyagentos.activity import model_switches
+    # Make the rebuild fail after BEGIN: the INSERT into the new table raises.
+    orig = db.execute
+    fired = {"n": 0}
+
+    async def flaky(sql, *a, **k):
+        if "INSERT INTO activity_model_use_new" in sql:
+            fired["n"] += 1
+            raise RuntimeError("disk full")
+        return await orig(sql, *a, **k)
+
+    db.execute = flaky
+    try:
+        with pytest.raises(RuntimeError):
+            await model_switches._rebuild_with_route(db)
+    finally:
+        db.execute = orig
+    assert fired["n"] == 1, "the rebuild did not reach the INSERT"
+    # The old table must still be there and intact: the rollback unwound it.
+    cols = {r[1] for r in (await (await db.execute("PRAGMA table_info(activity_model_use)")).fetchall())}
+    assert "route" not in cols, "the rebuild left a half-migrated table"
+    rows = [tuple(r) for r in (await (await db.execute(
+        "SELECT user_id, model, canonical_id, last_at FROM activity_model_use")).fetchall())]
+    assert ("u1", "model:old", "cid-ann", 12345.0) in rows, "the rollback lost the old row"
+
+
+@pytest.mark.asyncio
+async def test_the_reviewer_sends_its_stored_last_at_not_a_null(rig):
+    """SMALL 6: a Reviewer with last None. The faces that read it must not see a
+    null: the node sends its stored last_at (the newest stored review use), so
+    the web, the native saver and Slate all read a real time."""
+    from tinyagentos.activity.feed import REVIEWER
+    ann = await rig.agent("ann")
+    rig.app.state.config.agents = [{"name": "ann", "user_id": "u1", "registry_canonical_id": ann}]
+    when = time.time() - 2 * 3600
+    await rig.use("u1", ann, "model:rev", "review", at=when)
+    data = await rig.ask(await rig.device())
+    reviewer = [n for n in data["nodes"] if n["id"] == REVIEWER]
+    assert reviewer, "the Reviewer node left though a review use is stored"
+    assert reviewer[0]["facts"] == [], "a review older than the hour must have empty facts"
+    assert reviewer[0]["last"] is not None, (
+        "the Reviewer reports last None; it must send its stored last_at so the "
+        "web, native saver and Slate do not read a null")

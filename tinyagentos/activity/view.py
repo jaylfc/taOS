@@ -198,20 +198,30 @@ def _models(seen: list[tuple[Pulse, dict]], who: People, rights: frozenset[str])
         if pulse.at >= since and pulse.service.startswith(PREFIX):
             asked.setdefault(pulse.service.removeprefix(PREFIX), []).append(pulse)
     # (b) the newest model of each (agent, route) of a shown agent, from storage.
+    # A '' route (rows from before the upgrade) counts for rule (b) only while
+    # that agent has no row with a real route: once the agent has a real-route
+    # row, its newest real-route model is the one that stays, and the old '' row
+    # must not hold a model for ever.
+    real_route_agents: set[str] = set()
     newest: dict[tuple[str, str], tuple[str, float]] = {}  # (agent, route) -> (model, last_at)
     if ACTIVITY_READ in rights:
         for model, cid, route, last_at in who.used:
-            if not cid or cid not in who.names or model in who.off_models:
+            if not cid or cid not in who.names:
                 continue
+            if route:
+                real_route_agents.add(cid)
             place = (cid, route)
             if place not in newest or last_at > newest[place][1]:
                 newest[place] = (model, last_at)
-    kept = set(newest.values())  # (model, last_at) pairs that rule (b) holds
-    stored_last: dict[str, float] = {}  # model -> its newest stored last_at, for the facts
-    for model, _cid, _route, last_at in who.used:
-        if model in who.off_models:
-            continue
-        stored_last[model] = max(stored_last.get(model, 0.0), last_at)
+    kept: set[tuple[str, float]] = set()  # (model, last_at) pairs that rule (b) holds
+    for (cid, route), (model, last_at) in newest.items():
+        if route == "" and cid in real_route_agents:
+            continue  # a '' row of an agent that has a real-route row does not count
+        kept.add((model, last_at))
+    # The hidden check stands AFTER the choice of the newest: a model the owner
+    # switched off is dropped here, so hiding the newest does not promote an
+    # older model of the same (agent, route) into its place.
+    kept = {(m, at) for (m, at) in kept if m not in who.off_models}
     # A model qualifies through (a) when it was asked in the last hour, or through
     # (b) when it is the newest of its (agent, route) and no agent of it is off.
     qualify: dict[str, float] = {}  # model -> last seen (pulse or stored)
@@ -223,10 +233,15 @@ def _models(seen: list[tuple[Pulse, dict]], who: People, rights: frozenset[str])
         if model in who.off_models:
             continue
         qualify[model] = max(qualify.get(model, 0.0), last_at)
-    # Of what qualifies, the _MODELS most recently asked win.
-    ordered = sorted(qualify, key=lambda m: qualify[m], reverse=True)[:_MODELS]
+    # Of what qualifies, the _MODELS most recently asked win; the picture then
+    # returns them sorted by model id, so the nodes never change places from one
+    # answer to the next. short_names() still sees the whole chosen set, so its
+    # disambiguation is unchanged.
+    ordered = sorted(sorted(qualify), key=lambda m: qualify[m], reverse=True)[:_MODELS]
+    names = short_names(ordered)
     nodes = []
-    for model, name in short_names(ordered).items():
+    for model in sorted(ordered):
+        name = names[model]
         pulses = asked.get(model, [])
         facts = []
         if pulses:
@@ -241,7 +256,9 @@ def _models(seen: list[tuple[Pulse, dict]], who: People, rights: frozenset[str])
             last = pulses[-1].at
         else:
             facts.append({"label": "", "value": "No answers in the last hour"})
-            last = stored_last.get(model, qualify[model])
+            # qualify[model] is the newest stored last_at over the SHOWN agents
+            # only, so an unshown agent's use cannot leak into last.
+            last = qualify[model]
         nodes.append({"id": PREFIX + model, "kind": "model", "name": name, "facts": facts, "last": last})
     return nodes
 
@@ -255,10 +272,18 @@ def _reviewer(pairs: list[tuple[Pulse, dict]], rights: frozenset[str], who: Peop
     seen = [(pulse, line) for pulse, line in pairs if pulse.at >= since and REVIEWER in (pulse.service, pulse.by)]
     if not seen:
         # The node stays when a review use is stored for a shown agent, but with
-        # no review in the last hour it has nothing to say.
-        review_cids = {cid for _m, cid, route, _at in who.used if route == "review"}
-        if review_cids & who.names.keys():
-            return [{"id": REVIEWER, "kind": REVIEWER, "name": "Reviewer", "facts": [], "last": None}]
+        # no review in the last hour it has nothing to say. It sends its stored
+        # last_at (the newest stored review use of a shown agent), not None, so
+        # the faces that read it (web, native saver, Slate) do not see a null.
+        stored = [
+            at for _m, cid, route, at in who.used
+            if route == "review" and cid in who.names
+        ]
+        if stored:
+            return [{
+                "id": REVIEWER, "kind": REVIEWER, "name": "Reviewer",
+                "facts": [], "last": max(stored),
+            }]
         return []
     talks = [(pulse, line) for pulse, line in seen if pulse.service == REVIEWER]  # with the agents, not with a model
     newest, known, again = {}, set(), set()  # the id of each agent's newest review, also when it began before the hour

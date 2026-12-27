@@ -42,26 +42,36 @@ async def _has_route(conn) -> bool:
 async def _rebuild_with_route(conn) -> None:
     """Add route to an old activity_model_use, in place, losing no row: a new
     table with the new primary key, the rows copied with route '', then swap.
-    The swap is one transaction, so a crash anywhere leaves the old table."""
-    await conn.executescript(
-        """
-        PRAGMA legacy_alter_table=OFF;
-        BEGIN IMMEDIATE;
-        CREATE TABLE activity_model_use_new (
+    The swap is one transaction, so a crash anywhere leaves the old table.
+
+    The statements run one at a time inside an explicit transaction (not
+    executescript, which commits on its own and gives no handle to roll back),
+    so a failure part-way (a full disk, say) rolls the whole thing back and
+    leaves the old table intact, instead of leaving an open transaction on the
+    shared connection."""
+    statements = (
+        "PRAGMA legacy_alter_table=OFF",
+        "BEGIN IMMEDIATE",
+        """CREATE TABLE activity_model_use_new (
             user_id       TEXT    NOT NULL,
             model         TEXT    NOT NULL,
             canonical_id  TEXT    NOT NULL,
             route         TEXT    NOT NULL DEFAULT '',
             last_at       REAL    NOT NULL,
             PRIMARY KEY (user_id, model, canonical_id, route)
-        );
-        INSERT INTO activity_model_use_new (user_id, model, canonical_id, route, last_at)
-            SELECT user_id, model, canonical_id, '', last_at FROM activity_model_use;
-        DROP TABLE activity_model_use;
-        ALTER TABLE activity_model_use_new RENAME TO activity_model_use;
-        COMMIT;
-        """
+        )""",
+        """INSERT INTO activity_model_use_new (user_id, model, canonical_id, route, last_at)
+            SELECT user_id, model, canonical_id, '', last_at FROM activity_model_use""",
+        "DROP TABLE activity_model_use",
+        "ALTER TABLE activity_model_use_new RENAME TO activity_model_use",
+        "COMMIT",
     )
+    try:
+        for sql in statements:
+            await conn.execute(sql)
+    except Exception:
+        await conn.rollback()
+        raise
 
 
 async def ensure_tables(conn) -> None:
