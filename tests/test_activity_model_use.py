@@ -491,6 +491,113 @@ async def test_first_report_keeps_the_newest_of_two_old_answers(app, client):
         f"the two old answers were stored with the same time (the clamp tied them): {rows}")
 
 
+@pytest.mark.asyncio
+async def test_a_model_answered_twice_in_a_first_report_keeps_its_newer_time(app, client):
+    """16881 MUST: a first report with the same model twice (a at now-180, b at
+    now-120, a again at now-60). The loop walks newest to oldest, so without the
+    fix the OLDER 'a' (now-180) overwrites its newer one and 'a' lands behind 'b'.
+    A model answered several times must keep its NEWEST time, so 'a' is strictly
+    newer than 'b'."""
+    store = app.state.agent_registry
+    if store._db is None:
+        await store.init()
+    me = _me(app)
+    _feed(app)
+    ann = await _agent(store, "Ann", me)
+    app.state.config = SimpleNamespace(agents=[_entry("Ann", me, ann)])
+    collector = await _collector(await _coding(app), me, "box", link=ann)
+    now = time.time()
+
+    def iso(t):
+        return time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(t))
+
+    message = parse(json.dumps({"full": True, "gone": [], "sessions": [
+        {"instance": "i", "run": "r", "id": "s1", "tool": "claude", "project": "p", "state": "working",
+         "answers": [{"model": "a", "at": iso(now - 180)}, {"model": "b", "at": iso(now - 120)},
+                     {"model": "a", "at": iso(now - 60)}]}]}).encode())
+    await (await _coding(app)).apply(collector["collector_id"], message)
+    await record_answers(app.state, {"collector_id": collector["collector_id"], "user_id": me}, message)
+    await _tasks(app.state)
+    rows = {m: t for m, _c, _r, t in await uses(store, me)}
+    assert rows.get("a") is not None and rows.get("b") is not None, f"answers not recorded: {rows}"
+    assert rows["a"] > rows["b"], (
+        f"a model answered twice kept its older time, so it lost to a newer model: {rows}")
+
+
+@pytest.mark.asyncio
+async def test_a_model_answered_twice_in_a_later_report_keeps_its_newer_time(app, client):
+    """16881 MUST, later report (before is not None): the fresh window of a later
+    report can hold the SAME model at two times. Walked newest to oldest, the older
+    one would overwrite the newer without the fix, so the model would land at its
+    older time. Here 'a' is re-reported at now-60 and now-30 and 'b' at now-90; 'a'
+    must keep its NEWER (now-30) time, strictly ahead of 'b'."""
+    store = app.state.agent_registry
+    if store._db is None:
+        await store.init()
+    me = _me(app)
+    _feed(app)
+    ann = await _agent(store, "Ann", me)
+    app.state.config = SimpleNamespace(agents=[_entry("Ann", me, ann)])
+    collector = await _collector(await _coding(app), me, "box", link=ann)
+    coding = await _coding(app)
+    now = time.time()
+
+    def iso(t):
+        return time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(t))
+
+    # First report establishes the session with an old 'a' so the next report is a
+    # later one (before is not None).
+    first = parse(json.dumps({"full": True, "gone": [], "sessions": [
+        {"instance": "i", "run": "r", "id": "s1", "tool": "claude", "project": "p", "state": "working",
+         "answers": [{"model": "a", "at": iso(now - 200)}]}]}).encode())
+    await coding.apply(collector["collector_id"], first)
+    await record_answers(app.state, {"collector_id": collector["collector_id"], "user_id": me}, first)
+    await _tasks(app.state)
+    # Later report: 'a' re-reported at two newer times, 'b' older than both.
+    later = parse(json.dumps({"full": False, "gone": [], "sessions": [
+        {"instance": "i", "run": "r", "id": "s1", "tool": "claude", "project": "p", "state": "working",
+         "answers": [{"model": "a", "at": iso(now - 60)}, {"model": "a", "at": iso(now - 30)},
+                     {"model": "b", "at": iso(now - 90)}]}]}).encode())
+    await coding.apply(collector["collector_id"], later)
+    await record_answers(app.state, {"collector_id": collector["collector_id"], "user_id": me}, later)
+    await _tasks(app.state)
+    rows = {m: t for m, _c, _r, t in await uses(store, me)}
+    assert all(rows.get(m) is not None for m in ("a", "b")), f"answers not recorded: {rows}"
+    assert rows["a"] > rows["b"], (
+        f"a later report overwrote the newer 'a' with an older time, so it lost to 'b': {rows}")
+
+
+@pytest.mark.asyncio
+async def test_an_answer_ten_seconds_old_is_stored_within_a_second_of_its_own_time(app, client):
+    """16881 SMALL: now - i*0.001 is always the largest value, so every answer was
+    stored as 'now' and max(at, floor, ...) did nothing. An answer 10 s old in a
+    first report must be stored within 1 s of its own time, not snapped to now."""
+    store = app.state.agent_registry
+    if store._db is None:
+        await store.init()
+    me = _me(app)
+    _feed(app)
+    ann = await _agent(store, "Ann", me)
+    app.state.config = SimpleNamespace(agents=[_entry("Ann", me, ann)])
+    collector = await _collector(await _coding(app), me, "box", link=ann)
+    now = time.time()
+
+    def iso(t):
+        return time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(t))
+
+    at = now - 10
+    message = parse(json.dumps({"full": True, "gone": [], "sessions": [
+        {"instance": "i", "run": "r", "id": "s1", "tool": "claude", "project": "p", "state": "working",
+         "answers": [{"model": "m1", "at": iso(at)}]}]}).encode())
+    await (await _coding(app)).apply(collector["collector_id"], message)
+    await record_answers(app.state, {"collector_id": collector["collector_id"], "user_id": me}, message)
+    await _tasks(app.state)
+    rows = {m: t for m, _c, _r, t in await uses(store, me)}
+    assert rows.get("m1") is not None, f"answer not recorded: {rows}"
+    assert abs(rows["m1"] - at) < 1.0, (
+        f"an answer 10 s old was stored as 'now' instead of near its own time: {rows}")
+
+
 def test_the_memory_of_the_last_minute_forgets(monkeypatch):
     from tinyagentos.activity import model_switches
 
