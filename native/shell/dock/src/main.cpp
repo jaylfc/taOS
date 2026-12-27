@@ -18,8 +18,21 @@
 #include "iconprovider.h"
 #include "livesources.h"
 #include "decisioncount.h"
+#include "audio.h"
+#include "battery.h"
+#include "bluezclient.h"
+#include "displayconfig.h"
+#include "displaycontroller.h"
+#include "menuhost.h"
+#include "network.h"
+#include "nmclient.h"
+#include "pluginfaces.h"
+#include "pluginregistry.h"
+#include "pulsebackend.h"
+#include "swayrunner.h"
 #include "theme.h"
 #include "thememanager.h"
+#include <QDBusConnection>
 
 static int g_sigPipe[2] = {-1, -1};
 static void onSignal(int) { const char c = 1; const ssize_t r = write(g_sigPipe[1], &c, 1); (void)r; }
@@ -98,12 +111,52 @@ int main(int argc, char **argv) {
     if (qEnvironmentVariable("TAOS_DOCK_NOTIFY_COUNT") != QLatin1String("off")) notifyCount.start();
     if (qEnvironmentVariable("TAOS_DOCK_NOTIFY_COUNT") != QLatin1String("off")) DecisionCountSource::attach(dock.model(), &app);
 
+    NmClient nm(QDBusConnection::systemBus());
+    BluezClient bluez(QDBusConnection::systemBus());
+    Network network;
+    network.attachNm(&nm);
+    nm.start();
+    bluez.start();
+    PulseBackend pulse;
+    Audio audio(&pulse);
+    MenuHost menuHost(&nm, &bluez, &audio);
+    Battery battery;
+    SwayMsg swayMsg;
+    DisplayController display(&swayMsg, DisplayConfigFile());
+    display.setSettleMs(400);
+    PluginFaces plugins(PluginRegistry::Paths::defaults(), QDBusConnection::sessionBus());
+
     qmlRegisterSingletonInstance("Taos.Dock", 1, 0, "Theme", &theme);
+    qmlRegisterSingletonInstance("Taos.Dock", 1, 0, "Themes", &themes);
     qmlRegisterSingletonInstance("Taos.Dock", 1, 0, "Dock", &dock);
     qmlRegisterSingletonInstance("Taos.Dock", 1, 0, "DockSettings", dock.settings());
+    qmlRegisterSingletonInstance("Taos.Dock", 1, 0, "Network", &network);
+    qmlRegisterSingletonInstance("Taos.Dock", 1, 0, "Wifi", &nm);
+    qmlRegisterSingletonInstance("Taos.Dock", 1, 0, "Bluetooth", &bluez);
+    qmlRegisterSingletonInstance("Taos.Dock", 1, 0, "Audio", &audio);
+    qmlRegisterSingletonInstance("Taos.Dock", 1, 0, "Battery", &battery);
+    // Shared bar singletons so QuickSettings.qml embeds NetMenuBody, AudioMenuBody and DisplayMenuBody directly.
+    qmlRegisterSingletonInstance("Taos.Bar", 1, 0, "Theme", &theme);
+    qmlRegisterSingletonInstance("Taos.Bar", 1, 0, "Themes", &themes);
+    qmlRegisterSingletonInstance("Taos.Bar", 1, 0, "Network", &network);
+    qmlRegisterSingletonInstance("Taos.Bar", 1, 0, "Wifi", &nm);
+    qmlRegisterSingletonInstance("Taos.Bar", 1, 0, "Bluetooth", &bluez);
+    qmlRegisterSingletonInstance("Taos.Bar", 1, 0, "Audio", &audio);
+    qmlRegisterSingletonInstance("Taos.Bar", 1, 0, "Battery", &battery);
+    qmlRegisterSingletonInstance("Taos.Bar", 1, 0, "Display", &display);
+    qmlRegisterSingletonInstance("Taos.Bar", 1, 0, "MenuHost", &menuHost);
+    qmlRegisterSingletonInstance("Taos.Bar", 1, 0, "Plugins", &plugins);
     QQmlEngine engine;
     engine.addImageProvider(QStringLiteral("dockicon"), new DockIconProvider);
     DockManager mgr(&dock, &engine, &theme);
+    auto syncStatusSize = [&] {
+        dock.setStatusIndicators(bluez.available() && bluez.powered(), battery.present());
+    };
+    QObject::connect(&bluez, &BluezClient::changed, &dock, syncStatusSize);
+    QObject::connect(&battery, &Battery::changed, &dock, syncStatusSize);
+    syncStatusSize();
+    QObject::connect(&menuHost, &MenuHost::openRequested, &mgr,
+                     [&](const QString &kind, const QString &output, qreal) { mgr.openQuickSettingsPage(kind, output); });
     DockIpc ipc;
     if (!ipc.listen()) fprintf(stderr, "taos-dock: cannot listen on %s: Super+D will not work\n", qPrintable(DockIpc::socketPath()));
     QObject::connect(&ipc, &DockIpc::command, &dock, &DockController::handleCommand);

@@ -72,7 +72,7 @@ private slots:
         QCOMPARE(c.zones, DockZones::defaults());
         QCOMPARE(c.zoneStyle, QStringLiteral("theme"));
         QCOMPARE(DockZones::summary(c.zones), QStringLiteral("system pinned open custom"));
-        QCOMPARE(c.zones.first().items, (QStringList{QStringLiteral("apps"), QStringLiteral("search"), QStringLiteral("overview"), QStringLiteral("notifications")}));
+        QCOMPARE(c.zones.first().items, (QStringList{QStringLiteral("apps"), QStringLiteral("search"), QStringLiteral("overview"), QStringLiteral("notifications"), QStringLiteral("status")}));
         QCOMPARE(c.zones.last().items, QStringList{QStringLiteral("downloads")});
         QCOMPARE(c.pinned, (QStringList{QStringLiteral("kitty"), QStringLiteral("my.taos.dashboard")}));
         // Reading never writes: the file is byte for byte what it was.
@@ -96,8 +96,38 @@ private slots:
         QVERIFY(c.zonesSet);
         QCOMPARE(DockZones::summary(c.zones), QStringLiteral("-open custom system pinned"));   // bad + duplicate dropped, pinned added
         QCOMPARE(c.zones[1].items, (QStringList{QStringLiteral("clock"), QStringLiteral("downloads")}));
-        QCOMPARE(c.zones[2].items, (QStringList{QStringLiteral("search"), QStringLiteral("apps")}));
+        QCOMPARE(c.zones[2].items, (QStringList{QStringLiteral("search"), QStringLiteral("apps"), QStringLiteral("status")}));
         QCOMPARE(c.zoneStyle, QStringLiteral("theme"));                                        // a bad style is the default
+    }
+    void oldDockJsonMigratesStatusOnceAndRemembersRemoval() {
+        QTemporaryDir d;
+        const QString p = d.path() + QStringLiteral("/dock.json");
+        // Stored dock.json from before the status island existed (no "status", no "statusMigrated").
+        writeFile(p, R"({"zones":[{"id":"system","show":true,"items":["apps","search","overview","notifications"]}]})");
+        DockConfig c;
+        QVERIFY(DockConfigFile::read(p, &c));
+        QVERIFY(c.zones[0].items.contains(QStringLiteral("status")));
+        QVERIFY(c.statusMigrated);
+
+        // Removing "status" and saving remembers the choice on subsequent reads.
+        QString err;
+        QVERIFY(DockZones::removeItem(&c.zones, QStringLiteral("system"), QStringLiteral("status"), &err));
+        QVERIFY(DockConfigFile::write(p, c));
+        DockConfig r;
+        QVERIFY(DockConfigFile::read(p, &r));
+        QVERIFY(!r.zones[0].items.contains(QStringLiteral("status")));
+        QVERIFY(r.statusMigrated);
+
+        // Model reflects removal and hidden system zone (so DockManager::showsStatusIsland() drops presence).
+        DockModel m;
+        m.setIndex(&idx);
+        m.setZones(r.zones);
+        QCOMPARE(m.rowForKey(QStringLiteral("system:status")), -1);
+
+        QVector<DockZone> hidden = DockZones::defaults();
+        QVERIFY(DockZones::setShown(&hidden, QStringLiteral("system"), false, &err));
+        m.setZones(hidden);
+        QCOMPARE(m.rowForKey(QStringLiteral("system:status")), -1);
     }
     void zonesRoundTrip() {
         QTemporaryDir d;
@@ -161,7 +191,7 @@ private slots:
         QString out, err;
         auto run = [&](QStringList a) { out.clear(); err.clear(); return DockCli::run(a, p, &out, &err, {QStringLiteral(TAOS_DOCK_FIXTURES "/applications")}); };
         QCOMPARE(run({QStringLiteral("zones")}), 0);
-        QVERIFY(out.startsWith(QStringLiteral("system\ton\tapps search overview notifications\n")));
+        QVERIFY(out.startsWith(QStringLiteral("system\ton\tapps search overview notifications status\n")));
         QCOMPARE(run({QStringLiteral("zone"), QStringLiteral("hide"), QStringLiteral("open")}), 0);
         QCOMPARE(run({QStringLiteral("zone"), QStringLiteral("move"), QStringLiteral("custom"), QStringLiteral("0")}), 0);
         QCOMPARE(run({QStringLiteral("zone"), QStringLiteral("add"), QStringLiteral("custom"), QStringLiteral("clock")}), 0);
@@ -196,28 +226,28 @@ private slots:
         m.setPinned({QStringLiteral("files"), QStringLiteral("foot")});
         m.setWindows({win(2, "foot", "sh", true), win(4, "browser", "docs"), win(5, "browser", "min", false, true)});
         QCOMPARE(keys(m), (QStringList{QStringLiteral("system:apps"), QStringLiteral("system:search"), QStringLiteral("system:overview"),
-                                       QStringLiteral("system:notifications"), QStringLiteral("files"), QStringLiteral("foot"),
+                                       QStringLiteral("system:notifications"), QStringLiteral("system:status"), QStringLiteral("files"), QStringLiteral("foot"),
                                        QStringLiteral("browser"), QStringLiteral("win:5"), QStringLiteral("custom:downloads")}));
-        QCOMPARE(zonesOf(m), (QStringList{QStringLiteral("system"), QStringLiteral("system"), QStringLiteral("system"), QStringLiteral("system"),
+        QCOMPARE(zonesOf(m), (QStringList{QStringLiteral("system"), QStringLiteral("system"), QStringLiteral("system"), QStringLiteral("system"), QStringLiteral("system"),
                                           QStringLiteral("pinned"), QStringLiteral("pinned"), QStringLiteral("open"), QStringLiteral("open"),
                                           QStringLiteral("custom")}));
         QCOMPARE(m.data(m.index(0), DockModel::KindRole).toString(), QStringLiteral("apps"));
         QCOMPARE(m.data(m.index(1), DockModel::KindRole).toString(), QStringLiteral("system"));
-        QCOMPARE(m.data(m.index(7), DockModel::KindRole).toString(), QStringLiteral("minimised"));
-        QCOMPARE(m.data(m.index(8), DockModel::KindRole).toString(), QStringLiteral("widget"));
-        QCOMPARE(m.data(m.index(8), DockModel::ZoneRole).toString(), QStringLiteral("custom"));
-        QCOMPARE(m.data(m.index(6), DockModel::RowRole).toInt(), 6);
-        QCOMPARE(m.pinnedStart(), 4);
+        QCOMPARE(m.data(m.index(8), DockModel::KindRole).toString(), QStringLiteral("minimised"));
+        QCOMPARE(m.data(m.index(9), DockModel::KindRole).toString(), QStringLiteral("widget"));
+        QCOMPARE(m.data(m.index(9), DockModel::ZoneRole).toString(), QStringLiteral("custom"));
+        QCOMPARE(m.data(m.index(7), DockModel::RowRole).toInt(), 7);
+        QCOMPARE(m.pinnedStart(), 5);
         QCOMPARE(m.pinnedCount(), 2);
         const QVector<DockModel::ZoneRun> runs = m.zoneRuns();
         QCOMPARE(runs.size(), 4);
         QCOMPARE(runs[2].zone, QStringLiteral("open"));
-        QCOMPARE(runs[2].first, 6);
+        QCOMPARE(runs[2].first, 7);
         QCOMPARE(runs[2].count, 2);
         // the apps cell is a model row now: a click on it asks for the launcher, like every other system item
         QCOMPARE(m.primaryAction(0).type, DockAction::System);
         QCOMPARE(m.primaryAction(0).item, QStringLiteral("apps"));
-        QCOMPARE(m.primaryAction(8).item, QStringLiteral("downloads"));
+        QCOMPARE(m.primaryAction(9).item, QStringLiteral("downloads"));
     }
     void hiddenAndEmptyZonesAreNotDrawn() {
         DockModel m;
@@ -232,8 +262,8 @@ private slots:
         QStringList runZones;
         for (const DockModel::ZoneRun &r : m.zoneRuns()) runZones << r.zone;
         QCOMPARE(runZones, (QStringList{QStringLiteral("system"), QStringLiteral("open")}));
-        QCOMPARE(keys(m).mid(4), QStringList{QStringLiteral("foot")});
-        QCOMPARE(m.items()[4].zone, QStringLiteral("open"));
+        QCOMPARE(keys(m).mid(5), QStringList{QStringLiteral("foot")});
+        QCOMPARE(m.items()[5].zone, QStringLiteral("open"));
         QCOMPARE(m.pinnedStart(), -1);
         // no open zone: a running app that is not pinned has nowhere to go
         DockZones::setShown(&z, QStringLiteral("pinned"), true, nullptr);

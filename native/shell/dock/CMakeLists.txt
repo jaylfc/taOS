@@ -24,7 +24,46 @@ target_include_directories(taosdock_core PUBLIC src ../common/session)
 target_link_libraries(taosdock_core PUBLIC taos_common taos_iconwatch Qt6::Core Qt6::Gui Qt6::Network Qt6::DBus Qt6::Quick Qt6::Qml)
 target_compile_definitions(taosdock_core PUBLIC TAOS_DOCK_VERSION="${PROJECT_VERSION}")
 
-qt_add_executable(taos-dock src/main.cpp src/dockmanager.cpp src/dockmanager.h)
+set(TAOS_DOCK_SHARED_BAR_QML
+    ../bar/qml/NetworkIcon.qml
+    ../bar/qml/VolumeIcon.qml
+    ../bar/qml/BatteryIcon.qml
+    ../bar/qml/BluetoothGlyph.qml
+    ../bar/qml/MonitorGlyph.qml
+    ../bar/qml/CheckGlyph.qml
+    ../bar/qml/LockGlyph.qml
+    ../bar/qml/SignalGlyph.qml
+    ../bar/qml/DeviceGlyph.qml
+    ../bar/qml/MenuRow.qml
+    ../bar/qml/MenuSwitch.qml
+    ../bar/qml/LevelSlider.qml
+    ../bar/qml/LevelMeter.qml
+    ../bar/qml/MuteButton.qml
+    ../bar/qml/PillField.qml
+    ../bar/qml/PillButton.qml
+    ../bar/qml/Spinner.qml
+    ../bar/qml/BtRequestCard.qml
+    ../bar/qml/ErrorNote.qml
+    ../bar/qml/Disclosure.qml
+    ../bar/qml/SwitchRow.qml
+    ../bar/qml/BudBattery.qml
+    ../bar/qml/ChoiceChip.qml
+    ../bar/qml/SwatchChip.qml
+    ../bar/qml/MenuSegmented.qml
+    ../bar/qml/AppearanceSection.qml
+    ../bar/qml/PluginSection.qml
+    ../bar/qml/PluginStatus.qml
+    ../bar/qml/PluginBattery.qml
+    ../bar/qml/PluginSegmented.qml
+    ../bar/qml/PluginToggle.qml
+    ../bar/qml/PluginRename.qml
+    ../bar/qml/PluginButton.qml
+    ../bar/qml/NetMenuBody.qml
+    ../bar/qml/AudioMenuBody.qml
+    ../bar/qml/DisplayMenuBody.qml
+)
+
+qt_add_executable(taos-dock src/main.cpp src/dockmanager.cpp src/dockmanager.h ../bar/src/menuhost.cpp ../bar/src/menuhost.h)
 qt_add_resources(taos-dock dock_resources
     PREFIX /taos/dock
     BASE ${CMAKE_CURRENT_SOURCE_DIR}
@@ -41,8 +80,14 @@ qt_add_resources(taos-dock dock_resources
         qml/DockGlass.qml
         qml/ItemFace.qml
         qml/ZoneGlyph.qml
-        qml/ClockFace.qml)
-target_link_libraries(taos-dock PRIVATE taosdock_core LayerShellQt::Interface)
+        qml/ClockFace.qml
+        qml/StatusFace.qml
+        qml/QuickSettings.qml)
+qt_add_resources(taos-dock dock_bar_resources
+    PREFIX /taos/bar
+    BASE ${CMAKE_CURRENT_SOURCE_DIR}/../bar
+    FILES ${TAOS_DOCK_SHARED_BAR_QML})
+target_link_libraries(taos-dock PRIVATE taosdock_core taosbar_core taosplugins_core LayerShellQt::Interface)
 install(TARGETS taos-dock RUNTIME DESTINATION bin)
 
 function(taos_dock_test name)
@@ -93,3 +138,13 @@ target_compile_definitions(test_dockmenuqml PRIVATE TAOS_DOCK_FIXTURES="${CMAKE_
     TAOS_DOCK_QML_DIR="${CMAKE_CURRENT_SOURCE_DIR}/qml")
 add_test(NAME test_dockmenuqml COMMAND test_dockmenuqml)
 set_tests_properties(test_dockmenuqml PROPERTIES ENVIRONMENT "LC_ALL=C" TIMEOUT 120)
+qt_add_executable(test_dockstatusqml tests/test_dockstatusqml.cpp ../bar/src/menuhost.cpp ../bar/src/menuhost.h)
+qt_add_resources(test_dockstatusqml dockstatus_bar_resources
+    PREFIX /taos/bar
+    BASE ${CMAKE_CURRENT_SOURCE_DIR}/../bar
+    FILES ${TAOS_DOCK_SHARED_BAR_QML})
+target_link_libraries(test_dockstatusqml PRIVATE taosdock_core taosbar_core taosplugins_core Qt6::Test Qt6::Quick Qt6::Qml Qt6::DBus)
+target_include_directories(test_dockstatusqml PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../bar/tests)
+target_compile_definitions(test_dockstatusqml PRIVATE TAOS_DOCK_QML_DIR="${CMAKE_CURRENT_SOURCE_DIR}/qml" TAOS_DBUS_DAEMON="dbus-daemon")
+add_test(NAME test_dockstatusqml COMMAND test_dockstatusqml)
+set_tests_properties(test_dockstatusqml PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_QUICK_BACKEND=software;LC_ALL=C" TIMEOUT 120)

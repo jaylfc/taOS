@@ -34,6 +34,7 @@ endif()
 
 add_library(taos_common STATIC
     theme.cpp theme.h glass.cpp glass.h glassregion.cpp glassregion.h contrast.cpp contrast.h
+    dockpresence.cpp dockpresence.h
     themedef.cpp themedef.h themecatalog.cpp themecatalog.h
     appearance.cpp appearance.h thememanager.cpp thememanager.h
     desktopview.cpp desktopview.h
@@ -85,6 +86,7 @@ if(TARGET Qt6::Test AND TARGET Qt6::Quick AND TARGET Qt6::Qml)
     taos_common_test(test_applaunch)
     taos_common_test(test_desktopview)
     taos_common_test(test_glassregion)
+    taos_common_test(test_dockpresence)
 endif()
 
 add_subdirectory(menu)

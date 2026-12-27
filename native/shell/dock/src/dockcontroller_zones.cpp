@@ -19,16 +19,31 @@ void DockController::setThemeStyle(const QString &dockZones, bool cells) {
     relayout();
 }
 
-// The rows' lengths, zone by zone, in half cells: a clock is a cell and a half wide on a horizontal strip.
+void DockController::setStatusIndicators(bool bluetoothOn, bool batteryPresent) {
+    if (m_statusBtOn == bluetoothOn && m_statusBatteryPresent == batteryPresent) return;
+    m_statusBtOn = bluetoothOn;
+    m_statusBatteryPresent = batteryPresent;
+    relayout();
+}
+
+// The rows' lengths, zone by zone, in half cells: a clock is a cell and a half wide on a horizontal strip,
+// and the status island grows in half-cells to fit its visible indicators (net + volume, +Bluetooth, +Battery).
 void DockController::zoneInput(LayoutInput *in) {
     const QString style = DockZones::effectiveStyle(m_settings.zoneStyle(), m_themeZones, m_cells);
     m_zoneStyle = style;
     in->zoneStyle = m_cells ? QStringLiteral("cells") : style;
+    const bool vertical = m_settings.position() == QLatin1String("left") || m_settings.position() == QLatin1String("right");
+    const int nominalCell = DockLayout::iconFor(m_settings.size()) + 12;
+    const int statusReqPx = 104 + (m_statusBtOn ? 24 : 0) + (m_statusBatteryPresent ? 64 : 0);
+    const int statusHalves = vertical ? 2 : std::max(3, (statusReqPx * 2 + nominalCell - 1) / nominalCell);
     const auto &items = m_model.items();
     for (const DockModel::ZoneRun &run : m_model.zoneRuns()) {
         QVector<int> lengths;
-        for (int i = run.first; i < run.first + run.count; ++i)
-            lengths << (items[i].itemId == QLatin1String("clock") ? 3 : 2);
+        for (int i = run.first; i < run.first + run.count; ++i) {
+            if (items[i].itemId == QLatin1String("clock")) lengths << 3;
+            else if (items[i].itemId == QLatin1String("status")) lengths << statusHalves;
+            else lengths << 2;
+        }
         in->zones << lengths;
     }
     if (in->zones.isEmpty()) in->zones << QVector<int>{};   // every zone hidden: an empty strip, still a place to right click
@@ -95,6 +110,18 @@ void DockController::runSystemItem(const QString &id) {
         else launch(QLatin1String(kNotificationsApp), false);
     } else if (id == QLatin1String("downloads")) {
         m_spawn(QStringLiteral("xdg-open"), {QStandardPaths::writableLocation(QStandardPaths::DownloadLocation)});
+    } else if (id == QLatin1String("status")) {
+        QPointF anchor = m_layout.strip.center();
+        const int row = m_model.rowForKey(QStringLiteral("system:status"));
+        if (row >= 0 && row < m_layout.itemSlots.size()) {
+            const QPoint slot = m_layout.itemSlots[row];
+            if (m_layout.vertical) {
+                anchor = QPointF(m_layout.strip.center().x(), m_layout.strip.y() + slot.x() + slot.y() / 2.0);
+            } else {
+                anchor = QPointF(m_layout.strip.x() + slot.x() + slot.y() / 2.0, m_layout.strip.center().y());
+            }
+        }
+        emit quickSettingsRequested(anchor.x(), anchor.y(), QString());
     }
 }
 

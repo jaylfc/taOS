@@ -135,6 +135,10 @@ public:
     void handleCommand(const QString &word);
     Q_INVOKABLE void movePinned(int from, int to);
     Q_INVOKABLE void setSetting(const QString &key, const QString &value) { m_settings.set(key, value); }
+    Q_INVOKABLE void openQuickSettings(qreal x, qreal y, const QString &outputName = QString()) { emit quickSettingsRequested(x, y, outputName); }
+    Q_INVOKABLE void runCommand(const QString &program, const QStringList &args = {}) { if (m_spawn) m_spawn(program, args); }
+    // Status island live indicators: widens the horizontal status slot when Bluetooth or Battery are shown.
+    void setStatusIndicators(bool bluetoothOn, bool batteryPresent);
 
     // Performs an action (also used by the tests).
     void perform(const DockAction &a);
@@ -154,6 +158,7 @@ signals:
     void tipHidden();
     void menuRowsChanged();
     void menuRequested(qreal x, qreal y, int row);   // the surface owner opens the menu overlay
+    void quickSettingsRequested(qreal x, qreal y, const QString &outputName);
     void menuClosed();
     void settingsRequested();
 
@@ -183,6 +188,7 @@ private:
     bool m_shrunk = false;
     bool m_kbd = false;
     bool m_inside = false, m_menuOpen = false, m_revealed = true;
+    bool m_statusBtOn = false, m_statusBatteryPresent = false;
     QVariantList m_menuRows;
     QVector<DockMenuRow> m_menu;
     std::function<QVector<DockMenuRow>()> m_menuBuild;     // rebuilds the open menu when the spaces arrive

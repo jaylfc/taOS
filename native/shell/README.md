@@ -955,6 +955,16 @@ folder changes in the icon theme folders, `pixmaps` and the application folders,
 unless one of those folders changed. Limit: a picture overwritten in place (not renamed into place) with no cache
 renewal is not noticed. A new part that draws app icons uses the same class.
 
+## Dock status island and Quick settings
+
+When the floating dock is shown on an output (not in taskbar mode and not hidden by a theme), `taos-dock` publishes
+the output name on the session bus (`my.taos.DockPresence`, `/my/taos/DockPresence`, `activeOutputs`). `taos-bar`
+watches `DockPresenceClient` and hides its own network, sound and battery indicators on that output; if the dock
+vanishes or switches to taskbar mode, a 2-second grace timer expires and `taos-bar` restores them automatically so
+controls never disappear. Inside the dock's System zone, the `status` item (`StatusFace.qml`) shows network state,
+volume and battery and opens the blurred `QuickSettings.qml` panel (radius 28, `glassPanel`), backed by the shared
+`taosbar_core` `NmClient`, `Network`, `BluezClient`, `Audio` and `Battery` singletons.
+
 ## Installing the whole desktop
 
 `native/install-desktop.sh --shell-build <dir> --apps-build <dir>... [--root <fake root>]`
