@@ -633,3 +633,24 @@ def test_lockRefusesConcurrentTakeCable(env):
         res = run(env, "take-cable", "enp6s0")
     assert res.returncode != 0
     assert "already in progress" in (res.stdout + res.stderr).lower()
+
+
+def test_duplicateAddressReasonAndTimerAccuracyAndIfupUnitStop(env):
+    w(
+        env["root"] / "etc/network/interfaces",
+        "auto lo\niface lo inet loopback\nallow-hotplug enp6s0\niface enp6s0 inet dhcp\n",
+    )
+    _setup_two_links(env)
+    stub(
+        env["bin"],
+        "nmcli",
+        f'echo "nmcli $*" >> "{env["log"]}"\nif [ "$1" = "connection" ] && [ "$2" = "up" ]; then echo "Error: IP address 10.20.30.40 is already in use" >&2; exit 4; fi\nexit 0\n',
+    )
+    assert run(env, "setup").returncode == 0
+    env["log"].unlink(missing_ok=True)
+    res = run(env, "take-cable", "enp6s0")
+    assert res.returncode != 0
+    assert "another device uses the address 10.20.30.40" in (res.stdout + res.stderr)
+    log = calls(env)
+    assert any("--timer-property=AccuracySec=1s" in c for c in log), log
+    assert any("systemctl stop taos-ifup-enp6s0.service" in c for c in log), log
