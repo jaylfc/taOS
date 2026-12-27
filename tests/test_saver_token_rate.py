@@ -2,6 +2,8 @@
 counters of the hub's own model servers, never from a server elsewhere."""
 from __future__ import annotations
 
+import asyncio
+
 import httpx
 import pytest
 
@@ -65,6 +67,8 @@ def test_a_server_at_home_is_asked_beside_its_v1(url):
     {"type": "openai-compatible", "url": "http://me:secret@192.168.1.20:80"},
     {"type": "openai-compatible", "url": "http://192.168.1.20:notaport"},
     {"type": "openai-compatible", "url": "file:///etc/passwd"},
+    {"type": "openai-compatible", "url": "http://134744072:8000/v1"},
+    {"type": "openai-compatible", "url": "http://0x08080808/v1"},
     {"type": "openai-compatible"},
     {"type": "openai-compatible", "url": HOME, "enabled": False},
     {"type": "anthropic", "url": HOME},
@@ -75,8 +79,9 @@ def test_nothing_else_is_asked(backend):
 
 
 @pytest.mark.parametrize("said", [
-    None, [], "x", {}, {"totals": 5}, {"totals": {}}, {"totals": {"output_tokens": "9"}},
-    {"totals": {"output_tokens": True}}, {"totals": {"output_tokens": -1}},
+    None, [], "x", {}, {"totals": 5}, {"totals": {}}, {"totals": {"since": 1, "output_tokens": "9"}},
+    {"totals": {"since": 1, "output_tokens": True}}, {"totals": {"since": 1, "output_tokens": -1}},
+    {"totals": {"output_tokens": 9}}, {"totals": {"since": None, "output_tokens": 9}},
 ])
 def test_no_count_out_of_another_answer(said):
     assert count(said) is None
@@ -85,7 +90,13 @@ def test_no_count_out_of_another_answer(said):
 def test_what_is_being_written_counts_only_while_it_is_written():
     assert count(body(100, 7)) == (1.5, 107)
     assert count(body(100, 7, state="idle")) == (1.5, 100)
-    assert count({"totals": {"output_tokens": 100}, "live": None}) == (None, 100)
+    assert count({"totals": {"since": 3, "output_tokens": 100}, "live": None}) == (3, 100)
+
+
+def test_one_server_has_one_address_however_it_is_written():
+    ways = ("http://STRATA:80/v1", "http://strata/v1/", "http://strata.:80", "http://Strata")
+    assert {counter_url({"type": "vllm", "url": u}) for u in ways} == {"http://strata/metrics"}
+    assert counter_url({"type": "vllm", "url": "http://[FD7A:115C:A1E0::5]:81/v1"}) == "http://[fd7a:115c:a1e0::5]:81/metrics"
 
 
 @pytest.mark.asyncio
@@ -152,6 +163,22 @@ async def test_a_server_without_a_counter_is_left_alone_for_a_minute(servers, sa
     await servers.ask(after=tokens.NO_COUNTER)
     assert len(servers.asked) == 2
     assert {r.url.host for r in servers.asked} == {"192.168.1.20"}
+
+
+@pytest.mark.asyncio
+async def test_a_server_that_never_finishes_does_not_stop_the_others(monkeypatch):
+    monkeypatch.setattr(tokens, "_TIMEOUT", 0.05)
+
+    async def answer(request):
+        if request.url.host == "127.0.0.1":
+            await asyncio.sleep(30)
+        return httpx.Response(200, json=body(next(totals)))
+
+    totals, servers = iter((0, 100)), Servers()
+    servers.client = httpx.AsyncClient(transport=httpx.MockTransport(answer))
+    slow = {"type": "vllm", "url": "http://127.0.0.1:9"}
+    await asyncio.wait_for(servers.ask(STRATA, slow), 5)
+    assert await asyncio.wait_for(servers.ask(STRATA, slow), 5) == 50.0
 
 
 @pytest.mark.asyncio

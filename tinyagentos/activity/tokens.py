@@ -11,6 +11,7 @@ from __future__ import annotations
 import asyncio
 import ipaddress
 import logging
+import re
 import time
 from dataclasses import dataclass
 from urllib.parse import urlsplit
@@ -23,7 +24,8 @@ logger = logging.getLogger(__name__)
 READ_EVERY = 1.5  # seconds between two readings while somebody asks
 STALE = 10.0  # seconds: older than this a reading is no news, and nothing to count on from
 NO_COUNTER = 60.0  # seconds until a server that gave no count is asked again
-_TIMEOUT = 2.0
+_TIMEOUT = 2.0  # for the whole answer: one slow server must not hold up the others
+_NUMBER = re.compile(r"\d+|0x[0-9a-f]*")
 # ``openai-compatible`` is how a self-hosted server is added, too. Pictures have no tokens.
 _NEVER = (CLOUD_TYPES - {"openai-compatible"}) | IMAGE_GEN_TYPES
 
@@ -34,19 +36,25 @@ def counter_url(backend: dict) -> str | None:
         return None
     try:
         parts = urlsplit(str(backend.get("url") or ""))
-        host, _ = (parts.hostname or "").lower().rstrip("."), parts.port
+        host, port = (parts.hostname or "").lower().rstrip("."), parts.port
     except ValueError:
         return None
     if parts.scheme not in ("http", "https") or not host or "@" in parts.netloc or not _at_home(host):
         return None
-    return f"{parts.scheme}://{parts.netloc}{parts.path.rstrip('/').removesuffix('/v1')}/metrics"
+    # One spelling for one server, or its tokens would count twice.
+    where = f"[{host}]" if ":" in host else host
+    if port is not None and port != {"http": 80, "https": 443}[parts.scheme]:
+        where += f":{port}"
+    return f"{parts.scheme}://{where}{parts.path.rstrip('/').removesuffix('/v1')}/metrics"
 
 
 def _at_home(host: str) -> bool:
     try:
         ip = ipaddress.ip_address(host)
     except ValueError:
-        return host == "localhost" or "." not in host or host.endswith((".local", ".lan", ".ts.net"))
+        if _NUMBER.fullmatch(host):
+            return False  # another way to write an address, 134744072 is 8.8.8.8
+        return "." not in host or host.endswith((".local", ".lan", ".ts.net"))
     if ip.is_link_local or ip.is_unspecified or ip.is_multicast:
         return False
     return ip.is_private or ip.is_loopback or ip in (TAILNET_V4 if ip.version == 4 else TAILNET_V6)
@@ -62,11 +70,12 @@ def count(body) -> tuple[object, int] | None:
     totals = body.get("totals") if isinstance(body, dict) else None
     if not isinstance(totals, dict) or not _whole(totals.get("output_tokens")):
         return None
+    since = totals.get("since")  # without it a restart would not be seen, and the rate be wrong
+    if isinstance(since, bool) or not isinstance(since, (int, float, str)):
+        return None
     live = body.get("live")
     writing = live.get("generated") if isinstance(live, dict) and live.get("state") == "generating" else 0
-    since = totals.get("since")
-    return since if isinstance(since, (int, float, str)) else None, \
-        totals["output_tokens"] + (writing if _whole(writing) else 0)
+    return since, totals["output_tokens"] + (writing if _whole(writing) else 0)
 
 
 @dataclass
@@ -106,7 +115,7 @@ class TokenRate:
     async def _read_one(self, url: str, client) -> None:
         try:
             # No key goes along, and a redirect is not followed: it could lead away from home.
-            answer = await client.get(url, timeout=_TIMEOUT, follow_redirects=False)
+            answer = await asyncio.wait_for(client.get(url, follow_redirects=False), _TIMEOUT)
             found = count(answer.json()) if answer.status_code == 200 else None
         except Exception:  # noqa: BLE001 - any server may stand at that address
             logger.debug("no token count from a model server", exc_info=True)
