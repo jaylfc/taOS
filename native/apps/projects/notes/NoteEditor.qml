@@ -9,6 +9,7 @@ ColumnLayout {
     id: root
     required property var engine
     required property bool narrow
+    required property real room     ///< the height of the page
     readonly property bool saving: engine.busy && !engine.deleting
     readonly property bool failed: engine.actionError !== "" && !engine.deleting
 
@@ -70,6 +71,7 @@ ColumnLayout {
         Layout.fillWidth: true
         Layout.fillHeight: true
         Layout.minimumHeight: 88
+        Layout.preferredHeight: 88
         C.ScrollBar.vertical.interactive: !Look.phoneRoom(Window.width)
         C.TextArea {
             id: bodyField
@@ -79,6 +81,8 @@ ColumnLayout {
             text: root.engine.draftBody
             onTextChanged: root.engine.draftBody = text
             readOnly: root.saving
+            font.family: Look.family
+            font.pixelSize: Look.body
             wrapMode: TextEdit.Wrap
             color: Look.text
             selectionColor: Look.selection
@@ -119,7 +123,7 @@ ColumnLayout {
             }
             TaosText {
                 Layout.fillWidth: true
-                text: qsTr("Your text is above and theirs is below. Nothing is saved until you choose. Text you want to keep from both can be copied first.")
+                text: qsTr("Your text is above and theirs is below. Nothing is saved until you choose.")
                 color: Look.textSecondary
                 wrapMode: Text.Wrap
                 font.pixelSize: Look.small
@@ -136,7 +140,7 @@ ColumnLayout {
             }
             C.ScrollView {
                 Layout.fillWidth: true
-                Layout.preferredHeight: Math.min(theirs.implicitHeight, root.narrow ? 140 : 200)
+                Layout.preferredHeight: Math.max(56, Math.min(theirs.implicitHeight, root.room * 0.6 - 170))
                 C.ScrollBar.vertical.interactive: !Look.phoneRoom(Window.width)
                 C.TextArea {
                     id: theirs
@@ -147,6 +151,8 @@ ColumnLayout {
                     text: root.engine.conflictNote.body || ""
                     placeholderText: qsTr("No content")
                     placeholderTextColor: Look.textTertiary
+                    font.family: Look.family
+                    font.pixelSize: Look.body
                     wrapMode: TextEdit.Wrap
                     color: Look.text
                     selectionColor: Look.selection
@@ -197,6 +203,7 @@ ColumnLayout {
     }
 
     RowLayout {
+        visible: !root.engine.hasConflict   // the box above has the two answers
         Layout.alignment: Qt.AlignRight
         spacing: Look.space2
         TaosButton {
@@ -210,7 +217,7 @@ ColumnLayout {
             objectName: "saveNoteButton"
             variant: "primary"
             text: root.saving ? qsTr("Saving...") : root.failed ? qsTr("Try again") : qsTr("Save note")
-            enabled: !root.saving && !root.engine.hasConflict
+            enabled: !root.saving
             Layout.minimumHeight: root.narrow ? Look.minHit : 0
             onClicked: root.engine.saveDraft()
         }

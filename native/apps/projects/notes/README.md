@@ -13,6 +13,7 @@ Read, create, edit, and delete notes for a project.
 - **Unsaved text is never dropped without a question.** The draft lives in `NotesEngine`, one per project, in memory only. Opening another note, New note, Back, Cancel or Escape asks "Save, Discard or Stay". Changing project asks "Save, Discard or Keep for later": a kept draft waits in its project and is there again on the way back. Closing the window asks too, and closes once the text is saved or thrown away. Changing tab asks nothing and keeps the draft. Signing out drops it, and it is never written to disk.
 - A save belongs to the project of its draft, also when another project is on screen by the time it is answered.
 - **A change made somewhere else is never overwritten unseen.** Before saving an edit the app reads the note again. If `updated_at` is not the version that was opened, the form shows the other title and the whole other text under your own, and saves nothing until you choose "Use theirs" or "Keep mine". A third change made meanwhile is shown again. The route takes no version, so a change in the moment between that read and the write is not seen.
+- When the page is too short for the form (a small phone), the form scrolls; a conflict brings its two answers into view.
 - A note deleted somewhere else keeps your text in the form; saving again makes a new note.
 - The form stays open while the note is saved (Save says "Saving..." and cannot be pressed twice) and closes only when it was saved. When saving fails, every letter stays and the reason is in the form in plain words, with "Try again".
 - The first line in the list is plain words: Markdown marks are left out, `snake_case` and `2 * 3` stay as written.
@@ -69,3 +70,7 @@ These routes accept the signed-in project owner/admin or an approved external ag
 | Delete note with confirmation | Done | Confirm step states deletion cannot be undone. |
 | Desktop split view | Done | List and note side by side. |
 | Phone two-page flow | Done | List then detail page with Back. |
+
+## Pictures
+
+`TAOS_NOTES_SHOTS=<folder> TAOS_THEME_VARIANT=dark|light tst_projects_notes_edit pictures` writes the form, the conflict and the questions, desktop and phone.

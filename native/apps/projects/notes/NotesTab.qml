@@ -185,12 +185,25 @@ Item {
                 Layout.fillHeight: true
                 visible: !root.narrow || root.phoneDetail
 
-                NoteEditor {
+                Flickable {     // a page too short for the form scrolls; a conflict shows its two answers
+                    id: formPage
                     anchors.fill: parent
                     anchors.margins: root.narrow ? 0 : Look.space5
                     visible: root.composing
-                    engine: engine
-                    narrow: root.narrow
+                    contentHeight: editor.height
+                    interactive: contentHeight > height
+                    boundsBehavior: Flickable.StopAtBounds
+                    clip: interactive
+                    readonly property real end: engine.hasConflict ? Math.max(0, contentHeight - height) : 0
+                    onEndChanged: contentY = end
+                    NoteEditor {
+                        id: editor
+                        width: formPage.width
+                        height: Math.max(formPage.height, implicitHeight)
+                        engine: engine
+                        narrow: root.narrow
+                        room: formPage.height
+                    }
                 }
 
                 EmptyState {

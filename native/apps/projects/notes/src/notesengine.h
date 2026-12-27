@@ -55,6 +55,8 @@ class NotesEngine : public QObject
     Q_PROPERTY(QString askTitle READ askTitle NOTIFY askChanged)
     /// Why Save did not work, when the draft is not on screen to say so.
     Q_PROPERTY(QString askError READ askError NOTIFY askChanged)
+    /// False when saving from here cannot work: the note changed elsewhere, and its project shows both versions.
+    Q_PROPERTY(bool askCanSave READ askCanSave NOTIFY askChanged)
     Q_PROPERTY(bool askSaving READ askSaving NOTIFY askChanged)
 public:
     explicit NotesEngine(QObject *parent = nullptr);
@@ -114,6 +116,7 @@ public:
     QString asking() const { return m_ask.kind; }
     QString askTitle() const { return m_drafts.value(m_ask.project).title; }
     QString askError() const { return m_ask.error; }
+    bool askCanSave() const { return m_ask.canSave; }
     bool askSaving() const { return !m_ask.kind.isEmpty() && m_saves.contains(m_ask.project); }
     QVariantMap conflictNote() const { return m_conflictNote; }
     bool hasConflict() const { return !m_conflictNote.isEmpty(); }
@@ -161,7 +164,7 @@ private:
     void setConflict(const QVariantMap &row);
 
     /// What is asked, about which project's draft, and what happens once that draft is saved or thrown away.
-    struct Ask { QString kind, project, next, nextNote, error; };
+    struct Ask { QString kind, project, next, nextNote, error; bool canSave = true; };
     NoteDraft draft() const { return m_drafts.value(m_projectId); }
     bool askBefore(const QString &next, const QString &noteId = {});
     void setAsk(const Ask &ask);
@@ -172,7 +175,7 @@ private:
     void save(const QString &project);
     void write(const QString &project);
     void saved(const QString &project, const QJsonObject &note);
-    void saveFailed(const QString &project, const QString &words);
+    void saveFailed(const QString &project, const QString &words, bool again = true);
     void foundChanged(const QString &project, const QJsonArray &rows, const QJsonObject &note);
 
     QPointer<Taos::Client> m_client;

@@ -280,7 +280,7 @@ void NotesEngine::saved(const QString &project, const QJsonObject &note)
     draftSettled(project);
 }
 
-void NotesEngine::saveFailed(const QString &project, const QString &words)
+void NotesEngine::saveFailed(const QString &project, const QString &words, bool again)
 {
     m_saves.remove(project);
     updateBusy();
@@ -290,14 +290,14 @@ void NotesEngine::saveFailed(const QString &project, const QString &words)
         if (asked)
             setAsk({});
     } else if (asked || m_ask.kind.isEmpty()) {
-        setAsk({asked ? m_ask.kind : u"project"_s, project, {}, {}, words});
+        setAsk({asked ? m_ask.kind : u"project"_s, project, {}, {}, words, again});
     }
 }
 
 void NotesEngine::foundChanged(const QString &project, const QJsonArray &rows, const QJsonObject &note)
 {
     if (project != m_projectId) {
-        saveFailed(project, QCoreApplication::translate("NotesEngine", "This note was also changed somewhere else. Keep your text for now: in its project you can compare both."));
+        saveFailed(project, QCoreApplication::translate("NotesEngine", "This note was also changed somewhere else. Keep your text for now: in its project you can compare both."), false);
         return;
     }
     m_saves.remove(project);

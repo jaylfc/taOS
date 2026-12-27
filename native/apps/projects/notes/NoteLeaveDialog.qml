@@ -22,7 +22,7 @@ C.Popup {
 
     function focusStart() {
         if (opened && !saving)
-            save.forceActiveFocus(Qt.TabFocusReason)
+            (engine.askCanSave ? save : stay).forceActiveFocus(Qt.TabFocusReason)
     }
     onAskingChanged: if (asking !== "") open(); else close()
     onAboutToShow: opener = parent && parent.Window.window ? parent.Window.window.activeFocusItem : null
@@ -120,6 +120,7 @@ C.Popup {
                     rowSpacing: Look.space2
                     Answer {
                         id: save
+                        visible: root.engine.askCanSave
                         objectName: "noteLeaveSave"
                         Layout.row: 0
                         Layout.column: root.compactLayout ? 0 : 3
@@ -128,7 +129,9 @@ C.Popup {
                         onClicked: root.engine.answerSave()
                     }
                     Answer {
+                        id: stay
                         objectName: "noteLeaveStay"
+                        variant: root.engine.askCanSave ? "default" : "primary"
                         Layout.row: root.compactLayout ? 1 : 0
                         Layout.column: root.compactLayout ? 0 : 2
                         text: root.asking === "project" ? qsTr("Keep for later") : qsTr("Stay")

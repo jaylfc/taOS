@@ -1,9 +1,11 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Text a person wrote is never lost: a failed save, a change made elsewhere, leaving, changing project, closing, signing out.
+#include <QColor>
 #include <QDir>
 #include <QFile>
 #include <QQuickItem>
 #include <QQmlEngine>
+#include <QQmlPropertyMap>
 #include <QQuickWindow>
 #include <QTemporaryDir>
 
@@ -282,7 +284,7 @@ private Q_SLOTS:
         QCOMPARE(fieldText(w, u"noteBodyField"_s), u"my local version"_s);
         QCOMPARE(fieldText(w, u"noteConflictTheirTitle"_s), u"Their title"_s);
         QCOMPARE(fieldText(w, u"noteConflictTheirs"_s), u"their first line\ntheir last line"_s);
-        QVERIFY2(!shown(w, u"saveNoteButton"_s)->isEnabled(), "Save would write over their text without a choice");
+        QVERIFY2(!shown(w, u"saveNoteButton"_s), "Save would write over their text without a choice");
         QTest::keySequence(w, QKeySequence::Save);
         QTest::qWait(300);
         QCOMPARE(countMethod(u"PATCH"_s, u"/notes/"_s), 0);
@@ -370,7 +372,7 @@ private Q_SLOTS:
         QVERIFY(w && openForEdit(w, u"noteRow-note-0001"_s));
         QVERIFY2(!shown(w, u"noteUnsavedMark"_s), "opening a note counts as a change");
         QTRY_VERIFY(shown(w, u"noteBodyField"_s)->hasActiveFocus());
-        QTest::keyClicks(w, u"x"_s);
+        QTest::keyClick(w, 'x');
         QVERIFY(waitFor([&] { return shown(w, u"noteUnsavedMark"_s) != nullptr; }));
         QTest::keyClick(w, Qt::Key_Backspace);
         QVERIFY(waitFor([&] { return !shown(w, u"noteUnsavedMark"_s); }));
@@ -469,6 +471,44 @@ private Q_SLOTS:
         hold(u"hold_update_ms"_s, 0);
     }
 
+    // From another project there is nothing to compare with: the text is kept, and its own project shows both.
+    void changed_elsewhere_after_a_switch_keeps_the_text()
+    {
+        QQuickWindow *w = editing(u"mine"_s);
+        QVERIFY(w);
+        changeElsewhere(u"Their title"_s, u"theirs"_s, 2000);
+        QVERIFY(toProject(w, u"prj-site"_s));
+        QVERIFY(asks(w, u"project"_s));
+        QVERIFY(press(w, u"noteLeaveSave"_s));
+        QVERIFY(waitFor([&] { return shown(w, u"noteLeaveError"_s) != nullptr; }));
+        QVERIFY2(!shown(w, u"noteLeaveSave"_s), "Save is offered although it cannot work from here");
+        QVERIFY(press(w, u"noteLeaveStay"_s));
+        QVERIFY(dialogGone(w));
+        QVERIFY(toProject(w, u"prj-taos"_s));
+        QVERIFY(waitFor([&] { return fieldText(w, u"noteBodyField"_s) == u"mine"_s; }));
+        QVERIFY(press(w, u"saveNoteButton"_s));
+        QVERIFY(waitFor([&] { return fieldText(w, u"noteConflictTheirs"_s) == u"theirs"_s; }));
+        QCOMPARE(countMethod(u"PATCH"_s, u"/notes/"_s), 0);
+    }
+
+    // The two answers are on the page in every shape, down to a small window.
+    void the_conflict_fits_the_page()
+    {
+        QQuickWindow *w = editing(u"mine\n"_s.repeated(40));
+        QVERIFY(w);
+        changeElsewhere(u"A title as long as a title gets when nobody stops to think about it"_s, u"theirs\n"_s.repeated(40), 2000);
+        QVERIFY(press(w, u"saveNoteButton"_s));
+        QVERIFY(waitFor([&] { return shown(w, u"noteConflictBox"_s) != nullptr; }));
+        for (const QSize size : {QSize(1280, 820), QSize(800, 700), QSize(390, 844), QSize(390, 700), QSize(390, 560)}) {
+            w->resize(size);
+            QTest::qWait(400);
+            QQuickItem *tab = shown(w, u"notesTab"_s), *box = shown(w, u"noteConflictBox"_s);
+            QVERIFY(tab && box);
+            const qreal over = box->mapToItem(tab, QPointF(0, box->height())).y() - tab->height();
+            QVERIFY2(over <= 0, qPrintable(u"%1 x %2: the box ends %3 px below the page"_s.arg(size.width()).arg(size.height()).arg(over)));
+        }
+    }
+
     void closing_the_window_asks()
     {
         QQuickWindow *w = editing(u"not saved at closing"_s);
@@ -510,6 +550,60 @@ private Q_SLOTS:
         pick(w, u"notes"_s);
         QVERIFY(waitFor([&] { return objNamed(w, u"notesEngine"_s) != nullptr; }));
         QVERIFY(!objNamed(w, u"notesEngine"_s)->property("draftOpen").toBool());
+    }
+
+    // Not a check: with TAOS_NOTES_SHOTS=<folder> it writes pictures of the form, the conflict and the questions.
+    void pictures()
+    {
+        const QString out = qEnvironmentVariable("TAOS_NOTES_SHOTS");
+        if (out.isEmpty())
+            return;
+        const QString variant = qEnvironmentVariable("TAOS_THEME_VARIANT");
+        QQmlPropertyMap light;      // the light colours of the taOS theme; with no style the kit draws its dark
+        const std::pair<const char *, const char *> colours[] = {
+            {"ground", "#F6F7F9"}, {"surface", "#FFFFFF"}, {"raised", "#ECEEF2"}, {"text", "#1A1D23"}, {"textSecondary", "#5A6270"},
+            {"textTertiary", "#6A7280"}, {"accent", "#2F6FDB"}, {"accentText", "#FFFFFF"}, {"focusRing", "#2F6FDB"},
+            {"danger", "#C44A42"}, {"warning", "#B07A1A"}, {"ok", "#1E8E54"}, {"live", "#2F6FDB"}, {"hairline", "#14000000"},
+            {"stroke", "#14000000"}, {"scrim", "#331A1D23"}, {"scrollbar", "#401A1D23"}, {"selection", "#292F6FDB"},
+            {"series1", "#2F6FDB"}, {"series2", "#801A1D23"}, {"track", "#141A1D23"}, {"glassTint", "#85FFFFFF"},
+            {"glassStroke", "#3D1A1D23"}, {"glassVeil", "#40FFFFFF"}, {"glassHighlight", "#38FFFFFF"}};
+        for (const auto &[name, value] : colours)
+            light.insert(QString::fromLatin1(name), QColor(QString::fromLatin1(value)));
+        light.insert(u"dark"_s, false);
+        light.insert(u"blurRadius"_s, 64.0);
+        light.insert(u"reduceMotion"_s, true);
+        light.insert(u"windowButtons"_s, u"left"_s);
+        if (variant == u"light"_s)
+            m_host->setStyle(&light);
+        const auto plain = qScopeGuard([&] { m_host->unload(); m_host->setStyle(nullptr); });
+        for (const QSize size : {QSize(1280, 820), QSize(390, 844)}) {
+            init();
+            QQuickWindow *w = editing(u"Bring the tent, the big one.\n\nAsk Sam about the car on Friday."_s);
+            QVERIFY(w);
+            w->resize(size);
+            const auto shot = [&](const QString &name) {
+                QTest::qWait(700);
+                w->grabWindow().save(u"%1/%2-%3-%4.png"_s.arg(out, name, QString::number(size.width()), variant));
+            };
+            shot(u"form"_s);
+            QMetaObject::invokeMethod(objNamed(w, u"notesEngine"_s), "leave");
+            QVERIFY(asks(w, u"leave"_s));
+            shot(u"leave"_s);
+            QVERIFY(press(w, u"noteLeaveStay"_s));
+            changeElsewhere(u"Weekend trip, new plan"_s, u"No tent, we booked a cabin.\nThe car is fixed.\n"_s.repeated(8), 2000);
+            QVERIFY(press(w, u"saveNoteButton"_s));
+            QVERIFY(waitFor([&] { return shown(w, u"noteConflictBox"_s) != nullptr; }));
+            shot(u"conflict"_s);
+            if (size.width() > 1000) {
+                w->resize(800, 700);
+                shot(u"conflict-small"_s);
+            }
+            QVERIFY(toProject(w, u"prj-site"_s));
+            QVERIFY(asks(w, u"project"_s));
+            QVERIFY(press(w, u"noteLeaveSave"_s));
+            QVERIFY(waitFor([&] { return shown(w, u"noteLeaveError"_s) != nullptr; }));
+            shot(u"project"_s);
+        }
     }
 
     void the_preview_is_plain_words_data()
