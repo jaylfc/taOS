@@ -35,6 +35,8 @@ Item {
         id: engine
         objectName: "notesEngine"
         projectId: root.context ? root.context.projectId : ""
+        personId: root.board.currentUserId
+        keeper: root.context
         active: root.active
     }
 

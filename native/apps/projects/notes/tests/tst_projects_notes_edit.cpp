@@ -11,6 +11,7 @@
 
 #include "apphost.h"
 #include "notedraft.h"
+#include "notesengine.h"
 
 using namespace Qt::StringLiterals;
 
@@ -532,13 +533,20 @@ private Q_SLOTS:
         QCOMPARE(lastBody(u"PATCH"_s), u"not saved at closing"_s);
     }
 
-    void signing_out_leaves_nothing_behind()
+    void signing_out_keeps_the_text_for_its_writer()
     {
         const QString secret = u"only-in-memory-4711"_s;
         QQuickWindow *w = editing(secret);
         QVERIFY(w);
+        QObject *board = w->findChild<QObject *>(u"engine"_s);
+        QVERIFY(waitFor([&] { return !board->property("currentUserId").toString().isEmpty(); }));
         m_host->session().signOut();
         QVERIFY(waitFor([&] { return !objNamed(w, u"notesEngine"_s); }));
+        QTest::qWait(400);
+        QVERIFY2(!shown(w, u"noteLeaveBox"_s) && !withText(w, secret), "the signed-out window still shows the note");
+        const QString out = qEnvironmentVariable("TAOS_NOTES_SHOTS");
+        if (!out.isEmpty())
+            w->grabWindow().save(out + u"/signed-out.png"_s);
         for (const QString &f : QDir(m_cache.path()).entryList(QDir::Files)) {
             QFile file(m_cache.path() + u'/' + f);
             QVERIFY(file.open(QIODevice::ReadOnly));
@@ -546,10 +554,57 @@ private Q_SLOTS:
         }
         m_host->session().signIn(u"alex"_s, u"hunter2-secret-pw"_s);
         QVERIFY(m_host->waitSignedIn());
-        QVERIFY(waitFor([&] { return w->findChild<QObject *>(u"engine"_s)->property("state").toString() == u"ready"_s; }, 15000));
-        pick(w, u"notes"_s);
-        QVERIFY(waitFor([&] { return objNamed(w, u"notesEngine"_s) != nullptr; }));
-        QVERIFY(!objNamed(w, u"notesEngine"_s)->property("draftOpen").toBool());
+        QVERIFY(waitFor([&] { return board->property("state").toString() == u"ready"_s; }, 15000));
+        QVERIFY(waitFor([&] { return objNamed(w, u"notesEngine"_s) != nullptr || !pick(w, u"notes"_s); }));
+        QVERIFY(toProject(w, u"prj-taos"_s));
+        QVERIFY(waitFor([&] { return fieldText(w, u"noteBodyField"_s) == secret; }));
+        QVERIFY(shown(w, u"noteUnsavedMark"_s));
+        QVERIFY(press(w, u"saveNoteButton"_s));
+        QVERIFY(waitFor([&] { return lastBody(u"PATCH"_s) == secret; }));
+    }
+
+    void another_person_never_gets_the_text()
+    {
+        QObject window;
+        auto *e = new Taos::ProjectsApp::NotesEngine;
+        e->setKeeper(&window);
+        e->setPersonId(u"alex-id"_s);
+        e->setProjectId(u"prj-taos"_s);
+        e->startNew();
+        e->setDraftBody(u"alex wrote this"_s);
+        e->setPersonId({});
+        QVERIFY(!e->draftOpen());
+        e->setPersonId(u"sam-id"_s);
+        QVERIFY2(!e->draftOpen(), "Sam sees what Alex wrote");
+        delete e;
+
+        Taos::ProjectsApp::NotesEngine again;      // the page is made anew after a sign-in
+        again.setProjectId(u"prj-taos"_s);
+        again.setPersonId(u"alex-id"_s);
+        again.setKeeper(&window);
+        QCOMPARE(again.draftBody(), u"alex wrote this"_s);
+        QVERIFY(again.draftDirty());
+    }
+
+    void leaving_during_a_conflict_offers_no_save()
+    {
+        QQuickWindow *w = editing(u"my local version"_s);
+        QVERIFY(w);
+        changeElsewhere(u"Their title"_s, u"their text"_s, 2000);
+        QVERIFY(press(w, u"saveNoteButton"_s));
+        QVERIFY(waitFor([&] { return shown(w, u"noteConflictBox"_s) != nullptr; }));
+        w->close();
+        QVERIFY(waitFor([&] { return asking(w) == u"close"_s && steady(w, u"noteLeaveStay"_s); }));
+        QVERIFY2(!shown(w, u"noteLeaveSave"_s), "Save cannot work before one of the two texts is chosen");
+        QVERIFY(press(w, u"noteLeaveStay"_s));
+        QVERIFY(dialogGone(w));
+        QMetaObject::invokeMethod(objNamed(w, u"notesEngine"_s), "leave");
+        QVERIFY(waitFor([&] { return asking(w) == u"leave"_s && steady(w, u"noteLeaveStay"_s); }));
+        QVERIFY(!shown(w, u"noteLeaveSave"_s));
+        QVERIFY(press(w, u"noteLeaveStay"_s));
+        QVERIFY(dialogGone(w));
+        QCOMPARE(fieldText(w, u"noteBodyField"_s), u"my local version"_s);
+        QVERIFY(shown(w, u"noteConflictBox"_s));
     }
 
     // Not a check: with TAOS_NOTES_SHOTS=<folder> it writes pictures of the form, the conflict and the questions.

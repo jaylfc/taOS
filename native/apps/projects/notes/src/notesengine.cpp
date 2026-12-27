@@ -71,6 +71,8 @@ QString deleteWords(const Taos::Error &e)
 
 NotesEngine::NotesEngine(QObject *parent) : QObject(parent) {}
 
+NotesEngine::~NotesEngine() { putDraftsAway(); }
+
 void NotesEngine::registerTypes() { qmlRegisterType<NotesEngine>("Taos.Projects", 1, 0, "NotesEngine"); }
 
 Taos::Client *NotesEngine::client() const { return m_client ? m_client.data() : Taos::defaultClient(); }

@@ -24,6 +24,9 @@ QString saveWords(const Taos::Error &e)
         return QCoreApplication::translate("NotesEngine", "The note was not saved: you are not allowed to change notes here.");
     return QCoreApplication::translate("NotesEngine", "The note was not saved. Your text is kept; try again.");
 }
+// person id -> project id -> the text that person had not saved when they were signed out
+using KeptDrafts = QHash<QString, QHash<QString, NoteDraft>>;
+constexpr char keptDrafts[] = "_noteDrafts";
 } // namespace
 
 // ---- the draft ----------------------------------------------------------------------------------------------------
@@ -78,7 +81,7 @@ bool NotesEngine::askBefore(const QString &next, const QString &noteId)
 {
     if (!draftDirty())
         return false;
-    setAsk({u"leave"_s, m_projectId, next, noteId, {}});
+    setAsk({u"leave"_s, m_projectId, next, noteId, {}, !hasConflict()});   // both versions are on the page: choose there
     return true;
 }
 
@@ -107,6 +110,61 @@ void NotesEngine::dropDraft(const QString &project)
     Q_EMIT draftChanged();
 }
 
+// ---- signing out --------------------------------------------------------------------------------------------------
+
+void NotesEngine::setPersonId(const QString &id)
+{
+    if (id == m_personId)
+        return;
+    if (!m_personId.isEmpty()) {
+        putDraftsAway();
+        m_drafts.clear();
+        setConflict({});
+        setActionError({});
+        setAsk({});
+    }
+    m_personId = id;
+    takeDraftsBack();
+    Q_EMIT personIdChanged();
+    Q_EMIT draftChanged();
+}
+
+void NotesEngine::setKeeper(QObject *keeper)
+{
+    if (keeper == m_keeper)
+        return;
+    m_keeper = keeper;
+    takeDraftsBack();
+    Q_EMIT keeperChanged();
+    Q_EMIT draftChanged();
+}
+
+void NotesEngine::putDraftsAway()
+{
+    if (!m_keeper || m_personId.isEmpty())
+        return;
+    auto kept = m_keeper->property(keptDrafts).value<KeptDrafts>();
+    for (auto d = m_drafts.cbegin(); d != m_drafts.cend(); ++d)
+        if (d->dirty())
+            kept[m_personId].insert(d.key(), *d);
+    m_keeper->setProperty(keptDrafts, QVariant::fromValue(kept));
+}
+
+void NotesEngine::takeDraftsBack()
+{
+    if (!m_keeper || m_personId.isEmpty())
+        return;
+    auto kept = m_keeper->property(keptDrafts).value<KeptDrafts>();
+    const QHash<QString, NoteDraft> mine = kept.take(m_personId);
+    for (auto d = mine.cbegin(); d != mine.cend(); ++d) {
+        if (m_drafts.value(d.key()).dirty())
+            kept[m_personId].insert(d.key(), *d);   // new text was written before the person was known: neither is lost
+        else
+            m_drafts.insert(d.key(), *d);
+    }
+    m_keeper->setProperty(keptDrafts, QVariant::fromValue(kept));
+}
+
 // ---- the question before unsaved text is left behind --------------------------------------------------------------
 
 void NotesEngine::setAsk(const Ask &ask)
@@ -117,13 +175,9 @@ void NotesEngine::setAsk(const Ask &ask)
 
 void NotesEngine::answerSave()
 {
-    if (m_ask.kind.isEmpty())
+    if (m_ask.kind.isEmpty() || !m_ask.canSave)
         return;
     m_ask.error.clear();
-    if (m_ask.project == m_projectId && hasConflict()) {
-        setAsk({});     // both versions are on the page: that choice comes first
-        return;
-    }
     save(m_ask.project);
 }
 
@@ -169,7 +223,7 @@ bool NotesEngine::mayClose()
     }
     if (unsaved.isEmpty())
         return true;
-    setAsk({u"close"_s, unsaved, {}, {}, {}});
+    setAsk({u"close"_s, unsaved, {}, {}, {}, unsaved != m_projectId || !hasConflict()});
     return false;
 }
 

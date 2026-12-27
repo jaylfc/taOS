@@ -19,6 +19,10 @@ class NotesEngine : public QObject
 {
     Q_OBJECT
     Q_PROPERTY(QString projectId READ projectId WRITE setProjectId NOTIFY projectIdChanged)
+    /// Who is signed in, and an object that lives as long as the window. Unsaved text outlives a sign-out there, in
+    /// memory, and only the person who wrote it gets it back.
+    Q_PROPERTY(QString personId READ personId WRITE setPersonId NOTIFY personIdChanged)
+    Q_PROPERTY(QObject *keeper READ keeper WRITE setKeeper NOTIFY keeperChanged)
     /// True while the tab is on screen. The notes are asked for each time it comes on screen.
     Q_PROPERTY(bool active READ active WRITE setActive NOTIFY activeChanged)
     /// loading | ready | error
@@ -60,12 +64,17 @@ class NotesEngine : public QObject
     Q_PROPERTY(bool askSaving READ askSaving NOTIFY askChanged)
 public:
     explicit NotesEngine(QObject *parent = nullptr);
+    ~NotesEngine() override;
     static void registerTypes();
     /// For tests: use this client instead of the default one.
     void setClient(Taos::Client *c) { m_client = c; }
 
     QString projectId() const { return m_projectId; }
     void setProjectId(const QString &id);
+    QString personId() const { return m_personId; }
+    void setPersonId(const QString &id);
+    QObject *keeper() const { return m_keeper; }
+    void setKeeper(QObject *keeper);
     bool active() const { return m_active; }
     void setActive(bool a);
     QString state() const { return m_state; }
@@ -128,6 +137,8 @@ public:
 
 Q_SIGNALS:
     void projectIdChanged();
+    void personIdChanged();
+    void keeperChanged();
     void activeChanged();
     void stateChanged();
     void notesChanged();
@@ -170,6 +181,8 @@ private:
     void setAsk(const Ask &ask);
     void go(const QString &next, const QString &noteId);
     void dropDraft(const QString &project);
+    void putDraftsAway();
+    void takeDraftsBack();
     void draftSettled(const QString &project);
     // A save belongs to the project of its draft, also when another project is on screen by the time it is answered.
     void save(const QString &project);
@@ -180,6 +193,8 @@ private:
 
     QPointer<Taos::Client> m_client;
     QString m_projectId;
+    QString m_personId;
+    QPointer<QObject> m_keeper;
     bool m_active = false;
     QString m_state = QStringLiteral("loading");
     QString m_error;

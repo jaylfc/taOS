@@ -50,6 +50,7 @@ ColumnLayout {
             text: qsTr("Unsaved changes")
             color: Look.textSecondary
             font.pixelSize: Look.small
+            Accessible.ignored: false    // TaosText leaves itself out unless told
             Accessible.role: Accessible.StaticText
             Accessible.name: text
         }
@@ -198,6 +199,7 @@ ColumnLayout {
         font.pixelSize: Look.small
         wrapMode: Text.Wrap
         Layout.fillWidth: true
+        Accessible.ignored: false
         Accessible.role: Accessible.AlertMessage
         Accessible.name: text
     }

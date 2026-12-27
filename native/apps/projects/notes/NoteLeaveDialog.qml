@@ -16,6 +16,7 @@ C.Popup {
     readonly property string noteName: engine.askTitle.trim() !== "" ? engine.askTitle.trim() : qsTr("Untitled note")
     readonly property string heading: qsTr("Save \"%1\"?").arg(noteName)
     readonly property string detail: asking === "project" ? qsTr("This note was not saved before you changed project. Keep it for later and it waits in its project for as long as Projects is open.")
+                                   : !engine.askCanSave ? qsTr("It was also changed somewhere else. Stay to compare both and choose, or discard what you wrote.")
                                    : asking === "close" ? qsTr("You are closing Projects. What you wrote is lost if you do not save it.")
                                    : qsTr("What you wrote is lost if you do not save it.")
     property Item opener: null      // what had the focus before; it gets it back
@@ -93,6 +94,7 @@ C.Popup {
                         elide: Text.ElideRight
                         font.pixelSize: Look.heading
                         font.weight: Font.DemiBold
+                        Accessible.ignored: false    // TaosText leaves itself out unless told
                         Accessible.role: Accessible.Heading
                         Accessible.name: text
                     }
@@ -111,6 +113,7 @@ C.Popup {
                     textFormat: Text.PlainText
                     wrapMode: Text.Wrap
                     color: Look.danger
+                    Accessible.ignored: false
                     Accessible.role: Accessible.AlertMessage
                     Accessible.name: text
                 }
