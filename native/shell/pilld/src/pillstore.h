@@ -1,0 +1,61 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+#pragma once
+#include <QHash>
+#include <QObject>
+#include <QTimer>
+
+#include "pillitem.h"
+
+namespace Taos::Pilld {
+
+// Owns the single ordered list of pill items, expiry timers, and fail-closed lock gate.
+class PillStore : public QObject {
+    Q_OBJECT
+public:
+    explicit PillStore(QObject *parent = nullptr);
+
+    bool locked() const { return m_locked; }
+    void setLocked(bool locked);
+
+    // Override TTLs for deterministic unit tests (0 = keep defaults).
+    void setVolumeTtlMs(int ms) { m_volumeTtlMs = ms; }
+    void setCodeTtlMs(int ms) { m_codeTtlMs = ms; }
+
+    void upsert(PillItem item);
+    bool remove(const QString &id);
+
+    void pushVolume(int percent, bool muted);
+    void pushBrightness(int percent);
+    void ingestNotification(quint32 notifyId, const QString &appName, const QString &title,
+                            const QString &body, const QStringList &actions, bool isQuestion);
+    void closeNotification(quint32 notifyId);
+    void pushMedia(const QString &playerId, const QString &title, const QString &artist,
+                   const QString &artUrl, bool playing, bool canControl);
+    void clearMedia(const QString &playerId);
+    void pushTimer(const QString &timerId, const QString &label, qint64 remainingMs, bool ended);
+    void clearTimer(const QString &timerId);
+    void pushPrivacy(const QString &kind, bool active);
+
+    // Returns the login code once (empty if locked, missing, or expired) and deletes it immediately.
+    QString consumeCode(const QString &id);
+
+    QList<PillItem> orderedItems() const;
+    QString toJson() const;
+
+Q_SIGNALS:
+    void changed();
+    void lockedChanged(bool locked);
+
+private:
+    void cancelTimer(const QString &id);
+    void scheduleExpiry(const QString &id, int ttlMs);
+
+    bool m_locked = true;  // fail closed until LockWatch proves unlocked
+    int m_volumeTtlMs = kVolumeBrightnessTtlMs;
+    int m_codeTtlMs = kLoginCodeTtlMs;
+    qint64 m_seq = 0;
+    QHash<QString, PillItem> m_items;
+    QHash<QString, QTimer *> m_timers;
+};
+
+}  // namespace Taos::Pilld
