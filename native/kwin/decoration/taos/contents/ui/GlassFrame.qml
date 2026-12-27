@@ -18,7 +18,8 @@ Item {
 
     readonly property color glassTop: light ? Qt.rgba(0.96, 0.97, 0.98, active ? 0.78 : 0.72) : Qt.rgba(0.11, 0.11, 0.12, active ? 0.68 : 0.62)
     readonly property color glassBottom: light ? Qt.rgba(0.92, 0.93, 0.95, active ? 0.86 : 0.80) : Qt.rgba(0.09, 0.09, 0.10, active ? 0.80 : 0.74)
-    readonly property color rimColor: light ? Qt.rgba(1, 1, 1, 0.92) : Qt.rgba(1, 1, 1, 0.32)
+    readonly property color rimTop: light ? Qt.rgba(1, 1, 1, 0.95) : Qt.rgba(1, 1, 1, 0.36)
+    readonly property color rimBottom: light ? Qt.rgba(1, 1, 1, 0.44) : Qt.rgba(1, 1, 1, 0.10)
     readonly property color ink: light ? "#18181A" : "#F2F2F4"
     readonly property color inkInactive: light ? "#3A3A3E" : "#C4C4CA"
     readonly property color danger: "#E0786F"
@@ -43,8 +44,14 @@ Item {
             GradientStop { position: 0.0; color: frame.glassTop }
             GradientStop { position: 1.0; color: frame.glassBottom }
         }
-        border.width: frame.maxed ? 0 : 1
-        border.color: frame.rimColor
+
+        RimBorder {
+            anchors.fill: parent
+            visible: !frame.maxed
+            radius: frame.frameRadius
+            rimTop: frame.rimTop
+            rimBottom: frame.rimBottom
+        }
     }
 
     // ---- buttons: 15 px rings on the left, glyphs on pointing at the group ----
@@ -76,15 +83,32 @@ Item {
                 width: Math.min(parent.width, titleTxt.implicitWidth + 24)
                 spacing: 8
 
-                Rectangle {
+                Item {
                     anchors.verticalCenter: parent.verticalCenter
-                    width: 16; height: 16; radius: 4
-                    color: Qt.rgba(frame.ink.r, frame.ink.g, frame.ink.b, 0.14)
-                    Text {
-                        anchors.centerIn: parent
-                        text: (deco.client.caption && deco.client.caption.length > 0) ? deco.client.caption.charAt(0).toUpperCase() : "T"
-                        color: frame.active ? frame.ink : frame.inkInactive
-                        font.family: "Inter"; font.pixelSize: 10; font.weight: Font.Bold
+                    width: 16; height: 16
+
+                    Loader {
+                        id: appIconLoader
+                        anchors.fill: parent
+                        source: "AppIcon.qml"
+                        onLoaded: {
+                            if (item) {
+                                item.iconSource = Qt.binding(function() { return deco.client.icon; });
+                            }
+                        }
+                    }
+
+                    Rectangle {
+                        anchors.fill: parent
+                        radius: 4
+                        visible: !(appIconLoader.item && appIconLoader.item.hasIcon)
+                        color: Qt.rgba(frame.ink.r, frame.ink.g, frame.ink.b, 0.14)
+                        Text {
+                            anchors.centerIn: parent
+                            text: (deco.client.caption && deco.client.caption.length > 0) ? deco.client.caption.charAt(0).toUpperCase() : "T"
+                            color: frame.active ? frame.ink : frame.inkInactive
+                            font.family: "Inter"; font.pixelSize: 10; font.weight: Font.Bold
+                        }
                     }
                 }
 

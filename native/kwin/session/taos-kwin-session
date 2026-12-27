@@ -228,9 +228,19 @@ PATH=$PREFIX/session-bin:$HOME/.local/bin:$PATH
 export XDG_CURRENT_DESKTOP XDG_SESSION_DESKTOP XDG_SESSION_TYPE MOZ_ENABLE_WAYLAND QT_QPA_PLATFORM XDG_DATA_DIRS XDG_CONFIG_DIRS PATH
 # KWin and the KDE tools use the system Qt: never the shell's private Qt.
 unset LD_LIBRARY_PATH QT_PLUGIN_PATH QML_IMPORT_PATH QT_WAYLAND_SHELL_INTEGRATION
-if [ -d "$PREFIX/lib/qml" ]; then
-    QML_IMPORT_PATH="$PREFIX/lib/qml"
-    export QML_IMPORT_PATH
+KWIN_QML_DIR=${TAOS_KWIN_QML_DIR:-/opt/taos/shell/kwin-qml}
+if [ -r "$KWIN_QML_DIR/org/taos/kwin/glassregion/qt-abi" ]; then
+    plugin_abi=$(head -n 1 "$KWIN_QML_DIR/org/taos/kwin/glassregion/qt-abi" | tr -d '[:space:]')
+    sys_qt=$(dpkg-query -W -f='${Version}\n' libqt6core6t64 2>/dev/null | sed -n 's/^\([0-9]*\.[0-9]*\).*/\1/p' | head -n 1)
+    if [ -z "$sys_qt" ] && command -v qtpaths6 >/dev/null 2>&1; then
+        sys_qt=$(qtpaths6 --qt-version 2>/dev/null | cut -d. -f1-2)
+    fi
+    if [ -n "$plugin_abi" ] && [ "$plugin_abi" = "$sys_qt" ]; then
+        QML_IMPORT_PATH="$KWIN_QML_DIR"
+        export QML_IMPORT_PATH
+    else
+        log "skipping $KWIN_QML_DIR (built for Qt ${plugin_abi:-unknown}, system Qt is ${sys_qt:-unknown}); frames load without blur"
+    fi
 fi
 # Prefer Mesa (the display GPU is Intel; the NVIDIA cards are compute only).
 [ -r /usr/share/glvnd/egl_vendor.d/50_mesa.json ] && __EGL_VENDOR_LIBRARY_FILENAMES=/usr/share/glvnd/egl_vendor.d/50_mesa.json \

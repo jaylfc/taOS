@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 #include "glassregion.h"
 
+#include <QSettings>
+#include <QStandardPaths>
 #include <QVariantMap>
 #include <algorithm>
 #include <cmath>
@@ -68,4 +70,14 @@ void GlassRegion::rebuild() {
     if (next == m_region && next.isNull() == m_region.isNull()) return;
     m_region = next;
     emit regionChanged();
+}
+
+QVariant GlassRegion::readConfig(const QString &key, const QVariant &defaultValue) const {
+    const QString cfgDir = QStandardPaths::writableLocation(QStandardPaths::GenericConfigLocation);
+    if (cfgDir.isEmpty()) return defaultValue;
+    QSettings ini(cfgDir + QStringLiteral("/auroraerc"), QSettings::IniFormat);
+    ini.beginGroup(QStringLiteral("taos"));
+    const QVariant val = ini.value(key, defaultValue);
+    ini.endGroup();
+    return val;
 }

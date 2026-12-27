@@ -31,7 +31,7 @@ Decoration {
     readonly property real winH: height - (maxed ? 0 : padding.top + padding.bottom)
 
     alpha: true
-    supportsMask: true
+    property bool supportsMask: true
 
     // Exposed to KWin's Aurorae Decoration::updateBlur as a real QRegion (or null when plugin absent).
     property var decorationMask: blurLoader.item ? blurLoader.item.region : null
@@ -60,10 +60,32 @@ Decoration {
         padding.top = shadowSize - shadowOffset; padding.bottom = shadowSize + shadowOffset;
     }
 
+    property string loadedStyle: ""
+
+    function loadStyle() {
+        var target = isGlassFrame ? "glass" : "islands";
+        if (loadedStyle === target && styleLoader.status === Loader.Ready) return;
+        loadedStyle = target;
+        styleLoader.setSource(
+            isGlassFrame ? "GlassFrame.qml" : "IslandsFrame.qml",
+            { root: root, deco: decoration }
+        );
+    }
+
+    function readSetting(key, fallback) {
+        if (typeof decoration.readConfig === "function") {
+            return decoration.readConfig(key, fallback);
+        }
+        if (blurLoader.item && typeof blurLoader.item.readConfig === "function") {
+            return blurLoader.item.readConfig(key, fallback);
+        }
+        return fallback;
+    }
+
     function reloadConfig() {
-        frameStyle = parseStyle(decoration.readConfig("style", "islands"));
-        hideInactive = parseBool(decoration.readConfig("hideInactive", false), false);
-        var schemeVal = String(decoration.readConfig("scheme", "")).toLowerCase();
+        frameStyle = parseStyle(readSetting("style", "islands"));
+        hideInactive = parseBool(readSetting("hideInactive", false), false);
+        var schemeVal = String(readSetting("scheme", "")).toLowerCase();
         if (schemeVal === "light") {
             lightScheme = true;
         } else if (schemeVal === "dark") {
@@ -73,14 +95,20 @@ Decoration {
             var c = options.titleBarColor;
             lightScheme = (0.2126 * c.r + 0.7152 * c.g + 0.0722 * c.b) > 0.5;
         }
-        animationsEnabled = parseBool(decoration.readConfig("animations", true), true);
+        animationsEnabled = parseBool(readSetting("animations", true), true);
         applyBorders();
+        loadStyle();
     }
 
     Component.onCompleted: reloadConfig()
+    onIsGlassFrameChanged: {
+        applyBorders();
+        loadStyle();
+    }
 
     Connections {
         target: decoration
+        ignoreUnknownSignals: true
         function onConfigChanged() { root.reloadConfig() }
     }
 
@@ -114,20 +142,17 @@ Decoration {
     Loader {
         id: styleLoader
         anchors.fill: parent
-        source: root.isGlassFrame ? "GlassFrame.qml" : "IslandsFrame.qml"
-        onLoaded: {
-            if (item) {
-                item.root = root;
-                item.deco = decoration;
-            }
-        }
+        onLoaded: blurLoader.syncBlur()
     }
 
     // ---- optional C++ GlassRegion blur shape (never a hard import so frame loads without it) ----
     Loader {
         id: blurLoader
         source: "GlassRegionBridge.qml"
-        onLoaded: syncBlur()
+        onLoaded: {
+            root.reloadConfig();
+            syncBlur();
+        }
         onStatusChanged: {
             if (status === Loader.Error) {
                 // Gracefully continue without blur when the C++ plugin is absent.

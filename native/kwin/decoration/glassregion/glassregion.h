@@ -24,6 +24,8 @@ public:
 
     QRegion region() const { return m_region; }
 
+    Q_INVOKABLE QVariant readConfig(const QString &key, const QVariant &defaultValue = {}) const;
+
     static QRegion buildRoundedRect(qreal x, qreal y, qreal w, qreal h, qreal radius, qreal scale = 1.0);
 
 signals:

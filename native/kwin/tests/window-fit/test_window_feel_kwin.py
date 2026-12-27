@@ -29,7 +29,7 @@ BASE = (400, 200, 1200, 600)
 
 
 class Desk:
-    def __init__(self, root, dock=(), style=None, hide_inactive=False, compose="Q"):
+    def __init__(self, root, dock=(), style=None, hide_inactive=False, scheme="dark", compose="Q"):
         """dock: None = the plain stand-in dock of the other tests; () = the same; a tuple of wlclient's dock
         arguments = that dock; False = no dock at all."""
         self.style = style or os.environ.get("TAOS_FRAME_STYLE", "islands")
@@ -37,21 +37,23 @@ class Desk:
         with open(os.path.join(KWIN_DIR, "profiles/desktop/kwinrc")) as f:
             kwinrc = f.read()
         share = os.path.join(root, "opt/taos/kwin/share")
-        qml_dir = os.path.join(root, "opt/taos/kwin/lib/qml")
+        qml_dir = os.environ.get("TAOS_KWIN_QML_DIR") or os.path.join(root, "opt/taos/shell/kwin-qml")
         own = {} if dock == () else {"dock": None}
         env = {
             "KWIN_WAYLAND_NO_PERMISSION_CHECKS": "1",
-            "KWIN_COMPOSE": compose,
             "XDG_DATA_DIRS": share + ":" + os.environ.get("XDG_DATA_DIRS", "/usr/local/share:/usr/share"),
         }
+        if compose:
+            env["KWIN_COMPOSE"] = compose
         if os.path.isdir(qml_dir):
             env["QML_IMPORT_PATH"] = qml_dir
-        self.s = Session(root, kwinrc=kwinrc, **own, extra_env=env)
-        # Write auroraerc for the requested frame style and hideInactive option.
-        cfg_dir = self.s.env.get("XDG_CONFIG_HOME", os.path.join(self.s.dir, "config"))
-        os.makedirs(cfg_dir, exist_ok=True)
-        with open(os.path.join(cfg_dir, "auroraerc"), "w", encoding="utf-8") as af:
-            af.write(f"[taos]\nstyle={self.style}\nhideInactive={'true' if hide_inactive else 'false'}\n")
+        auroraerc = (
+            f"[taos]\nstyle={self.style}\n"
+            f"hideInactive={'true' if hide_inactive else 'false'}\n"
+            f"scheme={scheme}\n"
+            f"animations=false\n"
+        )
+        self.s = Session(root, kwinrc=kwinrc, **own, extra_env=env, extra_configs={"auroraerc": auroraerc})
         if dock:
             self.s.spawn([sys.executable, CLIENT, "dock", *map(str, dock)], "dock.log")
             self.s.until(lambda: "dock mapped" in self.s.read("dock.log"), "the dock")
@@ -60,7 +62,8 @@ class Desk:
     def window(self, app="bar", size="800x600", *args):
         w = self.s.app(app, size, "--decorated", *args)
         if w["h"] == int(size.split("x")[1]):
-            raise AssertionError("no title bar: is KWin's Aurorae plugin installed? %s" % w)
+            klog = self.s.read("kwin.log")[-1200:]
+            raise AssertionError("no title bar: is KWin's Aurorae plugin installed? %s\nkwin.log:\n%s" % (w, klog))
         return w
 
     def get(self, app="bar"):
@@ -428,9 +431,65 @@ def t_a_minimum_height_is_kept(d):
         raise AssertionError("the minimum height was not kept: %s and %s in %s" % (frame(a), frame(b), area))
 
 
+def t_glass_frame_moves_resizes_and_buttons_work(d):
+    d.window()
+    w = d.place(*BASE)
+    if w["h"] != BASE[3]:
+        raise AssertionError("unexpected frame height: %s" % (frame(w),))
+    # Move from title bar below top 3 px strip.
+    a = d.drag(w["x"] + 600, w["y"] + 20, 30, 25)
+    if what(w, a) != "move":
+        raise AssertionError("glass title bar did not move: %s -> %s" % (frame(w), frame(a)))
+    # Top strip resizes.
+    w = d.place(*BASE)
+    a = d.drag(w["x"] + 600, w["y"] + 1, 0, -40)
+    if what(w, a) != "resize":
+        raise AssertionError("glass top strip did not resize: %s -> %s" % (frame(w), frame(a)))
+    # Buttons work (maximise, restore, close).
+    w = d.place(*BASE)
+    d.pointer.click(w["x"] + 80, w["y"] + 22)
+    a = d.get()
+    if a["max"] != 3:
+        raise AssertionError("glass maximise button did nothing: %s" % a)
+    d.pointer.click(a["x"] + 80, a["y"] + 22)
+    a = d.get()
+    if a["max"] != 0:
+        raise AssertionError("glass restore button did nothing: %s" % a)
+    d.pointer.click(w["x"] + 28, w["y"] + 22)
+    time.sleep(0.5)
+    if any(v["app"] == "bar" for v in d.s.script()):
+        raise AssertionError("glass close button did nothing")
+
+
+t_glass_frame_moves_resizes_and_buttons_work.style = "glass"
+
+
+def t_hide_inactive_hover_brings_islands_back_and_close_works(d):
+    d.window("back")
+    wb = d.place(300, 200, 700, 500, app="back")
+    d.window("front")
+    wf = d.place(1200, 200, 700, 500, app="front")
+    # Focus front so back is inactive and its islands are hidden.
+    d.pointer.click(wf["x"] + 350, wf["y"] + 250)
+    time.sleep(0.3)
+    if say(d, ACTIVE) != "front":
+        raise AssertionError("front did not take focus: %s" % say(d, ACTIVE))
+    # Hover over back's 48 px title strip, then click its close button.
+    d.pointer.move(wb["x"] + 22, wb["y"] + 20)
+    time.sleep(0.3)
+    d.pointer.click(wb["x"] + 22, wb["y"] + 20)
+    time.sleep(0.5)
+    if any(v["app"] == "back" for v in d.s.script()):
+        raise AssertionError("clicking close on hovered hidden-inactive island did not close back")
+
+
+t_hide_inactive_hover_brings_islands_back_and_close_works.hide_inactive = True
+
+
 TESTS = [t_stacked_tiles_are_equal_halves_of_the_usable_area, t_a_dragged_split_lasts_only_as_long_as_its_windows,
          t_a_minimum_height_is_kept, t_every_row_of_the_title_bar_below_the_strip_moves, t_the_strip_and_the_corners_resize,
-         t_the_title_bar_buttons_work, t_after_opening_a_window_is_the_persons,
+         t_the_title_bar_buttons_work, t_glass_frame_moves_resizes_and_buttons_work,
+         t_hide_inactive_hover_brings_islands_back_and_close_works, t_after_opening_a_window_is_the_persons,
          t_a_resized_bottom_edge_stops_above_the_dock, t_a_window_without_a_title_bar_stops_there_too,
          t_the_largest_window_is_the_whole_area, t_a_dock_on_the_left_keeps_its_gap_and_the_other_edges_are_free,
          t_without_a_dock_there_is_no_gap, t_a_window_already_behind_the_dock_is_left_there,
@@ -455,7 +514,12 @@ def main():
                 continue
             desk = None
             try:
-                desk = Desk(root, getattr(test, "dock", ()))
+                desk = Desk(
+                    root,
+                    getattr(test, "dock", ()),
+                    style=getattr(test, "style", None),
+                    hide_inactive=getattr(test, "hide_inactive", False),
+                )
                 test(desk)
                 passed += 1
                 print("ok   " + name, flush=True)

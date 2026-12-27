@@ -122,21 +122,54 @@ jobs:
           sudo apt-get install -y --no-install-recommends python3-pytest python3-yaml
           python3 -m pytest tests/test_distro_*.py -q -p no:cacheprovider --noconftest
 
+  kwin-glassregion:
+    # Build the KWin decoration blur QML module against Debian 13's system Qt (the exact Qt KWin 6.3.6 uses).
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    container:
+      image: debian:trixie
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7
+      - name: Debian 13 system Qt build packages
+        run: |
+          apt-get update
+          apt-get install -y --no-install-recommends build-essential cmake ninja-build qt6-base-dev qt6-declarative-dev
+      - name: Build, test and stage org.taos.kwin.glassregion
+        run: |
+          cmake -S native/kwin/decoration/glassregion -B build-glassregion -G Ninja -DCMAKE_BUILD_TYPE=Release
+          cmake --build build-glassregion --parallel 2
+          ctest --test-dir build-glassregion --output-on-failure
+          cmake --install build-glassregion --prefix "$RUNNER_TEMP/kwin-qml"
+      - name: Upload KWin QML module artifact
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7
+        with:
+          name: kwin-glassregion-qml
+          path: ${{ runner.temp }}/kwin-qml
+          if-no-files-found: error
+
   kwin-window-fit:
     # The window rule against the KWin the desktop ships (Debian trixie, KWin 6), on virtual outputs.
     # ubuntu-24.04 has KWin 5, whose script API is different.
     runs-on: ubuntu-24.04
-    timeout-minutes: 20
+    timeout-minutes: 25
     container:
       image: debian:trixie
       options: --cap-add SYS_NICE  # kwin_wayland carries this file capability and cannot start without it
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7
-      - name: KWin, Chromium and the bridge's Python packages
+      - name: KWin, Chromium, system Qt and the bridge's Python packages
         run: |
           apt-get update
           apt-get install -y --no-install-recommends kwin-wayland kwin-common dbus-daemon dbus-bin python3-dbus \
-            python3-gi chromium fonts-dejavu-core
+            python3-gi python3-pil chromium fonts-dejavu-core build-essential cmake ninja-build qt6-base-dev \
+            qt6-declarative-dev libgl1-mesa-dri libegl-mesa0
+      - name: Build org.taos.kwin.glassregion against Debian system Qt
+        run: |
+          cmake -S native/kwin/decoration/glassregion -B /tmp/build-glassregion -G Ninja -DCMAKE_BUILD_TYPE=Release
+          cmake --build /tmp/build-glassregion --parallel 2
+          ctest --test-dir /tmp/build-glassregion --output-on-failure
+          cmake --install /tmp/build-glassregion --prefix /tmp/kwin-qml
+          chmod -R a+rX /tmp/kwin-qml
       - name: window-fit in a real KWin
         # as an ordinary user, as a session runs. Docker's seccomp profile leaves no namespaces for Chromium's
         # sandbox, so this test run alone starts Chromium without it.
@@ -145,10 +178,22 @@ jobs:
           chmod -R a+rX .
           su tester -c 'TAOS_TEST_REQUIRE_KWIN=1 TAOS_TEST_REQUIRE_CHROMIUM=1 TAOS_TEST_CHROMIUM_ARGS=--no-sandbox \
             python3 native/kwin/tests/window-fit/test_window_fit_kwin.py'
-      - name: the title bar under a real pointer
+      - name: the title bar under a real pointer (Islands, Glass, hideInactive hover)
         run: |
           su tester -c 'TAOS_TEST_REQUIRE_KWIN=1 TAOS_TEST_REQUIRE_CHROMIUM=1 TAOS_TEST_CHROMIUM_ARGS=--no-sandbox \
-            python3 native/kwin/tests/window-fit/test_window_feel_kwin.py'
+            TAOS_KWIN_QML_DIR=/tmp/kwin-qml python3 native/kwin/tests/window-fit/test_window_feel_kwin.py'
+      - name: OpenGL (llvmpipe) blur and frame screenshots
+        run: |
+          mkdir -p /tmp/frame-shots && chown tester:tester /tmp/frame-shots
+          su tester -c 'TAOS_TEST_REQUIRE_KWIN=1 TAOS_KWIN_QML_DIR=/tmp/kwin-qml TAOS_FRAME_SHOTS_DIR=/tmp/frame-shots \
+            python3 native/kwin/tests/window-fit/test_window_frames_blur_kwin.py'
+      - name: Upload window frame screenshots
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7
+        with:
+          name: kwin-window-frame-screenshots
+          path: /tmp/frame-shots
+          if-no-files-found: warn
 
   rust:
     runs-on: ubuntu-24.04
@@ -343,11 +388,16 @@ jobs:
             done'
 
   native-bundle:
-    needs: toolchain
+    needs: [toolchain, kwin-glassregion]
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7
+      - name: Download KWin QML module (built against Debian 13 system Qt)
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333  # v8
+        with:
+          name: kwin-glassregion-qml
+          path: ${{ runner.temp }}/kwin-qml
       - uses: actions/cache/restore@0400d5f644dc74513175e3cd8d07132dd4860809  # v4.2.4
         with:
           path: |
@@ -396,7 +446,8 @@ jobs:
             --licences "$stage/opt/taos/apps/licenses" --sources "$RUNNER_TEMP/bundle/sources" \
             /usr/lib/x86_64-linux-gnu/libzim.so.8
           sh native/install-desktop.sh --root "$stage" \
-            --shell-build build-shell --apps-lib "$RUNNER_TEMP/apps-lib" \
+            --shell-build build-shell --kwin-qml-dir "$RUNNER_TEMP/kwin-qml" \
+            --apps-lib "$RUNNER_TEMP/apps-lib" \
             --apps-build build-apps --apps-build build-activity --apps-build build-settings
           # the bundle packer reads the staged root and writes the archive, checksum and manifest
           sh native/ci/build-native-bundle.sh --root "$stage" --out "$RUNNER_TEMP/bundle"

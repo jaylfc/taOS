@@ -21,20 +21,32 @@ qt_add_qml_module(taosglassregion
         glassregion.cpp
 )
 target_link_libraries(taosglassregion PRIVATE Qt6::Core Qt6::Gui Qt6::Qml)
+set_target_properties(taosglassregion taosglassregionplugin PROPERTIES
+    INSTALL_RPATH "$ORIGIN"
+)
+
+# Record the Qt major.minor ABI this plugin was compiled against so taos-kwin-session
+# only exposes it to KWin when the system Qt minor matches (preventing ABI crashes).
+file(WRITE "${CMAKE_CURRENT_BINARY_DIR}/org/taos/kwin/glassregion/qt-abi"
+    "${Qt6Core_VERSION_MAJOR}.${Qt6Core_VERSION_MINOR}\n")
 
 install(TARGETS taosglassregion taosglassregionplugin
-    LIBRARY DESTINATION lib/qml/org/taos/kwin/glassregion
-    ARCHIVE DESTINATION lib/qml/org/taos/kwin/glassregion
+    LIBRARY DESTINATION org/taos/kwin/glassregion
+    ARCHIVE DESTINATION org/taos/kwin/glassregion
 )
 install(FILES
     ${CMAKE_CURRENT_BINARY_DIR}/org/taos/kwin/glassregion/qmldir
-    DESTINATION lib/qml/org/taos/kwin/glassregion
+    ${CMAKE_CURRENT_BINARY_DIR}/org/taos/kwin/glassregion/qt-abi
+    DESTINATION org/taos/kwin/glassregion
 )
 
 if(Qt6Test_FOUND)
     enable_testing()
     qt_add_executable(test_glassregion test_glassregion.cpp glassregion.cpp glassregion.h)
     target_link_libraries(test_glassregion PRIVATE Qt6::Core Qt6::Gui Qt6::Qml Qt6::Test)
+    target_compile_definitions(test_glassregion PRIVATE
+        TAOS_DECO_UI_DIR="${CMAKE_CURRENT_SOURCE_DIR}/../taos/contents/ui"
+    )
     add_test(NAME test_glassregion COMMAND test_glassregion)
     set_tests_properties(test_glassregion PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen;LC_ALL=C")
 endif()

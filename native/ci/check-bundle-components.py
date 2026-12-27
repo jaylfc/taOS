@@ -45,6 +45,18 @@ def missing_components(root):
     return missing
 
 
+def missing_kwin_qml(root):
+    """The KWin decoration blur QML module (built against system Qt, installed outside opt/taos/kwin)."""
+    base = root / "opt/taos/shell/kwin-qml/org/taos/kwin/glassregion"
+    missing = []
+    for name in ("qmldir", "qt-abi"):
+        if not (base / name).is_file():
+            missing.append(f"opt/taos/shell/kwin-qml/org/taos/kwin/glassregion/{name}")
+    if not list(base.glob("*.so")):
+        missing.append("opt/taos/shell/kwin-qml/org/taos/kwin/glassregion/*.so")
+    return missing
+
+
 def missing_granted(root):
     """The programs under /opt/taos that our own grants name and the bundle lacks."""
     missing = []
@@ -52,6 +64,18 @@ def missing_granted(root):
         for program in re.findall(r"^Exec=/(opt/taos/\S+)", grant.read_text(), re.M):
             if not (root / program).is_file():
                 missing.append(f"{program} (granted by {grant.name})")
+    return missing
+
+
+def missing_kwin_qml(root):
+    """The KWin decoration blur QML module (built against system Qt, installed outside opt/taos/kwin)."""
+    base = root / "opt/taos/shell/kwin-qml/org/taos/kwin/glassregion"
+    missing = []
+    for name in ("qmldir", "qt-abi"):
+        if not (base / name).is_file():
+            missing.append(f"opt/taos/shell/kwin-qml/org/taos/kwin/glassregion/{name}")
+    if not list(base.glob("*.so")):
+        missing.append("opt/taos/shell/kwin-qml/org/taos/kwin/glassregion/*.so")
     return missing
 
 
@@ -81,7 +105,7 @@ def main(argv):
         else:
             root = Path(tmp)
             subprocess.run(["tar", "--zstd", "-xf", str(source), "-C", tmp], check=True)
-        missing = missing_components(root) + missing_granted(root)
+        missing = missing_components(root) + missing_granted(root) + missing_kwin_qml(root)
         unpackaged = not_in_package(root, Path(argv[2])) if len(argv) == 3 else []
         unwanted = test_programs(root)
     for path in missing:

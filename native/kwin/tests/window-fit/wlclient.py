@@ -99,13 +99,40 @@ class Wire:
         self.send(self.reg, 0, struct.pack("=I", name) + string(iface) + struct.pack("=II", min(version, have), oid))
         return oid
 
-    def buffer(self, w, h):
-        """A solid wl_buffer of w x h."""
+    def buffer(self, w, h, pattern="solid"):
+        """A wl_buffer of w x h (solid, stripes, dark, or light)."""
         size = w * h * 4
         fd = os.memfd_create("wlclient")
         os.ftruncate(fd, size)
         with mmap.mmap(fd, size) as m:
-            m.write(b"\x40\x60\x80\xff" * (w * h))
+            if pattern == "stripes":
+                # 6 px alternating black and white vertical stripes (ARGB8888 little-endian: B G R A).
+                row = bytearray()
+                for x in range(w):
+                    row.extend(b"\xf0\xf0\xf0\xff" if (x // 6) % 2 == 0 else b"\x10\x10\x10\xff")
+                row_bytes = bytes(row)
+                for _ in range(h):
+                    m.write(row_bytes)
+            elif pattern == "light":
+                row = bytearray()
+                for x in range(w):
+                    v = 210 + (x * 35) // max(1, w)
+                    row.extend(bytes((v, v - 4, v - 8, 255)))
+                row_bytes = bytes(row)
+                for _ in range(h):
+                    m.write(row_bytes)
+            elif pattern == "dark":
+                row = bytearray()
+                for x in range(w):
+                    r = 22 + (x * 42) // max(1, w)
+                    g = 28 + (x * 36) // max(1, w)
+                    b = 46 + (x * 52) // max(1, w)
+                    row.extend(bytes((b, g, r, 255)))
+                row_bytes = bytes(row)
+                for _ in range(h):
+                    m.write(row_bytes)
+            else:
+                m.write(b"\x40\x60\x80\xff" * (w * h))
         pool = self.new()
         self.send(self.shm, 0, struct.pack("=Ii", pool, size), fds=(fd,))
         buf = self.new()
@@ -130,10 +157,32 @@ def setup():
     return wl
 
 
-def commit(wl, w, h):
-    wl.send(wl.surface, 1, struct.pack("=Iii", wl.buffer(w, h), 0, 0))
+def commit(wl, w, h, pattern="solid"):
+    wl.send(wl.surface, 1, struct.pack("=Iii", wl.buffer(w, h, pattern=pattern), 0, 0))
     wl.send(wl.surface, 9, struct.pack("=iiii", 0, 0, w, h))
     wl.send(wl.surface, 6)
+
+
+def wallpaper(pattern="stripes"):
+    """A full-output background layer surface for blur and screenshot tests."""
+    wl = setup()
+    shell = wl.bind("zwlr_layer_shell_v1", 1)
+
+    def on_configure(opcode, body):
+        if opcode == 0:
+            serial, w, h = struct.unpack("=III", body[:12])
+            wl.send(layer, 6, struct.pack("=I", serial))
+            commit(wl, w or 1280, h or 720, pattern=pattern)
+            print("wallpaper mapped %dx%d" % (w, h), flush=True)
+    layer = wl.new(on_configure)
+    # layer 0 = background; anchors top(1)|bottom(2)|left(4)|right(8) = 15; exclusive_zone = -1
+    wl.send(shell, 0, struct.pack("=IIII", layer, wl.surface, 0, 0) + string("test-wallpaper"))
+    wl.send(layer, 0, struct.pack("=II", 0, 0))
+    wl.send(layer, 1, struct.pack("=I", 15))
+    wl.send(layer, 2, struct.pack("=i", -1))
+    wl.send(wl.surface, 6)
+    while True:
+        wl.dispatch()
 
 
 def dock(size, gap=0, edge="bottom", scope="test-dock"):
@@ -226,6 +275,8 @@ def app(appid, first, args):
         wl.send(deco, 1, struct.pack("=I", 2))   # server side
     if "--min" in args:
         wl.send(top, 8, struct.pack("=ii", *size(args[args.index("--min") + 1])))
+    if "--max" in args:
+        wl.send(top, 7, struct.pack("=ii", *size(args[args.index("--max") + 1])))
     if "--fullscreen" in args:
         wl.send(top, 11, struct.pack("=I", 0))
     if "--maximized" in args:
@@ -239,6 +290,8 @@ if __name__ == "__main__":
     a = sys.argv[1:]
     if a[:1] == ["dock"]:
         dock(int(a[1]), *([int(a[2])] + a[3:] if len(a) > 2 else []))
+    elif a[:1] == ["wallpaper"]:
+        wallpaper(a[1] if len(a) > 1 else "stripes")
     elif a[:1] == ["app"]:
         app(a[1], size(a[2]), a[3:])
     else:

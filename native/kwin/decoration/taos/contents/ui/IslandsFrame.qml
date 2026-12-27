@@ -94,8 +94,13 @@ Item {
                 GradientStop { position: 0.0; color: islands.glassTop }
                 GradientStop { position: 1.0; color: islands.glassBottom }
             }
-            border.width: 1
-            border.color: islands.rimTop
+
+            RimBorder {
+                anchors.fill: parent
+                radius: islands.islandR
+                rimTop: islands.rimTop
+                rimBottom: islands.rimBottom
+            }
 
             Row {
                 anchors.centerIn: parent
@@ -129,8 +134,13 @@ Item {
                 GradientStop { position: 0.0; color: islands.glassTop }
                 GradientStop { position: 1.0; color: islands.glassBottom }
             }
-            border.width: 1
-            border.color: islands.rimTop
+
+            RimBorder {
+                anchors.fill: parent
+                radius: islands.islandR
+                rimTop: islands.rimTop
+                rimBottom: islands.rimBottom
+            }
 
             Row {
                 anchors.fill: parent
@@ -138,15 +148,32 @@ Item {
                 anchors.rightMargin: 14
                 spacing: 8
 
-                Rectangle {
+                Item {
                     anchors.verticalCenter: parent.verticalCenter
-                    width: 16; height: 16; radius: 4
-                    color: Qt.rgba(islands.ink.r, islands.ink.g, islands.ink.b, 0.14)
-                    Text {
-                        anchors.centerIn: parent
-                        text: (deco.client.caption && deco.client.caption.length > 0) ? deco.client.caption.charAt(0).toUpperCase() : "T"
-                        color: islands.active ? islands.ink : islands.inkInactive
-                        font.family: "Inter"; font.pixelSize: 10; font.weight: Font.Bold
+                    width: 16; height: 16
+
+                    Loader {
+                        id: appIconLoader
+                        anchors.fill: parent
+                        source: "AppIcon.qml"
+                        onLoaded: {
+                            if (item) {
+                                item.iconSource = Qt.binding(function() { return deco.client.icon; });
+                            }
+                        }
+                    }
+
+                    Rectangle {
+                        anchors.fill: parent
+                        radius: 4
+                        visible: !(appIconLoader.item && appIconLoader.item.hasIcon)
+                        color: Qt.rgba(islands.ink.r, islands.ink.g, islands.ink.b, 0.14)
+                        Text {
+                            anchors.centerIn: parent
+                            text: (deco.client.caption && deco.client.caption.length > 0) ? deco.client.caption.charAt(0).toUpperCase() : "T"
+                            color: islands.active ? islands.ink : islands.inkInactive
+                            font.family: "Inter"; font.pixelSize: 10; font.weight: Font.Bold
+                        }
                     }
                 }
 

@@ -52,3 +52,5 @@ share/kwin/decorations/taos/contents/ui/main.qml	changed	tsk-hppksc: Islands (de
 share/kwin/decorations/taos/contents/ui/IslandsFrame.qml	added	tsk-hppksc: Islands (style B, default) KWin decoration view
 share/kwin/decorations/taos/contents/ui/GlassFrame.qml	added	tsk-hppksc: Glass frame (style C) KWin decoration view
 share/kwin/decorations/taos/contents/ui/GlassRegionBridge.qml	added	tsk-hppksc: optional Loader bridge to org.taos.kwin.glassregion C++ QML plugin
+share/kwin/decorations/taos/contents/ui/RimBorder.qml	added	tsk-hppksc: 1 px top-to-bottom fading glass rim border without interior alpha bleed
+share/kwin/decorations/taos/contents/ui/AppIcon.qml	added	tsk-hppksc: optional Loader bridge to Kirigami.Icon for real app icons with monogram fallback

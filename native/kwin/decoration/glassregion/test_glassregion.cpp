@@ -1,7 +1,11 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
+#include <QDir>
+#include <QFile>
 #include <QQmlComponent>
 #include <QQmlEngine>
 #include <QRegion>
+#include <QTemporaryDir>
+#include <QUrl>
 #include <QtTest>
 
 #include "glassregion.h"
@@ -14,6 +18,12 @@ static QVariantMap makeRect(qreal x, qreal y, qreal w, qreal h, qreal r) {
         {QStringLiteral("height"), h},
         {QStringLiteral("radius"), r},
     };
+}
+
+static bool writeFile(const QString &path, const QByteArray &content) {
+    QFile f(path);
+    if (!f.open(QIODevice::WriteOnly | QIODevice::Truncate)) return false;
+    return f.write(content) == content.size();
 }
 
 class TestGlassRegion : public QObject {
@@ -95,21 +105,6 @@ private slots:
         QQmlComponent comp(&engine);
         comp.setData(
             "import QtQuick\n"
-            "Item {\n"
-            "  property var decorationMask: blurLoader.item ? blurLoader.item.region : null\n"
-            "  Loader {\n"
-            "    id: blurLoader\n"
-            "    sourceComponent: Component {\n"
-            "      import org.taos.kwin.glassregion 1.0\n"
-            "      GlassRegion { rects: [{x: 0, y: 0, width: 80, height: 40, radius: 12}] }\n"
-            "    }\n"
-            "  }\n"
-            "}\n",
-            QUrl(QStringLiteral("inline.qml")));
-        // Inline Component cannot carry its own import; test via dynamic createQmlObject inside Loader pattern.
-        QQmlComponent comp2(&engine);
-        comp2.setData(
-            "import QtQuick\n"
             "import org.taos.kwin.glassregion 1.0\n"
             "QtObject {\n"
             "  property var decorationMask: shape.region\n"
@@ -117,9 +112,9 @@ private slots:
             "    rects: [{x: 0, y: 0, width: 80, height: 40, radius: 12}]\n"
             "  }\n"
             "}\n",
-            QUrl(QStringLiteral("inline2.qml")));
-        QVERIFY2(comp2.isReady(), qPrintable(comp2.errorString()));
-        std::unique_ptr<QObject> obj(comp2.create());
+            QUrl(QStringLiteral("inline.qml")));
+        QVERIFY2(comp.isReady(), qPrintable(comp.errorString()));
+        std::unique_ptr<QObject> obj(comp.create());
         QVERIFY(obj);
         const QVariant v = obj->property("decorationMask");
         QCOMPARE(v.typeId(), QMetaType::QRegion);
@@ -127,6 +122,120 @@ private slots:
         QCOMPARE(r.boundingRect(), QRect(0, 0, 80, 40));
         QVERIFY(!r.contains(QPoint(0, 0)));
         QVERIFY(r.contains(QPoint(40, 20)));
+    }
+
+    void mainQmlLoadsBothStylesAndPopulatesDecorationMask() {
+        QTemporaryDir stubDir;
+        QVERIFY(stubDir.isValid());
+        const QString modDir = stubDir.path() + QStringLiteral("/org/kde/kwin/decoration");
+        QVERIFY(QDir().mkpath(modDir));
+        QVERIFY(writeFile(modDir + QStringLiteral("/qmldir"),
+            "module org.kde.kwin.decoration\n"
+            "Decoration 1.0 Decoration.qml\n"
+            "DecorationButton 1.0 DecorationButton.qml\n"
+            "DecorationOptions 1.0 DecorationOptions.qml\n"));
+        QVERIFY(writeFile(modDir + QStringLiteral("/Decoration.qml"),
+            "import QtQuick\n"
+            "Item {\n"
+            "  width: 852; height: 660\n"
+            "  property bool alpha: true\n"
+            "  property var borders: QtObject { property int left: 0; property int right: 0; property int top: 0; property int bottom: 0 }\n"
+            "  property var maximizedBorders: QtObject { property int left: 0; property int right: 0; property int top: 0; property int bottom: 0 }\n"
+            "  property var extendedBorders: QtObject { property int left: 0; property int right: 0; property int top: 0; property int bottom: 0 }\n"
+            "  property var padding: QtObject { property int left: 0; property int right: 0; property int top: 0; property int bottom: 0 }\n"
+            "  property var decoration: QtObject {\n"
+            "    signal configChanged()\n"
+            "    property var cfg: ({ style: 'islands', hideInactive: false, scheme: 'dark', animations: false })\n"
+            "    property var client: QtObject {\n"
+            "      property bool maximized: false\n"
+            "      property bool active: true\n"
+            "      property bool closeable: true\n"
+            "      property bool minimizeable: true\n"
+            "      property bool maximizeable: true\n"
+            "      property string caption: 'Sample Window'\n"
+            "      property var icon: null\n"
+            "    }\n"
+            "    function readConfig(key, defVal) { return cfg.hasOwnProperty(key) ? cfg[key] : defVal; }\n"
+            "    function installTitleItem(item) {}\n"
+            "  }\n"
+            "}\n"));
+        QVERIFY(writeFile(modDir + QStringLiteral("/DecorationButton.qml"),
+            "import QtQuick\n"
+            "Item {\n"
+            "  property int buttonType: 0\n"
+            "  property bool hovered: false\n"
+            "  property bool pressed: false\n"
+            "}\n"));
+        QVERIFY(writeFile(modDir + QStringLiteral("/DecorationOptions.qml"),
+            "import QtQuick\n"
+            "QtObject {\n"
+            "  property var deco: null\n"
+            "  property color titleBarColor: '#1C1C1F'\n"
+            "  enum DecorationButton {\n"
+            "    DecorationButtonClose = 1,\n"
+            "    DecorationButtonMinimize = 2,\n"
+            "    DecorationButtonMaximizeRestore = 3\n"
+            "  }\n"
+            "}\n"));
+
+        QQmlEngine engine;
+        engine.addImportPath(stubDir.path());
+        engine.addImportPath(QCoreApplication::applicationDirPath());
+
+        const QString mainQmlPath = QStringLiteral(TAOS_DECO_UI_DIR) + QStringLiteral("/main.qml");
+        QQmlComponent comp(&engine, QUrl::fromLocalFile(mainQmlPath));
+        QVERIFY2(comp.isReady(), qPrintable(comp.errorString()));
+
+        std::unique_ptr<QObject> root(comp.create());
+        QVERIFY2(root != nullptr, qPrintable(comp.errorString()));
+
+        // Verify Islands style loaded cleanly (Loader.Ready == 1) and produced a 2-island QRegion with a gap.
+        QObject *styleLoader = nullptr;
+        for (QObject *child : root->findChildren<QObject *>()) {
+            if (child->metaObject()->className() == QByteArray("QQuickLoader") &&
+                child->property("source").toUrl().toString().contains(QStringLiteral("Frame.qml"))) {
+                styleLoader = child;
+                break;
+            }
+        }
+        QVERIFY2(styleLoader != nullptr, "styleLoader not found");
+        QCOMPARE(styleLoader->property("status").toInt(), 1); // Loader.Ready
+        QVERIFY(styleLoader->property("item").value<QObject *>() != nullptr);
+
+        QVariant maskVar = root->property("decorationMask");
+        QCOMPARE(maskVar.typeId(), QMetaType::QRegion);
+        QRegion islandsMask = maskVar.value<QRegion>();
+        QVERIFY2(!islandsMask.isEmpty(), "Islands decorationMask must not be empty");
+        // Island 1 is [1..108], gap is [109..116], Island 2 starts at 117 (shifted by -padding.left + 1 = +1).
+        QVERIFY(islandsMask.contains(QPoint(50, 20)));
+        QVERIFY(!islandsMask.contains(QPoint(112, 20)));
+        QVERIFY(islandsMask.contains(QPoint(160, 20)));
+
+        // Switch to Glass style via frameStyle property and verify Loader.Ready + single full-frame QRegion.
+        QVERIFY(root->setProperty("frameStyle", QStringLiteral("glass")));
+        QCOMPARE(styleLoader->property("status").toInt(), 1); // Loader.Ready
+        QVERIFY(styleLoader->property("source").toUrl().toString().endsWith(QStringLiteral("GlassFrame.qml")));
+        QVERIFY(styleLoader->property("item").value<QObject *>() != nullptr);
+
+        maskVar = root->property("decorationMask");
+        QCOMPARE(maskVar.typeId(), QMetaType::QRegion);
+        QRegion glassMask = maskVar.value<QRegion>();
+        QVERIFY2(!glassMask.isEmpty(), "Glass decorationMask must not be empty");
+        QVERIFY(glassMask.contains(QPoint(400, 300)));
+
+        // Switch back to Islands with hideInactive=true and active=false -> decorationMask must become empty.
+        QVERIFY(root->setProperty("frameStyle", QStringLiteral("islands")));
+        QCOMPARE(styleLoader->property("status").toInt(), 1);
+        QVERIFY(root->setProperty("hideInactive", true));
+        QObject *deco = root->property("decoration").value<QObject *>();
+        QVERIFY(deco != nullptr);
+        QObject *client = deco->property("client").value<QObject *>();
+        QVERIFY(client != nullptr);
+        QVERIFY(client->setProperty("active", false));
+
+        maskVar = root->property("decorationMask");
+        QCOMPARE(maskVar.typeId(), QMetaType::QRegion);
+        QVERIFY2(maskVar.value<QRegion>().isEmpty(), "Hidden inactive islands must have empty decorationMask");
     }
 };
 
