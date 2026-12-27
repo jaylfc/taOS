@@ -186,7 +186,7 @@ jobs:
         run: |
           mkdir -p /tmp/frame-shots && chown tester:tester /tmp/frame-shots
           su tester -c 'TAOS_TEST_REQUIRE_KWIN=1 TAOS_KWIN_QML_DIR=/tmp/kwin-qml TAOS_FRAME_SHOTS_DIR=/tmp/frame-shots \
-            python3 native/kwin/tests/window-fit/test_window_frames_blur_kwin.py'
+            python3 native/kwin/tests/window-fit/check_window_frames_blur_kwin.py'
       - name: Upload window frame screenshots
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7
