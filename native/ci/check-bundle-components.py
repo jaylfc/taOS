@@ -55,6 +55,18 @@ def missing_granted(root):
     return missing
 
 
+def missing_kwin_qml(root):
+    """The KWin decoration blur QML module (built against system Qt, installed outside opt/taos/kwin)."""
+    base = root / "opt/taos/shell/kwin-qml/org/taos/kwin/glassregion"
+    missing = []
+    for name in ("qmldir", "qt-abi"):
+        if not (base / name).is_file():
+            missing.append(f"opt/taos/shell/kwin-qml/org/taos/kwin/glassregion/{name}")
+    if not list(base.glob("*.so")):
+        missing.append("opt/taos/shell/kwin-qml/org/taos/kwin/glassregion/*.so")
+    return missing
+
+
 def not_in_package(root, package):
     """Files under opt/taos/kwin that an update would not bring, because the session package has no such file."""
     tar = subprocess.run(["dpkg-deb", "--fsys-tarfile", str(package)], capture_output=True, check=True).stdout
@@ -81,7 +93,7 @@ def main(argv):
         else:
             root = Path(tmp)
             subprocess.run(["tar", "--zstd", "-xf", str(source), "-C", tmp], check=True)
-        missing = missing_components(root) + missing_granted(root)
+        missing = missing_components(root) + missing_granted(root) + missing_kwin_qml(root)
         unpackaged = not_in_package(root, Path(argv[2])) if len(argv) == 3 else []
         unwanted = test_programs(root)
     for path in missing:

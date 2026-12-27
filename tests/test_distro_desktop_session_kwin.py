@@ -176,7 +176,7 @@ def test_control_depends_on_no_sway_and_no_terminal():
     assert not deps & SWAYISH, deps & SWAYISH
     assert not deps & TERMINALS, deps & TERMINALS
     for needed in ("greetd", "kwin-wayland", "kwin-common", "libkscreen-bin", "xdg-desktop-portal-kde",
-                   "kde-spectacle", "qt6-wayland", "cage", "xwayland", "python3", "taos-wallpapers", "taos-gpu"):
+                   "kde-spectacle", "qt6-wayland", "qt6-svg-plugins", "cage", "xwayland", "python3", "taos-wallpapers", "taos-gpu"):
         assert needed in deps, f"{needed} missing from Depends"
 
 

@@ -19,6 +19,10 @@ import tempfile
 from pathlib import Path
 
 INSTALL_PREFIX = "/opt/taos/"  # the only absolute RUNPATH that means "inside the bundle"
+# Plugins under opt/taos/shell/kwin-qml/ are loaded by KWin itself (which links Debian's system Qt),
+# never by the taOS shell's private Qt in /opt/taos/qt.
+KWIN_QML_PREFIX = "opt/taos/shell/kwin-qml/"
+KWIN_SYSTEM_QT_LIBS = {"libQt6Core.so.6", "libQt6Gui.so.6", "libQt6Qml.so.6"}
 
 
 def system_libs(path):
@@ -74,11 +78,19 @@ def check(root, allowed):
     for path in sorted(elf_files(root)):
         count += 1
         rel = path.relative_to(root)
+        rel_str = rel.as_posix()
+        is_kwin_qml = rel_str.startswith(KWIN_QML_PREFIX)
         needed, runpath = dynamic(path)
         inside, outside = search_dirs(root, path, runpath)
         for entry in outside:
             problems.append(f"{rel}: RUNPATH leaves the bundle: {entry}")
+        if is_kwin_qml:
+            for entry in runpath:
+                if "/opt/taos/qt" in entry:
+                    problems.append(f"{rel}: KWin QML plugin must not link private Qt: {entry}")
         for name in needed:
+            if is_kwin_qml and name in KWIN_SYSTEM_QT_LIBS:
+                continue
             if name not in allowed and not any(os.path.isfile(os.path.join(d, name)) for d in inside):
                 problems.append(f"{rel}: {name} => not found")
     return count, problems
