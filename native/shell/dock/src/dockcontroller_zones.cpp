@@ -32,9 +32,10 @@ void DockController::zoneInput(LayoutInput *in) {
     const QString style = DockZones::effectiveStyle(m_settings.zoneStyle(), m_themeZones, m_cells);
     m_zoneStyle = style;
     in->zoneStyle = m_cells ? QStringLiteral("cells") : style;
+    const bool vertical = m_settings.position() == QLatin1String("left") || m_settings.position() == QLatin1String("right");
     const int nominalCell = DockLayout::iconFor(m_settings.size()) + 12;
     const int statusReqPx = 104 + (m_statusBtOn ? 24 : 0) + (m_statusBatteryPresent ? 64 : 0);
-    const int statusHalves = std::max(3, (statusReqPx * 2 + nominalCell - 1) / nominalCell);
+    const int statusHalves = vertical ? 2 : std::max(3, (statusReqPx * 2 + nominalCell - 1) / nominalCell);
     const auto &items = m_model.items();
     for (const DockModel::ZoneRun &run : m_model.zoneRuns()) {
         QVector<int> lengths;

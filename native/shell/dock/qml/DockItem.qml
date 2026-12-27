@@ -123,12 +123,12 @@ Item {
             anchors.margins: 4
         }
         Rectangle {
-            visible: slot.isStatus && !slot.cells
+            visible: slot.isStatus
             anchors.fill: parent
             anchors.margins: 4
             radius: Math.round(10 * Theme.radiusScale)
-            color: slot.pressed ? Theme.pressed : slot.hovered ? Theme.hover : "transparent"
-            border.width: slot.kbd ? 2 : 0
+            color: slot.cells ? "transparent" : (slot.pressed ? Theme.pressed : slot.hovered ? Theme.hover : "transparent")
+            border.width: (!slot.cells && slot.kbd) ? 2 : 0
             border.color: Theme.focusRing
             Behavior on color { enabled: !Theme.reduceMotion; ColorAnimation { duration: 120 } }
             StatusFace {

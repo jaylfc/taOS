@@ -266,6 +266,18 @@ private slots:
         }
 
         // Point 4: StatusFace content fits inside its slot for small, default, large, bottom and side, with BT + battery.
+        // Side dock keeps a fixed compact height regardless of Bluetooth / battery indicators.
+        dock.settings()->set(QStringLiteral("position"), QStringLiteral("left"));
+        dock.settings()->set(QStringLiteral("size"), QStringLiteral("medium"));
+        dock.setStatusIndicators(false, false);
+        const int sideRow = dock.model()->rowForKey(QStringLiteral("system:status"));
+        QVERIFY(sideRow >= 0);
+        const int sideLenBase = dock.itemSlots().at(sideRow).toMap().value(QStringLiteral("length")).toInt();
+        dock.setStatusIndicators(true, true);
+        const int sideLenFull = dock.itemSlots().at(sideRow).toMap().value(QStringLiteral("length")).toInt();
+        QCOMPARE(sideLenFull, sideLenBase);
+        QVERIFY(sideLenFull <= dock.layout().cell);
+
         dock.setStatusIndicators(true, battery.present());
         for (const QString &pos : {QStringLiteral("bottom"), QStringLiteral("left")}) {
             for (const QString &sz : {QStringLiteral("small"), QStringLiteral("medium"), QStringLiteral("large")}) {
@@ -294,6 +306,44 @@ private slots:
                 if (!shotsDir.isEmpty() && sz == QStringLiteral("medium")) {
                     v.grabWindow().save(shotsDir + QStringLiteral("/status-island-%1-dark.png").arg(pos));
                 }
+            }
+        }
+
+        // Cells theme: status item inside Dock.qml must still show a visible statusContent (never empty).
+        {
+            QVERIFY(themes.setTheme(QStringLiteral("parallax")));
+            QCOMPARE(theme.dockMode(), QStringLiteral("cells"));
+            dock.setThemeStyle(theme.dockZones(), true);
+            dock.settings()->set(QStringLiteral("position"), QStringLiteral("bottom"));
+            dock.settings()->set(QStringLiteral("size"), QStringLiteral("medium"));
+            QQuickView dv(&engine, nullptr);
+            dv.setResizeMode(QQuickView::SizeRootObjectToView);
+            dv.resize(dock.layout().surface);
+            dv.setSource(QUrl::fromLocalFile(QStringLiteral(TAOS_DOCK_QML_DIR "/Dock.qml")));
+            QVERIFY2(dv.errors().isEmpty(), qPrintable(dv.errors().isEmpty() ? QString() : dv.errors().first().toString()));
+            dv.show();
+            QTest::qWait(60);
+            QList<QQuickItem *> found;
+            collectItems(dv.rootObject(), [](QQuickItem *i) { return i->objectName() == QStringLiteral("dock-item:system:status"); }, found);
+            QCOMPARE(found.size(), 1);
+            QList<QQuickItem *> sc;
+            collectItems(found.first(), [](QQuickItem *i) { return i->objectName() == QStringLiteral("statusContent"); }, sc);
+            QCOMPARE(sc.size(), 1);
+            QVERIFY(sc.first()->isVisible());
+            if (!shotsDir.isEmpty()) dv.grabWindow().save(shotsDir + QStringLiteral("/dock-cells-status.png"));
+            QVERIFY(themes.setTheme(QStringLiteral("graphite")));
+            dock.setThemeStyle(theme.dockZones(), false);
+
+            // Side dock full strip screenshot
+            if (!shotsDir.isEmpty()) {
+                dock.settings()->set(QStringLiteral("position"), QStringLiteral("left"));
+                QQuickView sv(&engine, nullptr);
+                sv.setResizeMode(QQuickView::SizeRootObjectToView);
+                sv.resize(dock.layout().surface);
+                sv.setSource(QUrl::fromLocalFile(QStringLiteral(TAOS_DOCK_QML_DIR "/Dock.qml")));
+                sv.show();
+                QTest::qWait(60);
+                sv.grabWindow().save(shotsDir + QStringLiteral("/dock-side-status.png"));
             }
         }
 
