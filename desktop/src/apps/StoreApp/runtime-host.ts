@@ -102,6 +102,20 @@ export async function fetchInstallTargets(): Promise<InstallTarget[] | null> {
   }
 }
 
+/** The runtime-host map without one app's entry. An install change can
+ *  move an app to another machine, so its recorded host is dropped before
+ *  the refresh that follows it: if that refresh fails, no host is left to
+ *  badge rather than the previous machine's. Other apps are untouched. */
+export function withoutRuntimeHost(
+  hosts: Record<string, string | null>,
+  appId: string,
+): Record<string, string | null> {
+  if (!(appId in hosts)) return hosts;
+  const next = { ...hosts };
+  delete next[appId];
+  return next;
+}
+
 /** Fetch the recorded runtime host per installed app, keyed by app id.
  *  Null when the request fails, so the caller keeps the map it has. */
 export async function fetchRuntimeHosts(): Promise<Record<string, string | null> | null> {

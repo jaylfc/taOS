@@ -23,7 +23,7 @@ import { useIsMobile } from "@/hooks/use-is-mobile";
 import { MobileStore } from "./MobileStore";
 import { AppIcon, StoreCover } from "./AppIcon";
 import { HostBadge } from "@/components/HostBadge";
-import { fetchInstallTargets, fetchRuntimeHosts, resolveRuntimeHostName } from "./runtime-host";
+import { fetchInstallTargets, fetchRuntimeHosts, resolveRuntimeHostName, withoutRuntimeHost } from "./runtime-host";
 import { getApp } from "@/registry/app-registry";
 import { StudiosView } from "./StudiosView";
 
@@ -920,7 +920,8 @@ export function StoreApp({ windowId: _windowId }: { windowId: string }) {
   // The install targets name the machines in runtime_host, so both are
   // fetched together: a targets request that failed is made up for by the
   // next install or uninstall.
-  const refreshInstalled = useCallback(() => {
+  const refreshInstalled = useCallback((changedId?: string) => {
+    if (changedId) setRuntimeHosts((prev) => withoutRuntimeHost(prev, changedId));
     void fetchInstallTargets().then((data) => { if (data) setInstallTargets(data); });
     void fetchRuntimeHosts().then((hosts) => { if (hosts) setRuntimeHosts(hosts); });
   }, []);
@@ -1035,13 +1036,13 @@ export function StoreApp({ windowId: _windowId }: { windowId: string }) {
 
   const handleInstall = useCallback((id: string) => {
     setApps((prev) => prev.map((a) => a.id === id ? { ...a, installed: true } : a));
-    refreshInstalled();
+    refreshInstalled(id);
     emitAppEvent(APP_INSTALLED, id);
   }, [refreshInstalled]);
 
   const handleUninstall = useCallback((id: string) => {
     setApps((prev) => prev.map((a) => a.id === id ? { ...a, installed: false } : a));
-    refreshInstalled();
+    refreshInstalled(id);
   }, [refreshInstalled]);
 
   // --- Filtering for non-discover views ---

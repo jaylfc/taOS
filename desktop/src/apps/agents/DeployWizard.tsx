@@ -434,6 +434,7 @@ export function DeployWizard({
   // Step 3
   const [models, setModels] = useState<Model[]>([]);
   const [modelsLoaded, setModelsLoaded] = useState(false);
+  const [modelsComplete, setModelsComplete] = useState(false);
   const [modelsRefreshing, setModelsRefreshing] = useState(false);
   const [modelsCachedAt, setModelsCachedAt] = useState<number>(0);
   const [selectedModel, setSelectedModel] = useState<string>("");
@@ -622,12 +623,14 @@ export function DeployWizard({
     })();
 
     (async () => {
+      let complete = true;
       const localModels: Model[] = [];
       try {
         const res = await fetch("/api/models", {
           headers: { Accept: "application/json" },
         });
         const ct = res.headers.get("content-type") ?? "";
+        if (!res.ok || !ct.includes("application/json")) complete = false;
         if (res.ok && ct.includes("application/json")) {
           const data = await res.json();
           // /api/models returns { models: [...], downloaded_files: [...] }
@@ -647,7 +650,7 @@ export function DeployWizard({
             }))
           );
         }
-      } catch { /* leave local models empty */ }
+      } catch { complete = false; /* leave local models empty */ }
 
       // Union in cluster-worker-hosted models. Each worker reports its
       // backends[].models[] via heartbeat; any of them is a valid deploy
@@ -672,7 +675,7 @@ export function DeployWizard({
           if (prev.k.length > 1 || prev.v.length > 1 || prev.boundary) return prev;
           return availableKvQuantOptions(workers);
         });
-      } catch { /* ignore */ }
+      } catch { complete = false; }
 
       // Fetch cloud provider models from LiteLLM's /v1/models passthrough —
       // this is the authoritative list of what the proxy actually routes,
@@ -712,6 +715,7 @@ export function DeployWizard({
         const cloudProviderNames = new Set<string>();
         try {
           const pct = providersRes.headers.get("content-type") ?? "";
+          if (!providersRes.ok || !pct.includes("application/json")) complete = false;
           if (providersRes.ok && pct.includes("application/json")) {
             const providers = await providersRes.json();
             for (const p of (Array.isArray(providers) ? providers : [])) {
@@ -730,9 +734,10 @@ export function DeployWizard({
               }
             }
           }
-        } catch { /* treat providers as empty, still render what LiteLLM knows */ }
+        } catch { complete = false; /* treat providers as empty, still render what LiteLLM knows */ }
 
         const mct = modelsRes.headers.get("content-type") ?? "";
+        if (!modelsRes.ok || !mct.includes("application/json")) complete = false;
         if (modelsRes.ok && mct.includes("application/json")) {
           const body = await modelsRes.json();
           if (typeof body?.cached_at === "number" && body.cached_at > 0) {
@@ -766,7 +771,7 @@ export function DeployWizard({
             });
           }
         }
-      } catch { /* ignore */ }
+      } catch { complete = false; }
 
       // Dedupe: if the controller and a worker both report the same model id,
       // prefer the controller entry. Worker entries with duplicate (host,id)
@@ -781,6 +786,7 @@ export function DeployWizard({
       }
       setModels(union);
       setModelsLoaded(true);
+      setModelsComplete(complete);
     })();
   }, [open]);
 
@@ -877,6 +883,7 @@ export function DeployWizard({
       setSelectedModel("");
       setModels([]);
       setModelsLoaded(false);
+      setModelsComplete(false);
       setModelsRefreshing(false);
       setModelsCachedAt(0);
       setMemory("");
@@ -1356,7 +1363,7 @@ export function DeployWizard({
                         <div className="text-sm font-medium truncate">
                           {models.find(m => m.id === selectedModel)?.name ?? selectedModel}
                         </div>
-                        <ModelHostBadge models={models} modelId={selectedModel} />
+                        <ModelHostBadge models={models} modelId={selectedModel} modelsComplete={modelsComplete} />
                       </div>
                       <div className="text-xs text-shell-text-tertiary mt-0.5">{selectedModel}</div>
                     </div>
@@ -1548,7 +1555,7 @@ export function DeployWizard({
                 </Label>
                 <div className="space-y-1.5">
                   {fallbackModels.filter(Boolean).map((m, i) => (
-                    <FallbackModelRow key={i} models={models} modelId={m} index={i} onRemove={() => setFallbackModels(prev => prev.filter((_, j) => j !== i))} />
+                    <FallbackModelRow key={i} models={models} modelId={m} index={i} modelsComplete={modelsComplete} onRemove={() => setFallbackModels(prev => prev.filter((_, j) => j !== i))} />
                   ))}
                   {modelsLoaded && models.filter(mo => mo.id !== selectedModel && !fallbackModels.includes(mo.id)).length > 0 && (
                     <Button
@@ -1680,11 +1687,11 @@ export function DeployWizard({
                         <span className="w-3 h-3 rounded-full inline-block" style={{ backgroundColor: value }} />
                       )}
                       {label === "Fallbacks" && fallbackModels.filter(Boolean).length > 0 ? (
-                        <ReviewFallbacksValue models={models} fallbackModels={fallbackModels} />
+                        <ReviewFallbacksValue models={models} fallbackModels={fallbackModels} modelsComplete={modelsComplete} />
                       ) : (
                         value
                       )}
-                      {label === "Model" && <ModelHostBadge models={models} modelId={selectedModel} />}
+                      {label === "Model" && <ModelHostBadge models={models} modelId={selectedModel} modelsComplete={modelsComplete} />}
                     </span>
                   </div>
                 ))}
