@@ -96,8 +96,38 @@ private slots:
         QVERIFY(c.zonesSet);
         QCOMPARE(DockZones::summary(c.zones), QStringLiteral("-open custom system pinned"));   // bad + duplicate dropped, pinned added
         QCOMPARE(c.zones[1].items, (QStringList{QStringLiteral("clock"), QStringLiteral("downloads")}));
-        QCOMPARE(c.zones[2].items, (QStringList{QStringLiteral("search"), QStringLiteral("apps")}));
+        QCOMPARE(c.zones[2].items, (QStringList{QStringLiteral("search"), QStringLiteral("apps"), QStringLiteral("status")}));
         QCOMPARE(c.zoneStyle, QStringLiteral("theme"));                                        // a bad style is the default
+    }
+    void oldDockJsonMigratesStatusOnceAndRemembersRemoval() {
+        QTemporaryDir d;
+        const QString p = d.path() + QStringLiteral("/dock.json");
+        // Stored dock.json from before the status island existed (no "status", no "statusMigrated").
+        writeFile(p, R"({"zones":[{"id":"system","show":true,"items":["apps","search","overview","notifications"]}]})");
+        DockConfig c;
+        QVERIFY(DockConfigFile::read(p, &c));
+        QVERIFY(c.zones[0].items.contains(QStringLiteral("status")));
+        QVERIFY(c.statusMigrated);
+
+        // Removing "status" and saving remembers the choice on subsequent reads.
+        QString err;
+        QVERIFY(DockZones::removeItem(&c.zones, QStringLiteral("system"), QStringLiteral("status"), &err));
+        QVERIFY(DockConfigFile::write(p, c));
+        DockConfig r;
+        QVERIFY(DockConfigFile::read(p, &r));
+        QVERIFY(!r.zones[0].items.contains(QStringLiteral("status")));
+        QVERIFY(r.statusMigrated);
+
+        // Model reflects removal and hidden system zone (so DockManager::showsStatusIsland() drops presence).
+        DockModel m;
+        m.setIndex(&idx);
+        m.setZones(r.zones);
+        QCOMPARE(m.rowForKey(QStringLiteral("system:status")), -1);
+
+        QVector<DockZone> hidden = DockZones::defaults();
+        QVERIFY(DockZones::setShown(&hidden, QStringLiteral("system"), false, &err));
+        m.setZones(hidden);
+        QCOMPARE(m.rowForKey(QStringLiteral("system:status")), -1);
     }
     void zonesRoundTrip() {
         QTemporaryDir d;

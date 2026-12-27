@@ -28,11 +28,12 @@ private slots:
     void showTip(const QString &text, qreal x, qreal y, const QString &detail);
     void hideTip();
 private:
-    void openOverlay(const QString &qml, const QPointF &anchorInSurface);
+    void openOverlay(const QString &qml, const QPointF &anchorInSurface, QScreen *targetScreen = nullptr);
     void addScreen(QScreen *s);
     void removeScreen(QScreen *s);
     void configure(QQuickView *v, QScreen *s);
     void updateBlur(QQuickView *v);
+    bool showsStatusIsland() const;
     void syncPresence();
     bool wanted(QScreen *s) const;
     bool taskbar() const;

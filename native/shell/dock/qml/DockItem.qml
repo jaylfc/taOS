@@ -168,7 +168,15 @@ Item {
         onClicked: (m) => {
             if (m.button === Qt.RightButton) slot.openMenuHere(false)
             else if (m.button === Qt.MiddleButton) { if (slot.isApp) Dock.middleClick(slot.index) }
-            else if (!slot.longPressed) Dock.activate(slot.index)
+            else if (!slot.longPressed) {
+                if (slot.itemId === "status") {
+                    var c = slot.centre()
+                    var outName = (slot.Window.window && slot.Window.window.screen) ? slot.Window.window.screen.name : ""
+                    Dock.openQuickSettings(c.x, c.y, outName)
+                } else {
+                    Dock.activate(slot.index)
+                }
+            }
             slot.longPressed = false
         }
         onPressAndHold: (m) => { if (m.button === Qt.LeftButton && !slot.dragging && slot.isApp) { slot.longPressed = true; slot.openMenuHere(true) } }

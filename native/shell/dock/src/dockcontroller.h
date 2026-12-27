@@ -135,7 +135,7 @@ public:
     void handleCommand(const QString &word);
     Q_INVOKABLE void movePinned(int from, int to);
     Q_INVOKABLE void setSetting(const QString &key, const QString &value) { m_settings.set(key, value); }
-    Q_INVOKABLE void openQuickSettings(qreal x, qreal y) { emit quickSettingsRequested(x, y); }
+    Q_INVOKABLE void openQuickSettings(qreal x, qreal y, const QString &outputName = QString()) { emit quickSettingsRequested(x, y, outputName); }
     Q_INVOKABLE void runCommand(const QString &program, const QStringList &args = {}) { if (m_spawn) m_spawn(program, args); }
 
     // Performs an action (also used by the tests).
@@ -156,7 +156,7 @@ signals:
     void tipHidden();
     void menuRowsChanged();
     void menuRequested(qreal x, qreal y, int row);   // the surface owner opens the menu overlay
-    void quickSettingsRequested(qreal x, qreal y);
+    void quickSettingsRequested(qreal x, qreal y, const QString &outputName);
     void menuClosed();
     void settingsRequested();
 

@@ -71,10 +71,18 @@ void DockManager::start() {
         connect(m_theme, &Theme::skinChanged, this, &DockManager::apply);
     }
     connect(m_c, &DockController::layoutChanged, this, &DockManager::apply);
+    connect(m_c, &DockController::layoutChanged, this, &DockManager::syncPresence);
+    connect(m_c->model(), &QAbstractItemModel::modelReset, this, &DockManager::syncPresence);
     connect(m_c, &DockController::revealedChanged, this, &DockManager::apply);
     connect(m_c, &DockController::menuRequested, this, &DockManager::openMenu);
-    connect(m_c, &DockController::quickSettingsRequested, this, [this](qreal x, qreal y) {
-        openOverlay(QStringLiteral("QuickSettings.qml"), QPointF(x, y));
+    connect(m_c, &DockController::quickSettingsRequested, this, [this](qreal x, qreal y, const QString &outputName) {
+        QScreen *target = nullptr;
+        if (!outputName.isEmpty()) {
+            for (auto it = m_views.cbegin(); it != m_views.cend(); ++it) {
+                if (it.key() && it.key()->name() == outputName) { target = it.key(); break; }
+            }
+        }
+        openOverlay(QStringLiteral("QuickSettings.qml"), QPointF(x, y), target);
     });
     connect(m_c, &DockController::shrunkChanged, this, &DockManager::apply);
     connect(m_c, &DockController::tipRequested, this, &DockManager::showTip);
@@ -87,6 +95,7 @@ void DockManager::start() {
             if (wanted(s) && !m_views.contains(s)) addScreen(s);
             else if (!wanted(s) && m_views.contains(s)) removeScreen(s);
         }
+        syncPresence();
     });
     connect(qGuiApp, &QGuiApplication::screenAdded, this, &DockManager::addScreen);
     connect(qGuiApp, &QGuiApplication::screenRemoved, this, &DockManager::removeScreen);
@@ -102,9 +111,15 @@ void DockManager::start() {
     syncPresence();
 }
 
+bool DockManager::showsStatusIsland() const {
+    if (taskbar()) return false;
+    if (m_theme && m_theme->dockMode() == QLatin1String("cells")) return false;
+    return m_c && m_c->model() && m_c->model()->rowForKey(QStringLiteral("system:status")) >= 0;
+}
+
 void DockManager::syncPresence() {
     if (!m_presence) return;
-    if (taskbar()) {
+    if (!showsStatusIsland()) {
         m_presence->setActiveOutputs({});
         return;
     }
@@ -274,9 +289,9 @@ void DockManager::openSettings() {
     openOverlay(QStringLiteral("DockSettings.qml"), QPointF(s.center()));
 }
 
-void DockManager::openOverlay(const QString &qml, const QPointF &p) {
+void DockManager::openOverlay(const QString &qml, const QPointF &p, QScreen *targetScreen) {
     closeMenu();
-    QScreen *s = m_views.isEmpty() ? QGuiApplication::primaryScreen() : m_views.constBegin().key();
+    QScreen *s = targetScreen ? targetScreen : (m_views.isEmpty() ? QGuiApplication::primaryScreen() : m_views.constBegin().key());
     if (!s) return;
     const Layout &l = m_c->layout();
     const QPoint origin = taskbar() ? taskbarRect(s->geometry().size()).topLeft() : l.surfacePos(s->geometry().size());

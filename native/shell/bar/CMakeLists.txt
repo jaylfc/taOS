@@ -39,6 +39,7 @@ qt_add_resources(taos-bar bar_resources
         qml/VolumeIcon.qml
         qml/BatteryIcon.qml
         qml/NetMenu.qml
+        qml/NetMenuBody.qml
         qml/MenuPanel.qml
         qml/MenuRow.qml
         qml/MenuSwitch.qml
@@ -49,7 +50,9 @@ qt_add_resources(taos-bar bar_resources
         qml/CheckGlyph.qml
         qml/BluetoothGlyph.qml
         qml/AudioMenu.qml
+        qml/AudioMenuBody.qml
         qml/DisplayMenu.qml
+        qml/DisplayMenuBody.qml
         qml/MonitorGlyph.qml
         qml/DesktopViewGlyph.qml
         qml/ChoiceChip.qml

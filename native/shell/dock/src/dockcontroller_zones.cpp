@@ -96,8 +96,17 @@ void DockController::runSystemItem(const QString &id) {
     } else if (id == QLatin1String("downloads")) {
         m_spawn(QStringLiteral("xdg-open"), {QStandardPaths::writableLocation(QStandardPaths::DownloadLocation)});
     } else if (id == QLatin1String("status")) {
-        const QPoint c = m_layout.strip.center();
-        emit quickSettingsRequested(c.x(), c.y());
+        QPointF anchor = m_layout.strip.center();
+        const int row = m_model.rowForKey(QStringLiteral("system:status"));
+        if (row >= 0 && row < m_layout.itemSlots.size()) {
+            const QPoint slot = m_layout.itemSlots[row];
+            if (m_layout.vertical) {
+                anchor = QPointF(m_layout.strip.center().x(), m_layout.strip.y() + slot.x() + slot.y() / 2.0);
+            } else {
+                anchor = QPointF(m_layout.strip.x() + slot.x() + slot.y() / 2.0, m_layout.strip.center().y());
+            }
+        }
+        emit quickSettingsRequested(anchor.x(), anchor.y(), QString());
     }
 }
 

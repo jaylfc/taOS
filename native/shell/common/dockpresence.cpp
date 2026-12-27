@@ -25,6 +25,9 @@ bool DockPresenceServer::start() {
         return false;
     }
     m_registered = true;
+    if (!m_outputs.isEmpty()) {
+        emit OutputsChanged(m_outputs);
+    }
     return true;
 }
 

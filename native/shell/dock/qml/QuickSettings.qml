@@ -1,19 +1,20 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 import QtQuick
-import QtQuick.Effects
 import Taos.Dock
+import "qrc:/taos/bar/qml" as BarQml
 
-// Quick settings glass panel opened from the dock's status island (radius 28,
+// Quick settings glass panel opened above the dock's status island (radius 28,
 // blurred via GlassRegion on objectName "glassPanel"). Primary 2x2 tiles for
-// Wi-Fi, Ethernet, Bluetooth and Sound, full-width volume slider, quick actions,
-// and second-level drill-down pages backed by the shared taosbar_core singletons.
+// Wi-Fi, Ethernet, Bluetooth and Sound, accessible volume slider (bar MuteButton
+// + LevelSlider), quick actions, and second-level drill-down pages embedding the
+// bar's real NetMenuBody, AudioMenuBody and DisplayMenuBody inside a clipped Flickable.
 FocusScope {
     id: root
     property real anchorX: 0
     property real anchorY: 0
     property string edge: "bottom"
     property real clearance: 34
-    property string subpage: ""   // "", "wifi", "ethernet", "bluetooth", "sound"
+    property string subpage: ""   // "", "net", "audio", "display"
     readonly property string fontFamily: Theme.fontStack
     readonly property bool dark: Theme.variant !== "light"
     readonly property bool blurred: Theme.compositorBlur && Theme.dockSurface === "translucent"
@@ -21,20 +22,35 @@ FocusScope {
     focus: true
     Accessible.role: Accessible.Pane
     Accessible.name: qsTr("Quick settings")
-    Keys.onEscapePressed: {
-        if (root.subpage !== "") root.subpage = "";
-        else Dock.closeMenu();
+
+    function moveFocus(forward) {
+        var cur = root.Window.window ? root.Window.window.activeFocusItem : null
+        var n = cur ? cur.nextItemInFocusChain(forward) : null
+        if (n) n.forceActiveFocus()
     }
+    Keys.onEscapePressed: {
+        if (root.subpage !== "") {
+            if (subLoader.item && typeof subLoader.item.clearSecrets === "function") subLoader.item.clearSecrets()
+            root.subpage = ""
+        } else {
+            Dock.closeMenu()
+        }
+    }
+    Keys.onDownPressed: moveFocus(true)
+    Keys.onUpPressed: moveFocus(false)
+
     Component.onCompleted: {
-        forceActiveFocus();
-        Wifi.setActive(true);
-        Bluetooth.setActive(true);
-        Audio.setMenuOpen(true);
+        forceActiveFocus()
+        Network.refresh()
+        Wifi.setActive(true)
+        Bluetooth.setActive(true)
+        Audio.setMenuOpen(true)
     }
     Component.onDestruction: {
-        Wifi.setActive(false);
-        Bluetooth.setActive(false);
-        Audio.setMenuOpen(false);
+        if (subLoader.item && typeof subLoader.item.clearSecrets === "function") subLoader.item.clearSecrets()
+        Wifi.setActive(false)
+        Bluetooth.setActive(false)
+        Audio.setMenuOpen(false)
     }
 
     MouseArea {
@@ -48,14 +64,14 @@ FocusScope {
         id: panel
         objectName: "glassPanel"
         property real radius: Math.round(28 * Theme.radiusScale)
-        width: 340
-        height: Math.min(root.height - 24, contentCol.implicitHeight + 28)
+        width: 364
+        height: Math.min(root.height - 32, contentCol.implicitHeight + 28)
         x: Math.max(12, Math.min(root.width - width - 12, root.anchorX - width / 2))
         y: root.edge === "top"
             ? Math.min(root.height - height - 12, root.anchorY + root.clearance)
             : Math.max(12, root.anchorY - root.clearance - height)
 
-        MouseArea { anchors.fill: parent; acceptedButtons: Qt.AllButtons }
+        MouseArea { anchors.fill: parent; acceptedButtons: Qt.AllButtons; Accessible.ignored: true }
 
         Rectangle {
             anchors.fill: parent
@@ -83,283 +99,324 @@ FocusScope {
             onTopCChanged: requestPaint()
             onBotCChanged: requestPaint()
             onPaint: {
-                var ctx = getContext("2d");
-                ctx.clearRect(0, 0, width, height);
-                if (width <= 1 || height <= 1) return;
-                var x = 0.5, y = 0.5, w = width - 1, h = height - 1;
-                var r = Math.max(0, Math.min(panel.radius, Math.min(w, h) / 2));
-                ctx.beginPath();
-                ctx.moveTo(x + r, y); ctx.lineTo(x + w - r, y); ctx.arcTo(x + w, y, x + w, y + r, r);
-                ctx.lineTo(x + w, y + h - r); ctx.arcTo(x + w, y + h, x + w - r, y + h, r);
-                ctx.lineTo(x + r, y + h); ctx.arcTo(x, y + h, x, y + h - r, r);
-                ctx.lineTo(x, y + r); ctx.arcTo(x, y, x + r, y, r);
-                ctx.closePath();
-                var grad = ctx.createLinearGradient(0, 0, 0, height);
-                grad.addColorStop(0.0, topC);
-                grad.addColorStop(1.0, botC);
-                ctx.lineWidth = 1;
-                ctx.strokeStyle = grad;
-                ctx.stroke();
+                var ctx = getContext("2d")
+                ctx.clearRect(0, 0, width, height)
+                if (width <= 1 || height <= 1) return
+                var x = 0.5, y = 0.5, w = width - 1, h = height - 1
+                var r = Math.max(0, Math.min(panel.radius, Math.min(w, h) / 2))
+                ctx.beginPath()
+                ctx.moveTo(x + r, y); ctx.lineTo(x + w - r, y); ctx.arcTo(x + w, y, x + w, y + r, r)
+                ctx.lineTo(x + w, y + h - r); ctx.arcTo(x + w, y + h, x + w - r, y + h, r)
+                ctx.lineTo(x + r, y + h); ctx.arcTo(x, y + h, x, y + h - r, r)
+                ctx.lineTo(x, y + r); ctx.arcTo(x, y, x + r, y, r)
+                ctx.closePath()
+                var grad = ctx.createLinearGradient(0, 0, 0, height)
+                grad.addColorStop(0.0, topC)
+                grad.addColorStop(1.0, botC)
+                ctx.lineWidth = 1
+                ctx.strokeStyle = grad
+                ctx.stroke()
             }
         }
 
-        Column {
-            id: contentCol
-            x: 14; y: 14
-            width: panel.width - 28
-            spacing: 10
+        Flickable {
+            id: flick
+            anchors.fill: parent
+            anchors.margins: 14
+            contentWidth: width
+            contentHeight: contentCol.implicitHeight
+            clip: true
+            boundsBehavior: Flickable.StopAtBounds
+            interactive: contentHeight > height
 
-            // ---- Main Quick Settings page ----
             Column {
-                visible: root.subpage === ""
-                width: parent.width
+                id: contentCol
+                width: flick.width
                 spacing: 10
 
-                Grid {
-                    width: parent.width
-                    columns: 2
-                    columnSpacing: 8
-                    rowSpacing: 8
-
-                    QsTile {
-                        width: (parent.width - 8) / 2
-                        title: qsTr("Wi-Fi")
-                        subtitle: !Wifi.available ? qsTr("Unavailable")
-                                : Wifi.wifiEnabled ? (Wifi.activeSsid.length > 0 ? Wifi.activeSsid : qsTr("On")) : qsTr("Off")
-                        active: Wifi.wifiEnabled
-                        enabled: Wifi.switchVisible
-                        onToggled: Wifi.setWifiEnabled(!Wifi.wifiEnabled)
-                        onOpened: root.subpage = "wifi"
-                    }
-                    QsTile {
-                        width: (parent.width - 8) / 2
-                        title: qsTr("Ethernet")
-                        readonly property bool hasEthToggle: typeof Wifi.setEthernetEnabled === "function"
-                        readonly property bool ethUnmanaged: hasEthToggle && Boolean(Wifi.ethernetUnmanaged)
-                        readonly property bool ethOn: hasEthToggle ? Boolean(Wifi.ethernetEnabled) : Network.ethernetPresent
-                        subtitle: ethUnmanaged ? qsTr("Unmanaged")
-                                : Network.ethernetText.length > 0 ? Network.ethernetText
-                                : (ethOn ? qsTr("Connected") : qsTr("Off"))
-                        active: ethOn
-                        enabled: hasEthToggle ? Boolean(Wifi.ethernetSwitchEnabled) : Network.ethernetPresent
-                        onToggled: if (hasEthToggle) Wifi.setEthernetEnabled(!ethOn)
-                        onOpened: root.subpage = "ethernet"
-                    }
-                    QsTile {
-                        width: (parent.width - 8) / 2
-                        title: qsTr("Bluetooth")
-                        subtitle: !Bluetooth.available ? qsTr("Unavailable") : (Bluetooth.powered ? qsTr("On") : qsTr("Off"))
-                        active: Bluetooth.powered
-                        enabled: Bluetooth.available
-                        onToggled: Bluetooth.setPowered(!Bluetooth.powered)
-                        onOpened: root.subpage = "bluetooth"
-                    }
-                    QsTile {
-                        width: (parent.width - 8) / 2
-                        title: qsTr("Sound")
-                        subtitle: !Audio.hasOutput ? qsTr("No output") : (Audio.muted ? qsTr("Muted") : (Audio.percent + "%"))
-                        active: Audio.hasOutput && !Audio.muted
-                        enabled: Audio.hasOutput
-                        onToggled: Audio.toggleMute()
-                        onOpened: root.subpage = "sound"
-                    }
-                }
-
-                // ---- Volume pill slider ----
-                Rectangle {
-                    width: parent.width
-                    height: 36
-                    radius: 18
-                    color: Theme.track
-                    border.width: 1
-                    border.color: Theme.hairline
-
-                    Rectangle {
-                        anchors.left: parent.left
-                        anchors.top: parent.top
-                        anchors.bottom: parent.bottom
-                        width: Math.max(36, parent.width * Math.min(1, Math.max(0, Audio.percent / 100)))
-                        radius: 18
-                        color: Audio.muted ? Theme.raised : Theme.accent
-                    }
-                    Text {
-                        anchors.left: parent.left; anchors.leftMargin: 14
-                        anchors.verticalCenter: parent.verticalCenter
-                        text: qsTr("Volume")
-                        color: Audio.muted ? Theme.textSecondary : Theme.accentText
-                        font.family: root.fontFamily; font.pixelSize: 12; font.weight: Font.DemiBold
-                    }
-                    Text {
-                        anchors.right: parent.right; anchors.rightMargin: 14
-                        anchors.verticalCenter: parent.verticalCenter
-                        text: Audio.muted ? qsTr("Muted") : (Audio.percent + "%")
-                        color: Theme.text
-                        font.family: root.fontFamily; font.pixelSize: 12; font.weight: Font.Medium
-                        font.features: { "tnum": 1 }
-                    }
-                    MouseArea {
-                        anchors.fill: parent
-                        function setFromX(mx) {
-                            var pct = Math.round(Math.max(0, Math.min(1, mx / width)) * 100);
-                            Audio.setPercent(pct);
-                        }
-                        onPressed: (e) => setFromX(e.x)
-                        onPositionChanged: (e) => { if (pressed) setFromX(e.x); }
-                    }
-                }
-
-                // ---- Quick actions ----
-                Row {
-                    width: parent.width
-                    spacing: 8
-
-                    QsAction {
-                        width: (parent.width - 24) / 4
-                        label: root.dark ? qsTr("Light") : qsTr("Dark")
-                        onClicked: Themes.setMode(root.dark ? "light" : "dark")
-                    }
-                    QsAction {
-                        width: (parent.width - 24) / 4
-                        label: qsTr("Shot")
-                        onClicked: { Dock.closeMenu(); Dock.runCommand("spectacle", []); }
-                    }
-                    QsAction {
-                        width: (parent.width - 24) / 4
-                        label: qsTr("Lock")
-                        onClicked: { Dock.closeMenu(); Dock.runCommand("loginctl", ["lock-session"]); }
-                    }
-                    QsAction {
-                        width: (parent.width - 24) / 4
-                        label: qsTr("Settings")
-                        onClicked: { Dock.closeMenu(); Dock.runCommand("taos-settings", []); }
-                    }
-                }
-            }
-
-            // ---- Second-level subpage ----
-            Column {
-                visible: root.subpage !== ""
-                width: parent.width
-                spacing: 8
-
-                Row {
-                    width: parent.width
-                    spacing: 8
-                    Rectangle {
-                        width: 28; height: 28; radius: 14
-                        color: backMa.containsMouse ? Theme.hover : Theme.raised
-                        Text { anchors.centerIn: parent; text: "<"; color: Theme.text; font.family: root.fontFamily; font.pixelSize: 13; font.weight: Font.Bold }
-                        MouseArea { id: backMa; anchors.fill: parent; hoverEnabled: true; onClicked: root.subpage = "" }
-                    }
-                    Text {
-                        anchors.verticalCenter: parent.verticalCenter
-                        text: root.subpage === "wifi" ? qsTr("Wi-Fi")
-                            : root.subpage === "ethernet" ? qsTr("Ethernet")
-                            : root.subpage === "bluetooth" ? qsTr("Bluetooth")
-                            : qsTr("Sound")
-                        color: Theme.text
-                        font.family: root.fontFamily; font.pixelSize: 14; font.weight: Font.DemiBold
-                    }
-                }
-
-                // Wi-Fi subpage
+                // ---- Main Quick Settings page ----
                 Column {
-                    visible: root.subpage === "wifi"
+                    visible: root.subpage === ""
                     width: parent.width
-                    spacing: 4
-                    Text {
-                        visible: Wifi.wifiMessage.length > 0
-                        width: parent.width; wrapMode: Text.WordWrap
-                        text: Wifi.wifiMessage; color: Theme.textSecondary
-                        font.family: root.fontFamily; font.pixelSize: 12
-                    }
-                    Repeater {
-                        model: root.subpage === "wifi" ? Wifi.networks : null
-                        delegate: Rectangle {
-                            required property string ssid
-                            required property bool active
-                            required property string description
-                            width: contentCol.width; height: 34; radius: 10
-                            color: active ? Theme.selection : (wMa.containsMouse ? Theme.hover : "transparent")
-                            Text {
-                                anchors.left: parent.left; anchors.leftMargin: 10
-                                anchors.right: parent.right; anchors.rightMargin: 10
-                                anchors.verticalCenter: parent.verticalCenter
-                                text: ssid; elide: Text.ElideRight
-                                color: Theme.text; font.family: root.fontFamily; font.pixelSize: 12
-                                font.weight: active ? Font.DemiBold : Font.Normal
+                    spacing: 10
+
+                    Grid {
+                        width: parent.width
+                        columns: 2
+                        columnSpacing: 8
+                        rowSpacing: 8
+
+                        QsTile {
+                            width: (parent.width - 8) / 2
+                            title: qsTr("Wi-Fi")
+                            subtitle: !Wifi.available ? qsTr("Unavailable")
+                                    : Wifi.wifiEnabled ? (Wifi.activeSsid.length > 0 ? Wifi.activeSsid : qsTr("On")) : qsTr("Off")
+                            active: Wifi.wifiEnabled
+                            enabled: Wifi.switchVisible && Wifi.switchEnabled
+                            onToggled: Wifi.setWifiEnabled(!Wifi.wifiEnabled)
+                            onOpened: root.subpage = "net"
+                            icon: BarQml.NetworkIcon {
+                                kind: "wifi"
+                                strength: Wifi.activeStrength > 0 ? Wifi.activeStrength : 80
+                                color: parent.parent.active ? Theme.accentText : Theme.text
                             }
-                            MouseArea { id: wMa; anchors.fill: parent; hoverEnabled: true; onClicked: Wifi.connectTo(ssid) }
+                        }
+                        QsTile {
+                            width: (parent.width - 8) / 2
+                            title: qsTr("Ethernet")
+                            subtitle: Wifi.ethernetUnmanaged ? qsTr("Unmanaged")
+                                    : Network.ethernetText.length > 0 ? Network.ethernetText
+                                    : (Wifi.ethernetEnabled ? qsTr("Connected") : qsTr("Off"))
+                            active: Wifi.ethernetEnabled
+                            enabled: Wifi.ethernetSwitchVisible && Wifi.ethernetSwitchEnabled
+                            onToggled: Wifi.setEthernetEnabled(!Wifi.ethernetEnabled)
+                            onOpened: root.subpage = "net"
+                            icon: BarQml.NetworkIcon {
+                                kind: "wired"
+                                color: parent.parent.active ? Theme.accentText : Theme.text
+                            }
+                        }
+                        QsTile {
+                            width: (parent.width - 8) / 2
+                            title: qsTr("Bluetooth")
+                            subtitle: !Bluetooth.available ? qsTr("Unavailable") : (Bluetooth.powered ? qsTr("On") : qsTr("Off"))
+                            active: Bluetooth.powered
+                            enabled: Bluetooth.available
+                            onToggled: Bluetooth.setPowered(!Bluetooth.powered)
+                            onOpened: root.subpage = "net"
+                            icon: BarQml.BluetoothGlyph {
+                                color: parent.parent.active ? Theme.accentText : Theme.text
+                            }
+                        }
+                        QsTile {
+                            width: (parent.width - 8) / 2
+                            title: qsTr("Sound")
+                            subtitle: !Audio.hasOutput ? qsTr("No output") : (Audio.muted ? qsTr("Muted") : (Audio.percent + "%"))
+                            active: Audio.hasOutput && !Audio.muted
+                            enabled: Audio.hasOutput
+                            onToggled: Audio.toggleMute()
+                            onOpened: root.subpage = "audio"
+                            icon: BarQml.VolumeIcon {
+                                level: Audio.level
+                                color: parent.parent.active ? Theme.accentText : Theme.text
+                            }
                         }
                     }
-                }
 
-                // Ethernet subpage (surfaces #5136 NmClient takeover/confirm when available)
-                Column {
-                    visible: root.subpage === "ethernet"
-                    width: parent.width
-                    spacing: 6
-                    readonly property bool hasEthCtrl: typeof Wifi.takeOverEthernet === "function"
-                    Text {
-                        width: parent.width; wrapMode: Text.WordWrap
-                        text: (parent.hasEthCtrl && Wifi.ethernetMessage && Wifi.ethernetMessage.length > 0)
-                            ? Wifi.ethernetMessage
-                            : (Network.ethernetText.length > 0 ? Network.ethernetText : qsTr("No cable detected"))
-                        color: Theme.textSecondary; font.family: root.fontFamily; font.pixelSize: 12
-                    }
+                    // ---- Accessible volume row (reuses bar MuteButton + LevelSlider) ----
                     Rectangle {
-                        visible: parent.hasEthCtrl && Boolean(Wifi.ethernetUnmanaged)
-                        width: parent.width; height: 32; radius: 10
-                        color: ethTakeMa.containsMouse ? Theme.hover : Theme.raised
-                        Text {
-                            anchors.centerIn: parent
-                            text: (parent.parent.hasEthCtrl && Wifi.ethernetTakingOver) ? qsTr("Asking for permission") : qsTr("Let taOS manage it")
-                            color: Theme.text; font.family: root.fontFamily; font.pixelSize: 12; font.weight: Font.Medium
-                        }
-                        MouseArea {
-                            id: ethTakeMa; anchors.fill: parent; hoverEnabled: true
-                            enabled: !(parent.parent.hasEthCtrl && Wifi.ethernetTakingOver)
-                            onClicked: if (parent.parent.hasEthCtrl) Wifi.takeOverEthernet()
+                        width: parent.width
+                        height: 40
+                        radius: 20
+                        color: Theme.raised
+                        border.width: 1
+                        border.color: Theme.hairline
+
+                        Row {
+                            anchors.fill: parent
+                            anchors.leftMargin: 8
+                            anchors.rightMargin: 12
+                            spacing: 8
+
+                            BarQml.MuteButton {
+                                anchors.verticalCenter: parent.verticalCenter
+                                glyph: "speaker"
+                                level: Audio.level
+                                muted: Audio.muted
+                                label: qsTr("Mute output")
+                                onToggled: function (m) { Audio.setMuted(m) }
+                            }
+                            BarQml.LevelSlider {
+                                width: parent.width - 28 - 44 - 16
+                                anchors.verticalCenter: parent.verticalCenter
+                                label: qsTr("Output volume")
+                                value: Audio.percent
+                                dimmed: Audio.muted
+                                onMoved: function (v) { Audio.setPercent(v) }
+                            }
+                            Text {
+                                width: 44
+                                horizontalAlignment: Text.AlignRight
+                                anchors.verticalCenter: parent.verticalCenter
+                                text: Audio.muted ? qsTr("Muted") : (Audio.percent + "%")
+                                color: Audio.muted ? Theme.textSecondary : Theme.text
+                                font.family: root.fontFamily; font.pixelSize: 12; font.weight: Font.Medium
+                                font.features: { "tnum": 1 }
+                            }
                         }
                     }
-                    Text {
-                        visible: parent.hasEthCtrl && Boolean(Wifi.ethernetConfirmPending)
-                        width: parent.width; wrapMode: Text.WordWrap
-                        text: parent.hasEthCtrl ? (Wifi.ethernetConfirmText || "") : ""; color: Theme.text
-                        font.family: root.fontFamily; font.pixelSize: 12
-                    }
+
+                    // ---- Quick actions ----
                     Row {
-                        visible: parent.hasEthCtrl && Boolean(Wifi.ethernetConfirmPending)
+                        width: parent.width
+                        spacing: 6
+
+                        QsAction {
+                            width: (parent.width - 24) / 5
+                            label: root.dark ? qsTr("Light") : qsTr("Dark")
+                            glyphKind: root.dark ? "sun" : "moon"
+                            onClicked: Themes.setMode(root.dark ? "light" : "dark")
+                        }
+                        QsAction {
+                            width: (parent.width - 24) / 5
+                            label: qsTr("Display")
+                            glyphKind: "display"
+                            onClicked: root.subpage = "display"
+                        }
+                        QsAction {
+                            width: (parent.width - 24) / 5
+                            label: qsTr("Screenshot")
+                            glyphKind: "shot"
+                            onClicked: { Dock.closeMenu(); Dock.runCommand("spectacle", []) }
+                        }
+                        QsAction {
+                            width: (parent.width - 24) / 5
+                            label: qsTr("Lock")
+                            glyphKind: "lock"
+                            onClicked: { Dock.closeMenu(); Dock.runCommand("loginctl", ["lock-session"]) }
+                        }
+                        QsAction {
+                            width: (parent.width - 24) / 5
+                            label: qsTr("Settings")
+                            glyphKind: "settings"
+                            onClicked: { Dock.closeMenu(); Dock.runCommand("taos-settings", []) }
+                        }
+                    }
+                }
+
+                // ---- Second-level subpage (embeds real bar menu bodies) ----
+                Column {
+                    visible: root.subpage !== ""
+                    width: parent.width
+                    spacing: 8
+
+                    Row {
+                        width: parent.width
                         spacing: 8
-                        QsAction { width: 100; label: qsTr("Cancel"); onClicked: if (parent.parent.hasEthCtrl) Wifi.cancelEthernetOff() }
-                        QsAction { width: 100; label: qsTr("Turn off"); onClicked: if (parent.parent.hasEthCtrl) Wifi.confirmEthernetOff() }
-                    }
-                }
 
-                // Bluetooth subpage
-                Column {
-                    visible: root.subpage === "bluetooth"
-                    width: parent.width
-                    spacing: 4
-                    Text {
-                        width: parent.width; wrapMode: Text.WordWrap
-                        text: Bluetooth.available ? (Bluetooth.powered ? qsTr("Bluetooth is on") : qsTr("Bluetooth is off")) : qsTr("No Bluetooth adapter")
-                        color: Theme.textSecondary; font.family: root.fontFamily; font.pixelSize: 12
-                    }
-                }
+                        Rectangle {
+                            id: backBtn
+                            width: 30; height: 30; radius: 15
+                            color: backMa.containsMouse ? Theme.hover : Theme.raised
+                            border.width: backBtn.activeFocus ? 2 : 1
+                            border.color: backBtn.activeFocus ? Theme.focusRing : Theme.hairline
+                            activeFocusOnTab: true
+                            Accessible.role: Accessible.Button
+                            Accessible.name: qsTr("Back to quick settings")
+                            Accessible.focusable: true
+                            Accessible.onPressAction: backBtn.goBack()
+                            function goBack() {
+                                if (subLoader.item && typeof subLoader.item.clearSecrets === "function") subLoader.item.clearSecrets()
+                                root.subpage = ""
+                                flick.contentY = 0
+                            }
+                            Keys.onReturnPressed: goBack()
+                            Keys.onEnterPressed: goBack()
+                            Keys.onSpacePressed: goBack()
 
-                // Sound subpage
-                Column {
-                    visible: root.subpage === "sound"
-                    width: parent.width
-                    spacing: 4
-                    Text {
-                        width: parent.width; wrapMode: Text.WordWrap
-                        text: Audio.description
-                        color: Theme.textSecondary; font.family: root.fontFamily; font.pixelSize: 12
+                            ChevronGlyph { anchors.centerIn: parent; direction: -1; color: Theme.text }
+                            MouseArea { id: backMa; anchors.fill: parent; hoverEnabled: true; onClicked: backBtn.goBack() }
+                        }
+
+                        Text {
+                            anchors.verticalCenter: parent.verticalCenter
+                            text: root.subpage === "net" ? qsTr("Network and Bluetooth")
+                                : root.subpage === "audio" ? qsTr("Sound")
+                                : qsTr("Display")
+                            color: Theme.text
+                            font.family: root.fontFamily; font.pixelSize: 14; font.weight: Font.DemiBold
+                            Accessible.role: Accessible.Heading
+                            Accessible.name: text
+                        }
+                    }
+
+                    Loader {
+                        id: subLoader
+                        width: parent.width
+                        active: root.subpage !== ""
+                        source: root.subpage === "net" ? "qrc:/taos/bar/qml/NetMenuBody.qml"
+                              : root.subpage === "audio" ? "qrc:/taos/bar/qml/AudioMenuBody.qml"
+                              : root.subpage === "display" ? "qrc:/taos/bar/qml/DisplayMenuBody.qml"
+                              : ""
                     }
                 }
             }
+        }
+    }
+
+    component ChevronGlyph: Canvas {
+        property int direction: 1   // 1 = right, -1 = left
+        property color color: Theme.textSecondary
+        width: 12; height: 12
+        antialiasing: true
+        onColorChanged: requestPaint()
+        onDirectionChanged: requestPaint()
+        onPaint: {
+            var ctx = getContext("2d")
+            ctx.clearRect(0, 0, width, height)
+            ctx.strokeStyle = color
+            ctx.lineWidth = 1.6
+            ctx.lineCap = "round"
+            ctx.lineJoin = "round"
+            ctx.beginPath()
+            if (direction > 0) {
+                ctx.moveTo(4.2, 2.6); ctx.lineTo(7.8, 6.0); ctx.lineTo(4.2, 9.4)
+            } else {
+                ctx.moveTo(7.8, 2.6); ctx.lineTo(4.2, 6.0); ctx.lineTo(7.8, 9.4)
+            }
+            ctx.stroke()
+        }
+    }
+
+    component ActionGlyph: Canvas {
+        property string kind: ""
+        property color color: Theme.text
+        width: 16; height: 16
+        antialiasing: true
+        onColorChanged: requestPaint()
+        onKindChanged: requestPaint()
+        onPaint: {
+            var ctx = getContext("2d")
+            ctx.clearRect(0, 0, width, height)
+            ctx.strokeStyle = color
+            ctx.lineWidth = 1.4
+            ctx.lineCap = "round"
+            ctx.lineJoin = "round"
+            ctx.beginPath()
+            if (kind === "moon") {
+                ctx.arc(8.5, 8, 4.8, 0.7, 5.2)
+                ctx.arc(10.5, 6.8, 3.6, 4.5, 1.3, true)
+            } else if (kind === "sun") {
+                ctx.arc(8, 8, 3.0, 0, Math.PI * 2)
+                for (var i = 0; i < 8; ++i) {
+                    var a = i * Math.PI / 4
+                    ctx.moveTo(8 + Math.cos(a) * 4.8, 8 + Math.sin(a) * 4.8)
+                    ctx.lineTo(8 + Math.cos(a) * 6.5, 8 + Math.sin(a) * 6.5)
+                }
+            } else if (kind === "display") {
+                ctx.rect(2.2, 3.0, 11.6, 8.0)
+                ctx.moveTo(6.0, 13.2); ctx.lineTo(10.0, 13.2)
+                ctx.moveTo(8.0, 11.0); ctx.lineTo(8.0, 13.2)
+            } else if (kind === "shot") {
+                ctx.moveTo(2.5, 5.5); ctx.lineTo(2.5, 2.5); ctx.lineTo(5.5, 2.5)
+                ctx.moveTo(10.5, 2.5); ctx.lineTo(13.5, 2.5); ctx.lineTo(13.5, 5.5)
+                ctx.moveTo(13.5, 10.5); ctx.lineTo(13.5, 13.5); ctx.lineTo(10.5, 13.5)
+                ctx.moveTo(5.5, 13.5); ctx.lineTo(2.5, 13.5); ctx.lineTo(2.5, 10.5)
+                ctx.moveTo(9.8, 8); ctx.arc(8, 8, 1.8, 0, Math.PI * 2)
+            } else if (kind === "lock") {
+                ctx.rect(3.5, 7.2, 9.0, 6.5)
+                ctx.moveTo(5.5, 7.2); ctx.lineTo(5.5, 5.2)
+                ctx.arc(8.0, 5.2, 2.5, Math.PI, 0)
+                ctx.lineTo(10.5, 7.2)
+            } else {
+                ctx.arc(8, 8, 2.5, 0, Math.PI * 2)
+                for (var j = 0; j < 6; ++j) {
+                    var b = j * Math.PI / 3
+                    ctx.moveTo(8 + Math.cos(b) * 4.2, 8 + Math.sin(b) * 4.2)
+                    ctx.lineTo(8 + Math.cos(b) * 6.2, 8 + Math.sin(b) * 6.2)
+                }
+            }
+            ctx.stroke()
         }
     }
 
@@ -368,39 +425,71 @@ FocusScope {
         property string title: ""
         property string subtitle: ""
         property bool active: false
+        default property alias icon: iconSlot.data
         signal toggled()
         signal opened()
-        height: 54
-        radius: 16
+        height: 58
+        radius: 18
         color: active ? Qt.rgba(Theme.accent.r, Theme.accent.g, Theme.accent.b, 0.22) : Theme.raised
-        border.width: 1
-        border.color: active ? Qt.rgba(Theme.accent.r, Theme.accent.g, Theme.accent.b, 0.45) : Theme.hairline
+        border.width: (toggleArea.activeFocus || openArea.activeFocus) ? 2 : 1
+        border.color: (toggleArea.activeFocus || openArea.activeFocus) ? Theme.focusRing
+                    : active ? Qt.rgba(Theme.accent.r, Theme.accent.g, Theme.accent.b, 0.45) : Theme.hairline
 
-        MouseArea {
+        Item {
+            id: toggleArea
             anchors.left: parent.left; anchors.top: parent.top; anchors.bottom: parent.bottom
-            width: parent.width - 28
-            onClicked: tile.toggled()
-        }
-        Column {
-            anchors.left: parent.left; anchors.leftMargin: 12
-            anchors.right: parent.right; anchors.rightMargin: 28
-            anchors.verticalCenter: parent.verticalCenter
-            spacing: 1
-            Text {
-                width: parent.width; elide: Text.ElideRight
-                text: tile.title; color: Theme.text
-                font.family: root.fontFamily; font.pixelSize: 12; font.weight: Font.DemiBold
+            width: parent.width - 30
+            activeFocusOnTab: true
+            Accessible.role: Accessible.CheckBox
+            Accessible.name: tile.title + ", " + tile.subtitle
+            Accessible.checked: tile.active
+            Accessible.focusable: true
+            Accessible.onPressAction: tile.toggled()
+            Keys.onReturnPressed: tile.toggled()
+            Keys.onEnterPressed: tile.toggled()
+            Keys.onSpacePressed: tile.toggled()
+
+            MouseArea { anchors.fill: parent; onClicked: tile.toggled() }
+
+            Rectangle {
+                id: badge
+                anchors.left: parent.left; anchors.leftMargin: 10
+                anchors.verticalCenter: parent.verticalCenter
+                width: 32; height: 32; radius: 16
+                color: tile.active ? Theme.accent : Theme.hover
+                Item { id: iconSlot; anchors.centerIn: parent; width: 18; height: 18 }
             }
-            Text {
-                width: parent.width; elide: Text.ElideRight
-                text: tile.subtitle; color: Theme.textSecondary
-                font.family: root.fontFamily; font.pixelSize: 11
+            Column {
+                anchors.left: badge.right; anchors.leftMargin: 8
+                anchors.right: parent.right; anchors.rightMargin: 4
+                anchors.verticalCenter: parent.verticalCenter
+                spacing: 1
+                Text {
+                    width: parent.width; elide: Text.ElideRight
+                    text: tile.title; color: Theme.text
+                    font.family: root.fontFamily; font.pixelSize: 12; font.weight: Font.DemiBold
+                }
+                Text {
+                    width: parent.width; elide: Text.ElideRight
+                    text: tile.subtitle; color: Theme.textSecondary
+                    font.family: root.fontFamily; font.pixelSize: 11
+                }
             }
         }
         Item {
+            id: openArea
             anchors.right: parent.right; anchors.top: parent.top; anchors.bottom: parent.bottom
-            width: 28
-            Text { anchors.centerIn: parent; text: ">"; color: Theme.textSecondary; font.family: root.fontFamily; font.pixelSize: 12 }
+            width: 30
+            activeFocusOnTab: true
+            Accessible.role: Accessible.Button
+            Accessible.name: qsTr("Open %1 settings").arg(tile.title)
+            Accessible.focusable: true
+            Accessible.onPressAction: tile.opened()
+            Keys.onReturnPressed: tile.opened()
+            Keys.onEnterPressed: tile.opened()
+            Keys.onSpacePressed: tile.opened()
+
+            ChevronGlyph { anchors.centerIn: parent; direction: 1; color: Theme.textSecondary }
             MouseArea { anchors.fill: parent; onClicked: tile.opened() }
         }
     }
@@ -408,16 +497,31 @@ FocusScope {
     component QsAction: Rectangle {
         id: act
         property string label: ""
+        property string glyphKind: ""
         signal clicked()
-        height: 36
-        radius: 12
+        height: 52
+        radius: 14
         color: actMa.containsMouse ? Theme.hover : Theme.raised
-        border.width: 1
-        border.color: Theme.hairline
-        Text {
+        border.width: act.activeFocus ? 2 : 1
+        border.color: act.activeFocus ? Theme.focusRing : Theme.hairline
+        activeFocusOnTab: true
+        Accessible.role: Accessible.Button
+        Accessible.name: act.label
+        Accessible.focusable: true
+        Accessible.onPressAction: act.clicked()
+        Keys.onReturnPressed: act.clicked()
+        Keys.onEnterPressed: act.clicked()
+        Keys.onSpacePressed: act.clicked()
+
+        Column {
             anchors.centerIn: parent
-            text: act.label; color: Theme.text
-            font.family: root.fontFamily; font.pixelSize: 11; font.weight: Font.Medium
+            spacing: 4
+            ActionGlyph { anchors.horizontalCenter: parent.horizontalCenter; kind: act.glyphKind; color: Theme.text }
+            Text {
+                anchors.horizontalCenter: parent.horizontalCenter
+                text: act.label; color: Theme.text
+                font.family: root.fontFamily; font.pixelSize: 10; font.weight: Font.Medium
+            }
         }
         MouseArea { id: actMa; anchors.fill: parent; hoverEnabled: true; onClicked: act.clicked() }
     }

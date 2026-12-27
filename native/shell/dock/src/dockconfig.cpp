@@ -56,6 +56,13 @@ bool read(const QString &path, DockConfig *out, QString *error) {
     if (o.contains(QStringLiteral("zones"))) {
         out->zonesSet = true;
         out->zones = DockZones::fromJson(o.value(QStringLiteral("zones")));
+        out->statusMigrated = o.value(QStringLiteral("statusMigrated")).toBool(false);
+        if (!out->statusMigrated) {
+            const int si = DockZones::indexOf(out->zones, QStringLiteral("system"));
+            if (si >= 0 && !out->zones[si].items.contains(QStringLiteral("status")))
+                out->zones[si].items << QStringLiteral("status");
+            out->statusMigrated = true;
+        }
     }
     const QString style = o.value(QStringLiteral("zoneStyle")).toString();
     if (DockZones::validStyle(style)) out->zoneStyle = style;
@@ -81,7 +88,10 @@ bool write(const QString &path, const DockConfig &c, QString *error) {
     if (c.pinnedSet) o[QStringLiteral("pinned")] = QJsonArray::fromStringList(c.pinned);
     o[QStringLiteral("outputs")] = c.outputs;
     if (c.gap >= 0) o[QStringLiteral("gap")] = c.gap;
-    if (c.zonesSet) o[QStringLiteral("zones")] = DockZones::toJson(c.zones);
+    if (c.zonesSet) {
+        o[QStringLiteral("zones")] = DockZones::toJson(c.zones);
+        o[QStringLiteral("statusMigrated")] = true;
+    }
     if (c.zoneStyle != QLatin1String("theme")) o[QStringLiteral("zoneStyle")] = c.zoneStyle;
     QSaveFile f(path);   // temp file next to the target, renamed over it on commit
     if (!f.open(QIODevice::WriteOnly)) { if (error) *error = f.errorString(); return false; }

@@ -21,9 +21,15 @@
 #include "audio.h"
 #include "battery.h"
 #include "bluezclient.h"
+#include "displayconfig.h"
+#include "displaycontroller.h"
+#include "menuhost.h"
 #include "network.h"
 #include "nmclient.h"
+#include "pluginfaces.h"
+#include "pluginregistry.h"
 #include "pulsebackend.h"
+#include "swayrunner.h"
 #include "theme.h"
 #include "thememanager.h"
 #include <QDBusConnection>
@@ -113,7 +119,12 @@ int main(int argc, char **argv) {
     bluez.start();
     PulseBackend pulse;
     Audio audio(&pulse);
+    MenuHost menuHost(&nm, &bluez, &audio);
     Battery battery;
+    SwayMsg swayMsg;
+    DisplayController display(&swayMsg, DisplayConfigFile());
+    display.setSettleMs(400);
+    PluginFaces plugins(PluginRegistry::Paths::defaults(), QDBusConnection::sessionBus());
 
     qmlRegisterSingletonInstance("Taos.Dock", 1, 0, "Theme", &theme);
     qmlRegisterSingletonInstance("Taos.Dock", 1, 0, "Themes", &themes);
@@ -124,6 +135,17 @@ int main(int argc, char **argv) {
     qmlRegisterSingletonInstance("Taos.Dock", 1, 0, "Bluetooth", &bluez);
     qmlRegisterSingletonInstance("Taos.Dock", 1, 0, "Audio", &audio);
     qmlRegisterSingletonInstance("Taos.Dock", 1, 0, "Battery", &battery);
+    // Shared bar singletons so QuickSettings.qml embeds NetMenuBody, AudioMenuBody and DisplayMenuBody directly.
+    qmlRegisterSingletonInstance("Taos.Bar", 1, 0, "Theme", &theme);
+    qmlRegisterSingletonInstance("Taos.Bar", 1, 0, "Themes", &themes);
+    qmlRegisterSingletonInstance("Taos.Bar", 1, 0, "Network", &network);
+    qmlRegisterSingletonInstance("Taos.Bar", 1, 0, "Wifi", &nm);
+    qmlRegisterSingletonInstance("Taos.Bar", 1, 0, "Bluetooth", &bluez);
+    qmlRegisterSingletonInstance("Taos.Bar", 1, 0, "Audio", &audio);
+    qmlRegisterSingletonInstance("Taos.Bar", 1, 0, "Battery", &battery);
+    qmlRegisterSingletonInstance("Taos.Bar", 1, 0, "Display", &display);
+    qmlRegisterSingletonInstance("Taos.Bar", 1, 0, "MenuHost", &menuHost);
+    qmlRegisterSingletonInstance("Taos.Bar", 1, 0, "Plugins", &plugins);
     QQmlEngine engine;
     engine.addImageProvider(QStringLiteral("dockicon"), new DockIconProvider);
     DockManager mgr(&dock, &engine, &theme);
