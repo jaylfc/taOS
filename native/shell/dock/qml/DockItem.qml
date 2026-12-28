@@ -18,6 +18,7 @@ Item {
     required property string icon
     required property bool running
     required property bool focused
+    required property bool urgent
     required property bool launching
     required property bool pinned
     required property string accessibleText
@@ -37,6 +38,10 @@ Item {
     readonly property bool isMin: kind === "minimised"
     readonly property bool isApp: kind === "app" || kind === "minimised"
     readonly property bool isClock: itemId === "clock"
+    readonly property bool isStatus: itemId === "status"
+    readonly property bool isPill: itemId === "pill"
+    readonly property bool isMetric: zone === "metrics"
+    readonly property string islandKey: isMetric ? ("metric:" + itemId) : isPill ? "pill" : (zone === "apps" || zone === "pinned" || zone === "open") ? "apps" : zone
     readonly property bool hovered: press.containsMouse
     readonly property bool pressed: press.pressed
 
@@ -54,16 +59,29 @@ Item {
     readonly property bool showLocation: kind === "app" && locationLetter !== "" && showLocationMark
 
     // geometry from the controller: (offset along the strip, length); the cross size is the strip's
+    // (expanded pill grows upward above the strip by Dock.pillExtraCross).
     readonly property var geom: Dock.itemSlots[index] || ({ main: 0, length: Dock.cell })
     x: Dock.vertical ? 0 : geom.main
-    y: Dock.vertical ? geom.main : 0
+    y: Dock.vertical ? geom.main : (isPill ? -Dock.pillExtraCross : 0)
     width: Dock.vertical ? flowItem.width : geom.length
-    height: Dock.vertical ? geom.length : flowItem.height
+    height: Dock.vertical ? geom.length : (flowItem.height + (isPill ? Dock.pillExtraCross : 0))
+    function activatePill() { pillFace.activatePrimary() }
+    function movePillAction(delta) { return pillFace.moveActionFocus(delta) }
 
+    readonly property bool hasMetrics: typeof Metrics !== "undefined" && Metrics !== null
+    readonly property string metricAccessibleName: {
+        if (!isMetric || !hasMetrics) return accessibleText
+        if (itemId === "agents") return qsTr("Agents, %1 working, open Agents").arg(Metrics.agentsWorking)
+        if (itemId === "cpu") return qsTr("Processor, %1 percent, open Activity").arg(Metrics.cpuPercent)
+        if (itemId === "memory") return qsTr("Memory, %1, %2 percent, open Activity").arg(Metrics.memoryUsedText).arg(Metrics.memoryPercent)
+        if (itemId === "limits") return qsTr("AI limits, %1 percent remaining, open Activity").arg(Metrics.limitsPrimaryPercent)
+        if (itemId === "disk") return qsTr("Disk, %1 free, open Activity").arg(Metrics.diskFreeText)
+        return accessibleText
+    }
     readonly property bool kbd: Dock.keyboardActive && host && host.focusIndex === index
     activeFocusOnTab: false
     Accessible.role: isClock ? Accessible.StaticText : Accessible.Button
-    Accessible.name: isClock ? accessibleText + ", " + clock.text : accessibleText
+    Accessible.name: isClock ? accessibleText + ", " + clock.text : isMetric ? metricAccessibleName : accessibleText
     Accessible.description: zoneLabel
     Accessible.focusable: true
     Accessible.focused: kbd
@@ -91,28 +109,45 @@ Item {
             NumberAnimation { to: 0.45; duration: 600; easing.type: Easing.InOutSine }
             NumberAnimation { to: 1.0; duration: 600; easing.type: Easing.InOutSine }
         }
-        // Magnification: grows towards the pointer, away from the screen edge. Off under reduced motion; never the clock.
+        // Magnification: grows towards the pointer, away from the screen edge. Off under reduced motion; never the clock, status, pill or metric islands.
         readonly property real along: slot.geom.main + slot.geom.length / 2
-        readonly property real mag: (Dock.magnify && !Theme.reduceMotion && !slot.isClock && host.ptrMain > -5000)
+        readonly property real mag: (Dock.magnify && !Theme.reduceMotion && !slot.isClock && !slot.isStatus && !slot.isPill && !slot.isMetric && host.ptrMain > -5000)
             ? 1 + 0.55 * Math.exp(-Math.pow((along - host.ptrMain) / (Dock.cell * 1.25), 2)) : 1
-        // cells: a hovered cell lifts 3 px
-        anchors.topMargin: slot.cells && press.containsMouse ? -3 : 0
-        Behavior on anchors.topMargin { enabled: !Theme.reduceMotion; NumberAnimation { duration: 150; easing.type: Easing.OutCubic } }
-        scale: mag * (press.pressed && !slot.dragging ? 0.92 : 1)
-        Behavior on scale { enabled: !Theme.reduceMotion && !Dock.magnify; NumberAnimation { duration: 120; easing.type: Easing.OutCubic } }
+        readonly property bool appHover: !slot.cells && !slot.isClock && !slot.isStatus && !slot.isPill && !slot.isMetric && slot.hovered && !slot.dragging && !Theme.reduceMotion && !Dock.magnify
+        readonly property real targetLift: Theme.reduceMotion ? 0
+            : slot.cells ? (slot.hovered ? 3 : 0)
+            : appHover ? 5
+            : (!Dock.attached && host && host.hoveredZone === slot.islandKey) ? 2 : 0
+        property real lift: targetLift
+        Behavior on lift {
+            enabled: !Theme.reduceMotion
+            NumberAnimation {
+                duration: body.appHover ? 250 : 350
+                easing.type: Easing.OutBack
+                easing.overshoot: body.appHover ? 1.6 : 1.5
+            }
+        }
+        scale: mag * (press.pressed && !slot.dragging ? 0.92 : appHover ? 1.22 : 1)
+        Behavior on scale {
+            enabled: !Theme.reduceMotion && !Dock.magnify
+            NumberAnimation { duration: 250; easing.type: Easing.OutBack; easing.overshoot: 1.6 }
+        }
         transformOrigin: Dock.position === "bottom" ? Item.Bottom : Dock.position === "left" ? Item.Left : Item.Right
-        z: slot.dragging ? 100 : mag
-        transform: Translate { x: slot.dragging && !Dock.vertical ? slot.dragDelta : 0; y: slot.dragging && Dock.vertical ? slot.dragDelta : 0 }
+        z: slot.dragging ? 100 : (appHover ? 10 : mag)
+        transform: Translate {
+            x: (slot.dragging && !Dock.vertical ? slot.dragDelta : 0) + (Dock.position === "left" ? body.lift : Dock.position === "right" ? -body.lift : 0)
+            y: (slot.dragging && Dock.vertical ? slot.dragDelta : 0) + (Dock.position === "bottom" ? -body.lift : 0)
+        }
 
-        // The icon sits towards the outer side, the indicator dot on the inner edge.
+        // The icon sits centred in its 32x40 slot, with the indicator pill at bottom 2 px.
         ItemFace {
             id: iconBox
-            visible: !slot.isClock
+            visible: !slot.isClock && !slot.isStatus && !slot.isPill && !slot.isMetric
             slot: slot
             width: slot.cells ? 24 : Dock.iconSize
             height: width
-            x: slot.cells ? (slot.width - width) / 2 : Dock.vertical ? (Dock.position === "left" ? (slot.width - width) / 2 + 3 : (slot.width - width) / 2 - 3) : (slot.width - width) / 2
-            y: slot.cells ? (slot.height - height) / 2 : Dock.vertical ? (slot.height - height) / 2 : (slot.height - height) / 2 - 3
+            x: (slot.width - width) / 2
+            y: (slot.height - height) / 2
         }
         ClockFace {
             id: clock
@@ -120,6 +155,50 @@ Item {
             vertical: Dock.vertical
             anchors.fill: parent
             anchors.margins: 4
+        }
+        Rectangle {
+            visible: slot.isStatus
+            anchors.fill: parent
+            radius: Math.round(Dock.radius * Theme.radiusScale)
+            color: slot.cells ? "transparent" : (slot.pressed ? Theme.pressed : "transparent")
+            border.width: (!slot.cells && slot.kbd) ? 2 : 0
+            border.color: Theme.focusRing
+            Behavior on color { enabled: !Theme.reduceMotion; ColorAnimation { duration: 120 } }
+            StatusFace {
+                id: statusFace
+                visible: slot.isStatus
+                vertical: Dock.vertical
+                anchors.fill: parent
+            }
+        }
+        Rectangle {
+            visible: slot.isPill
+            anchors.fill: parent
+            radius: Math.round((Dock.pillExpanded ? 24 : Dock.radius) * Theme.radiusScale)
+            color: "transparent"
+            border.width: (!slot.cells && slot.kbd && !Dock.pillExpanded) ? 2 : 0
+            border.color: Theme.focusRing
+            PillFace {
+                id: pillFace
+                visible: slot.isPill
+                vertical: Dock.vertical
+                keyboardFocused: slot.kbd
+                anchors.fill: parent
+            }
+        }
+        Rectangle {
+            visible: slot.isMetric
+            anchors.fill: parent
+            radius: Math.round(Dock.radius * Theme.radiusScale)
+            color: slot.cells ? "transparent" : (slot.pressed ? Theme.pressed : "transparent")
+            border.width: (!slot.cells && slot.kbd) ? 2 : 0
+            border.color: Theme.focusRing
+            MetricFace {
+                visible: slot.isMetric
+                metricId: slot.itemId
+                vertical: Dock.vertical
+                anchors.fill: parent
+            }
         }
         Rectangle {   // cells: a small tick under a running app's cell
             visible: slot.cells && slot.running && slot.kind === "app"
@@ -129,22 +208,24 @@ Item {
             x: (slot.width - width) / 2
             y: (slot.height + slot.cellH) / 2 + 2
         }
-        Rectangle {   // running indicator: one dot, no accent colour
-            visible: !slot.cells && slot.running && slot.kind === "app"
-            width: 4
-            height: 4
+        Rectangle {   // running (4x3), focused (14x3 accent), wants attention (14x3 amber)
+            objectName: "appIndicator"
+            visible: !slot.cells && slot.kind === "app" && (slot.running || slot.urgent)
+            width: Dock.vertical ? 3 : ((slot.focused || slot.urgent) ? 14 : 4)
+            height: Dock.vertical ? ((slot.focused || slot.urgent) ? 14 : 4) : 3
             radius: 2
-            color: slot.focused ? Theme.text : Theme.textSecondary
-            x: Dock.vertical ? (Dock.position === "left" ? 3 : slot.width - 7) : (slot.width - 4) / 2
-            y: Dock.vertical ? (slot.height - 4) / 2 : slot.height - 8
+            color: slot.urgent ? Theme.attention : slot.focused ? Theme.accent : Theme.textSecondary
+            x: Dock.vertical ? (Dock.position === "left" ? 2 : slot.width - width - 2) : (slot.width - width) / 2
+            y: Dock.vertical ? (slot.height - height) / 2 : slot.height - height - 2
         }
     }
 
     MouseArea {
         id: press
         anchors.fill: parent
+        z: slot.isPill ? -1 : 0
         hoverEnabled: true
-        acceptedButtons: Qt.LeftButton | Qt.RightButton | Qt.MiddleButton
+        acceptedButtons: slot.isPill ? Qt.RightButton : (Qt.LeftButton | Qt.RightButton | Qt.MiddleButton)
         property real startMain: 0
         function mainPos(m) { var p = press.mapToItem(slot.flowItem, m.x, m.y); return Dock.vertical ? p.y : p.x }
         onPressed: (m) => { if (m.button === Qt.LeftButton) { startMain = mainPos(m); slot.dragDelta = 0 } }
@@ -161,20 +242,34 @@ Item {
             slot.longPressed = true   // swallow the click that follows a drag
             // pinned rows are counted from the zone's first row
             var from = slot.index - Dock.model.pinnedStart
-            var target = Math.max(0, Math.min(Dock.model.pinnedCount - 1, from + Math.round(slot.dragDelta / Dock.cell)))
+            var step = Dock.cell + (Dock.zoneStyle === "pills" && !slot.cells ? Math.round(Dock.iconSize * 9 / 28) : 0)
+            var target = Math.max(0, Math.min(Dock.model.pinnedCount - 1, from + Math.round(slot.dragDelta / step)))
             slot.dragDelta = 0
             if (target !== from) Dock.movePinned(from, target)
         }
         onClicked: (m) => {
             if (m.button === Qt.RightButton) slot.openMenuHere(false)
             else if (m.button === Qt.MiddleButton) { if (slot.isApp) Dock.middleClick(slot.index) }
-            else if (!slot.longPressed) Dock.activate(slot.index)
+            else if (!slot.longPressed) {
+                if (slot.itemId === "status") {
+                    var c = slot.centre()
+                    var outName = (slot.Window.window && slot.Window.window.screen) ? slot.Window.window.screen.name : ""
+                    Dock.openQuickSettings(c.x, c.y, outName)
+                } else {
+                    Dock.activate(slot.index)
+                }
+            }
             slot.longPressed = false
         }
         onPressAndHold: (m) => { if (m.button === Qt.LeftButton && !slot.dragging && slot.isApp) { slot.longPressed = true; slot.openMenuHere(true) } }
         onContainsMouseChanged: {
-            if (containsMouse) { tipTimer.restart() }
-            else { tipTimer.stop(); Dock.hideTip() }
+            if (containsMouse) {
+                if (host) host.hoveredZone = slot.islandKey
+                tipTimer.restart()
+            } else {
+                if (host && host.hoveredZone === slot.islandKey) host.hoveredZone = ""
+                tipTimer.stop(); Dock.hideTip()
+            }
         }
         Timer {
             id: tipTimer

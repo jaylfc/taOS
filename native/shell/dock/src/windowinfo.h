@@ -12,6 +12,7 @@ struct WindowInfo {
     int pid = 0;
     QString workspace;
     bool focused = false;
+    bool urgent = false;      // window demands attention (amber indicator on the dock)
     bool minimised = false;   // lives in the compositor: the mark taos_min_<id>
     bool floating = false;
     bool fullscreen = false;

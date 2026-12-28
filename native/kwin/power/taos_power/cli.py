@@ -6,15 +6,17 @@
   taos-power plan [--json] [--power ac|battery]   the timers these settings produce
   taos-power status [--json]      the service, the inhibits and the power source
   taos-power lock                 lock the screen now
+  taos-power picture <file.png>   save what the screensaver shows now, also while locked (never the desktop)
   taos-power daemon               the idle service (the session starts it)
 Values: minutes, 1h, never; require_password also takes immediately; keep_on_media and dim_before_off take on or off.
+beam_cpu (one, cores, off) and beam_gpu, beam_ram, beam_disk, beam_net, beam_core (on, off): the orbs the screensaver shows.
 saver_start is when the screensaver starts (never: no screensaver). require_password counts from that or from the
 display turning off, whichever is first.
 """
 import json
 import sys
 
-from . import actions, saver, schedule, settings, state, supply
+from . import actions, saver, schedule, settings, state, still, supply
 
 USAGE = __doc__
 
@@ -131,9 +133,11 @@ def cmd_status(args):
     elif lock.get("due_in") is not None:
         print("lock due in %d s (the screensaver start has passed)" % lock["due_in"])
     print("timers armed: %s" % (", ".join("%gs" % (ms / 1000) for ms in running["armed_ms"]) or "none"))
-    print("paused by inhibit: %s (%d held)" % ("yes" if running["paused"] else "no", len(running["inhibitors"])))
+    print("paused by a video: %s (%d held)" % ("yes" if running["paused"] else "no", len(running["inhibitors"])))
     for name, what in sorted(running["names"].items()):
         print("screensaver service %s: %s" % (name, what))
+    for held in running["inhibitors"]:
+        print("  held by %s (%s): %s" % (held["application"], "video" if held["video"] else "other", held["reason"] or "no reason given"))
     return 0
 
 
@@ -152,6 +156,8 @@ def main(argv):
         return cmd_status(rest)
     if verb == "lock":
         return 0 if actions.run(["loginctl", "lock-session"]) is not None else 1
+    if verb == "picture":
+        return still.command(rest)
     if verb == "daemon":
         from .daemon import main as daemon_main
         return daemon_main()

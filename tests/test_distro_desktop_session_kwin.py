@@ -171,12 +171,18 @@ def assert_login_path(root: Root) -> None:
 
 # ---------------------------------------------------------------- the package description
 
+def test_control_names_the_module_the_window_overview_needs():
+    """KWin's window overview loads org.kde.kcmutils and does not open without it. KWin's own packages do not
+    depend on it; today only kde-spectacle (the screenshot tool) brings it, so the package names it itself."""
+    assert "qml6-module-org-kde-kcmutils" in depends(PKG / "DEBIAN/control")
+
+
 def test_control_depends_on_no_sway_and_no_terminal():
     deps = set(depends(PKG / "DEBIAN/control"))
     assert not deps & SWAYISH, deps & SWAYISH
     assert not deps & TERMINALS, deps & TERMINALS
     for needed in ("greetd", "kwin-wayland", "kwin-common", "libkscreen-bin", "xdg-desktop-portal-kde",
-                   "kde-spectacle", "qt6-wayland", "cage", "xwayland", "python3", "taos-wallpapers", "taos-gpu"):
+                   "kde-spectacle", "qt6-wayland", "qt6-svg-plugins", "cage", "xwayland", "python3", "taos-wallpapers", "taos-gpu"):
         assert needed in deps, f"{needed} missing from Depends"
 
 
@@ -477,7 +483,9 @@ def test_only_removes_just_its_own_old_deb_and_fails_when_nothing_matches(tmp_pa
                        capture_output=True, text=True, stdin=subprocess.DEVNULL, timeout=120)
     assert r.returncode == 0, r.stderr
     assert keep.exists() and keep.read_text() == "other package, must survive"
-    assert not stale.exists() and (out / "taos-desktop-session_0.2.1_all.deb").exists()
+    ctl = (REPO / "distro/packages/taos-desktop-session/DEBIAN/control").read_text()
+    ver = next(l.split(":", 1)[1].strip() for l in ctl.splitlines() if l.startswith("Version:"))
+    assert not stale.exists() and (out / f"taos-desktop-session_{ver}_all.deb").exists()
     r = subprocess.run(["sh", str(BUILD), "--out", str(out), "--only", "no-such-package"],
                        capture_output=True, text=True, stdin=subprocess.DEVNULL, timeout=60)
     assert r.returncode != 0 and "no-such-package" in r.stderr

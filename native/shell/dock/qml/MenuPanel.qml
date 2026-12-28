@@ -8,6 +8,8 @@ import Taos.Dock
 // pointer drive the same thing.
 Item {
     id: panel
+    objectName: "glassPanel"
+    property real radius: 12
     property var menu: null             // the DockMenu overlay
     property var rows: []               // this level's rows
     property var path: []               // the indices that lead here: [] for the first panel, [3] for the children of row 3
@@ -16,32 +18,77 @@ Item {
     property real placeAbsY: 0
     width: level === 0 ? 290 : 232
     height: col.implicitHeight + 12
-    readonly property bool dark: menu.dark
+    readonly property bool dark: menu ? menu.dark : (Theme.variant !== "light")
+    readonly property bool blurred: Theme.compositorBlur && Theme.dockSurface === "translucent"
 
-    Rectangle {
+    // MultiEffect draws its source as well. With real blur that opaque copy would hide the glass, so the mask cuts the
+    // panel out and only the shadow around it stays. The source has its own margin: source and mask are the same picture.
+    Item {
         id: shadowSource
         anchors.fill: parent
-        radius: 12
-        color: Theme.ground
+        anchors.margins: -48
         visible: false
         layer.enabled: true
+        Rectangle { anchors.fill: parent; anchors.margins: 48; radius: panel.radius; color: Theme.ground }
     }
     MultiEffect {
         anchors.fill: shadowSource
         source: shadowSource
-        autoPaddingEnabled: true
+        autoPaddingEnabled: false
         shadowEnabled: Theme.shadowStrength > 0
         shadowColor: Theme.shadow
         shadowOpacity: Math.min(1, (panel.dark ? 0.45 : 0.28) * Theme.shadowStrength)
         shadowBlur: 1.0
         shadowVerticalOffset: 8
+        maskEnabled: panel.blurred
+        maskSource: shadowSource
+        maskInverted: true
+        maskThresholdMin: 0.5
+        maskSpreadAtMin: 1.0
     }
     Rectangle {
         anchors.fill: parent
-        radius: 12
-        color: Qt.rgba(Theme.ground.r, Theme.ground.g, Theme.ground.b, panel.dark ? 0.90 : 0.94)
-        border.width: 1
+        radius: panel.radius
+        color: panel.blurred ? "transparent"
+             : Qt.rgba(Theme.ground.r, Theme.ground.g, Theme.ground.b, panel.dark ? 0.90 : 0.94)
+        gradient: panel.blurred ? dockMenuBlurGrad : null
+        Gradient {
+            id: dockMenuBlurGrad
+            GradientStop { position: 0.0; color: Theme.glassBlurTop }
+            GradientStop { position: 1.0; color: Theme.glassBlurBottom }
+        }
+        border.width: panel.blurred ? 0 : 1
         border.color: Theme.glassStroke
+    }
+    Canvas {
+        visible: panel.blurred && Theme.borderWidth > 0
+        anchors.fill: parent
+        antialiasing: true
+        readonly property color topC: Theme.glassRimTop
+        readonly property color botC: Theme.glassRimBottom
+        onWidthChanged: requestPaint()
+        onHeightChanged: requestPaint()
+        onTopCChanged: requestPaint()
+        onBotCChanged: requestPaint()
+        onPaint: {
+            var ctx = getContext("2d");
+            ctx.clearRect(0, 0, width, height);
+            if (width <= 1 || height <= 1) return;
+            var x = 0.5, y = 0.5, w = width - 1, h = height - 1;
+            var r = Math.max(0, Math.min(panel.radius, Math.min(w, h) / 2));
+            ctx.beginPath();
+            ctx.moveTo(x + r, y); ctx.lineTo(x + w - r, y); ctx.arcTo(x + w, y, x + w, y + r, r);
+            ctx.lineTo(x + w, y + h - r); ctx.arcTo(x + w, y + h, x + w - r, y + h, r);
+            ctx.lineTo(x + r, y + h); ctx.arcTo(x, y + h, x, y + h - r, r);
+            ctx.lineTo(x, y + r); ctx.arcTo(x, y, x + r, y, r);
+            ctx.closePath();
+            var grad = ctx.createLinearGradient(0, 0, 0, height);
+            grad.addColorStop(0.0, topC);
+            grad.addColorStop(1.0, botC);
+            ctx.lineWidth = 1;
+            ctx.strokeStyle = grad;
+            ctx.stroke();
+        }
     }
     MouseArea { anchors.fill: parent; acceptedButtons: Qt.AllButtons; Accessible.ignored: true }
 

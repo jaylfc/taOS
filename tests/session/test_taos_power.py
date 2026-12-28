@@ -275,9 +275,9 @@ HOLDER = textwrap.dedent('''
     from gi.repository import GLib
     DBusGMainLoop(set_as_default=True)
     bus = dbus.SessionBus()
-    path, name, ifname, add, release = sys.argv[1:6]
+    path, name, ifname, add, release, app, reason = sys.argv[1:8]
     iface = dbus.Interface(bus.get_object(name, path), ifname)
-    args = (dbus.UInt32(4), "chromium", "playing video") if add == "AddInhibition" else ("chromium", "playing video")
+    args = (dbus.UInt32(4), app, reason) if add == "AddInhibition" else (app, reason)
     cookie = getattr(iface, add)(*args)
     print(int(cookie), flush=True)
     def on_stdin(fd, cond):
@@ -318,8 +318,9 @@ class Service:
                             "--method", "org.freedesktop.DBus.NameHasOwner", name], env=self.env.env, capture_output=True, text=True)
         return "true" in r.stdout
 
-    def hold(self, name=SS, path="/org/freedesktop/ScreenSaver", iface=SS, add="Inhibit", release="UnInhibit"):
-        p = subprocess.Popen([sys.executable, "-c", HOLDER, path, name, iface, add, release], env=self.env.env, stdin=subprocess.PIPE,
+    def hold(self, name=SS, path="/org/freedesktop/ScreenSaver", iface=SS, add="Inhibit", release="UnInhibit",
+             app="chromium", reason="Video Wake Lock"):
+        p = subprocess.Popen([sys.executable, "-c", HOLDER, path, name, iface, add, release, app, reason], env=self.env.env, stdin=subprocess.PIPE,
                              stdout=subprocess.PIPE, text=True)
         p.cookie = int(p.stdout.readline())
         self.holders.append(p)
@@ -452,6 +453,34 @@ def test_an_inhibit_pauses_the_timers_and_releasing_resumes_them(svc, name, path
     h.stdin.write("uninhibit\n")
     h.stdin.flush()
     wait_for(lambda: svc.comp.timeouts() == [9500, 10000], what="timers back after UnInhibit")
+
+
+def test_a_request_that_is_no_video_pauses_nothing_and_status_names_both(svc):
+    svc.start()
+    svc.hold(app="/usr/bin/claude-desktop", reason="Electron")
+    wait_for(lambda: "held by /usr/bin/claude-desktop (other): Electron" in svc.env.cli("status").stdout, what="the request in status")
+    assert "paused by a video: no (1 held)" in svc.env.cli("status").stdout
+    assert svc.comp.timeouts() == [9500, 10000]
+    svc.hold()
+    wait_for(lambda: "held by chromium (video): Video Wake Lock" in svc.env.cli("status").stdout, what="the video in status")
+    assert svc.comp.timeouts() == []
+
+
+def test_a_download_holds_sleep_back_until_a_full_sleep_time_after_it_ends(svc):
+    svc.env.cli("set", "display_off", "never")
+    svc.env.cli("set", "sleep_ac", "2")
+    svc.comp.auto_below = 5000                  # the compositor counts by itself: two seconds to sleep
+    svc.start()
+    h = svc.hold(app="browser", reason="Download in progress")
+    wait_for(lambda: "loginctl lock-session" in svc.env.calls_list(), what="the lock, on time")
+    time.sleep(1)
+    assert "systemctl suspend" not in svc.env.calls_list()
+    h.stdin.write("uninhibit\n")
+    h.stdin.flush()
+    assert h.stdout.readline().strip() == "released"
+    ended = time.monotonic()
+    wait_for(lambda: "systemctl suspend" in svc.env.calls_list(), what="sleep after the download")
+    assert time.monotonic() - ended > 1.5
 
 
 def test_a_crashed_client_cannot_keep_the_screen_on_forever(svc):

@@ -39,6 +39,7 @@ qt_add_resources(taos-bar bar_resources
         qml/VolumeIcon.qml
         qml/BatteryIcon.qml
         qml/NetMenu.qml
+        qml/NetMenuBody.qml
         qml/MenuPanel.qml
         qml/MenuRow.qml
         qml/MenuSwitch.qml
@@ -49,7 +50,9 @@ qt_add_resources(taos-bar bar_resources
         qml/CheckGlyph.qml
         qml/BluetoothGlyph.qml
         qml/AudioMenu.qml
+        qml/AudioMenuBody.qml
         qml/DisplayMenu.qml
+        qml/DisplayMenuBody.qml
         qml/MonitorGlyph.qml
         qml/DesktopViewGlyph.qml
         qml/ChoiceChip.qml
@@ -121,6 +124,13 @@ target_link_libraries(test_netmenu PRIVATE taosbar_core taosplugins_core Qt6::Qu
 target_compile_definitions(test_netmenu PRIVATE TAOS_DBUS_DAEMON="${TAOS_DBUS_DAEMON}" TAOS_BAR_QML_DIR="${CMAKE_CURRENT_SOURCE_DIR}/qml")
 add_test(NAME test_netmenu COMMAND test_netmenu)
 set_tests_properties(test_netmenu PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_QUICK_BACKEND=software;LC_ALL=C" TIMEOUT 200)
+
+# Real QML offscreen blur-panel tests for Osd.qml and MenuFrame.qml, plus BarManager::showOsd -> taos-pilld.
+qt_add_executable(test_bar_glass tests/test_bar_glass.cpp src/barmanager.cpp src/barmanager.h src/menuhost.cpp src/menuhost.h)
+target_link_libraries(test_bar_glass PRIVATE taos_common taosbar_core taospilld_core LayerShellQt::Interface Qt6::Quick Qt6::Qml Qt6::Test Qt6::DBus)
+target_compile_definitions(test_bar_glass PRIVATE TAOS_BAR_QML_DIR="${CMAKE_CURRENT_SOURCE_DIR}/qml" TAOS_DBUS_DAEMON="${TAOS_DBUS_DAEMON}")
+add_test(NAME test_bar_glass COMMAND test_bar_glass)
+set_tests_properties(test_bar_glass PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_QUICK_BACKEND=software;LC_ALL=C" TIMEOUT 120)
 
 # Dev tool: renders the bar and its menus with fake data to a PNG (see tests/qmlshot.cpp).
 qt_add_executable(qmlshot tests/qmlshot.cpp tests/fakeaudio.h src/menuhost.cpp src/menuhost.h)

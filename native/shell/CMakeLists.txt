@@ -51,14 +51,20 @@ add_subdirectory(overview)
 add_subdirectory(dock)
 add_subdirectory(frame)
 add_subdirectory(launcher)
+add_subdirectory(powermenu)
 add_subdirectory(notifyd)
+add_subdirectory(pilld)
 add_subdirectory(desktop-icons)
 add_subdirectory(toasts)
 add_subdirectory(overview-desktop)
 add_subdirectory(appgroups)
 # The screensaver program (native/scene), started by taos-power. It needs Qt 6.12; its tests build from
-# native/scene on their own.
-if(Qt6_VERSION VERSION_GREATER_EQUAL 6.12)
+# native/scene on their own. OFF is for the phone's bundle: Alpine has no libOpenGL, which the program links
+# (a stopgap until it draws with OpenGL ES, tsk-ox5fyf).
+option(TAOS_BUILD_SCENE "Build the screensaver program taos-saver-host" ON)
+if(NOT TAOS_BUILD_SCENE)
+    message(STATUS "TAOS_BUILD_SCENE is OFF: taos-saver-host is not built")
+elseif(Qt6_VERSION VERSION_GREATER_EQUAL 6.12)
     set(TAOS_SCENE_TESTS OFF)
     add_subdirectory(${CMAKE_CURRENT_SOURCE_DIR}/../scene scene)
 else()

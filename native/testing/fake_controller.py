@@ -343,7 +343,8 @@ class H(BaseHTTPRequestHandler):
             if d["status"] != "pending":
                 return self.send_json({"error": "already answered or not pending"}, 409)
             d["status"] = "answered"
-            d["answer"] = {"value": self.body().get("value"), "answered_by": USER}
+            body = self.body()
+            d["answer"] = {"value": body.get("value"), "note": body.get("note"), "answered_by": USER}
             return self.send_json(d)
         self.send_json({"detail": "Not Found"}, 404)
 

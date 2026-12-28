@@ -160,6 +160,15 @@ private slots:
         p = parseThemeFile(h.userThemes() + "/mine/theme.json", "mine");
         QVERIFY2(p.ok, qPrintable(p.message()));
     }
+    void wallpaperIdValidatedAndExclusiveWithWallpaper() {
+        const ThemeParse ok = parse(goodTheme("mine"), {{"wallpaperId", "fjord"}});
+        QVERIFY2(ok.ok, qPrintable(ok.message()));
+        QCOMPARE(ok.def.skin.wallpaperId, QStringLiteral("fjord"));
+        QVERIFY(!parse(goodTheme("mine"), {{"wallpaperId", "Bad/Path"}}).ok);
+        const ThemeParse both = parse(goodTheme("mine"), {{"wallpaper", "bg.png"}, {"wallpaperId", "fjord"}});
+        QVERIFY(!both.ok);
+        QVERIFY(both.message().contains(QStringLiteral("wallpaperId")));
+    }
     void noTopBarNeedsATaskbar() {
         const ThemeParse p = parse(goodTheme("mine"), {}, {{"topBar", false}});
         QVERIFY(!p.ok);
