@@ -60,7 +60,6 @@ ListView {
 
     clip: true
     model: dir.model
-    spacing: 2
     currentIndex: -1
     keyNavigationEnabled: false
     boundsBehavior: Flickable.StopAtBounds
@@ -104,10 +103,13 @@ ListView {
         readonly property Item row: line
         width: list.width
         visible: !(list.dir.groupByDevice && !!list.closed[deviceName])
-        height: visible ? line.implicitHeight : 0
+        // the gap is part of the row, so a closed group leaves nothing behind
+        height: visible ? line.implicitHeight + gap : 0
+        readonly property int gap: 2
         AgentRow {
             id: line
             anchors.fill: parent
+            anchors.bottomMargin: cell.gap
             focus: true
             agentName: cell.name
             name: cell.title

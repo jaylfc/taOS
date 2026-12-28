@@ -7,8 +7,10 @@
   Device groups can now be closed. Keyboard: Ctrl+F or / for search, Ctrl+R or F5 to refresh, Up and Down in the
   list and in the menu, Return to choose, Escape to close. `taos-agents --filters` opens the menu at start.
 - An agent's page starts with its picture, name and state, then Message and the lifecycle actions (Stop in the
-  warning colour, with the same confirmation as before), then "Recent activity" with the time at the left, then the
+  danger colour, with the same confirmation as before), then "Recent activity" with the time at the left, then the
   facts. "Memory vectors" is now "Memory entries", "Framework" is "App" and "Device" is "Runs on".
+- On a phone the list and an agent are one page each, with a Back button on the agent's page; the filter menu is
+  a sheet from the bottom that a press outside closes, and Message has a line of its own.
 
 ### Removed
 - The "Uptime: Not reported by the controller" line, which never had a value, and the "N deployed" count beside the

@@ -35,7 +35,8 @@ C.Popup {
     modal: sheet
     dim: sheet
     focus: true
-    closePolicy: C.Popup.CloseOnEscape | C.Popup.CloseOnPressOutsideParent
+    // the popup's parent is its button, so a press on the button toggles; the sheet's parent is the whole window
+    closePolicy: C.Popup.CloseOnEscape | (sheet ? C.Popup.CloseOnPressOutside : C.Popup.CloseOnPressOutsideParent)
     enter: Transition { NumberAnimation { property: "opacity"; from: 0; to: 1; duration: Look.fast } }
 
     function choices() {
@@ -79,7 +80,7 @@ C.Popup {
         contentWidth: width
         contentHeight: column.implicitHeight
         boundsBehavior: Flickable.StopAtBounds
-        C.ScrollBar.vertical: TaosScrollBar {}
+        C.ScrollBar.vertical: TaosScrollBar { interactive: !root.sheet }
         function reveal(item) {
             const top = item.mapToItem(column, 0, 0).y
             if (top < contentY) contentY = top

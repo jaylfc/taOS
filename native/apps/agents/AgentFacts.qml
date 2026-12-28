@@ -27,7 +27,6 @@ Flow {
         out.push(row(qsTr("Runs on"), (d.local ? qsTr("This device, the controller") : (d.name || qsTr("Unknown")) + ", " + Tone.deviceKindLabel(d.kind || "")) + ", " + Tone.reachLabel(d.reach || "")))
         out.push(row(qsTr("App"), a.framework || qsTr("Not set")))
         out.push(row(qsTr("Model"), a.model || qsTr("Not set")))
-        if (a.handle) out.push(row(qsTr("Handle"), "@" + a.handle))
         out.push(row(qsTr("Address"), a.host || qsTr("Not reported")))
         out.push(row(qsTr("Container"), c ? (c.name + ", " + c.status + (c.ip ? ", " + c.ip : "") + (c.memory_mb ? ", " + Math.round(c.memory_mb) + " MB" : "") + (c.cpu_cores ? ", " + c.cpu_cores + " cores" : "")) : qsTr("No container reported")))
         out.push(row(qsTr("Memory entries"), Number(a.vectors || 0).toLocaleString(Qt.locale(), "f", 0)))
