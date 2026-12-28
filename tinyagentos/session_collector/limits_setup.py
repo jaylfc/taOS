@@ -184,14 +184,16 @@ def _json(data: dict) -> bytes:
         return (json.dumps(data, indent=2, allow_nan=False) + "\n").encode()
 
 
-def _change(path: Path, change) -> None:
+def _change(path: Path, change, lock: bool) -> None:
     """*change* turns the settings read into new ones, or None for no change.
     The tool writes this file too: when it did so meanwhile, once more."""
-    with _locked(path):
-        for _ in range(2):
-            data, stamp, mode = _read(path)
-            new = change(data)
-            if new is None or _write_unless_changed(path, _json(new), mode, stamp):
+    for _ in range(2):
+        data, stamp, mode = _read(path)
+        new = change(data)
+        if new is None:
+            return
+        with _locked(path) if lock else contextlib.nullcontext():
+            if _write_unless_changed(path, _json(new), mode, stamp):
                 return
     raise _Leave("the tool keeps changing it; tried again later")
 
@@ -224,7 +226,7 @@ def _set_up(home: Path, tool: str) -> None:
         return {**data, "statusLine": {**(line or {}), **_ours(tool, line or {}, command)}}
 
     _copy_script(home)
-    _change(home / TOOLS[tool] / "settings.json", change)
+    _change(home / TOOLS[tool] / "settings.json", change, tool == "claude")
 
 
 def set_up(home: Path) -> None:
@@ -268,14 +270,17 @@ def _take_away(home: Path, tool: str) -> None:
                     kept[key] = was[key]
                 else:
                     del kept[key]
-        if kept or isinstance(old, dict):
+        # Claude Code ignores the whole file when a statusLine has no command: where
+        # there was no line before, their additions to ours cannot stand alone.
+        useless = tool == "claude" and "command" not in kept
+        if isinstance(old, dict) or (kept and not useless):
             return {**data, "statusLine": kept}
         if "statusLine" in before:
             return {**data, "statusLine": old}
         return {k: v for k, v in data.items() if k != "statusLine"}
 
     if (home / TOOLS[tool]).is_dir():
-        _change(home / TOOLS[tool] / "settings.json", change)
+        _change(home / TOOLS[tool] / "settings.json", change, tool == "claude")
     for reading in state_folder(home).glob(f"{tool}-*.json"):
         reading.unlink(missing_ok=True)
     if not wrapped:  # a script of theirs that calls ours still needs our files

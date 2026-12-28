@@ -4,6 +4,7 @@ and setting up or taking away when the controller says so.
 Nothing here raises into the sending of the session list."""
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
 import math
@@ -205,19 +206,38 @@ class Limits:
     def accepted(self, body: dict, names: object) -> bool:
         """After a 200. *names* is its ``takes``, None when it could not be
         read: then nothing on disk changes. True: there is something new to say."""
+        was = self._note(body, names)
+        if was is None:
+            return False
+        self._apply("limits" in names)
+        return self.taken and not was and not self._refused
+
+    async def answered(self, body: dict, names: object) -> bool:
+        """``accepted`` for the event loop: what is remembered changes on it,
+        only the writing of files is done beside it."""
+        was = self._note(body, names)
+        if was is None:
+            return False
+        await asyncio.to_thread(self._apply, "limits" in names)
+        return self.taken and not was and not self._refused
+
+    def _note(self, body: dict, names: object) -> bool | None:
+        """Whether limits were taken before this answer; None: it says nothing."""
         if "limits" in body:
             self._sent, self._refused = body["limits"], False
         if not isinstance(names, (list, tuple)):
             self.taken = False
-            return False
+            return None
         was, self.taken = self.taken, "limits" in names
         if not (was and self.taken):  # switched off or newly on: say them all
             self._sent = None
+        return was
+
+    def _apply(self, on: bool) -> None:
         try:
-            (set_up if self.taken else take_away)(self.home)
+            (set_up if on else take_away)(self.home)
         except Exception as exc:
             logger.warning("the AI limits status line could not be set (%s)", type(exc).__name__)
-        return self.taken and not was and not self._refused
 
     def forget(self) -> None:
         """No answer, a refusal or another controller: send no limits until

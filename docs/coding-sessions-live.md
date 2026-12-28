@@ -418,8 +418,8 @@ restart changes nothing on disk.
 - It copies `limits_line.py` to `~/.local/share/taos/ai-limits/` and sets `statusLine` in
   `~/.claude/settings.json` or `~/.gemini/antigravity-cli/settings.json`, where that tool is
   installed. No other key changes, the file keeps its mode, and it is written through a temporary
-  file. It takes the lock Claude Code takes for this file (`settings.json.lock`; one older than a
-  minute is taken as left behind). On Linux the new file is swapped in, so that an edit made at that
+  file. To write Claude Code's file it takes the lock Claude Code takes (`settings.json.lock`; one older
+  than a minute is taken as left behind). On Linux the new file is swapped in, so that an edit made at that
   very moment is seen and put back. When the file was changed meanwhile it is read once more, else
   tried again at the next answer.
 - A status line you had is kept whole in `before-claude.json` / `before-antigravity.json` beside the
@@ -429,7 +429,8 @@ restart changes nothing on disk.
   named once in the collector's log.
 - Switched off, your old value comes back, only if the command is still exactly ours; then our files
   go. Of the other fields only those we set, and that are still as we set them, are put back: your
-  own edits stay. If you changed the command it stays. If a script of yours calls ours, the script
+  own edits stay, except that in Claude Code's file a `statusLine` is not left without a command
+  where there was none before (Claude Code would ignore the whole file). If you changed the command it stays. If a script of yours calls ours, the script
   and ours stay. Before rolling a collector back, switch off and keep it running until this is done.
 - The command keeps, per session, `~/.local/state/taos/ai-limits/<tool>-<hash>.json` (mode 600,
   folder 700): tool, windows and time. No path, model, e-mail or session id, no network.

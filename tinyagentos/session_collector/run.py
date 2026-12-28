@@ -218,9 +218,7 @@ class Collector:
                 takes, answers = "activity" in names, "answers" in names
             except (ValueError, AttributeError, TypeError):
                 names, takes, answers = None, False, False
-            # It writes settings files: off the loop, and one answer at a time.
-            if self.limits is not None and await asyncio.to_thread(
-                    self.limits.accepted, body, names):
+            if self.limits is not None and await self.limits.answered(body, names):
                 self._news.set()
             if (takes, answers) != (self._takes_activity, self._takes_answers):
                 self._takes_activity, self._takes_answers = takes, answers

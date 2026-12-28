@@ -138,7 +138,9 @@ def test_a_wrapper_of_theirs_in_a_home_with_a_quote_keeps_working(tmp_path):
 @pytest.mark.parametrize("name,before,edit,after", [
     (CLAUDE, {"statusLine": THEIRS}, {"padding": 10},
      {"statusLine": {**THEIRS, "padding": 10}}),
-    (CLAUDE, {}, {"padding": 10}, {"statusLine": {"padding": 10}}),
+    # Claude Code ignores a whole settings file whose statusLine has no command.
+    (CLAUDE, {}, {"padding": 10}, {}),
+    (CLAUDE, {"statusLine": None}, {"padding": 10}, {"statusLine": None}),
     (CLAUDE, {"statusLine": {"command": "printf x"}}, {"type": "other"},
      {"statusLine": {"command": "printf x", "type": "other"}}),
     (AGY, {}, {"stack_with_default": False}, {"statusLine": {"stack_with_default": False}}),
@@ -201,3 +203,55 @@ def test_while_the_tool_holds_its_lock_nothing_is_written(home):
     limits_setup.set_up(home)
     assert _read(path)["statusLine"]["command"] == our_command(home, "claude")
     assert not lock.exists()
+
+
+def _counting_locks(monkeypatch):
+    real, taken = limits_setup._locked, []
+    monkeypatch.setattr(limits_setup, "_locked", lambda path: taken.append(path) or real(path))
+    return taken
+
+
+def test_the_lock_is_taken_only_to_write_claudes_file(home, monkeypatch):
+    _write(home, CLAUDE, {})
+    agy = _write(home, AGY, {})
+    (agy.parent / "settings.json.lock").write_text("the tool's own, a file")
+    taken = _counting_locks(monkeypatch)
+    limits_setup.set_up(home)
+    limits_setup.set_up(home)  # nothing to change: nothing is locked
+    assert taken == [home / CLAUDE]
+    assert _read(agy)["statusLine"]["command"] == our_command(home, "antigravity")
+    limits_setup.take_away(home)
+    assert taken == [home / CLAUDE] * 2 and _read(agy) == {}
+
+
+@pytest.mark.asyncio
+async def test_what_an_answer_says_is_noted_on_the_event_loop(home, fake_tuiui, monkeypatch):
+    from .conftest import READY, hello
+
+    events = []
+
+    class Watched(Limits):
+        def __setattr__(self, name, value):
+            if name in ("taken", "_sent"):
+                events.append(threading.get_ident())
+            super().__setattr__(name, value)
+
+    monkeypatch.setattr(limits_send, "set_up", lambda h: events.append("disk"))
+    fake_tuiui.say(hello(), READY)
+
+    def controller(request):
+        return httpx.Response(200, json={"ok": True, "takes": ["limits"]})
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(controller),
+                                 base_url="http://testserver") as http:
+        collector = Collector(http, tuiui=str(fake_tuiui.path), limits=Watched(home), min_gap=0.02)
+        task = asyncio.ensure_future(collector.run())
+        try:
+            end = time.monotonic() + 10
+            while "disk" not in events:
+                assert time.monotonic() < end, events
+                await asyncio.sleep(0.02)
+        finally:
+            task.cancel()
+            await asyncio.gather(task, return_exceptions=True)
+    assert set(events) - {"disk"} == {threading.get_ident()}
