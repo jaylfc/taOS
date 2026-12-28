@@ -147,6 +147,10 @@ async def owner_agent_moods(request, owner_id: str) -> list[dict]:
         if getattr(state, "decision_store", None) is not None
         else {}
     )
+    # device_agents already matched pending decisions across all keys (including external display names) into row["attention"].
+    for name, row in rows.items():
+        if row.get("attention") and name not in asking:
+            asking[name] = row
     sessions = await own_sessions(state, who, owner_id, rows)
     return [{"name": name, "mood": agent_mood(name, rows.get(name), asking, sessions)} for name in names]
 
