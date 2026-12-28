@@ -13,3 +13,5 @@
 - Sessions signed in before the update are not marked, so "this computer" appears after the next sign-in (desktop sessions renew by themselves). No migration or manual step. Rolling back leaves an extra `controller-id` file, which older versions ignore.
 - A token that may only read the cluster's status is not sent machine ids. A machine that cannot be identified is shown as unknown, and the list or live feed carries on.
 - An agent deployed to a worker is listed on that worker in the resources view, and a worker paired earlier as "local" or "controller" is never mistaken for the controller.
+- Computers whose routing names are alike stay apart: in the Cluster resources table each row shows its own computer, and the Worker filter lists both names. The agent wizard names a worker called "local" instead of taking it for the controller, and an agent placed on a worker called "controller" or "host" is shown on that worker.
+- Two model programs without a name on one worker each keep their own state in the resources view; before, both showed the state of the last one.

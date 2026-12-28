@@ -667,6 +667,7 @@ export function DeployWizard({
             name: a.name,
             host: a.host,
             hostKind: "worker",
+            hostRow: a.hostRow,
           });
         }
         // Fall back: if the dedicated kv-quant-options fetch above already

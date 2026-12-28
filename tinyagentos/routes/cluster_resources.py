@@ -222,8 +222,9 @@ async def cluster_resources(request: Request):
     backends = await identity.with_identity(state, [r for r in resources if r["type"] == "backend"], "worker")
     placed = await identity.with_identity(
         state, [r for r in resources if r["type"] != "backend"], "worker", identity.target_identity)
-    by_id = {r["id"]: r for r in [*backends, *placed]}
-    resources = [by_id[r["id"]] for r in resources]
+    # Back in order by place, not by id: two backends without a name share one.
+    backends, placed = iter(backends), iter(placed)
+    resources = [next(backends if r["type"] == "backend" else placed) for r in resources]
 
     return {
         "resources": resources,

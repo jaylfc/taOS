@@ -1502,6 +1502,11 @@ lock-feed's node name.
 - The controller's name is `server.name` in the config, else the short host name.
 - A worker's id is its node sign-in id `worker:<name>:<fingerprint>`. A computer
   that is paired again is a new computer.
+- A placement of `""` or `"local"` is always the controller. The older words
+  `"controller"` and `"host"` mean it only while no worker is registered or
+  paired under that name.
+- In `/api/cluster/resources` an `id` may occur twice (two backends without a
+  name on one worker). Read the rows by place, not by `id`.
 
 `GET /api/cluster/this-computer` (any signed-in caller) answers which computer
 the SESSION was signed in on: `{device_id, device_name, is_controller,

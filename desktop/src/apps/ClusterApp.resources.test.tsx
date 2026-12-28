@@ -52,6 +52,20 @@ describe("ClusterResourcesPanel", () => {
     expect(container.textContent).not.toContain(EM_DASH);
   });
 
+  it("shows each row's own machine beside a worker that is called local", () => {
+    const data = makeData();
+    data.resources = [
+      row({ type: "backend", name: "ollama", worker: "local", device_id: "worker:local:1", device_name: "local", is_controller: false }),
+      row({ type: "controller", name: "local", worker: "local", device_id: "dl-1", device_name: "hearth", is_controller: true }),
+    ];
+    render(<ClusterResourcesPanel data={data} loading={false} />);
+    const cells = within(screen.getByRole("table")).getAllByRole("row").slice(1)
+      .map((r) => within(r).getAllByRole("cell")[2].textContent);
+    expect(cells).toEqual(["local", "hearth, Controller"]);
+    const option = Array.from((screen.getByLabelText("Worker") as HTMLSelectElement).options).find((o) => o.value === "local");
+    expect(option?.textContent).toBe("local / hearth, Controller");
+  });
+
   it("type filter narrows the rows", () => {
     render(<ClusterResourcesPanel data={makeData()} loading={false} />);
     fireEvent.change(screen.getByLabelText("Type"), { target: { value: "backend" } });

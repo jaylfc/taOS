@@ -14,6 +14,7 @@ import pytest_asyncio
 from helpers.device_link_harness import admin_client, bearer_client, init_node_full
 from helpers.two_nodes import close_node
 from test_cluster_sso_node import NODE_UA, _approved, _client, _pair
+from tinyagentos.cluster import identity
 from tinyagentos.cluster.worker_protocol import WorkerInfo
 from tinyagentos.desktop_sso import DESKTOP_USER_AGENT, DesktopSessionService
 
@@ -456,3 +457,31 @@ async def test_an_install_target_matched_by_address_has_the_workers_identity(hub
     target = (await _get(hub, "/api/cluster/install-targets"))[1]
     assert target["name"] == "deskbox-incus"
     assert target["device_name"] == NAME and target["device_id"].startswith(f"worker:{NAME}:")
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("name", ["controller", "host"])
+async def test_an_agent_on_a_worker_with_a_reserved_word_for_a_name_is_on_that_worker(hub, name):
+    await _worker_row(hub, name)
+    hub.app.state.config.agents.append({"name": "scout", "host": "", "remote": name})
+    agent = next(a for a in await _get(hub, "/api/agents") if a["name"] == "scout")
+    assert (agent["device_name"], agent["is_controller"]) == (name, False)
+    assert agent["device_id"].startswith(f"worker:{name}:")
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("name", ["", "local", "controller", "host"])
+async def test_the_words_for_the_controller_still_mean_it_when_no_worker_has_them(hub, name):
+    who = await identity.target_identity(hub.app.state, name)
+    assert (who["device_name"], who["is_controller"]) == ("hearth", True)
+
+
+@pytest.mark.asyncio
+async def test_two_backends_without_a_name_keep_their_own_state(hub):
+    key = await _pair(hub, NAME)
+    await hub.app.state.cluster_manager.register_worker(WorkerInfo(
+        name=NAME, url="http://deskbox.ts.net:6970", platform="linux", signing_key=key,
+        backends=[{"type": "ollama", "status": "ok"}, {"type": "ollama", "status": "error"}]))
+    rows = [r for r in (await _get(hub, "/api/cluster/resources"))["resources"] if r["type"] == "backend"]
+    assert sorted(r["state"] for r in rows) == ["running", "stopped"], rows
+    assert {r["device_name"] for r in rows} == {NAME}

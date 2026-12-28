@@ -108,9 +108,15 @@ def _never_fails(lookup):
 
 @_never_fails
 async def target_identity(state, name: str | None) -> dict:
-    """A placement as records write it: ``"local"``, empty or a worker's name."""
-    if (name or "") in CONTROLLER_ALIASES:
+    """A placement as records write it: ``"local"``, empty or a worker's name.
+    The other words for the controller mean it only while no worker is called so."""
+    if not name or name == "local":
         return controller_identity(state)
+    if name in CONTROLLER_ALIASES:
+        cluster = getattr(state, "cluster_manager", None)
+        registered = cluster is not None and cluster.get_worker(name) is not None
+        if not registered and not await _pairing_key(state, name):
+            return controller_identity(state)
     return await worker_identity(state, str(name))
 
 

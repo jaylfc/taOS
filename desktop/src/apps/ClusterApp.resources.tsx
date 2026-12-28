@@ -80,8 +80,11 @@ export function ClusterResourcesPanel({
   const [workerFilter, setWorkerFilter] = useState(ALL);
   const computers = useComputers();
   // The filter's values stay the routing names; only what is shown changes.
-  const workerLabel = (name: string) =>
-    machineLabel(resources.find((r) => r.worker === name) ?? { name }, computers, name);
+  // A paired worker may share the controller's routing name: then the option says both.
+  const workerLabel = (name: string) => {
+    const labels = resources.filter((r) => r.worker === name).map((r) => machineLabel(r, computers, name));
+    return [...new Set(labels)].join(" / ") || name;
+  };
   const [projectFilter, setProjectFilter] = useState(ALL);
   const [stateFilter, setStateFilter] = useState(ALL);
   const [search, setSearch] = useState("");
@@ -210,11 +213,11 @@ export function ClusterResourcesPanel({
                     </td>
                   </tr>
                 ) : (
-                  rows.map((r) => (
-                    <tr key={r.id} className="border-t border-white/5">
+                  rows.map((r, i) => (
+                    <tr key={`${r.id}:${i}`} className="border-t border-white/5">
                       <td className="px-2 py-1.5 text-shell-text font-medium">{r.type === "controller" ? machineName(r, computers) : r.name}</td>
                       <td className="px-2 py-1.5 text-shell-text-secondary">{r.type}</td>
-                      <td className="px-2 py-1.5 text-shell-text-secondary">{workerLabel(r.worker)}</td>
+                      <td className="px-2 py-1.5 text-shell-text-secondary">{machineLabel(r, computers, r.worker)}</td>
                       <td className="px-2 py-1.5 text-shell-text-secondary">{r.project ?? "--"}</td>
                       <td className="px-2 py-1.5">
                         <span
