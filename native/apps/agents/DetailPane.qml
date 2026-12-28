@@ -136,7 +136,8 @@ Item {
                     }
                     Repeater {
                         model: pane.actions
-                        delegate: ActionPill {
+                        delegate: PillButton {
+                            big: true
                             required property string modelData
                             objectName: "action_" + modelData
                             width: pills.stacked ? pills.share : implicitWidth
@@ -184,12 +185,14 @@ Item {
                     RowLayout {
                         Layout.alignment: Qt.AlignRight
                         spacing: Look.space2
-                        ActionPill {
+                        PillButton {
+                            big: true
                             objectName: "confirmNo"
                             text: qsTr("Cancel")
                             onClicked: pane.confirming = ""
                         }
-                        ActionPill {
+                        PillButton {
+                            big: true
                             objectName: "confirmYes"
                             text: Tone.actionLabel(pane.confirming)
                             danger: pane.confirming === "stop"

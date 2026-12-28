@@ -12,40 +12,24 @@ SideList {
     readonly property bool menuOpen: menu.visible
     signal chosen(string name)
 
-    function focusSearch() { search.forceActiveFocus() }
+    function focusSearch() { searchItem.forceActiveFocus() }
     function openMenu() { menu.open() }
 
     title: qsTr("Agents")
     actionGlyph: "plus"
     actionName: qsTr("New agent")
     onAction: dir.openWebWizard()
-    // The search row is built here, not by SideList: its filter button cannot show that a filter is on.
-    searchable: false
+    searchName: qsTr("Search agents")
+    searchObjectName: "searchField"
+    onQueryChanged: dir.filterText = query
+    // Down from the search box goes into the list; the box empties itself on Escape
+    Keys.onDownPressed: (e) => { if (searchItem.activeFocus) list.enter(); else e.accepted = false }
+    filterGlyph: "filter"
+    filterActive: menu.filtersOn
+    filterName: menu.filtersOn ? qsTr("Filtered: %1. Filter and view").arg(menu.summary) : qsTr("Filter and view")
+    onFilter: menu.visible ? menu.close() : menu.open()
 
-    RowLayout {
-        Layout.fillWidth: true
-        Layout.bottomMargin: Look.space3
-        spacing: Look.space2
-        SearchField {
-            id: search
-            objectName: "searchField"
-            Layout.fillWidth: true
-            accessibleName: qsTr("Search agents")
-            onTextChanged: side.dir.filterText = text
-            Keys.onDownPressed: list.enter()
-            Keys.onEscapePressed: { text = ""; list.forceActiveFocus() }
-        }
-        RoundButton {
-            id: filterButton
-            objectName: "sideFilter"
-            size: search.implicitHeight
-            glyph: "filter"
-            primary: menu.filtersOn
-            accessibleName: menu.filtersOn ? qsTr("Filtered: %1. Filter and view").arg(menu.summary) : qsTr("Filter and view")
-            onClicked: menu.visible ? menu.close() : menu.open()
-        }
-        FilterMenu { id: menu; dir: side.dir; anchor: filterButton }
-    }
+    FilterMenu { id: menu; dir: side.dir; anchor: side.filterItem }
 
     Chip {
         objectName: "pausedChip"

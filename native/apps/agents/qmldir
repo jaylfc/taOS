@@ -4,7 +4,6 @@ AgentList 1.0 AgentList.qml
 AgentSide 1.0 AgentSide.qml
 MenuChoice 1.0 MenuChoice.qml
 FilterMenu 1.0 FilterMenu.qml
-ActionPill 1.0 ActionPill.qml
 ActivityList 1.0 ActivityList.qml
 AgentFacts 1.0 AgentFacts.qml
 DetailPane 1.0 DetailPane.qml

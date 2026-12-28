@@ -261,7 +261,7 @@ private Q_SLOTS:
         m_dir->loadActivity(u"researcher"_s);
         QVERIFY(waitFor([this] { return m_dir->activityState() == u"ready"_s; }));
         QCOMPARE(m_dir->activity().size(), 2);
-        QCOMPARE(m_dir->activity().first().toMap().value(u"kind"_s).toString(), u"chat.reply"_s);
+        QCOMPARE(m_dir->activity().first().toMap().value(u"kind"_s).toString(), u"llm_call"_s);
     }
 
     void message_button_fails_politely_without_the_messages_app()

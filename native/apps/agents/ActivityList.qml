@@ -45,7 +45,7 @@ ColumnLayout {
             required property var modelData
             required property int index
             readonly property string timeText: root.timeOf(Format.toMillis(modelData.at))
-            readonly property string words: modelData.kind + (modelData.model ? " (" + modelData.model + ")" : "")
+            readonly property string words: Tone.activityLabel(modelData.kind) + (modelData.model ? " (" + modelData.model + ")" : "")
                                             + (modelData.error ? ", " + modelData.error : "")
             Layout.fillWidth: true
             spacing: 0

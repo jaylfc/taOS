@@ -24,7 +24,7 @@ PersonRow {
 
     personKey: agentName
     status: errorText !== "" ? qsTr("Action failed. %1").arg(words) : words
-    attention: agentState === "error" || errorText !== ""
+    problem: agentState === "error" || errorText !== ""
     offline: deviceReach === "offline"
     labels: ownerName !== "" ? [{ text: ownerName, tone: "grey" }] : []
 }

@@ -8,7 +8,8 @@
   list and in the menu, Return to choose, Escape to close. `taos-agents --filters` opens the menu at start.
 - An agent's page starts with its picture, name and state, then Message and the lifecycle actions (Stop in the
   danger colour, with the same confirmation as before), then "Recent activity" with the time at the left, then the
-  facts. "Memory vectors" is now "Memory entries", "Framework" is "App" and "Device" is "Runs on".
+  facts. Recent activity is in plain words, for example "Asked the model", and an agent in error or with a failed
+  action says so in the danger colour. "Memory vectors" is now "Memory entries", "Framework" is "App" and "Device" is "Runs on".
 - On a phone the list and an agent are one page each, with a Back button on the agent's page; the filter menu is
   a sheet from the bottom that a press outside closes, and Message has a line of its own.
 

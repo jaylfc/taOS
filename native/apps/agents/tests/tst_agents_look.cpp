@@ -6,6 +6,7 @@
 #include "apphost.h"
 
 #include <QMetaMethod>
+#include <QRegularExpression>
 
 using namespace Qt::StringLiterals;
 
@@ -180,7 +181,8 @@ private Q_SLOTS:
         QVERIFY(off->property("offline").toBool());
         auto *bad = rowFor(m_win, u"analyst"_s);
         QVERIFY(bad->property("status").toString().startsWith(u"Error"_s));
-        QVERIFY(bad->property("attention").toBool());
+        QVERIFY(bad->property("problem").toBool());
+        QVERIFY(!rowFor(m_win, u"courier"_s)->property("problem").toBool());
         QVERIFY(!rowFor(m_win, u"courier"_s)->property("attention").toBool());
         // no time at the right: the list has none, and nothing is made up
         for (const QString &a : {u"scribe"_s, u"courier"_s, u"researcher"_s, u"builder"_s, u"analyst"_s})
@@ -222,6 +224,13 @@ private Q_SLOTS:
         // Ctrl+F to the search box, Down into the list, Down again, Return chooses
         QTest::keyClick(m_win, Qt::Key_F, Qt::ControlModifier);
         QVERIFY(byName(m_win, u"searchField"_s)->hasActiveFocus());
+        // Escape empties the box, and the list is whole again
+        for (const Qt::Key key : {Qt::Key_C, Qt::Key_O, Qt::Key_U})
+            QTest::keyClick(m_win, key);
+        QCOMPARE(m_dir->property("filterText").toString(), u"cou"_s);
+        QTest::keyClick(m_win, Qt::Key_Escape);
+        QCOMPARE(byName(m_win, u"searchField"_s)->property("text").toString(), QString());
+        QCOMPARE(m_dir->property("filterText").toString(), QString());
         QTest::keyClick(m_win, Qt::Key_Down);
         QTest::keyClick(m_win, Qt::Key_Down);
         QTest::keyClick(m_win, Qt::Key_Return);
@@ -268,6 +277,53 @@ private Q_SLOTS:
             QVERIFY(sceneY(l) < sceneY(facts));
             QVERIFY2(!l->property("timeText").toString().isEmpty(), "every activity line has its time at the left");
         }
+    }
+
+    // the kinds the controller can record, read from where it defines them
+    static QStringList traceKinds()
+    {
+        QFile f(QStringLiteral(TRACE_STORE_PY));
+        if (!f.open(QIODevice::ReadOnly))
+            return {};
+        const QString src = QString::fromUtf8(f.readAll());
+        const qsizetype from = src.indexOf(u"VALID_KINDS = frozenset({"_s);
+        const qsizetype to = src.indexOf(u"})"_s, from);
+        if (from < 0 || to < 0)
+            return {};
+        QString block = src.mid(from, to - from);
+        block.remove(QRegularExpression(u"#[^\n]*"_s));
+        QStringList out;
+        auto it = QRegularExpression(u"\"([a-z_]+)\""_s).globalMatch(block);
+        while (it.hasNext())
+            out << it.next().captured(1);
+        return out;
+    }
+
+    void activity_is_in_plain_words()
+    {
+        const QStringList kinds = traceKinds();
+        QVERIFY2(kinds.size() >= 14, "VALID_KINDS was not read");
+        open();
+        QJsonArray events;
+        const double now = double(QDateTime::currentSecsSinceEpoch());
+        for (const QString &kind : kinds + QStringList{u"brand_new_kind"_s})
+            events.append(QJsonObject{{u"id"_s, kind}, {u"kind"_s, kind}, {u"created_at"_s, now - 60 * events.size()}});
+        m_fake->config({{u"trace"_s, events}});
+        select(u"researcher"_s);
+        auto lines = [this] {
+            return findItems(m_win->contentItem(), [](QQuickItem *i) { return i->objectName() == u"activityLine"_s && i->isVisible(); });
+        };
+        QVERIFY(waitFor([&] { return lines().size() == kinds.size() + 1; }));
+        const auto shownLines = lines();
+        QStringList said;
+        for (int i = 0; i < kinds.size(); ++i) {
+            const QString words = shownLines[i]->property("words").toString();
+            QVERIFY2(!words.isEmpty() && words != kinds[i] && !words.contains(u'_'), qPrintable(u"no words for "_s + kinds[i]));
+            said << words;
+        }
+        said.removeDuplicates();
+        QCOMPARE(said.size(), kinds.size()); // no two kinds read the same
+        QCOMPARE(shownLines.last()->property("words").toString(), u"brand_new_kind"_s);
     }
 
     void no_uptime_line()

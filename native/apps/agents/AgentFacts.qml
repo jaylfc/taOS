@@ -24,7 +24,7 @@ Flow {
             out.push(row(qsTr("Permitted models"), (a.permitted_models && a.permitted_models.length) ? a.permitted_models.join(", ") : qsTr("None listed")))
             return out
         }
-        out.push(row(qsTr("Runs on"), (d.local ? qsTr("This device, the controller") : (d.name || qsTr("Unknown")) + ", " + Tone.deviceKindLabel(d.kind || "")) + ", " + Tone.reachLabel(d.reach || "")))
+        out.push(row(qsTr("Runs on"), (d.local ? qsTr("This device, the controller") : (d.name || qsTr("Unknown")) + ", " + Tone.deviceKindLabel(d.kind || "")) + ", " + Tone.reachWord(d.reach || "")))
         out.push(row(qsTr("App"), a.framework || qsTr("Not set")))
         out.push(row(qsTr("Model"), a.model || qsTr("Not set")))
         out.push(row(qsTr("Address"), a.host || qsTr("Not reported")))
