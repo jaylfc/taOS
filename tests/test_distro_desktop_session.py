@@ -375,3 +375,36 @@ def test_setup_sh_step8_never_enables():
     code = [l for l in setup.splitlines() if not l.lstrip().startswith(("#", "echo"))]
     assert not any("taos-desktop enable" in l for l in code)
     assert "optional last step" in setup
+
+
+def test_lockscreen_qml_imports_are_covered_by_depends():
+    """Every QML module imported by both desktop and mobile LockScreen.qml must be
+    either provided by kscreenlocker/base QtQuick or explicitly listed in Depends."""
+    control = (REPO / "distro/packages/taos-desktop-session/DEBIAN/control").read_text()
+    dep_line = next(l for l in control.splitlines() if l.startswith("Depends:"))
+    depends = {d.strip().split()[0] for d in dep_line.split(":", 1)[1].split(",") if d.strip()}
+
+    # Modules guaranteed by kscreenlocker_greet / Qt6 Quick runtime itself.
+    core_qml = {"QtCore", "QtQuick", "QtQuick.Controls", "QtQuick.Layouts", "QtQuick.Shapes", "QtQuick.Window"}
+    # Extra QML modules that MUST be explicitly declared in taos-desktop-session Depends.
+    module_to_pkg = {
+        "Qt.labs.folderlistmodel": "qml6-module-qt-labs-folderlistmodel",
+        "org.kde.kirigami": "qml6-module-org-kde-kirigami",
+    }
+    lock_files = [
+        REPO / "native/kwin/lock/org.kde.plasma.desktop/contents/lockscreen/LockScreen.qml",
+        REPO / "native/kwin/lock/mobile/org.taos.mobileshell/contents/lockscreen/LockScreen.qml",
+    ]
+    for qml in lock_files:
+        for line in qml.read_text().splitlines():
+            s = line.strip()
+            if not s.startswith("import "):
+                continue
+            target = s.split()[1]
+            if target.startswith('"'):  # local JS/QML file import (e.g. "icons.js")
+                continue
+            if target in core_qml:
+                continue
+            pkg = module_to_pkg.get(target)
+            assert pkg is not None, f"{qml.name} imports unmapped QML module {target!r}; map it and add to Depends"
+            assert pkg in depends, f"{qml.name} imports {target!r} which requires {pkg!r} in taos-desktop-session Depends"

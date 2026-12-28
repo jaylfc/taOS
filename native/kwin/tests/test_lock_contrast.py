@@ -10,11 +10,7 @@ import math
 import os
 import sys
 
-try:
-    from PIL import Image
-except ImportError:
-    print("SKIP: Pillow not installed")
-    sys.exit(0)
+from PIL import Image
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.abspath(os.path.join(HERE, "..", "..", ".."))
