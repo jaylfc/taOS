@@ -115,6 +115,7 @@ taos_dock_test(test_taskbarmodel)
 taos_dock_test(test_dockzones)
 taos_dock_test(test_decisioncount)
 taos_dock_test(test_dockmetrics)
+taos_dock_test(test_dockwhere)
 taos_dock_test(test_dockailimits)
 set_tests_properties(test_dockailimits PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen;LC_ALL=C.UTF-8;TZ=UTC")
 

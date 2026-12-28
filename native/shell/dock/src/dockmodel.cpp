@@ -54,7 +54,7 @@ QVector<int> DockModel::mruOf(const DockItem &it) const {
 
 void DockModel::rebuild() {
     // Group windows by application AND location: a host copy and an app-group copy of the same program
-    // are two icons, never one folded by app id alone. The window's sandbox location (when the engine
+    // are two icons, never one folded by app id alone. The window's location (when the engine
     // reports one) picks which copy a window belongs to.
     struct Group { QVector<WindowInfo> w; QString appId; const DesktopEntry *e = nullptr; QString location; };
     QMap<QString, Group> groups;

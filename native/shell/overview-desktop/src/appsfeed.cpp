@@ -35,9 +35,13 @@ QVariantList AppsFeed::group(const QVector<WindowInfo> &windows, const DesktopIn
     for (const WindowInfo &w : windows) {
         const DesktopEntry *e = idx.matchWindowWithSandbox(w.appId, w.location);
         if (e && e->noDisplay && w.appId.isEmpty()) continue;
+        // No launcher and no reported place: unknown, which the location model has no value for and which is
+        // never shown as this computer.
+        const bool unknown = !e && w.location.isEmpty();
         const taos::LocationInfo loc = e ? taos::locationFrom(e->location, e->appGroup, e->containerApp, e->webApp)
                                          : taos::locationFromRaw(w.location);
-        const QString key = QString::fromLatin1(taos::locationKindName(loc.kind)) + QLatin1Char(':') + loc.label;
+        const QString key = unknown ? QStringLiteral("unknown:")
+                                    : QString::fromLatin1(taos::locationKindName(loc.kind)) + QLatin1Char(':') + loc.label;
         Group &g = groups[key];
         g.raw = key;
         g.info = loc;
@@ -54,7 +58,9 @@ QVariantList AppsFeed::group(const QVector<WindowInfo> &windows, const DesktopIn
     QVariantList out;
     QList<Group> sorted = groups.values();
     std::stable_sort(sorted.begin(), sorted.end(), [](const Group &x, const Group &y) {
-        if ((x.info.kind == taos::LocationKind::Host) != (y.info.kind == taos::LocationKind::Host)) return x.info.kind == taos::LocationKind::Host;
+        const auto here = [](const Group &g) { return g.raw.startsWith(QLatin1String("host:")); };
+        if (here(x) != here(y)) return here(x);
+        if ((x.raw == QLatin1String("unknown:")) != (y.raw == QLatin1String("unknown:"))) return y.raw == QLatin1String("unknown:");
         return x.info.label.localeAwareCompare(y.info.label) < 0;
     });
     for (const Group &g : sorted) {
@@ -72,8 +78,9 @@ QVariantList AppsFeed::group(const QVector<WindowInfo> &windows, const DesktopIn
         }
         QVariantMap gm;
         gm.insert(QStringLiteral("location"), g.raw);
-        gm.insert(QStringLiteral("kind"), QString::fromLatin1(taos::locationKindName(g.info.kind)));
-        gm.insert(QStringLiteral("label"), g.info.label);
+        const bool unknown = g.raw == QLatin1String("unknown:");
+        gm.insert(QStringLiteral("kind"), unknown ? QStringLiteral("unknown") : QString::fromLatin1(taos::locationKindName(g.info.kind)));
+        gm.insert(QStringLiteral("label"), unknown ? QString() : g.info.label);
         gm.insert(QStringLiteral("apps"), apps);
         out << gm;
     }

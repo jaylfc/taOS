@@ -231,6 +231,17 @@ private slots:
         QCOMPARE(g[1].toMap().value("label").toString(), QStringLiteral("dev-apps"));
     }
 
+    // A window that matches nothing and says no place is not put under "This computer".
+    void appsWithAnUnknownPlace() {
+        DesktopIndex idx;
+        WindowInfo u; u.id = 1; u.appId = "mystery";
+        WindowInfo h; h.id = 2; h.appId = "tool"; h.location = "host";
+        const QVariantList g = AppsFeed::group({u, h}, idx);
+        QCOMPARE(g.size(), 2);
+        QCOMPARE(g[0].toMap().value("kind").toString(), QStringLiteral("host"));
+        QCOMPARE(g[1].toMap().value("kind").toString(), QStringLiteral("unknown"));
+    }
+
     void wallpaperQueuesRefreshWhileProcessRunning() {
         QTemporaryDir dir;
         QVERIFY(dir.isValid());

@@ -24,7 +24,9 @@ GlassCard {
                 spacing: Math.round(6 * w.s)
                 Label {
                     role: "caption"
-                    text: modelData.kind === "host" ? qsTr("This computer") : qsTr("App group: %1").arg(modelData.label)
+                    text: modelData.kind === "host" ? qsTr("This computer")
+                          : modelData.kind === "group" ? qsTr("App group: %1").arg(modelData.label)
+                          : modelData.kind === "unknown" ? qsTr("Place not known") : modelData.label
                 }
                 Flow {
                     width: parent.width
