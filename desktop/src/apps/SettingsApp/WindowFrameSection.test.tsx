@@ -50,4 +50,16 @@ describe("Settings WindowFrameSection", () => {
       "true",
     );
   });
+
+  it("offers hide-inactive only for Islands", () => {
+    useLookStore.setState({ frameStyle: "glass" });
+    render(<WindowFrameSection />);
+    expect(screen.queryByRole("switch", { name: /hide inactive/i })).toBeNull();
+  });
+
+  it("is not shown in the classic look, which keeps its own title bar", () => {
+    useLookStore.setState({ look: "classic" });
+    render(<WindowFrameSection />);
+    expect(screen.queryByRole("group", { name: "Window frame" })).toBeNull();
+  });
 });

@@ -12,17 +12,17 @@ import { test, expect, type Page } from "@playwright/test";
 
 const HARNESS = process.env.FRAME_HARNESS_URL ?? "http://localhost:5199/frame-harness/index.html";
 
-async function openHarness(page: Page, style: "islands" | "glass", hide = "off") {
+async function openHarness(page: Page, style: "islands" | "glass", hide = "off", look = "glass") {
   await page.addInitScript(
-    ([s, h]) => {
+    ([s, h, l]) => {
       localStorage.setItem("taos-frame-style", s);
-      localStorage.setItem("taos-look", "glass");
+      localStorage.setItem("taos-look", l);
       localStorage.setItem("taos-hide-inactive-islands", h);
     },
-    [style, hide],
+    [style, hide, look],
   );
   await page.goto(HARNESS, { waitUntil: "networkidle" });
-  await page.waitForSelector("[data-testid=window-frame]");
+  await page.waitForSelector(look === "classic" ? ".window-titlebar" : "[data-testid=window-frame]");
   await page.waitForTimeout(400);
 }
 
@@ -287,6 +287,17 @@ test.describe("window frame in a real browser", () => {
       expect(Math.abs(after!.x - before!.x)).toBeGreaterThan(60);
     });
 
+    test("long content scrolls to its end with the wheel", async ({ page }) => {
+      const tall = page.locator("[data-testid=tall-content]").first();
+      const scroller = page.locator("[data-testid=frame-content]").filter({ has: tall }).first();
+      const box = (await scroller.boundingBox())!;
+      await page.mouse.move(box.x + box.width - 40, box.y + box.height - 20);
+      await page.mouse.wheel(0, 5000);
+      await page.waitForTimeout(300);
+      const left = await scroller.evaluate((el) => el.scrollHeight - el.clientHeight - el.scrollTop);
+      expect(left).toBeLessThanOrEqual(4);
+    });
+
     test("the glass frame renders a real glass pane", async ({ page }) => {
       const frame = page.locator("[data-testid=window-frame]").first();
       await expect(frame).toHaveAttribute("data-frame-style", "glass");
@@ -381,6 +392,37 @@ test.describe("window frame in a real browser", () => {
       // And it differs from the neighbour, per the lead's test wording.
       const maxShadow = await max.evaluate((el) => getComputedStyle(el).boxShadow);
       expect(focusedMin.shadow).not.toBe(maxShadow);
+    });
+  });
+
+  test.describe("classic look", () => {
+    test.beforeEach(async ({ page }) => {
+      await openHarness(page, "islands", "off", "classic");
+    });
+
+    test("keeps the title bar of before: 32px, three round buttons, no glass", async ({ page }) => {
+      const bar = page.locator(".window-titlebar").last();
+      expect((await bar.boundingBox())!.height).toBe(32);
+      const close = bar.getByLabel("Close window");
+      expect((await close.boundingBox())!.width).toBe(12);
+      await expect(close).toHaveClass(/bg-traffic-close/);
+      await expect(page.locator("[data-testid=window-frame]")).toHaveCount(0);
+      await expect(page.locator("[data-glass]")).toHaveCount(0);
+    });
+
+    test("a window can be dragged by its title bar", async ({ page }) => {
+      const bar = page.locator(".window-titlebar").last();
+      const before = (await bar.boundingBox())!;
+      const cx = before.x + before.width / 2;
+      const cy = before.y + before.height / 2;
+      await page.mouse.move(cx, cy);
+      await page.mouse.down();
+      await page.mouse.move(cx + 120, cy + 80, { steps: 12 });
+      await page.mouse.up();
+      await page.waitForTimeout(300);
+      const after = (await bar.boundingBox())!;
+      expect(after.x - before.x).toBeGreaterThan(60);
+      expect(after.y - before.y).toBeGreaterThan(40);
     });
   });
 });

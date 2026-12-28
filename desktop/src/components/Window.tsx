@@ -7,6 +7,7 @@ import { getApp } from "@/registry/app-registry";
 import { getSnapBounds } from "@/hooks/use-snap-zones";
 import { useIsMobile } from "@/hooks/use-is-mobile";
 import { WindowContent } from "./WindowContent";
+import { ClassicTitleBar } from "./window/ClassicTitleBar";
 import { WindowFrame } from "./window/WindowFrame";
 import { InstallHelperPanel } from "./InstallHelperPanel";
 
@@ -30,6 +31,7 @@ function WindowImpl({ win, onDrag, onDragStop }: Props) {
   const updatePosition = useProcessStore((s) => s.updatePosition);
   const updateBounds = useProcessStore((s) => s.updateBounds);
   const snapWindow = useProcessStore((s) => s.snapWindow);
+  const classic = useLookStore((s) => s.look) === "classic";
   const frameStyle = useLookStore((s) => s.frameStyle);
   const hideInactiveIslands = useLookStore((s) => s.hideInactiveIslands);
   const app = getApp(win.appId);
@@ -170,6 +172,30 @@ function WindowImpl({ win, onDrag, onDragStop }: Props) {
         ? { duration: 0.26, ease: [0.4, 0, 0.2, 1] as const }
         : { duration: 0.18, ease: [0.16, 1, 0.3, 1] as const };
 
+  const chrome = {
+    title: app?.name ?? win.appId,
+    maximized: win.maximized,
+    onInstall: app?.pwa && !isMobile ? () => setInstallOpen(true) : undefined,
+    onClose: () => closeWindow(win.id),
+    onMinimize: () => minimizeWindow(win.id),
+    onMaximize: () => maximizeWindow(win.id),
+  };
+  const content = (
+    <WindowContent
+      appId={win.appId}
+      windowId={win.id}
+      props={win.props}
+      launchNonce={win.launchNonce}
+    />
+  );
+  const installPanel = installOpen && app && (
+    <InstallHelperPanel
+      appId={win.appId}
+      appName={app.name}
+      onClose={() => setInstallOpen(false)}
+    />
+  );
+
   return (
     <Rnd
       position={{ x: displayPos.x, y: displayPos.y }}
@@ -191,7 +217,15 @@ function WindowImpl({ win, onDrag, onDragStop }: Props) {
       onContextMenu={(e: React.MouseEvent) => e.stopPropagation()}
     >
       <motion.div
-        className="flex flex-col h-full"
+        className={
+          classic
+            ? `flex flex-col h-full rounded-[var(--spacing-window-radius)] overflow-hidden border ${
+                win.focused
+                  ? "border-shell-border-strong shadow-[var(--shadow-window)]"
+                  : "border-shell-border shadow-[var(--shadow-window-unfocused)]"
+              }`
+            : "flex flex-col h-full"
+        }
         initial={{ opacity: 0, scale: 0.96 }}
         animate={animate}
         transition={transition}
@@ -199,59 +233,44 @@ function WindowImpl({ win, onDrag, onDragStop }: Props) {
           if (win.closing) removeWindow(win.id);
         }}
         style={{
-          // Transparent in BOTH styles: the frame owns every painted surface
+          // Transparent in both glass frames: the frame owns every painted surface
           // (islands: the pills and the content box; glass: the pane), so no
           // opaque sheet can lie behind the glass pane and stick out square
           // behind its rounded corners. No overflow-hidden here either, so the
           // pane and the content box paint their shadows past the box edge.
-          backgroundColor: "transparent",
+          backgroundColor: classic ? "var(--color-shell-bg)" : "transparent",
           transformOrigin: "center center",
           willChange: dragging ? "transform" : "auto",
           // Layout containment only. `paint` would cut everything the children
           // draw outside this box, which removed the window shadow entirely.
-          contain: "layout",
+          contain: classic ? "layout paint" : "layout",
           pointerEvents: win.minimized ? "none" : undefined,
         }}
       >
-        {/* Window frame: Islands (default) floats the buttons and the app icon +
-            name as separate glass pills over the wallpaper; Glass frame renders
-            the window as a pane of glass with the content in a card. The style,
-            focus and hide-inactive flag come from the look store; the frame
-            itself is presentational and owns the drag handle (window-titlebar). */}
-        <WindowFrame
-          frameStyle={frameStyle}
-          focused={win.focused}
-          hideInactiveIslands={hideInactiveIslands}
-          title={app?.name ?? win.appId}
-          iconName={app?.icon ?? ""}
-          maximized={win.maximized}
-          onInstall={app?.pwa && !isMobile ? () => setInstallOpen(true) : undefined}
-          onClose={() => closeWindow(win.id)}
-          onMinimize={() => minimizeWindow(win.id)}
-          onMaximize={() => maximizeWindow(win.id)}
-        >
-          <div className="relative h-full">
-            {/* One scroll container: the frame's content box scrolls, so this
-                wrapper must not add a second overflow-auto. The install button
-                lives in the frame (its own islands island, or the glass title
-                row), not in the content. */}
-            <div className="h-full">
-              <WindowContent
-                appId={win.appId}
-                windowId={win.id}
-                props={win.props}
-                launchNonce={win.launchNonce}
-              />
+        {/* Classic look: the title bar of before. Glass look: Islands (default)
+            floats the buttons and the app icon + name as separate glass pills
+            over the wallpaper; Glass frame lays the content into a pane of
+            glass. Both are presentational and own the drag handle. */}
+        {classic ? (
+          <>
+            <ClassicTitleBar {...chrome} installPanel={installPanel} />
+            <div className="flex-1 overflow-auto bg-shell-bg-deep">{content}</div>
+          </>
+        ) : (
+          <WindowFrame
+            {...chrome}
+            frameStyle={frameStyle}
+            focused={win.focused}
+            hideInactiveIslands={hideInactiveIslands}
+            iconName={app?.icon ?? ""}
+          >
+            {/* The frame's content box scrolls, so nothing in here may. */}
+            <div className="relative h-full">
+              <div className="h-full">{content}</div>
+              {installPanel}
             </div>
-            {installOpen && app && (
-              <InstallHelperPanel
-                appId={win.appId}
-                appName={app.name}
-                onClose={() => setInstallOpen(false)}
-              />
-            )}
-          </div>
-        </WindowFrame>
+          </WindowFrame>
+        )}
       </motion.div>
     </Rnd>
   );

@@ -262,7 +262,7 @@ export function WindowFrame({
             {!onInstall && <span className="w-7" />}
           </div>
           <div
-            className="flex-1 min-h-0 overflow-hidden bg-shell-bg-deep rounded-[17px]"
+            className="flex-1 min-h-0 overflow-auto bg-shell-bg-deep rounded-[17px]"
             data-testid="frame-content"
           >
             {children}

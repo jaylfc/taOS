@@ -6,6 +6,7 @@ import { useLookStore, type FrameStyle } from "@/stores/look-store";
 // as a pane of glass with the content laid into a card. The hide-inactive
 // toggle drops an unfocused window's pills to text-only. Both write the same
 // look store the window chrome reads (auroraerc keys style and hideInactive).
+// The classic look keeps its own title bar, so it has no frame choice.
 
 const FRAME_OPTIONS: { value: FrameStyle; label: string }[] = [
   { value: "islands", label: "Islands" },
@@ -13,10 +14,13 @@ const FRAME_OPTIONS: { value: FrameStyle; label: string }[] = [
 ];
 
 export function WindowFrameSection() {
+  const look = useLookStore((s) => s.look);
   const frameStyle = useLookStore((s) => s.frameStyle);
   const setFrameStyle = useLookStore((s) => s.setFrameStyle);
   const hideInactiveIslands = useLookStore((s) => s.hideInactiveIslands);
   const setHideInactiveIslands = useLookStore((s) => s.setHideInactiveIslands);
+
+  if (look === "classic") return null;
 
   return (
     <Card className="p-4">
@@ -38,16 +42,18 @@ export function WindowFrameSection() {
           </Button>
         ))}
       </div>
-      <div className="flex items-center justify-between mt-4">
-        <Label className="text-xs text-shell-text-secondary cursor-pointer">
-          Hide inactive window buttons
-        </Label>
-        <Switch
-          checked={hideInactiveIslands}
-          onCheckedChange={(checked) => setHideInactiveIslands(checked)}
-          aria-label="Hide inactive window buttons"
-        />
-      </div>
+      {frameStyle === "islands" && (
+        <div className="flex items-center justify-between mt-4">
+          <Label className="text-xs text-shell-text-secondary cursor-pointer">
+            Hide inactive window buttons
+          </Label>
+          <Switch
+            checked={hideInactiveIslands}
+            onCheckedChange={(checked) => setHideInactiveIslands(checked)}
+            aria-label="Hide inactive window buttons"
+          />
+        </div>
+      )}
     </Card>
   );
 }
