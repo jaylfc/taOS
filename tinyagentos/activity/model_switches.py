@@ -138,14 +138,17 @@ def _decided(state: object, k: tuple, model: str, at: float | None = None) -> bo
     the past. A late use of another model, older than the one remembered, is
     written but not remembered: else the next real change would be dropped."""
     now = time.time()
-    at = now if at is None else at
+    # A time in the future would make every later change look late.
+    at = now if at is None else min(at, now)
     cache = _cooldown(state)
     held = cache.get(k)
-    if held is not None and now - held[1] < MINUTE:
+    if held is not None:
+        if held[0] != model and at < held[2]:
+            return True  # late, however long ago the last write was: written, not remembered
         if held[0] == model:
-            return False  # the same model again inside the minute: throttled
-        if at < held[2]:
-            return True  # late: written, but the newer model stays remembered
+            if now - held[1] < MINUTE:
+                return False  # the same model again inside the minute: throttled
+            at = max(at, held[2])
         # A different model: a change goes through (fall through to record it).
     cache[k] = (model, now, at)
     return True

@@ -10,6 +10,7 @@ from types import SimpleNamespace
 import pytest
 from test_activity_model_use import _agent, _coding, _collector, _entry, _feed, _me, _tasks
 
+from tinyagentos.activity import model_switches
 from tinyagentos.activity.answers import record_answers
 from tinyagentos.activity.model_switches import uses
 from tinyagentos.coding_live.wire import parse
@@ -227,3 +228,19 @@ async def test_nothing_is_remembered_per_answer(app, client):
     now = time.time()
     await _send(app, me, collector, [("a", now - 9)], [("b", now - 3)])
     assert not hasattr(app.state, "activity_answer_times")
+
+
+@pytest.mark.asyncio
+async def test_a_late_old_answer_after_the_minute_does_not_drop_the_next_change(app, client, monkeypatch):
+    """The same more than a minute later: the older b is stored, but a stays the
+    remembered model, so that the real change to b right after it is stored."""
+    store, me, _collector_ = await _rig(app)
+    start = time.time()
+    clock = SimpleNamespace(now=start)
+    monkeypatch.setattr(model_switches, "time", SimpleNamespace(time=lambda: clock.now))
+    for passed, model, at in [(0, "a", 0), (61, "b", -10), (62, "b", 62)]:
+        clock.now = start + passed
+        await model_switches.note_use(app.state, me, "", model, start + at, route="session")
+        await _tasks(app.state)
+    rows = await _stored(app, store, me)
+    assert rows == {"a": start, "b": start + 62}, f"the change to b was dropped: {rows}"
