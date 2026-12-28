@@ -57,7 +57,7 @@ def handle(h, verb, path, query, body):
     with fake_members.lk:
         if rename:
             if refused["registry_refused"]:
-                return answer({"error": "the registry is not accepting changes right now"}, 409)
+                return answer({"error": "not found"}, 404)   # the real route hides a refusal as this
             entry = next((r for r in fake_members.M["registry"] if r.get("canonical_id") == parts[3]), None)
             if entry is None:
                 return answer({"error": "not found"}, 404)
@@ -66,25 +66,30 @@ def handle(h, verb, path, query, body):
             return answer(dict(entry))
         pid = parts[2]
         rows = fake_members.M["members"].get(pid, [])
-        if lead:
-            member = body.get("member_id")
-            if refused["lead_refused"] or (member and not any(m["member_id"] == member for m in rows)):
-                return answer({"error": "not found"}, 404)
-            for m in rows:
-                m["is_lead"] = 1 if m["member_id"] == member else 0
-            with main.lk:
-                for p in main.P["projects"]:
-                    if p["id"] == pid:
-                        p["lead_member_id"] = member
-            return answer({"ok": True, "lead_member_id": member})
-        if refused["canvas_refused"]:
-            return answer({"error": "forbidden", "message": "only the project owner or an admin may change canvas permissions"}, 403)
-        flags = {k: body[k] for k in ("can_read_canvas", "can_edit_canvas") if body.get(k) is not None}
-        if not flags:
-            return answer({"error": "no permission field provided"}, 400)
-        row = next((m for m in rows if m["member_id"] == parts[5]), None)
-        if row is None:
-            return answer({"error": "member not found"}, 404)
-        row.update({k: int(bool(v)) for k, v in flags.items()})
-        return answer({"ok": True, "agent_id": parts[5], "can_read_canvas": bool(row.get("can_read_canvas")),
-                       "can_edit_canvas": bool(row.get("can_edit_canvas"))})
+        if canvas:
+            return _canvas(answer, rows, parts[5], body, refused["canvas_refused"])
+        member = body.get("member_id")
+        if refused["lead_refused"] or (member and not any(m["member_id"] == member for m in rows)):
+            return answer({"error": "not found"}, 404)
+        for m in rows:
+            m["is_lead"] = 1 if m["member_id"] == member else 0
+    # the members' lock is let go before the controller's own is taken
+    with main.lk:
+        for p in main.P["projects"]:
+            if p["id"] == pid:
+                p["lead_member_id"] = member
+    return answer({"ok": True, "lead_member_id": member})
+
+
+def _canvas(answer, rows, member, body, refused):
+    if refused:
+        return answer({"error": "forbidden", "message": "only the project owner or an admin may change canvas permissions"}, 403)
+    flags = {k: body[k] for k in ("can_read_canvas", "can_edit_canvas") if body.get(k) is not None}
+    if not flags:
+        return answer({"error": "no permission field provided"}, 400)
+    row = next((m for m in rows if m["member_id"] == member), None)
+    if row is None:
+        return answer({"error": "member not found"}, 404)
+    row.update({k: int(bool(v)) for k, v in flags.items()})
+    return answer({"ok": True, "agent_id": member, "can_read_canvas": bool(row.get("can_read_canvas")),
+                   "can_edit_canvas": bool(row.get("can_edit_canvas"))})

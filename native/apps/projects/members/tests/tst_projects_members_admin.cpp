@@ -225,6 +225,7 @@ class TstProjectsMembersAdmin : public QObject
 private Q_SLOTS:
     void initTestCase()
     {
+        QVERIFY2(m_cache.isValid(), "no temporary folder for the app's cache");
         qputenv("TAOS_PROJECTS_CACHE", m_cache.path().toUtf8().constData());
         m_fake = new FakeHost;
         QVERIFY2(m_fake->ok(), "the members admin fake did not start");
@@ -240,7 +241,7 @@ private Q_SLOTS:
     void init()
     {
         control(m_port, {{u"seed"_s, true}});
-        for (const QString &f : QDir(m_cache.path()).entryList(QDir::Files))
+        for (const QString &f : QDir(m_cache.path()).entryList({u"*.json"_s, u"*.ini"_s}))
             QFile::remove(m_cache.path() + u'/' + f);
     }
     void cleanup() { m_host->unload(); }
@@ -365,7 +366,7 @@ private Q_SLOTS:
         QVERIFY(field);
         field->setProperty("text", u"other name"_s);
         clickItem(w, steady(w, "renameSave"));
-        QVERIFY2(poll([&] { return text(w, "membersActionError").contains(u"not accepting"_s, Qt::CaseInsensitive); }),
+        QVERIFY2(poll([&] { return text(w, "membersActionError").contains(u"name was not changed"_s, Qt::CaseInsensitive); }),
                  cs(u"a refused rename says: "_s + text(w, "membersActionError")));
     }
 
@@ -380,6 +381,24 @@ private Q_SLOTS:
                  "the list beside the details does not change them");
         QTest::keyClick(w, Qt::Key_Escape);
         QVERIFY2(poll([&] { return !shown(w, "memberDetails"); }), "Escape did not close the details");
+    }
+
+    // Down moves along the list, Enter opens the member, Escape closes it and the row has the keyboard again.
+    void the_list_works_from_the_keyboard()
+    {
+        QQuickWindow *w = openMembersTab(1280, 820);
+        QVERIFY(w);
+        QQuickItem *first = steady(w, "member-pick-ag-7f3a21");
+        QVERIFY(first);
+        first->forceActiveFocus(Qt::TabFocusReason);
+        QTest::keyClick(w, Qt::Key_Down);
+        QVERIFY2(poll([&] { QQuickItem *i = shown(w, "member-pick-hognek"); return i && i->hasActiveFocus(); }), "Down did not move");
+        QTest::keyClick(w, Qt::Key_Return);
+        QVERIFY2(poll([&] { QQuickItem *d = shown(w, "memberDetails"); return d && d->property("memberId").toString() == u"hognek"_s; }),
+                 "Enter did not open the member");
+        QTest::keyClick(w, Qt::Key_Escape);
+        QVERIFY2(poll([&] { QQuickItem *i = shown(w, "member-pick-hognek");
+                            return !shown(w, "memberDetails") && i && i->hasActiveFocus(); }), "Escape did not give the row back");
     }
 
     // People have no agent-only controls: no rename, no canvas checks, no framework chip.

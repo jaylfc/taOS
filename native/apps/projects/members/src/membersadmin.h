@@ -22,7 +22,7 @@ class MembersAdmin : public QObject
     /// loading | ready | notowner | error
     Q_PROPERTY(QString state READ state NOTIFY stateChanged)
     Q_PROPERTY(QString errorText READ errorText NOTIFY stateChanged)
-    /// Why the last change did not happen, in the controller's words.
+    /// Why the last change did not happen: what was not changed, and the reason.
     Q_PROPERTY(QString actionError READ actionError NOTIFY actionErrorChanged)
     Q_PROPERTY(QVariantList members READ members NOTIFY membersChanged)
 
