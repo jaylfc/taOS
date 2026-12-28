@@ -4,36 +4,49 @@ import { test, expect } from "@playwright/test";
 import { openHarness } from "./harness";
 
 test.describe("window looks in a real browser", () => {
+  // Measured on the picture itself, so glass, wallpaper and a dimmed parent
+  // all count: the strip left of the focused button, with and without focus.
   for (const style of ["islands", "glass"] as const) {
-    test(`the keyboard focus ring stands out by 3:1 (${style})`, async ({ page }) => {
-      await openHarness(page, style);
-      await page.keyboard.press("Tab");
-      await page.waitForTimeout(200);
-      const ratio = await page.evaluate(() => {
-        const lum = (c: number[]) => {
-          const [r, g, b] = c.map((v) => (v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4));
-          return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+    for (const nth of [0, 1]) {
+      const which = nth === 0 ? "window behind" : "window in front";
+      test(`the keyboard focus ring stands out by 3:1 (${style}, ${which})`, async ({ page }) => {
+        await openHarness(page, style);
+        const close = page.locator("[data-testid=window-frame]").nth(nth).getByLabel("Close window");
+        // Tab until the ring is there: focus() alone need not show it.
+        for (let i = 0; i < 30; i++) {
+          await page.keyboard.press("Tab");
+          if (await close.evaluate((el) => el === document.activeElement)) break;
+        }
+        await expect(close).toBeFocused();
+        await page.waitForTimeout(300);
+        const box = (await close.boundingBox())!;
+        const clip = { x: Math.round(box.x) - 5, y: Math.round(box.y + box.height / 2), width: 7, height: 1 };
+        const strip = async () => {
+          const png = (await page.screenshot({ clip })).toString("base64");
+          return page.evaluate(async (data) => {
+            const img = new Image();
+            img.src = `data:image/png;base64,${data}`;
+            await img.decode();
+            const ctx = Object.assign(document.createElement("canvas"), { width: img.width, height: 1 }).getContext("2d")!;
+            ctx.drawImage(img, 0, 0);
+            const d = ctx.getImageData(0, 0, img.width, 1).data;
+            return Array.from({ length: img.width }, (_, x) => {
+              const [r, g, b] = Array.from(d.slice(x * 4, x * 4 + 3), (v) => v / 255).map((v) =>
+                v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4,
+              );
+              return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+            });
+          }, png);
         };
-        const px = (colour: string, base: string) => {
-          const ctx = document.createElement("canvas").getContext("2d")!;
-          for (const c of [base, colour]) {
-            ctx.fillStyle = c;
-            ctx.fillRect(0, 0, 1, 1);
-          }
-          return Array.from(ctx.getImageData(0, 0, 1, 1).data.slice(0, 3), (v) => v / 255);
-        };
-        const el = document.activeElement as HTMLElement;
-        const shell = getComputedStyle(document.documentElement).getPropertyValue("--color-shell-bg").trim();
-        const ring = getComputedStyle(el)
-          .boxShadow.split(/,(?![^(]*\))/)
-          .find((s) => /\b2px\b/.test(s))!;
-        const colour = ring.match(/^\s*((?:rgba?|oklab|oklch|color)\([^)]*\))/)![1];
-        const a = lum(px(colour, shell));
-        const b = lum(px(shell, shell));
-        return (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05);
+        const withRing = await strip();
+        await close.evaluate((el) => (el as HTMLElement).blur());
+        await page.waitForTimeout(300);
+        const without = await strip();
+        const ratio = (a: number, b: number) => (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05);
+        // The strongest pixel of the ring against the same spot without it.
+        expect(Math.max(...withRing.map((v, x) => ratio(v, without[x])))).toBeGreaterThanOrEqual(3);
       });
-      expect(ratio).toBeGreaterThanOrEqual(3);
-    });
+    }
   }
 
   test.describe("classic look", () => {

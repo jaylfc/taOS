@@ -241,6 +241,22 @@ test.describe("window frame in a real browser", () => {
       await expect(bottom).toHaveAttribute("data-islands-text-only", "true");
     });
 
+    test("a pointer that already rests on the row keeps the islands when the window loses focus", async ({ page }) => {
+      await openHarness(page, "islands", "on");
+      const frames = page.locator("[data-testid=window-frame]");
+      const top = frames.nth(1);
+      await expect(top).toHaveAttribute("data-focused", "true");
+      const box = (await top.boundingBox())!;
+      await page.mouse.move(box.x + box.width - 10, box.y + 8);
+      // The other window takes the focus without the pointer moving.
+      await frames.first().locator("[data-testid=frame-content]").dispatchEvent("mousedown");
+      await expect(top).toHaveAttribute("data-focused", "false");
+      await page.waitForTimeout(250);
+      await expect(top).toHaveAttribute("data-islands-text-only", "false");
+      await page.mouse.move(box.x + box.width - 10, box.y + 200);
+      await expect(top).toHaveAttribute("data-islands-text-only", "true");
+    });
+
     test("Tab from outside into a hidden window lands on Close and stays", async ({ page }) => {
       // Point 6 of bus 16761: the pills carry no tabIndex; the buttons are
       // focusable themselves. Tabbing in from outside a hidden window must land
