@@ -9,7 +9,8 @@
 bool WindowInfo::operator==(const WindowInfo &o) const {
     return id == o.id && appId == o.appId && title == o.title && pid == o.pid && workspace == o.workspace
         && focused == o.focused && urgent == o.urgent && minimised == o.minimised && floating == o.floating
-        && fullscreen == o.fullscreen && fullSize == o.fullSize && output == o.output;
+        && fullscreen == o.fullscreen && fullSize == o.fullSize && output == o.output
+        && location == o.location;
 }
 
 namespace WindowJson {
@@ -40,6 +41,7 @@ bool parseList(const QByteArray &json, QVector<WindowInfo> *out, QString *error)
         w.fullscreen = o.value(QStringLiteral("fullscreen")).toBool();
         w.fullSize = o.value(QStringLiteral("full_size")).toBool(o.value(QStringLiteral("maximised")).toBool());
         w.output = o.value(QStringLiteral("output")).toString();
+        w.location = o.value(QStringLiteral("location")).toString();
         if (w.id > 0) out->append(w);
     }
     return true;
@@ -81,6 +83,7 @@ QByteArray toJson(const QVector<WindowInfo> &ws) {
         o[QStringLiteral("fullscreen")] = w.fullscreen;
         if (w.fullSize) o[QStringLiteral("full_size")] = true;
         o[QStringLiteral("output")] = w.output;
+        if (!w.location.isEmpty()) o[QStringLiteral("location")] = w.location;
         a.append(o);
     }
     return QJsonDocument(a).toJson(QJsonDocument::Compact);

@@ -114,6 +114,7 @@ taos_dock_test(test_taskbarmodel)
 taos_dock_test(test_dockzones)
 taos_dock_test(test_decisioncount)
 taos_dock_test(test_dockmetrics)
+taos_dock_test(test_dockwhere)
 
 # Dev tool: renders the dock, its menu and the settings popover offscreen (tests/dockshot.cpp).
 qt_add_executable(dockshot tests/dockshot.cpp)

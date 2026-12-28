@@ -839,10 +839,18 @@ The tooltip is two lines: the app's name, with the location below it, smaller an
 location; the taskbar button its "Name: Title" over the location). The models carry the two lines as the `tooltip` and
 `tooltipDetail` roles; a tip with no location (unknown, or the Apps cell) stays one line. The accessible name keeps one
 string ("Chromium (internet-apps), not running"), and a non-host item, or one whose name another item shares, carries a corner letter
-(G group, C container, V vm, R remote, W web, H host). A window that matches no entry and whose engine reports no
-location shows its bare name: the location is unknown, never assumed to be the host. The KWin bridge reports no
-location per window today, so a running app-group window pairs with its entry through StartupWMClass and
-`X-taOS-AppId` (`DesktopIndex::matchWindow`). `dockshot --scene tip --app <key> [--apps dir]` renders a hovered tip.
+(G group, C container, V vm, R remote, W web, H host). The KWin bridge gives every window its place
+(`location` in `taos-window list --json`), read from the window's
+process: "host"; "app-group:<name>" for an app-group window (its pid is the container runtime's socket proxy, and
+the group is the container on the proxy's listening side); "container:<name>" for another container; "" when it
+cannot be read, which is never taken to mean this computer. With a known place a window pairs only with a
+launcher of that place (`DesktopIndex::matchWindowWithSandbox`), so the same app installed on the computer and
+in a group gives two dock items, each with its own label, pin, unpin and "New window". A window of this
+computer also pairs with a web app's launcher, which is a browser window of this computer. A window whose place
+has no launcher for it shows its program name with that place, and cannot be pinned. With an unknown place (the
+sway engine, or a bridge that cannot read the process) a window pairs by StartupWMClass and `X-taOS-AppId` as
+`DesktopIndex::matchWindow` does, preferring the app-group entry; if it matches nothing it shows its bare name.
+`dockshot --scene tip --app <key> [--apps dir]` renders a hovered tip.
 Minimised state lives in the compositor (the sway
 mark `taos_min_<conid>`); the dock keeps none, so a restarted dock rebuilds from the window list. The window
 engine behind it is `SwayEngine` (a fallback to be replaced by `taos_window_core`) or, with
