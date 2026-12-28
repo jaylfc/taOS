@@ -26,7 +26,14 @@ from __future__ import annotations
 import inspect
 
 import _data_guard_plugin as guard
+import pytest
 import tests.conftest as conftest_mod
+
+
+@pytest.fixture(autouse=True)
+def _own_mutation_list(monkeypatch):
+    """The guard is live in this very run: a name left in its real list fails the run."""
+    monkeypatch.setattr(guard, "_XDIST_CONTROLLER_MUTATIONS", [])
 
 
 class _BareNode:
@@ -35,7 +42,6 @@ class _BareNode:
 
 def test_testnodedown_tolerates_node_without_workeroutput():
     """RED: the hook must not raise AttributeError on a node lacking workeroutput."""
-    guard._XDIST_CONTROLLER_MUTATIONS.clear()
     guard.pytest_testnodedown(_BareNode(), error=RuntimeError("worker died"))
     # A bare node contributes no mutations and must not raise.
     assert guard._XDIST_CONTROLLER_MUTATIONS == []
@@ -48,7 +54,6 @@ def test_testnodedown_still_collects_real_mutations():
     class _Node:
         workeroutput = {"data_mutations": ["data/stray.db"]}
 
-    guard._XDIST_CONTROLLER_MUTATIONS.clear()
     guard.pytest_testnodedown(_Node(), error=None)
     assert "data/stray.db" in guard._XDIST_CONTROLLER_MUTATIONS
 
@@ -60,7 +65,6 @@ def test_testnodedown_tolerates_empty_workeroutput():
     class _Node:
         workeroutput: dict = {}
 
-    guard._XDIST_CONTROLLER_MUTATIONS.clear()
     guard.pytest_testnodedown(_Node(), error=None)
     assert guard._XDIST_CONTROLLER_MUTATIONS == []
 
