@@ -458,22 +458,10 @@ interface FileRowProps {
   isCut: boolean;
   reviewState: string | null;
   onDocReviewClick?: () => void;
+  onUnsupportedOpen?: () => void;
 }
 
-function FileRow({
-  f,
-  location,
-  currentPath,
-  navigateTo,
-  canReadAndDelete,
-  deleteConfirm,
-  handleDelete,
-  setDeleteConfirm,
-  onContextMenu,
-  isCut,
-  reviewState,
-  onDocReviewClick,
-}: FileRowProps) {
+function FileRow({ f, location, currentPath, navigateTo, canReadAndDelete, deleteConfirm, handleDelete, setDeleteConfirm, onContextMenu, isCut, reviewState, onDocReviewClick, onUnsupportedOpen }: FileRowProps) {
   const Icon = getFileIcon(f.name, f.is_dir);
   const relPath = f.path || (currentPath ? `${currentPath}/${f.name}` : f.name);
 
@@ -511,9 +499,8 @@ function FileRow({
       <td className="px-3 py-2">
         <button
           onClick={() => {
-            if (f.is_dir) {
-              navigateTo(f.path || (currentPath ? `${currentPath}/${f.name}` : f.name));
-            }
+            if (f.is_dir) navigateTo(f.path || (currentPath ? `${currentPath}/${f.name}` : f.name));
+            else if (!fileUrl(location, f.path || f.name)) onUnsupportedOpen?.();
           }}
           className="flex items-center gap-2 min-w-0"
           aria-label={f.is_dir ? `Open folder ${f.name}` : `File ${f.name}`}
@@ -1927,9 +1914,8 @@ export function FilesApp({
                 >
                 <button
                   onClick={() => {
-                    if (f.is_dir) {
-                      navigateTo(f.path || (currentPath ? `${currentPath}/${f.name}` : f.name));
-                    }
+                    if (f.is_dir) navigateTo(f.path || (currentPath ? `${currentPath}/${f.name}` : f.name));
+                    else if (!fileUrl(location, f.path || f.name)) setError("Files in shared folders cannot be opened here yet.");
                   }}
                   onDoubleClick={() => {
                     if (!f.is_dir && canReadAndDelete) {
@@ -2063,6 +2049,7 @@ export function FilesApp({
                   deleteConfirm={deleteConfirm}
                   handleDelete={handleDelete}
                   setDeleteConfirm={setDeleteConfirm}
+                  onUnsupportedOpen={() => setError("Files in shared folders cannot be opened here yet.")}
                   onContextMenu={(e, file) => {
                     e.preventDefault();
                     e.stopPropagation();
@@ -2096,7 +2083,7 @@ export function FilesApp({
       return;
     }
     const url = fileUrl(location, f.path || f.name);
-    if (!url) return;
+    if (!url) { setError("Files in shared folders cannot be opened here yet."); return; }
     const lowerName = f.name.toLowerCase();
     const isMarkdown = lowerName.endsWith(".md") || lowerName.endsWith(".markdown");
     if (isMarkdown && isProjectLocation(location)) {

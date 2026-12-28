@@ -199,6 +199,11 @@ describe("tsk-qadxep: four previously nonexistent backend routes", () => {
     expect(screen.queryByRole("menuitem", { name: /^open$/i })).toBeNull();
     expect(screen.queryByRole("menuitem", { name: /^download$/i })).toBeNull();
 
+    // Clicking a shared file shows the unsupported notice and sends no request
+    fireEvent.click(fileBtn);
+    await flush();
+    expect(screen.getByText(/files in shared folders cannot be opened here yet/i)).toBeTruthy();
+
     // Double-clicking must not call window.open with a nonexistent route
     fireEvent.doubleClick(fileBtn);
     await flush();
