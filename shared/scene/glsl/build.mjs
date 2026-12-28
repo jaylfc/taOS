@@ -95,6 +95,6 @@ function buildOne(name) {
   process.stdout.write(qtPath + "\n");
 }
 
-["glow", "dust", "shape", "line", "quad.vert", "segment.vert", "full.vert", "sprite", "sprite.vert"].forEach(function (name) {
+["glow", "dust", "shape", "line", "quad.vert", "segment.vert", "full.vert", "sprite", "sprite.vert", "beams", "beamsout"].forEach(function (name) {
   buildOne(name + ".glsl");
 });

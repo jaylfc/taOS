@@ -10,14 +10,15 @@ Item {
     signal toggled(bool on)
     width: 36
     height: 22
-    activeFocusOnTab: true
+    opacity: sw.enabled ? 1 : 0.45
+    activeFocusOnTab: sw.enabled
 
     Accessible.role: Accessible.CheckBox
     Accessible.name: label
     Accessible.checkable: true
     Accessible.checked: checked
-    Accessible.onToggleAction: sw.toggled(!sw.checked)
-    Accessible.onPressAction: sw.toggled(!sw.checked)
+    Accessible.onToggleAction: if (sw.enabled) sw.toggled(!sw.checked)
+    Accessible.onPressAction: if (sw.enabled) sw.toggled(!sw.checked)
 
     Rectangle {
         anchors.fill: parent
@@ -44,9 +45,10 @@ Item {
     }
     MouseArea {
         anchors.fill: parent
-        onClicked: sw.toggled(!sw.checked)
+        enabled: sw.enabled
+        onClicked: if (sw.enabled) sw.toggled(!sw.checked)
     }
-    Keys.onSpacePressed: sw.toggled(!sw.checked)
-    Keys.onReturnPressed: sw.toggled(!sw.checked)
-    Keys.onEnterPressed: sw.toggled(!sw.checked)
+    Keys.onSpacePressed: if (sw.enabled) sw.toggled(!sw.checked)
+    Keys.onReturnPressed: if (sw.enabled) sw.toggled(!sw.checked)
+    Keys.onEnterPressed: if (sw.enabled) sw.toggled(!sw.checked)
 }

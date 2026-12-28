@@ -88,6 +88,7 @@ FocusScope {
 
     MenuPanel {
         id: panel0
+        objectName: "glassPanel"
         menu: root
         rows: Dock.menuRows
         path: []

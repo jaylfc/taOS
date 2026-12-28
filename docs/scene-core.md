@@ -26,6 +26,8 @@ Colours: Tasks `#F2F2F5`, A2A `#6FE3FF`, Memory `#C9A2FF`, models `#FFB86B`, rev
 
 ## Motion and moods
 
+This and the next section are what `pieces()` itself does; the Neurons look (below) keeps the moods but places and moves things its own way.
+
 Balls sit on an ellipse that turns once about every 90 seconds, plus a small wander. Both are a function of the controller's time and the seed. Hubs stand on one line, evenly spaced, and that line rocks and drifts, so a hub moves too. The ellipse and the line use the width and height they are given, on a square and on a 32:10 screen.
 
 `working` breathes quickly. `needs_you` is a ball plus two amber rings (`#F5B841`). `paused` is a hollow ring and does not breathe. `offline` is a dim ball. Anything else breathes slowly.
@@ -60,8 +62,22 @@ Design test 12: the same feed gives the same pieces as the fixture, within 0.001
 
 `glsl/glow.glsl` and `glsl/dust.glsl` hold the shared functions and the main body. `node shared/scene/glsl/build.mjs <out-dir>` writes `web/` (`#version 300 es`, loose uniforms) and `qt/` (`#version 440`, `layout(location = N)`, one `layout(std140, binding = 0)` block). The output is not committed. Dust reads `shaderTime`, so it repeats every 3600 seconds, and a speck fades before it leaves its cell. The glow does not breathe: the light of a piece comes from the core, and it ends at exactly 0 inside its square.
 
-`quad.vert`, `segment.vert` and `full.vert` with `shape` and `line` draw the balls, rings and lines. The Neurons look (the living web without a feed, and the pieces on it) is `shared/scene/scenes/neurons/draw.mjs`.
+`quad.vert`, `segment.vert` and `full.vert` with `shape` and `line` draw the balls, rings and lines.
+
+## The Neurons look
+
+`shared/scene/scenes/neurons/draw.mjs` gives one frame: the living web, and on it what a feed says. The web is one round ball that turns. Every agent, service and model is a point of it (`scatter.mjs`). The look takes from the core who is there, its colour, size and mood, but not its places, comets or decoration sparks: it calls the core with `options.flights: false` and draws its own along the links of the web (`routes.mjs`).
+
+- A pulse plays at `at + 5`, from `from` through `via` to `to`, at 3.1 links a second, between 1.5 and 6 seconds in all. It keeps its way as point numbers, so head and tail lie on lines while the web turns. Passed points light up and the orbs flash. A missing end means nothing is drawn.
+- A new card in front makes its agent send small sparks to its neighbours. Other small sparks are decoration only and never go into a service.
+- Reduced motion shows no pulses, flashes or sparks.
 
 ## Not here
 
 The native drawer is `native/scene` (see its README). The web view and the live feed door are later packages.
+
+## Readings and beams
+
+`shared/scene/core/flow.mjs` makes readings that jump once a second flow. `advance(state, readings, tokens, time, still)` takes the state of the frame before (null at first) and gives it back changed; the host keeps one state and hands it to `frame()` as `options.flow`. Readings are `{ machines: [{ id, name, own, orbs: [{ id, kind, name, value, rate, cores }] }] }`: `kind` is `cpu`, `gpu`, `ram`, `disk` or `net`, `value` a share from 0 to 1, `rate` bytes a second instead of a share. An `id` must stay the same for the same thing: an orb keeps its place, its drift and the pattern of its rays by it, whatever else comes or goes. Tokens are `{ rate }`, AI tokens a second. What is missing is not drawn.
+
+`scenes/neurons/beams.mjs` draws them. `options.beams` chooses: `cpu` is `one`, `cores` or `off`; `gpu`, `ram`, `disk`, `net` (off by default) and `core` are true or false. The list `beam` has nine numbers for each orb: x, y, half the square, phase, red, green, blue, load, kind (below 0 is the heart of the ball). `glsl/beams.glsl` adds them up in a small float texture and `glsl/beamsout.glsl` lays the sum on the picture.

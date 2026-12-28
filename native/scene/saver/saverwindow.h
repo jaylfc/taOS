@@ -23,7 +23,7 @@ public:
     bool drewSinceLastAsked() { return m_frames.exchange(0) > 0; }
     void hideButton();
     void setShow(const Scene::Show &show);
-    bool revealed() const;  // are the clock, counts and ring on the screen?
+    bool revealed() const;  // are the clock, counts and words at the beams on the screen?
 
 Q_SIGNALS:
     void ended();           // the person ended the picture

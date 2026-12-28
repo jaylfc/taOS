@@ -10,6 +10,7 @@
 #include <cstdio>
 #include <unistd.h>
 
+#include "dockpresence.h"
 #include "notifydlink.h"
 #include "theme.h"
 #include "thememanager.h"
@@ -109,13 +110,23 @@ int main(int argc, char **argv)
         fprintf(stderr, "taos-toasts: %s\n", on ? "showing taos-notifyd's notifications" : "taos-notifyd went away; waiting for it");
     });
     link.start();
-    ToastManager mgr(&ctl, &settings, &engine);
+    DockPresenceClient dockPresence(bus);
+    dockPresence.start();
+    ToastManager mgr(&ctl, &settings, &engine, &dockPresence);
     mgr.start();
     // The keyboard way (`taos-toasts focus`, its key, or an agent): a running instance listens and focuses the cards.
     ToastIpc ipc;
     if (!ipc.listen())
         fprintf(stderr, "taos-toasts: cannot listen on %s: the focus key will not work\n", qPrintable(ToastIpc::socketPath()));
-    QObject::connect(&ipc, &ToastIpc::command, &ctl, [&ctl](const QString &) { ctl.requestFocus(); });
+    QObject::connect(&ipc, &ToastIpc::command, &ctl, [&ctl, &mgr](const QString &cmd) {
+        if (cmd.startsWith(QLatin1String("open "))) {
+            const quint32 id = cmd.section(QLatin1Char(' '), 1, 1).toUInt();
+            const QString out = cmd.section(QLatin1Char(' '), 2);
+            mgr.openCard(id, out);
+        } else {
+            ctl.requestFocus();
+        }
+    });
     fprintf(stderr, "taos-toasts %s config=%s\n", TAOS_TOASTS_VERSION, qPrintable(settings.path()));
     return app.exec();
 }

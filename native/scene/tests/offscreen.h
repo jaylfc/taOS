@@ -10,10 +10,14 @@ public:
     bool create(QString *error = nullptr);
     ~Offscreen();
     QImage render(const Scene::Frame &frame, const QSize &target = QSize());
+    // Draws the frame `count` times without reading it back. Milliseconds of the graphics chip for one of them,
+    // from the driver's own count, or -1 when the driver does not say. *wall: the same by the clock.
+    double measure(const Scene::Frame &frame, int count, double *wall);
     bool openGl() const;
     QString device() const;   // the graphics chip or software renderer OpenGL names
 
 private:
+    void prepare(const QSize &size);
     std::unique_ptr<QOffscreenSurface> m_surface;
     std::unique_ptr<QRhi> m_rhi;
     std::unique_ptr<QRhiTexture> m_texture;

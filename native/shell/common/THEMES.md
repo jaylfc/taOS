@@ -28,8 +28,11 @@ A saved theme that no longer exists, or is refused, shows graphite; the file is 
 A new person starts from `/etc/taos/appearance.json` if it exists, else graphite dark.
 
 `taos-theme list [--json]`, `taos-theme get [--json]`, `taos-theme set <theme> [--mode dark|light|auto]`,
+`taos-theme wallpapers [--json]`, `taos-theme set-wallpaper <id>|theme`,
 `taos-theme set-buttons left|right|theme`
 do the same from a terminal or over SSH; running components pick the change up at once.
+In `get --json`, `wallpaperFile` is the theme's own `skin.wallpaper` file or `""` when an index wallpaper is used,
+and `nextChange` gives the next local variant boundary when `mode` is `auto`.
 
 The greeter shows `/etc/taos/appearance.json` (else graphite dark) and, for the selected person, only
 `/var/lib/taos/appearance/<uid>.json`, a world-readable copy that person's session keeps up to date when

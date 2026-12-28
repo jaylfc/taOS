@@ -7,8 +7,8 @@
 
 namespace DockZones {
 
-QStringList zoneIds() { return {QStringLiteral("system"), QStringLiteral("pinned"), QStringLiteral("open"), QStringLiteral("custom")}; }
-QStringList systemItemIds() { return {QStringLiteral("apps"), QStringLiteral("search"), QStringLiteral("overview"), QStringLiteral("notifications")}; }
+QStringList zoneIds() { return {QStringLiteral("pinned"), QStringLiteral("open"), QStringLiteral("system"), QStringLiteral("custom")}; }
+QStringList systemItemIds() { return {QStringLiteral("apps"), QStringLiteral("search"), QStringLiteral("overview"), QStringLiteral("notifications"), QStringLiteral("pill"), QStringLiteral("status")}; }
 QStringList customItemIds() { return {QStringLiteral("downloads"), QStringLiteral("clock")}; }
 
 QStringList itemIdsOf(const QString &zone) {
@@ -24,6 +24,8 @@ bool validStyle(const QString &s) {
 
 QString label(const QString &zone) {
     if (zone == QLatin1String("system")) return QObject::tr("System");
+    if (zone == QLatin1String("pill")) return QObject::tr("Pill");
+    if (zone == QLatin1String("apps")) return QObject::tr("Apps");
     if (zone == QLatin1String("pinned")) return QObject::tr("Pinned apps");
     if (zone == QLatin1String("open")) return QObject::tr("Open apps");
     if (zone == QLatin1String("custom")) return QObject::tr("Custom");
@@ -33,8 +35,8 @@ QString label(const QString &zone) {
 static DockZone defaultZone(const QString &id) {
     DockZone z;
     z.id = id;
-    if (id == QLatin1String("system")) z.items = systemItemIds();
-    else if (id == QLatin1String("custom")) z.items = {QStringLiteral("downloads")};
+    if (id == QLatin1String("system")) z.items = {QStringLiteral("status"), QStringLiteral("pill")};
+    else if (id == QLatin1String("custom")) z.items = {};
     return z;
 }
 

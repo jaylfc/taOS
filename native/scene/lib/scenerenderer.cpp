@@ -19,7 +19,7 @@ enum class Blend { Add, Over };
 std::unique_ptr<QRhiGraphicsPipeline> pipeline(QRhi *rhi, QRhiRenderPassDescriptor *pass, int samples,
                                                const QString &vertex, const QString &fragment,
                                                const QRhiVertexInputLayout &layout,
-                                               QRhiShaderResourceBindings *bindings, Blend blend) {
+                                               QRhiShaderResourceBindings *bindings, Blend blend, bool needed = true) {
     std::unique_ptr<QRhiGraphicsPipeline> p(rhi->newGraphicsPipeline());
     p->setShaderStages({{QRhiShaderStage::Vertex, shader(vertex)}, {QRhiShaderStage::Fragment, shader(fragment)}});
     p->setTopology(QRhiGraphicsPipeline::TriangleStrip);
@@ -33,8 +33,18 @@ std::unique_ptr<QRhiGraphicsPipeline> pipeline(QRhi *rhi, QRhiRenderPassDescript
     target.dstColor = target.dstAlpha = blend == Blend::Add ? QRhiGraphicsPipeline::One
                                                             : QRhiGraphicsPipeline::OneMinusSrcAlpha;
     p->setTargetBlends({target});
-    if (!p->create()) qFatal("scene: cannot make the %s pipeline", qUtf8Printable(fragment));
-    return p;
+    if (p->create()) return p;
+    if (!needed) return nullptr;
+    qFatal("scene: cannot make the %s pipeline", qUtf8Printable(fragment));
+}
+
+QRhiVertexInputLayout quadLayout() {
+    using A = QRhiVertexInputAttribute;
+    const quint32 f = sizeof(float);
+    QRhiVertexInputLayout quad;
+    quad.setBindings({{2 * f}, {Frame::QuadFloats * f, QRhiVertexInputBinding::PerInstance}});
+    quad.setAttributes({{0, 0, A::Float2, 0}, {1, 1, A::Float4, 0}, {1, 2, A::Float4, 4 * f}, {1, 3, A::Float, 8 * f}});
+    return quad;
 }
 
 }
@@ -43,6 +53,9 @@ Renderer::Renderer() = default;
 Renderer::~Renderer() { release(); }
 
 void Renderer::release() {
+    m_beam.reset(); m_beamOut.reset(); m_beamBinding.reset(); m_beamUniform.reset(); m_beams = {};
+    m_beamTarget.reset(); m_beamPass.reset(); m_beamTexture.reset();
+    m_noBeams = false;
     m_dust.reset(); m_line.reset(); m_glow.reset(); m_shape.reset();
     m_screenBinding.reset();
     m_sprite.reset(); m_pictures.clear(); m_noPicture.reset(); m_noTexture.reset(); m_sampler.reset(); m_sprites = {};
@@ -57,6 +70,8 @@ void Renderer::initialize(QRhi *rhi, QRhiRenderPassDescriptor *pass, int samples
     if (m_rhi == rhi && m_glow) return;
     release();
     m_rhi = rhi;
+    m_pass = pass;
+    m_samples = samples;
     m_corners.reset(rhi->newBuffer(QRhiBuffer::Immutable, QRhiBuffer::VertexBuffer, 8 * sizeof(float)));
     m_corners->create();
     m_screen.reset(rhi->newBuffer(QRhiBuffer::Dynamic, QRhiBuffer::UniformBuffer, 16));
@@ -79,9 +94,7 @@ void Renderer::initialize(QRhi *rhi, QRhiRenderPassDescriptor *pass, int samples
     QRhiVertexInputLayout full;
     full.setBindings({{2 * f}});
     full.setAttributes({{0, 0, A::Float2, 0}});
-    QRhiVertexInputLayout quad;
-    quad.setBindings({{2 * f}, {Frame::QuadFloats * f, QRhiVertexInputBinding::PerInstance}});
-    quad.setAttributes({{0, 0, A::Float2, 0}, {1, 1, A::Float4, 0}, {1, 2, A::Float4, 4 * f}, {1, 3, A::Float, 8 * f}});
+    const QRhiVertexInputLayout quad = quadLayout();
     QRhiVertexInputLayout segment;
     segment.setBindings({{2 * f}, {Frame::LineFloats * f, QRhiVertexInputBinding::PerInstance}});
     segment.setAttributes({{0, 0, A::Float2, 0}, {1, 1, A::Float4, 0}, {1, 2, A::Float4, 4 * f}, {1, 3, A::Float3, 8 * f}});
@@ -107,6 +120,37 @@ void Renderer::initialize(QRhi *rhi, QRhiRenderPassDescriptor *pass, int samples
     m_glow = pipeline(rhi, pass, samples, s("quad.vert"), s("glow.frag"), quad, m_screenBinding.get(), Blend::Add);
     m_shape = pipeline(rhi, pass, samples, s("quad.vert"), s("shape.frag"), quad, m_screenBinding.get(), Blend::Over);
     m_sprite = pipeline(rhi, pass, samples, s("sprite.vert"), s("sprite.frag"), rect, m_noPicture.get(), Blend::Over);
+}
+
+void Renderer::prepareBeams(const QSize &size) {
+    if (m_noBeams || (m_beamTexture && m_beamTexture->pixelSize() == size)) return;
+    m_beam.reset(); m_beamOut.reset(); m_beamBinding.reset();
+    m_beamTarget.reset(); m_beamPass.reset(); m_beamTexture.reset();
+    m_noBeams = true;   // until everything below is there
+    if (!m_rhi->isTextureFormatSupported(QRhiTexture::RGBA16F, QRhiTexture::RenderTarget)) return;
+    m_beamTexture.reset(m_rhi->newTexture(QRhiTexture::RGBA16F, size, 1, QRhiTexture::RenderTarget));
+    if (!m_beamTexture->create()) return;
+    m_beamTarget.reset(m_rhi->newTextureRenderTarget({m_beamTexture.get()}));
+    m_beamPass.reset(m_beamTarget->newCompatibleRenderPassDescriptor());
+    m_beamTarget->setRenderPassDescriptor(m_beamPass.get());
+    if (!m_beamTarget->create()) return;
+    if (!m_beamUniform) {
+        m_beamUniform.reset(m_rhi->newBuffer(QRhiBuffer::Dynamic, QRhiBuffer::UniformBuffer, 32));
+        if (!m_beamUniform->create()) return;
+    }
+    m_beamBinding.reset(m_rhi->newShaderResourceBindings());
+    m_beamBinding->setBindings({
+        QRhiShaderResourceBinding::uniformBuffer(0, QRhiShaderResourceBinding::FragmentStage, m_beamUniform.get()),
+        QRhiShaderResourceBinding::sampledTexture(1, QRhiShaderResourceBinding::FragmentStage, m_beamTexture.get(), m_sampler.get())});
+    if (!m_beamBinding->create()) return;
+    QRhiVertexInputLayout full;
+    full.setBindings({{2 * sizeof(float)}});
+    full.setAttributes({{0, 0, QRhiVertexInputAttribute::Float2, 0}});
+    m_beam = pipeline(m_rhi, m_beamPass.get(), 1, QStringLiteral("quad.vert"), QStringLiteral("beams.frag"), quadLayout(),
+                      m_screenBinding.get(), Blend::Add, false);
+    m_beamOut = pipeline(m_rhi, m_pass, m_samples, QStringLiteral("full.vert"), QStringLiteral("beamsout.frag"), full,
+                         m_beamBinding.get(), Blend::Add, false);
+    m_noBeams = !m_beam || !m_beamOut;
 }
 
 void Renderer::upload(QRhiResourceUpdateBatch *batch, Stream &stream, const QByteArray &data) {
@@ -137,6 +181,14 @@ void Renderer::render(QRhiCommandBuffer *cb, QRhiRenderTarget *target, const Fra
         const float block[8] = {d[0] * scale, d[0] * scale, d[1], d[2], d[3], frame.sparse, 0, 0};
         batch->updateDynamicBuffer(m_dustUniform[i].get(), 0, sizeof(block), block);
     }
+    if (!frame.beam.isEmpty()) prepareBeams(QSize(qMax(1, out.width() / 4), qMax(1, out.height() / 4)));
+    const bool beams = !frame.beam.isEmpty() && !m_noBeams;
+    if (beams) {
+        const float block[8] = {float(out.width()), float(out.height()), 0, 0,
+                                frame.clear[0], frame.clear[1], frame.clear[2], frame.clear[3]};
+        batch->updateDynamicBuffer(m_beamUniform.get(), 0, sizeof(block), block);
+        upload(batch, m_beams, frame.beam);
+    }
     upload(batch, m_lines, frame.line);
     upload(batch, m_glows, frame.glow);
     upload(batch, m_shapes, frame.shape);
@@ -165,13 +217,31 @@ void Renderer::render(QRhiCommandBuffer *cb, QRhiRenderTarget *target, const Fra
     m_pictures = std::move(pictures);
     upload(batch, m_sprites, rects);
 
+    const QRhiCommandBuffer::VertexInput corners(m_corners.get(), 0);
+    if (beams) {
+        const QSize small = m_beamTexture->pixelSize();
+        cb->beginPass(m_beamTarget.get(), Qt::black, {1.0f, 0}, batch);
+        batch = nullptr;
+        cb->setGraphicsPipeline(m_beam.get());
+        cb->setViewport({0, 0, float(small.width()), float(small.height())});
+        cb->setShaderResources(m_screenBinding.get());
+        const QRhiCommandBuffer::VertexInput inputs[] = {corners, {m_beams.buffer.get(), 0}};
+        cb->setVertexInput(0, 2, inputs);
+        cb->draw(4, quint32(frame.beam.size() / (Frame::QuadFloats * sizeof(float))));
+        cb->endPass();
+    }
     cb->beginPass(target, Qt::black, {1.0f, 0}, batch);
     cb->setViewport({0, 0, float(out.width()), float(out.height())});
-    const QRhiCommandBuffer::VertexInput corners(m_corners.get(), 0);
     cb->setGraphicsPipeline(m_dust.get());
     for (int i = 0; i < Frame::DustLayers; ++i) {
         if (frame.dust[4 * i] <= 0 || frame.dust[4 * i + 3] <= 0) continue;
         cb->setShaderResources(m_dustBinding[i].get());
+        cb->setVertexInput(0, 1, &corners);
+        cb->draw(4);
+    }
+    if (beams) {
+        cb->setGraphicsPipeline(m_beamOut.get());
+        cb->setShaderResources(m_beamBinding.get());
         cb->setVertexInput(0, 1, &corners);
         cb->draw(4);
     }

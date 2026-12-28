@@ -29,6 +29,20 @@ DockItem make(const QString &zone, const QString &id, int notifications, int dow
         else if (downloads == 0) it.detail = QObject::tr("Empty");
     } else if (id == QLatin1String("clock")) {
         it.name = QObject::tr("Clock");
+    } else if (id == QLatin1String("status")) {
+        it.name = QObject::tr("Quick settings");
+    } else if (id == QLatin1String("pill")) {
+        it.name = QObject::tr("Pill");
+    } else if (id == QLatin1String("agents")) {
+        it.name = QObject::tr("Agents");
+    } else if (id == QLatin1String("cpu")) {
+        it.name = QObject::tr("Processor");
+    } else if (id == QLatin1String("memory")) {
+        it.name = QObject::tr("Memory");
+    } else if (id == QLatin1String("limits")) {
+        it.name = QObject::tr("AI limits");
+    } else if (id == QLatin1String("disk")) {
+        it.name = QObject::tr("Disk");
     }
     return it;
 }
@@ -49,6 +63,13 @@ QString accessibleName(const DockItem &it) {
         const QString n = it.badge == 1 ? QObject::tr("1 item") : QObject::tr("%1 items").arg(it.badge);
         return it.detail.isEmpty() ? QObject::tr("Downloads, %1").arg(n) : QObject::tr("Downloads, %1, newest %2").arg(n, it.detail);
     }
+    if (id == QLatin1String("status")) return QObject::tr("Status and quick settings");
+    if (id == QLatin1String("pill")) return QObject::tr("Pill, live activity and notifications");
+    if (id == QLatin1String("agents")) return QObject::tr("Agents, open Agents");
+    if (id == QLatin1String("cpu")) return QObject::tr("Processor, open Activity");
+    if (id == QLatin1String("memory")) return QObject::tr("Memory, open Activity");
+    if (id == QLatin1String("limits")) return QObject::tr("AI limits, open Activity");
+    if (id == QLatin1String("disk")) return QObject::tr("Disk, open Activity");
     return it.name;   // the clock: the face adds the time
 }
 
@@ -58,6 +79,10 @@ QString actionText(const QString &id) {
     if (id == QLatin1String("overview")) return QObject::tr("Show the overview");
     if (id == QLatin1String("notifications")) return QObject::tr("Open Notifications");
     if (id == QLatin1String("downloads")) return QObject::tr("Open Downloads");
+    if (id == QLatin1String("status")) return QObject::tr("Open Quick settings");
+    if (id == QLatin1String("agents")) return QObject::tr("Open Agents");
+    if (id == QLatin1String("cpu") || id == QLatin1String("memory") || id == QLatin1String("limits") || id == QLatin1String("disk"))
+        return QObject::tr("Open Activity");
     return {};   // the clock has no action of its own
 }
 
@@ -74,8 +99,8 @@ QVector<DockMenuRow> menu(const DockItem &it) {
         rows << sep;
     }
     DockMenuRow remove;
-    remove.id = QStringLiteral("zone-remove");
-    remove.text = QObject::tr("Remove from Dock");
+    remove.id = it.zone == QLatin1String("metrics") ? (QStringLiteral("metric-hide:") + it.itemId) : QStringLiteral("zone-remove");
+    remove.text = it.zone == QLatin1String("metrics") ? QObject::tr("Hide from Dock") : QObject::tr("Remove from Dock");
     remove.accessible = QObject::tr("Remove %1 from the Dock").arg(it.name);
     rows << remove;
     return rows;

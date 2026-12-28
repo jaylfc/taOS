@@ -25,4 +25,5 @@ private:
     QProcess m_proc;
     QString m_source;
     QString m_size = QStringLiteral("3840x2160");
+    bool m_dirty = false;
 };

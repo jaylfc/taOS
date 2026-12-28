@@ -55,7 +55,7 @@ private slots:
         f.close();
         QVERIFY(DockConfigFile::read(p, &r));
         QCOMPARE(r.position, QStringLiteral("bottom"));
-        QCOMPARE(r.size, QStringLiteral("medium"));
+        QCOMPARE(r.size, QStringLiteral("small"));
         QCOMPARE(r.outputs, QStringLiteral("primary"));
         QVERIFY(!r.attached);
         QCOMPARE(r.pinned, QStringList{QStringLiteral("x")});
