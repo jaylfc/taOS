@@ -38,6 +38,7 @@ import { useDockStore } from "@/stores/dock-store";
 import { useLookStore } from "@/stores/look-store";
 import { useLayoutStore } from "@/stores/layout-store";
 import { ThemesPanel } from "@/apps/SettingsApp/ThemesPanel";
+import { WindowFrameSection } from "@/apps/SettingsApp/WindowFrameSection";
 import { safeFetch, ProgressBar, RestartProgressModal } from "@/apps/SettingsApp/_shared";
 import { WallpaperPicker } from "@/components/WallpaperPicker";
 import { UpdatesSection } from "@/apps/SettingsApp/UpdatesPanel";
@@ -960,6 +961,8 @@ export function DesktopDockSection() {
             ))}
           </div>
         </Card>
+
+        <WindowFrameSection />
 
         <Card className="p-4">
           <p className="text-sm font-medium mb-3">Dock position</p>
