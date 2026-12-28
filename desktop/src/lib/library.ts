@@ -375,3 +375,69 @@ export async function getLibraryUsage(): Promise<LibraryUsage | null> {
     return null;
   }
 }
+
+/* ------------------------------------------------------------------ */
+/*  Per-source caps (#2057)                                           */
+/* ------------------------------------------------------------------ */
+
+export interface LibrarySourceCaps {
+  default_cap_bytes: number | null;
+  overrides: Record<string, number>;
+}
+
+/** Fetch the per-source cap configuration; empty on failure. */
+export async function getLibrarySourceCaps(): Promise<LibrarySourceCaps> {
+  const data = await fetchJson<Partial<LibrarySourceCaps>>(
+    "/api/library/source-caps",
+    { default_cap_bytes: null, overrides: {} },
+  );
+  return {
+    default_cap_bytes:
+      typeof data.default_cap_bytes === "number" ? data.default_cap_bytes : null,
+    overrides:
+      data.overrides && typeof data.overrides === "object" ? data.overrides : {},
+  };
+}
+
+/** Set the per-source default cap, or one source's override; null on failure.
+ *  A raise or clear automatically resumes that source's paused downloads. */
+export async function updateLibrarySourceCaps(
+  body: { default_cap_bytes?: number } | { source: string; cap_bytes: number },
+): Promise<LibrarySourceCaps | null> {
+  try {
+    const res = await fetch("/api/library/source-caps", withCsrf({
+      method: "PUT",
+      headers: { "Content-Type": "application/json", Accept: "application/json" },
+      body: JSON.stringify(body),
+    }));
+    if (!res.ok) return null;
+    const data = (await res.json()) as Partial<LibrarySourceCaps>;
+    return {
+      default_cap_bytes:
+        typeof data.default_cap_bytes === "number" ? data.default_cap_bytes : null,
+      overrides:
+        data.overrides && typeof data.overrides === "object" ? data.overrides : {},
+    };
+  } catch {
+    return null;
+  }
+}
+
+/** Manually resume heavy downloads paused at a per-source cap; returns the
+ *  count resumed, or null on failure. */
+export async function resumeLibrarySourceCaps(
+  source?: string,
+): Promise<{ resumed: number } | null> {
+  try {
+    const res = await fetch("/api/library/source-caps/resume", withCsrf({
+      method: "POST",
+      headers: { "Content-Type": "application/json", Accept: "application/json" },
+      body: JSON.stringify(source ? { source } : {}),
+    }));
+    if (!res.ok) return null;
+    const data = (await res.json()) as { resumed?: number };
+    return { resumed: typeof data.resumed === "number" ? data.resumed : 0 };
+  } catch {
+    return null;
+  }
+}
