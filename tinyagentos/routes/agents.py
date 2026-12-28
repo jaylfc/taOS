@@ -268,7 +268,8 @@ async def list_agents(request: Request, include_guests: bool = False):
     """
     configured = request.app.state.config.agents
     agents = await _visible_to_caller(request, configured, lambda a: a.get("name"))
-    agents = await identity.with_identity(request.app.state, [_public_agent(a) for a in agents], "remote")
+    agents = await identity.with_identity(
+        request.app.state, [_public_agent(a) for a in agents], "remote", identity.target_identity)
     if not include_guests or getattr(request.state, "agent_name", None):
         return agents
     from tinyagentos.chat.guest_agents import list_guests

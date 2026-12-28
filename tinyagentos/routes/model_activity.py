@@ -118,7 +118,7 @@ def _matches(
 
 
 async def _frame(state, ev: ModelActivityEvent) -> str:
-    row = {**ev.to_dict(), **await identity.name_identity(state, ev.worker)}
+    row = {**ev.to_dict(), **await identity.event_identity(state, ev.worker)}
     return f"id: {ev.seq}\ndata: {json.dumps(row)}\n\n"
 
 
@@ -148,7 +148,8 @@ async def model_activity_history(
         owner=_owner_scope(user),
     )
     return {
-        "events": await identity.with_identity(request.app.state, [ev.to_dict() for ev in events], "worker"),
+        "events": await identity.with_identity(
+            request.app.state, [ev.to_dict() for ev in events], "worker", identity.event_identity),
         "count": len(events),
         "event_types": list(EVENT_TYPES),
     }

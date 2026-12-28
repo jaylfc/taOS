@@ -9,6 +9,7 @@ export function ModelHostBadge({ host, row }: { host: string; row?: MachineRow }
   return (
     <HostBadge
       host={host}
+      row={row}
       hostKind={(row?.is_controller ?? host === "controller") ? "controller" : "worker"}
     />
   );

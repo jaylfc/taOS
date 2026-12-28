@@ -15,6 +15,7 @@ export interface MachineRow {
   device_id?: string | null;
   device_name?: string | null;
   is_controller?: boolean | null;
+  platform?: string | null;
 }
 
 export interface Computers {
@@ -63,33 +64,56 @@ export function loadComputers(): Promise<Computers> {
 
 /** Tests start from "not known". */
 export function forgetComputers(): void {
+  if (refresher) clearInterval(refresher);
+  refresher = null;
+  listeners.clear();
   cached = NOBODY;
   fetchedAt = 0;
   inFlight = null;
 }
+
+let refresher: ReturnType<typeof setInterval> | null = null;
 
 export function useComputers(): Computers {
   const [computers, setComputers] = useState<Computers>(cached);
   useEffect(() => {
     listeners.add(setComputers);
     void loadComputers().then(setComputers);
+    // While anything on screen shows a name, ask again: a rename, or a first
+    // request that failed, must not stay until the window is reopened.
+    refresher ??= setInterval(() => {
+      fetchedAt = 0; // due: the last answer is timed from its arrival, a moment after the tick
+      void loadComputers();
+    }, FRESH_MS);
     return () => {
       listeners.delete(setComputers);
+      if (!listeners.size && refresher) {
+        clearInterval(refresher);
+        refresher = null;
+      }
     };
   }, []);
   return computers;
 }
 
-/** True when the row is about the controller, by its fields or the routing key. */
+/**
+ * True when the row is about the controller. A paired worker may itself be
+ * called "local" or "controller", so a name decides only for a row that says
+ * nothing else: not for "not known" (null), nor beside a worker's platform.
+ */
 export function isControllerRow(row: MachineRow): boolean {
   if (typeof row.is_controller === "boolean") return row.is_controller;
+  if (row.is_controller === null) return false;
+  if (row.platform) return row.platform === "local";
   return row.name === "local" || row.name === "controller";
 }
 
 export function isHere(row: MachineRow, computers: Computers): boolean {
   const id = computers.here?.device_id;
   if (!id) return false;
-  const rowId = row.device_id ?? (isControllerRow(row) ? computers.controller?.device_id : null);
+  // A null id matches nothing; only a row with no id field at all borrows the controller's.
+  const rowId =
+    row.device_id !== undefined ? row.device_id : isControllerRow(row) ? computers.controller?.device_id : null;
   return rowId === id;
 }
 

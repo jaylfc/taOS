@@ -1,4 +1,4 @@
-import { render, screen } from "@testing-library/react";
+import { render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { HostBadge } from "@/components/HostBadge";
@@ -69,7 +69,53 @@ describe("HostBadge", () => {
 
   it("says this computer beside the worker the person sits at", async () => {
     serve({ ...desk, controller });
-    render(<HostBadge host="deskbox" />);
+    render(<HostBadge host="deskbox" row={desk} />);
     expect(await screen.findByLabelText("Hosted on deskbox, this computer")).toBeInTheDocument();
+  });
+});
+
+describe("a paired worker may itself be called local or controller", () => {
+  it("never calls a worker the controller by its name", () => {
+    expect(machineLabel({ name: "local", platform: "linux" }, atController)).toBe("local");
+    expect(machineLabel({ name: "controller", is_controller: false }, atController)).toBe("controller");
+    expect(machineLabel({ name: "local", device_id: null, is_controller: null }, atController)).toBe("local");
+  });
+
+  it("matches nothing with a null id", () => {
+    const row = { name: "local", device_id: null, device_name: "hearth", is_controller: true };
+    expect(machineLabel(row, atController)).toBe("hearth, Controller");
+  });
+
+  it("badges a worker called local as a worker", async () => {
+    serve({ ...desk, controller });
+    const row = { name: "local", device_id: "worker:local:3333", device_name: "local", is_controller: false };
+    render(<HostBadge host="local" hostKind="worker" row={row} />);
+    await loadComputers();
+    expect(screen.getByLabelText("Hosted on local")).toBeInTheDocument();
+  });
+
+  it("does not badge the controller as local when its row carries no flag", async () => {
+    serve({ ...desk, controller });
+    render(<HostBadge host="local" hostKind="worker" row={{ name: "local", platform: "local" }} />);
+    await loadComputers();
+    expect(await screen.findByLabelText("Hosted on hearth, Controller")).toBeInTheDocument();
+  });
+
+  it("says this computer only by the row's id, never by its name", async () => {
+    serve({ ...desk, controller });
+    render(<HostBadge host="deskbox" />);
+    await loadComputers();
+    expect(await screen.findByLabelText("Hosted on deskbox")).toBeInTheDocument();
+  });
+
+  it("asks again while something on screen shows a name", async () => {
+    vi.useFakeTimers();
+    serve({ ...desk, controller });
+    render(<HostBadge host="controller" hostKind="controller" />);
+    await vi.advanceTimersByTimeAsync(1);
+    serve({ ...desk, controller: { ...controller, device_name: "kitchen" } });
+    await vi.advanceTimersByTimeAsync(31_000);
+    vi.useRealTimers(); // React paints on a real tick
+    await waitFor(() => expect(screen.getByRole("img")).toHaveTextContent("kitchen, Controller"));
   });
 });

@@ -119,10 +119,12 @@ export function ClusterResourcesPanel({
       if (workerFilter !== ALL && r.worker !== workerFilter) return false;
       if (projectFilter !== ALL && (r.project ?? NO_PROJECT) !== projectFilter) return false;
       if (stateFilter !== ALL && r.state !== stateFilter) return false;
-      if (q && !r.name.toLowerCase().includes(q)) return false;
+      // Search what the table shows: the controller's row by its machine name.
+      const shown = r.type === "controller" ? machineName(r, computers) : r.name;
+      if (q && !shown.toLowerCase().includes(q)) return false;
       return true;
     });
-  }, [resources, typeFilter, workerFilter, projectFilter, stateFilter, search]);
+  }, [resources, typeFilter, workerFilter, projectFilter, stateFilter, search, computers]);
 
   if (error) {
     return (

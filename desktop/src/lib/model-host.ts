@@ -1,3 +1,4 @@
+import type { MachineRow } from "./machines";
 import type { ModelHostKind } from "./models";
 
 // #760: resolve the host of a model id for badging. The aggregated catalog
@@ -10,10 +11,11 @@ import type { ModelHostKind } from "./models";
 export interface ModelHostRef {
   host: string;
   hostKind: ModelHostKind;
+  hostRow?: MachineRow;
 }
 
 export function uniqueModelHost(
-  models: readonly { id: string; host?: string; hostKind?: ModelHostKind }[],
+  models: readonly { id: string; host?: string; hostKind?: ModelHostKind; hostRow?: MachineRow }[],
   id: string,
 ): ModelHostRef | null {
   let found: ModelHostRef | null = null;
@@ -24,7 +26,7 @@ export function uniqueModelHost(
     if (found && (found.host !== host || found.hostKind !== hostKind)) {
       return null;
     }
-    found = { host, hostKind };
+    found = { host, hostKind, ...(m.hostRow ? { hostRow: m.hostRow } : {}) };
   }
   return found;
 }

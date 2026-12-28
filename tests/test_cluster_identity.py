@@ -408,3 +408,51 @@ async def test_a_lookup_that_fails_is_unknown_and_stops_nothing(hub, monkeypatch
     who = await identity.name_identity(hub.app.state, NAME)
     assert (who["device_id"], who["device_name"], who["is_controller"]) == (None, None, None)
     assert NAME in await _rows(hub)
+
+
+# -- a paired worker may itself be called "local" or "controller" -------------
+
+
+@pytest.mark.asyncio
+async def test_a_controller_event_is_not_taken_by_a_worker_called_controller(hub):
+    from tinyagentos.model_activity import ModelActivityFeed
+
+    await _worker_row(hub, "controller")
+    feed = ModelActivityFeed()
+    feed.record("loaded", model="m1")
+    hub.app.state.model_activity = feed
+    event = (await _get(hub, "/api/activity/models"))["events"][0]
+    assert (event["device_name"], event["is_controller"]) == ("hearth", True)
+
+
+@pytest.mark.asyncio
+async def test_a_local_placement_is_the_controller_beside_a_worker_called_local(hub):
+    await _worker_row(hub, "local")
+    hub.app.state.config.agents.append({"name": "scout", "host": ""})
+    res = (await _get(hub, "/api/cluster/resources"))["resources"]
+    for row in (r for r in res if r["type"] in ("agent", "controller")):
+        assert (row["device_name"], row["is_controller"]) == ("hearth", True), row
+
+
+@pytest.mark.asyncio
+async def test_an_agent_deployed_to_a_worker_is_listed_on_that_worker(hub):
+    await _worker_row(hub)
+    hub.app.state.config.agents.append({"name": "scout", "host": "", "remote": NAME})
+    res = (await _get(hub, "/api/cluster/resources"))["resources"]
+    row = next(r for r in res if r["type"] == "agent")
+    assert (row["worker"], row["device_name"], row["is_controller"]) == (NAME, NAME, False)
+
+
+@pytest.mark.asyncio
+async def test_an_install_target_matched_by_address_has_the_workers_identity(hub, monkeypatch):
+    import tinyagentos.containers as containers
+
+    await _worker_row(hub)
+
+    async def remotes():
+        return [{"name": "deskbox-incus", "protocol": "incus", "addr": f"https://{NAME}.ts.net:8443"}]
+
+    monkeypatch.setattr(containers, "remote_list", remotes)
+    target = (await _get(hub, "/api/cluster/install-targets"))[1]
+    assert target["name"] == "deskbox-incus"
+    assert target["device_name"] == NAME and target["device_id"].startswith(f"worker:{NAME}:")

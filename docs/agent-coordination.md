@@ -3372,7 +3372,7 @@ truth.
 - `resources` -- one flat row per resource taOS runs across the whole mesh:
   - `agent`: one row per agent record in config, joined to its incus container
     (`container_name` or the `taos-agent-<name>` fallback) via
-    `list_containers(prefix="taos-agent-")`. Worker is always `"local"` (the
+    `list_containers(prefix="taos-agent-")`. `worker` is the agent's `remote`, or `"local"` (the
     agent record's `host` is a container IP, not a worker name). `project` is
     the agent record's `project` field when one exists, else null. `state` is
     mapped from the incus status (`running`/`stopped`/`frozen`, else `unknown`).

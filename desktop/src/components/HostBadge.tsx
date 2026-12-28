@@ -17,7 +17,7 @@
  * - The visible text is the host name; screen readers get the full
  *   "Hosted on <name>" label via role="img" + aria-label.
  */
-import { machineLabel, useComputers } from "@/lib/machines";
+import { isControllerRow, isHere, machineLabel, useComputers, type MachineRow } from "@/lib/machines";
 
 export type HostBadgeKind = "controller" | "worker" | "cloud";
 
@@ -26,22 +26,28 @@ export interface HostBadgeProps {
   host: string;
   /** Where it runs. */
   hostKind?: HostBadgeKind;
+  /** The machine's row, when the caller has it: its fields decide, not the name. */
+  row?: MachineRow;
   className?: string;
 }
 
-export function HostBadge({ host, hostKind = "worker", className = "" }: HostBadgeProps) {
+export function HostBadge({ host, hostKind = "worker", row, className = "" }: HostBadgeProps) {
   const computers = useComputers();
   const sent = (host ?? "").trim();
   if (!sent) return null;
-  const onController = hostKind === "controller" || (hostKind === "worker" && sent === "local");
+  // One rule for what is the controller, from the row when there is one.
+  const onController =
+    hostKind !== "cloud" &&
+    (typeof row?.is_controller === "boolean"
+      ? row.is_controller
+      : hostKind === "controller" || isControllerRow(row ? { ...row, name: sent } : { name: sent }));
   let name = sent;
   if (onController) {
     const controller = computers.controller;
     if (!controller?.device_name || computers.here?.is_controller) return null;
     name = machineLabel(controller, computers);
-  } else if (hostKind === "worker" && computers.here?.is_controller === false && computers.here.device_name === sent) {
-    // A worker's name is its pairing key's primary key, so it names one row.
-    name = machineLabel(computers.here, computers);
+  } else if (row && hostKind === "worker" && isHere(row, computers)) {
+    name = machineLabel(row, computers, sent);
   }
   const label =
     hostKind === "cloud" ? `Hosted by cloud provider ${name}` : `Hosted on ${name}`;

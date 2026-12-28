@@ -1297,7 +1297,7 @@ export function ProvidersApp({ windowId: _windowId }: { windowId: string }) {
                                   </div>
                                   <div className="flex items-center gap-1.5 flex-wrap">
                                     <TypePill type={p.type} />
-                                    {p.worker_name && <WorkerBadge name={p.worker_name} platform={p.worker_platform} />}
+                                    {p.worker_name && <WorkerBadge name={p.worker_name} platform={p.worker_platform} row={p} />}
                                     <span className="text-[11px] text-shell-text-tertiary">priority {p.priority}</span>
                                     {p.models.length > 0 && (
                                       <span className="text-[11px] text-shell-text-tertiary">
@@ -1344,7 +1344,7 @@ export function ProvidersApp({ windowId: _windowId }: { windowId: string }) {
                           </div>
                           <div className="flex items-center gap-1.5 flex-wrap">
                             <TypePill type={p.type} />
-                            {p.worker_name && <WorkerBadge name={p.worker_name} platform={p.worker_platform} />}
+                            {p.worker_name && <WorkerBadge name={p.worker_name} platform={p.worker_platform} row={p} />}
                             <span className="text-[10px] text-shell-text-tertiary">#{p.priority}</span>
                             {p.models.length > 0 && (
                               <span className="text-[10px] text-shell-text-tertiary">

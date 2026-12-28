@@ -27,6 +27,8 @@ import socket
 from pathlib import Path
 from urllib.parse import urlsplit
 
+from tinyagentos.model_activity import CONTROLLER_WORKER
+
 logger = logging.getLogger(__name__)
 
 ID_FILE = "controller-id"
@@ -92,13 +94,6 @@ async def worker_identity(state, name: str) -> dict:
             "device_name": name, "is_controller": False}
 
 
-async def target_identity(state, name: str | None) -> dict:
-    """A placement as records write it: ``"local"``, empty or a worker's name."""
-    if (name or "") in CONTROLLER_ALIASES:
-        return controller_identity(state)
-    return await worker_identity(state, str(name))
-
-
 def _never_fails(lookup):
     """A machine that cannot be told is unknown; the route or stream goes on."""
     @functools.wraps(lookup)
@@ -109,6 +104,14 @@ def _never_fails(lookup):
             logger.warning("cluster identity: a machine could not be told", exc_info=True)
             return dict(_UNKNOWN)
     return wrapped
+
+
+@_never_fails
+async def target_identity(state, name: str | None) -> dict:
+    """A placement as records write it: ``"local"``, empty or a worker's name."""
+    if (name or "") in CONTROLLER_ALIASES:
+        return controller_identity(state)
+    return await worker_identity(state, str(name))
 
 
 @_never_fails
@@ -142,13 +145,22 @@ async def url_identity(state, url: str) -> dict:
     return controller_identity(state) if host in _LOOPBACK else dict(_UNKNOWN)
 
 
-async def with_identity(state, rows: list, key: str) -> list:
+@_never_fails
+async def event_identity(state, name: str | None) -> dict:
+    """The machine a model event names. The feed writes ``"controller"`` for the
+    controller's own events, whatever a paired worker is called."""
+    if name == CONTROLLER_WORKER:
+        return controller_identity(state)
+    return await name_identity(state, name)
+
+
+async def with_identity(state, rows: list, key: str, lookup=None) -> list:
     """Copies of *rows*, each with the identity of the machine ``row[key]`` names."""
     seen: dict = {}
     out = []
     for row in rows:
         name = row.get(key)
         if name not in seen:
-            seen[name] = await name_identity(state, name)
+            seen[name] = await (lookup or name_identity)(state, name)
         out.append({**row, **seen[name]})
     return out

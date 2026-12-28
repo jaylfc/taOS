@@ -128,7 +128,7 @@ async def cluster_resources(request: Request):
             "id": f"agent:{name}",
             "type": "agent",
             "name": name,
-            "worker": "local",
+            "worker": agent.get("remote") or "local",
             "project": agent.get("project"),
             "state": state,
             "cpu_cores": cpu_cores,
@@ -216,7 +216,14 @@ async def cluster_resources(request: Request):
 
     resources.sort(key=lambda r: (r["type"], r["worker"], r["name"]))
 
-    resources = await identity.with_identity(request.app.state, resources, "worker")
+    # A backend row names a registered worker; the others name a placement, where
+    # "local" is the controller even beside a paired worker of that name.
+    state = request.app.state
+    backends = await identity.with_identity(state, [r for r in resources if r["type"] == "backend"], "worker")
+    placed = await identity.with_identity(
+        state, [r for r in resources if r["type"] != "backend"], "worker", identity.target_identity)
+    by_id = {r["id"]: r for r in [*backends, *placed]}
+    resources = [by_id[r["id"]] for r in resources]
 
     return {
         "resources": resources,

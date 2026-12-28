@@ -85,6 +85,7 @@ async def list_install_targets(request: Request):
                 worker_tiers_by_host[k] = tier_id
                 workers_by_host[k] = w
 
+    matched: dict[str, "WorkerInfo"] = {}  # remote name -> the worker it is
     try:
         import tinyagentos.containers as containers
         remotes = await containers.remote_list()
@@ -103,6 +104,9 @@ async def list_install_targets(request: Request):
             worker_hw: dict = {}
             tier_id = ""
             if cluster is not None:
+                named = next((w for w in cluster.get_workers() if w.name == name), None)
+                if named is not None:
+                    matched[name] = named
                 worker_hw = next(
                     (w.hardware for w in cluster.get_workers() if w.name == name),
                     {},
@@ -114,6 +118,7 @@ async def list_install_targets(request: Request):
                     except Exception:  # noqa: BLE001
                         remote_host = ""
                     if remote_host and remote_host in workers_by_host:
+                        matched.setdefault(name, workers_by_host[remote_host])
                         worker_hw = workers_by_host[remote_host].hardware
                         tier_id = worker_tiers_by_host.get(remote_host, tier_id)
             hardware_known = bool(worker_hw) or bool(tier_id)
@@ -129,5 +134,10 @@ async def list_install_targets(request: Request):
             })
     except Exception as exc:  # noqa: BLE001
         logger.warning("list_install_targets: remote_list failed: %s", exc)
-    remotes_found = await identity.with_identity(request.app.state, targets[1:], "name")
+    remotes_found = []
+    for target in targets[1:]:
+        worker = matched.get(target["name"])
+        who = (await identity.row_identity(request.app.state, worker) if worker
+               else await identity.name_identity(request.app.state, target["name"]))
+        remotes_found.append({**target, **who})
     return [targets[0], *remotes_found]
