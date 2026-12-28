@@ -27,6 +27,7 @@ from tinyagentos.llm_gateway.forward import (
 )
 from tinyagentos.llm_gateway.images import has_image_parts, shrink_images
 from tinyagentos.llm_gateway.resolve import TAOS_DEFAULT, find_routes, model_names, routing_table
+from tinyagentos.llm_gateway.upstream_headers import wants_interactive
 
 PREFIX = "/api/llm/v1"
 OPENAI_PROVIDER = "openai"
@@ -152,9 +153,10 @@ async def chat_completions(request: Request, caller: GatewayCaller = Depends(gat
     # is sent ONLY its own key, resolved per attempt in forward.py.
     routes = [r for r in routes if _forwardable(r)]
     principal = caller.caller_id
+    interactive = wants_interactive(request.headers)
     if body.get("stream"):
-        return await chat_completion_stream(routes, body, principal, state)
-    return JSONResponse(await chat_completion(routes, body, principal, state))
+        return await chat_completion_stream(routes, body, principal, state, interactive=interactive)
+    return JSONResponse(await chat_completion(routes, body, principal, state, interactive=interactive))
 
 
 @router.post("/embeddings")

@@ -35,6 +35,7 @@ def fake_zc(monkeypatch):
     factory = MagicMock(return_value=zc_instance)
     monkeypatch.setattr(mp, "AsyncZeroconf", factory)
     monkeypatch.setattr(mp, "_detect_primary_ipv4", lambda: ["192.168.1.42"])
+    monkeypatch.setattr(mp, "published_ipv4", lambda own, *_: own)
     # Stub AddressResolver to avoid real mDNS multicast probes
     monkeypatch.setattr(mp, "AddressResolver", lambda name: _FakeAddressResolver(found=False, parsed_addrs=[]))
     return zc_instance, factory
@@ -77,6 +78,7 @@ async def test_failed_register_closes_zeroconf_instance(monkeypatch, tmp_path):
     the half-initialised instance must be closed — otherwise its sockets
     and multicast subscriptions leak. Caught by kilo-code-bot on #449."""
     monkeypatch.setattr(mp, "_detect_primary_ipv4", lambda: ["192.168.1.42"])
+    monkeypatch.setattr(mp, "published_ipv4", lambda own, *_: own)
     zc_instance = MagicMock()
     zc_instance.async_register_service = AsyncMock(
         side_effect=RuntimeError("port in use")
@@ -94,6 +96,7 @@ async def test_failed_register_closes_zeroconf_instance(monkeypatch, tmp_path):
 @pytest.mark.asyncio
 async def test_start_swallows_exceptions_and_stop_is_noop(monkeypatch, tmp_path):
     monkeypatch.setattr(mp, "_detect_primary_ipv4", lambda: ["192.168.1.42"])
+    monkeypatch.setattr(mp, "published_ipv4", lambda own, *_: own)
 
     def _boom(*_a, **_kw):
         raise RuntimeError("multicast disabled")
@@ -259,6 +262,7 @@ async def test_discovery_register_failure_keeps_http_publish(
     """The discovery service is an add-on: if its registration fails the
     _http publish (and the publisher's active state) must survive."""
     monkeypatch.setattr(mp, "_detect_primary_ipv4", lambda: ["192.168.1.42"])
+    monkeypatch.setattr(mp, "published_ipv4", lambda own, *_: own)
     monkeypatch.setattr(
         mp, "AddressResolver",
         lambda name: _FakeAddressResolver(found=False, parsed_addrs=[]),

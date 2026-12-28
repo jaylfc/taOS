@@ -130,7 +130,7 @@ function identityRow(health: DetailedHealth | null): HealthRow | null {
     id: "identity",
     label: "Controller identity",
     status: "error",
-    detail: identity.reason || "Identity could not be minted",
+    detail: identity.reason || "Identity could not be created",
   };
 }
 

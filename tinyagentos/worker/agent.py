@@ -231,7 +231,7 @@ _DEFAULT_PROBE_CANDIDATES: tuple[tuple[str, str], ...] = (
 )
 # moss (:30000) and whisper (:9000) deliberately have no default candidate.
 # :30000 is SGLang's stock port, so any ordinary SGLang LLM there would be
-# advertised as a 'tts' backend, and :9000 is shared with MinIO and php-fpm.
+# advertised as a 'text-to-speech' backend, and :9000 is shared with MinIO and php-fpm.
 # Neither type has a server-specific health check either: both fall through to
 # the generic /v1/models probe, which cannot tell them apart from whatever else
 # answers on that port. A configured backend of either type is still probed --
@@ -1517,6 +1517,10 @@ class WorkerAgent:
         )
         await self._update_service.start()
 
+        from tinyagentos.worker import collector_provision
+        collectors = asyncio.create_task(collector_provision.run_forever(
+            self.controller_url, self.name, self._state_dir))
+
         try:
             while self._running:
                 # Register if we aren't (yet, or any more).
@@ -1598,6 +1602,7 @@ class WorkerAgent:
 
                 await asyncio.sleep(WORKER_HEARTBEAT_INTERVAL_S)
         finally:
+            collectors.cancel()
             await self._cancel_post_update_hook()
             if self._link_task is not None:
                 self._link_task.cancel()

@@ -168,6 +168,14 @@
       "title": "Lifecycle",
       "type": "object"
     },
+    "permissions": {
+      "anyOf": [
+        {"$ref": "#/$defs/AgentPermissions"},
+        {"type": "null"}
+      ],
+      "default": null,
+      "title": "Permissions"
+    },
     "manifest_dir": {
       "anyOf": [
         {
@@ -180,6 +188,58 @@
       ],
       "default": null,
       "title": "Manifest Dir"
+    }
+  },
+  "$defs": {
+    "AgentPermissions": {
+      "additionalProperties": false,
+      "description": "The permissions an agent declares. Recorded, not enforced. Every field is optional and undeclared fields stay undeclared: no default invents a grant.",
+      "properties": {
+        "filesystem": {
+          "anyOf": [
+            {"enum": ["read", "write", "none"], "type": "string"},
+            {"type": "null"}
+          ],
+          "title": "Filesystem"
+        },
+        "network": {
+          "anyOf": [
+            {"enum": ["allow", "deny", "allowlist"], "type": "string"},
+            {"type": "null"}
+          ],
+          "title": "Network"
+        },
+        "network_allowlist": {
+          "anyOf": [
+            {"items": {"type": "string"}, "type": "array"},
+            {"type": "null"}
+          ],
+          "title": "Network Allowlist"
+        },
+        "clipboard": {
+          "anyOf": [
+            {"enum": ["yes", "no"], "type": "string"},
+            {"type": "null"}
+          ],
+          "title": "Clipboard"
+        },
+        "camera": {
+          "anyOf": [
+            {"enum": ["yes", "no"], "type": "string"},
+            {"type": "null"}
+          ],
+          "title": "Camera"
+        },
+        "audio": {
+          "anyOf": [
+            {"enum": ["yes", "no"], "type": "string"},
+            {"type": "null"}
+          ],
+          "title": "Audio"
+        }
+      },
+      "title": "AgentPermissions",
+      "type": "object"
     }
   },
   "required": [

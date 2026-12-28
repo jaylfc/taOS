@@ -16,8 +16,10 @@ from PIL import Image, ImageDraw
 
 from tinyagentos.agent_avatars import avatar_hash, avatar_source_path
 from tinyagentos.atomic_io import atomic_write_bytes
+from tinyagentos.device_agents import name_is_anothers, owned_registry_agents
 from tinyagentos.device_auth import device_scope
 from tinyagentos.device_scopes import AGENTS_READ
+from tinyagentos.routes.device_state import _CAP_NAME, _cap
 
 router = APIRouter()
 
@@ -200,26 +202,36 @@ async def device_agent_avatar(
     if not owner_id:
         raise HTTPException(status_code=401, detail="device token required")
 
-    # Verify agent belongs to this device's owner
-    # We check via config.agents which is populated by the app
-    config_agents = getattr(request.app.state, "config", None)
-    if config_agents is None or not hasattr(config_agents, "agents"):
-        raise HTTPException(status_code=404, detail={"error": "avatar_not_found"})
+    # Verify agent belongs to this device's owner. Unknown or another owner's
+    # name -> 404 (never 403, no name leak). A config entry with no owner is
+    # shared.
+    config_agents = getattr(getattr(request.app.state, "config", None), "agents", None)
 
-    agent_config = None
-    for a in config_agents.agents:
-        if a.get("name") == name:
-            agent_config = a
-            break
-
-    if agent_config is None:
-        # Unknown agent name -> 404 (never 403, no name leak)
+    configured = [
+        a.get("name") or "" for a in config_agents or []
+        if a.get("user_id") in (None, "", owner_id)
+    ]
+    found = name if name in configured else None
+    if found is None:
+        # An agent that joined from outside, as the state list names it.
+        outside = [a["name"] for a in await owned_registry_agents(request.app.state, owner_id)]
+        found = name if name in outside else None
+        if found is None:
+            # The state list cuts long names, so the short form asks for the
+            # same, when it is the short form of one agent only.
+            cut = {full for full in [*configured, *outside] if _cap(full, _CAP_NAME) == name}
+            found = cut.pop() if len(cut) == 1 else None
+    if found is not None:
+        # A shared entry (no owner) is meant for everyone, unless the person
+        # also has that name as their own.
+        shared = found in configured and not any(
+            a.get("name") == found and a.get("user_id") == owner_id for a in config_agents or [])
+        if await name_is_anothers(
+                request.app.state, owner_id, found, registry_rows=not shared):
+            found = None
+    if found is None:
         raise HTTPException(status_code=404, detail={"error": "avatar_not_found"})
-
-    entry_uid = agent_config.get("user_id")
-    if entry_uid and entry_uid != owner_id:
-        # Agent belongs to different owner and is not shared -> 404 (not 403)
-        raise HTTPException(status_code=404, detail={"error": "avatar_not_found"})
+    name = found
 
     # Get avatar hash (also validates source exists and is readable)
     ahash = await asyncio.to_thread(avatar_hash, name)

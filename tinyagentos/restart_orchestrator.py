@@ -11,6 +11,7 @@ from typing import Literal
 import httpx
 
 from tinyagentos.atomic_io import atomic_write_text
+from tinyagentos.notification_recipient import owner_for_agent
 
 logger = logging.getLogger(__name__)
 
@@ -161,7 +162,6 @@ class RestartOrchestrator:
             for a in agents
         ]
         results = await asyncio.gather(*tasks, return_exceptions=True)
-
         report: dict = {}
         for agent, result in zip(agents, results):
             name = agent["name"]
@@ -170,8 +170,8 @@ class RestartOrchestrator:
                 await notif.add(
                     title=f"Agent {name} timed out",
                     message=f"Agent did not acknowledge shutdown within 300s (reason: {reason})",
-                    level="warning",
-                    source="system.lifecycle",
+                    level="warning", source="system.lifecycle",
+                    user_id=await owner_for_agent(name, config=self._app_state.config, registry=getattr(self._app_state, "agent_registry", None), auth=getattr(self._app_state, "auth", None)),
                 )
                 report[name] = {"status": "timeout", "duration_s": 300, "note_path": None}
             elif isinstance(result, Exception):
@@ -769,8 +769,8 @@ async def _resume_retry_loop(app_state, names: list[str]) -> None:
                     await notif.add(
                         title=f"Agent {name} resumed",
                         message="Resumed after the controller restart (agent took a while to come back up).",
-                        level="info",
-                        source="system.lifecycle",
+                        level="info", source="system.lifecycle",
+                        user_id=await owner_for_agent(name, config=app_state.config, registry=getattr(app_state, "agent_registry", None), auth=getattr(app_state, "auth", None)),
                     )
             except Exception:
                 logger.exception("resume retry for agent %s failed; will retry", name)

@@ -1,0 +1,5 @@
+# Downloaded model weights (pinned by URL + sha256 in image_edit/weights.py)
+models/
+# Local service venv
+.venv/
+__pycache__/

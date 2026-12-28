@@ -21,8 +21,13 @@ class Cancelled(Exception):
 
 
 def _fixed_card(comfy) -> str | None:
-    """The card an engine without a lifecycle controller is stuck on."""
-    return comfy.spec.gpu if comfy.ctl is None else None
+    """The card an engine's server starts on: its configured gpu, a hard constraint.
+
+    Applies to resident engines (no ctl) and comfy-ctl managed engines alike: the
+    server only ever starts on the card the engine was configured for, so placement
+    is intersected with it and a placement that excludes it fails with a plain reason.
+    """
+    return comfy.spec.gpu
 
 
 def _job_app(b, job) -> str:

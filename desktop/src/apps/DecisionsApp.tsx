@@ -25,6 +25,7 @@ import {
 } from "./decisions/requestCards";
 import { useOsEvents } from "@/hooks/use-os-events";
 import { GateGrantDetails } from "@/components/GateGrantDetails";
+import { PairingRights } from "@/components/DeviceRights";
 
 type DecisionType =
   | "single_select"
@@ -168,7 +169,13 @@ function DecisionCard({
   onAddNote,
 }: {
   decision: Decision;
-  onAnswer: (id: string, value: string | string[], otherValue?: string, note?: string) => Promise<void>;
+  onAnswer: (
+    id: string,
+    value: string | string[],
+    otherValue?: string,
+    note?: string,
+    deviceRights?: string[],
+  ) => Promise<void>;
   onAddNote?: (id: string, text: string) => Promise<void>;
 }) {
   const [multi, setMulti] = useState<string[]>([]);
@@ -181,12 +188,20 @@ function DecisionCard({
   const [error, setError] = useState<string | null>(null);
   const [noteText, setNoteText] = useState("");
   const [noteSubmitting, setNoteSubmitting] = useState(false);
+  const [deviceRights, setDeviceRights] = useState<string[]>([]);
+  const isPairing = decision.metadata?.kind === "device_pairing";
 
   async function submit(value: string | string[]) {
     setError(null);
     setSubmitting(true);
     try {
-      await onAnswer(decision.id, value, otherText.trim() || undefined, note.trim() || undefined);
+      await onAnswer(
+        decision.id,
+        value,
+        otherText.trim() || undefined,
+        note.trim() || undefined,
+        isPairing && value === "approve" ? deviceRights : undefined,
+      );
     } catch (e) {
       setError(e instanceof Error ? e.message : "Could not record answer.");
     } finally {
@@ -237,6 +252,9 @@ function DecisionCard({
       <div className="flex flex-col gap-1">
         <p className="text-sm font-semibold text-shell-text">{decision.question}</p>
       <GateGrantDetails metadata={decision.metadata} />
+      {isPairing && decision.status === "pending" && (
+        <PairingRights chosen={deviceRights} onChange={setDeviceRights} disabled={submitting} />
+      )}
       {decision.context && (
         <p className="text-xs leading-relaxed text-shell-text-secondary">
           {decision.context}
@@ -712,8 +730,15 @@ export function DecisionsApp({ windowId: _windowId }: { windowId: string }) {
   });
 
   const answer = useCallback(
-    async (id: string, value: string | string[], otherValue?: string, note?: string) => {
+    async (
+      id: string,
+      value: string | string[],
+      otherValue?: string,
+      note?: string,
+      deviceRights?: string[],
+    ) => {
       const body: Record<string, unknown> = { value };
+      if (deviceRights?.length) body.device_rights = deviceRights;
       if (otherValue !== undefined) body.other_value = otherValue;
       if (note !== undefined) body.note = note;
       const res = await fetch(`/api/decisions/${id}/answer`, {

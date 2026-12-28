@@ -28,8 +28,10 @@ The reservation is *not* a context manager — callers must release
 explicitly (typically in a ``finally`` block) so the reservation can
 outlive a single ``async with`` block while the model loads.
 
-When the host has no nvidia-smi (AMD/Apple/Rockchip), the probe returns
-``None`` and :meth:`reserve` fails OPEN with bookkeeping only, matching
+NVIDIA cards are read through nvidia-smi, AMD cards of 6 GiB or more through
+sysfs. On any other host (Apple/Rockchip, a graphics part inside the
+processor), or when the figures cannot be read, the probe returns ``None``
+and :meth:`reserve` fails OPEN with bookkeeping only, matching
 cluster ``claim_lease`` when ``free_vram_mb is None``. Stale reservations
 (hung installers that never call :meth:`release`) are reclaimed by a TTL
 sweep so later pulls are not stuck at 503 until controller restart.
@@ -48,7 +50,7 @@ from typing import TYPE_CHECKING
 from tinyagentos.gpu_probe import (
     GpuDevice,
     aggregate_free_total,
-    probe_gpus,
+    probe_local_gpus,
     synthetic_device,
 )
 
@@ -79,7 +81,7 @@ class VramReservationManager:
     """Atomic VRAM check-and-reserve for model loads.
 
     Thread-safe via ``asyncio.Lock``.  Reads real-time VRAM from
-    nvidia-smi and subtracts in-flight reservations so concurrent
+    the cards and subtracts in-flight reservations so concurrent
     callers see the capacity already promised to others.
 
     Zero-VRAM reservations (``vram_mb <= 0``) always succeed as a
@@ -111,7 +113,7 @@ class VramReservationManager:
         self._reserved_by_device: dict[str, int] = {}
         self._pending: dict[str, VramReservation] = {}
         self._ttl_seconds = float(ttl_seconds)
-        # An injectable probe overrides nvidia-smi (used by the GPU arbiter to
+        # An injectable probe overrides the real one (used by the GPU arbiter to
         # share one ledger with a test-supplied probe, taOS #185/#894). It must
         # return ``(free_mb, total_mb)`` or ``None`` when VRAM cannot be read.
         self._probe_override = probe
@@ -159,11 +161,11 @@ class VramReservationManager:
             devices = await asyncio.to_thread(self._probe_devices)
             chosen: str | None = None
             if devices is None:
-                # No VRAM probe on this hardware (AMD/Apple/Rockchip or a
-                # failed nvidia-smi). Fail OPEN, matching the cluster lease
-                # ledger's convention (manager.claim_lease): we cannot prove
+                # No VRAM figures on this hardware (Apple/Rockchip, a small
+                # AMD part) or a failed nvidia-smi. Fail OPEN, matching the
+                # cluster lease ledger (manager.claim_lease): we cannot prove
                 # insufficiency, so admit and keep bookkeeping only. A closed
-                # fail here would 503 every model pull on non-NVIDIA hosts.
+                # fail here would 503 every model pull on such hosts.
                 effective_free = vram_mb  # unknown; grant-log then shows 0
                 logger.info(
                     "vram-reservation: no VRAM probe available; admitting %d "
@@ -395,7 +397,7 @@ class VramReservationManager:
             free_mb, total_mb = pair
             return [synthetic_device(free_mb, total_mb)]
         try:
-            return probe_gpus()
+            return probe_local_gpus()
         except Exception:
             logger.debug("vram-reservation: probe failed", exc_info=True)
         return None

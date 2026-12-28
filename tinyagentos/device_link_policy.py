@@ -48,6 +48,27 @@ def _tailnet_host(host: str) -> bool:
     return ip in TAILNET_V6
 
 
+def link_is_private(url: str) -> bool:
+    """Whether *url* is https, or plain http to a tailnet address or this machine.
+
+    A tailnet address is known by its range or name only, as for a peer address
+    below: that this machine is in that tailnet is not checked.
+    """
+    try:
+        parsed = urlparse(url)
+        _ = parsed.port  # a malformed port raises only when it is read
+        host = (parsed.hostname or "").lower().rstrip(".")
+    except ValueError:
+        return False
+    if parsed.scheme != "http" or not host:
+        return parsed.scheme == "https" and bool(host)
+    try:
+        here = ipaddress.ip_address(host).is_loopback
+    except ValueError:
+        here = host == "localhost"
+    return here or _tailnet_host(host)
+
+
 def validate_peer_base_url(url: str) -> str:
     """Return the normalised ``scheme://host[:port]`` or raise ``ValueError``.
 

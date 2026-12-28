@@ -13,6 +13,8 @@ import yaml
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator
 from pydantic_core import PydanticCustomError
 
+from tinyagentos.agent_permissions import AgentPermissions
+
 logger = logging.getLogger(__name__)
 
 
@@ -137,6 +139,9 @@ class AppManifest(BaseModel):
     max_context: int = 0
     capabilities: list[Any] = Field(default_factory=list)
     lifecycle: dict[str, Any] = Field(default_factory=dict)
+    # Per-agent permissions declaration (jaylfc/taOS#133): recorded, NOT
+    # enforced. Schema lives in tinyagentos/agent_permissions.py.
+    permissions: "AgentPermissions | None" = None
     manifest_dir: Path | None = None
 
     def container_spec(self) -> "ContainerSpec | None":

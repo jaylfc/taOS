@@ -8,7 +8,7 @@
 
 > **Beta (2026-06-02).** This is beta software meant for testers running it on their own hardware, so expect rough edges. The install script, backend, API, memory system (taOSmd), and multi-framework group chat all work; the desktop GUI is wired up for everyday use but a few flows (some agent management, worker connections, model routing) are still being smoothed out. Star or watch the repo to follow progress and catch the next release.
 >
-> **A heads-up on the catalogs:** with 100+ apps, 20 agent frameworks, and a large model catalog, plenty of install manifests have not been exercised on real hardware yet, so some apps, frameworks, and models will fail to install. If one does, [open an issue](https://github.com/jaylfc/taOS/issues) with the name and the error you saw and I will fix the manifest as soon as I can. These reports are genuinely useful, most manifest fixes ship same-day.
+> **A heads-up on the catalogs:** with 130+ catalog apps, 20 agent frameworks, and a large model catalog, plenty of install manifests have not been exercised on real hardware yet, so some apps, frameworks, and models will fail to install. [Catalog Platform Status](docs/catalog-platform-status.md) lists what has been tested on which hardware. If an install fails, [open an issue](https://github.com/jaylfc/taOS/issues) with the name and the error you saw and I will fix the manifest as soon as I can. These reports are genuinely useful, most manifest fixes ship same-day.
 
 > **Coming next: a native taOS desktop.** We are building taOS into a full native desktop operating system (Debian 13 based, Qt apps, with phone support to follow), so it will no longer need a browser for the desktop. It is not ready to install yet. **You can keep using taOS today exactly as described below:** the current release runs on your own Linux machine or single-board computer and you use it through the browser, and it keeps getting security fixes. The engine underneath (agents, memory, files, chats, accounts) is the same one the native desktop runs on, and we are building an upgrade path for existing installs; it will be confirmed in the release notes before the native desktop ships. Follow progress in the [native desktop roadmap issue](https://github.com/jaylfc/taOS/issues/4610).
 
@@ -77,7 +77,7 @@ curl -fsSL https://raw.githubusercontent.com/jaylfc/taOS/master/scripts/install-
 <details><summary>Alpine / postmarketOS — install dependencies first</summary>
 
 ```bash
-sudo apk add --no-cache bash python3 py3-pip git curl libtorrent-rasterbar sqlite nodejs npm sqlcipher-dev vulkan-tools gnupg
+sudo apk add --no-cache bash python3 py3-pip git curl libtorrent-rasterbar sqlite nodejs npm sqlcipher-dev vulkan-tools py3-onnxruntime gnupg
 curl -fsSL https://raw.githubusercontent.com/jaylfc/taOS/master/scripts/install-server.sh | sudo sh
 ```
 </details>
@@ -113,7 +113,7 @@ curl -fsSL https://raw.githubusercontent.com/jaylfc/taOS/master/scripts/install-
 
 Node 22 is installed by the script itself (NodeSource); it is not in these lists. NodeSource's signing key is verified with `gpg`, so `gnupg` is required too — the installer adds it automatically, and the lists above include it for anyone preinstalling dependencies.
 
-Run without `sudo` to install as a user-mode systemd unit instead. The script is idempotent, safe to re-run on an existing install. Supports env-var overrides for install path, branch, and port.
+Run without `sudo` to install as a user-mode systemd unit instead. The script is idempotent, safe to re-run on an existing install. Supports env-var overrides for install path, branch, and port. It also runs without a terminal, for example from a setup script. On systems that do not start Incus after installing it or that give root no ID range (Fedora does neither), the script does both; an Incus you set up yourself is left as it is.
 
 ### Verified installs
 
@@ -434,7 +434,7 @@ Search across agents, apps, messages, and shared folders from a single endpoint.
 - **Health Debug Page.** Checks all services, backends, agents, disk, RAM with live status
 - **Notifications.** Health alerts, backend up/down, worker join/leave, webhook forwarding (Slack/Discord/Telegram). Toast notifications appear top-right. The welcome notification is gated on a `localStorage` flag so it fires once per install, not on every page load.
 - **Agent Logs.** Real-time log viewer with auto-refresh
-- **Backup & Restore.** Downloadable config backup, one-click restore, scheduled auto-backup (daily/weekly)
+- **Backup & Restore.** Downloadable settings backup (config.yaml, installed apps list, hardware profile, app catalog), one-click restore, scheduled auto-backup (daily/weekly, same drive only; set with `taosctl settings set-backup-schedule`)
 - **System Updates.** Pull latest from GitHub via Settings page. taOS periodically checks for updates and sends an install ping carrying the version, platform, and a stable random per-install id (a UUID stored in the data dir, no personal data) so the project keeps an exact install count; disable with `TAOS_NO_UPDATE_PING=1` or in Settings.
 - **Provider Management.** Add/test/remove inference providers with live connectivity checks. The Providers desktop app manages cloud LLM credentials; the model browser reflects configured providers automatically.
 
@@ -538,6 +538,7 @@ Run `curl -fsSL https://raw.githubusercontent.com/jaylfc/taOS/master/scripts/ins
 | Ports listened on | **6969** (controller HTTP API + web UI), **6970** (browser-proxy second-origin, `TAOS_BROWSER_PROXY_PORT`), **6974** (device TLS listener, `TAOS_DEVICE_TLS_PORT`), **7832** (qmd embedding service), **7838** (LLM gateway agent listener, loopback only) |
 | Env vars set | `TAOS_SPA_DIR=$INSTALL_DIR/static/desktop` (points the controller at the staged desktop bundle for non-editable `pip install .` users) |
 | Local desktop (optional) | Asked during install, or `TAOS_DESKTOP=local` / `TAOS_DESKTOP=headless` for unattended installs. `local` runs `scripts/kiosk-setup.sh` and enables `taos-kiosk.service`, so the machine boots into the taOS desktop. Default: headless. |
+| Container runtime (optional) | `--runtime lxc` or `--runtime docker`, or `TAOS_CONTAINER_RUNTIME=lxc\|docker` for unattended installs. LXC (incus) is the default. **Deploying agents needs incus and does not work on Docker yet**; `--runtime docker` does not install incus. Only an explicit choice is persisted (`TAOS_CONTAINER_RUNTIME` in the service unit), and re-running without the flag keeps it. An explicitly chosen runtime that is still missing after the install step is an error; the default only warns; macOS ignores the choice. See [docs/design/container-runtime-abstraction.md](docs/design/container-runtime-abstraction.md) for the capability matrix. |
 | Desktop launcher | On a machine that already has a desktop (and local desktop not chosen), adds a taOS entry to the app menu. Remove with `sudo taos desktop launcher remove`. |
 | OS packages added | python3 + venv + pip, git, curl, ca-certificates, libtorrent-rasterbar (model torrent mesh), Node.js 22 (qmd + SPA build), sqlite3, libsqlcipher (encrypted secrets), vulkan-tools (hardware detection) |
 | User accounts created | None for the LLM layer any more. Everything runs as the user who ran the installer. Older installs may still have a `litellm` Postgres role and database from before LiteLLM was removed; nothing uses them now. |

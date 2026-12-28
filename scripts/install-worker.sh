@@ -842,7 +842,8 @@ setup_python_venv() {
         pillow \
         packaging \
         websockets \
-        zeroconf
+        zeroconf \
+        cryptography
 
     # libtorrent is optional (only used for model torrent mesh). It isn't on
     # PyPI as a wheel for most platforms — it ships as the distro's

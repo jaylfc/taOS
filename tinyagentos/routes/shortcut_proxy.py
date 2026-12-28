@@ -23,6 +23,7 @@ from fastapi import APIRouter, HTTPException, Query, Request, WebSocket
 from fastapi.responses import RedirectResponse, StreamingResponse
 
 from tinyagentos.cluster.worker_registry import get_local_worker
+from tinyagentos.routes._pty_lifetime import await_to_completion, spawn_or_close
 from tinyagentos.issued_cookies import TAOS_ISSUED_COOKIES
 from tinyagentos.shortcuts.tickets import _GLOBAL_JTI_TRACKER, validate_ticket
 
@@ -512,25 +513,6 @@ def _get_container_pty(agent_name: str, cmd: list[str] | None):
     return backend.spawn_pty(agent_name, cmd)
 
 
-async def _await_to_completion(coro) -> None:
-    """Await a cleanup coroutine to completion even if this task is
-    cancelled again while waiting (same pattern as
-    routes/agent_auth_requests._await_cleanup): shield alone returns
-    control on a second cancellation while the cleanup runs detached.
-    Cleanup failures are dropped here; the cleanup steps log their own
-    failures and must never mask the handler's outcome."""
-    task = asyncio.ensure_future(coro)
-    while not task.done():
-        try:
-            await asyncio.shield(task)
-        except asyncio.CancelledError:
-            continue
-        except Exception:  # noqa: BLE001 - cleanup is best-effort
-            break
-    if task.done() and not task.cancelled():
-        task.exception()
-
-
 @router.websocket("/shortcut/terminal/{agent_name}/{idx}")
 async def shortcut_terminal_ws(
     agent_name: str,
@@ -598,7 +580,7 @@ async def shortcut_terminal_ws(
         notice = TMUX_ABSENT_NOTICE
 
     try:
-        pty_handle = await asyncio.to_thread(_get_container_pty, agent_name, cmd)
+        pty_handle = await spawn_or_close(_get_container_pty, agent_name, cmd)
     except RuntimeError as exc:
         logger.warning("terminal: no container backend for %s: %s", agent_name, exc)
         await websocket.close(
@@ -647,17 +629,17 @@ async def shortcut_terminal_ws(
     finally:
         # Deterministic close: cancel whichever direction is still
         # running, AWAIT its cancellation, then close the PTY handle in
-        # this finally, shielded via _await_to_completion. The disconnect
+        # this finally, shielded via await_to_completion. The disconnect
         # that ends the bridge can also cancel this handler task, and an
         # unshielded await in the finally is then aborted before the
         # close runs, leaking the PTY (the 3.13 shard-1 failure of
         # test_disconnect_with_quiet_shell_closes_pty on #4576).
         for task in (reader, writer):
             task.cancel()
-        await _await_to_completion(
+        await await_to_completion(
             asyncio.gather(reader, writer, return_exceptions=True)
         )
-        await _await_to_completion(asyncio.to_thread(pty_handle.close))
+        await await_to_completion(asyncio.to_thread(pty_handle.close))
         try:
             await websocket.close()
         except Exception:

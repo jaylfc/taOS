@@ -219,6 +219,27 @@ Do not include AI tool attribution in commit messages.
 
 ## Design laws
 
+### No workarounds: it has to work on a first install
+
+If something is missing for a feature to work, file a card for the missing piece
+and build it. A fix counts only when a person who installs taOS for the first
+time gets it too, without doing anything by hand.
+
+- A flag, an edited config file, a script on one machine or an agreement between
+  two developers or agents is not a fix.
+- If a stopgap cannot be avoided because something is broken right now, call it a
+  stopgap, file the card for the real fix the same day, and remove the stopgap
+  when the fix lands.
+- Work on a GPU (jobs, benchmarks, changing an engine's model) belongs in the
+  taOStask queue, where the owner can see it. Today the queue takes image jobs
+  only and is off by default (`TAOS_GPU_QUEUE`). If your kind of job is not
+  supported yet, file the card for it and build it into the queue; do not add a
+  second way to start GPU work.
+
+Reviews bounce changes that only work because of a step done by hand.
+
+### Live, accessible surfaces
+
 Every taOS surface is a live surface: new or changed UI must auto-refresh and
 carry motion per `docs/design/live-surface-law.md`. PRs adding a static screen
 get bounced on review.
@@ -259,6 +280,8 @@ The project has a large pytest suite. CI runs against Python 3.12 and 3.13 on ev
 Two further gates run on PRs: the file-size ratchet (see "File size gate" below) and, for changes to `scripts/install*.sh` or `install.sh` (and nightly), the **Install E2E** workflow (`.github/workflows/install-e2e.yml`), which runs the real installer from your branch on Debian 13, Debian 12 and Ubuntu 24.04 on amd64 and arm64 and checks the controller comes up healthy and Docker works.
 
 When adding a feature, add tests that cover the new behaviour. When fixing a bug, add a regression test.
+
+Tests that open a unix socket make its folder with `short_socket_dir` (`tests/_short_socket_dir.py`), not under `tmp_path`: a long `TMPDIR` overflows the roughly 107 byte limit on socket paths.
 
 ---
 

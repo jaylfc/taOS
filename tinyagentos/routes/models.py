@@ -754,7 +754,7 @@ async def pull_model(request: Request, body: PullRequest):
 async def vram_reservation_stats(request: Request):
     """Return VRAM reservation manager stats for monitoring.
 
-    Includes real-time free/total VRAM from nvidia-smi, in-flight
+    Includes real-time free/total VRAM of the host's cards, in-flight
     reservations, and effective free VRAM after subtracting reservations.
     """
     vram_mgr = getattr(request.app.state, "vram_reservation", None)

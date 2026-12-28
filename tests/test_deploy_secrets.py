@@ -25,8 +25,8 @@ class FakeSecretsStore:
         self._secrets = secrets
         self.calls = []
 
-    async def get_agent_secrets(self, agent_name):
-        self.calls.append(agent_name)
+    async def get_agent_secrets(self, agent_name, source="agent"):
+        self.calls.append((agent_name, source))
         return list(self._secrets)
 
 
@@ -72,7 +72,7 @@ class TestDeploySecretsInjection:
 
         assert env["OPENROUTER_API_KEY"] == "sk-xxx"
         assert env["MY_SECRET_2"] == "v2"
-        assert store.calls == ["test"]
+        assert store.calls == [("test", "deploy")]
 
     @pytest.mark.asyncio
     async def test_collision_does_not_clobber_platform_var(self, tmp_path):

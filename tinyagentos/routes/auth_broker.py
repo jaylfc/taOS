@@ -215,7 +215,7 @@ async def store_token(request: Request, request_id: str, body: TokenBody):
     name = _secret_name(requester, native)
     description = "Claude subscription token, stored by the sign-in broker"
     try:
-        existing = await secrets_store.get(name)
+        existing = await secrets_store.get(name, source="internal:auth-broker")
         if existing is None:
             await secrets_store.add(
                 name, body.token, category="tokens", description=description, agents=[requester]

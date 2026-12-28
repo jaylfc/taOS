@@ -6,24 +6,31 @@ picks the per-agent, per-hour bucket in the home-folder mount.
 GET /api/agents/{name}/trace: librarian reads structured history. Audit
 rows (SERVER_ONLY_KINDS) are returned only to the user whose ``user_id``
 they carry.
+
+GET /api/trace/search: text search over every agent the caller may read.
+
 GET /api/agents/{name}/otel-spans — OTel span store (Phase 1 foundation).
 
 POST /api/lifecycle/notify — LiteLLM callback resets keep-alive timer.
 """
 from __future__ import annotations
 
+import asyncio
 import logging
+from pathlib import Path
 
-from fastapi import APIRouter, Request
+from fastapi import APIRouter, Query, Request
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 
 from tinyagentos.otel.span_store import _safe_slug
+from tinyagentos.trace_rules import visible_to
+from tinyagentos.trace_search import BadSearch, Filters, search, trace_agents
 from tinyagentos.trace_store import SCHEMA_VERSION, SERVER_ONLY_KINDS, VALID_KINDS
 
 logger = logging.getLogger(__name__)
 
-from tinyagentos.auth_context import require_agent_access
+from tinyagentos.auth_context import can_access_agent, require_agent_access
 
 router = APIRouter()
 
@@ -98,12 +105,45 @@ async def list_agent_trace(
         limit=1000 if audit_only else limit,
     )
     uid = getattr(request.state, "user_id", None)
-    events = [
-        e for e in events
-        if e.get("kind") not in SERVER_ONLY_KINDS
-        or (uid and (e.get("payload") or {}).get("user_id") == uid)
-    ][: max(1, min(limit, 1000))]
+    events = [e for e in events if visible_to(e, uid)][: max(1, min(limit, 1000))]
     return {"agent_name": safe_slug, "schema_version": SCHEMA_VERSION, "events": events}
+
+
+@router.get("/api/trace/search")
+async def search_trace(
+    request: Request,
+    q: str = Query(max_length=500),
+    agent: str | None = None,
+    kind: str | None = None,
+    errors_only: bool = False,
+    since: float | None = Query(None, allow_inf_nan=False),
+    until: float | None = Query(None, allow_inf_nan=False),
+    limit: int = Query(50, ge=1, le=200),
+    cursor: str | None = Query(None, max_length=1000),
+):
+    """Search the traces of every agent the caller may read, newest first.
+
+    Same access as ``GET /api/agents/{name}/trace``, asked per agent before any
+    of its files is opened. An agent left out is not mentioned in the answer.
+    """
+    data_dir = Path(request.app.state.data_dir)
+    if agent is not None:
+        slug = _safe_slug(agent)
+        await require_agent_access(request, slug)
+        if slug == "_system":
+            return JSONResponse({"error": f"invalid agent {agent!r}"}, status_code=400)
+        agents = [slug]
+    else:
+        folders = await asyncio.to_thread(trace_agents, data_dir)
+        agents = [slug for slug in folders if await can_access_agent(request, slug)]
+    if kind is not None and kind not in VALID_KINDS:
+        return JSONResponse({"error": f"unknown kind {kind!r}"}, status_code=400)
+    filters = Filters(q=q, user_id=getattr(request.state, "user_id", None), kind=kind,
+                      errors_only=errors_only, since=since, until=until)
+    try:
+        return await asyncio.to_thread(search, data_dir, agents, filters, limit=limit, cursor=cursor)
+    except BadSearch as exc:
+        return JSONResponse({"error": str(exc)}, status_code=400)
 
 
 @router.get("/api/agents/{name}/otel-spans")

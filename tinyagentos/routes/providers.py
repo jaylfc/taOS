@@ -13,7 +13,7 @@ from tinyagentos.auth_context import require_admin
 from tinyagentos.backend_adapters import get_adapter
 from tinyagentos.config import VALID_BACKEND_TYPES, save_config_locked
 from tinyagentos.lifecycle_manager import LifecycleManager
-from tinyagentos.providers import CLOUD_TYPES
+from tinyagentos.providers import CLOUD_TYPES, repoint
 
 logger = logging.getLogger(__name__)
 
@@ -132,7 +132,7 @@ async def _resolve_api_key_for_backend(app_state, backend: dict) -> str | None:
         secrets_store = getattr(app_state, "secrets", None)
         if secrets_store is not None:
             try:
-                rec = await secrets_store.get(secret_name)
+                rec = await secrets_store.get(secret_name, source="providers")
                 if rec and rec.get("value"):
                     return rec["value"]
             except Exception as exc:
@@ -594,7 +594,7 @@ async def add_provider(request: Request, body: ProviderCreate):
             secrets = getattr(request.app.state, "secrets", None)
             if secrets is not None:
                 try:
-                    rec = await secrets.get(secret_name)
+                    rec = await secrets.get(secret_name, source="providers")
                     if rec:
                         api_key = rec.get("value")
                 except Exception as exc:
@@ -646,7 +646,7 @@ async def patch_provider(request: Request, name: str, body: ProviderPatch):
         backend["keep_alive_minutes"] = body.keep_alive_minutes
     routing_changed = False
     if body.url is not None:
-        backend["url"] = body.url
+        repoint(backend, body.url)
         routing_changed = True
     if body.api_key_secret is not None:
         backend["api_key_secret"] = body.api_key_secret

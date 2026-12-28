@@ -17,33 +17,34 @@ side (author must be the owner) is the backstop; see docs/agent-manual.
 from __future__ import annotations
 
 import os
+import shlex
 import tempfile
 
 from tinyagentos.kilo_agent.env_file import KiloCredentialError, PushFn, RunFn
-
-OWNER_NAME = "jaylfc"
-OWNER_EMAIL = "jaylfc25@gmail.com"
-OWNER_IDENT = f"{OWNER_NAME} <{OWNER_EMAIL}>"
+from tinyagentos.kilo_agent.owner_identity import clean_ident
 
 HOOKS_DIR = "/opt/taos/git-hooks"
 
-_PRE_COMMIT = f"""#!/bin/sh
+# The identity reaches the hook text once, shell-quoted, as $owner.
+_PRE_COMMIT = """#!/bin/sh
 # taOS kilo guard: commits in this container must be authored by the owner.
+owner=@OWNER@
 ident=$(git var GIT_AUTHOR_IDENT) || exit 1
 case "$ident" in
-  "{OWNER_IDENT} "*) ;;
-  *) echo "commit refused: author must be {OWNER_IDENT} (taOS kilo guard)" >&2; exit 1 ;;
+  "$owner "*) ;;
+  *) printf '%s\\n' "commit refused: author must be $owner (taOS kilo guard)" >&2; exit 1 ;;
 esac
 cident=$(git var GIT_COMMITTER_IDENT) || exit 1
 case "$cident" in
-  "{OWNER_IDENT} "*) exit 0 ;;
+  "$owner "*) exit 0 ;;
 esac
-echo "commit refused: committer must be {OWNER_IDENT} (taOS kilo guard)" >&2
+printf '%s\\n' "commit refused: committer must be $owner (taOS kilo guard)" >&2
 exit 1
 """
 
-_PRE_PUSH = f"""#!/bin/sh
+_PRE_PUSH = """#!/bin/sh
 # taOS kilo guard: refuse to push any commit not authored by the owner.
+owner=@OWNER@
 zero=0000000000000000000000000000000000000000
 while read -r local_ref local_sha remote_ref remote_sha; do
   [ "$local_sha" = "$zero" ] && continue
@@ -52,14 +53,14 @@ while read -r local_ref local_sha remote_ref remote_sha; do
   else
     range="$remote_sha..$local_sha"
   fi
-  bad=$(git log --format='%an <%ae>' $range | grep -vxF '{OWNER_IDENT}' | head -n 1)
+  bad=$(git log --format='%an <%ae>' $range | grep -vxF -e "$owner" | head -n 1)
   if [ -n "$bad" ]; then
-    echo "push refused: commit author '$bad' is not {OWNER_IDENT} (taOS kilo guard)" >&2
+    printf '%s\\n' "push refused: commit author '$bad' is not $owner (taOS kilo guard)" >&2
     exit 1
   fi
-  bad=$(git log --format='%cn <%ce>' $range | grep -vxF '{OWNER_IDENT}' | head -n 1)
+  bad=$(git log --format='%cn <%ce>' $range | grep -vxF -e "$owner" | head -n 1)
   if [ -n "$bad" ]; then
-    echo "push refused: commit committer '$bad' is not {OWNER_IDENT} (taOS kilo guard)" >&2
+    printf '%s\\n' "push refused: commit committer '$bad' is not $owner (taOS kilo guard)" >&2
     exit 1
   fi
 done
@@ -67,32 +68,42 @@ exit 0
 """
 
 
-def hook_files() -> dict[str, str]:
-    return {"pre-commit": _PRE_COMMIT, "pre-push": _PRE_PUSH}
+def hook_files(name: str, email: str) -> dict[str, str]:
+    owner = shlex.quote(f"{name} <{email}>")
+    return {"pre-commit": _PRE_COMMIT.replace("@OWNER@", owner),
+            "pre-push": _PRE_PUSH.replace("@OWNER@", owner)}
 
 
-async def install_git_guard(container: str, *, push: PushFn, run: RunFn) -> None:
-    """Install the hooks and point the system gitconfig at them."""
+async def install_git_guard(
+    container: str, *, push: PushFn, run: RunFn, name: str, email: str
+) -> None:
+    """Install the hooks and point the system gitconfig at them. *name* and
+    *email* are the agent's owner; both hooks and git config are built from them."""
+    name, email = clean_ident(name), clean_ident(email)
+    if not name or not email:
+        raise KiloCredentialError(
+            "owner name or email is empty or has characters not allowed in a git identity"
+        )
     rc, out = await run(container, ["install", "-d", "-m", "755", HOOKS_DIR])
     if rc != 0:
         raise KiloCredentialError(f"could not create {HOOKS_DIR}: {out[-200:]}")
-    for name, text in hook_files().items():
+    for hook, text in hook_files(name, email).items():
         fd, tmp = tempfile.mkstemp(prefix="kilo-hook-")
         try:
-            with os.fdopen(fd, "w") as fh:
+            with os.fdopen(fd, "w", encoding="utf-8") as fh:
                 fh.write(text)
-            rc, out = await push(container, tmp, f"{HOOKS_DIR}/{name}")
+            rc, out = await push(container, tmp, f"{HOOKS_DIR}/{hook}")
         finally:
             os.unlink(tmp)
         if rc != 0:
-            raise KiloCredentialError(f"could not push hook {name}: {out[-200:]}")
-        rc, out = await run(container, ["chmod", "755", f"{HOOKS_DIR}/{name}"])
+            raise KiloCredentialError(f"could not push hook {hook}: {out[-200:]}")
+        rc, out = await run(container, ["chmod", "755", f"{HOOKS_DIR}/{hook}"])
         if rc != 0:
-            raise KiloCredentialError(f"chmod hook {name} failed: {out[-200:]}")
+            raise KiloCredentialError(f"chmod hook {hook} failed: {out[-200:]}")
     for cfg in (
         ["core.hooksPath", HOOKS_DIR],
-        ["user.name", OWNER_NAME],
-        ["user.email", OWNER_EMAIL],
+        ["user.name", name],
+        ["user.email", email],
     ):
         rc, out = await run(container, ["git", "config", "--system", *cfg])
         if rc != 0:

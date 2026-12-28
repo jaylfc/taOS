@@ -206,6 +206,8 @@ def register_all_routers(app):
     _mount(app, 'tinyagentos.routes.dashboard', _csrf)
     _mount(app, 'tinyagentos.routes.memory_store', _csrf)
 
+    # Before /api/agents/{name}, so an agent named "view" cannot swallow it.
+    _mount(app, 'tinyagentos.routes.agent_view', _csrf)
     # Agent registry must be registered before the generic /api/agents/{name}
     # route so that /api/agents/registry/* paths resolve correctly.
     _mount(app, 'tinyagentos.routes.agent_registry_transfer', _csrf)
@@ -220,13 +222,13 @@ def register_all_routers(app):
     # the {name} path segment (path length differs so this isn't strictly
     # required, but it keeps every /api/agents/... override grouped here).
     _mount(app, 'tinyagentos.routes.delegation', _csrf)
-
     # project_invites is registered before the agents router because it owns the
     # literal /api/agents/invites routes, which must win over the agents router's
     # /api/agents/{name} dynamic route (otherwise GET/DELETE resolve to "agent
     # not found"). Its own routes are all literal, so this reorder cannot shadow
     # any dynamic route in the projects/agents routers.
     _mount(app, 'tinyagentos.routes.project_invites', _csrf)
+    _mount(app, 'tinyagentos.routes.agents_working', _csrf)
     _mount(app, 'tinyagentos.routes.agents', _csrf)
 
     # Persistent terminal lifecycle (#617): /api/agents/{name}/terminals...
@@ -544,7 +546,17 @@ def register_all_routers(app):
     _mount(app, 'tinyagentos.routes.todo', _csrf)
 
     _mount(app, 'tinyagentos.routes.coding_sessions', _csrf)
-
+    _mount(app, 'tinyagentos.routes.coding_collectors', _csrf)
+    _mount(app, 'tinyagentos.routes.coding_agent_links', _csrf)
+    _mount(app, 'tinyagentos.routes.coding_collector_requests', _csrf)
+    _mount(app, 'tinyagentos.routes.coding_collector_workers', _csrf)
+    _mount(app, 'tinyagentos.routes.device_coding_sessions', _csrf)
+    _mount(app, 'tinyagentos.routes.coding_pages', _csrf)
+    _mount(app, 'tinyagentos.routes.device_tasks', _csrf)
+    _mount(app, 'tinyagentos.routes.device_activity', _csrf)
+    _mount(app, 'tinyagentos.routes.device_alerts', _csrf)
+    _mount(app, 'tinyagentos.routes.activity_agents', _csrf)
+    _mount(app, 'tinyagentos.routes.device_rights', _csrf)
     _mount(app, 'tinyagentos.routes.receipts', _csrf)
 
     _mount(app, 'tinyagentos.routes.library', _csrf)

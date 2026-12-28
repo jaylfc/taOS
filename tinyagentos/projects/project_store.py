@@ -369,23 +369,23 @@ class ProjectStore(ProjectsDBStore):
                 f"UPDATE projects SET {', '.join(sets)} WHERE id = ?", params
             )
 
-    async def set_status(self, project_id: str, status: str) -> None:
+    async def set_status(self, project_id: str, status: str, only_from: str | None = None) -> bool:
+        """Set the status; with ``only_from`` only while it still is that. True when it changed."""
         if status not in ("active", "archived", "deleted"):
             raise ValueError(f"invalid status: {status}")
         now = time.time()
-        col_map = {"archived": "archived_at", "deleted": "deleted_at"}
-        extra_col = col_map.get(status)
+        extra = {
+            "active": ", archived_at = NULL",
+            "archived": ", archived_at = ?",
+            "deleted": ", deleted_at = ?",
+        }[status]
+        stamps = (now,) * extra.count("?")
         async with self._tx():
-            if extra_col:
-                await self._db.execute(
-                    f"UPDATE projects SET status = ?, updated_at = ?, {extra_col} = ? WHERE id = ?",
-                    (status, now, now, project_id),
-                )
-            else:
-                await self._db.execute(
-                    "UPDATE projects SET status = ?, updated_at = ? WHERE id = ?",
-                    (status, now, project_id),
-                )
+            cur = await self._db.execute(
+                f"UPDATE projects SET status = ?, updated_at = ?{extra} WHERE id = ? AND status = COALESCE(?, status)",
+                (status, now, *stamps, project_id, only_from),
+            )
+        return cur.rowcount > 0
 
     async def add_member(
         self,

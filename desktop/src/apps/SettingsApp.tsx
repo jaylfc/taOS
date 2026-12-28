@@ -2,7 +2,6 @@ import { useState, useEffect, useCallback, type ReactNode } from "react";
 import {
   HardDrive,
   Download,
-  Upload,
   RefreshCw,
   Code,
   Info,
@@ -36,6 +35,7 @@ import { useIsMobile } from "@/hooks/use-is-mobile";
 import { useThemeStore } from "@/stores/theme-store";
 import { WALLPAPER_FIT_OPTIONS } from "@/stores/theme-store";
 import { useDockStore } from "@/stores/dock-store";
+import { useLookStore } from "@/stores/look-store";
 import { useLayoutStore } from "@/stores/layout-store";
 import { ThemesPanel } from "@/apps/SettingsApp/ThemesPanel";
 import { safeFetch, ProgressBar, RestartProgressModal } from "@/apps/SettingsApp/_shared";
@@ -53,6 +53,7 @@ import { WifiPanel } from "@/apps/SettingsApp/WifiPanel";
 import { BluetoothPanel } from "@/apps/SettingsApp/BluetoothPanel";
 import { OfflineModelPanel } from "@/apps/SettingsApp/OfflineModelPanel";
 import { MemoryStorePanel } from "@/apps/SettingsApp/MemoryStorePanel";
+import { BackupSection } from "@/apps/SettingsApp/BackupPanel";
 import { copyText } from "@/lib/clipboard";
 
 /* ------------------------------------------------------------------ */
@@ -121,7 +122,7 @@ const SECTIONS: SectionDef[] = [
   { id: "bluetooth", label: "Bluetooth", icon: Bluetooth },
   { id: "storage", label: "Storage", icon: HardDrive },
   { id: "memory", label: "Memory", icon: Brain },
-  { id: "backup", label: "Backup & Restore", icon: Download },
+  { id: "backup", label: "Back up settings", icon: Download },
   { id: "updates", label: "Updates", icon: RefreshCw },
   { id: "advanced", label: "Advanced", icon: Code },
   { id: "shortcuts", label: "Keyboard Shortcuts", icon: Keyboard },
@@ -591,162 +592,6 @@ function MemorySection() {
 }
 
 /* ------------------------------------------------------------------ */
-/*  Backup & Restore                                                   */
-/* ------------------------------------------------------------------ */
-
-function BackupSection() {
-  const [backupStatus, setBackupStatus] = useState<string | null>(null);
-  const [creating, setCreating] = useState(false);
-  const [restoreStatus, setRestoreStatus] = useState<string | null>(null);
-  const [exportStatus, setExportStatus] = useState<string | null>(null);
-  const [exporting, setExporting] = useState(false);
-
-  const createBackup = async () => {
-    setCreating(true);
-    setBackupStatus(null);
-    try {
-      const res = await fetch("/api/backup", { method: "POST" });
-      if (res.ok) {
-        setBackupStatus("Backup created successfully.");
-      } else {
-        setBackupStatus(`Backup failed (${res.status}). API may not be available yet.`);
-      }
-    } catch {
-      setBackupStatus("Could not reach backup endpoint. API not available yet.");
-    }
-    setCreating(false);
-  };
-
-  const exportBundle = async () => {
-    setExporting(true);
-    setExportStatus(null);
-    try {
-      const res = await fetch("/api/settings/export");
-      if (res.ok) {
-        const blob = await res.blob();
-        const url = URL.createObjectURL(blob);
-        const a = document.createElement("a");
-        a.href = url;
-        a.download = `taos-export-${Math.floor(Date.now() / 1000)}.json`;
-        a.click();
-        URL.revokeObjectURL(url);
-        setExportStatus("Export downloaded successfully.");
-      } else {
-        setExportStatus(`Export failed (${res.status}).`);
-      }
-    } catch {
-      setExportStatus("Could not reach export endpoint.");
-    }
-    setExporting(false);
-  };
-
-  const handleRestore = async (file: File) => {
-    const confirmed = window.confirm(
-      "Restore will overwrite config.yaml and installed data. Continue?",
-    );
-    if (!confirmed) {
-      return;
-    }
-    setRestoreStatus(null);
-    const formData = new FormData();
-    formData.append("file", file);
-    try {
-      const res = await fetch("/api/restore", { method: "POST", body: formData });
-      const data = await res.json();
-      if (res.ok) {
-        setRestoreStatus(data.status ?? "Restore completed.");
-      } else {
-        setRestoreStatus(data.error ?? `Restore failed (${res.status}).`);
-      }
-    } catch {
-      setRestoreStatus("Could not reach restore endpoint.");
-    }
-  };
-
-  return (
-    <section aria-label="Backup and restore">
-      <h2 className="text-lg font-semibold mb-5">Backup & Restore</h2>
-
-      <Card className="p-4 space-y-4">
-        <div>
-          <h3 className="text-sm font-medium mb-2">Create Backup</h3>
-          <p className="text-xs text-shell-text-tertiary mb-3">
-            Export all agents, memory, and configuration as a backup archive.
-          </p>
-          <Button size="sm" onClick={createBackup} disabled={creating}>
-            <Download size={14} className={creating ? "animate-bounce" : ""} />
-            {creating ? "Creating..." : "Create Backup"}
-          </Button>
-          {backupStatus && (
-            <p className={`mt-2 text-xs ${backupStatus.includes("success") ? "text-emerald-400" : "text-amber-400"}`}>
-              {backupStatus}
-            </p>
-          )}
-        </div>
-
-        <hr className="border-white/5" />
-
-        <div>
-          <h3 className="text-sm font-medium mb-2">Export Configuration Bundle</h3>
-          <p className="text-xs text-shell-text-tertiary mb-3">
-            Download a JSON bundle of configuration, agents, projects and
-            preferences. Secret values are never included — secret-bearing
-            fields are marked as redacted in the bundle and listed in its
-            manifest.
-          </p>
-          <p className="text-xs text-amber-400 mb-3">
-            Warning: this bundle contains every user&rsquo;s data on this
-            install — all accounts&rsquo; preferences and settings, not just
-            yours. Treat the downloaded file like a full backup of the
-            install and store it somewhere private.
-          </p>
-          <Button size="sm" onClick={exportBundle} disabled={exporting}>
-            <Download size={14} className={exporting ? "animate-bounce" : ""} />
-            {exporting ? "Exporting..." : "Export Bundle (JSON)"}
-          </Button>
-          {exportStatus && (
-            <p className={`mt-2 text-xs ${exportStatus.includes("success") ? "text-emerald-400" : "text-amber-400"}`}>
-              {exportStatus}
-            </p>
-          )}
-        </div>
-
-        <hr className="border-white/5" />
-
-        <div>
-          <h3 className="text-sm font-medium mb-2">Restore from Backup</h3>
-          <p className="text-xs text-shell-text-tertiary mb-3">
-            Upload a previously created backup archive to restore.
-          </p>
-          <label className="flex flex-col items-center gap-2 p-6 rounded-lg border-2 border-dashed border-white/10 hover:border-white/20 transition-colors cursor-pointer">
-            <Upload size={24} className="text-shell-text-tertiary" />
-            <span className="text-xs text-shell-text-tertiary">Click to select a backup file</span>
-            <input
-              type="file"
-              accept=".tar.gz,.tgz"
-              className="hidden"
-              aria-label="Upload backup file"
-              onChange={(e) => {
-                const file = e.target.files?.[0];
-                if (file) {
-                  handleRestore(file);
-                  e.target.value = "";
-                }
-              }}
-            />
-          </label>
-          {restoreStatus && (
-            <p className={`mt-2 text-xs ${restoreStatus.toLowerCase().includes("error") || restoreStatus.toLowerCase().includes("failed") ? "text-amber-400" : "text-emerald-400"}`}>
-              {restoreStatus}
-            </p>
-          )}
-        </div>
-      </Card>
-    </section>
-  );
-}
-
-/* ------------------------------------------------------------------ */
 /*  Advanced                                                           */
 /* ------------------------------------------------------------------ */
 
@@ -975,6 +820,8 @@ export function DesktopDockSection() {
   const dockPosition = useDockStore((s) => s.position);
   const applyDockSize = useDockStore((s) => s.setIconSize);
   const applyDockPosition = useDockStore((s) => s.setPosition);
+  const look = useLookStore((s) => s.look);
+  const setLook = useLookStore((s) => s.setLook);
   const fullscreenOnLaunch = useLayoutStore((s) => s.fullscreenOnLaunch);
   const setFullscreenOnLaunch = useLayoutStore((s) => s.setFullscreenOnLaunch);
 
@@ -994,7 +841,12 @@ export function DesktopDockSection() {
   const wallpaperLabel = currentWallpaper?.label ?? "Unknown";
 
   const isLight = scheme === "light";
-  const thumbImage = isLight && wallpaperLightImage ? wallpaperLightImage : wallpaperImage;
+  // tsk-eklkjk: a wallpaper that ships per-size files also carries a small
+  // thumb.jpg for the picker tile (never the 4K file); the single-image
+  // wallpapers keep the plain image. `thumb` is a top-level Wallpaper field,
+  // not a key inside the size-keyed `files` map.
+  const thumbImage =
+    currentWallpaper?.thumb ?? (isLight && wallpaperLightImage ? wallpaperLightImage : wallpaperImage);
   const thumbFallback = isLight && wallpaperLightFallback ? wallpaperLightFallback : wallpaperFallback;
 
   const thumbnailStyle: React.CSSProperties =
@@ -1082,6 +934,28 @@ export function DesktopDockSection() {
                 aria-pressed={dockSize === size}
               >
                 {size.charAt(0).toUpperCase() + size.slice(1)}
+              </Button>
+            ))}
+          </div>
+        </Card>
+
+        <Card className="p-4">
+          <p className="text-sm font-medium mb-3">Look</p>
+          <div className="flex gap-2" role="group" aria-label="Look">
+            {(
+              [
+                { value: "glass", label: "Glass" },
+                { value: "classic", label: "Classic" },
+              ] as const
+            ).map((opt) => (
+              <Button
+                key={opt.value}
+                variant={look === opt.value ? "secondary" : "outline"}
+                size="sm"
+                onClick={() => setLook(opt.value)}
+                aria-pressed={look === opt.value}
+              >
+                {opt.label}
               </Button>
             ))}
           </div>

@@ -73,7 +73,7 @@ async def claude_code_token_present(app_state) -> bool:
     if store is None:
         return False
     try:
-        row = await store.get(CLAUDE_CODE_TOKEN_SECRET)
+        row = await store.get(CLAUDE_CODE_TOKEN_SECRET, source="claude-code")
     except Exception:  # noqa: BLE001 - a broken store means no token
         logger.warning("claude_code_runtime: could not read the secrets store")
         return False

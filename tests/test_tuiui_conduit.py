@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import json
 import os
+import shutil
 import socket
 import threading
 import time
@@ -16,6 +17,8 @@ from collections import deque
 
 import pytest
 
+from _short_socket_dir import short_socket_dir
+from _tuiui_stub_apphost import StubApphost
 from tinyagentos import tuiui_conduit
 from tinyagentos.tuiui_conduit import (
     Frame,
@@ -68,179 +71,17 @@ def _flat_frame(text: str, *, cols: int, rows: int) -> dict:
     }
 
 
-class StubApphost:
-    """In-test apphost: newline-delimited externally-tagged JSON over AF_UNIX.
-
-    The state model mirrors the real apphost: an ``AppId`` counter starts at
-    1 and increments per spawn; ``Roster`` includes the stored meta blob;
-    ``SetMeta`` updates the meta blob for an existing app.
-    """
-
-    def __init__(self, socket_path: str) -> None:
-        self.socket_path = socket_path
-        self._listener = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
-        self._listener.bind(socket_path)
-        # The real apphost publishes a mode-0600 socket inside a mode-0700
-        # per-user directory; bind() alone leaves it at 0777 & ~umask, which
-        # the client's ownership guard rightly refuses.
-        os.chmod(socket_path, 0o600)
-        self._listener.listen(1)
-        self._listener.settimeout(2.0)
-        self._stop = threading.Event()
-        self._next_app = 1
-        self._apps: dict[int, dict] = {}
-        self._client: socket.socket | None = None
-        self._thread = threading.Thread(target=self._serve, daemon=True)
-        self._thread.start()
-
-    def _serve(self) -> None:
-        while not self._stop.is_set():
-            try:
-                conn, _ = self._listener.accept()
-            except socket.timeout:
-                continue
-            except OSError:
-                return
-            self._client = conn
-            conn.settimeout(2.0)
-            buf = b""
-            try:
-                while not self._stop.is_set():
-                    try:
-                        chunk = conn.recv(65536)
-                    except socket.timeout:
-                        continue
-                    if not chunk:
-                        break
-                    buf += chunk
-                    while b"\n" in buf:
-                        line, buf = buf.split(b"\n", 1)
-                        if not line:
-                            continue
-                        msg = json.loads(line.decode("utf-8"))
-                        self._handle(conn, msg)
-            except (ConnectionResetError, BrokenPipeError, json.JSONDecodeError, OSError):
-                return
-            finally:
-                try:
-                    conn.close()
-                except OSError:
-                    pass
-
-    def _send(self, conn: socket.socket, payload: dict) -> None:
-        line = (json.dumps(payload) + "\n").encode("utf-8")
-        try:
-            conn.sendall(line)
-        except OSError:
-            pass
-
-    def _frame(
-        self,
-        app: int,
-        rows: int = 3,
-        cols: int = 6,
-        text: str = "",
-        flags: int = 0,
-    ) -> dict:
-        chars = list(text.ljust(rows * cols, " "))
-        row_cells = [
-            [c for c in chars[i * cols:(i + 1) * cols]]
-            for i in range(rows)
-        ]
-        return {
-            "Frame": {
-                "grid": {
-                    "cols": cols,
-                    "rows_list": [
-                        {"cols": [{"ch": ch} for ch in row]}
-                        for row in row_cells
-                    ],
-                },
-                "cursor": [0, 0],
-                "flags": flags,
-                "images": [],
-                "image_data": [],
-                "clear": False,
-                "switch_to": None,
-                "clipboard": None,
-            }
-        }
-
-    def _handle(self, conn: socket.socket, msg: dict) -> None:
-        if "Spawn" in msg:
-            spawn = msg["Spawn"]
-            app_id = self._next_app
-            self._next_app += 1
-            self._apps[app_id] = {
-                "cmd": spawn.get("cmd", ""),
-                "args": list(spawn.get("args", [])),
-                "pid": 10000 + app_id,
-                "cols": int(spawn.get("cols", 80)),
-                "rows": int(spawn.get("rows", 24)),
-                "age_secs": 0,
-                "alive": True,
-                "meta": None,
-            }
-            self._send(conn, {"Spawned": {"app": app_id, "pid": self._apps[app_id]["pid"]}})
-            self._send(conn, self._frame(app_id, rows=2, cols=6, text="hi"))
-            return
-        if "Input" in msg:
-            return
-        if "ListApps" in msg:
-            roster = [
-                {
-                    "app": app_id,
-                    "cmd": info["cmd"],
-                    "args": info["args"],
-                    "pid": info["pid"],
-                    "cols": info["cols"],
-                    "rows": info["rows"],
-                    "age_secs": info["age_secs"],
-                    "alive": info["alive"],
-                    "meta": info["meta"],
-                }
-                for app_id, info in self._apps.items()
-            ]
-            self._send(conn, {"Roster": roster})
-            return
-        if "SetMeta" in msg:
-            sm = msg["SetMeta"]
-            if sm["app"] in self._apps:
-                self._apps[sm["app"]]["meta"] = sm["meta"]
-            return
-        if "Kill" in msg:
-            if msg["Kill"]["app"] in self._apps:
-                self._apps[msg["Kill"]["app"]]["alive"] = False
-            return
-        if "Shutdown" in msg:
-            self._stop.set()
-            try:
-                conn.shutdown(socket.SHUT_RDWR)
-            except OSError:
-                pass
-            return
-
-    def stop(self) -> None:
-        self._stop.set()
-        try:
-            self._listener.close()
-        except OSError:
-            pass
-        if self._client is not None:
-            try:
-                self._client.close()
-            except OSError:
-                pass
-        self._thread.join(timeout=2.0)
-        try:
-            os.unlink(self.socket_path)
-        except OSError:
-            pass
+@pytest.fixture
+def sock_dir():
+    """Where this file binds its sockets: tmp_path can be too long for one."""
+    path = short_socket_dir("tui-")
+    yield path
+    shutil.rmtree(path, ignore_errors=True)
 
 
 @pytest.fixture
-def apphost_sock(tmp_path):
-    sock_path = str(tmp_path / "apphost.sock")
+def apphost_sock(sock_dir):
+    sock_path = str(sock_dir / "apphost.sock")
     server = StubApphost(sock_path)
     try:
         yield server, sock_path
@@ -326,9 +167,9 @@ class TestFrameReconstruction:
 
 
 class TestMetaRebindAcrossRestart:
-    def test_rebind_finds_app_after_counter_reset(self, tmp_path):
+    def test_rebind_finds_app_after_counter_reset(self, sock_dir):
         """Spawn under one apphost, simulate daemon restart, rebind by meta."""
-        sock_a = str(tmp_path / "first.sock")
+        sock_a = str(sock_dir / "first.sock")
         server_a = StubApphost(sock_a)
         try:
             with TuiuiConduit(sock_a, timeout=2.0) as c:
@@ -346,7 +187,7 @@ class TestMetaRebindAcrossRestart:
         finally:
             server_a.stop()
 
-        sock_b = str(tmp_path / "second.sock")
+        sock_b = str(sock_dir / "second.sock")
         server_b = StubApphost(sock_b)
         try:
             with TuiuiConduit(sock_b, timeout=2.0) as c:
@@ -393,7 +234,7 @@ class TestProtocolErrors:
         assert roster[0].alive is True
 
 @pytest.fixture
-def paired_conduit(tmp_path, monkeypatch):
+def paired_conduit(sock_dir, monkeypatch):
     """A conduit wired to one end of a real ``socketpair``.
 
     The other end is handed to the test so it can write exactly the event
@@ -401,7 +242,7 @@ def paired_conduit(tmp_path, monkeypatch):
     way. A real mode-0600 socket file is published at the conduit's path so
     ``connect()``'s ownership guard sees production-shaped permissions.
     """
-    sock_path = str(tmp_path / "paired.sock")
+    sock_path = str(sock_dir / "paired.sock")
     listener = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
     listener.bind(sock_path)
     os.chmod(sock_path, 0o600)
@@ -534,18 +375,18 @@ class TestSocketOwnershipGuard:
         with pytest.raises(TuiuiConduitError, match="group/other access"):
             TuiuiConduit(sock_path, timeout=2.0).connect()
 
-    def test_connect_refuses_a_world_writable_parent_directory(self, apphost_sock, tmp_path):
+    def test_connect_refuses_a_world_writable_parent_directory(self, apphost_sock, sock_dir):
         _, sock_path = apphost_sock
-        os.chmod(tmp_path, 0o777)
+        os.chmod(sock_dir, 0o777)
         try:
             with pytest.raises(TuiuiConduitError, match="group/other access"):
                 TuiuiConduit(sock_path, timeout=2.0).connect()
         finally:
-            os.chmod(tmp_path, 0o700)
+            os.chmod(sock_dir, 0o700)
 
-    def test_connect_wraps_connection_failure(self, tmp_path):
+    def test_connect_wraps_connection_failure(self, sock_dir):
         """A refused connection is part of the TuiuiConduitError contract."""
-        dead_path = str(tmp_path / "dead.sock")
+        dead_path = str(sock_dir / "dead.sock")
         bound = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
         bound.bind(dead_path)  # bound but never listening -> ECONNREFUSED
         os.chmod(dead_path, 0o600)

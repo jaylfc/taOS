@@ -43,7 +43,7 @@ async def rotate_for_secret_update(
             if agent not in grok_names:
                 continue
             try:
-                chosen = select_grok_secret(await store.get_agent_secrets(agent))
+                chosen = select_grok_secret(await store.get_agent_secrets(agent, source="secret-rotation"))
                 if chosen is None or chosen["name"] != secret_name:
                     continue
                 container = f"taos-agent-{agent}"

@@ -207,3 +207,46 @@ def test_verify_dies_loud_when_local_token_is_missing(tmp_path: Path) -> None:
         "the operator must learn that first-boot init is incomplete.\n"
         f"stdout={result.stdout!r} stderr={result.stderr!r}"
     )
+
+
+@pytest.mark.skipif(shutil.which("bash") is None, reason="bash required")
+@pytest.mark.skipif(os.geteuid() == 0, reason="root can read the 0700 data dir")
+def test_verify_reads_token_in_a_service_owned_data_dir(tmp_path: Path) -> None:
+    """A non-root run tightens data/ to 0700 under the service user before the
+    check, so the installing user cannot read the token itself. The check must
+    read it as the data dir's owner, not report it as never minted."""
+    profile = '{"profile_id":"arm-cpu-4gb","npu":{},"gpu":{}}'
+    curl_body = f"    printf '%s' '{profile}'\n    return 0\n"
+    wrapper = _write_wrapper(tmp_path, curl_body, _extract_verify_function())
+    data_dir = tmp_path / "mock_install" / "data"
+
+    # Stand-in for `sudo -u <owner> cmd`: opens the dir for that one command,
+    # which is what becoming the owner does on a real install.
+    stub = (
+        "stat() { echo taos-service-stand-in; }\n"
+        "sudo() {\n"
+        "    [[ \"$1\" == \"-u\" ]] || return 1\n"
+        "    shift 2\n"
+        f"    chmod 700 '{data_dir}'\n"
+        "    \"$@\"; local rc=$?\n"
+        f"    chmod 000 '{data_dir}'\n"
+        "    return $rc\n"
+        "}\n"
+    )
+    text = wrapper.read_text().replace("curl() {", stub + "curl() {", 1)
+    wrapper.write_text(text)
+
+    data_dir.chmod(0o000)
+    try:
+        result = subprocess.run(
+            ["/usr/bin/env", "bash", str(wrapper)],
+            env={**os.environ, "TAOS_PORT": "0", "os_name": "Linux"},
+            capture_output=True,
+            text=True,
+            timeout=90,
+        )
+    finally:
+        data_dir.chmod(0o700)
+
+    assert result.returncode == 0, f"stdout: {result.stdout}\nstderr: {result.stderr}"
+    assert "token not found" not in result.stderr

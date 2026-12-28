@@ -5,7 +5,6 @@ Covers decide_framework with the kilo override, run_turn against a fake
 """
 from __future__ import annotations
 
-import asyncio
 import logging
 import os
 import stat
@@ -18,7 +17,6 @@ from tinyagentos.kilo_runtime import (
     KiloHarness,
     home_for,
     kilo_key_present,
-    resolve_kilo_binary,
     scrub_home,
 )
 from tinyagentos.taos_agent_runtime import (
@@ -91,7 +89,7 @@ class _MockSecrets:
     def __init__(self, has_key: bool):
         self._has_key = has_key
 
-    async def get(self, name: str):
+    async def get(self, name: str, **_kwargs):
         if name == "kilo_api_key" and self._has_key:
             return {"value": SECRET}
         return None
@@ -292,7 +290,6 @@ exit 0
 @pytest.mark.asyncio
 async def test_run_turn_stream_limit_overflow(tmp_path, monkeypatch):
     # Monkeypatch _STREAM_LIMIT to 1024 to trigger overflow
-    from tinyagentos.kilo_runtime import _STREAM_LIMIT
     monkeypatch.setattr("tinyagentos.kilo_runtime._STREAM_LIMIT", 1024)
     
     body = f'''#!/bin/bash
@@ -312,7 +309,6 @@ sleep 30
     # Verify the stub process is no longer running
     with open(tmp_path / "dump.pid", "r") as f:
         pid = int(f.read().strip())
-    import os
     with pytest.raises(OSError):
         os.kill(pid, 0)
 

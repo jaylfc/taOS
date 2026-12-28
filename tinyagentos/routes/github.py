@@ -81,7 +81,7 @@ async def _get_token(
     secrets_store = getattr(request.app.state, "secrets", None)
     if secrets_store is not None:
         try:
-            secret = await secrets_store.get("github_token")
+            secret = await secrets_store.get("github_token", source="github")
             if secret and secret.get("value"):
                 return secret["value"]
         except Exception as exc:
@@ -128,7 +128,7 @@ async def _get_app_installation_token(
     if secrets is None:
         return None
     try:
-        rec = await secrets.get("github-app-private-key")
+        rec = await secrets.get("github-app-private-key", source="github-app")
     except Exception:
         return None
     if not rec or not rec.get("value"):

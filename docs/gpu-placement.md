@@ -28,6 +28,22 @@ and how the GPU queue (`TAOS_GPU_QUEUE=on`) orders and shows the work.
 - `DELETE /api/images/jobs/{job_id}` (or `DELETE /api/gpu/jobs/{job_id}`) cancels a queued or
   blocked job (the owner or an admin).
 
+## The engine's gpu and placement combine
+
+An engine's `gpu` (the card its server starts on) is a hard constraint, not a
+preference. The broker intersects the engine's configured card with the stored
+placement (model -> engine -> app), so a job only runs on a card every layer allows:
+
+- Placement left `any`: the engine runs on its configured `gpu` card.
+- A placement that excludes the engine's card: the job fails at once with a plain
+  reason naming both, e.g. `ComfyUI is limited to RTX 3060, but its engine runs on
+  RTX 3090`. The engine never starts on a card it was not configured for.
+- A configured card that is not present: refused at once, naming it.
+
+This applies to every engine kind, including a comfy-ctl ComfyUI whose server is
+started per job: comfy-ctl starts it on the configured card only, so placement
+`any` no longer lets it land on a free card the container cannot see.
+
 ## Subjects: what can be placed
 
 `GET /api/gpu/subjects[?kind=]` (`taosctl gpu subjects`) lists, without starting the queue or calling any
@@ -72,6 +88,21 @@ count or a particular engine. Each entry may set `label:`, the name people see i
 reasons and the taOStask app (defaults to the engine's `name`). `gpu_image_engine` picks the
 image engine (default: the first image-kind engine). With no card readable (CPU only, or a
 probe the host lacks) `GET /api/gpu/devices` answers `probe_available: false`, not zero cards.
+
+An entry may also say what one job takes. Each figure is optional and replaces only its own default:
+
+```yaml
+- name: <engine>
+  kind: comfyui
+  url: <engine URL>
+  memory_mib: 4096   # graphics memory one job needs (default for comfyui: 8192)
+  load_s: 10         # seconds to load the model (default for comfyui: 15)
+  run_s: 30          # seconds one job runs (default for comfyui: 45)
+```
+
+A card with less memory in total than `memory_mib` gets no job, so set it when a small model runs on a
+small card. The seconds set how long other engines are asked to stay unloaded. `memory_mib` is a whole
+number above 0, the seconds are 0 or more; anything else is a config error.
 
 Engine lifecycle events are generic: `engine_starting`, `engine_ready`, `engine_stopping`,
 `engine_stopped`, `engine_stop_failed`, each with `detail.engine` and `detail.label`. They

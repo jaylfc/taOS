@@ -11,13 +11,13 @@ import base64
 import json
 import os
 import shutil
-import tempfile
 from pathlib import Path
 
 import httpx
 import pytest
 import pytest_asyncio
 
+from _short_socket_dir import short_socket_dir
 from helpers.device_link_harness import (
     admin_client,
     bearer_client,
@@ -236,7 +236,7 @@ async def test_every_issue_and_refusal_is_audited(mesh3):
 
 
 def _socket_env():
-    d = Path(tempfile.mkdtemp(prefix="sso-remote"))
+    d = short_socket_dir("sso-remote")
     d.chmod(0o755)
     data = d / "data"
     data.mkdir()

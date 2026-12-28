@@ -79,7 +79,7 @@ async def kilo_key_present(app_state) -> bool:
     if store is None:
         return False
     try:
-        row = await store.get(KILO_API_KEY_SECRET)
+        row = await store.get(KILO_API_KEY_SECRET, source="kilo")
     except Exception:  # noqa: BLE001 - a broken store means no key
         logger.warning("kilo_runtime: could not read the secrets store")
         return False
@@ -270,7 +270,7 @@ async def ensure_taos_kilo_harness(app_state, model: str, system_prompt: str | N
     if binary is None:
         raise KiloBinaryNotFoundError("kilo binary not found")
     store = getattr(app_state, "secrets", None)
-    row = await store.get(KILO_API_KEY_SECRET) if store is not None else None
+    row = await store.get(KILO_API_KEY_SECRET, source="kilo") if store is not None else None
     key = (row or {}).get("value") or ""
     if not key:
         raise KiloKeyMissingError(KILO_API_KEY_SECRET)

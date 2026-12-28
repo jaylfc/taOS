@@ -15,8 +15,8 @@ if TYPE_CHECKING:
 
 # Import readability for extraction
 import html as _html_mod
-
 from readability import Document
+from tinyagentos.notification_recipient import existing_person_or_admin, owner_for_agent
 
 logger = logging.getLogger(__name__)
 
@@ -159,10 +159,9 @@ class IngestPipeline:
         http_client: "httpx.AsyncClient",
         notifications: "NotificationStore",
         category_engine: "CategoryEngine",
-        qmd_base_url: str = "",
-        llm_base_url: str = "",
+        qmd_base_url: str = "", llm_base_url: str = "",
         max_concurrent: int = _INGEST_SEMAPHORE_SLOTS,
-        fetch_client: "httpx.AsyncClient | None" = None,
+        fetch_client: "httpx.AsyncClient | None" = None, config=None, registry=None, auth=None,
     ) -> None:
         """`http_client` talks to our own services (the LLM backend, qmd), so
         it must stay unguarded — they live on loopback. Article URLs are
@@ -180,6 +179,7 @@ class IngestPipeline:
         self._category_engine = category_engine
         self._qmd_base_url = qmd_base_url
         self._llm_base_url = llm_base_url
+        self._config, self._registry, self._auth = config, registry, auth
         if max_concurrent < 1:
             raise ValueError(f"max_concurrent must be >= 1, got {max_concurrent}")
         self._semaphore = asyncio.Semaphore(max_concurrent)
@@ -547,18 +547,18 @@ class IngestPipeline:
     # ------------------------------------------------------------------
 
     async def _notify(self, item_id: str, title: str, categories: list[str]) -> None:
-        """Emit a notification for agents subscribed to the item's categories."""
-        subs = await self._store.subscribers_for_categories(categories)
-        if not subs:
-            await self._notifications.emit_event(
-                "knowledge.item.ready",
-                title=f"New knowledge item: {title}",
-                message=f"Item {item_id} is ready. Categories: {', '.join(categories) or 'none'}",
-            )
+        """Tell the person the item belongs to, once per subscribed agent of theirs."""
+        if (item := await self._store.get_item(item_id)) is None:  # deleted meanwhile: nobody is told
             return
-        for sub in subs:
-            await self._notifications.emit_event(
-                "knowledge.item.ready",
-                title=f"New knowledge item for {sub['agent_name']}: {title}",
-                message=f"Item {item_id} matches subscribed category '{sub['category']}'. auto_ingest={sub['auto_ingest']}",
-            )
+        person = existing_person_or_admin(item.get("user_id"), self._auth)
+        by_agent: dict[str, list[dict]] = {}  # an agent can subscribe to several of the item's categories
+        for sub in await self._store.subscribers_for_categories(categories):
+            by_agent.setdefault((sub["agent_name"] or "").strip(), []).append(sub)
+        for heading, message in [
+            (f"New knowledge item for {agent}: {title}",
+             f"Item {item_id} matches subscribed category {', '.join(repr(s['category']) for s in subs)}. "
+             f"auto_ingest={any(s['auto_ingest'] for s in subs)}")
+            for agent, subs in by_agent.items()
+            if person == await owner_for_agent(agent, config=self._config, registry=self._registry, auth=self._auth)
+        ] or [(f"New knowledge item: {title}", f"Item {item_id} is ready. Categories: {', '.join(categories) or 'none'}")]:
+            await self._notifications.emit_event("knowledge.item.ready", title=heading, message=message, user_id=person)

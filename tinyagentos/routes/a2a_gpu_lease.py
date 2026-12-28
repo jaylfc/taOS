@@ -54,6 +54,8 @@ from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 
+from tinyagentos.text_repair import clean_json
+
 from tinyagentos.agent_token_auth import check_agent_scope
 from tinyagentos.gpu_lease import (
     CLAIM,
@@ -255,7 +257,7 @@ async def _read_channel(channel: str, actor: _Actor) -> list[dict]:
             headers=headers or None,
         )
         resp.raise_for_status()
-        data = resp.json()
+        data = resp.json()  # as it came: a repaired label could name another node
     if not isinstance(data, dict):
         raise ValueError(f"unexpected bus payload: {type(data).__name__}")
     messages = data.get("messages")
@@ -283,6 +285,7 @@ async def _post_line(channel: str, actor: _Actor, text: str) -> dict:
             resp = await client.post(f"{bus}/a2a/send", json=payload, headers=headers or None)
             resp.raise_for_status()
             data = resp.json()
+            data = clean_json(data)
     except Exception as exc:  # noqa: BLE001
         logger.warning("A2A GPU lease post failed (%s): %s", bus, exc)
         raise HTTPException(status_code=502, detail="a2a bus unavailable")
@@ -439,7 +442,7 @@ async def _check_node(
     body["claims"] = [c.as_dict() for c in node_claims]
     body["channel"] = channel
     body["resource"], body["device"] = resource, device  # the card measured
-    return body, node_claims
+    return clean_json(body), node_claims
 
 
 # ── request bodies ────────────────────────────────────────────────────────────

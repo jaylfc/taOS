@@ -65,7 +65,7 @@ async def get_agent_secrets(
     """
     await require_agent_owner_or_admin(request, user, agent_name)
     store = request.app.state.secrets
-    secrets = await store.get_agent_secrets(agent_name)
+    secrets = await store.get_agent_secrets(agent_name, source="agent")
     return secrets
 
 
@@ -87,14 +87,40 @@ async def get_agent_github_grants(
     """
     await require_agent_owner_or_admin(request, user, agent_name)
     store = request.app.state.secrets
-    installations = await store.get_agent_github_installations(agent_name)
+    installations = await store.get_agent_github_installations(agent_name, source="agent")
     return installations
+
+
+@router.get("/api/secrets/{secret_id}/audit", dependencies=[Depends(require_admin)])
+async def get_secret_read_audit(request: Request, secret_id: int):
+    """Return the read-audit log for one secret, newest first.
+
+    Owner-only (admin), like every other keystore read.  Rows are access
+    events -- secret id, reading agent, timestamp, source -- and never
+    contain secret values.  404 when no secret has that id.
+    """
+    store = request.app.state.secrets
+    rows = await store.get_read_audit(secret_id)
+    if rows is None:
+        return JSONResponse({"error": "Secret not found"}, status_code=404)
+    return rows
 
 
 @router.get("/api/secrets/{name:path}", dependencies=[Depends(require_admin)])
 async def get_secret(request: Request, name: str):
     store = request.app.state.secrets
-    secret = await store.get(name)
+    # Attribute the read to the person who made it (#121): the audit row's
+    # agent_name carries the signed-in user's id, so a multi-user box shows
+    # which person read the secret.  A request on the host local token is
+    # recorded as "local-token": the middleware stamps such a request with
+    # BOTH the primary user's id and via="local_token"
+    # (_stamp_local_token_identity), so the marker is selected from `via`,
+    # not from the absence of a user id.
+    if getattr(request.state, "via", None) == "local_token":
+        reader = "local-token"
+    else:
+        reader = getattr(request.state, "user_id", None)
+    secret = await store.get(name, source="admin", agent_name=reader)
     if not secret:
         return JSONResponse({"error": "Secret not found"}, status_code=404)
     return secret
@@ -114,7 +140,7 @@ async def list_secrets(request: Request, category: str | None = None):
 async def add_secret(request: Request, body: SecretCreate):
     store = request.app.state.secrets
     # Check for duplicate
-    existing = await store.get(body.name)
+    existing = await store.get(body.name, source="internal:secrets-route")
     if existing:
         return JSONResponse({"error": "Secret already exists"}, status_code=409)
     secret_id = await store.add(
@@ -150,7 +176,7 @@ async def update_secret(request: Request, name: str, body: SecretUpdate):
     if is_kilo_key_name(name) and body.value:
         # Rewrite kilo.env and restart kilo-serve only, in each Kilo agent
         # holding the secret (the value is never echoed back).
-        rec = await store.get(name)
+        rec = await store.get(name, source="internal:secrets-route")
         rotated = await rotate_for_secret_update(
             name, body.value, (rec or {}).get("agents", []), request.app.state.config.agents
         )
@@ -160,7 +186,7 @@ async def update_secret(request: Request, name: str, body: SecretUpdate):
         # Rewrite grok.env in each Grok Build agent holding the secret (the
         # stored key under the deploy selection rule; an empty value removes
         # the file); the next turn uses it, nothing restarts.
-        rec = await store.get(name)
+        rec = await store.get(name, source="internal:secrets-route")
         rotated = await rotate_grok_keys(
             name, body.value, (rec or {}).get("agents", []), request.app.state.config.agents,
             store,
@@ -218,7 +244,7 @@ async def get_self_secret(
         raise HTTPException(status_code=404, detail="Secret not found")
     # Look up secrets granted to this agent.
     store = request.app.state.secrets
-    secrets = await store.get_agent_secrets(agent_name)
+    secrets = await store.get_agent_secrets(agent_name, source="self")
     # Find the requested secret by name; return 404 if not granted or unknown.
     for s in secrets:
         if s["name"] == name:

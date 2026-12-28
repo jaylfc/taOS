@@ -91,7 +91,7 @@ class _Secrets:
     def __init__(self, has_key):
         self.has_key = has_key
 
-    async def get(self, name):
+    async def get(self, name, **_kwargs):
         if name == XAI_API_KEY_SECRET and self.has_key:
             return {"value": SECRET}
         return None
