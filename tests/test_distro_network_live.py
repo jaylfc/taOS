@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+import subprocess
+
 import pytest
 
-from tests.helpers.netroot import INSTALLER, PKG, Machine
+from tests.helpers.netroot import CLI, INSTALLER, PKG, Machine
 
 WIFI = "default via 198.51.100.2 dev wlo9 proto dhcp metric 600"
 CABLE = "default via 192.0.2.2 dev enp0s1 proto dhcp metric 1002"
@@ -205,3 +207,13 @@ def test_anUnreadableCarrierLeavesTheCheckForLater(tmp_path):
     res = m.run("adopt-verify")
     assert res.returncode == 0, res.stderr
     assert m.journal()["phase"] == "switched" and not m.mark()
+
+
+def test_aCallerThatWentAwayDoesNotStopTheHandover(tmp_path):
+    """--finish-install pipes stderr to its caller; a dropped shell must not end the handover half way."""
+    m = his_machine(tmp_path, CABLE)
+    with open("/dev/full", "w") as gone:
+        res = subprocess.run(["sh", str(CLI), "adopt", "--finish-install"], env=m.env(), stderr=gone,
+                             stdout=subprocess.DEVNULL, timeout=60)
+    assert res.returncode == 0
+    assert m.done() and m.journal() is None

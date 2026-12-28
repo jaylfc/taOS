@@ -6,7 +6,6 @@ leaves each file either as it was or as it should be.
 
 import os
 import subprocess
-import sys
 from pathlib import Path
 
 
@@ -98,5 +97,8 @@ def run(*argv: str, timeout: float = 10):
 
 def log(message: str) -> None:
     """Into the journal (the units) and the system log. Callers never pass a password."""
-    print(f"taos-network: {message}", file=sys.stderr, flush=True)
+    try:  # unbuffered: a caller that went away must not stop the work, now or at exit
+        os.write(2, f"taos-network: {message}\n".encode("utf-8", "replace"))
+    except OSError:
+        pass
     run("logger", "-t", "taos-network", "--", message, timeout=3)
