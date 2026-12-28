@@ -278,7 +278,13 @@ purge before the entry moves (retry once the bindings file is readable), and a
 restore whose fresh token cannot be installed leaves the container stopped.
 Restores run one at a time: a second restore of the same archive answers `404`.
 `GET /api/agents/containers` follows the agent list's visibility: a member sees
-only their own agents' containers.
+only their own agents' containers. `GET /api/agents/working` returns
+`{"agents": [{"name": ..., "mood": "working|needs_you|idle|paused|offline"}], "working": N}`
+for the signed-in person's own agents only, reusing `saver_cards.agent_mood`
+(live coding session state and open questions) so a running container with no
+active session reports `idle` rather than `working`. No task text, session text,
+or other person's ids are included; per-agent tokens are refused (`403`) and
+unauthenticated calls receive `401`.
 
 **A configured agent's owner is its canonical id, not its name.** Deploy gives a
 repeated display name a unique config name (`helper-2`) while the registry slug
