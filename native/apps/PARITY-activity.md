@@ -36,7 +36,11 @@ that open with Back (Esc works too).
 | First batch: four calls in parallel, only `/api/activity` decides success, others keep last good | done |
 | Cadence: 2 s batch (tasks `limit=8`), 10 s workers, manual refresh, refresh on window-active; paused when hidden | done |
 | States: loading shapes, refused, offline, other failure (each with Try again); a banner over the last reading when a newer one fails | done |
-| Restart dialog: confirm, running, done, error | done, unchanged in behaviour |
+| Restart dialog: confirm, running, done (per-unit results, "Restart results" list), error; 403 text "Admin access is required to restart AI services."; else server `error`; else "The restart request failed."; refresh after success | done, unchanged in behaviour |
+| Worker status from heartbeat age (60 s / 300 s); `status` string when `last_heartbeat` is missing | done |
+| Accessibility: named lines, buttons and rows; dialog role; charts have a text summary (now, average, peak); core bars give their values as text; stable objectNames for agents; no per-poll announcements | done |
+| Keyboard: Tab through sections, buttons and lines, arrows in the side column and phone rows, Enter opens, Esc goes back | done |
+| Reduced motion (`TaosStyle.reduceMotion`): no transitions | done |
 
 ## Gaps and notes
 * **Multiple GPUs (controller change needed).** `tinyagentos/routes/activity.py:142-148` returns a

@@ -274,6 +274,39 @@ private Q_SLOTS:
         QTRY_VERIFY(!item(u"page_jobs"_s));
     }
 
+    void the_keyboard_reaches_opens_and_leaves()
+    {
+        signIn();
+        open(1240, 800);
+        loaded();
+        QTRY_VERIFY(item(u"side_now"_s));
+        // Tab goes through the sections, the header's buttons and the lines that open
+        QStringList reached;
+        for (int i = 0; i < 40; ++i) {
+            QTest::keyClick(m_win, Qt::Key_Tab);
+            if (QQuickItem *f = m_win->activeFocusItem())
+                reached << f->objectName();
+        }
+        for (const QString &want : {u"side_now"_s, u"side_models"_s, u"side_programs"_s, u"restartButton"_s,
+                                    u"refreshButton"_s, u"meter_cpu"_s, u"meter_memory"_s})
+            QVERIFY2(reached.contains(want), qPrintable(want + u" not in "_s + reached.join(u',')));
+        // arrows move in the list, Enter opens
+        item(u"side_now"_s)->forceActiveFocus(Qt::TabFocusReason);
+        QTest::keyClick(m_win, Qt::Key_Down);
+        QCOMPARE(m_win->activeFocusItem()->objectName(), u"side_models"_s);
+        QTest::keyClick(m_win, Qt::Key_Return);
+        QTRY_VERIFY(item(u"page_models"_s));
+        // on a phone: Enter on a row opens its page, Esc goes back
+        open(390, 844);
+        loaded();
+        QTRY_VERIFY(item(u"row_jobs"_s));
+        item(u"row_jobs"_s)->forceActiveFocus(Qt::TabFocusReason);
+        QTest::keyClick(m_win, Qt::Key_Return);
+        QTRY_VERIFY(item(u"page_jobs"_s));
+        QTest::keyClick(m_win, Qt::Key_Escape);
+        QTRY_VERIFY(!item(u"page_jobs"_s));
+    }
+
     void no_qml_warnings_on_the_page()
     {
         m_fake->act({{u"gpus"_s, 3}});

@@ -436,6 +436,10 @@ Every first-party app draws from the same parts, so a fix here reaches all of th
 * **Activity** is its own CMake project (`native/apps/activity`) and adds `native/apps/common` as a
   subdirectory itself, before `src` and `tests`, then calls `taos_apps_use_common` for the app and
   each program that loads its pages. Its layout and states are in `apps/PARITY-activity.md`.
+* **Meter and chart tokens** in `Look`: `chart1` and `chart2` are the first and second line of a chart (accent
+  and purple, so two lines tell apart in every theme; a legend with words is still needed). `sideNarrow`,
+  `meterRow`, `meterName`, `meterValue`, `chartHeight`, `coreHeight`, `discHead` and `discRow` are the sizes of a
+  meter line and its discs.
 
 * **Icons** are `Glyph { name: "..." }`. The names are the keys of `paths` in
   `Glyph.qml`. A name that is not there draws nothing and logs a warning, and

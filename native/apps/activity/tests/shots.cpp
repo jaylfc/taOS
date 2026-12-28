@@ -2,7 +2,7 @@
 // activity-shots: offscreen screenshots of the Activity app's main views, from
 // the QML sources, with the same context the generated main() builds.
 //   activity-shots <controller url> <user> <password> <qml dir> <out dir> <scene>...
-// Scenes: desktop (1240x800), desktop-tall, desktop-wide (3840x1200), light, models, jobs, devices, programs,
+// Scenes: desktop (1240x800), desktop-tall, desktop-hd (1920x1080), desktop-wide (3840x1200), light, models, jobs, devices, programs,
 // restart-confirm, restart-done, restart-error, phone, phone-processes, phone-activity, phone-jobs,
 // phone-devices, phone-end, unavailable, offline (prints OFFLINE-NOW: stop the controller then), and state-<name> /
 // phone-state-<name> (shot as it stands, with no wait for a reading: the caller sets the controller up).
@@ -94,6 +94,7 @@ int main(int argc, char *argv[])
         const bool phone = scene.startsWith(u"phone"_s);
         win->resize(phone ? QSize(390, 844)
                           : scene == u"desktop-tall"_s ? QSize(1240, 1600)
+                          : scene == u"desktop-hd"_s ? QSize(1920, 1080)
                           : scene == u"desktop-wide"_s ? QSize(3840, 1200) : QSize(1240, 800));
         if (scene == u"desktop-1280"_s)
             win->resize(1280, 800);
