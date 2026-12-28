@@ -160,7 +160,8 @@ done
 # shell pieces: $ORIGIN/../../qt/lib; apps: $ORIGIN/../lib:$ORIGIN/../../qt/lib.
 shell_runpath='$ORIGIN/../../qt/lib'
 apps_runpath='$ORIGIN/../lib:$ORIGIN/../../qt/lib'
-app_names="taos-dashboard taos-notifications taos-decisions taos-settings taos-agents taos-messages taos-projects taos-task taos-store taos-survival taos-webapp taos-survival-cli taos-session taos-setup"
+# Every app with a desktop file, so a new app is never built and then left out; after them the tools without a window.
+app_names="$(for f in "$here"/apps/desktop/my.taos.*.desktop; do sed -n 's/^Exec=//p' "$f" | head -n 1 | awk '{print $1}'; done | tr '\n' ' ')taos-webapp taos-survival-cli taos-session"
 is_elf() { [ "$(head -c 4 "$1" 2>/dev/null | od -An -tx1 | tr -d ' ')" = 7f454c46 ]; }
 setrp() { # <elf> <runpath> [require]: a library or plugin that has no RUNPATH to rewrite is an error (require), never skipped
     cmake "-DFILE=$1" "-DRPATH=$2" ${3:+-DREQUIRE=1} -P "$here/set-runpath.cmake" >/dev/null || die "could not set the runpath of $1 (a file with no RUNPATH cannot be given one)"
