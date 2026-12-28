@@ -4,9 +4,8 @@
 #include "chatengine.h"
 
 #include <QPointF>
-#include <QFile>
+#include <QTemporaryDir>
 #include <algorithm>
-#include <cstdio>
 #include <QtTest>
 
 using namespace Qt::StringLiterals;
@@ -29,6 +28,7 @@ void messageHandler(QtMsgType, const QMessageLogContext &, const QString &str)
 class TstSideLook : public QObject
 {
     Q_OBJECT
+    QTemporaryDir m_config;
     FakeHost *m_fake = nullptr;
     AppHost *m_host = nullptr;
     ChatEngine *m_engine = nullptr;
@@ -85,8 +85,11 @@ class TstSideLook : public QObject
     }
 
 private Q_SLOTS:
-void initTestCase()
+    void initTestCase()
     {
+        // The page keeps its sections in the config folder: here an empty one, never the person's own.
+        QVERIFY(m_config.isValid());
+        qputenv("XDG_CONFIG_HOME", m_config.path().toUtf8());
         qInstallMessageHandler(messageHandler);
         m_fake = new FakeHost;
         QVERIFY2(m_fake->ok(), "fake chat controller did not start");
@@ -97,9 +100,7 @@ void initTestCase()
         m_win = w;
         m_engine = w->findChild<ChatEngine *>(u"engine"_s);
         QVERIFY(m_engine);
-        // Clear persistent state file so tests start with fresh collapsed state
-        QFile::remove(m_engine->defaultStateFile());
-        m_engine->setStateFile(m_engine->defaultStateFile());
+        QVERIFY(m_engine->stateFile().startsWith(m_config.path()));
         QVERIFY(waitFor([&] { return m_engine->channelsLoaded() && m_engine->live(); }));
         m_list = findItem(w->contentItem(), [](QQuickItem *i) { return i->objectName() == u"channelListView"_s; });
         QVERIFY(m_list);
@@ -146,7 +147,7 @@ void initTestCase()
         QVERIFY(p);
         QCOMPARE(p->property("newCount").toInt(), 0);
     }
-void closing_a_section_hides_its_read_rows()
+    void closing_a_section_hides_its_read_rows()
     {
         layout();
         QQuickItem *h = header(u"Channels"_s);

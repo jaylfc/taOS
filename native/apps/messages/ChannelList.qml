@@ -155,7 +155,7 @@ SideList {
 
     Timer {
         interval: 60000; repeat: true
-        running: !root.window || root.window.visibility !== Window.Hidden
+        running: root.Window.visibility !== Window.Hidden
         onTriggered: root.engine.channels.refreshTimes()
     }
 }

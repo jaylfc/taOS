@@ -67,7 +67,7 @@ TaosWindow {
             Layout.fillHeight: true
             Layout.preferredWidth: win.narrow ? parent.width : Look.sideWidth
             visible: !win.narrow || win.showList
-            onChosen: { win.showList = false; conv.composer.focusInput() }
+            onChosen: { win.showList = false; conv.composer.focusOnOpen() }
             onSwitcherRequested: switcher.show()
         }
         Conversation {
@@ -84,6 +84,6 @@ TaosWindow {
     Switcher {
         id: switcher
         engine: chat
-        onChosen: (id) => { chat.openChannel(id); win.showList = false; conv.composer.focusInput() }
+        onChosen: (id) => { chat.openChannel(id); win.showList = false; conv.composer.focusOnOpen() }
     }
 }
