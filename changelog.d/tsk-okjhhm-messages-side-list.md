@@ -10,3 +10,6 @@
 - Keyboard: Up and Down go through heads and conversations, Return opens. On a phone, and in a narrow window, the list
   and a conversation are one page each.
 - The number of all new messages beside the title is gone: each conversation has its own.
+- The head of a conversation shows the agent's name and picture also when it was opened before the list of agents was
+  there, as from a notification. The text being written and the focus stay.
+- A new conversation no longer loses its name for a moment when an older answer of the controller arrives late.
