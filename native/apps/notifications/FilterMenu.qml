@@ -93,13 +93,15 @@ C.Popup {
         if (!item)
             return
         current = index
-        item.forceActiveFocus(Qt.TabFocusReason)
+        // the ring is for the keys: a menu opened by mouse or touch starts without one
+        item.forceActiveFocus(byKeyboard ? Qt.TabFocusReason : Qt.PopupFocusReason)
         if (item.y < flick.contentY)
             flick.contentY = item.y
         else if (item.y + item.height > flick.contentY + flick.height)
             flick.contentY = item.y + item.height - flick.height
     }
     function step(delta) {
+        byKeyboard = true
         for (let i = current + delta; i >= 0 && i < lines.length; i += delta)
             if (lines[i].usable) {
                 focusLine(i)
@@ -111,7 +113,7 @@ C.Popup {
             spot = button.mapToItem(parent, button.width, button.height + 6)
     }
 
-    onAboutToShow: { byKeyboard = false; flick.contentY = 0; place() }
+    onAboutToShow: { flick.contentY = 0; place() }
     onOpened: focusLine(0)
     onClosed: if (button) button.forceActiveFocus(byKeyboard ? Qt.TabFocusReason : Qt.PopupFocusReason)
     Connections {
@@ -184,7 +186,7 @@ C.Popup {
                     }
                     background: Rectangle {
                         radius: Look.radiusControl
-                        color: row.down ? Look.pressed : row.hovered || row.activeFocus ? Look.hover : "transparent"
+                        color: row.down ? Look.pressed : row.hovered || row.visualFocus ? Look.hover : "transparent"
                         border.width: row.visualFocus ? 2 : 0
                         border.color: Look.focusRing
                         Rectangle {

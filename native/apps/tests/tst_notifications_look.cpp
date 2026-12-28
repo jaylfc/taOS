@@ -1133,6 +1133,24 @@ private Q_SLOTS:
         QVERIFY(waitFor([&] { return button->hasActiveFocus(); }));
     }
 
+    void a_menu_opened_by_mouse_shows_no_ring()
+    {
+        openLoaded();
+        openMenu();
+        for (QQuickItem *i : menuLines())
+            QVERIFY2(!i->property("visualFocus").toBool(), qPrintable(i->property("words").toString()));
+        QTest::keyClick(m_win, Qt::Key_Down);   // the keys show it from here on
+        QVERIFY(line(u"New only"_s)->property("visualFocus").toBool());
+        QTest::keyClick(m_win, Qt::Key_Escape);
+        QVERIFY(menuIsOpen(false));
+        QQuickItem *button = shown(u"filterButton"_s);
+        button->setFocus(false);
+        button->forceActiveFocus(Qt::TabFocusReason);
+        QTest::keyClick(m_win, Qt::Key_Return);
+        QVERIFY(menuIsOpen(true));
+        QVERIFY(line(u"Everything"_s)->property("visualFocus").toBool());
+    }
+
     void a_choice_in_the_menu_filters()
     {
         openLoaded();

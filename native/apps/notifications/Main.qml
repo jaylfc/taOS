@@ -143,7 +143,7 @@ TaosWindow {
                     glyph: "filter"
                     primary: win.filtered
                     accessibleName: win.filtered ? qsTr("Show only some, on") : qsTr("Show only some")
-                    onClicked: filterMenu.open()
+                    onClicked: { filterMenu.byKeyboard = visualFocus; filterMenu.open() }
                 }
             }
         }
