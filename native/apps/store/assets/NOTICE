@@ -15,7 +15,20 @@ assets/icons/*.png (other)
 assets/covers/*.jpg
   Banner art of the web Store (desktop/public/store-covers in this repository), converted from webp to jpeg.
   These are the projects' own promotional pictures or screenshots, shown to identify the apps. The hermes cover is
-  not shipped: it is a screenshot of a personal desktop.
+  not shipped: it is a screenshot of a personal desktop. Two covers come from elsewhere, because the web Store's
+  pictures for them have ragged edges:
+
+assets/covers/immich.jpg
+  A part of docs/static/img/screenshot-light.webp of https://github.com/immich-app/immich at commit
+  9fb8ce76f51f86d7d84e876dc7628e8fc3f00278 (cropped to the browser window, 960 x 540), GNU AGPL-3.0.
+
+assets/covers/nextcloud.jpg
+  "files/Files Overview.png" of https://github.com/nextcloud/screenshots at commit
+  44fe757d7799e9820c1f2ce079d1450978810a38 (right edge cropped, 960 x 540), CC BY-SA 4.0, by the Nextcloud
+  contributors. The cropped picture is under the same licence.
+
+tools/make_snapshot.py --covers converts the web Store's pictures again and would bring the two ragged ones back:
+do not commit its immich.jpg or nextcloud.jpg.
 
 All of it is refreshed with tools/make_snapshot.py; the generated catalog/snapshot.json and catalog/art-index.json
 are committed so a build needs neither the network nor the tool.
