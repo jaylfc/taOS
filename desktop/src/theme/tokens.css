@@ -89,6 +89,13 @@
   --shadow-dock: 0 4px 24px rgba(0, 0, 0, 0.3);
   --shadow-card: 0 2px 8px rgba(0, 0, 0, 0.2), 0 0 1px rgba(255, 255, 255, 0.05);
   --shadow-card-hover: 0 8px 24px rgba(0, 0, 0, 0.3), 0 0 1px rgba(255, 255, 255, 0.08);
+
+  /* Glass surface tokens (dark defaults, mixed from active theme tokens) */
+  --glass-a: 0.55;
+  --glass-sat: 1.55;
+  --glass-rim: #ffffff5c;
+  --glass-rim-2: #ffffff1a;
+  --glass-shadow: 0 10px 34px #0000006b, 0 2px 6px #0003;
 }
 
 /* ==================================================================
@@ -206,6 +213,38 @@
   --app-type-web: #3B6FD4;
   --app-type-container: #6B5FA0;
   --app-type-agent: #C87A1A;
+
+  /* Glass surface tokens (light scheme) */
+  --glass-a: 0.72;
+  --glass-sat: 1.35;
+  --glass-rim: #ffffff;
+  --glass-rim-2: #ffffff70;
+  --glass-shadow: 0 10px 34px #1a2a3040, 0 2px 6px #0003;
+}
+
+/* Shared glass surface rim edge (1 px light edge on all modes except solid).
+   Placed in @layer components so Tailwind @layer utilities (e.g. fixed) win over
+   position: relative, and --glass-top/--glass-bottom are declared on .taos-glass
+   itself so per-element --glass-a overrides take effect. */
+@layer components {
+  .taos-glass {
+    position: relative;
+    --glass-top: color-mix(in srgb, var(--color-shell-bg) calc(var(--glass-a) * 100%), transparent);
+    --glass-bottom: color-mix(in srgb, var(--color-shell-bg-deep) min(100%, calc(var(--glass-a) * 100% + 14%)), transparent);
+  }
+  .taos-glass:not([data-glass="solid"])::before {
+    content: "";
+    position: absolute;
+    inset: 0;
+    border-radius: inherit;
+    padding: 1px;
+    background: linear-gradient(180deg, var(--glass-rim), var(--glass-rim-2));
+    -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+    -webkit-mask-composite: xor;
+    mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+    mask-composite: exclude;
+    pointer-events: none;
+  }
 }
 
 /* Hover overlays: re-assert the inverted fill on :hover so the affordance

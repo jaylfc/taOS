@@ -1,5 +1,7 @@
 import { DockIcon } from "../DockIcon";
 import { pinnedAppId } from "@/registry/app-registry";
+import { useLookStore } from "@/stores/look-store";
+import { Glass } from "@/components/glass/Glass";
 import type { DockVariantProps } from "./MacosDock";
 
 export function WindowsTaskbar({
@@ -10,6 +12,7 @@ export function WindowsTaskbar({
   iconSize = "medium",
   position = "bottom",
 }: DockVariantProps) {
+  const look = useLookStore((s) => s.look);
   const runningAppIds = windows.map((w) => w.appId);
   // Matched by the app a pin launches -- see MacosDock for why the pin id
   // itself will not do.
@@ -18,21 +21,12 @@ export function WindowsTaskbar({
   const items = [...pinned, ...runningNotPinned];
   const isLeft = position === "left";
 
-  return (
-    <div
-      data-testid="dock-variant-windows-taskbar"
-      className={
-        isLeft
-          ? "fixed top-0 bottom-0 left-0 flex flex-col items-center gap-1 py-2 z-[9999] select-none"
-          : "fixed bottom-0 left-0 right-0 flex items-center gap-1 px-2 z-[9999] select-none"
-      }
-      style={{
-        [isLeft ? "width" : "height"]: "var(--spacing-dock-h)",
-        backgroundColor: "var(--color-dock-bg)",
-        [isLeft ? "borderRight" : "borderTop"]: "1px solid var(--color-dock-border)",
-        boxShadow: "var(--shadow-dock)",
-      }}
-    >
+  const containerClassName = isLeft
+    ? "fixed top-0 bottom-0 left-0 flex flex-col items-center gap-1 py-2 z-[9999] select-none"
+    : "fixed bottom-0 left-0 right-0 flex items-center gap-1 px-2 z-[9999] select-none";
+
+  const content = (
+    <>
       <button
         onClick={onLaunchpadOpen}
         className="flex items-center justify-center w-10 h-10 rounded-md bg-shell-surface hover:bg-shell-surface-active transition-colors"
@@ -60,6 +54,36 @@ export function WindowsTaskbar({
           />
         ))}
       </div>
+    </>
+  );
+
+  if (look === "glass") {
+    return (
+      <Glass
+        data-testid="dock-variant-windows-taskbar"
+        radius={0}
+        className={containerClassName}
+        style={{
+          [isLeft ? "width" : "height"]: "var(--spacing-dock-h)",
+        }}
+      >
+        {content}
+      </Glass>
+    );
+  }
+
+  return (
+    <div
+      data-testid="dock-variant-windows-taskbar"
+      className={containerClassName}
+      style={{
+        [isLeft ? "width" : "height"]: "var(--spacing-dock-h)",
+        backgroundColor: "var(--color-dock-bg)",
+        [isLeft ? "borderRight" : "borderTop"]: "1px solid var(--color-dock-border)",
+        boxShadow: "var(--shadow-dock)",
+      }}
+    >
+      {content}
     </div>
   );
 }
