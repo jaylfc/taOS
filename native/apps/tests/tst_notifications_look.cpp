@@ -1309,6 +1309,57 @@ private Q_SLOTS:
         QVERIFY(button->mapToScene(QPointF(button->width(), 0)).x() <= 360);
     }
 
+    // whatever the font or the language makes of the title, at the narrowest window nothing in the head
+    // overlaps, leaves the window or runs into the list
+    void nothing_in_the_head_overlaps_at_360_data()
+    {
+        QTest::addColumn<QString>("word");
+        QTest::addColumn<bool>("paused");
+        QTest::newRow("as it is") << QString() << false;
+        QTest::newRow("a longer word") << u"Benachrichtigungen"_s << false;
+        QTest::newRow("paused") << QString() << true;
+        QTest::newRow("a longer word, paused") << u"Benachrichtigungen"_s << true;
+    }
+
+    void nothing_in_the_head_overlaps_at_360()
+    {
+        QFETCH(QString, word);
+        QFETCH(bool, paused);
+        openLoaded();
+        m_win->resize(360, 600);
+        m_feed->setProperty("levelFilter", u"error"_s);
+        QQuickItem *title = shown(u"pageTitle"_s);
+        QVERIFY(title);
+        if (!word.isEmpty())
+            title->setProperty("text", word);
+        if (paused)
+            byObjectName(m_win, u"pausedChip"_s)->setProperty("visible", true);
+        QStringList names{u"pageTitle"_s, u"clearAll"_s, u"earlierButton"_s, u"filterButton"_s};
+        if (paused)
+            names << u"pausedChip"_s;
+        const auto wrong = [&]() -> QString {
+            QList<QRectF> rects;
+            for (const QString &name : names) {
+                QQuickItem *i = shown(name);
+                if (!i)
+                    return name + u" is not shown"_s;
+                const qreal w = name == u"pageTitle"_s ? i->property("contentWidth").toReal() : i->width();
+                const QRectF r = i->mapRectToScene(QRectF(0, 0, w, i->height()));
+                if (r.left() < 0 || r.right() > 360)
+                    return name + u" leaves the window, right edge %1"_s.arg(r.right());
+                for (int k = 0; k < rects.size(); ++k)
+                    if (r.intersects(rects[k]))
+                        return name + u" overlaps "_s + names[k];
+                QQuickItem *list = shown(u"notificationList"_s);
+                if (list && r.bottom() > list->mapToScene({}).y())
+                    return name + u" runs into the list"_s;
+                rects << r;
+            }
+            return title->property("truncated").toBool() ? u"the title is cut"_s : QString();
+        };
+        QTRY_VERIFY2_WITH_TIMEOUT(wrong().isEmpty(), qPrintable(wrong()), 2000);
+    }
+
     void no_qml_warnings_with_the_menu_and_the_bar()
     {
         g_warnings.clear();
