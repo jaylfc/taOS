@@ -15,6 +15,8 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from tinyagentos.gpu_broker.adapters import EngineError
+from tinyagentos.gpu_broker.queue_store import QueueStore
+from tinyagentos.gpu_broker.placement_resolve import PlacementRefused
 from tinyagentos.cluster.worker_protocol import WORKER_HEARTBEAT_INTERVAL_S
 from tinyagentos.gpu_broker.admission import Cancelled, admit, choose_checkpoint
 from tinyagentos.gpu_broker.bands import default_band

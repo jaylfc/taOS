@@ -61,6 +61,7 @@ def register_all_routers(app):
     from tinyagentos.routes.a2a_bus import router as a2a_bus_router  # noqa: F401
     from tinyagentos.routes.agent_chat_session import router as agent_chat_session_router  # noqa: F401
     from tinyagentos.routes.a2a_gpu_lease import router as a2a_gpu_lease_router  # noqa: F401
+    from tinyagentos.routes.gpu_bookings import router as gpu_bookings_router  # noqa: F401
     from tinyagentos.routes.scheduler import router as scheduler_router  # noqa: F401
     from tinyagentos.routes.benchmarks import router as benchmarks_router  # noqa: F401
     from tinyagentos.routes.torrent import router as torrent_router  # noqa: F401
@@ -268,6 +269,7 @@ def register_all_routers(app):
     _mount(app, 'tinyagentos.routes.agent_chat_session', _csrf)
     _mount(app, 'tinyagentos.routes.a2a_gpu_lease', _csrf)
 
+    _mount(app, "tinyagentos.routes.gpu_bookings", _csrf)
     _mount(app, 'tinyagentos.routes.scheduler', _csrf)
 
     _mount(app, 'tinyagentos.routes.benchmarks', _csrf)
