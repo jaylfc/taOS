@@ -1,0 +1,83 @@
+"""Several readings in one message, and readings on either side of a reset."""
+from __future__ import annotations
+
+import itertools
+
+import pytest
+import pytest_asyncio
+
+from tinyagentos.coding_live.ai_limits import _plans
+
+from .ai_limits_rig import DAY, HOUR, entry, plans, send, switch, win
+
+pytestmark = pytest.mark.asyncio
+
+
+@pytest_asyncio.fixture
+async def one(live, clock):
+    await switch(live.admin)
+    return await live.collector(live.admin, "workbench")
+
+
+async def _stored(live, clock, one, *entries):
+    """What a fresh controller shows after one message with *entries*."""
+    await switch(live.admin, False)
+    await switch(live.admin)
+    await send(live, one, *entries)
+    return [(w["kind"], w["left_percent"], w["resets_at"])
+            for p in await plans(live.admin) for w in p["windows"]]
+
+
+async def test_the_order_inside_one_message_changes_nothing(live, clock, one):
+    week, five = clock.t + 3 * DAY, clock.t + HOUR
+    readings = [entry(win("week", 1, week), win("5h", used, five + later))
+                for used, later in ((80, 0), (60, 200), (40, 400))]
+    seen = {tuple(await _stored(live, clock, one, *order))
+            for order in itertools.permutations(readings)}
+    assert seen == {(("5h", 40, int(five + 200)), ("week", 99, int(week)))}
+
+
+async def test_a_session_from_before_the_week_rolled_is_left_out_whole(live, clock, one):
+    old, new = clock.t + HOUR, clock.t + 7 * DAY
+    stale = entry(win("week", 90, old), win("5h", 90, clock.t + 3 * HOUR))
+    fresh = entry(win("week", 2, new))
+    for order in ((stale, fresh), (fresh, stale)):
+        assert await _stored(live, clock, one, *order) == [("week", 98, int(new))]
+
+
+async def test_an_expired_reading_does_not_hide_an_active_one():
+    now = 1_000_000.0
+    week = now + 3 * DAY
+    rows = []
+    for collector, used, reset in (("a", 80.0, now - 350), ("b", 60.0, now - 150),
+                                   ("c", 40.0, now + 50)):
+        rows.append((collector, "claude", "main", week, "week", 1.0, week, now))
+        rows.append((collector, "claude", "main", week, "5h", used, reset, now))
+    plan, = _plans(rows, now)
+    assert (plan["window"], plan["left_percent"], plan["resets_at"]) == ("5h", 60, int(now + 50))
+
+
+async def test_a_wholly_expired_week_still_hides_the_plan():
+    now = 1_000_000.0
+    rows = [(c, "claude", "main", now - 100, "week", 5.0, reset, now)
+            for c, reset in (("a", now - 100), ("b", now - 10))]
+    rows.append(("a", "claude", "main", now - 100, "5h", 5.0, now + HOUR, now))
+    assert _plans(rows, now) == []
+
+
+async def test_in_one_message_the_active_reading_beats_the_expired_one(live, clock, one):
+    week, past, ahead = clock.t + 3 * DAY, clock.t - 150, clock.t + 50
+    expired = entry(win("week", 1, week), win("5h", 60, past))
+    active = entry(win("5h", 40, ahead))
+    for order in ((expired, active), (active, expired)):
+        assert await _stored(live, clock, one, *order) == [
+            ("5h", 60, int(ahead)), ("week", 99, int(week))]
+
+
+async def test_a_later_message_replaces_a_reading_that_has_expired(live, clock, one):
+    week, first = clock.t + 3 * DAY, clock.t + 10
+    await send(live, one, entry(win("week", 1, week), win("5h", 80, first)))
+    clock.t += 60
+    await send(live, one, entry(win("5h", 40, first + 120)))  # within 5 minutes, lower use
+    plan, = await plans(live.admin)
+    assert [(w["kind"], w["left_percent"]) for w in plan["windows"]] == [("5h", 60), ("week", 99)]
