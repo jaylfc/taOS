@@ -37,7 +37,7 @@ def _post(client, headers, **over):
     data = {"first": 1, "last": 2, "width": 64, "height": 64, "samples": 4, "format": "png",
             "memory_mib": 2000, "max_run_s": 600, **over}
     scene = data.pop("scene", SCENE)
-    return client.post("/api/gpu/render-jobs", data=data, files={"scene": ("s.blend", scene)}, headers=headers)
+    return client.post("/api/gpu/render-jobs", params=data, content=scene, headers=headers)
 
 
 @pytest.fixture
@@ -82,25 +82,78 @@ def test_a_scene_over_the_size_setting_is_refused(api):
     assert not list((api.broker.results_dir / "render").glob("*/scene.blend"))
 
 
-def test_nothing_of_the_upload_is_read_before_sign_in_and_the_size_check(api, monkeypatch):
-    from starlette.formparsers import MultiPartParser
+async def _raw_submit(broker, *, user="u1", blocks=(), end=True, declared=None):
+    """Drive the route by hand: (status, how often the body was asked for). ``end=False`` drops the line."""
+    from tinyagentos.routes import gpu_render
 
-    read, parse = [], MultiPartParser.parse
+    app = FastAPI()
+    app.state.gpu_broker = broker
+    app.include_router(gpu_render.router)
+    messages = [{"type": "http.request", "body": b, "more_body": True} for b in blocks]
+    messages.append({"type": "http.request", "body": b"", "more_body": False} if end else {"type": "http.disconnect"})
+    asked, sent = [], []
 
-    async def counted(self):
-        read.append(1)
-        return await parse(self)
+    async def receive():
+        asked.append(1)
+        return messages.pop(0) if messages else {"type": "http.disconnect"}
 
-    monkeypatch.setattr(MultiPartParser, "parse", counted)
-    assert _post(api.client, {}).status_code == 401
-    assert read == []  # not a byte of the form was read for a stranger
+    async def send(message):
+        sent.append(message)
+
+    headers = [] if declared is None else [(b"content-length", str(declared).encode())]
+    scope = {"type": "http", "method": "POST", "path": "/api/gpu/render-jobs", "raw_path": b"/api/gpu/render-jobs",
+             "query_string": b"first=1&last=2", "headers": headers, "http_version": "1.1", "scheme": "http",
+             "client": ("127.0.0.1", 1), "server": ("test", 80), "root_path": "",
+             "state": {"user_id": user, "is_admin": False, "via": "session"} if user else {}}
+    try:
+        await app(scope, receive, send)
+    except Exception:  # noqa: BLE001 - a dropped line raises out of the app; what is left behind is the point
+        pass
+    status = next((m["status"] for m in sent if m["type"] == "http.response.start"), None)
+    return status, len(asked)
+
+
+def _kept(broker) -> list:
+    where = broker.results_dir / "render"
+    return sorted(where.rglob("*")) if where.exists() else []
+
+
+def test_the_scene_goes_straight_to_the_job_folder_not_through_tmp(api, monkeypatch):
+    import tempfile
+
+    def no_temporary_files(*args, **kwargs):
+        raise AssertionError("the upload was spooled to a temporary file")
+
+    monkeypatch.setattr(tempfile, "SpooledTemporaryFile", no_temporary_files)
+    monkeypatch.setattr("starlette.formparsers.SpooledTemporaryFile", no_temporary_files, raising=False)
+    scene = b"BLENDER" + bytes(3 * 1024 * 1024)
+    r = _post(api.client, {"x-test-user": "u1"}, scene=scene)
+    assert r.status_code == 202, r.text
+    assert render.scene_path(api.broker, r.json()["job_id"]).read_bytes() == scene
+
+
+def test_nothing_of_the_upload_is_read_before_sign_in_and_the_size_check(api):
+    stranger = api.loop.run_until_complete(_raw_submit(api.broker, user=None, blocks=[b"BLENDER"]))
+    assert stranger == (401, 0)
     r = api.client.put("/api/gpu/queue/config", json={"render_max_scene_mb": 1}, headers={"x-test-user": "root"})
     assert r.status_code == 200, r.text
-    assert _post(api.client, {"x-test-user": "u1"}, scene=b"BLENDER" + bytes(2 * 1024 * 1024)).status_code == 413
-    r = api.client.post("/api/gpu/render-jobs", headers={"x-test-user": "u1", "Content-Type": "multipart/form-data"},
-                        content=iter([b"x"]))  # no length said: refused, not read to find out
-    assert r.status_code == 411, r.text
-    assert read == []
+    said = api.loop.run_until_complete(_raw_submit(api.broker, blocks=[b"BLENDER"], declared=2 * 1024 * 1024))
+    assert said == (413, 0)
+
+
+def test_a_body_that_grows_past_the_limit_leaves_nothing(api):
+    r = api.client.put("/api/gpu/queue/config", json={"render_max_scene_mb": 1}, headers={"x-test-user": "root"})
+    assert r.status_code == 200, r.text
+    blocks = [b"BLENDER" + bytes(600_000), bytes(600_000), bytes(600_000)]  # no length declared
+    status, asked = api.loop.run_until_complete(_raw_submit(api.broker, blocks=blocks))
+    assert status == 413 and asked < 4 and _kept(api.broker) == []
+
+
+def test_a_broken_upload_leaves_nothing(api):
+    status, asked = api.loop.run_until_complete(
+        _raw_submit(api.broker, blocks=[b"BLENDER" + bytes(100_000)], end=False))
+    assert asked >= 2 and status != 202 and _kept(api.broker) == []
+    assert api.loop.run_until_complete(api.store.waiting_jobs()) == []
 
 
 def test_another_persons_render_job_is_404(api):
@@ -312,8 +365,8 @@ def test_taosctl_submit_status_fetch_cancel(tmp_path):
     seen = []
 
     class Client:
-        def upload(self, path, fields, name, file):
-            seen.append(("upload", path, fields, name, str(file)))
+        def upload(self, path, params, file):
+            seen.append(("upload", path, params, str(file)))
             return {"job_id": "ab12"}
 
         def get(self, path, params=None):

@@ -212,10 +212,13 @@ class Engine:
                 argv = sandbox_argv(self.bwrap, self.blender, SCRIPT, job_dir) + [
                     self.blender, "--background", "--factory-startup", "--disable-autoexec", "--offline-mode",
                     "--python-exit-code", "1", scene, "--python", SCRIPT, "--", "--job", job_dir,
-                    "--frames", ",".join(map(str, frames)), "--width", str(width), "--height", str(height),
-                    "--samples", str(samples), "--format", fmt]
-                with open(job_dir + ".log", "wb") as log:  # beside the job's folder: the job cannot swap it
-                    self.proc = _SPAWNER.submit(subprocess.Popen, argv, stdin=subprocess.DEVNULL, stdout=log,
+                    "--width", str(width), "--height", str(height), "--samples", str(samples), "--format", fmt]
+                # the frame list goes in on stdin: a long film is more than one argument may hold.
+                # It and the log lie beside the job's folder, where the job cannot swap them.
+                with open(job_dir + ".frames", "w") as f:
+                    f.write(",".join(map(str, frames)))
+                with open(job_dir + ".log", "wb") as log, open(job_dir + ".frames", "rb") as wanted:
+                    self.proc = _SPAWNER.submit(subprocess.Popen, argv, stdin=wanted, stdout=log,
                                                 stderr=log, start_new_session=True).result()
             except OSError as exc:
                 self.last_error = f"could not start the render: {exc}"
@@ -310,8 +313,9 @@ class Engine:
             if self.job == job:
                 self._kill()
             shutil.rmtree(self.job_dir(job), ignore_errors=True)  # does not follow links
-            if os.path.lexists(self.job_dir(job) + ".log"):
-                os.unlink(self.job_dir(job) + ".log")
+            for beside in (".log", ".frames"):
+                if os.path.lexists(self.job_dir(job) + beside):
+                    os.unlink(self.job_dir(job) + beside)
             for table in (self.results, self.started, self.formats):
                 table.pop(job, None)
             return 200, {"state": "new"}

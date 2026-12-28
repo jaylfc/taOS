@@ -1322,7 +1322,8 @@ different project, and 403 when the agent lacks the `canvas_read` scope or the
   token nothing is posted, and the asker polls `GET /api/decisions/{id}/agent`.
   An already delivered phone push or desktop toast cannot be withdrawn (no
   recall path exists yet).
-- **gpu_render**: render jobs on the graphics queue. `POST /api/gpu/render-jobs`,
+- **gpu_render**: render jobs on the graphics queue. `POST /api/gpu/render-jobs` (the body is
+  the `.blend` file, the settings are query parameters),
   `GET /api/gpu-queue/jobs/{id}` and `.../artifacts/{name}`, `DELETE /api/gpu/jobs/{id}`,
   for the agent's OWN renders only (others read as 404). No image jobs, queue list or
   settings. See `docs/gpu-placement.md`, "Render jobs".

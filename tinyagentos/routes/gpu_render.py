@@ -12,7 +12,6 @@ import shutil
 from dataclasses import dataclass
 
 from fastapi import APIRouter, HTTPException, Request
-from starlette.datastructures import UploadFile
 
 from tinyagentos.agent_token_auth import check_agent_scope, registry_agent_caller
 from tinyagentos.auth_context import current_user
@@ -27,7 +26,7 @@ FORMATS = ("png", "exr")
 # a plain, gzip or zstd compressed .blend
 MAGIC = (b"BLENDER", b"\x1f\x8b", b"\x28\xb5\x2f\xfd")
 MAX_FRAMES = 100_000
-FORM_SLACK = 64 * 1024  # the other fields and the multipart framing around the scene
+MAX_FRAME_NUMBER = 1_048_574  # the highest frame Blender has
 REQUIRED = object()
 DEFAULTS = {"first": REQUIRED, "last": REQUIRED, "width": 1920, "height": 1080, "samples": 64,
             "memory_mib": None, "max_run_s": 3600}
@@ -65,8 +64,9 @@ async def render_caller(request: Request) -> Caller:
 def _check(values: dict) -> None:
     if values["first"] < 0:
         raise HTTPException(400, "first must be 0 or more")
-    if not values["first"] <= values["last"] < values["first"] + MAX_FRAMES:
-        raise HTTPException(400, f"last must be from first to first + {MAX_FRAMES - 1}")
+    if not values["first"] <= values["last"] < values["first"] + MAX_FRAMES or values["last"] > MAX_FRAME_NUMBER:
+        raise HTTPException(400, f"last must be from first to first + {MAX_FRAMES - 1}, "
+                                 f"and at most {MAX_FRAME_NUMBER}")
     if values["format"] not in FORMATS:
         raise HTTPException(400, f"format must be one of {list(FORMATS)}")
     for key, (low, high) in LIMITS.items():
@@ -74,41 +74,39 @@ def _check(values: dict) -> None:
             raise HTTPException(400, f"{key} must be from {low} to {high}")
 
 
-async def _keep_scene(broker, job_id: str, scene: UploadFile, limit: int) -> None:
+async def _keep_scene(broker, job_id: str, request: Request, limit: int) -> None:
+    """The body, straight into the job's folder, counted as it arrives. Nothing is left of a
+    scene that is too large, is not a scene, or did not arrive whole."""
     path = render.scene_path(broker, job_id)
-    path.parent.mkdir(parents=True, exist_ok=True)
-    size, head = 0, b""
+    size, head, kept = 0, b"", False
     try:
+        path.parent.mkdir(parents=True, exist_ok=True)
         with open(path, "wb") as out:
-            while block := await scene.read(1024 * 1024):
+            async for block in request.stream():  # raises when the line drops
                 size += len(block)
                 if size > limit:
-                    raise HTTPException(413, f"the scene is larger than {limit // (1024 * 1024)} MiB")
-                head = head or block[:8]
+                    raise _too_large(limit)
+                if len(head) < 8:
+                    head += block[:8 - len(head)]
                 out.write(block)
         if not head.startswith(MAGIC):
             raise HTTPException(400, "this is not a .blend file")
+        kept = True
     except OSError as exc:
-        shutil.rmtree(path.parent, ignore_errors=True)
         raise HTTPException(507, f"the scene could not be kept: {exc.strerror}") from exc
-    except HTTPException:
-        shutil.rmtree(path.parent, ignore_errors=True)  # this request's own folder, nothing else in it
-        raise
+    finally:
+        if not kept:
+            shutil.rmtree(path.parent, ignore_errors=True)  # this request's own folder, nothing else in it
 
 
-def _length(request: Request, limit: int) -> None:
-    """The size is checked from what the sender declares, before any of the body is taken."""
-    length = request.headers.get("content-length", "")
-    if not length.isdigit():
-        raise HTTPException(411, "Content-Length is required")
-    if int(length) > limit + FORM_SLACK:
-        raise HTTPException(413, f"the scene is larger than {limit // (1024 * 1024)} MiB")
+def _too_large(limit: int) -> HTTPException:
+    return HTTPException(413, f"the scene is larger than {limit // (1024 * 1024)} MiB")
 
 
-def _numbers(form) -> dict:
+def _numbers(query) -> dict:
     values = {}
     for key, default in DEFAULTS.items():
-        given = form.get(key)
+        given = query.get(key)
         if given in (None, ""):
             if default is REQUIRED:
                 raise HTTPException(400, f"{key} is required")
@@ -123,27 +121,27 @@ def _numbers(form) -> dict:
 
 @router.post("/api/gpu/render-jobs", status_code=202)
 async def submit_render_job(request: Request):
-    """Multipart: the file ``scene``, ``first``, ``last``; optional ``width``, ``height``, ``samples``,
-    ``format`` (png or exr), ``memory_mib``, ``max_run_s``, ``app``.
+    """The body is the .blend file itself. Query: ``first``, ``last``; optional ``width``, ``height``,
+    ``samples``, ``format`` (png or exr), ``memory_mib``, ``max_run_s``, ``app``.
 
-    The form is read by hand, so that nothing of the body is taken before the
-    caller is known and the declared size is within the limit.
+    Not a multipart form: that would be spooled to /tmp, which on a small controller
+    is memory. Nothing of the body is taken before the caller, the settings and
+    the declared size are in order.
     """
     caller = await render_caller(request)
     broker = await _broker(request)
     if not render.renderers(broker):
         raise HTTPException(503, "no render engine is configured (a gpu_engines entry of kind blender)")
+    query = request.query_params
+    settings = {**_numbers(query), "format": query.get("format") or "png"}
+    app = (query.get("app") or "")[:100] or None
+    _check(settings)
     limit = (await config(broker)).render_max_scene_mb * 1024 * 1024
-    _length(request, limit)
-    async with request.form(max_files=1, max_fields=16) as form:
-        scene = form.get("scene")
-        if not isinstance(scene, UploadFile):
-            raise HTTPException(400, "the file 'scene' is required")
-        settings = {**_numbers(form), "format": str(form.get("format") or "png")}
-        app = str(form.get("app") or "")[:100] or None
-        _check(settings)
-        job_id = render.new_job_id()
-        await _keep_scene(broker, job_id, scene, limit)
+    declared = request.headers.get("content-length", "")
+    if declared.isdigit() and int(declared) > limit:
+        raise _too_large(limit)
+    job_id = render.new_job_id()
+    await _keep_scene(broker, job_id, request, limit)
     if caller.agent:
         band = AGENT
     else:

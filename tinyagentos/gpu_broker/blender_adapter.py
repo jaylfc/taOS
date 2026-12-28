@@ -17,15 +17,19 @@ from tinyagentos.gpu_broker.registry import EngineSpec
 DEFAULT_RENDER_MEMORY_MIB = 8192
 
 
+# what is asked while a render runs may not hang longer than this: a cancel is obeyed within 10 s
+POLL_TIMEOUT_S = 5.0
+
+
 class BlenderCtlAdapter:
     def __init__(self, spec: EngineSpec, token: str, *, timeout: float = 120.0):
         self.spec, self.name = spec, spec.name
         self._token, self._timeout = token, timeout
         self.job_id: str | None = None  # the job this adapter started and has not stopped yet
 
-    async def _call(self, method: str, path: str, **kw) -> httpx.Response:
+    async def _call(self, method: str, path: str, *, timeout: float | None = None, **kw) -> httpx.Response:
         try:
-            async with make_http_client(timeout=self._timeout) as c:
+            async with make_http_client(timeout=timeout or self._timeout) as c:
                 r = await c.request(method, f"{self.spec.url}{path}",
                                     headers={"Authorization": f"Bearer {self._token}"}, **kw)
         except EngineError:
@@ -48,7 +52,7 @@ class BlenderCtlAdapter:
                         run_s=self.spec.run_s if self.spec.run_s is not None else 0.0)
 
     async def job_state(self, job_id: str) -> dict:
-        return (await self._call("GET", f"/jobs/{job_id}")).json()
+        return (await self._call("GET", f"/jobs/{job_id}", timeout=POLL_TIMEOUT_S)).json()
 
     async def send_scene(self, job_id: str, path) -> None:
         size = path.stat().st_size
@@ -79,7 +83,7 @@ class BlenderCtlAdapter:
         """The finished frame in blocks; more than *limit* bytes is refused."""
         size = 0
         try:
-            async with make_http_client(timeout=self._timeout) as c:
+            async with make_http_client(timeout=POLL_TIMEOUT_S) as c:  # per read, not for the whole frame
                 async with c.stream("GET", f"{self.spec.url}/jobs/{job_id}/frames/{number}",
                                     headers={"Authorization": f"Bearer {self._token}"}) as r:
                     if r.status_code != 200:
@@ -88,7 +92,9 @@ class BlenderCtlAdapter:
                     async for block in r.aiter_bytes(1024 * 1024):
                         size += len(block)
                         if size > limit:
-                            raise EngineError(f"{self.name}: frame {number} is larger than {limit} bytes")
+                            # an answer, however wrong: asking again would not help
+                            raise EngineError(f"{self.name}: frame {number} is larger than {limit} bytes",
+                                              r.status_code)
                         yield block
         except EngineError:
             raise

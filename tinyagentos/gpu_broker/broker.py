@@ -42,6 +42,7 @@ class BrokerTimings:
     vram_timeout_s: float = 60.0
     hold_margin_s: float = 300.0
     renew_every_s: float = 60.0
+    engine_silent_s: float = 60.0  # a render engine may give no answer this long before the job fails
     blocked_poll_s: float = 5.0  # how often a waiting job re-reads placement and the cards when nothing woke it
     baseline_margin_mb: int = 256  # how far above the pre-job reading the card may sit once the image engine stopped
     # engines on a cluster worker: a card sample older than this reads as unknown

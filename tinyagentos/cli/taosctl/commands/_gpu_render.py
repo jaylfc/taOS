@@ -52,7 +52,7 @@ def _submit(args, client):
               "format": args.format, "max_run_s": args.max_run_s}
     if args.memory_mib is not None:
         fields["memory_mib"] = args.memory_mib
-    return client.upload("/api/gpu/render-jobs", fields, "scene", args.scene)
+    return client.upload("/api/gpu/render-jobs", fields, args.scene)
 
 
 def _status(args, client):

@@ -28,7 +28,12 @@ open(os.path.join(get('--job'), 'argv.json'), 'w').write(json.dumps(args))
 scene = open(os.path.join(get('--job'), 'scene.blend'), 'rb').read()
 if b'CRASH' in scene:
     os.kill(os.getpid(), 11)
-for n in get('--frames').split(','):
+asked = get('--frames') if '--frames' in mine else sys.stdin.read()
+asked = asked.split(',')
+if len(asked) > 100:  # a long film: say how many arrived and write the first only
+    open(os.path.join(get('--job'), 'count'), 'w').write('%d %s %s' % (len(asked), asked[0], asked[-1]))
+    asked = asked[:1]
+for n in asked:
     if b'SLOW' in scene:
         time.sleep(60)
     open(os.path.join(get('--job'), 'out', 'frame_%04d.png' % int(n)), 'wb').write(b'px %s' % n.encode())
@@ -266,3 +271,31 @@ def test_the_render_is_started_by_a_thread_that_outlives_the_request(tmp_path, m
     engine.timer.cancel()
     assert answers[0][0] == 200
     assert seen[0] is not request and seen[0].is_alive()
+
+
+@pytest.mark.parametrize("skip_every_second", [False, True])
+def test_a_film_of_100000_frames_starts(ctl, tmp_path, skip_every_second):
+    port = ctl()
+    first, last = 1, 100_000
+    skip = list(range(first + 1, last + 1, 2)) if skip_every_second else []
+    assert _req(port, "PUT", f"/jobs/{JOB}/scene", raw=b"BLENDER ok")[0] == 200
+    status, body = _req(port, "POST", f"/jobs/{JOB}/start", {
+        "holder": JOB, "first": first, "last": last, "skip": skip, "width": 8, "height": 8, "samples": 1,
+        "format": "png", "stop_after_s": 60})
+    assert status == 200, body
+    assert _until(port, ("done", "failed"))["state"] == "done"
+    count = (tmp_path / "jobs" / JOB / "count").read_text().split()
+    assert count == ([str(50_000), "1", "99999"] if skip_every_second else [str(100_000), "1", "100000"])
+
+
+def test_the_longest_skip_list_fits_the_request(ctl):
+    """A film resumed with all frames but one done, at the highest frame numbers Blender has."""
+    port = ctl()
+    last = 1_048_574
+    first = last - 99_999
+    assert _req(port, "PUT", f"/jobs/{JOB}/scene", raw=b"BLENDER ok")[0] == 200
+    status, body = _req(port, "POST", f"/jobs/{JOB}/start", {
+        "holder": JOB, "first": first, "last": last, "skip": list(range(first, last)), "width": 8, "height": 8,
+        "samples": 1, "format": "png", "stop_after_s": 60})
+    assert status == 200, body
+    assert _until(port, ("done", "failed"))["frames"] == [last]

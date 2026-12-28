@@ -54,7 +54,6 @@ def use_card(scene) -> str:
 def main() -> None:
     p = argparse.ArgumentParser()
     p.add_argument("--job", required=True)
-    p.add_argument("--frames", required=True)
     for name in ("width", "height", "samples"):
         p.add_argument(f"--{name}", type=int, required=True)
     p.add_argument("--format", choices=("png", "exr"), required=True)
@@ -81,7 +80,7 @@ def main() -> None:
     render.use_file_extension = True
     render.use_sequencer = False
     print(f"rendering with {use_card(scene)}", flush=True)
-    for number in (int(n) for n in a.frames.split(",") if n):
+    for number in (int(n) for n in sys.stdin.read().split(",") if n):  # the frames to make
         part = os.path.join(a.job, "out", f"part_{number:04d}.{a.format}")
         scene.frame_set(number)
         render.filepath = part

@@ -26,6 +26,10 @@ class RenderWorld(World):
         self.job: dict | None = None
         self.frames: list[int] = []
         self.on_poll = None  # called on every state read, to act in the middle of a render
+        self.silent = 0  # this many state reads get no answer at all (-1: every one from now on)
+        self.silent_frames = 0  # the same for frame downloads
+        self.status_error = 0  # state reads answer this HTTP status
+        self.timeouts: dict[str, float] = {}  # the read timeout the controller asked for, by kind of call
         self.frame_bytes: bytes | None = None  # what every frame download answers
         self.stuck = False  # a render that makes no progress until it is stopped
 
@@ -59,17 +63,29 @@ class RenderWorld(World):
             self.rendering = False
             return httpx.Response(200, json={})
         if rest.startswith("/frames/"):
+            self.timeouts["frame"] = req.extensions["timeout"]["read"]
+            if self.silent_frames:
+                self.silent_frames -= 1
+                raise httpx.ConnectError("connection reset", request=req)
             n = int(rest.rsplit("/", 1)[1])
             return httpx.Response(200, content=self.frame_bytes or b"frame %d" % n)
         if rest == "" and req.method == "DELETE":
             self.scenes.pop(job_id, None)
             return httpx.Response(200, json={})
         if rest == "":
+            self.timeouts["state"] = req.extensions["timeout"]["read"]
+            if self.job is not None and self.silent:
+                self.silent -= 1
+                raise httpx.ConnectError("connection refused", request=req)
+            if self.job is not None and self.status_error:
+                return httpx.Response(self.status_error, json={"error": "broken"})
             if self.job is None:
                 state = "new" if job_id not in self.scenes else "ready"
                 return httpx.Response(200, json={"state": state, "frames": []})
             if self.on_poll:
                 self.on_poll(self)
+            if self.job is None:  # it restarted during this very read
+                return httpx.Response(200, json={"state": "ready", "frames": []})
             return httpx.Response(200, json=self._advance())
         return httpx.Response(404)
 

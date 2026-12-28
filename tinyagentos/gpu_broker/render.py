@@ -205,12 +205,13 @@ async def _on_the_card(broker, job: dict, engine) -> set[str] | None:
 
 async def _turns(broker, job_id: str, engine, dev, blockers, unloaded, renewers, sw) -> set[str] | None:
     made_room = False
+    # read once: the hold on an unloaded engine is sized with it, so no turn on this card may be longer
+    turn_s = (await config(broker)).render_turn_s
     while True:
         job = await broker.store.get_job(job_id)
         s, done = dict(job["settings"]), set(done_frames(broker, job))
         if len(done) == total_frames(job):
             return None
-        turn_s = (await config(broker)).render_turn_s
         left = s["max_run_s"] - s.get("ran_s", 0.0)
         if left <= 0:
             raise JobError(_over_time(s))
@@ -252,32 +253,60 @@ async def _turns(broker, job_id: str, engine, dev, blockers, unloaded, renewers,
 
 
 async def _follow(broker, job_id: str, engine, s: dict, done: set[int]) -> tuple[int, dict]:
-    """Poll one turn: fetch each finished frame, obey cancel and the longest run time."""
+    """Poll one turn: fetch each finished frame, obey cancel and the longest run time.
+
+    An engine that gives no answer at all is asked again for ``engine_silent_s``;
+    an answer with an error status fails the job at once.
+    """
     loop = asyncio.get_running_loop()
     begun, ran_before, new = loop.time(), s.get("ran_s", 0.0), 0
-    total = s["last"] - s["first"] + 1
+    silent_since = None
     try:
         while True:
             await asyncio.sleep(broker.t.poll_s)
             _asked_to_stop(await broker.store.get_job(job_id))
-            state = await engine.job_state(job_id)
-            for number in state.get("frames") or []:
-                if number in done or not s["first"] <= number <= s["last"]:
-                    continue
-                await fetch_frame(engine, job_id, number, frames_dir(broker, job_id) / frame_name(number, s["format"]),
-                                  s["width"] * s["height"] * MAX_PIXEL_BYTES + 1024 * 1024)
-                done.add(number)
-                new += 1
-                await broker._event(job_id, "frame", {"frame": number, "done": len(done), "total": total})
+            over = ran_before + loop.time() - begun >= s["max_run_s"]
+            try:
+                state = await engine.job_state(job_id)
+                new += await _take_frames(broker, job_id, engine, s, done, state)
+            except EngineError as exc:
+                if over:
+                    raise JobError(_over_time(s)) from exc
+                if exc.status is not None:
+                    raise
+                if silent_since is None:
+                    silent_since = loop.time()
+                    await broker._event(job_id, "engine_silent", {"engine": engine.name, "error": str(exc)})
+                if loop.time() - silent_since >= broker.t.engine_silent_s:
+                    raise
+                continue
+            silent_since = None
             if state.get("first_frame_s") and not s.get("first_frame_s"):
                 s["first_frame_s"] = state["first_frame_s"]
-            if state["state"] not in ("running", "ready"):
+            if state["state"] in ("new", "ready"):  # it was started, and the engine no longer knows that
+                raise JobError(f"{engine.name} lost the render (was it restarted?)")
+            if state["state"] != "running":
                 return new, state
-            if ran_before + loop.time() - begun >= s["max_run_s"]:
+            if over:
                 raise JobError(_over_time(s))
     finally:
         s["ran_s"] = ran_before + loop.time() - begun
         await broker.store.update_job(job_id, settings=s)
+
+
+async def _take_frames(broker, job_id: str, engine, s: dict, done: set[int], state: dict) -> int:
+    """Fetch the finished frames not yet here. Returns how many."""
+    new, total = 0, s["last"] - s["first"] + 1
+    for number in state.get("frames") or []:
+        if number in done or not s["first"] <= number <= s["last"]:
+            continue
+        _asked_to_stop(await broker.store.get_job(job_id))  # a long list of frames must not delay a cancel
+        await fetch_frame(engine, job_id, number, frames_dir(broker, job_id) / frame_name(number, s["format"]),
+                          s["width"] * s["height"] * MAX_PIXEL_BYTES + 1024 * 1024)
+        done.add(number)
+        new += 1
+        await broker._event(job_id, "frame", {"frame": number, "done": len(done), "total": total})
+    return new
 
 
 def _asked_to_stop(job: dict) -> None:
