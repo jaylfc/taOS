@@ -47,9 +47,11 @@ Item {
         property int percent: 0
         property color arcColor: Theme.accent
         property real strokeW: 2.6
+        readonly property color trackColor: mf.trackC   // a theme change can leave the arc's colour and still change the track
         antialiasing: true
         onPercentChanged: requestPaint()
         onArcColorChanged: requestPaint()
+        onTrackColorChanged: requestPaint()
         onWidthChanged: requestPaint()
         onPaint: {
             var ctx = getContext("2d");
@@ -60,7 +62,7 @@ Item {
             ctx.lineCap = "round";
             ctx.beginPath();
             ctx.arc(cx, cy, r, 0, Math.PI * 2);
-            ctx.strokeStyle = mf.trackC;
+            ctx.strokeStyle = trackColor;
             ctx.stroke();
             var p = Math.max(0, Math.min(100, percent)) / 100.0;
             if (p > 0) {
@@ -225,12 +227,14 @@ Item {
         width: 26; height: 26
 
         RingGauge {
+            objectName: "metricLimitsOuter"
             anchors.fill: parent
             percent: mf.hasMetrics ? Metrics.limitsPrimaryPercent : 0
             arcColor: (mf.hasMetrics && Metrics.limitsPrimaryPercent < 45) ? Theme.attention : Theme.accent
             strokeW: 2.6
         }
         RingGauge {
+            objectName: "metricLimitsInner"
             visible: mf.hasMetrics && Metrics.limitsSecondaryPercent >= 0
             anchors.centerIn: parent
             width: 14; height: 14
