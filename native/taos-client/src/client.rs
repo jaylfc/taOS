@@ -11,9 +11,9 @@ use reqwest::header::{
 };
 use reqwest::{Method, RequestBuilder, Response};
 use serde::de::DeserializeOwned;
-use serde::Serialize;
 
 use crate::error::{Error, Result};
+pub(crate) use crate::req::Req;
 use crate::session::{Jar, Session, CSRF_COOKIE, SESSION_COOKIE};
 
 /// Default controller address.
@@ -441,108 +441,4 @@ pub(crate) fn decode<T: DeserializeOwned>(bytes: &[u8]) -> Result<T> {
         let path = e.path().to_string();
         Error::decode(path, e.inner().to_string(), bytes)
     })
-}
-
-/// A request description, built fluently and executed by [`Client`].
-#[derive(Clone)]
-pub(crate) struct Req {
-    pub(crate) method: Method,
-    /// Already percent-encoded path, starting with `/`.
-    pub(crate) path: String,
-    pub(crate) query: Vec<(String, String)>,
-    pub(crate) json: Option<serde_json::Value>,
-    pub(crate) accept: &'static str,
-    pub(crate) redirect_ok: bool,
-    pub(crate) stream: bool,
-    /// The response may carry secrets: decode errors must not quote the body.
-    pub(crate) sensitive: bool,
-}
-
-impl fmt::Debug for Req {
-    // The JSON body can hold a password or a PIN, so it is never printed.
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("Req")
-            .field("method", &self.method)
-            .field("path", &self.path)
-            .field(
-                "query",
-                &self.query.iter().map(|(k, _)| k).collect::<Vec<_>>(),
-            )
-            .field("json", &self.json.as_ref().map(|_| "<redacted>"))
-            .finish_non_exhaustive()
-    }
-}
-
-impl Req {
-    fn new(method: Method, path: impl Into<String>) -> Self {
-        Self {
-            method,
-            path: path.into(),
-            query: Vec::new(),
-            json: None,
-            accept: "application/json",
-            redirect_ok: false,
-            stream: false,
-            sensitive: false,
-        }
-    }
-    pub(crate) fn get(path: impl Into<String>) -> Self {
-        Self::new(Method::GET, path)
-    }
-    pub(crate) fn post(path: impl Into<String>) -> Self {
-        Self::new(Method::POST, path)
-    }
-    pub(crate) fn put(path: impl Into<String>) -> Self {
-        Self::new(Method::PUT, path)
-    }
-    pub(crate) fn delete(path: impl Into<String>) -> Self {
-        Self::new(Method::DELETE, path)
-    }
-    pub(crate) fn query(mut self, k: &str, v: impl ToString) -> Self {
-        self.query.push((k.to_string(), v.to_string()));
-        self
-    }
-    pub(crate) fn opt_query(self, k: &str, v: Option<impl ToString>) -> Self {
-        match v {
-            Some(v) => self.query(k, v),
-            None => self,
-        }
-    }
-    pub(crate) fn json_body<B: Serialize>(mut self, body: &B) -> Result<Self> {
-        self.json = Some(
-            serde_json::to_value(body)
-                .map_err(|e| Error::InvalidInput(format!("request body: {e}")))?,
-        );
-        Ok(self)
-    }
-    pub(crate) fn redirect_ok(mut self) -> Self {
-        self.redirect_ok = true;
-        self
-    }
-    pub(crate) fn streaming(mut self, accept: &'static str) -> Self {
-        self.stream = true;
-        self.accept = accept;
-        self
-    }
-    pub(crate) fn sensitive(mut self) -> Self {
-        self.sensitive = true;
-        self
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn req_debug_never_prints_the_body() {
-        let req = Req::post("/auth/login")
-            .json_body(&serde_json::json!({"password": "hunter2-pw", "pin": "4321"}))
-            .expect("body");
-        let dump = format!("{req:?} {req:#?}");
-        assert!(
-            !dump.contains("hunter2") && !dump.contains("4321"),
-            "{dump}"
-        );
-    }
 }

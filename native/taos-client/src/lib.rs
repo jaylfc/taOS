@@ -28,6 +28,7 @@
 
 mod client;
 mod error;
+mod req;
 mod session;
 mod util;
 
