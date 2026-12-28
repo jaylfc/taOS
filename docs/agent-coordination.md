@@ -2716,6 +2716,18 @@ member-visible view of what is loaded.
 - Telemetry is best-effort at every hook: a feed failure is logged and never
   fails a model load or an inference request.
 
+### Which models the screensaver shows
+
+`GET /api/activity/model-switches` (signed-in person only) lists every model the
+person's agents used in the last 30 days, every model with a switch, and every
+model the screensaver picture still keeps: the newest one of each agent and
+route stays there after its hour, until the person hides it. A kept model lists
+the active agents that keep it, under the same filter the picture uses, so it is
+never listed with no agent under it. Models used in a
+coding session count for a device only when it holds `sessions:read`. The uses
+stay on this controller when an agent is moved to another one. Details:
+[`routes.d/device-activity.md`](routes.d/device-activity.md).
+
 ## LoRA Studio routes (session-only, no agent scope)
 
 Route module `tinyagentos/routes/lora_studio.py`. These are OWNER routes: they
