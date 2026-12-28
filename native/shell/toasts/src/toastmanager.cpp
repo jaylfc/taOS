@@ -10,6 +10,7 @@
 #include <QScreen>
 #include <cstdio>
 
+#include "dockpresence.h"
 #include "toastcontroller.h"
 #include "toastmodel.h"
 #include "toastsettings.h"
@@ -19,8 +20,9 @@ using namespace Qt::StringLiterals;
 constexpr int kEdgeMargin = 8; // from the screen edge (or from the bar or dock, whose exclusive zones are respected)
 // (sideways the stack says its own: none on a phone, where its padding alone is the distance from the screen edge)
 
-ToastManager::ToastManager(ToastController *ctl, ToastSettings *settings, QQmlEngine *engine, QObject *parent)
-    : QObject(parent), m_ctl(ctl), m_settings(settings), m_engine(engine) {}
+ToastManager::ToastManager(ToastController *ctl, ToastSettings *settings, QQmlEngine *engine,
+                           DockPresenceClient *dockPresence, QObject *parent)
+    : QObject(parent), m_ctl(ctl), m_settings(settings), m_engine(engine), m_dockPresence(dockPresence) {}
 
 ToastManager::~ToastManager()
 {
@@ -32,6 +34,10 @@ ToastManager::~ToastManager()
 
 bool ToastManager::wanted(QScreen *s) const
 {
+    // Rule 6 of DESIGN.md section 5b: while the dock is present on this screen, notifications show in the dock pill
+    // instead of the floating toast stack; when the dock is absent, toasts come back.
+    if (m_dockPresence && s && m_dockPresence->presentOn(DockPresence::outputKey(s->name())))
+        return false;
     return m_settings->outputs() == u"all"_s || s == QGuiApplication::primaryScreen();
 }
 
@@ -39,6 +45,8 @@ void ToastManager::start()
 {
     connect(m_settings, &ToastSettings::changed, this, [this] { syncScreens(); applyAll(); });
     connect(m_ctl, &ToastController::keyboardChanged, this, &ToastManager::applyAll);
+    if (m_dockPresence)
+        connect(m_dockPresence, &DockPresenceClient::changed, this, &ToastManager::syncScreens);
     connect(qGuiApp, &QGuiApplication::screenAdded, this, &ToastManager::syncScreens);
     connect(qGuiApp, &QGuiApplication::screenRemoved, this, &ToastManager::removeScreen);
     connect(qGuiApp, &QGuiApplication::primaryScreenChanged, this, &ToastManager::syncScreens);

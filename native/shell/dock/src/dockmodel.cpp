@@ -255,13 +255,15 @@ void DockModel::setDownloads(int count, const QString &newest) {
 }
 
 QVector<DockModel::ZoneRun> DockModel::zoneRuns() const {
-    auto islandId = [](const QString &z) {
-        return (z == QLatin1String("apps") || z == QLatin1String("pinned") || z == QLatin1String("open"))
-            ? QStringLiteral("apps") : z;
+    auto islandId = [](const DockItem &it) {
+        if (it.itemId == QLatin1String("pill")) return QStringLiteral("pill");
+        if (it.zone == QLatin1String("apps") || it.zone == QLatin1String("pinned") || it.zone == QLatin1String("open"))
+            return QStringLiteral("apps");
+        return it.zone;
     };
     QVector<ZoneRun> runs;
     for (int i = 0; i < m_items.size(); ++i) {
-        const QString id = islandId(m_items[i].zone);
+        const QString id = islandId(m_items[i]);
         if (runs.isEmpty() || runs.last().zone != id) runs << ZoneRun{id, i, 0};
         ++runs.last().count;
     }

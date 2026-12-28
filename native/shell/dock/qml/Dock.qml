@@ -65,13 +65,29 @@ Item {
         var ctrl = e.modifiers & Qt.ControlModifier
         var back = Dock.vertical ? Qt.Key_Up : Qt.Key_Left
         var fwd = Dock.vertical ? Qt.Key_Down : Qt.Key_Right
-        if (e.key === back || e.key === fwd) { if (ctrl) jumpZone(e.key === fwd ? 1 : -1); else move(e.key === fwd ? 1 : -1); e.accepted = true }
+        if (e.key === back || e.key === fwd) {
+            var delta = e.key === fwd ? 1 : -1
+            var focusedItem = focusIndex >= 0 ? items.itemAt(focusIndex) : null
+            if (!ctrl && focusedItem && focusedItem.isPill && Dock.pillExpanded && focusedItem.movePillAction(delta)) {
+                e.accepted = true
+                return
+            }
+            if (ctrl) jumpZone(delta); else move(delta)
+            e.accepted = true
+        }
         else if (e.key === Qt.Key_PageDown || e.key === Qt.Key_PageUp) { jumpZone(e.key === Qt.Key_PageDown ? 1 : -1); e.accepted = true }
         else if (e.key === Qt.Key_Tab) { move(1); e.accepted = true }
         else if (e.key === Qt.Key_Backtab) { move(-1); e.accepted = true }
         else if (e.key === Qt.Key_Home) { focusIndex = 0; e.accepted = true }
         else if (e.key === Qt.Key_End) { focusIndex = Dock.model.count - 1; e.accepted = true }
-        else if (e.key === Qt.Key_Return || e.key === Qt.Key_Enter || e.key === Qt.Key_Space) { if (focusIndex >= 0) Dock.activate(focusIndex); e.accepted = true }
+        else if (e.key === Qt.Key_Return || e.key === Qt.Key_Enter || e.key === Qt.Key_Space) {
+            if (focusIndex >= 0) {
+                var cur = items.itemAt(focusIndex)
+                if (cur && cur.isPill) cur.activatePill()
+                else Dock.activate(focusIndex)
+            }
+            e.accepted = true
+        }
         else if (e.key === Qt.Key_Menu || (e.key === Qt.Key_F10 && (e.modifiers & Qt.ShiftModifier))) {
             if (ctrl) stripMenu()
             else { var it = items.itemAt(focusIndex); if (it) it.openMenuHere(false) }
@@ -108,8 +124,13 @@ Item {
             model: root.pills ? Dock.zoneRects : []
             delegate: DockGlass {
                 required property var modelData
+                readonly property bool isPillZone: modelData.zone === "pill"
                 objectName: "dock-zone:" + modelData.zone
                 x: modelData.x; y: modelData.y; width: modelData.width; height: modelData.height
+                customRadius: isPillZone && Dock.pillExpanded ? 24 : -1
+                Behavior on width { enabled: isPillZone && !Theme.reduceMotion; NumberAnimation { duration: 450; easing.type: Easing.OutBack; easing.overshoot: 1.35 } }
+                Behavior on height { enabled: isPillZone && !Theme.reduceMotion; NumberAnimation { duration: 450; easing.type: Easing.OutBack; easing.overshoot: 1.35 } }
+                Behavior on y { enabled: isPillZone && !Theme.reduceMotion; NumberAnimation { duration: 450; easing.type: Easing.OutBack; easing.overshoot: 1.35 } }
                 property real islandLift: (!Theme.reduceMotion && !Dock.attached && root.hoveredZone === modelData.zone) ? 2 : 0
                 Behavior on islandLift {
                     enabled: !Theme.reduceMotion

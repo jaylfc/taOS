@@ -39,7 +39,8 @@ Item {
     readonly property bool isApp: kind === "app" || kind === "minimised"
     readonly property bool isClock: itemId === "clock"
     readonly property bool isStatus: itemId === "status"
-    readonly property string islandKey: (zone === "apps" || zone === "pinned" || zone === "open") ? "apps" : zone
+    readonly property bool isPill: itemId === "pill"
+    readonly property string islandKey: isPill ? "pill" : (zone === "apps" || zone === "pinned" || zone === "open") ? "apps" : zone
     readonly property bool hovered: press.containsMouse
     readonly property bool pressed: press.pressed
 
@@ -57,11 +58,14 @@ Item {
     readonly property bool showLocation: kind === "app" && locationLetter !== "" && showLocationMark
 
     // geometry from the controller: (offset along the strip, length); the cross size is the strip's
+    // (expanded pill grows upward above the strip by Dock.pillExtraCross).
     readonly property var geom: Dock.itemSlots[index] || ({ main: 0, length: Dock.cell })
     x: Dock.vertical ? 0 : geom.main
-    y: Dock.vertical ? geom.main : 0
+    y: Dock.vertical ? geom.main : (isPill ? -Dock.pillExtraCross : 0)
     width: Dock.vertical ? flowItem.width : geom.length
-    height: Dock.vertical ? geom.length : flowItem.height
+    height: Dock.vertical ? geom.length : (flowItem.height + (isPill ? Dock.pillExtraCross : 0))
+    function activatePill() { pillFace.activatePrimary() }
+    function movePillAction(delta) { return pillFace.moveActionFocus(delta) }
 
     readonly property bool kbd: Dock.keyboardActive && host && host.focusIndex === index
     activeFocusOnTab: false
@@ -94,11 +98,11 @@ Item {
             NumberAnimation { to: 0.45; duration: 600; easing.type: Easing.InOutSine }
             NumberAnimation { to: 1.0; duration: 600; easing.type: Easing.InOutSine }
         }
-        // Magnification: grows towards the pointer, away from the screen edge. Off under reduced motion; never the clock or status island.
+        // Magnification: grows towards the pointer, away from the screen edge. Off under reduced motion; never the clock, status or pill island.
         readonly property real along: slot.geom.main + slot.geom.length / 2
-        readonly property real mag: (Dock.magnify && !Theme.reduceMotion && !slot.isClock && !slot.isStatus && host.ptrMain > -5000)
+        readonly property real mag: (Dock.magnify && !Theme.reduceMotion && !slot.isClock && !slot.isStatus && !slot.isPill && host.ptrMain > -5000)
             ? 1 + 0.55 * Math.exp(-Math.pow((along - host.ptrMain) / (Dock.cell * 1.25), 2)) : 1
-        readonly property bool appHover: !slot.cells && !slot.isClock && !slot.isStatus && slot.hovered && !slot.dragging && !Theme.reduceMotion && !Dock.magnify
+        readonly property bool appHover: !slot.cells && !slot.isClock && !slot.isStatus && !slot.isPill && slot.hovered && !slot.dragging && !Theme.reduceMotion && !Dock.magnify
         readonly property real targetLift: Theme.reduceMotion ? 0
             : slot.cells ? (slot.hovered ? 3 : 0)
             : appHover ? 5
@@ -127,7 +131,7 @@ Item {
         // The icon sits centred in its 32x40 slot, with the indicator pill at bottom 2 px.
         ItemFace {
             id: iconBox
-            visible: !slot.isClock && !slot.isStatus
+            visible: !slot.isClock && !slot.isStatus && !slot.isPill
             slot: slot
             width: slot.cells ? 24 : Dock.iconSize
             height: width
@@ -156,6 +160,21 @@ Item {
                 anchors.fill: parent
             }
         }
+        Rectangle {
+            visible: slot.isPill
+            anchors.fill: parent
+            radius: Math.round((Dock.pillExpanded ? 24 : Dock.radius) * Theme.radiusScale)
+            color: "transparent"
+            border.width: (!slot.cells && slot.kbd && !Dock.pillExpanded) ? 2 : 0
+            border.color: Theme.focusRing
+            PillFace {
+                id: pillFace
+                visible: slot.isPill
+                vertical: Dock.vertical
+                keyboardFocused: slot.kbd
+                anchors.fill: parent
+            }
+        }
         Rectangle {   // cells: a small tick under a running app's cell
             visible: slot.cells && slot.running && slot.kind === "app"
             width: 10
@@ -179,8 +198,9 @@ Item {
     MouseArea {
         id: press
         anchors.fill: parent
+        z: slot.isPill ? -1 : 0
         hoverEnabled: true
-        acceptedButtons: Qt.LeftButton | Qt.RightButton | Qt.MiddleButton
+        acceptedButtons: slot.isPill ? Qt.RightButton : (Qt.LeftButton | Qt.RightButton | Qt.MiddleButton)
         property real startMain: 0
         function mainPos(m) { var p = press.mapToItem(slot.flowItem, m.x, m.y); return Dock.vertical ? p.y : p.x }
         onPressed: (m) => { if (m.button === Qt.LeftButton) { startMain = mainPos(m); slot.dragDelta = 0 } }

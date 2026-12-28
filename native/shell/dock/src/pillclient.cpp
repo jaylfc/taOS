@@ -1,0 +1,171 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+#include "pillclient.h"
+
+#include <QDBusConnectionInterface>
+#include <QDBusMessage>
+#include <QDBusPendingCall>
+#include <QDBusPendingCallWatcher>
+#include <QDBusPendingReply>
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QJsonObject>
+
+using namespace Qt::StringLiterals;
+
+namespace {
+constexpr const char *kPillService = "my.taos.Pilld";
+constexpr const char *kPillPath = "/my/taos/Pilld";
+constexpr const char *kPillIface = "my.taos.Pilld1";
+}  // namespace
+
+PillClient::PillClient(const QDBusConnection &bus, QObject *parent)
+    : QObject(parent), m_bus(bus) {}
+
+void PillClient::start() {
+    if (!m_bus.isConnected()) return;
+    if (!m_watcher) {
+        m_watcher = new QDBusServiceWatcher(
+            QString::fromLatin1(kPillService), m_bus,
+            QDBusServiceWatcher::WatchForRegistration | QDBusServiceWatcher::WatchForUnregistration, this);
+        connect(m_watcher, &QDBusServiceWatcher::serviceRegistered, this, &PillClient::onServiceRegistered);
+        connect(m_watcher, &QDBusServiceWatcher::serviceUnregistered, this, &PillClient::onServiceUnregistered);
+    }
+    m_bus.connect(QString::fromLatin1(kPillService), QString::fromLatin1(kPillPath),
+                  QString::fromLatin1(kPillIface), QStringLiteral("ItemsChanged"),
+                  this, SLOT(onItemsChanged(QString)));
+    m_bus.connect(QString::fromLatin1(kPillService), QString::fromLatin1(kPillPath),
+                  QString::fromLatin1(kPillIface), QStringLiteral("LockedChanged"),
+                  this, SLOT(onLockedChanged(bool)));
+    if (m_bus.interface() && m_bus.interface()->isServiceRegistered(QString::fromLatin1(kPillService))) {
+        registerAndFetch();
+    }
+}
+
+void PillClient::registerAndFetch() {
+    if (!m_bus.isConnected()) return;
+    QDBusMessage reg = QDBusMessage::createMethodCall(
+        QString::fromLatin1(kPillService), QString::fromLatin1(kPillPath),
+        QString::fromLatin1(kPillIface), QStringLiteral("RegisterFace"));
+    auto *rw = new QDBusPendingCallWatcher(m_bus.asyncCall(reg), this);
+    connect(rw, &QDBusPendingCallWatcher::finished, this, [this](QDBusPendingCallWatcher *w) {
+        w->deleteLater();
+        QDBusPendingReply<QString> reply = *w;
+        if (reply.isError()) return;
+        m_connected = true;
+        QDBusMessage get = QDBusMessage::createMethodCall(
+            QString::fromLatin1(kPillService), QString::fromLatin1(kPillPath),
+            QString::fromLatin1(kPillIface), QStringLiteral("GetItems"));
+        auto *gw = new QDBusPendingCallWatcher(m_bus.asyncCall(get), this);
+        connect(gw, &QDBusPendingCallWatcher::finished, this, [this](QDBusPendingCallWatcher *w2) {
+            w2->deleteLater();
+            QDBusPendingReply<QString> r2 = *w2;
+            if (!r2.isError()) applyItemsJson(r2.value());
+        });
+        emit changed();
+    });
+}
+
+void PillClient::onServiceRegistered(const QString &) {
+    registerAndFetch();
+}
+
+void PillClient::onServiceUnregistered(const QString &) {
+    m_connected = false;
+    clearItem();
+}
+
+void PillClient::onItemsChanged(const QString &json) {
+    m_connected = true;
+    applyItemsJson(json);
+}
+
+void PillClient::onLockedChanged(bool locked) {
+    setLockedState(locked);
+}
+
+void PillClient::setLockedState(bool locked) {
+    if (m_locked == locked) return;
+    m_locked = locked;
+    emit changed();
+}
+
+void PillClient::clearItem() {
+    const bool had = m_kind != QLatin1String("rest") || !m_itemId.isEmpty();
+    m_kind = QStringLiteral("rest");
+    m_itemId.clear();
+    m_notifyId = 0;
+    m_title.clear();
+    m_body.clear();
+    m_appName.clear();
+    m_percent = 0;
+    m_muted = false;
+    m_actions.clear();
+    if (had) emit changed();
+}
+
+void PillClient::applyItemsJson(const QString &json) {
+    const QJsonDocument doc = QJsonDocument::fromJson(json.toUtf8());
+    if (!doc.isArray() || doc.array().isEmpty()) {
+        clearItem();
+        return;
+    }
+    const QJsonObject top = doc.array().first().toObject();
+    const QString kind = top.value(u"kind"_s).toString();
+    if (kind.isEmpty()) {
+        clearItem();
+        return;
+    }
+    m_kind = kind;
+    m_itemId = top.value(u"id"_s).toString();
+    m_notifyId = quint32(top.value(u"notifyId"_s).toInteger(0));
+    m_title = top.value(u"title"_s).toString();
+    m_body = top.value(u"body"_s).toString();
+    m_appName = top.value(u"appName"_s).toString();
+    m_percent = top.value(u"percent"_s).toInt(0);
+    m_muted = top.value(u"muted"_s).toBool(false);
+    m_actions.clear();
+    const QJsonArray acts = top.value(u"actions"_s).toArray();
+    for (const QJsonValue &av : acts) {
+        const QJsonObject ao = av.toObject();
+        const QString key = ao.value(u"key"_s).toString();
+        const QString label = ao.value(u"label"_s).toString();
+        if (!key.isEmpty() || !label.isEmpty()) {
+            m_actions << QVariantMap{{u"key"_s, key}, {u"label"_s, label.isEmpty() ? key : label}};
+        }
+    }
+    emit changed();
+
+    // Announce each new agent question once for screen readers.
+    if (m_kind == QLatin1String("question") && !m_itemId.isEmpty() && m_itemId != m_lastAnnouncedQuestionId) {
+        m_lastAnnouncedQuestionId = m_itemId;
+        m_announcement = m_body.isEmpty() ? m_title : (m_title + QStringLiteral(": ") + m_body);
+        emit announcementChanged(m_announcement);
+    }
+}
+
+void PillClient::invokeAction(quint32 notifyId, const QString &key) {
+    if (!m_bus.isConnected() || notifyId == 0) return;
+    QDBusMessage m = QDBusMessage::createMethodCall(
+        QString::fromLatin1(kPillService), QString::fromLatin1(kPillPath),
+        QString::fromLatin1(kPillIface), QStringLiteral("InvokeAction"));
+    m.setArguments({notifyId, key});
+    m_bus.asyncCall(m);
+}
+
+void PillClient::dismiss(const QString &id) {
+    if (!m_bus.isConnected() || id.isEmpty()) return;
+    QDBusMessage m = QDBusMessage::createMethodCall(
+        QString::fromLatin1(kPillService), QString::fromLatin1(kPillPath),
+        QString::fromLatin1(kPillIface), QStringLiteral("Dismiss"));
+    m.setArguments({id});
+    m_bus.asyncCall(m);
+}
+
+void PillClient::consumeCode(const QString &id) {
+    if (!m_bus.isConnected() || id.isEmpty()) return;
+    QDBusMessage m = QDBusMessage::createMethodCall(
+        QString::fromLatin1(kPillService), QString::fromLatin1(kPillPath),
+        QString::fromLatin1(kPillIface), QStringLiteral("ConsumeCode"));
+    m.setArguments({id});
+    m_bus.asyncCall(m);
+}

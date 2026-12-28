@@ -70,9 +70,10 @@ Item {
             visible: !st.isWired
             anchors.fill: parent
             readonly property color activeC: st.isOffline ? st.dimInk : st.ink
-            readonly property bool arc1On: !st.isOffline && st.wifiStrength >= 34
-            readonly property bool arc2On: !st.isOffline && st.wifiStrength >= 67
-            readonly property bool arc3On: !st.isOffline && st.wifiStrength >= 85
+            readonly property bool wifiUnknown: !st.isOffline && st.wifiStrength <= 0
+            readonly property bool arc1On: !st.isOffline && (wifiUnknown || st.wifiStrength >= 26)
+            readonly property bool arc2On: !st.isOffline && (wifiUnknown || st.wifiStrength >= 51)
+            readonly property bool arc3On: !st.isOffline && (wifiUnknown || st.wifiStrength >= 76)
             Shape {
                 width: 24; height: 24
                 scale: ng.px / 24.0

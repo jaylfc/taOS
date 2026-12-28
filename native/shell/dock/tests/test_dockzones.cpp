@@ -72,7 +72,7 @@ private slots:
         QCOMPARE(c.zones, DockZones::defaults());
         QCOMPARE(c.zoneStyle, QStringLiteral("theme"));
         QCOMPARE(DockZones::summary(c.zones), QStringLiteral("pinned open system custom"));
-        QCOMPARE(c.zones[2].items, QStringList{QStringLiteral("status")});
+        QCOMPARE(c.zones[2].items, (QStringList{QStringLiteral("pill"), QStringLiteral("status")}));
         QVERIFY(c.zones.last().items.isEmpty());
         QCOMPARE(c.pinned, (QStringList{QStringLiteral("kitty"), QStringLiteral("my.taos.dashboard")}));
         // Reading never writes: the file is byte for byte what it was.
@@ -96,7 +96,7 @@ private slots:
         QVERIFY(c.zonesSet);
         QCOMPARE(DockZones::summary(c.zones), QStringLiteral("-open custom system pinned"));   // bad + duplicate dropped, pinned added
         QCOMPARE(c.zones[1].items, (QStringList{QStringLiteral("clock"), QStringLiteral("downloads")}));
-        QCOMPARE(c.zones[2].items, (QStringList{QStringLiteral("search"), QStringLiteral("apps"), QStringLiteral("status")}));
+        QCOMPARE(c.zones[2].items, (QStringList{QStringLiteral("search"), QStringLiteral("apps"), QStringLiteral("pill"), QStringLiteral("status")}));
         QCOMPARE(c.zoneStyle, QStringLiteral("theme"));                                        // a bad style is the default
     }
     void oldDockJsonMigratesStatusOnceAndRemembersRemoval() {
@@ -221,7 +221,7 @@ private slots:
         QString out, err;
         auto run = [&](QStringList a) { out.clear(); err.clear(); return DockCli::run(a, p, &out, &err, {QStringLiteral(TAOS_DOCK_FIXTURES "/applications")}); };
         QCOMPARE(run({QStringLiteral("zones")}), 0);
-        QVERIFY(out.contains(QStringLiteral("system\ton\tstatus\n")));
+        QVERIFY(out.contains(QStringLiteral("system\ton\tpill status\n")));
         QCOMPARE(run({QStringLiteral("zone"), QStringLiteral("hide"), QStringLiteral("open")}), 0);
         QCOMPARE(run({QStringLiteral("zone"), QStringLiteral("move"), QStringLiteral("custom"), QStringLiteral("0")}), 0);
         QCOMPARE(run({QStringLiteral("zone"), QStringLiteral("add"), QStringLiteral("custom"), QStringLiteral("downloads")}), 0);
@@ -256,11 +256,11 @@ private slots:
         m.setIndex(&idx);
         m.setPinned({QStringLiteral("files"), QStringLiteral("foot")});
         m.setWindows({win(2, "foot", "sh", true), win(4, "browser", "docs"), win(5, "browser", "min", false, true)});
-        // Default row order: apps island FIRST (2x2 launcher + pinned + open), then status island. No empty custom island.
+        // Default row order: apps island FIRST (2x2 launcher + pinned + open), then pill island, then status island. No empty custom island.
         QCOMPARE(keys(m), (QStringList{QStringLiteral("apps:apps"), QStringLiteral("files"), QStringLiteral("foot"),
-                                       QStringLiteral("browser"), QStringLiteral("win:5"), QStringLiteral("system:status")}));
+                                       QStringLiteral("browser"), QStringLiteral("win:5"), QStringLiteral("system:pill"), QStringLiteral("system:status")}));
         QCOMPARE(zonesOf(m), (QStringList{QStringLiteral("apps"), QStringLiteral("pinned"), QStringLiteral("pinned"),
-                                          QStringLiteral("open"), QStringLiteral("open"), QStringLiteral("system")}));
+                                          QStringLiteral("open"), QStringLiteral("open"), QStringLiteral("system"), QStringLiteral("system")}));
         QCOMPARE(m.data(m.index(0), DockModel::KindRole).toString(), QStringLiteral("apps"));
         QCOMPARE(m.data(m.index(4), DockModel::KindRole).toString(), QStringLiteral("minimised"));
         QCOMPARE(m.data(m.index(5), DockModel::KindRole).toString(), QStringLiteral("system"));
@@ -268,12 +268,14 @@ private slots:
         QCOMPARE(m.pinnedStart(), 1);
         QCOMPARE(m.pinnedCount(), 2);
         const QVector<DockModel::ZoneRun> runs = m.zoneRuns();
-        QCOMPARE(runs.size(), 2);
+        QCOMPARE(runs.size(), 3);
         QCOMPARE(runs[0].zone, QStringLiteral("apps"));
         QCOMPARE(runs[0].first, 0);
         QCOMPARE(runs[0].count, 5);
-        QCOMPARE(runs[1].zone, QStringLiteral("system"));
+        QCOMPARE(runs[1].zone, QStringLiteral("pill"));
         QCOMPARE(runs[1].count, 1);
+        QCOMPARE(runs[2].zone, QStringLiteral("system"));
+        QCOMPARE(runs[2].count, 1);
         // the apps cell is first: a click on it asks for the launcher
         QCOMPARE(m.primaryAction(0).type, DockAction::System);
         QCOMPARE(m.primaryAction(0).item, QStringLiteral("apps"));
@@ -287,7 +289,7 @@ private slots:
         QCOMPARE(c.size, QStringLiteral("large"));
         QVERIFY(c.zonesSet);
         QCOMPARE(DockZones::summary(c.zones), QStringLiteral("system custom pinned open"));
-        QCOMPARE(c.zones[0].items, (QStringList{QStringLiteral("apps"), QStringLiteral("search"), QStringLiteral("status")}));
+        QCOMPARE(c.zones[0].items, (QStringList{QStringLiteral("apps"), QStringLiteral("search"), QStringLiteral("pill"), QStringLiteral("status")}));
         QCOMPARE(c.zones[1].items, QStringList{QStringLiteral("downloads")});
     }
     void hiddenAndEmptyZonesAreNotDrawn() {
@@ -301,8 +303,8 @@ private slots:
         // no custom run (empty), no pinned run (hidden); the running pinned app still shows in the apps island
         QStringList runZones;
         for (const DockModel::ZoneRun &r : m.zoneRuns()) runZones << r.zone;
-        QCOMPARE(runZones, (QStringList{QStringLiteral("apps"), QStringLiteral("system")}));
-        QCOMPARE(keys(m), (QStringList{QStringLiteral("apps:apps"), QStringLiteral("foot"), QStringLiteral("system:status")}));
+        QCOMPARE(runZones, (QStringList{QStringLiteral("apps"), QStringLiteral("pill"), QStringLiteral("system")}));
+        QCOMPARE(keys(m), (QStringList{QStringLiteral("apps:apps"), QStringLiteral("foot"), QStringLiteral("system:pill"), QStringLiteral("system:status")}));
         QCOMPARE(m.items()[1].zone, QStringLiteral("open"));
         QCOMPARE(m.pinnedStart(), -1);
         // no open zone: a running app that is not pinned has nowhere to go

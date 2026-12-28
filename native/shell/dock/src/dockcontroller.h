@@ -16,6 +16,8 @@
 #include "taskbarmodel.h"
 #include "windowengine.h"
 
+class PillClient;
+
 // The dock's brain and its QML face: owns the setting, the application index, the window engine and
 // the model, turns clicks into engine calls, and computes the layout the surface follows.
 class DockController : public QObject {
@@ -44,6 +46,8 @@ class DockController : public QObject {
     Q_PROPERTY(QVariantList zoneRects READ zoneRects NOTIFY layoutChanged)
     Q_PROPERTY(QVariantList itemSlots READ itemSlots NOTIFY layoutChanged)
     Q_PROPERTY(QVariantList dividers READ dividers NOTIFY layoutChanged)
+    Q_PROPERTY(bool pillExpanded READ pillExpanded NOTIFY layoutChanged)
+    Q_PROPERTY(int pillExtraCross READ pillExtraCross NOTIFY layoutChanged)
     Q_PROPERTY(int iconRevision READ iconRevision NOTIFY iconsChanged)
 public:
     struct Options {
@@ -145,6 +149,11 @@ public:
     Q_INVOKABLE void runCommand(const QString &program, const QStringList &args = {}) { if (m_spawn) m_spawn(program, args); }
     // Status island live indicators: widens the horizontal status slot when Bluetooth or Battery are shown.
     void setStatusIndicators(bool bluetoothOn, bool batteryPresent);
+    // Pill island live state: widens and/or expands the pill island (height >= 60 px for agent questions).
+    void setPillGeometry(int widthPx, bool expanded);
+    void attachPill(PillClient *pill);
+    bool pillExpanded() const { return m_pillExpanded; }
+    int pillExtraCross() const { return m_layout.pillExtraCross; }
 
     // Performs an action (also used by the tests).
     void perform(const DockAction &a);
@@ -197,6 +206,8 @@ private:
     bool m_inside = false, m_menuOpen = false, m_revealed = true;
     QString m_hoveredZone;
     bool m_statusBtOn = false, m_statusBatteryPresent = false;
+    int m_pillWidthPx = 166;
+    bool m_pillExpanded = false;
     QVariantList m_menuRows;
     QVector<DockMenuRow> m_menu;
     std::function<QVector<DockMenuRow>()> m_menuBuild;     // rebuilds the open menu when the spaces arrive

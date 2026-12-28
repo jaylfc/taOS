@@ -25,6 +25,7 @@
 
 #include "dockcontroller.h"
 #include "iconprovider.h"
+#include "pillclient.h"
 #include "theme.h"
 #include "thememanager.h"
 
@@ -137,9 +138,24 @@ int main(int argc, char **argv) {
     ShotNet shotNet;
     ShotAudio shotAudio;
     ShotBt shotBt;
+    PillClient shotPill(QDBusConnection(QStringLiteral("dockshot-none")));
+    dock.attachPill(&shotPill);
+    const QString pillMode = opt("--pill", QStringLiteral("rest"));
+    if (pillMode == QLatin1String("volume")) {
+        shotPill.applyItemsJson(QStringLiteral(R"([{"id":"vol:1","kind":"volume","priority":80,"percent":63,"muted":false}])"));
+    } else if (pillMode == QLatin1String("brightness")) {
+        shotPill.applyItemsJson(QStringLiteral(R"([{"id":"bri:1","kind":"brightness","priority":80,"percent":73}])"));
+    } else if (pillMode == QLatin1String("notification")) {
+        shotPill.applyItemsJson(QStringLiteral(R"([{"id":"n:1","kind":"notification","priority":60,"notifyId":11,"appName":"Messages","title":"Alex","body":"Are we still on for the release check at 16:45?","actions":[]}])"));
+    } else if (pillMode == QLatin1String("question")) {
+        shotPill.applyItemsJson(QStringLiteral(R"([{"id":"q:1","kind":"question","priority":100,"notifyId":42,"appName":"Agents","title":"Mira asks","body":"May I delete the 14 old test files?","actions":[{"key":"no","label":"No"},{"key":"yes","label":"Yes, delete"}]}])"));
+    } else if (pillMode == QLatin1String("code")) {
+        shotPill.applyItemsJson(QStringLiteral(R"([{"id":"c:1","kind":"code","priority":90,"notifyId":9,"appName":"Messages","codeLength":6}])"));
+    }
     qmlRegisterSingletonInstance("Taos.Dock", 1, 0, "Theme", &theme);
     qmlRegisterSingletonInstance("Taos.Dock", 1, 0, "Dock", &dock);
     qmlRegisterSingletonInstance("Taos.Dock", 1, 0, "DockSettings", dock.settings());
+    qmlRegisterSingletonInstance("Taos.Dock", 1, 0, "Pill", &shotPill);
     qmlRegisterSingletonInstance("Taos.Dock", 1, 0, "Network", &shotNet);
     qmlRegisterSingletonInstance("Taos.Dock", 1, 0, "Audio", &shotAudio);
     qmlRegisterSingletonInstance("Taos.Dock", 1, 0, "Bluetooth", &shotBt);

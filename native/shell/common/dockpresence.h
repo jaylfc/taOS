@@ -15,6 +15,7 @@ namespace DockPresence {
 inline constexpr const char *kService = "my.taos.DockPresence";
 inline constexpr const char *kPath = "/my/taos/DockPresence";
 inline constexpr const char *kInterface = "my.taos.DockPresence";
+inline QString outputKey(const QString &name) { return name.isEmpty() ? QStringLiteral("default") : name; }
 }  // namespace DockPresence
 
 class DockPresenceServer : public QObject {

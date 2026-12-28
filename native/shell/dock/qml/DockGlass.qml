@@ -9,7 +9,8 @@ Item {
     id: glass
     readonly property bool dark: Theme.variant !== "light"
     readonly property bool blurred: Theme.compositorBlur && Theme.dockSurface === "translucent"
-    readonly property int r: Math.round(Dock.radius * Theme.radiusScale)
+    property int customRadius: -1
+    readonly property int r: Math.round((customRadius >= 0 ? customRadius : Dock.radius) * Theme.radiusScale)
     readonly property bool flatBottom: Dock.attached && Dock.position === "bottom"
     readonly property bool flatLeft: Dock.attached && Dock.position === "left"
     readonly property bool flatRight: Dock.attached && Dock.position === "right"

@@ -127,7 +127,7 @@ void DockManager::syncPresence() {
     }
     QStringList outs;
     for (auto it = m_views.cbegin(); it != m_views.cend(); ++it) {
-        if (it.key()) outs << it.key()->name();
+        if (it.key()) outs << DockPresence::outputKey(it.key()->name());
     }
     m_presence->setActiveOutputs(outs);
 }
@@ -282,7 +282,15 @@ void DockManager::updateBlur(QQuickView *v) {
             }
             const int zw = zm.value(QStringLiteral("width")).toInt();
             const int zh = zm.value(QStringLiteral("height")).toInt();
-            if (zw > 0 && zh > 0) rects.append(GlassRect{zx, zy, zw, zh, rTL, rTR, rBL, rBR});
+            if (zw > 0 && zh > 0) {
+                if (zName == QLatin1String("pill") && m_c->pillExpanded()) {
+                    const int pr = qRound(24 * (m_theme ? m_theme->radiusScale() : 1.0));
+                    rects.append(GlassRect{zx, zy, zw, zh, flatLeft ? 0 : pr, flatRight ? 0 : pr,
+                                           (flatLeft || flatBottom) ? 0 : pr, (flatRight || flatBottom) ? 0 : pr});
+                } else {
+                    rects.append(GlassRect{zx, zy, zw, zh, rTL, rTR, rBL, rBR});
+                }
+            }
         }
     }
     if (rects.isEmpty() && l.strip.width() > 0 && l.strip.height() > 0) {

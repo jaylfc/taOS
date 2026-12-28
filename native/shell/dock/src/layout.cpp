@@ -24,13 +24,31 @@ int resolveGap(int configured) {
 // Lays the zones along the strip. Pills: each zone its own segment (padding inside, a gap between). Dividers and gaps:
 // one strip with the strip's padding at the ends and a slot between zones (a hairline in the middle for dividers).
 // Cells: like gaps, with the cells' own slot size and a narrower gap.
-static int layoutZones(const LayoutInput &in, Layout &l) {
+static int layoutZones(const LayoutInput &in, Layout &l, int maxMain) {
     const bool pills = in.zoneStyle == QLatin1String("pills");
     const bool cells = in.zoneStyle == QLatin1String("cells");
     const int unit = cells ? Layout::cellsSlot : l.cell;
     const int between = pills ? Layout::pillGap : cells ? Layout::cellsZoneGap : Layout::zoneSlot;
     const int inner = pills ? Layout::pillPadding : 0;
     const int itemGap = pills ? int(std::lround(l.iconSize * double(Layout::pillItemGap) / 28.0)) : 0;
+
+    // Pre-compute non-pill width so the pill can be clamped to fit on screen and never push the row off screen.
+    int pillOuter = 0;
+    if (!l.vertical && in.pillZoneIndex >= 0 && in.pillZoneIndex < in.zones.size()) {
+        int other = pills ? 0 : 2 * l.padding;
+        if (in.zones.size() > 1) other += (in.zones.size() - 1) * between;
+        for (int z = 0; z < in.zones.size(); ++z) {
+            if (z == in.pillZoneIndex) continue;
+            other += 2 * inner;
+            for (int i = 0; i < in.zones[z].size(); ++i) {
+                if (i > 0) other += itemGap;
+                other += in.zones[z][i] * unit / 2;
+            }
+        }
+        const int maxPill = std::max(150, maxMain - other);
+        pillOuter = std::clamp(in.pillWidthPx, 150, maxPill);
+    }
+
     int pos = pills ? 0 : l.padding;
     for (int z = 0; z < in.zones.size(); ++z) {
         if (z > 0) {
@@ -39,16 +57,27 @@ static int layoutZones(const LayoutInput &in, Layout &l) {
         }
         const int start = pos;
         pos += inner;
-        for (int i = 0; i < in.zones[z].size(); ++i) {
-            if (i > 0) pos += itemGap;
-            const int half = in.zones[z][i];
-            // a wide item (half > 2) only along a horizontal strip; on a side dock every item is one cell tall
-            const int len = l.vertical ? unit : half * unit / 2;
+        if (!l.vertical && z == in.pillZoneIndex && in.zones[z].size() == 1) {
+            const int len = std::max(0, pillOuter - 2 * inner);
             l.itemSlots << QPoint(pos, len);
             pos += len;
+        } else {
+            for (int i = 0; i < in.zones[z].size(); ++i) {
+                if (i > 0) pos += itemGap;
+                const int half = in.zones[z][i];
+                // a wide item (half > 2) only along a horizontal strip; on a side dock every item is one cell tall
+                const int len = l.vertical ? unit : half * unit / 2;
+                l.itemSlots << QPoint(pos, len);
+                pos += len;
+            }
         }
         pos += inner;
-        l.zoneRects << (l.vertical ? QRect(0, start, l.stripCross, pos - start) : QRect(start, 0, pos - start, l.stripCross));
+        QRect zr = l.vertical ? QRect(0, start, l.stripCross, pos - start) : QRect(start, 0, pos - start, l.stripCross);
+        if (!l.vertical && z == in.pillZoneIndex && l.pillExtraCross > 0) {
+            zr.setTop(zr.top() - l.pillExtraCross);
+        }
+        if (z == in.pillZoneIndex) l.pillRect = zr;
+        l.zoneRects << zr;
     }
     if (!pills) pos += l.padding;
     return pos;
@@ -58,6 +87,8 @@ Layout compute(const LayoutInput &in) {
     Layout l;
     l.vertical = in.position == QLatin1String("left") || in.position == QLatin1String("right");
     l.gap = in.attached ? 0 : in.gap;
+    l.pillZoneIndex = in.pillZoneIndex;
+    l.pillExtraCross = (!l.vertical && in.pillZoneIndex >= 0) ? std::max(0, in.pillExtraCross) : 0;
     const bool cells = in.zoneStyle == QLatin1String("cells");
     const bool floatingGlass = !in.attached && !cells;
     const int outerShadow = floatingGlass ? std::min(l.gap, 14) : 0;
@@ -75,9 +106,12 @@ Layout compute(const LayoutInput &in) {
         l.padding = 14;
         l.headroom = in.magnify ? int(std::lround(l.iconSize * 0.55)) : 0;
         l.edge = std::max(in.magnify ? l.iconSize / 2 : 0, sideShadow);
-        l.band = std::max(l.headroom, hoverRoom);
-        l.zoneRects.clear(); l.itemSlots.clear(); l.dividers.clear();
-        l.stripMain = in.zones.isEmpty() ? 2 * l.padding + in.items * l.cell + in.separators * l.separatorWidth : layoutZones(in, l);
+        const int pillHead = l.pillExtraCross > 0 ? l.pillExtraCross + 12 : 0;
+        l.band = std::max({l.headroom, hoverRoom, pillHead});
+        l.zoneRects.clear(); l.itemSlots.clear(); l.dividers.clear(); l.pillRect = QRect();
+        l.stripMain = in.zones.isEmpty()
+            ? 2 * l.padding + in.items * l.cell + in.separators * l.separatorWidth
+            : layoutZones(in, l, mainAvail - 2 * l.edge);
         if (l.stripMain <= mainAvail - 2 * l.edge || icon - 2 < kMinIcon || cells) break;
     }
     l.stripMain = std::min(l.stripMain, std::max(l.cell + 2 * l.padding, mainAvail - 2 * l.edge));
@@ -117,7 +151,10 @@ QSize Layout::physical(qreal scale) const {
 int Layout::physicalExclusive(qreal scale) const { return int(std::ceil(reserved() * scale)); }
 
 QRect Layout::inputRect() const {
-    if (anchorLeft) return QRect(0, strip.y(), strip.x() + strip.width(), strip.height());
-    if (anchorRight) return QRect(strip.x(), strip.y(), surface.width() - strip.x(), strip.height());
-    return QRect(strip.x(), strip.y(), strip.width(), surface.height() - strip.y());
+    QRect r;
+    if (anchorLeft) r = QRect(0, strip.y(), strip.x() + strip.width(), strip.height());
+    else if (anchorRight) r = QRect(strip.x(), strip.y(), surface.width() - strip.x(), strip.height());
+    else r = QRect(strip.x(), strip.y(), strip.width(), surface.height() - strip.y());
+    if (!pillRect.isEmpty()) r = r.united(pillRect.translated(strip.topLeft()));
+    return r;
 }

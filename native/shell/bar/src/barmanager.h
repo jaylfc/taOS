@@ -7,6 +7,7 @@
 
 class QQuickView;
 class QScreen;
+class DockPresenceClient;
 class GlassRegion;
 class MenuHost;
 class Theme;
@@ -27,6 +28,7 @@ public:
         QString networkMenuUrl, audioMenuUrl, displayMenuUrl, osdUrl;
         QString pilldBusName;   // empty: session bus; private bus connection name in tests
         MenuHost *host = nullptr;
+        DockPresenceClient *dockPresence = nullptr;
     };
     BarManager(const Options &o, QObject *parent = nullptr);
     ~BarManager() override;
@@ -36,6 +38,7 @@ public:
     int barHeight() const;
     QString describeOutputs() const;
     bool menuOpen() const { return m_menu != nullptr; }
+    bool osdVisible() const;
 
 public slots:
     void openMenu(const QString &kind, const QString &output, qreal anchorRight);

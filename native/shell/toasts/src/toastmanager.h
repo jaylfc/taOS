@@ -13,6 +13,7 @@
 class QQmlEngine;
 class QQuickView;
 class QScreen;
+class DockPresenceClient;
 class ToastController;
 class ToastSettings;
 
@@ -20,7 +21,8 @@ class ToastManager : public QObject
 {
     Q_OBJECT
 public:
-    ToastManager(ToastController *ctl, ToastSettings *settings, QQmlEngine *engine, QObject *parent = nullptr);
+    ToastManager(ToastController *ctl, ToastSettings *settings, QQmlEngine *engine,
+                 DockPresenceClient *dockPresence = nullptr, QObject *parent = nullptr);
     ~ToastManager() override;
     void start();
     QList<QQuickView *> views() const { return m_views.values(); }
@@ -41,5 +43,6 @@ private:
     ToastController *m_ctl;
     ToastSettings *m_settings;
     QQmlEngine *m_engine;
+    DockPresenceClient *m_dockPresence = nullptr;
     QHash<QScreen *, QQuickView *> m_views;
 };

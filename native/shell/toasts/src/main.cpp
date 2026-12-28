@@ -10,6 +10,7 @@
 #include <cstdio>
 #include <unistd.h>
 
+#include "dockpresence.h"
 #include "notifydlink.h"
 #include "theme.h"
 #include "thememanager.h"
@@ -109,7 +110,9 @@ int main(int argc, char **argv)
         fprintf(stderr, "taos-toasts: %s\n", on ? "showing taos-notifyd's notifications" : "taos-notifyd went away; waiting for it");
     });
     link.start();
-    ToastManager mgr(&ctl, &settings, &engine);
+    DockPresenceClient dockPresence(bus);
+    dockPresence.start();
+    ToastManager mgr(&ctl, &settings, &engine, &dockPresence);
     mgr.start();
     // The keyboard way (`taos-toasts focus`, its key, or an agent): a running instance listens and focuses the cards.
     ToastIpc ipc;
