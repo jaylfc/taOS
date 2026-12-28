@@ -38,7 +38,8 @@ async def _used_mb(broker, dev_uuid: str, since: float | None = None) -> int | N
     return d.used_mb if d is not None else None
 
 
-async def start_comfy(broker, job_id: str, comfy, dev, sw: SwapState) -> None:
+async def start_comfy(broker, job_id: str, comfy, dev, sw: SwapState,
+                      ram_limit_mib: int | None = None) -> None:
     """Record the baseline, start the server, wait until it answers. Raises JobError-compatible RuntimeError."""
     from tinyagentos.gpu_broker.broker import JobError
 
@@ -49,7 +50,7 @@ async def start_comfy(broker, job_id: str, comfy, dev, sw: SwapState) -> None:
                                                     "reserved_mb": broker.ledger.reserved.get(dev.uuid, 0)})
     sw.comfy_started = True  # stop it in the give-back even if the start half-failed
     try:
-        await comfy.ctl.load(job_id)
+        await comfy.ctl.load(job_id, ram_limit_mib)
         ready = await comfy.ctl.wait_ready(broker.t.ready_timeout_s)
     except CtlError as exc:
         raise JobError(f"{label} start failed: {exc}") from exc

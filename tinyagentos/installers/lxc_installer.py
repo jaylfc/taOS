@@ -197,6 +197,7 @@ class LXCInstaller(AppInstaller):
         restore_tarball: str | None = None,
         target_remote: str | None = None,
         gpu_pci_addresses: list[str] | None = None,
+        ram_limit_mib: int | None = None,
     ) -> dict:
         """Install app_id into a new LXC container.
 
@@ -238,6 +239,11 @@ class LXCInstaller(AppInstaller):
             by the owner (Store install dialog / CLI flag). Must match the count
             declared in the manifest's gpu.count. Each address is validated
             against /sys/bus/pci/devices/<addr>/class (must be 0x03xxxx).
+        ram_limit_mib:
+            Optional RAM cap in MiB for the app. When set it becomes the
+            container's ``limits.memory`` (overriding install_config's
+            memory_limit) so the app is capped by the GPU placement, not by a
+            manifest default. A cap that cannot be applied is an error.
         """
         is_gitea = self._is_gitea_install(install_config)
 
@@ -264,6 +270,11 @@ class LXCInstaller(AppInstaller):
 
         image = install_config.get("image", "images:debian/bookworm")
         memory_limit = install_config.get("memory_limit", "512MiB")
+        if ram_limit_mib is not None:
+            # a GPU placement RAM cap wins over the manifest default: it is enforced, not advisory
+            if isinstance(ram_limit_mib, bool) or not isinstance(ram_limit_mib, int) or ram_limit_mib <= 0:
+                return {"success": False, "error": f"ram_limit_mib must be a positive integer MiB, got {ram_limit_mib!r}"}
+            memory_limit = f"{ram_limit_mib}MiB"
         cpu_limit = int(install_config.get("cpu_limit", 1))
 
         # GPU configuration: manifest declares need via gpu:{kind:"cuda",count:N}

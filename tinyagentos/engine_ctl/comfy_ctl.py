@@ -14,7 +14,11 @@ the server returns the card, so the broker starts and stops the server here.
 Endpoints (every one needs ``Authorization: Bearer <token>``; no token, no answer):
   GET  /engine/status            state, holder, pid, last_error, load_estimate_s
   GET  /engine/ready             200 when ComfyUI answers /system_stats, else 503
-  POST /engine/load   {holder}   202, then starts the server (200 if already running)
+  POST /engine/load   {holder, memory_max_mib?}
+                                   202, then starts the server (200 if already running).
+                                   memory_max_mib (MiB) puts the server in a cgroup with that
+                                   memory.max, so the cap is enforced instead of trusted; a cap
+                                   it cannot apply refuses the load instead of running uncapped.
   POST /engine/unload {holder, wait_s}
                                  SIGTERM to the server's process group, SIGKILL after wait_s
 A different holder than the one that loaded gets 409; leaving holder out is an override.
@@ -40,6 +44,125 @@ DEFAULT_COMFY_PORT = 30188
 DEFAULT_CTL_PORT = 30189
 LOAD_ESTIMATE_S = 15
 MAX_BODY = 64 * 1024
+CGROUP_ROOT = os.environ.get("COMFY_CTL_CGROUP_ROOT", "/sys/fs/cgroup")
+
+
+def _systemd_run() -> str | None:
+    if os.environ.get("COMFY_CTL_DISABLE_SYSTEMD_RUN"):
+        return None
+    return _which("systemd-run")
+
+
+def _memory_cap_available() -> bool:
+    """True when this process can put a child in a cgroup with a memory.max: a systemd
+    scope or a writable cgroup v2 tree. False means a cap must not be silently dropped."""
+    if _systemd_run():
+        return True
+    try:
+        if os.path.isfile(f"{CGROUP_ROOT}/cgroup.controllers"):
+            with open(f"{CGROUP_ROOT}/cgroup.controllers", encoding="utf-8") as fh:
+                if "memory" in fh.read():
+                    return os.access(CGROUP_ROOT, os.W_OK)
+    except OSError:
+        pass
+    return False
+
+
+def _which(name: str) -> str | None:
+    for d in os.environ.get("PATH", "").split(os.pathsep):
+        p = os.path.join(d, name)
+        if os.access(p, os.X_OK):
+            return p
+    return None
+
+
+class MemoryCapUnavailable(RuntimeError):
+    """The requested memory cap cannot be applied; the caller must refuse, not run uncapped."""
+
+
+def _cgroup_dir(label: str) -> str:
+    """A private cgroup v2 directory under the ctl's own, named after the holder."""
+    root = os.path.join(CGROUP_ROOT, "comfy-ctl", label.replace("/", "_"))
+    os.makedirs(root, exist_ok=True)
+    # enable the memory controller on our subtree if the parent allows it
+    for prop in ("cgroup.subtree_control",):
+        try:
+            with open(os.path.join(CGROUP_ROOT, prop), "a", encoding="utf-8") as fh:
+                fh.write("+memory")
+        except OSError:
+            pass
+    return root
+
+
+def _apply_memory_limit(memory_max_mib: int, argv: list[str], cwd: str | None) -> subprocess.Popen:
+    """Start *argv* under a cgroup whose memory.max is *memory_max_mib* MiB.
+
+    Uses a systemd scope when present (so the cap is enforced by the kernel for the
+    whole scope) and otherwise a private cgroup v2 directory the server joins before
+    exec. Either way the process ends up inside the capped cgroup; if neither can be
+    applied it raises MemoryCapUnavailable rather than starting the server uncapped.
+    """
+    if _systemd_run():
+        cmd = ["systemd-run", "--scope", "--user", "-p", f"MemoryMax={memory_max_mib}M",
+               "--", *argv]
+        try:
+            proc = subprocess.Popen(cmd, cwd=cwd, start_new_session=True, stdin=subprocess.DEVNULL)
+        except OSError:
+            pass  # no user manager: fall through to the plain cgroup
+        else:
+            _verify_cgroup_cap(proc, memory_max_mib)
+            return proc
+    root = _cgroup_dir(os.urandom(8).hex())
+    # a launcher writes this process into the capped cgroup and then execs argv
+    launcher = (f'echo $$ > {root}/cgroup.procs; exec "$@"')
+    wrapped = ["/bin/sh", "-c", launcher, "sh", *argv]
+    with open(os.path.join(root, "memory.max"), "w", encoding="utf-8") as fh:
+        fh.write(str(memory_max_mib * 1024 * 1024))
+    try:
+        proc = subprocess.Popen(wrapped, cwd=cwd, start_new_session=True, stdin=subprocess.DEVNULL)
+    except OSError as exc:
+        raise MemoryCapUnavailable(f"could not start the server in a memory-limited cgroup: {exc}") from exc
+    _verify_cgroup_cap(proc, memory_max_mib)
+    return proc
+
+
+def _cgroup_of(pid: int) -> str | None:
+    try:
+        for line in open(f"/proc/{pid}/cgroup", encoding="utf-8"):
+            parts = line.strip().split(":", 2)
+            if len(parts) == 3 and parts[2]:
+                return parts[2]
+    except OSError:
+        pass
+    return None
+
+
+def _verify_cgroup_cap(proc: subprocess.Popen, memory_max_mib: int) -> None:
+    """The server must really be inside a cgroup whose memory.max is the cap; if not, stop it
+    and refuse. Without this a fallback that failed to move the process would run the server
+    uncapped and only look capped from the outside, which is exactly the silent failure to avoid."""
+    expected = memory_max_mib * 1024 * 1024
+    deadline = time.monotonic() + 5.0
+    while time.monotonic() < deadline:
+        if proc.poll() is not None:
+            raise MemoryCapUnavailable("the server exited before its memory cap could be applied")
+        path = _cgroup_of(proc.pid)
+        if path:
+            try:
+                used = int(open(os.path.join(CGROUP_ROOT, path.lstrip("/"), "memory.max"),
+                                encoding="utf-8").read().strip())
+            except (OSError, ValueError):
+                used = None
+            if used == expected:
+                return
+        time.sleep(0.05)
+    try:
+        proc.terminate()
+    except OSError:
+        pass
+    raise MemoryCapUnavailable(
+        f"could not apply a memory cap of {memory_max_mib} MiB: the server did not start inside "
+        f"a cgroup with memory.max={expected}")
 
 
 def read_token(path: str) -> str:
@@ -91,7 +214,7 @@ class Engine:
                 "pid": self.proc.pid if self._alive() else None, "last_error": self.last_error,
                 "load_estimate_s": LOAD_ESTIMATE_S}
 
-    def load(self, holder: str | None) -> tuple[int, dict]:
+    def load(self, holder: str | None, memory_max_mib: int | None = None) -> tuple[int, dict]:
         if not self.lock.acquire(blocking=False):
             return 409, {"error": "another operation is running"}
         try:
@@ -99,12 +222,27 @@ class Engine:
                 return 409, {"error": "held by another holder", "holder": self.holder}
             if self._alive():
                 return 200, self.status()
-            try:
-                self.proc = subprocess.Popen(self.argv, cwd=self.cwd, start_new_session=True,
-                                             stdin=subprocess.DEVNULL)
-            except OSError as exc:
-                self.state, self.last_error = "failed", f"could not start the server: {exc}"
-                return 500, {"error": self.last_error}
+            if memory_max_mib is not None:
+                if not isinstance(memory_max_mib, int) or memory_max_mib <= 0:
+                    return 400, {"error": "memory_max_mib must be a positive integer MiB"}
+                if not _memory_cap_available():
+                    # a cap that cannot be applied is an error, never a silent uncapped start
+                    self.state, self.last_error = "failed", (f"cannot apply a memory cap of "
+                                                             f"{memory_max_mib} MiB: no systemd or "
+                                                             f"writable cgroup v2 memory controller")
+                    return 500, {"error": self.last_error}
+                try:
+                    self.proc = _apply_memory_limit(memory_max_mib, self.argv, self.cwd)
+                except MemoryCapUnavailable as exc:
+                    self.state, self.last_error = "failed", str(exc)
+                    return 500, {"error": str(exc)}
+            else:
+                try:
+                    self.proc = subprocess.Popen(self.argv, cwd=self.cwd, start_new_session=True,
+                                                 stdin=subprocess.DEVNULL)
+                except OSError as exc:
+                    self.state, self.last_error = "failed", f"could not start the server: {exc}"
+                    return 500, {"error": self.last_error}
             self.state, self.holder, self.last_error = "loading", holder, None
             self.started_at = time.monotonic()
             return 202, {"state": "loading", "load_estimate_s": LOAD_ESTIMATE_S}
@@ -191,7 +329,13 @@ def make_handler(engine: Engine, token: str):
                 return self._send(400, {"error": "body must be a small JSON object"})
             holder = body.get("holder")
             if self.path == "/engine/load":
-                self._send(*engine.load(holder))
+                memory_max_mib = body.get("memory_max_mib")
+                if memory_max_mib is not None:
+                    try:
+                        memory_max_mib = int(memory_max_mib)
+                    except (TypeError, ValueError):
+                        return self._send(400, {"error": "memory_max_mib must be an integer MiB"})
+                self._send(*engine.load(holder, memory_max_mib))
             elif self.path == "/engine/unload":
                 try:
                     wait_s = float(body.get("wait_s", 30))

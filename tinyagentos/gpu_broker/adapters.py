@@ -131,7 +131,9 @@ class ComfyUIAdapter:
         except httpx.HTTPError:
             return False
 
-    async def load(self, **_kw) -> None:
+    async def load(self, *, holder: str | None = None, memory_max_mib: int | None = None) -> dict:
+        if self.ctl is not None:
+            return await self.ctl.load(holder, memory_max_mib)
         return None  # ComfyUI loads its model on the first prompt
 
     async def run(self, workflow: dict) -> ComfyUIResult | None:

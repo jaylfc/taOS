@@ -542,6 +542,15 @@ async def _legacy_install(request: Request, body: dict, app_id: str | None, targ
         taos_username = body.get("taos_username") or (user or {}).get("username") or "owner"
         taos_email = body.get("taos_email") or (user or {}).get("email") or ""
         installer = LXCInstaller()
+        # An app-group app's GPU placement RAM cap becomes the container's limits.memory,
+        # so a capped app is enforced and not left at the manifest default.
+        ram_limit_mib = None
+        try:
+            from tinyagentos.gpu_broker.placement_service import get_placement_store
+            _store = await get_placement_store(request.app)
+            ram_limit_mib = (await _store.ram_limit_mib("app", app_id))
+        except Exception:  # noqa: BLE001 - no placement store/row: no cap, unchanged
+            ram_limit_mib = None
         # Extract GPU PCI addresses from request body (owner's choice at install time)
         gpu_pci_addresses = body.get("gpu_pci_addresses")
         if gpu_pci_addresses is not None and not isinstance(gpu_pci_addresses, list):
@@ -556,6 +565,7 @@ async def _legacy_install(request: Request, body: dict, app_id: str | None, targ
                 taos_email=taos_email,
                 target_remote=_target_remote,
                 gpu_pci_addresses=gpu_pci_addresses,
+                ram_limit_mib=ram_limit_mib,
             )
         except ValueError as exc:
             return JSONResponse({"error": str(exc)}, status_code=400)
