@@ -331,6 +331,12 @@ Item {
                 source = root.defaultWallpaper
         }
     }
+    // Keeps >= 4.5 contrast for fixed light lock text even over a bright theme-own wallpaper.
+    Rectangle {
+        objectName: "lock-wallpaper-scrim"
+        anchors.fill: parent
+        color: "#AD0B0B0C"
+    }
 
     // status row: taOS centred, battery right
     Item {

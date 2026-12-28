@@ -118,4 +118,14 @@ QString resolveVariant(const QString &mode, const QDateTime &now) {
     return QStringLiteral("dark");
 }
 
+QDateTime nextVariantChange(const QString &mode, const QDateTime &now) {
+    if (mode != QLatin1String("auto") || !now.isValid()) return {};
+    const QDate today = now.date();
+    const QDateTime morning(today, QTime(kAutoLightFromHour, 0, 0), now.timeZone());
+    if (now < morning) return morning;
+    const QDateTime evening(today, QTime(kAutoLightToHour, 0, 0), now.timeZone());
+    if (now < evening) return evening;
+    return QDateTime(today.addDays(1), QTime(kAutoLightFromHour, 0, 0), now.timeZone());
+}
+
 }  // namespace AppearanceFile

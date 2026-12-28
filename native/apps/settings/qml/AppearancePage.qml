@@ -85,8 +85,8 @@ PageBase {
                 objectName: "wallpaper-flow"
                 width: parent.width
                 spacing: 12
-                // At phone width (< 380 px), fit two tiles per row; on wider screens, 132 px tiles.
-                readonly property int tileWidth: width < 380 ? Math.max(100, Math.floor((width - spacing) / 2)) : 132
+                // At phone width (< 420 px, covering 360 and 412), fit two tiles per row; on wider screens, 132 px tiles.
+                readonly property int tileWidth: width < 420 ? Math.max(100, Math.floor((width - spacing) / 2)) : 132
                 readonly property int thumbHeight: Math.round(tileWidth * 9 / 16)
 
                 FocusScope {

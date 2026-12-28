@@ -37,4 +37,6 @@ bool write(const QString &path, const Appearance &a, QString *error = nullptr, b
 constexpr int kAutoLightFromHour = 7;
 constexpr int kAutoLightToHour = 19;
 QString resolveVariant(const QString &mode, const QDateTime &now);
+// Next local time when "auto" changes variant; invalid QDateTime for fixed "dark"/"light" modes.
+QDateTime nextVariantChange(const QString &mode, const QDateTime &now);
 }  // namespace AppearanceFile

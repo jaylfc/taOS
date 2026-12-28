@@ -227,7 +227,9 @@ int runThemeCli(const QStringList &argsIn, QTextStream &out, QTextStream &err) {
     }
     if (cmd == QLatin1String("get")) {
         if (!pos.isEmpty() || !mode.isEmpty()) return usage(err);
-        const QString v = AppearanceFile::resolveVariant(cur.mode, QDateTime::currentDateTime());
+        const QDateTime now = QDateTime::currentDateTime();
+        const QString v = AppearanceFile::resolveVariant(cur.mode, now);
+        const QDateTime nextChange = AppearanceFile::nextVariantChange(cur.mode, now);
         const QString id = shown ? shown->id : cur.theme;
         const QString side = validButtonSide(cur.windowButtons) ? cur.windowButtons : (shown ? shown->windowButtons : QStringLiteral("left"));
         const ThemeDef eff = shown ? applyOptions(*shown, cur.options.value(shown->id)) : ThemeDef{};
@@ -235,7 +237,8 @@ int runThemeCli(const QStringList &argsIn, QTextStream &out, QTextStream &err) {
         if (!rw.warning.isEmpty()) err << rw.warning << "\n";
         const QString pick = cur.wallpaper.value(id);
         const QString wpChoice = (!pick.isEmpty() && wpCat.hasId(pick)) ? pick : QStringLiteral("theme");
-        const QString wpFile = !rw.file.isEmpty() ? rw.file : wpCat.fileFor(rw.id, v);
+        // wallpaperFile is the theme's own wallpaper file, or "" when an index wallpaper is used.
+        const QString wpFile = rw.file;
         if (json) {
             QJsonObject o{{QStringLiteral("theme"), id}, {QStringLiteral("mode"), cur.mode}, {QStringLiteral("variant"), v},
                           {QStringLiteral("name"), shown ? shown->name : id},
@@ -244,6 +247,8 @@ int runThemeCli(const QStringList &argsIn, QTextStream &out, QTextStream &err) {
                           {QStringLiteral("wallpaper"), rw.id},
                           {QStringLiteral("wallpaperChoice"), wpChoice},
                           {QStringLiteral("wallpaperFile"), wpFile}};
+            if (nextChange.isValid())
+                o.insert(QStringLiteral("nextChange"), nextChange.toOffsetFromUtc(nextChange.offsetFromUtc()).toString(Qt::ISODate));
             out << QJsonDocument(o).toJson(QJsonDocument::Indented);
         } else {
             out << id << " " << cur.mode << "\n";

@@ -79,6 +79,19 @@ workspace.windowRemoved.connect(function (w) {
 workspace.windowActivated.connect(changed);
 workspace.currentDesktopChanged.connect(changed);
 workspace.desktopsChanged.connect(changed);
+if (workspace.screensChanged) {
+    var screensPending = false;
+    var screensTimer = new QTimer();
+    screensTimer.singleShot = true;
+    screensTimer.interval = 120;
+    screensTimer.timeout.connect(function () {
+        screensPending = false;
+        callDBus(SVC, PATH, IFACE, "ScreensChanged");
+    });
+    workspace.screensChanged.connect(function () {
+        if (!screensPending) { screensPending = true; screensTimer.start(); }
+    });
+}
 
 // Restore the window minimised last (Super+Shift+M on the sway session).
 registerShortcut("taOS: restore last minimised", "taOS: restore last minimised", "Meta+Shift+M", function () {

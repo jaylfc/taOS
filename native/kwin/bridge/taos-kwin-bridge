@@ -12,6 +12,7 @@ the taos-window contract are positive integers: the first 7 hex digits of KWin's
 """
 import json
 import os
+import signal
 import subprocess
 import sys
 import time
@@ -206,6 +207,19 @@ def daemon():
         @dbus.service.signal(IFACE, signature="")
         def Changed(self):
             pass
+
+        @dbus.service.method(IFACE, in_signature="", out_signature="")
+        def ScreensChanged(self):
+            """Notify taos-kwin-wallpaper via SIGHUP when KWin reports a monitor change."""
+            pid_file = os.path.join(rundir, "wallpaper.pid")
+            try:
+                with open(pid_file, "r", encoding="utf-8") as fh:
+                    pid = int(fh.read().strip())
+                if pid > 1:
+                    os.kill(pid, signal.SIGHUP)
+                    log("signalled wallpaper reload for screen change (pid %d)" % pid)
+            except (OSError, ValueError):
+                pass
 
         @dbus.service.method(IFACE, in_signature="s", out_signature="b")
         def Run(self, name):

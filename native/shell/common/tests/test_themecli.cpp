@@ -188,7 +188,19 @@ private slots:
         auto getDoc = QJsonDocument::fromJson(out.toUtf8()).object();
         QCOMPARE(getDoc["wallpaper"].toString(), QStringLiteral("dune"));
         QCOMPARE(getDoc["wallpaperChoice"].toString(), QStringLiteral("dune"));
-        QVERIFY(getDoc["wallpaperFile"].toString().endsWith(QStringLiteral("/dune/dark-3840x2160.jpg")));
+        // Index wallpaper has wallpaperFile == "" (only a theme's own skin.wallpaper populates wallpaperFile).
+        QCOMPARE(getDoc["wallpaperFile"].toString(), QString());
+        QVERIFY(!getDoc.contains("nextChange"));
+
+        // Auto mode reports nextChange as a valid ISO-8601 timestamp strictly in the future.
+        QCOMPARE(run({"set", "--mode", "auto"}, &out, &err), 0);
+        QCOMPARE(run({"get", "--json"}, &out, &err), 0);
+        auto autoDoc = QJsonDocument::fromJson(out.toUtf8()).object();
+        QCOMPARE(autoDoc["mode"].toString(), QStringLiteral("auto"));
+        const QDateTime nextChange = QDateTime::fromString(autoDoc["nextChange"].toString(), Qt::ISODate);
+        QVERIFY(nextChange.isValid());
+        QVERIFY(nextChange > QDateTime::currentDateTime());
+        QCOMPARE(run({"set", "--mode", "dark"}, &out, &err), 0);
 
         QCOMPARE(run({"set-wallpaper", "bogus"}, &out, &err), 1);
         QCOMPARE(run({"set-wallpaper", "theme"}, &out, &err), 0);

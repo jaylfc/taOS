@@ -34,6 +34,12 @@ Item {
                 source = root.defaultWallpaper
         }
     }
+    // Keeps >= 4.5 contrast for fixed light clock/hint text even over a bright theme-own wallpaper.
+    Rectangle {
+        objectName: "lock-wallpaper-scrim"
+        anchors.fill: parent
+        color: "#A60B0B0C"
+    }
 
     Column {
         id: clock

@@ -715,4 +715,28 @@ TestCase {
         compare(acceptsInputMethod(l.Window.activeFocusItem), true)
         verify(l.Window.activeFocusItem.objectName !== "focus-sink")
     }
+    function test_scrim_keeps_contrast_over_pure_white_wallpaper() {
+        var l = make({})
+        var wp = one(l, "lock-wallpaper")
+        var scrim = one(l, "lock-wallpaper-scrim")
+        var wpIdx = -1, scrimIdx = -1
+        for (var i = 0; i < l.children.length; i++) {
+            if (l.children[i] === wp) wpIdx = i
+            if (l.children[i] === scrim) scrimIdx = i
+        }
+        verify(scrimIdx > wpIdx, "scrim is drawn above lock-wallpaper")
+        function lin(x) { return x <= 0.03928 ? x / 12.92 : Math.pow((x + 0.055) / 1.055, 2.4) }
+        function relLum(v) { return lin(v) }
+        // Pure white (#FFFFFF) theme-own wallpaper at 0.55 over #141415 (20/255), then scrim above it.
+        var base = 20.0 / 255.0
+        var afterWp = base * 0.45 + 1.0 * 0.55
+        var a = scrim.color.a
+        var bg = afterWp * (1.0 - a) + scrim.color.r * a
+        var bgLum = relLum(bg)
+        // Primary text (#CCFFFFFF over bg) and dim text (#94FFFFFF over bg) both >= 4.5.
+        var fgPrimary = bg * (1.0 - 0xCC / 255.0) + 1.0 * (0xCC / 255.0)
+        var fgDim = bg * (1.0 - 0x94 / 255.0) + 1.0 * (0x94 / 255.0)
+        verify((relLum(fgPrimary) + 0.05) / (bgLum + 0.05) >= 4.5, "primary lock text contrast >= 4.5")
+        verify((relLum(fgDim) + 0.05) / (bgLum + 0.05) >= 4.5, "dim lock text contrast >= 4.5")
+    }
 }
