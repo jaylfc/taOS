@@ -4,9 +4,10 @@ import {
   boxBlurRgba,
   createPreparedWallpaperBuilder,
   extractGradientExtremes,
+  sampleExtremes,
   type WallpaperFitMode,
 } from "./prepared-wallpaper";
-import { computeGlassAlpha, contrastRatio } from "./glass-mode";
+import { computeGlassAlpha, contrastRatio, relativeLuminance } from "./glass-mode";
 
 describe("computePlacement", () => {
   const dstW = 120;
@@ -190,5 +191,18 @@ describe("center placement with scale and gradient extremes", () => {
       Math.round(255 * 0.85 + bg[2] * 0.15),
     ];
     expect(contrastRatio(txt, bg)).toBeGreaterThanOrEqual(4.5);
+  });
+});
+
+describe("sampleExtremes", () => {
+  it("takes the brightest and darkest colour as the contrast formula sees them", () => {
+    // Weighted without gamma, grey (195) comes out above pure green (182).
+    const green: [number, number, number] = [0, 255, 0];
+    const grey: [number, number, number] = [195, 195, 195];
+    const buf = new Uint8ClampedArray([...grey, 255, ...green, 255, ...grey, 255]);
+    const { minRgb, maxRgb } = sampleExtremes(buf);
+    expect(maxRgb).toEqual(green);
+    expect(minRgb).toEqual(grey);
+    expect(relativeLuminance(maxRgb)).toBeGreaterThan(relativeLuminance(minRgb));
   });
 });

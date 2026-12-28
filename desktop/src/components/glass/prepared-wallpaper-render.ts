@@ -157,7 +157,7 @@ export function sampleExtremes(buf: Uint8ClampedArray): { minRgb: Rgb; maxRgb: R
     const r = buf[i] ?? 0;
     const g = buf[i + 1] ?? 0;
     const b = buf[i + 2] ?? 0;
-    const lum = 0.2126 * r + 0.7152 * g + 0.0722 * b;
+    const lum = relativeLuminance([r, g, b]);
     if (lum < minLum) {
       minLum = lum;
       minRgb = [r, g, b];
