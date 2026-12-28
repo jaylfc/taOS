@@ -41,7 +41,7 @@ class ListsEngine : public QObject
     /// Hide done entries. Saved per project.
     Q_PROPERTY(bool hideDone READ hideDone WRITE setHideDone NOTIFY filterChanged)
     /// How many entries the list holds in total and how many are hidden, for the filter row's count.
-    Q_PROPERTY(QString filterNote READ filterNote NOTIFY filterChanged)
+    Q_PROPERTY(QString filterNote READ filterNote NOTIFY entriesChanged)
     /// The last place the keyboard or a move put an entry, in plain words, for the screen reader.
     Q_PROPERTY(QString moveAnnouncement READ moveAnnouncement NOTIFY moveAnnouncementChanged)
     /// The category words already used in the chosen list, in first-use order, for the category menu.
@@ -98,10 +98,10 @@ public:
     /// as it is. "category": "" clears the category; a null value means do not change it. It shows at once
     /// and rolls back if refused. The original text is never changed.
     Q_INVOKABLE void setEntry(const QString &entryId, const QVariantMap &fields);
-    /// Moves one entry up or down by one place, with Alt+Up or Alt+Down, or from a move menu. It sends one
-    /// reorder for the whole list, keeps hidden entries in their place and rolls back when refused. The new
-    /// place is announced.
+    /// Moves one entry up or down by one visible place, with Alt+Up or Alt+Down, or from a move menu.
     Q_INVOKABLE void moveEntry(const QString &entryId, bool up);
+    /// Moves one entry to `targetVisibleIndex` among visible rows (used by drag-and-drop).
+    Q_INVOKABLE void moveEntryTo(const QString &entryId, int targetVisibleIndex);
     /// The status filter for the chosen list's project: all | new | seen | actioned | discuss. It is kept
     /// per project and applies to the entries shown, not to the order the controller stores.
     Q_INVOKABLE void setFilterStatus(const QString &status);
@@ -142,6 +142,7 @@ private:
     void setRefreshError(const QString &e);
     void setEntriesState(const QString &s, const QString &err = {});
     void setActionError(const QString &e);
+    void clearMoveAnnouncement();
     void applyLists(const QJsonArray &rows);
     void fetchCounts(int gen);
     void fetchEntries(const QString &listId, int gen);
@@ -157,6 +158,9 @@ private:
     void dropListsAnswers();
     /// Asks for the lists again, once, if a rename dropped an answer that was on its way.
     void recoverLists();
+    void applyReorder(const QVariantList &ordered, const QString &announcement);
+    void flushReorder();
+    void rollbackReorder(const QStringList &savedOrder);
     int listIndex(const QString &listId) const;
     int entryIndex(const QString &entryId) const;
     QString listsPath() const;
@@ -188,9 +192,12 @@ private:
     int m_renamesOut = 0;   ///< renames of lists still on their way
     QHash<QString, int> m_countStamp;   ///< bumped when a list's count changes locally, so an older count answer is dropped
     QHash<QString, QPair<int, int>> m_counts;   ///< list id -> (open, all), from the last entries read
-    QHash<QString, QPair<QString, bool>> m_filters;   ///< project id -> (status filter, hide done)
-    ListOrder::FilterStore m_filter;   ///< the chosen list's project's filter, applied to what is drawn
+    ListOrder::FilterStore m_filter;   ///< the chosen list's project's filter, persisted in QSettings
     QString m_moveAnnouncement;
+    bool m_reorderInFlight = false;
+    bool m_reorderQueued = false;
+    QStringList m_reorderRollback;   ///< non-pending entry id order before the in-flight reorder batch
+    QStringList m_reorderSent;       ///< non-pending entry id order sent in the current in-flight request
 };
 
 } // namespace Taos::ProjectsApp

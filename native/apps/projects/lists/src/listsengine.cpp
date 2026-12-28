@@ -71,13 +71,19 @@ void ListsEngine::setProjectId(const QString &id)
     m_listsMissed = false;
     m_renamesOut = 0;
     m_ticksOut = 0;
+    m_reorderInFlight = false;
+    m_reorderQueued = false;
+    m_reorderRollback.clear();
+    m_reorderSent.clear();
     m_countStamp.clear();
     m_stale = true;
-    // the filter and the hide setting belong to this project, not to the page
-    m_filter.load(m_filters, m_projectId);
+    // the filter and the hide setting belong to this project, persisted in QSettings
+    m_filter.load(m_projectId);
     setActionError({});
     setRefreshError({});
+    clearMoveAnnouncement();
     Q_EMIT projectIdChanged();
+    Q_EMIT filterChanged();
     Q_EMIT listsChanged();
     Q_EMIT entriesChanged();
     Q_EMIT selectionChanged();
@@ -131,6 +137,14 @@ void ListsEngine::setActionError(const QString &e)
         return;
     m_actionError = e;
     Q_EMIT actionErrorChanged();
+}
+
+void ListsEngine::clearMoveAnnouncement()
+{
+    if (m_moveAnnouncement.isEmpty())
+        return;
+    m_moveAnnouncement.clear();
+    Q_EMIT moveAnnouncementChanged();
 }
 
 void ListsEngine::clearActionError() { setActionError({}); }
@@ -221,6 +235,7 @@ void ListsEngine::applyLists(const QJsonArray &rows)
     if (sel != m_selected) {
         m_selected = sel;
         m_entries.clear();
+        clearMoveAnnouncement();
         Q_EMIT entriesChanged();
         setEntriesState(sel.isEmpty() ? u"none"_s : u"loading"_s);
     }
@@ -280,7 +295,12 @@ void ListsEngine::selectList(const QString &listId)
         return;
     m_selected = listId;
     ++m_entriesGen;   // an answer for the list just left is dropped
+    m_reorderInFlight = false;
+    m_reorderQueued = false;
+    m_reorderRollback.clear();
+    m_reorderSent.clear();
     m_entries.clear();
+    clearMoveAnnouncement();
     Q_EMIT entriesChanged();
     Q_EMIT selectionChanged();
     setEntriesState(u"loading"_s);
@@ -334,7 +354,7 @@ QString ListsEngine::filterNote() const
 
 void ListsEngine::setFilterStatus(const QString &status)
 {
-    if (!ListOrder::setFilterStatus(m_filter, m_filters, m_projectId, status))
+    if (!ListOrder::setFilterStatus(m_filter, m_projectId, status))
         return;
     Q_EMIT filterChanged();
     Q_EMIT entriesChanged();
@@ -342,57 +362,10 @@ void ListsEngine::setFilterStatus(const QString &status)
 
 void ListsEngine::setHideDone(bool hide)
 {
-    if (!ListOrder::setHideDone(m_filter, m_filters, m_projectId, hide))
+    if (!ListOrder::setHideDone(m_filter, m_projectId, hide))
         return;
     Q_EMIT filterChanged();
     Q_EMIT entriesChanged();
-}
-
-void ListsEngine::moveEntry(const QString &entryId, bool up)
-{
-    if (m_projectId.isEmpty() || m_selected.isEmpty())
-        return;
-    // the order the controller stores, not the rows shown: hidden entries keep their place
-    const QVariantList ordered = ListOrder::moveOne(m_entries, entryId, up);
-    if (ordered == m_entries)
-        return;
-    const int from = ListOrder::indexOf(m_entries, entryId);
-    const int to = ListOrder::indexOf(ordered, entryId);
-    const QVariantMap moved = m_entries.at(from).toMap();
-    const QString words = up ? QCoreApplication::translate("ListsEngine", "Moved %1 up to %2 of %3").arg(moved.value(u"text"_s).toString()).arg(to + 1).arg(ordered.size())
-                            : QCoreApplication::translate("ListsEngine", "Moved %1 down to %2 of %3").arg(moved.value(u"text"_s).toString()).arg(to + 1).arg(ordered.size());
-    Taos::Client *c = client();
-    if (!c)
-        return;
-    setActionError({});
-    const QString project = m_projectId;
-    const QString listId = m_selected;
-    const QJsonArray body = ListOrder::body(ordered);
-    // one request for the whole list
-    c->http(u"POST"_s, u"%1/%2/entries/reorder"_s.arg(listsPath(), enc(listId)), {}, QJsonObject{{u"entries"_s, body}})
-        ->then(this, [this, project, listId, words, ordered](const Taos::Result &r) {
-            if (project != m_projectId)
-                return;
-            if (!r.ok()) {
-                logFailure("reordering entries", r);
-                setActionError(changeWords(Change::Reorder, r.error));
-                return;
-            }
-            // apply the new order, keeping every row as it was except the positions
-            QVariantMap byId;
-            for (const QVariant &v : std::as_const(m_entries))
-                byId.insert(v.toMap().value(u"id"_s).toString(), v.toMap());
-            QVariantList next;
-            for (const QVariant &v : std::as_const(ordered)) {
-                const QVariantMap m = byId.value(v.toMap().value(u"id"_s).toString()).toMap();
-                next << m;
-            }
-            m_entries = next;
-            Q_EMIT entriesChanged();
-            recount(listId);
-            m_moveAnnouncement = words;
-            Q_EMIT moveAnnouncementChanged();
-        });
 }
 
 void ListsEngine::rebuildCategories()

@@ -12,7 +12,11 @@ import Taos.Apps 1.0
 C.ItemDelegate {
     id: root
     required property var entry
+    property int rowIndex: -1
     property bool narrow: false
+    property bool dropHighlightTop: false
+    property bool dropHighlightBottom: false
+    property bool isDragging: false
     readonly property string entryText: entry.text !== undefined ? entry.text : ""
     readonly property string originalText: entry.originalText !== undefined ? entry.originalText : ""
     readonly property string status: entry.status !== undefined ? entry.status : "new"
@@ -37,10 +41,15 @@ C.ItemDelegate {
     signal editAsked()
     signal statusAsked()
     signal categoryAsked()
+    signal moveMenuAsked()
     signal moveRequested(bool up)
+    signal dragMoved(real listY)
+    signal dragDropped(real listY)
+    signal dragCancelled()
     signal focusTaken()
     onActiveFocusChanged: if (activeFocus) focusTaken()
     onEntryChanged: root.showingOriginal = false
+    Component.onDestruction: if (root.isDragging) root.dragCancelled()
 
     objectName: "entryRow-" + entry.id
     width: ListView.view ? ListView.view.width : implicitWidth
@@ -127,6 +136,16 @@ C.ItemDelegate {
         property bool phone: false
         spacing: Look.space2
         TaosButton {
+            id: moveButton
+            objectName: "moveEntryButton-" + root.entry.id
+            visible: !root.pending
+            variant: "ghost"
+            glyph: "more"
+            compact: !tools.phone
+            Accessible.name: qsTr("Move %1").arg(root.entryText)
+            onClicked: root.moveMenuAsked()
+        }
+        TaosButton {
             id: editButton
             objectName: "editEntryButton-" + root.entry.id
             visible: !root.pending
@@ -148,6 +167,7 @@ C.ItemDelegate {
         }
         states: State {
             when: tools.phone
+            PropertyChanges { target: moveButton; width: Look.minHit; height: Look.minHit }
             PropertyChanges { target: editButton; width: Look.minHit; height: Look.minHit }
             PropertyChanges { target: removeButton; width: Look.minHit; height: Look.minHit }
         }
@@ -155,15 +175,23 @@ C.ItemDelegate {
 
     background: Rectangle {
         radius: Look.radiusControl
-        color: root.down ? Look.pressed : root.hovered ? Look.hover : "transparent"
+        color: root.isDragging ? Look.pressed : root.down ? Look.pressed : root.hovered ? Look.hover : "transparent"
         border.width: root.visualFocus ? 2 : 0
         border.color: Look.focusRing
         Rectangle {
             anchors.left: parent.left
             anchors.right: parent.right
+            anchors.top: parent.top
+            height: 2
+            color: Look.accent
+            visible: root.dropHighlightTop
+        }
+        Rectangle {
+            anchors.left: parent.left
+            anchors.right: parent.right
             anchors.bottom: parent.bottom
-            height: 1
-            color: Look.hairline
+            height: root.dropHighlightBottom ? 2 : 1
+            color: root.dropHighlightBottom ? Look.accent : Look.hairline
         }
     }
     contentItem: ColumnLayout {
@@ -178,7 +206,71 @@ C.ItemDelegate {
                 anchors.verticalCenter: parent.verticalCenter
                 spacing: Look.space2
                 Item {
+                    id: dragHandle
+                    objectName: "dragHandle-" + root.entry.id
+                    visible: !root.narrow && !root.pending
                     Layout.leftMargin: Look.space1
+                    Layout.preferredWidth: 20
+                    Layout.preferredHeight: 32
+                    opacity: root.showTools || root.isDragging ? 0.85 : 0.35
+                    Grid {
+                        anchors.centerIn: parent
+                        columns: 2
+                        spacing: 3
+                        Repeater {
+                            model: 6
+                            Rectangle { width: 3; height: 3; radius: 1.5; color: Look.textSecondary }
+                        }
+                    }
+                    MouseArea {
+                        id: dragMouse
+                        anchors.fill: parent
+                        enabled: !root.pending
+                        preventStealing: true
+                        cursorShape: root.isDragging ? Qt.ClosedHandCursor : Qt.OpenHandCursor
+                        property real pressX: 0
+                        property real pressY: 0
+                        property bool dragActive: false
+                        onPressed: (mouse) => {
+                            pressX = mouse.x
+                            pressY = mouse.y
+                            dragActive = false
+                        }
+                        onPositionChanged: (mouse) => {
+                            if (!pressed)
+                                return
+                            if (!dragActive) {
+                                const dx = mouse.x - pressX
+                                const dy = mouse.y - pressY
+                                const dist = Math.sqrt(dx * dx + dy * dy)
+                                if (dist < Application.styleHints.startDragDistance)
+                                    return
+                                dragActive = true
+                            } else if (!root.isDragging) {
+                                // drag was cancelled (e.g. Escape) while button remained held
+                                return
+                            }
+                            const p = mapToItem(root.ListView.view, mouse.x, mouse.y)
+                            root.dragMoved(p.y)
+                        }
+                        onReleased: (mouse) => {
+                            const active = dragActive && root.isDragging
+                            dragActive = false
+                            if (!active)
+                                return
+                            const p = mapToItem(root.ListView.view, mouse.x, mouse.y)
+                            root.dragDropped(p.y)
+                        }
+                        onCanceled: {
+                            const active = dragActive
+                            dragActive = false
+                            if (active)
+                                root.dragCancelled()
+                        }
+                    }
+                }
+                Item {
+                    Layout.leftMargin: root.narrow ? Look.space1 : 0
                     Layout.preferredWidth: root.narrow ? Look.minHit : 32
                     Layout.preferredHeight: root.narrow ? Look.minHit : 32
                     Rectangle {

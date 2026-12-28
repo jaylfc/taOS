@@ -931,7 +931,7 @@ private Q_SLOTS:
         QVERIFY2(words.contains(u"Second"_s) || words.contains(u"2 of 3"_s), qPrintable(words));
         QVERIFY2(words.contains(u"ent-0001"_s) || words.contains(u"First"_s), qPrintable(words));
         // and it is shown on the page
-        QVERIFY2(shown(w, u"listsMoveAnnouncement"_s), "the announcement is not on the page");
+        QVERIFY2(!shown(w, u"listsMoveAnnouncement"_s), "moveAnnouncement should be screen-reader only");
     }
 
     // D: with done hidden, moving still keeps the hidden entries in their stored place and sends them.

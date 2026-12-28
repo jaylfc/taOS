@@ -45,11 +45,14 @@ and the entries of the chosen list in their stored order, each with a done box.
 - Phone: the rail is the first page, a list the second, with Back (Esc also goes back). The editor is a bottom
   sheet that stays above the on-screen keyboard. Text is on the first line, chips under it.
 - Loading shows skeletons, an empty project offers New list, a failed load offers Try again.
-- Logic is in `src/listsengine.cpp` and `src/listschanges.cpp` (`ListsEngine`), with shared helpers in
-  `src/listsrows.h`; the QML only presents. The entries are drawn by `EntriesView.qml`.
+- Logic is in `src/listsengine.cpp`, `src/listschanges.cpp`, `src/listsreorder.cpp` and `src/listorder.cpp`
+  (`ListsEngine`), with shared helpers in `src/listsrows.h`; the QML only presents. The entries are drawn by
+  `EntriesView.qml`.
 - Tests: `tests/tst_projects_lists.cpp`, `tests/tst_projects_lists_late.cpp` (answers that arrive late while
-  something is written, a refused add for a list no longer chosen, and the focus after Space), and
-  `tests/tst_projects_lists_edit.cpp` (partial writes, the one editor, a refused edit or rename, and the phone).
+  something is written, a refused add for a list no longer chosen, and the focus after Space),
+  `tests/tst_projects_lists_edit.cpp` (partial writes, the one editor, a refused edit or rename, and the phone),
+  and `tests/tst_projects_lists_order.cpp` (dragging, phone Move menu and filter, QSettings persistence, pending
+  rows, hidden middle neighbour, list switch during reorder, and rapid queued moves).
 
 ## Routes
 
