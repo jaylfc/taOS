@@ -57,6 +57,9 @@ async def test_an_old_database_opens_and_keeps_its_cards(tmp_path, made_by):
             assert await s.mark_to_check(held["id"], "agent-1") is None
         else:
             assert held["to_check_at"] > 0
+            # The older database came with a trigger that knew no wait.
+            assert await s.release_task(held["id"], "agent-1", strike=False)
+            assert (await s.get_task(held["id"]))["to_check_at"] is None
         await s.close()
 
 

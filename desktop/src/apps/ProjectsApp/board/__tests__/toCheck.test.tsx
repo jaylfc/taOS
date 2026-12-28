@@ -54,6 +54,17 @@ describe("To check", () => {
     expect(within(screen.getByTestId("lane-cell-check")).getByText("Shop front colours")).toBeInTheDocument();
   });
 
+  it("has its own pane on the phone", async () => {
+    cards(seed());
+    vi.stubGlobal("innerWidth", 400);
+    vi.stubGlobal("matchMedia", () => ({ matches: true, addEventListener: () => {}, removeEventListener: () => {} }));
+    render(<ProjectBoard projectId="p1" currentUserId="u1" />);
+    expect(await screen.findByRole("tab", { name: "To check (1)" })).toBeInTheDocument();
+    expect(screen.getByRole("tab", { name: "Claimed (0)" })).toBeInTheDocument();
+    await waitFor(() => expect(screen.getAllByText("Shop front colours")).toHaveLength(1));
+    vi.unstubAllGlobals();
+  });
+
   it("is in the move menu, reached by keyboard, and calls the route", async () => {
     cards(seed({ to_check_at: null }));
     const mark = vi.spyOn(checkApi, "mark").mockResolvedValue(undefined);

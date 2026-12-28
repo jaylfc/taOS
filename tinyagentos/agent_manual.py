@@ -44,17 +44,13 @@ verbs anywhere in your message:
 The kanban board updates live. Task ids look like `tsk-abc123` and the
 system announces them when created.
 
-While you hold a card and have a registry token, keep its status line true:
-`POST /api/projects/<project>/tasks/<tsk-id>/status-line` with
-`{"note": "Writing the order form"}`. Set it when you start a new step, not
-more than about once a minute. One plain line, at most 120 characters, no
-secrets and no file paths. An empty note clears it.
+Holding a card with a registry token? Keep its status line true:
+`POST /api/projects/<project>/tasks/<tsk-id>/status-line`
+`{"note": "..."}` on each new step, under 120 characters, no secrets or
+paths; empty clears.
 
-When the work is finished and a person or another agent should look before it
-is closed, `POST .../tasks/<tsk-id>/to-check`. The card stays yours and waits in
-the To check column; you cannot claim another card until it is closed or
-released. `POST .../tasks/<tsk-id>/send-back` with an optional
-`{"comment": "..."}` takes it back to work.
+Want it looked at before closing? `POST .../<tsk-id>/to-check`;
+`.../send-back` resumes. Waiting, you cannot claim another card.
 """
 
 _SECTION_LEAD_IS = """\
