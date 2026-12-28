@@ -15,6 +15,13 @@ class TstFmt : public QObject
 {
     Q_OBJECT
 private Q_SLOTS:
+    void networkSpeedsAreInBits()
+    {
+        QCOMPARE(Fmt::netRate(0), u"0 kbit/s"_s);
+        QCOMPARE(Fmt::netRate(1200000), u"9.6 Mbit/s"_s);
+        QCOMPARE(Fmt::netRate(2.5e8), u"2.00 Gbit/s"_s);
+    }
+
     void rates()
     {
         QCOMPARE(Fmt::rate(12), u"12 B/s"_s);

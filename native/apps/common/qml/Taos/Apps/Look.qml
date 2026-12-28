@@ -116,6 +116,19 @@ QtObject {
     readonly property int radiusAsk: 24
     readonly property int radiusAskNarrow: 22
     readonly property int sideWidth: 336     // the side column on a desktop
+    // The two lines of a chart, the first and the second. Coloured, so they tell apart in every theme (the theme's
+    // series tokens are two strengths of the text colour).
+    readonly property color chart1: accent
+    readonly property color chart2: hue("purple")
+    readonly property int sideNarrow: 300    // a side column whose rows are short (Activity)
+    // A meter line (Activity): a name, a small chart and a big number.
+    readonly property int meterRow: 84
+    readonly property int meterName: 178
+    readonly property int meterValue: 116
+    readonly property int chartHeight: 50
+    readonly property int coreHeight: 46
+    readonly property int discHead: 64       // the disc beside a page's name
+    readonly property int discRow: 36        // the disc of a row
 
     // Touch: what "compact" is and how big a target is are Taos.Style's (TaosStyle, TouchTarget.qml).
     readonly property int compactWidth: TaosStyle.compactWidth

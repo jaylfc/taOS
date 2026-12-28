@@ -21,5 +21,8 @@ enable_testing()
 add_compile_definitions(QT_DISABLE_DEPRECATED_BEFORE=0x060800 QT_NO_CAST_FROM_ASCII
                         QT_NO_CAST_TO_ASCII QT_NO_URL_CAST_FROM_STRING)
 
+# The shared look (Taos.Apps). Before src and tests: they call taos_apps_use_common and need its variables.
+add_subdirectory(${CMAKE_CURRENT_SOURCE_DIR}/../common taos_apps_common)
+
 add_subdirectory(src)
 add_subdirectory(tests)

@@ -25,6 +25,8 @@ class ActivityEngine : public QObject
     Q_PROPERTY(bool active READ active WRITE setActive NOTIFY activeChanged)
     Q_PROPERTY(int phase READ phase NOTIFY phaseChanged)           ///< Phase
     Q_PROPERTY(QString errorText READ errorText NOTIFY errorChanged)
+    /// Why the last /api/activity failed: "", "refused", "offline" or "other".
+    Q_PROPERTY(QString errorKind READ errorKind NOTIFY errorChanged)
     Q_PROPERTY(bool refreshing READ refreshing NOTIFY refreshingChanged)
     Q_PROPERTY(double now READ now NOTIFY dataChanged)             ///< epoch seconds of the last tick
     Q_PROPERTY(QVariantMap activity READ activity NOTIFY dataChanged)
@@ -35,6 +37,9 @@ class ActivityEngine : public QObject
     Q_PROPERTY(QVariantMap scheduler READ scheduler NOTIFY dataChanged)
     Q_PROPERTY(QVariantList tasks READ tasks NOTIFY dataChanged)
     Q_PROPERTY(QVariantList workers READ workers NOTIFY dataChanged)
+    /// The one live line of each section, "" until its data has arrived: models, jobs, devices, programs (and the
+    /// short forms modelsShort, jobsShort, devicesShort, programsShort). See lines.cpp.
+    Q_PROPERTY(QVariantMap lines READ lines NOTIFY dataChanged)
     Q_PROPERTY(QVariantMap history READ history NOTIFY dataChanged)
     Q_PROPERTY(int restartPhase READ restartPhase NOTIFY restartChanged)  ///< RestartPhase
     Q_PROPERTY(QVariantMap restartResult READ restartResult NOTIFY restartChanged)
@@ -59,6 +64,8 @@ public:
     void setActive(bool on);
     int phase() const { return m_phase; }
     QString errorText() const { return m_error; }
+    QString errorKind() const { return m_errorKind; }
+    QVariantMap lines() const;
     bool refreshing() const { return m_inFlight > 0 || m_workersInFlight; }
     double now() const { return m_now; }
     QVariantMap activity() const { return m_activity; }
@@ -109,7 +116,7 @@ private:
     void pushHistory(const QString &key, double v);
     void rebuildWorkers();
     void setPhase(Phase p);
-    void setError(const QString &e);
+    void setError(const QString &e, const QString &kind = {});
     void setRestart(RestartPhase p);
 
     QPointer<Client> m_client;
@@ -118,6 +125,9 @@ private:
     bool m_active = false;
     Phase m_phase = Loading;
     QString m_error;
+    QString m_errorKind;
+    bool m_loadedKnown = false;   // /api/models/loaded has answered at least once
+    bool m_workersKnown = false;  // /api/cluster/workers has answered at least once
     int m_inFlight = 0;
     bool m_again = false;
     bool m_activityOk = false;
