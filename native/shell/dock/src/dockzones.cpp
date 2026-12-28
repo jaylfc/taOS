@@ -35,7 +35,7 @@ QString label(const QString &zone) {
 static DockZone defaultZone(const QString &id) {
     DockZone z;
     z.id = id;
-    if (id == QLatin1String("system")) z.items = {QStringLiteral("pill"), QStringLiteral("status")};
+    if (id == QLatin1String("system")) z.items = {QStringLiteral("status"), QStringLiteral("pill")};
     else if (id == QLatin1String("custom")) z.items = {};
     return z;
 }

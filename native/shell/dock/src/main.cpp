@@ -153,7 +153,7 @@ int main(int argc, char **argv) {
     qmlRegisterSingletonInstance("Taos.Bar", 1, 0, "Plugins", &plugins);
     QQmlEngine engine;
     engine.addImageProvider(QStringLiteral("dockicon"), new DockIconProvider(&theme));
-    DockManager mgr(&dock, &engine, &theme);
+    DockManager mgr(&dock, &engine, &theme, &pill);
     auto syncStatusSize = [&] {
         dock.setStatusIndicators(bluez.available() && bluez.powered(), battery.present());
     };

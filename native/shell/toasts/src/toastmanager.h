@@ -7,6 +7,7 @@
 // back when the person leaves; otherwise it asks for None, so it never competes with what is being typed into.
 #include <QHash>
 #include <QObject>
+#include <QSet>
 
 #include <LayerShellQt/Window>
 
@@ -25,6 +26,9 @@ public:
                  DockPresenceClient *dockPresence = nullptr, QObject *parent = nullptr);
     ~ToastManager() override;
     void start();
+    // Show the toast stack on `output` (or primary when empty) even while the dock pill is present there,
+    // so a card opened from the pill keeps full toast functions (inline reply, full text, all actions).
+    void openCard(quint32 notifyId, const QString &output = QString());
     QList<QQuickView *> views() const { return m_views.values(); }
     /// What the surfaces ask of the compositor for keyboard input: OnDemand only while the surface holds the keyboard
     /// (a reply is open, or the keyboard way was asked for), else None. The surface never takes the keyboard on its
@@ -44,5 +48,6 @@ private:
     ToastSettings *m_settings;
     QQmlEngine *m_engine;
     DockPresenceClient *m_dockPresence = nullptr;
+    QSet<QString> m_openOutputs;
     QHash<QScreen *, QQuickView *> m_views;
 };

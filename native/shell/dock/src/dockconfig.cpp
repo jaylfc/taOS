@@ -79,7 +79,7 @@ bool read(const QString &path, DockConfig *out, QString *error) {
             const int si = DockZones::indexOf(out->zones, QStringLiteral("system"));
             if (si >= 0 && !out->zones[si].items.contains(QStringLiteral("pill"))) {
                 const int st = out->zones[si].items.indexOf(QStringLiteral("status"));
-                if (st >= 0) out->zones[si].items.insert(st, QStringLiteral("pill"));
+                if (st >= 0) out->zones[si].items.insert(st + 1, QStringLiteral("pill"));
                 else out->zones[si].items << QStringLiteral("pill");
             }
             out->pillMigrated = true;

@@ -166,9 +166,8 @@ void BarManager::showOsd(const QString &kind, int percent, bool muted) {
     if (m_o.osdUrl.isEmpty()) return;
     QScreen *primary = QGuiApplication::primaryScreen();
     if (!primary) return;
-    // Rule 6 of DESIGN.md section 5b: while the dock is present on this screen, the pill shows volume/brightness
-    // instead of the floating OSD; when the dock is absent, the OSD returns.
-    if (m_o.dockPresence && m_o.dockPresence->presentOn(DockPresence::outputKey(primary->name()))) return;
+    // Rule 6 of DESIGN.md section 5b: suppress the floating OSD only while the dock pill itself is live on this screen.
+    if (m_o.dockPresence && m_o.dockPresence->pillPresentOn(DockPresence::outputKey(primary->name()))) return;
     if (!m_osd) {
         QScreen *s = primary;
         auto *v = new QQuickView(&m_engine, nullptr);

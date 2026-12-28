@@ -10,16 +10,18 @@ class QQuickView;
 class QScreen;
 class DockPresenceServer;
 class GlassRegion;
+class PillClient;
 class Theme;
 
 // The layer-shell surfaces: one dock strip per output (the primary, or all) and the menu overlay.
 class DockManager : public QObject {
     Q_OBJECT
 public:
-    DockManager(DockController *c, QQmlEngine *engine, Theme *theme, QObject *parent = nullptr);
+    DockManager(DockController *c, QQmlEngine *engine, Theme *theme, PillClient *pill = nullptr, QObject *parent = nullptr);
     ~DockManager() override;
     void start();
     void openQuickSettingsPage(const QString &kind, const QString &outputName = QString());
+    bool showsPillIsland() const;
 private slots:
     void apply();
     void rebuild();      // the layout changed (dock or taskbar, edge, tray): make the surfaces again
@@ -43,6 +45,7 @@ private:
     DockController *m_c;
     QQmlEngine *m_engine;
     Theme *m_theme;
+    PillClient *m_pill = nullptr;
     DockPresenceServer *m_presence = nullptr;
     QHash<QScreen *, QQuickView *> m_views;
     QHash<QQuickView *, GlassRegion *> m_blurs;

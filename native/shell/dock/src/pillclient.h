@@ -2,9 +2,11 @@
 #pragma once
 #include <QDBusConnection>
 #include <QDBusServiceWatcher>
+#include <QElapsedTimer>
 #include <QObject>
 #include <QString>
 #include <QVariantList>
+#include <functional>
 
 // D-Bus face client for my.taos.Pilld (/my/taos/Pilld, my.taos.Pilld1).
 // Registers as a face at start and again on every restart of taos-pilld, keeps the highest-priority
@@ -45,6 +47,10 @@ public:
     Q_INVOKABLE void invokeAction(quint32 notifyId, const QString &key);
     Q_INVOKABLE void dismiss(const QString &id);
     Q_INVOKABLE void consumeCode(const QString &id);
+    Q_INVOKABLE void openCard(quint32 notifyId, const QString &output = QString());
+
+    void setOpenCardHandler(std::function<void(quint32, const QString &)> fn) { m_openCardHandler = std::move(fn); }
+    void setAnswerGuardMs(int ms) { m_answerGuardMs = ms; }
 
     // For offline tests and dockshot: feed a raw GetItems JSON payload directly.
     void applyItemsJson(const QString &json);
@@ -79,4 +85,7 @@ private:
     QVariantList m_actions;
     QString m_lastAnnouncedQuestionId;
     QString m_announcement;
+    QElapsedTimer m_itemChangedTimer;
+    int m_answerGuardMs = 400;
+    std::function<void(quint32, const QString &)> m_openCardHandler;
 };

@@ -32,21 +32,44 @@ Item {
     readonly property string sunPath: "M12 8a4 4 0 1 0 0 8 4 4 0 0 0 0-8zM12 2v2M12 20v2M2 12h2M20 12h2M5 5l1.5 1.5M17.5 17.5 19 19M19 5l-1.5 1.5M6.5 17.5 5 19"
     readonly property string bellPath: "M6 16V11a6 6 0 0 1 12 0v5l1.5 2h-15zM10 21h4"
     readonly property string keyPath: "M14.5 4a5.5 5.5 0 1 0 0 11 5.5 5.5 0 0 0 0-11zM10.5 13.5 4 20v-3"
+    readonly property string closePath: "M6 6l12 12M18 6 6 18"
+    // Rule from Toast.qml/ToastActions.qml: never allow answering a question whose title or body is truncated,
+    // or a reply-only question with no actions; show "Open" instead so the person reads/answers in the full card.
+    // Measured against fixed-width probes (width with action buttons present) so toggling buttons never causes a layout loop.
+    readonly property real actionsReserveW: {
+        if (pf.actions.length === 0) return 0
+        var sum = (pf.actions.length - 1) * 8
+        for (var i = 0; i < pf.actions.length; ++i) {
+            var lbl = String(pf.actions[i].label || "")
+            sum += Math.max(54, lbl.length * (pf.labelPx * 0.62) + 30)
+        }
+        return sum + 12
+    }
+    readonly property real questionTextProbeW: Math.max(40, content.width - 38 - 12 - actionsReserveW)
+    readonly property bool questionReadable: pf.actions.length > 0 && !qTitleProbe.truncated && !qBodyProbe.truncated
 
     // Reset focused action index to primary (last) button whenever a new question arrives.
     onActionsChanged: {
         focusedActionIndex = actions.length > 0 ? actions.length - 1 : 0
     }
 
+    function outputName() {
+        return (typeof Screen !== "undefined" && Screen && Screen.name) ? Screen.name : ""
+    }
+
     function activatePrimary() {
         if (!hasPill) return
-        if (kind === "question" && actions.length > 0) {
-            var idx = Math.max(0, Math.min(focusedActionIndex, actions.length - 1))
-            Pill.invokeAction(Pill.notifyId, actions[idx].key)
+        if (kind === "question") {
+            if (questionReadable) {
+                var idx = Math.max(0, Math.min(focusedActionIndex, actions.length - 1))
+                Pill.invokeAction(Pill.notifyId, actions[idx].key)
+            } else {
+                Pill.openCard(Pill.notifyId, outputName())
+            }
         } else if (kind === "code" && Pill.itemId !== "") {
             Pill.consumeCode(Pill.itemId)
-        } else if (kind === "notification" && Pill.itemId !== "") {
-            Pill.dismiss(Pill.itemId)
+        } else if (kind === "notification" && Pill.notifyId > 0) {
+            Pill.openCard(Pill.notifyId, outputName())
         }
     }
 
@@ -79,6 +102,37 @@ Item {
                 PathSvg { path: pg.svgPath }
             }
         }
+    }
+
+    // Fixed-width offscreen probes for question truncation (breaks any layout feedback loop with action buttons).
+    // opacity: 0 (not visible: false) so Qt Quick always lays out text and updates `truncated`.
+    Text {
+        id: qTitleProbe
+        opacity: 0
+        enabled: false
+        Accessible.ignored: true
+        width: pf.questionTextProbeW
+        text: pf.hasPill ? Pill.title : ""
+        textFormat: Text.PlainText
+        elide: Text.ElideRight
+        font.family: Theme.fontStack
+        font.pixelSize: pf.labelPx
+        font.weight: Font.DemiBold
+    }
+    Text {
+        id: qBodyProbe
+        opacity: 0
+        enabled: false
+        Accessible.ignored: true
+        width: pf.questionTextProbeW
+        text: pf.hasPill ? Pill.body : ""
+        textFormat: Text.PlainText
+        elide: Text.ElideRight
+        maximumLineCount: 2
+        wrapMode: Text.Wrap
+        font.family: Theme.fontStack
+        font.pixelSize: pf.subPx
+        font.weight: Font.Normal
     }
 
     // Screen reader live announcement node: fires once per new question ID.
@@ -177,43 +231,77 @@ Item {
             }
         }
 
-        // 3. Notification state (elided, never pushes the row off screen)
-        RowLayout {
+        // 3. Notification state (elided, never pushes the row off screen; click opens full toast card, X dismisses)
+        Item {
             objectName: "pillNotificationRow"
             visible: !pf.locked && pf.kind === "notification"
             anchors.fill: parent
-            spacing: 9
 
-            PillGlyph {
-                Layout.alignment: Qt.AlignVCenter
-                svgPath: pf.bellPath
-                color: Theme.accent
+            MouseArea {
+                objectName: "pillNotificationOpenArea"
+                anchors.fill: parent
+                cursorShape: Qt.PointingHandCursor
+                onClicked: if (pf.hasPill && Pill.notifyId > 0) Pill.openCard(Pill.notifyId, pf.outputName())
             }
-            Text {
-                objectName: "pillNotificationTitle"
-                Layout.alignment: Qt.AlignVCenter
-                Layout.fillWidth: pf.hasPill && Pill.body === ""
-                Layout.maximumWidth: pf.hasPill && Pill.body === "" ? parent.width : parent.width * 0.45
-                text: pf.hasPill ? Pill.title : ""
-                textFormat: Text.PlainText
-                elide: Text.ElideRight
-                font.family: Theme.fontStack
-                font.pixelSize: pf.labelPx
-                font.weight: Font.DemiBold
-                color: pf.ink
-            }
-            Text {
-                objectName: "pillNotificationBody"
-                visible: pf.hasPill && Pill.body !== ""
-                Layout.alignment: Qt.AlignVCenter
-                Layout.fillWidth: true
-                text: pf.hasPill ? Pill.body : ""
-                textFormat: Text.PlainText
-                elide: Text.ElideRight
-                font.family: Theme.fontStack
-                font.pixelSize: pf.subPx
-                font.weight: Font.Normal
-                color: pf.mutedInk
+            RowLayout {
+                anchors.fill: parent
+                spacing: 9
+
+                PillGlyph {
+                    Layout.alignment: Qt.AlignVCenter
+                    svgPath: pf.bellPath
+                    color: Theme.accent
+                }
+                Text {
+                    objectName: "pillNotificationTitle"
+                    Layout.alignment: Qt.AlignVCenter
+                    Layout.fillWidth: pf.hasPill && Pill.body === ""
+                    Layout.maximumWidth: pf.hasPill && Pill.body === "" ? parent.width : parent.width * 0.42
+                    text: pf.hasPill ? Pill.title : ""
+                    textFormat: Text.PlainText
+                    elide: Text.ElideRight
+                    font.family: Theme.fontStack
+                    font.pixelSize: pf.labelPx
+                    font.weight: Font.DemiBold
+                    color: pf.ink
+                }
+                Text {
+                    objectName: "pillNotificationBody"
+                    visible: pf.hasPill && Pill.body !== ""
+                    Layout.alignment: Qt.AlignVCenter
+                    Layout.fillWidth: true
+                    text: pf.hasPill ? Pill.body : ""
+                    textFormat: Text.PlainText
+                    elide: Text.ElideRight
+                    font.family: Theme.fontStack
+                    font.pixelSize: pf.subPx
+                    font.weight: Font.Normal
+                    color: pf.mutedInk
+                }
+                Rectangle {
+                    objectName: "pillDismissButton"
+                    Layout.alignment: Qt.AlignVCenter
+                    Layout.preferredWidth: 22
+                    Layout.preferredHeight: 22
+                    radius: 11
+                    color: dismissArea.containsMouse ? Theme.hover : "transparent"
+                    Accessible.role: Accessible.Button
+                    Accessible.name: qsTr("Dismiss")
+                    Accessible.onPressAction: if (pf.hasPill && Pill.itemId !== "") Pill.dismiss(Pill.itemId)
+                    PillGlyph {
+                        anchors.centerIn: parent
+                        width: 12; height: 12
+                        svgPath: pf.closePath
+                        color: pf.mutedInk
+                    }
+                    MouseArea {
+                        id: dismissArea
+                        anchors.fill: parent
+                        hoverEnabled: true
+                        cursorShape: Qt.PointingHandCursor
+                        onClicked: if (pf.hasPill && Pill.itemId !== "") Pill.dismiss(Pill.itemId)
+                    }
+                }
             }
         }
 
@@ -239,6 +327,7 @@ Item {
                 Layout.alignment: Qt.AlignVCenter
                 spacing: 1
                 Text {
+                    id: qTitle
                     objectName: "pillQuestionTitle"
                     Layout.fillWidth: true
                     text: pf.hasPill ? Pill.title : ""
@@ -250,6 +339,7 @@ Item {
                     color: pf.ink
                 }
                 Text {
+                    id: qBody
                     objectName: "pillQuestionBody"
                     visible: pf.hasPill && Pill.body !== ""
                     Layout.fillWidth: true
@@ -257,23 +347,64 @@ Item {
                     textFormat: Text.PlainText
                     elide: Text.ElideRight
                     maximumLineCount: 2
-                    wrapMode: Text.WordWrap
+                    wrapMode: Text.Wrap
                     font.family: Theme.fontStack
                     font.pixelSize: pf.subPx
                     font.weight: Font.Normal
                     color: pf.mutedInk
                 }
             }
+            // Truncated or reply-only question: show ONLY "Open" (never allow answering on unreadable text).
+            Rectangle {
+                id: openBtn
+                objectName: "pillOpenButton"
+                visible: !pf.questionReadable
+                Layout.alignment: Qt.AlignVCenter
+                height: 34
+                width: Math.max(64, openLabel.implicitWidth + 30)
+                radius: 17
+                color: openArea.containsMouse ? Theme.hover : pf.btnBg
+                border.width: pf.keyboardFocused ? 2 : 0
+                border.color: Theme.focusRing
+                Accessible.role: Accessible.Button
+                Accessible.name: qsTr("Open")
+                Accessible.focusable: true
+                Accessible.focused: pf.keyboardFocused
+                Accessible.onPressAction: if (pf.hasPill && Pill.notifyId > 0) Pill.openCard(Pill.notifyId, pf.outputName())
+
+                Text {
+                    id: openLabel
+                    anchors.centerIn: parent
+                    text: qsTr("Open")
+                    textFormat: Text.PlainText
+                    font.family: Theme.fontStack
+                    font.pixelSize: pf.labelPx
+                    font.weight: Font.DemiBold
+                    color: pf.ink
+                }
+                MouseArea {
+                    id: openArea
+                    anchors.fill: parent
+                    hoverEnabled: true
+                    cursorShape: Qt.PointingHandCursor
+                    onClicked: if (pf.hasPill && Pill.notifyId > 0) Pill.openCard(Pill.notifyId, pf.outputName())
+                }
+            }
             Row {
                 objectName: "pillQuestionActions"
+                visible: pf.questionReadable
                 Layout.alignment: Qt.AlignVCenter
                 spacing: 8
                 Repeater {
-                    model: pf.actions
+                    model: pf.questionReadable ? pf.actions : []
                     delegate: Rectangle {
                         id: actBtn
                         required property var modelData
                         required property int index
+                        // Capture the notifyId once when this delegate is created (non-reactive) so a swap under
+                        // the pointer can never send an answer for the newly arrived question.
+                        property int boundNotifyId: 0
+                        Component.onCompleted: boundNotifyId = pf.hasPill ? Pill.notifyId : 0
                         readonly property bool isPrimary: index === pf.actions.length - 1
                         readonly property bool isKbdFocus: pf.keyboardFocused && pf.focusedActionIndex === index
                         objectName: "pillAction:" + modelData.key
@@ -287,7 +418,7 @@ Item {
                         Accessible.name: modelData.label
                         Accessible.focusable: true
                         Accessible.focused: isKbdFocus
-                        Accessible.onPressAction: if (pf.hasPill) Pill.invokeAction(Pill.notifyId, modelData.key)
+                        Accessible.onPressAction: if (pf.hasPill) Pill.invokeAction(actBtn.boundNotifyId, modelData.key)
 
                         Text {
                             id: actLabel
@@ -304,7 +435,7 @@ Item {
                             anchors.fill: parent
                             hoverEnabled: true
                             cursorShape: Qt.PointingHandCursor
-                            onClicked: if (pf.hasPill) Pill.invokeAction(Pill.notifyId, actBtn.modelData.key)
+                            onClicked: if (pf.hasPill) Pill.invokeAction(actBtn.boundNotifyId, actBtn.modelData.key)
                         }
                     }
                 }

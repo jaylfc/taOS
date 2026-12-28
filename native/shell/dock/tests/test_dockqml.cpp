@@ -116,13 +116,13 @@ private slots:
         QCOMPARE(root->property("focusIndex").toInt(), 0);
         // across islands: Ctrl+arrow (or Page Down) jumps to the next island's first item
         QTest::keyClick(view, Qt::Key_Right, Qt::ControlModifier);
-        QCOMPARE(dock->model()->items()[root->property("focusIndex").toInt()].key, QStringLiteral("system:pill"));
-        QTest::keyClick(view, Qt::Key_PageDown);
         QCOMPARE(dock->model()->items()[root->property("focusIndex").toInt()].key, QStringLiteral("system:status"));
+        QTest::keyClick(view, Qt::Key_PageDown);
+        QCOMPARE(dock->model()->items()[root->property("focusIndex").toInt()].key, QStringLiteral("system:pill"));
         QTest::keyClick(view, Qt::Key_PageDown);
         QCOMPARE(root->property("focusIndex").toInt(), 0);
         QTest::keyClick(view, Qt::Key_Left, Qt::ControlModifier);
-        QCOMPARE(dock->model()->items()[root->property("focusIndex").toInt()].key, QStringLiteral("system:status"));
+        QCOMPARE(dock->model()->items()[root->property("focusIndex").toInt()].key, QStringLiteral("system:pill"));
         QTest::keyClick(view, Qt::Key_Escape);                        // leaves
         QVERIFY(!dock->keyboardActive());
         QCOMPARE(root->property("focusIndex").toInt(), -1);
@@ -219,7 +219,7 @@ private slots:
             walk(root);
             return z;
         };
-        QTRY_COMPARE(pills(), (QStringList{QStringLiteral("apps"), QStringLiteral("pill"), QStringLiteral("system")}));
+        QTRY_COMPARE(pills(), (QStringList{QStringLiteral("apps"), QStringLiteral("system"), QStringLiteral("pill")}));
         // a right click between the two pills: the dock's own menu
         const QVariantList z = dock->zoneRects();
         const int gapX = (z[0].toMap().value(QStringLiteral("x")).toInt() + z[0].toMap().value(QStringLiteral("width")).toInt()

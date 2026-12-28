@@ -81,6 +81,7 @@ Item {
         else if (e.key === Qt.Key_Home) { focusIndex = 0; e.accepted = true }
         else if (e.key === Qt.Key_End) { focusIndex = Dock.model.count - 1; e.accepted = true }
         else if (e.key === Qt.Key_Return || e.key === Qt.Key_Enter || e.key === Qt.Key_Space) {
+            if (e.isAutoRepeat) { e.accepted = true; return }
             if (focusIndex >= 0) {
                 var cur = items.itemAt(focusIndex)
                 if (cur && cur.isPill) cur.activatePill()
@@ -119,7 +120,7 @@ Item {
         }
         // one strip (dividers, gaps)
         DockGlass { visible: !root.pills && !root.cells; anchors.fill: parent }
-        // one pill per zone
+        // one pill per zone (glass, content, islands and KWin blur stay locked together with no split jump)
         Repeater {
             model: root.pills ? Dock.zoneRects : []
             delegate: DockGlass {
@@ -128,9 +129,6 @@ Item {
                 objectName: "dock-zone:" + modelData.zone
                 x: modelData.x; y: modelData.y; width: modelData.width; height: modelData.height
                 customRadius: isPillZone && Dock.pillExpanded ? 24 : -1
-                Behavior on width { enabled: isPillZone && !Theme.reduceMotion; NumberAnimation { duration: 450; easing.type: Easing.OutBack; easing.overshoot: 1.35 } }
-                Behavior on height { enabled: isPillZone && !Theme.reduceMotion; NumberAnimation { duration: 450; easing.type: Easing.OutBack; easing.overshoot: 1.35 } }
-                Behavior on y { enabled: isPillZone && !Theme.reduceMotion; NumberAnimation { duration: 450; easing.type: Easing.OutBack; easing.overshoot: 1.35 } }
                 property real islandLift: (!Theme.reduceMotion && !Dock.attached && root.hoveredZone === modelData.zone) ? 2 : 0
                 Behavior on islandLift {
                     enabled: !Theme.reduceMotion

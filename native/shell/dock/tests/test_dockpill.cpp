@@ -3,6 +3,7 @@
 #include <QDBusConnection>
 #include <QDBusMessage>
 #include <QGuiApplication>
+#include <QKeyEvent>
 #include <QQmlEngine>
 #include <QQuickItem>
 #include <QQuickView>
@@ -13,6 +14,7 @@
 
 #include "barmanager.h"
 #include "dockcontroller.h"
+#include "dockmanager.h"
 #include "dockpresence.h"
 #include "fakebus.h"
 #include "iconprovider.h"
@@ -83,7 +85,7 @@ QQuickItem *findVisual(QQuickItem *root, const QString &name) {
 class DockPillTest : public QObject {
     Q_OBJECT
 private slots:
-    void statesRestartLockLongTitleAndAccessibility() {
+    void statesRestartLockTruncationGuardsAndInputRegion() {
         QTemporaryDir tmp;
         QVERIFY(tmp.isValid());
 
@@ -125,6 +127,8 @@ private slots:
         dock.setThemeStyle(u"pills"_s, false);
 
         PillClient pill(cliBus);
+        quint32 openedCardId = 0;
+        pill.setOpenCardHandler([&](quint32 id, const QString &) { openedCardId = id; });
         dock.attachPill(&pill);
         QSignalSpy announceSpy(&pill, &PillClient::announcementChanged);
         pill.start();
@@ -151,10 +155,13 @@ private slots:
         view.show();
         QTest::qWait(40);
 
-        // 1. Rest state: min 150 wide, "Nothing needs you".
+        // 1. Rest state: min 150 wide, "Nothing needs you", pill AFTER status.
         QCOMPARE(pill.kind(), u"rest"_s);
         QVERIFY(!dock.pillExpanded());
         QVERIFY(dock.layout().pillRect.width() >= 150);
+        const int statusRow = dock.model()->rowForKey(u"system:status"_s);
+        const int pillRow = dock.model()->rowForKey(u"system:pill"_s);
+        QVERIFY(statusRow >= 0 && pillRow > statusRow);
         auto *pillSlot = findVisual(view.rootObject(), u"dock-item:system:pill"_s);
         QVERIFY(pillSlot != nullptr);
         auto *restLbl = findVisual(pillSlot, u"pillRestLabel"_s);
@@ -169,7 +176,7 @@ private slots:
         QVERIFY(lvlText && lvlText->isVisible());
         QCOMPARE(lvlText->property("text").toString(), u"63 %"_s);
 
-        // 3. Brightness state from pilld (dismiss volume first via D-Bus since both share priority 80).
+        // 3. Brightness state from pilld.
         pill.dismiss(pill.itemId());
         QTRY_COMPARE_WITH_TIMEOUT(pill.kind(), u"rest"_s, 3000);
         svc->pushBrightness(73);
@@ -185,26 +192,74 @@ private slots:
         QVERIFY2(dock.layout().surface.width() <= 1280,
                  qPrintable(QStringLiteral("dock surface width %1 exceeded 1280").arg(dock.layout().surface.width())));
 
-        // 5. Agent question: expands to >= 60 px high, radius 24, answer buttons have names, announced ONCE.
+        // 5. Agent question: expands to >= 60 px high, inputRegion is two rectangles (does not widen hit area
+        // above the apps island), announced ONCE, swap guard blocks immediate click (< 400 ms), auto-repeat
+        // Enter answers nothing, and answering after 420 ms forwards to notifyd.
         svc->pushNotification(42, u"Agents"_s, u"Mira asks"_s, u"May I delete the 14 old test files?"_s,
                               {u"no"_s, u"No"_s, u"yes"_s, u"Yes, delete"_s}, true);
         QTRY_COMPARE_WITH_TIMEOUT(pill.kind(), u"question"_s, 3000);
+        view.resize(dock.layout().surface);
+        QTest::qWait(20);
         QVERIFY(dock.pillExpanded());
         QVERIFY(dock.layout().pillRect.height() >= 60);
         QCOMPARE(announceSpy.count(), 1);
-        // Re-pushing the same question does not re-announce.
+        // Two-rectangle inputRegion: point 12 px above apps island is OUTSIDE, point 12 px above pill strip is INSIDE.
+        const Layout &lay = dock.layout();
+        const QRegion inReg = lay.inputRegion();
+        QVERIFY(!inReg.contains(QPoint(lay.strip.x() + 10, lay.strip.y() - 12)));
+        QVERIFY(inReg.contains(QPoint(lay.strip.x() + lay.pillRect.center().x(), lay.strip.y() - 12)));
+
+        // Click right after swap (< 400 ms guard) answers NOTHING.
+        pill.invokeAction(42, u"yes"_s);
+        QTest::qWait(50);
+        QCOMPARE(fakeNotifyd.lastId, quint32(0));
+
+        // Re-pushing same question does not re-announce.
         svc->pushNotification(42, u"Agents"_s, u"Mira asks"_s, u"May I delete the 14 old test files?"_s,
                               {u"no"_s, u"No"_s, u"yes"_s, u"Yes, delete"_s}, true);
         QTest::qWait(50);
         QCOMPARE(announceSpy.count(), 1);
+
+        // Wait past 400 ms swap guard, then verify auto-repeat Enter answers NOTHING.
+        QTest::qWait(360);
+        dock.grabKeyboard();
+        view.rootObject()->setProperty("focusIndex", pillRow);
+        QKeyEvent repEv(QEvent::KeyPress, Qt::Key_Return, Qt::NoModifier, {}, true /* isAutoRepeat */);
+        QCoreApplication::sendEvent(&view, &repEv);
+        QTest::qWait(40);
+        QCOMPARE(fakeNotifyd.lastId, quint32(0));
+        dock.releaseKeyboard();
+
+        // Normal answer after guard succeeds and forwards to notifyd.
         auto *yesBtn = findVisual(pillSlot, u"pillAction:yes"_s);
         QVERIFY(yesBtn && yesBtn->isVisible());
-        // Answering forwards through pilld to notifyd's existing path.
         pill.invokeAction(42, u"yes"_s);
         QTRY_COMPARE_WITH_TIMEOUT(fakeNotifyd.lastId, quint32(42), 3000);
         QCOMPARE(fakeNotifyd.lastAction, u"yes"_s);
 
-        // 6. Lock mode: private question is hidden, volume still shows.
+        // 6. Truncated question body: answer buttons are HIDDEN, only "Open" is shown.
+        fakeNotifyd.lastId = 0;
+        const QString longBody = QString(320, QLatin1Char('A')) + u" critical warning"_s;
+        svc->pushNotification(43, u"Agents"_s, u"Mira asks"_s, longBody,
+                              {u"no"_s, u"No"_s, u"yes"_s, u"Yes, delete"_s}, true);
+        QTRY_COMPARE_WITH_TIMEOUT(pill.notifyId(), quint32(43), 3000);
+        view.resize(dock.layout().surface);
+        QTest::qWait(40);
+        auto *openBtn = findVisual(pillSlot, u"pillOpenButton"_s);
+        QVERIFY(openBtn && openBtn->isVisible());
+        auto *truncYes = findVisual(pillSlot, u"pillAction:yes"_s);
+        QVERIFY(!truncYes || !truncYes->isVisible());
+
+        // 7. Reply-only question (no actions): shows "Open", clicking/activating opens card.
+        openedCardId = 0;
+        svc->pushNotification(44, u"Messages"_s, u"Alex"_s, u"Quick reply?"_s, {}, true);
+        QTRY_COMPARE_WITH_TIMEOUT(pill.notifyId(), quint32(44), 3000);
+        QTest::qWait(30);
+        QVERIFY(openBtn && openBtn->isVisible());
+        pill.openCard(44, u"default"_s);
+        QCOMPARE(openedCardId, quint32(44));
+
+        // 8. Lock mode: private question is hidden, volume still shows.
         store.setLocked(true);
         svc->pushVolume(50, false);
         QTRY_COMPARE_WITH_TIMEOUT(pill.kind(), u"volume"_s, 3000);
@@ -212,7 +267,7 @@ private slots:
         QVERIFY(pill.title().isEmpty());
         store.setLocked(false);
 
-        // 7. Restart of taos-pilld: PillClient drops to rest, then automatically re-registers when pilld returns.
+        // 9. Restart of taos-pilld: PillClient drops to rest, then automatically re-registers when pilld returns.
         svc.reset();
         srvBus.unregisterService(u"my.taos.Pilld"_s);
         QTRY_VERIFY_WITH_TIMEOUT(!pill.connected(), 3000);
@@ -229,28 +284,14 @@ private slots:
         QCOMPARE(pill.percent(), 88);
     }
 
-    void osdAndToastsHiddenOnlyWhileDockPresent() {
+    void pillPresenceConditionsAndToastOsdSuppression() {
         QTemporaryDir tmp;
         QVERIFY(tmp.isValid());
         QScreen *primary = QGuiApplication::primaryScreen();
         QVERIFY(primary != nullptr);
-
-        PrivateBus pbus;
-        QVERIFY2(pbus.start(), "dbus-daemon");
-        QDBusConnection dockBus = pbus.connect(u"dp-srv"_s);
-        QDBusConnection clientBus = pbus.connect(u"dp-cli"_s);
-        QVERIFY(dockBus.isConnected() && clientBus.isConnected());
-
         const QString outKey = DockPresence::outputKey(primary->name());
-        DockPresenceServer presenceSrv(dockBus);
-        QVERIFY(presenceSrv.start());
-        presenceSrv.setActiveOutputs({outKey});
 
-        DockPresenceClient presenceCli(clientBus, 50);
-        presenceCli.start();
-        QTRY_VERIFY_WITH_TIMEOUT(presenceCli.presentOn(outKey), 3000);
-
-        // ToastManager: no surface while dock is present on primary screen.
+        // Verify DockManager::showsPillIsland() gates for cases 2a-2e:
         Theme theme;
         ThemeManager::Options to;
         to.watch = false;
@@ -258,6 +299,80 @@ private slots:
         to.appearancePath = tmp.path() + u"/appearance.json"_s;
         ThemeManager themes(&theme, to);
         QVERIFY(themes.start());
+
+        DockController::Options o;
+        o.configPath = tmp.path() + u"/dock.json"_s;
+        o.modePath = tmp.path() + u"/desktop.json"_s;
+        o.appDirs = {QStringLiteral(TAOS_DOCK_FIXTURES "/applications")};
+        o.watch = false;
+        o.engine = u"sway"_s;
+        o.swaySocket = tmp.path() + u"/none"_s;
+        DockController dock(o);
+
+        PrivateBus pbus;
+        QVERIFY2(pbus.start(), "dbus-daemon");
+        QDBusConnection srvBus = pbus.connect(u"gate-pill-srv"_s);
+        QDBusConnection cliBus = pbus.connect(u"gate-pill-cli"_s);
+        QDBusConnection dockBus = pbus.connect(u"dp-srv"_s);
+        QDBusConnection clientBus = pbus.connect(u"dp-cli"_s);
+        QVERIFY(srvBus.isConnected() && cliBus.isConnected() && dockBus.isConnected() && clientBus.isConnected());
+
+        PillClient pill(cliBus);
+        QQmlEngine dummyEngine;
+        DockManager dockMgr(&dock, &dummyEngine, &theme, &pill);
+
+        // 2a. taos-pilld not running -> showsPillIsland() is FALSE.
+        QVERIFY(!dockMgr.showsPillIsland());
+
+        // Connect taos-pilld -> now showsPillIsland() is TRUE.
+        Taos::Pilld::PillStore store;
+        store.setLocked(false);
+        Taos::Pilld::PillService pillSvc(&store);
+        pillSvc.setTrustedDirs({QCoreApplication::applicationDirPath(), u"/usr/bin"_s, u"/bin"_s});
+        QVERIFY(pillSvc.attach(srvBus));
+        pill.start();
+        QTRY_VERIFY_WITH_TIMEOUT(pill.connected(), 3000);
+        QVERIFY(dockMgr.showsPillIsland());
+
+        // 2b. Person removed "pill" from dock -> showsPillIsland() is FALSE.
+        {
+            DockConfig c = dock.settings()->config();
+            DockZones::removeItem(&c.zones, u"system"_s, u"pill"_s, nullptr);
+            c.zonesSet = true;
+            QVERIFY(dock.settings()->replace(c));
+            QVERIFY(!dockMgr.showsPillIsland());
+            DockZones::addItem(&c.zones, u"system"_s, u"pill"_s, -1, nullptr);
+            QVERIFY(dock.settings()->replace(c));
+            QVERIFY(dockMgr.showsPillIsland());
+        }
+
+        // 2c. Side dock (vertical) -> showsPillIsland() is FALSE.
+        QVERIFY(dock.settings()->set(u"position"_s, u"left"_s));
+        QVERIFY(!dockMgr.showsPillIsland());
+        QVERIFY(dock.settings()->set(u"position"_s, u"bottom"_s));
+        QVERIFY(dockMgr.showsPillIsland());
+
+        // 2d. Autohide while hidden -> showsPillIsland() is FALSE.
+        QVERIFY(dock.settings()->set(u"autohide"_s, u"true"_s));
+        dock.hideNow();
+        QVERIFY(!dock.revealed());
+        QVERIFY(!dockMgr.showsPillIsland());
+        QVERIFY(dock.settings()->set(u"autohide"_s, u"false"_s));
+        QVERIFY(dockMgr.showsPillIsland());
+
+        // Now verify ToastManager + BarManager::showOsd follow PillOutputs ONLY (not ActiveOutputs):
+        DockPresenceServer presenceSrv(dockBus);
+        QVERIFY(presenceSrv.start());
+        // Status island present (ActiveOutputs = {outKey}), but NO pill (PillOutputs = {}):
+        // Toasts and OSD MUST still show!
+        presenceSrv.setActiveOutputs({outKey});
+        presenceSrv.setPillOutputs({});
+
+        DockPresenceClient presenceCli(clientBus, 50);
+        presenceCli.start();
+        QTRY_VERIFY_WITH_TIMEOUT(presenceCli.presentOn(outKey), 3000);
+        QVERIFY(!presenceCli.pillPresentOn(outKey));
+
         ToastSettings tSettings(tmp.path() + u"/notifications.json"_s, false);
         ToastModel tModel(&tSettings);
         ToastController tCtl(&tModel, &tSettings);
@@ -267,9 +382,8 @@ private slots:
         QQmlEngine toastEngine;
         ToastManager toastMgr(&tCtl, &tSettings, &toastEngine, &presenceCli);
         toastMgr.start();
-        QCOMPARE(toastMgr.views().size(), 0);
+        QCOMPARE(toastMgr.views().size(), 1);
 
-        // BarManager::showOsd: suppressed while dock is present on primary screen.
         BarManager::Options bo;
         bo.theme = &theme;
         bo.osdUrl = QUrl::fromLocalFile(QStringLiteral(TAOS_BAR_QML_DIR "/Osd.qml")).toString();
@@ -277,15 +391,20 @@ private slots:
         bo.pilldBusName = u"none-pilld"_s;
         BarManager barMgr(bo);
         barMgr.showOsd(u"volume"_s, 60, false);
-        QTest::qWait(40);
-        QVERIFY(!barMgr.osdVisible());
-
-        // Dock leaves primary screen -> toasts and OSD come back.
-        presenceSrv.setActiveOutputs({});
-        QTRY_VERIFY_WITH_TIMEOUT(!presenceCli.presentOn(outKey), 3000);
-        QTRY_COMPARE_WITH_TIMEOUT(toastMgr.views().size(), 1, 3000);
-        barMgr.showOsd(u"volume"_s, 60, false);
         QTRY_VERIFY_WITH_TIMEOUT(barMgr.osdVisible(), 3000);
+
+        // Publish PillOutputs = {outKey} -> ToastManager hides view, and new BarManager OSD is suppressed.
+        presenceSrv.setPillOutputs({outKey});
+        QTRY_VERIFY_WITH_TIMEOUT(presenceCli.pillPresentOn(outKey), 3000);
+        QTRY_COMPARE_WITH_TIMEOUT(toastMgr.views().size(), 0, 3000);
+        BarManager barMgr2(bo);
+        barMgr2.showOsd(u"volume"_s, 60, false);
+        QTest::qWait(40);
+        QVERIFY(!barMgr2.osdVisible());
+
+        // "Open" from the pill shows the toast card on that output even while PillOutputs still has outKey.
+        toastMgr.openCard(43, outKey);
+        QCOMPARE(toastMgr.views().size(), 1);
     }
 };
 

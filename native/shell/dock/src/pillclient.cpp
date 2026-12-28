@@ -9,6 +9,8 @@
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QLocalSocket>
+#include <unistd.h>
 
 using namespace Qt::StringLiterals;
 
@@ -115,9 +117,14 @@ void PillClient::applyItemsJson(const QString &json) {
         clearItem();
         return;
     }
+    const QString prevId = m_itemId;
+    const quint32 prevNotifyId = m_notifyId;
     m_kind = kind;
     m_itemId = top.value(u"id"_s).toString();
     m_notifyId = quint32(top.value(u"notifyId"_s).toInteger(0));
+    if (m_itemId != prevId || m_notifyId != prevNotifyId) {
+        m_itemChangedTimer.restart();
+    }
     m_title = top.value(u"title"_s).toString();
     m_body = top.value(u"body"_s).toString();
     m_appName = top.value(u"appName"_s).toString();
@@ -145,11 +152,34 @@ void PillClient::applyItemsJson(const QString &json) {
 
 void PillClient::invokeAction(quint32 notifyId, const QString &key) {
     if (!m_bus.isConnected() || notifyId == 0) return;
+    // Never answer a different item than the one currently shown, or within 400 ms of an item swap.
+    if (notifyId != m_notifyId) return;
+    if (m_answerGuardMs > 0 && m_itemChangedTimer.isValid() && m_itemChangedTimer.elapsed() < m_answerGuardMs) return;
     QDBusMessage m = QDBusMessage::createMethodCall(
         QString::fromLatin1(kPillService), QString::fromLatin1(kPillPath),
         QString::fromLatin1(kPillIface), QStringLiteral("InvokeAction"));
     m.setArguments({notifyId, key});
     m_bus.asyncCall(m);
+}
+
+void PillClient::openCard(quint32 notifyId, const QString &output) {
+    if (notifyId == 0) return;
+    if (m_openCardHandler) {
+        m_openCardHandler(notifyId, output);
+        return;
+    }
+    const QString run = qEnvironmentVariable("XDG_RUNTIME_DIR");
+    const QString dir = run.isEmpty() ? QStringLiteral("/tmp/taos-shell-%1").arg(getuid())
+                                      : run + QStringLiteral("/taos-shell");
+    QLocalSocket s;
+    s.connectToServer(dir + QStringLiteral("/toasts.sock"));
+    if (!s.waitForConnected(500)) return;
+    const QString cmd = output.isEmpty()
+        ? QStringLiteral("open %1").arg(notifyId)
+        : QStringLiteral("open %1 %2").arg(notifyId).arg(output);
+    s.write(cmd.toUtf8());
+    s.flush();
+    s.waitForReadyRead(500);
 }
 
 void PillClient::dismiss(const QString &id) {

@@ -34,11 +34,34 @@ ToastManager::~ToastManager()
 
 bool ToastManager::wanted(QScreen *s) const
 {
-    // Rule 6 of DESIGN.md section 5b: while the dock is present on this screen, notifications show in the dock pill
-    // instead of the floating toast stack; when the dock is absent, toasts come back.
-    if (m_dockPresence && s && m_dockPresence->presentOn(DockPresence::outputKey(s->name())))
+    // Suppress floating toasts only while the dock pill itself is live on this output, unless the person
+    // explicitly clicked "Open" in the pill to view the full card on this output.
+    const QString outKey = s ? DockPresence::outputKey(s->name()) : QString();
+    if (m_dockPresence && !outKey.isEmpty() && m_dockPresence->pillPresentOn(outKey) && !m_openOutputs.contains(outKey))
         return false;
     return m_settings->outputs() == u"all"_s || s == QGuiApplication::primaryScreen();
+}
+
+void ToastManager::openCard(quint32, const QString &output)
+{
+    QScreen *target = nullptr;
+    if (!output.isEmpty()) {
+        for (QScreen *s : QGuiApplication::screens()) {
+            if (DockPresence::outputKey(s->name()) == output || s->name() == output) {
+                target = s;
+                break;
+            }
+        }
+    }
+    if (!target)
+        target = QGuiApplication::primaryScreen();
+    if (!target)
+        return;
+    m_openOutputs.insert(DockPresence::outputKey(target->name()));
+    syncScreens();
+    if (QQuickView *v = m_views.value(target))
+        fit(v);
+    m_ctl->requestFocus();
 }
 
 void ToastManager::start()
@@ -59,6 +82,12 @@ void ToastManager::start()
         };
         connect(model, &QAbstractItemModel::rowsInserted, this, refit);
         connect(model, &QAbstractItemModel::modelReset, this, refit);
+        connect(model, &QAbstractItemModel::rowsRemoved, this, [this, model] {
+            if (model->rowCount() == 0 && !m_openOutputs.isEmpty()) {
+                m_openOutputs.clear();
+                syncScreens();
+            }
+        });
     }
     syncScreens();
 }

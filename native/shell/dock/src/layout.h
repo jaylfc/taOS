@@ -3,6 +3,7 @@
 #include <QMargins>
 #include <QPoint>
 #include <QRect>
+#include <QRegion>
 #include <QSize>
 #include <QString>
 #include <QVector>
@@ -71,7 +72,9 @@ struct Layout {
     int slideDistance() const { return stripCross + gap + band + 2; }
     // Input region in surface coordinates: the strip plus the way down to the screen edge so edge clicks still hit an
     // icon, while transparent hover headroom and side shadow margins never steal clicks from the desktop or windows.
+    // When the pill expands upward (question), inputRegion() adds only the pill rectangle instead of widening the whole row.
     QRect inputRect() const;
+    QRegion inputRegion() const;
 };
 
 namespace DockLayout {

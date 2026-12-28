@@ -151,10 +151,13 @@ QSize Layout::physical(qreal scale) const {
 int Layout::physicalExclusive(qreal scale) const { return int(std::ceil(reserved() * scale)); }
 
 QRect Layout::inputRect() const {
-    QRect r;
-    if (anchorLeft) r = QRect(0, strip.y(), strip.x() + strip.width(), strip.height());
-    else if (anchorRight) r = QRect(strip.x(), strip.y(), surface.width() - strip.x(), strip.height());
-    else r = QRect(strip.x(), strip.y(), strip.width(), surface.height() - strip.y());
-    if (!pillRect.isEmpty()) r = r.united(pillRect.translated(strip.topLeft()));
-    return r;
+    if (anchorLeft) return QRect(0, strip.y(), strip.x() + strip.width(), strip.height());
+    if (anchorRight) return QRect(strip.x(), strip.y(), surface.width() - strip.x(), strip.height());
+    return QRect(strip.x(), strip.y(), strip.width(), surface.height() - strip.y());
+}
+
+QRegion Layout::inputRegion() const {
+    QRegion reg(inputRect());
+    if (!pillRect.isEmpty()) reg += QRegion(pillRect.translated(strip.topLeft()));
+    return reg;
 }
