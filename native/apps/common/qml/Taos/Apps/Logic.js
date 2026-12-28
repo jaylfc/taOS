@@ -258,3 +258,25 @@ function notificationGroup(pinned, ts, nowMs) {
     var b = localParts(now)
     return sameLocalDay(a, b) ? "today" : "earlier"
 }
+
+// A notification source in plain words, for the filter menu. Sources with the same words are
+// one line there. A source not listed here is shown as its own word, never as a made-up name.
+function sourceName(source) {
+    const s = String(source || "")
+    const starts = (p) => s.indexOf(p) === 0
+    if (s === "auth_requests" || s === "agent_scope_requests") return qsTr("Access requests")
+    if (s === "decisions") return qsTr("Questions from agents")
+    if (s === "pair_requests") return qsTr("New devices")
+    if (s === "auth_broker") return qsTr("Sign-ins")
+    if (s === "system.update") return qsTr("Updates")
+    if (starts("app.") || starts("os:") || s === "installed" || s === "downloaded") return qsTr("Apps")
+    if (s === "agent" || s === "taos-agent" || starts("agent.") || starts("agent:") || starts("agent_") || starts("agents."))
+        return qsTr("Agents")
+    if (starts("worker.") || starts("worker:") || starts("backend.") || s === "placement" || s === "cluster")
+        return qsTr("Cluster")
+    if (s === "devices" || s === "device-link") return qsTr("Devices")
+    if (s === "disk_quota") return qsTr("Storage")
+    if (s === "system" || starts("system.")) return "taOS"
+    const words = s.replace(/[._]/g, " ")
+    return words.charAt(0).toUpperCase() + words.slice(1)
+}

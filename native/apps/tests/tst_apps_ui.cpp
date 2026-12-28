@@ -164,6 +164,12 @@ private Q_SLOTS:
         openApp(u"notifications"_s);
         QObject *feed = m_win->findChild<QObject *>(u"feed"_s);
         QVERIFY(waitFor([&] { return rows(feed) == 6; }));
+        // "Mark all as read" is the last line of the filter menu
+        QQuickItem *menuButton = byObjectName(m_win, u"filterButton"_s);
+        QVERIFY(menuButton);
+        QMetaObject::invokeMethod(menuButton, "clicked");
+        QObject *menu = m_win->findChild<QObject *>(u"filterMenu"_s);
+        QVERIFY(menu && waitFor([&] { return menu->property("opened").toBool(); }));
         QQuickItem *b = byObjectName(m_win, u"markAllRead"_s);
         QVERIFY(b);
         const QPoint at = b->mapToScene(QPointF(b->width() / 2, b->height() / 2)).toPoint();

@@ -19,14 +19,14 @@ controller would not also hold, apart from unsent text and a short optimistic ov
 | Read, read-all | done | `notifications.mark_read`, `notifications.mark_all_read` |
 | Archive with `kept: pending-request` | done | foundation `notifications.archive` -> outcome; a kept row stays, marked read |
 | Dismiss: pinned only marked read, others archived and hidden at once | done | optimistic overlay, dropped when the POST fails |
-| Clear all keeps pending consent rows | done | Everything that waits for an answer is kept (access requests, sign-ins, pairing, decisions). A clear can be undone for 6 seconds and is sent after that. It archives the shown rows one by one using `notifications.archive`. |
+| Clear all keeps pending consent rows | done | Everything that waits for an answer is kept (access requests, sign-ins, pairing, decisions). A clear can be undone for 6 seconds and is sent after that. It archives the shown rows one by one using `notifications.archive`. The button stands at the head of the page (in the filter menu on a phone), says "Clear these" while a filter is on and is off when everything shown waits for an answer; a bar with Undo stands at the foot while the clear can still be taken back. After a clear by keyboard the focus goes to Undo, and when the bar goes while Undo has the focus it moves to the filter button; Undo is the Tab stop after Clear all. |
 | Merge on refetch ("OR the local read flag") | done, differently | web workaround not copied: the server answer is applied; the overlay lives only until the refetch that follows the POST |
 | `notif-N` local-origin rows | not applicable | no local-origin rows; native-raised notices should be `POST /api/notifications` rows |
 | Source/target routing table | done | `routeFor`, from `server-notifications.ts` code (explicit source lists), `my.taos.<id>`; unknown = mark read only |
 | Row tap opens the target app | done, shell handoff deferred | emits `openAppRequested(appId, props)` and logs `taos: open-app request ...`; the shell does the launch |
 | Live updates | done | `LiveQuery` on `notification.added` (one shared `/api/os/events` stream), refetch on every reconnect |
 | Paused banner | done | "paused" chip, accessible name "live updates paused"; connection banner when the controller is unreachable |
-| Filters by level / source | done, beyond the web app | the web app has none; level pills, source drop-down and an unread toggle |
+| Filters by level / source | done, beyond the web app | the web app has none. One "Show only some" menu at the head of the page (a sheet from the bottom on a phone): Everything, New only, Information, Good news, Warnings, Problems, one line for each source name in plain words (sources with the same words are one line and are shown together, also a source that arrives while the filter is on), and Mark all as read. The button is filled while a filter is on. An empty result says "Nothing here with this filter" with Show everything. |
 | Consent block: vocabulary gate, 10 s timeout, Allow disabled until known | done | `ConsentCard`; a Retry button is added |
 | Consent: project picker, requested project preselected and labelled, not-found message | done | |
 | Consent: inline project create `POST /api/projects {name, slug}` with the web slug function | done | `Logic.slugifyWithFallback` is a port of `slug.ts` |
@@ -37,7 +37,7 @@ controller would not also hold, apart from unsent text and a short optimistic ov
 | Sign-in code entry | done | host allowlist re-checked client side; Open uses `Qt.openUrlExternally` |
 | Native system-notification toggle (replaces Web Push) | deferred | needs a shell-owned notification service (freedesktop Notifications / feedbackd) and a place to keep the preference; the web push routes are cookie-only. Nothing is faked in the UI |
 | Setup checklist card | deferred | shared shell component (`app-inventory.md` Onboarding); not in the app |
-| View history | done as a request | emits `openAppRequested("my.taos.notification-history")`; that app is not built yet |
+| View history | not there | the button is gone, because the app it opened does not exist; it comes back with the card for the earlier notifications |
 | Empty state, error state, loading state | done | Empty is one line, "No new notifications", with no picture. The error is "Can't load notifications" with "Check that your home server is on and connected, then try again." and Try again; the server's own text is not shown. Loading is "Loading...". A failed refresh keeps the last list and says "Could not refresh. Showing the last list." |
 | Screen reader announcement of new pinned requests | partial | rows carry accessible names including "unread"; the toast and error text use the alert role. A dedicated live announcement is deferred (needs a Qt accessibility announce API in the foundation) |
 | A11y: dismiss label "Dismiss: {title}", consent group "Consent actions", Allow/Deny names spell out scopes and project, alerts | done | |
