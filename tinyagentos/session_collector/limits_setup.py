@@ -8,19 +8,20 @@ Neither call raises: the collector's session list does not depend on them.
 from __future__ import annotations
 
 import contextlib
-import ctypes
-import errno
 import json
 import logging
 import os
 import shlex
 import stat
-import tempfile
 import time
 from pathlib import Path
 
-from tinyagentos.atomic_io import _fsync_dir, atomic_write_bytes, durable_replace
+from tinyagentos.atomic_io import atomic_write_bytes
 from tinyagentos.session_collector import limits_line
+from tinyagentos.session_collector.settings_write import (
+    _Leave,
+    _write_unless_changed,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -30,10 +31,6 @@ TOOLS = {"claude": ".claude", "antigravity": ".gemini/antigravity-cli"}
 _MOST = 1024 * 1024
 _STALE_S = 60  # a lock this old was left behind
 _said: set[tuple[str, str]] = set()  # one log line for each cause, not one a round
-
-
-class _Leave(Exception):
-    pass
 
 
 def share_folder(home: Path) -> Path:
@@ -74,19 +71,6 @@ def _say(tool: str, why: str) -> None:
     if (tool, why) not in _said:
         _said.add((tool, why))
         logger.warning("the %s status line was left as it is: %s", tool, why)
-
-
-def _stamp(path: Path) -> tuple[int, int, int] | None:
-    try:
-        found = os.lstat(path)
-    except FileNotFoundError:
-        return None
-    # the size too: two writes within one tick of the clock share a time
-    return found.st_ino, found.st_mtime_ns, found.st_size
-
-
-def _unchanged(path: Path, stamp: tuple[int, int, int] | None) -> bool:
-    return _stamp(path) == stamp
 
 
 def _no_constant(name: str):
@@ -133,47 +117,6 @@ def _locked(path: Path):
     finally:
         with contextlib.suppress(FileNotFoundError):
             os.rmdir(lock)
-
-
-def _exchange(one: Path, other: Path) -> bool:
-    """Swap two files in one step (Linux). False: this system cannot."""
-    swap = getattr(ctypes.CDLL(None, use_errno=True), "renameat2", None)
-    if swap is None:
-        return False
-    at_cwd, exchange = -100, 2
-    if swap(at_cwd, os.fsencode(one), at_cwd, os.fsencode(other), exchange) == 0:
-        return True
-    error = ctypes.get_errno()
-    if error in (errno.ENOSYS, errno.EINVAL, errno.EOPNOTSUPP):
-        return False
-    raise OSError(error, os.strerror(error))
-
-
-def _write_unless_changed(path: Path, data: bytes, mode: int, stamp) -> bool:
-    """Through a temporary file, and only when the file is still what it was
-    when read. False: it was not."""
-    fd, temporary = tempfile.mkstemp(prefix=".taos-limits-", dir=path.parent)
-    try:
-        with os.fdopen(fd, "wb") as out:
-            os.fchmod(out.fileno(), mode)
-            out.write(data)
-            out.flush()
-            os.fsync(out.fileno())
-        if not _unchanged(path, stamp):
-            return False
-        written = _stamp(Path(temporary))
-        if stamp is None or not _exchange(Path(temporary), path):
-            durable_replace(Path(temporary), path)
-            return True
-        # The swap kept what was there: was it still what we had read?
-        if _stamp(Path(temporary)) != stamp:
-            if _stamp(path) == written:
-                _exchange(Path(temporary), path)  # no: theirs goes back
-            return False
-        _fsync_dir(path.parent)
-        return True
-    finally:
-        Path(temporary).unlink(missing_ok=True)
 
 
 def _json(data: dict) -> bytes:

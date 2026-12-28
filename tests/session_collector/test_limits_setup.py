@@ -9,7 +9,7 @@ import stat
 
 import pytest
 
-from tinyagentos.session_collector import limits_setup
+from tinyagentos.session_collector import limits_setup, settings_write
 
 from .limits_rig import our_command, run_line, share, state
 
@@ -157,7 +157,7 @@ def test_never_raises(home):
 
 def _rewriting(monkeypatch, path, times):
     """The tool rewrites its file between our reading and our writing."""
-    real, seen = limits_setup._unchanged, []
+    real, seen = settings_write._unchanged, []
 
     def check(target, stamp):
         if len(seen) < times:
@@ -167,7 +167,7 @@ def _rewriting(monkeypatch, path, times):
             path.write_text(json.dumps(data))
         return real(target, stamp)
 
-    monkeypatch.setattr(limits_setup, "_unchanged", check)
+    monkeypatch.setattr(settings_write, "_unchanged", check)
 
 
 def test_changed_meanwhile_is_read_again_once(home, monkeypatch):

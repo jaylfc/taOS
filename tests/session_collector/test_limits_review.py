@@ -12,7 +12,7 @@ import httpx
 import pytest
 
 from tinyagentos.coding_live import ai_limits
-from tinyagentos.session_collector import limits_send, limits_setup
+from tinyagentos.session_collector import limits_send, limits_setup, settings_write
 from tinyagentos.session_collector.limits_send import Limits, read_folder
 from tinyagentos.session_collector.run import Collector
 
@@ -160,7 +160,7 @@ def test_their_edits_made_while_on_stay(home, name, before, edit, after):
 @pytest.mark.parametrize("how", ["renamed over", "written in place"])
 def test_an_edit_between_the_check_and_the_replace_is_not_lost(home, monkeypatch, how):
     path = _write(home, CLAUDE, {"statusLine": THEIRS, "theme": "old"})
-    real, done = limits_setup._unchanged, []
+    real, done = settings_write._unchanged, []
 
     def check(target, stamp):
         same = real(target, stamp)
@@ -174,7 +174,7 @@ def test_an_edit_between_the_check_and_the_replace_is_not_lost(home, monkeypatch
                 os.replace(target.parent / "new", target)
         return same
 
-    monkeypatch.setattr(limits_setup, "_unchanged", check)
+    monkeypatch.setattr(settings_write, "_unchanged", check)
     limits_setup.set_up(home)
     now = _read(path)
     assert now["theme"] == "edited"
@@ -185,8 +185,8 @@ def test_an_edit_between_the_check_and_the_replace_is_not_lost(home, monkeypatch
 def test_the_tools_lock_is_taken_and_given_back(home, monkeypatch):
     path = _write(home, CLAUDE, {})
     lock = path.parent / "settings.json.lock"
-    real, held = limits_setup._unchanged, []
-    monkeypatch.setattr(limits_setup, "_unchanged",
+    real, held = settings_write._unchanged, []
+    monkeypatch.setattr(settings_write, "_unchanged",
                         lambda t, s: held.append(lock.is_dir()) or real(t, s))
     limits_setup.set_up(home)
     assert held == [True] and not lock.exists()
