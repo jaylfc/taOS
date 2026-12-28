@@ -66,7 +66,7 @@ def test_control_and_tree():
     deps = [d.strip() for d in
             next(l for l in ctl.splitlines() if l.startswith("Depends:"))[8:].split(",")]
     assert "sway" not in " ".join(deps) and "foot" not in deps
-    assert {"greetd", "cage", "xwayland", "kwin-wayland", "taos-wallpapers", "taos-gpu"} <= set(deps)
+    assert {"greetd", "cage", "xwayland", "kwin-wayland", "thunar", "taos-wallpapers", "taos-gpu"} <= set(deps)
     for s in SCRIPTS:
         assert os.access(s, os.X_OK), f"{s} not executable"
     for conf in (PKG / "DEBIAN/conffiles").read_text().split():
@@ -364,9 +364,75 @@ def test_package_builds(tmp_path):
     for path in ("./usr/bin/taos-desktop-session", "./usr/bin/taos-desktop",
                  "./usr/lib/taos/desktop-session/greeter", "./usr/lib/taos/desktop-session/greeter-native",
                  "./etc/taos/greetd/config.toml", "./etc/taos/greetd/gtkgreet.css",
-                 "./opt/taos/kwin/bin/taos-kwin-session", "./usr/share/wayland-sessions/taos-kwin.desktop"):
+                 "./opt/taos/kwin/bin/taos-kwin-session", "./usr/share/wayland-sessions/taos-kwin.desktop",
+                 "./usr/share/applications/taos-mimeapps.list"):
         assert path in listing, path
     assert "sway/config" not in listing and "wayland-sessions/taos.desktop" not in listing
+
+
+def test_folder_default_is_thunar_and_respects_user_override(tmp_path):
+    mimeapps = PKG / "usr/share/applications/taos-mimeapps.list"
+    assert mimeapps.is_file()
+    cp = configparser.ConfigParser(interpolation=None)
+    cp.optionxform = str
+    cp.read_string(mimeapps.read_text())
+    assert cp["Default Applications"]["inode/directory"] == "thunar.desktop"
+
+    xdg_mime = shutil.which("xdg-mime")
+    if not xdg_mime:
+        pytest.skip("xdg-mime not available")
+
+    apps = tmp_path / "share/applications"
+    apps.mkdir(parents=True)
+    for desktop_id, name in (
+        ("org.kde.kate.desktop", "Kate"),
+        ("thunar.desktop", "Thunar"),
+        ("custom-fm.desktop", "Custom FM"),
+    ):
+        (apps / desktop_id).write_text(
+            f"[Desktop Entry]\nType=Application\nName={name}\nExec=/bin/true %U\nMimeType=inode/directory;\n"
+        )
+    # Reproduce the unconfigured cache where Kate comes ahead of Thunar.
+    (apps / "mimeinfo.cache").write_text("[MIME Cache]\ninode/directory=org.kde.kate.desktop;thunar.desktop;\n")
+    shutil.copy2(mimeapps, apps / "taos-mimeapps.list")
+
+    home = tmp_path / "home"
+    cfg = tmp_path / "config"
+    local_share = tmp_path / "local_share"
+    for d in (home, cfg, local_share):
+        d.mkdir()
+
+    env = {
+        "PATH": os.environ.get("PATH", "/usr/bin:/bin"),
+        "HOME": str(home),
+        "XDG_CURRENT_DESKTOP": "taOS",
+        "XDG_DATA_DIRS": str(tmp_path / "share"),
+        "XDG_DATA_HOME": str(local_share),
+        "XDG_CONFIG_HOME": str(cfg),
+    }
+
+    gio = shutil.which("gio")
+
+    def assert_default(expected: str) -> None:
+        r = subprocess.run([xdg_mime, "query", "default", "inode/directory"], env=env, capture_output=True, text=True)
+        assert r.returncode == 0, r.stderr
+        assert r.stdout.strip() == expected
+        if gio:
+            g = subprocess.run([gio, "mime", "inode/directory"], env=env, capture_output=True, text=True)
+            assert g.returncode == 0, g.stderr
+            first_line = g.stdout.splitlines()[0] if g.stdout.splitlines() else ""
+            assert expected in first_line, g.stdout
+
+    # 1. New user with no ~/.config/mimeapps.list gets Thunar, not Kate.
+    assert_default("thunar.desktop")
+
+    # 2. Existing user whose mimeapps.list does not set inode/directory still gets Thunar.
+    (cfg / "mimeapps.list").write_text("[Default Applications]\ntext/plain=org.kde.kate.desktop\n")
+    assert_default("thunar.desktop")
+
+    # 3. User who explicitly chose another file manager keeps their choice.
+    (cfg / "mimeapps.list").write_text("[Default Applications]\ninode/directory=custom-fm.desktop\n")
+    assert_default("custom-fm.desktop")
 
 
 def test_setup_sh_step8_never_enables():

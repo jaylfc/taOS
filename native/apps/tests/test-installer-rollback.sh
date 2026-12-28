@@ -15,7 +15,7 @@ fail=0
 ok() { echo "ok   - $1"; }
 bad() { echo "FAIL - $1"; fail=1; }
 mkdir -p "$tmp/shell" "$tmp/apps" "$tmp/root/opt/taos/shell/bin" "$tmp/root/opt/taos/apps/bin" "$tmp/shim"
-for p in taos-bar taos-overview taos-dock taos-window taos-display taos-theme taos-launcher taos-search taos-frame taos-notifyd taos-appgroups; do
+for p in taos-bar taos-overview taos-dock taos-window taos-display taos-theme taos-launcher taos-search taos-frame taos-notifyd taos-pilld taos-appgroups; do
     printf '#!/bin/sh\nexit 0\n' >"$tmp/shell/$p"; chmod 755 "$tmp/shell/$p"
 done
 for a in taos-dashboard taos-notifications taos-decisions taos-settings taos-agents taos-messages taos-store taos-projects; do

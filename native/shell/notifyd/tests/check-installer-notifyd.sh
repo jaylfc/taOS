@@ -17,7 +17,7 @@ bad() { echo "FAIL: $*"; fails=$((fails + 1)); }
 tmp=$(mktemp -d "${TMPDIR:-/tmp}/taos-installer-test.XXXXXX")
 trap 'rm -rf "$tmp"' EXIT
 mkdir -p "$tmp/shell" "$tmp/apps" "$tmp/root/usr/bin"
-for p in taos-bar taos-overview taos-dock taos-window taos-display taos-theme taos-launcher taos-search taos-frame taos-notifyd taos-toasts taos-appgroups; do
+for p in taos-bar taos-overview taos-dock taos-window taos-display taos-theme taos-launcher taos-search taos-frame taos-notifyd taos-toasts taos-pilld taos-appgroups; do
     printf '#!/bin/sh\nexit 0\n' >"$tmp/shell/$p"; chmod 755 "$tmp/shell/$p"
 done
 for a in taos-dashboard taos-notifications taos-decisions taos-settings taos-agents taos-messages taos-projects taos-store; do

@@ -9,6 +9,7 @@
 #include <QScreen>
 #include <cstdio>
 
+#include "dockpresence.h"
 #include "glasspanels.h"
 #include "glassregion.h"
 #include "theme.h"
@@ -44,9 +45,11 @@ void DockManager::rebuild() {
     }
     m_views.clear();
     for (QScreen *s : QGuiApplication::screens()) addScreen(s);
+    syncPresence();
 }
 
 DockManager::~DockManager() {
+    if (m_presence) m_presence->stop();
     if (m_menu) { delete m_menuBlur; m_menuBlur = nullptr; m_menu->destroy(); delete m_menu; }
     if (m_tip) { delete m_tipBlur; m_tipBlur = nullptr; m_tip->destroy(); delete m_tip; }
     for (QQuickView *v : std::as_const(m_views)) { delete m_blurs.take(v); v->destroy(); delete v; }
@@ -68,8 +71,22 @@ void DockManager::start() {
         connect(m_theme, &Theme::skinChanged, this, &DockManager::apply);
     }
     connect(m_c, &DockController::layoutChanged, this, &DockManager::apply);
+    connect(m_c, &DockController::hoveredZoneChanged, this, [this] {
+        for (QQuickView *v : std::as_const(m_views)) updateBlur(v);
+    });
+    connect(m_c, &DockController::layoutChanged, this, &DockManager::syncPresence);
+    connect(m_c->model(), &QAbstractItemModel::modelReset, this, &DockManager::syncPresence);
     connect(m_c, &DockController::revealedChanged, this, &DockManager::apply);
     connect(m_c, &DockController::menuRequested, this, &DockManager::openMenu);
+    connect(m_c, &DockController::quickSettingsRequested, this, [this](qreal x, qreal y, const QString &outputName) {
+        QScreen *target = nullptr;
+        if (!outputName.isEmpty()) {
+            for (auto it = m_views.cbegin(); it != m_views.cend(); ++it) {
+                if (it.key() && it.key()->name() == outputName) { target = it.key(); break; }
+            }
+        }
+        openOverlay(QStringLiteral("QuickSettings.qml"), QPointF(x, y), target);
+    });
     connect(m_c, &DockController::shrunkChanged, this, &DockManager::apply);
     connect(m_c, &DockController::tipRequested, this, &DockManager::showTip);
     connect(m_c, &DockController::tipHidden, this, &DockManager::hideTip);
@@ -81,6 +98,7 @@ void DockManager::start() {
             if (wanted(s) && !m_views.contains(s)) addScreen(s);
             else if (!wanted(s) && m_views.contains(s)) removeScreen(s);
         }
+        syncPresence();
     });
     connect(qGuiApp, &QGuiApplication::screenAdded, this, &DockManager::addScreen);
     connect(qGuiApp, &QGuiApplication::screenRemoved, this, &DockManager::removeScreen);
@@ -88,7 +106,30 @@ void DockManager::start() {
         for (QScreen *s : QGuiApplication::screens())
             if (wanted(s) && !m_views.contains(s)) addScreen(s);
     });
+    if (!m_presence) {
+        m_presence = new DockPresenceServer(QDBusConnection::sessionBus(), this);
+        m_presence->start();
+    }
     for (QScreen *s : QGuiApplication::screens()) addScreen(s);
+    syncPresence();
+}
+
+bool DockManager::showsStatusIsland() const {
+    if (taskbar()) return false;
+    return m_c && m_c->model() && m_c->model()->rowForKey(QStringLiteral("system:status")) >= 0;
+}
+
+void DockManager::syncPresence() {
+    if (!m_presence) return;
+    if (!showsStatusIsland()) {
+        m_presence->setActiveOutputs({});
+        return;
+    }
+    QStringList outs;
+    for (auto it = m_views.cbegin(); it != m_views.cend(); ++it) {
+        if (it.key()) outs << it.key()->name();
+    }
+    m_presence->setActiveOutputs(outs);
 }
 
 void DockManager::addScreen(QScreen *s) {
@@ -112,6 +153,7 @@ void DockManager::addScreen(QScreen *s) {
     configure(v, s);
     v->show();
     m_views.insert(s, v);
+    syncPresence();
     fprintf(stderr, "taos-dock: dock added on output %s\n", qPrintable(s->name()));
 }
 
@@ -122,6 +164,7 @@ void DockManager::removeScreen(QScreen *s) {
     delete m_blurs.take(v);
     v->destroy();
     delete v;
+    syncPresence();
 }
 
 void DockManager::configure(QQuickView *v, QScreen *s) {
@@ -146,6 +189,7 @@ void DockManager::configure(QQuickView *v, QScreen *s) {
                                                               : LayerShellQt::Window::KeyboardInteractivityNone);
         }
         v->resize(r.size());
+        v->setMask(QRegion());
         updateBlur(v);
         return;
     }
@@ -176,6 +220,9 @@ void DockManager::configure(QQuickView *v, QScreen *s) {
                                                           : LayerShellQt::Window::KeyboardInteractivityNone);
     }
     v->resize(size);
+    // Input mask: only the strip (plus the way down to the screen edge) receives pointer events, so transparent
+    // hover headroom and side shadow margins never steal clicks from the desktop or windows.
+    v->setMask(hidden ? QRegion(0, 0, size.width(), size.height()) : QRegion(l.inputRect()));
     updateBlur(v);
 }
 
@@ -218,13 +265,21 @@ void DockManager::updateBlur(QQuickView *v) {
     const int rTR = flatRight ? 0 : rad;
     const int rBL = (flatLeft || flatBottom) ? 0 : rad;
     const int rBR = (flatRight || flatBottom) ? 0 : rad;
+    const bool liftEnabled = m_theme && !m_theme->reduceMotion() && !m_c->attached();
+    const QString hoveredZone = liftEnabled ? m_c->hoveredZone() : QString();
     QVector<GlassRect> rects;
     if (pills) {
         const QVariantList zones = m_c->zoneRects();
         for (const QVariant &zv : zones) {
             const QVariantMap zm = zv.toMap();
-            const int zx = l.strip.x() + zm.value(QStringLiteral("x")).toInt();
-            const int zy = l.strip.y() + zm.value(QStringLiteral("y")).toInt();
+            const QString zName = zm.value(QStringLiteral("zone")).toString();
+            int zx = l.strip.x() + zm.value(QStringLiteral("x")).toInt();
+            int zy = l.strip.y() + zm.value(QStringLiteral("y")).toInt();
+            if (!hoveredZone.isEmpty() && zName == hoveredZone) {
+                if (l.anchorBottom) zy -= 2;
+                else if (l.anchorLeft) zx += 2;
+                else if (l.anchorRight) zx -= 2;
+            }
             const int zw = zm.value(QStringLiteral("width")).toInt();
             const int zh = zm.value(QStringLiteral("height")).toInt();
             if (zw > 0 && zh > 0) rects.append(GlassRect{zx, zy, zw, zh, rTL, rTR, rBL, rBR});
@@ -248,9 +303,40 @@ void DockManager::openSettings() {
     openOverlay(QStringLiteral("DockSettings.qml"), QPointF(s.center()));
 }
 
-void DockManager::openOverlay(const QString &qml, const QPointF &p) {
+void DockManager::openQuickSettingsPage(const QString &kind, const QString &outputName) {
+    const QString sub = kind == QLatin1String("network") ? QStringLiteral("net")
+                      : kind == QLatin1String("audio") ? QStringLiteral("audio")
+                      : kind == QLatin1String("display") ? QStringLiteral("display")
+                      : QString();
+    if (m_menu && m_menu->rootObject() && m_menu->source().fileName() == QLatin1String("QuickSettings.qml")) {
+        m_menu->rootObject()->setProperty("subpage", sub);
+        return;
+    }
+    QScreen *target = nullptr;
+    if (!outputName.isEmpty()) {
+        for (auto it = m_views.cbegin(); it != m_views.cend(); ++it) {
+            if (it.key() && it.key()->name() == outputName) { target = it.key(); break; }
+        }
+    }
+    QPointF anchor = taskbar() ? QPointF(taskbarRect(QSize(1920, 1080)).translated(0, -taskbarRect(QSize(1920, 1080)).top()).center())
+                               : QPointF(m_c->layout().strip.center());
+    if (!taskbar()) {
+        const Layout &l = m_c->layout();
+        const int row = m_c->model()->rowForKey(QStringLiteral("system:status"));
+        if (row >= 0 && row < l.itemSlots.size()) {
+            const QPoint slot = l.itemSlots[row];
+            anchor = l.vertical ? QPointF(l.strip.center().x(), l.strip.y() + slot.x() + slot.y() / 2.0)
+                                : QPointF(l.strip.x() + slot.x() + slot.y() / 2.0, l.strip.center().y());
+        }
+    }
+    QVariantMap extra;
+    if (!sub.isEmpty()) extra.insert(QStringLiteral("subpage"), sub);
+    openOverlay(QStringLiteral("QuickSettings.qml"), anchor, target, extra);
+}
+
+void DockManager::openOverlay(const QString &qml, const QPointF &p, QScreen *targetScreen, const QVariantMap &extraProps) {
     closeMenu();
-    QScreen *s = m_views.isEmpty() ? QGuiApplication::primaryScreen() : m_views.constBegin().key();
+    QScreen *s = targetScreen ? targetScreen : (m_views.isEmpty() ? QGuiApplication::primaryScreen() : m_views.constBegin().key());
     if (!s) return;
     const Layout &l = m_c->layout();
     const QPoint origin = taskbar() ? taskbarRect(s->geometry().size()).topLeft() : l.surfacePos(s->geometry().size());
@@ -266,6 +352,7 @@ void DockManager::openOverlay(const QString &qml, const QPointF &p) {
         props[QStringLiteral("edge")] = m_theme->dockEdge();
         props[QStringLiteral("clearance")] = m_theme->taskbarHeight() / 2 + 6;
     }
+    for (auto it = extraProps.cbegin(); it != extraProps.cend(); ++it) props.insert(it.key(), it.value());
     v->setInitialProperties(props);
     v->resize(s->geometry().size());
     v->setSource(QUrl(QStringLiteral("qrc:/taos/dock/qml/") + qml));

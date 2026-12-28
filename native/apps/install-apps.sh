@@ -118,6 +118,18 @@ EOF
 for svg in "$here"/icons/hicolor/scalable/apps/*.svg; do
     install -m 0644 "$svg" "$prefix/share/icons/hicolor/scalable/apps/$(basename "$svg")"
 done
+# All three icon sets (Waves, Glass, Contrast; dark and light) for Settings selection and tile lookup.
+if [ -d "$here/icons/taos-sets" ]; then
+    for setdir in "$here"/icons/taos-sets/*/*; do
+        [ -d "$setdir" ] || continue
+        rel=${setdir#"$here/icons/"}
+        mkdir -p "$prefix/share/icons/$rel"
+        for svg in "$setdir"/*.svg; do
+            [ -e "$svg" ] || continue
+            install -m 0644 "$svg" "$prefix/share/icons/$rel/$(basename "$svg")"
+        done
+    done
+fi
 # bitmap sizes of icons that have them (Survival Studio): <prefix>/share/icons/hicolor/<N>x<N>/apps/
 for png in "$here"/icons/hicolor/*/apps/*.png; do
     [ -e "$png" ] || continue

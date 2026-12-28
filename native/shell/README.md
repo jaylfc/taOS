@@ -11,6 +11,8 @@ untouched by this directory.
 | `overview/` : `taos-overview`, the Alt+Tab window switcher and the workspace overview | version 0 (section below) |
 | `weather/` : `taos-weather-cache` and its systemd units | opt-in weather for the login screen |
 | `notifyd/` : `taos-notifyd`, the freedesktop notification server | version 0 (section below) |
+| `pilld/` : `taos-pilld`, the headless pill state daemon (`my.taos.Pilld`) | version 0 ([its README](pilld/README.md)); started by the KWin profile and fed by `taos-notifyd` and `taos-bar` |
+| `dock/` : `taos-dock`, the floating glass island dock | version 0; apps island first on the left, 40 px default (`small`) capsule height, 14 px screen-edge gap (`TAOS_DOCK_GAP=14`), status island with live quick settings, and bundled `Waves`, `Glass` and `Contrast` icon sets in `native/apps/icons/taos-sets/` |
 | `desktop-icons/` : `taos-desktop-icons`, Home, Trash and `~/Desktop` on the desktop with the rich menu | version 0 ([its README](desktop-icons/README.md): keys, menus, settings, CLI); started by the KWin profile; hidden while the desktop view (`common/desktopview.h`) is the overview; Properties shows sizes as "347 kB" |
 | `toasts/` : `taos-toasts`, the toast surface (interactive notification popups) | version 0 (section below) |
 | `common/` | theme loader, glass style, compositor blur/contrast (`glassregion.h` using `org_kde_kwin_blur_manager` v1 and `org_kde_kwin_contrast_manager` v2), and the shared app location model (`location.h`) used by the bar, the greeter, the overview, the launcher and the dock. KWin reads the blur region only when a new blur object is attached to the surface, so `GlassRegion` attaches a new one for every change of shape. A panel that draws its own drop shadow must cut itself out of it (see `Glass.qml`): `MultiEffect` also draws its source, and that solid copy hides the blur |
@@ -954,6 +956,16 @@ URL gets `?r=N`; providers strip it with `plainId`) and a part's own cache (clea
 folder changes in the icon theme folders, `pixmaps` and the application folders, never polls, and reloads nothing
 unless one of those folders changed. Limit: a picture overwritten in place (not renamed into place) with no cache
 renewal is not noticed. A new part that draws app icons uses the same class.
+
+## Dock status island and Quick settings
+
+When the floating dock is shown on an output (not in taskbar mode and not hidden by a theme), `taos-dock` publishes
+the output name on the session bus (`my.taos.DockPresence`, `/my/taos/DockPresence`, `activeOutputs`). `taos-bar`
+watches `DockPresenceClient` and hides its own network, sound and battery indicators on that output; if the dock
+vanishes or switches to taskbar mode, a 2-second grace timer expires and `taos-bar` restores them automatically so
+controls never disappear. Inside the dock's System zone, the `status` item (`StatusFace.qml`) shows network state,
+volume and battery and opens the blurred `QuickSettings.qml` panel (radius 28, `glassPanel`), backed by the shared
+`taosbar_core` `NmClient`, `Network`, `BluezClient`, `Audio` and `Battery` singletons.
 
 ## Installing the whole desktop
 

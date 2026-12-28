@@ -76,7 +76,7 @@ struct Skin {
 // Optional `layout` section: which shell pieces exist and where they sit. Same rule: absent means today's shell.
 struct LayoutSpec {
     bool topBar = true;                       // the top status bar exists
-    int barHeight = 40;                       // 24..64 px
+    int barHeight = 34;                       // 24..64 px
     QString barEdge = QStringLiteral("top");  // top | bottom
     QString clock = QStringLiteral("right");  // left | center | right, in the top bar (in the taskbar the clock is in the tray)
     QString barStyle = QStringLiteral("bar"); // bar | strip: the top bar as a thin instrument strip (marks, workspace ticks, tick meter volume)

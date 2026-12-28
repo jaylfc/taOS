@@ -9,16 +9,16 @@
 namespace DockLayout {
 
 int iconFor(const QString &size) {
-    if (size == QLatin1String("small")) return 36;
-    if (size == QLatin1String("large")) return 64;
-    return 48;
+    if (size == QLatin1String("medium")) return 36;
+    if (size == QLatin1String("large")) return 48;
+    return 28;
 }
 
 int resolveGap(int configured) {
     if (configured >= 0) return configured;
     bool ok = false;
     const int env = qEnvironmentVariableIntValue("TAOS_DOCK_GAP", &ok);
-    return ok && env >= 0 && env <= 24 ? env : 8;
+    return ok && env >= 0 && env <= 24 ? env : 14;
 }
 
 // Lays the zones along the strip. Pills: each zone its own segment (padding inside, a gap between). Dividers and gaps:
@@ -30,6 +30,7 @@ static int layoutZones(const LayoutInput &in, Layout &l) {
     const int unit = cells ? Layout::cellsSlot : l.cell;
     const int between = pills ? Layout::pillGap : cells ? Layout::cellsZoneGap : Layout::zoneSlot;
     const int inner = pills ? Layout::pillPadding : 0;
+    const int itemGap = pills ? int(std::lround(l.iconSize * double(Layout::pillItemGap) / 28.0)) : 0;
     int pos = pills ? 0 : l.padding;
     for (int z = 0; z < in.zones.size(); ++z) {
         if (z > 0) {
@@ -38,7 +39,9 @@ static int layoutZones(const LayoutInput &in, Layout &l) {
         }
         const int start = pos;
         pos += inner;
-        for (int half : in.zones[z]) {
+        for (int i = 0; i < in.zones[z].size(); ++i) {
+            if (i > 0) pos += itemGap;
+            const int half = in.zones[z][i];
             // a wide item (half > 2) only along a horizontal strip; on a side dock every item is one cell tall
             const int len = l.vertical ? unit : half * unit / 2;
             l.itemSlots << QPoint(pos, len);
@@ -55,25 +58,31 @@ Layout compute(const LayoutInput &in) {
     Layout l;
     l.vertical = in.position == QLatin1String("left") || in.position == QLatin1String("right");
     l.gap = in.attached ? 0 : in.gap;
-    l.margin = l.gap;
+    const bool cells = in.zoneStyle == QLatin1String("cells");
+    const bool floatingGlass = !in.attached && !cells;
+    const int outerShadow = floatingGlass ? std::min(l.gap, 14) : 0;
+    const int hoverRoom = floatingGlass ? 16 : 0;
+    const int sideShadow = floatingGlass ? 20 : 0;
+    l.margin = l.gap - outerShadow;
     const int mainAvail = (l.vertical ? in.output.height() : in.output.width()) - 16;
     // Too many items for the screen: the icons shrink until the dock fits, as on a Mac (never below kMinIcon; past
     // that the strip is clipped). Cells mode has a fixed cell, so only the clip applies there.
     for (int icon = iconFor(in.size);; icon -= 2) {
         l.iconSize = icon;
-        l.cell = l.iconSize + 12;
-        l.stripCross = l.iconSize + 22;
-        l.radius = std::max(12, l.iconSize / 3 + 6);
+        l.radius = int(std::lround(l.iconSize * 20.0 / 28.0));
+        l.stripCross = l.radius * 2;
+        l.cell = int(std::lround(l.iconSize * 32.0 / 28.0));
+        l.padding = 14;
         l.headroom = in.magnify ? int(std::lround(l.iconSize * 0.55)) : 0;
-        l.edge = in.magnify ? l.iconSize / 2 : 0;
-        l.band = l.headroom;
+        l.edge = std::max(in.magnify ? l.iconSize / 2 : 0, sideShadow);
+        l.band = std::max(l.headroom, hoverRoom);
         l.zoneRects.clear(); l.itemSlots.clear(); l.dividers.clear();
         l.stripMain = in.zones.isEmpty() ? 2 * l.padding + in.items * l.cell + in.separators * l.separatorWidth : layoutZones(in, l);
-        if (l.stripMain <= mainAvail - 2 * l.edge || icon - 2 < kMinIcon || in.zoneStyle == QLatin1String("cells")) break;
+        if (l.stripMain <= mainAvail - 2 * l.edge || icon - 2 < kMinIcon || cells) break;
     }
     l.stripMain = std::min(l.stripMain, std::max(l.cell + 2 * l.padding, mainAvail - 2 * l.edge));
     const int surfMain = l.stripMain + 2 * l.edge;
-    const int surfCross = l.band + l.stripCross;
+    const int surfCross = l.band + l.stripCross + outerShadow;
     l.surface = l.vertical ? QSize(surfCross, surfMain) : QSize(surfMain, surfCross);
     l.hiddenSurface = l.vertical ? QSize(kTriggerPx, surfMain) : QSize(surfMain, kTriggerPx);
 
@@ -83,14 +92,13 @@ Layout compute(const LayoutInput &in) {
     l.anchorRight = pos == QLatin1String("right");
     // Anchored to one edge only: the compositor centres the surface along it.
     if (l.anchorBottom) l.strip = QRect(l.edge, l.band, l.stripMain, l.stripCross);
-    else if (l.anchorLeft) l.strip = QRect(0, l.edge, l.stripCross, l.stripMain);
+    else if (l.anchorLeft) l.strip = QRect(outerShadow, l.edge, l.stripCross, l.stripMain);
     else l.strip = QRect(l.band, l.edge, l.stripCross, l.stripMain);
     // The compositor adds the margin to a positive exclusive zone. Reserve the strip PLUS the gap on
-    // the anchored edge, so the reserved area clears the gap on BOTH sides of the dock: windows keep
-    // the gap clear above a bottom dock (or beside a side one), not just at the screen edge. The
-    // margin then adds the screen-edge gap once more, which is exactly the floating dock's footprint.
-    // Auto-hiding reserves nothing. Magnification headroom is never reserved.
-    l.exclusiveZone = in.autohide ? 0 : l.stripCross + l.gap;
+    // both sides (stripCross + 2*gap total); since outerShadow absorbs part of the screen-edge gap
+    // inside the surface, exclusiveZone = stripCross + 2*gap - margin so reserved() == stripCross + 2*gap.
+    // Auto-hiding reserves nothing. Hover/magnification headroom is never reserved.
+    l.exclusiveZone = in.autohide ? 0 : l.stripCross + 2 * l.gap - l.margin;
     return l;
 }
 
@@ -107,3 +115,9 @@ QSize Layout::physical(qreal scale) const {
 }
 
 int Layout::physicalExclusive(qreal scale) const { return int(std::ceil(reserved() * scale)); }
+
+QRect Layout::inputRect() const {
+    if (anchorLeft) return QRect(0, strip.y(), strip.x() + strip.width(), strip.height());
+    if (anchorRight) return QRect(strip.x(), strip.y(), surface.width() - strip.x(), strip.height());
+    return QRect(strip.x(), strip.y(), strip.width(), surface.height() - strip.y());
+}

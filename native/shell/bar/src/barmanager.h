@@ -25,6 +25,7 @@ public:
         QString onlyOutput;  // empty: every output
         QString qmlUrl;
         QString networkMenuUrl, audioMenuUrl, displayMenuUrl, osdUrl;
+        QString pilldBusName;   // empty: session bus; private bus connection name in tests
         MenuHost *host = nullptr;
     };
     BarManager(const Options &o, QObject *parent = nullptr);

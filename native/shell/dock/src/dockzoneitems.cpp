@@ -29,6 +29,8 @@ DockItem make(const QString &zone, const QString &id, int notifications, int dow
         else if (downloads == 0) it.detail = QObject::tr("Empty");
     } else if (id == QLatin1String("clock")) {
         it.name = QObject::tr("Clock");
+    } else if (id == QLatin1String("status")) {
+        it.name = QObject::tr("Quick settings");
     }
     return it;
 }
@@ -49,6 +51,7 @@ QString accessibleName(const DockItem &it) {
         const QString n = it.badge == 1 ? QObject::tr("1 item") : QObject::tr("%1 items").arg(it.badge);
         return it.detail.isEmpty() ? QObject::tr("Downloads, %1").arg(n) : QObject::tr("Downloads, %1, newest %2").arg(n, it.detail);
     }
+    if (id == QLatin1String("status")) return QObject::tr("Status and quick settings");
     return it.name;   // the clock: the face adds the time
 }
 
@@ -58,6 +61,7 @@ QString actionText(const QString &id) {
     if (id == QLatin1String("overview")) return QObject::tr("Show the overview");
     if (id == QLatin1String("notifications")) return QObject::tr("Open Notifications");
     if (id == QLatin1String("downloads")) return QObject::tr("Open Downloads");
+    if (id == QLatin1String("status")) return QObject::tr("Open Quick settings");
     return {};   // the clock has no action of its own
 }
 

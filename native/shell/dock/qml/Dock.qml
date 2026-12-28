@@ -18,11 +18,13 @@ Item {
     Accessible.name: qsTr("Dock")
     objectName: "dock"
 
-    // Pointer position along the strip (in the strip's coordinates), for magnification.
+    // Pointer position along the strip (in the strip's coordinates), for magnification, and hovered island for 2 px lift.
     property real ptrMain: -10000
+    property string hoveredZone: ""
+    onHoveredZoneChanged: Dock.setHoveredZone(hoveredZone)
     HoverHandler {
         id: hover
-        onHoveredChanged: { Dock.setPointerInside(hovered); if (!hovered) root.ptrMain = -10000 }
+        onHoveredChanged: { Dock.setPointerInside(hovered); if (!hovered) { root.ptrMain = -10000; root.hoveredZone = "" } }
         onPointChanged: {
             if (!hovered) return
             var p = strip.mapFromItem(root, point.position.x, point.position.y)
@@ -108,6 +110,15 @@ Item {
                 required property var modelData
                 objectName: "dock-zone:" + modelData.zone
                 x: modelData.x; y: modelData.y; width: modelData.width; height: modelData.height
+                property real islandLift: (!Theme.reduceMotion && !Dock.attached && root.hoveredZone === modelData.zone) ? 2 : 0
+                Behavior on islandLift {
+                    enabled: !Theme.reduceMotion
+                    NumberAnimation { duration: 350; easing.type: Easing.OutBack; easing.overshoot: 1.5 }
+                }
+                transform: Translate {
+                    x: Dock.position === "left" ? islandLift : Dock.position === "right" ? -islandLift : 0
+                    y: Dock.position === "bottom" ? -islandLift : 0
+                }
             }
         }
         // dividers: a hairline across the strip between two zones

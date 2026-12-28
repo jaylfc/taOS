@@ -394,7 +394,7 @@ ThemeParse parseTheme(const QJsonObject &doc, const QString &expectedId, const Q
             ts[t] = c;
         }
         if (!complete) continue;
-        if (!o.contains(QStringLiteral("attention"))) ts[ThemeTokens::Attention] = ts[ThemeTokens::Accent];
+        if (!o.contains(QStringLiteral("attention"))) ts[ThemeTokens::Attention] = QColor(0xf0, 0xb0, 0x40);
         if (!o.contains(QStringLiteral("accentDim"))) ts[ThemeTokens::AccentDim] = ts[ThemeTokens::Stroke];
         d.colors.insert(var, ts);
         auto check = [&](int fg, int bg, const char *what) {

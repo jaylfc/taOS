@@ -18,7 +18,7 @@ struct DockConfig {
     QString position = QStringLiteral("bottom");
     bool attached = false;
     bool autohide = false;
-    QString size = QStringLiteral("medium");
+    QString size = QStringLiteral("small");
     bool magnify = false;
     bool hideInTiling = true;   // a tiling workspace auto-hides the dock (desktop.json decides which are tiling)
     QStringList pinned;
@@ -27,6 +27,8 @@ struct DockConfig {
     int gap = -1;               // px between the strip and the screen edge (0..24); -1: the session default
     QVector<DockZone> zones = DockZones::defaults();   // always the four zones, sanitised
     bool zonesSet = false;      // written only after the person (or an agent) edits a zone
+    bool statusMigrated = false; // one-time migration: old stored system zone gets "status" once
+    bool appsFirstMigrated = false; // one-time migration: old default order (system pinned open custom) moves apps first
     QString zoneStyle = QStringLiteral("theme");      // theme | pills | dividers | gaps
     bool operator==(const DockConfig &o) const {
         return position == o.position && attached == o.attached && autohide == o.autohide && size == o.size

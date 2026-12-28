@@ -8,6 +8,7 @@
 
 class QQuickView;
 class QScreen;
+class DockPresenceServer;
 class GlassRegion;
 class Theme;
 
@@ -18,6 +19,7 @@ public:
     DockManager(DockController *c, QQmlEngine *engine, Theme *theme, QObject *parent = nullptr);
     ~DockManager() override;
     void start();
+    void openQuickSettingsPage(const QString &kind, const QString &outputName = QString());
 private slots:
     void apply();
     void rebuild();      // the layout changed (dock or taskbar, edge, tray): make the surfaces again
@@ -27,17 +29,21 @@ private slots:
     void showTip(const QString &text, qreal x, qreal y, const QString &detail);
     void hideTip();
 private:
-    void openOverlay(const QString &qml, const QPointF &anchorInSurface);
+    void openOverlay(const QString &qml, const QPointF &anchorInSurface, QScreen *targetScreen = nullptr,
+                     const QVariantMap &extraProps = {});
     void addScreen(QScreen *s);
     void removeScreen(QScreen *s);
     void configure(QQuickView *v, QScreen *s);
     void updateBlur(QQuickView *v);
+    bool showsStatusIsland() const;
+    void syncPresence();
     bool wanted(QScreen *s) const;
     bool taskbar() const;
     QRect taskbarRect(const QSize &out) const;   // the taskbar surface in output coordinates
     DockController *m_c;
     QQmlEngine *m_engine;
     Theme *m_theme;
+    DockPresenceServer *m_presence = nullptr;
     QHash<QScreen *, QQuickView *> m_views;
     QHash<QQuickView *, GlassRegion *> m_blurs;
     QQuickView *m_menu = nullptr;

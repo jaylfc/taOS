@@ -175,6 +175,49 @@ private slots:
         QCOMPARE(changed.count(), 0);
         QCOMPARE(image(QStringLiteral("taos-third"))->property("source").toUrl(), before);
     }
+    void bundledIconSetsTileAndFallback() {
+        const QString appsDir = QStringLiteral(TAOS_DOCK_ICONS "/..");
+        const QString setsDir = QStringLiteral(TAOS_DOCK_ICONS "/taos-sets");
+        const QStringList sets = {QStringLiteral("waves"), QStringLiteral("glass"), QStringLiteral("contrast")};
+        const QStringList variants = {QStringLiteral("dark"), QStringLiteral("light")};
+        // Every desktop entry icon (except survival which keeps its logo on the tile, and setup) exists in all 3 sets.
+        const QStringList desktopFiles = QDir(appsDir + QStringLiteral("/desktop")).entryList({QStringLiteral("my.taos.*.desktop")}, QDir::Files);
+        QVERIFY(!desktopFiles.isEmpty());
+        for (const QString &df : desktopFiles) {
+            QFile f(appsDir + QStringLiteral("/desktop/") + df);
+            QVERIFY(f.open(QIODevice::ReadOnly));
+            const QString txt = QString::fromUtf8(f.readAll());
+            if (txt.contains(QLatin1String("NoDisplay=true"))) continue;
+            QString icon;
+            for (const QString &line : txt.split(QLatin1Char('\n')))
+                if (line.startsWith(QLatin1String("Icon="))) { icon = line.mid(5).trimmed(); break; }
+            if (icon.isEmpty() || icon == QLatin1String("my.taos.survival") || icon == QLatin1String("my.taos.setup")) continue;
+            for (const QString &s : sets)
+                for (const QString &v : variants)
+                    QVERIFY2(QFileInfo::exists(setsDir + QLatin1Char('/') + s + QLatin1Char('/') + v + QLatin1Char('/') + icon + QStringLiteral(".svg")),
+                             qPrintable(s + QLatin1Char('/') + v + QLatin1Char('/') + icon));
+        }
+        // Third-party app gets taos-app-tile + its own logo centred at 64%; missing icon gets taos-app-fallback.
+        const QStringList prevPaths = QIcon::themeSearchPaths();
+        QIcon::setThemeSearchPaths({QStringLiteral(TAOS_DOCK_ICONS), data() + QStringLiteral("/icons")});
+        DockIconProvider provider(theme);
+        QSize sz;
+        const QPixmap missing = provider.requestPixmap(QStringLiteral("no-such-app-anywhere?v=dark"), &sz, QSize(64, 64));
+        QCOMPARE(missing.size(), QSize(64, 64));
+        QVERIFY(missing.toImage().pixelColor(32, 32).alpha() > 0);   // taos-app-fallback drawn, never blank
+        const QPixmap third = provider.requestPixmap(QStringLiteral("taos-second?v=dark"), &sz, QSize(64, 64));
+        QCOMPARE(third.size(), QSize(64, 64));
+        // Centre is the third-party logo (blue from earlier test), outer tile edge is the dark tile (not blue).
+        const QImage ti = third.toImage();
+        QVERIFY(is(ti.pixelColor(32, 32), Qt::blue));
+        QVERIFY(ti.pixelColor(6, 32).alpha() > 200 && !is(ti.pixelColor(6, 32), Qt::blue));
+        // 16871 (3): dark vs light loads from taos-sets/waves/<dark|light>/ (taos-app-tile differs between dark & light).
+        const QImage darkTile = provider.requestPixmap(QStringLiteral("taos-app-tile?v=dark"), &sz, QSize(64, 64)).toImage();
+        const QImage lightTile = provider.requestPixmap(QStringLiteral("taos-app-tile?v=light"), &sz, QSize(64, 64)).toImage();
+        QVERIFY(darkTile.pixelColor(32, 32).lightness() < 100);
+        QVERIFY(lightTile.pixelColor(32, 32).lightness() > 200);
+        QIcon::setThemeSearchPaths(prevPaths);
+    }
 };
 
 QTEST_MAIN(IconRefreshTest)

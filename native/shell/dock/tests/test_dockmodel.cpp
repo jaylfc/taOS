@@ -23,6 +23,7 @@ static WindowInfo win(int id, const char *app, const char *title, bool focused =
 // behind; test_dockzones covers them, so here the model shows only the two app zones and row numbers stay app rows.
 static QVector<DockZone> appZones() {
     QVector<DockZone> z = DockZones::defaults();
+    DockZones::addItem(&z, QStringLiteral("system"), QStringLiteral("apps"), -1, nullptr);
     DockZones::setShown(&z, QStringLiteral("system"), false, nullptr);
     DockZones::setShown(&z, QStringLiteral("custom"), false, nullptr);
     return z;
