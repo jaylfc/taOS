@@ -1883,6 +1883,21 @@ private Q_SLOTS:
         QVERIFY(more);
         const qreal bottom = more->mapToItem(list, QPointF(0, more->height())).y();
         QVERIFY2(bottom <= list->height() + 0.5, qPrintable(u"Show more ends at %1 of %2"_s.arg(bottom).arg(list->height())));
+        // half out, its icon gone but its tile still reaching in: the tile is still painted
+        for (const QString &title : {u"App installed"_s, u"Access request"_s}) {   // a tile, an agent's disc
+            QMetaObject::invokeMethod(list, "positionViewAtBeginning");
+            QTest::qWait(150);
+            QQuickItem *row = historyRow(title);
+            QVERIFY2(row, qPrintable(title));
+            QQuickItem *content = list->property("contentItem").value<QQuickItem *>();
+            list->setProperty("contentY", row->mapToItem(content, QPointF()).y() + 36);
+            QTest::qWait(200);
+            const QImage shot = m_win->grabWindow();
+            const QPoint tile = row->mapToScene(QPointF(22, 39)).toPoint();
+            const QPoint card = row->mapToScene(QPointF(-8, 39)).toPoint();
+            QVERIFY2(shot.pixelColor(tile) != shot.pixelColor(card), qPrintable(u"no tile left for "_s + title));
+        }
+
         // and with the wheel, as a person gets there: the button whole inside the window
         list->setProperty("contentY", list->property("originY").toReal());
         QTest::qWait(150);
