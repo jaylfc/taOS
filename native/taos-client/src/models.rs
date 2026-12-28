@@ -22,6 +22,7 @@ use tokio::task::JoinHandle;
 
 use crate::client::{Client, Req};
 use crate::error::Result;
+pub use crate::providers::Provider;
 use crate::util::{encode_segment, lenient_vec, string_enum};
 
 string_enum! {
@@ -309,43 +310,6 @@ impl Worker {
     }
 }
 
-/// A configured provider (`GET /api/providers`). The `api_key` field the
-/// server returns to admins is deliberately not modelled.
-#[derive(Debug, Clone, PartialEq, Deserialize, Serialize, Default)]
-pub struct Provider {
-    /// Provider name.
-    #[serde(default)]
-    pub name: String,
-    /// Provider type, for example `openai` or `anthropic`.
-    #[serde(default, rename = "type")]
-    pub kind: String,
-    /// Default model.
-    #[serde(default)]
-    pub model: Option<String>,
-    /// Models, from a live probe or the configured seed.
-    #[serde(default, deserialize_with = "lenient_vec")]
-    pub models: Vec<ModelRef>,
-    /// `local` or `worker`.
-    #[serde(default)]
-    pub source: Option<String>,
-    /// `local`, `network` or `cloud`.
-    #[serde(default)]
-    pub category: Option<String>,
-    /// Probe status, for example `ok`.
-    #[serde(default)]
-    pub status: Option<String>,
-    /// Backend URL.
-    #[serde(default)]
-    pub url: Option<String>,
-    /// Enabled flag (default true).
-    #[serde(default = "yes")]
-    pub enabled: bool,
-}
-
-fn yes() -> bool {
-    true
-}
-
 /// `POST /api/models/download` reply.
 #[derive(Debug, Clone, PartialEq, Deserialize, Serialize, Default)]
 pub struct DownloadStart {
@@ -481,9 +445,7 @@ impl Models {
 
     /// `GET /api/providers`.
     pub async fn providers(&self) -> Result<Vec<Provider>> {
-        self.client
-            .json(Req::get("/api/providers").sensitive())
-            .await
+        self.client.providers().list().await
     }
 
     /// `POST /api/models/download {app_id, variant_id}`. Admin only.

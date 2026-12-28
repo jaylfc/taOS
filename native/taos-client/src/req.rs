@@ -2,6 +2,7 @@
 //! One request as [`Client`](crate::Client) sends it.
 
 use std::fmt;
+use std::time::Duration;
 
 use reqwest::Method;
 use serde::Serialize;
@@ -19,8 +20,11 @@ pub(crate) struct Req {
     pub(crate) accept: &'static str,
     pub(crate) redirect_ok: bool,
     pub(crate) stream: bool,
-    /// The response may carry secrets: decode errors must not quote the body.
+    /// Secrets travel here. Decode errors never quote the body; with a JSON
+    /// body (a key being saved) a refusal keeps none of the server's text.
     pub(crate) sensitive: bool,
+    /// Wait at least this long, for calls the controller is slow to answer.
+    pub(crate) wait: Option<Duration>,
 }
 
 impl fmt::Debug for Req {
@@ -49,6 +53,7 @@ impl Req {
             redirect_ok: false,
             stream: false,
             sensitive: false,
+            wait: None,
         }
     }
     pub(crate) fn get(path: impl Into<String>) -> Self {
@@ -59,6 +64,9 @@ impl Req {
     }
     pub(crate) fn put(path: impl Into<String>) -> Self {
         Self::new(Method::PUT, path)
+    }
+    pub(crate) fn patch(path: impl Into<String>) -> Self {
+        Self::new(Method::PATCH, path)
     }
     pub(crate) fn delete(path: impl Into<String>) -> Self {
         Self::new(Method::DELETE, path)
@@ -87,6 +95,10 @@ impl Req {
     pub(crate) fn streaming(mut self, accept: &'static str) -> Self {
         self.stream = true;
         self.accept = accept;
+        self
+    }
+    pub(crate) fn wait(mut self, d: Duration) -> Self {
+        self.wait = Some(d);
         self
     }
     pub(crate) fn sensitive(mut self) -> Self {

@@ -12,7 +12,7 @@ use taos_client::decisions::{AnswerRequest, DecisionFilter};
 use taos_client::notifications::ArchiveOutcome;
 use taos_client::{Client, Error, Result};
 
-fn arg_str<'a>(args: &'a Value, key: &str) -> Result<&'a str> {
+pub(crate) fn arg_str<'a>(args: &'a Value, key: &str) -> Result<&'a str> {
     args.get(key)
         .and_then(Value::as_str)
         .ok_or_else(|| Error::InvalidInput(format!("missing string argument `{key}`")))
@@ -24,11 +24,11 @@ fn arg_i64(args: &Value, key: &str) -> Result<i64> {
         .ok_or_else(|| Error::InvalidInput(format!("missing integer argument `{key}`")))
 }
 
-fn opt_str(args: &Value, key: &str) -> Option<String> {
+pub(crate) fn opt_str(args: &Value, key: &str) -> Option<String> {
     args.get(key).and_then(Value::as_str).map(str::to_string)
 }
 
-fn to_value<T: serde::Serialize>(v: &T) -> Result<Value> {
+pub(crate) fn to_value<T: serde::Serialize>(v: &T) -> Result<Value> {
     serde_json::to_value(v).map_err(|e| Error::InvalidInput(e.to_string()))
 }
 
@@ -219,6 +219,10 @@ pub async fn run(c: &Client, op: &str, args: Value) -> Result<Value> {
                 .await?,
         ),
         "models.delete" => to_value(&c.models().delete(arg_str(&args, "model_id")?).await?),
+
+        prov if prov.starts_with("providers.") || prov.starts_with("secrets.") => {
+            crate::providers::run(c, prov, args).await
+        }
 
         chat if chat.starts_with("chat.") => c.chat().run(chat, args).await,
         prj if prj.starts_with("projects.")

@@ -1,0 +1,13 @@
+[
+  {"name": "cloud-main", "type": "openai", "url": "https://api.openai.com/v1", "api_key_secret": "provider-cloud-main-key",
+   "priority": 1, "api_key": "sk-test-INLINE-NOT-A-KEY", "status": "ok", "response_ms": 210,
+   "models": [{"name": "gpt-x", "size_mb": 0}], "source": "local", "lifecycle_state": null, "enabled": true, "category": "cloud"},
+  {"name": "house-ollama", "type": "ollama", "url": "http://localhost:11434", "status": "error", "response_ms": 0,
+   "models": [], "source": "local", "lifecycle_state": "stopped", "enabled": false, "category": "local",
+   "auto_manage": true, "keep_alive_minutes": 15},
+  {"name": "pc/ollama:11434", "type": "ollama", "url": "http://pc.example:11434", "priority": 99, "status": "online",
+   "response_ms": 4, "models": [{"id": "llama3"}], "source": "worker:pc", "worker_name": "pc",
+   "worker_url": "http://pc.example:6970", "worker_platform": "linux", "category": "network"},
+  {"name": "odd", "type": "something-new", "priority": "high", "response_ms": null, "keep_alive_minutes": {},
+   "auto_manage": "yes", "api_key_secret": 7, "models": null}
+]

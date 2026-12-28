@@ -43,7 +43,7 @@ let ws = client.files().list(&taos_client::files::Location::Workspace, "").await
 ```
 
 Domains: `client.notifications()`, `.decisions()`, `.files()`, `.models()`,
-`.dashboard()`. Each method's doc comment names the route it calls. Live
+`.providers()` (AI providers and their keys), `.dashboard()`. Each method's doc comment names the route it calls. Live
 updates are in `taos_client::events` (`os_events`, `event_stream`, the
 generic `Client::sse`, and `PollWhileVisible`).
 
@@ -52,6 +52,15 @@ The chat socket follows the controller's scheme: an `http` controller gets
 `webpki-roots` trust store, the same one the REST calls use. A bad certificate
 (wrong CA, wrong name) is a fatal `Protocol` error with no fallback or
 downgrade to `ws://`, and there is no private-CA support yet.
+
+### Providers and keys
+
+`client.providers()` lists, tests, adds, changes (always in place), removes, starts and stops providers, and saves,
+replaces and deletes the secrets that hold their keys. It works against a controller at `v1.0.0-beta.59` and newer:
+`models_seeded` and `models_source` are optional. A key is write only. It is never read back, the inline `api_key` the
+controller sends to admins is not modelled, and when saving a key is refused the error keeps its kind and status but
+none of the controller's text, because that text may quote the request. `test`, `start` and `stop` wait up to three
+minutes, since a program may have to start or drain; a timeout there does not say it failed.
 
 ### Sessions
 

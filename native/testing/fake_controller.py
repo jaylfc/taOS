@@ -4,7 +4,8 @@
 Serves the routes the first native apps use, from the fixtures of
 native/taos-client/tests/fixtures: auth, notifications (list, read, read-all,
 archive, clear via archive), the OS event stream (SSE), decisions (list, get,
-answer), the dashboard reads and models reads.
+answer), the dashboard reads, models reads, and providers and secrets
+(fake_providers.py).
 
 It enforces what the real controller enforces and the clients must get right:
   * a request needs the `taos_session` cookie or `Authorization: Bearer <token>`;
@@ -30,6 +31,7 @@ Test controls (no auth), all under /__fake/:
         me_cookie_only: true -> /auth/me ignores a bearer (the controller today)
         snapshot_delay_ms: GET /api/notifications answers with its snapshot this late
         sse_delay_ms: the SSE connection is accepted this late
+        providers, member, models_source, echo_secret: see fake_providers.py
 Run: fake_controller.py [--port 0]; prints `LISTENING <port>` on stdout.
 """
 import argparse
@@ -45,6 +47,7 @@ import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 sys.path.append(os.path.dirname(os.path.abspath(__file__)))
+import fake_providers  # noqa: E402
 import fake_transfers  # noqa: E402
 
 FIX = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "taos-client", "tests", "fixtures")
@@ -81,6 +84,7 @@ def reset():
             os_posts=0,     # every POST that reached the handler, duplicates included
         )
         fake_transfers.reset(state)
+        fake_providers.reset(state)
 
 
 def fx(name):
@@ -181,6 +185,8 @@ class H(BaseHTTPRequestHandler):
             return self.send_json({"detail": err[1]}, err[0], hdrs)
         if fake_transfers.handle(self, state, verb, path, query, self._raw):
             return
+        if fake_providers.handle(self, state, path):
+            return
         getattr(self, "r_" + verb)(path, q)
 
     def do_GET(self):
@@ -198,7 +204,7 @@ class H(BaseHTTPRequestHandler):
     def control(self, verb, path):
         if path == "/__fake/stats":
             with lock:
-                return self.send_json({**fake_transfers.stats(state), "sse_open": live["sse_open"], "sse_total": state["sse_total"], "requests": state["requests"],
+                return self.send_json({**fake_transfers.stats(state), **fake_providers.stats(state), "sse_open": live["sse_open"], "sse_total": state["sse_total"], "requests": state["requests"],
                                        "os_posts": state["os_posts"],
                                        "os_rows": [r for r in state["notifications"] if str(r.get("source", "")).startswith("os:")]})
         b = self.body()
@@ -213,6 +219,7 @@ class H(BaseHTTPRequestHandler):
                 if k in b:
                     state[k] = b[k]
             fake_transfers.control(state, b)
+            fake_providers.control(state, b)
             if "fail" in b:
                 state["fail"] = [b["fail"]] if b["fail"] else []
             if b.get("expire"):
@@ -262,7 +269,7 @@ class H(BaseHTTPRequestHandler):
         simple = {
             "/auth/me": "auth_me.json", "/api/activity": "activity.json",
             "/api/models": "models_catalog.json", "/api/models/loaded": "loaded_models.json",
-            "/api/models/downloads": "downloads_all.json", "/api/providers": "providers.json",
+            "/api/models/downloads": "downloads_all.json",
             "/api/scheduler/stats": "scheduler_stats.json", "/api/scheduler/tasks": "scheduler_tasks.json",
             "/api/cluster/workers": "workers.json",
         }

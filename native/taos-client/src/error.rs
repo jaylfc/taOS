@@ -215,6 +215,30 @@ impl Error {
         }
     }
 
+    /// Keep the kind and the status of a refusal and drop every word the
+    /// server sent, for requests that carried a secret it might echo.
+    pub(crate) fn without_server_text(mut self) -> Self {
+        let status = self.status().unwrap_or_default();
+        match &mut self {
+            Self::Unauthenticated { message }
+            | Self::Forbidden { message, .. }
+            | Self::NotFound { message }
+            | Self::Conflict { message, .. }
+            | Self::RateLimited { message, .. }
+            | Self::Validation { message, .. }
+            | Self::BadRequest { message }
+            | Self::Http { message, .. }
+            | Self::Server { message, .. } => *message = format!("HTTP {status}"),
+            _ => {}
+        }
+        match &mut self {
+            Self::Conflict { details, .. } => *details = None,
+            Self::Validation { fields, .. } => fields.clear(),
+            _ => {}
+        }
+        self
+    }
+
     /// Build a decode error, truncating the body.
     pub(crate) fn decode(path: String, message: String, body: &[u8]) -> Self {
         Self::Decode {

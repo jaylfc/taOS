@@ -386,7 +386,8 @@ impl Client {
             if req.stream {
                 // No overall timeout: the body may legitimately take long.
             } else {
-                rb = rb.timeout(self.inner.request_timeout);
+                let own = self.inner.request_timeout;
+                rb = rb.timeout(req.wait.map_or(own, |w| w.max(own)));
             }
             rb = attach(rb);
             let resp = rb.send().await.map_err(Error::Transport)?;
@@ -408,6 +409,10 @@ impl Client {
             if mutating && !replayed && matches!(err, Error::Forbidden { csrf: true, .. }) {
                 replayed = true;
                 continue;
+            }
+            // A request with a secret in it: the server may quote it back.
+            if req.sensitive && req.json.is_some() {
+                return Err(err.without_server_text());
             }
             return Err(err);
         }
