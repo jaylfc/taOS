@@ -17,6 +17,7 @@
 #include "pillstore.h"
 #include "presenter.h"
 #include "shellcaller.h"
+#include "toastsettings.h"
 #include <sys/stat.h>
 
 using namespace Taos::Pilld;
@@ -215,7 +216,7 @@ private slots:
                                    QLatin1String(kInterface), u"GetItems"_s);
             auto badPush = callDbus(strangerBus, QLatin1String(kServiceName), QLatin1String(kObjectPath),
                                     QLatin1String(kInterface), u"PushNotification"_s,
-                                    {quint32(99), u"Evil"_s, u"Fake"_s, u"Body"_s, QStringList{}, true});
+                                    {quint32(99), u"Evil"_s, u"Fake"_s, u"Body"_s, QStringList{}, true, u"evil"_s, u"normal"_s});
             QTRY_VERIFY_WITH_TIMEOUT(badGet.isFinished() && badPush.isFinished(), 2000);
             QVERIFY(badGet.isError());
             QVERIFY(badPush.isError());
@@ -450,6 +451,61 @@ private slots:
         QVERIFY(Taos::ShellCaller::isTrustedExeIdentity(trustedBin, trustedSt.st_dev, trustedSt.st_ino, {dir.path()}));
         // Same trusted path text, but different inode (mount-namespace bind mount spoof) is REFUSED.
         QVERIFY(!Taos::ShellCaller::isTrustedExeIdentity(trustedBin, otherSt.st_dev, otherSt.st_ino, {dir.path()}));
+    }
+
+    void dndAndMutedAppFiltering() {
+        QTemporaryDir tmp;
+        QVERIFY(tmp.isValid());
+        ToastSettings settings(tmp.path() + u"/notifications.json"_s, false);
+
+        PillStore store;
+        store.setLocked(false);
+        store.setVolumeTtlMs(0);
+        store.setCodeTtlMs(0);
+        store.setToastSettings(&settings);
+
+        // 1. DND on + normal notification (even with login code) -> no notification item, no code item.
+        QVERIFY(settings.set(u"dnd"_s, true));
+        store.ingestNotification(101, u"Auth"_s, u"Sign in"_s, u"Your login code is 482910"_s, {}, false,
+                                 QString(), u"auth"_s, u"normal"_s);
+        QCOMPARE(store.orderedItems().size(), 0);
+
+        // Volume, media, privacy, and timer are untouched by DND.
+        store.pushVolume(55, false);
+        store.pushMedia(u"mpv"_s, u"Track"_s, u"Artist"_s, QString(), true, true);
+        store.pushPrivacy(u"mic"_s, true);
+        store.pushTimer(u"t1"_s, u"Tea"_s, 15000, false);
+        QCOMPARE(store.orderedItems().size(), 4);
+        store.remove(u"volume"_s);
+        store.clearMedia(u"mpv"_s);
+        store.pushPrivacy(u"mic"_s, false);
+        store.clearTimer(u"t1"_s);
+        QCOMPARE(store.orderedItems().size(), 0);
+
+        // 2. DND on + critical notification -> shown.
+        store.ingestNotification(102, u"Battery"_s, u"Low battery"_s, u"5% remaining"_s, {}, false,
+                                 QString(), u"battery"_s, u"critical"_s);
+        QCOMPARE(store.orderedItems().size(), 1);
+        QCOMPARE(store.orderedItems().first().id, u"notify:102"_s);
+
+        // 3. Muted app + critical notification -> suppressed (decide() mutes even critical).
+        settings.setMuted(u"chat"_s, true);
+        store.ingestNotification(103, u"Chat"_s, u"Urgent ping"_s, u"Hello"_s, {}, false,
+                                 QString(), u"chat"_s, u"critical"_s);
+        QCOMPARE(store.orderedItems().size(), 1);
+
+        // 4. Replace after muting -> old item (and any login code) is removed immediately.
+        settings.setMuted(u"battery"_s, true);
+        store.ingestNotification(102, u"Battery"_s, u"Low battery"_s, u"4% remaining"_s, {}, false,
+                                 QString(), u"battery"_s, u"critical"_s);
+        QCOMPARE(store.orderedItems().size(), 0);
+
+        // 5. DND off -> normal notification from unmuted app shows again.
+        QVERIFY(settings.set(u"dnd"_s, false));
+        store.ingestNotification(104, u"Mail"_s, u"Inbox"_s, u"New message"_s, {}, false,
+                                 QString(), u"mail"_s, u"normal"_s);
+        QCOMPARE(store.orderedItems().size(), 1);
+        QCOMPARE(store.orderedItems().first().id, u"notify:104"_s);
     }
 };
 

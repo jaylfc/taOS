@@ -33,7 +33,8 @@ public:
     void pushVolume(int percent, bool muted);
     void pushBrightness(int percent);
     void pushNotification(quint32 notifyId, const QString &appName, const QString &title,
-                          const QString &body, const QStringList &actions, bool isQuestion);
+                          const QString &body, const QStringList &actions, bool isQuestion,
+                          const QString &appKey = QString(), const QString &urgency = QStringLiteral("normal"));
     void closeNotification(quint32 notifyId);
     void pushMedia(const QString &playerId, const QString &title, const QString &artist,
                    const QString &artUrl, bool playing, bool canControl);
@@ -81,8 +82,9 @@ public Q_SLOTS:
     void PushVolume(int percent, bool muted) { m_svc->pushVolume(percent, muted); }
     void PushBrightness(int percent) { m_svc->pushBrightness(percent); }
     void PushNotification(quint32 notifyId, const QString &appName, const QString &title,
-                          const QString &body, const QStringList &actions, bool isQuestion) {
-        m_svc->pushNotification(notifyId, appName, title, body, actions, isQuestion);
+                          const QString &body, const QStringList &actions, bool isQuestion,
+                          const QString &appKey, const QString &urgency) {
+        m_svc->pushNotification(notifyId, appName, title, body, actions, isQuestion, appKey, urgency);
     }
     void CloseNotification(quint32 notifyId) { m_svc->closeNotification(notifyId); }
     void PushMedia(const QString &playerId, const QString &title, const QString &artist,

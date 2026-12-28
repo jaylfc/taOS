@@ -446,6 +446,26 @@ private slots:
         QVERIFY(tModel.contains(u"fd:102"_s));
         QCOMPARE(toastMgr.views().size(), 0);
 
+        // Opening card B on a second output while card A is still held on outKey:
+        // pinCard emits pinnedCardClosed(A), so ToastManager clears outKey's override and restores suppression on outKey.
+        Toast t3;
+        t3.key = u"fd:103"_s; t3.source = u"fd"_s; t3.app = u"Mail"_s; t3.appKey = u"mail"_s;
+        t3.summary = u"Second screen card"_s; t3.body = u"Hello"_s;
+        QCOMPARE(tModel.add(t3), Verdict::Show);
+        QSignalSpy closedSpy(&tModel, &ToastModel::pinnedCardClosed);
+        toastMgr.openCard(102, outKey);
+        QCOMPARE(toastMgr.views().size(), 1);
+        QString pinnedB;
+        QVERIFY(tModel.pinCard(103, &pinnedB));
+        QCOMPARE(pinnedB, u"fd:103"_s);
+        QCOMPARE(closedSpy.count(), 1);
+        QCOMPARE(closedSpy.first().first().toString(), u"fd:102"_s);
+        // outKey was re-suppressed immediately even though fd:102 is still held in the model.
+        QVERIFY(tModel.contains(u"fd:102"_s));
+        QCOMPARE(toastMgr.views().size(), 0);
+        tModel.remove(u"fd:103"_s);
+        tModel.remove(u"fd:102"_s);
+
         // Real 2a end-to-end path: DockManager with its own DockPresenceServer + DockPresenceClient,
         // pill connected and AT REST -> stop taos-pilld -> pillOutputs becomes empty!
         presenceSrv.stop();

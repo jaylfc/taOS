@@ -179,9 +179,14 @@ void PresenterHub::pushToPilld(quint32 id, const Live &l)
         }
     }
     const bool isQuestion = (l.external && (!encodedActions.isEmpty() || l.inlineReply)) || l.inlineReply;
+    const QString appName = l.json[u"app"_s].toString();
+    QString appKey = l.json[u"app_key"_s].toString();
+    if (appKey.isEmpty()) appKey = appName.toLower();
+    const QString urgency = l.json[u"urgency"_s].toString();
     QDBusMessage pm = QDBusMessage::createMethodCall(m_pilldUnique, u"/my/taos/Pilld"_s, u"my.taos.Pilld1"_s, u"PushNotification"_s);
-    pm.setArguments({id, l.json[u"app"_s].toString(), l.json[u"summary"_s].toString(),
-                     l.json[u"body"_s].toString(), encodedActions, isQuestion});
+    pm.setArguments({id, appName, l.json[u"summary"_s].toString(),
+                     l.json[u"body"_s].toString(), encodedActions, isQuestion,
+                     appKey, urgency.isEmpty() ? u"normal"_s : urgency});
     m_bus.asyncCall(pm);
 }
 
