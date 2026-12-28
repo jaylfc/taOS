@@ -390,8 +390,12 @@ QVariantMap NotificationFeed::targetFor(qint64 id) const
     const QVariantMap row = rowById(id);
     if (row.isEmpty())
         return {};
-    const OpenTarget t = routeFor(row.value(u"source"_s).toString(),
-                                  QJsonObject::fromVariantMap(row.value(u"data"_s).toMap()));
+    return targetOf(row.value(u"source"_s).toString(), row.value(u"data"_s).toMap());
+}
+
+QVariantMap NotificationFeed::targetOf(const QString &source, const QVariantMap &data) const
+{
+    const OpenTarget t = routeFor(source, QJsonObject::fromVariantMap(data));
     return {{u"valid"_s, t.valid()}, {u"app"_s, t.app}, {u"props"_s, t.props}};
 }
 

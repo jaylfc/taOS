@@ -142,6 +142,8 @@ public:
     /// Row tap: open the target app (a request for the shell, logged) and mark read.
     Q_INVOKABLE void activate(qint64 id);
     Q_INVOKABLE QVariantMap targetFor(qint64 id) const;
+    /// The same answer for a notification that is not in the list (a history entry).
+    Q_INVOKABLE QVariantMap targetOf(const QString &source, const QVariantMap &data) const;
     /// A request for the shell to open `appId` (logged; the shell handles `openAppRequested`).
     Q_INVOKABLE void requestOpen(const QString &appId, const QVariantMap &props = {});
     Q_INVOKABLE QVariantMap rowById(qint64 id) const;
