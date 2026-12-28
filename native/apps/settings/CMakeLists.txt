@@ -49,6 +49,9 @@ set_target_properties(settings_engines PROPERTIES POSITION_INDEPENDENT_CODE ON)
 add_compile_definitions(QT_DISABLE_DEPRECATED_BEFORE=0x060800 QT_NO_CAST_FROM_ASCII
                         QT_NO_CAST_TO_ASCII QT_NO_URL_CAST_FROM_STRING)
 
+# The shared parts of the look (Taos.Apps): linked into the app as objects and resources, so nothing new is installed.
+add_subdirectory(${CMAKE_CURRENT_SOURCE_DIR}/../common apps-common)
+
 # Settings > Apps shows the web apps engine and the Store's overview of installed apps.
 add_subdirectory(${CMAKE_CURRENT_SOURCE_DIR}/../store/core store-core)
 # owner.cpp (inside the Store core) calls ownerDir(). Settings links the real directory, after that core.
@@ -74,6 +77,7 @@ taos_add_native_app(
   CATEGORIES Settings System
   SOURCES src/main.cpp
   LIBS settings_core Qt6::Quick Qt6::QuickControls2 Qt6::QuickShapes taos_appgroups_ownerdir)
+taos_apps_use_common(taos-settings)
 qt_add_resources(taos-settings "settings_qml" PREFIX "/my.taos.settings" BASE ${SETTINGS_RES_BASE} FILES ${SETTINGS_QML_ABS})
 
 # The picture script of Settings > Apps starts this build. It is the same program with the test lookup of the
@@ -82,6 +86,7 @@ qt_add_resources(taos-settings "settings_qml" PREFIX "/my.taos.settings" BASE ${
 add_executable(taos-settings-for-tests src/main.cpp)
 target_link_libraries(taos-settings-for-tests PRIVATE settings_core Qt6::Quick Qt6::QuickControls2 Qt6::QuickShapes
                       taos_appgroups_ownerdir_for_tests)
+taos_apps_use_common(taos-settings-for-tests)
 target_compile_definitions(taos-settings-for-tests PRIVATE TAOS_APP_ID="my.taos.settings" TAOS_APP_NAME="Settings")
 qt_add_resources(taos-settings-for-tests "taos-settings-for-tests_qml" PREFIX "/my.taos.settings" BASE ${SETTINGS_RES_BASE} FILES ${SETTINGS_QML_ABS})
 install(FILES ${CMAKE_CURRENT_SOURCE_DIR}/icons/my.taos.settings.svg
