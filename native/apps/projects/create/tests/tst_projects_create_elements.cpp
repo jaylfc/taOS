@@ -123,6 +123,22 @@ private Q_SLOTS:
         QCOMPARE(sent(u"type"_s), QStringList({u"generic"_s, u"generic"_s}));
     }
 
+    // On a phone step two is in the full-width sheet, and everything to press is at least Look.minHit (44) high.
+    void the_phone_shows_the_step_in_the_sheet()
+    {
+        QQuickWindow *win = stepTwo(390, 844, u"Phone"_s, {u"Phone Element"_s});
+        QVERIFY(win);
+        QCOMPARE(dialog(win)->property("width").toInt(), 390);
+        for (const QString &n : {u"elementName0"_s, u"elementKind0"_s, u"elementRemove0"_s, u"addElementRow"_s,
+                                 u"createProject"_s, u"cancelProject"_s}) {
+            QQuickItem *i = steady(win, {n});
+            QVERIFY2(i, qPrintable(n));
+            QVERIFY2(i->height() >= 44, qPrintable(n + u" is lower than a finger"_s));
+            const QRectF r = i->mapRectToScene(i->boundingRect());
+            QVERIFY2(r.left() >= 0 && r.right() <= 390, qPrintable(n + u" reaches past the phone's edge"_s));
+        }
+    }
+
     void a_chosen_kind_is_sent()
     {
         QQuickWindow *win = stepTwo(1280, 820, u"Kinds"_s, {u"Site"_s});
