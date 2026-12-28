@@ -461,9 +461,9 @@ async def list_workers(request: Request):
             w.tier_id = tier_id
             w.potential_capabilities = pot_caps
         result.append(d)
-    # This GET is open to anyone: ids and the controller's name are only
-    # for a caller who signed in or brought a credential.
-    if not (full_view or cluster_read_view or getattr(request.state, "user_id", None)):
+    # This GET is open to anyone: ids and the controller's name are only for
+    # a signed-in or full-view caller, never the narrow cluster_read token.
+    if (cluster_read_view and not is_admin) or not (full_view or getattr(request.state, "user_id", None)):
         return result
     return [{**d, **await identity.row_identity(request.app.state, w)} for w, d in zip(workers, result)]
 

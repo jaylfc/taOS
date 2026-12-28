@@ -198,8 +198,11 @@ describe("ModelActivityPanel", () => {
 
   it("keeps live frames that arrive before the history response resolves", async () => {
     let resolveHistory: ((value: unknown) => void) | undefined;
-    const fetchMock = vi.fn().mockImplementation(
-      () => new Promise((resolve) => { resolveHistory = resolve; }),
+    // Only the history request is held: the panel also asks which computer this is.
+    const fetchMock = vi.fn().mockImplementation((input: string) =>
+      String(input).startsWith("/api/cluster/this-computer")
+        ? Promise.resolve({ ok: false, status: 404, json: () => Promise.resolve({}) })
+        : new Promise((resolve) => { resolveHistory = resolve; }),
     );
     vi.stubGlobal("fetch", fetchMock);
     render(<ModelActivityPanel />);

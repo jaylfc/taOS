@@ -11,3 +11,4 @@
 ### Upgrade notes
 
 - Sessions signed in before the update are not marked, so "this computer" appears after the next sign-in (desktop sessions renew by themselves). No migration or manual step. Rolling back leaves an extra `controller-id` file, which older versions ignore.
+- A token that may only read the cluster's status is not sent machine ids. A machine that cannot be identified is shown as unknown, and the list or live feed carries on.

@@ -394,3 +394,17 @@ async def test_a_failed_controller_id_is_null_and_the_route_still_answers(hub, m
     (hub.app.state.data_dir / "controller-id").unlink(missing_ok=True)
     monkeypatch.setattr(device_link, "load_or_create_keypair", broken)
     assert (await _get(hub, "/api/activity"))["device_id"] is None
+
+
+@pytest.mark.asyncio
+async def test_a_lookup_that_fails_is_unknown_and_stops_nothing(hub, monkeypatch):
+    from tinyagentos.cluster import identity
+
+    async def broken(_name):
+        raise RuntimeError("pairing store gone")
+
+    await _worker_row(hub)
+    monkeypatch.setattr(hub.app.state.cluster_pairing, "get_signing_key", broken)
+    who = await identity.name_identity(hub.app.state, NAME)
+    assert (who["device_id"], who["device_name"], who["is_controller"]) == (None, None, None)
+    assert NAME in await _rows(hub)

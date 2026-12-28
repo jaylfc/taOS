@@ -18,6 +18,7 @@ Ids:
 """
 from __future__ import annotations
 
+import functools
 import hashlib
 import logging
 import os
@@ -98,6 +99,19 @@ async def target_identity(state, name: str | None) -> dict:
     return await worker_identity(state, str(name))
 
 
+def _never_fails(lookup):
+    """A machine that cannot be told is unknown; the route or stream goes on."""
+    @functools.wraps(lookup)
+    async def wrapped(state, subject):
+        try:
+            return await lookup(state, subject)
+        except Exception:
+            logger.warning("cluster identity: a machine could not be told", exc_info=True)
+            return dict(_UNKNOWN)
+    return wrapped
+
+
+@_never_fails
 async def row_identity(state, worker) -> dict:
     """A cluster registry row. The row called ``local`` is the controller's own
     unless a paired computer registered it with its pairing key."""
@@ -108,6 +122,7 @@ async def row_identity(state, worker) -> dict:
     return await worker_identity(state, worker.name)
 
 
+@_never_fails
 async def name_identity(state, name: str | None) -> dict:
     """The machine a registry row name or a placement means."""
     cluster = getattr(state, "cluster_manager", None)

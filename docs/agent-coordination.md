@@ -1485,9 +1485,10 @@ Every row that names a machine carries three additive fields: `device_id` (which
 machine, decides), `device_name` (what to show) and `is_controller`. `"local"`
 stays the routing key for the controller (`target_remote`, `worker`, `node`) and
 is never a name to show. Unknown is `null`, never a guess. `/api/cluster/workers`
-is open to signed-out callers, and they are sent none of the three.
+is open to signed-out callers, and they are sent none of the three; neither is a
+`cluster_read` token, whose view stays the allowlist.
 
-Routes: `/api/cluster/workers` (all tiers), `/api/cluster/resources`,
+Routes: `/api/cluster/workers` (signed-in and full views), `/api/cluster/resources`,
 `/api/cluster/install-targets`, `/api/cluster/map`, `/api/activity`,
 `/api/activity/models` and its stream, `/api/models/loaded`,
 `/api/scheduler/stats` (each resource), `/api/agents` (guest agents have none),
@@ -3395,7 +3396,8 @@ truth.
 Each row has exactly: `id` (`<type>:<name>` except backend ids are
 `backend:<worker>:<name>`), `type`, `name`, `worker`, `project` (string or
 null), `state`, `cpu_cores` (int or null), `memory_mb` (int or null), and
-`warnings` (list of short strings, may be empty). Rows are sorted by
+`warnings` (list of short strings, may be empty), plus `device_id`,
+`device_name` and `is_controller` (see "Machine identities"). Rows are sorted by
 `(type, worker, name)`.
 
 ## Controller generation echo (split-brain protection)
