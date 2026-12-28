@@ -396,7 +396,21 @@ field; it goes into the message, for the agent to send as `label` when it redeem
 controller's `require_owner_or_admin`). `taos-projects --project <id> --members` opens the panel, `--invite` opens
 it on the form. Logic is in `src/membersengine.*`; the shared `CopyField` is in `Taos.Apps`.
 
-### Settings > Graphics & memory (`native/apps/settings`, section `gpu`)
+### Settings: how the window is built (`native/apps/settings`)
+
+Settings is its own CMake project. It adds `native/apps/common` as a subdirectory and links the shared parts of the
+look into the binary (objects and embedded resources), so installing it needs no new library or QML file.
+
+One page frame (`PageFrame`: the title, a centred column, loading, error with Try again, deep links), one group
+(`SettingGroup`) and one row (`SettingRow`: a label, one short line, the control at the right, anything wide below)
+make every page. A row or group carries the `settingId` of the catalogue, which is how search and `--setting` find
+it. `Choice` is the shared `Segmented` showing what is stored. The side column is the shared `SideList` with
+`SectionList` in it; each section's group header comes from the catalogue (`groupTitle`).
+
+Appearance draws Dark, Light and Follow the day as small desktops from each variant's own colours and the current
+wallpaper (`SettingsContext::modePreview`, read only). Tests: `tests/tst_newlook.cpp` (`ctest -R settings_newlook`).
+
+### Settings > Graphics and memory (`native/apps/settings`, section `gpu`)
 
 Per app, engine, model and app in an app group: which graphics cards it may use (Any card, the default, or the
 cards chosen) and a memory limit under Advanced. Cards, names and live memory use come from `/api/gpu/devices` (and

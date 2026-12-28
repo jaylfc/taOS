@@ -120,6 +120,9 @@ public:
     QObject *updatesObject() { return &m_updates; }
 
     // The page that is showing asks for the engines it needs, and lets go when it is hidden.
+    // What the desktop would look like in one variant ("dark"|"light") with the theme, options and wallpaper chosen now:
+    // {ground, surface, accent, text, wallpaper}. Read only, for the previews on Appearance.
+    Q_INVOKABLE QVariantMap modePreview(const QString &variant) const;
     Q_INVOKABLE void setNetworkActive(bool on);
     // The first row of a list model whose boolean role `active` is true (-1: none). For the pickers.
     Q_INVOKABLE int activeRow(QObject *model) const;

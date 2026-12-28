@@ -42,7 +42,6 @@ Item {
         Rectangle {
             Layout.fillWidth: true
             implicitHeight: col.implicitHeight
-            visible: col.implicitHeight > 0
             radius: Look.radiusGroup
             color: g.plain ? "transparent" : Look.card
             border.width: g.targeted ? 2 : 0

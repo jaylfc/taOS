@@ -4,6 +4,7 @@
 #include <QAbstractItemModel>
 #include <QAccessible>
 #include <QStandardPaths>
+#include <QUrl>
 
 #include "inputdevices.h"
 #include "shortcuts.h"
@@ -76,6 +77,23 @@ SettingsContext::SettingsContext(const Options &o, QObject *parent)
 SettingsContext::~SettingsContext() = default;
 
 QVariantList SettingsContext::shortcuts() const { return shellShortcuts(); }
+
+QVariantMap SettingsContext::modePreview(const QString &variant) const
+{
+    const ThemeDef *def = m_themes->catalog().find(m_themes->themeId());
+    if (!def || def->variants.isEmpty())
+        return {};
+    const ThemeDef shown = applyOptions(*def, m_themes->requested().options.value(def->id));
+    const QString v = shown.hasVariant(variant) ? variant : shown.variants.first();
+    const TokenSet colours = shown.colors.value(v);
+    const ResolvedWallpaper rw = resolveWallpaper(m_themes->requested(), shown, m_themes->wallpaperCatalog());
+    const QString file = !rw.file.isEmpty() ? rw.file : m_themes->wallpaperCatalog().previewFile(rw.id, v);
+    return {{u"ground"_s, colours[ThemeTokens::Ground]},
+            {u"surface"_s, colours[ThemeTokens::Surface]},
+            {u"accent"_s, colours[ThemeTokens::Accent]},
+            {u"text"_s, colours[ThemeTokens::Text]},
+            {u"wallpaper"_s, file.isEmpty() ? QString() : QUrl::fromLocalFile(file).toString()}};
+}
 
 void SettingsContext::setNetworkActive(bool on)
 {

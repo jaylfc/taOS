@@ -1,3 +1,15 @@
 ### Changed
 
-- Native Settings: shared parts of the new look gained a switch, a round segmented control, round fields and drop downs, and icons for screens, sound, network and devices.
+- Settings on the native desktop has a new look, the same on every page. The list on the left now sorts the sections
+  under four quiet headings (This desktop, Alerts, Connections, This computer), with search at the top. Each page has
+  one centred column with a title, rounded groups of rows, a short line under each label and the control at the right.
+  On a phone the list is a set of grouped cards, and each page has a button back to it.
+- Appearance shows Dark, Light and Follow the day (the old "Auto") as small pictures of your own desktop with your
+  current wallpaper, wallpapers as a row of pictures, and colour themes as round swatches with their names.
+- Network and Bluetooth shows your connection first, then Wi-Fi and Bluetooth each with its own switch above the
+  list. Networks show their signal strength and a lock when they need a password.
+- "Graphics & memory" is now called "Graphics and memory" in the list.
+- What each setting does and where it is saved has not changed, and links that open a particular section or setting
+  still work.
+- Under the hood: shared parts of the new look gained a switch, a round segmented control, round fields and drop
+  downs, and icons for screens, sound, network and devices.

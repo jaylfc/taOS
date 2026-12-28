@@ -3,7 +3,17 @@
 Native app id `my.taos.settings`, binary `taos-settings`.
 Deep link: `taos-settings --section <id> [--setting <id>]` (second launch navigates the running window);
 `taos-settings --subject <kind>:<id>` opens one app, engine, model or app in an app group (`groupapp:<app id>`) on
-Graphics & memory; `appgroup:<group>` opens the group's app, or lists its apps when it has several.
+Graphics and memory; `appgroup:<group>` opens the group's app, or lists its apps when it has several.
+
+## How it is laid out
+
+The side list holds search and the sections in four groups: This desktop (Appearance, Displays, Dock, Desktop and
+windows, Lock and screen), Alerts (Notifications, Sound), Connections (Network and Bluetooth, Controller) and This
+computer (Apps, Graphics and memory, Software update, About). A narrow window shows the groups as cards, then the
+page with a button back. The group of a section is data in `src/catalog.cpp`; section and setting ids did not change.
+
+Not built, because no engine can do it yet: choosing your own picture as wallpaper, adding a Bluetooth device from a
+button (nearby devices are still listed and paired), and Reduce motion (shown, not switchable).
 
 | Web section | Native | State |
 | --- | --- | --- |
