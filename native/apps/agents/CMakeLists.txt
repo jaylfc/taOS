@@ -8,13 +8,17 @@ target_include_directories(taos_agents_engine PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}
 target_link_libraries(taos_agents_engine PUBLIC taosqt Qt6::Core Qt6::Gui Qt6::Qml)
 set_target_properties(taos_agents_engine PROPERTIES POSITION_INDEPENDENT_CODE ON)
 
-set(TAOS_AGENTS_QML Main.qml AgentRow.qml DetailPane.qml DeviceTag.qml AgentIcon.qml Tone.qml qmldir)
+set(TAOS_AGENTS_QML Main.qml
+  AgentRow.qml AgentList.qml AgentSide.qml MenuChoice.qml FilterMenu.qml
+  ActionPill.qml ActivityList.qml AgentFacts.qml DetailPane.qml Tone.qml qmldir)
+set(TAOS_AGENTS_PARTS ${TAOS_AGENTS_QML})
+list(REMOVE_ITEM TAOS_AGENTS_PARTS Main.qml)
 taos_add_native_app(
   APP_ID my.taos.agents
   DISPLAY_NAME "Agents"
   COMMENT "The agents deployed for you, where they run and what they are doing"
   QML_MAIN Main.qml
-  QML_FILES AgentRow.qml DetailPane.qml DeviceTag.qml AgentIcon.qml Tone.qml qmldir
+  QML_FILES ${TAOS_AGENTS_PARTS}
   LIBS Qt6::Quick Qt6::QuickControls2 taos_agents_engine)
 taos_apps_use_common(taos-agents)
 # The same QML list, for the tests that load the app against a fake controller.

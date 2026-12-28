@@ -1,10 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 pragma Singleton
 import QtQuick
-import Taos.Apps 1.0
 
-// Words and semantic tokens for agent state and device reachability. Colour never
-// carries the meaning alone: every state has its own word.
+// Words for agent state, device reachability and the lifecycle actions. Every
+// state has its own word, so colour never carries the meaning alone.
 QtObject {
     function stateLabel(s) {
         switch (s) {
@@ -16,26 +15,8 @@ QtObject {
         default: return qsTr("Unknown")
         }
     }
-    function stateColor(s) {
-        switch (s) {
-        case "running": return Look.success
-        case "paused": return Look.warning
-        case "error": return Look.danger
-        default: return Look.textSecondary
-        }
-    }
     function reachLabel(r) {
         return r === "online" ? qsTr("Online") : r === "offline" ? qsTr("Offline") : qsTr("Status unknown")
-    }
-    function reachColor(r) {
-        return r === "offline" ? Look.danger : r === "online" ? Look.textSecondary : Look.textTertiary
-    }
-    function deviceIcon(kind) {
-        switch (kind) {
-        case "phone": case "mobile": return "phone"
-        case "controller": return "monitor"
-        default: return "server"
-        }
     }
     function deviceKindLabel(kind) {
         switch (kind) {
@@ -46,7 +27,6 @@ QtObject {
         }
     }
     function needsConfirm(a) { return a === "stop" || a === "restart" }
-    function initial(title) { return title.length > 0 ? title.charAt(0).toUpperCase() : "?" }
     function actionLabel(a) {
         switch (a) {
         case "start": return qsTr("Start")

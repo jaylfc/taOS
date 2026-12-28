@@ -196,6 +196,20 @@ The engine half of the new Messages look lives in C++ only (no QML yet; three ca
 
 Covered by `apps_tst_people` (with `apps_tst_messages` corrected for the new section order).
 
+## Agents: the window
+
+`native/apps/agents` is a face over the `AgentDirectory` engine (`src/agentdirectory.*`), built from the shared
+`Taos.Apps` parts. `AgentSide.qml` holds the search box, the filter button, the built-in agent and `AgentList.qml`;
+`FilterMenu.qml` holds state, device, grouping, refresh and clear; `DetailPane.qml` holds the header and controls,
+then `ActivityList.qml` and `AgentFacts.qml`.
+
+Stable object names for tests and agents: `searchField`, `sideFilter`, `filterMenu` (`stateAll`, `state_<state>`,
+`deviceFilter`, `device_all`, `device_<device>`, `groupToggle`, `refreshButton`, `clearFilters`), `taosAgentRow`,
+`agentList`, `deviceGroup`, `backButton`, `detailState`, `messageButton`, `action_<action>`, `confirmBar`,
+`confirmYes`, `confirmNo`, `failureBar`, `activityHeading`, `activityLine`, `facts`. A row carries `agentName`,
+`agentState`, `deviceName`, `deviceKind`, `deviceReach` and `status`. Start-up: `--agent <name>` opens that agent,
+`--filters` opens the filter menu.
+
 ## Cluster: devices
 
 The native Cluster app (`apps/cluster`, `taos-cluster`) is the devices page. A signed-in desktop reads `GET /api/devices` and, for the device that is open, `GET /api/devices/{id}/rights`. Each switch is one right the controller listed, with the same words as the web DeviceRights screen. A right that screen does not name is not shown.

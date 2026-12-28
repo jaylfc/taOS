@@ -82,7 +82,7 @@ private Q_SLOTS:
         QVERIFY(waitFor([&] {
             const QVariantList items = facts->property("items").toList();
             for (const QVariant &v : items)
-                if (v.toMap().value(u"label"_s).toString() == u"Device"_s)
+                if (v.toMap().value(u"label"_s).toString() == u"Runs on"_s)
                     return v.toMap().value(u"value"_s).toString().contains(u"pixel"_s);
             return false;
         }));
@@ -133,7 +133,8 @@ private Q_SLOTS:
     {
         open();
         QVERIFY(waitFor([this] { return listCount() == 5; }));
-        QVERIFY(visibleByName(m_win, u"deviceFilter"_s));
+        click(visibleByName(m_win, u"sideFilter"_s));
+        QVERIFY(waitFor([this] { return visibleByName(m_win, u"deviceFilter"_s) != nullptr; }));
         click(visibleByName(m_win, u"groupToggle"_s));
         QCOMPARE(listCount(), 5);
         auto *dir = m_win->findChild<QObject *>(u"directory"_s);
