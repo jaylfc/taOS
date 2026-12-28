@@ -185,11 +185,13 @@ async def test_a_controller_set_back_gets_the_list_without_limits(rig, client, h
     await _switch(client, True)
     run_line(home)
     _session(rig)
-    rig.start(limits=Limits(home), retry_after=30.0)  # a back-off would be seen
+    # No heartbeat in the way and a back-off would be seen: only news makes it send.
+    rig.start(limits=Limits(home), retry_after=30.0, heartbeat=30.0)
     await _until(lambda: _limits_sent(rig), rig)
     set_back()
     seen = len(rig.sent)
     run_line(home, data=claude_input(week=(50, None)))
+    rig.tuiui.say(app_line(1, state="idle"))
     await _until(lambda: len(rig.sent) > seen + 1, rig, 10)
     refused, again = rig.sent[seen:seen + 2]
     assert "limits" in refused and "limits" not in again and again["full"] is True
