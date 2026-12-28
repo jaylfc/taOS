@@ -405,3 +405,59 @@ def test_15_write_manifest_uses_atomic_write_bytes(tmp_path, monkeypatch):
     out = manifest_mod.write_manifest(tmp_path, {"id": "svc-atom", "label": "A"})
     assert len(calls) == 1
     assert calls[0][0] == out and calls[0][2] == 0o600
+
+
+# 16. Draining/yielded worker refuses new submit (no row written) while active job finishes,
+#     and accepts again if the worker returns online before the job ends.
+@pytest.mark.asyncio
+async def test_16_draining_refuses_new_submit_and_recovers_if_worker_returns_online(tmp_path, monkeypatch):
+    from tinyagentos.gpu_broker.broker import JobError
+
+    app, qs, st, b = await _broker_with_svcs(tmp_path, monkeypatch, [_SVC])
+    try:
+        worker_obj = SimpleNamespace(status="online")
+        app.state.cluster_manager = SimpleNamespace(get_worker=lambda name: worker_obj)
+
+        jid1 = await b.submit(prompt="first", size="1x1", chat_ref=None)
+        assert jid1 in b.engine_use
+
+        worker_obj.status = "draining"
+        await handle_heartbeat_services(app, "w1", "online", [_SVC])
+        assert "svc-c1" in b.adapters and "svc-c1" in b.retiring
+        assert b.image_engine is None
+
+        b2 = await broker_service.get_broker(app)
+        assert b2 is b
+        before_jobs = len(await qs.list_jobs())
+        with pytest.raises(JobError, match="no image engine"):
+            await b2.submit(prompt="second", size="1x1", chat_ref=None)
+        assert len(await qs.list_jobs()) == before_jobs
+
+        # Worker returns online while jid1 is still running -> accepts jobs again
+        worker_obj.status = "online"
+        await handle_heartbeat_services(app, "w1", "online", [_SVC])
+        assert "svc-c1" not in b.retiring and b.image_engine == "svc-c1"
+        jid2 = await b.submit(prompt="third", size="1x1", chat_ref=None)
+        assert jid2 != jid1 and jid2 in b.engine_use
+    finally:
+        await b.stop()
+        await st.close()
+
+
+# 17. Cancelling a job before admit clears broker.live so offline worker retires the broker.
+@pytest.mark.asyncio
+async def test_17_cancel_before_admit_clears_live_and_allows_broker_retirement(tmp_path, monkeypatch):
+    app, _qs, st, b = await _broker_with_svcs(tmp_path, monkeypatch, [_SVC])
+    try:
+        jid = await b.submit(prompt="cancel me", size="1x1", chat_ref=None)
+        assert await b.cancel_job(jid) is True
+        await b.run_job(jid)
+        assert not b.live and not b.engine_use
+
+        await st.mark_host_offline("w1")
+        await broker_service.reconcile_worker_service_adapters(app, await st.list())
+        assert app.state.gpu_broker is None
+    finally:
+        if app.state.gpu_broker is not None:
+            await app.state.gpu_broker.stop()
+        await st.close()

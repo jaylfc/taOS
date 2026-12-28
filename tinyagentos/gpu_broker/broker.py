@@ -67,6 +67,7 @@ class GpuBroker:
         self.live: set[str] = set()  # jobs whose admission is running in this process
         self.engine_use: dict[str, str] = {}  # job_id (or submit slot) -> engine currently in use
         self.service_adapters: set[str] = set()  # adapter names created from cluster_services records
+        self.retiring: set[str] = set()  # adapters whose removal is deferred while active jobs finish
         self._deferred_reconcile: bool = False
         self._on_engine_idle = None
         self.qcfg = None  # QueueConfig, loaded from the store on first use (queue_config.load)
@@ -98,9 +99,10 @@ class GpuBroker:
         if band is None:
             band = default_band(live_person=False, agent=agent, chat_ref=chat_ref)
         engine = self.image_engine
+        if not engine or engine not in self.adapters or engine in self.retiring:
+            raise JobError("no image engine is available to accept new jobs")
         slot = f"__submitting_{time.monotonic_ns()}_{id(object())}"
-        if engine:
-            self.engine_use[slot] = engine
+        self.engine_use[slot] = engine
         job_id: str | None = None
         try:
             job_id = await self.store.create_job(prompt=prompt, size=size, chat_ref=chat_ref, agent=agent,
@@ -164,6 +166,7 @@ class GpuBroker:
         await self._event(job_id, "cancelled", {})
         self.ledger.wanting.pop(job_id, None)  # it no longer holds anyone back
         self.ledger.aging.pop(job_id, None)
+        self.live.discard(job_id)
         self.notify_placement_changed()
         self.hub.publish("reordered")  # open streams get the new positions at once
         await self._release_engine_use(job_id)
@@ -288,6 +291,7 @@ class GpuBroker:
                 return
             await self._finish(job, image, error)
         finally:
+            self.live.discard(job_id)
             await self._release_engine_use(job_id)
 
     async def _run_on_card(self, job, comfy, dev, blockers, checkpoints, unloaded, renewers, sw):

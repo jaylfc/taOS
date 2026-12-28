@@ -19,10 +19,14 @@ async def generate_image_skill(args: dict, request) -> dict:
     if broker is None:
         return {"success": False, "error": "GPU queue is on but image engines are not configured"}
     chat_ref = args.get("chat_ref") or None
-    job_id = await broker.submit(prompt=args.get("prompt", ""), size=args.get("size", "512x512"),
-                                 chat_ref=chat_ref, agent=args.get("agent_name"),
-                                 user_id=getattr(request.state, "user_id", None),
-                                 app=args.get("app") or None)
+    from tinyagentos.gpu_broker.broker import JobError
+    try:
+        job_id = await broker.submit(prompt=args.get("prompt", ""), size=args.get("size", "512x512"),
+                                     chat_ref=chat_ref, agent=args.get("agent_name"),
+                                     user_id=getattr(request.state, "user_id", None),
+                                     app=args.get("app") or None)
+    except JobError as exc:
+        return {"success": False, "error": str(exc)}
     where = "here" if chat_ref else "(no chat_ref given, so it will only be saved; poll the job)"
     return {"success": True, "job_id": job_id, "status": "queued",
             "message": f"I'll post it {where} when it's ready."}

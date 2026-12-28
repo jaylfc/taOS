@@ -199,6 +199,13 @@ async def reconcile_worker_service_adapters(target, records: list[dict], token_l
             broker.service_adapters = svc_adapters
         except Exception:
             pass
+    retiring = getattr(broker, "retiring", None)
+    if retiring is None:
+        retiring = set()
+        try:
+            broker.retiring = retiring
+        except Exception:
+            pass
     warn_prev = _warn_state(app_arg, broker)
     warn_seen: dict[str, tuple] = {}
     broker_host = _broker_host(broker)
@@ -230,6 +237,7 @@ async def reconcile_worker_service_adapters(target, records: list[dict], token_l
     deferred = False
 
     for name, spec in wanted.items():
+        retiring.discard(name)
         cur = adapters.get(name)
         if cur is None:
             built = await build_adapters(app_arg, [spec], token_lookup=token_lookup)
@@ -251,26 +259,28 @@ async def reconcile_worker_service_adapters(target, records: list[dict], token_l
         if name in svc_adapters and name not in wanted:
             if name in busy:
                 deferred = True
+                retiring.add(name)
                 continue
             del adapters[name]
             svc_adapters.discard(name)
+            retiring.discard(name)
             removed.append(name)
 
     if deferred and hasattr(broker, "_deferred_reconcile"):
         broker._deferred_reconcile = True
 
-    # Keep broker.image_engine and broker.default_engine pointing at live adapters.
-    # Preserve the current image_engine (including queue_config choice) while its adapter exists.
+    # Keep broker.image_engine and broker.default_engine pointing at live, non-retiring adapters.
+    # Preserve the current image_engine (including queue_config choice) while it is still accepting jobs.
     from tinyagentos.gpu_broker.registry import image_engine_names
 
     specs_now = [getattr(a, "spec", None) for a in adapters.values() if getattr(a, "spec", None) is not None]
-    img_names = list(image_engine_names(specs_now))
+    img_names = [n for n in image_engine_names(specs_now) if n not in retiring]
     server = getattr(getattr(getattr(app_arg, "state", None), "config", None), "server", None) or {}
     cfg_image = server.get("gpu_image_engine")
 
     if hasattr(broker, "image_engine"):
-        if broker.image_engine not in adapters:
-            if cfg_image and cfg_image in adapters:
+        if broker.image_engine not in adapters or broker.image_engine in retiring:
+            if cfg_image and cfg_image in adapters and cfg_image not in retiring:
                 broker.image_engine = cfg_image
             else:
                 broker.image_engine = img_names[0] if img_names else None
@@ -279,8 +289,9 @@ async def reconcile_worker_service_adapters(target, records: list[dict], token_l
                 qcfg.gpu_image_engine = broker.image_engine or ""
 
     if hasattr(broker, "default_engine"):
-        if broker.default_engine is not None and broker.default_engine not in adapters:
-            broker.default_engine = img_names[0] if img_names else next(iter(adapters), None)
+        if broker.default_engine is not None and (broker.default_engine not in adapters or broker.default_engine in retiring):
+            avail = next((n for n in adapters if n not in retiring), None)
+            broker.default_engine = img_names[0] if img_names else avail
 
     in_use = bool(busy) or bool(getattr(broker, "live", None))
     no_image_left = hasattr(broker, "image_engine") and not broker.image_engine
