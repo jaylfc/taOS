@@ -47,7 +47,7 @@ class TstSideLook : public QObject
     {
         for (QQuickItem *r : delegateRows())
             for (QQuickItem *c : r->childItems())
-                if (c->objectName() == u"channel_" + channelId)
+                if (c->objectName() == u"channel"_s + QLatin1Char('_') + channelId)
                     return c;
         return nullptr;
     }
@@ -55,11 +55,15 @@ class TstSideLook : public QObject
     {
         for (QQuickItem *r : delegateRows())
             for (QQuickItem *c : r->childItems())
-                if (c->objectName() == u"section_" + section)
+                if (c->objectName() == u"section"_s + QLatin1Char('_') + section)
                     return c;
         return nullptr;
     }
     void layout() { QMetaObject::invokeMethod(m_list, "forceLayout"); QTest::qWait(50); }
+    void clickItem(QQuickItem *i)
+    {
+        QTest::mouseClick(m_win, Qt::LeftButton, {}, i->mapToScene(QPointF(i->width() / 2, i->height() / 2)).toPoint());
+    }
     void openAllSections()
     {
         bool again = true;
@@ -94,8 +98,8 @@ void initTestCase()
         m_engine = w->findChild<ChatEngine *>(u"engine"_s);
         QVERIFY(m_engine);
         // Clear persistent state file so tests start with fresh collapsed state
-        QFile::remove(ChatEngine::defaultStateFile());
-        m_engine->setStateFile(ChatEngine::defaultStateFile());
+        QFile::remove(m_engine->defaultStateFile());
+        m_engine->setStateFile(m_engine->defaultStateFile());
         QVERIFY(waitFor([&] { return m_engine->channelsLoaded() && m_engine->live(); }));
         m_list = findItem(w->contentItem(), [](QQuickItem *i) { return i->objectName() == u"channelListView"_s; });
         QVERIFY(m_list);
@@ -125,7 +129,7 @@ void initTestCase()
         layout();
         QQuickItem *p = person(u"ch-general"_s);
         QVERIFY(p);
-        QTest::mouseClick(p, Qt::LeftButton);
+        clickItem(p);
         QVERIFY(waitFor([&] { return m_engine->selectedId() == u"ch-general"_s; }));
     }
     void a_row_shows_who_wrote_last()
@@ -146,9 +150,8 @@ void closing_a_section_hides_its_read_rows()
     {
         layout();
         QQuickItem *h = header(u"Channels"_s);
-        fprintf(stderr, "DEBUG closing h=%p open=%s\n", (void*)h, (h->property("open").toBool()?"true":"false") : "null");
         QVERIFY(h);
-        QTest::mouseClick(h, Qt::LeftButton);
+        clickItem(h);
         QVERIFY(waitFor([&] {
             QQuickItem *hh = header(u"Channels"_s);
             return hh && !hh->property("open").toBool();
@@ -163,7 +166,7 @@ void closing_a_section_hides_its_read_rows()
         QVERIFY(h);
         // Only click if section is open; if already closed, skip click
         if (h->property("open").toBool()) {
-            QTest::mouseClick(h, Qt::LeftButton);
+            clickItem(h);
             QVERIFY(waitFor([&] {
                 QQuickItem *hh = header(u"Direct Messages"_s);
                 return hh && !hh->property("open").toBool();
@@ -173,30 +176,22 @@ void closing_a_section_hides_its_read_rows()
         QVERIFY(w);
         m_win = w;
         m_engine = w->findChild<ChatEngine *>(u"engine"_s);
-fprintf(stderr, "DEBUG m_engine=%p\n", (void*)m_engine);
         QVERIFY(m_engine);
         QVERIFY(waitFor([&] { return m_engine->channelsLoaded() && m_engine->live(); }));
         QTest::qWait(500);
-        fprintf(stderr, "DEBUG model about to check\n");
         m_list = findItem(w->contentItem(), [](QQuickItem *i) { return i->objectName() == u"channelListView"_s; });
         QVERIFY(m_list);
-        fprintf(stderr, "DEBUG about to check model rows\n");
-        const QList<ChannelRow> &rows = m_engine->channelModel()->rows();
-        fprintf(stderr, "DEBUG row count: %d\n", rows.count());
-        for (int i = 0; i < qMin(rows.count(), 5); i++) {
-            fprintf(stderr, "DEBUG row %d: header=%s section=%s collapsed=%d\n", i, rows.at(i).header ? "true" : "false", qPrintable(rows.at(i).section), rows.at(i).collapsed);
-        }
-        QVERIFY(m_list);
-        fprintf(stderr, "DEBUG before model check\n");
-QVERIFY(waitFor([&] {
-    QCoreApplication::processEvents();
-    for (const ChannelRow &r : m_engine->channelModel()->rows())
-        if (r.header && r.section == u"Direct Messages"_s)
-            return r.collapsed;
-    return false;
-}));
-        QVERIFY(h);
-        QCOMPARE(h->property("open").toBool(), false);
+        QVERIFY(waitFor([&] {
+            QCoreApplication::processEvents();
+            for (const ChannelRow &r : m_engine->channelModel()->rows())
+                if (r.header && r.section == u"Direct Messages"_s)
+                    return r.collapsed;
+            return false;
+        }));
+        // The header of the NEW window (the old one is gone with the first window).
+        QQuickItem *h2 = header(u"Direct Messages"_s);
+        QVERIFY(h2);
+        QCOMPARE(h2->property("open").toBool(), false);
     }
     void searching_finds_a_row_in_a_closed_section_and_clearing_brings_all_back()
     {
@@ -204,7 +199,7 @@ QVERIFY(waitFor([&] {
         openAllSections();
         QVERIFY(m_list->property("count").toInt() == 9);
 
-        QTest::mouseClick(header(u"Channels"_s), Qt::LeftButton);
+        clickItem(header(u"Channels"_s));
         QVERIFY(waitFor([&] {
             QQuickItem *hh = header(u"Channels"_s);
             return hh && !hh->property("open").toBool();
@@ -219,7 +214,7 @@ QVERIFY(waitFor([&] {
         search->setProperty("text", u""_s);
         QVERIFY(waitFor([&] { return m_engine->filter() == u""_s; }));
         layout();
-        QTest::mouseClick(header(u"Channels"_s), Qt::LeftButton);
+        clickItem(header(u"Channels"_s));
         QVERIFY(waitFor([&] { return m_list->property("count").toInt() == 9; }));
         QVERIFY(person(u"ch-build"_s) != nullptr);
     }
