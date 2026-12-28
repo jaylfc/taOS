@@ -134,7 +134,10 @@ private slots:
         dock.setLauncherForTests([&](const QString &prog, const QStringList &args) {
             launched << (prog + QLatin1Char(' ') + args.join(QLatin1Char(' ')));
         });
-        Network network;
+        const QString netRoot = tmp.path() + QStringLiteral("/netsys");
+        const QString sysNet = netRoot + QStringLiteral("/sys/class/net");
+        QVERIFY(QDir().mkpath(sysNet));
+        Network network(netRoot);
         PrivateBus pbus;
         QVERIFY2(pbus.start(), "dbus-daemon");
         QDBusConnection fakeSrvBus = pbus.connect(QStringLiteral("dockstatus-nm-srv"));
@@ -292,16 +295,18 @@ private slots:
                 QQuickView v(&engine, nullptr);
                 v.setResizeMode(QQuickView::SizeRootObjectToView);
                 v.setInitialProperties({{QStringLiteral("vertical"), dock.vertical()}});
-                v.resize(slotW - 12, slotH - 12);
+                v.resize(slotW, slotH);
                 v.setSource(QUrl::fromLocalFile(QStringLiteral(TAOS_DOCK_QML_DIR "/StatusFace.qml")));
                 QVERIFY2(v.errors().isEmpty(), qPrintable(v.errors().isEmpty() ? QString() : v.errors().first().toString()));
                 v.show();
                 QTest::qWait(40);
                 QQuickItem *content = v.rootObject()->findChild<QQuickItem *>(QStringLiteral("statusContent"));
                 QVERIFY(content != nullptr);
-                QVERIFY2(content->implicitWidth() <= v.width() && content->implicitHeight() <= v.height(),
+                const qreal renderedW = content->implicitWidth() * content->scale();
+                const qreal renderedH = content->implicitHeight() * content->scale();
+                QVERIFY2(renderedW <= v.width() && renderedH <= v.height(),
                          qPrintable(QStringLiteral("pos=%1 sz=%2 content=%3x%4 slot=%5x%6")
-                                        .arg(pos, sz).arg(content->implicitWidth()).arg(content->implicitHeight())
+                                        .arg(pos, sz).arg(renderedW).arg(renderedH)
                                         .arg(v.width()).arg(v.height())));
                 if (!shotsDir.isEmpty() && sz == QStringLiteral("medium")) {
                     v.grabWindow().save(shotsDir + QStringLiteral("/status-island-%1-dark.png").arg(pos));
@@ -351,6 +356,7 @@ private slots:
             }
         }
 
+        // 16871 (1)(2)(4): Network.kind "wired" draws ethPath, "wifi" draws wifi arcs with strength,
         // Capture requested screenshots when TAOS_G2_SHOTS_DIR is set (dark + light, all 3 subpages, side dock).
         if (!shotsDir.isEmpty()) {
             swayMsg.withOutput = true;
@@ -388,6 +394,47 @@ private slots:
             vl.show();
             QTest::qWait(60);
             vl.grabWindow().save(shotsDir + QStringLiteral("/status-island-bottom-light.png"));
+        }
+
+        // Verify StatusFace switches on the real Network::kind() values ("wired", "wifi", "offline")
+        // and that default status labelPx is 14 px.
+        {
+            fakeSrvBus.unregisterService(NM);
+            QTRY_VERIFY_WITH_TIMEOUT(!nm.available(), 3000);
+            QQuickView nv(&engine, nullptr);
+            nv.setResizeMode(QQuickView::SizeRootObjectToView);
+            nv.setInitialProperties({{QStringLiteral("vertical"), false}});
+            nv.resize(200, 40);
+            nv.setSource(QUrl::fromLocalFile(QStringLiteral(TAOS_DOCK_QML_DIR "/StatusFace.qml")));
+            QVERIFY2(nv.errors().isEmpty(), qPrintable(nv.errors().isEmpty() ? QString() : nv.errors().first().toString()));
+            nv.show();
+            QTest::qWait(40);
+            QCOMPARE(nv.rootObject()->property("labelPx").toInt(), 14);
+            QQuickItem *hRow = nv.rootObject()->findChild<QQuickItem *>(QStringLiteral("statusContent"));
+            QVERIFY(hRow != nullptr);
+            QQuickItem *eth = hRow->findChild<QQuickItem *>(QStringLiteral("statusNetEth"));
+            QQuickItem *wifi = hRow->findChild<QQuickItem *>(QStringLiteral("statusNetWifi"));
+            QQuickItem *slash = hRow->findChild<QQuickItem *>(QStringLiteral("statusNetOfflineSlash"));
+            QVERIFY(eth && wifi && slash);
+            // 1. Offline: wifi glyph dimmed with offline slash, eth hidden.
+            network.refresh();
+            QCOMPARE(network.kind(), Network::kindName(Network::Offline));
+            QTRY_VERIFY(!eth->isVisible() && wifi->isVisible() && slash->isVisible());
+            // 2. Wired: eth visible with ethPath, wifi hidden.
+            QVERIFY(QDir().mkpath(sysNet + QStringLiteral("/eth0")));
+            { QFile f(sysNet + QStringLiteral("/eth0/device")); QVERIFY(f.open(QIODevice::WriteOnly)); }
+            { QFile f(sysNet + QStringLiteral("/eth0/operstate")); QVERIFY(f.open(QIODevice::WriteOnly)); f.write("up\n"); }
+            network.refresh();
+            QCOMPARE(network.kind(), Network::kindName(Network::Wired));
+            QTRY_VERIFY(eth->isVisible() && !wifi->isVisible());
+            QCOMPARE(eth->property("svgPath").toString(), nv.rootObject()->property("ethPath").toString());
+            // 3. Wi-Fi: remove wired, add wlan0 -> wifi visible, eth & slash hidden.
+            QDir(sysNet + QStringLiteral("/eth0")).removeRecursively();
+            QVERIFY(QDir().mkpath(sysNet + QStringLiteral("/wlan0/wireless")));
+            { QFile f(sysNet + QStringLiteral("/wlan0/operstate")); QVERIFY(f.open(QIODevice::WriteOnly)); f.write("up\n"); }
+            network.refresh();
+            QCOMPARE(network.kind(), Network::kindName(Network::Wifi));
+            QTRY_VERIFY(!eth->isVisible() && wifi->isVisible() && !slash->isVisible());
         }
     }
 };

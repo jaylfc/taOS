@@ -8,6 +8,7 @@
 #include <QDBusMessage>
 #include <QStandardPaths>
 #include <QVariantMap>
+#include <cmath>
 #include <cstdio>
 
 #include "dockstripmenu.h"
@@ -33,8 +34,8 @@ void DockController::zoneInput(LayoutInput *in) {
     m_zoneStyle = style;
     in->zoneStyle = m_cells ? QStringLiteral("cells") : style;
     const bool vertical = m_settings.position() == QLatin1String("left") || m_settings.position() == QLatin1String("right");
-    const int nominalCell = DockLayout::iconFor(m_settings.size()) + 12;
-    const int statusReqPx = 104 + (m_statusBtOn ? 24 : 0) + (m_statusBatteryPresent ? 64 : 0);
+    const int nominalCell = int(std::lround(DockLayout::iconFor(m_settings.size()) * 32.0 / 28.0));
+    const int statusReqPx = 92 + (m_statusBtOn ? 28 : 0) + (m_statusBatteryPresent ? 62 : 0);
     const int statusHalves = vertical ? 2 : std::max(3, (statusReqPx * 2 + nominalCell - 1) / nominalCell);
     const auto &items = m_model.items();
     for (const DockModel::ZoneRun &run : m_model.zoneRuns()) {
@@ -138,6 +139,10 @@ void DockController::openStripMenu(qreal x, qreal y) {
 }
 
 bool DockController::invokeZoneRow(const DockMenuRow &r, int row) {
+    if (r.id == QLatin1String("overview")) {
+        runSystemItem(QStringLiteral("overview"));
+        return true;
+    }
     if (r.id.startsWith(QLatin1String("zone-toggle:")) || r.id.startsWith(QLatin1String("dock-set:"))) {
         DockConfig c = m_settings.config();
         QString e;

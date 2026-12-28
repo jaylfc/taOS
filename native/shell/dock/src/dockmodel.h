@@ -27,7 +27,7 @@ struct DockItem {
     QString location;         // X-taOS-Location of this item's app ("host", "app-group:<name>", ...); empty when there is none
     bool showLocationMark = false;   // the corner mark is worth showing: a duplicated name or a non-host item
     QString name, icon, title;
-    bool pinned = false, running = false, focused = false, launching = false;
+    bool pinned = false, running = false, focused = false, urgent = false, launching = false;
     bool canNewWindow = false;   // a second window can be asked for (an action, or an app that allows several)
     QVector<int> windows;     // every window of the app, minimised ones included, by id
     int minimisedCount = 0;
@@ -70,7 +70,7 @@ class DockModel : public QAbstractListModel {
     Q_PROPERTY(int pinnedCount READ pinnedCount NOTIFY countChanged)
     Q_PROPERTY(int pinnedStart READ pinnedStart NOTIFY countChanged)
 public:
-    enum Role { KindRole = Qt::UserRole + 1, KeyRole, NameRole, IconRole, PinnedRole, RunningRole, FocusedRole, LaunchingRole,
+    enum Role { KindRole = Qt::UserRole + 1, KeyRole, NameRole, IconRole, PinnedRole, RunningRole, FocusedRole, UrgentRole, LaunchingRole,
                 WindowCountRole, MinimisedCountRole, AccessibleRole, TooltipRole, WindowIdRole, TitleRole, LocationRole,
                 ShowLocationMarkRole, TooltipDetailRole,   // TooltipDetailRole: the tip's second line, the location
                 ZoneRole, ItemIdRole, BadgeRole, RowRole, ZoneLabelRole };

@@ -158,12 +158,12 @@ bool Theme::compositorBlur() const {
     return GlassRegion::compositorSupportsBlur() && !GlassRegion::reduceTransparency() && !GlassRegion::isPhoneProfile();
 }
 QColor Theme::glassBlurTop() const {
-    QColor c = dark() ? surface() : raised();
+    QColor c = dark() ? surface().darker(115) : QColor(255, 255, 255);
     c.setAlphaF(dark() ? 0.55 : 0.72);
     return GlassRegion::ensureReadableTint(c, text(), 4.5);
 }
 QColor Theme::glassBlurBottom() const {
-    QColor c = ground();
+    QColor c = dark() ? ground().darker(185) : surface();
     c.setAlphaF(dark() ? 0.69 : 0.55);
     return GlassRegion::ensureReadableTint(c, text(), 4.5);
 }

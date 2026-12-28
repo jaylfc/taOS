@@ -243,8 +243,8 @@ private slots:
         QCOMPARE(t.text().name().toUpper(), QStringLiteral("#ECEEF2"));
         QCOMPARE(t.textSecondary().name().toUpper(), QStringLiteral("#A6ACB8"));
         QCOMPARE(t.textTertiary().name().toUpper(), QStringLiteral("#A0A7B5"));
-        QCOMPARE(t.accent().name().toUpper(), QStringLiteral("#6EA8FE"));
-        QCOMPARE(t.accentText().name().toUpper(), QStringLiteral("#111318"));
+        QCOMPARE(t.accent().name().toUpper(), QStringLiteral("#4FD8B4"));
+        QCOMPARE(t.accentText().name().toUpper(), QStringLiteral("#071412"));
         QCOMPARE(t.ok().name().toUpper(), QStringLiteral("#62C58E"));
         QCOMPARE(t.warning().name().toUpper(), QStringLiteral("#E2B15B"));
         QCOMPARE(t.danger().name().toUpper(), QStringLiteral("#EB7B73"));

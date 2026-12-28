@@ -112,6 +112,10 @@ taos_dock_test(test_decisioncount)
 
 # Dev tool: renders the dock, its menu and the settings popover offscreen (tests/dockshot.cpp).
 qt_add_executable(dockshot tests/dockshot.cpp)
+qt_add_resources(dockshot dockshot_bar_resources
+    PREFIX /taos/bar
+    BASE ${CMAKE_CURRENT_SOURCE_DIR}/../bar
+    FILES ${TAOS_DOCK_SHARED_BAR_QML})
 target_link_libraries(dockshot PRIVATE taosdock_core Qt6::Quick Qt6::Qml)
 target_compile_definitions(dockshot PRIVATE TAOS_DOCK_FIXTURES="${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures"
     TAOS_DOCK_TESTS_DIR="${CMAKE_CURRENT_SOURCE_DIR}/tests" TAOS_DOCK_ICONS="${CMAKE_CURRENT_SOURCE_DIR}/../../apps/icons")
@@ -124,6 +128,7 @@ add_test(NAME test_dockqml COMMAND test_dockqml)
 set_tests_properties(test_dockqml PROPERTIES ENVIRONMENT "LC_ALL=C" TIMEOUT 120)
 qt_add_executable(test_iconrefresh tests/test_iconrefresh.cpp)
 target_link_libraries(test_iconrefresh PRIVATE taosdock_core Qt6::Test Qt6::Quick Qt6::Qml)
+target_compile_definitions(test_iconrefresh PRIVATE TAOS_DOCK_ICONS="${CMAKE_CURRENT_SOURCE_DIR}/../../apps/icons")
 target_compile_definitions(test_iconrefresh PRIVATE TAOS_DOCK_QML_DIR="${CMAKE_CURRENT_SOURCE_DIR}/qml")
 add_test(NAME test_iconrefresh COMMAND test_iconrefresh)
 set_tests_properties(test_iconrefresh PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_QUICK_BACKEND=software;LC_ALL=C" TIMEOUT 120)

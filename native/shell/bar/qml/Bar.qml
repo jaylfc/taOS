@@ -7,7 +7,7 @@ import Taos.Bar
 // focused-window slot. Right: display, network, volume, battery, clock and date.
 Item {
     id: root
-    property int barHeight: 40
+    property int barHeight: 34
     property string barEdge: "top"          // top | bottom (layout.barEdge)
     property string outputName: ""
     // Network, sound and battery move into the dock's status island only while the floating dock is shown on this screen.

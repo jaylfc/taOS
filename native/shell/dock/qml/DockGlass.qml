@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 import QtQuick
+import QtQuick.Effects
 import Taos.Dock
 
-// The dock's glass: tint, veil and hairline (real compositor blur + contrast via GlassRegion when KWin advertises them,
-// denser fallback tint otherwise). One strip in dividers/gaps styles, one per zone in pills style.
+// The dock's glass: tint, veil, drop shadow and hairline (real compositor blur + contrast via GlassRegion when KWin
+// advertises them, denser fallback tint otherwise). One strip in dividers/gaps styles, one per zone in pills style.
 Item {
     id: glass
     readonly property bool dark: Theme.variant !== "light"
@@ -12,6 +13,40 @@ Item {
     readonly property bool flatBottom: Dock.attached && Dock.position === "bottom"
     readonly property bool flatLeft: Dock.attached && Dock.position === "left"
     readonly property bool flatRight: Dock.attached && Dock.position === "right"
+
+    // Drop shadow (.g: 0 10px 34px var(--sh)). With real blur, maskInverted cuts the capsule out so the shadow never
+    // covers the compositor blur inside it.
+    Item {
+        id: shadowSource
+        anchors.fill: parent
+        anchors.margins: -44
+        visible: false
+        layer.enabled: true
+        Rectangle {
+            anchors.fill: parent
+            anchors.margins: 44
+            topLeftRadius: glass.flatLeft ? 0 : glass.r
+            bottomLeftRadius: glass.flatLeft || glass.flatBottom ? 0 : glass.r
+            topRightRadius: glass.flatRight ? 0 : glass.r
+            bottomRightRadius: glass.flatRight || glass.flatBottom ? 0 : glass.r
+            color: Theme.ground
+        }
+    }
+    MultiEffect {
+        anchors.fill: shadowSource
+        source: shadowSource
+        autoPaddingEnabled: false
+        shadowEnabled: Theme.shadowStrength > 0 && !Dock.attached
+        shadowColor: Theme.shadow
+        shadowOpacity: Math.min(1, (glass.dark ? 0.42 : 0.16) * Theme.shadowStrength)
+        shadowBlur: 1.0
+        shadowVerticalOffset: 10
+        maskEnabled: glass.blurred
+        maskSource: shadowSource
+        maskInverted: true
+        maskThresholdMin: 0.5
+        maskSpreadAtMin: 1.0
+    }
     Rectangle {
         anchors.fill: parent
         topLeftRadius: glass.flatLeft ? 0 : glass.r
