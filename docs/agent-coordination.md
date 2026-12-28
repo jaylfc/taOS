@@ -464,6 +464,14 @@ The `label_pin` is only sent in the confirm body when the input is non-empty. Wh
 `pin_required` is true from the start response, the Confirm button is disabled until
 the Label PIN has 4-12 digits.
 
+## Reserved names at pairing
+
+Reserved names are refused at pairing: `local`, `controller` and `localhost`, in
+any case and with spaces around. They already mean the controller, or the
+computer itself. `POST /api/cluster/pairing/announce`, `confirm` and
+`manual-claim` answer `400` with the reason. A worker paired earlier under such
+a name keeps its key and stays listed as a worker.
+
 ## Pairing identity proof (mDNS discovery, #119)
 
 `POST /api/cluster/pairing/identity-proof` is auth-exempt, like announce and
@@ -1755,6 +1763,13 @@ exist so enforcement can be layered on later without a migration.
 - There is deliberately NO enforcement decision function in the route module or
   the schema module, and the test suite pins that absence. Do not add one
   without a lead decision and its own tests.
+
+## AI limits (`/api/ai-limits`)
+
+`GET /api/ai-limits` and `PUT /api/ai-limits/switch` are for the person only: an agent identity gets
+`403` on the read and cannot use the switch. A script on the host reads with the local token, as on
+`/api/agents/working`. The switch needs a signed-in person. Details in
+`docs/coding-sessions-live.md`, "AI limits".
 
 ## Device bearer self-service (second, narrower passthrough)
 
