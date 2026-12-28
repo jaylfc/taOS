@@ -21,6 +21,18 @@ The C ABI over `taos-client`, linked into `libtaosqt`. The contract, the list of
 
 Qt: `Taos::Providers` and `Taos::Secrets`.
 
+## Routines
+
+| Op | Arguments | Answer |
+|---|---|---|
+| `routines.list` / `.presets` | none | `[routine]` / `[{id, name, description, tasks}]` |
+| `routines.create` | `name`, `schedule`, `command`, `agent_name?`, `description?` | `{id}` |
+| `routines.update` | `id`, `patch` (`name?`, `schedule?`, `command?`, `description?`, `enabled?`) | `null` |
+| `routines.delete` | `id` | `null` |
+| `routines.apply_preset` | `id`, `agent_name` | `{tasks_created}` |
+
+All admin only, reads included. Qt: `Taos::Routines`.
+
 ## File bytes
 
 | Op | Arguments | Answer |

@@ -43,6 +43,7 @@ pub mod models;
 pub mod notifications;
 pub mod projects;
 pub mod providers;
+pub mod routines;
 
 pub use client::{Client, ClientBuilder, DEFAULT_BASE_URL, USER_AGENT};
 pub use error::{Error, FieldError, Result};

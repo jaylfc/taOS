@@ -128,6 +128,10 @@ int taos_client_free(TaosClient *c);
  *   secrets.create {name, value, description?} | .replace {name, value} | .delete {name}
  *     (`value` is a key: it is sent and never comes back, and a refusal of these two
  *     calls carries no text from the controller)
+ *   routines.list | .presets   (admin only, reads included)
+ *   routines.create {name, schedule, command, agent_name?, description?} -> {id}
+ *   routines.update {id, patch: {name?, schedule?, command?, description?, enabled?}}
+ *   routines.delete {id} | .apply_preset {id, agent_name} -> {tasks_created}
  *   chat.channels {archived?, project_id?} | chat.unread | chat.messages {channel_id, limit?, before?}
  *   chat.send {channel_id, content, thread_id?} | chat.mark_read {channel_id, message_id?}
  *   chat.agents | chat.archived_agents | chat.typing {channel_id} | chat.join {channel_ids}

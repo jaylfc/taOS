@@ -110,6 +110,19 @@ Reply *Secrets::replace(const QString &name, const QString &value) const
 }
 Reply *Secrets::remove(const QString &name) const { return m_c->call(u"secrets.delete"_s, {{u"name"_s, name}}); }
 
+Reply *Routines::list() const { return m_c->call(u"routines.list"_s); }
+Reply *Routines::presets() const { return m_c->call(u"routines.presets"_s); }
+Reply *Routines::create(const QJsonObject &fields) const { return m_c->call(u"routines.create"_s, fields); }
+Reply *Routines::update(qint64 id, const QJsonObject &patch) const
+{
+    return m_c->call(u"routines.update"_s, {{u"id"_s, id}, {u"patch"_s, patch}});
+}
+Reply *Routines::remove(qint64 id) const { return m_c->call(u"routines.delete"_s, {{u"id"_s, id}}); }
+Reply *Routines::applyPreset(qint64 id, const QString &agent) const
+{
+    return m_c->call(u"routines.apply_preset"_s, {{u"id"_s, id}, {u"agent_name"_s, agent}});
+}
+
 Reply *Projects::task_(const char *op, const QString &p, const QString &t, QJsonObject extra) const
 {
     extra.insert(u"project_id"_s, p);

@@ -35,6 +35,7 @@ use taos_client::Client;
 
 mod ops;
 mod providers;
+mod routines;
 mod transfer;
 
 // ---- constants (mirrored in the header) ----------------------------------
