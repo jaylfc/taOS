@@ -62,7 +62,7 @@ def test_main_honors_taos_port_over_config(monkeypatch, tmp_path):
          patch.object(app_mod, "create_app", return_value=object()):
         app_mod.main()
 
-    assert runs == [("0.0.0.0", 9111)]  # TAOS_PORT wins over config 5555
+    assert runs == [("127.0.0.1", 9111)]  # TAOS_PORT wins over config 5555; alone it means loopback
     assert captured["path"] == data_dir / "config.yaml"
 
 
@@ -171,3 +171,82 @@ def test_gui_never_rewrites_the_config(monkeypatch, tmp_path, opened):
 
     assert opened == ["http://localhost:5555"]
     assert path.read_bytes() == before
+
+
+@pytest.mark.parametrize(
+    ("env", "server", "expected"),
+    [
+        ({}, {"host": "192.0.2.5", "port": 5555}, ("192.0.2.5", 5555)),
+        ({"TAOS_HOST": "127.0.0.1"}, {"host": "192.0.2.5", "port": 5555}, ("127.0.0.1", 5555)),
+        ({"TAOS_PORT": "9111"}, {"host": "192.0.2.5", "port": 5555}, ("127.0.0.1", 9111)),
+        ({"TAOS_HOST": "", "TAOS_PORT": ""}, {"host": "192.0.2.5", "port": 5555}, ("192.0.2.5", 5555)),
+    ],
+)
+def test_main_binds_the_address_reset_probes(monkeypatch, tmp_path, env, server, expected):
+    """`taos reset` deletes accounts when nothing answers at the probed address, so
+    the probe and the listener must agree."""
+    from tinyagentos.reset_cli import _controller_endpoint
+
+    data_dir = tmp_path / "data"
+    data_dir.mkdir()
+    (data_dir / "config.yaml").write_text(f"server:\n  host: {server['host']}\n  port: {server['port']}\n")
+    for name in ("TAOS_HOST", "TAOS_PORT"):
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setenv("TAOS_DATA_DIR", str(data_dir))
+    for name, value in env.items():
+        monkeypatch.setenv(name, value)
+
+    runs: list[tuple[str, int]] = []
+    with patch("uvicorn.run", side_effect=lambda app, host, port, **kw: runs.append((host, port))), \
+         patch.object(app_mod, "load_config", return_value=SimpleNamespace(server=server)), \
+         patch.object(app_mod, "create_app", return_value=object()):
+        app_mod.main()
+
+    assert runs == [expected]
+    assert _controller_endpoint(data_dir) == expected
+
+
+@pytest.mark.parametrize(
+    ("host", "url"),
+    [
+        ("192.0.2.5", "http://192.0.2.5:5555"),
+        ("0.0.0.0", "http://localhost:5555"),
+        ("'::'", "http://localhost:5555"),
+        ("'2001:db8::5'", "http://[2001:db8::5]:5555"),
+    ],
+)
+def test_gui_opens_the_host_the_controller_binds(monkeypatch, tmp_path, opened, host, url):
+    data_dir = tmp_path / "data"
+    data_dir.mkdir()
+    (data_dir / "config.yaml").write_text(f"server:\n  host: {host}\n  port: 5555\n")
+    for name in ("TAOS_HOST", "TAOS_PORT"):
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setenv("TAOS_DATA_DIR", str(data_dir))
+
+    app_mod.gui()
+
+    assert opened == [url]
+
+
+def test_gui_says_when_the_config_cannot_be_read(monkeypatch, tmp_path, opened):
+    data_dir = tmp_path / "data"
+    data_dir.mkdir()
+    (data_dir / "config.yaml").write_text("server: [unclosed\n")
+    for name in ("TAOS_HOST", "TAOS_PORT"):
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setenv("TAOS_DATA_DIR", str(data_dir))
+
+    with pytest.raises(SystemExit) as exc:
+        app_mod.gui()
+
+    assert "config.yaml" in str(exc.value.code)  # Python prints it and exits with 1
+    assert opened == []
+
+
+def test_create_app_treats_an_empty_port_as_unset(monkeypatch, tmp_path):
+    data_dir = tmp_path / "data"
+    _write_config(data_dir, port=5555)
+    monkeypatch.delenv("TAOS_HOST", raising=False)
+    monkeypatch.setenv("TAOS_PORT", "")
+
+    assert app_mod.create_app(data_dir=data_dir) is not None

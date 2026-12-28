@@ -16,6 +16,9 @@ import sys
 from datetime import UTC, datetime
 from pathlib import Path
 
+from tinyagentos.controller_address import WILDCARD_HOSTS, ConfigUnreadable
+from tinyagentos.controller_address import controller_endpoint as _controller_endpoint
+
 # Account files (AuthManager): users, legacy password, sessions.
 ONBOARDING_FILES = (".auth_user.json", ".auth_password", ".auth_sessions")
 # Onboarding-adjacent SQLite stores (plus their -wal/-shm sidecars).
@@ -23,33 +26,9 @@ ONBOARDING_DBS = ("auth_requests.db", "password_resets.db")
 _SIDECARS = ("", "-wal", "-shm")
 
 
-_WILDCARD_HOSTS = ("", "0.0.0.0", "::")
-
-
-def _controller_endpoint(data_dir: Path) -> tuple[str, int]:
-    """The host and port the controller binds, mirroring ``tinyagentos.__main__``:
-    ``TAOS_HOST`` / ``TAOS_PORT`` win, else ``server.host`` / ``server.port`` from
-    the data dir's config.yaml (defaults 0.0.0.0 / 6969). With only ``TAOS_PORT``
-    set the host is 127.0.0.1. Read-only: ``load_config`` may rewrite
-    config.yaml, which a safety probe must never do."""
-    env_host = os.environ.get("TAOS_HOST")
-    env_port = os.environ.get("TAOS_PORT")
-    if env_port:
-        return env_host or "127.0.0.1", int(env_port)
-    host, port = "0.0.0.0", 6969
-    try:
-        import yaml
-
-        server = (yaml.safe_load((data_dir / "config.yaml").read_text()) or {}).get("server", {})
-        host, port = str(server.get("host", host)), int(server.get("port", port))
-    except (OSError, ValueError, TypeError, AttributeError, yaml.YAMLError):
-        pass
-    return env_host or host, port
-
-
 def _probe_host(host: str) -> str:
     """A wildcard bind is reachable on loopback; a specific bind only at that address."""
-    return "127.0.0.1" if host in _WILDCARD_HOSTS else host
+    return "127.0.0.1" if host in WILDCARD_HOSTS else host
 
 
 def _backup_stamp() -> str:
@@ -102,7 +81,14 @@ def reset_cli(argv) -> int:
     override = ns.data_dir or os.environ.get("TAOS_DATA_DIR")
     data_dir = resolve_data_dir(Path(override) if override else None)
 
-    host, port = _controller_endpoint(data_dir)
+    host, port = "", 0  # only used without --force
+    if not ns.force:
+        try:
+            host, port = _controller_endpoint(data_dir)
+        except ConfigUnreadable as exc:
+            print(f"{exc}\nSo it is not known whether the controller is running; nothing was removed. "
+                  "Repair the file, or stop the controller and pass --force.", file=sys.stderr)
+            return 1
     host = _probe_host(host)
     if not ns.force and controller_is_up(port, host):
         print(f"The taOS controller is running on {host}:{port}. Stop it first "

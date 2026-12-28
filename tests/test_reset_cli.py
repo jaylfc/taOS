@@ -198,3 +198,33 @@ def test_controller_rechecked_before_removal(tmp_path, monkeypatch):
     assert reset_cli.reset_cli(["--onboarding", "--yes", "--data-dir", str(tmp_path)]) == 1
     assert AuthManager(tmp_path).is_configured() is True
     assert list((tmp_path / "backups").glob("reset-*/.auth_user.json"))
+
+
+@pytest.mark.parametrize(
+    "text",
+    ["server: [unclosed\n", "server:\n  port: many\n", "server: 7171\n", "- a list\n", "server:\n  port:\n", b"\xff\xfe\x00bad"],
+)
+def test_refuses_when_the_config_cannot_be_read(tmp_path, monkeypatch, capsys, text):
+    """Without a readable config the port is a guess: a running controller could be missed."""
+    _onboarded(tmp_path)
+    config = tmp_path / "config.yaml"
+    config.write_bytes(text) if isinstance(text, bytes) else config.write_text(text)
+    monkeypatch.delenv("TAOS_PORT", raising=False)
+    monkeypatch.delenv("TAOS_HOST", raising=False)
+
+    assert reset_cli.reset_cli(["--onboarding", "--yes", "--data-dir", str(tmp_path)]) == 1
+    assert AuthManager(tmp_path).is_configured() is True
+    err = capsys.readouterr().err
+    assert "config.yaml" in err and "--force" in err
+
+    assert reset_cli.reset_cli(["--onboarding", "--yes", "--force", "--data-dir", str(tmp_path)]) == 0
+    assert AuthManager(tmp_path).is_configured() is False
+
+
+def test_a_missing_config_still_resets(tmp_path, monkeypatch):
+    _onboarded(tmp_path)
+    monkeypatch.delenv("TAOS_PORT", raising=False)
+    monkeypatch.delenv("TAOS_HOST", raising=False)
+    assert not (tmp_path / "config.yaml").exists()
+    assert reset_cli.reset_cli(["--onboarding", "--yes", "--data-dir", str(tmp_path)]) == 0
+    assert AuthManager(tmp_path).is_configured() is False

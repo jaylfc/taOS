@@ -10,6 +10,7 @@ import os
 from pathlib import Path
 
 from tinyagentos.app import PROJECT_DIR, create_app, load_config
+from tinyagentos.controller_address import bind_address
 from tinyagentos.device_scopes import device_tls_port
 from tinyagentos.logging_config import configure_logging
 
@@ -20,8 +21,6 @@ GRACEFUL_SHUTDOWN_SECS = 5
 
 
 def main() -> None:
-    env_host = os.environ.get("TAOS_HOST")
-    env_port = os.environ.get("TAOS_PORT")
     env_data_dir = os.environ.get("TAOS_DATA_DIR")
 
     data_dir = Path(env_data_dir) if env_data_dir else None
@@ -34,11 +33,7 @@ def main() -> None:
     # listener must bind the port from that copy.
     app = create_app(data_dir=data_dir)
     config = load_config(config_path)
-    if env_host or env_port:
-        host = env_host or "127.0.0.1"
-    else:
-        host = config.server.get("host", "0.0.0.0")
-    port = int(env_port) if env_port else config.server.get("port", 6969)
+    host, port = bind_address(config.server)
 
     # Browser-proxy origin port. Precedence: TAOS_BROWSER_PROXY_PORT env >
     # config server.browser_proxy_port > default 6970. Set to 0 (or empty)

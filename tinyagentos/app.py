@@ -65,6 +65,7 @@ from tinyagentos.agent_messages import AgentMessageStore
 from tinyagentos.app_containers import AppContainersStore
 from tinyagentos.container_record import recorder
 from tinyagentos.containers import set_creation_recorder
+from tinyagentos.controller_address import ConfigUnreadable, bind_address, controller_url
 from tinyagentos.app_orchestrator import AppOrchestrator
 from tinyagentos.auth import AuthManager
 from tinyagentos.auth_context import current_user, require_owner_or_admin
@@ -260,7 +261,7 @@ def create_app(data_dir: Path | None = None, catalog_dir: Path | None = None) ->
             import shutil
             shutil.copy2(example, config_path)
     config = load_config(config_path)
-    controller_port = int(os.environ.get("TAOS_PORT", config.server.get("port", 6969)))
+    controller_port = bind_address(config.server)[1]
 
     # Sweep config.backends for duplicates accumulated over restarts —
     # auto-register and the manual /api/providers POST both write here,
@@ -2626,11 +2627,10 @@ def main():
     app = create_app()
     # After create_app(), which copies config.yaml.example on a first run.
     config = load_config(resolve_data_dir() / "config.yaml")
-    port = int(os.environ.get("TAOS_PORT", config.server.get("port", 6969)))
+    host, port = bind_address(config.server)
     uvicorn.run(
         app,
-        host=config.server.get("host", "0.0.0.0"),
-        port=port,
+        host=host, port=port,
         backlog=128,
         server_header=False,
     )
@@ -2651,10 +2651,10 @@ def gui():
         )
         raise SystemExit(503)
 
-    # Not load_config(): it may rewrite config.yaml, and this must work read-only.
-    from tinyagentos.reset_cli import _controller_endpoint
-    _, port = _controller_endpoint(resolve_data_dir())
-    url = f"http://localhost:{port}"
+    try:
+        url = controller_url(resolve_data_dir())
+    except ConfigUnreadable as exc:
+        raise SystemExit(f"taos-gui: {exc}") from exc
     # Try Chromium in app mode first (cleanest look), fall back to default browser
     for browser in ["chromium-browser", "chromium", "google-chrome"]:
         try:
