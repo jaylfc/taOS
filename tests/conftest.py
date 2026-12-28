@@ -15,7 +15,7 @@ import pytest_asyncio
 import yaml
 from httpx import ASGITransport, AsyncClient
 
-from tinyagentos.app import create_app, PROJECT_DIR
+from tinyagentos.app import create_app
 from tinyagentos.routes.desktop import SPA_DIR
 
 # Data-dir mutation guard: defined in tests/_data_guard_plugin.py (shared with
@@ -212,9 +212,9 @@ def _noop_verify_csrf(conn: _HTTPConnection) -> None:
 # first (card `tsk-xplzqy`).  Re-exported here under the old private names so
 # the shared `client` fixture below reads unchanged.
 from taos_test_csrf import (  # noqa: E402
-    TEST_CSRF_TOKEN as _TEST_CSRF_TOKEN,
+    TEST_CSRF_TOKEN as _TEST_CSRF_TOKEN,  # noqa: F401 -- re-export, see above
     csrf_event_hooks,
-    echo_csrf_cookie_into_header as _echo_csrf_cookie_into_header,
+    echo_csrf_cookie_into_header as _echo_csrf_cookie_into_header,  # noqa: F401 -- re-export, see above
 )
 
 
@@ -375,7 +375,6 @@ def _patch_aiosqlite_daemon_threads():
     normal teardown still sends the stop sentinel via the queue.
     """
     import aiosqlite.core as _core
-    from threading import Thread
 
     _STOP = _core._STOP_RUNNING_SENTINEL
 
@@ -782,6 +781,24 @@ async def client(app, tmp_data_dir):
     if device_pair_requests._db is not None:
         await device_pair_requests.close()
     await device_pair_requests.init()
+    # cluster_redundancy store
+    cluster_redundancy = getattr(app.state, "cluster_redundancy_store", None)
+    if cluster_redundancy is None:
+        from tinyagentos.cluster_redundancy_store import ClusterRedundancyStore
+        cluster_redundancy = ClusterRedundancyStore(tmp_data_dir / "cluster_redundancy.db")
+        app.state.cluster_redundancy_store = cluster_redundancy
+    if cluster_redundancy._db is not None:
+        await cluster_redundancy.close()
+    await cluster_redundancy.init()
+    # worker_registry store
+    worker_registry = getattr(app.state, "worker_registry", None)
+    if worker_registry is None:
+        from tinyagentos.cluster.worker_registry_store import WorkerRegistryStore
+        worker_registry = WorkerRegistryStore(tmp_data_dir / "cluster_workers.db")
+        app.state.worker_registry = worker_registry
+    if worker_registry._db is not None:
+        await worker_registry.close()
+    await worker_registry.init()
     council_roles = app.state.council_roles
     if council_roles._db is not None:
         await council_roles.close()
@@ -883,6 +900,10 @@ async def client(app, tmp_data_dir):
     await coding_session_store.close()
     await feedback_store.close()
     await client_log_store.close()
+    await cluster_redundancy.close()
+    worker_registry = getattr(app.state, "worker_registry", None)
+    if worker_registry is not None:
+        await worker_registry.close()
     await project_element_store.close()
     await project_notes_store.close()
     await project_lists_store.close()
