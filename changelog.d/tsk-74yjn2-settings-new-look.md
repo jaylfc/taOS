@@ -15,3 +15,6 @@
   downs, and icons for screens, sound, network and devices.
 - Lock and screen leaves out "what it may show" while there is nothing to show under it.
 - The wallpaper and theme pictures stay inside their frames, the section list shows the current section when it comes back, and plugin panel rows have their dividers.
+- Network: each cable port has its own row, and the separate connection row shows only when nothing is connected or the network settings cannot be reached.
+- Wi-Fi and Bluetooth rows say how things stand on their second line ("Signal strong, secured", "Connected, battery 90 %") without repeating the name.
+- The graphics page is titled "Graphics and memory", as in the list, and the window title asks for Inter like the rest of the app.

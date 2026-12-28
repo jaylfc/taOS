@@ -11,21 +11,30 @@ QString WifiModel::strengthWord(int s) {
 }
 
 QString WifiModel::describe(const WifiEntry &e) {
+    return e.ssid + QStringLiteral(", ") + parts(e).join(QStringLiteral(", "));
+}
+
+QString WifiModel::detail(const WifiEntry &e) {
+    QString s = parts(e).join(QStringLiteral(", "));
+    if (!s.isEmpty()) s[0] = s.at(0).toUpper();
+    return s;
+}
+
+QStringList WifiModel::parts(const WifiEntry &e) {
     QStringList p;
-    p << e.ssid;
     if (e.active) p << tr("connected");
     else if (e.connecting) p << tr("connecting");
     else if (e.known) p << tr("saved");
     p << tr("signal %1").arg(strengthWord(e.strength));
     if (e.secured) p << tr("secured");
     if (!e.supported) p << tr("needs a work or school sign-in, not supported here");
-    return p.join(QStringLiteral(", "));
+    return p;
 }
 
 QHash<int, QByteArray> WifiModel::roleNames() const {
     return {{SsidRole, "ssid"}, {StrengthRole, "strength"}, {SecuredRole, "secured"}, {ActiveRole, "active"},
             {KnownRole, "known"}, {ConnectingRole, "connecting"}, {SupportedRole, "supported"},
-            {DescriptionRole, "description"}};
+            {DescriptionRole, "description"}, {DetailRole, "detail"}};
 }
 
 QVariant WifiModel::data(const QModelIndex &i, int role) const {
@@ -40,6 +49,7 @@ QVariant WifiModel::data(const QModelIndex &i, int role) const {
     case ConnectingRole: return e.connecting;
     case SupportedRole: return e.supported;
     case DescriptionRole: return describe(e);
+    case DetailRole: return detail(e);
     }
     return {};
 }

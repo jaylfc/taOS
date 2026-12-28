@@ -411,6 +411,7 @@ Appearance draws Dark, Light and Follow the day as small desktops from each vari
 wallpaper (`SettingsContext::modePreview`, read only). Tests: `tests/tst_newlook.cpp` (`ctest -R settings_newlook`).
 Pictures of every page and state: `look_shots <outdir> [loading|offline]`.
 Its side column is `Look.sideShort`, its page column `Look.pageWidth` and its group corners `Look.radiusGroup`.
+The Wi-Fi and Bluetooth models give rows a `detail` role: `description` without the name, for a line under it.
 
 ### Settings > Graphics and memory (`native/apps/settings`, section `gpu`)
 

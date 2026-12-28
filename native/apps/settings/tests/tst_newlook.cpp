@@ -191,6 +191,38 @@ private Q_SLOTS:
         QVERIFY2(missing.isEmpty(), qPrintable(missing.join(u", "_s)));
     }
 
+    void every_page_is_titled_as_the_list_names_it()
+    {
+        for (const QString &id : kOrder) {
+            open(id);
+            QQuickItem *p = page(id);
+            QVERIFY2(p, qPrintable(id));
+            QCOMPARE(p->property("title").toString(), m_rig->ctx->catalog()->sectionTitle(id));
+        }
+    }
+
+    // Inter is the taOS face: no words on any page ask for another one.
+    void every_word_asks_for_inter()
+    {
+        QStringList other;
+        for (const QString &id : kOrder) {
+            open(id);
+            std::function<void(QQuickItem *)> walk = [&](QQuickItem *i) {
+                // what is painted: a control's own font is drawn only through its text item
+                if (i->isVisible() && (i->inherits("QQuickText") || i->inherits("QQuickTextInput")) && !i->property("text").toString().isEmpty()) {
+                    const QString family = i->property("font").value<QFont>().family();
+                    if (family != u"Inter"_s)
+                        other << id + u": "_s + i->property("text").toString() + u" ("_s + family + u')';
+                }
+                for (QQuickItem *c : i->childItems())
+                    walk(c);
+            };
+            walk(m_win->contentItem());
+        }
+        other.removeDuplicates();
+        QVERIFY2(other.isEmpty(), qPrintable(other.join(u'\n')));
+    }
+
     void the_theme_previews_follow_the_wallpaper()
     {
         open(u"appearance"_s);

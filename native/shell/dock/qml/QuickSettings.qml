@@ -190,32 +190,18 @@ FocusScope {
                             id: wifiTile
                             width: (parent.width - 8) / 2
                             title: qsTr("Wi-Fi")
+                            switchable: !Wifi.wifiExternal
                             subtitle: !Wifi.available ? qsTr("Unavailable")
+                                    : Wifi.wifiExternal ? Wifi.wifiMessage
                                     : Wifi.wifiEnabled ? (Wifi.activeSsid.length > 0 ? Wifi.activeSsid : qsTr("On")) : qsTr("Off")
-                            active: Wifi.wifiEnabled
-                            enabled: Wifi.switchVisible && Wifi.switchEnabled
+                            active: Wifi.wifiExternal ? Wifi.activeSsid.length > 0 : Wifi.wifiEnabled
+                            enabled: Wifi.wifiExternal || (Wifi.switchVisible && Wifi.switchEnabled)
                             onToggled: Wifi.setWifiEnabled(!Wifi.wifiEnabled)
                             onOpened: root.subpage = "net"
                             icon: BarQml.NetworkIcon {
                                 kind: "wifi"
                                 strength: Wifi.activeStrength > 0 ? Wifi.activeStrength : 80
                                 color: wifiTile.iconColor
-                            }
-                        }
-                        QsTile {
-                            id: ethTile
-                            width: (parent.width - 8) / 2
-                            title: qsTr("Ethernet")
-                            subtitle: Wifi.ethernetUnmanaged ? qsTr("Unmanaged")
-                                    : Network.ethernetText.length > 0 ? Network.ethernetText
-                                    : (Wifi.ethernetEnabled ? qsTr("Connected") : qsTr("Off"))
-                            active: Wifi.ethernetEnabled
-                            enabled: Wifi.ethernetSwitchVisible && Wifi.ethernetSwitchEnabled
-                            onToggled: Wifi.setEthernetEnabled(!Wifi.ethernetEnabled)
-                            onOpened: root.subpage = "net"
-                            icon: BarQml.NetworkIcon {
-                                kind: "wired"
-                                color: ethTile.iconColor
                             }
                         }
                         QsTile {
@@ -231,19 +217,58 @@ FocusScope {
                                 color: btTile.iconColor
                             }
                         }
-                        QsTile {
-                            id: soundTile
-                            width: (parent.width - 8) / 2
-                            title: qsTr("Sound")
-                            subtitle: !Audio.hasOutput ? qsTr("No output") : (Audio.muted ? qsTr("Muted") : (Audio.percent + "%"))
-                            active: Audio.hasOutput && !Audio.muted
-                            enabled: Audio.hasOutput
-                            onToggled: Audio.toggleMute()
-                            onOpened: root.subpage = "audio"
-                            icon: BarQml.VolumeIcon {
-                                level: Audio.level
-                                color: soundTile.iconColor
+                    }
+
+                    // One tile per cable port. Pressing it opens the network page; its switch is a separate target.
+                    Repeater {
+                        model: Wifi.ethernetPorts
+                        delegate: QsTile {
+                            id: ethTile
+                            required property var modelData
+                            width: parent.width
+                            objectName: "portTile-" + modelData.iface
+                            title: modelData.title
+                            subtitle: modelData.text
+                            active: modelData.on
+                            ownSwitch: true
+                            onToggled: Wifi.setPortEnabled(modelData.iface, !modelData.on)
+                            onOpened: root.subpage = "net"
+                            icon: BarQml.NetworkIcon {
+                                kind: "wired"
+                                color: ethTile.iconColor
                             }
+                        }
+                    }
+                    // Turning off the only connection asks first.
+                    Column {
+                        visible: Wifi.ethernetConfirmPending
+                        width: parent.width
+                        spacing: 6
+                        Text {
+                            width: parent.width; wrapMode: Text.WordWrap
+                            text: Wifi.ethernetConfirmText; color: Theme.text
+                            font.family: root.fontFamily; font.pixelSize: 12; font.weight: Font.DemiBold
+                            Accessible.role: Accessible.AlertMessage
+                            Accessible.name: text
+                        }
+                        Row {
+                            spacing: 8
+                            BarQml.PillButton { objectName: "ethernetCancel"; text: qsTr("Cancel"); onActivated: Wifi.cancelEthernetOff() }
+                            BarQml.PillButton { objectName: "ethernetConfirm"; text: qsTr("Turn off"); onActivated: Wifi.confirmEthernetOff() }
+                        }
+                    }
+                    QsTile {
+                        id: soundTile
+                        width: parent.width
+                        title: qsTr("Sound")
+                        subtitle: !Audio.hasOutput ? qsTr("No output") : (Audio.muted ? qsTr("Muted") : (Audio.percent + "%"))
+                        active: Audio.hasOutput && !Audio.muted
+                        enabled: Audio.hasOutput
+                        onToggled: Audio.toggleMute()
+                        onOpened: root.subpage = "audio"
+                        icon: BarQml.VolumeIcon {
+                            level: Audio.level
+                            color: soundTile.iconColor
                         }
                     }
 
@@ -477,6 +502,9 @@ FocusScope {
         property string title: ""
         property string subtitle: ""
         property bool active: false
+        property bool switchable: true    // false: a status that opens its settings, with nothing to toggle
+        property bool ownSwitch: false    // true: pressing the tile opens its settings; the switch is its own target
+        readonly property bool toggles: switchable && !ownSwitch
         readonly property color iconColor: active ? Theme.accentText : Theme.text
         default property alias icon: iconSlot.data
         signal toggled()
@@ -491,18 +519,20 @@ FocusScope {
         Item {
             id: toggleArea
             anchors.left: parent.left; anchors.top: parent.top; anchors.bottom: parent.bottom
-            width: parent.width - 30
+            width: parent.width - (tile.ownSwitch ? 54 : 30)
             activeFocusOnTab: true
-            Accessible.role: Accessible.CheckBox
+            Accessible.role: tile.toggles ? Accessible.CheckBox : Accessible.Button
             Accessible.name: tile.title + ", " + tile.subtitle
-            Accessible.checked: tile.active
+            Accessible.checkable: tile.toggles
+            Accessible.checked: tile.toggles && tile.active
             Accessible.focusable: true
-            Accessible.onPressAction: tile.toggled()
-            Keys.onReturnPressed: tile.toggled()
-            Keys.onEnterPressed: tile.toggled()
-            Keys.onSpacePressed: tile.toggled()
+            Accessible.onPressAction: press()
+            Keys.onReturnPressed: press()
+            Keys.onEnterPressed: press()
+            Keys.onSpacePressed: press()
+            function press() { if (tile.toggles) tile.toggled(); else tile.opened() }
 
-            MouseArea { anchors.fill: parent; onClicked: tile.toggled() }
+            MouseArea { anchors.fill: parent; onClicked: toggleArea.press() }
 
             Rectangle {
                 id: badge
@@ -529,8 +559,18 @@ FocusScope {
                 }
             }
         }
+        BarQml.MenuSwitch {
+            visible: tile.ownSwitch
+            objectName: tile.objectName + "-switch"
+            anchors.right: parent.right; anchors.rightMargin: 12
+            anchors.verticalCenter: parent.verticalCenter
+            label: tile.title
+            checked: tile.active
+            onToggled: tile.toggled()
+        }
         Item {
             id: openArea
+            visible: !tile.ownSwitch
             anchors.right: parent.right; anchors.top: parent.top; anchors.bottom: parent.bottom
             width: 30
             activeFocusOnTab: true

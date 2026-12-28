@@ -4,13 +4,12 @@ import QtQuick.Layouts
 import Taos.Apps 1.0
 import Taos.Settings 1.0
 
-// Settings > Graphics cards & memory: the cards taOS can use, with live memory use, and for each app, engine, model
+// Settings > Graphics and memory: the cards taOS can use, with live memory use, and for each app, engine, model
 // or app in an app group which cards it may use and how much memory it may take. A face over Settings.gpu (src/gpupage.*);
 // the same settings are reachable through the controller API and taos-appgroups.
 PageFrame {
     id: page
     sectionId: "gpu"
-    title: qsTr("Graphics cards & memory")   // the sidebar says "Graphics & memory"
     readonly property var gpu: Settings.gpu
     readonly property bool editing: gpu.subject.id !== undefined
     readonly property bool compact: contentWidth < 520

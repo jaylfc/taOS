@@ -53,6 +53,14 @@ public:
                 if (it.value().contains(NM + ".Settings.Connection")) l << it.key();
             reply(m, {paths(l)});
         };
+        methods[NM + ".Settings.AddConnection"] = [this](const QDBusMessage &m) {
+            if (denyEthernet) { error(m, NM + ".PermissionDenied"); return; }
+            const QString conn = SETTINGS + "/" + QString::number(100 + ++connSeq);
+            objs[conn][NM + ".Settings.Connection"] = {};
+            connSettings[conn] = dbusutil::toSettings(m.arguments().value(0));
+            reply(m, {opath(conn)});
+            emitSignal(SETTINGS, NM + ".Settings", "NewConnection", {opath(conn)});
+        };
         methods[NM + ".Settings.Connection.GetSettings"] = [this](const QDBusMessage &m) {
             reply(m, {QVariant::fromValue(connSettings.value(m.path()))});
         };
@@ -134,6 +142,12 @@ public:
         };
     }
     QMap<QString, DBusSettings> connSettings;
+    // The profile a port is running now, as Device.ActiveConnection -> Connection.Active.Connection.
+    void setActive(const QString &dev, const QString &conn) {
+        const QString active = ROOT + "/ActiveConnection/" + QString::number(50 + ++connSeq);
+        objs[active][NM + ".Connection.Active"] = {{"Connection", opath(conn)}};
+        objs[dev][DEV]["ActiveConnection"] = opath(active);
+    }
 
     void addWifi(uint state = 30) {
         devices << WIFIDEV;

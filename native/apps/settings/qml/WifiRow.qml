@@ -14,7 +14,7 @@ Item {
     required property bool known
     required property bool connecting
     required property bool supported
-    required property string description
+    required property string detail          // how it stands, without the name
     property var wifi
     property bool pageShown: true
     width: parent ? parent.width : 400
@@ -28,7 +28,7 @@ Item {
     readonly property bool asking: wifi.passwordSsid === ssid
     Accessible.role: Accessible.ListItem
     Accessible.name: ssid
-    Accessible.description: description
+    Accessible.description: detail
 
     Rectangle { x: 18; width: parent.width - 36; height: 1; color: Look.hairline; visible: net.y > 0 }
     GridLayout {
@@ -51,7 +51,7 @@ Item {
                 Layout.fillWidth: true
                 spacing: 1
                 TaosText { text: net.ssid; Layout.fillWidth: true; elide: Text.ElideRight; font.weight: Font.DemiBold }
-                TaosText { text: net.description; Layout.fillWidth: true; font.pixelSize: Look.line; color: Look.textSecondary; elide: Text.ElideRight }
+                TaosText { text: net.detail; Layout.fillWidth: true; font.pixelSize: Look.line; color: Look.textSecondary; elide: Text.ElideRight }
             }
             Glyph { visible: net.secured; name: "lock"; size: 14; color: Look.textTertiary }
         }

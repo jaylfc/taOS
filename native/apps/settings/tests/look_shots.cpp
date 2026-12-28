@@ -6,6 +6,7 @@
 //   look_shots <outdir> offline     the same page when the controller cannot be reached
 //   look_shots <outdir> tall        the long pages in one tall window, to see below the fold
 #include <QDir>
+#include <QFontDatabase>
 #include <QGuiApplication>
 #include <QImage>
 #include <QLinearGradient>
@@ -64,6 +65,8 @@ int main(int argc, char *argv[])
     qputenv("QT_QPA_PLATFORM", "offscreen");
     qputenv("QT_QUICK_BACKEND", "software");
     QGuiApplication app(argc, argv);
+    QFontDatabase::families();   // read the fonts now: the rig moves HOME, and a person's Inter goes with it
+    if (!QFontDatabase::hasFamily(QStringLiteral("Inter"))) qWarning("Inter is not installed: these pictures are not the app's face");
     const QString out = argc > 1 ? QString::fromLocal8Bit(argv[1]) : QDir::currentPath();
     QDir().mkpath(out);
     QTemporaryDir paper;
@@ -206,6 +209,27 @@ int main(int argc, char *argv[])
             shot(u"offline-sound"_s);
             rig.audio.st.connected = true;
             emit rig.audio.stateChanged();
+        }
+    }
+    // two cable ports, one without a cable, and the question before the only working one is turned off
+    const QString second = nm.addEthernet(30, false, 0, u"eno2"_s);
+    nm.emitSignal(ROOT, NM, "DeviceAdded", {opath(second)});
+    for (const QSize size : {QSize(1240, 800), QSize(390, 844)}) {
+        for (const QString &mode : {u"dark"_s, u"light"_s}) {
+            rig.ctx->themes()->choose(u"graphite"_s, mode);
+            suffix = u"-%1-%2x%3"_s.arg(mode).arg(size.width()).arg(size.height());
+            w->resize(size);
+            rig.ctx->nav()->navigate(u"about"_s);
+            rig.ctx->nav()->navigate(u"network"_s);
+            w->setProperty("inDetail", true);
+            QObject *wifi = rig.ctx->property("wifi").value<QObject *>();
+            QTest::qWait(500);
+            shot(u"network-ports"_s);
+            QMetaObject::invokeMethod(wifi, "setPortEnabled", Q_ARG(QString, u"enp3s0"_s), Q_ARG(bool, false));
+            QTest::qWait(300);
+            if (!wifi->property("ethernetConfirmPending").toBool()) { qWarning("no question"); ++failures; }
+            shot(u"network-question"_s);
+            QMetaObject::invokeMethod(wifi, "cancelEthernetOff");
         }
     }
     return failures ? 2 : 0;

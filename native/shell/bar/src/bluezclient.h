@@ -25,7 +25,7 @@ class BtModel : public QAbstractListModel {
     Q_OBJECT
 public:
     enum Roles { PathRole = Qt::UserRole + 1, NameRole, PairedRole, ConnectedRole, BatteryRole, BusyRole, RssiRole, DescriptionRole, IconRole,
-                 AddressRole, AudioRole, UuidsRole, ModaliasRole };
+                 AddressRole, AudioRole, UuidsRole, ModaliasRole, DetailRole };
     explicit BtModel(QObject *parent = nullptr) : QAbstractListModel(parent) {}
     int rowCount(const QModelIndex &p = {}) const override { return p.isValid() ? 0 : int(m_rows.size()); }
     QVariant data(const QModelIndex &i, int role) const override;
@@ -36,6 +36,7 @@ public:
     void remove(const QString &path);
     void clear();
     static QString describe(const BtEntry &e);
+    static QString detail(const BtEntry &e);   // the state without the name, for a line under the name
 private:
     QList<BtEntry> m_rows;
 };

@@ -3,6 +3,8 @@
 
 #include <QAbstractItemModel>
 #include <QAccessible>
+#include <QFont>
+#include <QGuiApplication>
 #include <QStandardPaths>
 #include <QUrl>
 
@@ -23,6 +25,10 @@ SettingsContext::SettingsContext(const Options &o, QObject *parent)
       m_power(o.powerPath.isEmpty() ? PowerSettings::defaultPath() : o.powerPath, o.watch, o.supplyRoot, o.lockCommand),
       m_bus(QDBusConnection::systemBus()), m_about(o.osRoot, o.storagePath), m_updates(o.updates), m_dbus(o.useDbus)
 {
+    // Inter is the taOS face: ask for it wherever a text names no family of its own (the title bar)
+    QFont font = QGuiApplication::font();
+    font.setFamilies({u"Inter"_s, u"Noto Sans"_s, u"DejaVu Sans"_s});
+    QGuiApplication::setFont(font);
     // Catalog: the first-party sections and settings.
     {
         std::unique_ptr<Catalog> built(Catalog::withBuiltins());

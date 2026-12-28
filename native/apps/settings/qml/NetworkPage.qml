@@ -16,42 +16,50 @@ PageFrame {
     Component.onDestruction: Settings.setNetworkActive(false)
 
     Note { tone: "danger"; text: page.wifi.errorText }
-    // the connection now, and the cable under it
+    // The cable ports. A row for each says how it stands, so the connection has a row of its own only when no row
+    // can say it: nothing is connected at all, or the network settings cannot be reached.
     SettingGroup {
+        id: cables
+        readonly property bool unsaid: !page.wifi.available || (page.wifi.kind !== "wifi" && page.wifi.kind !== "wired")
+        settingId: "network.status"
+        visible: unsaid || page.wifi.ethernetPorts.length > 0 || page.wifi.ethernetPresent
         SettingRow {
+            visible: cables.unsaid
             settingId: "network.status"
-            glyph: page.wifi.kind === "wired" ? "cable" : page.wifi.kind === "wifi" ? "wifi" : "wifi-off"
-            tileColor: page.wifi.kind === "wifi" || page.wifi.kind === "wired" ? Look.fillHue("green") : Look.avatarOffline
-            description: !page.wifi.available ? qsTr("NetworkManager is not running, so only what is known is shown.")
-                       : page.wifi.kind === "wifi" ? qsTr("Connected to %1").arg(page.wifi.activeSsid)
-                       : page.wifi.kind === "wired" ? qsTr("Connected by cable") : qsTr("Not connected")
-            BodyText { text: page.wifi.ethernetPresent ? page.wifi.ethernetText : ""; color: Look.textSecondary; wrapMode: Text.NoWrap; visible: text.length > 0 }
+            linkable: false
+            glyph: "wifi-off"
+            tileColor: Look.avatarOffline
+            description: !page.wifi.available ? qsTr("Network settings are not available right now, so only what is known is shown.")
+                                              : qsTr("Not connected")
+        }
+        // one row and one switch per cable port
+        Repeater {
+            model: page.wifi.ethernetPorts
+            delegate: SettingRow {
+                id: portRow
+                required property var modelData
+                required property int index
+                settingId: "network.ethernet"
+                linkable: index === 0
+                title: modelData.title
+                note: modelData.text
+                glyph: "cable"
+                tileColor: modelData.connected ? Look.fillHue("green") : Look.avatarOffline
+                TaosSwitch {
+                    id: portToggle
+                    objectName: "portSwitch-" + portRow.modelData.iface
+                    label: portRow.modelData.title
+                    checked: portRow.modelData.on
+                    onFlipped: (on) => { portToggle.checked = portRow.modelData.on; page.wifi.setPortEnabled(portRow.modelData.iface, on) }
+                    Binding { target: portToggle; property: "checked"; value: portRow.modelData.on }
+                }
+            }
         }
         SettingRow {
-            visible: page.wifi.ethernetPresent || page.wifi.ethernetSwitchVisible
+            visible: page.wifi.ethernetPorts.length === 0 && page.wifi.ethernetPresent
             settingId: "network.ethernet"
             glyph: "cable"
-            note: page.wifi.ethernetMessage.length > 0 ? page.wifi.ethernetMessage : page.wifi.ethernetText
-            TaosSwitch {
-                id: ethToggle
-                visible: page.wifi.ethernetSwitchVisible
-                enabled: page.wifi.ethernetSwitchEnabled
-                label: qsTr("Ethernet")
-                checked: page.wifi.ethernetEnabled
-                onFlipped: (on) => { ethToggle.checked = page.wifi.ethernetEnabled; page.wifi.setEthernetEnabled(on) }
-                Binding { target: ethToggle; property: "checked"; value: page.wifi.ethernetEnabled }
-            }
-        }
-        SettingRow {
-            visible: page.wifi.ethernetUnmanaged
-            title: qsTr("Cable management")
-            note: page.wifi.ethernetActionResult
-            PillButton {
-                big: true
-                enabled: !page.wifi.ethernetTakingOver
-                text: page.wifi.ethernetTakingOver ? qsTr("Asking for permission") : qsTr("Let taOS manage it")
-                onClicked: page.wifi.takeOverEthernet()
-            }
+            note: page.wifi.ethernetText
         }
         Item {
             width: parent.width
@@ -77,7 +85,7 @@ PageFrame {
     Column {
         width: parent.width
         spacing: 8
-        visible: page.wifi.switchVisible
+        visible: page.wifi.switchVisible || page.wifi.wifiExternal
         SettingRow {
             flat: true
             settingId: "network.wifi"
@@ -85,6 +93,7 @@ PageFrame {
             TaosSwitch {
                 id: wifiToggle
                 label: qsTr("Wi-Fi")
+                visible: page.wifi.switchVisible
                 enabled: page.wifi.switchEnabled
                 checked: page.wifi.wifiEnabled
                 onFlipped: (on) => { wifiToggle.checked = page.wifi.wifiEnabled; page.wifi.setWifiEnabled(on) }
@@ -92,6 +101,7 @@ PageFrame {
             }
         }
         SettingGroup {
+            visible: page.wifi.switchVisible
             Repeater {
                 model: page.wifi.wifiEnabled && page.wifi.switchEnabled ? page.wifi.networks : null
                 delegate: WifiRow {
@@ -101,7 +111,7 @@ PageFrame {
             }
         }
     }
-    Note { visible: !page.wifi.switchVisible && page.wifi.wifiMessage.length > 0; text: page.wifi.wifiMessage }
+    Note { visible: !page.wifi.switchVisible && !page.wifi.wifiExternal && page.wifi.wifiMessage.length > 0; text: page.wifi.wifiMessage }
 
     Note { tone: "danger"; text: page.bt.errorText }
     Column {
@@ -157,10 +167,10 @@ PageFrame {
                     required property string icon
                     required property bool connected
                     required property bool busy
-                    required property string description
+                    required property string detail
                     readonly property bool hearable: icon.indexOf("audio") === 0
                     title: name
-                    note: description
+                    note: detail
                     glyph: hearable ? "headphones" : icon.indexOf("mouse") >= 0 ? "mouse" : "bluetooth"
                     glyphColor: connected ? Look.accent : Look.text
                     PillButton { big: true; text: qsTr("Forget"); onClicked: page.bt.forget(path) }
@@ -188,9 +198,9 @@ PageFrame {
                 required property string path
                 required property string name
                 required property bool busy
-                required property string description
+                required property string detail
                 title: name
-                note: description
+                note: detail
                 glyph: "bluetooth"
                 PillButton { big: true; enabled: !busy; text: busy ? qsTr("Pairing...") : qsTr("Pair"); onClicked: page.bt.pair(path) }
             }

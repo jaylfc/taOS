@@ -718,8 +718,8 @@ run only while it is open.
 
 | Section | Backend | Shows |
 |---|---|---|
-| Wi-Fi | NetworkManager (`org.freedesktop.NetworkManager`, system bus) | on/off switch (visible and disabled when the hardware switch is off or Wi-Fi is unmanaged), current network first with a tick, others by signal, padlock on secured ones, saved ones can be forgotten, "Other network..." for hidden SSIDs, password asked in a pill field and sent only over D-Bus |
-| Ethernet | NetworkManager (all wired ports tracked; connected port wins), or `/sys/class/net` when unmanaged or when NetworkManager is absent | on/off switch (sets `connection.autoconnect` so off stays off after restart; asks "This is your only connection. Turn it off?" before turning off the sole active link; disabled with "The cable is managed by another program on this computer" and a "Let taOS manage it" button calling `pkexec /usr/sbin/taos-network take-cable IFACE` when unmanaged); hidden when the machine has no wired port |
+| Wi-Fi | NetworkManager (`org.freedesktop.NetworkManager`, system bus) | on/off switch (visible and disabled when the hardware switch is off; a card NetworkManager does not run shows "Connected to <name>" with no switch or list), current network first with a tick, others by signal, padlock on secured ones, saved ones can be forgotten, "Other network..." for hidden SSIDs, password asked in a pill field and sent only over D-Bus |
+| Ethernet | NetworkManager, one row for each cable port (`NmClient.ethernetPorts`) | every port has its own on/off switch, a separate target from its row: state is "Connected, <address>", "Not connected" (cable in, no address), "Cable unplugged" or "Off" (only when switched off). A port NetworkManager runs: off sets `connection.autoconnect=false` on its profiles (adding one when it has none) and disconnects, so it stays off after a restart. A port's profiles are those bound to it by name or hardware address; one bound to nothing counts for the port that runs it (or the only port) and is bound to that port by name when another port would take it. A port it does not run: `pkexec /usr/sbin/taos-network port-off IFACE` / `port-on IFACE`. Turning off the only working connection asks "This is your only connection. Turn it off?". Neither face says who runs a port. Without NetworkManager the cable's state is shown from `/sys/class/net`. |
 | Bluetooth | BlueZ (`org.bluez`, system bus) | on/off switch, paired devices with connected state and battery, "Nearby" while discovering, pair; passkey confirm, PIN and permission requests are answered in the menu (a BlueZ `Agent1` registered while the menu is open) |
 
 The menu needs NetworkManager and BlueZ running. Without NetworkManager it
@@ -727,10 +727,10 @@ checks `/sys/class/net/*/wireless` and says "Wi-Fi is not set up on this
 computer yet. Run the taOS update to finish it." when a wireless adapter is
 present, or "This computer has no Wi-Fi adapter" when none exists (never
 "not available" when an adapter exists). `NmClient.reason` reports `ok`,
-`service_missing`, `no_adapter`, `hardware_off`, `off`, or `unmanaged`. When a
-wired device is unmanaged (state 10) or NetworkManager is absent, the bar icon
-and Ethernet text read from `/sys` so a live cable never reads as offline. The
-5 s `/sys` timer runs only while NetworkManager is absent. Passwords, PSKs and
+`service_missing`, `no_adapter`, `hardware_off`, `off`, or `external`. When a
+link is run by something else (state 10) or NetworkManager is absent, the bar icon
+and the texts read the kernel's own state so a live link never reads as offline. A
+5 s timer runs only while such a link exists or NetworkManager is absent. Passwords, PSKs and
 link keys are never logged; BlueZ keeps the link keys itself.
 
 Permissions (Debian 13, NetworkManager 1.52): scanning and the Wi-Fi switch are
