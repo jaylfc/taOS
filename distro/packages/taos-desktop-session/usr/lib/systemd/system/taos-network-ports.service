@@ -1,0 +1,9 @@
+# A cable port switched off with taos-network stays off after a restart.
+[Unit]
+Description=taOS keeps switched-off network ports off
+After=networking.service systemd-networkd.service network.target
+ConditionPathExistsGlob=/var/lib/taos/network/off/*
+
+[Service]
+Type=oneshot
+ExecStart=/usr/sbin/taos-network ports-apply
