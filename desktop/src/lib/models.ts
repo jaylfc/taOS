@@ -213,7 +213,7 @@ export function localProvidersToAggregated(providers: CloudProvider[]): Aggregat
  *  honestly empty worker list: the two look identical in the workers
  *  array, but a caller that latches "loaded" needs to know a source
  *  failed so it can retry instead of stranding that source's models. */
-async function fetchClusterWorkersDetailed(): Promise<{ workers: ClusterWorker[]; failed: boolean }> {
+export async function fetchClusterWorkersDetailed(): Promise<{ workers: ClusterWorker[]; failed: boolean }> {
   try {
     const res = await fetch("/api/cluster/workers", {
       headers: { Accept: "application/json" },

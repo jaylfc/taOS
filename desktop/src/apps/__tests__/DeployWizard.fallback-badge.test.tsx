@@ -12,6 +12,7 @@ vi.mock("@/hooks/use-is-mobile", () => ({ useIsMobile: () => false }));
 vi.mock("@/lib/framework-api", () => ({ fetchLatestFrameworks: async () => ({}) }));
 vi.mock("@/lib/models", () => ({
   fetchClusterWorkers: async () => [{ name: "gpu-box" }, { name: "gpu-box-2" }],
+  fetchClusterWorkersDetailed: async () => ({ workers: [{ name: "gpu-box" }, { name: "gpu-box-2" }], failed: false }),
   workersToAggregated: () => [
     { key: "worker:gpu-box:ollama:worker-model", id: "worker-model", name: "Worker Model", host: "gpu-box", hostKind: "worker", backend: "ollama" },
     { key: "worker:gpu-box:ollama:fb-one", id: "fb-one", name: "Fb One", host: "gpu-box", hostKind: "worker", backend: "ollama" },

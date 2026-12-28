@@ -1,6 +1,6 @@
 import { useState, useEffect } from "react";
 import { Play, X, ChevronRight, ChevronLeft, Check, Plus } from "lucide-react";
-import { fetchClusterWorkers, workersToAggregated, CLOUD_PROVIDER_TYPES } from "@/lib/models";
+import { fetchClusterWorkersDetailed, workersToAggregated, CLOUD_PROVIDER_TYPES } from "@/lib/models";
 import { FallbackModelRow, ModelHostBadge, ReviewFallbacksValue } from "./DeployWizard.modelBadges";
 import { availableKvQuantOptions, type KvQuantOptions } from "@/lib/cluster";
 import { EmojiPickerField } from "@/components/EmojiPicker";
@@ -658,7 +658,8 @@ export function DeployWizard({
       // and the controller-side scheduler/copy will route accordingly.
       const workerModels: Model[] = [];
       try {
-        const workers = await fetchClusterWorkers();
+        const { workers, failed: workersFailed } = await fetchClusterWorkersDetailed();
+        if (workersFailed) complete = false;
         for (const a of workersToAggregated(workers)) {
           workerModels.push({
             id: a.id,
