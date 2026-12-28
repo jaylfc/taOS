@@ -1,0 +1,98 @@
+#!/usr/bin/env bash
+# Install the root-owned coding sessions helper on a paired worker.
+#
+#   install-collector-helper.sh --hub-key HEX --worker NAME --source FILE_OR_HTTPS_URL
+#   install-collector-helper.sh --remove
+#
+# Run as root. It copies the helper into a folder only root can write, checks
+# it against the checksum below, and only then puts it in place. Nothing is run
+# or copied from the worker's own checkout: fetch this script and the helper
+# from the release, not from the installed worker.
+set -euo pipefail
+PATH=/usr/sbin:/usr/bin:/sbin:/bin
+
+HELPER_SHA256=ca9a1654f4be231e3c1a168ab8e74fbf7d6de2c49a21a1adba1b635150160bba
+die() { echo "install-collector-helper: $*" >&2; exit 1; }
+
+hub_key="" worker="" source="" remove=0 user=taos root=""
+while [[ $# -gt 0 ]]; do
+    case "$1" in
+        --hub-key) hub_key="${2:-}"; shift 2 ;;
+        --worker) worker="${2:-}"; shift 2 ;;
+        --source) source="${2:-}"; shift 2 ;;
+        --user) user="${2:-}"; shift 2 ;;
+        --root) root="${2:-}"; shift 2 ;;  # tests: install under this folder
+        --remove) remove=1; shift ;;
+        *) die "unknown argument: $1" ;;
+    esac
+done
+[[ -n "$root" || "$(id -u)" == "0" ]] || die "run as root"
+[[ "$user" =~ ^[a-z_][a-z0-9_-]{0,31}$ && "$user" != root ]] || die "bad --user"
+
+bin="$root/usr/local/libexec/taos-collector-helper"
+etc="$root/etc/taos/collector"
+sudoers="$root/etc/sudoers.d/taos-collector-helper"
+state="$root/var/lib/taos-collector-helper"
+
+if [[ "$remove" == 1 ]]; then
+    rm -f -- "$sudoers" "$sudoers.new" "$sudoers-new" "$bin" "$bin.new" \
+        "$etc/hub.pub" "$etc/hub.pub.new" "$etc/worker" "$etc/worker.new"
+    echo "removed"
+    exit 0
+fi
+
+[[ "$hub_key" =~ ^[0-9a-f]{64}$ ]] || die "--hub-key must be the controller's hub public key, 64 hex digits"
+[[ "$worker" =~ ^[A-Za-z0-9][A-Za-z0-9-]{0,62}$ ]] || die "--worker must be the paired worker's name"
+[[ -n "$source" ]] || die "--source is required"
+if [[ -z "$root" ]]; then
+    for tool in /usr/bin/sudo /usr/sbin/visudo /usr/bin/openssl /usr/bin/python3 /usr/bin/incus; do
+        [[ -x "$tool" ]] || die "$tool is needed and not there"
+    done
+    id -u "$user" >/dev/null 2>&1 || die "there is no user $user: is this a paired worker?"
+fi
+for dir in "$root/etc/taos" "$etc"; do
+    [[ ! -L "$dir" ]] || die "$dir is a link"
+    if [[ -d "$dir" ]]; then
+        owner="$(stat -c %u "$dir")" mode="$(stat -c %a "$dir")"
+        [[ "$owner" == "$(id -u)" && $((8#$mode & 8#022)) == 0 ]] \
+            || die "$dir can be written by someone other than root; fix that first"
+    fi
+done
+
+umask 022
+work="$(mktemp -d)"
+trap 'rm -rf -- "$work"' EXIT
+case "$source" in
+    https://*) curl -fsSL --proto '=https' --proto-redir '=https' -o "$work/helper" "$source" ;;
+    *://*) die "--source must be a file or an https address" ;;
+    *) cp -- "$source" "$work/helper" ;;
+esac
+echo "$HELPER_SHA256  $work/helper" | sha256sum -c --status \
+    || die "the helper does not have the expected checksum; nothing was installed"
+
+printf '%s ALL=(root) NOPASSWD: /usr/local/libexec/taos-collector-helper state, /usr/local/libexec/taos-collector-helper put\n' \
+    "$user" > "$work/sudoers"
+if [[ -x /usr/sbin/visudo ]]; then
+    /usr/sbin/visudo -cqf "$work/sudoers" || die "the sudoers line does not check out; nothing was installed"
+fi
+
+install -d -m 0755 "$(dirname "$bin")" "$etc" "$(dirname "$sudoers")"
+install -d -m 0700 "$state"
+printf '%s\n' "$hub_key" > "$work/hub.pub"
+printf '%s\n' "$worker" > "$work/worker"
+# copied next to the target and renamed, so there is never half a file
+# (sudo skips names with a dot in sudoers.d, so a left over one does no harm)
+put() {  # mode source target
+    install -m "$1" "$2" "$3.new"
+    mv -f -- "$3.new" "$3"
+}
+put 0644 "$work/hub.pub" "$etc/hub.pub"
+put 0644 "$work/worker" "$etc/worker"
+put 0755 "$work/helper" "$bin"
+# last: from here the worker may run it
+put 0440 "$work/sudoers" "$sudoers"
+if [[ -z "$root" ]]; then
+    runuser -u "$user" -- test -r "$etc/hub.pub" \
+        || die "$user cannot read $etc/hub.pub: check the mode of /etc/taos (0755) and run this again"
+fi
+echo "installed: a worker running this release picks it up within a minute; one running older code must be updated and its service restarted first"

@@ -1,6 +1,9 @@
 """Tests for the taosctl observatory command group."""
 from __future__ import annotations
 
+import json
+import time
+
 import pytest
 
 from tinyagentos.cli.taosctl import client as cli_client
@@ -127,3 +130,53 @@ def test_transport_error_maps_to_exit_1(monkeypatch, capsys):
     rc = _run(monkeypatch, ["observatory", "fleet"], fake)
     assert rc == 1
     assert "cannot reach" in capsys.readouterr().err
+
+
+_ANSWER = {
+    "hits": [{"id": "1", "agent": "ann", "created_at": 1798050000.0, "kind": "tool_result", "tool": "grep",
+              "model": None, "trace_id": None, "text": "no such \x1b[31mfile", "failed": True}],
+    "complete": False, "stopped": "files", "next_cursor": "abc",
+    "unreadable": [{"agent": "ann", "bucket": "2026-12-23T10", "source": "db", "error": "file is not a database"}],
+}
+
+
+class _SearchClient(_FakeClient):
+    def get(self, path, params=None):
+        super().get(path, params)
+        return _ANSWER
+
+
+def test_search_sends_the_filters(monkeypatch):
+    fake = _SearchClient()
+    rc = _run(monkeypatch, ["observatory", "search", "no such file", "--agent", "ann", "--kind", "tool_result",
+                            "--errors-only", "--since", "1798000000", "--limit", "5", "--cursor", "xyz"], fake)
+    assert rc == 0
+    (_, path, params), = fake.calls
+    assert path == "/api/trace/search"
+    assert {k: v for k, v in params.items() if v is not None} == {
+        "q": "no such file", "agent": "ann", "kind": "tool_result", "errors_only": "true",
+        "since": 1798000000.0, "limit": 5, "cursor": "xyz"}
+
+
+def test_search_takes_an_age_as_time(monkeypatch):
+    fake = _SearchClient()
+    before = time.time()
+    assert _run(monkeypatch, ["observatory", "search", "x", "--since", "2h"], fake) == 0
+    assert before - 7200 <= fake.calls[0][2]["since"] <= time.time() - 7200
+    for wrong in ("soon", "h", "nan", "2w", ""):
+        with pytest.raises(SystemExit):
+            _run(monkeypatch, ["observatory", "search", "x", "--since", wrong], fake)
+
+
+def test_search_prints_lines_and_says_what_is_missing(monkeypatch, capsys):
+    assert _run(monkeypatch, ["observatory", "search", "file"], _SearchClient()) == 0
+    out, err = capsys.readouterr()
+    assert "ann  tool_result grep  FAILED  no such" in out and "\x1b" not in out
+    assert "could not read ann 2026-12-23T10 (db): file is not a database" in err and "--cursor abc" in err
+
+
+@pytest.mark.parametrize("argv", [["--json", "observatory", "search", "file"],
+                                  ["observatory", "search", "file", "--json"]])
+def test_search_json_is_the_whole_answer(monkeypatch, capsys, argv):
+    assert _run(monkeypatch, argv, _SearchClient()) == 0
+    assert json.loads(capsys.readouterr().out) == _ANSWER

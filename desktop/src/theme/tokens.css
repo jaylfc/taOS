@@ -37,6 +37,8 @@
      graphite bg colour is 5.4:1 (WCAG AA needs 4.5:1). The light scheme's
      darker accent takes white (4.8:1). */
   --color-on-accent: #1d1d1f;
+  /* Off-state switch track: at least 3:1 against the surface behind it. */
+  --color-switch-off: rgba(255, 255, 255, 0.35);
   /* Warning text on the shell surface: 10:1 on dark, 7:1 on light. */
   --color-warning-text: #fbbf24;
   /* Slate accent fills — tinted surfaces + hairlines for accented UI
@@ -87,6 +89,13 @@
   --shadow-dock: 0 4px 24px rgba(0, 0, 0, 0.3);
   --shadow-card: 0 2px 8px rgba(0, 0, 0, 0.2), 0 0 1px rgba(255, 255, 255, 0.05);
   --shadow-card-hover: 0 8px 24px rgba(0, 0, 0, 0.3), 0 0 1px rgba(255, 255, 255, 0.08);
+
+  /* Glass surface tokens (dark defaults, mixed from active theme tokens) */
+  --glass-a: 0.55;
+  --glass-sat: 1.55;
+  --glass-rim: #ffffff5c;
+  --glass-rim-2: #ffffff1a;
+  --glass-shadow: 0 10px 34px #0000006b, 0 2px 6px #0003;
 }
 
 /* ==================================================================
@@ -188,6 +197,7 @@
 :root[data-scheme="light"] {
   --color-accent: #6b7280;
   --color-on-accent: #ffffff;
+  --color-switch-off: #7c8089;
   --color-warning-text: #92400e;
   --color-accent-soft: rgba(107, 114, 128, 0.13);
   --color-accent-line: rgba(107, 114, 128, 0.34);
@@ -203,6 +213,64 @@
   --app-type-web: #3B6FD4;
   --app-type-container: #6B5FA0;
   --app-type-agent: #C87A1A;
+
+  /* Glass surface tokens (light scheme) */
+  --glass-a: 0.72;
+  --glass-sat: 1.35;
+  --glass-rim: #ffffff;
+  --glass-rim-2: #ffffff70;
+  --glass-shadow: 0 10px 34px #1a2a3040, 0 2px 6px #0003;
+}
+
+/* Shared glass surface rim edge (1 px light edge on all modes except solid).
+   Placed in @layer components so Tailwind @layer utilities (e.g. fixed) win over
+   position: relative, and --glass-top/--glass-bottom are declared on .taos-glass
+   itself so per-element --glass-a overrides take effect. */
+@layer components {
+  .taos-glass {
+    position: relative;
+    --glass-top: color-mix(in srgb, var(--color-shell-bg) calc(var(--glass-a) * 100%), transparent);
+    --glass-bottom: color-mix(in srgb, var(--color-shell-bg-deep) min(100%, calc(var(--glass-a) * 100% + 14%)), transparent);
+  }
+  .taos-glass:not([data-glass="solid"])::before {
+    content: "";
+    position: absolute;
+    inset: 0;
+    border-radius: inherit;
+    padding: 1px;
+    background: linear-gradient(180deg, var(--glass-rim), var(--glass-rim-2));
+    -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+    -webkit-mask-composite: xor;
+    mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+    mask-composite: exclude;
+    pointer-events: none;
+  }
+}
+
+/* Islands title in text-only mode (hide-inactive, unfocused window): just the
+   icon and the name as text, no pane, no rim, no blur. The Glass component
+   paints its surface, rim and blur after any inline style and the rim is a
+   pseudo-element, so the suppression lives here, keyed on the data attribute
+   the frame writes (tsk-ujycpe, point 4 of bus 16761). */
+.taos-glass[data-text-only="true"] {
+  background: transparent !important;
+  background-image: none !important;
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+  box-shadow: none !important;
+}
+/* Text-only islands state (tsk-ujycpe round 4 point 2): only the app NAME shows
+   (16736 point 5) — the icon goes with the buttons island, so the name sits
+   flush at the window's left edge instead of ~28 px in behind it. */
+[data-islands-text-only="true"] [data-testid="frame-island-title"] svg {
+  display: none;
+}
+[data-islands-text-only="true"] [data-testid="frame-island-title"] {
+  padding-left: 0.25rem;
+  padding-right: 0.5rem;
+}
+.taos-glass[data-text-only="true"]::before {
+  opacity: 0;
 }
 
 /* Hover overlays: re-assert the inverted fill on :hover so the affordance

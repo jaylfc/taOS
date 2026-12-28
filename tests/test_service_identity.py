@@ -29,7 +29,7 @@ from tinyagentos.agent_registry_store import (
 from tinyagentos.agent_token_auth import check_agent_scope, check_human_identity
 from tinyagentos.routes.agent_auth_requests import VALID_SCOPES
 
-AGREED_SCOPES = {"records:write"}
+AGREED_SCOPES = {"records:write", "a2a_receive"}
 REMOVED_SCOPES = {
     "records:read", "blobs:write", "blobs:read", "bus:send", "bus:read",
     "bus:inbox", "secrets:reveal", "archive:admin", "a2a_read",
@@ -192,10 +192,10 @@ class TestControllerServiceIdentity:
         assert rec["install_id"]
         assert rec["canonical_id"].startswith("taos-controller-")
 
-    async def test_service_holds_records_write_only(self, tmp_path):
+    async def test_service_holds_records_write_and_a2a_receive(self, tmp_path):
         registry, grants, data_dir, keypair, rec = await _ensure(tmp_path)
         scopes = {g["scope"] for g in await grants.list_grants(rec["canonical_id"])}
-        assert scopes == {"records:write"}
+        assert scopes == {"records:write", "a2a_receive"}
 
     async def test_token_written_0600_in_secrets_area_and_verifies(self, tmp_path):
         registry, grants, data_dir, keypair, rec = await _ensure(tmp_path)
@@ -234,8 +234,6 @@ class TestControllerServiceIdentity:
         assert not (data_dir / ".secrets" / "taos_controller_token").exists()
 
     async def test_deferred_without_install_id(self, tmp_path, monkeypatch):
-        import tinyagentos.controller_service_identity as mod
-
         monkeypatch.setattr("tinyagentos.controller_service_identity.read_install_id", lambda _d: "")
         registry, grants, data_dir, _keypair, rec = await _ensure(tmp_path, user_id="user-1")
         assert rec is None
@@ -282,7 +280,7 @@ class TestServiceIdentityOverRealLifespan:
             assert rec["handle"] == "service:controller"
             assert rec["user_id"] == app1.state.auth.get_primary_user()["id"]
             scopes = {g["scope"] for g in await gr1.list_grants(rec["canonical_id"])}
-            assert scopes == {"records:write"}
+            assert scopes == {"records:write", "a2a_receive"}
             # The token verifies as a service principal and lives in the secrets area.
             from tinyagentos.controller_service_identity import controller_token_path
 
@@ -574,11 +572,11 @@ class TestRenewalThroughRealLifespan:
         after = rows()
         mine = agent["canonical_id"]
         # Every pre-existing row is still there, byte for byte (row-count parity
-        # for the existing agent), and the only controller row added is the
-        # one records:write grant.  The native agent's own baseline grants are
-        # the OS's other first-boot identity and are not part of this change.
+        # for the existing agent), and the only controller rows added are the
+        # grant-set rows (records:write, a2a_receive).  The native agent's own
+        # baseline grants are the OS's other first-boot identity, not this change.
         assert [r for r in after if r[0] == mine] == before
-        assert [r[1] for r in after if r[0].startswith("taos-controller-")] == ["records:write"]
+        assert sorted(r[1] for r in after if r[0].startswith("taos-controller-")) == ["a2a_receive", "records:write"]
         assert set(before) <= set(after)
 
 
@@ -680,22 +678,22 @@ class TestGrantsFeedAndRevocation:
         assert r.status_code == 200, r.text
         return sorted(g["scope"] for g in r.json()["grants"])
 
-    async def test_feed_has_exactly_records_write_and_revocation_sticks(self, tmp_path, monkeypatch):
+    async def test_feed_has_exactly_the_grant_set_and_revocation_sticks(self, tmp_path, monkeypatch):
         monkeypatch.setattr(csi, "RENEWAL_INTERVAL_SECONDS", 0.05)
         work = tmp_path / "w"
         work.mkdir()
         async with _lifespan(work) as app:
             cid = next(r["canonical_id"] for r in await app.state.agent_registry.list_all()
                        if r["origin"] == "taos-controller")
-            assert await self._feed(app, cid) == ["records:write"]
+            assert await self._feed(app, cid) == ["a2a_receive", "records:write"]
             await app.state.agent_grants.revoke_grant(cid, "records:write")
-            assert await self._feed(app, cid) == []
+            assert await self._feed(app, cid) == ["a2a_receive"]
             # Let the renewal loop pass several times: it must not bring it back.
             await asyncio.sleep(0.5)
-            assert await self._feed(app, cid) == []
+            assert await self._feed(app, cid) == ["a2a_receive"]
         # Nor does a restart.
         async with _lifespan(work) as app2:
-            assert await self._feed(app2, cid) == []
+            assert await self._feed(app2, cid) == ["a2a_receive"]
 
 
 class TestControllerRecordConfusedDeputy:

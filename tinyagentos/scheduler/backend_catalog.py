@@ -27,6 +27,7 @@ from tinyagentos.scheduler.resource_shape import (
     BackendResourceShape,
     get_default_shape,
 )
+from tinyagentos.scheduler.types import Capability
 
 logger = logging.getLogger(__name__)
 
@@ -59,9 +60,9 @@ BACKEND_CAPABILITIES: dict[str, set[str]] = {
     "flux-fill": {"image-editing"},
     # Speech: ASR via faster-whisper / whisper.cpp OpenAI-compatible servers;
     # TTS via the Kokoro TTS server or MOSS TTS served through SGLang/vLLM-Omni.
-    "whisper": {"asr"},
-    "kokoro": {"tts"},
-    "moss": {"tts"},
+    "whisper": {Capability.SPEECH_TO_TEXT.value},
+    "kokoro": {Capability.TEXT_TO_SPEECH.value},
+    "moss": {Capability.TEXT_TO_SPEECH.value},
 }
 
 # Runtime identity labels per backend type (#61). Separate from

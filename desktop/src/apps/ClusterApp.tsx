@@ -8,12 +8,14 @@ import {
 } from "lucide-react";
 import { Button, Card, CardContent, Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui";
 import { ConfirmDialog } from "@/components/ConfirmDialog";
+import { OptimiserSuggestionItem, type OptimiserSuggestion } from "./ClusterApp.suggestions";
 import type { ClusterWorker, ClusterDevice, WorkerStatus, BleScanDevice, ClusterMap, ClusterResources } from "@/lib/cluster";
 import {
   CapabilityMapList,
   CapabilityMapDetail,
   PlacementOverview,
 } from "./ClusterApp.capabilityMap";
+import { CollectorList, DeviceRights, useDevicesChanged } from "@/components/DeviceRights";
 import { ClusterResourcesPanel } from "./ClusterApp.resources";
 import {
   workerStatus,
@@ -787,10 +789,7 @@ function DeviceDetail({
               label="Token"
               value={device.live_token ? "live" : "signed out"}
             />
-            <LabelValue
-              label="Blocked"
-              value={device.blocked ? "yes" : "no"}
-            />
+            <LabelValue label="Blocked" value={device.blocked ? "yes" : "no"} />
             <LabelValue
               label="Last seen"
               value={formatRelativeSeconds(device.last_seen || device.registered_at)}
@@ -801,6 +800,7 @@ function DeviceDetail({
             />
           </div>
         </Section>
+        {device.live_token && <DeviceRights deviceId={device.device_id} />}
         <Section title="Actions" icon={<Wand2 size={14} className="text-white/70" />}>
           <div className="flex flex-wrap gap-2">
             {device.blocked ? (
@@ -880,12 +880,7 @@ export function ClusterApp({ windowId: _windowId }: { windowId: string }) {
   const [busy, setBusy] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
   const [optimiseResult, setOptimiseResult] = useState<{
-    suggestions: Array<{
-      model_or_service: string;
-      suggested_worker: string;
-      reason: string;
-      improvement?: string;
-    }>;
+    suggestions: Array<OptimiserSuggestion>;
     summary: string;
   } | null>(null);
   const [confirmDialog, setConfirmDialog] = useState<{
@@ -948,6 +943,7 @@ export function ClusterApp({ windowId: _windowId }: { windowId: string }) {
           setSelectedDevice((cur) => {
             if (cur && json.items.some((d: ClusterDevice) => d.device_id === cur))
               return cur;
+            if (userNavigatedBack.current) return null;
             return json.items.length > 0 ? json.items[0].device_id : null;
           });
         }
@@ -959,6 +955,7 @@ export function ClusterApp({ windowId: _windowId }: { windowId: string }) {
     }
     setDevicesLoading(false);
   }, []);
+  useDevicesChanged(fetchDevices);
 
   const fetchMap = useCallback(async () => {
     const requestId = ++mapRequestId.current;
@@ -1682,16 +1679,7 @@ export function ClusterApp({ windowId: _windowId }: { windowId: string }) {
                   <p className="text-xs font-medium text-shell-text-tertiary">Suggestions</p>
                   <ul className="space-y-1" role="list">
                     {(optimiseResult.suggestions ?? []).map((s, i) => (
-                      <li
-                        key={`suggestion-${i}`}
-                        className="text-xs text-shell-text bg-white/[0.03] rounded p-2 border border-white/5"
-                      >
-                        <div className="font-medium">{s.model_or_service}</div>
-                        <div className="text-shell-text-tertiary">
-                          → {s.suggested_worker}
-                        </div>
-                        <div className="text-shell-text-tertiary">{s.reason}</div>
-                      </li>
+                      <OptimiserSuggestionItem key={`suggestion-${i}`} suggestion={s} />
                     ))}
                   </ul>
                 </div>
@@ -1768,9 +1756,7 @@ export function ClusterApp({ windowId: _windowId }: { windowId: string }) {
                     Loading devices...
                   </div>
                 ) : devices.length === 0 ? (
-                  <div className="flex flex-col items-center gap-2 py-6 text-center">
-                    <p className="text-[11px] text-shell-text-tertiary">No devices paired yet.</p>
-                  </div>
+                  <p className="text-[11px] text-shell-text-tertiary text-center py-6">No devices paired yet.</p>
                 ) : (
                   devices
                     .slice()
@@ -1790,6 +1776,7 @@ export function ClusterApp({ windowId: _windowId }: { windowId: string }) {
                       />
                     ))
                 )}
+                <CollectorList />
               </div>
             ) : activeTab === "map" ? (
               <div className="p-3 space-y-2" aria-label="Cluster capability map">

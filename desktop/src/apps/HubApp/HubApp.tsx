@@ -275,7 +275,7 @@ function Timeline({ identityReady }: { identityReady: boolean }) {
       <div className="flex flex-col items-center gap-2 py-16 text-center">
         <Users size={28} className="text-shell-text-tertiary" />
         <p className="text-sm text-shell-text-secondary">
-          No hub identity yet. Publish a post to mint your key.
+          No hub identity yet. Publish a post to create your key.
         </p>
       </div>
     );

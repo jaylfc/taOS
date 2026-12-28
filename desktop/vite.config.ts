@@ -228,6 +228,12 @@ export default defineConfig({
     environment: "jsdom",
     globals: true,
     setupFiles: ["./vitest.setup.ts"],
+    // Scene core tests live in shared/scene so the native host and the web
+    // app load one module. The default include stays inside this package.
+    include: [
+      "**/*.{test,spec}.?(c|m)[jt]s?(x)",
+      "../shared/scene/**/*.test.mjs",
+    ],
     // The jsdom suite (2600+ tests) OOM-killed a worker intermittently on the
     // 2-core CI runner, failing the whole run with no assertion. Since Vitest 4
     // these options are top-level: bound the fork pool with maxWorkers/minWorkers
@@ -243,6 +249,13 @@ export default defineConfig({
       "**/node_modules/**",
       "**/dist/**",
       "tests/**",
+      // The window-frame harness specs are Playwright tests: they drive a real
+      // browser through @playwright/test, whose test.describe() vitest cannot
+      // collect (it fails the whole run with "did not expect test.describe()
+      // to be called here"). They run under their own config instead:
+      //   npx playwright test --config frame-harness/playwright.config.ts
+      // (tsk-ujycpe, round 3).
+      "frame-harness/**",
       // QUARANTINE (#114): these suites drift against in-progress redesigns or
       // are order-dependent. They are excluded so the CI vitest gate stays
       // green over the ~1,900 healthy tests. Un-exclude each as its owning work
@@ -341,6 +354,10 @@ export default defineConfig({
     },
   },
   server: {
+    // shared/scene is outside this package. Vitest loads it for the scene core.
+    fs: {
+      allow: [path.resolve(__dirname, "..", "shared", "scene"), path.resolve(__dirname)],
+    },
     proxy: {
       "/api": "http://localhost:6969",
       "/ws": { target: "ws://localhost:6969", ws: true },

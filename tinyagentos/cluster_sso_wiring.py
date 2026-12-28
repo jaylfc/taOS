@@ -17,6 +17,7 @@ from typing import Any, Callable
 
 import httpx
 
+from tinyagentos.saver_tokens import SaverTokenStore
 from tinyagentos.sso_store import ClusterSsoStore
 
 logger = logging.getLogger(__name__)
@@ -200,6 +201,7 @@ def wire_cluster_sso(app: Any, data_dir: Path) -> Any:
     """
     store = ClusterSsoStore(data_dir / "cluster_sso.db")
     app.state.sso = store
+    app.state.saver_tokens = SaverTokenStore()
     install_logout_signout(app)
     from tinyagentos.routes.cluster_sso_node import install_node_revoke_hook
 

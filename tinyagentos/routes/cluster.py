@@ -18,6 +18,13 @@ from tinyagentos.auth_context import require_admin
 from tinyagentos.cluster.capabilities import hardware_to_targets
 from tinyagentos.cluster.capabilities import potential_capabilities as _potential_capabilities
 from tinyagentos.cluster.optimiser import ClusterOptimiser
+from tinyagentos.cluster.pairing_requests import (
+    PairingAnnounce,
+    PairingClaim,
+    PairingConfirm,
+    PairingIdentityProof,
+    reserved_name_reason,
+)
 from tinyagentos.cluster.worker_auth import _HMACError, require_worker_hmac
 from tinyagentos.cluster.worker_protocol import WorkerInfo
 from tinyagentos.rate_limit import MovingWindowLimiter, rate_limited_response
@@ -67,31 +74,6 @@ _manual_claim_hits = _manual_claim_limiter.hits
 
 
 # ---------------------------------------------------------------------------
-# Pairing models
-# ---------------------------------------------------------------------------
-
-class PairingAnnounce(BaseModel):
-    name: str
-    url: str
-    platform: str = ""
-    code_hash: str
-
-
-class PairingConfirm(BaseModel):
-    name: str
-    code: str
-
-
-class PairingClaim(BaseModel):
-    name: str
-    code: str
-
-
-class PairingIdentityProof(BaseModel):
-    nonce: str
-
-
-# ---------------------------------------------------------------------------
 # Pairing endpoints
 # ---------------------------------------------------------------------------
 
@@ -101,6 +83,8 @@ _CODE_HASH_RE = re.compile(r"^[0-9a-f]{64}$")
 @router.post("/api/cluster/pairing/announce")
 async def pairing_announce(request: Request, body: PairingAnnounce):
     """Unauthenticated — worker announces itself with a code hash."""
+    if reason := reserved_name_reason(body.name):
+        return JSONResponse({"error": reason}, status_code=400)
     if not body.name or not body.url:
         return JSONResponse({"error": "name and url are required"}, status_code=400)
     if not _CODE_HASH_RE.match(body.code_hash):
@@ -130,6 +114,8 @@ async def pairing_confirm(request: Request, body: PairingConfirm):
     ok, err = _require_admin(request)
     if not ok:
         return err
+    if reason := reserved_name_reason(body.name):
+        return JSONResponse({"error": reason}, status_code=400)
     store = request.app.state.cluster_pairing
     state = await store.pairing_state(body.name)
     if state is None or not state["has_pending"]:
@@ -138,7 +124,7 @@ async def pairing_confirm(request: Request, body: PairingConfirm):
         return JSONResponse({"error": "No pending pairing for this worker"}, status_code=404)
     if state["expired"]:
         return JSONResponse({"error": "Pairing request has expired"}, status_code=410)
-    confirmed = await store.confirm(body.name, body.code)
+    confirmed = await store.confirm(body.name, body.code, getattr(request.state, "user_id", "") or "")
     if not confirmed:
         return JSONResponse({"error": "Incorrect pairing code"}, status_code=403)
     return {"status": "confirmed"}
@@ -231,7 +217,7 @@ async def pairing_manual(request: Request, body: ManualPairAuthorize):
     if parsed.scheme not in ("http", "https") or not parsed.hostname:
         return JSONResponse({"error": "invalid worker address"}, status_code=400)
     store = request.app.state.cluster_pairing
-    await store.manual_authorize(url, code)
+    await store.manual_authorize(url, code, getattr(request.state, "user_id", "") or "")
     return {"status": "authorized"}
 
 
@@ -246,6 +232,8 @@ async def pairing_manual_claim(request: Request, body: ManualPairClaim):
             "too many pairing attempts; slow down and retry",
             _manual_claim_limiter.retry_after(client_ip),
         )
+    if reason := reserved_name_reason(body.name):
+        return JSONResponse({"error": reason}, status_code=400)
     store = request.app.state.cluster_pairing
     result = await store.manual_claim(body.name, body.code)
     if result is None:

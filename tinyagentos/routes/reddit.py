@@ -42,7 +42,7 @@ async def _get_token(request: Request) -> str | None:
     """Return the Reddit OAuth token from SecretsStore, or None if not stored."""
     try:
         secrets = request.app.state.secrets
-        secret = await secrets.get(_REDDIT_TOKEN_SECRET)
+        secret = await secrets.get(_REDDIT_TOKEN_SECRET, source="reddit")
         if secret:
             return secret["value"]
     except Exception as exc:

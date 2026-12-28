@@ -70,7 +70,7 @@ class FakeCluster:
 
 
 class Secrets:
-    async def get(self, name):
+    async def get(self, name, **_kwargs):
         return {"value": "tok-strata"} if name == "STRATA_TOK" else None
 
 

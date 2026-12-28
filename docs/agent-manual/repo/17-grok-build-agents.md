@@ -19,6 +19,8 @@ installer is `tinyagentos/scripts/install_grok-build.sh`.
    repo, the agent's workspace) and enables `taos-grok-build-bridge.service`.
 3. The deploy also installs the git author guard and the bus identity modules
    shared with Kilo agents (`/opt/taos/kilo_identity`).
+   Commits in the container carry the name and email of the taOS person who
+   owns the agent (`docs/kilo-agent-credentials.md`, "Git author").
 
 ## Sign in (one time)
 

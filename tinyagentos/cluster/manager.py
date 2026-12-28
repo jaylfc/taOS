@@ -7,6 +7,8 @@ import secrets
 import time
 from typing import TYPE_CHECKING, Coroutine
 
+from tinyagentos.cluster.monitor_error import RepeatedErrorLog
+from tinyagentos.cluster.offline_alert import offline_alert_text, offline_duration_prefix
 from tinyagentos.cluster.gpu_devices import (
     apply_device_report,
     apply_vram_report,
@@ -19,6 +21,8 @@ from tinyagentos.cluster.worker_protocol import (
     RESOURCE_CLASS_RE,
     GpuLease,
     WorkerInfo,
+    canonical_capabilities,
+    canonical_capability,
 )
 
 if TYPE_CHECKING:
@@ -160,8 +164,9 @@ class ClusterManager:
         """Monitor worker heartbeats, mark stale workers as offline, and
         sweep expired GPU leases.  Auto-completes draining workers
         whose leases have all been released (taOS #890)."""
+        errors = RepeatedErrorLog("Monitor loop iteration error")
         while True:
-            try:
+            with errors:
                 # taOS #640: controller fence — if another controller instance
                 # has advanced the durable generation beyond ours, self-disable
                 # to prevent split-brain (CodeRabbit PR #1928).
@@ -235,8 +240,7 @@ class ClusterManager:
                             try:
                                 await self._notifications.emit_event(
                                     "worker.leave",
-                                    f"Worker '{worker.name}' went offline",
-                                    f"No heartbeat for {HEARTBEAT_TIMEOUT}s. Capabilities may be reduced.",
+                                    *offline_alert_text(worker),
                                     level="warning",
                                 )
                             except Exception:
@@ -329,9 +333,7 @@ class ClusterManager:
                                         worker.name)
                 async with self._lease_lock:
                     self._sweep_expired_leases()
-                await asyncio.sleep(5)
-            except Exception:
-                logger.exception("Monitor loop iteration error")
+            await asyncio.sleep(5)
 
     def _monitor_task_done(self, task: asyncio.Task) -> None:
         """Called when _monitor_task finishes unexpectedly.
@@ -387,6 +389,7 @@ class ClusterManager:
 
         prev = self._workers.get(info.name)
         prev_status = prev.status if prev is not None else None
+        prev_last_heartbeat = getattr(prev, "last_heartbeat", None) if prev is not None else None
         # A device never becomes a worker by re-registering: the stored
         # kind="device" wins over whatever the new registration carries, so
         # the device exclusions in get_workers_for_capability and
@@ -396,6 +399,10 @@ class ClusterManager:
             logger.warning("Registration for device '%s' asked for kind=%r; kept kind=device", info.name, info.kind)
             info.kind = "device"
 
+        # taOS #3231: canonicalise legacy capability labels (asr/tts) so
+        # a worker that has not upgraded yet keeps routing under the long
+        # names (speech-to-text / text-to-speech).
+        info.capabilities = canonical_capabilities(info.capabilities)
         info.registered_at = time.time()
         info.last_heartbeat = time.time()
         if info.free_vram_mb is not None:
@@ -438,7 +445,7 @@ class ClusterManager:
                 )
             elif prev_status in ("offline", "stale"):
                 # Known worker re-registering after being offline
-                msg = f"Platform: {info.platform}, {hw_summary}"
+                msg = offline_duration_prefix(prev_last_heartbeat, info.registered_at) + f"Platform: {info.platform}, {hw_summary}"
                 if newly_unlocked:
                     msg += f"\n\nNewly unlocked: {', '.join(newly_unlocked)}"
                 await self._notifications.emit_event(
@@ -644,7 +651,7 @@ class ClusterManager:
                         flat_available.append(m)
             worker.available_models = flat_available
         if capabilities is not None:
-            worker.capabilities = list(capabilities)
+            worker.capabilities = canonical_capabilities(capabilities)
         if kv_cache_quant_support is not None:
             worker.kv_cache_quant_support = list(kv_cache_quant_support)
         if kv_cache_quant_k_support is not None:
@@ -1210,10 +1217,11 @@ class ClusterManager:
         docs/taosusb-pairing-plan.md). This is the model mesh's candidate
         pool (``TaskRouter.route_request`` -> chat/embed/image-generation),
         so the guard here is the one that matters most."""
+        capability = canonical_capability(capability)
         eligible = [
             w for w in self._workers.values()
             if w.status in ("online", "update-available")
-            and capability in w.capabilities
+            and capability in canonical_capabilities(w.capabilities)
             and getattr(w, "kind", "worker") != "device"
         ]
         return sorted(eligible, key=lambda w: w.load)
@@ -1382,7 +1390,9 @@ class ClusterManager:
                     backends=json.loads(row.get("backends", "[]")),
                     models=json.loads(row.get("models", "[]")),
                     available_models=json.loads(row.get("available_models", "[]")),
-                    capabilities=json.loads(row.get("capabilities", "[]")),
+                    capabilities=canonical_capabilities(
+                        json.loads(row.get("capabilities", "[]"))
+                    ),
                     status="stale",
                     last_heartbeat=row.get("last_heartbeat", 0),
                     registered_at=row.get("registered_at", 0),

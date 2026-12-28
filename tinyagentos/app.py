@@ -63,6 +63,8 @@ from tinyagentos.agent_image import is_prefetch_enabled as _is_prefetch_enabled
 from tinyagentos.agent_image import register_prefetch_endpoint
 from tinyagentos.agent_messages import AgentMessageStore
 from tinyagentos.app_containers import AppContainersStore
+from tinyagentos.container_record import recorder
+from tinyagentos.containers import set_creation_recorder
 from tinyagentos.app_orchestrator import AppOrchestrator
 from tinyagentos.auth import AuthManager
 from tinyagentos.auth_context import current_user, require_owner_or_admin
@@ -361,6 +363,9 @@ def create_app(data_dir: Path | None = None, catalog_dir: Path | None = None) ->
     from tinyagentos.agent_registry_store import AgentRegistryStore, load_or_create_signing_keypair
 
     agent_registry_store = AgentRegistryStore(data_dir / "agent_registry.db")
+    # Per-person agent view (looks only); its own database, never writes the registry, config or relationships.db.
+    from tinyagentos.agent_view_store import AgentViewStore
+    agent_view_store = AgentViewStore(data_dir / "agent_view.db")
     agent_registry_keypair = load_or_create_signing_keypair(data_dir)
 
     from tinyagentos.auth_requests_store import AuthRequestsStore
@@ -584,6 +589,8 @@ def create_app(data_dir: Path | None = None, catalog_dir: Path | None = None) ->
     from tinyagentos.coding_sessions.launcher import CodingSessionLauncher
     from tinyagentos.coding_sessions.store import CodingSessionStore
     coding_session_store = CodingSessionStore(data_dir / "coding_sessions.db")
+    from tinyagentos.coding_live.store import CodingLiveStore
+    coding_live_store = CodingLiveStore(data_dir / "coding_sessions.db")
     coding_launcher = CodingSessionLauncher()
 
     from tinyagentos.container_requests_store import ContainerRequestStore
@@ -596,6 +603,7 @@ def create_app(data_dir: Path | None = None, catalog_dir: Path | None = None) ->
     taos_agent_actions = TaosAgentActionStore(data_dir / "taos_agent_actions.db")
     from tinyagentos.device_stores import LockFeedTokenStore, open_device_stores  # noqa: F401 (store-wiring gate names LockFeedTokenStore here)
     device_stores = open_device_stores(data_dir)
+    from tinyagentos.device_removal import forget_removed_devices
     from tinyagentos.device_pair_requests_store import DevicePairRequestsStore
     device_pair_requests_store = DevicePairRequestsStore(data_dir / "device_pair_requests.db")
     from tinyagentos.push.apns import apns_sender_from_env
@@ -646,7 +654,7 @@ def create_app(data_dir: Path | None = None, catalog_dir: Path | None = None) ->
     knowledge_ingest = IngestPipeline(
         store=knowledge_store,
         http_client=http_client,
-        notifications=notif_store,
+        notifications=notif_store, config=config, registry=agent_registry_store, auth=auth_manager,
         category_engine=knowledge_category_engine,
         qmd_base_url=config.qmd.get("url", "http://localhost:7832"),
         llm_base_url=config.backends[0].get("url", "") if config.backends else "",
@@ -694,6 +702,7 @@ def create_app(data_dir: Path | None = None, catalog_dir: Path | None = None) ->
         await _store_registry.init_all([
             agent_registry_store, auth_requests_store, password_reset_store,
             agent_scope_requests_store, agent_grants_store, x_watch_store,
+            agent_view_store,
         ])
         app.state.agent_grants = agent_grants_store
         app.state.x_watch_store = x_watch_store
@@ -857,7 +866,7 @@ def create_app(data_dir: Path | None = None, catalog_dir: Path | None = None) ->
         if isinstance(_cfg_raw, dict) and "github_app_private_key" in _cfg_raw:
             _legacy_key = str(_cfg_raw.get("github_app_private_key", "") or "")
             if _legacy_key:
-                _existing = await secrets_store.get("github-app-private-key")
+                _existing = await secrets_store.get("github-app-private-key", source="internal:app-migration")
                 # Treat an existing row with an empty value as missing so the
                 # migration writes the real key instead of silently skipping it.
                 if not _existing or not _existing.get("value"):
@@ -895,7 +904,7 @@ def create_app(data_dir: Path | None = None, catalog_dir: Path | None = None) ->
             doc_review_store, project_notes_store, project_lists_store,
             project_list_entries_store, decision_store,
             execution_policy_store, shared_docs_store, todo_store,
-            coding_session_store, container_request_store, canvas_store,
+            coding_session_store, coding_live_store, container_request_store, canvas_store,
             desktop_settings, taos_agent_actions, device_stores.device, device_stores.lock_feed,
             device_pair_requests_store, user_memory, installed_apps,
             feedback_store, client_log_store, userspace_apps,
@@ -904,7 +913,9 @@ def create_app(data_dir: Path | None = None, catalog_dir: Path | None = None) ->
             install_registry_store, app_containers_store, store_submissions,
             skills, themes, knowledge_store, mcp_store,
         ])
+        set_creation_recorder(recorder(app_containers_store, cluster_pairing_store, app.state))
         await guest_outbox.prune()
+        await forget_removed_devices(device_stores.device, device_pair_requests_store)
         app.state.mail_store = mail_store
         app.state.calendar_store = calendar_store
         app.state.todo_store = todo_store
@@ -1118,6 +1129,8 @@ def create_app(data_dir: Path | None = None, catalog_dir: Path | None = None) ->
                 await _asyncio.sleep(300)
 
         _create_supervised_task(_ephemeral_sweep_loop(app), app.state._background_tasks)
+        from tinyagentos.a2a_names_sender import start_registry_loops
+        start_registry_loops(app)
 
         async def _browser_reap_loop(app: FastAPI) -> None:
             import asyncio as _asyncio
@@ -1526,7 +1539,7 @@ def create_app(data_dir: Path | None = None, catalog_dir: Path | None = None) ->
             from tinyagentos.containers.backend import get_backend as _get_container_backend
             from tinyagentos.disk_quota import DiskQuotaMonitor
             _dq_backend = _get_container_backend()
-            app.state.disk_quota_monitor = DiskQuotaMonitor(config, _dq_backend, notif_store)
+            app.state.disk_quota_monitor = DiskQuotaMonitor(config, _dq_backend, notif_store, registry=agent_registry_store, auth=auth_manager)
         except Exception:
             logger.exception(
                 "disk quota monitor failed to initialise (likely because no container backend is "
@@ -1807,6 +1820,7 @@ def create_app(data_dir: Path | None = None, catalog_dir: Path | None = None) ->
         # best-effort: keypair-load failure disables push but never blocks
         # startup, and the sender itself is dispatched off-loop inside add().
         try:
+            from tinyagentos.device_push_audience import broadcast_check
             from tinyagentos.notifications_push import send_device_push, send_web_push
             from tinyagentos.routes.desktop_browser.vapid import load_or_create_vapid_keypair
 
@@ -1825,12 +1839,7 @@ def create_app(data_dir: Path | None = None, catalog_dir: Path | None = None) ->
                 if not row.get("user_id"):
                     _source = row.get("source") or "system"
 
-                    async def _broadcast_check(
-                        user_id: str, _src: str = _source
-                    ) -> bool:
-                        return await notif_store.live_delivery_allowed(user_id, _src)
-
-                    delivery_check = _broadcast_check
+                    delivery_check = broadcast_check(app.state.auth, notif_store, _source)
 
                     async def _broadcast_persistent(
                         user_id: str, _src: str = _source
@@ -1853,7 +1862,7 @@ def create_app(data_dir: Path | None = None, catalog_dir: Path | None = None) ->
                     row,
                     device_store=app.state.device_store,
                     apns_sender=app.state.apns_sender,
-                    up_sender=app.state.unifiedpush_sender,
+                    up_sender=app.state.unifiedpush_sender, delivery_check=delivery_check,
                 )
 
             notif_store.set_push_sender(_web_push_sender)
@@ -2025,6 +2034,7 @@ def create_app(data_dir: Path | None = None, catalog_dir: Path | None = None) ->
         await contacts_store.close()
         await coding_workspaces_store.close()
         await install_registry_store.close()
+        set_creation_recorder(None)
         await app_containers_store.close()
         await user_memory.close()
         await desktop_settings.close()
@@ -2109,6 +2119,7 @@ def create_app(data_dir: Path | None = None, catalog_dir: Path | None = None) ->
         await password_reset_store.close()
         await cluster_pairing_store.close()
         await agent_registry_store.close()
+        await agent_view_store.close()
         await github_identities_store.close()
         await github_app_installations.close()
         # Backstop: close every aiosqlite-backed store opened during this
@@ -2260,6 +2271,10 @@ def create_app(data_dir: Path | None = None, catalog_dir: Path | None = None) ->
 
     # Set state eagerly so it's available even without lifespan (e.g. tests)
     app.state.config = config
+    from tinyagentos.activity.bus import BusReader
+    from tinyagentos.activity.feed import ActivityFeed
+    app.state.activity_feed = ActivityFeed()
+    app.state.activity_bus = BusReader(app.state.activity_feed)
     app.state.config_path = config_path
     app.state.data_dir = data_dir
     device_state.seed_id_epoch(app.state.data_dir)
@@ -2340,6 +2355,7 @@ def create_app(data_dir: Path | None = None, catalog_dir: Path | None = None) ->
     app.state.shared_docs_store = shared_docs_store
     app.state.todo_store = todo_store
     app.state.coding_session_store = coding_session_store
+    app.state.coding_live_store = coding_live_store
     app.state.container_request_store = container_request_store
     from tinyagentos.containers.provisioning_policy import PolicyConfig, ProvisioningPolicy
     app.state.provisioning_policy = ProvisioningPolicy(
@@ -2418,6 +2434,7 @@ def create_app(data_dir: Path | None = None, catalog_dir: Path | None = None) ->
     # pre-startup window. In-app taosmd registration uses the separate
     # taosmd_agent_registry key so the two stores do not shadow each other.
     app.state.agent_registry = agent_registry_store
+    app.state.agent_view = agent_view_store
     app.state.taosmd_agent_registry = taosmd_agent_registry
     app.state.agent_registry_keypair = agent_registry_keypair
     app.state.agent_model_keys = agent_model_key_store
@@ -2472,6 +2489,15 @@ def create_app(data_dir: Path | None = None, catalog_dir: Path | None = None) ->
         logger.exception("device TLS cert could not be created")
 
     register_all_routers(app)
+
+    # Declared per-agent permissions (tsk-yfoaf3, #133): recorded, not enforced.
+    # Mounted separately because routes/__init__.py is at its size baseline.
+    from fastapi import Depends as _declared_perms_dep
+    from tinyagentos.middleware.csrf import verify_csrf as _declared_perms_csrf
+    from tinyagentos.routes import agent_permissions as _declared_perms_router
+    app.include_router(
+        _declared_perms_router.router, dependencies=[_declared_perms_dep(_declared_perms_csrf)]
+    )
 
     # Agent base image prefetch status endpoint
     register_prefetch_endpoint(app)

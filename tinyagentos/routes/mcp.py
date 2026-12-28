@@ -224,7 +224,7 @@ async def put_env(server_id: str, body: EnvBody, request: Request):
     prefix = f"mcp:{server_id}:"
     for key, value in body.env.items():
         name = f"{prefix}{key}"
-        existing = await secrets_store.get(name)
+        existing = await secrets_store.get(name, source="internal:mcp")
         if existing:
             await secrets_store.update(name, value=value)
         else:

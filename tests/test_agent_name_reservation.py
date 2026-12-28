@@ -4,16 +4,12 @@ deploy, import, and restore create paths.
 import asyncio
 import io
 import tarfile
-from unittest.mock import AsyncMock, patch
 
 import pytest
-from httpx import ASGITransport, AsyncClient
 
 from tinyagentos.config import (
-    AppConfig,
     release_agent_slug,
     reserve_agent_slug,
-    unique_agent_slug,
     _reserved_agent_slugs,
 )
 
@@ -198,7 +194,7 @@ class TestRouteLevelNameReservation:
 
         # Mock secrets store
         class FakeSecretsStore:
-            async def get_agent_secrets(self, name):
+            async def get_agent_secrets(self, name, **_kwargs):
                 return []
             async def add(self, **kwargs):
                 pass

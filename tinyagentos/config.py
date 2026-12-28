@@ -444,6 +444,10 @@ def normalize_agent(agent: dict) -> dict:
     agent.setdefault("bootstrap_last_seen_at", None)
     return agent
 
+def config_yaml(config: AppConfig) -> str:
+    """The text of config.yaml for *config*."""
+    return yaml.dump(config.to_dict(), default_flow_style=False, sort_keys=False)
+
 def save_config(config: AppConfig, path: Path) -> None:
     # config.yaml holds the entire install, and this runs on the _pin_applied
     # path at boot -- the window a first-boot power cut is most likely to hit.
@@ -452,9 +456,7 @@ def save_config(config: AppConfig, path: Path) -> None:
     # NUL-filled one; its randomised temp name also keeps a second writer
     # (save_config is reachable outside save_config_locked's per-process
     # asyncio.Lock) from sharing one temp inode.
-    atomic_write_text(
-        path, yaml.dump(config.to_dict(), default_flow_style=False, sort_keys=False)
-    )
+    atomic_write_text(path, config_yaml(config))
 
 async def save_config_locked(config: AppConfig, path: Path) -> None:
     async with _config_lock:

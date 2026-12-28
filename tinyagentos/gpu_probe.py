@@ -1,9 +1,12 @@
-"""Per-GPU NVIDIA probe: one row per card, keyed by GPU UUID.
+"""Per-GPU memory probe: one row per card, keyed by GPU UUID.
 
 Every VRAM reader used to look at the first line of nvidia-smi output, so a
 second card was invisible to admission. This module is the single probe: it
 returns a list of :class:`GpuDevice` (index, uuid, name, total, used, free),
 and keeps clearly named aggregate helpers for callers that want one number.
+
+:func:`probe_gpus` answers for NVIDIA cards only. :func:`probe_local_gpus` is
+the one admission uses: NVIDIA where ``nvidia-smi`` exists, else AMD.
 
 ``None`` means "could not be read" and is deliberately distinct from an empty
 or zero reading: admission fails open on ``None``.
@@ -19,11 +22,16 @@ QUERY_FIELDS = "index,uuid,name,memory.total,memory.used"
 # ``probe_gpus(with_pci=True)`` appends the bus id; both row shapes parse.
 PCI_FIELD = "pci.bus_id"
 _FIELD_COUNTS = (5, 6)
+# AMD cards below this are left out. A graphics part inside the processor
+# reports only the small piece reserved for it, not the system memory it really
+# uses, and checking against that piece would refuse every model.
+AMD_MIN_TOTAL_MIB = 6 * 1024
+_MIB = 1024 * 1024
 
 
 @dataclass(frozen=True)
 class GpuDevice:
-    """One GPU as read from nvidia-smi. Sizes are MiB."""
+    """One GPU as read from nvidia-smi or sysfs. Sizes are MiB."""
 
     uuid: str
     index: int
@@ -104,6 +112,48 @@ def probe_gpus(timeout: float = 3.0, *, with_pci: bool = False) -> list[GpuDevic
         return None
     devices = parse_gpu_rows(out.stdout)
     return devices or None
+
+
+def probe_amd_gpus() -> list[GpuDevice] | None:
+    """Return every AMD card of at least 6 GiB, or ``None`` when none can be read.
+
+    Reads the amdgpu driver's sysfs files, so it needs no ROCm tools. A card
+    with a missing or unreadable figure is skipped, never read as zero.
+    """
+    # Imported here: system_stats imports this module.
+    from tinyagentos.system_stats import _amd_device_dirs, _read_int_file
+
+    devices: list[GpuDevice] = []
+    for index, (device, pci_address) in enumerate(_amd_device_dirs()):
+        total = _read_int_file(device / "mem_info_vram_total")
+        used = _read_int_file(device / "mem_info_vram_used")
+        if total is None or used is None or total < AMD_MIN_TOTAL_MIB * _MIB:
+            continue
+        card = device.parent.name
+        devices.append(
+            GpuDevice(
+                uuid=f"amd-{pci_address or card}",
+                index=index,
+                name=f"AMD GPU ({card})",
+                total_mb=total // _MIB,
+                # Round up, so the free figure is never more than there is.
+                used_mb=-(-used // _MIB),
+                pci_bus_id=pci_address,
+            )
+        )
+    return devices or None
+
+
+def probe_local_gpus() -> list[GpuDevice] | None:
+    """Return this host's cards for admission, or ``None`` for "cannot know".
+
+    Where ``nvidia-smi`` exists only its answer counts, also when it fails. The
+    vendors are never mixed: a model that does not fit on the NVIDIA card must
+    not be let through because an AMD card has room.
+    """
+    if shutil.which("nvidia-smi"):
+        return probe_gpus()
+    return probe_amd_gpus()
 
 
 def aggregate_used_total(devices: list[GpuDevice]) -> tuple[int, int]:

@@ -132,7 +132,7 @@ async def _resolve_api_key_for_backend(app_state, backend: dict) -> str | None:
         secrets_store = getattr(app_state, "secrets", None)
         if secrets_store is not None:
             try:
-                rec = await secrets_store.get(secret_name)
+                rec = await secrets_store.get(secret_name, source="providers")
                 if rec and rec.get("value"):
                     return rec["value"]
             except Exception as exc:
@@ -594,7 +594,7 @@ async def add_provider(request: Request, body: ProviderCreate):
             secrets = getattr(request.app.state, "secrets", None)
             if secrets is not None:
                 try:
-                    rec = await secrets.get(secret_name)
+                    rec = await secrets.get(secret_name, source="providers")
                     if rec:
                         api_key = rec.get("value")
                 except Exception as exc:

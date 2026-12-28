@@ -300,6 +300,11 @@ def configure_container_runtime(config: object = None) -> str | None:
     (every host is bare-metal-capable, so auto-detect would shadow LXC/Docker).
     Set ``container_runtime: native`` explicitly in taOS config to use it.
 
+    The ``TAOS_CONTAINER_RUNTIME`` environment variable (jaylfc/taOS#122, set
+    by the installer only when ``--runtime`` was chosen) is an explicit pin that
+    wins over config and auto-detect at every start. A pinned runtime whose CLI
+    is missing is logged as a capability error and is not swapped for another.
+
     Returns the runtime name (``"apple"``, ``"lxc"``, ``"docker"``,
     ``"podman"``, ``"native"``), or ``None`` (after logging a warning) if no
     runtime is available.
@@ -308,6 +313,27 @@ def configure_container_runtime(config: object = None) -> str | None:
     from tinyagentos.containers.lxc import LXCBackend
 
     runtime = getattr(config, "container_runtime", "auto")
+    env_pin = os.environ.get("TAOS_CONTAINER_RUNTIME", "").strip()
+    if env_pin:
+        if env_pin in ("lxc", "docker", "podman"):
+            runtime = env_pin
+            # Say so when the pinned CLI is gone; never switch to another one.
+            from tinyagentos.containers.provisioning_policy import (
+                RuntimeUnavailableError,
+                check_runtime_available,
+            )
+            try:
+                check_runtime_available(env_pin)
+            except RuntimeUnavailableError as exc:
+                logger.error("%s", exc)
+        else:
+            # An unknown pin is a typo, not a directive: log it and fall
+            # through to detection so the host keeps a backend.
+            logger.error(
+                "Unknown TAOS_CONTAINER_RUNTIME=%r (expected lxc, docker or "
+                "podman); ignoring it and auto-detecting as usual.",
+                env_pin,
+            )
     if runtime == "auto":
         runtime = detect_runtime()
     if runtime == "apple":

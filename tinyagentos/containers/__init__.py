@@ -346,10 +346,8 @@ async def create_container(
     skipped for a remote create — the host paths do not exist on the worker;
     the agent reaches the controller over the network (Tailscale) instead.
 
-    ``devices``: list of device configurations to attach to the container.
-    Each device is a dict with keys like ``type``, ``pci``, ``gputype``,
-    ``nvidia.runtime``, etc. GPU devices with ``type: "gpu"`` are added
-    via ``incus config device add``.
+    ``devices``: device dicts (``type``, ``pci``, ``gputype``, ``nvidia.runtime``
+    and so on); ``type: "gpu"`` ones are added via ``incus config device add``.
     """
     import asyncio as _asyncio
     # Refuse to create a local container if the name already exists in ANY project.
@@ -450,6 +448,7 @@ async def create_container(
         ])
         if ecode != 0:
             logger.error(f"incus env set {key} failed: {eout}")
+    await record_created(name, remote)
     return {"success": True, "name": name, "remote": remote}
 
 
@@ -1040,3 +1039,5 @@ __all__ = [
     "migrate_container",
     "get_container_ip",
 ]
+
+from tinyagentos.containers.created import record_created, set_creation_recorder  # noqa: E402,F401

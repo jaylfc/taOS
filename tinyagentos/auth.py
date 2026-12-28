@@ -1192,8 +1192,8 @@ class AuthManager:
         return self.update_profile(username, None, None, country=country)
 
     @_serialized
-    def delete_user(self, username: str, by_admin_username: str) -> None:
-        """Remove a user. Admin only, can't delete self, can't delete last admin."""
+    def check_delete_user(self, username: str, by_admin_username: str) -> dict:
+        """The record ``delete_user`` would remove; ValueError if it may not."""
         caller = self.find_user(by_admin_username)
         if not caller or not caller.get("is_admin"):
             raise ValueError("caller is not an admin")
@@ -1213,6 +1213,14 @@ class AuthManager:
             admins = [u for u in users if u.get("is_admin") and u.get("username") != username]
             if not admins:
                 raise ValueError("cannot delete the last admin")
+        return target
+
+    @_serialized
+    def delete_user(self, username: str, by_admin_username: str) -> None:
+        """Remove a user. Admin only, can't delete self, can't delete last admin."""
+        target = self.check_delete_user(username, by_admin_username)
+        data = self._read_users()
+        users = data.get("users", [])
         # Revoke sessions then remove
         self.revoke_user_sessions(target["id"])
         data["users"] = [u for u in users if u.get("username") != username]

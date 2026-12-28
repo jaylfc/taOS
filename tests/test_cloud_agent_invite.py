@@ -106,9 +106,22 @@ class TestMintCloudAgentInvite:
         assert "taOSgo" in data["error"]
 
     @pytest.mark.asyncio
-    async def test_mint_cloud_agent_http_relay_returns_400(self, client, app, monkeypatch):
-        """Minting cloud_agent with http:// relay must return 400."""
-        monkeypatch.setenv("TAOS_CONTROLLER_RELAY_URL", "http://relay.example.test")
+    @pytest.mark.parametrize(
+        "relay",
+        [
+            "http://relay.example.test",
+            "http://127.0.0.1:6969",
+            "http://localhost:6969",
+            "https://relay.example.test?room=1",
+            "https://relay.example.test#top",
+            "https://relay.example.test?",
+            "https://",
+            "https://[broken",
+        ],
+    )
+    async def test_mint_cloud_agent_unfit_relay_returns_400(self, client, app, monkeypatch, relay):
+        """A relay a cloud agent cannot use, or that breaks the link, must return 400."""
+        monkeypatch.setenv("TAOS_CONTROLLER_RELAY_URL", relay)
         pid = await _create_project(client)
 
         resp = await client.post(
@@ -392,3 +405,34 @@ class TestBuildConnectionBundleCloudAgent:
 
 if __name__ == "__main__":
     pytest.main([__file__, "-v"])
+
+
+class TestMintInviteUrl:
+    """The mint answer carries invite_url: the relay link for cloud_agent, null for agent."""
+
+    @pytest.mark.asyncio
+    async def test_mint_cloud_agent_returns_relay_invite_url(self, client, app, monkeypatch):
+        monkeypatch.setenv("TAOS_CONTROLLER_RELAY_URL", "https://relay.example.test/")
+        pid = await _create_project(client, slug="cloud-url")
+
+        resp = await client.post(
+            f"/api/projects/{pid}/invites",
+            json={"scopes": ["project_tasks"], "approval_mode": "manual", "kind": "cloud_agent"},
+        )
+        assert resp.status_code == 200, resp.text
+        data = resp.json()
+        assert data["invite_url"] == f"https://relay.example.test/i/{data['invite_id']}"
+
+    @pytest.mark.asyncio
+    async def test_mint_agent_returns_null_invite_url(self, client, app, monkeypatch):
+        monkeypatch.setenv("TAOS_CONTROLLER_RELAY_URL", "https://relay.example.test")
+        pid = await _create_project(client, slug="agent-url")
+
+        resp = await client.post(
+            f"/api/projects/{pid}/invites",
+            json={"scopes": ["project_tasks"], "approval_mode": "auto"},
+        )
+        assert resp.status_code == 200, resp.text
+        data = resp.json()
+        assert "invite_url" in data
+        assert data["invite_url"] is None

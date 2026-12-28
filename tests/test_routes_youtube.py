@@ -103,6 +103,23 @@ async def test_ingest_with_title(yt_client):
 
 
 @pytest.mark.asyncio
+async def test_ingest_keeps_the_person_who_asked():
+    app = _build_test_app(item=_make_item())
+
+    @app.middleware("http")
+    async def signed_in(request, call_next):
+        request.state.user_id = "member-1"
+        return await call_next(request)
+
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as c:
+        resp = await c.post("/api/youtube/ingest", json={"url": "https://www.youtube.com/watch?v=test123"})
+    assert resp.status_code == 200
+    call = app.state.ingest_pipeline.submit_background
+    call.assert_awaited_once()
+    assert call.await_args.kwargs["user_id"] == "member-1"
+
+
+@pytest.mark.asyncio
 async def test_ingest_pipeline_error_returns_500(yt_client):
     yt_client.app.state.ingest_pipeline.submit_background = AsyncMock(
         side_effect=Exception("pipeline boom")

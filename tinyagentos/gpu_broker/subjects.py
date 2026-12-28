@@ -12,8 +12,9 @@ Pure: the route gathers the sources and hands them here.
 """
 from __future__ import annotations
 
+from tinyagentos.gpu_broker.engine_kinds import runs_images
 from tinyagentos.gpu_broker.placement_resolve import ENFORCED, NOT_APPLIED
-from tinyagentos.gpu_broker.registry import IMAGE_KINDS, restart_support
+from tinyagentos.gpu_broker.registry import restart_support
 from tinyagentos.gpu_placement import GpuPlacement, default_placement
 
 KIND_ORDER = ("engine", "app", "model")
@@ -99,7 +100,7 @@ class SubjectList:
     def add_engine(self, spec) -> None:
         supported, why = restart_support(spec)
         # admission looks up the placement of the engine a job runs on, which is always an image kind
-        enforced = dict(ENFORCED["engine"] if spec.kind in IMAGE_KINDS else NOT_APPLIED)
+        enforced = dict(ENFORCED["engine"] if runs_images(spec.kind) else NOT_APPLIED)
         self.add("engine", spec.name, source="config", name=spec.display_label, host=engine_host(spec),
                  engine_kind=spec.kind, restart={"supported": supported, "reason": why}, enforced=enforced)
 

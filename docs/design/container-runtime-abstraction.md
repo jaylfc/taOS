@@ -146,7 +146,35 @@ Podman uses the DockerBackend with the binary name swapped (`podman` instead of 
 container_runtime: auto  # auto | lxc | docker | podman
 ```
 
-`auto` runs the detection logic. An explicit value skips detection. Stored in config and editable from the settings page.
+`auto` runs the detection logic. An explicit value skips detection. It can be changed from the settings page, which applies it at once. Known gap: the value is not yet a field of the config file schema, so it is not kept across a restart.
+
+### Installer `--runtime` flag (jaylfc/taOS#122)
+
+`scripts/install-server.sh` accepts `--runtime lxc|docker`, or `TAOS_CONTAINER_RUNTIME=lxc|docker` for unattended installs. LXC stays the default (Jay's 2026-12-09 decision).
+
+**Agent deploy does not work on Docker yet.** The deployer creates agents with incus (`containers/__init__.py:create_container`). `--runtime docker` installs Docker, does not install incus, and says this before installing anything.
+
+- The value is checked first: a missing or unknown value stops the install before any package is touched.
+- A runtime chosen on this run that is still absent after the install step is a hard error. The unchosen default only warns and continues. macOS ignores the choice.
+- Only a chosen runtime is persisted (`Environment=` in the system or user unit; `scripts/taos-run.sh` without systemd). A re-run without the flag keeps it. With no choice nothing is written.
+- A persisted pin wins over the Settings choice and auto-detection at every start. If its CLI is missing, the controller logs a capability error and does not switch runtimes.
+
+### Capability matrix
+
+What works in taOS today. "Yes" = implemented; "No" = not implemented; "n/a" = not applicable.
+
+| Deploy feature                     | LXC (incus) | Docker | Podman | Apple (macOS) | Native |
+|------------------------------------|-------------|--------|--------|---------------|--------|
+| Agent deploy                       | Yes         | No¹    | No¹    | No¹           | No¹    |
+| Volume bind mounts in the backend  | Yes²        | Yes    | Yes    | Yes           | n/a    |
+| systemd inside container           | Yes         | No     | No     | No            | n/a    |
+| GPU passthrough in the backend     | Yes³        | Yes⁴   | Yes⁴   | n/a           | n/a    |
+| Installer default on Linux         | Yes         | No     | No     | n/a           | No     |
+
+¹ Agent deploy only: `deployer.py` calls the incus-only `create_container`, whatever backend is active. Userspace app deploys and container requests go through the active backend.
+² Local containers only, attached as incus disk devices; skipped for remote creates.
+³ incus device passthrough (`nvidia.runtime`, etc.), local containers only.
+⁴ Docker and Podman: `containers/docker.py` passes one `--gpus` flag for a GPU device grant (Podman runs the same backend with `binary=podman`).
 
 ### Settings page
 

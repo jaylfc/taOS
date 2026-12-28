@@ -33,7 +33,7 @@ async def hermes_key_or_problem(app_state) -> tuple[str, JSONResponse | None]:
     if store is None:
         return "", JSONResponse({"error": _HERMES_NOT_READY}, status_code=503)
     try:
-        row = await store.get(HERMES_API_KEY_SECRET)
+        row = await store.get(HERMES_API_KEY_SECRET, source="hermes")
     except Exception:
         logger.warning("taos-agent: could not read the secrets store")
         return "", JSONResponse({"error": _HERMES_NOT_READY}, status_code=503)
