@@ -229,3 +229,10 @@ apps/*/.secret_key
 apps/*/docker-compose.yaml
 apps/*/.env
 apps/*/.env.*
+
+# Window-frame harness capture assets: the fjord wallpaper jpgs are
+# extracted on demand from the wallpaper-files-web branch for the delivery
+# picture capture (tsk-ujycpe). They are owned by the wallpaper card
+# (tsk-eklkjk, exec/wallpaper-files-web) and must NOT be duplicated into this
+# branch; the frame tests do not need them.
+desktop/frame-harness/wallpapers/

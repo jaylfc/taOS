@@ -178,6 +178,20 @@ class DeviceStore(BaseStore):
         )
         return [_row(_SAFE_COLS, r) for r in await cur.fetchall()]
 
+    async def remove_user(self, user_id: str) -> int:
+        """Delete every device of *user_id*, blocked ones included.
+
+        Returns how many rows went. An empty user_id deletes nothing: rows
+        with no person (old installs with a single password) are never swept
+        by an account removal.
+        """
+        assert self._db is not None
+        if not user_id:
+            return 0
+        cur = await self._db.execute("DELETE FROM devices WHERE user_id = ?", (user_id,))
+        await self._db.commit()
+        return cur.rowcount or 0
+
     async def list_deliverable(self) -> list[dict]:
         """Every registered device, across users, that may receive a push:
         not revoked and not blocked."""

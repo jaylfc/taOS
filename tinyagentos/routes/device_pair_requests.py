@@ -388,6 +388,11 @@ async def get_pair_request(request: Request, pair_request_id: str):
                 if not record.get("token_claimed"):
                     if await store.claim_scoped_token(pair_request_id):
                         result["scoped_token"] = device["scoped_token"]
+            elif not record.get("token_claimed"):
+                # Approved, but the device went before it got its key (its
+                # account was removed, or the approval broke off): there is
+                # nothing left to wait for.
+                result.update(status="denied", reason="denied")
 
     return result
 

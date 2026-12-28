@@ -222,13 +222,13 @@ def register_all_routers(app):
     # the {name} path segment (path length differs so this isn't strictly
     # required, but it keeps every /api/agents/... override grouped here).
     _mount(app, 'tinyagentos.routes.delegation', _csrf)
-
     # project_invites is registered before the agents router because it owns the
     # literal /api/agents/invites routes, which must win over the agents router's
     # /api/agents/{name} dynamic route (otherwise GET/DELETE resolve to "agent
     # not found"). Its own routes are all literal, so this reorder cannot shadow
     # any dynamic route in the projects/agents routers.
     _mount(app, 'tinyagentos.routes.project_invites', _csrf)
+    _mount(app, 'tinyagentos.routes.agents_working', _csrf)
     _mount(app, 'tinyagentos.routes.agents', _csrf)
 
     # Persistent terminal lifecycle (#617): /api/agents/{name}/terminals...

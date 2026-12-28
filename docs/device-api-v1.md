@@ -138,6 +138,9 @@ admin includes `server_cert_fingerprint` in its metadata for reference.
 `reason` comes with `denied` only: `"closed"` when the owner closed the pairing
 dialog (the device may ask again after a minute), `"denied"` when the owner
 refused it. A client that ignores the field reads a refusal either way.
+An approved pairing whose device entry is gone before the device got its token
+(the owner's account was removed, for example) also answers `denied` with
+`"denied"`: no token will come, so stop polling.
 
 An expired request returns the same shape with `"status": "expired"` and no
 `reason`.

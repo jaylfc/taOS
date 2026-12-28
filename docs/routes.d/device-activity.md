@@ -28,7 +28,8 @@ and in which thread, never what was written:
   `memory`, `reviewer` or `model`; `pulses[].kind` is `message`, `request`,
   `answer`, `save` or `exchange`.
 - `reviewer` appears after Memory when this device sees at least one Reviewer
-  line from the last hour. Facts: `Last` (the agent that asked), then `Result`
+  line from the last hour, or while the owner has any stored review use for an
+  agent it shows (then with no facts until a review happens again). Facts: `Last` (the agent that asked), then `Result`
   (`Passed`, `Changes needed` or `No result`) when the newest seen review is
   done, then `Model` (short name) when the device may see models. They are of the
   newest review only, never the result of the one before. A review line
@@ -37,13 +38,22 @@ and in which thread, never what was written:
   pulses: an agent that is off or belongs to somebody else leaves no Reviewer
   node, no line and no model light.
 - Models (`model:<name>`) only with the right `activity:read`, off by default:
-  each one asked in the last hour, at most six, with the number of answers and
-  for the gateway the provider. A request through the LLM gateway is a
+  each one asked in the last hour, or the newest model of its agent and route
+  for an agent the owner shows, at most twelve, with the number of answers and
+  for the gateway the provider. The stay rule counts the `session` and `''`
+  routes only when the device holds `sessions:read`, the permission an answer in
+  a coding session needs; a device without it sees neither such a model's node
+  nor its last time. The gateway and review routes are not gated. A model whose
+  last answer is older than the hour stays while its agent is shown, with
+  `No answers in the last hour`; it leaves when the owner hides it or its agent
+  is switched off or stopped. A
+  request through the LLM gateway is a
   `request` and an `answer`; one that failed or broke off has no `answer`. An
   answer in a coding session is one `exchange` from `session:<id>` through the
   model and back; it needs `sessions:read` too. A model's name is short ("Opus",
   "qwen3"), and keeps its tag or its whole id where two would look the same.
-  Embeddings are not shown yet.
+  Embeddings are not shown yet. A model of a coding session that has no agent
+  linked to it is listed with no agents, so its owner can still switch it off.
 - An agent is named only when its owner switched it on (below). A message is
   shown when at least two such agents are in its thread; `about` is the
   name of that thread, at most 48 characters. It stays closed when another
@@ -75,3 +85,13 @@ cookie and CSRF token only, no admin bypass: agents, devices and the host token
 are refused, somebody else's agent is `404`. All agents are off until then. Each
 change is written to the governance trace. The switch stays on this controller:
 it is not in a registry export.
+
+`GET /api/activity/model-switches` lists, for the signed-in person, every model that one
+of their own active agents used in the last 30 days or that has a stored switch:
+`{"models": [{"model", "name", "shown", "agents": [names of the owner's agents that used it]}]}`, sorted by name.
+`PUT /api/activity/model-switches/{model}` with `{"shown": true|false}` flips one switch.
+Same dependency as the agents route: session cookie and CSRF token only, no admin
+bypass: agents, devices and the host token are refused, a model that is not in
+the list is `404`. A model without a row counts as shown, so nothing changes for
+anybody who touches no switch. Each change is written to the governance trace and
+stays on this controller.

@@ -193,7 +193,7 @@ _EXPECTED_SITES = {
     "kilo_runtime.py": {("store", "get"): 2},
     "taos_agent_cli_harnesses.py": {("store", "get"): 1},
     "taos_agent_runtime.py": {("store", "get"): 1},
-    "gpu_broker/service.py": {("app.state.secrets", "get"): 2},
+    "gpu_broker/service.py": {("app.state.secrets", "get"): 1},
     "grok_build_agent/secret_rotation.py": {("store", "get_agent_secrets"): 1},
     "llm_gateway/forward.py": {("store", "get"): 1},
     "routes/auth_broker.py": {("secrets_store", "get"): 1},

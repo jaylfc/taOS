@@ -68,7 +68,7 @@ class ActivityFeed:
         return list(self._ring)
 
 
-def note(state: object, kind: str, agent: object, service: str, detail: str = "") -> None:
+def note(state: object, kind: str, agent: object, service: str, detail: str = "", route: str = "") -> None:
     """For the routes: a picture must never break the work it shows."""
     feed = getattr(state, "activity_feed", None)
     if feed is None or not agent:
@@ -77,3 +77,6 @@ def note(state: object, kind: str, agent: object, service: str, detail: str = ""
         feed.record(kind, agent, service, detail=str(detail or ""))
     except Exception as exc:  # noqa: BLE001
         logger.warning("activity: not recorded (%s)", type(exc).__name__)
+    from tinyagentos.activity.model_switches import note as note_use
+
+    note_use(state, kind, agent, service, route=route)

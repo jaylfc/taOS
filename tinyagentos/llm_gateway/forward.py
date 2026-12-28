@@ -305,7 +305,7 @@ class _SchedulerInUse:
 
     def __init__(self, state: Any, route: Route, asked_by: str = ""):
         if asked_by:
-            note(state, REQUEST, asked_by, PREFIX + route.model_name, route.backend_name)
+            note(state, REQUEST, asked_by, PREFIX + route.model_name, route.backend_name, route="gateway")
         self._scheduler = getattr(state, "model_scheduler", None)
         self._model_name = getattr(route, "model_name", "")
         self._backend_name = getattr(route, "backend_name", "")
@@ -379,7 +379,7 @@ def _record_request_start(state: Any, route: Route, principal: str) -> float:
     for a session is ``user:<id>`` (``llm_gateway/auth.py``), the same spelling
     the session dependency produces on the read side.
     """
-    note(state, REQUEST, principal, PREFIX + route.model_name, route.backend_name)
+    note(state, REQUEST, principal, PREFIX + route.model_name, route.backend_name, route="gateway")
     feed = _activity_feed(state)
     if feed is not None:
         try:
@@ -408,7 +408,7 @@ def _record_request_finish(
 
     ``answered`` is for the activity feed alone."""
     if answered and reason is None:  # else no answer came
-        note(state, ANSWER, principal, PREFIX + route.model_name, route.backend_name)
+        note(state, ANSWER, principal, PREFIX + route.model_name, route.backend_name, route="gateway")
     feed = _activity_feed(state)
     if feed is None:
         return

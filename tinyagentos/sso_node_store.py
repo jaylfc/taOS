@@ -164,6 +164,6 @@ class NodeSsoMixin:
         """Drop every link, link request and opt-in of the nodes under *prefix*."""
         assert self._db is not None, "store not initialised"
         like = _like_prefix(prefix)
-        for table in ("sso_node_links", "sso_node_link_requests", "sso_device_approvals"):
+        for table in ("sso_node_links", "sso_node_link_requests", "sso_device_approvals", "sso_node_savers"):
             await self._db.execute(f"DELETE FROM {table} WHERE node_did LIKE ? ESCAPE '\\'", (like,))
         await self._db.commit()
