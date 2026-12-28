@@ -32,6 +32,9 @@ static int layoutZones(const LayoutInput &in, Layout &l, int maxMain) {
     const int inner = pills ? Layout::pillPadding : 0;
     const int itemGap = pills ? int(std::lround(l.iconSize * double(Layout::pillItemGap) / 28.0)) : 0;
 
+    // A round island (one item, pills only): as long as the strip is thick, its slot the whole circle.
+    const auto round = [&](int z) { return pills && z == in.roundZoneIndex && in.zones[z].size() == 1; };
+
     // Pre-compute non-pill width so the pill can be clamped to fit on screen and never push the row off screen.
     int pillOuter = 0;
     if (!l.vertical && in.pillZoneIndex >= 0 && in.pillZoneIndex < in.zones.size()) {
@@ -39,6 +42,7 @@ static int layoutZones(const LayoutInput &in, Layout &l, int maxMain) {
         if (in.zones.size() > 1) other += (in.zones.size() - 1) * between;
         for (int z = 0; z < in.zones.size(); ++z) {
             if (z == in.pillZoneIndex) continue;
+            if (round(z)) { other += l.stripCross; continue; }
             other += 2 * inner;
             for (int i = 0; i < in.zones[z].size(); ++i) {
                 if (i > 0) other += itemGap;
@@ -56,8 +60,12 @@ static int layoutZones(const LayoutInput &in, Layout &l, int maxMain) {
             pos += between;
         }
         const int start = pos;
-        pos += inner;
-        if (!l.vertical && z == in.pillZoneIndex && in.zones[z].size() == 1) {
+        const int pad = round(z) ? 0 : inner;
+        pos += pad;
+        if (round(z)) {
+            l.itemSlots << QPoint(pos, l.stripCross);
+            pos += l.stripCross;
+        } else if (!l.vertical && z == in.pillZoneIndex && in.zones[z].size() == 1) {
             const int len = std::max(0, pillOuter - 2 * inner);
             l.itemSlots << QPoint(pos, len);
             pos += len;
@@ -71,7 +79,7 @@ static int layoutZones(const LayoutInput &in, Layout &l, int maxMain) {
                 pos += len;
             }
         }
-        pos += inner;
+        pos += pad;
         QRect zr = l.vertical ? QRect(0, start, l.stripCross, pos - start) : QRect(start, 0, pos - start, l.stripCross);
         if (!l.vertical && z == in.pillZoneIndex && l.pillExtraCross > 0) {
             zr.setTop(zr.top() - l.pillExtraCross);
