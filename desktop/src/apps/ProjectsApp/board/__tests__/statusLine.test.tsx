@@ -37,6 +37,11 @@ describe("status line", () => {
     expect(screen.getByText("Order a cake").nextElementSibling).toHaveTextContent(LINE);
   });
 
+  it("is read out with the card", () => {
+    render(<TaskCard task={seed()} onOpen={() => {}} />);
+    expect(screen.getByRole("button", { name: "Order a cake" })).toHaveAccessibleDescription(LINE);
+  });
+
   it("is absent when there is none", () => {
     render(<TaskCard task={seed({ status_note: "" })} onOpen={() => {}} />);
     expect(screen.queryByTestId("status-line")).toBeNull();
