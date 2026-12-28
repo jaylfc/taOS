@@ -83,6 +83,53 @@ QtObject {
     function tileFill(name) { return tint(text, 0.07 + (hashOf(name) % 6) * 0.02) }
 
     // type scale (px)
+    // The Store's sizes, from its approved pictures (a block of its own).
+    readonly property int storeSide: 272            // the side column
+    readonly property int storeGroupHead: 34        // "Yours" over its two rows
+    readonly property int storeDevice: 56           // the controller at the foot of the side column
+    readonly property int storeGutter: 36           // page sides; storeGutterPhone on a phone
+    readonly property int storeGutterPhone: 20
+    readonly property int storeTop: 44              // above the hero and an app page
+    readonly property int storeShelfGap: 22
+    readonly property int storeShelfTitle: 17
+    readonly property int storeHeroHeight: 262
+    readonly property int storeHeroStacked: 210     // the hero with its cover on top
+    readonly property int storeHeroSplit: 640       // narrower than this the hero stacks
+    readonly property int storeHeroWords: 392       // the column of words beside the cover
+    readonly property int storeHeroPad: 28
+    readonly property int storeHeroInset: 24        // the cover's top edge
+    readonly property int storeHeroRadius: 24
+    readonly property int storeCoverRadius: 14
+    readonly property int storeHeroName: 32
+    readonly property int storeHeroIcon: 64
+    readonly property int storeHeroRowIcon: 48
+    readonly property int storeRow: 74              // an app in a list
+    readonly property int storeRowIcon: 52
+    readonly property int storeRowMin: 420          // a column is added when rows stay at least this wide
+    readonly property int storeRowMax: 720
+    readonly property int storeIconGap: 14
+    readonly property int storeCellPad: 10
+    readonly property int storePill: 30             // Get in a row
+    readonly property int storePillMin: 54
+    readonly property int storeProgress: 76
+    readonly property int storeWebIcon: 56
+    readonly property int storeWebCell: 92
+    readonly property int storeWebGapMax: 76
+    readonly property int storeThemeMin: 230
+    readonly property int storeThemeCard: 148
+    readonly property int storeAppIcon: 96          // the app page
+    readonly property int storeAppIconNarrow: 72
+    readonly property int storeAppName: 28
+    readonly property int storeHeadSplit: 600       // narrower than this Get goes under the name
+    readonly property int storeAppCover: 330
+    readonly property int storeAppCoverRadius: 20
+    readonly property int storeFact: 44
+    readonly property int storeFactMin: 118
+    readonly property int storeDetailMax: 1080       // an app page reads badly wider than this
+    // a logo sits on a white plate in every theme: it was drawn for a light ground
+    readonly property color iconPlate: "#FFFFFF"
+    readonly property color iconPlateEdge: "#1A000000"
+
     readonly property int caption: 11
     readonly property int small: 12
     readonly property int line: 13           // a status line, a button of the new look

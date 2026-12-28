@@ -17,8 +17,7 @@ ColumnLayout {
     objectName: "groupSection"
     Layout.fillWidth: true
     spacing: 6
-    TaosText { text: qsTr("Where it lives"); font.pixelSize: Look.small; font.weight: Font.DemiBold; color: Look.textSecondary
-               font.capitalization: Font.AllUppercase; font.letterSpacing: 0.6
+    TaosText { text: qsTr("Where it lives"); font.pixelSize: Look.title; font.weight: Font.DemiBold
                Accessible.ignored: false; Accessible.role: Accessible.Heading; Accessible.name: text }
     Rectangle {
         Layout.fillWidth: true
@@ -74,6 +73,8 @@ ColumnLayout {
         TaosButton {
             objectName: "updateButton"
             readonly property string us: parent.up.state ? parent.up.state : "idle"
+            // a vouched-for update is pressed at the top of the page; here only the check and "Install anyway"
+            visible: !((us === "available" || us === "updating") && !parent.up.unverified)
             text: us === "available" ? (parent.up.unverified ? qsTr("Install anyway") : qsTr("Update")) : qsTr("Check for updates")
             variant: us === "available" ? "primary" : "outline"; compact: true
             enabled: us !== "checking" && us !== "updating" && (root.st.state === "idle" || root.st.state === "installed")

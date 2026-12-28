@@ -11,6 +11,8 @@ Item {
     StableModel { id: rowsStable; source: page.rows }
     property var engine
     property string query: ""
+    readonly property real side: width < Look.storeHeroSplit ? Look.storeGutterPhone : Look.storeGutter
+    readonly property real headTop: width < Look.storeHeroSplit ? Look.space2 : Look.storeTop
     readonly property var all: visible && engine.revision >= 0 ? engine.themes.themes : []
     readonly property var rows: {
         const q = query.toLowerCase()
@@ -27,7 +29,7 @@ Item {
             x: (parent.width - width) / 2
             spacing: 0
             ColumnLayout {
-                Layout.fillWidth: true; Layout.margins: 24; Layout.bottomMargin: 10; spacing: 2
+                Layout.fillWidth: true; Layout.margins: page.side; Layout.topMargin: page.headTop; Layout.bottomMargin: Look.space3; spacing: 2
                 TaosText { text: qsTr("Themes"); font.pixelSize: Look.pageTitle; font.weight: Font.Bold
                            Accessible.ignored: false; Accessible.role: Accessible.Heading; Accessible.name: text }
                 TaosText {
@@ -36,9 +38,9 @@ Item {
                 }
             }
             Rectangle {
-                Layout.fillWidth: true; Layout.leftMargin: 24; Layout.rightMargin: 24; Layout.bottomMargin: 24
+                Layout.fillWidth: true; Layout.leftMargin: page.side; Layout.rightMargin: page.side; Layout.bottomMargin: Look.space5
                 implicitHeight: Math.max(60, col.implicitHeight)
-                radius: Look.radiusCard; color: Look.surface; clip: true
+                radius: Look.radiusAsk - Look.space1; color: Look.surface; clip: true
                 ColumnLayout {
                     id: col
                     width: parent.width
@@ -75,12 +77,12 @@ Item {
                                     Rectangle { x: 34; y: 18; width: 8; height: 4; radius: 2; color: row.modelData.swatches[1] }
                                 }
                                 ColumnLayout {
-                                    Layout.fillWidth: true; spacing: 1
-                                    TaosText { text: row.modelData.name; font.weight: Font.DemiBold }
+                                    Layout.fillWidth: true; Layout.minimumWidth: 0; spacing: 1
+                                    TaosText { text: row.modelData.name; font.weight: Font.DemiBold; elide: Text.ElideRight; Layout.fillWidth: true }
                                     TaosText { text: row.modelData.description; color: Look.textSecondary; font.pixelSize: Look.small
                                                elide: Text.ElideRight; Layout.fillWidth: true }
                                 }
-                                Chip { text: row.modelData.origin }
+                                Chip { visible: row.width >= Look.storeRowMin; text: row.modelData.origin }
                                 Chip { visible: row.modelData.current; text: qsTr("In use"); tone: "success"; glyph: "check" }
                                 TaosButton {
                                     visible: !row.modelData.current
@@ -96,7 +98,6 @@ Item {
                 }
                 TaosText { visible: page.rows.length === 0; anchors.centerIn: parent; color: Look.textSecondary
                            text: qsTr("No installed theme matches.") }
-                Rectangle { anchors.fill: parent; radius: parent.radius; color: "transparent"; border.width: 1; border.color: Look.hairline }
             }
         }
     }

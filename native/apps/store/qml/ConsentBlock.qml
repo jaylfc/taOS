@@ -39,7 +39,7 @@ Rectangle {
             engine: root.engine
             suggested: root.e.defaultGroup ? root.e.defaultGroup : ({})
             // chosen afresh each time the card is shown, so the row that looks selected is the group used
-            onVisibleChanged: if (visible) reset()
+            onVisibleChanged: if (visible) Qt.callLater(reset)   // not inside the state change that showed the card
             onPicked: (g) => root.engine.chooseGroup(root.appId, g)
         }
         ColumnLayout {

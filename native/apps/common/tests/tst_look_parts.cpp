@@ -347,6 +347,50 @@ private Q_SLOTS:
         QCOMPARE(ink(), token->property("third").value<QColor>());
     }
 
+    // the optional parts of the new Store look: off unless asked for, so the apps that use these parts look as before
+    void theNewOptionsAreOffUnlessAskedFor()
+    {
+        KitProbe k;
+        for (const char *qml : {"AppTile {}", "SidebarItem {}", "SectionHeader {}", "StatusBanner {}", "CoverArt {}"}) {
+            auto o = k.make(QString::fromLatin1(qml));
+            QVERIFY2(o, qml);
+            for (const char *prop : {"plate", "roomy", "strong", "wrap", "fromTop"})
+                if (o->property(prop).isValid())
+                    QVERIFY2(!o->property(prop).toBool(), qml);
+        }
+        auto plain = k.make(u"SidebarItem { text: \"a\" }"_s);
+        auto roomy = k.make(u"SidebarItem { text: \"a\"; roomy: true }"_s);
+        QVERIFY(plain && roomy);
+        QCOMPARE(plain->property("implicitHeight").toInt(), 34);
+        QCOMPARE(roomy->property("implicitHeight").toInt(), 36);
+    }
+
+    void aRoomySidebarRowStillReachesFortyFourOnAPhone()
+    {
+        const Phone phone(true);
+        KitProbe k;
+        auto w = k.window(360, 200, u"SidebarItem { objectName: \"row\"; width: 300; text: \"Apps\"; roomy: true }"_s);
+        QVERIFY(w);
+        QQuickItem *row = named(w.get(), u"row"_s);
+        QVERIFY(row);
+        QCOMPARE(row->height(), 44.0);
+    }
+
+    void aWrappingBannerGrowsAndItsActionCanBeNamed()
+    {
+        KitProbe k;
+        const QString words = u"A long sentence that does not fit on one line of a narrow window, so it has to go on."_s;
+        auto w = k.window(360, 200, u"Column { width: 360; StatusBanner { objectName: \"b\"; width: 360; shown: true; wrap: true; text: \"%1\";"
+                                    " actionText: \"Retry\"; actionObjectName: \"act\"; actionAccessibleName: \"Try the controller again\" } }"_s.arg(words));
+        QVERIFY(w);
+        QQuickItem *banner = named(w.get(), u"b"_s);
+        QVERIFY(banner);
+        QTRY_VERIFY(banner->height() > 36);
+        QQuickItem *act = named(w.get(), u"act"_s);
+        QVERIFY(act);
+        QCOMPARE(act->property("accessibleName").toString(), u"Try the controller again"_s);
+    }
+
     void noNewPartHasAColourOfItsOwn()
     {
         static const QRegularExpression literal(u"[\"']\\s*#[0-9a-fA-F]{3,8}\\s*[\"']|[\"']\\s*rgba?\\(|Qt\\.(rgba|hsla|hsva)\\(\\s*[0-9.]|"

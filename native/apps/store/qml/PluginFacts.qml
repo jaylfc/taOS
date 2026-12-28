@@ -15,16 +15,14 @@ ColumnLayout {
     spacing: 6
     TaosText { visible: !!root.e.notice; objectName: "pluginNotice"; Layout.fillWidth: true; wrapMode: Text.Wrap; color: Look.warning
                text: root.e.notice ? root.e.notice : "" }
-    TaosText { text: qsTr("Adds to"); font.pixelSize: Look.small; font.weight: Font.DemiBold; color: Look.textSecondary
-               font.capitalization: Font.AllUppercase; font.letterSpacing: 0.6
+    TaosText { text: qsTr("Adds to"); font.pixelSize: Look.title; font.weight: Font.DemiBold
                Accessible.ignored: false; Accessible.role: Accessible.Heading; Accessible.name: text }
     Repeater {
         model: root.e.extensionPoints ? root.e.extensionPoints : []
         delegate: TaosText { required property var modelData; objectName: "pluginPoint"; Layout.fillWidth: true; wrapMode: Text.Wrap
                              text: "•  " + modelData.label }
     }
-    TaosText { text: qsTr("Asks for"); font.pixelSize: Look.small; font.weight: Font.DemiBold; color: Look.textSecondary
-               font.capitalization: Font.AllUppercase; font.letterSpacing: 0.6; topPadding: 6
+    TaosText { text: qsTr("Asks for"); font.pixelSize: Look.title; font.weight: Font.DemiBold; topPadding: 6
                Accessible.ignored: false; Accessible.role: Accessible.Heading; Accessible.name: text }
     Repeater {
         model: root.e.grants ? root.e.grants : []

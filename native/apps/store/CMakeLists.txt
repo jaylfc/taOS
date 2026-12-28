@@ -5,9 +5,10 @@ add_subdirectory(core)
 # The Store program links the real confirmation directory. Tests link the other one (see tests/CMakeLists.txt).
 include(${CMAKE_CURRENT_SOURCE_DIR}/../../shell/appgroups/ownerdir.cmake)
 
-set(TAOS_STORE_QML Main.qml StableModel.qml GetButton.qml CardGrid.qml CompactGrid.qml Pill.qml ListPage.qml WebAppsPage.qml ThemesPage.qml
-    InstalledPage.qml DiscoverPage.qml DetailPage.qml AddWebsiteDialog.qml GroupPicker.qml MoveToGroupDialog.qml
-    ConsentBlock.qml PluginFacts.qml GroupSection.qml StoreHeader.qml)
+set(TAOS_STORE_QML Main.qml StableModel.qml Words.js GetButton.qml AppRow.qml CompactGrid.qml IconRow.qml Pill.qml ListPage.qml WebAppsPage.qml
+    ThemesPage.qml InstalledPage.qml DiscoverPage.qml DiscoverHero.qml ThemeShelf.qml DetailPage.qml DetailHead.qml Facts.qml
+    ConsentBlock.qml PluginFacts.qml GroupSection.qml StoreSide.qml StoreHeader.qml StoreNotices.qml AddWebsiteDialog.qml
+    GroupPicker.qml MoveToGroupDialog.qml)
 set(TAOS_STORE_QML_ABS)
 foreach(f ${TAOS_STORE_QML})
   list(APPEND TAOS_STORE_QML_ABS ${CMAKE_CURRENT_SOURCE_DIR}/qml/${f})

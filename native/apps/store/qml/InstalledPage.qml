@@ -10,6 +10,8 @@ Item {
     StableModel { id: rowsStable; source: page.rows }
     property var engine
     property string query: ""
+    readonly property real side: width < Look.storeHeroSplit ? Look.storeGutterPhone : Look.storeGutter
+    readonly property real headTop: width < Look.storeHeroSplit ? Look.space2 : Look.storeTop
     signal openDetail(string id)
     signal gotoSection(string section)
     readonly property var all: visible && engine.revision >= 0 ? engine.installedRows() : []
@@ -32,7 +34,7 @@ Item {
         x: (parent.width - width) / 2
         spacing: 0
         ColumnLayout {
-            Layout.fillWidth: true; Layout.margins: 24; Layout.bottomMargin: 10; spacing: 2
+            Layout.fillWidth: true; Layout.margins: page.side; Layout.topMargin: page.headTop; Layout.bottomMargin: Look.space3; spacing: 2
             TaosText { text: qsTr("Installed"); font.pixelSize: Look.pageTitle; font.weight: Font.Bold
                        Accessible.ignored: false; Accessible.role: Accessible.Heading; Accessible.name: text }
             TaosText { text: qsTr("%1 items").arg(page.rows.filter(x => !x.isHeader).length); color: Look.textSecondary; font.pixelSize: Look.small
@@ -40,8 +42,8 @@ Item {
         }
         Rectangle {
             Layout.fillWidth: true; Layout.fillHeight: true
-            Layout.leftMargin: 24; Layout.rightMargin: 24; Layout.bottomMargin: 20
-            radius: Look.radiusCard; color: Look.surface; clip: true
+            Layout.leftMargin: page.side; Layout.rightMargin: page.side; Layout.bottomMargin: Look.space5
+            radius: Look.radiusAsk - Look.space1; color: Look.surface; clip: true
             ListView {
                 id: list
                 objectName: "list-installed"
@@ -61,8 +63,7 @@ Item {
                         visible: cell.modelData.isHeader === true
                         x: 14; anchors.bottom: parent.bottom; anchors.bottomMargin: 4
                         text: cell.modelData.label ? cell.modelData.label : ""
-                        font.pixelSize: Look.caption; font.weight: Font.DemiBold; color: Look.textSecondary
-                        font.capitalization: Font.AllUppercase; font.letterSpacing: 0.6
+                        font.pixelSize: Look.line; font.weight: Font.DemiBold; color: Look.textSecondary
                         Accessible.ignored: false; Accessible.role: Accessible.Heading; Accessible.name: text
                     }
                     C.ItemDelegate {
@@ -89,7 +90,7 @@ Item {
                     }
                     contentItem: RowLayout {
                         spacing: 12
-                        AppTile { Layout.leftMargin: 12; size: 34; letter: row.modelData.letter ? row.modelData.letter : "?"; iconUrl: row.modelData.iconUrl ? row.modelData.iconUrl : ""; name: row.modelData.name ? row.modelData.name : "" }
+                        AppTile { Layout.leftMargin: 12; size: 34; plate: true; letter: row.modelData.letter ? row.modelData.letter : "?"; iconUrl: row.modelData.iconUrl ? row.modelData.iconUrl : ""; name: row.modelData.name ? row.modelData.name : "" }
                         ColumnLayout {
                             Layout.fillWidth: true; spacing: 1
                             TaosText { text: row.modelData.name ? row.modelData.name : ""; font.weight: Font.DemiBold; elide: Text.ElideRight; Layout.fillWidth: true }
@@ -110,7 +111,6 @@ Item {
                 title: qsTr("Nothing installed yet")
                 detail: page.query !== "" ? qsTr("No installed item matches “%1”.").arg(page.query) : qsTr("Apps, models, web apps and themes you add show up here.")
             }
-            Rectangle { anchors.fill: parent; radius: parent.radius; color: "transparent"; border.width: 1; border.color: Look.hairline }
         }
     }
 }
