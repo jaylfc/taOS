@@ -32,7 +32,7 @@ SideList {
         Keys.onDownPressed: { const n = nextItemInFocusChain(true); if (n && n.parent === parent) n.forceActiveFocus(Qt.TabFocusReason) }
     }
 
-    Section { page: "now"; hue: "blue"; glyph: "bolt"; name: qsTr("Now"); status: qsTr("Everything on %1").arg(side.eng.controllerLabel) }
+    Section { page: "now"; wrapWords: true; hue: "blue"; glyph: "bolt"; name: qsTr("Now"); status: qsTr("Everything on %1").arg(side.eng.controllerLabel) }
     Section { page: "models"; hue: "purple"; glyph: "cpu"; name: qsTr("Models"); status: side.modelsLine }
     Section { page: "jobs"; hue: "orange"; glyph: "play"; name: qsTr("Jobs"); status: side.eng.lines.jobs || ""
               visible: side.eng.hasScheduler }

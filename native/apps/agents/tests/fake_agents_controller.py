@@ -147,6 +147,8 @@ def control(self, verb, path):
                 fc.state[k] = body[k]; handled = True
         if "sitting" in body:
             fc.set_sitting(body["sitting"]); handled = True
+        if body.get("untold"):  # the controller could not tell its own id for the rows
+            fc.state["identity"] = dict(fc.state["identity"], device_id=None); handled = True
         if body.get("same_name"):  # a worker that carries the controller's name, with an agent on it
             fc.state["workers"].append(dict(name=body["same_name"], status="online", kind="worker"))
             fc.state["agent_rows"].append(agent("twin", "Twin", remote=body["same_name"]))

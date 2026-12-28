@@ -38,7 +38,8 @@ inline bool isHere(const QVariantMap &row, const QVariantMap &here, const QVaria
     if (mine.isEmpty())
         return false;
     QString id = text(row, "device_id");
-    if (id.isEmpty() && isController(row))
+    // A null id matches nothing: only a row with neither field (an older shape) borrows the controller's.
+    if (!row.contains(QStringLiteral("device_id")) && !row.contains(QStringLiteral("is_controller")) && isController(row))
         id = text(controller, "device_id");
     return id == mine;
 }

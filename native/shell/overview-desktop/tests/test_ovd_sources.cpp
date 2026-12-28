@@ -133,6 +133,12 @@ private slots:
                                   .first().toMap();
         QVERIFY(!w.value("controller").toBool());
         QVERIFY(!w.value("self").toBool());
+        // a null id matches nothing, also on a row that says it is the controller's
+        QVERIFY(!ControllerFeed::shapeWorkers(QVariantList{QVariantMap{{"name", "local"}, {"device_id", QVariant::fromValue(nullptr)},
+                                                                      {"is_controller", true}}},
+                                              "studio", 100, &gpus,
+                                              {{"device_id", "dl-1"}, {"controller", QVariantMap{{"device_id", "dl-1"}}}})
+                     .first().toMap().value("self").toBool());
         // an agent's device row says itself whether it is on the controller
         QVERIFY(!ControllerFeed::shapeWorkers(QVariantList{QVariantMap{{"name", "local"}, {"local", false}}}, "studio", 100, &gpus)
                      .first().toMap().value("controller").toBool());

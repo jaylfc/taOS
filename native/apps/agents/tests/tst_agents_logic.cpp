@@ -123,6 +123,16 @@ private Q_SLOTS:
         QCOMPARE(place(u"Researcher"_s), u"hearth, Controller"_s);
     }
 
+    // the typed client drops a null id: the row must still not borrow the controller's
+    void a_row_whose_id_is_not_known_is_never_this_computer()
+    {
+        sitting(u"hearth"_s, u""_s);
+        QTRY_COMPARE(place(u"Researcher"_s), u"hearth, Controller, this computer"_s);
+        m_fake->config({{u"untold"_s, true}});
+        m_dir->refresh();
+        QTRY_COMPARE(place(u"Researcher"_s), u"hearth, Controller"_s);
+    }
+
     void a_rename_shows_while_the_app_is_open()
     {
         sitting(u"hearth"_s, u"pixel"_s);
