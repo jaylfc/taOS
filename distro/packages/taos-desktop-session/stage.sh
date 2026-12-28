@@ -14,3 +14,5 @@ cp native/kwin/session/taos-kwin.desktop "$stage/usr/share/wayland-sessions/taos
 chmod 0644 "$stage/usr/share/wayland-sessions/taos-kwin.desktop"
 cp native/shell/greeter/taos-greeter-session "$stage/usr/lib/taos/desktop-session/greeter-native"
 chmod 0755 "$stage/usr/lib/taos/desktop-session/greeter-native"
+# nothing a test or a local run left behind goes into the package
+find "$stage/usr/lib/taos" -name __pycache__ -type d -exec rm -rf {} +
