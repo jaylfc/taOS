@@ -27,3 +27,8 @@ requires:
   ram_mb: 2048
 type: service
 version: 0.3.0
+gpu_queue:
+  kind: comfyui
+  port: 8188
+  ctl:
+    port: 30189

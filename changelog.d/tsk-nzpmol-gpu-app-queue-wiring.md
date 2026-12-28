@@ -1,0 +1,2 @@
+### Added
+- Store install of a GPU app now wires it into the GPU queue headlessly: the comfy-ctl sidecar bearer token (mode 0600) is stored as a controller secret, a gpu_engines config entry (url, ctl_url, ctl_token_secret, gpu) is registered and a placement row pins the engine to the granted card; uninstall reverses all of it. Manifests declare the engine with a new gpu_queue block (kind, port, ctl).
