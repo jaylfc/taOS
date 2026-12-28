@@ -13,13 +13,14 @@ NOTE_INTERVAL = 10.0
 
 # A trigger, so that no path which ends a claim (release, close, park,
 # quarantine, reopen, a plain status edit, or one written later) can forget the
-# line, and it happens in the same statement as the change itself.
+# line or the wait to be checked (``task_to_check.py``), and it happens in the
+# same statement as the change itself.
 _CLEAR_ON_CLAIM_CHANGE = """
 CREATE TRIGGER task_status_line_ends_with_claim
 AFTER UPDATE OF status, claimed_by ON project_tasks
 WHEN OLD.status IS NOT NEW.status OR OLD.claimed_by IS NOT NEW.claimed_by
 BEGIN
-    UPDATE project_tasks SET status_note = '', status_note_at = NULL WHERE id = NEW.id;
+    UPDATE project_tasks SET status_note = '', status_note_at = NULL, to_check_at = NULL WHERE id = NEW.id;
 END
 """
 
