@@ -1916,6 +1916,9 @@ def create_app(data_dir: Path | None = None, catalog_dir: Path | None = None) ->
         # Bind lazy proxies last. Ports were chosen earlier so callers
         # already use them. start_lazy_proxies never raises.
         await start_lazy_proxies(getattr(app.state, "lazy_backend_proxies", {}))
+        from tinyagentos.gpu_broker.service import resume_renders
+
+        app.state.render_resume = asyncio.create_task(resume_renders(app))  # renders a restart cut off
 
         yield
         if _sso is not None:

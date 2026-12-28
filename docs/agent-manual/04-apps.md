@@ -17,5 +17,6 @@
 - **Activity**: live feed of everything agents do (tool calls, model calls, errors).
 - **Decisions**: your inbox for agent approvals and questions.
 - **Observatory**: watch the agent fleet; pause or throttle work lanes.
+- **Rendering**: Blender scenes render on the graphics queue (`taosctl gpu render submit|status|fetch|cancel`, grant `gpu_render`). Pack every file into the .blend. Only where a `blender` engine is set up; the Store cannot install one yet.
 - **Notifications**: the bell. Agents post to it with the `notifications_write` grant.
 - Other bundled apps (Library, Channels, Secrets, Routines, Images, MCP, Guides and more); if you do not know one, guess from its name and point to Guides.

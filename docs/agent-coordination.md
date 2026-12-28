@@ -1322,6 +1322,10 @@ different project, and 403 when the agent lacks the `canvas_read` scope or the
   token nothing is posted, and the asker polls `GET /api/decisions/{id}/agent`.
   An already delivered phone push or desktop toast cannot be withdrawn (no
   recall path exists yet).
+- **gpu_render**: render jobs on the graphics queue. `POST /api/gpu/render-jobs`,
+  `GET /api/gpu-queue/jobs/{id}` and `.../artifacts/{name}`, `DELETE /api/gpu/jobs/{id}`,
+  for the agent's OWN renders only (others read as 404). No image jobs, queue list or
+  settings. See `docs/gpu-placement.md`, "Render jobs".
 - **observatory_control**: the Observatory fleet dials.
   `GET|POST /api/observatory/pause`, `GET|POST /api/observatory/throttle`,
   `GET|POST /api/observatory/approval-mode`, `GET /api/observatory/fleet`,
@@ -3565,6 +3569,7 @@ The allowlist is the union of:
 - A2A GPU read (`/api/a2a/gpu/check`, scope `a2a_receive`).
 - A2A GPU write (`/api/a2a/gpu/{claim,release,request,renew}`, scope `a2a_send`).
 - Observatory (`/api/observatory/*`, scope `observatory_control`).
+- Render jobs (`POST /api/gpu/render-jobs`, `GET /api/gpu-queue/jobs/{id}[/artifacts/{name}]`, `DELETE /api/gpu/jobs/{id}`, scope `gpu_render`).
 - Container requests (`/api/containers/requests`, `/api/container-requests`, `/api/containers/requests/{id}/provision`, `/api/containers/requests/{id}/destroy`, `/api/agents/containers/quota`).
 - Agent self-serve (`/api/agents/me/models` GET, `/api/agents/me/model` POST).
 - **Credential rotation** (`POST /api/agents/registry/{id}/rotate-tokens`) -- identity-only, no scope grant: the route requires the JWT's `sub` to equal the path `canonical_id`, so an agent can rotate its own token and nobody else's. Returns the replacement token and the `storage_guidance` string; the superseded token is rejected by the identity's `token_min_iat` cutoff.

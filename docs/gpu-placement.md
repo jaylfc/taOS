@@ -108,6 +108,52 @@ Engine lifecycle events are generic: `engine_starting`, `engine_ready`, `engine_
 `engine_stopped`, `engine_stop_failed`, each with `detail.engine` and `detail.label`. They
 replace `comfy_*`, which the taOStask app still accepts.
 
+## Render jobs
+
+An engine of kind `blender` renders frames from a `.blend` file. It is its own
+engine kind: an image job never goes to it and a render never goes to ComfyUI.
+
+```yaml
+- name: blender
+  kind: blender
+  url: <blender-ctl base URL>
+  token_secret: <secret holding blender-ctl's Bearer token>
+  gpu: "0"          # card index or UUID; "none" renders on the processor and unloads nothing
+```
+
+**Setting it up is not yet automatic.** The Store cannot install an engine next to a card yet,
+so it does not offer Blender; `app-catalog/services/blender/release.yaml` records the release,
+its address, checksum, licence and sizes. Until that install path exists, `blender-ctl`
+(`tinyagentos/engine_ctl/blender_ctl.py` and `render_in_blender.py`) is run beside a Blender
+folder of its own with bubblewrap, a token file of mode 0600, and the entry above.
+
+| Call | CLI | What |
+| --- | --- | --- |
+| `POST /api/gpu/render-jobs` (multipart) | `taosctl gpu render submit SCENE.blend --frames 1-250` | `scene`, `first`, `last`, `width`, `height`, `samples`, `format` (png or exr), `memory_mib`, `max_run_s`; answers 202 with the job id |
+| `GET /api/gpu-queue/jobs/{id}` | `taosctl gpu render status <id>` | Status, `frames_done` of `frames_total`, every event, one artifact per finished frame |
+| `GET /api/gpu-queue/jobs/{id}/artifacts/{name}` | `taosctl gpu render fetch <id> --out DIR` | A finished frame, also while the rest still renders |
+| `DELETE /api/gpu/jobs/{id}` | `taosctl gpu render cancel <id>` | Stops it, also while it renders, and the engines come back |
+
+- A person sees their own renders (an admin all); an agent needs the `gpu_render` right and sees
+  only its own. Anybody else gets 404. A person's render is band 1, an agent's band 3.
+- **The card.** As for a picture: exclusive engines on the card are unloaded and held, the render
+  runs, and they are loaded again, also after a failure, a cancel or the time limit.
+- **Turns.** A turn lasts at most `render_turn_s` (default 1200). Then, only if somebody waits for
+  the card, it is given back and the render goes to the back until they have started. It continues
+  at the first missing frame, also after a controller restart. A single frame that takes longer
+  than a turn fails the job; raise `render_turn_s` for such scenes.
+- **Limits.** `max_run_s` (default 3600) is rendering time over all turns. The scene may be at most
+  `render_max_scene_mb` (default 2048). Both settings: `taosctl gpu config set` or
+  `PUT /api/gpu/queue/config`.
+- **If the controller dies**, `blender-ctl` stops the render by itself at the end of the turn,
+  before the hold on the unloaded engine runs out and that engine loads again.
+- **A scene is treated as hostile.** Blender runs inside bubblewrap with no network, a read-only
+  system, one writable folder (the job's own), an empty environment and the file's scripts switched
+  off. Without bubblewrap no scene is run at all. Everything the scene uses must be packed into the
+  file (images, sounds, fonts, caches; linked libraries are refused).
+- Scenes and frames stay under the controller's data folder (`gpu-queue-results/render/<id>/`);
+  nothing deletes them.
+
 ## Order of the waiting line
 
 Bands, lowest first: 0 a person waiting live on their own task, 1 work a person is watching

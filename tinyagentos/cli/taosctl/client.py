@@ -17,6 +17,7 @@ import os
 import urllib.error
 import urllib.parse
 import urllib.request
+import uuid
 from pathlib import Path
 from typing import Any, Optional
 
@@ -86,6 +87,49 @@ class TaosClient:
             return json.loads(raw)
         except ValueError:
             return raw.decode(errors="replace")
+
+    def upload(self, path: str, fields: dict, name: str, file) -> Any:
+        """POST a multipart form with one file, read from disk in blocks."""
+        source, boundary = Path(file), uuid.uuid4().hex
+        parts = "".join(f'--{boundary}\r\nContent-Disposition: form-data; name="{k}"\r\n\r\n{v}\r\n'
+                        for k, v in fields.items())
+        safe = source.name.replace('"', "_").replace("\r", "_").replace("\n", "_")
+        head = (parts + f'--{boundary}\r\nContent-Disposition: form-data; name="{name}"; filename="{safe}"\r\n'
+                "Content-Type: application/octet-stream\r\n\r\n").encode()
+        tail = f"\r\n--{boundary}--\r\n".encode()
+        size = source.stat().st_size
+
+        def body():
+            yield head
+            with open(source, "rb") as f:
+                while block := f.read(1024 * 1024):
+                    yield block
+            yield tail
+
+        headers = {"Accept": "application/json", "Content-Type": f"multipart/form-data; boundary={boundary}",
+                   "Content-Length": str(len(head) + size + len(tail))}
+        with self._open(urllib.request.Request(self.base_url + path, data=body(), method="POST",
+                                               headers=headers)) as resp:
+            return json.loads(resp.read() or b"null")
+
+    def download(self, path: str, dest) -> None:
+        """Save what *path* answers to *dest*, whole or not at all."""
+        part = Path(f"{dest}.part")
+        with self._open(urllib.request.Request(self.base_url + path, method="GET")) as resp, open(part, "wb") as out:
+            while block := resp.read(1024 * 1024):
+                out.write(block)
+        os.replace(part, dest)
+
+    def _open(self, req):
+        if self.token:
+            req.add_header("Authorization", f"Bearer {self.token}")
+        try:
+            return urllib.request.urlopen(req, timeout=max(self.timeout, 600))
+        except urllib.error.HTTPError as exc:
+            raw = exc.read() if exc.fp else b""
+            raise ApiError(exc.code, _extract_error(raw, exc.code)) from None
+        except urllib.error.URLError as exc:
+            raise TransportError(f"cannot reach {self.base_url}: {exc.reason}") from None
 
     def get(self, path: str, params: Optional[dict] = None) -> Any:
         return self.request("GET", path, params=params)

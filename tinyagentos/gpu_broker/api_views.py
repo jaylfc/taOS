@@ -11,6 +11,7 @@ from __future__ import annotations
 import asyncio
 
 from tinyagentos.gpu_broker.bands import Placed, stored_band
+from tinyagentos.gpu_broker.engine_kinds import runs_renders
 
 # broker step -> the status the app draws (it knows queued/blocked/starting/running/done/failed/cancelled)
 _STATUS = {"unloading": "starting", "freeing": "running", "reloading": "running"}
@@ -25,11 +26,15 @@ def _requester(job: dict) -> dict:
 
 
 def job_view(job: dict, *, viewer: str | None, placed: Placed | None = None) -> dict:
+    kind = job.get("kind") or "image"
     prompt = job.get("prompt") or ""
+    if kind == "render":
+        s = job.get("settings") or {}
+        prompt = f"Render, frames {s.get('first')} to {s.get('last')}"
     title = prompt.strip().splitlines()[0] if prompt.strip() else ""
     band = placed.band if placed else stored_band(job)
     return {
-        "id": job["id"], "kind": "image", "status": _STATUS.get(job["status"], job["status"]),
+        "id": job["id"], "kind": kind, "status": _STATUS.get(job["status"], job["status"]),
         "step": job["status"], "title": title[:80], "prompt": prompt, "size": job.get("size"),
         "band": band, "base_band": stored_band(job), "aged": bool(placed and placed.aged),
         "priority": int(job.get("priority") or 0),
@@ -50,7 +55,8 @@ def _resident(broker, dev) -> list[dict]:
         spec = a.spec
         on_card = spec.gpu in (dev.uuid, str(dev.index))
         state, job = broker.ledger.engines.get(name, (None, None))
-        managed = getattr(a, "ctl", None) is not None  # started per job: resident only while it runs
+        # started per job: resident only while it runs
+        managed = getattr(a, "ctl", None) is not None or runs_renders(spec.kind)
         if not on_card or (managed and state is None):
             continue
         row = {"engine": name, "label": spec.display_label, "model": None, "vram_mb": None,

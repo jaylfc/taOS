@@ -19,10 +19,12 @@ from tinyagentos.cluster.worker_protocol import WORKER_HEARTBEAT_INTERVAL_S
 from tinyagentos.gpu_broker.admission import Cancelled, admit, choose_checkpoint
 from tinyagentos.gpu_broker.bands import default_band
 from tinyagentos.gpu_broker.card_source import read_card, read_cards, unknown_reason
+from tinyagentos.gpu_broker.engine_kinds import runs_renders
 from tinyagentos.gpu_broker.hub import EventHub
 from tinyagentos.gpu_broker.ledger import DeviceLedger
 from tinyagentos.gpu_broker.lifecycle import SwapState, start_comfy, stop_comfy
 from tinyagentos.gpu_broker.placement_resolve import PlacementRefused
+from tinyagentos.gpu_broker.queue_store import TERMINAL
 from tinyagentos.gpu_broker.workflow import default_txt2img
 
 logger = logging.getLogger(__name__)
@@ -122,9 +124,15 @@ class GpuBroker:
         return self._locks.setdefault(dev_uuid, asyncio.Lock())
 
     async def cancel_job(self, job_id: str) -> bool:
-        """Cancel a queued or blocked job. False when it already started (or is finished)."""
+        """Cancel a queued or blocked job, or a render at any time before it ends. False for an image job
+        that already started, and for any job that is finished."""
         if not await self.store.cancel_job(job_id):
-            return False
+            job = await self.store.get_job(job_id)
+            if job is None or job["kind"] != "render" or job["status"] in TERMINAL:
+                return False
+            await self.store.update_job(job_id, cancel_requested=1)  # the render stops, then gives back
+            await self._event(job_id, "cancel_requested", {})
+            return True
         await self.store.update_job(job_id, finished_at=time.time())
         await self._event(job_id, "cancelled", {})
         self.ledger.wanting.pop(job_id, None)  # it no longer holds anyone back
@@ -164,7 +172,8 @@ class GpuBroker:
 
     def blockers_for(self, dev, comfy) -> list:
         """Exclusive engines on *dev* that must be unloaded before ComfyUI can use it."""
-        return [a for a in self.adapters.values() if a is not comfy and a.spec.exclusive and _matches(dev, a.spec.gpu)]
+        return [a for a in self.adapters.values() if a is not comfy and a.spec.exclusive
+                and not runs_renders(a.spec.kind) and _matches(dev, a.spec.gpu)]
 
     async def _wait_vram(self, dev_uuid: str, need_mb: int) -> bool:
         """Wait for *need_mb* free on the card, read only from samples taken after the call
@@ -192,6 +201,11 @@ class GpuBroker:
     async def run_job(self, job_id: str) -> None:
         job = await self.store.get_job(job_id)
         if job["status"] == "cancelled":
+            return
+        if job["kind"] == "render":
+            from tinyagentos.gpu_broker import render
+
+            await render.run(self, job_id)
             return
         # the engine the job was queued for, even if the default changed while it waited
         comfy = self.adapters.get(job.get("engine") or "") or self.adapters[self.image_engine]
@@ -250,24 +264,8 @@ class GpuBroker:
         need_mb = await comfy.memory_needed(job)
         hold_s = int(est.load_s + est.run_s + self.t.hold_margin_s)
         self.ledger.reserve(dev.uuid, need_mb)
-        for b in blockers:
-            st = await b.status()
-            if st.get("state") in ("unloaded", "failed"):
-                continue
-            await self._status(job_id, "unloading")
-            self.ledger.engine(b.name, "held", job_id)
-            await self._event(job_id, "unloading", {"engine": b.name, "holder": job_id, "reserved_mb": need_mb,
-                                                     "eta_s": round(est.load_s + est.run_s)})
-            await b.unload(holder=job_id, reason=f"image job {job_id}", max_hold_s=hold_s,
-                           eta_s=est.load_s + est.run_s)
-            unloaded.append(b)
-            renewers[b.name] = asyncio.get_running_loop().create_task(
-                self._renew_loop(b, job_id, hold_s, est.load_s + est.run_s))
-        sw.after = time.time()  # after the unloads: the baseline must not predate them
-        if not await self._wait_vram(dev.uuid, need_mb):
-            why = await unknown_reason(self, sw.after)  # a silent worker, named with its age
-            raise JobError(f"card {dev.index} did not free {need_mb} MiB in time" + (f": {why}" if why else ""))
-        await self._event(job_id, "vram_free", {"need_mb": need_mb, "device": dev.uuid})
+        await self._make_room(job_id, "image job", dev, blockers, need_mb, hold_s, est.load_s + est.run_s,
+                              unloaded, renewers, sw)
         if comfy.ctl is not None:
             await start_comfy(self, job_id, comfy, dev, sw)
             checkpoints = await comfy.checkpoints()
@@ -281,6 +279,27 @@ class GpuBroker:
         if result is None:
             raise JobError(f"{self.label_for(comfy.name)} did not return an image (see controller log)")
         return result.image_bytes
+
+    async def _make_room(self, job_id, what, dev, blockers, need_mb, hold_s, eta_s, unloaded, renewers, sw):
+        """Unload the engines that need the card to themselves (holder = the job) and wait for *need_mb*."""
+        for b in blockers:
+            st = await b.status()
+            # already unloaded for this job (the controller restarted while it ran): still ours to load again
+            if st.get("state") in ("unloaded", "failed") and st.get("holder") != job_id:
+                continue
+            await self._status(job_id, "unloading")
+            self.ledger.engine(b.name, "held", job_id)
+            await self._event(job_id, "unloading", {"engine": b.name, "holder": job_id, "reserved_mb": need_mb,
+                                                     "eta_s": round(eta_s)})
+            await b.unload(holder=job_id, reason=f"{what} {job_id}", max_hold_s=hold_s, eta_s=eta_s)
+            unloaded.append(b)
+            renewers[b.name] = asyncio.get_running_loop().create_task(
+                self._renew_loop(b, job_id, hold_s, eta_s))
+        sw.after = time.time()  # after the unloads: the baseline must not predate them
+        if not await self._wait_vram(dev.uuid, need_mb):
+            why = await unknown_reason(self, sw.after)  # a silent worker, named with its age
+            raise JobError(f"card {dev.index} did not free {need_mb} MiB in time" + (f": {why}" if why else ""))
+        await self._event(job_id, "vram_free", {"need_mb": need_mb, "device": dev.uuid})
 
     async def _give_back(self, job_id, comfy, unloaded, renewers, sw) -> str | None:
         """Free ComfyUI, reload what was unloaded, wait for ready. Returns an error note or None."""

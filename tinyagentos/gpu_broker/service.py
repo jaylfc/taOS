@@ -25,6 +25,7 @@ async def get_broker(app):
     from tinyagentos.gpu_broker.registry import image_engine_names, parse_engine_specs
     from tinyagentos.gpu_broker.placement_service import get_placement_store
     from tinyagentos.gpu_probe import probe_gpus
+    from tinyagentos.gpu_broker import render
 
     server = getattr(app.state.config, "server", None) or {}
     specs = parse_engine_specs(server)
@@ -55,4 +56,14 @@ async def get_broker(app):
     await load_queue_config(broker)  # settings changed in taOStask / taosctl survive a restart
     broker.start()
     app.state.gpu_broker = broker
+    await render.resume(broker)  # renders a restart cut off continue at their first missing frame
     return broker
+
+
+async def resume_renders(app) -> None:
+    """At start-up: a render cut off by a restart continues without waiting for a first request."""
+    try:
+        if queue_enabled() and await app.state.gpu_queue_store.unfinished("render"):
+            await get_broker(app)
+    except Exception:  # noqa: BLE001 - a queue that cannot start must not stop the controller
+        logger.exception("could not resume render jobs")

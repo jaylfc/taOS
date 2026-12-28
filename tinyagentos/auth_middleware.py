@@ -228,6 +228,14 @@ _MEMORY_ROUTES = (
     ("GET", re.compile(r"^/api/memory/collections/[^/]+$")),
     ("DELETE", re.compile(r"^/api/memory/chunk/[^/]+$")),
 )
+# Render jobs (scope gpu_render): submit, read the record and frames, cancel.
+# The routes verify the JWT + grant and show an agent only its own renders.
+_AGENT_RENDER_ROUTES = (
+    ("POST", re.compile(r"^/api/gpu/render-jobs$")),
+    ("GET", re.compile(r"^/api/gpu-queue/jobs/[^/]+$")),
+    ("GET", re.compile(r"^/api/gpu-queue/jobs/[^/]+/artifacts/[^/]+$")),
+    ("DELETE", re.compile(r"^/api/gpu/jobs/[^/]+$")),
+)
 # Every path that accepts a registry JWT in place of the admin session.  The
 # passthrough is allowlisted to exactly these paths -- a registry JWT must never
 # authenticate any other route (no skeleton key).
@@ -571,6 +579,11 @@ _AGENT_ROTATE_ROUTES = (
 _AGENT_BIO_ROUTES = (
     ("PUT", re.compile(rf"^/api/agents/registry/{_SEG}/bio$")),
 )
+
+
+def _is_agent_render_path(method: str, path: str) -> bool:
+    """True only for the render job routes a gpu_render token may reach."""
+    return any(m == method and rx.match(path) for m, rx in _AGENT_RENDER_ROUTES)
 
 
 def _is_agent_task_path(method: str, path: str) -> bool:
@@ -1475,6 +1488,7 @@ class AuthMiddleware(BaseHTTPMiddleware):
                         path in _AGENT_TOKEN_PATHS
                         or (request.method == "POST" and re.match(r"^/api/a2a/bus/inbox/[0-9]+/state$", path))
                         or _is_agent_task_path(request.method, path)
+                        or _is_agent_render_path(request.method, path)
                         or _is_agent_doc_review_path(request.method, path)
                         or _is_agent_notes_path(request.method, path)
                         or _is_agent_lists_path(request.method, path)

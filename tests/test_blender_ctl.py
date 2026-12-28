@@ -69,7 +69,8 @@ def ctl(tmp_path):
         tok = tmp_path / "ctl.token"
         tok.write_text(TOKEN + "\n")
         tok.chmod(mode)
-        blender = tmp_path / "blender"
+        blender = tmp_path / "app" / "blender"  # a folder of its own: the job may read all of it
+        blender.parent.mkdir(exist_ok=True)
         blender.write_text(FAKE_BLENDER.format(python=sys.executable))
         blender.chmod(0o755)
         wrap = tmp_path / "bwrap"
@@ -197,6 +198,32 @@ def test_scene_size_job_names_and_token(ctl, tmp_path):
     assert _req(port, "GET", "/engine/status", token="wrong")[0] == 401
     assert _req(port, "DELETE", f"/jobs/{JOB}")[0] == 200
     assert not (tmp_path / "jobs" / JOB).exists()
+
+
+def test_a_link_a_job_left_is_never_followed(ctl, tmp_path):
+    port = ctl()
+    assert _start(port)[0] == 200
+    _until(port, ("done",))
+    frame = tmp_path / "jobs" / JOB / "out" / "frame_0001.png"
+    frame.unlink()
+    frame.symlink_to(tmp_path / "ctl.token")
+    assert _req(port, "GET", f"/jobs/{JOB}/frames/1")[0] == 404
+    assert 1 not in _req(port, "GET", f"/jobs/{JOB}")[1]["frames"]
+    scene = tmp_path / "jobs" / JOB / "scene.blend"
+    scene.unlink()
+    scene.symlink_to(tmp_path / "ctl.token")
+    assert _req(port, "PUT", f"/jobs/{JOB}/scene", raw=b"BLENDER new")[0] == 200
+    assert (tmp_path / "ctl.token").read_text().strip() == TOKEN
+    assert not scene.is_symlink()
+
+
+def test_the_token_may_not_lie_where_blender_is(tmp_path):
+    tok = tmp_path / "ctl.token"
+    tok.write_text(TOKEN)
+    tok.chmod(0o600)
+    r = subprocess.run([sys.executable, str(SCRIPT), "--blender", str(tmp_path / "blender"), "--jobs-dir",
+                        "/nonexistent-jobs", "--token-file", str(tok)], capture_output=True, timeout=20)
+    assert r.returncode == 2 and b"folder of its own" in r.stderr
 
 
 def test_a_token_file_others_can_read_is_refused(ctl):
