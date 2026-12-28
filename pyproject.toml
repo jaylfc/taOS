@@ -80,7 +80,7 @@ dependencies = [
     # relicence or CVE reached users without tripping any gate. Declared here so
     # it goes through the lockfile like everything else.
     "yt-dlp>=2025.1.15",
-    "pypdf>=6.21.4,<7",
+    "pypdf>=7.2.0,<8",
 ]
 
 [project.optional-dependencies]

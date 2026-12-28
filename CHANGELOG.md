@@ -17,6 +17,7 @@ Security release cut from beta.63.
 - An app package is now unpacked and checked in a separate place first. A refused package no longer changes the version you already have, and cannot replace a built-in app. Updating an app, built-in apps included, removes old program files and keeps what the app saved for you.
 - Themes can only carry pictures and fonts. Other files are refused, and are no longer served from themes installed earlier. Thanks to @GarciaVillenaLuis for reporting this responsibly.
 - The message archive, its settings, and the one-tap setup of model backends and of memory are for administrators only.
+- The PDF reader behind the Library is updated (pypdf 7), which closes a known way for a specially made PDF to use up the machine's memory (CVE-2026-150312).
 
 ### Fixed
 

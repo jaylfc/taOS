@@ -179,7 +179,7 @@ pydantic-core==2.46.3
     # via pydantic
 pygments==2.20.0
     # via rich
-pypdf==6.21.4
+pypdf==7.4.2
     # via tinyagentos (pyproject.toml)
 python-dateutil==2.9.0.post0
     # via croniter
