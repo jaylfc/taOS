@@ -7,7 +7,7 @@ import {
 import { Input } from "@/components/ui";
 import { fetchLatestFrameworks, LatestVersion } from "@/lib/framework-api";
 import type { CatalogApp, InstallTarget } from "./types";
-import { DevicePillBar, UnknownHardwareBanner } from "./DevicePillBar";
+import { DevicePillBar, TargetOptions, UnknownHardwareBanner } from "./DevicePillBar";
 import { BackendPillBar } from "./BackendPillBar";
 import { IncompatibleToggle } from "./IncompatibleToggle";
 import { filterCatalog, compatFromResolver, hasUnknownHardwareDevice } from "./filter";
@@ -551,7 +551,7 @@ export function AppCard(props: {
           <div className="flex items-center gap-2">
             <label htmlFor={`target-${app.id}`} className="text-[11px] text-shell-text-tertiary whitespace-nowrap">Install on</label>
             <select id={`target-${app.id}`} value={selectedTarget} onChange={(e) => setSelectedTarget(e.target.value)} className="flex-1 h-7 rounded-md border border-white/10 bg-shell-bg-deep px-2 text-[11px] text-shell-text focus-visible:outline-none" aria-label="Install target host">
-              {installTargets.map((t) => <option key={t.name} value={t.name}>{t.label}</option>)}
+              <TargetOptions targets={installTargets} />
             </select>
           </div>
         )}
@@ -906,7 +906,7 @@ export function StoreApp({ windowId: _windowId }: { windowId: string }) {
   const [loading, setLoading] = useState(true);
   const [latest, setLatest] = useState<Record<string, LatestVersion>>({});
   const [agentList, setAgentList] = useState<any[]>([]);
-  const [installTargets, setInstallTargets] = useState<InstallTarget[]>([{ name: "local", label: "This controller", type: "local" }]);
+  const [installTargets, setInstallTargets] = useState<InstallTarget[]>([{ name: "local", label: "Controller", type: "local" }]);
   const [runtimeHosts, setRuntimeHosts] = useState<Record<string, string | null>>({});
   const [selectedDevices, setSelectedDevices] = useState<string[]>([]);
   const [selectedBackends, setSelectedBackends] = useState<string[]>([]);
@@ -1115,7 +1115,7 @@ export function StoreApp({ windowId: _windowId }: { windowId: string }) {
 
   // Hardware profile from first install target
   const primaryTarget = installTargets[0];
-  const profileLabel = primaryTarget?.friendly_name ?? primaryTarget?.label ?? "This device";
+  const profileLabel = primaryTarget?.friendly_name ?? primaryTarget?.label ?? "Controller";
   const profileSub = primaryTarget?.tier_id ? primaryTarget.tier_id.replace(/-/g, " ") : "Connect a device";
 
   // When the user is searching, show the results grid even on the curated

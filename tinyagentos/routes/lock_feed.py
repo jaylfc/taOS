@@ -12,13 +12,13 @@ the allowlist; the client never filters.
 """
 from __future__ import annotations
 
-import socket
 import time
 
 from fastapi import APIRouter, Depends, Request
 from pydantic import BaseModel
 
 from tinyagentos.auth_context import current_user
+from tinyagentos.cluster.identity import controller_name
 from tinyagentos.lock_feed_store import LOCK_FEED_TOKEN_PREFIX
 
 router = APIRouter()
@@ -32,12 +32,6 @@ LOCK_FEED_PATH = "/api/cluster/lock-feed"
 
 class LockFeedTokenCreate(BaseModel):
     label: str = ""
-
-
-def _controller_node_name() -> str:
-    """This controller's display name: the short hostname (same source the
-    lock-screen chip uses in routes/auth.py)."""
-    return socket.gethostname().split(".")[0].strip()
 
 
 def _map_status(agent: dict) -> str:
@@ -130,8 +124,8 @@ async def get_lock_feed(request: Request):
     if not owner_user_id:
         return JSONResponse({"error": "lock_feed token required"}, status_code=401)
 
-    node_name = _controller_node_name()
     config = getattr(request.app.state, "config", None)
+    node_name = controller_name(config)
     agents = getattr(config, "agents", None) or []
 
     unread_by_channel = await _owner_unread_counts(

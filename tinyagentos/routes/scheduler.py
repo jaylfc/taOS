@@ -4,6 +4,7 @@ from __future__ import annotations
 from fastapi import APIRouter, Request
 from fastapi.responses import JSONResponse
 
+from tinyagentos.cluster import identity
 from tinyagentos.routes.gpu_jobs import router as _gpu_jobs_router
 from tinyagentos.routes.gpu_placement import router as _gpu_placement_router
 from tinyagentos.routes.gpu_queue import router as _gpu_queue_router
@@ -26,7 +27,9 @@ async def scheduler_stats(request: Request):
         return JSONResponse(
             {"error": "resource scheduler not initialised"}, status_code=503
         )
-    return scheduler.stats()
+    stats = scheduler.stats()
+    here = identity.controller_identity(request.app.state)  # its own processors
+    return {**stats, "resources": [{**r, **here} for r in stats.get("resources", [])]}
 
 
 @router.get("/api/scheduler/tasks")

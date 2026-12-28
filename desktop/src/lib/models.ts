@@ -12,6 +12,7 @@
  * provider display name) so the UI can badge it with the shared HostBadge
  * component (src/components/HostBadge.tsx).
  */
+import type { MachineRow } from "@/lib/machines";
 import type { ClusterWorker } from "@/lib/cluster";
 
 export type ModelHostKind = "controller" | "worker" | "cloud";
@@ -26,6 +27,8 @@ export interface AggregatedModel {
   /** Where the model lives. */
   host: string;
   hostKind: ModelHostKind;
+  /** The worker it runs on: its identity fields say which machine that is. */
+  hostRow?: MachineRow;
   /** Optional backend/runtime label (e.g. "llama.cpp", "ollama"). */
   backend?: string;
   /** Optional size label, if known. */
@@ -96,19 +99,19 @@ export function workersToAggregated(workers: ClusterWorker[]): AggregatedModel[]
         const backendName = b.name ?? b.type ?? "backend";
         for (const model of b.models ?? []) {
           if (typeof model === "string") {
-            out.push({ key: `worker:${wname}:${backendName}:${model}`, id: model, name: model, host: wname, hostKind: "worker", backend: backendName });
+            out.push({ key: `worker:${wname}:${backendName}:${model}`, id: model, name: model, host: wname, hostKind: "worker", hostRow: w, backend: backendName });
           } else if (model && typeof model === "object") {
             const id = (model.id ?? model.name ?? "unknown") as string;
             const nm = (model.name ?? model.id ?? "unknown") as string;
             const sz = typeof model.size_mb === "number" ? fmtSize(model.size_mb) : undefined;
-            out.push({ key: `worker:${wname}:${backendName}:${id}`, id, name: nm, host: wname, hostKind: "worker", backend: backendName, size: sz });
+            out.push({ key: `worker:${wname}:${backendName}:${id}`, id, name: nm, host: wname, hostKind: "worker", hostRow: w, backend: backendName, size: sz });
           }
         }
       }
     } else if (Array.isArray(w.models) && w.models.length > 0) {
       // Fallback: flat model list with no backend detail
       for (const model of w.models) {
-        out.push({ key: `worker:${wname}:${model}`, id: model, name: model, host: wname, hostKind: "worker" });
+        out.push({ key: `worker:${wname}:${model}`, id: model, name: model, host: wname, hostKind: "worker", hostRow: w });
       }
     }
   }

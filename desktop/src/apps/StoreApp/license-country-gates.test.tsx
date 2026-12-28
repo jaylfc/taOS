@@ -148,7 +148,9 @@ describe("phone Store (MobileStore): country then licence", () => {
 
   it("declining the licence dialog installs nothing and does not show Retry", async () => {
     const calls: Call[] = [];
-    global.fetch = vi.fn(async (_u: string, init?: RequestInit) => {
+    global.fetch = vi.fn(async (u: string, init?: RequestInit) => {
+      // the phone Store also asks which computer this is: not an install request
+      if (String(u) === "/api/cluster/this-computer") return new Response(null, { status: 404 });
       calls.push(JSON.parse(String(init?.body ?? "{}")));
       return new Response(JSON.stringify({
         needs_license_acceptance: true, license_name: "CC-BY-NC 4.0", name: "Hunyuan Video",

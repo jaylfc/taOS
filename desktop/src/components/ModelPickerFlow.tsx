@@ -1,12 +1,15 @@
 import { useState, useEffect, useMemo } from "react";
 import { ChevronLeft, Monitor, Server, Cloud, Search, X, RefreshCw } from "lucide-react";
 import { HostBadge } from "./HostBadge";
+import { machineLabel, useComputers, type MachineRow } from "@/lib/machines";
 
 export interface AgentModel {
   id: string;
   name: string;
   host?: string;
   hostKind?: "controller" | "worker" | "cloud";
+  /** The worker it runs on, for its identity fields. */
+  hostRow?: MachineRow;
 }
 
 interface Props {
@@ -24,7 +27,7 @@ type Screen = "source" | "provider" | "list";
 type Source = "local" | "worker" | "cloud";
 
 const SOURCE_META: Record<Source, { label: string; icon: React.ReactNode; desc: string }> = {
-  local:  { label: "Local",  icon: <Monitor size={18} />, desc: "Downloaded on this device" },
+  local:  { label: "Local",  icon: <Monitor size={18} />, desc: "Downloaded on the controller" },
   worker: { label: "Worker", icon: <Server  size={18} />, desc: "Hosted on cluster workers"  },
   cloud:  { label: "Cloud",  icon: <Cloud   size={18} />, desc: "Cloud provider API"          },
 };
@@ -39,6 +42,7 @@ function _formatCachedAt(ts: number | undefined): string | null {
 }
 
 export function ModelPickerFlow({ models, modelsLoaded, onSelect, onBack, onCancel, onRefresh, refreshing = false, cachedAt }: Props) {
+  const computers = useComputers();
   const [screen, setScreen]                   = useState<Screen>("source");
   const [selectedSource, setSelectedSource]   = useState<Source | null>(null);
   const [selectedProvider, setSelectedProvider] = useState<string | null>(null);
@@ -59,6 +63,13 @@ export function ModelPickerFlow({ models, modelsLoaded, onSelect, onBack, onCanc
     () => [...new Set(workerModels.map(m => m.host ?? "unknown"))],
     [workerModels]
   );
+  // A worker may be called "local" or "controller": without its row it is still a worker.
+  const workerLabel = (provider: string) =>
+    machineLabel(
+      workerModels.find((m) => m.host === provider)?.hostRow ?? { name: provider, is_controller: false },
+      computers,
+      provider,
+    );
   const cloudProviders = useMemo(
     () => [...new Set(cloudModels.map(m => m.host ?? "unknown"))],
     [cloudModels]
@@ -177,7 +188,8 @@ export function ModelPickerFlow({ models, modelsLoaded, onSelect, onBack, onCanc
         )}
         <div className="grid grid-cols-1 gap-2">
           {availableSources.map(source => {
-            const { label, icon, desc } = SOURCE_META[source];
+            const { icon, desc } = SOURCE_META[source];
+            const label = (source === "local" && computers.controller?.device_name) || SOURCE_META[source].label;
             return (
               <button
                 key={source}
@@ -217,10 +229,10 @@ export function ModelPickerFlow({ models, modelsLoaded, onSelect, onBack, onCanc
             <button
               key={provider}
               onClick={() => handleProviderSelect(provider)}
-              aria-label={`Select ${provider}`}
+              aria-label={`Select ${selectedSource === "worker" ? workerLabel(provider) : provider}`}
               className="w-full text-left px-4 py-3 rounded-lg border border-white/5 bg-shell-bg-deep hover:bg-white/5 transition-colors"
             >
-              <div className="text-sm font-medium">{provider}</div>
+              <div className="text-sm font-medium">{selectedSource === "worker" ? workerLabel(provider) : provider}</div>
             </button>
           ))}
         </div>
@@ -270,7 +282,7 @@ export function ModelPickerFlow({ models, modelsLoaded, onSelect, onBack, onCanc
         >
           <div className="flex items-center gap-1.5 min-w-0">
             <div className="text-sm font-medium truncate">{m.name}</div>
-            {m.host && <HostBadge host={m.host} hostKind={m.hostKind} />}
+            {m.host && <HostBadge host={m.host} hostKind={m.hostKind} row={m.hostRow} />}
           </div>
           <div className="text-xs text-shell-text-tertiary">{m.id}</div>
         </button>

@@ -17,6 +17,10 @@ export interface Agent {
   name: string;
   display_name?: string;
   host: string;
+  /** The machine it runs on (see lib/machines). */
+  device_id?: string | null;
+  device_name?: string | null;
+  is_controller?: boolean | null;
   color: string;
   emoji?: string;
   status: "running" | "stopped" | "error" | "deploying";

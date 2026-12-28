@@ -11,8 +11,10 @@ from fastapi.responses import JSONResponse
 from pydantic import BaseModel
 
 from tinyagentos import license_gate
+from tinyagentos.cluster import identity
 from tinyagentos.auth_context import require_admin
 from tinyagentos.installers.model_paths import models_root
+from tinyagentos.routes.model_purpose import _infer_purpose
 from tinyagentos.model_sources import (
     estimate_ram_mb,
     get_compatibility,
@@ -813,24 +815,6 @@ async def recommended_models(request: Request):
     }
 
 
-def _infer_purpose(model_name: str) -> str:
-    """Guess the model's purpose from its name."""
-    name = (model_name or "").lower()
-    if any(k in name for k in ["embed", "e5", "bge", "nomic"]):
-        return "embeddings"
-    if any(k in name for k in ["sd", "stable-diffusion", "sdxl", "flux", "dreamshaper", "lcm", "pixart"]):
-        return "image-generation"
-    if any(k in name for k in ["whisper", "stt"]):
-        return "speech-to-text"
-    if any(k in name for k in ["tts", "kokoro", "piper", "bark"]):
-        return "text-to-speech"
-    if any(k in name for k in ["vision", "llava", "moondream", "blip"]):
-        return "vision"
-    if any(k in name for k in ["code", "deepseek", "qwen-coder", "codellama"]):
-        return "code"
-    return "chat"
-
-
 @router.get("/api/models/loaded")
 async def loaded_models(request: Request):
     """Return models currently loaded in memory across all backends.
@@ -934,7 +918,8 @@ async def loaded_models(request: Request):
         async with httpx.AsyncClient(timeout=5) as client:
             await _query(client)
 
-    return JSONResponse({"loaded": loaded})
+    machines = [await identity.url_identity(request.app.state, m.get("backend_url", "")) for m in loaded]
+    return JSONResponse({"loaded": [{**m, **machine} for m, machine in zip(loaded, machines)]})
 
 
 @router.get("/api/models/{model_id}")
