@@ -43,6 +43,7 @@ ChatEngine::ChatEngine(QObject *parent) : QObject(parent)
             fetchChannels();
         }
     });
+    connect(this, &ChatEngine::selectedChanged, this, &ChatEngine::selectedInfoChanged);
 }
 
 ChatEngine::~ChatEngine() = default;
@@ -124,8 +125,10 @@ void ChatEngine::fetchChannels()
         m_channelsLoading = true;
         Q_EMIT channelsChanged();
     }
-    client()->call(u"chat.channels"_s)->then(this, [this](const Taos::Result &r) {
+    client()->call(u"chat.channels"_s)->then(this, [this, seq = m_listSeq](const Taos::Result &r) {
         m_channelsLoading = false;
+        if (seq != m_listSeq)
+            return; // read before the newest conversation was made: another request is on its way
         if (!r.ok()) {
             m_channelsError = r.error.userMessage();
             Q_EMIT channelsChanged();
@@ -383,6 +386,11 @@ void ChatEngine::rebuildChannels()
     }
     m_channelModel.setRows(rows);
     Q_EMIT channelsChanged();
+    const QStringList info = QStringList{selectedName(), selectedSection(), selectedType(), selectedTopic()} + selectedMembers();
+    if (info != m_selectedInfo) {
+        m_selectedInfo = info;
+        Q_EMIT selectedInfoChanged();
+    }
 }
 
 void ChatEngine::toggleSection(const QString &section)

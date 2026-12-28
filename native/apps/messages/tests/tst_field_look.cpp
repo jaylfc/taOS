@@ -525,8 +525,12 @@ private Q_SLOTS:
         open();
         const QStringList forbidden{QStringLiteral("Session"), QStringLiteral("Search in this chat"),
                                    QStringLiteral("More"), QStringLiteral("Search")};
+        // The conversation only: the list beside it has a search field of its own.
+        QQuickItem *page = named(qs("conversation"));
+        QVERIFY2(page != nullptr, "the conversation is not on the page");
+        QVERIFY(!findItems(page, [](QQuickItem *i) { return i->objectName() == QLatin1String("conversationTitle"); }).isEmpty());
         for (const QString &want : forbidden) {
-            const QList<QQuickItem *> hits = findItems(m_win->contentItem(), [&](QQuickItem *i) {
+            const QList<QQuickItem *> hits = findItems(page, [&](QQuickItem *i) {
                 return i->isVisible() && (qmlAccessible(i) == want || qmlText(i) == want);
             });
             QVERIFY2(hits.isEmpty(), qPrintable(QStringLiteral("the page says ") + want));

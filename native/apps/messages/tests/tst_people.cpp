@@ -41,6 +41,10 @@ class TstPeople : public HistoryFixture
     {
         return QJsonDocument::fromJson(m_fake->get("/__fake/chat")).object().value(u"posts"_s).toArray();
     }
+    int heldLists()
+    {
+        return QJsonDocument::fromJson(m_fake->get("/__fake/chat")).object().value(u"held_lists"_s).toInt();
+    }
     int channelPosts()
     {
         int n = 0;
@@ -242,6 +246,21 @@ private Q_SLOTS:
         QCOMPARE(e.selectedSection(), u"Agents-DMs"_s);
     }
 
+    void the_header_hears_of_the_agent_when_the_agents_come_later()
+    {
+        ChatEngine e;
+        e.setRunning(true);
+        // Opened as a notification does it: before the list of agents is there.
+        QString toldName, toldSection;
+        connect(&e, &ChatEngine::selectedInfoChanged, &e, [&] { toldName = e.selectedName(); toldSection = e.selectedSection(); });
+        e.openChannel(u"ch-alpha"_s);
+        QSignalSpy opened(&e, &ChatEngine::selectedChanged);
+        QVERIFY(waitFor([&] { return e.channelsLoaded() && e.selectedName() == u"Alpha"_s && e.selectedSection() == u"Agents-DMs"_s; }));
+        QCOMPARE(toldName, u"Alpha"_s);
+        QCOMPARE(toldSection, u"Agents-DMs"_s);
+        QCOMPARE(opened.count(), 0); // the same conversation: the text being written and the focus stay
+    }
+
     // ---- typing ---------------------------------------------------------
 
     void update_typing_says_the_agent_s_display_name()
@@ -345,6 +364,28 @@ private Q_SLOTS:
         QVERIFY(waitFor([&] { return !e.sendError().isEmpty(); }));
         QCOMPARE(e.sendError(), u"The controller had a problem: database is locked"_s);
         QCOMPARE(e.selectedId(), QString());
+    }
+
+    void an_older_list_does_not_take_a_new_conversation_away()
+    {
+        ChatEngine e;
+        e.setRunning(true);
+        QVERIFY(waitFor([&] { return e.channelsLoaded() && e.live(); }));
+        e.openChannel(u"ch-general"_s);
+        QVERIFY(waitFor([&] { return !e.messagesLoading(); }));
+        QTest::qWait(200); // the lists asked for at the start are in
+        control({{u"hold_lists"_s, true}});
+        e.send(u"hello"_s); // asks for the list again: read now, answered after the new conversation
+        QVERIFY(waitFor([&] { return heldLists() >= 1; }));
+        e.startDm(u"gamma"_s);
+        QVERIFY(waitFor([&] { return e.selectedName() == u"gamma"_s; }));
+        QStringList told;
+        connect(&e, &ChatEngine::selectedInfoChanged, &e, [&] { told << e.selectedName(); });
+        QVERIFY(waitFor([&] { return heldLists() >= 2; }));
+        control({{u"hold_lists"_s, false}});
+        QTest::qWait(400);
+        QCOMPARE(told, QStringList());
+        QCOMPARE(e.selectedName(), u"gamma"_s);
     }
 
     void start_dm_before_the_list_is_there_posts_once()
