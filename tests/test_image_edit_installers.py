@@ -82,6 +82,7 @@ _FAKE_DOCKER_V2 = """#!/bin/bash
 echo "$@" >> "$FAKE_DOCKER_LOG"
 case "$1" in
   inspect)
+    [ "${FAKE_INSPECT_FAIL:-0}" = "1" ] && exit 1
     case "$3" in
       *State.Running*) echo "true" ;;
       *Config.Image*) echo "${FAKE_IMAGE:-taos-image-edit:0.1.0}" ;;
@@ -97,7 +98,7 @@ case "$1" in
       [ -n "${FAKE_LS_NAMES:-}" ] && echo "$FAKE_LS_NAMES"
     fi ;;
   run)
-    [ "${FAKE_RUN_FAIL:-0}" = "1" ] && exit 1 ;;
+    [ "${FAKE_RUN_FAIL:-0}" = "1" ] && exit "${FAKE_RUN_EXIT:-1}" ;;
   rm)
     [ "${FAKE_RM_FAIL:-0}" = "1" ] && exit 1 ;;
 esac
@@ -225,10 +226,17 @@ def test_installer_restores_previous_when_interrupted_during_health_wait(tmp_pat
 
 
 _CURL_HANGS = """#!/bin/bash
-# A health endpoint that accepts the connection but never answers: this
-# probe ignores --max-time and hangs, logging the args it was given.
+# A health endpoint that accepts the connection but never answers. A real
+# curl gives up at its own --max-time, so this stub sleeps for exactly the
+# limit it was given: a probe configured with a larger limit really does
+# block for longer, and the test's elapsed bound notices.
 echo "$@" >> "$FAKE_CURL_LOG"
-sleep 5
+_max_time=0
+while [ $# -gt 0 ]; do
+  if [ "$1" = "--max-time" ]; then _max_time="$2"; fi
+  shift
+done
+sleep "$_max_time"
 exit 1
 """
 
@@ -247,8 +255,13 @@ def test_installer_health_wait_bounds_a_hanging_health_probe(tmp_path):
          "FAKE_CURL_LOG": str(curl_log)})
     elapsed = time.monotonic() - start
     assert proc.returncode != 0
-    assert "--max-time" in curl_log.read_text()
-    assert elapsed < 12, elapsed
+    # the probe's limit is the configured one (3), not just any --max-time:
+    # the stub sleeps for the limit it was given, so a larger limit would
+    # show up both here and in the elapsed bound below
+    assert "--max-time 3" in curl_log.read_text()
+    # the configured deadline is 3s; the rest of the bound is an explicit
+    # allowance for process startup and the rollback after the failed wait
+    assert elapsed < 3 + 5, elapsed
     assert "rename taos-image-edit-previous taos-image-edit" in log
 
 
@@ -257,4 +270,54 @@ def test_uninstaller_fails_when_the_container_listing_itself_fails(tmp_path):
     container exists: reporting "not present" would be a false success."""
     proc, _log = _run_script(tmp_path, "uninstall-image-edit.sh",
                              {"FAKE_CONTAINER": "absent", "FAKE_LS_FAIL": "1"})
+    assert proc.returncode != 0
+
+
+
+def test_installer_removes_a_container_whose_first_run_fails(tmp_path):
+    """First install (inspect finds nothing), and `docker run` exits 125 —
+    the daemon accepted the container but could not start it. The attempt
+    counts as under way from before `docker run`, so the rollback must
+    still remove the new container; and with no previous container set
+    aside, the failure message must not claim one was restored."""
+    proc, log = _run_script(tmp_path, "install-image-edit.sh",
+                            {"FAKE_CONTAINER": "absent", "FAKE_INSPECT_FAIL": "1",
+                             "FAKE_RUN_FAIL": "1", "FAKE_RUN_EXIT": "125"})
+    assert proc.returncode != 0
+    lines = log.splitlines()
+    run_at = next(i for i, line in enumerate(lines) if line.startswith("run -d"))
+    assert "rm -f taos-image-edit" in lines[run_at:]
+    assert "the previous container was restored" not in proc.stderr
+
+
+def test_installer_does_not_claim_a_restore_on_a_first_install_health_failure(tmp_path):
+    """Same honesty for the health path: on a first install whose new
+    container never answers /health, the rollback removes the failed
+    container — it does not "restore" a previous one that never existed."""
+    proc, log = _run_script(tmp_path, "install-image-edit.sh",
+                            {"TAOS_IMAGE_EDIT_PORT": "30911", "FAKE_CONTAINER": "absent",
+                             "FAKE_HEALTH": "fail", "TAOS_IMAGE_EDIT_HEALTH_TIMEOUT": "2"})
+    assert proc.returncode != 0
+    assert "rm -f taos-image-edit" in log.splitlines()
+    assert "the previous container was restored" not in proc.stderr
+
+
+def test_uninstaller_does_not_pattern_match_a_dotted_container_name(tmp_path):
+    """The listing check must match the container name as a fixed string:
+    with TAOS_IMAGE_EDIT_CONTAINER=a.b, a listing containing only "axb"
+    is NOT our container — grep without -F would match the dot as any
+    character and fail the uninstall of a container that is absent."""
+    proc, _log = _run_script(tmp_path, "uninstall-image-edit.sh",
+                             {"TAOS_IMAGE_EDIT_CONTAINER": "a.b",
+                              "FAKE_CONTAINER": "absent", "FAKE_LS_NAMES": "axb"})
+    assert proc.returncode == 0, proc.stderr
+
+
+def test_uninstaller_still_fails_for_the_exact_dotted_name(tmp_path):
+    """The fixed-string match must still catch the name itself: a listing
+    that really contains "a.b" while inspection fails is an existing
+    container that could not be inspected, not an absent one."""
+    proc, _log = _run_script(tmp_path, "uninstall-image-edit.sh",
+                             {"TAOS_IMAGE_EDIT_CONTAINER": "a.b",
+                              "FAKE_CONTAINER": "absent", "FAKE_LS_NAMES": "a.b"})
     assert proc.returncode != 0

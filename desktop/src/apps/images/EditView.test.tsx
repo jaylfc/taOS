@@ -187,6 +187,16 @@ describe("EditView — outpaint availability", () => {
 
     render(<EditView image={mockImage} onApplyAdjust={vi.fn()} onEdited={vi.fn()} />);
     fireEvent.click(screen.getByRole("tab", { name: "Extend" }));
+    // Wait until the capability answer has been handled before asserting
+    // anything about availability: the hint and the disabled Apply button
+    // below also render in the initial caps === null state, so asserting
+    // them at once would pass even if the response were ignored. Only the
+    // loaded response (qualityHealthy: true) enables the Quality tier —
+    // before it arrives, the option is aria-disabled.
+    const qualityOption = await screen.findByRole("radio", { name: "Quality" });
+    await waitFor(() =>
+      expect(qualityOption).not.toHaveAttribute("aria-disabled"),
+    );
     // the install-a-backend hint shows, and the Apply button is renamed
     // to say why and is disabled — it must not be clickable in this state
     expect(
@@ -195,6 +205,32 @@ describe("EditView — outpaint availability", () => {
     expect(
       await screen.findByRole("button", { name: "Apply (install a backend first)" }),
     ).toBeDisabled();
+  });
+
+  it("enables Apply for Extend once the answer says outpaint is available", async () => {
+    vi.stubGlobal(
+      "fetch",
+      makeFetchMock({
+        qualityHealthy: true,
+        outpaintAvailable: true,
+        editResponse: { url: "/images/result.png", image_ref: "result.png" },
+      }),
+    );
+
+    render(<EditView image={mockImage} onApplyAdjust={vi.fn()} onEdited={vi.fn()} />);
+    fireEvent.click(screen.getByRole("tab", { name: "Extend" }));
+    // the same load signal as above: these assertions only mean something
+    // once the capability answer has been handled
+    const qualityOption = await screen.findByRole("radio", { name: "Quality" });
+    await waitFor(() =>
+      expect(qualityOption).not.toHaveAttribute("aria-disabled"),
+    );
+    expect(
+      await screen.findByRole("button", { name: "Apply changes" }),
+    ).not.toBeDisabled();
+    expect(
+      screen.queryByText(/Install IOPaint or FLUX Fill from the Store/),
+    ).not.toBeInTheDocument();
   });
 });
 

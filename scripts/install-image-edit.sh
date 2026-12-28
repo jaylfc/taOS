@@ -80,6 +80,17 @@ restore_previous() {
         docker rm -f "$IMAGE_EDIT_CONTAINER" >/dev/null 2>&1 || true
     fi
 }
+# What a rollback achieved, said honestly: a previous container exists
+# to restore only when one was set aside; on a first install the rollback
+# just removes the failed container, and the messages must not claim
+# otherwise.
+_rollback_note() {
+    if [ -n "$_previous_set_aside" ]; then
+        echo "the previous container was restored"
+    else
+        echo "the failed container was removed"
+    fi
+}
 # From the rename until the new container answers /health, ANY exit —
 # Ctrl-C, SIGTERM, or a failing command under `set -e` — must restore
 # the previous container rather than leave the old service renamed
@@ -103,17 +114,21 @@ if docker container inspect "$IMAGE_EDIT_CONTAINER" >/dev/null 2>&1; then
 fi
 
 log "starting container $IMAGE_EDIT_CONTAINER on $IMAGE_EDIT_BIND:$IMAGE_EDIT_PORT (loopback only)"
+# The attempt is under way from here, not from docker run's success: if
+# the daemon creates the container but cannot start it — or this script
+# is interrupted while docker run is busy — the rollback must still
+# remove the new container.
+_replacement_started="yes"
 if ! docker run -d \
     --name "$IMAGE_EDIT_CONTAINER" \
     --restart unless-stopped \
     -p "$IMAGE_EDIT_BIND:$IMAGE_EDIT_PORT:30910" \
     -v "$IMAGE_EDIT_VOLUME:/models" \
     "$IMAGE_EDIT_IMAGE" >/dev/null; then
-    log "the new container failed to start; restoring the previous one"
+    log "the new container failed to start; rolling back"
     restore_previous
-    die "docker run failed — the previous container was restored"
+    die "docker run failed — $(_rollback_note)"
 fi
-_replacement_started="yes"
 
 # `docker run` returning only proves the container started, not that the
 # service inside it is up: it may exit or crash-loop immediately. Keep the
@@ -130,9 +145,9 @@ while [ "$SECONDS" -lt "$_health_deadline" ]; do
     sleep 1
 done
 if [ -z "$healthy" ]; then
-    log "the new container did not answer /health; restoring the previous one"
+    log "the new container did not answer /health; rolling back"
     restore_previous
-    die "the new container did not answer /health — the previous container was restored"
+    die "the new container did not answer /health — $(_rollback_note)"
 fi
 # The new container is healthy: the previous one is no longer a
 # fallback, so the restore trap comes off before it is dropped.
