@@ -1,6 +1,6 @@
 import { useState, useEffect, useMemo } from "react";
 import { ChevronLeft, Monitor, Server, Cloud, Search, X, RefreshCw } from "lucide-react";
-import { HOST_BADGE_CLASS } from "@/lib/models";
+import { HostBadge } from "./HostBadge";
 
 export interface AgentModel {
   id: string;
@@ -270,9 +270,7 @@ export function ModelPickerFlow({ models, modelsLoaded, onSelect, onBack, onCanc
         >
           <div className="flex items-center gap-1.5 min-w-0">
             <div className="text-sm font-medium truncate">{m.name}</div>
-            {m.host && m.hostKind !== "controller" && (
-              <span className={HOST_BADGE_CLASS} title={`Hosted on ${m.host}`}>{m.host}</span>
-            )}
+            {m.host && <HostBadge host={m.host} hostKind={m.hostKind} />}
           </div>
           <div className="text-xs text-shell-text-tertiary">{m.id}</div>
         </button>
