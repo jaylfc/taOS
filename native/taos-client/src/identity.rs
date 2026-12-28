@@ -23,7 +23,8 @@ mod tests {
 
     #[test]
     fn identity_fields_are_passed_on_and_an_old_answer_gains_none() {
-        let new = r#"{"name":"local","device_id":"dl-1","device_name":"hearth","is_controller":true}"#;
+        let new =
+            r#"{"name":"local","device_id":"dl-1","device_name":"hearth","is_controller":true}"#;
         let w: Worker = serde_json::from_str(new).unwrap();
         let out = serde_json::to_value(&w).unwrap();
         assert_eq!(out["device_id"], "dl-1");

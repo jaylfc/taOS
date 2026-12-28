@@ -20,9 +20,9 @@ use std::collections::HashMap;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use crate::identity::Identity;
 use crate::client::{Client, Req};
 use crate::error::Result;
+use crate::identity::Identity;
 use crate::models::{Worker, WorkerState};
 use crate::util::{encode_segment, lenient_vec, null_default, string_enum};
 
