@@ -14,7 +14,7 @@ export type WallpaperFitMode = "fill" | "fit" | "stretch" | "center" | "tile";
 
 export type PlacementResult =
   | { kind: "draw"; dx: number; dy: number; dw: number; dh: number }
-  | { kind: "tile"; tileW: number; tileH: number };
+  | { kind: "tile"; tileW: number; tileH: number; ox: number; oy: number };
 
 export function computePlacement(
   srcW: number,
@@ -25,7 +25,9 @@ export function computePlacement(
   scale = 1,
 ): PlacementResult {
   if (fit === "tile") {
-    return { kind: "tile", tileW: srcW * scale, tileH: srcH * scale };
+    const tileW = srcW * scale;
+    const tileH = srcH * scale;
+    return { kind: "tile", tileW, tileH, ox: (dstW - tileW) / 2, oy: (dstH - tileH) / 2 };
   }
   if (fit === "stretch") {
     return { kind: "draw", dx: 0, dy: 0, dw: dstW, dh: dstH };
@@ -263,7 +265,24 @@ export function extractGradientExtremes(
   return { minRgb: [0, 0, 0], maxRgb: [255, 255, 255] };
 }
 
-async function renderPreparedInBrowser(params: RenderParams): Promise<PreparedWallpaperAsset | null> {
+export function isSameOriginImageUrl(imgUrl: string, baseHref?: string): boolean {
+  const trimmed = imgUrl.trim();
+  if (!trimmed) return false;
+  if (/^(data|blob):/i.test(trimmed)) return true;
+  if (!baseHref) {
+    // Relative path without a scheme/authority is same-origin; explicit http(s):// without base is treated as cross-origin.
+    return !/^[a-z][a-z0-9+.-]*:/i.test(trimmed) && !trimmed.startsWith("//");
+  }
+  try {
+    const base = new URL(baseHref);
+    const resolved = new URL(trimmed, base);
+    return resolved.origin === base.origin;
+  } catch {
+    return false;
+  }
+}
+
+export async function renderPreparedInBrowser(params: RenderParams): Promise<PreparedWallpaperAsset | null> {
   const { source, fallback, scheme, fit, width, height } = params;
   if (!source || source === "none" || width <= 0 || height <= 0) return null;
 
@@ -280,9 +299,14 @@ async function renderPreparedInBrowser(params: RenderParams): Promise<PreparedWa
   const imgUrl = extractCssUrl(source);
   if (!imgUrl || typeof document === "undefined" || typeof Image === "undefined") return null;
 
+  const baseHref = typeof window !== "undefined" ? window.location.href : undefined;
+  if (!isSameOriginImageUrl(imgUrl, baseHref)) {
+    // Never issue a cross-origin request for an external wallpaper; fall straight back to dense glass.
+    return null;
+  }
+
   const img = await new Promise<HTMLImageElement>((resolve, reject) => {
     const el = new Image();
-    el.crossOrigin = "anonymous";
     el.onload = () => resolve(el);
     el.onerror = () => reject(new Error("wallpaper load failed"));
     el.src = imgUrl;
@@ -312,8 +336,11 @@ async function renderPreparedInBrowser(params: RenderParams): Promise<PreparedWa
     if (pattern) {
       ctx.save();
       ctx.scale(scale, scale);
+      const ox = (width - srcW) / 2;
+      const oy = (height - srcH) / 2;
+      ctx.translate(ox, oy);
       ctx.fillStyle = pattern;
-      ctx.fillRect(0, 0, width, height);
+      ctx.fillRect(-ox, -oy, width, height);
       ctx.restore();
     }
   } else {

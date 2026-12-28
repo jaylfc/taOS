@@ -129,7 +129,7 @@ export function MobileDock({ onOpenApp, onToggleSwitcher, onOpenLaunchpad, activ
                   width: 3,
                   height: 3,
                   borderRadius: "50%",
-                  background: look === "glass" ? "var(--color-shell-text-muted)" : "rgba(255,255,255,0.3)",
+                  background: look === "glass" ? "var(--color-shell-text-tertiary)" : "rgba(255,255,255,0.3)",
                 }}
               />
             )}

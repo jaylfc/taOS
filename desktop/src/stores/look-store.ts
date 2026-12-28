@@ -37,8 +37,8 @@ export const useLookStore = create<LookStore>((set) => ({
 
 if (typeof window !== "undefined") {
   window.addEventListener("storage", (e: StorageEvent) => {
-    if (e.key === LOOK_STORAGE_KEY) {
-      useLookStore.setState({ look: parseLook(e.newValue) });
+    if (e.key === LOOK_STORAGE_KEY || e.key === null) {
+      useLookStore.setState({ look: readSavedLook() });
     }
   });
 }

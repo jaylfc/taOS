@@ -103,7 +103,7 @@ export const Glass = forwardRef<HTMLDivElement, GlassProps>(function Glass(
 
   const glassStyle: React.CSSProperties = {
     borderRadius: radiusCss,
-    boxShadow: mode === "solid" || reduceEffects ? "var(--shadow-dock)" : "var(--glass-shadow)",
+    boxShadow: mode === "solid" ? "var(--shadow-dock)" : "var(--glass-shadow)",
     ...(alphaOverride !== undefined ? ({ ["--glass-a" as never]: String(alphaOverride) } as React.CSSProperties) : {}),
     ...style,
   };

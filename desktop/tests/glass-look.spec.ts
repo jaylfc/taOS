@@ -31,6 +31,7 @@ test.describe("glass look desktop dock positioning", () => {
   test("desktop dock runs in live glass mode with computed position: fixed", async ({ page }) => {
     await page.addInitScript(() => {
       localStorage.setItem("taos-look", "glass");
+      localStorage.setItem("taos-reduce-effects", "off");
     });
     await page.goto("/desktop/");
 

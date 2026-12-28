@@ -1,4 +1,6 @@
-import { describe, it, expect } from "vitest";
+import fs from "node:fs";
+import path from "node:path";
+import { describe, it, expect, vi } from "vitest";
 import {
   MOBILE_WALLPAPER_MEDIA_QUERY,
   glassMode,
@@ -8,6 +10,7 @@ import {
   resolveEffectiveWallpaper,
   shouldUseMobileWallpaper,
 } from "./glass-mode";
+import { computePlacement, isSameOriginImageUrl, renderPreparedInBrowser } from "./prepared-wallpaper";
 
 describe("glassMode", () => {
   it("covers every row of the mode table", () => {
@@ -174,5 +177,76 @@ describe("responsive wallpaper choice (matches tokens.css @media)", () => {
     expect(before).toBe("url(/wallpapers/portrait.jpg)");
     expect(turned).toBe("url(/wallpapers/wide.jpg)");
     expect(back).toBe("url(/wallpapers/portrait.jpg)");
+  });
+});
+
+describe("CodeRabbit review fixes (tokens, tile origin, cross-origin privacy)", () => {
+  it("every CSS token referenced in MobileDock.tsx is defined in tokens.css", () => {
+    const mobileDockSrc = fs.readFileSync(
+      path.resolve(__dirname, "../mobile/MobileDock.tsx"),
+      "utf-8",
+    );
+    const tokensCss = fs.readFileSync(
+      path.resolve(__dirname, "../../theme/tokens.css"),
+      "utf-8",
+    );
+    const defined = new Set<string>();
+    for (const m of tokensCss.matchAll(/(--[a-z0-9-]+)\s*:/gi)) {
+      defined.add(m[1]!);
+    }
+    const referenced = new Set<string>();
+    for (const m of mobileDockSrc.matchAll(/var\(\s*(--[a-z0-9-]+)/gi)) {
+      referenced.add(m[1]!);
+    }
+    const missing = [...referenced].filter((tok) => !defined.has(tok));
+    expect(missing).toEqual([]);
+  });
+
+  it("tile placement uses a centred origin matching CSS background-position: center", () => {
+    const res = computePlacement(100, 80, 400, 300, "tile", 0.5);
+    expect(res).toEqual({
+      kind: "tile",
+      tileW: 50,
+      tileH: 40,
+      ox: (400 - 50) / 2,
+      oy: (300 - 40) / 2,
+    });
+  });
+
+  it("cross-origin wallpaper goes straight to dense without issuing any Image or fetch request", async () => {
+    expect(isSameOriginImageUrl("/static/wallpaper.jpg", "https://taos.local/desktop/")).toBe(true);
+    expect(isSameOriginImageUrl("https://taos.local/api/wallpaper.jpg", "https://taos.local/desktop/")).toBe(true);
+    expect(isSameOriginImageUrl("data:image/png;base64,AAAA", "https://taos.local/desktop/")).toBe(true);
+    expect(isSameOriginImageUrl("https://w.wallhaven.cc/full/xx/wallhaven-xx.jpg", "https://taos.local/desktop/")).toBe(false);
+
+    const imageSpy = vi.fn();
+    const fetchSpy = vi.fn();
+    const origImage = globalThis.Image;
+    const origFetch = globalThis.fetch;
+    const origDoc = globalThis.document;
+    const origWin = globalThis.window;
+    try {
+      (globalThis as unknown as { Image: unknown }).Image = imageSpy;
+      (globalThis as unknown as { fetch: unknown }).fetch = fetchSpy;
+      (globalThis as unknown as { document: unknown }).document = {};
+      (globalThis as unknown as { window: unknown }).window = { location: { href: "https://taos.local/desktop/" } };
+
+      const res = await renderPreparedInBrowser({
+        source: 'url("https://w.wallhaven.cc/full/xx/wallhaven-xx.jpg")',
+        fallback: "#141415",
+        scheme: "dark",
+        fit: "fill",
+        width: 390,
+        height: 844,
+      });
+      expect(res).toBeNull();
+      expect(imageSpy).not.toHaveBeenCalled();
+      expect(fetchSpy).not.toHaveBeenCalled();
+    } finally {
+      (globalThis as unknown as { Image: unknown }).Image = origImage;
+      (globalThis as unknown as { fetch: unknown }).fetch = origFetch;
+      (globalThis as unknown as { document: unknown }).document = origDoc;
+      (globalThis as unknown as { window: unknown }).window = origWin;
+    }
   });
 });
