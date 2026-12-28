@@ -31,13 +31,13 @@ def spa_stub(tmp_path, monkeypatch):
     """gui() requires the built SPA; stub it under tmp_path.
 
     static/desktop/ is gitignored (compiled SPA bundle), so the stub must
-    never be written into the working tree. Monkeypatch app_mod.SPA_INDEX
-    instead so gui() reads the tmp_path copy.
+    never be written into the working tree. Point PROJECT_DIR at tmp_path
+    instead, as the missing-bundle test does.
     """
-    spa_index = tmp_path / "desktop" / "index.html"
+    spa_index = tmp_path / "static" / "desktop" / "index.html"
     spa_index.parent.mkdir(parents=True, exist_ok=True)
     spa_index.write_text("")
-    monkeypatch.setattr(app_mod, "SPA_INDEX", spa_index)
+    monkeypatch.setattr(app_mod, "PROJECT_DIR", tmp_path)
 
 
 def test_main_honors_taos_port_over_config(monkeypatch, tmp_path):
