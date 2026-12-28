@@ -12,12 +12,17 @@ Adds, on top of native/testing/fake_controller.py:
     the exact JSON body of every POST so a test can assert what was sent;
   * decisions: list by status, answer (with the controller's own {"error": ...}
     refusals), note, history.
+  * the history (GET /api/notifications/history, state, q, limit, before as the
+    controller reads them): the open list, what was cleared, and older entries
+    ({"older": [...]}); every ask is recorded with its decoded query.
+    {"history_delay": {"<q>": ms}} holds back the answer to that question.
 GET /__fake/calls returns the recorded POSTs: [{"path", "body", "has_body"}].
 """
 import json
 import os
 import sys
 import time
+from urllib.parse import parse_qs
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(HERE, "..", "..", "testing"))
@@ -98,6 +103,10 @@ def seed():
              withdrawn_at=t - 9400, withdrawn_by="agent-beta"),
     ]
     fc.state["calls"] = []
+    fc.state["cleared"] = []
+    fc.state["older"] = []
+    fc.state["history_delay"] = {}
+    fc.state["history_empty"] = False
 
 
 class H(fc.H):
@@ -109,8 +118,47 @@ class H(fc.H):
         for q in list(fc.state["sse_queues"]):
             q.put(("data", obj))
 
+    def history(self):
+        """routes/notifications.py list_notification_history, with store.search's order and cursor."""
+        st = fc.state
+        q = {k: v[0] for k, v in parse_qs(self.path.partition("?")[2], keep_blank_values=True).items()}
+        st.setdefault("calls", []).append(dict(path="/api/notifications/history", body=q, has_body=False))
+        state = q.get("state", "all")
+        if state not in ("all", "unread", "read", "archived", "active"):
+            return self.send_json({"detail": "invalid state"}, 400)
+        before = None
+        if "before" in q:
+            try:
+                ts, nid = q["before"].split(":", 1)
+                before = (int(ts), int(nid))
+            except ValueError:
+                return self.send_json({"detail": "invalid cursor"}, 400)
+        limit = max(1, min(int(q.get("limit", "50")), 200))
+        with fc.lock:
+            every = ([dict(r, archived=False) for r in st["notifications"]]
+                     + [dict(r, archived=True) for r in st["cleared"]]
+                     + [dict(r) for r in st["older"]])
+        for r in every:
+            r.pop("pinned", None)
+            r["timestamp"] = int(r["timestamp"])
+        if st["history_empty"]:
+            every = []
+        needle = q.get("q", "").lower()
+        rows = [r for r in every
+                if (needle in r["title"].lower() or needle in r["message"].lower())
+                and (state != "archived" or r["archived"]) and (state != "active" or not r["archived"])
+                and (state != "unread" or not r["read"]) and (state != "read" or r["read"])
+                and (before is None or (r["timestamp"], r["id"]) < before)]
+        rows.sort(key=lambda r: (r["timestamp"], r["id"]), reverse=True)
+        items = rows[:limit]
+        more = "%d:%d" % (items[-1]["timestamp"], items[-1]["id"]) if len(items) == limit else None
+        time.sleep(st["history_delay"].get(q.get("q", ""), 0) / 1000.0)
+        return self.send_json(dict(items=items, next_before=more))
+
     def r_GET(self, path, q):
         st = fc.state
+        if path == "/api/notifications/history":
+            return self.history()
         if path == "/__fake/calls":
             return self.send_json(st.get("calls", []))
         if path == "/api/agents/scope-vocabulary":
@@ -193,10 +241,15 @@ class H(fc.H):
             return self.send_json(d)
         if parts[:2] == ["api", "notifications"] and len(parts) == 4 and parts[3] == "archive":
             self.record(path)
+            row = next((r for r in st["notifications"] if str(r["id"]) == parts[2]), None)
+            if row and not row.get("pinned"):
+                st["cleared"].append(row)     # the controller keeps what is cleared
         return super().r_POST(path, q)
 
     def retire(self, source, request_id):
         st = fc.state
+        st["cleared"] += [n for n in st["notifications"]
+                          if n.get("source") == source and (n.get("data") or {}).get("request_id") == request_id]
         st["notifications"] = [n for n in st["notifications"]
                                if not (n.get("source") == source and (n.get("data") or {}).get("request_id") == request_id)]
         self.push({"kind": "notification.added", "id": "retire"})
@@ -232,6 +285,13 @@ def control(self, verb, path):
                 if n["id"] == m.get("id"):
                     n.update({k: v for k, v in m.items() if k != "id"})
         self.send_json({"ok": True})   # no event: the app's row is now stale
+        return
+    if "older" in body or "history_delay" in body or "history_empty" in body:
+        with fc.lock:
+            fc.state["history_empty"] = body.get("history_empty", fc.state["history_empty"])
+            fc.state["older"] += body.get("older", [])
+            fc.state["history_delay"].update(body.get("history_delay", {}))
+        self.send_json({"ok": True})
         return
     if "add_decision" in body:
         with fc.lock:
