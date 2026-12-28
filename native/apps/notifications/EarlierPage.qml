@@ -39,7 +39,7 @@ Item {
     function ask(more) {
         const mine = ++asked
         const query = { state: "all", limit: 50 }
-        const text = search.text
+        const text = more ? askedText : search.text   // the next page of the rows on screen
         if (text !== "")
             query.q = text
         if (more)
@@ -62,6 +62,7 @@ Item {
             } else {
                 entries.clear()
                 failed = true
+                loaded = false   // nothing is known: the next try says "Loading..."
             }
             return
         }
@@ -128,6 +129,7 @@ Item {
             glyph: "chevron-left"
             accessibleName: qsTr("Back to Notifications")
             onClicked: page.back(visualFocus)
+            KeyNavigation.backtab: page.nextBefore !== "" && list.footerItem ? list.footerItem.button : list.lastStop
         }
         TaosText {
             objectName: "historyTitle"
@@ -150,6 +152,8 @@ Item {
             Layout.preferredHeight: page.phone ? Look.minHit : 36
             placeholderText: qsTr("Search")
             onTextEdited: typing.restart()
+            // the list's one stop (the footer and the rows are siblings, in no useful order)
+            KeyNavigation.tab: list.rowStop || backButton
         }
     }
 
@@ -175,6 +179,8 @@ Item {
             }
         }
         // one Tab stop for the list; the arrows walk it
+        readonly property Item rowStop: count > 0 && currentItem ? currentItem.stop : null
+        readonly property Item lastStop: rowStop || search
         function walkTo(index) {
             if (index < 0 || index >= count)
                 return
@@ -221,6 +227,7 @@ Item {
             readonly property var tile: Logic.notificationTile(source, level)
             readonly property string timeText: Qt.formatTime(new Date(Logic.toMillis(ts)), "HH:mm")
 
+            readonly property Item stop: row
             function takeFocus() {
                 row.byMouse = false
                 row.forceActiveFocus(Qt.TabFocusReason)
@@ -256,9 +263,15 @@ Item {
                     Accessible.description: entry.opens ? qsTr("Opens the related app") : ""
                     Accessible.onPressAction: entry.open()
                     onActiveFocusChanged: {
-                        if (activeFocus) list.currentIndex = entry.index
-                        else byMouse = false
+                        if (!activeFocus) {
+                            byMouse = false
+                            return
+                        }
+                        list.currentIndex = entry.index
+                        if (!byMouse)
+                            list.positionViewAtIndex(entry.index, ListView.Contain)
                     }
+                    KeyNavigation.tab: page.nextBefore !== "" && list.footerItem ? list.footerItem.button : backButton
                     Keys.onReturnPressed: entry.open()
                     Keys.onEnterPressed: entry.open()
                     Keys.onSpacePressed: entry.open()
@@ -359,6 +372,7 @@ Item {
         }
 
         footer: Item {
+            readonly property Item button: more
             width: list.width
             height: page.nextBefore !== "" ? more.implicitHeight + 24 : 16
             PillButton {
@@ -369,6 +383,8 @@ Item {
                 visible: page.nextBefore !== ""
                 big: true
                 text: page.moreFailed ? qsTr("Try again") : qsTr("Show more")
+                KeyNavigation.backtab: list.lastStop
+                KeyNavigation.tab: backButton
                 onClicked: if (!page.busy) page.ask(true)
             }
         }

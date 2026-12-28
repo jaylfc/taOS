@@ -1742,7 +1742,51 @@ private Q_SLOTS:
         QVERIFY(waitFor([&] { QQuickItem *f = m_win->activeFocusItem(); return f && accName(f).startsWith(history().first()); }));
         // one stop: Tab leaves the list
         QTest::keyClick(m_win, Qt::Key_Tab);
-        QVERIFY(m_win->activeFocusItem()->objectName() != u"historyRow"_s);
+        QVERIFY2(hasKeys(u"backButton"_s), "after the list the round starts again");
+        QTest::keyClick(m_win, Qt::Key_Backtab);
+        QVERIFY(m_win->activeFocusItem()->objectName() == u"historyRow"_s);
+    }
+
+    // Pressed while a search is still waiting to be sent: the next page is of the rows on screen.
+    void show_more_asks_about_the_rows_on_screen()
+    {
+        openLoaded();
+        addOlder(60);
+        QVERIFY(openHistory());
+        shown(u"earlierSearch"_s)->forceActiveFocus(Qt::TabFocusReason);
+        type(u"zz"_s);
+        const int before = asks();
+        click(showMore());
+        QVERIFY(waitFor([&] { return asks() > before; }));
+        const QJsonObject more = m_fake->callsTo(u"/api/notifications/history"_s).at(before).toObject().value(u"body"_s).toObject();
+        QVERIFY(more.contains(u"before"_s));
+        QVERIFY2(!more.contains(u"q"_s), qPrintable(more.value(u"q"_s).toString()));
+    }
+
+    void tab_goes_search_list_show_more()
+    {
+        openLoaded();
+        addOlder(60);
+        QVERIFY(openHistory());
+        QVERIFY(waitFor([&] { return historyRow(history().first()) != nullptr; }));
+        shown(u"earlierSearch"_s)->forceActiveFocus(Qt::TabFocusReason);
+        QTest::keyClick(m_win, Qt::Key_Tab);
+        QQuickItem *row = historyRow(history().first());
+        QVERIFY2(row && row->hasActiveFocus(), "after the search comes the list");
+        QTest::keyClick(m_win, Qt::Key_Tab);
+        QVERIFY2(hasKeys(u"showMore"_s), "after the list comes Show more");
+        QTest::keyClick(m_win, Qt::Key_Backtab);
+        QVERIFY(row->hasActiveFocus());
+        // scrolled away with the pointer: Tab brings the row back into view
+        shown(u"earlierSearch"_s)->forceActiveFocus(Qt::TabFocusReason);
+        QQuickItem *list = shown(u"historyList"_s);
+        list->setProperty("contentY", list->property("contentHeight").toReal() - list->height());
+        QTest::qWait(100);
+        QTest::keyClick(m_win, Qt::Key_Tab);
+        QVERIFY(waitFor([&] {
+            const qreal y = row->mapToItem(list, QPointF()).y();
+            return row->hasActiveFocus() && y >= 0 && y + row->height() <= list->height();
+        }));
     }
 
     void nothing_is_asked_while_it_is_closed()
@@ -1818,6 +1862,8 @@ private Q_SLOTS:
     void it_fails_and_try_again_works()
     {
         openLoaded();
+        QVERIFY(openHistory());
+        click(shown(u"backButton"_s));
         m_fake->config({{u"fail"_s, QJsonObject{{u"path"_s, u"/api/notifications/history"_s}, {u"status"_s, 500}, {u"times"_s, 1}}}});
         click(shown(u"earlierButton"_s));
         QVERIFY(waitFor([&] { return shown(u"historyError"_s) != nullptr; }));
@@ -1825,7 +1871,12 @@ private Q_SLOTS:
         QQuickItem *again = shown(u"historyRetry"_s);
         QVERIFY(again);
         QCOMPARE(textOf(again), u"Try again"_s);
+        m_fake->config({{u"history_delay"_s, QJsonObject{{QString(), 500}}}});
         click(again);
+        // while it is asked again nothing is claimed about the history
+        QVERIFY(waitFor([&] { return !shown(u"historyError"_s); }));
+        QVERIFY(!shown(u"historyEmpty"_s));
+        QVERIFY(shown(u"historyLoading"_s));
         QVERIFY(waitFor([&] { return historyRows() == 6 && !shown(u"historyError"_s); }));
     }
 
