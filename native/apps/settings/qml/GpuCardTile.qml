@@ -52,7 +52,7 @@ C.AbstractButton {
                 font.weight: Font.DemiBold
                 color: tile.unavailableText.length ? Look.textSecondary : Look.text
                 elide: Text.ElideRight
-                                Accessible.ignored: true
+                Accessible.ignored: true
             }
             Rectangle {
                 visible: tile.choosable

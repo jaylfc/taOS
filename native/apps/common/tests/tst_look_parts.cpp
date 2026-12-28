@@ -388,6 +388,29 @@ private Q_SLOTS:
         QVERIFY(flipped.first().first().toBool());
     }
 
+    // A tap asks; the knob moves when what is stored does, so a refused change never shows.
+    void aSwitchShowsWhatIsStored()
+    {
+        KitProbe k;
+        auto w = k.window(400, 100, u"Item { property bool stored: false; "
+                                    "TaosSwitch { objectName: \"t\"; label: \"Bluetooth\"; checked: parent.stored } }"_s);
+        QVERIFY(w);
+        auto *t = named(w.get(), u"t"_s);
+        QSignalSpy flipped(t, SIGNAL(flipped(bool)));
+        t->forceActiveFocus();
+        QTest::keyClick(w.get(), Qt::Key_Space);
+        QCOMPARE(flipped.size(), 1);
+        QVERIFY(flipped.first().first().toBool());
+        QCOMPARE(t->property("checked").toBool(), false);           // refused: nothing was stored
+        t->parentItem()->setProperty("stored", true);
+        QCOMPARE(t->property("checked").toBool(), true);            // and the binding still holds
+        QTest::keyClick(w.get(), Qt::Key_Space);
+        QCOMPARE(flipped.size(), 2);
+        QVERIFY(!flipped.last().first().toBool());
+        t->parentItem()->setProperty("stored", false);
+        QCOMPARE(t->property("checked").toBool(), false);
+    }
+
     void aSearchFieldSaysEscapeWasPressed()
     {
         KitProbe k;

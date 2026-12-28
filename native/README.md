@@ -410,6 +410,9 @@ it. `Choice` is the shared `Segmented` showing what is stored. The side column i
 Appearance draws Dark, Light and Follow the day as small desktops from each variant's own colours and the current
 wallpaper (`SettingsContext::modePreview`, read only). Tests: `tests/tst_newlook.cpp` (`ctest -R settings_newlook`).
 Pictures of every page and state: `look_shots <outdir> [loading|offline]`.
+The picture programs draw with the software renderer; `TAOS_SHOTS_RHI=1` on a test X server of your own draws them with the
+graphics renderer, which clips and rounds as the desktop does. `TaosSwitch` never keeps a tap: it shows what
+`checked` is bound to, so the owner stores the choice and the switch follows.
 Its side column is `Look.sideShort`, its page column `Look.pageWidth` and its group corners `Look.radiusGroup`.
 The Wi-Fi and Bluetooth models give rows a `detail` role: `description` without the name, for a line under it.
 

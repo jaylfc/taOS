@@ -87,7 +87,7 @@ PageFrame {
                         Layout.fillWidth: true
                         visible: text.length > 0
                         text: page.detail
-                                                color: Look.textSecondary
+                        color: Look.textSecondary
                     }
                 }
                 PillButton { big: true;
@@ -200,7 +200,7 @@ PageFrame {
                     BodyText {
                         Layout.fillWidth: true
                         text: entry.modelData.what.length ? qsTr("%1, %2").arg(entry.modelData.when).arg(entry.modelData.what) : entry.modelData.when
-                                                font.pixelSize: Look.line
+                        font.pixelSize: Look.line
                         color: Look.textSecondary
                         Accessible.ignored: true
                     }

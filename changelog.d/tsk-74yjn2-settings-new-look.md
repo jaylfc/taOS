@@ -18,3 +18,4 @@
 - Network: each cable port has its own row, and the separate connection row shows only when nothing is connected or the network settings cannot be reached.
 - Wi-Fi and Bluetooth rows say how things stand on their second line ("Signal strong, secured", "Connected, battery 90 %") without repeating the name.
 - The graphics page is titled "Graphics and memory", as in the list, and the window title asks for Inter like the rest of the app.
+- A switch now moves only when the change has really been made, so one the computer refuses (Bluetooth, sound, Dock, notifications, plugins) no longer shows the wrong state. On the AirPods panel, "Charging" stays inside the battery row, and noise control becomes a drop down when its choices do not fit side by side.

@@ -6,6 +6,7 @@
 #include <QQuickWindow>
 
 #include "apphost.h"
+#include "fakebluez.h"
 #include "fakenm.h"
 #include "rig.h"
 #include "taosqt/qmlregister.h"
@@ -158,6 +159,25 @@ private Q_SLOTS:
                 QVERIFY2(child->y() + child->height() <= net->height(), qPrintable(u"a row of %1 in %2"_s.arg(child->height()).arg(net->height())));
         QQuickItem *box = net->parentItem()->parentItem();
         QVERIFY(net->mapToItem(box, QPointF(0, net->height())).y() <= box->height());
+    }
+
+    // BlueZ says no: the switch goes on showing what is true.
+    void a_refused_bluetooth_change_is_not_shown()
+    {
+        QDBusConnection conn = m_bus.connect(u"bz%1"_s.arg(m_n));
+        FakeBluez bz(conn);
+        bz.methods[u"Properties.Set"_s] = [&bz](const QDBusMessage &m) { bz.error(m, u"org.bluez.Error.NotAuthorized"_s); };
+        QVERIFY(conn.registerService(BZ));
+        const auto bluetooth = [](QQuickItem *i) { return i->isVisible() && i->property("label").toString() == u"Bluetooth"_s
+                                                          && i->property("checked").isValid(); };
+        QVERIFY(waitFor([&] { return item(bluetooth) != nullptr && item(bluetooth)->property("checked").toBool(); }, 5000));
+        QQuickItem *sw = item(bluetooth);
+        QTest::qWait(200);
+        QTest::mouseClick(m_win, Qt::LeftButton, {}, sw->mapToScene(QPointF(sw->width() / 2, sw->height() / 2)).toPoint());
+        QVERIFY(waitFor([&] { return bz.called(u"Properties.Set"_s); }, 5000));
+        QTest::qWait(500);
+        QCOMPARE(item(bluetooth)->property("checked").toBool(), true);
+        conn.unregisterService(BZ);
     }
 
     // A row for each port says how the cable is: the separate connection row is only for what no row says.

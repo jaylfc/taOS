@@ -223,6 +223,76 @@ private Q_SLOTS:
         QVERIFY2(other.isEmpty(), qPrintable(other.join(u'\n')));
     }
 
+    // A plugin's panel: "Charging" stays above the next row, and the choices never crowd each other.
+    void the_plugin_panel_fits()
+    {
+        const QString pkg = m_rig->path(u"pkgs/org.example.pods"_s);
+        QDir().mkpath(pkg + u"/bin"_s);
+        QFile engine(pkg + u"/bin/engine"_s);
+        QVERIFY(engine.open(QIODevice::WriteOnly));
+        engine.write("#!/bin/sh\nexit 0\n");
+        engine.close();
+        engine.setPermissions(QFileDevice::ReadOwner | QFileDevice::WriteOwner | QFileDevice::ExeOwner);
+        QFile manifest(pkg + u"/manifest.json"_s);
+        QVERIFY(manifest.open(QIODevice::WriteOnly));
+        manifest.write(R"({"schemaVersion":1,"id":"org.example.pods","name":"Pods","version":"1.0","taos_api":"1.0",
+            "signature":"local","extends":["settings.panel"],"engine":{"exec":"bin/engine"},"actions":{"setMode":"s"},
+            "settings.panel":{"title":"Pods","page":"network","section":[
+              {"type":"battery","cells":[{"label":"Case","level":"case","charging":"caseCharging"}]},
+              {"type":"segmented","label":"Noise control","options":"modes","current":"mode","action":"setMode",
+               "labels":{"off":{"label":"Off"},"anc":{"label":"Noise cancellation"},"transparency":{"label":"Transparency"},
+                         "adaptive":{"label":"Adaptive"}}}]}})");
+        manifest.close();
+        QString why;
+        QVERIFY2(m_rig->ctx->plugins()->registry()->install(pkg, &why), qPrintable(why));
+        m_rig->ctx->plugins()->registry()->reload();
+        PluginFace *pods = nullptr;
+        for (PluginFace *f : m_rig->ctx->plugins()->faces())
+            if (f->property("settingsTitle").toString() == u"Pods"_s)
+                pods = f;
+        QVERIFY(pods);
+        pods->applyState({{u"present"_s, true}, {u"case"_s, 40}, {u"caseCharging"_s, true},
+                          {u"modes"_s, QStringList{u"off"_s, u"anc"_s, u"transparency"_s, u"adaptive"_s}}, {u"mode"_s, u"anc"_s}});
+        const QStringList labels{u"Off"_s, u"Noise cancellation"_s, u"Transparency"_s, u"Adaptive"_s};
+        for (const int width : {390, 700, 1240}) {
+            m_win->resize(width, 800);
+            open(u"network"_s);
+            QTest::qWait(300);
+            QQuickItem *p = page(u"network"_s);
+            QVERIFY(p);
+            const auto in = [](QQuickItem *root, const QString &text) {
+                return findItem(root, [&](QQuickItem *i) { return i->isVisible() && i->inherits("QQuickText") && i->property("text").toString() == text; });
+            };
+            QQuickItem *charging = in(p, u"Charging"_s);
+            QQuickItem *next = named(u"pluginSegmented"_s);
+            QVERIFY(charging && next);
+            QVERIFY2(charging->mapToScene(QPointF(0, charging->height())).y() <= next->mapToScene(QPointF(0, 0)).y(),
+                     qPrintable(u"Charging runs under the next row at %1"_s.arg(width)));
+            QQuickItem *seg = named(u"pluginSegmentedControl"_s);
+            if (seg && seg->isVisible()) {
+                qreal right = -1e9;
+                for (const QString &label : labels) {
+                    QQuickItem *t = in(seg, label);
+                    QVERIFY2(t, qPrintable(label));
+                    const qreal painted = t->property("contentWidth").toReal();
+                    const QString at = label + u" at "_s + QString::number(width);
+                    QVERIFY2(t->property("lineCount").toInt() == 1 && painted <= t->width() + 0.5 && !t->property("truncated").toBool(), qPrintable(at));
+                    const qreal left = t->mapToScene(QPointF((t->width() - painted) / 2, 0)).x();
+                    QVERIFY2(left >= right + 6, qPrintable(at + u" touches the one before"_s));
+                    right = left + painted;
+                }
+            } else {
+                QQuickItem *pick = named(u"pluginSegmentedPicker"_s);
+                QVERIFY2(pick && pick->isVisible(), qPrintable(QString::number(width)));
+                QCOMPARE(pick->property("displayText").toString(), u"Noise cancellation"_s);
+                QVERIFY(in(pick, u"Noise cancellation"_s) && !in(pick, u"Noise cancellation"_s)->property("truncated").toBool());
+            }
+        }
+        m_win->resize(1240, 800);
+        open(u"network"_s);
+        QVERIFY(named(u"pluginSegmentedControl"_s)->isVisible());   // where the words fit, it stays a segmented control
+    }
+
     void the_theme_previews_follow_the_wallpaper()
     {
         open(u"appearance"_s);

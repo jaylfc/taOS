@@ -5,7 +5,8 @@ import Taos.Apps 1.0
 import Taos.Style 1.0
 
 // An on and off switch, 46 by 28. `label` is what a screen reader says; `flipped(on)` fires only when the person
-// changes it. An owner that stores the choice binds `checked` again in `flipped`, so a refused save never shows.
+// changes it, with what they asked for. The switch itself shows what `checked` is bound to: it moves when what is
+// stored does, so a refused change never shows.
 C.Switch {
     id: root
     TouchTarget {}
@@ -18,7 +19,8 @@ C.Switch {
     focusPolicy: Qt.StrongFocus
     Accessible.name: label
     Accessible.role: Accessible.CheckBox
-    onToggled: flipped(checked)
+    // the tap has moved it already: put it back (toggle() leaves the owner's binding in place), then ask
+    onToggled: { const want = checked; toggle(); flipped(want) }
     indicator: Rectangle {
         implicitWidth: 46; implicitHeight: 28
         y: (root.height - height) / 2
