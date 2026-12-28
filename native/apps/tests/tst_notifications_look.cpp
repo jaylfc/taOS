@@ -1100,6 +1100,7 @@ private Q_SLOTS:
     {
         openLoaded();
         QQuickItem *button = shown(u"filterButton"_s);
+        QVERIFY(button);
         button->forceActiveFocus(Qt::TabFocusReason);
         QTest::keyClick(m_win, Qt::Key_Return);
         QVERIFY(menuIsOpen(true));
@@ -1214,6 +1215,7 @@ private Q_SLOTS:
     {
         openLoaded();
         QQuickItem *button = shown(u"filterButton"_s);
+        QVERIFY(button);
         QCOMPARE(button->property("accessibleName").toString(), u"Show only some"_s);
         QVERIFY(!button->property("primary").toBool());
         for (const auto &[property, value] : {std::pair<const char *, QVariant>{"levelFilter", u"error"_s},
@@ -1231,6 +1233,7 @@ private Q_SLOTS:
     {
         openLoaded();
         openMenu();
+        QVERIFY(line(u"Mark all as read"_s));
         QVERIFY(line(u"Mark all as read"_s)->isEnabled());
         QCOMPARE(line(u"Mark all as read"_s)->objectName(), u"markAllRead"_s);
         mouse(line(u"Mark all as read"_s));
