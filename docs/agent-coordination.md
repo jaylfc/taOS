@@ -480,6 +480,14 @@ The `label_pin` is only sent in the confirm body when the input is non-empty. Wh
 `pin_required` is true from the start response, the Confirm button is disabled until
 the Label PIN has 4-12 digits.
 
+## Reserved names at pairing
+
+Reserved names are refused at pairing: `local`, `controller` and `localhost`, in
+any case and with spaces around. They already mean the controller, or the
+computer itself. `POST /api/cluster/pairing/announce`, `confirm` and
+`manual-claim` answer `400` with the reason. A worker paired earlier under such
+a name keeps its key and stays listed as a worker.
+
 ## Pairing identity proof (mDNS discovery, #119)
 
 `POST /api/cluster/pairing/identity-proof` is auth-exempt, like announce and
