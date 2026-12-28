@@ -179,3 +179,29 @@ def test_removingThePackageSwitchesEveryPortBackOn(tmp_path):
     assert m.run("adopt-release").returncode == 0
     assert not (m.root / "var/lib/taos/network/off/enp0s1").exists()
     assert not (m.root / "etc/network/if-pre-up.d/taos-port-off").exists()
+
+
+def unreadable_carrier(m: Machine, iface: str = "enp0s1") -> None:
+    """As sysfs does for a port that is down: reading fails, and not because the file is missing."""
+    carrier = m.root / "sys/class/net" / iface / "carrier"
+    carrier.unlink()
+    carrier.mkdir()
+
+
+def test_anUnreadableCarrierIsNotAnEmptyPort(tmp_path):
+    m = Machine(tmp_path)
+    unreadable_carrier(m)
+    m.running(CABLE)
+    before = m.read("etc/network/interfaces")
+    res = m.run("adopt", "--live")
+    assert res.returncode == 0, res.stderr
+    assert m.read("etc/network/interfaces") == before and not m.done() and m.journal() is None
+
+
+def test_anUnreadableCarrierLeavesTheCheckForLater(tmp_path):
+    m = Machine(tmp_path)
+    assert m.run("adopt").returncode == 0
+    unreadable_carrier(m)
+    res = m.run("adopt-verify")
+    assert res.returncode == 0, res.stderr
+    assert m.journal()["phase"] == "switched" and not m.mark()

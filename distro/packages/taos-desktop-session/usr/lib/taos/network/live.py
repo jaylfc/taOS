@@ -36,7 +36,7 @@ def _cable_out(plan: dict) -> bool:
         return False
     files.run("ip", "link", "set", "dev", iface, "up")
     deadline = time.monotonic() + min(8.0, proof.SECONDS)  # a link takes seconds to come up
-    while files.text(f"sys/class/net/{iface}/carrier").strip() == "0":
+    while files.sysfs(f"sys/class/net/{iface}/carrier") == "0":  # unknown is not "no cable"
         if time.monotonic() > deadline:
             return True
         time.sleep(0.5)

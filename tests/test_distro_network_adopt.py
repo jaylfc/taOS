@@ -351,8 +351,17 @@ def test_theSecondAddressLineMayEndInOrTrue(tmp_path):
 
 
 def test_anyOtherPostUpIsRefusedAndNamed(tmp_path):
-    line = "post-up ip route add 203.0.113.0/24 via 192.0.2.2 || true"
-    m = Machine(tmp_path, INSTALLER + f"    {line}\n")
+    m = Machine(tmp_path, INSTALLER + "    post-up ip route add 203.0.113.0/24 via 192.0.2.2 || true\n")
     before = m.tree()
     res = m.run("adopt")
-    assert m.tree() == before and line in res.stderr + "".join(m.calls())
+    said = res.stderr + "".join(m.calls())
+    assert m.tree() == before
+    assert "enp0s1" in said and "post-up" in said and "ip addr add" in said
+
+
+@pytest.mark.parametrize("option", ["post-up", "up"])
+def test_theValueOfARefusedLineNeverReachesALog(tmp_path, option):
+    m = Machine(tmp_path, INSTALLER + f"    {option} curl -H 'Authorization: s3cret-token' http://example.invalid\n")
+    res = m.run("adopt")
+    assert "s3cret-token" not in res.stderr + res.stdout + "".join(m.calls())
+    assert "enp0s1" in res.stderr and option in res.stderr

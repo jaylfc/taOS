@@ -143,8 +143,9 @@ class Config:
             elif key in ("post-up", "up"):
                 match = ADD_ADDRESS.match(value)
                 if not match or match.group(2) != plan["iface"] or "/" not in match.group(1):
-                    raise Refused(f"cannot take over the line '{key} {value}': only 'ip addr add ADDRESS/N dev "
-                                      f"{plan['iface']}' can be carried")
+                    # the value is not named: such a line can hold a token or a password
+                    raise Refused(f"cannot take over a '{key}' line: only 'ip addr add ADDRESS/N dev "
+                                  f"{plan['iface']}' can be carried")
                 plan["extra"].append(_cidr(match.group(1)))
             elif static and key == "address":
                 address.append(value)

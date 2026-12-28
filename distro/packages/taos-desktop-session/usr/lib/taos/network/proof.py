@@ -92,7 +92,7 @@ def _linked(ports):
     end = time.monotonic() + min(10, SECONDS)
     while True:
         found = [p for p in ports
-                 if p["wifi"] or files.text(f"sys/class/net/{p['iface']}/carrier").strip() == "1"]
+                 if p["wifi"] or files.sysfs(f"sys/class/net/{p['iface']}/carrier") == "1"]
         if len(found) == len(ports) or time.monotonic() >= end:
             return found
         time.sleep(PAUSE)

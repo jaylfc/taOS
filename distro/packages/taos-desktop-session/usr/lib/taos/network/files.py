@@ -30,6 +30,15 @@ def text(rel: str) -> str:
     return (read(rel) or b"").decode("utf-8", "replace")
 
 
+def sysfs(rel: str):
+    """A kernel attribute, or None when it cannot be known: reading ``carrier`` of a port that is down
+    fails (EINVAL), which is not the same as a port with nothing on it."""
+    try:
+        return path(rel).read_text().strip()
+    except (OSError, UnicodeDecodeError):
+        return None
+
+
 def _sync_dir(directory: Path) -> None:
     fd = os.open(directory, os.O_RDONLY)
     try:
