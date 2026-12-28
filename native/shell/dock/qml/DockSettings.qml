@@ -184,18 +184,23 @@ FocusScope {
                 }
             }
             // Measuring islands: each can be switched on/off independently (persisted in dock.json).
+            // Islands without a live source (such as AI limits until its source exists) are hidden here too.
             Item {
                 id: metricsRow
                 width: parent.width
                 height: 52
-                readonly property var metrics: [
-                    {id: "agents", text: "Agents"},
-                    {id: "cpu", text: "CPU"},
-                    {id: "memory", text: "Memory"},
-                    {id: "limits", text: "Limits"},
-                    {id: "disk", text: "Disk"}
-                ]
-                Text { text: "Measuring islands"; color: Theme.textSecondary; font.family: root.fontFamily; font.pixelSize: 12; x: 4 }
+                readonly property bool showLimits: typeof Metrics !== "undefined" && Metrics !== null && Metrics.limitsAvailable
+                readonly property var metrics: {
+                    var list = [
+                        {id: "agents", text: qsTr("Agents")},
+                        {id: "cpu", text: qsTr("Processor")},
+                        {id: "memory", text: qsTr("Memory")}
+                    ]
+                    if (showLimits) list.push({id: "limits", text: qsTr("AI limits")})
+                    list.push({id: "disk", text: qsTr("Disk")})
+                    return list
+                }
+                Text { text: qsTr("Measuring islands"); color: Theme.textSecondary; font.family: root.fontFamily; font.pixelSize: 12; x: 4 }
                 Row {
                     y: 20
                     spacing: 4
@@ -204,7 +209,7 @@ FocusScope {
                         delegate: Rectangle {
                             required property var modelData
                             readonly property bool on: DockSettings.metricsShown[modelData.id] !== false
-                            width: (metricsRow.width - 16) / 5
+                            width: (metricsRow.width - 4 * (metricsRow.metrics.length - 1)) / metricsRow.metrics.length
                             height: 28
                             radius: 8
                             color: on ? Theme.selection : (mm.containsMouse ? Theme.hover : Theme.raised)
@@ -213,7 +218,7 @@ FocusScope {
                             activeFocusOnTab: true
                             objectName: "dock-settings-metric:" + modelData.id
                             Accessible.role: Accessible.CheckBox
-                            Accessible.name: "Show the " + modelData.text + " island"
+                            Accessible.name: qsTr("Show the %1 island").arg(modelData.text)
                             Accessible.checkable: true
                             Accessible.checked: on
                             Accessible.onToggleAction: DockSettings.setMetricShown(modelData.id, !on)

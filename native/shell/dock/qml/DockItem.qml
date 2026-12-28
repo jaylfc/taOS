@@ -68,10 +68,20 @@ Item {
     function activatePill() { pillFace.activatePrimary() }
     function movePillAction(delta) { return pillFace.moveActionFocus(delta) }
 
+    readonly property bool hasMetrics: typeof Metrics !== "undefined" && Metrics !== null
+    readonly property string metricAccessibleName: {
+        if (!isMetric || !hasMetrics) return accessibleText
+        if (itemId === "agents") return qsTr("Agents, %1 working, open Agents").arg(Metrics.agentsWorking)
+        if (itemId === "cpu") return qsTr("Processor, %1 percent, open Activity").arg(Metrics.cpuPercent)
+        if (itemId === "memory") return qsTr("Memory, %1, %2 percent, open Activity").arg(Metrics.memoryUsedText).arg(Metrics.memoryPercent)
+        if (itemId === "limits") return qsTr("AI limits, %1 percent remaining, open Activity").arg(Metrics.limitsPrimaryPercent)
+        if (itemId === "disk") return qsTr("Disk, %1 free, open Activity").arg(Metrics.diskFreeText)
+        return accessibleText
+    }
     readonly property bool kbd: Dock.keyboardActive && host && host.focusIndex === index
     activeFocusOnTab: false
     Accessible.role: isClock ? Accessible.StaticText : Accessible.Button
-    Accessible.name: isClock ? accessibleText + ", " + clock.text : accessibleText
+    Accessible.name: isClock ? accessibleText + ", " + clock.text : isMetric ? metricAccessibleName : accessibleText
     Accessible.description: zoneLabel
     Accessible.focusable: true
     Accessible.focused: kbd

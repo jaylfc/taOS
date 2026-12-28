@@ -1,6 +1,11 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 #include <QtTest>
+#include <QAbstractItemModel>
 #include <QDBusConnection>
+#include <QFile>
+#include <QSignalSpy>
+#include <QTcpServer>
+#include <QTcpSocket>
 #include <QTemporaryDir>
 #include <sys/resource.h>
 
@@ -107,6 +112,11 @@ private slots:
         QVERIFY(dock.model()->rowForKey(u"system:status"_s) >= 0);
         QVERIFY(dock.model()->rowForKey(u"system:pill"_s) >= 0);
 
+        // Second relayout at 1280 with nothing changed gives ZERO modelReset signals.
+        QSignalSpy resetSpy(dock.model(), &QAbstractItemModel::modelReset);
+        emit m.availabilityChanged();
+        QCOMPARE(resetSpy.count(), 0);
+
         // Very narrow (880 px): all 4 metrics folded and agents compacted to icon-only; status & pill still present.
         dock.setOutputSize(QSize(880, 720));
         QCOMPARE(dock.visibleMetrics(), QStringList{u"agents"_s});
@@ -118,11 +128,19 @@ private slots:
     void noTimerWhileHiddenOrLocked() {
         DockMetrics m(QDBusConnection(u"metrics-timer-none"_s));
         m.setRuntimeDir(u"/nonexistent-taos-runtime"_s);
+        // Fails closed via LockWatch: locked by default until unlocked.
+        QVERIFY(m.locked());
+        QCOMPARE(m.controllerPollIntervalMs(), 15000);
         QVERIFY(!m.active());
         QVERIFY(!m.timerRunning());
 
-        // Visible + unlocked -> timer starts.
+        // Visible while still locked -> timer stays stopped.
         m.setVisible(true);
+        QVERIFY(!m.active());
+        QVERIFY(!m.timerRunning());
+
+        // Unlocked while visible -> timer starts.
+        m.setLocked(false);
         QVERIFY(m.active());
         QVERIFY(m.timerRunning());
 
@@ -140,6 +158,100 @@ private slots:
         m.setVisible(false);
         QVERIFY(!m.active());
         QVERIFY(!m.timerRunning());
+    }
+
+    void agentsCappedAtTenSquaresWorkingFirst() {
+        DockMetrics m(QDBusConnection(u"metrics-cap-none"_s));
+        m.setDisableControllerPoll(true);
+
+        // 25 agents: 12 working, 13 idle -> at most 10 squares (all working), working count still 12.
+        QVariantList mixed25;
+        for (int i = 0; i < 25; ++i) mixed25.append(i % 2 == 1);  // 12 true, 13 false
+        m.setTestAgents(true, 12, mixed25);
+        QCOMPARE(m.agentsWorking(), 12);
+        QCOMPARE(m.agentStates().size(), 10);
+        for (const QVariant &v : m.agentStates()) QCOMPARE(v.toBool(), true);
+
+        // 15 agents: 3 working, 12 idle -> 10 squares, first 3 working, last 7 idle.
+        QVariantList mixed15;
+        for (int i = 0; i < 15; ++i) mixed15.append(i == 4 || i == 9 || i == 14);
+        m.setTestAgents(true, 3, mixed15);
+        QCOMPARE(m.agentsWorking(), 3);
+        QCOMPARE(m.agentStates().size(), 10);
+        for (int i = 0; i < 3; ++i) QCOMPARE(m.agentStates()[i].toBool(), true);
+        for (int i = 3; i < 10; ++i) QCOMPARE(m.agentStates()[i].toBool(), false);
+    }
+
+    void workingEndpoint404AndNoRequestStacking() {
+        QTemporaryDir tmp;
+        QVERIFY(tmp.isValid());
+
+        QTcpServer srv;
+        QVERIFY(srv.listen(QHostAddress::LocalHost, 0));
+        QStringList paths;
+        int mode = 0;  // 0 = 200 ok, 1 = hold open, 2 = 404
+        QList<QTcpSocket *> held;
+        QObject::connect(&srv, &QTcpServer::newConnection, &srv, [&] {
+            while (QTcpSocket *s = srv.nextPendingConnection()) {
+                QObject::connect(s, &QTcpSocket::readyRead, s, [s, &paths, &mode, &held] {
+                    const QByteArray req = s->readAll();
+                    const QByteArray firstLine = req.split('\n').value(0).trimmed();
+                    const QString path = QString::fromUtf8(firstLine.split(' ').value(1));
+                    if (!path.isEmpty()) paths << path;
+                    if (mode == 1) {
+                        held << s;
+                        return;
+                    }
+                    if (mode == 2) {
+                        s->write("HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
+                        s->disconnectFromHost();
+                        return;
+                    }
+                    const QByteArray body = R"({"agents":[{"name":"a","mood":"idle"},{"name":"b","mood":"working"},{"name":"c","mood":"needs_you"}],"working":1})";
+                    s->write("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: "
+                             + QByteArray::number(body.size()) + "\r\nConnection: close\r\n\r\n" + body);
+                    s->disconnectFromHost();
+                });
+            }
+        });
+
+        QDir().mkpath(tmp.path() + u"/taos"_s);
+        {
+            QFile f(tmp.path() + u"/taos/session"_s);
+            QVERIFY(f.open(QIODevice::WriteOnly));
+            f.write(QStringLiteral("{\"base_url\":\"http://127.0.0.1:%1\",\"user_agent\":\"taos-test\",\"session\":\"test-tok\"}")
+                        .arg(srv.serverPort()).toUtf8());
+            f.close();
+            QVERIFY(f.setPermissions(QFileDevice::ReadOwner | QFileDevice::WriteOwner));
+        }
+
+        DockMetrics m(QDBusConnection(u"metrics-http-none"_s));
+        m.setRuntimeDir(tmp.path());
+        m.setLocked(false);
+        m.setVisible(true);  // triggers immediate fetch of /api/agents/working
+
+        QTRY_VERIFY_WITH_TIMEOUT(m.agentsAvailable(), 3000);
+        QCOMPARE(m.agentsWorking(), 1);
+        QCOMPARE(m.agentStates(), (QVariantList{true, false, false}));  // working square first
+        QVERIFY(!m.limitsAvailable());
+        QCOMPARE(paths, QStringList{u"/api/agents/working"_s});
+
+        // Slow controller: second pollController() while first is in flight must NOT stack another request.
+        mode = 1;
+        paths.clear();
+        m.pollController();
+        QVERIFY(m.agentsRequestInFlight());
+        m.pollController();
+        QTRY_COMPARE_WITH_TIMEOUT(paths.size(), 1, 2000);
+        QTest::qWait(50);
+        QCOMPARE(paths.size(), 1);
+        for (QTcpSocket *s : held) {
+            s->write("HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
+            s->disconnectFromHost();
+        }
+        held.clear();
+        QTRY_VERIFY_WITH_TIMEOUT(!m.agentsAvailable(), 3000);
+        QVERIFY(!m.agentsRequestInFlight());
     }
 
     void toggleOffSurvivesRestartAndClickOpensApp() {

@@ -2,19 +2,22 @@
 #pragma once
 #include <QDBusConnection>
 #include <QNetworkAccessManager>
+#include <QNetworkReply>
 #include <QObject>
+#include <QPointer>
 #include <QString>
 #include <QStringList>
 #include <QTimer>
 #include <QVariantList>
 
 #include "localstats.h"
+#include "lockwatch.h"
 
 // Live metrics for the dock's measuring islands (agents, processor, memory, AI limits, disk).
-// Reuses overview-desktop's LocalStats (/proc/stat, /proc/meminfo, mountedVolumes) and the controller's
-// existing /api/agents and /api/observatory/wake-budget routes via desktopcreds.h: no second collector and
-// no made-up numbers (an unavailable source hides its island). Runs its 2 s timer ONLY while the dock is
-// visible and the screen is unlocked.
+// Reuses overview-desktop's LocalStats (/proc/stat, /proc/meminfo, mountedVolumes, 2 s) and the controller's
+// GET /api/agents/working route via desktopcreds.h (15 s + immediate on show, single in-flight request).
+// Uses common/lockwatch (fails closed) so polling runs ONLY while the dock is visible and unlocked.
+// AI limits keeps its face, setting, and test setters, staying hidden until a real source exists.
 class DockMetrics : public QObject {
     Q_OBJECT
     Q_PROPERTY(bool agentsAvailable READ agentsAvailable NOTIFY changed)
@@ -32,12 +35,18 @@ class DockMetrics : public QObject {
     Q_PROPERTY(bool diskAvailable READ diskAvailable NOTIFY changed)
     Q_PROPERTY(QString diskFreeText READ diskFreeText NOTIFY changed)
 public:
+    static constexpr int kMaxAgentSquares = 10;
+    static constexpr int kControllerPollMs = 15000;
+
     explicit DockMetrics(const QDBusConnection &bus = QDBusConnection::sessionBus(), QObject *parent = nullptr);
 
     void setVisible(bool visible);
     void setLocked(bool locked);
+    bool locked() const { return m_locked; }
     bool active() const { return m_visible && !m_locked; }
     bool timerRunning() const { return m_controllerTimer.isActive(); }
+    int controllerPollIntervalMs() const { return m_controllerTimer.interval(); }
+    bool agentsRequestInFlight() const { return !m_agentsReply.isNull(); }
 
     void setProcRoot(const QString &root) { m_local.setProcRoot(root); }
     void setRuntimeDir(const QString &dir) { m_runtimeDir = dir; }
@@ -73,6 +82,7 @@ public:
     void setTestDisk(bool available, const QString &freeText);
 
     static QString formatBytes(double bytes);
+    static QVariantList capAgentSquares(const QVariantList &states);
 
 public slots:
     void pollController();
@@ -85,21 +95,20 @@ signals:
 private slots:
     void onLocalChanged();
     void onDisksChanged();
-    void onScreenSaverActiveChanged(bool active);
 
 private:
     void syncActive();
     void checkLayoutChange();
     void fetchAgents(const QString &baseUrl, const QString &session, const QString &userAgent);
-    void fetchLimits(const QString &baseUrl, const QString &session, const QString &userAgent);
 
     LocalStats m_local;
-    QDBusConnection m_bus;
+    Taos::Pairing::LockWatch m_lockWatch;
     QNetworkAccessManager m_net;
+    QPointer<QNetworkReply> m_agentsReply;
     QTimer m_controllerTimer;
     QString m_runtimeDir;
     bool m_visible = false;
-    bool m_locked = false;
+    bool m_locked = true;   // fail closed until LockWatch proves unlocked
     bool m_disableController = false;
 
     bool m_agentsAvailable = false;
@@ -120,6 +129,7 @@ private:
 
     bool m_diskAvailable = false;
     QString m_diskFreeText;
+
     QStringList m_lastAvail;
     int m_lastAgentCount = 0;
 };

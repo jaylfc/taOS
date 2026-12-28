@@ -1,12 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 #include "dockmetrics.h"
 
-#include <QDBusMessage>
-#include <QDBusReply>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
-#include <QNetworkReply>
 #include <QNetworkRequest>
 #include <QUrl>
 #include <cmath>
@@ -17,7 +14,6 @@ using namespace Qt::StringLiterals;
 
 namespace {
 constexpr int kHistoryMax = 12;
-constexpr int kControllerPollMs = 2000;
 
 QNetworkRequest makeReq(const QString &baseUrl, const QString &path, const QString &session, const QString &ua) {
     QNetworkRequest req{QUrl(baseUrl + path)};
@@ -33,22 +29,17 @@ QNetworkRequest makeReq(const QString &baseUrl, const QString &path, const QStri
 }  // namespace
 
 DockMetrics::DockMetrics(const QDBusConnection &bus, QObject *parent)
-    : QObject(parent), m_bus(bus), m_runtimeDir(qEnvironmentVariable("XDG_RUNTIME_DIR")) {
+    : QObject(parent),
+      m_lockWatch(bus, 5000, this),
+      m_runtimeDir(qEnvironmentVariable("XDG_RUNTIME_DIR")) {
     connect(&m_local, &LocalStats::changed, this, &DockMetrics::onLocalChanged);
     connect(&m_local, &LocalStats::disksChanged, this, &DockMetrics::onDisksChanged);
     m_controllerTimer.setInterval(kControllerPollMs);
     connect(&m_controllerTimer, &QTimer::timeout, this, &DockMetrics::pollController);
 
-    if (m_bus.isConnected()) {
-        m_bus.connect(u"org.freedesktop.ScreenSaver"_s, u"/ScreenSaver"_s,
-                      u"org.freedesktop.ScreenSaver"_s, u"ActiveChanged"_s,
-                      this, SLOT(onScreenSaverActiveChanged(bool)));
-        QDBusMessage q = QDBusMessage::createMethodCall(
-            u"org.freedesktop.ScreenSaver"_s, u"/ScreenSaver"_s,
-            u"org.freedesktop.ScreenSaver"_s, u"GetActive"_s);
-        QDBusReply<bool> r = m_bus.call(q, QDBus::Block, 200);
-        if (r.isValid()) m_locked = r.value();
-    }
+    connect(&m_lockWatch, &Taos::Pairing::LockWatch::lockedChanged, this, &DockMetrics::setLocked);
+    m_locked = m_lockWatch.locked();
+    m_lockWatch.start();
 }
 
 void DockMetrics::setVisible(bool visible) {
@@ -61,10 +52,6 @@ void DockMetrics::setLocked(bool locked) {
     if (m_locked == locked) return;
     m_locked = locked;
     syncActive();
-}
-
-void DockMetrics::onScreenSaverActiveChanged(bool active) {
-    setLocked(active);
 }
 
 void DockMetrics::syncActive() {
@@ -90,6 +77,25 @@ QString DockMetrics::formatBytes(double b) {
     }
     const int decimals = (i >= 3 && b < 100.0) ? 1 : 0;
     return QString::number(b, 'f', decimals) + QLatin1Char(' ') + QLatin1String(units[i]);
+}
+
+QVariantList DockMetrics::capAgentSquares(const QVariantList &states) {
+    QVariantList working;
+    QVariantList idle;
+    working.reserve(std::min(int(states.size()), kMaxAgentSquares));
+    idle.reserve(std::min(int(states.size()), kMaxAgentSquares));
+    for (const QVariant &v : states) {
+        if (v.toBool()) {
+            if (working.size() < kMaxAgentSquares) working.append(true);
+        } else {
+            idle.append(false);
+        }
+    }
+    for (const QVariant &v : idle) {
+        if (working.size() >= kMaxAgentSquares) break;
+        working.append(v);
+    }
+    return working;
 }
 
 void DockMetrics::onLocalChanged() {
@@ -169,22 +175,29 @@ void DockMetrics::pollController() {
     if (m_disableController || !active()) return;
     const auto creds = Taos::Shell::readCredentials(m_runtimeDir);
     if (!creds.valid()) {
-        bool dirty = false;
-        if (m_agentsAvailable) { m_agentsAvailable = false; m_agentsWorking = 0; m_agentStates.clear(); dirty = true; }
-        if (m_limitsAvailable) { m_limitsAvailable = false; m_limitsPrimary = 0; m_limitsSecondary = -1; dirty = true; }
-        if (dirty) { emit changed(); checkLayoutChange(); }
+        if (m_agentsAvailable) {
+            m_agentsAvailable = false;
+            m_agentsWorking = 0;
+            m_agentStates.clear();
+            emit changed();
+            checkLayoutChange();
+        }
         return;
     }
     fetchAgents(creds.baseUrl, creds.session, creds.userAgent);
-    fetchLimits(creds.baseUrl, creds.session, creds.userAgent);
 }
 
 void DockMetrics::fetchAgents(const QString &baseUrl, const QString &session, const QString &userAgent) {
-    QNetworkReply *r = m_net.get(makeReq(baseUrl, u"/api/agents"_s, session, userAgent));
+    // Never stack requests while one is already in flight.
+    if (!m_agentsReply.isNull()) return;
+    QNetworkReply *r = m_net.get(makeReq(baseUrl, u"/api/agents/working"_s, session, userAgent));
+    m_agentsReply = r;
     connect(r, &QNetworkReply::finished, this, [this, r] {
+        if (m_agentsReply == r) m_agentsReply.clear();
         r->deleteLater();
         const int status = r->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
         if (r->error() != QNetworkReply::NoError || status != 200) {
+            // 404 (older controller) or no answer -> hide Agents island.
             if (m_agentsAvailable) {
                 m_agentsAvailable = false;
                 m_agentsWorking = 0;
@@ -195,7 +208,9 @@ void DockMetrics::fetchAgents(const QString &baseUrl, const QString &session, co
             return;
         }
         const QJsonDocument doc = QJsonDocument::fromJson(r->readAll());
-        if (!doc.isArray() || doc.array().isEmpty()) {
+        const QJsonObject root = doc.object();
+        const QJsonArray arr = root.value(u"agents"_s).toArray();
+        if (!doc.isObject() || arr.isEmpty()) {
             if (m_agentsAvailable) {
                 m_agentsAvailable = false;
                 m_agentsWorking = 0;
@@ -206,72 +221,22 @@ void DockMetrics::fetchAgents(const QString &baseUrl, const QString &session, co
             return;
         }
         int working = 0;
-        QVariantList states;
-        for (const QJsonValue &v : doc.array()) {
+        QVariantList rawStates;
+        rawStates.reserve(arr.size());
+        for (const QJsonValue &v : arr) {
             const QJsonObject o = v.toObject();
-            const bool paused = o.value(u"paused"_s).toBool(false);
-            const bool busy = !paused && o.value(u"status"_s).toString() == u"running"_s;
+            const bool busy = o.value(u"mood"_s).toString() == u"working"_s;
             if (busy) ++working;
-            states.append(busy);
+            rawStates.append(busy);
         }
+        if (root.contains(u"working"_s) && root.value(u"working"_s).isDouble()) {
+            working = std::max(0, root.value(u"working"_s).toInt(working));
+        }
+        const QVariantList states = capAgentSquares(rawStates);
         if (!m_agentsAvailable || m_agentsWorking != working || m_agentStates != states) {
             m_agentsAvailable = true;
             m_agentsWorking = working;
             m_agentStates = states;
-            emit changed();
-            checkLayoutChange();
-        }
-    });
-}
-
-void DockMetrics::fetchLimits(const QString &baseUrl, const QString &session, const QString &userAgent) {
-    QNetworkReply *r = m_net.get(makeReq(baseUrl, u"/api/observatory/wake-budget"_s, session, userAgent));
-    connect(r, &QNetworkReply::finished, this, [this, r] {
-        r->deleteLater();
-        const int status = r->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
-        if (r->error() != QNetworkReply::NoError || status != 200) {
-            if (m_limitsAvailable) {
-                m_limitsAvailable = false;
-                m_limitsPrimary = 0;
-                m_limitsSecondary = -1;
-                emit changed();
-                checkLayoutChange();
-            }
-            return;
-        }
-        const QJsonDocument doc = QJsonDocument::fromJson(r->readAll());
-        const QJsonArray arr = doc.object().value(u"agents"_s).toArray();
-        double totalBudget = 0.0, totalRemaining = 0.0;
-        int lowestPct = 101;
-        int counted = 0;
-        for (const QJsonValue &v : arr) {
-            const QJsonObject o = v.toObject();
-            const double limit = o.value(u"daily_limit"_s).toDouble(o.value(u"budget"_s).toDouble(0.0));
-            const double used = o.value(u"used"_s).toDouble(o.value(u"consumed"_s).toDouble(-1.0));
-            if (limit > 0.0 && used >= 0.0) {
-                const double rem = std::max(0.0, limit - used);
-                totalBudget += limit;
-                totalRemaining += rem;
-                lowestPct = std::min(lowestPct, qBound(0, int(std::lround(100.0 * rem / limit)), 100));
-                ++counted;
-            }
-        }
-        if (counted == 0 || totalBudget <= 0.0) {
-            if (m_limitsAvailable) {
-                m_limitsAvailable = false;
-                m_limitsPrimary = 0;
-                m_limitsSecondary = -1;
-                emit changed();
-                checkLayoutChange();
-            }
-            return;
-        }
-        const int primary = qBound(0, int(std::lround(100.0 * totalRemaining / totalBudget)), 100);
-        const int secondary = (counted > 1 && lowestPct <= 100) ? lowestPct : -1;
-        if (!m_limitsAvailable || m_limitsPrimary != primary || m_limitsSecondary != secondary) {
-            m_limitsAvailable = true;
-            m_limitsPrimary = primary;
-            m_limitsSecondary = secondary;
             emit changed();
             checkLayoutChange();
         }
@@ -297,7 +262,7 @@ QStringList DockMetrics::availableIds() const {
 void DockMetrics::setTestAgents(bool available, int working, const QVariantList &states) {
     m_agentsAvailable = available;
     m_agentsWorking = working;
-    m_agentStates = states;
+    m_agentStates = capAgentSquares(states);
     emit changed();
     checkLayoutChange();
 }
