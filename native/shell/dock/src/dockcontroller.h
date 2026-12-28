@@ -16,6 +16,9 @@
 #include "taskbarmodel.h"
 #include "windowengine.h"
 
+class DockMetrics;
+class PillClient;
+
 // The dock's brain and its QML face: owns the setting, the application index, the window engine and
 // the model, turns clicks into engine calls, and computes the layout the surface follows.
 class DockController : public QObject {
@@ -44,6 +47,10 @@ class DockController : public QObject {
     Q_PROPERTY(QVariantList zoneRects READ zoneRects NOTIFY layoutChanged)
     Q_PROPERTY(QVariantList itemSlots READ itemSlots NOTIFY layoutChanged)
     Q_PROPERTY(QVariantList dividers READ dividers NOTIFY layoutChanged)
+    Q_PROPERTY(bool pillExpanded READ pillExpanded NOTIFY layoutChanged)
+    Q_PROPERTY(int pillExtraCross READ pillExtraCross NOTIFY layoutChanged)
+    Q_PROPERTY(bool agentsCompact READ agentsCompact NOTIFY layoutChanged)
+    Q_PROPERTY(QStringList visibleMetrics READ visibleMetrics NOTIFY layoutChanged)
     Q_PROPERTY(int iconRevision READ iconRevision NOTIFY iconsChanged)
 public:
     struct Options {
@@ -124,6 +131,12 @@ public:
     Q_INVOKABLE void closeMenu();
     Q_INVOKABLE void openSettings();        // the Dock settings popover
     Q_INVOKABLE void setPointerInside(bool inside);
+    QString hoveredZone() const { return m_hoveredZone; }
+    Q_INVOKABLE void setHoveredZone(const QString &zone) {
+        if (m_hoveredZone == zone) return;
+        m_hoveredZone = zone;
+        emit hoveredZoneChanged();
+    }
     Q_INVOKABLE void reveal();
     Q_INVOKABLE void hideNow();
     // x, y: item centre in surface coordinates; detail: an optional second, secondary line (the app's location)
@@ -135,6 +148,18 @@ public:
     void handleCommand(const QString &word);
     Q_INVOKABLE void movePinned(int from, int to);
     Q_INVOKABLE void setSetting(const QString &key, const QString &value) { m_settings.set(key, value); }
+    Q_INVOKABLE void openQuickSettings(qreal x, qreal y, const QString &outputName = QString()) { emit quickSettingsRequested(x, y, outputName); }
+    Q_INVOKABLE void runCommand(const QString &program, const QStringList &args = {}) { if (m_spawn) m_spawn(program, args); }
+    // Status island live indicators: widens the horizontal status slot when Bluetooth or Battery are shown.
+    void setStatusIndicators(bool bluetoothOn, bool batteryPresent);
+    // Pill island live state: widens and/or expands the pill island (height >= 60 px for agent questions).
+    void setPillGeometry(int widthPx, bool expanded);
+    void attachPill(PillClient *pill);
+    void attachMetrics(DockMetrics *metrics);
+    bool pillExpanded() const { return m_pillExpanded; }
+    int pillExtraCross() const { return m_layout.pillExtraCross; }
+    bool agentsCompact() const { return m_agentsCompact; }
+    QStringList visibleMetrics() const { return m_model.visibleMetrics(); }
 
     // Performs an action (also used by the tests).
     void perform(const DockAction &a);
@@ -147,6 +172,7 @@ public:
 signals:
     void iconsChanged();
     void layoutChanged();
+    void hoveredZoneChanged();
     void revealedChanged();
     void keyboardActiveChanged();
     void shrunkChanged();
@@ -154,6 +180,7 @@ signals:
     void tipHidden();
     void menuRowsChanged();
     void menuRequested(qreal x, qreal y, int row);   // the surface owner opens the menu overlay
+    void quickSettingsRequested(qreal x, qreal y, const QString &outputName);
     void menuClosed();
     void settingsRequested();
 
@@ -166,6 +193,7 @@ private:
     void invokeRow(const DockMenuRow &r, int menuRow);
     bool invokeZoneRow(const DockMenuRow &r, int menuRow);   // the zone and dock-option rows (dockcontroller_zones.cpp)
     void zoneInput(LayoutInput *in);
+    void syncMetricsFold();
     void showMenu(std::function<QVector<DockMenuRow>()> build, qreal x, qreal y, int row);
     static QVariantList toVariant(const QVector<DockMenuRow> &rows);
     Options m_o;
@@ -183,6 +211,13 @@ private:
     bool m_shrunk = false;
     bool m_kbd = false;
     bool m_inside = false, m_menuOpen = false, m_revealed = true;
+    QString m_hoveredZone;
+    bool m_statusBtOn = false, m_statusBatteryPresent = false;
+    int m_pillWidthPx = 166;
+    bool m_pillExpanded = false;
+    DockMetrics *m_metrics = nullptr;
+    bool m_agentsCompact = false;
+    bool m_inMetricFold = false;
     QVariantList m_menuRows;
     QVector<DockMenuRow> m_menu;
     std::function<QVector<DockMenuRow>()> m_menuBuild;     // rebuilds the open menu when the spaces arrive

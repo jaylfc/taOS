@@ -15,7 +15,9 @@ QString ToastIpc::socketPath() {
 
 bool ToastIpc::isCommand(const QString &line) {
     const QString w = line.section(QLatin1Char(' '), 0, 0);
-    return line == w && w == QLatin1String("focus");
+    if (w == QLatin1String("focus")) return line == w;
+    if (w == QLatin1String("open")) return !line.section(QLatin1Char(' '), 1, 1).isEmpty();
+    return false;
 }
 
 ToastIpc::ToastIpc(QObject *parent) : QObject(parent) {

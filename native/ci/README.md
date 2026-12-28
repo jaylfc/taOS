@@ -1,11 +1,12 @@
 # Native CI
 
-`.github/workflows/native.yml` runs on pull requests to `native` and pushes to `native`
-(only when `native/` or the workflow changes).
+`.github/workflows/native.yml` runs on every pull request to `native`, because the branch requires its jobs and
+a build started by hand does not count for a pull request. On pushes to `native` it runs when `native/`, `distro/`,
+`shared/scene/` or the workflow changes.
 
 | Job | What it does |
 |---|---|
-| toolchain | Qt 6.12.1 with aqtinstall (`install-qt.sh`), LayerShellQt built from pinned source (`build-layershell.sh`: Ubuntu has no usable LayerShellQt and its extra-cmake-modules is too old). Cached. |
+| toolchain | Qt 6.12.1 with aqtinstall (`install-qt.sh`, including the `qtshadertools` module so the build has `qsb`), LayerShellQt built from pinned source (`build-layershell.sh`: Ubuntu has no usable LayerShellQt and its extra-cmake-modules is too old). The sources come from KDE's mirror on GitHub, or else from KDE's own server, and only the pinned commits are built. Cached. A cache that has `qmllint` but not `bin/qsb` gets only that module. `qsb` is a build tool and is not part of the bundle. |
 | lint | `check_tokens.py` (no new hard-coded colours) and `qmllint.sh` (errors fail, warnings are reported). |
 | kwin-component | The KWin session files: manifest, grants, hygiene, static check, the phone session with stub programs, the window rule against a stub of KWin's script API, the desktop installer and session package. |
 | kwin-window-fit | In a `debian:trixie` container: the window rule in a real KWin 6 on virtual outputs, with a test client and Chromium (`kwin/tests/window-fit/`); a missing KWin or Chromium fails it. |
@@ -15,7 +16,7 @@
 | shell | Builds `native/shell`, runs its ctest tests offscreen. |
 | apps | Builds `native/qt`, `native/apps`, `native/apps/activity`, `native/apps/settings`; runs their ctest tests offscreen; renders screenshots of every app (`shots.sh`) and uploads them as the `native-screenshots` artifact. Look at it before you ask for review and attach the relevant images to your PR. |
 | apps-musl-aarch64 | Compiles the same four trees as `apps` in an `alpine:edge` container on an arm64 runner (musl, aarch64: what the phone runs, postmarketOS). Compile only; the tests run in `apps`. |
-| native-bundle | Builds the desktop bundle, adds the build machine's libraries Debian 13 has no package for (`bundle-distro-libs.sh`) and runs `check-bundle-libs.py` and `check-bundle-components.py` (every component the KWin session starts, the overview desktop among them, is in the archive, and no program built for the tests only) on the archive. Runs on pull requests too and uploads the archive as the `native-bundle` artifact. |
+| native-bundle | Builds the desktop bundle, adds the build machine's libraries Debian 13 has no package for (`bundle-distro-libs.sh`) and runs `check-bundle-libs.py` and `check-bundle-components.py` (every component the KWin session starts, the overview desktop among them, is in the archive, and every app with a desktop file, and no program built for the tests only) on the archive. Runs on pull requests too and uploads the archive as the `native-bundle` artifact. |
 | native-bundle-publish | Only on the `native` branch: `publish-native-bundle.sh` publishes that artifact, with the source archives it names, to `native-latest` and `native-<sha>`. |
 
 ## The attested release (what a desktop will install)
@@ -44,6 +45,8 @@ When you link a new library:
    versions into `/opt/taos/apps/lib` and `/opt/taos/apps/licenses`, and check its licence in `native/THIRD-PARTY.md`.
 
 Libraries opened by name at run time (dlopen) are not visible to the check: list them by hand.
+
+Qt Shader Tools is not a runtime library. `install-qt.sh` installs it so the build can compile shaders, and `runtime-libs.list` does not name it: the bundle ships compiled `.qsb` files, not the compiler.
 
 ## Source of the GPL libraries
 

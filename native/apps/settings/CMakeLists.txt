@@ -27,7 +27,8 @@ set(ENGINE_SOURCES
   ${TAOS_SHELL_DIR}/display/src/swayrunner.cpp ${TAOS_SHELL_DIR}/display/src/displaycontroller.cpp
   ${TAOS_SHELL_DIR}/display/src/outputwatcher.cpp ${TAOS_SHELL_DIR}/display/src/displaycontroller.h
   ${TAOS_SHELL_DIR}/display/src/outputwatcher.h ${TAOS_SHELL_DIR}/display/src/swayrunner.h
-  ${TAOS_SHELL_DIR}/bar/src/dbusutil.cpp ${TAOS_SHELL_DIR}/bar/src/nmclient.cpp ${TAOS_SHELL_DIR}/bar/src/bluezclient.cpp
+  ${TAOS_SHELL_DIR}/bar/src/dbusutil.cpp ${TAOS_SHELL_DIR}/bar/src/network.cpp ${TAOS_SHELL_DIR}/bar/src/network.h
+  ${TAOS_SHELL_DIR}/bar/src/nmclient.cpp ${TAOS_SHELL_DIR}/bar/src/bluezclient.cpp
   ${TAOS_SHELL_DIR}/bar/src/wifimodel.cpp ${TAOS_SHELL_DIR}/bar/src/btmodel.cpp
   ${TAOS_SHELL_DIR}/bar/src/audiostate.cpp ${TAOS_SHELL_DIR}/bar/src/audio.cpp ${TAOS_SHELL_DIR}/bar/src/pulsebackend.cpp ${TAOS_SHELL_DIR}/bar/src/pulsesamples.cpp
   ${TAOS_SHELL_DIR}/bar/src/audiobackend.h ${TAOS_SHELL_DIR}/bar/src/pulsebackend.h
@@ -55,7 +56,8 @@ include(${CMAKE_CURRENT_SOURCE_DIR}/../../shell/appgroups/ownerdir.cmake)
 
 add_library(settings_core STATIC
   src/catalog.cpp src/navigator.cpp src/instance.cpp src/filesettings.cpp src/powersettings.cpp src/displaypage.cpp
-  src/aboutinfo.cpp src/shortcuts.cpp src/context.cpp src/gpuplacement.cpp src/gpugroupapp.cpp src/gpupage.cpp src/gpupagegroups.cpp src/updatepage.cpp)
+  src/aboutinfo.cpp src/shortcuts.cpp src/context.cpp src/gpuplacement.cpp src/gpugroupapp.cpp src/gpupage.cpp src/gpupagegroups.cpp src/updatepage.cpp
+  src/saversettings.cpp)
 target_sources(settings_core PRIVATE src/inputdevices.cpp)   # is a keyboard one can type on attached?
 target_include_directories(settings_core PUBLIC src)
 target_link_libraries(settings_core PUBLIC settings_engines taos_store_core taosqt Qt6::Core Qt6::Qml Qt6::Network)

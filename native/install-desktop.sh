@@ -47,6 +47,7 @@ root=""
 shell_build=""
 apps_builds=""   # one directory per line: a name with a space stays whole
 apps_libs=""
+kwin_qml_dir=""
 check_only=0
 with_notifyd=0   # 1 = add, 0 = leave as it is, -1 = remove
 while [ $# -gt 0 ]; do
@@ -58,6 +59,7 @@ while [ $# -gt 0 ]; do
 ${2:?}"; shift 2 ;;
         --apps-lib) apps_libs="$apps_libs
 ${2:?}"; shift 2 ;;
+        --kwin-qml-dir) kwin_qml_dir=${2:?}; shift 2 ;;
         --check-only) check_only=1; shift ;;
         --with-notifyd) with_notifyd=1; shift ;;
         --without-notifyd) with_notifyd=-1; shift ;;
@@ -83,22 +85,27 @@ R=$root
 kwin_dir=$R/opt/taos/kwin
 shell_env=$R/etc/taos/shell.env
 shell_bin=$R/opt/taos/shell/bin
+kwin_qml_dest=$R/opt/taos/shell/kwin-qml
 apps_dir=$R/opt/taos/apps
 themes_dir=$R/usr/share/taos/themes
 sound_dir=$R/usr/local/share/sounds/taos   # the bar and Settings look here; the native bundle carries usr/local/share
 local_bin=$R/usr/local/bin
-components="taos-bar taos-dock taos-launcher"
+components="taos-bar taos-dock taos-launcher taos-pilld"
 # an update must never undo a person's choice: taos-notifyd stays in the line when it is already there
 if [ "$with_notifyd" -eq 0 ] && [ -r "$shell_env" ] &&
     grep -E '^[[:space:]]*(export[[:space:]]+)?TAOS_SHELL_COMPONENTS=' "$shell_env" | tail -n 1 | grep -Eq '[" ]taos-notifyd([" ]|$)'; then
     with_notifyd=1
 fi
 [ "$with_notifyd" -ne 1 ] || components="$components taos-notifyd"
-pieces="taos-bar taos-dock taos-window taos-display taos-theme taos-launcher taos-search taos-notifyd taos-appgroups"
+pieces="taos-bar taos-dock taos-window taos-display taos-theme taos-launcher taos-search taos-notifyd taos-pilld taos-appgroups"
 # Installed when the shell build has them: the system sounds command (taos-sound), the Bluetooth command, the plugin host, the desktop icons and the overview
 # desktop (the KWin profile starts both), the toasts (taos-toasts, the popups of taos-notifyd), and the overview and
 # frame (sway-only pieces that no KWin session starts; they go with the sway code).
 optional_pieces="taos-overview taos-frame taos-bluetooth taos-plugins taos-desktop-icons taos-overview-desktop taos-toasts taos-sound"
+# Programs of the shell build that only another taOS program starts: beside the pieces in /opt/taos/shell/bin, with no
+# command in usr/local/bin. Never into /opt/taos/kwin: a desktop update takes that folder from the session package alone,
+# which has no compiled program. Installed when the shell build has them.
+inner_pieces="taos-saver-host"
 
 stage=$(mktemp -d "${TMPDIR:-/tmp}/taos-install-stage.XXXXXX")
 trap 'rm -rf "$stage"' EXIT
@@ -121,6 +128,11 @@ for p in $optional_pieces; do
     [ -n "$f" ] || { echo "install-desktop: $p not built; skipped"; continue; }
     cp "$f" "$stage/bin/$p"
     pieces="$pieces $p"
+done
+for p in $inner_pieces; do
+    f=$(find_exe "$shell_build" "$p")
+    [ -n "$f" ] || { echo "install-desktop: $p not built; skipped"; continue; }
+    cp "$f" "$stage/bin/$p"
 done
 # The popups go with the notification server: started with it, never without it.
 case " $pieces " in *" taos-toasts "*) [ "$with_notifyd" -ne 1 ] || components="$components taos-toasts" ;; esac
@@ -148,7 +160,8 @@ done
 # shell pieces: $ORIGIN/../../qt/lib; apps: $ORIGIN/../lib:$ORIGIN/../../qt/lib.
 shell_runpath='$ORIGIN/../../qt/lib'
 apps_runpath='$ORIGIN/../lib:$ORIGIN/../../qt/lib'
-app_names="taos-dashboard taos-notifications taos-decisions taos-settings taos-agents taos-messages taos-projects taos-task taos-store taos-survival taos-webapp taos-survival-cli taos-session taos-setup"
+# Every app with a desktop file, so a new app is never built and then left out; after them the tools without a window.
+app_names="$(for f in "$here"/apps/desktop/my.taos.*.desktop; do sed -n 's/^Exec=//p' "$f" | head -n 1 | awk '{print $1}'; done | tr '\n' ' ')taos-webapp taos-survival-cli taos-session"
 is_elf() { [ "$(head -c 4 "$1" 2>/dev/null | od -An -tx1 | tr -d ' ')" = 7f454c46 ]; }
 setrp() { # <elf> <runpath> [require]: a library or plugin that has no RUNPATH to rewrite is an error (require), never skipped
     cmake "-DFILE=$1" "-DRPATH=$2" ${3:+-DREQUIRE=1} -P "$here/set-runpath.cmake" >/dev/null || die "could not set the runpath of $1 (a file with no RUNPATH cannot be given one)"
@@ -277,7 +290,7 @@ EOF
         [ -e "$lay/$need" ] || die "the runtime lacks $need (the shell and the apps need it)"
     done
     gate_fail=""
-    for f in "$lay"/shell/bin/* "$lay"/apps/bin/* "$lay"/apps/lib/*.so* $(find "$lay/qt" -type f -name '*.so*'); do
+    for f in "$lay"/shell/bin/* "$lay"/kwin/bin/* "$lay"/apps/bin/* "$lay"/apps/lib/*.so* $(find "$lay/qt" -type f -name '*.so*'); do
         is_elf "$f" || continue
         rp=$(readelf -d "$f" 2>/dev/null | sed -n 's/.*\(RUNPATH\|RPATH\).*\[\(.*\)\].*/\2/p')
         case "$rp" in *"/home/"*|*"/tmp/"*|*"$stage"*) gate_fail="$gate_fail\n  $f: RUNPATH $rp" ;; esac
@@ -346,8 +359,8 @@ done
 # away before its replacement is complete); a path that did not exist is moved aside.
 themes_shipped=""
 for t in "$here"/shell/common/resources/themes/*/ "$here"/shell/themes/*/; do [ -d "$t" ] && themes_shipped="$themes_shipped $(basename "$t")"; done
-backup_paths="$shell_bin $apps_dir/bin $apps_dir/lib $R/opt/taos/qt $kwin_dir $shell_env $R/etc/fonts/conf.d/60-taos-theme-fonts.conf $R/etc/taos/owner-linux-user"
-for n in taos-bar taos-overview taos-dock taos-window taos-display taos-theme taos-launcher taos-search taos-frame taos-notifyd taos-appgroups taos-desktop-icons taos-overview-desktop taos-toasts taos-sound taos-shell-session taos-window-session-hook taos-polkit-agent $app_names; do
+backup_paths="$shell_bin $kwin_qml_dest $apps_dir/bin $apps_dir/lib $R/opt/taos/qt $kwin_dir $shell_env $R/etc/fonts/conf.d/60-taos-theme-fonts.conf $R/etc/taos/owner-linux-user"
+for n in taos-bar taos-overview taos-dock taos-window taos-display taos-theme taos-launcher taos-search taos-frame taos-notifyd taos-pilld taos-appgroups taos-desktop-icons taos-overview-desktop taos-toasts taos-sound taos-shell-session taos-window-session-hook taos-polkit-agent $app_names; do
     backup_paths="$backup_paths $local_bin/$n"
 done
 for d in "$R"/usr/local/share/applications/my.taos.*.desktop; do [ -e "$d" ] && backup_paths="$backup_paths $d"; done
@@ -424,11 +437,23 @@ mkdir -p "$shell_bin" "$local_bin"
 for f in "$stage"/bin/*; do
     n=$(basename "$f")
     put "$f" "$shell_bin/$n" 0755
+    case " $inner_pieces " in *" $n "*) continue ;; esac   # only another program starts it
     # a wrapper: the Qt prefix and plugin paths come from shell.env, like the apps' wrappers
     sed -e "s|@NAME@|$n|g" -e "s|@APP_DIR@|/opt/taos/shell|g" "$here/apps/packaging/app-wrapper.in" >"$stage/wrapper"
     put "$stage/wrapper" "$local_bin/$n" 0755
 done
 echo "installed shell binaries to $shell_bin, wrappers to $local_bin"
+
+if [ -n "$kwin_qml_dir" ]; then
+    [ -d "$kwin_qml_dir" ] || die "--kwin-qml-dir $kwin_qml_dir is not a directory"
+    ( cd "$kwin_qml_dir" && find . -type f ) | while IFS= read -r f; do
+        mkdir -p "$kwin_qml_dest/$(dirname "$f")"
+        mode=0644
+        case $f in *.so|*.so.*) mode=0755 ;; esac
+        put "$kwin_qml_dir/$f" "$kwin_qml_dest/$f" "$mode"
+    done
+    echo "installed KWin QML modules to $kwin_qml_dest"
+fi
 
 ( cd "$apps_dir/bin" 2>/dev/null && md5sum -- * 2>/dev/null ) >"$stage/apps-before" || true
 args=""
@@ -579,7 +604,7 @@ echo "TAOS_SHELL_COMPONENTS=\"$components\" in $shell_env"
 
 
 # modes and owners: what the pre-login greeter and every other user read must be readable by them, owned by root
-for d in "$R/opt/taos/qt" "$apps_dir" "$shell_bin" "$themes_dir"; do
+for d in "$R/opt/taos/qt" "$apps_dir" "$shell_bin" "$kwin_qml_dest" "$themes_dir"; do
     [ -e "$d" ] && [ ! -L "$d" ] || continue   # never chmod through a symlink
     chmod -R u=rwX,go=rX "$d"
     if [ "$(id -u)" -eq 0 ]; then chown -R root:root "$d"; fi
@@ -587,7 +612,7 @@ done
 
 # ---------------------------------------------------------------- 3a. nothing installed may point at a build tree or a home
 bad_rp=""
-for f in "$shell_bin"/* "$apps_dir"/bin/* "$apps_dir"/lib/* ; do
+for f in "$shell_bin"/* "$kwin_dir"/bin/* "$apps_dir"/bin/* "$apps_dir"/lib/* ; do
     [ -f "$f" ] && is_elf "$f" || continue
     case $f in *.prev*|*.bak*|*.rolledback*) continue ;; esac   # old copies kept beside, never run by name
     rp=$(readelf -d "$f" 2>/dev/null | sed -n 's/.*\(RUNPATH\|RPATH\).*\[\(.*\)\].*/\2/p')
@@ -597,6 +622,13 @@ if [ "$runtime_staged" -eq 1 ]; then
     for f in $(find "$R/opt/taos/qt" -type f -name '*.so*'); do
         rp=$(readelf -d "$f" 2>/dev/null | sed -n 's/.*\(RUNPATH\|RPATH\).*\[\(.*\)\].*/\2/p')
         case "$rp" in *"/home/"*|*"/tmp/"*) bad_rp="$bad_rp\n  $f: $rp" ;; esac
+    done
+fi
+if [ -d "$kwin_qml_dest" ]; then
+    for f in $(find "$kwin_qml_dest" -type f -name '*.so*'); do
+        is_elf "$f" || continue
+        rp=$(readelf -d "$f" 2>/dev/null | sed -n 's/.*\(RUNPATH\|RPATH\).*\[\(.*\)\].*/\2/p')
+        case "$rp" in *"/home/"*|*"/tmp/"*|*"/opt/taos/qt"*) bad_rp="$bad_rp\n  $f: $rp" ;; esac
     done
 fi
 [ -z "$bad_rp" ] || { printf 'install-desktop: installed files whose RUNPATH points into a build directory or a home:%b\n' "$bad_rp" >&2; exit 1; }

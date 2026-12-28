@@ -90,6 +90,21 @@ Network::Ethernet Network::readEthernet(const QString &root) {
     return best;
 }
 
+bool Network::hasWirelessAdapter(const QString &root) {
+    const QDir dir(root + QStringLiteral("/sys/class/net"));
+    for (const QString &n : dir.entryList(QDir::Dirs | QDir::NoDotAndDotDot, QDir::Name)) {
+        if (n == QLatin1String("lo")) continue;
+        if (QFileInfo(dir.filePath(n) + QStringLiteral("/wireless")).isDir()) return true;
+    }
+    return !procWireless(root).isEmpty();
+}
+
+QString Network::offlineWifiMessage(const QString &root) {
+    if (hasWirelessAdapter(root))
+        return tr("Wi-Fi is not set up on this computer yet. Run the taOS update to finish it.");
+    return tr("This computer has no Wi-Fi adapter");
+}
+
 Network::Network(const QString &root, QObject *parent) : QObject(parent), m_root(root) {
     m_state = read(m_root);
     m_eth = readEthernet(m_root);
@@ -118,6 +133,7 @@ QString Network::ethernetText() const { return nmDriven() ? m_nm->ethernetText()
 
 void Network::attachNm(NmClient *nm) {
     m_nm = nm;
+    if (m_nm) m_nm->setSysRoot(m_root);
     connect(nm, &NmClient::changed, this, &Network::nmChanged);
     nmChanged();
 }

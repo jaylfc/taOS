@@ -7,12 +7,14 @@
 // back when the person leaves; otherwise it asks for None, so it never competes with what is being typed into.
 #include <QHash>
 #include <QObject>
+#include <QSet>
 
 #include <LayerShellQt/Window>
 
 class QQmlEngine;
 class QQuickView;
 class QScreen;
+class DockPresenceClient;
 class ToastController;
 class ToastSettings;
 
@@ -20,9 +22,13 @@ class ToastManager : public QObject
 {
     Q_OBJECT
 public:
-    ToastManager(ToastController *ctl, ToastSettings *settings, QQmlEngine *engine, QObject *parent = nullptr);
+    ToastManager(ToastController *ctl, ToastSettings *settings, QQmlEngine *engine,
+                 DockPresenceClient *dockPresence = nullptr, QObject *parent = nullptr);
     ~ToastManager() override;
     void start();
+    // Show the toast stack on `output` (or primary when empty) even while the dock pill is present there,
+    // so a card opened from the pill keeps full toast functions (inline reply, full text, all actions).
+    void openCard(quint32 notifyId, const QString &output = QString());
     QList<QQuickView *> views() const { return m_views.values(); }
     /// What the surfaces ask of the compositor for keyboard input: OnDemand only while the surface holds the keyboard
     /// (a reply is open, or the keyboard way was asked for), else None. The surface never takes the keyboard on its
@@ -41,5 +47,7 @@ private:
     ToastController *m_ctl;
     ToastSettings *m_settings;
     QQmlEngine *m_engine;
+    DockPresenceClient *m_dockPresence = nullptr;
+    QHash<QString, QString> m_openCards; // outputKey -> pinned toast key
     QHash<QScreen *, QQuickView *> m_views;
 };

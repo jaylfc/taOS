@@ -5,7 +5,6 @@
 find_package(Qt6 REQUIRED COMPONENTS Quick Qml Network DBus Test)
 
 add_library(taosovd_core STATIC
-    src/localstats.cpp src/localstats.h
     src/gpus.cpp src/gpus.h
     src/pools.cpp src/pools.h
     src/controllerfeed.cpp src/controllerfeed.h
@@ -20,7 +19,7 @@ add_library(taosovd_core STATIC
 target_include_directories(taosovd_core PUBLIC src)
 # taosdock_core: desktop entries and the taos-window client; taosnotifyd_core: the desktop session file
 # reader; taosgreeter_core: the login screen's weather cache reader.
-target_link_libraries(taosovd_core PUBLIC taos_common taos_applaunch taosdock_core taosnotifyd_core taosgreeter_core
+target_link_libraries(taosovd_core PUBLIC taos_common taos_applaunch taos_localstats taosdock_core taosnotifyd_core taosgreeter_core
     Qt6::Core Qt6::Gui Qt6::Network Qt6::DBus Qt6::Quick Qt6::Qml)
 
 set(OVD_QML

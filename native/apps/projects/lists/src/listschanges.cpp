@@ -6,6 +6,8 @@
 
 #include <QCoreApplication>
 #include <QJsonObject>
+#include <QMetaType>
+#include <QStringList>
 #include <QUrl>
 
 using namespace Qt::StringLiterals;
@@ -241,6 +243,146 @@ void ListsEngine::deleteEntry(const QString &entryId)
             }
             recount(listId);
             recoverEntries();
+        });
+}
+
+namespace {
+
+// A null or missing value means "do not change". An empty string is a real value (it clears a category).
+bool leaveField(const QVariant &v)
+{
+    if (!v.isValid())
+        return true;
+    const int type = v.metaType().id();
+    if (type == QMetaType::UnknownType || type == QMetaType::Nullptr)
+        return true;
+    return type == QMetaType::QString && v.toString().isNull();
+}
+
+const QStringList kStatuses{u"new"_s, u"seen"_s, u"actioned"_s, u"discuss"_s};
+
+} // namespace
+
+void ListsEngine::setEntry(const QString &entryId, const QVariantMap &fields)
+{
+    Taos::Client *c = client();
+    const int i = entryIndex(entryId);
+    if (m_projectId.isEmpty() || !c || i < 0 || m_selected.isEmpty())
+        return;
+    QVariantMap row = m_entries.at(i).toMap();
+    const QString oldText = row.value(u"text"_s).toString();
+    const QString oldStatus = row.value(u"status"_s).toString();
+    const QString oldCategory = row.value(u"category"_s).toString();
+    QJsonObject body;
+    if (fields.contains(u"text"_s) && !leaveField(fields.value(u"text"_s))) {
+        const QString text = fields.value(u"text"_s).toString().trimmed();
+        // a blank text is not a change: the editor stays open and nothing is written
+        if (!text.isEmpty() && text != oldText) {
+            body.insert(u"text"_s, text);
+            row.insert(u"text"_s, text);
+        }
+    }
+    if (fields.contains(u"status"_s) && !leaveField(fields.value(u"status"_s))) {
+        const QString status = fields.value(u"status"_s).toString();
+        if (kStatuses.contains(status) && status != oldStatus) {
+            body.insert(u"status"_s, status);
+            row.insert(u"status"_s, status);
+        }
+    }
+    if (fields.contains(u"category"_s) && !leaveField(fields.value(u"category"_s))) {
+        const QString category = fields.value(u"category"_s).toString();
+        if (category != oldCategory) {
+            // QJsonValue turns a null QString into JSON null, which would not clear. Keep a real empty string.
+            body.insert(u"category"_s, category.isNull() ? QStringLiteral("") : category);
+            row.insert(u"category"_s, category);
+        }
+    }
+    if (body.isEmpty())
+        return;
+    m_entries[i] = row;
+    Q_EMIT entriesChanged();
+    rebuildCategories();
+    setActionError({});
+    // an entries answer asked before this one is answered does not know the new words; the counts do not move here
+    ++m_ticksOut;
+    dropEntriesAnswers();
+    const QString project = m_projectId;
+    const QString listId = m_selected;
+    c->http(u"PATCH"_s, u"%1/%2/entries/%3"_s.arg(listsPath(), enc(listId), enc(entryId)), {}, body)
+        ->then(this, [this, project, listId, entryId, oldText, oldStatus, oldCategory, body](const Taos::Result &r) {
+            if (project != m_projectId) {
+                return;
+            }
+            m_ticksOut = qMax(0, m_ticksOut - 1);
+            if (listId != m_selected) {
+                recoverEntries();
+                return;
+            }
+            if (r.ok()) {
+                recoverEntries();
+                return;
+            }
+            logFailure("editing an entry", r);
+            const int j = entryIndex(entryId);
+            if (j >= 0) {
+                QVariantMap back = m_entries.at(j).toMap();
+                // only what still shows the refused value goes back: a newer change of the same field stays
+                const auto undo = [&back, &body](const QString &key, const QString &old) {
+                    if (body.contains(key) && back.value(key).toString() == body.value(key).toString())
+                        back.insert(key, old);
+                };
+                undo(u"text"_s, oldText);
+                undo(u"status"_s, oldStatus);
+                undo(u"category"_s, oldCategory);
+                m_entries[j] = back;
+                Q_EMIT entriesChanged();
+                rebuildCategories();
+            }
+            setActionError(changeWords(Change::EditEntry, r.error));
+            recoverEntries();
+        });
+}
+
+void ListsEngine::renameList(const QString &listId, const QString &title)
+{
+    Taos::Client *c = client();
+    const int i = listIndex(listId);
+    if (m_projectId.isEmpty() || !c || i < 0)
+        return;
+    const QString name = title.trimmed();
+    if (name.isEmpty())
+        return;
+    const QString oldTitle = m_lists.at(i).toMap().value(u"title"_s).toString();
+    if (name == oldTitle)
+        return;
+    QVariantMap row = m_lists.at(i).toMap();
+    row.insert(u"title"_s, name);
+    m_lists[i] = row;
+    Q_EMIT listsChanged();
+    Q_EMIT selectionChanged();
+    setActionError({});
+    // a lists answer asked before this rename still carries the old name
+    ++m_renamesOut;
+    dropListsAnswers();
+    const QString project = m_projectId;
+    c->http(u"PATCH"_s, u"%1/%2"_s.arg(listsPath(), enc(listId)), {}, QJsonObject{{u"title"_s, name}})
+        ->then(this, [this, project, listId, oldTitle, name](const Taos::Result &r) {
+            if (project != m_projectId)
+                return;
+            m_renamesOut = qMax(0, m_renamesOut - 1);
+            if (!r.ok()) {
+                logFailure("renaming a list", r);
+                const int j = listIndex(listId);
+                if (j >= 0 && m_lists.at(j).toMap().value(u"title"_s).toString() == name) {
+                    QVariantMap back = m_lists.at(j).toMap();
+                    back.insert(u"title"_s, oldTitle);
+                    m_lists[j] = back;
+                    Q_EMIT listsChanged();
+                    Q_EMIT selectionChanged();
+                }
+                setActionError(changeWords(Change::RenameList, r.error));
+            }
+            recoverLists();
         });
 }
 

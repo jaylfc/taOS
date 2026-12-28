@@ -1,30 +1,568 @@
-#!/bin/sh
-# The taOS wallpaper on the KWin session: one swaybg (layer-shell) for every output, sized for the first one.
+#!/usr/bin/env python3
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# The taOS wallpaper on the KWin session: one swaybg (layer-shell) with a fitting picture per output.
 # taos-kwin-swaybg is swaybg 1.2.1 with one change (SWAYBG_NAMESPACE): its layer is named "desktop", so KWin
 # treats it as the desktop and draws it behind the Overview, the desktop grid and desktop switching.
-set -u
-here=$(dirname "$(readlink -f "$0")")
-# kscreen-doctor uses the system Qt: the shell's private Qt settings (inherited from the supervisor) crash it.
-size=$(env -u LD_LIBRARY_PATH -u QT_PLUGIN_PATH -u QML_IMPORT_PATH -u QT_WAYLAND_SHELL_INTEGRATION \
-    QT_QPA_PLATFORM=wayland kscreen-doctor -j 2>/dev/null | python3 -I -c '
-import json,sys
-d=json.load(sys.stdin)
-for o in d.get("outputs",[]):
-    if o.get("enabled"):
-        m=next((m for m in o.get("modes",[]) if m.get("id")==o.get("currentModeId")),None)
-        if m: print("%dx%d"%(m["size"]["width"],m["size"]["height"])); break
-' 2>/dev/null)
-variant=$(taos-theme get --json 2>/dev/null | sed -n 's/.*"variant": *"\([a-z]*\)".*/\1/p' | head -n 1)
-[ -n "$variant" ] || variant=dark
-f=
-if command -v taos-wallpaper >/dev/null 2>&1; then
-    [ -n "$size" ] && f=$(taos-wallpaper path --variant "$variant" --size "$size" 2>/dev/null)
-    [ -n "$f" ] || f=$(taos-wallpaper path --variant "$variant" --size 3840x2160 2>/dev/null)
-fi
-bg=swaybg
-[ -x "$here/taos-kwin-swaybg" ] && bg=$here/taos-kwin-swaybg
-export SWAYBG_NAMESPACE=desktop
-if [ -n "$f" ] && [ -r "$f" ]; then
-    exec "$bg" -o '*' -m fill -i "$f"
-fi
-exec "$bg" -o '*' -c '#141415'
+#
+# Live switching: watches ~/.config/taos (and /etc/taos) with Linux inotify (zero polling) and reloads on
+# SIGHUP/SIGUSR1 (including monitor changes forwarded by taos-kwin-bridge). Keeps the previous surely-visible
+# swaybg alive underneath the new one for the overlap window so the desktop never flashes black, keeps the old
+# swaybg if a reload fails, and keeps $XDG_STATE_HOME/taos/current-wallpaper pointing at the dark variant of
+# the active picture for the lock screen.
+
+import ctypes
+import ctypes.util
+from datetime import datetime
+import errno
+import json
+import os
+import re
+import select
+import shutil
+import signal
+import struct
+import subprocess
+import sys
+import time
+
+SIZE_RE = re.compile(r"^[1-9][0-9]{0,4}x[1-9][0-9]{0,4}$")
+IN_CLOSE_WRITE = 0x00000008
+IN_MOVED_TO = 0x00000080
+IN_CREATE = 0x00000100
+IN_DELETE = 0x00000200
+IN_CLOEXEC = 0o2000000
+IN_NONBLOCK = 0o0004000
+
+
+def log(msg: str) -> None:
+    print(f"taos-kwin-wallpaper: {msg}", file=sys.stderr, flush=True)
+
+
+def cache_size_path() -> str:
+    base = os.environ.get("XDG_CACHE_HOME") or os.path.join(os.path.expanduser("~"), ".cache")
+    return os.path.join(base, "taos", "wallpaper-size")
+
+
+def state_link_path() -> str:
+    base = os.environ.get("XDG_STATE_HOME") or os.path.join(os.path.expanduser("~"), ".local", "state")
+    return os.path.join(base, "taos", "current-wallpaper")
+
+
+def own_state_link_path() -> str:
+    base = os.environ.get("XDG_STATE_HOME") or os.path.join(os.path.expanduser("~"), ".local", "state")
+    return os.path.join(base, "taos", "current-wallpaper-own")
+
+
+def config_dir_path() -> str:
+    base = os.environ.get("XDG_CONFIG_HOME") or os.path.join(os.path.expanduser("~"), ".config")
+    return os.path.join(base, "taos")
+
+
+def pid_file_path() -> str:
+    base = os.environ.get("XDG_RUNTIME_DIR") or "/tmp"
+    return os.path.join(base, "taos-kwin", "wallpaper.pid")
+
+
+def write_pid_file() -> str:
+    path = pid_file_path()
+    try:
+        os.makedirs(os.path.dirname(path), mode=0o700, exist_ok=True)
+        tmp = f"{path}.tmp.{os.getpid()}"
+        with open(tmp, "w", encoding="utf-8") as fh:
+            fh.write(f"{os.getpid()}\n")
+        os.replace(tmp, path)
+    except OSError:
+        return ""
+    return path
+
+
+def remove_pid_file(path: str) -> None:
+    if not path:
+        return
+    try:
+        with open(path, "r", encoding="utf-8") as fh:
+            if fh.read().strip() != str(os.getpid()):
+                return
+        os.unlink(path)
+    except OSError:
+        pass
+
+
+def read_outputs() -> list[tuple[str, str]]:
+    """Return [(output_name, 'WxH'), ...] for all enabled outputs, accounting for 90/270 deg rotation."""
+    env = os.environ.copy()
+    for k in ("LD_LIBRARY_PATH", "QT_PLUGIN_PATH", "QML_IMPORT_PATH", "QT_WAYLAND_SHELL_INTEGRATION"):
+        env.pop(k, None)
+    env["QT_QPA_PLATFORM"] = "wayland"
+    try:
+        cp = subprocess.run(
+            ["kscreen-doctor", "-j"],
+            stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL,
+            env=env,
+            timeout=4,
+            check=False,
+        )
+        if cp.returncode != 0 or not cp.stdout:
+            return []
+        data = json.loads(cp.stdout.decode("utf-8", errors="replace"))
+    except Exception:
+        return []
+
+    out: list[tuple[str, str]] = []
+    for o in data.get("outputs", []):
+        if not o.get("enabled"):
+            continue
+        cid = o.get("currentModeId")
+        mode = next((m for m in o.get("modes", []) if m.get("id") == cid), None)
+        if not mode:
+            continue
+        sz = mode.get("size") or {}
+        w = int(sz.get("width") or 0)
+        h = int(sz.get("height") or 0)
+        if w <= 0 or h <= 0:
+            continue
+        # KScreen rotation flags: 1=none, 2=left (90 deg), 4=inverted (180 deg), 8=right (270 deg).
+        rot = o.get("rotation", 1)
+        if rot in (2, 8, "left", "right", 90, 270):
+            w, h = h, w
+        name = str(o.get("name") or "*")
+        out.append((name, f"{w}x{h}"))
+    return out
+
+
+def save_last_size(size: str) -> None:
+    if not SIZE_RE.match(size):
+        return
+    p = cache_size_path()
+    try:
+        os.makedirs(os.path.dirname(p), exist_ok=True)
+        with open(p, "w", encoding="utf-8") as fh:
+            fh.write(size + "\n")
+    except OSError:
+        pass
+
+
+def load_last_size() -> str:
+    try:
+        with open(cache_size_path(), "r", encoding="utf-8") as fh:
+            for line in fh:
+                s = line.strip()
+                if SIZE_RE.match(s):
+                    return s
+    except OSError:
+        pass
+    return ""
+
+
+def read_theme_state() -> dict:
+    try:
+        cp = subprocess.run(
+            ["taos-theme", "get", "--json"],
+            stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL,
+            timeout=4,
+            check=False,
+        )
+        if cp.returncode == 0 and cp.stdout:
+            d = json.loads(cp.stdout.decode("utf-8", errors="replace"))
+            if isinstance(d, dict):
+                return d
+    except Exception:
+        pass
+    return {}
+
+
+def parse_next_change(raw) -> float | None:
+    if raw is None or raw == "":
+        return None
+    if isinstance(raw, (int, float)):
+        return float(raw)
+    if isinstance(raw, str):
+        try:
+            s = raw.strip()
+            if s.endswith("Z"):
+                s = s[:-1] + "+00:00"
+            return datetime.fromisoformat(s).timestamp()
+        except ValueError:
+            return None
+    return None
+
+
+def resolve_file(variant: str, size: str, wp_id: str, wp_file: str) -> str:
+    # A theme's own skin.wallpaper file has wallpaper == "" and wallpaperFile pointing to the file.
+    if not wp_id and wp_file and os.path.isfile(wp_file) and os.access(wp_file, os.R_OK):
+        return wp_file
+    if not shutil.which("taos-wallpaper"):
+        return wp_file if (wp_file and os.path.isfile(wp_file) and os.access(wp_file, os.R_OK)) else ""
+    for candidate_size in ([size, "3840x2160"] if size else ["3840x2160"]):
+        cmd = ["taos-wallpaper", "path", "--variant", variant, "--size", candidate_size]
+        if wp_id:
+            cmd.append(wp_id)
+        try:
+            cp = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=4, check=False)
+            p = cp.stdout.decode("utf-8", errors="replace").strip()
+            if cp.returncode == 0 and p and os.path.isfile(p) and os.access(p, os.R_OK):
+                return p
+        except Exception:
+            pass
+    return ""
+
+
+def _atomic_symlink(link: str, target: str) -> None:
+    parent = os.path.dirname(link)
+    try:
+        os.makedirs(parent, exist_ok=True)
+        tmp = f"{link}.tmp.{os.getpid()}"
+        try:
+            os.unlink(tmp)
+        except FileNotFoundError:
+            pass
+        os.symlink(target, tmp)
+        os.replace(tmp, link)
+    except OSError:
+        pass
+
+
+def update_current_links(target: str, is_own: bool) -> None:
+    if not target:
+        return
+    _atomic_symlink(state_link_path(), target)
+    own_link = own_state_link_path()
+    if is_own:
+        _atomic_symlink(own_link, target)
+    else:
+        try:
+            os.unlink(own_link)
+        except FileNotFoundError:
+            pass
+        except OSError:
+            pass
+
+
+def build_swaybg_args(bg: str) -> tuple[list[str], str, str, bool, float | None]:
+    """Return (argv, mode, lock_file, is_own, next_change_ts)."""
+    outputs = read_outputs()
+    if outputs:
+        fallback_size = outputs[0][1]
+        save_last_size(fallback_size)
+    else:
+        fallback_size = load_last_size() or "3840x2160"
+
+    st = read_theme_state()
+    variant = st.get("variant")
+    if variant not in ("dark", "light"):
+        variant = "dark"
+    mode = str(st.get("mode") or "")
+    wp_id = str(st.get("wallpaper") or "")
+    wp_file = str(st.get("wallpaperFile") or "")
+    is_own = (not wp_id) and bool(wp_file) and os.path.isfile(wp_file) and os.access(wp_file, os.R_OK)
+    next_change_ts = parse_next_change(st.get("nextChange")) if mode == "auto" else None
+
+    args = [bg]
+    # Always pass a wildcard fallback first so a monitor plugged in later is never left blank.
+    fallback_file = resolve_file(variant, fallback_size, wp_id, wp_file)
+    if fallback_file:
+        args.extend(["-o", "*", "-m", "fill", "-i", fallback_file])
+    else:
+        args.extend(["-o", "*", "-c", "#141415"])
+
+    for name, sz in outputs:
+        if name == "*":
+            continue
+        f = resolve_file(variant, sz, wp_id, wp_file)
+        if f:
+            args.extend(["-o", name, "-m", "fill", "-i", f])
+        else:
+            args.extend(["-o", name, "-c", "#141415"])
+
+    # The lock screen uses fixed light text, so current-wallpaper always points at the dark variant.
+    lock_file = resolve_file("dark", fallback_size, wp_id, wp_file) or fallback_file
+    return args, mode, lock_file, is_own, next_change_ts
+
+
+class Inotify:
+    def __init__(self) -> None:
+        self.fd = -1
+        self._libc = None
+        self._watched: dict[str, int] = {}
+        try:
+            name = ctypes.util.find_library("c") or "libc.so.6"
+            libc = ctypes.CDLL(name, use_errno=True)
+            fd = libc.inotify_init1(IN_CLOEXEC | IN_NONBLOCK)
+            if fd >= 0:
+                self._libc = libc
+                self.fd = fd
+        except Exception:
+            self.fd = -1
+
+    def watch(self, path: str) -> None:
+        if self.fd < 0 or not self._libc or path in self._watched:
+            return
+        try:
+            os.makedirs(path, exist_ok=True)
+        except OSError:
+            pass
+        if not os.path.isdir(path):
+            return
+        wd = self._libc.inotify_add_watch(
+            self.fd,
+            os.fsencode(path),
+            IN_CLOSE_WRITE | IN_MOVED_TO | IN_CREATE | IN_DELETE,
+        )
+        if wd >= 0:
+            self._watched[path] = wd
+
+    def drain(self) -> list[str]:
+        if self.fd < 0:
+            return []
+        names: list[str] = []
+        while True:
+            try:
+                buf = os.read(self.fd, 4096)
+            except OSError as exc:
+                if exc.errno in (errno.EAGAIN, errno.EWOULDBLOCK):
+                    break
+                break
+            if not buf:
+                break
+            off = 0
+            while off + 16 <= len(buf):
+                _wd, _mask, _cookie, length = struct.unpack_from("iIII", buf, off)
+                off += 16
+                raw = buf[off : off + length].rstrip(b"\x00")
+                off += length
+                if raw:
+                    names.append(os.fsdecode(raw))
+        return names
+
+    def close(self) -> None:
+        if self.fd >= 0:
+            try:
+                os.close(self.fd)
+            except OSError:
+                pass
+            self.fd = -1
+
+
+def stop_proc(proc: subprocess.Popen | None) -> None:
+    if proc is None:
+        return
+    if proc.poll() is None:
+        try:
+            proc.terminate()
+            proc.wait(timeout=2.0)
+        except subprocess.TimeoutExpired:
+            proc.kill()
+            proc.wait(timeout=2.0)
+        except OSError:
+            pass
+
+
+def main() -> int:
+    here = os.path.dirname(os.path.realpath(__file__))
+    local_bg = os.path.join(here, "taos-kwin-swaybg")
+    bg = local_bg if (os.path.isfile(local_bg) and os.access(local_bg, os.X_OK)) else "swaybg"
+
+    try:
+        overlap_s = max(0.05, float(os.environ.get("TAOS_WALLPAPER_OVERLAP_S", "1.5")))
+    except ValueError:
+        overlap_s = 1.5
+
+    env = os.environ.copy()
+    env["SWAYBG_NAMESPACE"] = "desktop"
+
+    # Self-pipe for signal wakeups (SIGHUP/SIGUSR1 reload, SIGTERM/SIGINT clean exit).
+    sig_r, sig_w = os.pipe()
+    os.set_blocking(sig_r, False)
+    os.set_blocking(sig_w, False)
+    stopping = False
+    reload_requested = False
+
+    def handle_stop(_signum, _frame):
+        nonlocal stopping
+        stopping = True
+        try:
+            os.write(sig_w, b"q")
+        except OSError:
+            pass
+
+    def handle_reload(_signum, _frame):
+        nonlocal reload_requested
+        reload_requested = True
+        try:
+            os.write(sig_w, b"r")
+        except OSError:
+            pass
+
+    signal.signal(signal.SIGTERM, handle_stop)
+    signal.signal(signal.SIGINT, handle_stop)
+    signal.signal(signal.SIGHUP, handle_reload)
+    signal.signal(signal.SIGUSR1, handle_reload)
+
+    pid_path = write_pid_file()
+    inotify = Inotify()
+    inotify.watch(config_dir_path())
+    inotify.watch("/etc/taos")
+
+    # visible_proc is the last swaybg that is surely visible on screen.
+    # pending_proc is a newly started reload waiting for overlap_s before visible_proc is retired.
+    visible_proc: subprocess.Popen | None = None
+    visible_argv: list[str] = []
+    pending_proc: subprocess.Popen | None = None
+    pending_argv: list[str] = []
+    retire_old_at: float | None = None
+    current_mode = ""
+    next_change_ts: float | None = None
+
+    def retire_if_ready() -> None:
+        nonlocal visible_proc, visible_argv, pending_proc, pending_argv, retire_old_at
+        if pending_proc is None:
+            return
+        rc = pending_proc.poll()
+        if rc is not None:
+            log(f"reload swaybg exited early (code {rc}); keeping previous wallpaper")
+            pending_proc = None
+            pending_argv = []
+            retire_old_at = None
+            return
+        if retire_old_at is not None and time.monotonic() >= retire_old_at:
+            old_proc = visible_proc
+            visible_proc = pending_proc
+            visible_argv = pending_argv
+            pending_proc = None
+            pending_argv = []
+            retire_old_at = None
+            stop_proc(old_proc)
+
+    def apply_now(force: bool = False) -> int | None:
+        """Start new swaybg without dropping visible_proc until overlap_s passes.
+        Returns an exit code only if the very first start exits."""
+        nonlocal visible_proc, visible_argv, pending_proc, pending_argv, retire_old_at
+        nonlocal current_mode, next_change_ts
+        retire_if_ready()
+        argv, mode, lock_file, is_own, next_ts = build_swaybg_args(bg)
+        current_mode = mode
+        next_change_ts = next_ts
+
+        if not force:
+            if pending_proc is not None and pending_proc.poll() is None and argv == pending_argv:
+                return None
+            if pending_proc is None and visible_proc is not None and visible_proc.poll() is None and argv == visible_argv:
+                return None
+
+        # On quick changes, stop any intermediate unshown swaybg while keeping visible_proc underneath.
+        if pending_proc is not None:
+            stop_proc(pending_proc)
+            pending_proc = None
+            pending_argv = []
+            retire_old_at = None
+
+        try:
+            new_proc = subprocess.Popen(argv, env=env)
+        except OSError as exc:
+            log(f"cannot start swaybg: {exc}")
+            if visible_proc is None:
+                return 1
+            return None
+
+        # Brief check to catch immediate exits (one-shot test stand-ins or startup failure).
+        # Only update the lock-screen symlinks after the new swaybg succeeds/survives startup,
+        # so a failed reload never moves the lock screen to a picture that failed.
+        deadline = time.monotonic() + 0.05
+        while time.monotonic() < deadline:
+            rc = new_proc.poll()
+            if rc is not None:
+                if visible_proc is None:
+                    if rc == 0:
+                        update_current_links(lock_file, is_own)
+                    return rc
+                log(f"reload swaybg exited early (code {rc}); keeping previous wallpaper")
+                return None
+            time.sleep(0.01)
+
+        update_current_links(lock_file, is_own)
+        if visible_proc is None:
+            visible_proc = new_proc
+            visible_argv = argv
+        else:
+            pending_proc = new_proc
+            pending_argv = argv
+            retire_old_at = time.monotonic() + overlap_s
+        return None
+
+    try:
+        rc = apply_now(force=True)
+        if rc is not None:
+            return rc
+
+        while not stopping:
+            retire_if_ready()
+            if visible_proc is not None and visible_proc.poll() is not None:
+                if pending_proc is not None and pending_proc.poll() is None:
+                    visible_proc = pending_proc
+                    visible_argv = pending_argv
+                    pending_proc = None
+                    pending_argv = []
+                    retire_old_at = None
+                else:
+                    return visible_proc.returncode
+
+            fds = [sig_r]
+            if inotify.fd >= 0:
+                fds.append(inotify.fd)
+
+            # Zero polling in dark/light mode; in auto mode check wall clock in-process once a minute
+            # (survives suspend) and only spawn tools when next_change_ts has passed.
+            timeout: float | None = 60.0 if current_mode == "auto" else None
+            if retire_old_at is not None:
+                rem = max(0.0, retire_old_at - time.monotonic())
+                timeout = rem if timeout is None else min(timeout, rem)
+
+            try:
+                ready, _, _ = select.select(fds, [], [], timeout)
+            except InterruptedError:
+                continue
+
+            retire_if_ready()
+
+            should_reload = False
+            if sig_r in ready:
+                try:
+                    os.read(sig_r, 64)
+                except OSError:
+                    pass
+                if stopping:
+                    break
+                if reload_requested:
+                    reload_requested = False
+                    should_reload = True
+
+            if inotify.fd in ready:
+                names = inotify.drain()
+                if not names or any(n == "appearance.json" or n.startswith("appearance.json") for n in names):
+                    should_reload = True
+
+            if current_mode == "auto" and (next_change_ts is None or time.time() >= next_change_ts):
+                should_reload = True
+
+            if should_reload:
+                # Coalesce rapid bursts (e.g. theme + wallpaper written back-to-back).
+                time.sleep(0.03)
+                inotify.drain()
+                apply_now(force=False)
+    finally:
+        stop_proc(pending_proc)
+        stop_proc(visible_proc)
+        remove_pid_file(pid_path)
+        inotify.close()
+        for fd in (sig_r, sig_w):
+            try:
+                os.close(fd)
+            except OSError:
+                pass
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

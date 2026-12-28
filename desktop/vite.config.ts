@@ -228,6 +228,12 @@ export default defineConfig({
     environment: "jsdom",
     globals: true,
     setupFiles: ["./vitest.setup.ts"],
+    // Scene core tests live in shared/scene so the native host and the web
+    // app load one module. The default include stays inside this package.
+    include: [
+      "**/*.{test,spec}.?(c|m)[jt]s?(x)",
+      "../shared/scene/**/*.test.mjs",
+    ],
     // The jsdom suite (2600+ tests) OOM-killed a worker intermittently on the
     // 2-core CI runner, failing the whole run with no assertion. Since Vitest 4
     // these options are top-level: bound the fork pool with maxWorkers/minWorkers
@@ -341,6 +347,10 @@ export default defineConfig({
     },
   },
   server: {
+    // shared/scene is outside this package. Vitest loads it for the scene core.
+    fs: {
+      allow: [path.resolve(__dirname, "..", "shared", "scene"), path.resolve(__dirname)],
+    },
     proxy: {
       "/api": "http://localhost:6969",
       "/ws": { target: "ws://localhost:6969", ws: true },

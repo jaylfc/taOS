@@ -7,6 +7,18 @@ cookies, so a dead browser can never keep the screen on.
 """
 
 
+VIDEO_REASONS = ("video wake lock", "playing video", "video-playing")      # Chromium, Firefox, Firefox's topic
+VIDEO_PLAYERS = {"mpv", "vlc", "haruna", "celluloid", "totem", "kodi"}
+
+
+def is_video(application, reason):
+    """True when the request is for a video somebody watches. Anything else (a chat app, music, a call, a download,
+    no reason at all) is not: it may hold back sleep, never the screensaver."""
+    program = application.rsplit("/", 1)[-1].lower().removesuffix(".desktop").rsplit(".", 1)[-1]     # org.videolan.VLC
+    reason = reason.lower()
+    return program in VIDEO_PLAYERS or any(known in reason for known in VIDEO_REASONS)
+
+
 class InhibitError(Exception):
     pass
 
@@ -21,7 +33,13 @@ class InhibitTable:
         return len(self._by_cookie)
 
     def holders(self):
-        return [{"cookie": c, "application": a, "reason": r} for c, (_, a, r) in sorted(self._by_cookie.items())]
+        return [
+            {"cookie": c, "application": a, "reason": r, "video": is_video(a, r)}
+            for c, (_, a, r) in sorted(self._by_cookie.items())
+        ]
+
+    def has_video(self):
+        return any(is_video(a, r) for _, a, r in self._by_cookie.values())
 
     def add(self, owner, application, reason):
         cookie = self._next

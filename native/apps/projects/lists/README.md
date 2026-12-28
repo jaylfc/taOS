@@ -19,16 +19,29 @@ and the entries of the chosen list in their stored order, each with a done box.
   asked before a change does not put the older count back. After a list is deleted, the counts are read again.
 - Space ticks the focused entry and the keyboard stays on that row; the arrows carry on from there.
 - Removing an entry (its trash button or Delete) asks first.
+- Editing an entry in place: F2, Enter, a double click or the pencil opens the editor. Enter saves, Esc cancels.
+  The editor holds the text, the status (new, seen, actioned, discuss as a word), the category, and the original
+  text when it differs. Only the fields that changed are written. A blank text stays in the editor with Save off.
+  A change shows at once; when the controller refuses, every field that was sent comes back and one plain line
+  says so. The editor keeps what was typed across a refresh.
+- Status is a chip on the row (open it, pick a word). Choosing one writes only the status. A category chip is
+  shown only when the entry has one; otherwise the category is set in the editor. "No category" clears it.
+- When the text and the original differ, the row offers one button, "Show original", which becomes "Hide original".
+  An entry that has never been edited shows no such button.
+- Rename a list with F2 or a double click on the rail, or with Rename beside the open list's title, on a desktop
+  and on a phone. A lists answer that was already on its way does not put the old name back.
 - Refresh on F5, with the refresh button, and each time the tab comes back on screen. There is no live stream
   for lists, so changes made elsewhere show on the next refresh. Nothing is asked while the tab is not on screen.
 - A refresh keeps the chosen list, the scroll position and the focus. A refresh that fails while rows are shown
   keeps them and says so in one line.
-- Phone: the rail is the first page, a list the second, with Back (Esc also goes back).
+- Phone: the rail is the first page, a list the second, with Back (Esc also goes back). The editor is a bottom
+  sheet that stays above the on-screen keyboard. Text is on the first line, chips under it.
 - Loading shows skeletons, an empty project offers New list, a failed load offers Try again.
 - Logic is in `src/listsengine.cpp` and `src/listschanges.cpp` (`ListsEngine`), with shared helpers in
   `src/listsrows.h`; the QML only presents. The entries are drawn by `EntriesView.qml`.
-- Tests: `tests/tst_projects_lists.cpp` and `tests/tst_projects_lists_late.cpp` (answers that arrive late while
-  something is written, a refused add for a list no longer chosen, and the focus after Space).
+- Tests: `tests/tst_projects_lists.cpp`, `tests/tst_projects_lists_late.cpp` (answers that arrive late while
+  something is written, a refused add for a list no longer chosen, and the focus after Space), and
+  `tests/tst_projects_lists_edit.cpp` (partial writes, the one editor, a refused edit or rename, and the phone).
 
 ## Routes
 
@@ -37,7 +50,10 @@ and the entries of the chosen list in their stored order, each with a done box.
 - `DELETE /api/projects/{id}/lists/{list_id}` - delete a list
 - `GET /api/projects/{id}/lists/{list_id}/entries` - the entries, and the counts in the rail
 - `POST /api/projects/{id}/lists/{list_id}/entries` - add an entry (`{"text"}`)
-- `PATCH /api/projects/{id}/lists/{list_id}/entries/{entry_id}` - tick (`{"done": true|false}`)
+- `PATCH /api/projects/{id}/lists/{list_id}` - rename (`{"title"}`). A field left out stays as it is.
+- `PATCH /api/projects/{id}/lists/{list_id}/entries/{entry_id}` - tick (`{"done": true|false}`), or an edit
+  (`{"text"?, "status"?, "category"?}`). Only the fields that changed are sent. `"category": ""` clears it;
+  a field left out stays as it is.
 - `DELETE /api/projects/{id}/lists/{list_id}/entries/{entry_id}` - remove an entry
 
 The fake for tests is `tests/fake_lists.py`; it also answers PATCH on a list and the reorder route, which this
@@ -51,7 +67,9 @@ first part does not use yet.
 - `Enter` on a list - open it
 - `Space` on an entry - tick it off or on
 - `Delete` on an entry - asks to remove it; on a list in the rail - asks to delete the list
-- `Esc` - closes a confirm or the new list field; on a phone, goes back to the rail
+- `F2`, `Enter` or a double click on an entry - open the editor (Enter saves, Esc cancels); on a list - rename it
+- `Rename` beside the open list's title - rename that list, on a desktop and on a phone
+- `Esc` - closes an editor or a confirm, or the new list field; on a phone, goes back to the rail
 - `F5` - refresh
 - `Tab` - moves through every control; the focused control shows a focus ring
 
@@ -67,7 +85,11 @@ first part does not use yet.
 | Done box | Done | Shows at once, rolls back when refused. |
 | Quick add | Done | Keeps the focus after Enter. |
 | Remove an entry with confirm | Done | Trash button or Delete. |
-| Entry status, category, original text | Not yet | Left for the next Lists cards. |
+| Edit an entry in place | Done | F2, Enter, a double click or the pencil. Enter saves, Esc cancels. Only the fields that changed are written. A blank text stays in the editor. |
+| Status | Done | A chip on the row. Choosing one writes only the status. |
+| Category | Done | A chip only when the entry has one. No category clears it. Otherwise it is set in the editor. |
+| Original text | Done | One button: Show original, which becomes Hide original. |
+| Rename a list | Done | F2 or a double click on the rail, or Rename beside the open list's title, on desktop and phone. |
 | Reorder entries | Not yet | The fake answers the route; the page does not use it yet. |
-| Rename a list | Not yet | |
-| Phone two-page flow | Done | Rail, then list, with Back. |
+| Phone two-page flow | Done | Rail, then list, with Back. The editor is a bottom sheet. |
+| Delete an entry after confirm | Done | Trash button or Delete key. |

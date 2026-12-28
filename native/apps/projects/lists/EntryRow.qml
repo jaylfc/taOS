@@ -4,96 +4,286 @@ import QtQuick.Controls.Basic as C
 import QtQuick.Layouts
 import Taos.Apps 1.0
 
-// One entry of a list: a done box and the text, struck through and marked "Done" when ticked off.
-// Space ticks, Delete asks to remove it.
+// One entry of a list. Space ticks, Delete asks to remove it. Enter, Return, F2 or a double click asks the
+// view to open the one editor. The status is a chip that can be pressed. A category chip is shown only when
+// the entry has one. The pencil and the trash show on hover, on focus, or on a phone. On a phone the text is
+// the first line and the chips sit under it. The pencil and the trash keep their place while they are hidden,
+// so a hover moves nothing and never covers the text.
 C.ItemDelegate {
     id: root
     required property var entry
     property bool narrow: false
     readonly property string entryText: entry.text !== undefined ? entry.text : ""
+    readonly property string originalText: entry.originalText !== undefined ? entry.originalText : ""
+    readonly property string status: entry.status !== undefined ? entry.status : "new"
+    readonly property string category: entry.category !== undefined ? entry.category : ""
     readonly property bool done: entry.done === true
     readonly property bool pending: entry.pending === true
+    readonly property bool showsOriginal: root.originalText !== "" && root.originalText !== root.entryText
+    property bool showingOriginal: false
+    readonly property bool focusInside: {
+        let item = root.Window.activeFocusItem
+        while (item) {
+            if (item === root)
+                return true
+            item = item.parent
+        }
+        return false
+    }
+    readonly property bool showTools: root.narrow || root.hovered || root.focusInside
+
     signal tickRequested(bool done)
     signal removeAsked()
-    /// The keyboard reached this row.
+    signal editAsked()
+    signal statusAsked()
+    signal categoryAsked()
     signal focusTaken()
     onActiveFocusChanged: if (activeFocus) focusTaken()
+    onEntryChanged: root.showingOriginal = false
 
     objectName: "entryRow-" + entry.id
     width: ListView.view ? ListView.view.width : implicitWidth
-    height: Math.max(root.narrow ? Look.minHit : 40, textLine.implicitHeight + 2 * Look.space2)
     padding: 0
     hoverEnabled: true
     focusPolicy: Qt.StrongFocus
     Accessible.role: Accessible.ListItem
     Accessible.name: root.entryText + (root.done ? qsTr(", done") : qsTr(", open"))
-    Keys.onSpacePressed: if (!root.pending) root.tickRequested(!root.done)
+    Keys.onSpacePressed: function (event) {
+        if (root.pending)
+            return
+        event.accepted = true
+        root.tickRequested(!root.done)
+    }
     Keys.onDeletePressed: if (!root.pending) root.removeAsked()
+    Keys.onPressed: function (event) {
+        if (root.pending)
+            return
+        if (event.key === Qt.Key_Return || event.key === Qt.Key_Enter || event.key === Qt.Key_F2) {
+            event.accepted = true
+            root.editAsked()
+        }
+    }
+    onClicked: if (!root.pending) forceActiveFocus()
+    onDoubleClicked: if (!root.pending) root.editAsked()
+
+    function statusWord(s) {
+        if (s === "new")
+            return qsTr("new")
+        if (s === "seen")
+            return qsTr("seen")
+        if (s === "actioned")
+            return qsTr("actioned")
+        if (s === "discuss")
+            return qsTr("discuss")
+        return s
+    }
+
+    // The chip is the hit target. A press on the word reaches this area, not the row behind it.
+    component EntryChip: MouseArea {
+        id: hit
+        property bool phone: false
+        property string text: ""
+        property string accessibleName: text
+        signal triggered()
+        implicitWidth: Math.max(hit.phone ? Look.minHit : 0, pill.implicitWidth)
+        implicitHeight: hit.phone ? Look.minHit : 20
+        Layout.minimumWidth: implicitWidth
+        Layout.minimumHeight: implicitHeight
+        Layout.alignment: Qt.AlignVCenter
+        hoverEnabled: true
+        preventStealing: true
+        cursorShape: Qt.PointingHandCursor
+        enabled: !root.pending
+        onClicked: hit.triggered()
+        Accessible.role: Accessible.Button
+        Accessible.name: hit.accessibleName
+        Accessible.onPressAction: hit.triggered()
+        // a long category is cut, so it leaves room for the text
+        TextMetrics {
+            id: words
+            text: hit.text
+            font.family: Look.family
+            font.pixelSize: Look.caption
+            font.weight: Font.Medium
+            elide: Qt.ElideRight
+            elideWidth: 110
+        }
+        Chip {
+            id: pill
+            anchors.centerIn: parent
+            text: words.elidedText
+        }
+    }
+
+    component EntryTools: Row {
+        id: tools
+        property bool phone: false
+        spacing: Look.space2
+        TaosButton {
+            id: editButton
+            objectName: "editEntryButton-" + root.entry.id
+            visible: !root.pending
+            variant: "ghost"
+            glyph: "pencil"
+            compact: !tools.phone
+            Accessible.name: qsTr("Edit %1").arg(root.entryText)
+            onClicked: root.editAsked()
+        }
+        TaosButton {
+            id: removeButton
+            objectName: "removeEntry-" + root.entry.id
+            visible: !root.pending
+            variant: "ghost"
+            glyph: "trash"
+            compact: !tools.phone
+            Accessible.name: qsTr("Remove %1").arg(root.entryText)
+            onClicked: root.removeAsked()
+        }
+        states: State {
+            when: tools.phone
+            PropertyChanges { target: editButton; width: Look.minHit; height: Look.minHit }
+            PropertyChanges { target: removeButton; width: Look.minHit; height: Look.minHit }
+        }
+    }
 
     background: Rectangle {
         radius: Look.radiusControl
         color: root.down ? Look.pressed : root.hovered ? Look.hover : "transparent"
         border.width: root.visualFocus ? 2 : 0
         border.color: Look.focusRing
-        Rectangle { anchors.left: parent.left; anchors.right: parent.right; anchors.bottom: parent.bottom; height: 1; color: Look.hairline }
+        Rectangle {
+            anchors.left: parent.left
+            anchors.right: parent.right
+            anchors.bottom: parent.bottom
+            height: 1
+            color: Look.hairline
+        }
     }
-    contentItem: RowLayout {
-        spacing: Look.space2
+    contentItem: ColumnLayout {
+        spacing: Look.space1
         Item {
-            Layout.leftMargin: Look.space1
-            Layout.preferredWidth: root.narrow ? Look.minHit : 32
-            Layout.preferredHeight: root.narrow ? Look.minHit : 32
-            Rectangle {
-                anchors.centerIn: parent
-                width: 18; height: 18; radius: 5
-                color: root.done ? Look.accent : Look.field
-                border.width: 1
-                border.color: root.done ? Look.accent : Look.textTertiary
-                Glyph { anchors.centerIn: parent; name: "check"; size: 12; stroke: 2.6; color: Look.accentText; visible: root.done }
-            }
-            // the box a press ticks: it is also what a screen reader and the tests find
-            MouseArea {
-                objectName: "entryDone-" + root.entry.id
-                anchors.fill: parent
-                enabled: !root.pending
-                cursorShape: Qt.PointingHandCursor
-                onClicked: root.tickRequested(!root.done)
-                readonly property bool checked: root.done
-                Accessible.role: Accessible.CheckBox
-                Accessible.name: qsTr("Done: %1").arg(root.entryText)
-                Accessible.checked: root.done
-                Accessible.checkable: true
-                Accessible.onToggleAction: if (!root.pending) root.tickRequested(!root.done)
-            }
-        }
-        TaosText {
-            id: textLine
             Layout.fillWidth: true
-            text: root.entryText
-            font.pixelSize: Look.body
-            font.strikeout: root.done
-            color: root.done || root.pending ? Look.textTertiary : Look.text
-            wrapMode: Text.Wrap
-            maximumLineCount: 3
-            elide: Text.ElideRight
+            implicitHeight: mainRow.implicitHeight
+            RowLayout {
+                id: mainRow
+                anchors.left: parent.left
+                anchors.right: parent.right
+                anchors.verticalCenter: parent.verticalCenter
+                spacing: Look.space2
+                Item {
+                    Layout.leftMargin: Look.space1
+                    Layout.preferredWidth: root.narrow ? Look.minHit : 32
+                    Layout.preferredHeight: root.narrow ? Look.minHit : 32
+                    Rectangle {
+                        anchors.centerIn: parent
+                        width: 18; height: 18; radius: 5
+                        color: root.done ? Look.accent : Look.field
+                        border.width: 1
+                        border.color: root.done ? Look.accent : Look.textTertiary
+                        Glyph { anchors.centerIn: parent; name: "check"; size: 12; stroke: 2.6; color: Look.accentText; visible: root.done }
+                    }
+                    MouseArea {
+                        objectName: "entryDone-" + root.entry.id
+                        anchors.fill: parent
+                        enabled: !root.pending
+                        cursorShape: Qt.PointingHandCursor
+                        onClicked: root.tickRequested(!root.done)
+                        readonly property bool checked: root.done
+                        Accessible.role: Accessible.CheckBox
+                        Accessible.name: qsTr("Done: %1").arg(root.entryText)
+                        Accessible.checked: root.done
+                        Accessible.checkable: true
+                        Accessible.onToggleAction: if (!root.pending) root.tickRequested(!root.done)
+                    }
+                }
+                TaosText {
+                    Layout.fillWidth: true
+                    Layout.topMargin: 6
+                    Layout.bottomMargin: 6
+                    text: root.entryText
+                    font.pixelSize: Look.body
+                    font.strikeout: root.done
+                    color: root.done || root.pending ? Look.textTertiary : Look.text
+                    wrapMode: Text.Wrap
+                    maximumLineCount: 3
+                    elide: Text.ElideRight
+                }
+                TaosText {
+                    visible: root.done || root.pending
+                    text: root.pending ? qsTr("Adding...") : qsTr("Done")
+                    font.pixelSize: Look.small
+                    color: Look.textSecondary
+                }
+                Item {
+                    visible: !root.narrow && !root.pending
+                    Layout.preferredWidth: deskTools.implicitWidth
+                    Layout.preferredHeight: deskTools.implicitHeight
+                    EntryTools { id: deskTools; visible: root.showTools }
+                }
+                EntryChip {
+                    objectName: "statusChip-" + root.entry.id
+                    visible: !root.narrow && !root.pending
+                    text: root.statusWord(root.status)
+                    accessibleName: qsTr("Status: %1").arg(root.statusWord(root.status))
+                    onTriggered: root.statusAsked()
+                }
+                EntryChip {
+                    objectName: "categoryChip-" + root.entry.id
+                    visible: !root.narrow && !root.pending && root.category !== ""
+                    text: root.category
+                    accessibleName: qsTr("Category: %1").arg(root.category)
+                    onTriggered: root.categoryAsked()
+                }
+            }
         }
-        TaosText {
-            visible: root.done || root.pending
-            text: root.pending ? qsTr("Adding...") : qsTr("Done")
-            font.pixelSize: Look.small
-            color: Look.textSecondary
+        RowLayout {
+            visible: root.narrow
+            Layout.fillWidth: true
+            spacing: Look.space2
+            // under the text, not under the box
+            Item { implicitWidth: Look.space1 + Look.minHit; implicitHeight: 1 }
+            EntryChip {
+                objectName: "statusChip-" + root.entry.id
+                phone: true
+                visible: !root.pending
+                text: root.statusWord(root.status)
+                accessibleName: qsTr("Status: %1").arg(root.statusWord(root.status))
+                onTriggered: root.statusAsked()
+            }
+            EntryChip {
+                objectName: "categoryChip-" + root.entry.id
+                phone: true
+                visible: !root.pending && root.category !== ""
+                text: root.category
+                accessibleName: qsTr("Category: %1").arg(root.category)
+                onTriggered: root.categoryAsked()
+            }
+            Item { Layout.fillWidth: true }
+            EntryTools { phone: true; visible: !root.pending }
         }
         TaosButton {
-            objectName: "removeEntry-" + root.entry.id
-            visible: !root.pending
+            objectName: "originalButton-" + root.entry.id
+            visible: root.showsOriginal
+            text: root.showingOriginal ? qsTr("Hide original") : qsTr("Show original")
             variant: "ghost"
-            glyph: "trash"
             compact: !root.narrow
-            accessibleName: qsTr("Remove %1").arg(root.entryText)
-            Layout.rightMargin: Look.space1
+            Layout.leftMargin: Look.space2
             Layout.minimumHeight: root.narrow ? Look.minHit : 0
-            Layout.minimumWidth: root.narrow ? Look.minHit : 0
-            onClicked: root.removeAsked()
+            Accessible.name: root.showingOriginal ? qsTr("Hide original") : qsTr("Show original")
+            onClicked: root.showingOriginal = !root.showingOriginal
+        }
+        TaosText {
+            objectName: "originalText-" + root.entry.id
+            visible: root.showsOriginal && root.showingOriginal
+            Layout.fillWidth: true
+            Layout.leftMargin: Look.space2
+            Layout.rightMargin: Look.space2
+            text: qsTr("Original: %1").arg(root.originalText)
+            font.pixelSize: Look.small
+            color: Look.textSecondary
+            wrapMode: Text.Wrap
+            Accessible.role: Accessible.StaticText
+            Accessible.name: qsTr("Original text")
         }
     }
 }

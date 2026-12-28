@@ -15,7 +15,7 @@ using namespace Qt::StringLiterals;
 
 inline QString enc(const QString &s) { return QString::fromLatin1(QUrl::toPercentEncoding(s)); }
 
-enum class Change { CreateList, DeleteList, AddEntry, Tick, RemoveEntry };
+enum class Change { CreateList, DeleteList, AddEntry, Tick, RemoveEntry, EditEntry, RenameList };
 
 // textBack: a refused add whose text went back into the quick add. False when another list is chosen now.
 inline QString changeWords(Change what, const Taos::Error &e, bool textBack = true)
@@ -40,6 +40,14 @@ inline QString changeWords(Change what, const Taos::Error &e, bool textBack = tr
     case Change::Tick:
         return offline ? QCoreApplication::translate("ListsEngine", "The change was not saved: the controller cannot be reached. The entry is as it was.")
                        : QCoreApplication::translate("ListsEngine", "The change was not saved. The entry is as it was.");
+    case Change::EditEntry:
+        return offline ? QCoreApplication::translate("ListsEngine", "The entry was not saved: the controller cannot be reached. It is as it was.")
+                       : QCoreApplication::translate("ListsEngine", "The entry was not saved. It is as it was.");
+    case Change::RenameList:
+        if (gone)
+            return QCoreApplication::translate("ListsEngine", "The list was not renamed: it is no longer there.");
+        return offline ? QCoreApplication::translate("ListsEngine", "The list was not renamed: the controller cannot be reached.")
+                       : QCoreApplication::translate("ListsEngine", "The list was not renamed. Try again.");
     case Change::RemoveEntry:
         break;
     }
@@ -72,6 +80,7 @@ inline QVariantMap entryRow(const QJsonObject &o)
     return {{u"id"_s, o.value(u"id"_s).toString()},
             {u"listId"_s, o.value(u"list_id"_s).toString()},
             {u"text"_s, o.value(u"text"_s).toString()},
+            {u"originalText"_s, o.value(u"original_text"_s).toString()},
             {u"done"_s, d.isBool() ? d.toBool() : d.toInt() != 0},
             {u"status"_s, o.value(u"status"_s).toString()},
             {u"category"_s, o.value(u"category"_s).toString()},
