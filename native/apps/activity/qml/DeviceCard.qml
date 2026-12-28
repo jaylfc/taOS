@@ -32,7 +32,7 @@ Panel {
         Column {
             Layout.fillWidth: true
             TaosText { objectName: "deviceName_" + card.worker.name; width: parent.width; text: card.worker.label; font.weight: Font.DemiBold
-                       wrapMode: Text.Wrap; maximumLineCount: 2; elide: Text.ElideRight }
+                       wrapMode: Text.Wrap } // no cap: "this computer" comes last and must never be cut
             TaosText { width: parent.width; visible: text !== ""; text: card.worker.shortHost || ""; elide: Text.ElideRight
                        font.pixelSize: Look.small; color: Look.textTertiary }
         }
