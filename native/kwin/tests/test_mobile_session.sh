@@ -80,7 +80,8 @@ rc_is() { [ "$1" -eq "$2" ] || { echo "exit $1, wanted $2"; show; return 1; }; }
 # run_until_shell PROFILE: start in the background and wait until the shell is up. Sets PID.
 run_until_shell() { start --profile "$1"; wait_for '^taos-shell-session start'; }
 stop_and_wait() { kill -TERM "$PID"; wait "$PID"; }
-clean() { rm -rf "$D"; }
+# The session's helpers may still write a last line into $D; one that goes on for 3 s fails the check.
+clean() { local i; for i in $(seq 60); do rm -rf "$D" 2>/dev/null && return 0; sleep 0.05; done; rm -rf "$D"; }
 
 phone_starts_locked_with_its_own_defaults() {
     setup
