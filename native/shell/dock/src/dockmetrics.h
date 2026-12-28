@@ -14,7 +14,7 @@
 #include "lockwatch.h"
 
 // Live metrics for the dock's measuring islands (agents, processor, memory, AI limits, disk).
-// Reuses overview-desktop's LocalStats (/proc/stat, /proc/meminfo, mountedVolumes, 2 s) and the controller's
+// Shares LocalStats with the overview desktop (/proc/stat, /proc/meminfo, mountedVolumes, 2 s) and the controller's
 // GET /api/agents/working route via desktopcreds.h (15 s + immediate on show, single in-flight request).
 // Uses common/lockwatch (fails closed) so polling runs ONLY while the dock is visible and unlocked.
 // AI limits keeps its face, setting, and test setters, staying hidden until a real source exists.

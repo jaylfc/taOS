@@ -21,10 +21,9 @@ add_library(taosdock_core STATIC
     src/decisioncount.cpp src/decisioncount.h
     src/pillclient.cpp src/pillclient.h
     src/dockmetrics.cpp src/dockmetrics.h
-    ../overview-desktop/src/localstats.cpp ../overview-desktop/src/localstats.h
     ../common/session/desktopcreds.cpp ../common/session/desktopcreds.h)
-target_include_directories(taosdock_core PUBLIC src ../common/session ../overview-desktop/src)
-target_link_libraries(taosdock_core PUBLIC taos_common taos_iconwatch Qt6::Core Qt6::Gui Qt6::Network Qt6::DBus Qt6::Quick Qt6::Qml)
+target_include_directories(taosdock_core PUBLIC src ../common/session)
+target_link_libraries(taosdock_core PUBLIC taos_common taos_iconwatch taos_localstats Qt6::Core Qt6::Gui Qt6::Network Qt6::DBus Qt6::Quick Qt6::Qml)
 target_compile_definitions(taosdock_core PUBLIC TAOS_DOCK_VERSION="${PROJECT_VERSION}")
 
 set(TAOS_DOCK_SHARED_BAR_QML
