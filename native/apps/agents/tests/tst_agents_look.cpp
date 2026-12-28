@@ -213,6 +213,46 @@ private Q_SLOTS:
         QVERIFY(waitFor([this] { return !shown(m_win, u"deviceGroup"_s); }));
     }
 
+    void the_keyboard_walks_the_list_and_the_menu()
+    {
+        open();
+        m_win->requestActivate();
+        QVERIFY(QTest::qWaitForWindowActive(m_win));
+        auto selected = [this] { return m_win->property("selected").toString(); };
+        // Ctrl+F to the search box, Down into the list, Down again, Return chooses
+        QTest::keyClick(m_win, Qt::Key_F, Qt::ControlModifier);
+        QVERIFY(byName(m_win, u"searchField"_s)->hasActiveFocus());
+        QTest::keyClick(m_win, Qt::Key_Down);
+        QTest::keyClick(m_win, Qt::Key_Down);
+        QTest::keyClick(m_win, Qt::Key_Return);
+        QCOMPARE(selected(), u"builder"_s);
+        QTest::keyClick(m_win, Qt::Key_Up);
+        QTest::keyClick(m_win, Qt::Key_Return);
+        QCOMPARE(selected(), u"analyst"_s);
+        // the rows of a closed group are stepped over
+        m_dir->setProperty("groupByDevice", true);
+        QVERIFY(waitFor([this] { return groupFor(m_win, u"ghost-box"_s) != nullptr; }));
+        click(groupFor(m_win, u"ghost-box"_s));
+        rowFor(m_win, u"researcher"_s)->forceActiveFocus(Qt::TabFocusReason);
+        click(rowFor(m_win, u"researcher"_s));
+        QTest::keyClick(m_win, Qt::Key_Down);
+        QTest::keyClick(m_win, Qt::Key_Return);
+        QCOMPARE(selected(), u"courier"_s);
+        // the menu: Down moves, Return chooses, Escape closes
+        QVERIFY(openMenu());
+        // the first line has the focus once the menu has faded in
+        QVERIFY(waitFor([this] { return shown(m_win, u"stateAll"_s)->hasActiveFocus(); }));
+        QTest::keyClick(m_win, Qt::Key_Down);
+        QTest::keyClick(m_win, Qt::Key_Return);
+        QVERIFY(waitFor([this] { return m_dir->property("stateFilter").toString() == u"running"_s; }));
+        QVERIFY(waitFor([this] { return !shown(m_win, u"filterMenu"_s); }));
+        QVERIFY(openMenu());
+        QVERIFY(waitFor([this] { return shown(m_win, u"stateAll"_s)->hasActiveFocus(); }));
+        QTest::keyClick(m_win, Qt::Key_Escape);
+        QVERIFY(waitFor([this] { return !shown(m_win, u"filterMenu"_s); }));
+        QCOMPARE(m_dir->property("stateFilter").toString(), u"running"_s);
+    }
+
     void activity_comes_before_the_facts()
     {
         open();
