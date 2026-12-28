@@ -12,7 +12,7 @@ untouched by this directory.
 | `weather/` : `taos-weather-cache` and its systemd units | opt-in weather for the login screen |
 | `notifyd/` : `taos-notifyd`, the freedesktop notification server | version 0 (section below) |
 | `pilld/` : `taos-pilld`, the headless pill state daemon (`my.taos.Pilld`) | version 0 ([its README](pilld/README.md)); started by the KWin profile and fed by `taos-notifyd` and `taos-bar` |
-| `dock/` : `taos-dock`, the floating glass island dock | version 0; apps island first on the left, measuring islands (`MetricFace.qml` / `DockMetrics`, sharing `common/stats/localstats.cpp` with the overview desktop at 2 s and controller `GET /api/agents/working` at 15 s with single in-flight guard and `common/lockwatch` fail-closed lock gating, section 6 fold order, AI limits hidden until a real source exists), status island with live quick settings, live pill island (`PillFace.qml` / `PillClient` over `my.taos.Pilld`), 40 px default (`small`) capsule height, 14 px screen-edge gap (`TAOS_DOCK_GAP=14`), and bundled `Waves`, `Glass` and `Contrast` icon sets in `native/apps/icons/taos-sets/`. While `taos-dock` reports pill presence on a screen via `my.taos.DockPresence` (`PillOutputs`), `taos-bar` suppresses its floating OSD and `taos-toasts` suppresses toast popups on that screen. |
+| `dock/` : `taos-dock`, the floating glass island dock | version 0; apps island first on the left, measuring islands (`MetricFace.qml` / `DockMetrics`, sharing `common/stats/localstats.cpp` with the overview desktop at 2 s and controller `GET /api/agents/working` at 15 s with single in-flight guard and `common/lockwatch` fail-closed lock gating, section 6 fold order, AI limits rings from `GET /api/ai-limits`, see "Dock AI limits island"), status island with live quick settings, live pill island (`PillFace.qml` / `PillClient` over `my.taos.Pilld`), 40 px default (`small`) capsule height, 14 px screen-edge gap (`TAOS_DOCK_GAP=14`), and bundled `Waves`, `Glass` and `Contrast` icon sets in `native/apps/icons/taos-sets/`. While `taos-dock` reports pill presence on a screen via `my.taos.DockPresence` (`PillOutputs`), `taos-bar` suppresses its floating OSD and `taos-toasts` suppresses toast popups on that screen. |
 | `desktop-icons/` : `taos-desktop-icons`, Home, Trash and `~/Desktop` on the desktop with the rich menu | version 0 ([its README](desktop-icons/README.md): keys, menus, settings, CLI); started by the KWin profile; hidden while the desktop view (`common/desktopview.h`) is the overview; Properties shows sizes as "347 kB" |
 | `toasts/` : `taos-toasts`, the toast surface (interactive notification popups) | version 0 (section below) |
 | `common/` | theme loader, glass style, compositor blur/contrast (`glassregion.h` using `org_kde_kwin_blur_manager` v1 and `org_kde_kwin_contrast_manager` v2), and the shared app location model (`location.h`) used by the bar, the greeter, the overview, the launcher and the dock. KWin reads the blur region only when a new blur object is attached to the surface, so `GlassRegion` attaches a new one for every change of shape. A panel that draws its own drop shadow must cut itself out of it (see `Glass.qml`): `MultiEffect` also draws its source, and that solid copy hides the blur |
@@ -974,6 +974,36 @@ vanishes or switches to taskbar mode, a 2-second grace timer expires and `taos-b
 controls never disappear. Inside the dock's System zone, the `status` item (`StatusFace.qml`) shows network state,
 volume and battery and opens the blurred `QuickSettings.qml` panel (radius 28, `glassPanel`), backed by the shared
 `taosbar_core` `NmClient`, `Network`, `BluezClient`, `Audio` and `Battery` singletons.
+
+## Dock AI limits island
+
+How much of each AI plan is left, as rings in the dock (`dock/src/ailimits.*` for the rules,
+`dock/src/dockmetrics_limits.cpp` for the request).
+
+* **Where the numbers come from:** `GET /api/ai-limits` on the controller, asked with the desktop's own session on the
+  same 15 s poll as the agents island, one request at a time, only while the dock is shown and the screen is unlocked.
+* **When it shows:** only with at least one plan that still has a valid window. A 404 (a controller without the route),
+  401, any other error, an answer that cannot be read or an empty list hides it at once; old numbers are not kept.
+  The controller answers an empty list until the person turns AI limits on there.
+* **Rings:** one per plan. One plan: the outer ring. Two: outer and inner, in the answer's order. More: the two with the
+  least left, in the answer's order. A ring turns to the warning colour below 45 % left. Nothing is animated.
+* **Island:** with island zones (the default `pills` style) a circle as high as the other islands, on a bottom and a
+  side dock and at every size; with one strip (`dividers`, `gaps`, a theme's cells) an ordinary slot.
+* **Passed windows:** a window whose reset time has passed is not shown, also between two polls. When a plan's weekly
+  window has passed the whole plan goes until the next answer brings the new week.
+* **Tip and spoken name:** one line per plan, all of them, for example `Claude: week 71 % left, resets Thu 10:00;
+  5 hours 12 % left, resets 17:00`: every window says its own reset, day and time in the person's locale, and a reset
+  today only the time. A reading older than 30 minutes adds how old it is (`seen 3 hours ago`). A tip with several
+  plan lines is left-aligned.
+* **Press and switch:** a press opens Activity, like the other measuring islands. The island's switch in the dock's
+  settings and "Hide from Dock" work as before; the dock keeps asking while it is switched off, so that the switch stays
+  there to turn it on again.
+* **Elsewhere:** the lines in the web app's Activity and the on/off switch in the web and native Settings are separate
+  work and not part of the dock.
+
+Tests: `test_dockailimits` (fake controller on 127.0.0.1, controlled clock) and `test_dockailimitsqml` (the real
+`Dock.qml`). A picture from a saved answer: `dockshot out.png --metrics --limits answer.json [--now <epoch seconds>]`
+(with `--scene tip --app metrics:limits` for the tip).
 
 ## Installing the whole desktop
 

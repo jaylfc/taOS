@@ -20,7 +20,8 @@ add_library(taosdock_core STATIC
     src/livesources.cpp src/livesources.h
     src/decisioncount.cpp src/decisioncount.h
     src/pillclient.cpp src/pillclient.h
-    src/dockmetrics.cpp src/dockmetrics.h
+    src/dockmetrics.cpp src/dockmetrics_limits.cpp src/dockmetrics.h src/controllerrequest.h
+    src/ailimits.cpp src/ailimits.h
     ../common/session/desktopcreds.cpp ../common/session/desktopcreds.h)
 target_include_directories(taosdock_core PUBLIC src ../common/session)
 target_link_libraries(taosdock_core PUBLIC taos_common taos_iconwatch taos_localstats Qt6::Core Qt6::Gui Qt6::Network Qt6::DBus Qt6::Quick Qt6::Qml)
@@ -115,6 +116,8 @@ taos_dock_test(test_dockzones)
 taos_dock_test(test_decisioncount)
 taos_dock_test(test_dockmetrics)
 taos_dock_test(test_dockwhere)
+taos_dock_test(test_dockailimits)
+set_tests_properties(test_dockailimits PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen;LC_ALL=C.UTF-8;TZ=UTC")
 
 # Dev tool: renders the dock, its menu and the settings popover offscreen (tests/dockshot.cpp).
 qt_add_executable(dockshot tests/dockshot.cpp)
@@ -132,6 +135,12 @@ target_compile_definitions(test_dockqml PRIVATE TAOS_DOCK_FIXTURES="${CMAKE_CURR
     TAOS_DOCK_QML_DIR="${CMAKE_CURRENT_SOURCE_DIR}/qml")
 add_test(NAME test_dockqml COMMAND test_dockqml)
 set_tests_properties(test_dockqml PROPERTIES ENVIRONMENT "LC_ALL=C" TIMEOUT 120)
+qt_add_executable(test_dockailimitsqml tests/test_dockailimitsqml.cpp)
+target_link_libraries(test_dockailimitsqml PRIVATE taosdock_core Qt6::Test Qt6::Quick Qt6::Qml)
+target_compile_definitions(test_dockailimitsqml PRIVATE TAOS_DOCK_FIXTURES="${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures"
+    TAOS_DOCK_QML_DIR="${CMAKE_CURRENT_SOURCE_DIR}/qml")
+add_test(NAME test_dockailimitsqml COMMAND test_dockailimitsqml)
+set_tests_properties(test_dockailimitsqml PROPERTIES ENVIRONMENT "LC_ALL=C.UTF-8;TZ=UTC" TIMEOUT 120)
 qt_add_executable(test_iconrefresh tests/test_iconrefresh.cpp)
 target_link_libraries(test_iconrefresh PRIVATE taosdock_core Qt6::Test Qt6::Quick Qt6::Qml)
 target_compile_definitions(test_iconrefresh PRIVATE TAOS_DOCK_ICONS="${CMAKE_CURRENT_SOURCE_DIR}/../../apps/icons")

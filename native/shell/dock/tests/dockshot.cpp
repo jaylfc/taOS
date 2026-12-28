@@ -7,14 +7,18 @@
 //            [--sub]                open the "Move to space" submenu beside its row
 //   taskbar-menu: the Workbench taskbar (use --theme workbench) and the menu of the Activity window button
 //   tip: the hover tooltip of the --app item, placed as the dock places it (Tip.qml above the strip)
+//   --limits answer.json  the body of GET /api/ai-limits, read as the dock reads it; --now <epoch s> fixes the clock,
+//                         --locale en_GB the words and order of its day and time
 //   --apps dir             an extra applications directory, searched before the fixtures (tests/fixtures/appgroup-applications)
 //   --zone-style pills|dividers|gaps   the dock.json zoneStyle (default: the theme's)
 //   --clock                the clock widget in the Custom zone too;  --notify N  the unread count;  --downloads N  the folder
 //   strip-menu             the dock's own menu (right click on empty dock space), --sub opens its Zones submenu
 #include <QGuiApplication>
+#include <QFile>
 #include <QFileInfo>
 #include <QIcon>
 #include <QImage>
+#include <QLocale>
 #include <QQmlContext>
 #include <QQmlEngine>
 #include <QQuickItem>
@@ -149,6 +153,13 @@ int main(int argc, char **argv) {
         shotMetrics.setTestDisk(true, QStringLiteral("1.2 TB"));
         dock.attachMetrics(&shotMetrics);
     }
+    if (const QString from = opt("--limits", QString()); !from.isEmpty()) {
+        QFile f(from);
+        if (!f.open(QIODevice::ReadOnly)) { fprintf(stderr, "cannot read %s\n", qPrintable(from)); return 1; }
+        if (const QString loc = opt("--locale", QString()); !loc.isEmpty()) QLocale::setDefault(QLocale(loc));
+        if (const qint64 at = opt("--now", QString()).toLongLong(); at > 0) shotMetrics.setClock([at] { return at; });
+        shotMetrics.applyLimitsAnswer(f.readAll());
+    }
     PillClient shotPill(QDBusConnection(QStringLiteral("dockshot-none")));
     dock.attachPill(&shotPill);
     const QString pillMode = opt("--pill", QStringLiteral("rest"));
@@ -194,6 +205,7 @@ int main(int argc, char **argv) {
         anchor = QPointF(l.strip.center().x(), l.strip.y());   // the strip's top edge; x follows the live item once laid out
         tipText = dock.model()->data(dock.model()->index(tipRow), DockModel::TooltipRole).toString();
         tipDetail = dock.model()->data(dock.model()->index(tipRow), DockModel::TooltipDetailRole).toString();
+        if (opt("--app", QString()) == QLatin1String("metrics:limits")) tipDetail = shotMetrics.limitsText();   // as DockItem.qml asks
     }
     if (scene == QLatin1String("menu")) {
         const int row = dock.model()->rowForKey(opt("--app", QStringLiteral("my.taos.dashboard")));
