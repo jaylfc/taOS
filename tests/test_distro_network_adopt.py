@@ -9,7 +9,7 @@ from pathlib import Path
 
 import pytest
 
-from tests.helpers.netroot import CLI, DUID, INSTALLER, LIB, MAC, PKG, Machine
+from helpers.netroot import CLI, DUID, INSTALLER, LIB, MAC, PKG, Machine
 
 CLIENT_ID = "ff:00:12:34:56:" + DUID
 

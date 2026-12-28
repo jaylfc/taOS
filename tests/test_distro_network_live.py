@@ -6,7 +6,7 @@ import subprocess
 
 import pytest
 
-from tests.helpers.netroot import CLI, INSTALLER, PKG, Machine
+from helpers.netroot import CLI, INSTALLER, PKG, Machine
 
 WIFI = "default via 198.51.100.2 dev wlo9 proto dhcp metric 600"
 CABLE = "default via 192.0.2.2 dev enp0s1 proto dhcp metric 1002"

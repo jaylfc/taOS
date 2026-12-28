@@ -4,8 +4,8 @@ from __future__ import annotations
 
 import pytest
 
-from tests.helpers.netroot import INSTALLER, Machine
-from tests.test_distro_network_adopt import crash_after
+from helpers.netroot import INSTALLER, Machine
+from test_distro_network_adopt import crash_after
 
 
 def booted(tmp_path, **facts) -> tuple[Machine, dict]:
