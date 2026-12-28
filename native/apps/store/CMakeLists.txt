@@ -6,7 +6,8 @@ add_subdirectory(core)
 include(${CMAKE_CURRENT_SOURCE_DIR}/../../shell/appgroups/ownerdir.cmake)
 
 set(TAOS_STORE_QML Main.qml StableModel.qml GetButton.qml CardGrid.qml CompactGrid.qml Pill.qml ListPage.qml WebAppsPage.qml ThemesPage.qml
-    InstalledPage.qml DiscoverPage.qml DetailPage.qml AddWebsiteDialog.qml GroupPicker.qml MoveToGroupDialog.qml)
+    InstalledPage.qml DiscoverPage.qml DetailPage.qml AddWebsiteDialog.qml GroupPicker.qml MoveToGroupDialog.qml
+    ConsentBlock.qml PluginFacts.qml GroupSection.qml StoreHeader.qml)
 set(TAOS_STORE_QML_ABS)
 foreach(f ${TAOS_STORE_QML})
   list(APPEND TAOS_STORE_QML_ABS ${CMAKE_CURRENT_SOURCE_DIR}/qml/${f})
