@@ -841,7 +841,12 @@ export function DesktopDockSection() {
   const wallpaperLabel = currentWallpaper?.label ?? "Unknown";
 
   const isLight = scheme === "light";
-  const thumbImage = isLight && wallpaperLightImage ? wallpaperLightImage : wallpaperImage;
+  // tsk-eklkjk: a wallpaper that ships per-size files also carries a small
+  // thumb.jpg for the picker tile (never the 4K file); the single-image
+  // wallpapers keep the plain image. `thumb` is a top-level Wallpaper field,
+  // not a key inside the size-keyed `files` map.
+  const thumbImage =
+    currentWallpaper?.thumb ?? (isLight && wallpaperLightImage ? wallpaperLightImage : wallpaperImage);
   const thumbFallback = isLight && wallpaperLightFallback ? wallpaperLightFallback : wallpaperFallback;
 
   const thumbnailStyle: React.CSSProperties =

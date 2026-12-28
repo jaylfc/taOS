@@ -164,7 +164,8 @@ Press `Ctrl+Space` from anywhere on the desktop to open the global search bar. I
 
 Right-click anywhere on the empty desktop to get a context menu with:
 - **New folder**
-- **Change wallpaper** (pick from 8 built-in gradients)
+- **Change wallpaper** (pick from the built-in gradients and the Fjord, Dune,
+  Flow, Mesh and Terrain picture wallpapers, each in a dark and a light version)
 - **Add widget** (Clock, Agent Status, Quick Notes, System Stats, Weather)
 - **Save to Memory** (captures the current selection into your personal memory)
 - **Settings**

@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { useThemeStore } from "@/stores/theme-store";
+import { usePickedWallpaper } from "@/hooks/use-picked-wallpaper";
 import {
   MOBILE_WALLPAPER_MEDIA_QUERY,
   parseCssColorToRgba,
@@ -7,8 +8,18 @@ import {
   resolveDisplayedWallpaperSource,
   resolveEffectiveWallpaper,
   shouldUseMobileWallpaper,
+  type EffectiveWallpaper,
   type Rgb,
 } from "./glass-mode";
+
+export function resolvePreparedWallpaperSource(
+  pickedWallpaperUrl: string | undefined,
+  eff: EffectiveWallpaper,
+  useMobile: boolean,
+): string | null {
+  if (pickedWallpaperUrl) return pickedWallpaperUrl;
+  return resolveDisplayedWallpaperSource(eff, useMobile);
+}
 
 export type WallpaperFitMode = "fill" | "fit" | "stretch" | "center" | "tile";
 
@@ -378,7 +389,9 @@ export function usePreparedWallpaper(
   const wallpaperLightImage = useThemeStore((s) => s.wallpaperLightImage);
   const wallpaperLightMobileImage = useThemeStore((s) => s.wallpaperLightMobileImage);
   const wallpaperLightFallback = useThemeStore((s) => s.wallpaperLightFallback);
+  const wallpaperFiles = useThemeStore((s) => s.wallpaperFiles);
   const wallpaperFit = (useThemeStore((s) => s.wallpaperFit) || "fill") as WallpaperFitMode;
+  const { url: pickedWallpaperUrl } = usePickedWallpaper(wallpaperFiles, scheme);
 
   const [asset, setAsset] = useState<PreparedWallpaperAsset | null>(null);
   const [size, setSize] = useState<{ w: number; h: number }>({ w: 0, h: 0 });
@@ -468,7 +481,7 @@ export function usePreparedWallpaper(
       typeof window !== "undefined" && typeof window.matchMedia === "function"
         ? useMobileMedia
         : shouldUseMobileWallpaper(size.w, size.h);
-    const source = resolveDisplayedWallpaperSource(eff, useMobile);
+    const source = resolvePreparedWallpaperSource(pickedWallpaperUrl, eff, useMobile);
     if (!source) {
       setAsset(null);
       return;
@@ -502,6 +515,7 @@ export function usePreparedWallpaper(
     wallpaperLightImage,
     wallpaperLightMobileImage,
     wallpaperLightFallback,
+    pickedWallpaperUrl,
     wallpaperFit,
   ]);
 

@@ -10,7 +10,13 @@ import {
   resolveEffectiveWallpaper,
   shouldUseMobileWallpaper,
 } from "./glass-mode";
-import { computePlacement, isSameOriginImageUrl, renderPreparedInBrowser } from "./prepared-wallpaper";
+import {
+  computePlacement,
+  isSameOriginImageUrl,
+  renderPreparedInBrowser,
+  resolvePreparedWallpaperSource,
+} from "./prepared-wallpaper";
+import { pickWallpaperFile, type WallpaperFiles } from "@/stores/pick-wallpaper-file";
 
 describe("glassMode", () => {
   it("covers every row of the mode table", () => {
@@ -248,5 +254,33 @@ describe("CodeRabbit review fixes (tokens, tile origin, cross-origin privacy)", 
       (globalThis as unknown as { document: unknown }).document = origDoc;
       (globalThis as unknown as { window: unknown }).window = origWin;
     }
+  });
+
+  it("prepared wallpaper uses picked per-size wallpaperFiles url on phone and falls back when undefined", () => {
+    const files: WallpaperFiles = {
+      dark: {
+        "1080x2400": 'url("/static/wallpapers/fjord/dark-1080x2400.jpg")',
+        "3840x2160": 'url("/static/wallpapers/fjord/dark-3840x2160.jpg")',
+      },
+      light: {
+        "1080x2400": 'url("/static/wallpapers/fjord/light-1080x2400.jpg")',
+        "3840x2160": 'url("/static/wallpapers/fjord/light-3840x2160.jpg")',
+      },
+    };
+    const eff = resolveEffectiveWallpaper({
+      scheme: "dark",
+      wallpaperKind: "image",
+      wallpaperImage: 'url("/static/legacy-desktop.jpg")',
+      wallpaperMobileImage: 'url("/static/legacy-mobile.jpg")',
+      wallpaperFallback: "#101213",
+    });
+
+    // Phone viewport (390x844 @ 3x = 1170x2532): picks portrait file from wallpaperFiles, NOT legacy wallpaperMobileImage.
+    const picked = pickWallpaperFile(files, 1170, 2532, "dark") ?? undefined;
+    expect(picked).toBe('url("/static/wallpapers/fjord/dark-1080x2400.jpg")');
+    expect(resolvePreparedWallpaperSource(picked, eff, true)).toBe('url("/static/wallpapers/fjord/dark-1080x2400.jpg")');
+
+    // When wallpaperFiles is undefined (picked === undefined): falls back to wallpaperMobileImage as before.
+    expect(resolvePreparedWallpaperSource(undefined, eff, true)).toBe('url("/static/legacy-mobile.jpg")');
   });
 });
