@@ -526,12 +526,15 @@ focus ring.
 | `GroupHeader` | `title`, `count`, `groupColor`, `open` (bind the list's `visible` to it). A heading for a screen reader. |
 | `PillButton { big: true }` | 36 px, 44 on a phone. Without `big` it is as before. `danger` writes a quiet pill's words and glyph in the danger colour. |
 | `RoundButton` | Icon only, 36 or 44 px. `accessibleName` is required and it warns without one. |
-| `SearchField` | 38 or 44 px, round, with a clear button and Escape. |
+| `SearchField` | 38 or 44 px, round, with a clear button and Escape; `escaped` says Escape was pressed. |
 | `AskCard` | `question`, `detail`, signals `reply`, `approve`, `reject`, `openRequest`. When the words need more than 4 lines there is no tick, only `Open`. |
 | `SideList` | The side column: `title`, a round action, search (`query`), an optional round filter (`filterActive` paints it solid; `filterItem` anchors its menu), then its children. `searchItem` is the box, `searchObjectName` renames it. 336 px, the whole window when narrow. |
 | `ListDetail` | A list beside one open item: `list`, `detail`, `detailOpen`, `detailTitle`, signal `backRequested` (the owner closes). It decides by its own width with `Look.isCompact`; narrow shows one pane with a back control, and the open item keeps its state. |
 | `ConfirmSheet` | A shared dialog that asks for confirmation with `title`, `detail`, `confirmText`, `destructive`, `busy` and `errorText`. Emits `accepted` and `rejected`. Regular and wider: a centred dialog up to 420 px. Compact: a sheet from the bottom, full width. Focus starts on Cancel when destructive. Tab stays inside, Escape and a press outside reject, and focus returns to the control that opened it. `accepted` does not close it: the owner sets `busy` while it works, then calls `close()` or sets `errorText`. |
 | `ColorLabel` | A dot and a word in one of `Look.hue()`'s colours. |
+| `TaosSwitch` | An on and off switch, 46 by 28. `label` is its spoken name, `flipped(on)` fires only when the person changes it. |
+| `Segmented { pill: true }` | Fully round, the choice on the window ground. `fill` shares the width and wraps long words; `held` leaves the choice to its binding, so a refused save never shows. |
+| `TaosField { pill: true }`, `TaosCombo { pill: true }` | Fully round on the quiet control fill. |
 
 ```qml
 SideList { title: qsTr("Agents"); actionGlyph: "plus"; actionName: qsTr("New agent")

@@ -9,6 +9,7 @@ C.TextField {
     id: root
     TouchTarget {}
     property string accessibleName: placeholderText
+    property bool pill: false      // the new look: fully round on the quiet control fill
     property bool invalid: false   // what is in it was refused: the edge says so, beside the words the form gives
     implicitHeight: 32
     font.family: Look.family
@@ -22,9 +23,9 @@ C.TextField {
     Accessible.name: accessibleName
     Accessible.role: Accessible.EditableText
     background: Rectangle {
-        radius: Look.radiusControl
-        color: Look.field
-        border.width: root.activeFocus || root.invalid ? 2 : 1
+        radius: root.pill ? height / 2 : Look.radiusControl
+        color: root.pill ? Look.control : Look.field
+        border.width: root.activeFocus || root.invalid ? 2 : root.pill ? 0 : 1
         border.color: root.invalid ? Look.danger : root.activeFocus ? Look.focusRing : Look.hairline
         Behavior on border.color { ColorAnimation { duration: Look.fast } }
     }

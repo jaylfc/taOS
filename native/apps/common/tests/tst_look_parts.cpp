@@ -347,12 +347,79 @@ private Q_SLOTS:
         QCOMPARE(ink(), token->property("third").value<QColor>());
     }
 
+    // the parts the Settings app added: each is off unless asked for
+    void aHeldSegmentedWaitsForItsOwner()
+    {
+        KitProbe k;
+        auto w = k.window(400, 100, u"Column { Segmented { objectName: \"h\"; pill: true; held: true; currentId: \"a\"; "
+                                    "model: [{id: \"a\", text: \"A\"}, {id: \"b\", text: \"B\"}] } "
+                                    "Segmented { objectName: \"p\"; currentId: \"a\"; model: [{id: \"a\", text: \"A\"}, {id: \"b\", text: \"B\"}] } }"_s);
+        QVERIFY(w);
+        auto *h = named(w.get(), u"h"_s);
+        auto *p = named(w.get(), u"p"_s);
+        QVERIFY(h && p);
+        QCOMPARE(p->implicitHeight(), 32.0); // the default is as it was
+        QCOMPARE(h->implicitHeight(), 36.0);
+        QSignalSpy asked(h, SIGNAL(activated(QString)));
+        h->forceActiveFocus();
+        QTest::keyClick(w.get(), Qt::Key_Right);
+        QCOMPARE(asked.size(), 1);
+        QCOMPARE(asked.first().first().toString(), u"b"_s);
+        QCOMPARE(h->property("currentId").toString(), u"a"_s);
+        p->forceActiveFocus();
+        QTest::keyClick(w.get(), Qt::Key_Right);
+        QCOMPARE(p->property("currentId").toString(), u"b"_s);
+    }
+
+    void aSwitchHasANameAndFlipsFromTheKeyboard()
+    {
+        KitProbe k;
+        auto w = k.window(400, 100, u"TaosSwitch { objectName: \"t\"; label: \"Reduce motion\" }"_s);
+        QVERIFY(w);
+        auto *t = named(w.get(), u"t"_s);
+        QVERIFY(t);
+        auto *a = QAccessible::queryAccessibleInterface(t);
+        QVERIFY(a);
+        QCOMPARE(a->text(QAccessible::Name), u"Reduce motion"_s);
+        QSignalSpy flipped(t, SIGNAL(flipped(bool)));
+        t->forceActiveFocus();
+        QTest::keyClick(w.get(), Qt::Key_Space);
+        QCOMPARE(flipped.size(), 1);
+        QVERIFY(flipped.first().first().toBool());
+    }
+
+    void aSearchFieldSaysEscapeWasPressed()
+    {
+        KitProbe k;
+        auto w = k.window(400, 100, u"SearchField { objectName: \"f\"; text: \"zoom\" }"_s);
+        QVERIFY(w);
+        auto *f = named(w.get(), u"f"_s);
+        QVERIFY(f);
+        QSignalSpy escaped(f, SIGNAL(escaped()));
+        QVERIFY(escaped.isValid());
+        f->forceActiveFocus();
+        QTest::keyClick(w.get(), Qt::Key_Escape);
+        QCOMPARE(f->property("text").toString(), QString());
+        QCOMPARE(escaped.size(), 1);
+    }
+
+    void theNewGlyphsExist()
+    {
+        KitProbe k;
+        auto g = k.make(u"Glyph {}"_s);
+        QVERIFY(g);
+        const QVariant v = g->property("paths");
+        const QVariantMap known = v.metaType() == QMetaType::fromType<QJSValue>() ? v.value<QJSValue>().toVariant().toMap() : v.toMap();
+        for (const char *name : {"wifi", "monitor", "volume", "bluetooth", "dock", "window", "cable", "headphones", "mouse"})
+            QVERIFY2(known.contains(QLatin1String(name)), name);
+    }
+
     void noNewPartHasAColourOfItsOwn()
     {
         static const QRegularExpression literal(u"[\"']\\s*#[0-9a-fA-F]{3,8}\\s*[\"']|[\"']\\s*rgba?\\(|Qt\\.(rgba|hsla|hsva)\\(\\s*[0-9.]|"
                                                 "[cC]olor\\s*:\\s*[\"'](?!transparent)[A-Za-z]+[\"']"_s);
         for (const char *part : {"Avatar", "ColorLabel", "PersonRow", "GroupHeader", "PillButton", "RoundButton", "SearchField",
-                                 "AskCard", "SideList"}) {
+                                 "AskCard", "SideList", "TaosSwitch"}) {
             QFile f(u"%1/Taos/Apps/%2.qml"_s.arg(QStringLiteral(KIT_DIR), QLatin1String(part)));
             QVERIFY2(f.open(QIODevice::ReadOnly), qPrintable(f.fileName()));
             const QString src = QString::fromUtf8(f.readAll());

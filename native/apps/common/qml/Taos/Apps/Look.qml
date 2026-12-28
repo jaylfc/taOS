@@ -116,6 +116,9 @@ QtObject {
     readonly property int radiusAsk: 24
     readonly property int radiusAskNarrow: 22
     readonly property int sideWidth: 336     // the side column on a desktop
+    readonly property int sideNarrow: 272    // the side column of a list of short names (Settings)
+    readonly property int pageWidth: 700     // a settings page's column
+    readonly property int radiusGroup: 20    // a group of setting rows
 
     // Touch: what "compact" is and how big a target is are Taos.Style's (TaosStyle, TouchTarget.qml).
     readonly property int compactWidth: TaosStyle.compactWidth

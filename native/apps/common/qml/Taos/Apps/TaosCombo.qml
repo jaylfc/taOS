@@ -10,6 +10,7 @@ C.ComboBox {
     TouchTarget {}
     property string accessibleName: ""
     property bool invalid: false
+    property bool pill: false      // the new look: fully round on the quiet control fill
     implicitHeight: 32
     hoverEnabled: true
     focusPolicy: Qt.StrongFocus
@@ -18,13 +19,13 @@ C.ComboBox {
     Accessible.name: accessibleName
     Accessible.role: Accessible.ComboBox
     background: Rectangle {
-        radius: Look.radiusControl
-        color: root.hovered ? Look.hover : Look.field
-        border.width: root.visualFocus || root.popup.visible ? 2 : 1
+        radius: root.pill ? height / 2 : Look.radiusControl
+        color: root.pill ? (root.hovered ? Qt.tint(Look.control, Look.hover) : Look.control) : root.hovered ? Look.hover : Look.field
+        border.width: root.visualFocus || root.popup.visible ? 2 : root.pill ? 0 : 1
         border.color: root.invalid ? Look.danger : root.visualFocus || root.popup.visible ? Look.focusRing : Look.hairline
     }
     contentItem: TaosText {
-        leftPadding: 10; rightPadding: 28
+        leftPadding: root.pill ? 16 : 10; rightPadding: root.pill ? 32 : 28
         verticalAlignment: Text.AlignVCenter
         text: root.displayText
         elide: Text.ElideRight
