@@ -6,7 +6,7 @@ import itertools
 import pytest
 import pytest_asyncio
 
-from tinyagentos.coding_live.ai_limits import _plans
+from tinyagentos.coding_live.ai_limits import MOST_KEPT, _plans
 
 from .ai_limits_rig import DAY, HOUR, entry, plans, send, switch, win
 
@@ -119,8 +119,9 @@ async def test_the_window_lasts_until_the_newest_reset_of_one_message(live, cloc
     await send(live, one, entry(win("5h", 80, start + 50)), entry(win("5h", 60, start + 200)))
     clock.t += 60
     plan, = await plans(live.admin)
+    # The first reading has run out, so only the one still running counts.
     assert [(w["left_percent"], w["resets_at"]) for w in plan["windows"]] \
-        == [(20, int(start + 200))]
+        == [(40, int(start + 200))]
 
 
 @pytest.mark.parametrize("second", [50, 40])
@@ -130,3 +131,48 @@ async def test_two_messages_give_the_same_window_in_either_order(live, clock, on
     later = [entry(win("5h", second, five + 200))]
     for order in ((first, later), (later, first)):
         assert _five(await _after(live, one, *order)) == [(50, int(five + 200))]
+
+
+@pytest.mark.parametrize("kind", ["5h", "week"])
+async def test_separate_messages_answer_like_one_message(live, clock, one, kind):
+    base = clock.t + (HOUR if kind == "5h" else 3 * DAY)
+    readings = [entry(win(kind, used, base + later))
+                for used, later in ((80, 0), (60, 200), (40, 400))]
+    seen = {tuple(await _after(live, one, list(readings)))}
+    for order in itertools.permutations(readings):
+        seen.add(tuple(await _after(live, one, *([r] for r in order))))
+    assert seen == {((kind, 40, int(base + 400)),)}
+
+
+async def test_a_reset_that_slides_at_every_message_lets_the_use_fall(live, clock, one):
+    five = clock.t + HOUR
+    for i in range(10):
+        await send(live, one, entry(win("5h", 90 - 5 * i, five + 200 * i)))
+    plan, = await plans(live.admin)
+    # The last two are within 5 minutes of the newest reset: 45 and 50 used.
+    assert [(w["left_percent"], w["resets_at"]) for w in plan["windows"]] \
+        == [(50, int(five + 1800))]
+
+
+async def _kept_rows(live) -> int:
+    db = live.app.state.coding_live_store._db
+    async with db.execute("SELECT COUNT(*) FROM coding_live_limits") as cur:
+        return (await cur.fetchone())[0]
+
+
+async def test_the_readings_kept_for_one_window_are_bounded_and_never_show_more_left(
+        live, clock, one):
+    five = clock.t + HOUR
+    # Every one of these can still count later: less use, a later reset.
+    for i in range(30):
+        await send(live, one, entry(win("5h", 90 - i, five + 10 * i)))
+    assert await _kept_rows(live) == MOST_KEPT
+    plan, = await plans(live.admin)
+    assert (plan["left_percent"], plan["resets_at"]) == (10, int(five + 290))
+    # The window moves on: of all 30, the highest use still inside is 90 - 15.
+    await send(live, one, entry(win("5h", 1, five + 450)))
+    plan, = await plans(live.admin)
+    assert plan["left_percent"] <= 25
+    assert plan["resets_at"] == int(five + 450)
+    await switch(live.admin, False)
+    assert await _kept_rows(live) == 0
