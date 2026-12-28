@@ -206,9 +206,9 @@ FocusScope {
                             glyph: modelData.glyph
                             tone: modelData.lead ? "accent" : "neutral"
                             title: modelData.name
-                            // a phone row has room for one of the two; a name that is the handle is not said twice
+                            // a phone or mid-width row has room for one of the two; a name that is the handle is not said twice
                             readonly property string handle: modelData.handle === modelData.name ? "" : modelData.handle
-                            subtitle: root.narrow ? (handle || modelData.kindText)
+                            subtitle: root.narrow || root.mid ? (handle || modelData.kindText)
                                                   : [handle, modelData.kindText].filter(s => s !== "").join("  ·  ")
                             detail: modelData.lead ? qsTr("Project lead") : ""
                             onClicked: root.openDetails(modelData.id)
