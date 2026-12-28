@@ -95,6 +95,18 @@ def _newer(new: tuple, old: tuple) -> bool:
     return new[0] > old[0]
 
 
+def _newest_window(readings: list) -> tuple:
+    """Several machines' ``(used, resets_at, seen_at)`` for one window kind ->
+    the one that counts. The newest reset anchors the window, so the answer
+    never depends on the order (comparing them in pairs can go in a circle)."""
+    newest = max(r[1] for r in readings)
+    current = [r for r in readings if newest - r[1] <= SAME_RESET_S]
+    top = max(r[0] for r in current)
+    same = [r for r in current if r[0] == top]
+    # The same value: it gets no younger.
+    return top, max(r[1] for r in same), min(r[2] for r in same)
+
+
 def _plans(rows: list, now: float) -> list[dict]:
     """Rows ``(collector, tool, bucket, plan, kind, used, resets_at, seen_at)``
     -> the plans as they are shown."""
@@ -113,14 +125,11 @@ def _plans(rows: list, now: float) -> list[dict]:
             groups.append((tool, bucket, week, [unit]))
     out = []
     for tool, bucket, _, members in groups:
-        merged: dict[str, tuple] = {}
+        readings: dict[str, list] = {}
         for unit in members:
             for kind, new in unit["windows"].items():
-                old = merged.get(kind)
-                if old is None or _newer(new, old):
-                    merged[kind] = new
-                elif not _newer(old, new):  # the same value: it gets no younger
-                    merged[kind] = (old[0], old[1], min(old[2], new[2]))
+                readings.setdefault(kind, []).append(new)
+        merged = {kind: _newest_window(found) for kind, found in readings.items()}
         if "week" in merged and merged["week"][1] <= now:
             continue  # the next answer brings the new week
         valid = [(kind, *merged[kind]) for kind in KINDS
