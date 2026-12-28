@@ -189,11 +189,15 @@ async def handle_worker_offline(app, worker: str) -> None:
     store = getattr(getattr(app, "state", None), "cluster_service_store", None)
     if store is None:
         return
-    async with _service_lock(app):
-        await mark_worker_offline(store, worker=worker)
-        from tinyagentos.gpu_broker.service import reconcile_worker_service_adapters
-        records = await store.list()
-        await reconcile_worker_service_adapters(app, records)
+    try:
+        async with _service_lock(app):
+            await mark_worker_offline(store, worker=worker)
+            from tinyagentos.gpu_broker.service import reconcile_worker_service_adapters
+            records = await store.list()
+            await reconcile_worker_service_adapters(app, records)
+    except Exception:
+        # Revoke and block call this after the key is gone: they must not answer 500 for it.
+        logger.exception("marking the services of %s offline failed", worker)
 
 
 async def handle_heartbeat_services(app, worker: str, status: str | None, services: list[dict] | None) -> None:

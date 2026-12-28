@@ -461,3 +461,12 @@ async def test_17_cancel_before_admit_clears_live_and_allows_broker_retirement(t
         if app.state.gpu_broker is not None:
             await app.state.gpu_broker.stop()
         await st.close()
+
+
+# 18. Revoke and block call this after the key is gone, so a failing service store must not raise.
+@pytest.mark.asyncio
+async def test_18_offline_handling_logs_a_failing_store_and_does_not_raise(tmp_path, caplog):
+    store = ClusterServiceStore(tmp_path / "never-opened.db")
+    app = SimpleNamespace(state=SimpleNamespace(cluster_service_store=store))
+    await handle_worker_offline(app, "w1")
+    assert "marking the services of w1 offline failed" in caplog.text
