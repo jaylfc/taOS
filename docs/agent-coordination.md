@@ -54,6 +54,10 @@ git worktree add ../taos-<task> -b feat/<task> origin/dev
   starting, so two contributors do not build the same thing twice.
 - One task maps to one branch maps to one PR. If a task grows, split it rather
   than letting the PR sprawl.
+- While you hold a card, say what you are doing on it with its status line:
+  `POST /api/projects/{pid}/tasks/{id}/status-line`, body `{"note": "..."}`
+  (`taos_agent.py line <id> "..."`). Set it when you start a new step, not more
+  than about once a minute. No secrets and no paths.
 
 
 ## Never self-merge

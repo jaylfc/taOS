@@ -72,6 +72,7 @@ async def test_cannot_write_anything(ctx):  # noqa: F811
         ("POST", f"{base}/{tid}/release", {"releaser_id": cid}),
         ("POST", f"{base}/{tid}/close", {"closed_by": cid}),
         ("POST", f"{base}/{tid}/reopen", {"reopened_by": cid}),
+        ("POST", f"{base}/{tid}/status-line", {"note": "x"}),
         ("POST", f"{base}/{tid}/comments", {"body": "x"}),
         ("POST", f"{base}/{tid}/checklist-items", {"text": "x"}),
         ("POST", f"{base}/{tid}/claimable", {"claimable": True}),

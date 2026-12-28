@@ -38,6 +38,7 @@ from tinyagentos.routes.project_task_models import (
     CloseIn,
     CreateTaskIn,
     ReleaseIn,
+    StatusLineIn,
     ReopenIn,
     UpdateTaskIn,
     _TaskRequestModelMixin,
@@ -1358,6 +1359,33 @@ async def release_task(
     if not ok:
         return JSONResponse({"error": "not claimed by releaser"}, status_code=409)
     _beads_mark_dirty(request, project_id)
+    return await store.get_task(task_id)
+
+
+@router.post("/api/projects/{project_id}/tasks/{task_id}/status-line")
+async def set_task_status_line(
+    project_id: str,
+    task_id: str,
+    payload: StatusLineIn,
+    request: Request,
+):
+    """Set or clear (empty ``note``) the line saying what is being done on a card.
+
+    The card's holder, the project owner or an admin; rules in
+    ``projects/task_status_line.py``.
+    """
+    pstore = request.app.state.project_store
+    auth = await _authorize_task_actor(request, pstore, project_id)
+    if isinstance(auth, JSONResponse):
+        return auth
+    actor_id, is_agent, _project = auth
+    store = request.app.state.project_task_store
+    existing = await store.get_task(task_id)
+    if existing is None or existing["project_id"] != project_id:
+        return JSONResponse({"error": "not found"}, status_code=404)
+    refusal = await store.set_status_note(task_id, actor_id, payload.note, holder_only=is_agent)
+    if refusal:
+        return JSONResponse({"error": refusal[1]}, status_code=refusal[0])
     return await store.get_task(task_id)
 
 

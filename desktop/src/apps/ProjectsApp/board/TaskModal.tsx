@@ -142,6 +142,7 @@ export function TaskModal({ projectId, taskId, currentUserId, onClose, onPrev, o
             <div className={styles.layout}>
               <main className={styles.main}>
                 <h1 className={styles.title}>{task.title}</h1>
+                {task.status_note && <p className={styles.statusLine} data-testid="status-line">{task.status_note}</p>}
                 {task.body && <p className={styles.bodyText}>{task.body}</p>}
                 <SubTasks all={allTasks} parentId={task.id} />
                 <Relationships projectId={projectId} taskId={task.id} />

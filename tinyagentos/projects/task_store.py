@@ -9,6 +9,7 @@ from typing import TYPE_CHECKING, Literal
 from tinyagentos.projects.ids import new_id
 from tinyagentos.projects.strike_store import StrikeStore
 from tinyagentos.projects.task_checklist import TaskChecklistMixin
+from tinyagentos.projects.task_status_line import TaskStatusLineMixin
 from tinyagentos.projects.tx import ProjectsDBStore
 
 if TYPE_CHECKING:
@@ -48,7 +49,9 @@ CREATE TABLE IF NOT EXISTS project_tasks (
     close_reason TEXT,
     created_by TEXT NOT NULL,
     created_at REAL NOT NULL,
-    updated_at REAL NOT NULL
+    updated_at REAL NOT NULL,
+    status_note TEXT NOT NULL DEFAULT '',
+    status_note_at REAL
 );
 CREATE INDEX IF NOT EXISTS idx_tasks_project ON project_tasks(project_id, status);
 CREATE INDEX IF NOT EXISTS idx_tasks_parent ON project_tasks(parent_task_id);
@@ -131,7 +134,7 @@ def _row_to_task(row, description) -> dict:
 _UNCHANGED: object = object()
 
 
-class ProjectTaskStore(TaskChecklistMixin, ProjectsDBStore):
+class ProjectTaskStore(TaskStatusLineMixin, TaskChecklistMixin, ProjectsDBStore):
     SCHEMA = TASK_SCHEMA
 
     def __init__(
@@ -291,6 +294,16 @@ class ProjectTaskStore(TaskChecklistMixin, ProjectsDBStore):
             )
         except Exception:
             pass
+        # Status line of a claimed card; same duplicate-column handling.
+        for ddl in (
+            "ALTER TABLE project_tasks ADD COLUMN status_note TEXT NOT NULL DEFAULT ''",
+            "ALTER TABLE project_tasks ADD COLUMN status_note_at REAL",
+        ):
+            try:
+                await self._db.execute(ddl)
+            except Exception:
+                pass
+        await self._create_claim_triggers()
         # Created here (not in SCHEMA) so element_id exists first on the
         # migration path; SCHEMA runs before _post_init and would otherwise
         # crash "no such column: element_id" on a pre-element_id table.
