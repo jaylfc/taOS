@@ -15,7 +15,7 @@ from dataclasses import dataclass
 from fastapi import APIRouter, HTTPException, Request
 
 from tinyagentos.agent_token_auth import check_agent_scope, registry_agent_caller
-from tinyagentos.atomic_io import durable_replace
+from tinyagentos.atomic_io import _fsync_created_ancestors, durable_replace
 from tinyagentos.auth_context import current_user
 from tinyagentos.gpu_broker import render
 from tinyagentos.gpu_broker.bands import AGENT, default_band, is_live_person
@@ -86,7 +86,7 @@ async def _keep_scene(broker, job_id: str, request: Request, limit: int) -> None
     part = path.with_name(path.name + ".part")
     size, head, kept = 0, b"", False
     try:
-        path.parent.mkdir(parents=True, exist_ok=True)
+        await asyncio.to_thread(_fsync_created_ancestors, path)
         with open(part, "wb") as out:
             async for block in request.stream():  # raises when the line drops
                 size += len(block)

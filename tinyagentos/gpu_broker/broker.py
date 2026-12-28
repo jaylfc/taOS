@@ -24,7 +24,6 @@ from tinyagentos.gpu_broker.hub import EventHub
 from tinyagentos.gpu_broker.ledger import DeviceLedger
 from tinyagentos.gpu_broker.lifecycle import SwapState, start_comfy, stop_comfy
 from tinyagentos.gpu_broker.placement_resolve import PlacementRefused
-from tinyagentos.gpu_broker.queue_store import TERMINAL
 from tinyagentos.gpu_broker.workflow import default_txt2img
 
 logger = logging.getLogger(__name__)
@@ -130,10 +129,8 @@ class GpuBroker:
         """Cancel a queued or blocked job, or a render at any time before it ends. False for an image job
         that already started, and for any job that is finished."""
         if not await self.store.cancel_job(job_id):
-            job = await self.store.get_job(job_id)
-            if job is None or job["kind"] != "render" or job["status"] in TERMINAL:
+            if not await self.store.request_render_cancel(job_id):
                 return False
-            await self.store.update_job(job_id, cancel_requested=1)  # the render stops, then gives back
             await self._event(job_id, "cancel_requested", {})
             return True
         await self.store.update_job(job_id, finished_at=time.time())

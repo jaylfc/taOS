@@ -97,6 +97,26 @@ class QueueStore(BaseStore):
         """Mark a queued or blocked job cancelled. One statement, so it cannot race the start."""
         return await self._transition(job_id, "cancelled")
 
+    async def request_render_cancel(self, job_id: str) -> bool:
+        """Atomically request cancellation of an unfinished render job."""
+        cur = await self._db.execute(
+            "UPDATE gpu_queue_jobs SET cancel_requested = 1, updated_at = ? "
+            "WHERE id = ? AND kind = 'render' AND status NOT IN ('done','failed','cancelled')",
+            (time.time(), job_id),
+        )
+        await self._db.commit()
+        return cur.rowcount > 0
+
+    async def finish_render_job(self, job_id: str, result_path: str, finished_at: float) -> bool:
+        """Atomically mark a render done only if cancel_requested is 0 and not already terminal."""
+        cur = await self._db.execute(
+            "UPDATE gpu_queue_jobs SET status = 'done', result_path = ?, finished_at = ?, updated_at = ? "
+            "WHERE id = ? AND cancel_requested = 0 AND status NOT IN ('done','failed','cancelled')",
+            (result_path, finished_at, finished_at, job_id),
+        )
+        await self._db.commit()
+        return cur.rowcount > 0
+
     async def claim_job(self, job_id: str) -> bool:
         """A worker takes a queued or blocked job; False if it was cancelled meanwhile."""
         return await self._transition(job_id, "starting")

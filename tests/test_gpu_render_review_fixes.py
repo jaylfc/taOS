@@ -98,6 +98,8 @@ def test_render_in_blender_refuses_when_assigned_gpu_not_found(monkeypatch):
         ns["use_card"](scene, "gpu")
     assert ns["use_card"](scene, "cpu") == "CPU"
     assert scene.cycles.device == "CPU"
+    assert ns["use_card"](scene, "auto") == "CPU"
+    assert scene.cycles.device == "CPU"
 
 
 @pytest.mark.asyncio
@@ -221,3 +223,155 @@ def test_done_frames_uses_directory_scan_not_full_range(tmp_path):
     (fdir / "frame_100000.png").write_bytes(b"out_of_range")
 
     assert render.done_frames(broker, job) == [5, 99_999]
+
+
+@pytest.mark.asyncio
+async def test_reload_held_by_stops_restarted_blender_and_survives_httpx_error():
+    import httpx
+    from tinyagentos.asset_gen.comfyui_client import FreeResult
+
+    reloaded = []
+    stopped = []
+
+    class _BrokenAdapter:
+        name = "broken"
+
+        async def status(self):
+            raise httpx.ConnectError("connection refused")
+
+        async def load(self, holder=None):
+            pass
+
+    class _HeldAdapter:
+        name = "llm"
+
+        async def status(self):
+            return {"state": "unloaded", "holder": "j1"}
+
+        async def load(self, holder=None):
+            reloaded.append(holder)
+
+        async def wait_ready(self, timeout_s):
+            return True
+
+    class _RestartedBlender:
+        name = "blender"
+        job_id = None  # lost across controller restart
+
+        async def job_state(self, jid):
+            return {"state": "running", "frames": [1]}
+
+        async def stop(self):
+            stopped.append(self.job_id)
+            self.job_id = None
+
+        async def free(self, timeout_s=30.0):
+            return FreeResult(confirmed=True, vram_free_before=None, vram_free_after=None)
+
+    blender = _RestartedBlender()
+    held_adapter = _HeldAdapter()
+
+    class _FakeBroker:
+        adapters = {"blender": blender, "broken": _BrokenAdapter(), "llm": held_adapter}
+        store = SimpleNamespace(update_job=AsyncMock())
+
+        async def _give_back(self, job_id, engine, unloaded, renewers, sw):
+            for b in unloaded:
+                await b.load(holder=job_id)
+            return None
+
+    await render._reload_held_by(_FakeBroker(), "j1", blender)
+    assert stopped == ["j1"]
+    assert reloaded == ["j1"]
+
+
+@pytest.mark.asyncio
+async def test_finish_and_cancel_are_atomic_conditional_writes(tmp_path):
+    from tinyagentos.gpu_broker.queue_store import QueueStore
+
+    qs = QueueStore(tmp_path / "q.db")
+    await qs.init()
+    try:
+        await qs.create_job(
+            job_id="j-race", kind="render", settings={"first": 1, "last": 1, "format": "png"},
+            prompt="", size="", chat_ref=None, agent=None, user_id="u1", engine="blender", band=1,
+        )
+        # Cancel requested right before finish commits: finish must lose and not overwrite with done.
+        assert await qs.request_render_cancel("j-race") is True
+        assert await qs.finish_render_job("j-race", "/tmp/frames", 1234.0) is False
+        job = await qs.get_job("j-race")
+        assert job["status"] != "done"
+
+        # Opposite order: finish commits done first, then late cancel must return False.
+        await qs.create_job(
+            job_id="j-done", kind="render", settings={"first": 1, "last": 1, "format": "png"},
+            prompt="", size="", chat_ref=None, agent=None, user_id="u1", engine="blender", band=1,
+        )
+        assert await qs.finish_render_job("j-done", "/tmp/frames", 1234.0) is True
+        assert await qs.request_render_cancel("j-done") is False
+        done_job = await qs.get_job("j-done")
+        assert done_job["status"] == "done"
+        assert done_job["cancel_requested"] == 0
+    finally:
+        await qs.close()
+
+
+@pytest.mark.asyncio
+async def test_keep_scene_fsyncs_created_parent_directories(tmp_path, monkeypatch):
+    from tinyagentos.routes import gpu_render
+
+    synced = []
+    real_fsync_ancestors = gpu_render._fsync_created_ancestors
+
+    def _spy(path):
+        synced.append(Path(path))
+        return real_fsync_ancestors(path)
+
+    monkeypatch.setattr(gpu_render, "_fsync_created_ancestors", _spy)
+
+    class _Req:
+        async def stream(self):
+            yield b"BLENDER-v300fake"
+
+    broker = SimpleNamespace(results_dir=tmp_path)
+    await gpu_render._keep_scene(broker, "job-dur", _Req(), 1024 * 1024)
+    assert synced == [render.scene_path(broker, "job-dur")]
+    assert render.scene_path(broker, "job-dur").read_bytes() == b"BLENDER-v300fake"
+
+
+def test_blender_ctl_start_passes_auto_cpu_and_gpu_modes(tmp_path, monkeypatch):
+    fake_bin = tmp_path / "fake"
+    fake_bin.write_text("#!/bin/sh\nexit 0\n")
+    fake_bin.chmod(0o755)
+    jobs_dir = tmp_path / "jobs"
+    eng = blender_ctl.Engine(str(fake_bin), str(fake_bin), str(jobs_dir), 1024 * 1024)
+
+    seen_modes = []
+
+    class _FakeProc:
+        pid = 99999
+        returncode = 0
+
+        def poll(self):
+            return 0
+
+        def wait(self, timeout=None):
+            return 0
+
+    def _fake_popen(argv, **kw):
+        seen_modes.append(argv[argv.index("--device") + 1])
+        return _FakeProc()
+
+    monkeypatch.setattr(blender_ctl.subprocess, "Popen", _fake_popen)
+    base = {"holder": "h", "first": 1, "last": 1, "width": 64, "height": 64,
+            "samples": 1, "format": "png", "stop_after_s": 10}
+
+    for jid, extra in [("a1", {}), ("a2", {"device": "cpu"}), ("a3", {"device": "nvidia:GPU-1"})]:
+        jdir = jobs_dir / jid
+        jdir.mkdir(parents=True)
+        (jdir / "scene.blend").write_bytes(b"BLENDER")
+        code, _ = eng.start(jid, {**base, **extra})
+        assert code == 200
+        eng._reap()
+
+    assert seen_modes == ["auto", "cpu", "gpu"]

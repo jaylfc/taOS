@@ -409,23 +409,33 @@ async def _reload_held_by(broker, job_id: str, engine) -> None:
             continue
         try:
             st = await adapter.status()
-        except EngineError:
+        except Exception as exc:  # noqa: BLE001 - one unreachable engine must not block reloading others
+            logger.warning("render recovery %s: status check failed for %s: %s", job_id, name, exc)
             continue
         if st.get("state") == "unloaded" and st.get("holder") == job_id:
             held.append(adapter)
-    if held:
-        note = await broker._give_back(job_id, engine, held, {}, SwapState())
-        if note:
-            await broker.store.update_job(job_id, error=note)
+    if not held:
+        return
+    # After a controller restart the adapter has no in-memory job_id: check real ctl state and stop first.
+    try:
+        st = await engine.job_state(job_id)
+        if st.get("state") == "running":
+            engine.job_id = job_id
+            await engine.stop()
+    except Exception as exc:  # noqa: BLE001 - do not reload resident engines while Blender may still run
+        logger.warning("render recovery %s: could not confirm %s stopped before reload: %s", job_id, engine.name, exc)
+        return
+    note = await broker._give_back(job_id, engine, held, {}, SwapState())
+    if note:
+        await broker.store.update_job(job_id, error=note)
 
 
 async def _finish(broker, job_id: str) -> None:
-    job = await broker.store.get_job(job_id)
-    if job and job["cancel_requested"]:
+    where = str(frames_dir(broker, job_id))
+    finished = await broker.store.finish_render_job(job_id, where, time.time())
+    if not finished:
         await _cancelled(broker, job_id)
         return
-    where = str(frames_dir(broker, job_id))
-    await broker.store.update_job(job_id, status="done", result_path=where, finished_at=time.time())
     await broker._event(job_id, "done", {"result_path": where})
 
 

@@ -232,11 +232,12 @@ class Engine:
                 elif os.path.lexists(out):
                     os.unlink(out)
                 os.mkdir(out, 0o700)
+                mode = "auto" if not device else ("cpu" if device == "cpu" else "gpu")
                 argv = sandbox_argv(self.bwrap, self.blender, SCRIPT, job_dir, device=device) + [
                     self.blender, "--background", "--factory-startup", "--disable-autoexec", "--offline-mode",
                     "--python-exit-code", "1", scene, "--python", SCRIPT, "--", "--job", job_dir,
                     "--width", str(width), "--height", str(height), "--samples", str(samples), "--format", fmt,
-                    "--device", "cpu" if device == "cpu" else "gpu"]
+                    "--device", mode]
                 # the frame list goes in on stdin: a long film is more than one argument may hold.
                 # It and the log lie beside the job's folder, where the job cannot swap them.
                 with open(job_dir + ".frames", "w") as f:

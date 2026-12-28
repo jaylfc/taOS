@@ -30,8 +30,8 @@ def outside_files() -> list[str]:
     return out
 
 
-def use_card(scene, device: str = "gpu") -> str:
-    """Cycles on the broker-assigned graphics card when requested, else on the processor."""
+def use_card(scene, device: str = "auto") -> str:
+    """Cycles on the broker-assigned graphics card when requested, auto on card-or-CPU, or forced CPU."""
     if scene.render.engine != "CYCLES":
         return scene.render.engine
     if device == "cpu":
@@ -51,7 +51,10 @@ def use_card(scene, device: str = "gpu") -> str:
                 dev.use = dev is assigned
             scene.cycles.device = "GPU"
             return kind
-    raise RuntimeError("assigned GPU not available in Cycles")
+    if device == "gpu":
+        raise RuntimeError("assigned GPU not available in Cycles")
+    scene.cycles.device = "CPU"
+    return "CPU"
 
 
 def main() -> None:
@@ -60,7 +63,7 @@ def main() -> None:
     for name in ("width", "height", "samples"):
         p.add_argument(f"--{name}", type=int, required=True)
     p.add_argument("--format", choices=("png", "exr"), required=True)
-    p.add_argument("--device", choices=("cpu", "gpu"), default="gpu")
+    p.add_argument("--device", choices=("auto", "cpu", "gpu"), default="auto")
     a = p.parse_args(sys.argv[sys.argv.index("--") + 1:])
 
     needed = outside_files()
