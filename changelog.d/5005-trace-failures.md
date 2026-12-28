@@ -1,3 +1,4 @@
 ### Added
 
 - **The same failure, once**: `taosctl observatory failures` and `GET /api/trace/failures` group the failures of all your agents by kind, tool and what went wrong, with a count, the agents it hit, when it was first and last seen, and example records. Copies that differ only in a number, an address, a path or a time are one group. On a small computer with months of records a scan stops after a while, says so, and can go on from there; the command adds the counts up for you. A record that cannot be read is named in the answer.
+- A stored record whose text holds a character that cannot be shown -- a lone surrogate, from an escaped character in a stored line -- is shown with that character replaced, in the search as well as in the failures view, instead of failing the whole answer; a record whose timestamp is too large to be a time is now named as unreadable, like other broken records.

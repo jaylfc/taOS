@@ -176,13 +176,11 @@ def _failure_text(event: dict) -> str:
         text = event.get("error") or payload.get("message") or payload.get("error")
     if text is None:
         return ""
-    # Clean lone surrogates once, here at the edge: json.loads turns an
-    # escaped \ud800 in a stored line into one, and it would otherwise
-    # raise UnicodeEncodeError when the group key is encoded (and break
-    # the JSON answer), so one stored failure would fail every page
-    # that includes it. Replacing it here makes the cleaned text, the
-    # key and the answer all safe.
-    return str(text).encode("utf-8", "replace").decode("utf-8")
+    # No surrogate cleaning here: both readers clean every string
+    # of an event when they build it (see _clean_strings in
+    # trace_search.py), so the words, the tool and the id are
+    # already safe to encode.
+    return str(text)
 
 
 def _tool(event: dict) -> str | None:

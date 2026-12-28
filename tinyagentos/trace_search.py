@@ -270,21 +270,48 @@ def _open_text(path: Path):
 # -- one agent, one hour -------------------------------------------------------
 
 
+def _clean_strings(value):
+    """*value* with every string in it made safe to encode as UTF-8.
+
+    ``json.loads`` turns an escaped ``\\ud800`` in a stored line into a lone
+    surrogate, and one raises ``UnicodeEncodeError`` when an answer is
+    encoded -- so a single stored event would fail every page that reads
+    it. Cleaning here, where both readers build an event, covers the
+    whole event: its id (which is also looked up in SQLite), the
+    payload's keys and values, and every other string it carries.
+    """
+    if isinstance(value, str):
+        return value.encode("utf-8", "replace").decode("utf-8")
+    if isinstance(value, dict):
+        return {_clean_strings(k): _clean_strings(v) for k, v in value.items()}
+    if isinstance(value, list):
+        return [_clean_strings(v) for v in value]
+    return value
+
+
 def _event(row: sqlite3.Row) -> dict:
     event = dict(row)
     try:
         event["payload"] = json.loads(event.get("payload") or "{}")
     except ValueError:
         event["payload"] = {}
-    return event
+    return _clean_strings(event)
 
 
 def _jsonl_event(line: str) -> dict:
     event = json.loads(line)
-    event["created_at"] = float(event["created_at"])
+    try:
+        event["created_at"] = float(event["created_at"])
+    except OverflowError as exc:
+        # An integer with hundreds of digits is a valid JSON number but
+        # no time at all, and float() refuses it with OverflowError,
+        # which the readers do not catch. Raise the ValueError they do
+        # catch, so the line is counted as broken like any other
+        # non-event and the rest of the file is still read.
+        raise ValueError("not an event") from exc
     if not (math.isfinite(event["created_at"]) and type(event["id"]) is type(event["kind"]) is str):
         raise ValueError("not an event")
-    return event
+    return _clean_strings(event)
 
 
 class _Bucket:
