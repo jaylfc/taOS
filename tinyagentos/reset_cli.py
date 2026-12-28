@@ -26,7 +26,7 @@ _SIDECARS = ("", "-wal", "-shm")
 _WILDCARD_HOSTS = ("", "0.0.0.0", "::")
 
 
-def controller_endpoint(data_dir: Path) -> tuple[str, int]:
+def _controller_endpoint(data_dir: Path) -> tuple[str, int]:
     """The host and port the controller binds, mirroring ``tinyagentos.__main__``:
     ``TAOS_HOST`` / ``TAOS_PORT`` win, else ``server.host`` / ``server.port`` from
     the data dir's config.yaml (defaults 0.0.0.0 / 6969). With only ``TAOS_PORT``
@@ -102,7 +102,7 @@ def reset_cli(argv) -> int:
     override = ns.data_dir or os.environ.get("TAOS_DATA_DIR")
     data_dir = resolve_data_dir(Path(override) if override else None)
 
-    host, port = controller_endpoint(data_dir)
+    host, port = _controller_endpoint(data_dir)
     host = _probe_host(host)
     if not ns.force and controller_is_up(port, host):
         print(f"The taOS controller is running on {host}:{port}. Stop it first "
