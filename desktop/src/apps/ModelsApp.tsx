@@ -19,6 +19,7 @@ import {
   fetchCloudProviders,
 } from "@/lib/models";
 import { HostBadge } from "@/components/HostBadge";
+import { machineName, useComputers } from "@/lib/machines";
 import { useProcessStore } from "@/stores/process-store";
 import { getApp } from "@/registry/app-registry";
 
@@ -248,6 +249,7 @@ export function ModelsApp({ windowId: _windowId }: { windowId: string }) {
   const [error, setError] = useState<string | null>(null);
   const [search, setSearch] = useState("");
   const [source, setSource] = useState<SourceFilter>("all");
+  const computers = useComputers();
   const [subFilter, setSubFilter] = useState<string | null>(null);
   const [downloading, setDownloading] = useState<Record<string, DownloadState>>({});
 
@@ -666,7 +668,7 @@ export function ModelsApp({ windowId: _windowId }: { windowId: string }) {
             (src) => {
               const labels: Record<SourceFilter, string> = {
                 all: "All Sources",
-                local: "Local",
+                local: computers.controller?.device_name ?? "Local",
                 workers: "Workers",
                 cloud: "Cloud",
               };
@@ -702,7 +704,7 @@ export function ModelsApp({ windowId: _windowId }: { windowId: string }) {
                     : "bg-white/5 border-white/10 text-shell-text-secondary hover:bg-white/10"
                 }`}
               >
-                {opt}
+                {source === "cloud" ? opt : machineName({ name: opt }, computers, opt)}
               </button>
             ))}
           </div>

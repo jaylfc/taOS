@@ -1,3 +1,5 @@
+import { MachineLabel } from "@/components/MachineLabel";
+import type { MachineRow } from "@/lib/machines";
 import { AlertTriangle, Boxes, Circle, Layers, Loader2, Zap } from "lucide-react";
 import { Card, CardContent } from "@/components/ui";
 import {
@@ -181,7 +183,7 @@ function NodeCard({ node, cap }: { node: ClusterMapNode; cap?: ClusterMapCapabil
       <CardContent className="p-0 space-y-2">
         <div className="flex items-center justify-between gap-2">
           <div className="flex items-center gap-1.5 min-w-0">
-            <span className="text-[12px] font-semibold text-shell-text truncate">{node.name}</span>
+            <span className="text-[12px] font-semibold text-shell-text truncate"><MachineLabel row={node as MachineRow} fallback={node.name} /></span>
             {cap && state && (
               <span
                 className={`text-[9px] px-1.5 py-0.5 rounded-full border font-medium ${STATE_BADGE_CLASS[state]}`}

@@ -11,6 +11,7 @@ from fastapi.responses import JSONResponse
 from pydantic import BaseModel
 
 from tinyagentos import license_gate
+from tinyagentos.cluster import identity
 from tinyagentos.auth_context import require_admin
 from tinyagentos.installers.model_paths import models_root
 from tinyagentos.routes.model_purpose import _infer_purpose
@@ -917,7 +918,8 @@ async def loaded_models(request: Request):
         async with httpx.AsyncClient(timeout=5) as client:
             await _query(client)
 
-    return JSONResponse({"loaded": loaded})
+    machines = [await identity.url_identity(request.app.state, m.get("backend_url", "")) for m in loaded]
+    return JSONResponse({"loaded": [{**m, **machine} for m, machine in zip(loaded, machines)]})
 
 
 @router.get("/api/models/{model_id}")

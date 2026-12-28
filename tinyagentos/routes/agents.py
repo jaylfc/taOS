@@ -18,6 +18,7 @@ from tinyagentos.agent_controller_listener import agent_controller_live_port
 from tinyagentos.agent_db import find_agent
 from tinyagentos.agent_registry_store import mint_registry_token
 from tinyagentos.agent_token_auth import _get_grants_store, _get_keypair
+from tinyagentos.cluster import identity
 from tinyagentos.auth_context import (
     CurrentUser,
     current_user,
@@ -267,7 +268,7 @@ async def list_agents(request: Request, include_guests: bool = False):
     """
     configured = request.app.state.config.agents
     agents = await _visible_to_caller(request, configured, lambda a: a.get("name"))
-    agents = [_public_agent(a) for a in agents]
+    agents = await identity.with_identity(request.app.state, [_public_agent(a) for a in agents], "remote")
     if not include_guests or getattr(request.state, "agent_name", None):
         return agents
     from tinyagentos.chat.guest_agents import list_guests

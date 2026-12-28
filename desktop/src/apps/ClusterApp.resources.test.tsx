@@ -43,7 +43,7 @@ function rowNames(): string[] {
 describe("ClusterResourcesPanel", () => {
   it("renders one row per resource with warnings as badges", () => {
     const { container } = render(<ClusterResourcesPanel data={makeData()} loading={false} />);
-    expect(rowNames()).toEqual(["alice", "bob", "llama-cpp", "local"]);
+    expect(rowNames()).toEqual(["alice", "bob", "llama-cpp", "Controller"]);
     expect(screen.getByRole("table").querySelector("caption")?.textContent).toContain("4 of 4");
     expect(screen.getByLabelText("Warning: container not found")).toBeInTheDocument();
     expect(screen.getByLabelText("Warning: worker offline")).toBeInTheDocument();
@@ -72,13 +72,13 @@ describe("ClusterResourcesPanel", () => {
     const none = Array.from(select.options).find((o) => o.textContent === "(none)");
     expect(none).toBeDefined();
     fireEvent.change(select, { target: { value: none!.value } });
-    expect(rowNames()).toEqual(["llama-cpp", "local"]);
+    expect(rowNames()).toEqual(["llama-cpp", "Controller"]);
   });
 
   it("state filter narrows the rows", () => {
     render(<ClusterResourcesPanel data={makeData()} loading={false} />);
     fireEvent.change(screen.getByLabelText("State"), { target: { value: "running" } });
-    expect(rowNames()).toEqual(["alice", "local"]);
+    expect(rowNames()).toEqual(["alice", "Controller"]);
   });
 
   it("search box narrows by name", () => {
@@ -122,7 +122,7 @@ describe("ClusterResourcesPanel", () => {
 
     // Filter must reset to All and the remaining rows must render.
     expect((screen.getByLabelText("Type") as HTMLSelectElement).value).toBe("__all__");
-    expect(rowNames()).toEqual(["alice", "bob", "local"]);
+    expect(rowNames()).toEqual(["alice", "bob", "Controller"]);
   });
 
   it("resets a selected worker filter whose value vanished after a refresh", () => {
@@ -139,7 +139,7 @@ describe("ClusterResourcesPanel", () => {
     rerender(<ClusterResourcesPanel data={second} loading={false} />);
 
     expect((screen.getByLabelText("Worker") as HTMLSelectElement).value).toBe("__all__");
-    expect(rowNames()).toEqual(["alice", "bob", "local"]);
+    expect(rowNames()).toEqual(["alice", "bob", "Controller"]);
   });
 
   it("resets a selected state filter whose value vanished after a refresh", () => {
@@ -156,7 +156,7 @@ describe("ClusterResourcesPanel", () => {
     rerender(<ClusterResourcesPanel data={second} loading={false} />);
 
     expect((screen.getByLabelText("State") as HTMLSelectElement).value).toBe("__all__");
-    expect(rowNames()).toEqual(["alice", "bob", "local"]);
+    expect(rowNames()).toEqual(["alice", "bob", "Controller"]);
   });
 
   it("keeps a filter selection whose value still exists after a refresh", () => {

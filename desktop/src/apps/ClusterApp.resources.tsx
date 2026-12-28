@@ -1,3 +1,4 @@
+import { machineLabel, machineName, useComputers } from "@/lib/machines";
 import { useEffect, useMemo, useState } from "react";
 import { AlertTriangle, Loader2 } from "lucide-react";
 import type { ClusterResource, ClusterResources } from "@/lib/cluster";
@@ -77,6 +78,10 @@ export function ClusterResourcesPanel({
 }) {
   const [typeFilter, setTypeFilter] = useState(ALL);
   const [workerFilter, setWorkerFilter] = useState(ALL);
+  const computers = useComputers();
+  // The filter's values stay the routing names; only what is shown changes.
+  const workerLabel = (name: string) =>
+    machineLabel(resources.find((r) => r.worker === name) ?? { name }, computers, name);
   const [projectFilter, setProjectFilter] = useState(ALL);
   const [stateFilter, setStateFilter] = useState(ALL);
   const [search, setSearch] = useState("");
@@ -161,7 +166,7 @@ export function ClusterResourcesPanel({
         <>
           <div className="flex flex-wrap items-center gap-2" role="group" aria-label="Filter resources">
             <FilterSelect id="cluster-resources-type" label="Type" value={typeFilter} options={options.type} onChange={setTypeFilter} />
-            <FilterSelect id="cluster-resources-worker" label="Worker" value={workerFilter} options={options.worker} onChange={setWorkerFilter} />
+            <FilterSelect id="cluster-resources-worker" label="Worker" value={workerFilter} options={options.worker} onChange={setWorkerFilter} renderOption={workerLabel} />
             <FilterSelect
               id="cluster-resources-project"
               label="Project"
@@ -205,9 +210,9 @@ export function ClusterResourcesPanel({
                 ) : (
                   rows.map((r) => (
                     <tr key={r.id} className="border-t border-white/5">
-                      <td className="px-2 py-1.5 text-shell-text font-medium">{r.name}</td>
+                      <td className="px-2 py-1.5 text-shell-text font-medium">{r.type === "controller" ? machineName(r, computers) : r.name}</td>
                       <td className="px-2 py-1.5 text-shell-text-secondary">{r.type}</td>
-                      <td className="px-2 py-1.5 text-shell-text-secondary">{r.worker}</td>
+                      <td className="px-2 py-1.5 text-shell-text-secondary">{workerLabel(r.worker)}</td>
                       <td className="px-2 py-1.5 text-shell-text-secondary">{r.project ?? "--"}</td>
                       <td className="px-2 py-1.5">
                         <span

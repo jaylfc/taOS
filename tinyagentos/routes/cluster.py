@@ -16,12 +16,14 @@ from pydantic.types import StrictInt
 
 from tinyagentos.auth_context import require_admin
 from tinyagentos.cluster.capabilities import potential_capabilities as _potential_capabilities
+from tinyagentos.cluster import identity
 from tinyagentos.cluster.optimiser import ClusterOptimiser
 from tinyagentos.cluster.worker_auth import _HMACError, require_worker_hmac
 from tinyagentos.cluster.worker_protocol import WorkerInfo
 from tinyagentos.rate_limit import MovingWindowLimiter, rate_limited_response
 from tinyagentos.routes.auth import _require_admin
 from tinyagentos.routes.cluster_body_checks import _bad_hardware, _bad_resources
+from tinyagentos.routes.cluster_identity import router as _identity_router
 from tinyagentos.routes.cluster_install_targets import router as _install_targets_router
 from tinyagentos.task_utils import _create_supervised_task
 from tinyagentos.trace_store import TraceWriteError
@@ -30,6 +32,7 @@ logger = logging.getLogger(__name__)
 
 router = APIRouter()
 router.include_router(_install_targets_router)
+router.include_router(_identity_router)
 
 _update_jobs: dict[str, dict] = {}
 
@@ -458,7 +461,8 @@ async def list_workers(request: Request):
             w.tier_id = tier_id
             w.potential_capabilities = pot_caps
         result.append(d)
-    return result
+    # Every tier: a member at their own computer needs to know which row it is.
+    return [{**d, **await identity.row_identity(request.app.state, w)} for w, d in zip(workers, result)]
 
 
 @router.post("/api/cluster/workers")

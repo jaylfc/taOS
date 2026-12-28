@@ -10,6 +10,7 @@ from fastapi.responses import JSONResponse
 from pydantic import BaseModel
 
 from tinyagentos.auth_context import require_admin
+from tinyagentos.cluster import identity
 from tinyagentos.backend_adapters import get_adapter
 from tinyagentos.config import VALID_BACKEND_TYPES, save_config_locked
 from tinyagentos.lifecycle_manager import LifecycleManager
@@ -476,6 +477,7 @@ async def list_providers(request: Request):
                     "models": b.get("models", []),
                     "source": f"worker:{worker_name}",
                     "worker_name": worker_name,
+                    **await identity.name_identity(request.app.state, worker_name),
                     "worker_url": b.get("worker_url", ""),
                     "worker_platform": b.get("worker_platform", ""),
                 }

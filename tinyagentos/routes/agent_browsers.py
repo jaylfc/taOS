@@ -13,6 +13,7 @@ from fastapi import APIRouter, Depends, Request
 from fastapi.responses import JSONResponse, Response
 from pydantic import BaseModel
 
+from tinyagentos.cluster import identity
 from tinyagentos.auth_context import require_admin
 
 logger = logging.getLogger(__name__)
@@ -47,6 +48,7 @@ async def list_profiles(request: Request, agent_name: str | None = None):
     """List all browser profiles, optionally filtered by agent_name."""
     mgr = request.app.state.agent_browsers
     profiles = await mgr.list_profiles(agent_name=agent_name)
+    profiles = await identity.with_identity(request.app.state, profiles, "node")
     return {"profiles": profiles, "count": len(profiles)}
 
 

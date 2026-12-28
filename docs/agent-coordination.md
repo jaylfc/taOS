@@ -1479,6 +1479,35 @@ nobody. A machine-level row (an OS update, a whole-system status) still
 broadcasts. The install-with-no-accounts edge (a legacy single-password setup)
 gets `None`, so its notices still broadcast there.
 
+## Machine identities (`device_id`, `device_name`, `is_controller`)
+
+Every row that names a machine carries three additive fields: `device_id` (which
+machine, decides), `device_name` (what to show) and `is_controller`. `"local"`
+stays the routing key for the controller (`target_remote`, `worker`, `node`) and
+is never a name to show. Unknown is `null`, never a guess.
+
+Routes: `/api/cluster/workers` (all tiers), `/api/cluster/resources`,
+`/api/cluster/install-targets`, `/api/cluster/map`, `/api/activity`,
+`/api/activity/models` and its stream, `/api/models/loaded`,
+`/api/scheduler/stats` (each resource), `/api/agents` (guest agents have none),
+`/api/agent-browsers/profiles`, `/api/providers` (worker rows), and the
+lock-feed's node name.
+
+- The controller's id is its `dl-` device-link id, kept in `<data>/controller-id`
+  and included in `POST /api/backup` (the private key is not). A copy of the data
+  folder on a second machine is the same controller to every reader: delete
+  `controller-id` and `device_link_key.pem` there to make it a new one.
+- The controller's name is `server.name` in the config, else the short host name.
+- A worker's id is its node sign-in id `worker:<name>:<fingerprint>`. A computer
+  that is paired again is a new computer.
+
+`GET /api/cluster/this-computer` (any signed-in caller) answers which computer
+the SESSION was signed in on: `{device_id, device_name, is_controller,
+controller: {...}}`. It is read only from what was recorded when the session was
+minted (node sign-in, the controller's own screen or its desktop sign-in
+socket); a browser, a bearer token or an agent gets `null` in the first three.
+It is for display and grants nothing.
+
 ## Lock-screen feed (`/api/cluster/lock-feed`, temporary until P3 sync)
 
 INTERIM SURFACE: Jay's Orange Pi (home controller) agents should appear on the

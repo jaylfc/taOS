@@ -1,0 +1,12 @@
+### Fixed
+
+- Activity, Cluster, Agents, the Store, the deploy wizard and the model lists now call each machine by its real name. The controller is shown with its own name and the label "Controller", never "local" or "This device" on another computer, and "this computer" appears, beside the name, only on the computer you are signed in on through your taOS computer sign-in or at the controller's own screen. In an ordinary browser only names are shown.
+
+### Added
+
+- Every API row that names a machine also carries `device_id`, `device_name` and `is_controller`; `GET /api/cluster/this-computer` says which computer a session was signed in on (display only). `"local"` is still accepted everywhere it was. A computer that is paired again counts as a new computer.
+- Settings backups include `controller-id`, so a restore keeps the controller's identity. To name the controller, set `server.name` in the configuration; otherwise its short host name is shown.
+
+### Upgrade notes
+
+- Sessions signed in before the update are not marked, so "this computer" appears after the next sign-in (desktop sessions renew by themselves). No migration or manual step. Rolling back leaves an extra `controller-id` file, which older versions ignore.

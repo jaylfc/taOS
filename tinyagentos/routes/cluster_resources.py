@@ -36,6 +36,7 @@ import time
 
 from fastapi import APIRouter, Request
 
+from tinyagentos.cluster import identity
 from tinyagentos.containers import list_containers
 from tinyagentos.routes.auth import _require_admin
 from tinyagentos.routes.cluster_map import RUNNING_BACKEND_STATUS, _health
@@ -214,6 +215,8 @@ async def cluster_resources(request: Request):
             errors.append("installed_apps")
 
     resources.sort(key=lambda r: (r["type"], r["worker"], r["name"]))
+
+    resources = await identity.with_identity(request.app.state, resources, "worker")
 
     return {
         "resources": resources,

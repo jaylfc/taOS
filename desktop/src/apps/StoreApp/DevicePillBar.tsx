@@ -1,4 +1,5 @@
 // desktop/src/apps/StoreApp/DevicePillBar.tsx
+import { MachineLabel } from "@/components/MachineLabel";
 import { useMemo } from "react";
 import { X } from "lucide-react";
 import type { InstallTarget } from "./types";
@@ -97,7 +98,7 @@ export function DevicePillBar({
                 : "bg-transparent text-shell-text-secondary border-shell-border hover:bg-shell-border/40"
             }`}
           >
-            <span>{d.friendly_name ?? d.label}</span>
+            <span><MachineLabel row={d} fallback={d.friendly_name ?? d.label} /></span>
             {tierBadge && (
               <span
                 className={`text-[10px] uppercase tracking-wide ${hardwareUnknown ? "opacity-50" : "opacity-70"}`}

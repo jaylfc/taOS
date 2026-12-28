@@ -2,6 +2,7 @@ import { useState, useEffect } from "react";
 import { Play, X, ChevronRight, ChevronLeft, Check, Plus } from "lucide-react";
 import { fetchClusterWorkersDetailed, workersToAggregated, CLOUD_PROVIDER_TYPES } from "@/lib/models";
 import { FallbackModelRow, ModelHostBadge, ReviewFallbacksValue } from "./DeployWizard.modelBadges";
+import { MachineLabel } from "@/components/MachineLabel";
 import { availableKvQuantOptions, type KvQuantOptions } from "@/lib/cluster";
 import { EmojiPickerField } from "@/components/EmojiPicker";
 import {
@@ -298,7 +299,7 @@ export function MemoryWizardStep({
                   : "border-white/10 bg-shell-bg-deep text-shell-text-secondary hover:bg-white/5"
               }`}
             >
-              {t.friendly_name}
+              <MachineLabel row={t} fallback={t.friendly_name} />
               {t.tier_id && (
                 <span className="ml-1.5 opacity-60">{t.tier_id}</span>
               )}

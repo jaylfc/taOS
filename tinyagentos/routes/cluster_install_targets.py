@@ -9,6 +9,7 @@ from dataclasses import asdict
 
 from fastapi import APIRouter, Request
 
+from tinyagentos.cluster import identity
 from tinyagentos.cluster.capabilities import hardware_to_targets
 from tinyagentos.cluster.capabilities import potential_capabilities as _potential_capabilities
 from tinyagentos.cluster.worker_protocol import WorkerInfo
@@ -36,14 +37,16 @@ async def list_install_targets(request: Request):
     # / os) — no .hardware attribute. asdict() produces the same nested
     # shape that hardware_to_targets and the Store filter expect.
     local_hw = asdict(hp) if hp is not None else {}
+    here = identity.controller_identity(request.app.state)
     targets: list[dict] = [
         {
-            "name": "local",
-            "label": "This controller",
+            **here,
+            "name": "local",  # the routing key installers send; never shown
+            "label": here["device_name"],
             "type": "local",
             "tier_id": getattr(hp, "profile_id", "") if hp else "",
             "targets": hardware_to_targets(local_hw),
-            "friendly_name": "Controller",
+            "friendly_name": here["device_name"],
         }
     ]
     # Map worker name → tier_id by reusing the existing capability resolver.
@@ -126,4 +129,5 @@ async def list_install_targets(request: Request):
             })
     except Exception as exc:  # noqa: BLE001
         logger.warning("list_install_targets: remote_list failed: %s", exc)
-    return targets
+    remotes_found = await identity.with_identity(request.app.state, targets[1:], "name")
+    return [targets[0], *remotes_found]

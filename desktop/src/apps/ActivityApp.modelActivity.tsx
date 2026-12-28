@@ -1,3 +1,5 @@
+import { MachineLabel } from "@/components/MachineLabel";
+import type { MachineRow } from "@/lib/machines";
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
   Brain, Boxes, Code2, Eye, Image as ImageIcon, Mic, Radio, RefreshCw, SlidersHorizontal,
@@ -185,7 +187,7 @@ export function ModelActivityPanel() {
             >
               <option value="">All workers</option>
               {filterOptions.workers.map((w) => (
-                <option key={w} value={w}>{w}</option>
+                <option key={w} value={w}><MachineLabel row={{ name: w }} /></option>
               ))}
             </select>
             <label className="sr-only" htmlFor="model-activity-model">Filter by model</label>
@@ -243,7 +245,7 @@ export function ModelActivityPanel() {
               >
                 <Icon size={12} className="text-shell-text-tertiary shrink-0" />
                 <span className="text-shell-text truncate w-40">{ev.model || "unknown"}</span>
-                <span className="text-shell-text-tertiary truncate w-24">{ev.worker}</span>
+                <span className="text-shell-text-tertiary truncate w-24"><MachineLabel row={{ ...(ev as MachineRow), name: ev.worker }} fallback={ev.worker} /></span>
                 <span className={`px-1.5 py-0.5 rounded shrink-0 ${modelEventTone(ev.event)}`}>
                   {modelEventLabel(ev.event)}
                 </span>
