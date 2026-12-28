@@ -144,8 +144,11 @@ TaosWindow {
         anchors.fill: parent
         visible: win.signedIn
         detailOpen: (win.page === "machines" ? mac.selectedId : dev.selectedId) !== ""
-        detailTitle: win.page === "machines" ? (mac.machine(mac.selectedId).name || "")
-                                         : (dev.device(dev.selectedId).name || "")
+        detailTitle: {
+            mac.machines; dev.devices // follow each refresh, as the panes do
+            return win.page === "machines" ? (mac.machine(mac.selectedId).name || "")
+                                           : (dev.device(dev.selectedId).name || "")
+        }
         onBackRequested: (win.page === "machines" ? mac : dev).select("")
         list: win.page === "machines" ? machineList : deviceList
         detail: win.page === "machines" ? machineDetail : deviceDetail

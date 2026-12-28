@@ -17,7 +17,7 @@ GlassCard {
             width: parent.width; wrapMode: Text.WordWrap; role: "secondary"
             text: Feed.state === 2 ? qsTr("Sign in to taOS to see the cluster.")
                 : Feed.state === 3 ? qsTr("Cannot reach the taOS controller.")
-                : qsTr("Only this computer so far. Add one from the Cluster app.")
+                : qsTr("No other computers yet. Add one from the Cluster app.")
         }
         Repeater {
             model: Feed.workers

@@ -25,7 +25,7 @@ RowLayout {
         spacing: Look.space1 / 2
         TaosText {
             width: parent.width
-            text: qsTr("Controller")
+            text: root.eng.controllerLabel
             font.pixelSize: Look.pageTitle
             font.weight: Font.Bold
             elide: Text.ElideRight

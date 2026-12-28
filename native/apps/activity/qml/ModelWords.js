@@ -34,7 +34,7 @@ function doing(model, states, now) {
         if (s && s.last > 0) parts.push(qsTr("idle for %1").arg(ago(Math.max(0, now - s.last))))
     }
     if (s && s.rate > 0) parts.push(qsTr("last answer %1 tokens a second").arg(Math.round(s.rate)))
-    if (model.host && model.host !== "controller") parts.push(qsTr("on %1").arg(model.host))
+    if (model.on) parts.push(qsTr("on %1").arg(model.on))
     if (parts.length === 0 && model.backend) parts.push(model.backend)
     return parts.join(", ")
 }

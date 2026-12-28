@@ -38,6 +38,7 @@ pub mod dashboard;
 pub mod decisions;
 pub mod events;
 pub mod files;
+pub mod identity;
 pub mod models;
 pub mod notifications;
 pub mod projects;

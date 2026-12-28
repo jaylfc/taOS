@@ -8,7 +8,7 @@ TaosText {
     property var eng
     readonly property var cpu: eng.activity.cpu || ({})
     readonly property real mb: eng.hardware.ram_mb > 0 ? eng.hardware.ram_mb : (eng.activity.memory || ({})).total_mb || 0
-    text: Words.join([qsTr("Controller"), cpu.cores && cpu.cores.length ? qsTr("%1 cores").arg(cpu.cores.length) : "",
+    text: Words.join([eng.controllerLabel, cpu.cores && cpu.cores.length ? qsTr("%1 cores").arg(cpu.cores.length) : "",
                       mb > 0 ? qsTr("%1 GB memory").arg(Math.round(mb / 1024)) : ""])
     color: Look.textSecondary
     wrapMode: Text.Wrap

@@ -18,23 +18,34 @@ Panel {
     }
 
     Accessible.role: Accessible.Grouping
-    Accessible.name: worker.name
+    Accessible.name: worker.label
     Accessible.description: qsTr("Status: %1").arg(worker.stateLabel)
 
-    RowLayout {
-        spacing: Look.space3
+    // On a narrow card the name keeps the whole line and the pills go below it.
+    readonly property bool narrow: width < 480
+
+    GridLayout {
+        Layout.fillWidth: true
+        columns: card.narrow ? 2 : 3
+        columnSpacing: Look.space3; rowSpacing: Look.space1
         Avatar { filled: true; glyph: "server"; size: Look.discRow; agentColor: Look.fillHue("teal"); offline: card.worker.state !== 0 }
         Column {
             Layout.fillWidth: true
-            TaosText { width: parent.width; text: card.worker.name; font.weight: Font.DemiBold; elide: Text.ElideRight }
+            TaosText { objectName: "deviceName_" + card.worker.name; width: parent.width; text: card.worker.label; font.weight: Font.DemiBold
+                       wrapMode: Text.Wrap } // no cap: "this computer" comes last and must never be cut
             TaosText { width: parent.width; visible: text !== ""; text: card.worker.shortHost || ""; elide: Text.ElideRight
                        font.pixelSize: Look.small; color: Look.textTertiary }
         }
-        Chip { visible: !!card.worker.tier_id; text: card.worker.tier_id || ""; mono: true
-               accessibleName: qsTr("Hardware tier: %1").arg(card.worker.tier_id) }
-        Chip { text: card.worker.stateLabel
-               tone: card.worker.state === 0 ? "success" : card.worker.state === 1 ? "warning" : card.worker.state === 2 ? "danger" : "neutral"
-               accessibleName: qsTr("Status: %1").arg(card.worker.stateLabel) }
+        Row {
+            spacing: Look.space3
+            Layout.row: card.narrow ? 1 : 0
+            Layout.column: card.narrow ? 1 : 2
+            Chip { visible: !!card.worker.tier_id; text: card.worker.tier_id || ""; mono: true
+                   accessibleName: qsTr("Hardware tier: %1").arg(card.worker.tier_id) }
+            Chip { text: card.worker.stateLabel
+                   tone: card.worker.state === 0 ? "success" : card.worker.state === 1 ? "warning" : card.worker.state === 2 ? "danger" : "neutral"
+                   accessibleName: qsTr("Status: %1").arg(card.worker.stateLabel) }
+        }
     }
     TaosText { visible: !!card.worker.hardware; text: card.hardware(card.worker); Layout.fillWidth: true; wrapMode: Text.Wrap
                font.pixelSize: Look.small; color: Look.textSecondary }
