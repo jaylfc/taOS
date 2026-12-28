@@ -250,7 +250,7 @@ Item {
             height: card.height
 
             // The software renderer paints an icon that is wholly clipped away as if it had no clip,
-            // over the head. It is 22 px in the middle of the picture: not painted while outside.
+            // over the head. It is 22 px in the middle of the picture: the icon alone is not painted then.
             readonly property real iconTop: y + card.height / 2 - 11
             readonly property bool iconInView: iconTop + 22 > list.contentY && iconTop < list.contentY + list.height
 
@@ -313,9 +313,17 @@ Item {
                         width: 44
                         height: 44
                         anchors.verticalCenter: parent.verticalCenter
-                        opacity: entry.iconInView ? 1 : 0
-                        Avatar {
+                        // the agent's disc stays while its glyph (inside the shared Avatar) is left out
+                        Rectangle {
                             visible: entry.agentName !== ""
+                            anchors.fill: parent
+                            radius: 22
+                            color: face.fill
+                        }
+                        Avatar {
+                            id: face
+                            visible: entry.agentName !== ""
+                            opacity: entry.iconInView ? 1 : 0
                             size: 44
                             filled: true
                             key: entry.agentName
@@ -328,6 +336,7 @@ Item {
                             color: Look.fillHue(entry.tile.hue)
                             Glyph {
                                 anchors.centerIn: parent
+                                opacity: entry.iconInView ? 1 : 0
                                 name: entry.tile.glyph
                                 size: 22
                                 color: Look.avatarInk
