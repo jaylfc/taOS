@@ -53,6 +53,14 @@ public:
                 if (it.value().contains(NM + ".Settings.Connection")) l << it.key();
             reply(m, {paths(l)});
         };
+        methods[NM + ".Settings.AddConnection"] = [this](const QDBusMessage &m) {
+            if (denyEthernet) { error(m, NM + ".PermissionDenied"); return; }
+            const QString conn = SETTINGS + "/" + QString::number(100 + ++connSeq);
+            objs[conn][NM + ".Settings.Connection"] = {};
+            connSettings[conn] = dbusutil::toSettings(m.arguments().value(0));
+            reply(m, {opath(conn)});
+            emitSignal(SETTINGS, NM + ".Settings", "NewConnection", {opath(conn)});
+        };
         methods[NM + ".Settings.Connection.GetSettings"] = [this](const QDBusMessage &m) {
             reply(m, {QVariant::fromValue(connSettings.value(m.path()))});
         };

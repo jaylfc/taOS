@@ -114,7 +114,8 @@ int main(int argc, char **argv) {
     auto fakeConn = bus.connect("fake"), clientConn = bus.connect("client");
     FakeNm nm(fakeConn);
     nm.addWifi(100);
-    nm.addEthernet(100, true, 1000);
+    nm.addEthernet(100, true, 1000, QStringLiteral("enp6s0"));
+    nm.addEthernet(20, false, 0, QStringLiteral("eno2"));
     const QString home = nm.addAp("Home", 80, true);
     nm.addAp("Neighbour", 55, true); nm.addAp("Cafe Open", 42, false); nm.addAp("Corner Shop", 20, true); nm.addAp("Guest", 71, false);
     nm.objs[WIFIDEV][WL]["ActiveAccessPoint"] = opath(home);
@@ -146,6 +147,7 @@ int main(int argc, char **argv) {
     }
     fakeBzConn.registerService("org.bluez");
     NmClient nmc(clientConn);
+    nmc.setAddressReader([](const QString &) { return QStringLiteral("192.0.2.20"); });  // an example address
     BluezClient bzc(clientConn);
     FakeAudioBackend ab;
     fillAudio(ab);

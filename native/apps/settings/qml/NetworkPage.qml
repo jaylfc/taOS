@@ -20,7 +20,7 @@ PageBase {
         heading: qsTr("Connection")
         SRow {
             settingId: "network.status"
-            description: !page.wifi.available ? qsTr("NetworkManager is not running, so only what is known is shown.")
+            description: !page.wifi.available ? qsTr("Network settings are not available right now, so only what is known is shown.")
                        : page.wifi.kind === "wifi" ? qsTr("Connected to %1").arg(page.wifi.activeSsid)
                        : page.wifi.kind === "wired" ? qsTr("Connected by cable") : qsTr("Not connected")
             Txt { text: page.wifi.ethernetPresent ? page.wifi.ethernetText : ""; color: TaosStyle.textSecondary; wrapMode: Text.NoWrap }
@@ -36,13 +36,14 @@ PageBase {
     }
     Group {
         heading: qsTr("Wi-Fi")
-        visible: page.wifi.switchVisible
+        visible: page.wifi.switchVisible || page.wifi.wifiExternal
         SRow {
             settingId: "network.wifi"
             note: page.wifi.wifiMessage
             Toggle {
                 id: wifiToggle
                 label: qsTr("Wi-Fi")
+                visible: page.wifi.switchVisible
                 enabled: page.wifi.switchEnabled
                 checked: page.wifi.wifiEnabled
                 onFlipped: (on) => { wifiToggle.checked = page.wifi.wifiEnabled; page.wifi.setWifiEnabled(on) }
@@ -124,36 +125,40 @@ PageBase {
     }
     Txt {
         width: parent.width
-        visible: !page.wifi.switchVisible && page.wifi.wifiMessage.length > 0
+        visible: !page.wifi.switchVisible && !page.wifi.wifiExternal && page.wifi.wifiMessage.length > 0
         text: page.wifi.wifiMessage
         color: TaosStyle.textSecondary
     }
 
     Group {
         heading: qsTr("Ethernet")
-        visible: page.wifi.ethernetPresent || page.wifi.ethernetSwitchVisible
-        SRow {
-            settingId: "network.ethernet"
-            note: page.wifi.ethernetMessage.length > 0 ? page.wifi.ethernetMessage : page.wifi.ethernetText
-            Toggle {
-                id: ethToggle
-                visible: page.wifi.ethernetSwitchVisible
-                enabled: page.wifi.ethernetSwitchEnabled
-                label: qsTr("Ethernet")
-                checked: page.wifi.ethernetEnabled
-                onFlipped: (on) => { ethToggle.checked = page.wifi.ethernetEnabled; page.wifi.setEthernetEnabled(on) }
-                Binding { target: ethToggle; property: "checked"; value: page.wifi.ethernetEnabled }
+        visible: page.wifi.ethernetPorts.length > 0 || page.wifi.ethernetPresent
+        // One row and one switch per cable port.
+        Repeater {
+            id: portRows
+            model: page.wifi.ethernetPorts
+            delegate: SRow {
+                id: portRow
+                required property var modelData
+                required property int index
+                settingId: "network.ethernet"
+                linkable: index === 0
+                title: modelData.title
+                note: modelData.text
+                Toggle {
+                    id: portToggle
+                    objectName: "portSwitch-" + portRow.modelData.iface
+                    label: portRow.modelData.title
+                    checked: portRow.modelData.on
+                    onFlipped: (on) => { portToggle.checked = portRow.modelData.on; page.wifi.setPortEnabled(portRow.modelData.iface, on) }
+                    Binding { target: portToggle; property: "checked"; value: portRow.modelData.on }
+                }
             }
         }
         SRow {
-            visible: page.wifi.ethernetUnmanaged
-            title: qsTr("Cable management")
-            note: page.wifi.ethernetActionResult
-            Btn {
-                enabled: !page.wifi.ethernetTakingOver
-                text: page.wifi.ethernetTakingOver ? qsTr("Asking for permission") : qsTr("Let taOS manage it")
-                onClicked: page.wifi.takeOverEthernet()
-            }
+            visible: page.wifi.ethernetPorts.length === 0
+            settingId: "network.ethernet"
+            note: page.wifi.ethernetText
         }
         Rectangle {
             width: parent.width

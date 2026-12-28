@@ -4,8 +4,9 @@
 #include <QDBusObjectPath>
 #include <QDBusVariant>
 #include <QLocale>
-#include <QProcess>
 #include <QUuid>
+#include <QProcess>
+#include <QFile>
 #include <algorithm>
 
 #include "dbusutil.h"
@@ -43,6 +44,28 @@ NmClient::NmClient(const QDBusConnection &bus, const QString &sysRoot, QObject *
     m_scanTimer.setInterval(20000);
     m_scanTimer.setTimerType(Qt::VeryCoarseTimer);
     connect(&m_scanTimer, &QTimer::timeout, this, &NmClient::scan);
+    m_externalTimer.setInterval(5000);
+    m_externalTimer.setTimerType(Qt::VeryCoarseTimer);
+    connect(&m_externalTimer, &QTimer::timeout, this, [this] {
+        if (const QString now = externalState(); now != m_externalSeen) {
+            m_externalSeen = now;
+            emit changed();
+        }
+    });
+    m_portRunner = [this](const QString &iface, bool on, std::function<void(bool)> done) {
+        auto *p = new QProcess(this);
+        connect(p, &QProcess::finished, this, [p, done](int code, QProcess::ExitStatus status) {
+            p->deleteLater();
+            done(status == QProcess::NormalExit && code == 0);
+        });
+        connect(p, &QProcess::errorOccurred, this, [p, done](QProcess::ProcessError e) {
+            if (e != QProcess::FailedToStart) return;
+            p->deleteLater();
+            done(false);
+        });
+        p->start(QStringLiteral("pkexec"), {QStringLiteral("/usr/sbin/taos-network"),
+                                            on ? QStringLiteral("port-on") : QStringLiteral("port-off"), iface});
+    };
     connect(&m_watcher, &QDBusServiceWatcher::serviceRegistered, this, [this] { refreshAll(); });
     connect(&m_watcher, &QDBusServiceWatcher::serviceUnregistered, this, [this] { clearAll(); });
 }
@@ -53,10 +76,6 @@ NmClient::NmClient(const QDBusConnection &bus, QObject *parent)
 void NmClient::setSysRoot(const QString &root) {
     m_sysRoot = root;
     emit changed();
-}
-
-void NmClient::setTakeCableRunner(std::function<QString(const QString &iface, bool *ok)> runner) {
-    m_takeCableRunner = std::move(runner);
 }
 
 void NmClient::start() {
@@ -88,6 +107,7 @@ void NmClient::start() {
 void NmClient::clearAll() {
     m_available = false;
     m_wifiDev.clear();
+    m_externalTimer.stop();
     m_ethDevs.clear();
     m_ethConns.clear();
     m_activeAp.clear();
@@ -96,7 +116,7 @@ void NmClient::clearAll() {
     m_wifiOn = false;
     m_wifiHw = true;
     m_wifiState = 0;
-    m_ethConfirmPending = false;
+    m_confirmIface.clear();
     m_attemptSsid.clear();
     m_model.setRows({});
     emit changed();
@@ -127,6 +147,7 @@ void NmClient::loadDevice(const QString &path) {
         const QString iface = p.value(QStringLiteral("Interface")).toString();
         if (type == DevWifi && m_wifiDev.isEmpty()) {
             m_wifiDev = path;
+            m_wifiIface = iface;
             m_wifiState = state;
             getAll(m_bus, m_service, path, QString::fromLatin1(kWireless), this, [this](const QVariantMap &w, bool ok2) {
                 if (!ok2) return;
@@ -343,7 +364,7 @@ QString NmClient::reason() const {
     if (!m_available)
         return Network::hasWirelessAdapter(m_sysRoot) ? QStringLiteral("service_missing") : QStringLiteral("no_adapter");
     if (!wifiPresent()) return QStringLiteral("no_adapter");
-    if (m_wifiState == StUnmanaged) return QStringLiteral("unmanaged");
+    if (m_wifiState == StUnmanaged) return QStringLiteral("external");
     if (!m_wifiHw) return QStringLiteral("hardware_off");
     if (!m_wifiOn) return QStringLiteral("off");
     return QStringLiteral("ok");
@@ -358,7 +379,10 @@ QString NmClient::wifiMessage() const {
     if (r == QLatin1String("service_missing"))
         return tr("Wi-Fi is not set up on this computer yet. Run the taOS update to finish it.");
     if (r == QLatin1String("no_adapter")) return tr("This computer has no Wi-Fi adapter");
-    if (r == QLatin1String("unmanaged")) return tr("Wi-Fi is managed by another program on this computer");
+    if (r == QLatin1String("external")) {
+        const QString ssid = activeSsid();
+        return ssid.isEmpty() ? tr("Not connected") : tr("Connected to %1").arg(ssid);
+    }
     if (r == QLatin1String("hardware_off")) return tr("Wi-Fi is turned off by a switch on this computer");
     if (r == QLatin1String("off")) return tr("Wi-Fi is off");
     return {};
@@ -380,22 +404,13 @@ const NmClient::EthDev *NmClient::bestEthernet() const {
     return best;
 }
 
-bool NmClient::hasManagedEthernet() const {
+bool NmClient::isOnlyConnection(const QString &devPath) const {
+    if (!portConnected(m_ethDevs.value(devPath))) return false;
+    if (m_wifiState == StActivated || (wifiExternal() && !activeSsid().isEmpty())) return false;
     for (auto it = m_ethDevs.cbegin(); it != m_ethDevs.cend(); ++it) {
-        if (it.value().state != StUnmanaged) return true;
+        if (it.key() != devPath && portConnected(it.value())) return false;
     }
-    return false;
-}
-
-bool NmClient::hasUnmanagedEthernet() const {
-    for (auto it = m_ethDevs.cbegin(); it != m_ethDevs.cend(); ++it) {
-        if (it.value().state == StUnmanaged) return true;
-    }
-    return false;
-}
-
-bool NmClient::hasOtherWorkingConnection() const {
-    return m_wifiState == StActivated;
+    return true;
 }
 
 QString NmClient::kind() const {
@@ -403,76 +418,134 @@ QString NmClient::kind() const {
     for (auto it = m_ethDevs.cbegin(); it != m_ethDevs.cend(); ++it) {
         if (it.value().state == StActivated) return QStringLiteral("wired");
     }
-    if (hasUnmanagedEthernet() && Network::read(m_sysRoot).kind == Network::Wired)
-        return QStringLiteral("wired");
-    if (m_wifiState == StActivated) return QStringLiteral("wifi");
+    for (auto it = m_ethDevs.cbegin(); it != m_ethDevs.cend(); ++it) {
+        if (it.value().state == StUnmanaged && Network::read(m_sysRoot).kind == Network::Wired)
+            return QStringLiteral("wired");
+    }
+    if (m_wifiState == StActivated || (wifiExternal() && !activeSsid().isEmpty())) return QStringLiteral("wifi");
     return QStringLiteral("offline");
 }
 
+bool NmClient::wifiExternal() const { return m_available && wifiPresent() && m_wifiState == StUnmanaged; }
+
 QString NmClient::activeSsid() const {
+    if (wifiExternal()) return m_ssid(m_wifiIface);
     if (m_wifiState != StActivated) return {};
     return m_aps.value(m_activeAp).ssid;
 }
 
 int NmClient::activeStrength() const {
+    if (wifiExternal()) return External::strength(m_sysRoot, m_wifiIface);
     if (m_wifiState != StActivated) return 0;
     return m_aps.value(m_activeAp).strength;
 }
 
-QString NmClient::ethernetText() const {
-    const EthDev *ed = bestEthernet();
-    if (!ed) return {};
-    if (ed->state == StActivated) {
-        if (ed->speed >= 1000) return tr("Connected, %1 Gbit/s").arg(QLocale().toString(ed->speed / 1000.0, 'g', 3));
-        if (ed->speed > 0) return tr("Connected, %1 Mbit/s").arg(ed->speed);
+QString NmClient::portText(const EthDev &d) const {
+    if (!portOn(d)) return tr("Off");
+    if (d.state == StActivated) {
+        const QString address = m_address(d.iface);
+        if (!address.isEmpty()) return tr("Connected, %1").arg(address);
+        if (d.speed >= 1000) return tr("Connected, %1 Gbit/s").arg(QLocale().toString(d.speed / 1000.0, 'g', 3));
+        if (d.speed > 0) return tr("Connected, %1 Mbit/s").arg(d.speed);
         return tr("Connected");
     }
-    if (ed->state == StUnmanaged) {
-        const Network::Ethernet sysEth = Network::readEthernet(m_sysRoot);
-        if (sysEth.present && !sysEth.text.isEmpty()) return sysEth.text;
-        if (ed->carrier) {
-            if (ed->speed >= 1000) return tr("Connected, %1 Gbit/s").arg(QLocale().toString(ed->speed / 1000.0, 'g', 3));
-            if (ed->speed > 0) return tr("Connected, %1 Mbit/s").arg(ed->speed);
-            return tr("Connected");
-        }
-        return tr("Cable unplugged");
+    if (d.state == StUnmanaged) {
+        // Run elsewhere: the address says it works. Plugged in without one is not connected.
+        const QString address = m_address(d.iface);
+        if (!address.isEmpty()) return tr("Connected, %1").arg(address);
+        return d.carrier ? tr("Not connected") : tr("Cable unplugged");
     }
-    if (ed->state > StDisconnected && ed->state < StActivated) return tr("Connecting");
-    if (ed->state == StFailed) return tr("Connection failed");
-    if (!ed->carrier) return tr("Cable unplugged");
+    if (d.state > StDisconnected && d.state < StActivated) return tr("Connecting");
+    if (d.state == StFailed) return tr("Connection failed");
+    if (!d.carrier) return tr("Cable unplugged");
     return tr("Not connected");
 }
 
-bool NmClient::ethernetSwitchEnabled() const {
-    return m_available && hasManagedEthernet();
+QString NmClient::ethernetText() const {
+    const EthDev *ed = bestEthernet();
+    return ed ? portText(*ed) : QString();
 }
 
-bool NmClient::ethernetEnabled() const {
-    for (auto it = m_ethDevs.cbegin(); it != m_ethDevs.cend(); ++it) {
-        const int st = it.value().state;
-        if (st == StActivated || (st > StDisconnected && st < StActivated)) return true;
+bool NmClient::ethernetConnected() const {
+    const EthDev *ed = bestEthernet();
+    return ed && portConnected(*ed);
+}
+
+bool NmClient::linkUp(const QString &iface) const {
+    QFile f(m_sysRoot + QStringLiteral("/sys/class/net/") + iface + QStringLiteral("/flags"));
+    if (!f.open(QIODevice::ReadOnly)) return true;
+    return f.readAll().trimmed().toUInt(nullptr, 16) & 1u;  // IFF_UP
+}
+
+bool NmClient::portConnected(const EthDev &d) const {
+    return d.state == StActivated || (d.state == StUnmanaged && !m_address(d.iface).isEmpty());
+}
+
+bool NmClient::portOn(const EthDev &d) const {
+    if (d.state == StUnmanaged) return linkUp(d.iface);
+    if (d.state > StDisconnected) return true;
+    if (d.state == StDisconnected) return false;
+    // no cable yet: off only when every profile of this port says not to connect
+    const QStringList profiles = portProfiles(d.iface);
+    for (const QString &c : profiles) {
+        if (m_ethConns.value(c).value(QStringLiteral("connection")).value(QStringLiteral("autoconnect"), true).toBool())
+            return true;
     }
-    return false;
+    return profiles.isEmpty();
 }
 
-bool NmClient::ethernetUnmanaged() const {
-    return m_available && hasUnmanagedEthernet() && !hasManagedEthernet();
-}
-
-QString NmClient::ethernetUnmanagedInterface() const {
-    for (auto it = m_ethDevs.cbegin(); it != m_ethDevs.cend(); ++it) {
-        if (it.value().state == StUnmanaged && !it.value().iface.isEmpty()) return it.value().iface;
+// The profiles that can start on this port: its own, and those bound to no port.
+QStringList NmClient::portProfiles(const QString &iface) const {
+    QStringList own, any;
+    for (auto it = m_ethConns.cbegin(); it != m_ethConns.cend(); ++it) {
+        const QString want = it.value().value(QStringLiteral("connection")).value(QStringLiteral("interface-name")).toString();
+        if (want == iface) own << it.key();
+        else if (want.isEmpty()) any << it.key();
     }
-    return {};
+    own.sort();
+    any.sort();
+    return own + any;
 }
 
-QString NmClient::ethernetMessage() const {
-    if (ethernetUnmanaged()) return tr("The cable is managed by another program on this computer");
-    return {};
+QVariantList NmClient::ethernetPorts() const {
+    if (!m_available) return {};
+    QMap<QString, QString> byIface;  // sorted, so "Ethernet 1" stays the same port
+    for (auto it = m_ethDevs.cbegin(); it != m_ethDevs.cend(); ++it) byIface.insert(it.value().iface, it.key());
+    QVariantList out;
+    for (auto it = byIface.cbegin(); it != byIface.cend(); ++it) {
+        const EthDev d = m_ethDevs.value(it.value());
+        out << QVariantMap{
+            {QStringLiteral("iface"), d.iface},
+            {QStringLiteral("title"), byIface.size() == 1 ? tr("Ethernet") : tr("Ethernet %1").arg(out.size() + 1)},
+            {QStringLiteral("text"), portText(d)},
+            {QStringLiteral("on"), portOn(d)},
+            {QStringLiteral("connected"), portConnected(d)}};
+    }
+    return out;
+}
+
+QString NmClient::externalState() const {
+    QStringList seen;
+    for (auto it = m_ethDevs.cbegin(); it != m_ethDevs.cend(); ++it) {
+        if (it.value().state == StUnmanaged) seen << portText(it.value());
+    }
+    if (wifiExternal()) seen << wifiMessage();
+    return seen.join(QLatin1Char('\n'));
+}
+
+void NmClient::watchExternal() {
+    bool any = wifiExternal();
+    for (auto it = m_ethDevs.cbegin(); it != m_ethDevs.cend(); ++it) any = any || it.value().state == StUnmanaged;
+    if (any && !m_externalTimer.isActive()) {
+        m_externalSeen = externalState();
+        m_externalTimer.start();
+    } else if (!any) {
+        m_externalTimer.stop();
+    }
 }
 
 QString NmClient::ethernetConfirmText() const {
-    if (m_ethConfirmPending) return tr("This is your only connection. Turn it off?");
+    if (ethernetConfirmPending()) return tr("This is your only connection. Turn it off?");
     return {};
 }
 
@@ -510,6 +583,7 @@ void NmClient::rebuild() {
     });
     m_model.setRows(rows);
     if (!m_errorSsid.isEmpty() && act == m_errorSsid) clearError();  // NetworkManager joined it after all
+    watchExternal();
     emit changed();
 }
 
@@ -546,219 +620,124 @@ void NmClient::setWifiEnabled(bool on) {
                 });
 }
 
-void NmClient::setEthernetEnabled(bool on, bool confirmed) {
-    if (!ethernetSwitchEnabled()) return;
+void NmClient::portFailed(bool on, const QDBusMessage &reply) {
+    const bool refused = reply.errorName().contains(QLatin1String("PermissionDenied"))
+                         || reply.errorName().contains(QLatin1String("AccessDenied"));
+    setError(refused ? tr("This account is not allowed to turn Ethernet on or off.")
+             : on    ? tr("Could not turn Ethernet on.")
+                     : tr("Could not turn Ethernet off."));
+    emit changed();
+}
+
+void NmClient::setAutoconnect(const QString &conn, bool on, std::function<void()> then) {
+    DBusSettings updated = m_ethConns.value(conn);
+    QVariantMap c = updated.value(QStringLiteral("connection"));
+    c.insert(QStringLiteral("autoconnect"), on);
+    updated.insert(QStringLiteral("connection"), c);
+    call(m_bus, m_service, conn, QString::fromLatin1(kConn), QStringLiteral("Update"), {QVariant::fromValue(updated)}, this,
+         [this, conn, updated, on, then](const QDBusMessage &r) {
+             if (isError(r)) { portFailed(on, r); return; }
+             m_ethConns.insert(conn, updated);
+             scheduleRebuild();
+             if (then) then();
+         });
+}
+
+void NmClient::setPortEnabled(const QString &iface, bool on, bool confirmed) {
+    QString devPath;
+    for (auto it = m_ethDevs.cbegin(); it != m_ethDevs.cend(); ++it) {
+        if (it.value().iface == iface) devPath = it.key();
+    }
+    if (!m_available || devPath.isEmpty()) return;
+    const EthDev d = m_ethDevs.value(devPath);
+    if (!on && !confirmed && isOnlyConnection(devPath)) {
+        m_confirmIface = iface;
+        emit changed();
+        return;
+    }
+    m_confirmIface.clear();
+    clearError();
+    const QString said = on ? tr("Ethernet turned on") : tr("Ethernet turned off");
+
+    if (d.state == StUnmanaged) {
+        m_portRunner(iface, on, [this, on, said](bool ok) {
+            if (!ok) { portFailed(on); return; }
+            announce(said);
+            scheduleRebuild();
+        });
+        emit changed();
+        return;
+    }
+
+    const QStringList profiles = portProfiles(iface);
+    const auto newProfile = [iface](bool autoconnect) {
+        DBusSettings s;
+        s.insert(QStringLiteral("connection"), QVariantMap{{QStringLiteral("id"), QStringLiteral("taos-cable-") + iface},
+                                                          {QStringLiteral("type"), QStringLiteral("802-3-ethernet")},
+                                                          {QStringLiteral("uuid"), QUuid::createUuid().toString(QUuid::WithoutBraces)},
+                                                          {QStringLiteral("interface-name"), iface},
+                                                          {QStringLiteral("autoconnect"), autoconnect}});
+        s.insert(QStringLiteral("802-3-ethernet"), QVariantMap{});
+        return s;
+    };
+
     if (!on) {
-        if (!confirmed && !hasOtherWorkingConnection()) {
-            m_ethConfirmPending = true;
-            emit changed();
-            return;
-        }
-        m_ethConfirmPending = false;
-        clearError();
-        // Set autoconnect=false on every wired profile so Ethernet stays off after restart.
-        auto isPermErr = [](const QDBusMessage &r) {
-            return r.errorName().contains(QLatin1String("PermissionDenied"))
-                || r.errorName().contains(QLatin1String("AccessDenied"));
-        };
-        for (auto it = m_ethConns.begin(); it != m_ethConns.end(); ++it) {
-            DBusSettings updated = it.value();
-            QVariantMap conn = updated.value(QStringLiteral("connection"));
-            conn.insert(QStringLiteral("autoconnect"), false);
-            updated.insert(QStringLiteral("connection"), conn);
-            call(m_bus, m_service, it.key(), QString::fromLatin1(kConn), QStringLiteral("Update"),
-                 {QVariant::fromValue(updated)}, this, [this, isPermErr](const QDBusMessage &r) {
-                     if (isError(r)) {
-                         setError(isPermErr(r)
-                                      ? tr("This account is not allowed to turn Ethernet on or off.")
-                                      : tr("Could not turn Ethernet off."));
-                         emit changed();
-                     }
+        for (const QString &c : profiles) setAutoconnect(c, false);
+        // A port without a profile of its own would be started again by NetworkManager at the next start.
+        const bool own = !profiles.isEmpty()
+                         && m_ethConns.value(profiles.first()).value(QStringLiteral("connection"))
+                                .value(QStringLiteral("interface-name")).toString() == iface;
+        if (!own) {
+            call(m_bus, m_service, QString::fromLatin1(kSettings), QString::fromLatin1(kSettingsIface),
+                 QStringLiteral("AddConnection"), {QVariant::fromValue(newProfile(false))}, this,
+                 [this](const QDBusMessage &r) {
+                     if (isError(r)) portFailed(false, r);
+                     else loadKnown();
                  });
         }
-        auto announcedOff = QSharedPointer<bool>::create(false);
-        for (auto it = m_ethDevs.cbegin(); it != m_ethDevs.cend(); ++it) {
-            // Only disconnect managed ports that are actually connecting or connected (state > StDisconnected).
-            if (it.value().state <= StDisconnected) continue;
-            call(m_bus, m_service, it.key(), QString::fromLatin1(kDevice), QStringLiteral("Disconnect"), {}, this,
-                 [this, announcedOff, isPermErr](const QDBusMessage &r) {
-                     if (isError(r)) {
-                         if (r.errorName().contains(QLatin1String("NotActive"))) return;
-                         setError(isPermErr(r)
-                                      ? tr("This account is not allowed to turn Ethernet on or off.")
-                                      : tr("Could not turn Ethernet off."));
-                         emit changed();
-                     } else if (!*announcedOff) {
-                         *announcedOff = true;
-                         announce(tr("Ethernet turned off"));
-                     }
+        if (d.state > StDisconnected) {
+            call(m_bus, m_service, devPath, QString::fromLatin1(kDevice), QStringLiteral("Disconnect"), {}, this,
+                 [this, said](const QDBusMessage &r) {
+                     if (!isError(r)) announce(said);
+                     else if (!r.errorName().contains(QLatin1String("NotActive"))) portFailed(false, r);
                  });
+        } else {
+            announce(said);
         }
         emit changed();
         return;
     }
 
-    // Turning Ethernet on never asks for confirmation.
-    m_ethConfirmPending = false;
-    clearError();
-
-    QList<QString> managedPaths;
-    for (auto it = m_ethDevs.cbegin(); it != m_ethDevs.cend(); ++it) {
-        if (it.value().state != StUnmanaged) managedPaths << it.key();
-    }
-    if (managedPaths.isEmpty()) return;
-
-    auto announcedOn = QSharedPointer<bool>::create(false);
-    if (!m_ethConns.isEmpty()) {
-        int activatedCount = 0;
-        QStringList skippedIfaces;
-        for (auto it = m_ethConns.begin(); it != m_ethConns.end(); ++it) {
-            const QString connPath = it.key();
-            DBusSettings updated = it.value();
-            QVariantMap conn = updated.value(QStringLiteral("connection"));
-            const QString wantIface = conn.value(QStringLiteral("interface-name")).toString();
-            QString devPath;
-            if (!wantIface.isEmpty()) {
-                for (const QString &mp : managedPaths) {
-                    if (m_ethDevs.value(mp).iface == wantIface) { devPath = mp; break; }
-                }
-                if (devPath.isEmpty()) {
-                    skippedIfaces << wantIface;
-                    continue;
-                }
-            } else {
-                devPath = managedPaths.first();
-            }
-            ++activatedCount;
-            conn.insert(QStringLiteral("autoconnect"), true);
-            updated.insert(QStringLiteral("connection"), conn);
-            call(m_bus, m_service, connPath, QString::fromLatin1(kConn), QStringLiteral("Update"),
-                 {QVariant::fromValue(updated)}, this, [this, connPath, devPath, announcedOn](const QDBusMessage &r) {
-                     if (isError(r)) {
-                         setError(tr("This account is not allowed to turn Ethernet on or off."));
-                         emit changed();
-                         return;
-                     }
-                     call(m_bus, m_service, QString::fromLatin1(kRoot), QString::fromLatin1(kNm),
-                          QStringLiteral("ActivateConnection"),
-                          {QVariant::fromValue(QDBusObjectPath(connPath)),
-                           QVariant::fromValue(QDBusObjectPath(devPath)),
-                           QVariant::fromValue(QDBusObjectPath(QStringLiteral("/")))},
-                          this, [this, announcedOn](const QDBusMessage &ar) {
-                              if (isError(ar)) {
-                                  setError(tr("Could not turn Ethernet on."));
-                                  emit changed();
-                              } else if (!*announcedOn) {
-                                  *announcedOn = true;
-                                  announce(tr("Ethernet turned on"));
-                              }
-                          });
-                 });
-        }
-        if (!skippedIfaces.isEmpty() && activatedCount == 0) {
-            setError(tr("Saved Ethernet profile for %1 does not match any managed port.").arg(skippedIfaces.join(QStringLiteral(", "))));
-        }
+    const auto activated = [this, said](const QDBusMessage &r) {
+        if (isError(r)) portFailed(true, r);
+        else announce(said);
+    };
+    const QVariant device = QVariant::fromValue(QDBusObjectPath(devPath));
+    const QVariant none = QVariant::fromValue(QDBusObjectPath(QStringLiteral("/")));
+    if (profiles.isEmpty()) {
+        call(m_bus, m_service, QString::fromLatin1(kRoot), QString::fromLatin1(kNm), QStringLiteral("AddAndActivateConnection"),
+             {QVariant::fromValue(newProfile(true)), device, none}, this, activated);
     } else {
-        for (const QString &devPath : managedPaths) {
-            const QString iface = m_ethDevs.value(devPath).iface;
-            QVariantMap conn{{QStringLiteral("id"), iface.isEmpty() ? QStringLiteral("Wired") : QStringLiteral("taos-cable-") + iface},
-                             {QStringLiteral("type"), QStringLiteral("802-3-ethernet")},
-                             {QStringLiteral("uuid"), QUuid::createUuid().toString(QUuid::WithoutBraces)},
-                             {QStringLiteral("autoconnect"), true}};
-            if (!iface.isEmpty()) conn.insert(QStringLiteral("interface-name"), iface);
-            DBusSettings s;
-            s.insert(QStringLiteral("connection"), conn);
-            s.insert(QStringLiteral("802-3-ethernet"), QVariantMap{});
-            call(m_bus, m_service, QString::fromLatin1(kRoot), QString::fromLatin1(kNm),
-                 QStringLiteral("AddAndActivateConnection"),
-                 {QVariant::fromValue(s), QVariant::fromValue(QDBusObjectPath(devPath)),
-                  QVariant::fromValue(QDBusObjectPath(QStringLiteral("/")))},
-                 this, [this, announcedOn](const QDBusMessage &ar) {
-                     if (isError(ar)) {
-                         setError(tr("This account is not allowed to turn Ethernet on or off."));
-                         emit changed();
-                     } else if (!*announcedOn) {
-                         *announcedOn = true;
-                         announce(tr("Ethernet turned on"));
-                     }
-                 });
-        }
+        const QString first = profiles.first();
+        for (const QString &c : profiles.mid(1)) setAutoconnect(c, true);
+        setAutoconnect(first, true, [this, d, first, device, none, activated, said] {
+            if (!d.carrier) { announce(said); return; }  // it connects when a cable is put in
+            call(m_bus, m_service, QString::fromLatin1(kRoot), QString::fromLatin1(kNm), QStringLiteral("ActivateConnection"),
+                 {QVariant::fromValue(QDBusObjectPath(first)), device, none}, this, activated);
+        });
     }
     emit changed();
 }
 
 void NmClient::confirmEthernetOff() {
-    if (!m_ethConfirmPending) return;
-    setEthernetEnabled(false, true);
+    if (m_confirmIface.isEmpty()) return;
+    setPortEnabled(QString(m_confirmIface), false, true);
 }
 
 void NmClient::cancelEthernetOff() {
-    if (!m_ethConfirmPending) return;
-    m_ethConfirmPending = false;
+    if (m_confirmIface.isEmpty()) return;
+    m_confirmIface.clear();
     emit changed();
-}
-
-void NmClient::setTakeCableProgram(const QString &program, const QStringList &prefixArgs) {
-    m_takeCableProgram = program;
-    m_takeCablePrefixArgs = prefixArgs;
-}
-
-void NmClient::takeOverEthernet() {
-    if (m_ethTakingOver) return;
-    const QString iface = ethernetUnmanagedInterface();
-    if (iface.isEmpty()) return;
-    clearError();
-    if (m_takeCableRunner) {
-        bool ok = false;
-        const QString out = m_takeCableRunner(iface, &ok);
-        m_ethActionResult = out;
-        if (!ok) setError(out.isEmpty() ? tr("Could not take over %1.").arg(iface) : out);
-        else announce(out.isEmpty() ? tr("taOS now manages %1.").arg(iface) : out);
-        emit changed();
-        return;
-    }
-    m_ethTakingOver = true;
-    m_ethActionResult.clear();
-    emit changed();
-    auto *proc = new QProcess(this);
-    auto finished = QSharedPointer<bool>::create(false);
-    connect(proc, &QProcess::errorOccurred, this, [this, proc, iface, finished](QProcess::ProcessError err) {
-        if (err != QProcess::FailedToStart || *finished) return;
-        *finished = true;
-        m_ethTakingOver = false;
-        proc->deleteLater();
-        m_ethActionResult = tr("Could not ask for permission to manage %1.").arg(iface);
-        setError(m_ethActionResult);
-        emit changed();
-    });
-    connect(proc, QOverload<int, QProcess::ExitStatus>::of(&QProcess::finished), this,
-            [this, proc, iface, finished](int code, QProcess::ExitStatus status) {
-                if (*finished) return;
-                *finished = true;
-                m_ethTakingOver = false;
-                const QString out = QString::fromUtf8(proc->readAllStandardOutput()).trimmed();
-                const QString err = QString::fromUtf8(proc->readAllStandardError()).trimmed();
-                const QString msg = !out.isEmpty() ? out : err;
-                proc->deleteLater();
-                if (status == QProcess::NormalExit && code == 0) {
-                    m_ethActionResult = msg.isEmpty() ? tr("taOS now manages %1.").arg(iface) : msg;
-                    announce(m_ethActionResult);
-                } else if (status == QProcess::NormalExit && code == 126) {
-                    // User dismissed the permission prompt: not an error.
-                    m_ethActionResult.clear();
-                    clearError();
-                } else if (status == QProcess::NormalExit && code == 127) {
-                    m_ethActionResult = tr("This account is not allowed to change network management.");
-                    setError(m_ethActionResult);
-                } else {
-                    m_ethActionResult = msg.isEmpty() ? tr("Could not let taOS manage %1.").arg(iface) : msg;
-                    setError(m_ethActionResult);
-                }
-                emit changed();
-            });
-    QStringList args = m_takeCablePrefixArgs;
-    args << iface;
-    proc->start(m_takeCableProgram, args);
 }
 
 void NmClient::connectTo(const QString &ssid) {

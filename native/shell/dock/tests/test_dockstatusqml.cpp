@@ -147,8 +147,11 @@ private slots:
         fakeNm.addWifi(30);
         fakeNm.addAp(QStringLiteral("Office-5G"), 85, true);
         fakeNm.addAp(QStringLiteral("Guest"), 50, false);
+        fakeNm.addEthernet(100, true, 1000, QStringLiteral("enp6s0"));
+        fakeNm.addEthernet(20, false, 0, QStringLiteral("eno2"));
         QVERIFY(fakeSrvBus.registerService(NM));
         NmClient nm(fakeCliBus);
+        nm.setAddressReader([](const QString &) { return QStringLiteral("192.0.2.20"); });
         network.attachNm(&nm);
         nm.start();
         QTRY_COMPARE_WITH_TIMEOUT(nm.networks()->rowCount(), 2, 3000);
@@ -198,6 +201,18 @@ private slots:
             v.setSource(QUrl::fromLocalFile(QStringLiteral(TAOS_DOCK_QML_DIR "/QuickSettings.qml")));
             QVERIFY2(v.errors().isEmpty(), qPrintable(v.errors().isEmpty() ? QString() : v.errors().first().toString()));
             QQuickItem *root = v.rootObject();
+            // One tile per cable port, each with a switch of its own.
+            for (const QString &iface : {QStringLiteral("enp6s0"), QStringLiteral("eno2")}) {
+                const std::function<QQuickItem *(QQuickItem *, const QString &)> named = [&named](QQuickItem *i, const QString &n) -> QQuickItem * {
+                    if (i->objectName() == n) return i;
+                    for (QQuickItem *c : i->childItems())
+                        if (QQuickItem *hit = named(c, n)) return hit;
+                    return nullptr;
+                };
+                QTRY_VERIFY2(named(root, QStringLiteral("portTile-") + iface), qPrintable(iface));
+                QQuickItem *sw = named(root, QStringLiteral("portTile-") + iface + QStringLiteral("-switch"));
+                QVERIFY2(sw && sw->isEnabled(), qPrintable(iface));
+            }
             QVERIFY(root != nullptr);
             v.show();
             QTest::qWait(60);

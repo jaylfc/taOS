@@ -144,6 +144,33 @@ private Q_SLOTS:
         m_win->hide();
         QTRY_COMPARE(f->property("text").toString(), QString());
     }
+    // One switch per cable port, also for a port NetworkManager does not run.
+    void every_cable_port_has_a_working_switch()
+    {
+        for (const auto &[state, iface] : {std::pair<uint, QString>{100u, u"enp6s0"_s}, std::pair<uint, QString>{10u, u"eno2"_s}}) {
+            const QString p = m_nm->addEthernet(state, true, 1000, iface);
+            m_nm->emitSignal(ROOT, NM, "DeviceAdded", {opath(p)});
+        }
+        for (const QString &name : {u"portSwitch-enp6s0"_s, u"portSwitch-eno2"_s}) {
+            QQuickItem *sw = nullptr;
+            QVERIFY2(waitFor([&] { sw = item([&](QQuickItem *i) { return i->objectName() == name; }); return sw && sw->isVisible(); }, 5000),
+                     qPrintable(name));
+            QVERIFY(sw->isEnabled());
+        }
+        const QString shots = qEnvironmentVariable("TAOS_SETTINGS_SHOT_DIR");
+        if (shots.isEmpty())
+            return;
+        for (const QString &mode : {u"dark"_s, u"light"_s}) {
+            QVERIFY(m_rig->ctx->themes()->setMode(mode));
+            for (const int width : {800, 390}) {
+                m_win->resize(width, 800);
+                QTest::qWait(400);
+                m_win->setColor(mode == u"light"_s ? QColor(0xecececu) : QColor(0x1b1d22u));  // the shot's backdrop only
+                QTest::qWait(100);
+                m_win->grabWindow().save(shots + u"/settings-network-%1-%2.png"_s.arg(width > 500 ? u"wide"_s : u"narrow"_s, mode));
+            }
+        }
+    }
 };
 
 int main(int argc, char *argv[])

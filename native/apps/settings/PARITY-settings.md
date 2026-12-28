@@ -9,8 +9,8 @@ Graphics & memory; `appgroup:<group>` opens the group's app, or lists its apps w
 | --- | --- | --- |
 | Account | planned (Accounts and people) | not started |
 | System info | About (device, OS, CPU, memory, storage, taOS version from /api/version, link to Activity) | working |
-| Wi-Fi | Network and Bluetooth (bar's NmClient: switch, join, forget, disconnect; honest status via `wifiMessage` and `reason`, disabled switch on hardware-off or unmanaged Wi-Fi) | working when NetworkManager runs |
-| Ethernet | Network and Bluetooth (bar's NmClient: `network.ethernet` switch across all wired ports, `autoconnect` persistence, sole-connection confirmation, unmanaged-cable "Let taOS manage it" button) | working when NetworkManager runs |
+| Wi-Fi | Network and Bluetooth (bar's NmClient: switch, join, forget, disconnect; honest status via `wifiMessage` and `reason`, disabled switch on hardware-off Wi-Fi; a card run elsewhere shows as connected, without a switch) | working when NetworkManager runs |
+| Ethernet | Network and Bluetooth (bar's NmClient: one row and switch per cable port under `network.ethernet`, off stays off after a restart, sole-connection confirmation) | working when NetworkManager runs |
 | Bluetooth | same page (bar's BluezClient: power, pair, connect, forget) | working when BlueZ runs |
 | Storage | About shows free/total only; full page planned | partial |
 | Memory | planned | not started |
