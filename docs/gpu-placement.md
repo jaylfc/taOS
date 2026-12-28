@@ -220,6 +220,8 @@ paired cluster worker. Give each engine in `gpu_engines` the worker's name:
   a worker overwriting another worker's `svc-` id, marks missing services
   offline after 3 missed heartbeats, and marks all of a worker's services
   offline when the worker goes offline. Broker adapters for worker image/ctl
-  records are reconciled live (add/remove) without restart; `taos-worker://` ctl
-  adapters send no controller-side Authorization (the gate adds it).
-- `taosctl cluster services` lists records; `taosctl cluster services-rename --id ... --label ...` renames one.
+  records are reconciled live (add/update/remove) without restart; services with
+  no cards stay record-only and multi-card services are refused with a log line
+  until the broker supports card sets; `taos-worker://` ctl adapters send no
+  controller-side Authorization (the gate adds it).
+- `taosctl cluster services` lists records; `taosctl cluster services rename <id> <name>` renames one (empty name clears the override).

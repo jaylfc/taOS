@@ -105,9 +105,10 @@ class ComfyUIAdapter:
         self._poll_s = poll_s
         self._memory_mib = spec.memory_mib if spec.memory_mib is not None else DEFAULT_COMFY_MEMORY_MIB
         # comfy-ctl lifecycle: the server exists only inside the job's swap window.
-        # For taos-worker:// ctl the worker gate injects the token; controller
-        # side must not require (or send) a token.
-        self.ctl = ComfyCtlClient(spec.ctl_url, ctl_token, poll_s=poll_s) if spec.ctl_url else None
+        # Built when a controller-side token is provided OR ctl_url is a taos-worker://
+        # endpoint (where the worker gate injects the token on the device).
+        has_ctl_auth = ctl_token is not None or str(spec.ctl_url or "").startswith("taos-worker://")
+        self.ctl = ComfyCtlClient(spec.ctl_url, ctl_token, poll_s=poll_s) if (spec.ctl_url and has_ctl_auth) else None
         self.client = ComfyUIClient(spec.url, poll_interval=poll_s, poll_timeout=run_timeout_s)
 
     async def checkpoints(self) -> list[str]:

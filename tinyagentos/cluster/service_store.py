@@ -6,12 +6,15 @@ import time
 
 from tinyagentos.base_store import BaseStore
 
+MAX_LABEL_LEN = 80
+
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS cluster_services (
     id TEXT PRIMARY KEY,
     host TEXT NOT NULL,
     host_id TEXT,
     label TEXT NOT NULL,
+    label_override TEXT,
     kind TEXT NOT NULL,
     capabilities TEXT NOT NULL DEFAULT '[]',
     cards TEXT NOT NULL DEFAULT '[]',
@@ -24,44 +27,62 @@ CREATE TABLE IF NOT EXISTS cluster_services (
 CREATE INDEX IF NOT EXISTS idx_cluster_services_host ON cluster_services(host);
 """
 
+_SELECT_COLS = (
+    "id, host, host_id, label, label_override, kind, capabilities, cards, "
+    "control, url, status, missing_heartbeats, updated_at"
+)
+
+
+def _row_to_dict(r) -> dict:
+    worker_label = r[3]
+    override = r[4]
+    return {
+        "id": r[0],
+        "host": r[1],
+        "host_id": r[2],
+        "label": override if override else worker_label,
+        "worker_label": worker_label,
+        "label_override": override,
+        "kind": r[5],
+        "capabilities": json.loads(r[6]),
+        "cards": json.loads(r[7]),
+        "control": bool(r[8]),
+        "url": r[9],
+        "status": r[10],
+        "missing_heartbeats": r[11],
+        "updated_at": r[12],
+    }
+
 
 class ClusterServiceStore(BaseStore):
     SCHEMA = SCHEMA
 
+    async def init(self) -> None:
+        await super().init()
+        async with self._db.execute("PRAGMA table_info(cluster_services)") as cur:
+            cols = {row[1] for row in await cur.fetchall()}
+        if "label_override" not in cols:
+            await self._db.execute("ALTER TABLE cluster_services ADD COLUMN label_override TEXT")
+            await self._db.commit()
+
     async def list(self) -> list[dict]:
         async with self._db.execute(
-            "SELECT id, host, host_id, label, kind, capabilities, cards, control, url, status, missing_heartbeats, updated_at "
-            "FROM cluster_services ORDER BY host, id"
+            f"SELECT {_SELECT_COLS} FROM cluster_services ORDER BY host, id"
         ) as cur:
             rows = await cur.fetchall()
-        out = []
-        for r in rows:
-            out.append({
-                "id": r[0], "host": r[1], "host_id": r[2], "label": r[3], "kind": r[4],
-                "capabilities": json.loads(r[5]), "cards": json.loads(r[6]),
-                "control": bool(r[7]), "url": r[8], "status": r[9],
-                "missing_heartbeats": r[10], "updated_at": r[11],
-            })
-        return out
+        return [_row_to_dict(r) for r in rows]
 
     async def get(self, service_id: str) -> dict | None:
         async with self._db.execute(
-            "SELECT id, host, host_id, label, kind, capabilities, cards, control, url, status, missing_heartbeats, updated_at "
-            "FROM cluster_services WHERE id = ?",
+            f"SELECT {_SELECT_COLS} FROM cluster_services WHERE id = ?",
             (service_id,),
         ) as cur:
             r = await cur.fetchone()
-        if not r:
-            return None
-        return {
-            "id": r[0], "host": r[1], "host_id": r[2], "label": r[3], "kind": r[4],
-            "capabilities": json.loads(r[5]), "cards": json.loads(r[6]),
-            "control": bool(r[7]), "url": r[8], "status": r[9],
-            "missing_heartbeats": r[10], "updated_at": r[11],
-        }
+        return _row_to_dict(r) if r else None
 
     async def upsert(self, rec: dict, *, now: float | None = None) -> None:
         now = time.time() if now is None else now
+        worker_label = rec.get("worker_label", rec["label"])
         await self._db.execute(
             """
             INSERT INTO cluster_services (id, host, host_id, label, kind, capabilities, cards, control, url, status, missing_heartbeats, updated_at)
@@ -72,34 +93,42 @@ class ClusterServiceStore(BaseStore):
                 url=excluded.url, status=excluded.status, missing_heartbeats=excluded.missing_heartbeats,
                 updated_at=excluded.updated_at
             """,
-            (rec["id"], rec["host"], rec.get("host_id"), rec["label"], rec["kind"],
-             json.dumps(rec.get("capabilities", [])), json.dumps(rec.get("cards", [])),
-             1 if rec.get("control") else 0, rec["url"], rec.get("status", "online"),
-             int(rec.get("missing_heartbeats", 0)), now),
+            (
+                rec["id"], rec["host"], rec.get("host_id"), worker_label, rec["kind"],
+                json.dumps(rec.get("capabilities", [])), json.dumps(rec.get("cards", [])),
+                1 if rec.get("control") else 0, rec["url"], rec.get("status", "online"),
+                int(rec.get("missing_heartbeats", 0)), now,
+            ),
         )
         await self._db.commit()
 
     async def mark_offline(self, service_id: str) -> None:
         await self._db.execute(
-            "UPDATE cluster_services SET status='offline', updated_at=? WHERE id=?",
+            "UPDATE cluster_services SET status='offline', updated_at=? WHERE id=? AND status!='offline'",
             (time.time(), service_id),
         )
         await self._db.commit()
 
     async def mark_host_offline(self, host: str) -> None:
         await self._db.execute(
-            "UPDATE cluster_services SET status='offline', updated_at=? WHERE host=?",
+            "UPDATE cluster_services SET status='offline', updated_at=? WHERE host=? AND status!='offline'",
             (time.time(), host),
         )
         await self._db.commit()
 
     async def rename(self, service_id: str, label: str) -> dict | None:
+        if not isinstance(label, str):
+            raise ValueError("label must be a string")
+        clean = label.strip()
+        if len(clean) > MAX_LABEL_LEN:
+            raise ValueError(f"label must be at most {MAX_LABEL_LEN} characters")
         rec = await self.get(service_id)
         if rec is None:
             return None
+        override = clean if clean else None
         await self._db.execute(
-            "UPDATE cluster_services SET label=?, updated_at=? WHERE id=?",
-            (label, time.time(), service_id),
+            "UPDATE cluster_services SET label_override=?, updated_at=? WHERE id=?",
+            (override, time.time(), service_id),
         )
         await self._db.commit()
         return await self.get(service_id)

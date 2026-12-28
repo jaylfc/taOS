@@ -829,8 +829,7 @@ def create_app(data_dir: Path | None = None, catalog_dir: Path | None = None) ->
             app_grants_store, license_acceptances_store, gpu_placement_store, gpu_queue_store,
             agent_model_key_store, cluster_pairing_store,
             worker_registry_store, capability_map_store, metrics_store,
-            notif_store, notif_push_store, secrets_store, sso_store,
-            cluster_service_store,
+            notif_store, notif_push_store, secrets_store, sso_store, cluster_service_store,
         ])
         app.state.user_shares = user_shares_store
         app.state.sharing_grants = sharing_grants_store
@@ -2447,9 +2446,8 @@ def create_app(data_dir: Path | None = None, catalog_dir: Path | None = None) ->
     app.state.cluster_pairing = cluster_pairing_store
     from tinyagentos.cluster.worker_link import install_registry
     app.state.worker_links = install_registry(config.server)
-    from tinyagentos.cluster.service_store import ClusterServiceStore
-    cluster_service_store = ClusterServiceStore(data_dir / "cluster_services.db")
-    app.state.cluster_service_store = cluster_service_store
+    from tinyagentos.cluster.service_registry import init_cluster_services
+    cluster_service_store = init_cluster_services(app, data_dir)
     app.state.ble_pairing = ble_pairing_manager
     app.state.capability_map = capability_map_store
     app.state.council_roles = council_role_registry

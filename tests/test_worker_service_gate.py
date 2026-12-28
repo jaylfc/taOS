@@ -178,8 +178,8 @@ async def test_e_heartbeat_creates_record_and_absence_marks_offline(tmp_path):
 @pytest.mark.asyncio
 async def test_f_get_broker_builds_comfyui_adapter_for_worker_record(tmp_path):
     spec = EngineSpec(name="svc-1", kind="comfyui", url="taos-worker://w1/svc-1", ctl_url="taos-worker://w1/svc-1-ctl")
-    from tinyagentos.gpu_broker.service import build_adapters_for_specs as _build
-    adapters = _build([spec], token_lookup=lambda name: None)
+    from tinyagentos.gpu_broker.service import build_adapters
+    adapters = await build_adapters(None, [spec], token_lookup=lambda name: None)
     assert "svc-1" in adapters
     assert isinstance(adapters["svc-1"], ComfyUIAdapter)
 
@@ -207,12 +207,12 @@ async def test_h_record_added_then_removed_updates_adapters(tmp_path):
             self.store = None
 
     broker = FakeBroker()
-    added = {"id": "svc-1", "label": "Svc", "kind": "comfyui", "capabilities": [], "cards": [], "url": "taos-worker://w1/svc-1", "host": "w1", "status": "online", "control": True}
-    reconcile_worker_service_adapters(broker, [added], token_lookup=lambda name: None)
+    added = {"id": "svc-1", "label": "Svc", "kind": "comfyui", "capabilities": [], "cards": ["GPU-1"], "url": "taos-worker://w1/svc-1", "host": "w1", "status": "online", "control": True}
+    await reconcile_worker_service_adapters(broker, [added], token_lookup=lambda name: None)
     assert "svc-1" in broker.adapters
     removed = dict(added)
     removed["status"] = "offline"
-    reconcile_worker_service_adapters(broker, [removed], token_lookup=lambda name: None)
+    await reconcile_worker_service_adapters(broker, [removed], token_lookup=lambda name: None)
     assert "svc-1" not in broker.adapters
 
 
