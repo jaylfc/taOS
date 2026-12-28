@@ -42,6 +42,20 @@ void writeFile(const QString &p, const QByteArray &d)
     QVERIFY(f.open(QIODevice::WriteOnly));
     f.write(d);
 }
+// A port of 127.0.0.1 that nobody uses right now, from the system; 0 when there is none.
+int freeLoopbackPort()
+{
+    const int fd = ::socket(AF_INET, SOCK_STREAM | SOCK_CLOEXEC, 0);
+    if (fd < 0)
+        return 0;
+    sockaddr_in a{};
+    a.sin_family = AF_INET;
+    a.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+    socklen_t len = sizeof a;
+    const bool ok = ::bind(fd, reinterpret_cast<sockaddr *>(&a), len) == 0 && ::getsockname(fd, reinterpret_cast<sockaddr *>(&a), &len) == 0;
+    ::close(fd);
+    return ok ? ntohs(a.sin_port) : 0;
+}
 } // namespace
 
 class TstAppGroups : public QObject
@@ -1331,19 +1345,22 @@ private slots:
         QFile::remove(fakeDir + u"/calls.log"_s);
         QMap<QString, QString> env = launcherEnv();
         env.insert(u"TAOS_APPGROUPS_FORWARD_SECONDS"_s, u"1"_s);
-        const QString url = u"https://accounts.google.com/o/oauth2/v2/auth?client_id=x&redirect_uri=http%3A%2F%2F127.0.0.1%3A51234%2Foauth-callback&scope=a"_s;
+        const int port = freeLoopbackPort();   // a fixed one may be in use on this machine
+        QVERIFY(port > 0);
+        const QString fwd = u"fwd-%1"_s.arg(port), at = u"tcp:127.0.0.1:%1"_s.arg(port);
+        const QString url = u"https://accounts.google.com/o/oauth2/v2/auth?client_id=x&redirect_uri=http%3A%2F%2F127.0.0.1%3A"_s + QString::number(port) + u"%2Foauth-callback&scope=a"_s;
         const Run r = cli({u"open-url"_s, u"--from"_s, u"dev-apps"_s, url, u"--json"_s}, env);
         QVERIFY2(r.code == 0, qPrintable(r.raw + r.err));
-        QCOMPARE(r.last.value(u"forwarded_port"_s).toInt(), 51234);
+        QCOMPARE(r.last.value(u"forwarded_port"_s).toInt(), port);
         const QString c = callsLog();
         // the app's group is reached over a unix socket only this uid can open (not a host TCP port anyone could use);
         // the browser's group listens on its own loopback and reaches this command's own checking listener on the host
-        QVERIFY2(QRegularExpression(u"config device add appgroup-dev-apps fwd-51234 proxy listen=unix:\\S+\\.sock connect=tcp:127\\.0\\.0\\.1:51234 bind=host uid=%1 gid=\\d+ mode=0600\n"_s.arg(::getuid())).match(c).hasMatch(), qPrintable(c));
-        QVERIFY(!c.contains(u"listen=tcp:127.0.0.1:51234 connect=tcp:127.0.0.1:51234 bind=host"_s));
-        QVERIFY2(c.contains(u"config device add user-apps fwd-51234 proxy listen=tcp:127.0.0.1:51234 connect=tcp:127.0.0.1:51234 bind=container"_s), qPrintable(c));
+        QVERIFY2(QRegularExpression(u"config device add appgroup-dev-apps fwd-%2 proxy listen=unix:\\S+\\.sock connect=tcp:127\\.0\\.0\\.1:%2 bind=host uid=%1 gid=\\d+ mode=0600\n"_s.arg(::getuid()).arg(port)).match(c).hasMatch(), qPrintable(c));
+        QVERIFY(!c.contains(u"listen=%1 connect=%1 bind=host"_s.arg(at)));
+        QVERIFY2(c.contains(u"config device add user-apps %1 proxy listen=%2 connect=%2 bind=container"_s.arg(fwd, at)), qPrintable(c));
         QVERIFY(!c.contains(u"fwd-80"_s) && !c.contains(u"0.0.0.0"_s));
         // closed again after the timeout
-        QTRY_VERIFY2(callsLog().contains(u"config device remove appgroup-dev-apps fwd-51234"_s) && callsLog().contains(u"config device remove user-apps fwd-51234"_s), qPrintable(callsLog()));
+        QTRY_VERIFY2(callsLog().contains(u"config device remove appgroup-dev-apps "_s + fwd) && callsLog().contains(u"config device remove user-apps "_s + fwd), qPrintable(callsLog()));
     }
     // ---------------------------------------------------------------- app groups keep their display after a reboot (tsk-maaqnm)
 

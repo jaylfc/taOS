@@ -304,10 +304,17 @@ private Q_SLOTS:
             QQuickItem *tiles = visibleNamed(w, u"overviewTiles"_s).first();
             const qreal right = tiles->mapToScene(QPointF(tiles->width(), 0)).x();
             QVERIFY(right <= w->width() + 0.5);
-            // no empty column beside the tiles: the gap on the right is the one on the left
+            // On a wide window the side column is the people card, not an empty hole.
+            // The outer margin on that card matches the tiles' left margin. One column keeps the tiles full width.
             QQuickItem *page = shown(w, u"overviewTab"_s);
+            QQuickItem *edge = tiles;
+            if (grid->property("columns").toInt() == 2) {
+                QVERIFY2(waitFor([&] { return shown(w, u"peopleCard"_s) != nullptr; }, 5000),
+                         "the wide page has an empty column beside the tiles");
+                edge = shown(w, u"peopleCard"_s);
+            }
             const qreal left = tiles->mapToItem(page, QPointF(0, 0)).x();
-            const qreal gap = page->width() - tiles->mapToItem(page, QPointF(tiles->width(), 0)).x();
+            const qreal gap = page->width() - edge->mapToItem(page, QPointF(edge->width(), 0)).x();
             QVERIFY2(qAbs(gap - left) < 1.0, qPrintable(u"gap %1 on the left, %2 on the right"_s.arg(left).arg(gap)));
         }
     }
