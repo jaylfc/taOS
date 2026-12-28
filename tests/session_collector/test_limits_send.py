@@ -311,3 +311,18 @@ async def test_the_program_gives_the_collector_its_limits(home, tmp_path, monkey
         await program._run(argparse.Namespace(
             credential_file=cred, controller="http://127.0.0.1:1", controller_file=None,
             allow_http=True, instance=None, tuiui="tuiui"))
+
+
+async def test_the_newest_500_files_count_and_old_ones_beyond_are_still_tidied(home):
+    now = time.time()
+    week = now + 86400
+    for i in range(3):  # first by name, oldest by time
+        _file(home, _n(i), ("main", "week", 90, week), age=7200)
+    for i in range(3, 503):
+        _file(home, _n(i), ("main", "week", 1, week), age=60)
+    passed = _file(home, _n(900), ("main", "week", 1, now - 1), age=9000)
+    ancient = _file(home, _n(901), ("main", "week", 1, week), age=9 * 86400)
+    got, = read_folder(home, now)
+    assert got["windows"] == [{"kind": "week", "used": 1, "resets_at": week}]
+    assert not passed.exists() and not ancient.exists()
+    assert len(readings(home)) == 503  # beyond the cap: not counted, not removed

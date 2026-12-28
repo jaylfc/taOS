@@ -422,7 +422,8 @@ restart changes nothing on disk.
 - The command keeps, per session, `~/.local/state/taos/ai-limits/<tool>-<hash>.json` (mode 600,
   folder 700): tool, windows and time. No path, model, e-mail or session id, no network.
 - The collector sends one entry per tool and bucket with a full list and when it changed, and removes
-  readings whose windows have all passed or that are older than 8 days. An answer of 400 or 422 to a
+  readings whose windows have all passed or that are older than 8 days; of the rest, the newest 500
+  files count. An answer of 400 or 422 to a
   message with `limits` is followed by one full list without them (a controller set back to an older
   version).
 - Needs `python3` on the `PATH` the tool runs its status line with.

@@ -50,37 +50,52 @@ def _newer(new: tuple, old: tuple) -> bool:
     return new[0] > old[0]
 
 
+def _newest_first(folder: Path, now: float) -> list[tuple[str, Path, float]]:
+    """(tool, path, age) of the readings, the latest written first. Removes
+    what a status line that was stopped left half written."""
+    out = []
+    try:
+        with os.scandir(folder) as entries:
+            names = [e.name for e in entries]
+    except OSError:
+        return []
+    for name in names:
+        path = folder / name
+        try:
+            info = path.lstat()
+            if name.startswith(".tmp-limits-"):
+                if now - info.st_mtime > 3600:
+                    path.unlink()
+                continue
+        except OSError:
+            continue
+        match = _NAME.fullmatch(name)
+        if match is not None and stat.S_ISREG(info.st_mode):
+            out.append((match[1], path, now - info.st_mtime))
+    return sorted(out, key=lambda f: (f[2], f[1].name))
+
+
 def read_folder(home: Path, now: float) -> list[dict]:
     """The ``limits`` field from all readings, one entry for each tool and
     bucket. Removes what is old, only names of our own pattern."""
     found: dict[tuple[str, str], list[dict]] = {}
-    try:
-        with os.scandir(state_folder(home)) as entries:
-            names = [e.name for e in entries]
-    except OSError:
-        return []
-    for name in sorted(names):
-        path = state_folder(home) / name
-        try:
-            if name.startswith(".tmp-limits-"):
-                if now - path.lstat().st_mtime > 3600:
-                    path.unlink()
-                continue
-            match = _NAME.fullmatch(name)
-            if match is None or len(found) > _MOST_FILES or not stat.S_ISREG(path.lstat().st_mode):
-                continue
-            windows = _load(path)
-            if now - path.lstat().st_mtime > _KEPT_S \
-                    or (windows and all(w[3] <= now for w in windows)):
+    counted = 0
+    for tool, path, age in _newest_first(state_folder(home), now):
+        windows = _load(path)
+        if age > _KEPT_S or (windows and all(w[3] <= now for w in windows)):
+            try:
                 path.unlink()
-                continue
-        except OSError:
+            except OSError:
+                pass
             continue
+        if counted >= _MOST_FILES:
+            continue  # still looked at, so that old ones are tidied
+        counted += 1
         by_bucket: dict[str, dict] = {}
         for bucket, kind, used, reset in windows or []:
             by_bucket.setdefault(bucket, {})[kind] = (used, reset)
         for bucket, one in by_bucket.items():
-            found.setdefault((match[1], bucket), []).append(one)
+            found.setdefault((tool, bucket), []).append(one)
     out = []
     for (tool, bucket), sessions in sorted(found.items()):
         week = max((s["week"][1] for s in sessions if "week" in s), default=None)
