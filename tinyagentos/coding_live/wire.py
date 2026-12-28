@@ -2,7 +2,8 @@
 
 Anything that is not on this list is refused, never dropped: that is how a
 full path, user name, command line or argument list stays out of taOS. Errors
-name the field and never repeat the value.
+name the field and never repeat the value. ``limits`` is the exception: what is
+wrong in it is dropped, and only known words and numbers are kept.
 """
 from __future__ import annotations
 
@@ -19,6 +20,8 @@ from pydantic import (
     ValidationError,
     field_validator,
 )
+
+from tinyagentos.coding_live.ai_limits import read_limits
 
 MAX_BODY_BYTES = 256 * 1024
 MAX_SESSIONS = 200
@@ -145,6 +148,13 @@ class Message(_Strict):
     full: bool
     sessions: list[Row]
     gone: list[Key] = []
+    #: Checked entry by entry: a typed list would refuse the whole message.
+    limits: Any = None
+
+    @field_validator("limits")
+    @classmethod
+    def _limits(cls, v: Any) -> list | None:
+        return read_limits(v)
 
 
 def parse(body: bytes) -> Message:

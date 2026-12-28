@@ -1751,6 +1751,13 @@ exist so enforcement can be layered on later without a migration.
   the schema module, and the test suite pins that absence. Do not add one
   without a lead decision and its own tests.
 
+## AI limits (`/api/ai-limits`)
+
+`GET /api/ai-limits` and `PUT /api/ai-limits/switch` are for the person only: an agent identity gets
+`403` on the read and cannot use the switch. A script on the host reads with the local token, as on
+`/api/agents/working`. The switch needs a signed-in person. Details in
+`docs/coding-sessions-live.md`, "AI limits".
+
 ## Device bearer self-service (second, narrower passthrough)
 
 Beyond the `EXEMPT_PATHS` entry for `GET /api/share/destinations`, a paired

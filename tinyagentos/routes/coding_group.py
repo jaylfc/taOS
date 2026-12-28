@@ -6,6 +6,7 @@ from __future__ import annotations
 from fastapi import APIRouter
 
 from tinyagentos.routes import (
+    ai_limits,
     coding_agent_links,
     coding_collector_requests,
     coding_collector_workers,
@@ -20,6 +21,7 @@ router = APIRouter()
 for _module in (
     coding_sessions,
     coding_collectors,
+    ai_limits,
     coding_agent_links,
     coding_collector_requests,
     coding_collector_workers,

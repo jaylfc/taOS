@@ -1,0 +1,221 @@
+"""How much of each AI plan is left, as the tools' own status lines say it.
+
+Readings are kept per collector, tool, bucket and window kind, and put together
+into plans when they are read. Nothing here names an account: two machines of
+one person show one plan when their weekly resets are at most five minutes
+apart. A window whose reset has passed is unknown and is never shown.
+"""
+from __future__ import annotations
+
+import math
+from typing import Any
+
+TOOLS = ("claude", "codex", "antigravity")  # the order they are shown in
+BUCKETS = ("main", "gemini", "other")
+KINDS = ("5h", "week")
+MOST_ENTRIES = 16
+SAME_RESET_S = 300
+MOST_AHEAD_S = 8 * 86400
+KEPT_AFTER_S = 8 * 86400
+_TOOL_NAMES = {"claude": "Claude", "codex": "Codex", "antigravity": "Antigravity"}
+_BUCKET_NAMES = {"main": "", "gemini": " Gemini", "other": " other models"}
+
+SCHEMA = """
+CREATE TABLE IF NOT EXISTS coding_live_limits (
+    collector_id TEXT NOT NULL,
+    user_id TEXT NOT NULL,
+    tool TEXT NOT NULL,
+    bucket TEXT NOT NULL,
+    plan REAL,
+    kind TEXT NOT NULL,
+    used REAL NOT NULL,
+    resets_at REAL NOT NULL,
+    seen_at REAL NOT NULL,
+    PRIMARY KEY (collector_id, tool, bucket, kind)
+);
+CREATE INDEX IF NOT EXISTS idx_cll_user ON coding_live_limits(user_id);
+CREATE TABLE IF NOT EXISTS coding_live_limits_on (
+    user_id TEXT PRIMARY KEY,
+    changed_at REAL NOT NULL
+);
+"""
+
+
+# -- reading the field ----------------------------------------------------
+
+def _number(v: Any) -> float | None:
+    if type(v) not in (int, float):  # a bool is not a number
+        return None
+    try:
+        v = float(v)
+    except OverflowError:
+        return None
+    return v if math.isfinite(v) else None
+
+
+def _word(v: Any, known: tuple[str, ...]) -> str | None:
+    return v if isinstance(v, str) and v in known else None
+
+
+def read_limits(value: Any) -> list[tuple[str, str, dict[str, tuple[float, float]]]] | None:
+    """The sync message's ``limits`` as ``(tool, bucket, {kind: (used,
+    resets_at)})``. None when it was not sent or is no list. What is wrong is
+    left out on its own: a message is never refused because of it."""
+    if not isinstance(value, list):
+        return None
+    out = []
+    for one in value[:MOST_ENTRIES]:
+        if not isinstance(one, dict):
+            continue
+        tool, bucket = _word(one.get("tool"), TOOLS), _word(one.get("bucket"), BUCKETS)
+        windows = one.get("windows")
+        if tool is None or bucket is None or not isinstance(windows, list):
+            continue
+        found: dict[str, tuple[float, float]] = {}
+        for window in windows[:MOST_ENTRIES]:
+            if not isinstance(window, dict):
+                continue
+            kind = _word(window.get("kind"), KINDS)
+            used, reset = _number(window.get("used")), _number(window.get("resets_at"))
+            if kind is None or kind in found or used is None or reset is None or reset <= 0:
+                continue
+            found[kind] = (min(max(used, 0.0), 100.0), reset)
+        if found:
+            out.append((tool, bucket, found))
+    return out
+
+
+# -- which reading counts -------------------------------------------------
+
+def _newer(new: tuple, old: tuple) -> bool:
+    """Is window *new* ``(used, resets_at, ...)`` worth more than *old*? The
+    later reset wins; within the same one, the higher use."""
+    if abs(new[1] - old[1]) > SAME_RESET_S:
+        return new[1] > old[1]
+    return new[0] > old[0]
+
+
+def _plans(rows: list, now: float) -> list[dict]:
+    """Rows ``(collector, tool, bucket, plan, kind, used, resets_at, seen_at)``
+    -> the plans as they are shown."""
+    units: dict[tuple, dict] = {}
+    for collector, tool, bucket, week, kind, used, reset, seen in rows:
+        unit = units.setdefault((tool, bucket, collector), {"week": week, "windows": {}})
+        unit["windows"][kind] = (used, reset, seen)
+    groups: list[tuple[str, str, float | None, list[dict]]] = []
+    for (tool, bucket, _), unit in sorted(
+            units.items(), key=lambda u: (u[0][0], u[0][1], u[1]["week"] or 0, u[0][2])):
+        week, last = unit["week"], groups[-1] if groups else None
+        if week is not None and last is not None and last[:2] == (tool, bucket) \
+                and last[2] is not None and week - last[2] <= SAME_RESET_S:
+            last[3].append(unit)
+        else:
+            groups.append((tool, bucket, week, [unit]))
+    out = []
+    for tool, bucket, _, members in groups:
+        merged: dict[str, tuple] = {}
+        for unit in members:
+            for kind, new in unit["windows"].items():
+                old = merged.get(kind)
+                if old is None or _newer(new, old):
+                    merged[kind] = new
+                elif not _newer(old, new):  # the same value: it gets no younger
+                    merged[kind] = (old[0], old[1], min(old[2], new[2]))
+        if "week" in merged and merged["week"][1] <= now:
+            continue  # the next answer brings the new week
+        valid = [(kind, *merged[kind]) for kind in KINDS
+                 if kind in merged and merged[kind][1] > now]
+        if not valid:
+            continue
+        tight = max(valid, key=lambda w: (w[1], w[2]))
+        out.append({
+            "tool": tool, "bucket": bucket, "name": _TOOL_NAMES[tool] + _BUCKET_NAMES[bucket],
+            "left_percent": _left(tight[1]), "window": tight[0],
+            "resets_at": int(tight[2]), "seen_at": int(tight[3]),
+            "windows": [{"kind": kind, "left_percent": _left(used), "resets_at": int(reset)}
+                        for kind, used, reset, _ in valid],
+        })
+    out.sort(key=lambda p: (TOOLS.index(p["tool"]), BUCKETS.index(p["bucket"])))
+    return out
+
+
+def _left(used: float) -> int:
+    return math.floor(100 - used + 1e-9)  # (1 - 0.37) * 100 is not quite 63
+
+
+class AiLimits:
+    """Mixed into ``CodingLiveStore``."""
+
+    async def limits_on(self, user_id: str) -> bool:
+        return bool(await self._read(
+            "SELECT 1 FROM coding_live_limits_on WHERE user_id = ?", (user_id,)))
+
+    async def set_limits_on(self, user_id: str, on: bool) -> None:
+        async def work():
+            if on:
+                await self._db.execute(
+                    "INSERT OR IGNORE INTO coding_live_limits_on (user_id, changed_at) "
+                    "VALUES (?, ?)", (user_id, self._now()))
+            else:
+                await self._db.execute(
+                    "DELETE FROM coding_live_limits_on WHERE user_id = ?", (user_id,))
+                await self._db.execute(
+                    "DELETE FROM coding_live_limits WHERE user_id = ?", (user_id,))
+
+        await self._write(work, what="AI limits switch")
+
+    async def ai_limits(self, user_id: str) -> dict:
+        async with self._tx_lock:
+            on = bool(await self._all(
+                "SELECT 1 FROM coding_live_limits_on WHERE user_id = ?", (user_id,)))
+            rows = await self._all(
+                "SELECT l.collector_id, l.tool, l.bucket, l.plan, l.kind, l.used, l.resets_at, "
+                "l.seen_at FROM coding_live_limits l JOIN coding_live_collectors c "
+                "ON c.collector_id = l.collector_id AND c.user_id = l.user_id "
+                "WHERE l.user_id = ? AND c.revoked_at IS NULL", (user_id,)) if on else []
+            return {"on": on, "plans": _plans(rows, self._now())}
+
+    async def _forget_limits(self, column: str, value: str) -> None:
+        """Inside an open write. *column* is this module's or the store's word."""
+        await self._db.execute(f"DELETE FROM coding_live_limits WHERE {column} = ?", (value,))
+
+    async def _forget_limits_of_user(self, user_id: str) -> None:
+        await self._forget_limits("user_id", user_id)
+        await self._db.execute("DELETE FROM coding_live_limits_on WHERE user_id = ?", (user_id,))
+
+    async def _take_limits(self, who: dict, entries: list | None, now: float) -> None:
+        """Inside the write of an accepted sync."""
+        await self._db.execute(
+            "DELETE FROM coding_live_limits WHERE resets_at < ?", (now - KEPT_AFTER_S,))
+        if not entries or not await self._all(
+                "SELECT 1 FROM coding_live_limits_on WHERE user_id = ?", (who["user_id"],)):
+            return
+        for tool, bucket, windows in entries:
+            windows = {k: w for k, w in windows.items()
+                       if now - KEPT_AFTER_S <= w[1] <= now + MOST_AHEAD_S}
+            if windows:
+                await self._take_entry(who, (who["collector_id"], tool, bucket), windows, now)
+
+    async def _take_entry(self, who: dict, key: tuple, windows: dict, now: float) -> None:
+        where = "collector_id = ? AND tool = ? AND bucket = ?"
+        held = {
+            r[0]: (r[1], r[2], r[3]) for r in await self._all(
+                f"SELECT kind, used, resets_at, seen_at FROM coding_live_limits WHERE {where}", key)
+        }
+        new_week, old_week = windows.get("week"), held.get("week")
+        if new_week and old_week:
+            if new_week[1] < old_week[1] - SAME_RESET_S:
+                return  # from before the week rolled over or was moved
+            if new_week[1] > old_week[1] + SAME_RESET_S:
+                await self._db.execute(f"DELETE FROM coding_live_limits WHERE {where}", key)
+                held = {}
+        for kind, (used, reset) in windows.items():
+            if kind not in held or _newer((used, reset), held[kind]):
+                held[kind] = (used, reset, now)
+                await self._db.execute(
+                    "INSERT OR REPLACE INTO coding_live_limits (collector_id, user_id, tool, "
+                    "bucket, kind, used, resets_at, seen_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                    (key[0], who["user_id"], key[1], key[2], kind, used, reset, now))
+        await self._db.execute(  # the week that names the plan
+            f"UPDATE coding_live_limits SET plan = ? WHERE {where}",
+            (held["week"][1] if "week" in held else None, *key))
