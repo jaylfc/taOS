@@ -1870,10 +1870,6 @@ private Q_SLOTS:
         QMetaObject::invokeMethod(list, "positionViewAtEnd");
         QTest::qWait(300);
         const QImage scrolled = m_win->grabWindow().copy(head);
-        if (scrolled != atTop && qEnvironmentVariableIsSet("TAOS_TEST_KEEP")) {
-            atTop.save(qEnvironmentVariable("TAOS_TEST_KEEP") + u"/head-top.png"_s);
-            scrolled.save(qEnvironmentVariable("TAOS_TEST_KEEP") + u"/head-scrolled.png"_s);
-        }
         QVERIFY2(scrolled == atTop, "something of the list is drawn over the head");
         // a row half out: its picture is outside, its card still reaches in
         for (int by = 40; by <= 70; by += 10) {
@@ -1887,6 +1883,18 @@ private Q_SLOTS:
         QVERIFY(more);
         const qreal bottom = more->mapToItem(list, QPointF(0, more->height())).y();
         QVERIFY2(bottom <= list->height() + 0.5, qPrintable(u"Show more ends at %1 of %2"_s.arg(bottom).arg(list->height())));
+        // and with the wheel, as a person gets there: the button whole inside the window
+        list->setProperty("contentY", list->property("originY").toReal());
+        QTest::qWait(150);
+        const QPointF mid = list->mapToScene(QPointF(list->width() / 2, list->height() / 2));
+        for (int i = 0; i < 80; ++i) {
+            QTest::wheelEvent(m_win, mid, QPoint(0, -480));
+            QTest::qWait(20);
+        }
+        QTest::qWait(800);
+        const qreal end = more->mapToScene(QPointF(0, more->height())).y();
+        QVERIFY2(end <= m_win->height() + 0.5, qPrintable(u"Show more ends at %1, the window at %2 (atYEnd %3)"_s
+                     .arg(end).arg(m_win->height()).arg(list->property("atYEnd").toBool())));
     }
 
     void nothing_is_asked_while_it_is_closed()
