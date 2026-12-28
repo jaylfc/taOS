@@ -88,6 +88,29 @@ async def test_a_new_claim_starts_with_no_line_and_may_set_one_at_once(store):
 
 
 @pytest.mark.asyncio
+async def test_the_event_never_brings_back_an_ended_line(store, monkeypatch):
+    """The claim changes hands between the write and the event: the event shows the card as it is now."""
+    tid = await _claimed(store)
+    events = await store.broker_for_test.subscribe("p1")
+    read = store.get_task
+
+    async def handed_over_first(task_id):
+        monkeypatch.setattr(store, "get_task", read)
+        await store.release_task(task_id, "agent-1", strike=False)
+        assert await store.claim_task(task_id, "agent-2")
+        return await read(task_id)
+
+    monkeypatch.setattr(store, "get_task", handed_over_first)
+    assert await store.set_status_note(tid, "agent-1", "Writing") is None
+    patches = []
+    while not events.empty():
+        event = events.get_nowait()
+        if event.kind == "task.updated":
+            patches.append(event.payload["patch"])
+    assert patches == [{"status_note": "", "status_note_at": None}]
+
+
+@pytest.mark.asyncio
 async def test_other_edits_keep_the_line(store):
     tid = await _with_line(store)
     await store.update_task(tid, title="Order form, again", priority=1)

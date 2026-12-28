@@ -15,12 +15,14 @@ export interface TaskModalProps {
   projectId: string;
   taskId: string | null;
   currentUserId: string;
+  /** Goes up with every live task change, so that open details are read again. */
+  liveRev?: number;
   onClose: () => void;
   onPrev?: () => void;
   onNext?: () => void;
 }
 
-export function TaskModal({ projectId, taskId, currentUserId, onClose, onPrev, onNext }: TaskModalProps) {
+export function TaskModal({ projectId, taskId, currentUserId, liveRev = 0, onClose, onPrev, onNext }: TaskModalProps) {
   const [allTasks, setAllTasks] = useState<Task[]>([]);
   const [task, setTask] = useState<Task | null>(null);
   const statusChangeInFlightRef = useRef(false);
@@ -35,7 +37,7 @@ export function TaskModal({ projectId, taskId, currentUserId, onClose, onPrev, o
       setTask(all.find(t => t.id === taskId) ?? null);
     })();
     return () => { cancelled = true; };
-  }, [projectId, taskId]);
+  }, [projectId, taskId, liveRev]);
 
   useEffect(() => {
     if (!taskId) return;

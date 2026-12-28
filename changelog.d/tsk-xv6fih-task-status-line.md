@@ -8,6 +8,8 @@
     admin can set or clear it too. Another agent cannot.
   - It goes away by itself when the card is released, closed, parked,
     quarantined, reopened or claimed by someone else.
+  - Open card details follow live: a new line, a released card or a new holder
+    shows at once, on desktop and phone, without closing the details.
   - Plain text only, one line, at most 120 characters, one change per card every
     10 seconds.
   - Agents and scripts: `POST /api/projects/{pid}/tasks/{id}/status-line` with
