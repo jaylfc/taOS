@@ -32,6 +32,7 @@ async def run_due_reminders_once(app_state, now: float | None = None) -> int:
     due_items = await todo_store.list_due_reminders(ts)
     sent = 0
     for item in due_items:
+        claimed = False
         try:
             claimed = await todo_store.claim_reminder(
                 item["id"], item["remind_at"], ts
@@ -58,6 +59,14 @@ async def run_due_reminders_once(app_state, now: float | None = None) -> int:
             )
             sent += 1
         except Exception:
+            if claimed:
+                try:
+                    await todo_store.unclaim_reminder(item["id"], ts)
+                except Exception:
+                    logger.exception(
+                        "todo reminder tick: failed to release claim for item %s",
+                        item.get("id"),
+                    )
             logger.exception(
                 "todo reminder tick: failed for item %s", item.get("id")
             )

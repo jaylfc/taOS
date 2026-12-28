@@ -205,7 +205,8 @@ async def test_existing_db_migrates_reminded_at_column(tmp_path):
                 updated_at REAL NOT NULL
             );
             INSERT INTO todo_lists VALUES ('tl-old', 'user-alice', 'Legacy', NULL, 0, 100, 100, NULL);
-            INSERT INTO todo_items VALUES ('ti-old', 'tl-old', 'Old task', 0, 0, NULL, 150.0, 'user-alice', 100, 100);
+            INSERT INTO todo_items VALUES ('ti-past', 'tl-old', 'Already past', 0, 0, NULL, 150.0, 'user-alice', 100, 100);
+            INSERT INTO todo_items VALUES ('ti-future', 'tl-old', 'Still future', 0, 1, NULL, 9999999999.0, 'user-alice', 100, 100);
             """
         )
         await db.commit()
@@ -213,9 +214,70 @@ async def test_existing_db_migrates_reminded_at_column(tmp_path):
     store = TodoStore(db_path)
     await store.init()
     try:
-        due = await store.list_due_reminders(time.time())
-        assert len(due) == 1
-        assert due[0]["id"] == "ti-old"
-        assert due[0]["owner_user_id"] == "user-alice"
+        # Past reminder stamped on upgrade so first start does not spam old reminders.
+        due_now = await store.list_due_reminders(time.time())
+        assert due_now == []
+        past_item = await store.get_item("ti-past")
+        assert past_item["reminded_at"] is not None
+
+        # Future reminder remains un-reminded and still fires when its time arrives.
+        future_item = await store.get_item("ti-future")
+        assert future_item["reminded_at"] is None
+        due_future = await store.list_due_reminders(10000000000.0)
+        assert [i["id"] for i in due_future] == ["ti-future"]
     finally:
         await store.close()
+
+
+@pytest.mark.asyncio
+async def test_failed_notification_gives_claim_back_for_retry(env):
+    state, _todo_db, _notif_db = env
+    now = 1_800_000_000.0
+    doc = await state.todo_store.create_list("user-alice", "Retry")
+    item = await state.todo_store.add_item(
+        doc["id"], "Take medicine", author="user-alice", remind_at=now - 5.0
+    )
+
+    real_add = state.notifications.add
+    boom = True
+
+    async def flaky_add(*args, **kwargs):
+        nonlocal boom
+        if boom:
+            boom = False
+            raise RuntimeError("transient notification failure")
+        return await real_add(*args, **kwargs)
+
+    state.notifications.add = flaky_add
+
+    # First sweep fails during notifications.add -> claim must be released.
+    assert await run_due_reminders_once(state, now=now) == 0
+    after_fail = await state.todo_store.get_item(item["id"])
+    assert after_fail["reminded_at"] is None
+
+    # Next sweep succeeds and delivers once.
+    assert await run_due_reminders_once(state, now=now + 30.0) == 1
+    notifs = await state.notifications.list(user_id="user-alice", unread_only=True)
+    assert len(notifs) == 1
+    assert "Take medicine" in notifs[0]["message"]
+
+
+@pytest.mark.asyncio
+async def test_patch_item_same_remind_at_does_not_rearm(env):
+    state, _todo_db, _notif_db = env
+    t0 = 1_800_000_000.0
+    doc = await state.todo_store.create_list("user-alice", "Idempotent")
+    item = await state.todo_store.add_item(
+        doc["id"], "Water plants", author="user-alice", remind_at=t0 - 10.0
+    )
+
+    assert await run_due_reminders_once(state, now=t0) == 1
+
+    # Client sends back the whole item with the unchanged remind_at value.
+    updated = await state.todo_store.patch_item(
+        item["id"], text="Water plants (updated)", remind_at=t0 - 10.0
+    )
+    assert updated["reminded_at"] is not None
+    assert await run_due_reminders_once(state, now=t0 + 60.0) == 0
+    notifs = await state.notifications.list(user_id="user-alice")
+    assert len(notifs) == 1

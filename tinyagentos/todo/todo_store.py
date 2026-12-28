@@ -72,6 +72,12 @@ class TodoStore(BaseStore):
             await self._db.execute(
                 "ALTER TABLE todo_items ADD COLUMN reminded_at REAL"
             )
+            now = time.time()
+            await self._db.execute(
+                "UPDATE todo_items SET reminded_at = ? "
+                "WHERE remind_at IS NOT NULL AND remind_at <= ?",
+                (now, now),
+            )
         await self._db.execute(
             "CREATE INDEX IF NOT EXISTS idx_todo_items_remind "
             "ON todo_items(remind_at, reminded_at) "
@@ -244,9 +250,11 @@ class TodoStore(BaseStore):
             )
         if remind_at is not _UNSET:
             await self._db.execute(
-                "UPDATE todo_items SET remind_at = ?, reminded_at = NULL, updated_at = ? "
+                "UPDATE todo_items "
+                "SET reminded_at = CASE WHEN remind_at IS NOT ? THEN NULL ELSE reminded_at END, "
+                "    remind_at = ?, updated_at = ? "
                 "WHERE id = ?",
-                (remind_at, now, item_id),
+                (remind_at, remind_at, now, item_id),
             )
         await self._db.commit()
         return await self.get_item(item_id)
@@ -288,6 +296,15 @@ class TodoStore(BaseStore):
         )
         await self._db.commit()
         return cur.rowcount > 0
+
+    async def unclaim_reminder(self, item_id: str, reminded_at: float) -> None:
+        """Release a reminder claim if delivery failed so the next sweep retries."""
+        await self._db.execute(
+            "UPDATE todo_items SET reminded_at = NULL "
+            "WHERE id = ? AND reminded_at = ?",
+            (item_id, reminded_at),
+        )
+        await self._db.commit()
 
     async def delete_item(self, item_id: str) -> None:
         await self._db.execute("DELETE FROM todo_items WHERE id = ?", (item_id,))
