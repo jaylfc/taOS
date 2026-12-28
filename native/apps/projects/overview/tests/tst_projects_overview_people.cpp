@@ -1,18 +1,16 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Who does the work, and what just happened, on the Overview tab.
-// Names come from the agent registry. Recent rows are sentences from the activity words, and a card row opens that card.
+// Names come from the project's members and the agent registry. Recent rows are written sentences, and a card row opens that card.
 #include <algorithm>
 
 #include <QCoreApplication>
 #include <QDir>
 #include <QFile>
 #include <QKeyEvent>
+#include <QSignalSpy>
 #include <QTemporaryDir>
 
 #include "../../tests/shellhelpers.h"
-#include "activitywords.h"
-
-using namespace Taos::ProjectsApp::Activity;
 
 namespace {
 QStringList textsIn(QQuickItem *root)
@@ -107,11 +105,33 @@ class TstProjectsOverviewPeople : public QObject
         QMetaObject::invokeMethod(board(w), "cardInfo", Q_RETURN_ARG(QVariantMap, info), Q_ARG(QString, cardId));
         return info.value(u"title"_s).toString();
     }
+    static QJsonObject member(const char *actor, int claims, int closes)
+    {
+        return {{u"actor"_s, QString::fromLatin1(actor)}, {u"claims"_s, claims}, {u"closes"_s, closes}, {u"total"_s, claims + closes}};
+    }
+    void board_of(const QJsonArray &rows) { control({{u"peoplecard"_s, QJsonObject{{u"leaderboard"_s, rows}}}}); }
+    void set(const QString &knob, const QJsonValue &value) { control({{u"peoplecard"_s, QJsonObject{{knob, value}}}}); }
+    // "name claims/closes" of every row of the table, top to bottom.
+    static QStringList table(QQuickWindow *w)
+    {
+        QStringList out;
+        for (QQuickItem *r : rowsNamed(card(w, u"peopleCard"_s), u"peopleRow"_s))
+            out << u"%1 %2/%3"_s.arg(r->property("memberName").toString(), r->property("claimsText").toString(),
+                                     r->property("closesText").toString());
+        return out;
+    }
+    static QStringList sentences(QQuickWindow *w)
+    {
+        QStringList out;
+        for (QQuickItem *r : rowsNamed(card(w, u"recentCard"_s), u"recentRow"_s))
+            out << r->property("sentence").toString();
+        return out;
+    }
     // The card the newest "task.claimed" row is about: the seeded feed's first open card.
     QString claimedCard(QQuickWindow *w)
     {
         for (QQuickItem *r : rowsNamed(card(w, u"recentCard"_s), u"recentRow"_s)) {
-            if (r->property("sentence").toString().contains(kindToWord(u"task.claimed"_s)) && r->property("opens").toBool())
+            if (r->property("sentence").toString().contains(u" claimed "_s) && r->property("opens").toBool())
                 return r->property("cardId").toString();
         }
         return {};
@@ -129,22 +149,49 @@ private Q_SLOTS:
         QVERIFY2(plugTests.mkpath(u"."_s), "could not create the people-card fake plug-in");
         QFile py(plugTests.filePath(u"fake_peoplecard.py"_s));
         QVERIFY2(py.open(QIODevice::WriteOnly), "could not write the people-card fake plug-in");
-        py.write(
-            "# SPDX-License-Identifier: AGPL-3.0-or-later\n"
-            "def handle(handler, verb, path, query, body):\n"
-            "    parts = [x for x in path.split(\"?\", 1)[0].split(\"/\") if x]\n"
-            "    if verb != \"GET\" or len(parts) != 5 or parts[0] != \"api\" or parts[1] != \"projects\" or parts[3] != \"community\" or parts[4] != \"stats\":\n"
-            "        return False\n"
-            "    handler.send_json({\n"
-            "        \"project_id\": parts[2],\n"
-            "        \"project_name\": \"taOS\" if parts[2] == \"prj-taos\" else parts[2],\n"
-            "        \"status_counts\": {},\n"
-            "        \"leaderboard\": [\n"
-            "            {\"actor\": \"ag-7f3a21\", \"claims\": 4, \"closes\": 2, \"total\": 6},\n"
-            "            {\"actor\": \"no-such-member\", \"claims\": 1, \"closes\": 3, \"total\": 4},\n"
-            "        ],\n"
-            "    })\n"
-            "    return True\n");
+        py.write(R"PY(# SPDX-License-Identifier: AGPL-3.0-or-later
+import time
+
+DEFAULT = [{"actor": "ag-7f3a21", "claims": 4, "closes": 2, "total": 6},
+           {"actor": "no-such-member", "claims": 1, "closes": 3, "total": 4}]
+S = {}
+
+
+def seed():
+    S.clear()
+    S.update(leaderboard=DEFAULT, fail=False, unreadable=False, fail_recent=False, delay_ms=0)
+
+
+seed()
+
+
+def control(b):
+    S.update(b.get("peoplecard") or {})
+
+
+def handle(handler, verb, path, query, body):
+    parts = [x for x in path.split("?", 1)[0].split("/") if x]
+    if verb != "GET" or len(parts) < 4 or parts[0] != "api" or parts[1] != "projects":
+        return False
+    if parts[3:] == ["activity"] and S["fail_recent"] and query.get("limit") == "20":
+        handler.send_json({"error": "activity unavailable"}, 500)
+        return True
+    if parts[3:] == ["activity"] and S["delay_ms"] and query.get("limit") == "20":
+        time.sleep(S["delay_ms"] / 1000.0)
+        return False
+    if parts[3:] != ["community", "stats"]:
+        return False
+    if S["delay_ms"]:
+        time.sleep(S["delay_ms"] / 1000.0)
+    if S["fail"]:
+        handler.send_json({"error": "stats unavailable"}, 500)
+        return True
+    if S["unreadable"]:
+        handler.send_json({"project_id": parts[2]})
+        return True
+    handler.send_json({"project_id": parts[2], "status_counts": {}, "leaderboard": S["leaderboard"]})
+    return True
+)PY");
         py.close();
         qputenv("TAOS_PROJECTS_FAKE_PLUGINS", m_plug.toUtf8());
         m_fake = new FakeHost;
@@ -223,8 +270,7 @@ private Q_SLOTS:
         QVERIFY2(!id.isEmpty(), "no claimed card row");
         const QString title = titleOf(w, id);
         QVERIFY2(!title.isEmpty(), "the board has no title for the claimed card");
-        const QString word = kindToWord(u"task.claimed"_s);
-        const QString sentence = u"%1 %2 %3"_s.arg(u"taOS dev"_s, word, title);
+        const QString sentence = u"taOS dev claimed "_s + title;
         QQuickItem *row = recentRow(w, sentence);
         QStringList seen;
         for (QQuickItem *r : rowsNamed(c, u"recentRow"_s))
@@ -240,7 +286,7 @@ private Q_SLOTS:
                 continue;
             const QString s = r->property("sentence").toString();
             QVERIFY2(!s.contains(u'.') && !s.contains(u"ct-maya"_s) && !s.contains(u"usr_1"_s) && !s.contains(u"ls-1"_s), qPrintable(s));
-            QVERIFY(s.contains(kindToWord(u"member.added"_s)) || s.contains(kindToWord(u"list.created"_s)));
+            QVERIFY2(s == u"A project member added a member"_s || s == u"taOS dev created a list"_s, qPrintable(s));
             plain = true;
         }
         QVERIFY2(plain, "a row that is not a card has no sentence");
@@ -260,7 +306,7 @@ private Q_SLOTS:
         QVERIFY2(w, "the overview did not open");
         QVERIFY2(recent(w), "the recent card is not on the overview");
         QVERIFY2(waitFor([&] { return !rowsNamed(card(w, u"recentCard"_s), u"recentRow"_s).isEmpty(); }, 10000), "no recent rows");
-        const QString bare = u"%1 %2"_s.arg(u"taOS dev"_s, kindToWord(u"task.closed"_s));
+        const QString bare = u"taOS dev closed a card"_s;
         QQuickItem *bareRow = recentRow(w, bare);
         QVERIFY2(bareRow, qPrintable(u"no row for [%1]"_s.arg(bare)));
         QCOMPARE(bareRow->property("cardId").toString(), u"task-9"_s);
@@ -269,7 +315,7 @@ private Q_SLOTS:
         const QString id = claimedCard(w);
         QVERIFY(!id.isEmpty());
         const QString title = titleOf(w, id);
-        const QString sentence = u"%1 %2 %3"_s.arg(u"taOS dev"_s, kindToWord(u"task.claimed"_s), title);
+        const QString sentence = u"taOS dev claimed "_s + title;
         QQuickItem *row = recentRow(w, sentence);
         QVERIFY2(row, qPrintable(u"no row for [%1]"_s.arg(sentence)));
         QVERIFY(row->property("opens").toBool());
@@ -310,6 +356,140 @@ private Q_SLOTS:
         QVERIFY2(waitFor([&] { return board(w)->property("selectedCardId").toString() == u"task-9"_s; }, 5000),
                  "Enter did not open the card that has no title");
         QVERIFY2(waitFor([&] { return tabId(w) == u"board"_s; }, 5000), qPrintable(u"tab is %1"_s.arg(tabId(w))));
+    }
+
+    // The person who is signed in is not in the agent registry, and is never a stranger.
+    void the_signed_in_person_reads_you()
+    {
+        board_of({member("usr_1", 2, 1)});
+        QQuickWindow *w = open();
+        QVERIFY2(w && people(w) && recent(w), "the cards are not on the overview");
+        QVERIFY2(waitFor([&] { return table(w) == QStringList{u"You 2/1"_s}; }, 8000), qPrintable(table(w).join(u" | "_s)));
+        QVERIFY(waitFor([&] { return sentences(w).size() >= 3; }));
+        const QString all = sentences(w).join(u" || "_s);
+        QVERIFY2(all.contains(u"You created "_s), qPrintable(all));
+    }
+
+    // A member the registry does not name is a project member; only a real stranger is unknown.
+    void a_member_without_a_registry_name_is_a_project_member()
+    {
+        board_of({member("ct-maya", 3, 1), member("no-such-member", 1, 0)});
+        QQuickWindow *w = open();
+        QVERIFY2(w && people(w) && recent(w), "the cards are not on the overview");
+        const QStringList want{u"A project member 3/1"_s, u"Unknown member 1/0"_s};
+        QVERIFY2(waitFor([&] { return table(w) == want; }, 8000), qPrintable(table(w).join(u" | "_s)));
+        QVERIFY2(waitFor([&] { return sentences(w).contains(u"A project member added a member"_s); }),
+                 qPrintable(sentences(w).join(u" || "_s)));
+    }
+
+    // The board logs an agent by handle or by id: one agent, one row, summed before the order is made.
+    void handle_and_id_are_one_row()
+    {
+        board_of({member("ct-maya", 4, 1), member("ag-7f3a21", 2, 1), member("taos-dev", 2, 1)});
+        QQuickWindow *w = open();
+        QVERIFY2(w && people(w), "the people card is not on the overview");
+        const QStringList want{u"taOS dev 4/2"_s, u"A project member 4/1"_s};
+        QVERIFY2(waitFor([&] { return table(w) == want; }, 8000), qPrintable(table(w).join(u" | "_s)));
+    }
+
+    // One failed answer does not take the names off a page that was fine.
+    void a_failed_name_refresh_keeps_the_names()
+    {
+        QQuickWindow *w = open();
+        QVERIFY2(w && people(w), "the people card is not on the overview");
+        QVERIFY(waitFor([&] { return table(w).value(0) == u"taOS dev 4/2"_s; }, 8000));
+        control({{u"members"_s, QJsonObject{{u"registry_fails"_s, true}}}});
+        board_of({member("ag-7f3a21", 9, 2)});      // shows that the new answers arrived
+        QVERIFY(QMetaObject::invokeMethod(card(w, u"peopleCard"_s)->findChild<QObject *>(u"peopleEngine"_s), "refresh"));
+        QVERIFY2(waitFor([&] { return table(w).value(0).endsWith(u" 9/2"_s); }, 8000), qPrintable(table(w).join(u" | "_s)));
+        QCOMPARE(table(w).value(0), u"taOS dev 9/2"_s);
+        QVERIFY2(!shown(w, u"peopleNamesNote"_s), "the page has its names and says they could not be loaded");
+    }
+
+    void try_again_shows_loading_data()
+    {
+        QTest::addColumn<QString>("which");
+        QTest::addColumn<QString>("knob");
+        QTest::newRow("people") << u"people"_s << u"fail"_s;
+        QTest::newRow("recent") << u"recent"_s << u"fail_recent"_s;
+    }
+    void try_again_shows_loading()
+    {
+        QFETCH(QString, which);
+        QFETCH(QString, knob);
+        set(knob, true);
+        QQuickWindow *w = open();
+        QVERIFY2(w, "the overview did not open");
+        QVERIFY(waitFor([&] { return shown(w, which + u"Error"_s) != nullptr; }, 10000));
+        set(knob, false);
+        set(u"delay_ms"_s, 1500);
+        QQuickItem *retry = shown(w, which + u"Retry"_s);
+        QVERIFY(retry && QMetaObject::invokeMethod(retry, "clicked"));
+        QVERIFY2(waitFor([&] { return shown(w, which + u"Loading"_s) && !shown(w, which + u"Error"_s); }, 800),
+                 "Try again shows nothing");
+        QVERIFY(waitFor([&] { return !shown(w, which + u"Loading"_s); }, 10000));
+        set(u"delay_ms"_s, 0);
+    }
+
+    // The same state with another reason says the new reason.
+    void a_new_reason_reaches_the_card()
+    {
+        set(u"fail"_s, true);
+        QQuickWindow *w = open();
+        QVERIFY2(w, "the overview did not open");
+        QObject *e = card(w, u"peopleCard"_s)->findChild<QObject *>(u"peopleEngine"_s);
+        QVERIFY(waitFor([&] { return e->property("peopleState").toString() == u"error"_s; }, 10000));
+        QSignalSpy told(e, SIGNAL(stateChanged()));
+        set(u"fail"_s, false);
+        set(u"unreadable"_s, true);
+        QVERIFY(QMetaObject::invokeMethod(e, "refresh"));
+        QVERIFY2(waitFor([&] { return told.count() > 0 && e->property("peopleError").toString().startsWith(u"Could not read"_s); }, 8000),
+                 qPrintable(u"%1 signals, %2"_s.arg(told.count()).arg(e->property("peopleError").toString())));
+    }
+
+    // The rows of the table do nothing: the table is one Tab stop, and the arrows move inside it.
+    void the_table_is_one_tab_stop()
+    {
+        board_of({member("ag-7f3a21", 4, 2), member("ct-maya", 3, 1), member("no-such-member", 1, 0)});
+        QQuickWindow *w = open();
+        QVERIFY2(w && people(w), "the people card is not on the overview");
+        QVERIFY(waitFor([&] { return table(w).size() == 3; }, 8000));
+        const QList<QQuickItem *> rows = rowsNamed(card(w, u"peopleCard"_s), u"peopleRow"_s);
+        const auto inTable = [&] { return rows.indexOf(w->activeFocusItem()); };
+        rows.first()->forceActiveFocus(Qt::TabFocusReason);
+        QCOMPARE(inTable(), 0);
+        QTest::keyClick(w, Qt::Key_Tab);
+        QVERIFY2(inTable() < 0, "Tab stays in the table");
+        QTest::keyClick(w, Qt::Key_Backtab, Qt::ShiftModifier);
+        QCOMPARE(inTable(), 0);
+        QTest::keyClick(w, Qt::Key_Down);
+        QCOMPARE(inTable(), 1);
+        QTest::keyClick(w, Qt::Key_Down);
+        QTest::keyClick(w, Qt::Key_Down);
+        QCOMPARE(inTable(), 2);
+        QTest::keyClick(w, Qt::Key_Up);
+        QCOMPARE(inTable(), 1);
+        QQuickItem *ring = findItem(rows.at(1), [](QQuickItem *i) { return i->objectName() == u"focusRing"_s; });
+        QVERIFY2(ring && ring->isVisible(), "no focus ring on the row");
+        // the row left for stays the stop
+        QTest::keyClick(w, Qt::Key_Tab);
+        QVERIFY(inTable() < 0);
+        QTest::keyClick(w, Qt::Key_Backtab, Qt::ShiftModifier);
+        QCOMPARE(inTable(), 1);
+    }
+
+    // In the list of what happened, the arrows move the focus from row to row.
+    void the_arrows_move_in_the_recent_list()
+    {
+        QQuickWindow *w = open();
+        QVERIFY2(w && recent(w), "the recent card is not on the overview");
+        QVERIFY(waitFor([&] { return sentences(w).size() >= 3; }, 8000));
+        const QList<QQuickItem *> rows = rowsNamed(card(w, u"recentCard"_s), u"recentRow"_s);
+        rows.first()->forceActiveFocus(Qt::TabFocusReason);
+        QTest::keyClick(w, Qt::Key_Down);
+        QCOMPARE(rows.indexOf(w->activeFocusItem()), 1);
+        QTest::keyClick(w, Qt::Key_Up);
+        QCOMPARE(rows.indexOf(w->activeFocusItem()), 0);
     }
 };
 

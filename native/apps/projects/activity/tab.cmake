@@ -12,6 +12,9 @@ taos_projects_tab_test(activity tests/tst_projects_activity.cpp)
 # Activity words engine: maps activity kind strings to plain human-readable words
 list(APPEND PROJECTS_TAB_SOURCES ${CMAKE_CURRENT_LIST_DIR}/src/activitywords.cpp ${CMAKE_CURRENT_LIST_DIR}/src/activitywords.h)
 
+# Who an id is: shared with the Overview tab.
+list(APPEND PROJECTS_TAB_SOURCES ${CMAKE_CURRENT_LIST_DIR}/src/peoplenames.cpp ${CMAKE_CURRENT_LIST_DIR}/src/peoplenames.h)
+
 # Activity engine: fetches, groups by day, filters, load-more
 list(APPEND PROJECTS_TAB_SOURCES ${CMAKE_CURRENT_LIST_DIR}/src/activityengine.cpp ${CMAKE_CURRENT_LIST_DIR}/src/activityengine.h)
 

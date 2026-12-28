@@ -4,6 +4,7 @@
 #include <algorithm>
 
 #include <QCoreApplication>
+#include <QHash>
 #include <QJsonObject>
 #include <QUrl>
 #include <QtQml/qqml.h>
@@ -18,13 +19,15 @@ namespace Taos::ProjectsApp {
 namespace {
 QString enc(const QString &s) { return QString::fromLatin1(QUrl::toPercentEncoding(s)); }
 
+// One row of the table: every spelling of one person summed. One unknown part makes the sum unknown.
 struct Person {
     QString name;
     int claims = 0;
     int closes = 0;
-    QString claimsText;
-    QString closesText;
     int total = 0;
+    bool claimsKnown = true;
+    bool closesKnown = true;
+    bool totalKnown = true;
 };
 
 struct Event {
@@ -56,21 +59,18 @@ bool OverviewPeople::refused(const Taos::Error &error)
 
 QString OverviewPeople::memberName(const QString &id) const
 {
-    const auto it = m_names.constFind(id);
-    if (it != m_names.constEnd() && !it.value().isEmpty())
-        return it.value();
-    return tr("Unknown member");
+    const QString name = m_names.name(id, m_personId);
+    return name.isEmpty() ? tr("Unknown member") : name;
 }
 
-QString OverviewPeople::countText(const QJsonValue &v, int *value) const
+void OverviewPeople::setPersonId(const QString &id)
 {
-    // A missing count is unknown. It is never shown as zero.
-    if (!v.isDouble()) {
-        *value = 0;
-        return tr("Unknown");
-    }
-    *value = v.toInt();
-    return QString::number(*value);
+    if (id == m_personId)
+        return;
+    m_personId = id;
+    Q_EMIT personIdChanged();
+    publishPeople();
+    publishRecent();
 }
 
 void OverviewPeople::clearShown()
@@ -81,8 +81,11 @@ void OverviewPeople::clearShown()
     m_activity = {};
     m_titles.clear();
     m_names.clear();
+    m_memberRows = {};
+    m_registryRows = {};
+    m_haveMembers = false;
+    m_haveRegistry = false;
     m_namesDone = false;
-    m_namesOk = false;
     m_statsDone = false;
     m_activityDone = false;
     m_peopleOutcome.clear();
@@ -140,13 +143,21 @@ void OverviewPeople::setWantRecent(bool on)
         refresh();
 }
 
+void OverviewPeople::retry()
+{
+    if (m_peopleState == u"error"_s)
+        setPeopleState(u"loading"_s, {});
+    if (m_recentState == u"error"_s)
+        setRecentState(u"loading"_s, {});
+    refresh();
+}
+
 void OverviewPeople::refresh()
 {
     if (!m_active || m_projectId.isEmpty() || !client())
         return;
     const int gen = ++m_gen;
     m_namesDone = false;
-    m_namesOk = false;
     m_statsDone = false;
     m_activityDone = false;
     fetchNames(gen);
@@ -188,7 +199,7 @@ void OverviewPeople::setRecentState(const QString &state, const QString &error)
 
 void OverviewPeople::updateNamesNote()
 {
-    const bool show = m_namesDone && !m_namesOk
+    const bool show = m_namesDone && !(m_haveMembers && m_haveRegistry)
                       && (m_peopleState == u"ready"_s || m_peopleState == u"empty"_s || m_recentState == u"ready"_s
                           || m_recentState == u"empty"_s);
     const QString note = show ? tr("Names could not be loaded.") : QString();
@@ -200,32 +211,34 @@ void OverviewPeople::updateNamesNote()
 
 void OverviewPeople::fetchNames(int gen)
 {
-    client()->http(u"GET"_s, u"/api/agents/registry"_s)->then(this, [this, gen](const Taos::Result &r) {
+    // an answer that failed keeps the rows of the last good one: a page that had its names does not lose them
+    const QString members = u"/api/projects/%1/members"_s.arg(enc(m_projectId));
+    client()->http(u"GET"_s, members)->then(this, [this, gen](const Taos::Result &r) {
         if (gen != m_gen || !m_active)
             return;
-        m_namesDone = true;
-        m_namesOk = r.ok();
-        m_names.clear();
         if (r.ok()) {
-            const QJsonArray rows = r.value.isArray() ? r.value.toArray() : r.value.toObject().value(u"items"_s).toArray();
-            for (const QJsonValue &v : rows) {
-                const QJsonObject o = v.toObject();
-                const QString id = o.value(u"canonical_id"_s).toString();
-                const QString handle = o.value(u"handle"_s).toString();
-                const QString shown = o.value(u"display_name"_s).toString();
-                const QString name = !shown.isEmpty() ? shown : handle;
-                if (name.isEmpty())
-                    continue;
-                if (!id.isEmpty())
-                    m_names.insert(id, name);
-                if (!handle.isEmpty())
-                    m_names.insert(handle, name);
-            }
+            m_memberRows = r.value.toObject().value(u"items"_s).toArray();
+            m_haveMembers = true;
         }
-        publishPeople();
-        publishRecent();
-        updateNamesNote();
+        client()->http(u"GET"_s, u"/api/agents/registry"_s)->then(this, [this, gen](const Taos::Result &reg) {
+            if (gen != m_gen || !m_active)
+                return;
+            if (reg.ok()) {
+                m_registryRows = reg.value.isArray() ? reg.value.toArray() : reg.value.toObject().value(u"items"_s).toArray();
+                m_haveRegistry = true;
+            }
+            namesAnswered();
+        });
     });
+}
+
+void OverviewPeople::namesAnswered()
+{
+    m_namesDone = true;
+    m_names.set(m_memberRows, m_registryRows);
+    publishPeople();
+    publishRecent();
+    updateNamesNote();
 }
 
 void OverviewPeople::fetchStats(int gen)
@@ -238,18 +251,18 @@ void OverviewPeople::fetchStats(int gen)
         m_leaderboard = {};
         if (!r.ok()) {
             m_peopleOutcome = refused(r.error) ? u"refused"_s : u"error"_s;
-            m_peopleError = refused(r.error) ? tr("You do not have access to this project, or it no longer exists.")
+            m_statsError = refused(r.error) ? tr("You do not have access to this project, or it no longer exists.")
                                              : tr("Could not load who does the work. Check the connection to your home device and try again.");
         } else {
             const QJsonObject o = r.value.toObject();
             const QJsonValue board = o.value(u"leaderboard"_s);
             if (!o.contains(u"leaderboard"_s) || !board.isArray()) {
                 m_peopleOutcome = u"error"_s;
-                m_peopleError = tr("Could not read who does the work.");
+                m_statsError = tr("Could not read who does the work.");
             } else {
                 m_leaderboard = board.toArray();
                 m_peopleOutcome = m_leaderboard.isEmpty() ? u"empty"_s : u"ok"_s;
-                m_peopleError.clear();
+                m_statsError.clear();
             }
         }
         publishPeople();
@@ -265,18 +278,18 @@ void OverviewPeople::fetchActivity(int gen)
         m_activity = {};
         if (!r.ok()) {
             m_recentOutcome = refused(r.error) ? u"refused"_s : u"error"_s;
-            m_recentError = refused(r.error) ? tr("You do not have access to this project, or it no longer exists.")
+            m_activityError = refused(r.error) ? tr("You do not have access to this project, or it no longer exists.")
                                              : tr("Could not load what just happened. Check the connection to your home device and try again.");
         } else {
             const QJsonArray items = r.value.isArray() ? r.value.toArray() : r.value.toObject().value(u"items"_s).toArray();
             const bool shaped = r.value.isArray() || (r.value.isObject() && r.value.toObject().value(u"items"_s).isArray());
             if (!shaped) {
                 m_recentOutcome = u"error"_s;
-                m_recentError = tr("Could not read what just happened.");
+                m_activityError = tr("Could not read what just happened.");
             } else {
                 m_activity = items;
                 m_recentOutcome = items.isEmpty() ? u"empty"_s : u"ok"_s;
-                m_recentError.clear();
+                m_activityError.clear();
             }
         }
         publishRecent();
@@ -292,7 +305,7 @@ void OverviewPeople::publishPeople()
             m_people.clear();
             Q_EMIT peopleChanged();
         }
-        setPeopleState(m_peopleOutcome, m_peopleError);
+        setPeopleState(m_peopleOutcome, m_statsError);
         updateNamesNote();
         return;
     }
@@ -309,29 +322,41 @@ void OverviewPeople::publishPeople()
     }
 
     QList<Person> rows;
+    QHash<QString, qsizetype> at;   // person key -> row
     for (const QJsonValue &v : m_leaderboard) {
         const QJsonObject o = v.toObject();
         const QString actor = o.value(u"actor"_s).toString();
         if (actor.isEmpty())
             continue;
-        Person p;
-        p.name = memberName(actor);
-        p.claimsText = countText(o.value(u"claims"_s), &p.claims);
-        p.closesText = countText(o.value(u"closes"_s), &p.closes);
-        if (o.value(u"total"_s).isDouble())
-            p.total = o.value(u"total"_s).toInt();
-        else if (o.value(u"claims"_s).isDouble() && o.value(u"closes"_s).isDouble())
-            p.total = p.claims + p.closes;
+        const QString key = m_names.key(actor);
+        if (!at.contains(key)) {
+            at.insert(key, rows.size());
+            rows.append(Person{memberName(actor)});
+        }
+        Person &p = rows[at.value(key)];
+        const QJsonValue claims = o.value(u"claims"_s), closes = o.value(u"closes"_s), total = o.value(u"total"_s);
+        p.claimsKnown &= claims.isDouble();
+        p.closesKnown &= closes.isDouble();
+        p.claims += claims.toInt();
+        p.closes += closes.toInt();
+        if (total.isDouble())
+            p.total += total.toInt();
+        else if (claims.isDouble() && closes.isDouble())
+            p.total += claims.toInt() + closes.toInt();
         else
-            p.total = -1;
-        rows.append(p);
+            p.totalKnown = false;
     }
-    std::stable_sort(rows.begin(), rows.end(), [](const Person &a, const Person &b) { return a.total > b.total; });
+    std::stable_sort(rows.begin(), rows.end(), [](const Person &a, const Person &b) {
+        return (a.totalKnown ? a.total : -1) > (b.totalKnown ? b.total : -1);
+    });
 
     QVariantList out;
     for (const Person &p : rows) {
-        out << QVariantMap{{u"name"_s, p.name}, {u"claims"_s, p.claims}, {u"closes"_s, p.closes},
-                           {u"claimsText"_s, p.claimsText}, {u"closesText"_s, p.closesText}};
+        // A missing count is unknown. It is never shown as zero.
+        out << QVariantMap{{u"name"_s, p.name}, {u"claims"_s, p.claimsKnown ? p.claims : 0},
+                           {u"closes"_s, p.closesKnown ? p.closes : 0},
+                           {u"claimsText"_s, p.claimsKnown ? QString::number(p.claims) : tr("Unknown")},
+                           {u"closesText"_s, p.closesKnown ? QString::number(p.closes) : tr("Unknown")}};
     }
     if (out.isEmpty()) {
         if (!m_people.isEmpty()) {
@@ -368,7 +393,7 @@ void OverviewPeople::publishRecent()
             m_recent.clear();
             Q_EMIT recentChanged();
         }
-        setRecentState(m_recentOutcome, m_recentError);
+        setRecentState(m_recentOutcome, m_activityError);
         updateNamesNote();
         return;
     }
@@ -406,7 +431,7 @@ void OverviewPeople::publishRecent()
         const QString name = memberName(e.actor);
         const QString word = Activity::kindToWord(e.kind);
         const QString title = e.cardId.isEmpty() ? QString() : m_titles.value(e.cardId).toString();
-        const QString sentence = title.isEmpty() ? tr("%1 %2").arg(name, word) : tr("%1 %2 %3").arg(name, word, title);
+        const QString sentence = Activity::sentence(name, e.kind, title);
         // A card id is enough. The title only fills the sentence, and the board may not know it yet.
         const bool opens = !e.cardId.isEmpty();
         out << QVariantMap{{u"sentence"_s, sentence}, {u"cardId"_s, e.cardId}, {u"opens"_s, opens},

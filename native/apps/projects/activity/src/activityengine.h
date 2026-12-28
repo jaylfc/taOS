@@ -11,6 +11,7 @@
 #include <QTimer>
 #include <QVariantList>
 
+#include "peoplenames.h"
 #include "taosqt/client.h"
 
 namespace Taos::ProjectsApp::Activity {
@@ -107,7 +108,6 @@ private:
     void pump();
     void request();
     void fetchNames();
-    void applyNames(const QJsonArray &members, const QJsonArray &registry);
     QString personKey(const QString &actorId) const;
     QString personName(const QString &actorId) const;
     void rebuild();
@@ -131,8 +131,7 @@ private:
     bool m_more = false;           ///< more() when rowsChanged was last sent
     QVariantList m_kindModel;
     QVariantList m_personModel;
-    QHash<QString, QString> m_names;   ///< person key -> name
-    QHash<QString, QString> m_alias;   ///< agent handle -> canonical id, so both spellings are one person
+    PeopleNames m_names;               ///< shared with the Overview tab
     QSet<QString> m_askedNames;        ///< actors the names were already asked again for
     QString m_personId;                ///< the signed-in person
 };

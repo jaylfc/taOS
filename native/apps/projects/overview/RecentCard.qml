@@ -68,6 +68,7 @@ Item {
         if (p) {
             narrow = Qt.binding(() => p.narrow === true)
             board = p.board
+            engine.personId = Qt.binding(() => root.board ? root.board.currentUserId : "")
             engine.active = Qt.binding(() => p.active === true)
         }
         pushTitles()
@@ -191,7 +192,7 @@ Item {
                     Layout.minimumWidth: root.narrow ? Look.minHit : implicitWidth
                     Accessible.role: Accessible.Button
                     Accessible.name: text
-                    onClicked: engine.refresh()
+                    onClicked: engine.retry()
                 }
             }
 

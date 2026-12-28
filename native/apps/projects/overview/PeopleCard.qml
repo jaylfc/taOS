@@ -39,6 +39,7 @@ Item {
             return
         narrow = Qt.binding(() => p.narrow === true)
         engine.active = Qt.binding(() => p.active === true)
+        engine.personId = Qt.binding(() => p.board ? p.board.currentUserId : "")
     }
 
     OverviewPeople {
@@ -163,7 +164,7 @@ Item {
                     Layout.minimumWidth: root.narrow ? Look.minHit : implicitWidth
                     Accessible.role: Accessible.Button
                     Accessible.name: text
-                    onClicked: engine.refresh()
+                    onClicked: engine.retry()
                 }
             }
 
@@ -236,8 +237,16 @@ Item {
                     height: Layout.preferredHeight
                     interactive: false
                     clip: true
-                    keyNavigationEnabled: true
+                    keyNavigationEnabled: false
                     model: engine.people
+                    // The rows do nothing: the table is one Tab stop (the current row) and the arrows move inside it.
+                    // The focus moves first and takes currentIndex with it: an item holding the focus cannot stop
+                    // being a Tab stop.
+                    function move(by) {
+                        const item = itemAtIndex(Math.max(0, Math.min(count - 1, currentIndex + by)))
+                        if (item)
+                            item.forceActiveFocus(Qt.TabFocusReason)
+                    }
                     Accessible.role: Accessible.Table
                     Accessible.name: qsTr("Who does the work")
 
@@ -255,8 +264,11 @@ Item {
                         height: Math.max(root.narrow ? Look.minHit : 44, line.implicitHeight + Look.space2)
                         implicitHeight: height
                         padding: 0
-                        focusPolicy: Qt.StrongFocus
-                        activeFocusOnTab: true
+                        focusPolicy: ListView.isCurrentItem ? Qt.StrongFocus : Qt.ClickFocus
+                        activeFocusOnTab: ListView.isCurrentItem
+                        onActiveFocusChanged: if (activeFocus) peopleList.currentIndex = index
+                        Keys.onUpPressed: peopleList.move(-1)
+                        Keys.onDownPressed: peopleList.move(1)
                         Accessible.role: Accessible.Row
                         Accessible.name: qsTr("%1, %2 claims, %3 closes").arg(memberName).arg(claimsText).arg(closesText)
 

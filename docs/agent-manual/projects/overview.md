@@ -18,15 +18,15 @@ The Overview tab is the landing tab of a project. It shows the project header (n
 
 Who does the work, and what just happened, on the Overview tab.
 
-- Who does the work is a table of claims and closes per person or agent. Names come from `GET /api/agents/registry`. An id the registry does not know reads "Unknown member". The counts are the last 500 board events, and the card says so. There is no chart. A count that has not arrived reads "Unknown", never 0.
-- What just happened is the last 20 rows of the activity feed, in plain words (for example "taOS dev Task claimed Fix the login page"). A row about a card opens that card on the board, even when the board has not learned the title yet. Enter or Return opens it. On a phone that card is the full-screen board sheet, and Back closes it.
-- Tab reaches each row and the actions. Arrow keys move in the lists. The cards load only while the Overview tab is on screen.
+- Who does the work is a table of claims and closes per person or agent. Names come from the project's members and `GET /api/agents/registry`: the signed-in person reads "You", a member the registry does not name "A project member", anyone else "Unknown member". An agent logged by handle and by id is one row. The counts are the last 500 board events, and the card says so. There is no chart. A count that has not arrived reads "Unknown", never 0.
+- What just happened is the last 20 rows of the activity feed, in plain words (for example "taOS dev claimed Fix the login page"). A row about a card opens that card on the board, even when the board has not learned the title yet. Enter or Return opens it. On a phone that card is the full-screen board sheet, and Back closes it.
+- The table is one Tab stop with the arrows inside; Tab reaches each row of the list and the actions, and the arrows move there too. The cards load only while the Overview tab is on screen.
 
 Agent path. Both project routes are session only today: an agent token is refused, and this tab does not add a scope.
 
 - `GET /api/projects/{id}/community/stats` returns `project_id`, `project_name`, `status_counts` and `leaderboard`. The leaderboard is claims and closes from the last 500 board events. Owner or admin session. Anyone else gets 404.
 - `GET /api/projects/{id}/activity?limit=20` returns `{items: [...]}` of the latest events, newest first when the controller sorts them. Owner or admin session. Anyone else gets 404.
-- `GET /api/agents/registry` supplies the names (canonical id and handle to display name).
+- `GET /api/projects/{id}/members` and `GET /api/agents/registry` supply the names (canonical id and handle to display name).
 
 | Method | Path | Purpose | Agent tokens |
 |--------|------|---------|-------------|
