@@ -68,19 +68,18 @@ export function usePickedWallpaper(
     return pickWallpaperFile(files, width, height, scheme) ?? undefined;
   };
 
-  // Picked in the initializer, so the first paint already has the picture.
+  // The last picture that finished loading, undefined while there is none.
   const [shown, setShown] = useState(pick);
 
-  // To or from a wallpaper without files there is nothing to wait for: adjust
-  // during render, so no paint has the previous wallpaper's picture.
-  const [lastFiles, setLastFiles] = useState(files);
-  if (files !== lastFiles) {
-    setLastFiles(files);
-    if (!files || !lastFiles) setShown(pick());
-  }
-
   useEffect(() => {
-    if (!files) return;
+    if (!files) {
+      // Forget it, so a later wallpaper with files does not start with it.
+      setShown(undefined);
+      return;
+    }
+    // Coming from a wallpaper without files: this first picture is on screen
+    // already, so it stays there while a next one loads.
+    setShown((s) => s ?? pick());
     let live = true;
     let timer: ReturnType<typeof setTimeout> | undefined;
     // The newest choice. A load that ends after another choice was made is
@@ -110,5 +109,7 @@ export function usePickedWallpaper(
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [files, scheme]);
 
-  return { url: shown };
+  // Worked out here, not copied into state during render: React can replay an
+  // older setShown after such a copy and bring back the previous wallpaper.
+  return { url: files ? (shown ?? pick()) : undefined };
 }

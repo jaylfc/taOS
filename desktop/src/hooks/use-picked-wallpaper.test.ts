@@ -2,6 +2,8 @@
 // the same render for a wallpaper without files, debounced resize, and a late
 // load of an older choice never wins.
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
+import { useState } from "react";
+import { flushSync } from "react-dom";
 import { renderHook, act } from "@testing-library/react";
 import { usePickedWallpaper } from "./use-picked-wallpaper";
 import type { WallpaperFiles } from "@/stores/pick-wallpaper-file";
@@ -198,6 +200,30 @@ describe("usePickedWallpaper", () => {
     rerender({ files: fjordFiles });
     expect(seen.at(-1)).toContain("fjord");
     expect(queue.length).toBe(1);
+  });
+
+  // The change comes from a click, as in the picker: React then handles it
+  // before the update that the loaded picture left behind.
+  it("does not bring the last picture back after a change to a wallpaper without files", async () => {
+    const { result, rerender } = renderHook(() => {
+      const [files, setFiles] = useState<WallpaperFiles | undefined>(undefined);
+      return { setFiles, url: usePickedWallpaper(files, "dark").url };
+    });
+    const choose = (files: WallpaperFiles | undefined) =>
+      act(async () => {
+        flushSync(() => result.current.setFiles(files));
+        await vi.advanceTimersByTimeAsync(0);
+      });
+    for (const [files, name] of [[fjordFiles, "fjord"], [duneFiles, "dune"]] as const) {
+      await choose(files);
+      expect(result.current.url).toContain(name);
+      // The desktop draws itself again for many reasons while a picture loads.
+      rerender();
+      rerender();
+      await finishLoad(name);
+      await choose(undefined);
+      expect(result.current.url).toBeUndefined();
+    }
   });
 
   // light/dark change re-picks at once (after the preload resolves).

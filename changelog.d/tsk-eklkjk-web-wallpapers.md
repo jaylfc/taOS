@@ -12,5 +12,6 @@
   (debounced), preload the new picture before swapping it in so there is no
   flash, and drop back to no picture in the same render when the active
   wallpaper has no per-size files. A picture picked from Wallhaven replaces one of
-  these wallpapers on every surface. Every existing wallpaper and the Graphite
+  these wallpapers on every surface, and stays there: the wallpaper from before no
+  longer comes back a moment later. Every existing wallpaper and the Graphite
   default are unchanged.
