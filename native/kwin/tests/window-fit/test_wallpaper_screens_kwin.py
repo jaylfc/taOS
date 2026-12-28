@@ -9,6 +9,7 @@ the rotated size within 3 seconds.
 
 Skips cleanly (exit 0) when kwin_wayland or kscreen-doctor is absent unless TAOS_TEST_REQUIRE_KWIN=1.
 """
+import json
 import os
 import shutil
 import signal
@@ -114,8 +115,12 @@ def main() -> int:
             time.sleep(0.05)
         assert os.path.exists(drawn) and "1280x720.png" in open(drawn).read(), "initial 1280x720 not drawn"
 
-        # Rotate Virtual-1 to left (90 deg) -> KWin fires workspace.screensChanged -> bridge -> SIGHUP -> 720x1280.png!
-        subprocess.check_call(["kscreen-doctor", "output.Virtual-1.rotation.left"], env=env)
+        # Rotate the output to left (90 deg) -> KWin fires workspace.screensChanged -> bridge -> SIGHUP -> 720x1280.png!
+        # KWin 6.3 numbers virtual outputs from 0, later ones from 1: ask for the name.
+        kscreen_env = dict(env, QT_QPA_PLATFORM="wayland")
+        listed = subprocess.check_output(["kscreen-doctor", "-j"], env=kscreen_env)
+        name = json.loads(listed)["outputs"][0]["name"]
+        subprocess.check_call(["kscreen-doctor", f"output.{name}.rotation.left"], env=kscreen_env)
         deadline = time.monotonic() + 5.0
         while time.monotonic() < deadline:
             if "720x1280.png" in open(drawn).read():
