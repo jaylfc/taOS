@@ -1,0 +1,204 @@
+"""blender-ctl: run the real script as a subprocess with a stand-in blender and bwrap."""
+from __future__ import annotations
+
+import json
+import os
+import socket
+import subprocess
+import sys
+import time
+import urllib.error
+import urllib.request
+from pathlib import Path
+
+import pytest
+
+SCRIPT = Path(__file__).resolve().parent.parent / "tinyagentos" / "engine_ctl" / "blender_ctl.py"
+TOKEN = "tok-blender-test"
+JOB = "0123456789ab"
+
+# Stands in for blender: records its argv, writes the asked frames, then does what MODE says.
+FAKE_BLENDER = """#!{python}
+import json, os, sys, time
+args = sys.argv[1:]
+mine = args[args.index('--') + 1:]
+get = lambda k: mine[mine.index(k) + 1]
+open(os.path.join(get('--job'), 'argv.json'), 'w').write(json.dumps(args))
+scene = open(os.path.join(get('--job'), 'scene.blend'), 'rb').read()
+if b'CRASH' in scene:
+    os.kill(os.getpid(), 11)
+for n in get('--frames').split(','):
+    if b'SLOW' in scene:
+        time.sleep(60)
+    open(os.path.join(get('--job'), 'out', 'frame_%04d.png' % int(n)), 'wb').write(b'px %s' % n.encode())
+"""
+# Stands in for bwrap: records its own argv, then runs what follows "--".
+FAKE_BWRAP = """#!{python}
+import json, os, sys
+i = sys.argv.index('--')
+open({log!r}, 'w').write(json.dumps(sys.argv[1:i]))
+os.execv(sys.argv[i + 1], sys.argv[i + 1:])
+"""
+
+
+def _port() -> int:
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        return s.getsockname()[1]
+
+
+def _req(port, method, path, body=None, token=TOKEN, raw=None):
+    headers = {"Authorization": f"Bearer {token}"} if token else {}
+    data = raw if raw is not None else (json.dumps(body).encode() if body is not None else None)
+    r = urllib.request.Request(f"http://127.0.0.1:{port}{path}", data=data, method=method, headers=headers)
+    try:
+        with urllib.request.urlopen(r, timeout=15) as resp:
+            out = resp.read()
+            if resp.headers.get("Content-Type") == "application/json":
+                return resp.status, json.loads(out)
+            return resp.status, out
+    except urllib.error.HTTPError as e:
+        return e.code, json.loads(e.read() or b"{}")
+
+
+@pytest.fixture
+def ctl(tmp_path):
+    procs = []
+
+    def make(*, bwrap=True, extra=(), mode=0o600):
+        tok = tmp_path / "ctl.token"
+        tok.write_text(TOKEN + "\n")
+        tok.chmod(mode)
+        blender = tmp_path / "blender"
+        blender.write_text(FAKE_BLENDER.format(python=sys.executable))
+        blender.chmod(0o755)
+        wrap = tmp_path / "bwrap"
+        if bwrap:
+            wrap.write_text(FAKE_BWRAP.format(python=sys.executable, log=str(tmp_path / "bwrap.json")))
+            wrap.chmod(0o755)
+        port = _port()
+        p = subprocess.Popen([sys.executable, str(SCRIPT), "--blender", str(blender), "--bwrap", str(wrap),
+                              "--jobs-dir", str(tmp_path / "jobs"), "--listen-port", str(port),
+                              "--token-file", str(tok), *extra], stderr=subprocess.PIPE, start_new_session=True)
+        procs.append(p)
+        for _ in range(100):
+            try:
+                socket.create_connection(("127.0.0.1", port), timeout=0.2).close()
+                return port
+            except OSError:
+                if p.poll() is not None:
+                    break
+                time.sleep(0.05)
+        raise AssertionError(f"blender-ctl did not start: {p.stderr.read().decode()}")
+
+    yield make
+    for p in procs:
+        p.terminate()
+        p.wait(timeout=20)
+
+
+def _start(port, *, job=JOB, holder=JOB, scene=b"BLENDER ok", stop_after_s=60, skip=()):
+    assert _req(port, "PUT", f"/jobs/{job}/scene", raw=scene)[0] == 200
+    return _req(port, "POST", f"/jobs/{job}/start",
+                {"holder": holder, "first": 1, "last": 3, "skip": list(skip), "width": 64, "height": 64,
+                 "samples": 4, "format": "png", "stop_after_s": stop_after_s})
+
+
+def _until(port, states, job=JOB):
+    for _ in range(200):
+        status, body = _req(port, "GET", f"/jobs/{job}")
+        if body.get("state") in states:
+            return body
+        time.sleep(0.05)
+    raise AssertionError(body)
+
+
+def test_without_bwrap_nothing_is_run(ctl, tmp_path):
+    port = ctl(bwrap=False)
+    status, body = _req(port, "GET", "/engine/ready")
+    assert status == 503 and "bwrap" in body["reason"]
+    status, body = _start(port)
+    assert status == 503 and "bwrap" in body["error"], body
+    time.sleep(0.3)
+    assert not (tmp_path / "jobs" / JOB / "argv.json").exists(), "blender ran without a sandbox"
+    assert _req(port, "GET", "/engine/status")[1]["state"] == "unloaded"
+
+
+def test_bwrap_that_disappears_later_still_stops_the_job(ctl, tmp_path):
+    port = ctl()
+    (tmp_path / "bwrap").unlink()
+    status, body = _start(port)
+    assert status == 503 and "bwrap" in body["error"], body
+    assert not (tmp_path / "jobs" / JOB / "argv.json").exists()
+
+
+def test_a_render_runs_inside_the_sandbox_with_file_scripts_off(ctl, tmp_path):
+    port = ctl()
+    assert _req(port, "GET", "/engine/ready")[0] == 200
+    assert _start(port, skip=[2])[0] == 200
+    body = _until(port, ("done", "failed"))
+    assert body["state"] == "done" and body["frames"] == [1, 3], body
+    assert _req(port, "GET", f"/jobs/{JOB}/frames/3") == (200, b"px 3")
+
+    box = json.loads((tmp_path / "bwrap.json").read_text())
+    job_dir = str(tmp_path / "jobs" / JOB)
+    for flag in ("--unshare-all", "--die-with-parent", "--clearenv", "--new-session"):
+        assert flag in box, box
+    assert "--share-net" not in box
+    writable = [box[i + 1] for i, a in enumerate(box) if a == "--bind"]
+    assert writable == [job_dir], writable  # one writable folder: the job's own
+    assert not any(box[i + 1] in ("/", "/home", "/root", str(tmp_path)) for i, a in enumerate(box)
+                   if a in ("--bind", "--ro-bind", "--ro-bind-try"))
+    assert str(tmp_path / "ctl.token") not in box
+
+    argv = json.loads((tmp_path / "jobs" / JOB / "argv.json").read_text())
+    scene = argv.index(os.path.join(job_dir, "scene.blend"))
+    for flag in ("--background", "--disable-autoexec", "--offline-mode", "--factory-startup"):
+        assert argv.index(flag) < scene, argv  # before the file is opened
+    assert "--enable-autoexec" not in argv
+
+
+def test_a_crash_is_a_failed_job_with_the_reason(ctl):
+    port = ctl()
+    assert _start(port, scene=b"BLENDER CRASH")[0] == 200
+    body = _until(port, ("done", "failed"))
+    assert body["state"] == "failed" and "signal" in body["error"], body
+
+
+def test_stop_and_the_end_time_both_end_a_render(ctl):
+    port = ctl()
+    assert _start(port, scene=b"BLENDER SLOW")[0] == 200
+    assert _req(port, "GET", f"/jobs/{JOB}")[1]["state"] == "running"
+    assert _req(port, "POST", f"/jobs/{JOB}/stop", {"holder": "someone-else"})[0] == 409
+    assert _req(port, "POST", f"/jobs/{JOB}/stop", {"holder": JOB})[0] == 200
+    assert _until(port, ("stopped",))["state"] == "stopped"
+    # nobody asks: it stops by itself when its time is up
+    assert _start(port, scene=b"BLENDER SLOW", stop_after_s=1)[0] == 200
+    assert _until(port, ("stopped",))["state"] == "stopped"
+    assert _req(port, "GET", "/engine/status")[1]["state"] == "unloaded"
+
+
+def test_one_job_at_a_time_and_unload_ends_it(ctl):
+    port = ctl()
+    assert _start(port, scene=b"BLENDER SLOW")[0] == 200
+    other = "ba9876543210"
+    assert _start(port, job=other, holder=other)[0] == 409
+    assert _req(port, "POST", "/engine/unload", {"holder": other})[0] == 409
+    assert _req(port, "POST", "/engine/unload", {"holder": JOB})[0] == 200
+    assert _req(port, "GET", "/engine/status")[1]["state"] == "unloaded"
+
+
+def test_scene_size_job_names_and_token(ctl, tmp_path):
+    port = ctl(extra=("--max-scene-bytes", "16"))
+    assert _req(port, "PUT", f"/jobs/{JOB}/scene", raw=b"BLENDER" + b"0" * 64)[0] == 413
+    assert not (tmp_path / "jobs" / JOB / "scene.blend").exists()
+    for bad in ("..", "../../etc", "ABC", "a/b"):
+        assert _req(port, "PUT", f"/jobs/{bad}/scene", raw=b"x")[0] == 404, bad
+    assert _req(port, "GET", "/engine/status", token="wrong")[0] == 401
+    assert _req(port, "DELETE", f"/jobs/{JOB}")[0] == 200
+    assert not (tmp_path / "jobs" / JOB).exists()
+
+
+def test_a_token_file_others_can_read_is_refused(ctl):
+    with pytest.raises(AssertionError, match="0600"):
+        ctl(mode=0o644)
