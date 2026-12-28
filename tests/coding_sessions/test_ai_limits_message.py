@@ -34,7 +34,7 @@ async def test_the_order_inside_one_message_changes_nothing(live, clock, one):
                 for used, later in ((80, 0), (60, 200), (40, 400))]
     seen = {tuple(await _stored(live, clock, one, *order))
             for order in itertools.permutations(readings)}
-    assert seen == {(("5h", 40, int(five + 200)), ("week", 99, int(week)))}
+    assert seen == {(("5h", 40, int(five + 400)), ("week", 99, int(week)))}
 
 
 async def test_a_session_from_before_the_week_rolled_is_left_out_whole(live, clock, one):
@@ -81,3 +81,52 @@ async def test_a_later_message_replaces_a_reading_that_has_expired(live, clock, 
     await send(live, one, entry(win("5h", 40, first + 120)))  # within 5 minutes, lower use
     plan, = await plans(live.admin)
     assert [(w["kind"], w["left_percent"]) for w in plan["windows"]] == [("5h", 60), ("week", 99)]
+
+
+def _five(shown):
+    return [(left, reset) for kind, left, reset in shown if kind == "5h"]
+
+
+async def _after(live, one, *messages):
+    """What a fresh controller shows after *messages*, each a list of entries."""
+    await switch(live.admin, False)
+    await switch(live.admin)
+    for entries in messages:
+        await send(live, one, *entries)
+    return [(w["kind"], w["left_percent"], w["resets_at"])
+            for p in await plans(live.admin) for w in p["windows"]]
+
+
+async def test_an_entry_behind_the_stored_week_adds_nothing(live, clock, one):
+    week, five = clock.t + 3 * DAY, clock.t + HOUR
+    stale = entry(win("week", 10, week), win("5h", 90, five))
+    close = entry(win("week", 60, week + 200), win("5h", 50, five))
+    for order in ((stale, close), (close, stale)):
+        shown = await _after(live, one, [entry(win("week", 1, week + 400))], order)
+        assert _five(shown) == [(50, int(five))]
+
+
+async def test_a_stored_reading_older_than_the_newest_reset_is_replaced(live, clock, one):
+    five = clock.t + HOUR
+    shown = await _after(
+        live, one, [entry(win("5h", 80, five))],
+        [entry(win("5h", 60, five + 200)), entry(win("5h", 40, five + 400))])
+    assert _five(shown) == [(40, int(five + 400))]
+
+
+async def test_the_window_lasts_until_the_newest_reset_of_one_message(live, clock, one):
+    start = clock.t
+    await send(live, one, entry(win("5h", 80, start + 50)), entry(win("5h", 60, start + 200)))
+    clock.t += 60
+    plan, = await plans(live.admin)
+    assert [(w["left_percent"], w["resets_at"]) for w in plan["windows"]] \
+        == [(20, int(start + 200))]
+
+
+@pytest.mark.parametrize("second", [50, 40])
+async def test_two_messages_give_the_same_window_in_either_order(live, clock, one, second):
+    five = clock.t + HOUR
+    first = [entry(win("5h", 50, five))]
+    later = [entry(win("5h", second, five + 200))]
+    for order in ((first, later), (later, first)):
+        assert _five(await _after(live, one, *order)) == [(50, int(five + 200))]

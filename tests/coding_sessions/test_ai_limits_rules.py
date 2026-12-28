@@ -46,7 +46,9 @@ async def test_an_old_number_arriving_again_changes_nothing(live, clock, one):
     await send(live, one, _week(40, week + 200))  # the same reset, within 5 minutes
     await send(live, one, _week(55, week))
     plan, = await plans(live.admin)
-    assert (plan["left_percent"], plan["seen_at"], plan["resets_at"]) == (45, int(later), int(week))
+    # The use and its age stay; the window lasts until the newest reset of it.
+    assert (plan["left_percent"], plan["seen_at"], plan["resets_at"]) \
+        == (45, int(later), int(week + 200))
     assert first != later
 
 
@@ -180,7 +182,7 @@ async def test_three_readings_in_a_circle_give_one_answer_in_every_order():
             rows.append((collector, "claude", "main", week, "5h", used, reset, now))
         plan, = _plans(rows, now)
         seen.add((plan["window"], plan["left_percent"], plan["resets_at"]))
-    assert seen == {("5h", 40, int(five + 200))}
+    assert seen == {("5h", 40, int(five + 400))}
 
 
 async def test_equal_use_in_one_window_keeps_the_later_reset_and_the_older_sight():

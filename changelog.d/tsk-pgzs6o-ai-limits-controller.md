@@ -11,6 +11,9 @@
     path or model, and nothing is sent to the maker of any tool.
   - Two machines on the same plan show once; a window whose reset has passed is not shown rather
     than shown with its old number.
+  - Several readings of one window, from one machine or more, show the highest use and last until
+    the newest of their reset times, whatever order they arrive in. A session still reporting last
+    week's numbers adds nothing.
   - Upgrading needs nothing from you: two new tables are added to the coding sessions database at
     start. A collector from before this update keeps working unchanged, and the new field can never
     make taOS refuse a session list. Rolling back leaves the two tables unused.
