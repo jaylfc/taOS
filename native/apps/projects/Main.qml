@@ -35,7 +35,8 @@ TaosWindow {
     }
 
     // Signed out, or the session ended: the window keeps nothing of that person. The board engine clears itself
-    // when it stops running and the tab pages are unloaded below. A launch made while signed out is kept.
+    // when it stops running and the tab pages are unloaded below. One thing waits, unseen, for the person who wrote it:
+    // note text that was not saved (notes/README.md). A launch made while signed out is kept.
     onSignedInChanged: if (!signedIn) forgetPerson(); else Qt.callLater(openWantedForm)
     function forgetPerson() {
         newProject.close()
