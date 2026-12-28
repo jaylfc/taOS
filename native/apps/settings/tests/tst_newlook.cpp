@@ -293,6 +293,45 @@ private Q_SLOTS:
         QVERIFY(named(u"pluginSegmentedControl"_s)->isVisible());   // where the words fit, it stays a segmented control
     }
 
+    // The switch no longer moves itself, so an accepted change has to bring it round: every one that can be used.
+    void an_accepted_change_moves_every_switch()
+    {
+        m_win->resize(1240, 800);
+        QStringList tried;
+        for (const QString &id : {u"dock"_s, u"notifications"_s, u"sound"_s, u"apps"_s}) {
+            open(id);
+            QTest::qWait(200);
+            QQuickItem *p = page(id);
+            QVERIFY(p);
+            QStringList labels;
+            std::function<void(QQuickItem *)> walk = [&](QQuickItem *i) {
+                if (i->isVisible() && i->isEnabled() && i->metaObject()->indexOfSignal("flipped(bool)") >= 0)
+                    labels << i->property("label").toString();
+                for (QQuickItem *c : i->childItems())
+                    walk(c);
+            };
+            walk(p);
+            for (const QString &label : std::as_const(labels)) {
+                const auto find = [&] {
+                    return findItem(page(id), [&](QQuickItem *i) { return i->isVisible() && i->metaObject()->indexOfSignal("flipped(bool)") >= 0
+                                                                          && i->property("label").toString() == label; });
+                };
+                for (int round = 0; round < 2; ++round) {   // there and back
+                    QQuickItem *sw = find();
+                    QVERIFY2(sw, qPrintable(id + u' ' + label));
+                    const bool was = sw->property("checked").toBool();
+                    sw->forceActiveFocus();
+                    QTest::keyClick(m_win, Qt::Key_Space);
+                    QVERIFY2(QTest::qWaitFor([&] { return find() && find()->property("checked").toBool() != was; }, 3000),
+                             qPrintable(id + u": "_s + label + u" did not move"_s));
+                }
+                tried << id + u": "_s + label;
+            }
+        }
+        qInfo().noquote() << "switches moved:" << tried.join(u"; "_s);
+        QVERIFY(tried.size() >= 8);
+    }
+
     void the_theme_previews_follow_the_wallpaper()
     {
         open(u"appearance"_s);

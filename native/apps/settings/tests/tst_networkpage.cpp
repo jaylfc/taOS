@@ -180,6 +180,21 @@ private Q_SLOTS:
         conn.unregisterService(BZ);
     }
 
+    void an_accepted_bluetooth_change_is_shown()
+    {
+        QDBusConnection conn = m_bus.connect(u"bzok%1"_s.arg(m_n));
+        FakeBluez bz(conn);
+        QVERIFY(conn.registerService(BZ));
+        const auto bluetooth = [](QQuickItem *i) { return i->isVisible() && i->property("label").toString() == u"Bluetooth"_s
+                                                          && i->property("checked").isValid(); };
+        QVERIFY(waitFor([&] { return item(bluetooth) != nullptr && item(bluetooth)->property("checked").toBool(); }, 5000));
+        QQuickItem *sw = item(bluetooth);
+        QTest::qWait(200);
+        QTest::mouseClick(m_win, Qt::LeftButton, {}, sw->mapToScene(QPointF(sw->width() / 2, sw->height() / 2)).toPoint());
+        QVERIFY(waitFor([&] { return !item(bluetooth)->property("checked").toBool(); }, 5000));
+        conn.unregisterService(BZ);
+    }
+
     // A row for each port says how the cable is: the separate connection row is only for what no row says.
     void the_connection_is_said_once()
     {
