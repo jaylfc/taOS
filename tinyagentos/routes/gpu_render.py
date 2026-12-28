@@ -11,9 +11,10 @@ from __future__ import annotations
 import shutil
 from dataclasses import dataclass
 
-from fastapi import APIRouter, File, Form, HTTPException, Request, UploadFile
+from fastapi import APIRouter, HTTPException, Request
+from starlette.datastructures import UploadFile
 
-from tinyagentos.agent_token_auth import registry_agent_caller
+from tinyagentos.agent_token_auth import check_agent_scope, registry_agent_caller
 from tinyagentos.auth_context import current_user
 from tinyagentos.gpu_broker import render
 from tinyagentos.gpu_broker.bands import AGENT, default_band, is_live_person
@@ -26,6 +27,10 @@ FORMATS = ("png", "exr")
 # a plain, gzip or zstd compressed .blend
 MAGIC = (b"BLENDER", b"\x1f\x8b", b"\x28\xb5\x2f\xfd")
 MAX_FRAMES = 100_000
+FORM_SLACK = 64 * 1024  # the other fields and the multipart framing around the scene
+REQUIRED = object()
+DEFAULTS = {"first": REQUIRED, "last": REQUIRED, "width": 1920, "height": 1080, "samples": 64,
+            "memory_mib": None, "max_run_s": 3600}
 LIMITS = {"width": (1, 16384), "height": (1, 16384), "samples": (1, 65536), "max_run_s": (1, 7 * 86400),
           "memory_mib": (0, 1_000_000)}
 
@@ -44,7 +49,11 @@ class Caller:
 
 async def render_caller(request: Request) -> Caller:
     """Who asks: an agent holding the right (403 without it), else the signed-in person (401 without one)."""
-    agent = await registry_agent_caller(request, SCOPE)
+    if str(getattr(request.state, "via", "")).startswith("registry_jwt"):
+        # the middleware gives the built-in agent its owner's id: it is still an agent, and needs the right
+        agent = await check_agent_scope(request, SCOPE)
+    else:
+        agent = await registry_agent_caller(request, SCOPE)
     if agent:
         registry = getattr(request.app.state, "agent_registry", None)
         record = await registry.get(agent) if registry is not None else None
@@ -87,21 +96,54 @@ async def _keep_scene(broker, job_id: str, scene: UploadFile, limit: int) -> Non
         raise
 
 
+def _length(request: Request, limit: int) -> None:
+    """The size is checked from what the sender declares, before any of the body is taken."""
+    length = request.headers.get("content-length", "")
+    if not length.isdigit():
+        raise HTTPException(411, "Content-Length is required")
+    if int(length) > limit + FORM_SLACK:
+        raise HTTPException(413, f"the scene is larger than {limit // (1024 * 1024)} MiB")
+
+
+def _numbers(form) -> dict:
+    values = {}
+    for key, default in DEFAULTS.items():
+        given = form.get(key)
+        if given in (None, ""):
+            if default is REQUIRED:
+                raise HTTPException(400, f"{key} is required")
+            values[key] = default
+            continue
+        try:
+            values[key] = int(given)
+        except (TypeError, ValueError):
+            raise HTTPException(400, f"{key} must be a whole number") from None
+    return values
+
+
 @router.post("/api/gpu/render-jobs", status_code=202)
-async def submit_render_job(
-    request: Request, scene: UploadFile = File(...), first: int = Form(...), last: int = Form(...),
-    width: int = Form(1920), height: int = Form(1080), samples: int = Form(64), format: str = Form("png"),
-    memory_mib: int | None = Form(None), max_run_s: int = Form(3600), app: str | None = Form(None),
-):
+async def submit_render_job(request: Request):
+    """Multipart: the file ``scene``, ``first``, ``last``; optional ``width``, ``height``, ``samples``,
+    ``format`` (png or exr), ``memory_mib``, ``max_run_s``, ``app``.
+
+    The form is read by hand, so that nothing of the body is taken before the
+    caller is known and the declared size is within the limit.
+    """
     caller = await render_caller(request)
     broker = await _broker(request)
     if not render.renderers(broker):
         raise HTTPException(503, "no render engine is configured (a gpu_engines entry of kind blender)")
-    settings = {"first": first, "last": last, "width": width, "height": height, "samples": samples,
-                "format": format, "memory_mib": memory_mib, "max_run_s": max_run_s}
-    _check(settings)
-    job_id = render.new_job_id()
-    await _keep_scene(broker, job_id, scene, (await config(broker)).render_max_scene_mb * 1024 * 1024)
+    limit = (await config(broker)).render_max_scene_mb * 1024 * 1024
+    _length(request, limit)
+    async with request.form(max_files=1, max_fields=16) as form:
+        scene = form.get("scene")
+        if not isinstance(scene, UploadFile):
+            raise HTTPException(400, "the file 'scene' is required")
+        settings = {**_numbers(form), "format": str(form.get("format") or "png")}
+        app = str(form.get("app") or "")[:100] or None
+        _check(settings)
+        job_id = render.new_job_id()
+        await _keep_scene(broker, job_id, scene, limit)
     if caller.agent:
         band = AGENT
     else:

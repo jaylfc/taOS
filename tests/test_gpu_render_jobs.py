@@ -464,6 +464,27 @@ def test_a_scene_over_the_size_setting_is_refused(api):
     assert not list((api.broker.results_dir / "render").glob("*/scene.blend"))
 
 
+def test_nothing_of_the_upload_is_read_before_sign_in_and_the_size_check(api, monkeypatch):
+    from starlette.formparsers import MultiPartParser
+
+    read, parse = [], MultiPartParser.parse
+
+    async def counted(self):
+        read.append(1)
+        return await parse(self)
+
+    monkeypatch.setattr(MultiPartParser, "parse", counted)
+    assert _post(api.client, {}).status_code == 401
+    assert read == []  # not a byte of the form was read for a stranger
+    r = api.client.put("/api/gpu/queue/config", json={"render_max_scene_mb": 1}, headers={"x-test-user": "root"})
+    assert r.status_code == 200, r.text
+    assert _post(api.client, {"x-test-user": "u1"}, scene=b"BLENDER" + bytes(2 * 1024 * 1024)).status_code == 413
+    r = api.client.post("/api/gpu/render-jobs", headers={"x-test-user": "u1", "Content-Type": "multipart/form-data"},
+                        content=iter([b"x"]))  # no length said: refused, not read to find out
+    assert r.status_code == 411, r.text
+    assert read == []
+
+
 def test_another_persons_render_job_is_404(api):
     job_id = _post(api.client, {"x-test-user": "u1"}).json()["job_id"]
     other = {"x-test-user": "u2"}
@@ -551,6 +572,14 @@ async def test_real_app_real_tokens_and_a_plain_session(app, tmp_data_dir, tmp_p
         token = mint_registry_token(cid, priv, user_id=owner, framework="taosmd")
         return cid, {"Authorization": f"Bearer {token}"}
 
+    async def native(handle):
+        record = await app.state.agent_registry.register(framework="taosmd", display_name=handle,
+                                                         origin="taos-native", handle=handle, user_id=owner)
+        token = mint_registry_token(record["canonical_id"], priv, user_id=owner, framework="taosmd")
+        return {"Authorization": f"Bearer {token}"}
+
+    built_in = await native("@builtin")
+    local = {"Authorization": f"Bearer {app.state.auth.get_local_token()}"}
     cid, mine = await agent("@renderer", "gpu_render")
     _, other = await agent("@other", "gpu_render")
     _, unallowed = await agent("@nothing", "a2a_send")
@@ -559,6 +588,13 @@ async def test_real_app_real_tokens_and_a_plain_session(app, tmp_data_dir, tmp_p
     try:
         async with AsyncClient(transport=transport, base_url="http://test", event_hooks=hooks) as bare:
             assert (await _post(bare, unallowed)).status_code == 403
+            assert (await _post(bare, built_in)).status_code == 403  # the built-in agent needs the right too
+            # taosctl's usual token, the local one, on all three calls
+            with_local = await _post(bare, local)
+            assert with_local.status_code == 202, with_local.text
+            local_job = with_local.json()["job_id"]
+            assert (await bare.get(f"/api/gpu-queue/jobs/{local_job}", headers=local)).status_code == 200
+            assert (await bare.delete(f"/api/gpu/jobs/{local_job}", headers=local)).status_code == 200
             assert (await _post(bare, {})).status_code == 401
             sent = await _post(bare, mine)
             assert sent.status_code == 202, sent.text
@@ -582,6 +618,9 @@ async def test_real_app_real_tokens_and_a_plain_session(app, tmp_data_dir, tmp_p
             assert (await person.get("/api/gpu-queue/jobs/img1")).status_code == 200
             assert (await person.get(f"/api/gpu-queue/jobs/{job}")).status_code == 200  # the agent's owner
             assert (await person.delete("/api/gpu/jobs/img1")).status_code == 200
+            own = await _post(person, {})
+            assert own.status_code == 202, own.text
+            assert (await qs.get_job(own.json()["job_id"]))["band"] == 1  # a person waiting on their own work
     finally:
         await qs.close()
         for name in ("agent_registry", "agent_grants", "metrics"):
