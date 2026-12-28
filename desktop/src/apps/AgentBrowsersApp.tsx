@@ -1,4 +1,5 @@
 import { useState, useEffect, useCallback } from "react";
+import { useOsEvents } from "@/hooks/use-os-events";
 import {
   Globe,
   Plus,
@@ -230,6 +231,10 @@ export function AgentBrowsersApp({ windowId: _windowId }: { windowId: string }) 
   useEffect(() => {
     fetchProfiles();
   }, [fetchProfiles]);
+
+  useOsEvents(["agent_browsers.changed"], () => {
+    void fetchProfiles();
+  });
 
   const fetchAgents = useCallback(async () => {
     try {

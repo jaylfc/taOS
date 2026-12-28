@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useCallback, useMemo, useRef } from "react";
+import { useOsEvents } from "@/hooks/use-os-events";
 import {
   BookOpen,
   Search,
@@ -498,6 +499,11 @@ export function LibraryApp({ windowId: _windowId }: { windowId: string }) {
     fetchItems();
   }, [fetchItems]);
 
+  useOsEvents(["library.changed"], () => {
+    void fetchItems();
+    void fetchJobs();
+  });
+
   const fetchAgents = useCallback(async () => {
     try {
       const res = await fetch("/api/agents", {
@@ -567,6 +573,9 @@ export function LibraryApp({ windowId: _windowId }: { windowId: string }) {
   // Poll every 3s while there are active jobs; stop once the queue is idle
   // (no queued/processing jobs). Re-arming happens inside `tick` so the
   // interval is created/destroyed deterministically as job state changes.
+  // This remains (not a redundant same-data refetch poll): it measures live
+  // processing progress/state while jobs are active, which has no controller
+  // change event per progress tick.
   useEffect(() => {
     if (!queueActive) {
       if (queuePollRef.current) {

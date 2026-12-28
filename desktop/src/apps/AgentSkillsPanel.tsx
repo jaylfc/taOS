@@ -1,5 +1,6 @@
 import { useState, useEffect, useCallback } from "react";
 import { Wrench, Check, Loader2, Info } from "lucide-react";
+import { useOsEvents } from "@/hooks/use-os-events";
 
 interface Skill {
   id: string;
@@ -50,6 +51,12 @@ export function AgentSkillsPanel({ agentId, framework }: Props) {
   useEffect(() => {
     load();
   }, [load]);
+
+  useOsEvents(["agents.skills.changed"], (e) => {
+    if (!e || (e as any).agent === undefined || (e as any).agent === agentId) {
+      void load();
+    }
+  });
 
   const toggle = useCallback(async (skill: Skill, enable: boolean) => {
     setBusy(prev => new Set([...prev, skill.id]));

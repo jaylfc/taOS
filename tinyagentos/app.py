@@ -931,6 +931,11 @@ def create_app(data_dir: Path | None = None, catalog_dir: Path | None = None) ->
         await knowledge_monitor.start()
         await _store_registry.init_all([agent_browsers, browser_sessions])
         app.state.agent_browsers = agent_browsers
+        if hasattr(agent_browsers, "set_change_notifier"):
+            from tinyagentos.live_changes import publish_live_change
+            async def _ab_notify(*, kind="agent_browsers.changed", user_ids=None, include_admins=True, payload=None):
+                await publish_live_change(app.state, kind=kind, user_ids=user_ids, include_admins=include_admins, payload=payload)
+            agent_browsers.set_change_notifier(_ab_notify)
         app.state.browser_sessions = browser_sessions
         import secrets as _secrets
         app.state.browser_session_signing_key = _secrets.token_bytes(32)
@@ -2296,6 +2301,23 @@ def create_app(data_dir: Path | None = None, catalog_dir: Path | None = None) ->
     app.state.github_app_installations = github_app_installations
     app.state.relationships = relationship_mgr
     app.state.channels = channel_store
+    # live-change notifiers: stores publish after committed writes so web/CLI/agent
+    # writes all emit the same OS events.
+    from tinyagentos.live_changes import publish_live_change
+
+    def _make_notifier(default_kind, *, default_include_admins=False):
+        async def _notify(*, kind=default_kind, user_ids=None, include_admins=default_include_admins, payload=None):
+            await publish_live_change(app.state, kind=kind, user_ids=user_ids, include_admins=include_admins, payload=payload)
+        return _notify
+
+    if hasattr(secrets_store, "set_change_notifier"):
+        secrets_store.set_change_notifier(_make_notifier("secrets.changed", default_include_admins=True))
+    if hasattr(channel_store, "set_change_notifier"):
+        channel_store.set_change_notifier(_make_notifier("channels.changed", default_include_admins=True))
+    if hasattr(desktop_settings, "set_change_notifier"):
+        desktop_settings.set_change_notifier(_make_notifier("settings.changed", default_include_admins=True))
+    # skills/agent_browsers are assigned to app.state later; wire their notifiers
+    # after assignment below as well.
     app.state.fallback = fallback
     app.state.scheduler = scheduler
     app.state.registry = registry
@@ -2367,6 +2389,11 @@ def create_app(data_dir: Path | None = None, catalog_dir: Path | None = None) ->
     app.state.typing = None
     app.state.canvas_store = canvas_store
     app.state.desktop_settings = desktop_settings
+    if hasattr(desktop_settings, "set_change_notifier"):
+        from tinyagentos.live_changes import publish_live_change
+        async def _desktop_notify(*, kind="settings.changed", user_ids=None, include_admins=True, payload=None):
+            await publish_live_change(app.state, kind=kind, user_ids=user_ids, include_admins=include_admins, payload=payload)
+        desktop_settings.set_change_notifier(_desktop_notify)
     # taOS Agent action gate (spec section 3.1): pending/confirmed rows plus
     # the per-kind executors that run a confirmed action exactly once.
     app.state.taos_agent_actions = taos_agent_actions
@@ -2401,6 +2428,11 @@ def create_app(data_dir: Path | None = None, catalog_dir: Path | None = None) ->
     app.state.app_containers = app_containers_store
     app.state.store_submissions = store_submissions
     app.state.skills = skills
+    if hasattr(skills, "set_change_notifier"):
+        from tinyagentos.live_changes import publish_live_change
+        async def _skills_notify(*, kind="agents.skills.changed", user_ids=None, include_admins=True, payload=None):
+            await publish_live_change(app.state, kind=kind, user_ids=user_ids, include_admins=include_admins, payload=payload)
+        skills.set_change_notifier(_skills_notify)
     app.state.themes = themes
     app.state.knowledge_store = knowledge_store
     app.state.ingest_pipeline = knowledge_ingest

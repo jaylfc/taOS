@@ -9,6 +9,7 @@ import {
 } from "@/components/ui";
 import { MobileSplitView } from "@/components/mobile/MobileSplitView";
 import { useIsMobile } from "@/hooks/use-is-mobile";
+import { useOsEvents } from "@/hooks/use-os-events";
 
 /* ------------------------------------------------------------------ */
 /*  Types                                                              */
@@ -458,6 +459,10 @@ export function ChannelsApp({ windowId: _windowId }: { windowId: string }) {
   useEffect(() => {
     fetchChannels();
   }, [fetchChannels]);
+
+  useOsEvents(["channels.changed"], () => {
+    void fetchChannels();
+  });
 
   useEffect(() => {
     (async () => {

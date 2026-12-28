@@ -7,6 +7,7 @@ import { SessionBrowser } from "@/components/memory/SessionBrowser";
 import { PipelineControl } from "@/components/memory/PipelineControl";
 import { AgentMemoryTable } from "@/components/memory/AgentMemoryTable";
 import { MemorySettings } from "@/components/memory/MemorySettings";
+import { useOsEvents } from "@/hooks/use-os-events";
 
 /* ------------------------------------------------------------------ */
 /*  Types                                                              */
@@ -61,6 +62,11 @@ export function MemoryApp({ windowId: _windowId }: { windowId: string }) {
       );
     } catch { /* ignore */ }
   }, []);
+
+  useOsEvents(["memory.changed"], () => {
+    // Refresh agent list; panels refetch on mount/focus and keep their own state.
+    void loadAgents();
+  });
 
   // Determine which tabs to show based on capabilities
   const hasCapability = (cap: string) =>

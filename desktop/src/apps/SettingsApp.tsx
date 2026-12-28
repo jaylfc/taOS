@@ -33,6 +33,7 @@ import {
 import { useShortcuts } from "@/hooks/use-shortcut-registry";
 import { useIsMobile } from "@/hooks/use-is-mobile";
 import { useThemeStore } from "@/stores/theme-store";
+import { useOsEvents } from "@/hooks/use-os-events";
 import { WALLPAPER_FIT_OPTIONS } from "@/stores/theme-store";
 import { useDockStore } from "@/stores/dock-store";
 import { useLookStore } from "@/stores/look-store";
@@ -238,6 +239,11 @@ function SystemInfoSection() {
     });
   }, [detect]);
 
+  useOsEvents(["settings.changed"], () => {
+    // Refresh system info on settings changes; does not touch unsaved form fields.
+    void detect();
+  });
+
   const rows: [string, string][] = [
     ["CPU", info.cpu],
     ["RAM", info.ram],
@@ -342,10 +348,8 @@ function StorageSection() {
   const [items, setItems] = useState<StorageItem[]>(PLACEHOLDER_STORAGE);
   const [unavailable, setUnavailable] = useState(false);
 
-  useEffect(() => {
-    let active = true;
+  const refresh = useCallback(() => {
     safeFetch<{ storage?: StorageApiItem[] } | null>("/api/settings/storage", null).then((data) => {
-      if (!active) return;
       const storage = data?.storage;
       if (Array.isArray(storage)) {
         setItems(
@@ -362,10 +366,11 @@ function StorageSection() {
         setUnavailable(true);
       }
     });
-    return () => {
-      active = false;
-    };
   }, []);
+
+  useEffect(() => { refresh(); }, [refresh]);
+
+  useOsEvents(["settings.changed"], () => { refresh(); });
 
   return (
     <section aria-label="Storage usage">
@@ -428,7 +433,7 @@ function MemorySection() {
   const [memoryUrlSaving, setMemoryUrlSaving] = useState(false);
   const [memoryUrlError, setMemoryUrlError] = useState<string | null>(null);
 
-  useEffect(() => {
+  const loadMemory = useCallback(() => {
     fetch("/api/user-memory/settings")
       .then((r) => (r.ok ? r.json() : null))
       .then((data) => {
@@ -450,10 +455,21 @@ function MemorySection() {
     fetch("/api/settings/memory-url")
       .then((r) => (r.ok ? r.json() : null))
       .then((data) => {
-        if (data?.url) setMemoryUrl(data.url);
+        if (data?.url) {
+          setMemoryUrl((cur) => (memoryUrlDirty ? cur : data.url));
+        }
       })
       .catch(() => {});
-  }, []);
+  }, [memoryUrlDirty]);
+
+  useEffect(() => {
+    loadMemory();
+  }, [loadMemory]);
+
+  useOsEvents(["settings.changed", "memory.changed"], () => {
+    // Do not clobber a half-edited URL field; keep stats/settings in sync.
+    loadMemory();
+  });
 
   const update = (key: keyof MemorySettings, value: boolean) => {
     const next: MemorySettings = { ...(settings || {}), [key]: value };

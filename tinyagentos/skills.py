@@ -33,6 +33,23 @@ class SkillStore(BaseStore):
     CREATE INDEX IF NOT EXISTS idx_agent_skills_agent ON agent_skills(agent_id);
     """
 
+    def __init__(self, db_path: Path):
+        super().__init__(db_path)
+        self._on_change = None
+
+    def set_change_notifier(self, notifier):
+        self._on_change = notifier
+
+    async def _notify_change(self, *, agent_id: str | None = None, skill_id: str | None = None):
+        if self._on_change is None:
+            return
+        payload = {}
+        if agent_id:
+            payload["agent"] = agent_id
+        if skill_id:
+            payload["id"] = skill_id
+        await self._on_change(kind="agents.skills.changed", include_admins=True, payload=payload)
+
     async def _post_init(self):
         # Seed is idempotent (INSERT OR IGNORE on the id PK), so run it on every
         # startup: a fresh install gets the full set, and an EXISTING install
@@ -876,6 +893,7 @@ class SkillStore(BaseStore):
             (agent_id, skill_id, json.dumps(config or {})),
         )
         await self._db.commit()
+        await self._notify_change(agent_id=agent_id, skill_id=skill_id)
 
     async def unassign_skill(self, agent_id: str, skill_id: str) -> None:
         assert self._db is not None
@@ -884,6 +902,7 @@ class SkillStore(BaseStore):
             (agent_id, skill_id),
         )
         await self._db.commit()
+        await self._notify_change(agent_id=agent_id, skill_id=skill_id)
 
     async def get_agent_skills(self, agent_id: str) -> list[dict]:
         assert self._db is not None
