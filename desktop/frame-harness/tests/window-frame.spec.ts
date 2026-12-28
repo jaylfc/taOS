@@ -9,22 +9,7 @@
 //   cd desktop && npx vite --config frame-harness/vite.config.ts --port 5199 &
 //   cd desktop && npx playwright test --config frame-harness/playwright.config.ts
 import { test, expect, type Page } from "@playwright/test";
-
-const HARNESS = process.env.FRAME_HARNESS_URL ?? "http://localhost:5199/frame-harness/index.html";
-
-async function openHarness(page: Page, style: "islands" | "glass", hide = "off", look = "glass") {
-  await page.addInitScript(
-    ([s, h, l]) => {
-      localStorage.setItem("taos-frame-style", s);
-      localStorage.setItem("taos-look", l);
-      localStorage.setItem("taos-hide-inactive-islands", h);
-    },
-    [style, hide, look],
-  );
-  await page.goto(HARNESS, { waitUntil: "networkidle" });
-  await page.waitForSelector(look === "classic" ? ".window-titlebar" : "[data-testid=window-frame]");
-  await page.waitForTimeout(400);
-}
+import { openHarness } from "./harness";
 
 // The window chrome box is the motion.div that Window.tsx animates; it is the
 // direct parent of the frame element. Reading its computed style is how the
@@ -80,34 +65,75 @@ test.describe("window frame in a real browser", () => {
     });
 
     test("the islands row keeps its height when focus changes with hide on", async ({ page }) => {
-      // Turn hide-inactive on and unfocus the window; the content top must not
-      // move (the row stays 48px, only the pills change).
-      await page.evaluate(() => {
-        localStorage.setItem("taos-hide-inactive-islands", "on");
-      });
-      await page.reload({ waitUntil: "networkidle" });
-      await page.waitForSelector("[data-testid=window-frame]");
+      await openHarness(page, "islands", "on");
+      const first = page.locator("[data-testid=window-frame]").first();
+      await expect(first).toHaveAttribute("data-hide-inactive", "true");
+      const rowHeight = () =>
+        first.evaluate(
+          (el) =>
+            el.querySelector("[data-testid=frame-content]")!.getBoundingClientRect().top -
+            el.getBoundingClientRect().top,
+        );
+      await expect(first).toHaveAttribute("data-islands-text-only", "true");
+      expect(await rowHeight()).toBeCloseTo(48, 0);
+      // The click goes to the content: one on the title row could hit a button.
+      await first.locator("[data-testid=frame-content]").click({ position: { x: 8, y: 200 } });
+      await expect(first).toHaveAttribute("data-focused", "true");
+      await expect(first).toHaveAttribute("data-islands-text-only", "false");
+      expect(await rowHeight()).toBeCloseTo(48, 0);
+    });
+
+    test("a click in the gap of the islands row reaches the window below", async ({ page }) => {
       const frames = page.locator("[data-testid=window-frame]");
-      // Unfocus the first window by clicking the SECOND window's content (a
-      // click on the title row could land on a window button).
-      await frames.nth(1).locator("[data-testid=frame-content]").click();
-      await page.waitForTimeout(300);
-      const first = frames.first();
-      await expect(first).toHaveAttribute("data-focused", "false");
-      // The content box top must equal the frame top + the 48px row, whether
-      // or not the window is focused.
-      const contentTop = await first.evaluate((el) => {
-        const content = el.querySelector("[data-testid=frame-content]");
-        return content ? content.getBoundingClientRect().top : NaN;
-      });
-      expect(Number.isFinite(contentTop)).toBe(true);
-      // And the row really is 48px: content top minus frame top is 48.
-      const rowH = await first.evaluate((el) => {
-        const content = el.querySelector("[data-testid=frame-content]");
-        return content ? content.getBoundingClientRect().top - el.getBoundingClientRect().top : NaN;
-      });
-      expect(rowH).toBeGreaterThanOrEqual(47);
-      expect(rowH).toBeLessThanOrEqual(49);
+      const upper = frames.nth(1);
+      await expect(upper).toHaveAttribute("data-focused", "true");
+      const lowerContent = (await frames.first().locator("[data-testid=frame-content]").boundingBox())!;
+      const box = (await upper.boundingBox())!;
+      // Right of the pills, in the lower part of the row, over the lower window.
+      const x = box.x + box.width - 60;
+      const y = box.y + 44;
+      expect(y).toBeGreaterThan(lowerContent.y);
+      expect(x).toBeLessThan(lowerContent.x + lowerContent.width);
+      await page.mouse.click(x, y);
+      await expect(frames.first()).toHaveAttribute("data-focused", "true");
+      await expect(upper).toHaveAttribute("data-focused", "false");
+    });
+
+    test("a window can still be resized by its edge", async ({ page }) => {
+      const frame = page.locator("[data-testid=window-frame]").last();
+      const before = (await frame.boundingBox())!;
+      const y = before.y + before.height / 2;
+      await page.mouse.move(before.x + before.width + 1, y);
+      await page.mouse.down();
+      await page.mouse.move(before.x + before.width + 81, y, { steps: 8 });
+      await page.mouse.up();
+      const after = (await frame.boundingBox())!;
+      expect(after.width - before.width).toBeGreaterThan(60);
+    });
+
+    test("a minimised window takes no clicks and no focus", async ({ page }) => {
+      const frame = page.locator("[data-testid=window-frame]").last();
+      const spot = (await frame.boundingBox())!;
+      await frame.getByRole("button", { name: "Minimize window" }).click();
+      await page.waitForTimeout(500);
+      const hits = await frame.evaluate((el, was) => {
+        const own = el.closest(".react-draggable")!;
+        const points = Array.from(el.querySelectorAll("button, [data-testid=frame-content]")).map((n) => {
+          const r = n.getBoundingClientRect();
+          return [r.left + r.width / 2, r.top + r.height / 2];
+        });
+        points.push([was.x + was.width / 2, was.y + was.height / 2], [was.x + was.width, was.y + 100]);
+        const close = el.querySelector("button") as HTMLElement;
+        close.focus();
+        return {
+          count: points.length,
+          hit: points.filter(([x, y]) => own.contains(document.elementFromPoint(x, y))),
+          focused: document.activeElement === close,
+        };
+      }, spot);
+      expect(hits.count).toBeGreaterThan(4);
+      expect(hits.hit).toEqual([]);
+      expect(hits.focused).toBe(false);
     });
 
     test("long content scrolls to its end", async ({ page }) => {
@@ -192,6 +218,27 @@ test.describe("window frame in a real browser", () => {
       await page.mouse.move(tb!.x + tb!.width / 2, tb!.y + 6);
       await page.waitForTimeout(350);
       await expect(bottom).toHaveAttribute("data-islands-text-only", "false");
+    });
+
+    test("hovering an empty part of the row brings the hidden islands back", async ({ page }) => {
+      await openHarness(page, "islands", "on");
+      const frames = page.locator("[data-testid=window-frame]");
+      const bottom = frames.first();
+      await expect(bottom).toHaveAttribute("data-islands-text-only", "true");
+      const box = (await bottom.boundingBox())!;
+      await page.mouse.move(box.x + box.width - 60, box.y + 8);
+      await expect(bottom).toHaveAttribute("data-islands-text-only", "false");
+      // Along the row, across the gaps, they stay.
+      await page.mouse.move(box.x + 60, box.y + 8, { steps: 10 });
+      await expect(bottom).toHaveAttribute("data-islands-text-only", "false");
+      await page.mouse.move(box.x + 8, box.y + 200);
+      await expect(bottom).toHaveAttribute("data-islands-text-only", "true");
+      // A window on top of the row keeps its own pointer.
+      const pill = (await frames.nth(1).locator("[data-testid=frame-island-buttons]").boundingBox())!;
+      expect(pill.y).toBeLessThan(box.y + 46);
+      await page.mouse.move(pill.x + 30, box.y + 46);
+      await page.waitForTimeout(250);
+      await expect(bottom).toHaveAttribute("data-islands-text-only", "true");
     });
 
     test("Tab from outside into a hidden window lands on Close and stays", async ({ page }) => {
@@ -392,37 +439,6 @@ test.describe("window frame in a real browser", () => {
       // And it differs from the neighbour, per the lead's test wording.
       const maxShadow = await max.evaluate((el) => getComputedStyle(el).boxShadow);
       expect(focusedMin.shadow).not.toBe(maxShadow);
-    });
-  });
-
-  test.describe("classic look", () => {
-    test.beforeEach(async ({ page }) => {
-      await openHarness(page, "islands", "off", "classic");
-    });
-
-    test("keeps the title bar of before: 32px, three round buttons, no glass", async ({ page }) => {
-      const bar = page.locator(".window-titlebar").last();
-      expect((await bar.boundingBox())!.height).toBe(32);
-      const close = bar.getByLabel("Close window");
-      expect((await close.boundingBox())!.width).toBe(12);
-      await expect(close).toHaveClass(/bg-traffic-close/);
-      await expect(page.locator("[data-testid=window-frame]")).toHaveCount(0);
-      await expect(page.locator("[data-glass]")).toHaveCount(0);
-    });
-
-    test("a window can be dragged by its title bar", async ({ page }) => {
-      const bar = page.locator(".window-titlebar").last();
-      const before = (await bar.boundingBox())!;
-      const cx = before.x + before.width / 2;
-      const cy = before.y + before.height / 2;
-      await page.mouse.move(cx, cy);
-      await page.mouse.down();
-      await page.mouse.move(cx + 120, cy + 80, { steps: 12 });
-      await page.mouse.up();
-      await page.waitForTimeout(300);
-      const after = (await bar.boundingBox())!;
-      expect(after.x - before.x).toBeGreaterThan(60);
-      expect(after.y - before.y).toBeGreaterThan(40);
     });
   });
 });

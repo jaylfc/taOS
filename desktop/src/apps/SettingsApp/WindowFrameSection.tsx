@@ -1,3 +1,4 @@
+import { useId } from "react";
 import { Button, Card, Label, Switch } from "@/components/ui";
 import { useLookStore, type FrameStyle } from "@/stores/look-store";
 
@@ -14,6 +15,7 @@ const FRAME_OPTIONS: { value: FrameStyle; label: string }[] = [
 ];
 
 export function WindowFrameSection() {
+  const hideId = useId();
   const look = useLookStore((s) => s.look);
   const frameStyle = useLookStore((s) => s.frameStyle);
   const setFrameStyle = useLookStore((s) => s.setFrameStyle);
@@ -44,10 +46,11 @@ export function WindowFrameSection() {
       </div>
       {frameStyle === "islands" && (
         <div className="flex items-center justify-between mt-4">
-          <Label className="text-xs text-shell-text-secondary cursor-pointer">
+          <Label htmlFor={hideId} className="text-xs text-shell-text-secondary cursor-pointer">
             Hide inactive window buttons
           </Label>
           <Switch
+            id={hideId}
             checked={hideInactiveIslands}
             onCheckedChange={(checked) => setHideInactiveIslands(checked)}
             aria-label="Hide inactive window buttons"

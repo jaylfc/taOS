@@ -15,7 +15,7 @@ const CHROMIUM = process.env.FRAME_CHROMIUM ?? "/usr/bin/chromium";
 
 export default defineConfig({
   testDir: "./tests",
-  testMatch: "window-frame.spec.ts",
+  testMatch: "window-*.spec.ts",
   fullyParallel: false,
   workers: 1,
   reporter: "list",

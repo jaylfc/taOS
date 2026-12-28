@@ -41,6 +41,12 @@ describe("Settings WindowFrameSection", () => {
     expect(toggle).toHaveAttribute("aria-checked", "true");
   });
 
+  it("toggles hide-inactive from its visible label too", () => {
+    render(<WindowFrameSection />);
+    fireEvent.click(screen.getByText("Hide inactive window buttons"));
+    expect(useLookStore.getState().hideInactiveIslands).toBe(true);
+  });
+
   it("reflects a saved glass frame style on mount", () => {
     useLookStore.setState({ frameStyle: "glass" });
     render(<WindowFrameSection />);

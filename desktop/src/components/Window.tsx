@@ -7,7 +7,6 @@ import { getApp } from "@/registry/app-registry";
 import { getSnapBounds } from "@/hooks/use-snap-zones";
 import { useIsMobile } from "@/hooks/use-is-mobile";
 import { WindowContent } from "./WindowContent";
-import { ClassicTitleBar } from "./window/ClassicTitleBar";
 import { WindowFrame } from "./window/WindowFrame";
 import { InstallHelperPanel } from "./InstallHelperPanel";
 
@@ -180,14 +179,6 @@ function WindowImpl({ win, onDrag, onDragStop }: Props) {
     onMinimize: () => minimizeWindow(win.id),
     onMaximize: () => maximizeWindow(win.id),
   };
-  const content = (
-    <WindowContent
-      appId={win.appId}
-      windowId={win.id}
-      props={win.props}
-      launchNonce={win.launchNonce}
-    />
-  );
   const installPanel = installOpen && app && (
     <InstallHelperPanel
       appId={win.appId}
@@ -202,10 +193,16 @@ function WindowImpl({ win, onDrag, onDragStop }: Props) {
       size={{ width: displaySize.w, height: displaySize.h }}
       minWidth={minSize.w}
       minHeight={minSize.h}
-      style={{ zIndex: win.zIndex }}
+      style={{
+        zIndex: win.zIndex,
+        // Islands: the gaps between the pills belong to what lies behind the
+        // window; the pills and the content take the pointer back.
+        pointerEvents: win.minimized || (!classic && frameStyle === "islands") ? "none" : undefined,
+      }}
+      resizeHandleWrapperStyle={{ pointerEvents: "auto" }}
       dragHandleClassName="window-titlebar"
       disableDragging={win.maximized || isMobile}
-      enableResizing={!win.maximized && !win.snapped && !isMobile}
+      enableResizing={!win.minimized && !win.maximized && !win.snapped && !isMobile}
       onDragStart={handleDragStart}
       onDrag={handleDrag}
       onDragStop={handleDragStop}
@@ -217,6 +214,8 @@ function WindowImpl({ win, onDrag, onDragStop }: Props) {
       onContextMenu={(e: React.MouseEvent) => e.stopPropagation()}
     >
       <motion.div
+        // A minimised window stays mounted but takes no clicks and no focus.
+        inert={win.minimized}
         className={
           classic
             ? `flex flex-col h-full rounded-[var(--spacing-window-radius)] overflow-hidden border ${
@@ -244,33 +243,28 @@ function WindowImpl({ win, onDrag, onDragStop }: Props) {
           // Layout containment only. `paint` would cut everything the children
           // draw outside this box, which removed the window shadow entirely.
           contain: classic ? "layout paint" : "layout",
-          pointerEvents: win.minimized ? "none" : undefined,
         }}
       >
         {/* Classic look: the title bar of before. Glass look: Islands (default)
             floats the buttons and the app icon + name as separate glass pills
             over the wallpaper; Glass frame lays the content into a pane of
-            glass. Both are presentational and own the drag handle. */}
-        {classic ? (
-          <>
-            <ClassicTitleBar {...chrome} installPanel={installPanel} />
-            <div className="flex-1 overflow-auto bg-shell-bg-deep">{content}</div>
-          </>
-        ) : (
-          <WindowFrame
-            {...chrome}
-            frameStyle={frameStyle}
-            focused={win.focused}
-            hideInactiveIslands={hideInactiveIslands}
-            iconName={app?.icon ?? ""}
-          >
-            {/* The frame's content box scrolls, so nothing in here may. */}
-            <div className="relative h-full">
-              <div className="h-full">{content}</div>
-              {installPanel}
-            </div>
-          </WindowFrame>
-        )}
+            glass. One frame for all three, so changing the look keeps the
+            running app; it is presentational and owns the drag handle. */}
+        <WindowFrame
+          {...chrome}
+          frameStyle={classic ? "classic" : frameStyle}
+          focused={win.focused}
+          hideInactiveIslands={hideInactiveIslands}
+          iconName={app?.icon ?? ""}
+          installPanel={installPanel}
+        >
+          <WindowContent
+            appId={win.appId}
+            windowId={win.id}
+            props={win.props}
+            launchNonce={win.launchNonce}
+          />
+        </WindowFrame>
       </motion.div>
     </Rnd>
   );

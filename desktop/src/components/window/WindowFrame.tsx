@@ -3,8 +3,11 @@ import * as icons from "lucide-react";
 import { Glass } from "@/components/glass/Glass";
 import { useDeviceMode } from "@/hooks/use-device-mode";
 import type { FrameStyle } from "@/stores/look-store";
+import { ClassicTitleBar } from "./ClassicTitleBar";
+import { useRowHover } from "./use-row-hover";
 
-// The window frame is the chrome around a window's content. Two styles ship:
+// The window frame is the chrome around a window's content. The classic look
+// keeps its own title bar; the glass look has two styles:
 //   islands (default): the title buttons and the app icon + name float above
 //     the window as separate glass pills, the wallpaper showing between them.
 //     Costs 48px of height per window. The focused window's pills are full
@@ -18,6 +21,11 @@ import type { FrameStyle } from "@/stores/look-store";
 // This component is presentational: Window.tsx owns the store reads, the drag
 // wiring and the window animation, and passes the frame style, focus and
 // hide-inactive flag in.
+//
+// Every style renders the SAME tree: shell > [pane] [title row] [content box].
+// Only class names and the parts before the content box differ, so switching the
+// look or the frame never remounts the app inside (a terminal would lose its
+// session). Keep the content box at that one place in the tree.
 
 // The three window-button symbols, as in the approved pictures: close (x),
 // minimise (a dash), full size / restore (squares). Strokes, not fills.
@@ -56,7 +64,7 @@ function appIconComponent(iconName: string): icons.LucideIcon {
 }
 
 export interface WindowFrameProps {
-  frameStyle: FrameStyle;
+  frameStyle: FrameStyle | "classic";
   focused: boolean;
   hideInactiveIslands: boolean;
   title: string;
@@ -68,6 +76,9 @@ export interface WindowFrameProps {
   // installable (PWA) apps on desktop; the glass frame keeps it in its title
   // row. Window.tsx owns the open/install state and passes the setter in.
   onInstall?: () => void;
+  // The open install panel. Classic hangs it off the title bar, the glass look
+  // off the content.
+  installPanel?: ReactNode;
   onClose: () => void;
   onMinimize: () => void;
   onMaximize: () => void;
@@ -99,7 +110,7 @@ function WindowButtons({
   if (variant === "islands") {
     // Picture B: 32x28 buttons, 14px radius, the symbol in the text colour.
     const btn =
-      "w-8 h-7 rounded-xl flex items-center justify-center text-shell-text-secondary transition-colors hover:bg-white/15 hover:text-shell-text focus:outline-none focus-visible:ring-2 focus-visible:ring-shell-border-strong";
+      "w-8 h-7 rounded-xl flex items-center justify-center text-shell-text-secondary transition-colors hover:bg-white/15 hover:text-shell-text focus:outline-none focus-visible:ring-2 focus-visible:ring-accent-strong";
     return (
       <span className="group flex items-center gap-0" data-testid="frame-buttons">
         <button
@@ -145,7 +156,7 @@ function WindowButtons({
   // ([&>svg]): at rest the symbol is opacity 0 (empty rings, as in the approved
   // picture C), and it fades in on pointer-over the group or keyboard focus.
   const btn =
-    "w-[24px] h-[24px] flex items-center justify-center rounded-full text-shell-text [&_svg]:opacity-0 [&_svg]:transition-opacity group-hover:[&_svg]:opacity-100 group-focus-within:[&_svg]:opacity-100 focus-visible:[&_svg]:opacity-100 focus:outline-none focus-visible:ring-2 focus-visible:ring-shell-border-strong";
+    "w-[24px] h-[24px] flex items-center justify-center rounded-full text-shell-text [&_svg]:opacity-0 [&_svg]:transition-opacity group-hover:[&_svg]:opacity-100 group-focus-within:[&_svg]:opacity-100 focus-visible:[&_svg]:opacity-100 focus:outline-none focus-visible:ring-2 focus-visible:ring-accent-strong";
   const ring =
     "w-[15px] h-[15px] rounded-full flex items-center justify-center";
   return (
@@ -195,6 +206,7 @@ export function WindowFrame({
   iconName = "",
   maximized = false,
   onInstall,
+  installPanel,
   onClose,
   onMinimize,
   onMaximize,
@@ -202,124 +214,99 @@ export function WindowFrame({
 }: WindowFrameProps) {
   const deviceMode = useDeviceMode();
   const isPhone = deviceMode !== "desktop";
-  const [hoverIslands, setHoverIslands] = useState(false);
+  const classic = frameStyle === "classic";
+  const glass = frameStyle === "glass";
+  // On a phone there is no islands row (the phone has its own header).
+  const islandsRow = frameStyle === "islands" && !isPhone;
+  const canHide = islandsRow && !focused && hideInactiveIslands;
+  const [rowRef, hoverIslands] = useRowHover<HTMLDivElement>(canHide);
   const [focusWithin, setFocusWithin] = useState(false);
 
   // The islands come back on hover of the ROW (not the whole window) AND on
   // keyboard focus inside them (the card requires them to stay reachable by
   // keyboard and screen reader).
-  const textOnly =
-    frameStyle === "islands" && !focused && hideInactiveIslands && !hoverIslands && !focusWithin;
-  const frameAttrs = {
-    "data-testid": "window-frame",
-    "data-frame-style": frameStyle,
-    "data-focused": focused ? "true" : "false",
-    "data-hide-inactive": hideInactiveIslands ? "true" : "false",
-    "data-islands-text-only": textOnly ? "true" : "false",
-  } as const;
+  const textOnly = canHide && !hoverIslands && !focusWithin;
+  const frameAttrs = classic
+    ? {}
+    : {
+        "data-testid": "window-frame",
+        "data-frame-style": frameStyle,
+        "data-focused": focused ? "true" : "false",
+        "data-hide-inactive": hideInactiveIslands ? "true" : "false",
+        "data-islands-text-only": textOnly ? "true" : "false",
+      };
+  const buttons = { focused, maximized, onClose, onMinimize, onMaximize };
 
   // Glass frame: one pane of glass, the content a card laid into it, three ring
-  // buttons in the title row. The pane is a real <Glass> so reduce effects and
-  // the classic look are honoured. Maximalised windows reach the screen edges,
-  // so the pane loses its rounded corners there. Window.tsx keeps the chrome
-  // box transparent and unclipped so the pane reads as glass, not as a sheet
-  // on an opaque background (point 1 of bus 16761).
-  if (frameStyle === "glass") {
-    return (
-      <div {...frameAttrs} className="flex h-full w-full">
-        <Glass
-          radius={maximized ? 0 : 24}
-          over="wallpaper"
-          className={`flex flex-col h-full w-full p-2 ${maximized ? "rounded-none" : ""}`}
-          data-testid="frame-glass-pane"
-        >
-          <div className="window-titlebar flex items-center gap-2.5 h-9 px-2 shrink-0 select-none cursor-default">
-            <WindowButtons
-              variant="glass"
-              focused={focused}
-              maximized={maximized}
-              onClose={onClose}
-              onMinimize={onMinimize}
-              onMaximize={onMaximize}
-            />
-            <span className="flex-1 text-center text-xs text-shell-text-secondary truncate">
-              {title}
-            </span>
-            {onInstall && (
-              <button
-                className="w-7 h-7 rounded-full flex items-center justify-center text-shell-text-secondary hover:bg-white/15 hover:text-shell-text"
-                style={ringStyle}
-                onClick={(e) => { e.stopPropagation(); onInstall(); }}
-                aria-label={`Install ${title} as app`}
-                title={`Install ${title}`}
-              >
-                <svg width="11" height="11" viewBox="0 0 11 11" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-                  <path d="M5.5 1v6M2.5 5l3 3 3-3" />
-                  <path d="M1 9h9" />
-                </svg>
-              </button>
-            )}
-            {!onInstall && <span className="w-7" />}
-          </div>
-          <div
-            className="flex-1 min-h-0 overflow-auto bg-shell-bg-deep rounded-[17px]"
-            data-testid="frame-content"
+  // buttons in the title row. The pane is a real <Glass> so reduce effects are
+  // honoured. It lies BEHIND the row and the content (a sibling, not their
+  // parent), so the content keeps its place in the tree. Maximalised windows
+  // reach the screen edges, so the pane loses its rounded corners there.
+  // Window.tsx keeps the chrome box transparent and unclipped so the pane reads
+  // as glass, not as a sheet on an opaque background (point 1 of bus 16761).
+  const pane = glass && (
+    <Glass
+      radius={maximized ? 0 : 24}
+      over="wallpaper"
+      className="absolute inset-0"
+      data-testid="frame-glass-pane"
+    />
+  );
+
+  let titleRow: ReactNode = null;
+  if (classic) {
+    titleRow = (
+      <ClassicTitleBar
+        title={title}
+        maximized={maximized}
+        onInstall={onInstall}
+        installPanel={installPanel}
+        onClose={onClose}
+        onMinimize={onMinimize}
+        onMaximize={onMaximize}
+      />
+    );
+  } else if (glass) {
+    titleRow = (
+      <div className="window-titlebar relative flex items-center gap-2.5 h-9 px-2 shrink-0 select-none cursor-default">
+        <WindowButtons variant="glass" {...buttons} />
+        <span className="flex-1 text-center text-xs text-shell-text-secondary truncate">
+          {title}
+        </span>
+        {onInstall && (
+          <button
+            className="w-7 h-7 rounded-full flex items-center justify-center text-shell-text-secondary hover:bg-white/15 hover:text-shell-text"
+            style={ringStyle}
+            onClick={(e) => { e.stopPropagation(); onInstall(); }}
+            aria-label={`Install ${title} as app`}
+            title={`Install ${title}`}
           >
-            {children}
-          </div>
-        </Glass>
+            <svg width="11" height="11" viewBox="0 0 11 11" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+              <path d="M5.5 1v6M2.5 5l3 3 3-3" />
+              <path d="M1 9h9" />
+            </svg>
+          </button>
+        )}
+        {!onInstall && <span className="w-7" />}
       </div>
     );
-  }
-
-  // Islands frame: the buttons and the app icon + name float as separate glass
-  // pills above the window; the wallpaper shows between them. The row is always
-  // 48px so the content never jumps when focus changes. On a phone there is no
-  // islands row (the phone has its own header).
-  if (isPhone) {
-    return (
-      <div {...frameAttrs} className="flex flex-col h-full w-full">
-        <div className="flex-1 min-h-0 overflow-hidden" data-testid="frame-content">
-          {children}
-        </div>
-      </div>
-    );
-  }
-
-  const IconComp = appIconComponent(iconName);
-  const pillDim = !focused ? "opacity-60" : "";
-
-  // The title island in its two states. Both are the SAME element, so focusing
-  // it never unmounts anything (point 6). Full: a glass pill with the icon and
-  // the name. Text only (hide-inactive, unfocused, row not hovered): just the
-  // icon and the name as text, no pane, no rim, no blur (point 4). The pane is
-  // suppressed with the data-text-only attribute and the matching CSS rule in
-  // tokens.css, because the Glass component paints its surface, rim and blur
-  // after any inline style and a pseudo-element cannot be reached inline.
-  const titleIslandAttrs = { "data-text-only": textOnly ? "true" : "false" } as const;
-
-  return (
-    <div
-      {...frameAttrs}
-      className="flex flex-col h-full w-full"
-      onFocus={() => setFocusWithin(true)}
-      onBlur={(e) => {
-        // Only collapse when focus leaves the whole frame.
-        if (!e.currentTarget.contains(e.relatedTarget as Node)) setFocusWithin(false);
-      }}
-    >
-      {/* Islands row: always 48px. The gaps between the pills let clicks and
-          drags through to whatever lies behind; only the pills drag (they carry
-          the window-titlebar class). The pills carry no tabIndex: the buttons
-          are focusable themselves, and when hidden they stay mounted at
-          opacity 0 so tabbing in lands on Close and never unmounts it. Only
-          THIS row brings the hidden islands back on hover (point 5), not the
-          whole window. Maximalised windows reach the screen edges, so the
-          content card loses its rounded corners there. */}
+  } else if (islandsRow) {
+    const IconComp = appIconComponent(iconName);
+    const pillDim = !focused ? "opacity-60" : "";
+    // The buttons and the app icon + name float as separate glass pills above
+    // the window; the wallpaper shows between them.
+    // Islands row: always 48px. The gaps between the pills let clicks and
+    // drags through to whatever lies behind; only the pills drag (they carry
+    // the window-titlebar class). The pills carry no tabIndex: the buttons
+    // are focusable themselves, and when hidden they stay mounted at
+    // opacity 0 so tabbing in lands on Close and never unmounts it. Only
+    // THIS row brings the hidden islands back on hover (point 5), not the
+    // whole window. Maximalised windows reach the screen edges, so the
+    // content card loses its rounded corners there.
+    titleRow = (
       <div
+        ref={rowRef}
         className="relative flex items-center gap-2 h-12 shrink-0 px-1 pointer-events-none"
-        onMouseEnter={() => setHoverIslands(true)}
-        onMouseLeave={() => setHoverIslands(false)}
       >
         {/* Buttons island. Always mounted; with hide-inactive on an unfocused
             window it drops to opacity 0, leaves the flow (so the title text
@@ -339,14 +326,7 @@ export function WindowFrame({
           }`}
           data-testid="frame-island-buttons"
         >
-          <WindowButtons
-            variant="islands"
-            focused={focused}
-            maximized={maximized}
-            onClose={onClose}
-            onMinimize={onMinimize}
-            onMaximize={onMaximize}
-          />
+          <WindowButtons variant="islands" {...buttons} />
         </Glass>
         {/* Title island: icon + name, the same element in both states. In
             text-only mode the data-text-only attribute plus the tokens.css
@@ -356,7 +336,7 @@ export function WindowFrame({
           over="wallpaper"
           role="group"
           aria-label={title}
-          {...titleIslandAttrs}
+          data-text-only={textOnly ? "true" : "false"}
           className={`window-titlebar h-10 flex items-center gap-2 pointer-events-auto cursor-default max-w-[55%] transition-opacity ${
             textOnly ? "px-0" : `px-3.5 ${pillDim}`
           }`}
@@ -392,20 +372,44 @@ export function WindowFrame({
           </Glass>
         )}
       </div>
-      {/* Content: the only place a background, border, shadow and the scroll
-          are painted, so the islands float over the wallpaper. The body carries
-          the same thin rim as the pills (a 1px border in the shell border
-          token, stronger when focused) and the window shadow, focused deeper
-          than unfocused (point 3 of bus 16761). One scroll container. */}
-      <div
-        className={`flex-1 min-h-0 overflow-auto bg-shell-bg-deep border rounded-[var(--spacing-window-radius)] ${
-          focused
-            ? "border-shell-border-strong shadow-[var(--shadow-window)]"
-            : "border-shell-border shadow-[var(--shadow-window-unfocused)]"
-        } ${maximized ? "rounded-none" : ""}`}
-        data-testid="frame-content"
-      >
-        {children}
+    );
+  }
+
+  // The content box: the only place a background, border, shadow and the scroll
+  // are painted, so the islands float over the wallpaper. In Islands it carries
+  // the same thin rim as the pills (a 1px border in the shell border token,
+  // stronger when focused) and the window shadow, focused deeper than unfocused
+  // (point 3 of bus 16761). Window.tsx lets the pointer through its box in
+  // Islands (the gaps in the row belong to what lies behind), so the content
+  // takes it back here.
+  let contentClass = "flex-1 min-h-0 overflow-auto bg-shell-bg-deep";
+  if (glass) contentClass += " relative rounded-[17px]";
+  else if (islandsRow) {
+    contentClass += ` pointer-events-auto border rounded-[var(--spacing-window-radius)] ${
+      focused
+        ? "border-shell-border-strong shadow-[var(--shadow-window)]"
+        : "border-shell-border shadow-[var(--shadow-window-unfocused)]"
+    } ${maximized ? "rounded-none" : ""}`;
+  } else if (!classic) contentClass = "flex-1 min-h-0 overflow-hidden pointer-events-auto";
+
+  return (
+    <div
+      {...frameAttrs}
+      className={`flex flex-col h-full w-full ${glass ? "relative p-2" : ""}`}
+      onFocus={() => setFocusWithin(true)}
+      onBlur={(e) => {
+        // Only collapse when focus leaves the whole frame.
+        if (!e.currentTarget.contains(e.relatedTarget as Node)) setFocusWithin(false);
+      }}
+    >
+      {pane}
+      {titleRow}
+      <div className={contentClass} data-testid="frame-content">
+        {/* The content box scrolls, so nothing in here may. */}
+        <div className="relative h-full">
+          <div className="h-full">{children}</div>
+          {!classic && installPanel}
+        </div>
       </div>
     </div>
   );

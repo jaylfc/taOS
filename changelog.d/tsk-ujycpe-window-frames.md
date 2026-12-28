@@ -6,3 +6,7 @@
   - New `WindowFrameSection` (`desktop/src/apps/SettingsApp/WindowFrameSection.tsx`) adds the Islands / Glass frame buttons and the hide-inactive toggle to Desktop & Dock.
   - Real-browser frame tests (`desktop/frame-harness/`): a small Vite harness mounts the real `Window` over a wallpaper so Playwright can drag a window by its title row in both styles, click the three buttons, check the content top does not move on a focus change, and scroll long content. Kept outside the app's `tests/` directory so the CI desktop-e2e job (webkit, real backend) does not run it.
   - The classic look keeps the title bar it had (`desktop/src/components/window/ClassicTitleBar.tsx`); the frame choice is shown only in the glass look, and "Hide inactive window buttons" only for Islands.
+  - Changing the look or the window frame keeps every open app running: Classic, Islands and Glass frame share one element tree, so a terminal keeps its session and Settings stays on its page.
+  - In Islands the gaps between the pills let clicks through to the window below, and pointing at any part of the row brings hidden buttons back, not only the app name.
+  - A minimised window takes no clicks and no keyboard focus while it is out of sight.
+  - The keyboard focus ring on the window buttons uses `--color-accent-strong`, so it stands out from the window by at least 3:1.
