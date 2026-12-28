@@ -75,6 +75,16 @@ private Q_SLOTS:
         QVERIFY(waitFor([&] { return feed->property("totalCount").toInt() > 0; }));
         QVERIFY(shows(u"notificationList"_s));
         TOUCH_PAGE(m_win, "notifications", u"main"_s);
+        // the second page: the filter menu, a sheet on a phone
+        QQuickItem *button = nullptr;
+        QVERIFY(waitFor([&] {
+            button = findItem(m_win->contentItem(), [](QQuickItem *i) { return i->objectName() == u"filterButton"_s && i->isVisible(); });
+            return button != nullptr;
+        }));
+        QMetaObject::invokeMethod(button, "clicked");
+        QObject *menu = m_win->findChild<QObject *>(u"filterMenu"_s);
+        QVERIFY(menu && waitFor([&] { return menu->property("opened").toBool(); }));
+        TOUCH_SHEET_PAGE(m_win, "notifications", u"filter-menu"_s);
     }
 
     void decisions_data()
@@ -193,14 +203,6 @@ private Q_SLOTS:
             QVERIFY(feed && waitFor([&] { return feed->property("totalCount").toInt() > 0; }));
             QVERIFY(shows(u"notificationList"_s));
             QTest::qWait(300);
-            for (const QString &name : {u"filterAll"_s, u"filterInfo"_s, u"filterSuccess"_s, u"filterWarning"_s, u"filterError"_s, u"filterUnread"_s}) {
-                QQuickItem *pill = itemNamed(m_win->contentItem(), name);
-                QVERIFY2(pill, qPrintable(name));
-                auto *label = pill->property("contentItem").value<QQuickItem *>();
-                same(name + u" height"_s, pill->height(), 24);
-                same(name + u" width"_s, pill->width(), label->implicitWidth() + 20);
-                same(name + u" inset"_s, pill->property("topInset").toReal() + pill->property("leftInset").toReal(), 0);
-            }
             const auto open = all([](QQuickItem *i) { return isType(i, "TaosButton") && i->property("text").toString() == u"Open"_s && i->isVisible(); });
             QVERIFY2(!open.isEmpty(), "no sign-in card");
             same(u"sign-in Open margin"_s, margin(open.first()), 0);
