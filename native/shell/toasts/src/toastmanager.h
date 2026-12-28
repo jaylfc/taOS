@@ -48,6 +48,6 @@ private:
     ToastSettings *m_settings;
     QQmlEngine *m_engine;
     DockPresenceClient *m_dockPresence = nullptr;
-    QSet<QString> m_openOutputs;
+    QHash<QString, QString> m_openCards; // outputKey -> pinned toast key
     QHash<QScreen *, QQuickView *> m_views;
 };

@@ -43,6 +43,10 @@ public:
     void clearSource(const QString &source);
     bool contains(const QString &key) const;
     Toast toast(const QString &key) const;
+    /// Pin a specific notification (by notifyd id) so it stands for its app's group, is always among the shown
+    /// cards, and gets a fresh lifetime. Returns false if the card is not in the model (expired/muted/unknown).
+    bool pinCard(quint32 notifyId, QString *pinnedKey = nullptr);
+    QString pinnedKey() const { return m_pinnedKey; }
     /// Every toast held (shown or waiting), oldest first.
     QStringList keys() const;
     int hiddenCount() const;
@@ -78,6 +82,7 @@ Q_SIGNALS:
     void appSeen(const QString &appKey, const QString &name);
     void countChanged();
     void suppressedChanged();
+    void pinnedCardClosed(const QString &key);
 
 private:
     struct Held
@@ -106,6 +111,7 @@ private:
     std::function<qint64()> m_clock;
     QList<Held> m_held;          ///< oldest first
     QStringList m_rows;          ///< keys of the rows shown, top first
+    QString m_pinnedKey;
     QHash<QString, int> m_stack; ///< row key -> toasts of that app
     int m_hidden = 0, m_suppressed = 0;
     qint64 m_seq = 0;

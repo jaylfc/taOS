@@ -230,18 +230,33 @@ private slots:
         QCOMPARE(fakeNotifyd.lastId, quint32(0));
         dock.releaseKeyboard();
 
-        // Normal answer after guard succeeds and forwards to notifyd.
+        // Identical re-push after guard elapsed must NOT restart the guard -> answer goes through immediately.
+        svc->pushNotification(42, u"Agents"_s, u"Mira asks"_s, u"May I delete the 14 old test files?"_s,
+                              {u"no"_s, u"No"_s, u"yes"_s, u"Yes, delete"_s}, true);
+        QTest::qWait(30);
         auto *yesBtn = findVisual(pillSlot, u"pillAction:yes"_s);
         QVERIFY(yesBtn && yesBtn->isVisible());
         pill.invokeAction(42, u"yes"_s);
         QTRY_COMPARE_WITH_TIMEOUT(fakeNotifyd.lastId, quint32(42), 3000);
         QCOMPARE(fakeNotifyd.lastAction, u"yes"_s);
 
-        // 6. Truncated question body: answer buttons are HIDDEN, only "Open" is shown.
+        // Same notifyId replaced with DIFFERENT body restarts the 400 ms guard -> immediate answer sends NOTHING.
         fakeNotifyd.lastId = 0;
-        const QString longBody = QString(320, QLatin1Char('A')) + u" critical warning"_s;
-        svc->pushNotification(43, u"Agents"_s, u"Mira asks"_s, longBody,
+        fakeNotifyd.lastAction.clear();
+        svc->pushNotification(42, u"Agents"_s, u"Mira asks"_s, u"Actually delete the entire home folder?"_s,
                               {u"no"_s, u"No"_s, u"yes"_s, u"Yes, delete"_s}, true);
+        QTRY_COMPARE_WITH_TIMEOUT(pill.body(), u"Actually delete the entire home folder?"_s, 3000);
+        pill.invokeAction(42, u"yes"_s);
+        QTest::qWait(60);
+        QCOMPARE(fakeNotifyd.lastId, quint32(0));
+
+        // 6. Truncated question body (including wide CJK action labels): answer buttons are HIDDEN, only "Open" is shown,
+        // and REALLY clicking the Open button invokes openCard.
+        fakeNotifyd.lastId = 0;
+        openedCardId = 0;
+        const QString wideBody = u"May I delete all fourteen archived backup snapshots from last month before running the upgrade?"_s;
+        svc->pushNotification(43, u"Agents"_s, u"Mira asks"_s, wideBody,
+                              {u"no"_s, u"いいえ、キャンセルする"_s, u"yes"_s, u"はい、すべて削除する"_s}, true);
         QTRY_COMPARE_WITH_TIMEOUT(pill.notifyId(), quint32(43), 3000);
         view.resize(dock.layout().surface);
         QTest::qWait(40);
@@ -249,15 +264,19 @@ private slots:
         QVERIFY(openBtn && openBtn->isVisible());
         auto *truncYes = findVisual(pillSlot, u"pillAction:yes"_s);
         QVERIFY(!truncYes || !truncYes->isVisible());
+        const QPoint openPt = openBtn->mapToScene(QPointF(openBtn->width() / 2.0, openBtn->height() / 2.0)).toPoint();
+        QTest::mouseClick(&view, Qt::LeftButton, Qt::NoModifier, openPt);
+        QTRY_COMPARE_WITH_TIMEOUT(openedCardId, quint32(43), 3000);
 
-        // 7. Reply-only question (no actions): shows "Open", clicking/activating opens card.
+        // 7. Reply-only question (no actions): shows "Open", clicking opens card.
         openedCardId = 0;
         svc->pushNotification(44, u"Messages"_s, u"Alex"_s, u"Quick reply?"_s, {}, true);
         QTRY_COMPARE_WITH_TIMEOUT(pill.notifyId(), quint32(44), 3000);
         QTest::qWait(30);
         QVERIFY(openBtn && openBtn->isVisible());
-        pill.openCard(44, u"default"_s);
-        QCOMPARE(openedCardId, quint32(44));
+        const QPoint openPt2 = openBtn->mapToScene(QPointF(openBtn->width() / 2.0, openBtn->height() / 2.0)).toPoint();
+        QTest::mouseClick(&view, Qt::LeftButton, Qt::NoModifier, openPt2);
+        QTRY_COMPARE_WITH_TIMEOUT(openedCardId, quint32(44), 3000);
 
         // 8. Lock mode: private question is hidden, volume still shows.
         store.setLocked(true);
@@ -402,9 +421,60 @@ private slots:
         QTest::qWait(40);
         QVERIFY(!barMgr2.osdVisible());
 
-        // "Open" from the pill shows the toast card on that output even while PillOutputs still has outKey.
-        toastMgr.openCard(43, outKey);
+        // Unknown notifyId: openCard sets NO override -> views() stays 0.
+        toastMgr.openCard(999, outKey);
+        QCOMPARE(toastMgr.views().size(), 0);
+
+        // Two notifications of the same app (fd:101 older, fd:102 newer): Open on the older one shows fd:101
+        // at row 0, and closing fd:101 while fd:102 is still held restores suppression immediately.
+        Toast t1;
+        t1.key = u"fd:101"_s; t1.source = u"fd"_s; t1.app = u"Messages"_s; t1.appKey = u"messages"_s;
+        t1.summary = u"Older"_s; t1.body = u"First message"_s;
+        Toast t2;
+        t2.key = u"fd:102"_s; t2.source = u"fd"_s; t2.app = u"Messages"_s; t2.appKey = u"messages"_s;
+        t2.summary = u"Newer"_s; t2.body = u"Second message"_s;
+        QCOMPARE(tModel.add(t1), Verdict::Show);
+        QCOMPARE(tModel.add(t2), Verdict::Show);
+        QCOMPARE(tModel.data(tModel.index(0), ToastModel::KeyRole).toString(), u"fd:102"_s);
+
+        toastMgr.openCard(101, outKey);
         QCOMPARE(toastMgr.views().size(), 1);
+        QCOMPARE(tModel.data(tModel.index(0), ToastModel::KeyRole).toString(), u"fd:101"_s);
+
+        // Close fd:101 while fd:102 remains held -> suppression resumes immediately (views() == 0).
+        tModel.remove(u"fd:101"_s);
+        QVERIFY(tModel.contains(u"fd:102"_s));
+        QCOMPARE(toastMgr.views().size(), 0);
+
+        // Real 2a end-to-end path: DockManager with its own DockPresenceServer + DockPresenceClient,
+        // pill connected and AT REST -> stop taos-pilld -> pillOutputs becomes empty!
+        presenceSrv.stop();
+        QDBusConnection dmBus = pbus.connect(u"dm-pres-srv"_s);
+        QDBusConnection dmCliBus = pbus.connect(u"dm-pres-cli"_s);
+        QVERIFY(dmBus.isConnected() && dmCliBus.isConnected());
+        StubNet dmNet;
+        StubAudio dmAudio;
+        StubBt dmBt;
+        qmlRegisterSingletonInstance("Taos.Dock", 1, 0, "Theme", &theme);
+        qmlRegisterSingletonInstance("Taos.Dock", 1, 0, "Dock", &dock);
+        qmlRegisterSingletonInstance("Taos.Dock", 1, 0, "DockSettings", dock.settings());
+        qmlRegisterSingletonInstance("Taos.Dock", 1, 0, "Pill", &pill);
+        qmlRegisterSingletonInstance("Taos.Dock", 1, 0, "Network", &dmNet);
+        qmlRegisterSingletonInstance("Taos.Dock", 1, 0, "Audio", &dmAudio);
+        qmlRegisterSingletonInstance("Taos.Dock", 1, 0, "Bluetooth", &dmBt);
+        QQmlEngine dmEngine;
+        dmEngine.addImageProvider(u"dockicon"_s, new DockIconProvider(&theme));
+        DockManager realMgr(&dock, &dmEngine, &theme, &pill);
+        realMgr.setPresenceBus(dmBus);
+        realMgr.start();
+        DockPresenceClient realCli(dmCliBus, 0);
+        realCli.start();
+        QCOMPARE(pill.kind(), u"rest"_s);
+        QTRY_VERIFY_WITH_TIMEOUT(realCli.pillPresentOn(outKey), 3000);
+        // Kill taos-pilld while pill is AT REST -> PillClient emits changed() -> DockManager clears PillOutputs!
+        srvBus.unregisterService(u"my.taos.Pilld"_s);
+        QTRY_VERIFY_WITH_TIMEOUT(!pill.connected(), 3000);
+        QTRY_VERIFY_WITH_TIMEOUT(realCli.pillOutputs().isEmpty(), 3000);
     }
 };
 

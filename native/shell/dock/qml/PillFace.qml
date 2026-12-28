@@ -35,16 +35,9 @@ Item {
     readonly property string closePath: "M6 6l12 12M18 6 6 18"
     // Rule from Toast.qml/ToastActions.qml: never allow answering a question whose title or body is truncated,
     // or a reply-only question with no actions; show "Open" instead so the person reads/answers in the full card.
-    // Measured against fixed-width probes (width with action buttons present) so toggling buttons never causes a layout loop.
-    readonly property real actionsReserveW: {
-        if (pf.actions.length === 0) return 0
-        var sum = (pf.actions.length - 1) * 8
-        for (var i = 0; i < pf.actions.length; ++i) {
-            var lbl = String(pf.actions[i].label || "")
-            sum += Math.max(54, lbl.length * (pf.labelPx * 0.62) + 30)
-        }
-        return sum + 12
-    }
+    // Measured against real font-shaped button widths (actionProbeRow) and fixed-width text probes so wide
+    // scripts (CJK, capitals) are measured accurately and toggling buttons never causes a layout loop.
+    readonly property real actionsReserveW: pf.actions.length > 0 ? (actionProbeRow.implicitWidth + 12) : 0
     readonly property real questionTextProbeW: Math.max(40, content.width - 38 - 12 - actionsReserveW)
     readonly property bool questionReadable: pf.actions.length > 0 && !qTitleProbe.truncated && !qBodyProbe.truncated
 
@@ -100,6 +93,31 @@ Item {
                 capStyle: ShapePath.RoundCap
                 joinStyle: ShapePath.RoundJoin
                 PathSvg { path: pg.svgPath }
+            }
+        }
+    }
+
+    // Offscreen probe measuring exact action button row width using the same font and padding (+30, min 54).
+    Row {
+        id: actionProbeRow
+        opacity: 0
+        enabled: false
+        Accessible.ignored: true
+        spacing: 8
+        Repeater {
+            model: pf.actions
+            delegate: Item {
+                required property var modelData
+                width: Math.max(54, probeLbl.implicitWidth + 30)
+                height: 1
+                Text {
+                    id: probeLbl
+                    text: modelData.label
+                    textFormat: Text.PlainText
+                    font.family: Theme.fontStack
+                    font.pixelSize: pf.labelPx
+                    font.weight: Font.DemiBold
+                }
             }
         }
     }

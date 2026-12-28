@@ -157,6 +157,13 @@ add_test(NAME test_dockstatusqml COMMAND test_dockstatusqml)
 set_tests_properties(test_dockstatusqml PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_QUICK_BACKEND=software;LC_ALL=C" TIMEOUT 120)
 
 qt_add_executable(test_dockpill tests/test_dockpill.cpp src/dockmanager.cpp src/dockmanager.h ../bar/src/barmanager.cpp ../bar/src/barmanager.h ../bar/src/menuhost.cpp ../bar/src/menuhost.h ../toasts/src/toastmanager.cpp ../toasts/src/toastmanager.h)
+qt_add_resources(test_dockpill dockpill_dock_resources
+    PREFIX /taos/dock
+    BASE ${CMAKE_CURRENT_SOURCE_DIR}
+    FILES qml/Dock.qml qml/Taskbar.qml qml/TaskbarButton.qml qml/DockItem.qml qml/DockMenu.qml
+        qml/DockSettings.qml qml/Tip.qml qml/MenuGlyph.qml qml/MenuPanel.qml qml/DockGlass.qml
+        qml/ItemFace.qml qml/ZoneGlyph.qml qml/ClockFace.qml qml/StatusFace.qml qml/PillFace.qml
+        qml/QuickSettings.qml)
 qt_add_resources(test_dockpill dockpill_toasts_resources
     PREFIX /taos/toasts
     BASE ${CMAKE_CURRENT_SOURCE_DIR}/../toasts
