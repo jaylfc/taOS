@@ -99,7 +99,7 @@ Installing the package never starts greetd, never changes the default target and
 
 `taos-desktop-session` depends on `network-manager` and `wpasupplicant` so both first installs (`distro/setup.sh`) and existing desktops updated by `taos-update` receive working Wi-Fi management. To protect existing connections on first start, the package ships `/usr/lib/NetworkManager/conf.d/50-taos.conf` (non-conffile, `unmanaged-devices=*,except:type:wifi`) and writes `/etc/NetworkManager/conf.d/50-taos.conf` in `preinst` before `network-manager` configures and starts:
 
-- When `ifupdown`, `systemd-networkd` or `netplan` already manages a connection, `50-taos.conf` keeps NetworkManager on Wi-Fi only (`unmanaged-devices=*,except:type:wifi`), leaving cables, bridges, container links and tunnels untouched. If the default route itself runs over Wi-Fi through another tool, that wireless interface is also left unmanaged.
+- When `ifupdown`, `systemd-networkd` or `netplan` already manages a connection, `50-taos.conf` keeps NetworkManager on Wi-Fi only (`unmanaged-devices=*,except:type:wifi`), leaving configured cables, bridges, container links and tunnels untouched. With `ifupdown` alone, a real cable port that no file names is NetworkManager's. If the default route itself runs over Wi-Fi through another tool, that wireless interface is also left unmanaged.
 - When no other network tool is configured, `50-taos.conf` unmanages only bridges, tunnels and container links.
 - Existing user files in `/etc/NetworkManager/conf.d/` are never overwritten, and no other network service is ever stopped or restarted.
 
@@ -109,8 +109,21 @@ Installing the package never starts greetd, never changes the default target and
     sudo taos-network take-cable IFACE [--only-link]  # move a DHCP cable from ifupdown to NetworkManager
     sudo taos-network undo-cable [IFACE]        # restore the backed-up ifupdown stanza and config
     sudo taos-network undo                      # remove only what taos-network setup created
+    sudo taos-network adopt [--live|--finish-install]  # move the installer's ports (see below)
+    taos-network port-off IFACE | port-on IFACE  # the switch of a port NetworkManager does not run (via pkexec)
 
-`take-cable` understands `dhcp`, `mtu`, and `post-up ip addr add` directives in `/etc/network/interfaces` (or `interfaces.d/`) and refuses any unknown stanza without changing disk state. Before switching, it backs up the original files and arms a 3-minute independent per-interface `systemd-run` rollback timer (`taos-network-undo-cable-<IFACE>`) that runs `undo-cable <IFACE>` unless connectivity is proved (global address on `IFACE`, default route present, and gateway responds). Unless `--only-link` is passed, it refuses if the cable is the only working connection. The polkit policy `my.taos.network.take-cable` (`/usr/share/polkit-1/actions/my.taos.network.policy`) allows the desktop menu and Settings (Part 2) to invoke `pkexec /usr/sbin/taos-network take-cable IFACE` with administrator authentication; `taos-network` itself strictly validates `IFACE` (rejecting options, non-interface characters, `lo`, and virtual interfaces). `undo` restores any taken cables before removing `/etc/NetworkManager/conf.d/50-taos.conf`, so no interface is left without an owner.
+**Moving the installer's ports (`taos-network adopt`).** A Debian installer leaves the cable or Wi-Fi to `ifupdown`. taOS moves it to NetworkManager without a person, so every port behaves the same in the menus:
+
+- At the start of the computer (`taos-network-adopt.service`, before `network-pre.target`): files only. A journal is written and synced first, then the profile (0600), NetworkManager's config and last `/etc/network/interfaces`. A power cut at any step leaves one of the two ways able to run the port.
+- While the computer runs (`adopt --live`, scheduled once by the package): a port with no cable moves at once; a port in use moves only when another connection carries the default route and its gateway answers. The only connection waits for the next start.
+- As the last step of a first install (`adopt --finish-install`, called by `distro/setup.sh`; an image installer calls it too): the only connection moves live, with the same proof and way back.
+- Proof and way back (`taos-network-verify.service`): address, default route, a fresh answer of the gateway, and name lookup if it worked before. Failing, the old files come back and `ifup` runs; the configuration is not tried again only if the old way then works.
+- Carried over: `dhcp`, `static`, `inet6 auto|dhcp|static`, Wi-Fi name and password, `post-up ip addr add ADDRESS/N dev PORT` (also with `|| true`), the DHCP client id so the address stays, and `mtu` of a static stanza. `ifupdown` ignores `mtu` in a DHCP stanza, so the profile does too and the port keeps the MTU the machine gave it.
+- Left alone, with the reason logged: any other line or script, bridges, bonds, VLANs, `wpa-conf`, netplan, systemd-networkd, an own `50-taos.conf`, and a port that is switched off.
+
+**Switches.** A port NetworkManager runs is switched through it; a polkit rule lets the person at the desktop (local, active session) do that and save it without a password. A port it does not run is switched with `pkexec /usr/sbin/taos-network port-off IFACE` and `port-on IFACE` (real cable ports only, logged). Off is kept in `/var/lib/taos/network/off/` and applied at every start; the old configuration is not rewritten. Removing the package switches such ports back on and keeps a proven takeover.
+
+`take-cable` (root) moves one DHCP cable by hand, with a 3-minute rollback timer. `undo-cable [IFACE]` (root) restores the old files of a takeover, however it was made, and stops it being repeated. `undo` restores taken cables before removing `/etc/NetworkManager/conf.d/50-taos.conf`, so no interface is left without an owner.
 
 The older `os-build/` tree (Armbian per-board images) predates this and is
 not used by the desktop distro.
