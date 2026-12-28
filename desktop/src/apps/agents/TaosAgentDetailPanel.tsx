@@ -99,7 +99,7 @@ export function TaosAgentDetailPanel({
       const { models: aggregated, failedSources } = await loadAgentModelsWithStatus();
       if (request !== modelsRequestRef.current) return; // stale completion
       setModels(aggregated.map((m) => ({
-        id: m.id, name: m.name, host: m.host, hostKind: m.hostKind,
+        id: m.id, name: m.name, host: m.host, hostKind: m.hostKind, hostRow: m.hostRow,
       })));
       // A load where a source failed (e.g. only the worker request) is
       // NOT complete: latching it would strand that source's models until
@@ -117,7 +117,7 @@ export function TaosAgentDetailPanel({
   // missing from the list, so no host is named until the list is complete.
   function savedModelBadge(modelId: string | null) {
     const h = modelsComplete && modelId ? uniqueModelHost(models, modelId) : null;
-    return h ? <HostBadge host={h.host} hostKind={h.hostKind} /> : null;
+    return h ? <HostBadge host={h.host} hostKind={h.hostKind} row={h.hostRow} /> : null;
   }
 
   async function changeModel(modelId: string) {

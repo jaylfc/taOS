@@ -1233,6 +1233,7 @@ class AuthManager:
     def create_session(
         self, user_id: str = "", long_lived: bool = False,
         user_agent: str | None = None, console: bool = False,
+        on_controller: bool = False,
     ) -> str:
         """Mint a session. ``console`` marks one signed in at the device's own
         screen, so locking that screen can end exactly those sessions."""
@@ -1246,6 +1247,8 @@ class AuthManager:
         if console:
             entry["console"] = True
             entry["last_seen"] = time.time()
+        if on_controller:
+            entry["on_controller"] = True
         if user_agent:
             entry["user_agent_hash"] = hashlib.sha256(user_agent.encode()).hexdigest()
         self._sessions.set_capped(token, entry, self.max_sessions_per_user)
@@ -1309,6 +1312,14 @@ class AuthManager:
             # the first (admin) user.
             return None
         return uid
+
+    def session_on_controller(self, token: str, user_agent: str | None = None) -> bool:
+        """True when a live session was signed in on the controller itself: at
+        its own screen or over its desktop sign-in socket (display only)."""
+        if not token or self.validate_session(token, user_agent=user_agent) is None:
+            return False
+        entry = self._get_session_entry(token) or {}
+        return bool(entry.get("console") or entry.get("on_controller"))
 
     def _accounts_exist(self) -> bool:
         """True when any account exists; an unreadable store counts as yes."""

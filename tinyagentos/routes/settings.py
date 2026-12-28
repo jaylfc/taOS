@@ -331,7 +331,7 @@ async def create_backup(request: Request):
     data_dir = request.app.state.config_path.parent
     buf = io.BytesIO()
     with tarfile.open(fileobj=buf, mode="w:gz") as tar:
-        for name in ["config.yaml", "installed.json", "hardware.json"]:
+        for name in ["config.yaml", "installed.json", "hardware.json", "controller-id"]:
             path = data_dir / name
             if path.exists():
                 tar.add(str(path), arcname=f"backup/{name}")
