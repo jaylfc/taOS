@@ -387,7 +387,9 @@ list or anything that is no list changes nothing.
 
 **Which reading counts.** Of one plan and window the newest reset marks the current window.
 Readings that reset at most 5 minutes before it belong to that window and the highest use among
-them counts; anything older does not. Two machines of one person whose weekly resets are at most 5 minutes
+them counts; anything older does not. A window that has run out only counts when no other reading
+of that window is still running. Several entries for one plan in one message are picked from the
+same way, so their order changes nothing. Two machines of one person whose weekly resets are at most 5 minutes
 apart are one plan; further apart, two. Without a weekly window each machine is its own plan. A
 later weekly reset from one machine replaces that machine's earlier reading, both windows; an
 earlier one arriving after it is ignored. A window whose reset has passed is not shown; when the
