@@ -276,6 +276,26 @@ async def list_agents(request: Request, include_guests: bool = False):
     return [*agents, *guests]
 
 
+@router.get("/api/agents/working")
+async def list_working_agents(request: Request, user: CurrentUser = Depends(current_user)):
+    """Return this signed-in person's agents and whether each is actually working.
+
+    Reuses the screensaver's live coding session and decision mood rule so an
+    idle container is reported as ``idle`` rather than ``working``. Registered
+    before ``/api/agents/{name}`` so the literal path is never caught as a name.
+    """
+    if getattr(request.state, "agent_name", None):
+        raise HTTPException(status_code=403, detail="forbidden")
+    from tinyagentos.saver_cards import owner_agent_moods
+
+    agents = await owner_agent_moods(request, user.user_id)
+    working = sum(1 for a in agents if a["mood"] == "working")
+    return JSONResponse(
+        {"agents": agents, "working": working},
+        headers={"Cache-Control": "no-store"},
+    )
+
+
 @router.get("/api/agents/containers")
 async def list_agent_containers(request: Request):
     """List live LXC container status for the agent containers the caller may see."""
