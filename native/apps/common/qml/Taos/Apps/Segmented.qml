@@ -58,7 +58,7 @@ FocusScope {
                 Layout.fillHeight: true
                 TouchTarget {}
                 // short words stand side by side: on a phone each needs its own reach
-                implicitWidth: root.fill ? 0 : Math.max(root.pill && Look.phoneRoom(Window.width) ? Look.minHit : 0,
+                implicitWidth: Math.max(root.pill && Look.phoneRoom(Window.width) ? Look.minHit : 0,
                                                         lbl.implicitWidth + (modelData.glyph ? 34 : root.pill ? 28 : 24))
                 hoverEnabled: true
                 focusPolicy: Qt.NoFocus
