@@ -98,6 +98,7 @@ TaosWindow {
         visible: !win.narrow
         width: visible ? Look.storeSide : 0
         anchors { left: parent.left; top: parent.top; bottom: parent.bottom }
+        anchors.topMargin: win.connectionText.length > 0 ? 32 : 0   // under the window's "cannot reach" strip
         sections: win.sectionDefs
         current: win.section
         countText: (id) => win.countText(id)

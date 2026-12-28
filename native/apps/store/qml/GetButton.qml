@@ -57,9 +57,9 @@ RowLayout {
             font.weight: Font.DemiBold
         }
         ProgressTrack {
-            anchors { left: parent.left; right: parent.right; bottom: parent.bottom; leftMargin: Look.space3; rightMargin: Look.space3; bottomMargin: 5 }
-            implicitHeight: 3
-            height: 3
+            anchors { left: parent.left; right: parent.right; bottom: parent.bottom; leftMargin: Look.space3; rightMargin: Look.space3; bottomMargin: Look.storeBarInset }
+            implicitHeight: Look.storeBar
+            height: Look.storeBar
             indeterminate: !(root.st.percent >= 0)
             value: root.st.percent >= 0 ? root.st.percent / 100 : 0
             Accessible.ignored: true

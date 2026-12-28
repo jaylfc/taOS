@@ -7,11 +7,11 @@ import Taos.Apps 1.0
 C.AbstractButton {
     id: pill
     readonly property bool compactWindow: Look.phoneRoom(Window.width)
-    readonly property real padX: compactWindow ? Math.max(0, (Look.minHit - (lbl.implicitWidth + 26)) / 2) : 0
-    readonly property real padY: compactWindow ? (Look.minHit - 30) / 2 : 0
+    readonly property real padX: compactWindow ? Math.max(0, (Look.minHit - (lbl.implicitWidth + Look.storePillPad)) / 2) : 0
+    readonly property real padY: compactWindow ? (Look.minHit - Look.storePill) / 2 : 0
     topInset: padY; bottomInset: padY; leftInset: padX; rightInset: padX
-    implicitHeight: 30 + 2 * padY
-    implicitWidth: lbl.implicitWidth + 26 + 2 * padX
+    implicitHeight: Look.storePill + 2 * padY
+    implicitWidth: lbl.implicitWidth + Look.storePillPad + 2 * padX
     hoverEnabled: true
     focusPolicy: Qt.StrongFocus
     checkable: true

@@ -45,7 +45,7 @@ Item {
                 objectName: "discoverSkeleton"
                 Layout.fillWidth: true; Layout.topMargin: page.phone ? Look.space2 : Look.storeTop; spacing: Look.space4
                 Skeleton { Layout.fillWidth: true; Layout.preferredHeight: page.phone ? Look.storeHeroStacked : Look.storeHeroHeight; radius: Look.storeHeroRadius }
-                Skeleton { Layout.preferredWidth: 160; Layout.preferredHeight: 20 }
+                Skeleton { Layout.preferredWidth: Look.storeSkelTitle; Layout.preferredHeight: Look.storeSkelTitleHeight }
                 Repeater {
                     model: 4
                     delegate: RowLayout {
@@ -53,8 +53,8 @@ Item {
                         Skeleton { Layout.preferredWidth: Look.storeRowIcon; Layout.preferredHeight: Look.storeRowIcon; radius: Look.radius12 }
                         ColumnLayout {
                             Layout.fillWidth: true; spacing: Look.space2
-                            Skeleton { Layout.preferredWidth: 120; Layout.preferredHeight: 14 }
-                            Skeleton { Layout.preferredWidth: 200; Layout.preferredHeight: 12 }
+                            Skeleton { Layout.preferredWidth: Look.storeSkelName; Layout.preferredHeight: Look.storeSkelNameHeight }
+                            Skeleton { Layout.preferredWidth: Look.storeSkelLine; Layout.preferredHeight: Look.storeSkelLineHeight }
                         }
                     }
                 }

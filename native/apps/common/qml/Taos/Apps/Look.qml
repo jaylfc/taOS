@@ -109,7 +109,17 @@ QtObject {
     readonly property int storeRowMax: 720
     readonly property int storeIconGap: 14
     readonly property int storeCellPad: 10
-    readonly property int storePill: 30             // Get in a row
+    readonly property int storePill: 30             // Get in a row, and a section pill
+    readonly property int storePillPad: 26          // a section pill's two sides together
+    readonly property int storeBar: 3               // the progress line in a pill
+    readonly property int storeBarInset: 5
+    readonly property int storeCountRoom: 110       // kept free beside a long section title
+    readonly property int storeSkelTitle: 160       // the shapes drawn while the page loads
+    readonly property int storeSkelTitleHeight: 20
+    readonly property int storeSkelName: 120
+    readonly property int storeSkelNameHeight: 14
+    readonly property int storeSkelLine: 200
+    readonly property int storeSkelLineHeight: 12
     readonly property int storePillMin: 54
     readonly property int storeProgress: 76
     readonly property int storeWebIcon: 56

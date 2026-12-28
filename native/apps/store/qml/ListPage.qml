@@ -45,7 +45,7 @@ Item {
                     spacing: Look.space2
                     Layout.fillWidth: true
                     TaosText { text: page.title; font.pixelSize: Look.pageTitle; font.weight: Font.Bold
-                               Layout.maximumWidth: page.width - 2 * page.gutter - 110; elide: Text.ElideRight   // room for the count
+                               Layout.maximumWidth: page.width - 2 * page.gutter - Look.storeCountRoom; elide: Text.ElideRight   // room for the count
                                Accessible.ignored: false; Accessible.role: Accessible.Heading; Accessible.name: text }
                     TaosText {
                         visible: page.rows.length > 0
@@ -102,8 +102,8 @@ Item {
                         Skeleton { Layout.preferredWidth: Look.storeRowIcon; Layout.preferredHeight: Look.storeRowIcon; radius: Look.radius12 }
                         ColumnLayout {
                             Layout.fillWidth: true; spacing: Look.space2
-                            Skeleton { Layout.preferredWidth: 120; Layout.preferredHeight: 14 }
-                            Skeleton { Layout.preferredWidth: 200; Layout.preferredHeight: 12 }
+                            Skeleton { Layout.preferredWidth: Look.storeSkelName; Layout.preferredHeight: Look.storeSkelNameHeight }
+                            Skeleton { Layout.preferredWidth: Look.storeSkelLine; Layout.preferredHeight: Look.storeSkelLineHeight }
                         }
                     }
                 }

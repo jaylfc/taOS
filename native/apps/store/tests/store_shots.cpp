@@ -2,11 +2,13 @@
 // Pictures of every state of the Store, drawn offscreen with the Store's own saved catalogue and pictures, served by
 // the fake controller. Not a test: shots.sh runs it. STORE_SHOTS_DIR is where the pictures go, STORE_SHOTS_SIZES the
 // sizes ("1240x800,390x844"), TAOS_THEME_VARIANT and TAOS_PHONE_CHROME are read by the app as always.
+#include <QCursor>
 #include <QTemporaryDir>
 
 #include "apphost.h"
 #include "glass.h"
 #include "storeengine.h"
+#include "taosqt/qmlapp.h"
 #include "theme.h"
 #include "thememanager.h"
 
@@ -64,6 +66,7 @@ public:
             qWarning().noquote() << "QML load failed:" << comp.errorString();
             return nullptr;
         }
+        Taos::applyPhoneChrome(w);   // TAOS_PHONE_CHROME, exactly as an app started on the phone
         w->show();
         QTest::qWaitForWindowExposed(w);
         return w;
@@ -132,10 +135,25 @@ class StoreShots : public QObject
             m_win->setProperty("query", query);
         QTest::qWait(900);
     }
+    // the offscreen pointer can rest on a window button: move it away and wait for the tooltip to close
+    bool tooltipGone()
+    {
+        const auto tip = [this] {
+            return findItem(m_win->contentItem(), [](QQuickItem *i) { return i->isVisible() && i->property("text").toString().startsWith(u"Close  "_s); });
+        };
+        for (int n = 0; n < 6 && tip(); ++n) {
+            const QPoint to(m_size.width() / 2 + n * 7, m_size.height() - 3 - n);
+            QCursor::setPos(m_win->mapToGlobal(to));
+            QTest::mouseMove(m_win, to);
+            QTest::qWait(350);
+        }
+        return !tip();
+    }
     void shot(const QString &name)
     {
-        QTest::mouseMove(m_win, QPoint(m_size.width() / 2, m_size.height() - 2));
         QTest::qWait(200);
+        if (!tooltipGone())
+            qWarning().noquote() << "tooltip still shown" << name << m_tag;
         const QImage img = m_win->grabWindow();
         QVERIFY2(img.save(u"%1/%2-%3.png"_s.arg(m_out, name, m_tag)), qPrintable(name));
     }
@@ -194,15 +212,20 @@ private Q_SLOTS:
             shot(u"webapps"_s);
             page(u"themes"_s);
             shot(u"themes"_s);
-            open("[]", {{u"install_delay_ms"_s, 2500}});
+            open("[]", {{u"install_delay_ms"_s, 12000}});
             page(u"apps"_s, u"gitea"_s);
             click(u"Install Gitea"_s);
             shot(u"app-docker"_s);
             if (QQuickItem *yes = findItem(m_win->contentItem(), [](QQuickItem *i) { return i->objectName() == u"consentAccept"_s && i->isVisible(); }))
                 QMetaObject::invokeMethod(yes, "clicked");
-            QTest::qWait(900);
+            const bool moving = waitFor([this] {
+                QVariantMap st;
+                QMetaObject::invokeMethod(engine(), "installState", Q_RETURN_ARG(QVariantMap, st), Q_ARG(QString, u"gitea"_s));
+                return st.value(u"percent"_s).toDouble() > 0;
+            }, 9000);
+            if (!moving)
+                qWarning().noquote() << "no percent while installing" << m_tag;
             shot(u"installing"_s);
-            QTest::qWait(2500);
             open(installed);
             QMetaObject::invokeMethod(engine(), "checkAppUpdate", Q_ARG(QString, u"desk-sample"_s));
             QTest::qWait(800);
@@ -210,9 +233,19 @@ private Q_SLOTS:
             shot(u"app-update"_s);
             page(u"installed"_s);
             shot(u"installed"_s);
-            open("[]", {{u"catalog_delay_ms"_s, 3000}}, u"hunter2-secret-pw"_s, false);
+            // loading and empty: no saved catalogue and no web apps behind the page
+            const QString none = m_groups.path() + u"/none"_s;
+            writeFile(none + u"/webapps.json"_s, "{}");
+            writeFile(none + u"/entries.json"_s, "{\"entries\":[]}");
+            qputenv("TAOS_STORE_CATALOG_DIR", none.toUtf8());
+            qputenv("TAOS_STORE_WEBAPPS", (none + u"/webapps.json"_s).toUtf8());
+            open("[]", {{u"catalog_delay_ms"_s, 4000}}, u"hunter2-secret-pw"_s, false);
             shot(u"loading"_s);
-            QTest::qWait(3200);
+            QTest::qWait(4200);
+            open("[]", {{u"catalog_file"_s, none + u"/entries.json"_s}});
+            shot(u"empty"_s);
+            qunsetenv("TAOS_STORE_CATALOG_DIR");
+            qputenv("TAOS_STORE_WEBAPPS", QByteArray(WEBAPPS_JSON));
             open("[]", {{u"catalog_fail"_s, 403}});
             QTest::qWait(1200);
             shot(u"refused"_s);
