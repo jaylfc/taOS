@@ -30,13 +30,17 @@ void DockMetrics::applyLimitsAnswer(const QByteArray &body) {
     refreshLimits();
 }
 
-void DockMetrics::dropLimits() {
-    if (QNetworkReply *r = m_limitsReply) {   // asked with a session that is gone: its answer is not wanted
-        m_limitsReply.clear();
+void DockMetrics::dropReply(QPointer<QNetworkReply> &reply) {
+    if (QNetworkReply *r = reply) {   // asked with a session that is gone: its answer is not wanted
+        reply.clear();
         r->disconnect(this);
         r->abort();
         r->deleteLater();
     }
+}
+
+void DockMetrics::dropLimits() {
+    dropReply(m_limitsReply);
     applyLimitsAnswer({});
 }
 

@@ -139,6 +139,19 @@ private slots:
         QVERIFY(!r.shown());
     }
 
+    void signedOutDropsTheAgentsAnswerStillOnItsWay() {
+        Rig r;
+        r.srv.holdAgents = true;
+        r.show();
+        QTRY_COMPARE_WITH_TIMEOUT(r.srv.heldAgents.size(), 1, 3000);
+        QVERIFY(QFile::remove(r.dir.path() + u"/taos/session"_s));
+        r.m->pollController();
+        QVERIFY(!r.m->agentsRequestInFlight());
+        Controller::reply(r.srv.heldAgents.first(), 200, "{\"agents\":[{\"name\":\"a\",\"mood\":\"working\"}],\"working\":1}");
+        QTest::qWait(200);
+        QVERIFY(!r.m->agentsAvailable());
+    }
+
     void aWindowThatRunsOutBetweenTwoPolls() {
         Rig r;
         r.show();
@@ -186,14 +199,16 @@ private slots:
         QTRY_VERIFY_WITH_TIMEOUT(!r.shown(), 4000);   // well before the 15 s poll
     }
 
-    void theTipNamesWeekThenFiveHoursAndTheDayInTheLocale() {
+    void everyWindowSaysItsOwnResetAndTodayOnlyTheTime() {
         Rig r;
         r.show();
         QVERIFY(r.load({plan(u"Claude"_s, {window(u"5h"_s, 88, r.clock + 3600), window(u"week"_s, 63, friday())})}));
-        QCOMPARE(r.text(), u"Claude: week 63 % left, resets Friday 12:25; 5 hours 88 % left"_s);
-        // a plan with no week names the reset of what it has
-        QVERIFY(r.load({plan(u"Codex"_s, {window(u"5h"_s, 40, r.clock + 3600)})}));
-        QCOMPARE(r.text(), u"Codex: 5 hours 40 % left, resets Monday 13:00"_s);
+        QCOMPARE(r.text(), u"Claude: week 63 % left, resets Fri 12:25; 5 hours 88 % left, resets 13:00"_s);
+        // today is the person's calendar day: a reset after midnight names its day, a week reset today only its time
+        QVERIFY(r.load({plan(u"Codex"_s, {window(u"5h"_s, 40, r.clock + 12 * 3600)})}));
+        QCOMPARE(r.text(), u"Codex: 5 hours 40 % left, resets Tue 00:00"_s);
+        QVERIFY(r.load({plan(u"Codex"_s, {window(u"week"_s, 40, r.clock + 5 * 3600)})}));
+        QCOMPARE(r.text(), u"Codex: week 40 % left, resets 17:00"_s);
     }
 
     void anOldReadingSaysWhen_data() {
@@ -213,7 +228,7 @@ private slots:
         Rig r;
         r.show();
         QVERIFY(r.load({plan(u"Claude"_s, {window(u"week"_s, 63, friday())}, r.clock - age)}));
-        QCOMPARE(r.text(), u"Claude: week 63 % left, resets Friday 12:25"_s + says);
+        QCOMPARE(r.text(), u"Claude: week 63 % left, resets Fri 12:25"_s + says);
     }
 
     void aNameFromOutsideStaysOneShortLine() {

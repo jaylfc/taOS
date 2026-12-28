@@ -31,18 +31,19 @@ QString ago(qint64 seconds) {
     return seconds < 2 * 86400 ? tr("seen 1 day ago") : tr("seen %1 days ago").arg(seconds / 86400);
 }
 
-// The day and the time, in the person's own words and time zone.
-QString when(qint64 at, const QLocale &locale) {
+// The day and the time, in the person's own words and time zone; today, the time alone.
+QString when(qint64 at, qint64 now, const QLocale &locale) {
     const QDateTime t = QDateTime::fromSecsSinceEpoch(at);
-    return tr("%1 %2").arg(locale.dayName(t.date().dayOfWeek()), locale.toString(t.time(), QLocale::ShortFormat));
+    const QString time = locale.toString(t.time(), QLocale::ShortFormat);
+    if (t.date() == QDateTime::fromSecsSinceEpoch(now).date()) return time;
+    return tr("%1 %2").arg(locale.dayName(t.date().dayOfWeek(), QLocale::ShortFormat), time);
 }
 
 QString line(const Plan &p, const QList<Window> &valid, qint64 now, const QLocale &locale) {
     QStringList parts;
     for (const Window &w : valid) {
         QString part = (w.week ? tr("week %1 % left") : tr("5 hours %1 % left")).arg(w.left);
-        if (parts.isEmpty()) part = tr("%1, resets %2").arg(part, when(w.resetsAt, locale));
-        parts << part;
+        parts << tr("%1, resets %2").arg(part, when(w.resetsAt, now, locale));
     }
     QString out = p.name + u": "_s + parts.join(u"; "_s);
     if (p.seenAt > 0 && now - p.seenAt > kOldAfterS) out += u", "_s + ago(now - p.seenAt);

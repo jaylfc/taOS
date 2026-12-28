@@ -167,17 +167,25 @@ void DockMetrics::pollController() {
     const auto creds = Taos::Shell::readCredentials(m_runtimeDir);
     if (!creds.valid()) {
         dropLimits();
-        if (m_agentsAvailable) {
-            m_agentsAvailable = false;
-            m_agentsWorking = 0;
-            m_agentStates.clear();
-            emit changed();
-            checkLayoutChange();
-        }
+        dropAgents();
         return;
     }
     fetchAgents(creds.baseUrl, creds.session, creds.userAgent);
     fetchLimits(creds.baseUrl, creds.session, creds.userAgent);
+}
+
+void DockMetrics::clearAgents() {
+    if (!m_agentsAvailable) return;
+    m_agentsAvailable = false;
+    m_agentsWorking = 0;
+    m_agentStates.clear();
+    emit changed();
+    checkLayoutChange();
+}
+
+void DockMetrics::dropAgents() {
+    dropReply(m_agentsReply);
+    clearAgents();
 }
 
 void DockMetrics::fetchAgents(const QString &baseUrl, const QString &session, const QString &userAgent) {
@@ -191,26 +199,14 @@ void DockMetrics::fetchAgents(const QString &baseUrl, const QString &session, co
         const int status = r->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
         if (r->error() != QNetworkReply::NoError || status != 200) {
             // 404 (older controller) or no answer -> hide Agents island.
-            if (m_agentsAvailable) {
-                m_agentsAvailable = false;
-                m_agentsWorking = 0;
-                m_agentStates.clear();
-                emit changed();
-                checkLayoutChange();
-            }
+            clearAgents();
             return;
         }
         const QJsonDocument doc = QJsonDocument::fromJson(r->readAll());
         const QJsonObject root = doc.object();
         const QJsonArray arr = root.value(u"agents"_s).toArray();
         if (!doc.isObject() || arr.isEmpty()) {
-            if (m_agentsAvailable) {
-                m_agentsAvailable = false;
-                m_agentsWorking = 0;
-                m_agentStates.clear();
-                emit changed();
-                checkLayoutChange();
-            }
+            clearAgents();
             return;
         }
         int working = 0;

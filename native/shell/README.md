@@ -979,11 +979,14 @@ How much of each AI plan is left, as rings in the dock (`dock/src/ailimits.*` fo
   The controller answers an empty list until the person turns AI limits on there.
 * **Rings:** one per plan. One plan: the outer ring. Two: outer and inner, in the answer's order. More: the two with the
   least left, in the answer's order. A ring turns to the warning colour below 45 % left. Nothing is animated.
+* **Island:** with island zones (the default `pills` style) a circle as high as the other islands, on a bottom and a
+  side dock and at every size; with one strip (`dividers`, `gaps`, a theme's cells) an ordinary slot.
 * **Passed windows:** a window whose reset time has passed is not shown, also between two polls. When a plan's weekly
   window has passed the whole plan goes until the next answer brings the new week.
-* **Tip and spoken name:** one line per plan, all of them, for example `Claude: week 63 % left, resets Friday 12:25;
-  5 hours 88 % left`, day and time in the person's locale. A reading older than 30 minutes adds how old it is
-  (`seen 3 hours ago`).
+* **Tip and spoken name:** one line per plan, all of them, for example `Claude: week 71 % left, resets Thu 10:00;
+  5 hours 12 % left, resets 17:00`: every window says its own reset, day and time in the person's locale, and a reset
+  today only the time. A reading older than 30 minutes adds how old it is (`seen 3 hours ago`). A tip with several
+  plan lines is left-aligned.
 * **Press and switch:** a press opens Activity, like the other measuring islands. The island's switch in the dock's
   settings and "Hide from Dock" work as before; the dock keeps asking while it is switched off, so that the switch stays
   there to turn it on again.

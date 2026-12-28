@@ -40,9 +40,10 @@ class Controller : public QObject {
 public:
     int status = 200;
     bool hold = false;
+    bool holdAgents = false;
     QByteArray body = answer({});
     QStringList asked;   // the paths asked for, in order
-    QList<QTcpSocket *> held;
+    QList<QTcpSocket *> held, heldAgents;
     QTcpServer server;
 
     bool start(const QString &runtimeDir) {
@@ -53,7 +54,10 @@ public:
                     const QString path = QString::fromUtf8(s->readAll().split('\n').value(0).split(' ').value(1));
                     if (path.isEmpty()) return;
                     asked << path;
-                    if (path != u"/api/ai-limits"_s) return reply(s, 404, {});
+                    if (path != u"/api/ai-limits"_s) {
+                        if (holdAgents) { heldAgents << s; return; }
+                        return reply(s, 404, {});
+                    }
                     if (hold) { held << s; return; }
                     reply(s, status, body);
                 });

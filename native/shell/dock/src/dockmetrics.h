@@ -112,6 +112,9 @@ private:
     void fetchAgents(const QString &baseUrl, const QString &session, const QString &userAgent);
     void fetchLimits(const QString &baseUrl, const QString &session, const QString &userAgent);
     void dropLimits();
+    void dropAgents();
+    void clearAgents();
+    void dropReply(QPointer<QNetworkReply> &reply);
     qint64 now() const;
 
     LocalStats m_local;

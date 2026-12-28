@@ -4,11 +4,13 @@ import Taos.Dock
 
 // A dock tooltip: its own small surface, sized to the text. Two lines when there is a detail: the name,
 // then (smaller, in the secondary colour) where the app runs. No line wraps; the tip takes the widest. A detail
-// with line breaks (AI limits: one plan each) is one line each, always as plain text (names come from outside).
+// with line breaks (AI limits: one plan each) is one line each, left-aligned with the name, always as plain text
+// (names come from outside). Otherwise the lines are centred.
 Rectangle {
     id: tip
     property string text: ""
     property string detail: ""
+    readonly property bool several: detail.indexOf("\n") >= 0   // a list reads from the left, the title too
     readonly property bool blurred: Theme.compositorBlur && Theme.dockSurface === "translucent"
     implicitWidth: lines.implicitWidth + 18
     implicitHeight: lines.implicitHeight + 10
@@ -60,7 +62,8 @@ Rectangle {
         spacing: 1
         Text {
             id: label
-            anchors.horizontalCenter: parent.horizontalCenter
+            objectName: "tipText"
+            x: tip.several ? 0 : (lines.width - width) / 2
             text: tip.text
             textFormat: Text.PlainText
             color: Theme.text
@@ -69,8 +72,8 @@ Rectangle {
         }
         Text {
             objectName: "tipDetail"
-            anchors.horizontalCenter: parent.horizontalCenter
-            horizontalAlignment: Text.AlignHCenter
+            x: tip.several ? 0 : (lines.width - width) / 2
+            horizontalAlignment: tip.several ? Text.AlignLeft : Text.AlignHCenter
             visible: tip.detail !== ""
             text: tip.detail
             textFormat: Text.PlainText
