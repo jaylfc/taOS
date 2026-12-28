@@ -43,3 +43,15 @@ qt_add_resources(tst_activity_touch "tst_activity_touch_kit" PREFIX "/taos/qml" 
 add_test(NAME activity-touch COMMAND tst_activity_touch)
 set_tests_properties(activity-touch PROPERTIES TIMEOUT 300 ENVIRONMENT
   "XDG_RUNTIME_DIR=${CMAKE_CURRENT_BINARY_DIR}/rt_touch;XDG_CONFIG_HOME=${CMAKE_CURRENT_BINARY_DIR}/rt_touch/config")
+
+# The page itself: side rows, meter lines, pages and the phone layout, against the fake controller.
+add_executable(tst_activity_page tst_activity_page.cpp)
+target_link_libraries(tst_activity_page PRIVATE activity_core taos_common Qt6::Test Qt6::Quick Qt6::QuickControls2)
+target_include_directories(tst_activity_page PRIVATE ${TAOS_QT_DIR}/../shell/common)
+target_compile_definitions(tst_activity_page PRIVATE
+  FAKE_BASE_PY="${FAKE_BASE_PY}" FAKE_ACT_PY="${CMAKE_CURRENT_SOURCE_DIR}/fake_activity.py"
+  ACTIVITY_QML_DIR="${CMAKE_CURRENT_SOURCE_DIR}/../qml")
+qt_add_resources(tst_activity_page "tst_activity_page_kit" PREFIX "/taos/qml" BASE ${KIT_DIR} FILES ${KIT_QML})
+add_test(NAME activity-page COMMAND tst_activity_page)
+set_tests_properties(activity-page PROPERTIES TIMEOUT 300 ENVIRONMENT
+  "QT_QPA_PLATFORM=offscreen;QT_QUICK_BACKEND=software;XDG_RUNTIME_DIR=${CMAKE_CURRENT_BINARY_DIR}/rt_page;XDG_CONFIG_HOME=${CMAKE_CURRENT_BINARY_DIR}/rt_page/config")
