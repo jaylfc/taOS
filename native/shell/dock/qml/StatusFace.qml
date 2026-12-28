@@ -11,15 +11,20 @@ Item {
     readonly property string fontFamily: Theme.fontStack
     readonly property color ink: Theme.text
     readonly property color mutedInk: Theme.textSecondary
+    readonly property color dimInk: Qt.rgba(Theme.text.r, Theme.text.g, Theme.text.b, 0.28)
     readonly property bool hasNet: typeof Network !== "undefined" && Network !== null
     readonly property bool showNet: hasNet && Network.kind !== ""
+    readonly property bool isWired: hasNet && Network.kind === "wired"
+    readonly property bool isOffline: hasNet && Network.kind === "offline"
+    readonly property int wifiStrength: hasNet ? Network.strength : 0
     readonly property bool hasAudio: typeof Audio !== "undefined" && Audio !== null
     readonly property bool showAudio: hasAudio && Audio.hasOutput
     readonly property bool hasBt: typeof Bluetooth !== "undefined" && Bluetooth !== null
     readonly property bool showBt: hasBt && Bluetooth.available && Bluetooth.powered
     readonly property bool hasBattery: typeof Battery !== "undefined" && Battery !== null
     readonly property bool showBattery: hasBattery && Battery.present
-    readonly property int labelPx: Math.max(11, Math.round(Theme.fontSize))
+    // 14 px at default Theme.fontSize (13), scaling proportionally with the user's text size.
+    readonly property int labelPx: Math.max(11, Math.round(Theme.fontSize * 14 / 13))
 
     component LineGlyph: Item {
         id: g
@@ -45,8 +50,67 @@ Item {
         }
     }
 
+    component NetGlyph: Item {
+        id: ng
+        property int px: 18
+        width: px
+        height: px
+        // Wired ethernet jack (exact path from page.html P.eth)
+        LineGlyph {
+            objectName: "statusNetEth"
+            visible: st.isWired
+            width: ng.px; height: ng.px
+            svgPath: st.ethPath
+            color: st.ink
+        }
+        // Wi-Fi arcs dimmed above measured strength, plus diagonal slash when offline
+        Item {
+            id: wifiWrap
+            objectName: "statusNetWifi"
+            visible: !st.isWired
+            anchors.fill: parent
+            readonly property color activeC: st.isOffline ? st.dimInk : st.ink
+            readonly property bool arc1On: !st.isOffline && st.wifiStrength >= 34
+            readonly property bool arc2On: !st.isOffline && st.wifiStrength >= 67
+            readonly property bool arc3On: !st.isOffline && st.wifiStrength >= 85
+            Shape {
+                width: 24; height: 24
+                scale: ng.px / 24.0
+                transformOrigin: Item.TopLeft
+                antialiasing: true
+                preferredRendererType: Shape.CurveRenderer
+                ShapePath {
+                    strokeColor: wifiWrap.activeC; strokeWidth: 1.6; fillColor: "transparent"
+                    capStyle: ShapePath.RoundCap; joinStyle: ShapePath.RoundJoin
+                    PathSvg { path: "M12 20h.01" }
+                }
+                ShapePath {
+                    strokeColor: wifiWrap.arc1On ? st.ink : st.dimInk; strokeWidth: 1.6; fillColor: "transparent"
+                    capStyle: ShapePath.RoundCap; joinStyle: ShapePath.RoundJoin
+                    PathSvg { path: "M9 16.4a5 5 0 0 1 6 0" }
+                }
+                ShapePath {
+                    strokeColor: wifiWrap.arc2On ? st.ink : st.dimInk; strokeWidth: 1.6; fillColor: "transparent"
+                    capStyle: ShapePath.RoundCap; joinStyle: ShapePath.RoundJoin
+                    PathSvg { path: "M5.5 12.8a10 10 0 0 1 13 0" }
+                }
+                ShapePath {
+                    strokeColor: wifiWrap.arc3On ? st.ink : st.dimInk; strokeWidth: 1.6; fillColor: "transparent"
+                    capStyle: ShapePath.RoundCap; joinStyle: ShapePath.RoundJoin
+                    PathSvg { path: "M2 9a15 15 0 0 1 20 0" }
+                }
+            }
+            LineGlyph {
+                objectName: "statusNetOfflineSlash"
+                visible: st.isOffline
+                width: ng.px; height: ng.px
+                svgPath: "M3 3l18 18"
+                color: st.mutedInk
+            }
+        }
+    }
+
     readonly property string ethPath: "M4 4h16v11h-4v4H8v-4H4zM8 4v4M12 4v4M16 4v4"
-    readonly property string wifiPath: "M2 9a15 15 0 0 1 20 0M5.5 12.8a10 10 0 0 1 13 0M9 16.4a5 5 0 0 1 6 0M12 20h.01"
     readonly property string sndPath: "M4 9v6h4l5 4V5L8 9zM16.5 8.5a5 5 0 0 1 0 7M19 6a8.5 8.5 0 0 1 0 12"
     readonly property string mutePath: "M4 9v6h4l5 4V5L8 9zM16 9l5 6M21 9l-5 6"
     readonly property string btPath: "M7 7l10 10-5 4V3l5 4L7 17"
@@ -60,11 +124,10 @@ Item {
         anchors.centerIn: parent
         spacing: 10
 
-        LineGlyph {
+        NetGlyph {
             anchors.verticalCenter: parent.verticalCenter
             visible: st.showNet
-            svgPath: (st.hasNet && Network.kind === "ethernet") ? st.ethPath : st.wifiPath
-            color: (st.hasNet && Network.kind === "offline") ? st.mutedInk : st.ink
+            px: 18
         }
 
         Row {
@@ -77,6 +140,7 @@ Item {
                 color: (st.hasAudio && Audio.muted) ? st.mutedInk : st.ink
             }
             Text {
+                objectName: "statusVolumeLabel"
                 anchors.verticalCenter: parent.verticalCenter
                 text: st.showAudio ? (Audio.muted ? qsTr("Mute") : (Audio.percent + " %")) : ""
                 color: (st.showAudio && Audio.muted) ? st.mutedInk : st.ink
@@ -130,12 +194,10 @@ Item {
         Row {
             anchors.horizontalCenter: parent.horizontalCenter
             spacing: 4
-            LineGlyph {
-                width: 15; height: 15
+            NetGlyph {
                 anchors.verticalCenter: parent.verticalCenter
                 visible: st.showNet
-                svgPath: (st.hasNet && Network.kind === "ethernet") ? st.ethPath : st.wifiPath
-                color: (st.hasNet && Network.kind === "offline") ? st.mutedInk : st.ink
+                px: 15
             }
             LineGlyph {
                 width: 15; height: 15

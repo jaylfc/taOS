@@ -211,6 +211,11 @@ private slots:
         const QImage ti = third.toImage();
         QVERIFY(is(ti.pixelColor(32, 32), Qt::blue));
         QVERIFY(ti.pixelColor(6, 32).alpha() > 200 && !is(ti.pixelColor(6, 32), Qt::blue));
+        // 16871 (3): dark vs light loads from taos-sets/waves/<dark|light>/ (taos-app-tile differs between dark & light).
+        const QImage darkTile = provider.requestPixmap(QStringLiteral("taos-app-tile?v=dark"), &sz, QSize(64, 64)).toImage();
+        const QImage lightTile = provider.requestPixmap(QStringLiteral("taos-app-tile?v=light"), &sz, QSize(64, 64)).toImage();
+        QVERIFY(darkTile.pixelColor(32, 32).lightness() < 100);
+        QVERIFY(lightTile.pixelColor(32, 32).lightness() > 200);
         QIcon::setThemeSearchPaths(prevPaths);
     }
 };
