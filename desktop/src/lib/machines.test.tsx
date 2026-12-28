@@ -101,6 +101,13 @@ describe("a paired worker may itself be called local or controller", () => {
     expect(await screen.findByLabelText("Hosted on hearth, Controller")).toBeInTheDocument();
   });
 
+  it("does not take a worker called controller for the controller when there is no row", async () => {
+    serve({ ...desk, controller });
+    render(<HostBadge host="controller" hostKind="worker" />);
+    await loadComputers();
+    expect(await screen.findByLabelText("Hosted on controller")).toBeInTheDocument();
+  });
+
   it("says this computer only by the row's id, never by its name", async () => {
     serve({ ...desk, controller });
     render(<HostBadge host="deskbox" />);

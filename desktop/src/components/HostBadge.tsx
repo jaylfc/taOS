@@ -35,12 +35,13 @@ export function HostBadge({ host, hostKind = "worker", row, className = "" }: Ho
   const computers = useComputers();
   const sent = (host ?? "").trim();
   if (!sent) return null;
-  // One rule for what is the controller, from the row when there is one.
+  // One rule for what is the controller, from the row when there is one. Without a row only the
+  // routing key "local" means it: a worker may be called "controller".
   const onController =
     hostKind !== "cloud" &&
     (typeof row?.is_controller === "boolean"
       ? row.is_controller
-      : hostKind === "controller" || isControllerRow(row ? { ...row, name: sent } : { name: sent }));
+      : hostKind === "controller" || (row ? isControllerRow({ ...row, name: sent }) : sent === "local"));
   let name = sent;
   if (onController) {
     const controller = computers.controller;
