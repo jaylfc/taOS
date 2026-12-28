@@ -1,10 +1,17 @@
 """Which reading counts, and when two readings are one plan (design 3e)."""
 from __future__ import annotations
 
+import itertools
+import json
+
 import pytest
 import pytest_asyncio
 
-from .ai_limits_rig import DAY, HOUR, entry, plans, send, switch, win
+from tinyagentos.coding_live.ai_limits import _plans
+from tinyagentos.coding_live.wire import InvalidMessage, parse
+
+from .ai_limits_rig import DAY, HOUR, entry, plans, send, switch, win, with_limits
+from .conftest import SYNC, bearer, full, row
 
 pytestmark = pytest.mark.asyncio
 
@@ -157,3 +164,54 @@ async def test_the_order_is_fixed(live, clock, one):
         ("claude", "main", "Claude"), ("codex", "main", "Codex"),
         ("antigravity", "gemini", "Antigravity Gemini"),
         ("antigravity", "other", "Antigravity other models")]
+
+
+async def test_three_readings_in_a_circle_give_one_answer_in_every_order():
+    """80% until R, 60% until R+200s, 40% until R+400s: each pair has a winner
+    and the three go round. The newest reset anchors the window, so R is older."""
+    now = 1_000_000.0
+    week, five = now + 3 * DAY, now + HOUR
+    readings = [(80.0, five), (60.0, five + 200), (40.0, five + 400)]
+    seen = set()
+    for order in itertools.permutations(readings):
+        rows = []
+        for collector, (used, reset) in zip("abc", order):
+            rows.append((collector, "claude", "main", week, "week", 1.0, week, now))
+            rows.append((collector, "claude", "main", week, "5h", used, reset, now))
+        plan, = _plans(rows, now)
+        seen.add((plan["window"], plan["left_percent"], plan["resets_at"]))
+    assert seen == {("5h", 40, int(five + 200))}
+
+
+async def test_equal_use_in_one_window_keeps_the_later_reset_and_the_older_sight():
+    from tinyagentos.coding_live.ai_limits import _newest_window
+
+    now = 1_000_000.0
+    five = now + HOUR
+    rows = [("a", "claude", "main", None, "5h", 50.0, five, now - 9)]
+    other = [("a", "claude", "main", None, "5h", 50.0, five + 100, now)]
+    for pair in (rows + other, other + rows):
+        merged = _newest_window([(r[5], r[6], r[7]) for r in pair])
+        assert merged == (50.0, five + 100, now - 9)
+
+
+async def test_an_oversized_integer_drops_its_own_entry_only(live, clock, one):
+    good = _week(30, clock.t + 3 * DAY)
+    huge = entry(win("week", "HUGE", 1), bucket="other")
+    body = json.dumps(with_limits(good, huge, rows=[row()])).replace('"HUGE"', "9" * 4301)
+    async with live.anon() as c:
+        r = await c.post(SYNC, content=body, headers={**bearer(one["credential"]),
+                                                      "content-type": "application/json"})
+    assert r.status_code == 200, r.text
+    assert await _left(live) == [70]
+    message = parse(body.encode())
+    assert [kept.id for kept in message.sessions] == [row()["id"]]
+    assert [(tool, bucket) for tool, bucket, _ in message.limits] == [("claude", "main")]
+
+
+@pytest.mark.parametrize("field, where", [("tool_pid", "tool_pid"), ("state_since", "state_since")])
+async def test_an_oversized_integer_is_still_refused_in_a_strict_field(field, where):
+    body = json.dumps(full(row(**{field: "HUGE"}))).replace('"HUGE"', "9" * 4301)
+    with pytest.raises(InvalidMessage) as refused:
+        parse(body.encode())
+    assert refused.value.field == f"sessions.0.{where}"

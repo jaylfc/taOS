@@ -35,6 +35,7 @@ _MOST_ANSWERS = 8
 _TOOL = re.compile(r"[a-z0-9][a-z0-9._-]{0,31}")
 _MAX_PROJECT = 100
 _MAX_INT = 2**63 - 1
+_MOST_DIGITS = 40  # no number we read is anywhere near this long
 
 Token = Annotated[str, StringConstraints(pattern=r"^[A-Za-z0-9._:-]{1,64}$")]
 
@@ -157,9 +158,20 @@ class Message(_Strict):
         return read_limits(v)
 
 
+#: Stands for an integer too long to read. It is no number, so a strict field
+#: refuses it and ``limits`` leaves that one entry out.
+_TOO_LONG = object()
+
+
+def _integer(digits: str) -> Any:
+    """Python refuses to convert thousands of digits, which would otherwise
+    refuse the whole message for one bad number."""
+    return int(digits) if len(digits) <= _MOST_DIGITS else _TOO_LONG
+
+
 def parse(body: bytes) -> Message:
     try:
-        data = json.loads(body)
+        data = json.loads(body, parse_int=_integer)
     except (ValueError, RecursionError):
         raise InvalidMessage("body") from None
     if not isinstance(data, dict):
