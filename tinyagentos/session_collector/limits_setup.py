@@ -7,15 +7,19 @@ Neither call raises: the collector's session list does not depend on them.
 """
 from __future__ import annotations
 
+import contextlib
+import ctypes
+import errno
 import json
 import logging
 import os
 import shlex
 import stat
 import tempfile
+import time
 from pathlib import Path
 
-from tinyagentos.atomic_io import atomic_write_bytes, durable_replace
+from tinyagentos.atomic_io import _fsync_dir, atomic_write_bytes, durable_replace
 from tinyagentos.session_collector import limits_line
 
 logger = logging.getLogger(__name__)
@@ -24,6 +28,7 @@ SCRIPT = Path(limits_line.__file__)
 #: tool -> its folder, which shows that it is installed
 TOOLS = {"claude": ".claude", "antigravity": ".gemini/antigravity-cli"}
 _MOST = 1024 * 1024
+_STALE_S = 60  # a lock this old was left behind
 _said: set[tuple[str, str]] = set()  # one log line for each cause, not one a round
 
 
@@ -41,6 +46,28 @@ def state_folder(home: Path) -> Path:
 
 def _command(home: Path, tool: str) -> str:
     return f"python3 {shlex.quote(str(share_folder(home) / SCRIPT.name))} {tool}"
+
+
+def _calls_ours(command: str, script: str) -> bool:
+    """Whether *command* names our script, plain or quoted for a shell."""
+    if script in command or shlex.quote(script) in command:
+        return True
+    try:
+        return script in shlex.split(command)
+    except ValueError:
+        return False
+
+
+def _ours(tool: str, line: dict, command: str) -> dict:
+    """The fields set up writes into a status line that was *line*."""
+    theirs = line.get("command")
+    fields = {"type": "command", "command": command}
+    shown = isinstance(theirs, str) and theirs.strip() and line.get("enabled") is not False
+    if tool == "antigravity" and not shown:
+        fields["stack_with_default"] = True
+        if "enabled" in line:
+            fields["enabled"] = True
+    return fields
 
 
 def _say(tool: str, why: str) -> None:
@@ -90,6 +117,38 @@ def _read(path: Path) -> tuple[dict, tuple[int, int, int] | None, int]:
     return data, (info.st_ino, info.st_mtime_ns, info.st_size), stat.S_IMODE(info.st_mode)
 
 
+@contextlib.contextmanager
+def _locked(path: Path):
+    """The lock Claude Code takes to write this file: a folder beside it."""
+    lock = path.with_name(path.name + ".lock")
+    try:
+        os.mkdir(lock)
+    except FileExistsError:
+        if time.time() - os.lstat(lock).st_mtime < _STALE_S:
+            raise _Leave("the tool is writing it; tried again later") from None
+        os.rmdir(lock)
+        os.mkdir(lock)
+    try:
+        yield
+    finally:
+        with contextlib.suppress(FileNotFoundError):
+            os.rmdir(lock)
+
+
+def _exchange(one: Path, other: Path) -> bool:
+    """Swap two files in one step (Linux). False: this system cannot."""
+    swap = getattr(ctypes.CDLL(None, use_errno=True), "renameat2", None)
+    if swap is None:
+        return False
+    at_cwd, exchange = -100, 2
+    if swap(at_cwd, os.fsencode(one), at_cwd, os.fsencode(other), exchange) == 0:
+        return True
+    error = ctypes.get_errno()
+    if error in (errno.ENOSYS, errno.EINVAL, errno.EOPNOTSUPP):
+        return False
+    raise OSError(error, os.strerror(error))
+
+
 def _write_unless_changed(path: Path, data: bytes, mode: int, stamp) -> bool:
     """Through a temporary file, and only when the file is still what it was
     when read. False: it was not."""
@@ -102,7 +161,16 @@ def _write_unless_changed(path: Path, data: bytes, mode: int, stamp) -> bool:
             os.fsync(out.fileno())
         if not _unchanged(path, stamp):
             return False
-        durable_replace(Path(temporary), path)
+        written = _stamp(Path(temporary))
+        if stamp is None or not _exchange(Path(temporary), path):
+            durable_replace(Path(temporary), path)
+            return True
+        # The swap kept what was there: was it still what we had read?
+        if _stamp(Path(temporary)) != stamp:
+            if _stamp(path) == written:
+                _exchange(Path(temporary), path)  # no: theirs goes back
+            return False
+        _fsync_dir(path.parent)
         return True
     finally:
         Path(temporary).unlink(missing_ok=True)
@@ -119,11 +187,12 @@ def _json(data: dict) -> bytes:
 def _change(path: Path, change) -> None:
     """*change* turns the settings read into new ones, or None for no change.
     The tool writes this file too: when it did so meanwhile, once more."""
-    for _ in range(2):
-        data, stamp, mode = _read(path)
-        new = change(data)
-        if new is None or _write_unless_changed(path, _json(new), mode, stamp):
-            return
+    with _locked(path):
+        for _ in range(2):
+            data, stamp, mode = _read(path)
+            new = change(data)
+            if new is None or _write_unless_changed(path, _json(new), mode, stamp):
+                return
     raise _Leave("the tool keeps changing it; tried again later")
 
 
@@ -148,17 +217,11 @@ def _set_up(home: Path, tool: str) -> None:
         if line is not None and not isinstance(line, dict):
             raise _Leave("its statusLine is not understood")
         theirs = (line or {}).get("command")
-        if isinstance(theirs, str) and (theirs == command or script in theirs):
+        if isinstance(theirs, str) and (theirs == command or _calls_ours(theirs, script)):
             return None  # ours, or a script of theirs that calls ours
         before = {"statusLine": line} if "statusLine" in data else {}
         atomic_write_bytes(share_folder(home) / f"before-{tool}.json", _json(before), mode=0o600)
-        new = {**(line or {}), "type": "command", "command": command}
-        shown = isinstance(theirs, str) and theirs.strip() and line.get("enabled") is not False
-        if tool == "antigravity" and not shown:
-            new["stack_with_default"] = True
-            if "enabled" in new:
-                new["enabled"] = True
-        return {**data, "statusLine": new}
+        return {**data, "statusLine": {**(line or {}), **_ours(tool, line or {}, command)}}
 
     _copy_script(home)
     _change(home / TOOLS[tool] / "settings.json", change)
@@ -188,7 +251,7 @@ def _take_away(home: Path, tool: str) -> None:
         line = data.get("statusLine")
         theirs = line.get("command") if isinstance(line, dict) else None
         if theirs != command:
-            wrapped = isinstance(theirs, str) and script in theirs
+            wrapped = isinstance(theirs, str) and _calls_ours(theirs, script)
             return None  # not ours any more: theirs to keep
         try:
             before = json.loads(saved.read_bytes())
@@ -196,10 +259,20 @@ def _take_away(home: Path, tool: str) -> None:
                 raise ValueError
         except (OSError, ValueError):
             raise _Leave("what was there before cannot be read") from None
-        new = {k: v for k, v in data.items() if k != "statusLine"}
-        if "statusLine" not in before:
-            return new
-        return {k: (before["statusLine"] if k == "statusLine" else v) for k, v in data.items()}
+        old = before.get("statusLine")
+        was = old if isinstance(old, dict) else {}
+        kept = dict(line)
+        for key, value in _ours(tool, was, command).items():
+            if key in kept and kept[key] == value:  # ours and untouched
+                if key in was:
+                    kept[key] = was[key]
+                else:
+                    del kept[key]
+        if kept or isinstance(old, dict):
+            return {**data, "statusLine": kept}
+        if "statusLine" in before:
+            return {**data, "statusLine": old}
+        return {k: v for k, v in data.items() if k != "statusLine"}
 
     if (home / TOOLS[tool]).is_dir():
         _change(home / TOOLS[tool] / "settings.json", change)

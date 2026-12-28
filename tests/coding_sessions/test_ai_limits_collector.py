@@ -43,3 +43,31 @@ async def test_the_collectors_message_shows_what_the_readings_themselves_show(
             os.utime(path, (clock.t - 60 * age, clock.t - 60 * age))
         assert await _left(live, one, *read_folder(tmp_path, clock.t)) == direct
     assert direct == [("5h", 40, five + 400), ("week", 99, week)]
+
+
+@pytest.mark.parametrize("stored", [None, 600])
+@pytest.mark.parametrize("later", [0, 400])
+async def test_a_reading_without_a_week_shows_the_same_packed_and_raw(
+        live, clock, tmp_path, stored, later):
+    one = await live.collector(live.admin, "workbench")
+    week, five = int(clock.t + 3 * DAY), int(clock.t + HOUR)
+    folder = state_folder(tmp_path)
+    folder.mkdir(parents=True)
+    readings = [[("5h", 80, five + later // 2)], [("week", 1, week), ("5h", 10, five + later)]]
+    for i, windows in enumerate(readings):
+        path = folder / f"claude-{i:016x}.json"
+        path.write_text(json.dumps({"windows": [
+            {"bucket": "main", "kind": k, "used": u, "resets_at": r} for k, u, r in windows]}))
+        os.utime(path, (clock.t, clock.t))
+
+    async def shown(*entries):
+        await switch(live.admin, False)
+        await switch(live.admin)
+        if stored:  # this machine has already said a newer week
+            await send(live, one, entry(win("week", 1, week + stored)))
+        await send(live, one, *entries)
+        return [(w["kind"], w["left_percent"], w["resets_at"])
+                for p in await plans(live.admin) for w in p["windows"]]
+
+    raw = await shown(*[entry(*[win(*w) for w in windows]) for windows in readings])
+    assert await shown(*read_folder(tmp_path, clock.t)) == raw

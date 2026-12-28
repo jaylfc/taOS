@@ -418,24 +418,29 @@ restart changes nothing on disk.
 - It copies `limits_line.py` to `~/.local/share/taos/ai-limits/` and sets `statusLine` in
   `~/.claude/settings.json` or `~/.gemini/antigravity-cli/settings.json`, where that tool is
   installed. No other key changes, the file keeps its mode, and it is written through a temporary
-  file. When the tool rewrote it meanwhile it is read once more, else tried again at the next answer.
+  file. It takes the lock Claude Code takes for this file (`settings.json.lock`; one older than a
+  minute is taken as left behind). On Linux the new file is swapped in, so that an edit made at that
+  very moment is seen and put back. When the file was changed meanwhile it is read once more, else
+  tried again at the next answer.
 - A status line you had is kept whole in `before-claude.json` / `before-antigravity.json` beside the
   script, and is run by ours with the same input; its output and exit code are passed on. Antigravity
   keeps your `stack_with_default`; with no status line of yours it is set to `true`.
 - A file that is not valid JSON, is a symbolic link or belongs to another user is left alone and
   named once in the collector's log.
-- Switched off, your old value comes back, only if the value is still exactly ours; then our files go.
-  If you changed it meanwhile it stays. If a script of yours calls ours, the script and ours stay.
+- Switched off, your old value comes back, only if the command is still exactly ours; then our files
+  go. Of the other fields only those we set, and that are still as we set them, are put back: your
+  own edits stay. If you changed the command it stays. If a script of yours calls ours, the script
+  and ours stay. Before rolling a collector back, switch off and keep it running until this is done.
 - The command keeps, per session, `~/.local/state/taos/ai-limits/<tool>-<hash>.json` (mode 600,
   folder 700): tool, windows and time. No path, model, e-mail or session id, no network.
 - The collector sends the readings with a full list and when they changed: one entry per tool and
   bucket, more only where several readings of a window still count, by the rule above. It sends at
-  most 16; a plan that does not fit goes as one entry with the highest use and the newest reset.
-  It removes
-  readings whose windows have all passed or that are older than 8 days; of the rest, the newest 500
-  files count. An answer of 400 or 422 to a
-  message with `limits` is followed by one full list without them (a controller set back to an older
-  version).
+  most 16; a plan that does not fit goes as one entry with the highest use and the newest reset
+  (two, one for each window, where a 5-hour reading came without a weekly one). A 5-hour reading
+  whose session reported no week is never sent with one. A window that resets more than 8 days ahead is left out on its own. It removes readings
+  whose windows have all passed or that are older than 8 days; of the rest, the newest 500 files
+  count. An answer of 400 or 422 to a message with `limits` is followed by one full list without
+  them (a controller set back to an older version).
 - Needs `python3` on the `PATH` the tool runs its status line with.
 
 A project folder with its own status line hides ours there, the tool's setting that disables hooks

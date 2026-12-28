@@ -161,6 +161,8 @@ class Collector:
                 http.base_url = self._url
             self.http = http
         self._sent = None
+        if self.limits is not None:
+            self.limits.forget()  # this credential has not been asked yet
         self._fresh.set()
         self._news.set()
 
@@ -216,7 +218,9 @@ class Collector:
                 takes, answers = "activity" in names, "answers" in names
             except (ValueError, AttributeError, TypeError):
                 names, takes, answers = None, False, False
-            if self.limits is not None and self.limits.accepted(body, names):
+            # It writes settings files: off the loop, and one answer at a time.
+            if self.limits is not None and await asyncio.to_thread(
+                    self.limits.accepted, body, names):
                 self._news.set()
             if (takes, answers) != (self._takes_activity, self._takes_answers):
                 self._takes_activity, self._takes_answers = takes, answers

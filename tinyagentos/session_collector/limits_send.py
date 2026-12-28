@@ -23,6 +23,9 @@ _SAME_RESET_S = 300
 _MOST_BYTES = 8192
 _MOST_FILES = 500
 _MOST_ENTRIES = 16  # what the controller reads of one message
+_MOST_AHEAD_S = 8 * 86400  # the controller's bound: a later reset is not taken
+#: path -> ((mtime, size, inode), what was read), so a file is parsed once
+_parsed: dict[Path, tuple[tuple, list | None]] = {}
 
 
 def _load(path: Path) -> list[tuple[str, str, float, float]] | None:
@@ -63,28 +66,65 @@ def _entry(tool: str, bucket: str, windows: dict) -> dict:
         for k in ("5h", "week") if k in windows]}
 
 
+def _of_plan(sessions: list, now: float) -> tuple[list[dict], list[dict]]:
+    """The sessions of one plan -> (every reading that still counts, the short
+    form for when those do not fit), each a list of ``{kind: reading}``.
+
+    A 5h reading whose session named no week is never given one: the controller
+    would leave it out together with a week it never had."""
+    week = max((s["week"][1] for s in sessions if "week" in s), default=None)
+    current = [s for s in sessions  # not from before the week rolled over: its 5h too
+               if "week" not in s or s["week"][1] >= week - _SAME_RESET_S]
+    weeks = _kept([s["week"] for s in current if "week" in s], now)
+    alone = _kept([s["5h"] for s in current if "5h" in s and "week" not in s], now)
+    dated = _kept([s["5h"] for s in current if "5h" in s and "week" in s], now)
+    dated = [d for d in dated if not any(a[0] >= d[0] and a[1] >= d[1] for a in alone)]
+    full = [{"5h": d, "week": weeks[0]} for d in dated]
+    full += [{"5h": a} for a in alone]
+    full.sort(key=lambda e: (-e["5h"][1], "week" not in e))
+    full += [{"week": w} for w in weeks[1 if dated else 0:]]
+
+    def most(found: list) -> tuple:  # never more left than the readings say
+        return max(r[0] for r in found), max(r[1] for r in found)
+
+    fives = [e["5h"] for e in full if "5h" in e]
+    short = {}
+    if fives:
+        short["5h"] = most(fives)
+    if weeks:
+        short["week"] = most(weeks)
+    if alone and weeks:
+        return full, [{"5h": short["5h"]}, {"week": short["week"]}]
+    return full, [short]
+
+
 def _entries(found: dict, now: float) -> list[dict]:
     """``{(tool, bucket): [session, ...]}`` -> the field. Nearly always one
-    entry a plan; more only where several readings of a window still count."""
+    entry a plan; more only where several readings still count."""
+    plans = [(plan, *_of_plan(sessions, now)) for plan, sessions in sorted(found.items())]
+    # Every plan has its place; what is left goes to the plans with more.
+    room = _MOST_ENTRIES - sum(len(short) for _, _, short in plans)
     firsts, rest = [], []
-    room = _MOST_ENTRIES - len(found)  # every plan has its first entry
-    for (tool, bucket), sessions in sorted(found.items()):
-        week = max((s["week"][1] for s in sessions if "week" in s), default=None)
-        current = [s for s in sessions  # not from before the week rolled over: its 5h too
-                   if "week" not in s or s["week"][1] >= week - _SAME_RESET_S]
-        kept = {k: _kept([s[k] for s in current if k in s], now) for k in ("5h", "week")}
-        first = {k: v[0] for k, v in kept.items() if v}
-        # A further 5h reading goes with the newest week, so the controller
-        # judges its week like the first one's.
-        more = [{**first, "5h": five} for five in kept["5h"][1:]]
-        more += [{"week": one} for one in kept["week"][1:]]
-        if len(more) > room:  # no place: never more left than the readings say
-            first = {k: (v[-1][0], v[0][1]) for k, v in kept.items() if v}
-            more = []
-        room -= len(more)
-        firsts.append(_entry(tool, bucket, first))
-        rest += [_entry(tool, bucket, one) for one in more]
+    for plan, full, short in plans:
+        more = len(full) - len(short)
+        if more > room:
+            full, more = short, 0
+        room -= more
+        firsts.append(_entry(*plan, full[0]))
+        rest += [_entry(*plan, one) for one in full[1:]]
     return firsts + rest
+
+
+def _cached(path: Path) -> list[tuple[str, str, float, float]] | None:
+    try:
+        info = path.lstat()
+    except OSError:
+        return None
+    key = info.st_mtime_ns, info.st_size, info.st_ino
+    held = _parsed.get(path)
+    if held is None or held[0] != key:
+        held = _parsed[path] = key, _load(path)
+    return held[1]
 
 
 def _newest_first(folder: Path, now: float) -> list[tuple[str, Path, float]]:
@@ -116,8 +156,13 @@ def read_folder(home: Path, now: float) -> list[dict]:
     """The ``limits`` field from all readings. Removes what is old, only names of our own pattern."""
     found: dict[tuple[str, str], list[dict]] = {}
     counted = 0
-    for tool, path, age in _newest_first(state_folder(home), now):
-        windows = _load(path)
+    folder = state_folder(home)
+    files = _newest_first(folder, now)
+    for path in set(_parsed) - {f[1] for f in files}:
+        if path.parent == folder:
+            del _parsed[path]
+    for tool, path, age in files:
+        windows = _cached(path)
         if age > _KEPT_S or (windows and all(w[3] <= now for w in windows)):
             try:
                 path.unlink()
@@ -129,7 +174,8 @@ def read_folder(home: Path, now: float) -> list[dict]:
         counted += 1
         by_bucket: dict[str, dict] = {}
         for bucket, kind, used, reset in windows or []:
-            by_bucket.setdefault(bucket, {})[kind] = (used, reset)
+            if reset <= now + _MOST_AHEAD_S:  # only this window is left out
+                by_bucket.setdefault(bucket, {})[kind] = (used, reset)
         for bucket, one in by_bucket.items():
             found.setdefault((tool, bucket), []).append(one)
     return _entries(found, now)
@@ -165,6 +211,8 @@ class Limits:
             self.taken = False
             return False
         was, self.taken = self.taken, "limits" in names
+        if not (was and self.taken):  # switched off or newly on: say them all
+            self._sent = None
         try:
             (set_up if self.taken else take_away)(self.home)
         except Exception as exc:

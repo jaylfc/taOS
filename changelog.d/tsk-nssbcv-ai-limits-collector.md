@@ -16,7 +16,8 @@
     the collector's log says so once.
   - Upgrading: update and restart the collector on each machine. It needs `python3` on the `PATH` of
     the tool. Older controllers and older collectors keep working with each other. Before rolling a
-    collector back, switch AI limits off so that your status line is restored.
+    collector back, switch AI limits off and keep the new collector running until your earlier
+    status line is back (it needs to reach your taOS for that), then roll back.
   - Known limits: the numbers move only while a session gives answers; a project with its own status
     line, the tool's setting that disables hooks, and print mode (`claude -p`) give none. There is no
     ring in the dock and no switch in Settings yet.
