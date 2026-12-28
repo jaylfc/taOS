@@ -27,6 +27,7 @@ TaosWindow {
     property bool toastIsError: false
     readonly property bool phone: Look.phoneRoom(width)
     property bool undoShown: false
+    property bool historyOpen: false
     readonly property bool clearPillOn: clearPill.item !== null && clearPill.item.enabled
     readonly property bool filtered: feed.levelFilter !== "" || feed.sourceFilter !== "" || feed.unreadOnly
     connectionText: Taos.client.connectionState === Client.Reconnecting ? qsTr("Can't reach the controller. Retrying.") : ""
@@ -91,6 +92,17 @@ TaosWindow {
     }
     Timer { id: toastTimer; interval: 4000; onTriggered: win.toastText = "" }
 
+    function openHistory(byKeys) {
+        historyOpen = true
+        historyPage.opened(byKeys)
+    }
+    function closeHistory(byKeys) {
+        historyOpen = false
+        historyButton.forceActiveFocus(byKeys ? Qt.TabFocusReason : Qt.PopupFocusReason)
+    }
+    // signed out: the next person must not see these
+    onSignedInChanged: if (!signedIn) { historyOpen = false; historyPage.forget() }
+
     Backdrop { anchors.fill: parent }
 
     SignInForm { anchors.fill: parent; visible: !win.signedIn; appName: qsTr("Notifications") }
@@ -98,7 +110,7 @@ TaosWindow {
     ColumnLayout {
         anchors.fill: parent
         anchors.topMargin: win.connectionText.length > 0 ? 32 : 0
-        visible: win.signedIn
+        visible: win.signedIn && !win.historyOpen
         spacing: 0
 
         // ---- the head: one line on the page, as wide as the list ----------------------
@@ -154,6 +166,13 @@ TaosWindow {
                             if (byKeys && win.undoShown) undoButton.forceActiveFocus(Qt.TabFocusReason)
                         }
                     }
+                }
+                RoundButton {
+                    id: historyButton
+                    objectName: "earlierButton"
+                    glyph: "clock"
+                    accessibleName: qsTr("History")
+                    onClicked: win.openHistory(visualFocus)
                 }
                 RoundButton {
                     id: filterButton
@@ -285,6 +304,16 @@ TaosWindow {
         }
     }
 
+    EarlierPage {
+        id: historyPage
+        anchors.fill: parent
+        anchors.topMargin: win.connectionText.length > 0 ? 32 : 0
+        visible: win.signedIn && win.historyOpen
+        store: feed
+        phone: win.phone
+        onBack: (byKeys) => win.closeHistory(byKeys)
+    }
+
     FilterMenu {
         id: filterMenu
         store: feed
@@ -297,7 +326,8 @@ TaosWindow {
     Rectangle {
         id: undoBar
         objectName: "undoBar"
-        visible: win.signedIn && win.undoShown
+        // it belongs to the list: not over the history
+        visible: win.signedIn && win.undoShown && !win.historyOpen
         anchors { bottom: parent.bottom; bottomMargin: 16; horizontalCenter: parent.horizontalCenter }
         width: undoRow.implicitWidth + 24
         height: undoRow.implicitHeight + 12
@@ -320,10 +350,10 @@ TaosWindow {
             PillButton {
                 id: undoButton
                 objectName: "undoClear"
-                // after Clear all, then on to the filter button; the pill leads here, so the
+                // after Clear all, then on along the head; the pill leads here, so the
                 // ordinary Tab round does not stop here a second time
                 focusPolicy: win.clearPillOn ? Qt.ClickFocus : Qt.StrongFocus
-                KeyNavigation.tab: win.clearPillOn ? filterButton : null
+                KeyNavigation.tab: win.clearPillOn ? historyButton : null
                 big: true
                 text: qsTr("Undo")
                 onClicked: feed.undoClear()
