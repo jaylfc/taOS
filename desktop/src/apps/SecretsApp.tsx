@@ -1,5 +1,5 @@
-import { useState, useEffect, useCallback, useRef, Fragment } from "react";
-import { KeyRound, Plus, Eye, EyeOff, Trash2, Edit, Filter, History } from "lucide-react";
+import { useState, useEffect, useCallback, useRef } from "react";
+import { KeyRound, Plus, Filter } from "lucide-react";
 import {
   Button,
   Card,
@@ -7,10 +7,13 @@ import {
   Switch,
 } from "@/components/ui";
 import { GitHubConnect } from "./secrets/GitHubConnect";
+import { ConfirmDialog } from "@/components/ConfirmDialog";
 import { useRefreshOnFocus } from "@/hooks/use-refresh-on-focus";
 import { useIsMobile } from "@/hooks/use-is-mobile";
 import { withCsrf } from "@/lib/csrf";
 import { AddEditDialog, MASKED } from "./secrets/AddEditDialog";
+import { SecretsMobileList } from "./secrets/SecretsMobileList";
+import { SecretsTable } from "./secrets/SecretsTable";
 
 /* ------------------------------------------------------------------ */
 /*  Types                                                              */
@@ -65,8 +68,10 @@ export function SecretsApp({ windowId: _windowId }: { windowId: string }) {
   });
   const [dialogSaving, setDialogSaving] = useState(false);
   const [dialogError, setDialogError] = useState<string | null>(null);
+  const [pendingDelete, setPendingDelete] = useState<string | null>(null);
   const [deletingName, setDeletingName] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
+  const hasLoadedRef = useRef(false);
   const [auditOpenFor, setAuditOpenFor] = useState<string | null>(null);
   const [auditEntries, setAuditEntries] = useState<Record<string, AuditEntry[]>>({});
   const [auditLoading, setAuditLoading] = useState<string | null>(null);
@@ -114,6 +119,8 @@ export function SecretsApp({ windowId: _windowId }: { windowId: string }) {
                 agents: Array.isArray(s.agents) ? s.agents.map(String) : [],
               })),
             );
+            hasLoadedRef.current = true;
+            setActionError(null);
             setLoading(false);
             return;
           }
@@ -123,8 +130,13 @@ export function SecretsApp({ windowId: _windowId }: { windowId: string }) {
     finally {
       clearTimeout(timer);
     }
-    // Empty state — no mock secrets for security reasons
-    setSecrets([]);
+    if (hasLoadedRef.current) {
+      // Keep the last loaded list on re-fetch failure so the panel never looks empty.
+      setActionError("Could not refresh secrets. Showing the last loaded list.");
+    } else {
+      // Initial load failed — empty state, no mock secrets for security reasons.
+      setSecrets([]);
+    }
     setLoading(false);
   }, []);
 
@@ -516,299 +528,52 @@ export function SecretsApp({ windowId: _windowId }: { windowId: string }) {
             )}
           </div>
         ) : isMobile ? (
-          <div className="px-4 pb-4 space-y-2.5" aria-label="Secrets list">
-            {filtered.map((secret) => (
-              <Card key={secret.name} className="bg-shell-surface border-white/5">
-                <CardContent className="p-3.5 space-y-2.5">
-                  <div className="flex items-start justify-between gap-2">
-                    <div className="min-w-0">
-                      <p className="font-medium text-sm font-mono truncate">{secret.name}</p>
-                      <span
-                        className={`inline-block mt-1 px-2 py-0.5 rounded-full text-[10px] font-medium ${
-                          CATEGORY_STYLES[secret.category] ?? "bg-white/5 text-shell-text-tertiary"
-                        }`}
-                      >
-                        {secret.category}
-                      </span>
-                    </div>
-                    <div className="flex items-center gap-1 shrink-0">
-                      {secret.id > 0 && (
-                        <Button
-                          variant="ghost"
-                          size="icon"
-                          onClick={() => toggleAudit(secret)}
-                          className="h-11 w-11"
-                          aria-label={`Access log for ${secret.name}`}
-                          aria-expanded={auditOpenFor === secret.name}
-                          title="Access log"
-                        >
-                          <History size={16} />
-                        </Button>
-                      )}
-                      <Button
-                        variant="ghost"
-                        size="icon"
-                        onClick={() => {
-                          setDialogError(null);
-                          setDialog({ open: true, editing: secret });
-                        }}
-                        className="h-11 w-11"
-                        aria-label={`Edit ${secret.name}`}
-                        title="Edit"
-                      >
-                        <Edit size={16} />
-                      </Button>
-                      <Button
-                        variant="ghost"
-                        size="icon"
-                        onClick={() => void handleDelete(secret.name)}
-                        disabled={deletingName === secret.name}
-                        className="h-11 w-11 hover:text-red-400 hover:bg-red-500/15"
-                        aria-label={`Delete ${secret.name}`}
-                        title="Delete"
-                      >
-                        <Trash2 size={16} />
-                      </Button>
-                    </div>
-                  </div>
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="text-sm font-mono text-shell-text-secondary truncate">
-                      {secret.value}
-                    </span>
-                    <Button
-                      variant="ghost"
-                      size="icon"
-                      onClick={() => handleReveal(secret.name)}
-                      className="h-11 w-11 shrink-0"
-                      aria-label={secret.revealed ? `Hide ${secret.name}` : `Reveal ${secret.name}`}
-                      title={secret.revealed ? "Hide" : "Reveal"}
-                    >
-                      {secret.revealed ? <EyeOff size={16} /> : <Eye size={16} />}
-                    </Button>
-                  </div>
-                  {secret.description && (
-                    <p className="text-xs text-shell-text-secondary">{secret.description}</p>
-                  )}
-                  <div className="flex flex-wrap gap-1">
-                    {secret.agents.length === 0 ? (
-                      <span className="text-xs text-shell-text-tertiary">No agents</span>
-                    ) : (
-                      secret.agents.map((agent) => (
-                        <span
-                          key={agent}
-                          className="px-1.5 py-0.5 rounded bg-white/5 text-[10px] text-shell-text-secondary"
-                        >
-                          {agent}
-                        </span>
-                      ))
-                    )}
-                  </div>
-                  {auditOpenFor === secret.name && (
-                    <div className="pt-2 border-t border-white/5">
-                      <p className="text-[11px] uppercase tracking-wider text-shell-text-tertiary mb-1.5">
-                        Access log -- every recorded read of this secret
-                      </p>
-                      {auditLoading === secret.name ? (
-                        <p className="text-sm text-shell-text-tertiary">Loading access log...</p>
-                      ) : auditErrors.has(secret.name) ? (
-                        <p className="text-sm text-shell-text-tertiary">
-                          Could not load the access log.{" "}
-                          <button
-                            type="button"
-                            className="underline text-shell-text-secondary"
-                            onClick={() => void fetchAudit(secret)}
-                          >
-                            Retry
-                          </button>
-                        </p>
-                      ) : auditFor(secret.name).length === 0 ? (
-                        <p className="text-sm text-shell-text-tertiary">No reads recorded yet.</p>
-                      ) : (
-                        <ul className="space-y-1">
-                          {auditFor(secret.name).map((entry) => (
-                            <li
-                              key={entry.id}
-                              className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5 text-xs"
-                            >
-                              <span className="font-mono text-shell-text-secondary">
-                                {new Date(entry.read_at * 1000).toLocaleString()}
-                              </span>
-                              <span className="text-shell-text">
-                                {entry.agent_name ?? "owner"}
-                              </span>
-                              <span className="px-1.5 py-0.5 rounded bg-white/5 text-[10px] text-shell-text-secondary">
-                                {entry.source}
-                              </span>
-                            </li>
-                          ))}
-                        </ul>
-                      )}
-                    </div>
-                  )}
-                </CardContent>
-              </Card>
-            ))}
-          </div>
+          <SecretsMobileList
+            secrets={filtered}
+            categoryStyles={CATEGORY_STYLES}
+            auditOpenFor={auditOpenFor}
+            auditLoading={auditLoading}
+            auditErrors={auditErrors}
+            auditFor={auditFor}
+            deletingName={deletingName}
+            onToggleAudit={(s) => void toggleAudit(s)}
+            onRetryAudit={(s) => void fetchAudit(s)}
+            onReveal={(n) => void handleReveal(n)}
+            onEdit={(s) => { setDialogError(null); setDialog({ open: true, editing: s }); }}
+            onDelete={(n) => setPendingDelete(n)}
+          />
         ) : (
-          <div className="overflow-x-auto -mx-4 md:mx-0">
-            <table className="w-full text-left min-w-[720px]" aria-label="Secrets table">
-            <thead>
-              <tr className="border-b border-white/5 text-[11px] uppercase tracking-wider text-shell-text-tertiary">
-                <th className="px-4 py-2.5 font-medium">Name</th>
-                <th className="px-4 py-2.5 font-medium">Category</th>
-                <th className="px-4 py-2.5 font-medium">Value</th>
-                <th className="px-4 py-2.5 font-medium">Description</th>
-                <th className="px-4 py-2.5 font-medium">Agent Access</th>
-                <th className="px-4 py-2.5 font-medium">Actions</th>
-              </tr>
-            </thead>
-            <tbody>
-              {filtered.map((secret) => (
-              <Fragment key={secret.name}>
-                <tr
-                  className="border-b border-white/5 hover:bg-shell-surface/50 transition-colors"
-                >
-                  <td className="px-4 py-3">
-                    <span className="font-medium text-sm font-mono">{secret.name}</span>
-                  </td>
-                  <td className="px-4 py-3">
-                    <span
-                      className={`inline-block px-2 py-0.5 rounded-full text-[10px] font-medium ${
-                        CATEGORY_STYLES[secret.category] ?? "bg-white/5 text-shell-text-tertiary"
-                      }`}
-                    >
-                      {secret.category}
-                    </span>
-                  </td>
-                  <td className="px-4 py-3">
-                    <div className="flex items-center gap-1.5">
-                      <span className="text-sm font-mono text-shell-text-secondary max-w-[180px] truncate">
-                        {secret.value}
-                      </span>
-                      <Button
-                        variant="ghost"
-                        size="icon"
-                        onClick={() => handleReveal(secret.name)}
-                        className="h-7 w-7"
-                        aria-label={secret.revealed ? `Hide ${secret.name}` : `Reveal ${secret.name}`}
-                        title={secret.revealed ? "Hide" : "Reveal"}
-                      >
-                        {secret.revealed ? <EyeOff size={13} /> : <Eye size={13} />}
-                      </Button>
-                    </div>
-                  </td>
-                  <td className="px-4 py-3 text-sm text-shell-text-secondary max-w-[200px] truncate">
-                    {secret.description || <span className="text-shell-text-tertiary">--</span>}
-                  </td>
-                  <td className="px-4 py-3">
-                    <div className="flex flex-wrap gap-1">
-                      {secret.agents.length === 0 ? (
-                        <span className="text-xs text-shell-text-tertiary">None</span>
-                      ) : (
-                        secret.agents.map((agent) => (
-                          <span
-                            key={agent}
-                            className="px-1.5 py-0.5 rounded bg-white/5 text-[10px] text-shell-text-secondary"
-                          >
-                            {agent}
-                          </span>
-                        ))
-                      )}
-                    </div>
-                  </td>
-                  <td className="px-4 py-3">
-                    <div className="flex items-center gap-1">
-                      {secret.id > 0 && (
-                        <Button
-                          variant="ghost"
-                          size="icon"
-                          onClick={() => toggleAudit(secret)}
-                          className="h-7 w-7"
-                          aria-label={`Access log for ${secret.name}`}
-                          aria-expanded={auditOpenFor === secret.name}
-                          title="Access log"
-                        >
-                          <History size={14} />
-                        </Button>
-                      )}
-                      <Button
-                        variant="ghost"
-                        size="icon"
-                        onClick={() => {
-                          setDialogError(null);
-                          setDialog({ open: true, editing: secret });
-                        }}
-                        className="h-7 w-7"
-                        aria-label={`Edit ${secret.name}`}
-                        title="Edit"
-                      >
-                        <Edit size={14} />
-                      </Button>
-                      <Button
-                        variant="ghost"
-                        size="icon"
-                        onClick={() => void handleDelete(secret.name)}
-                        disabled={deletingName === secret.name}
-                        className="h-7 w-7 hover:text-red-400 hover:bg-red-500/15"
-                        aria-label={`Delete ${secret.name}`}
-                        title="Delete"
-                      >
-                        <Trash2 size={14} />
-                      </Button>
-                    </div>
-                  </td>
-                </tr>
-                {auditOpenFor === secret.name && (
-                  <tr className="border-b border-white/5 bg-shell-bg-deep/60">
-                    <td colSpan={6} className="px-4 py-3">
-                      <p className="text-[11px] uppercase tracking-wider text-shell-text-tertiary mb-2">
-                        Access log -- every recorded read of this secret
-                      </p>
-                      {auditLoading === secret.name ? (
-                        <p className="text-sm text-shell-text-tertiary">Loading access log...</p>
-                      ) : auditErrors.has(secret.name) ? (
-                        <p className="text-sm text-shell-text-tertiary">
-                          Could not load the access log.{" "}
-                          <button
-                            type="button"
-                            className="underline text-shell-text-secondary"
-                            onClick={() => void fetchAudit(secret)}
-                          >
-                            Retry
-                          </button>
-                        </p>
-                      ) : auditFor(secret.name).length === 0 ? (
-                        <p className="text-sm text-shell-text-tertiary">No reads recorded yet.</p>
-                      ) : (
-                        <ul className="space-y-1">
-                          {auditFor(secret.name).map((entry) => (
-                            <li
-                              key={entry.id}
-                              className="flex flex-wrap items-baseline gap-x-3 gap-y-0.5 text-sm"
-                            >
-                              <span className="font-mono text-shell-text-secondary">
-                                {new Date(entry.read_at * 1000).toLocaleString()}
-                              </span>
-                              <span className="text-shell-text">
-                                {entry.agent_name ?? "owner"}
-                              </span>
-                              <span className="px-1.5 py-0.5 rounded bg-white/5 text-[10px] text-shell-text-secondary">
-                                {entry.source}
-                              </span>
-                            </li>
-                          ))}
-                        </ul>
-                      )}
-                    </td>
-                  </tr>
-                )}
-              </Fragment>
-              ))}
-            </tbody>
-            </table>
-          </div>
+          <SecretsTable
+            secrets={filtered}
+            categoryStyles={CATEGORY_STYLES}
+            auditOpenFor={auditOpenFor}
+            auditLoading={auditLoading}
+            auditErrors={auditErrors}
+            auditFor={auditFor}
+            deletingName={deletingName}
+            onToggleAudit={(s) => void toggleAudit(s)}
+            onRetryAudit={(s) => void fetchAudit(s)}
+            onReveal={(n) => void handleReveal(n)}
+            onEdit={(s) => { setDialogError(null); setDialog({ open: true, editing: s }); }}
+            onDelete={(n) => setPendingDelete(n)}
+          />
         )}
       </div>
+
+      {/* Confirm delete dialog */}
+      <ConfirmDialog
+        open={pendingDelete !== null}
+        title={pendingDelete ? `Delete "${pendingDelete}"?` : ""}
+        message="Agents that use this secret will lose access to it. This cannot be undone."
+        confirmLabel="Delete"
+        danger
+        onConfirm={() => {
+          const name = pendingDelete;
+          setPendingDelete(null);
+          if (name) void handleDelete(name);
+        }}
+        onCancel={() => setPendingDelete(null)}
+      />
 
       {/* Add/Edit dialog */}
       {dialog.open && (

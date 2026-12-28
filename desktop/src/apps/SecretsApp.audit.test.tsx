@@ -183,6 +183,7 @@ describe("SecretsApp audit log", () => {
     await waitFor(() => expect(screen.getByText("agent-a")).toBeTruthy());
 
     fireEvent.click(screen.getByLabelText(/delete key_a/i));
+    fireEvent.click(screen.getByRole("button", { name: /^delete$/i }));
     await flush();
     await waitFor(() => expect(screen.queryByText("KEY_A")).toBeNull());
 
