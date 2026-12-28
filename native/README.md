@@ -232,6 +232,12 @@ The Machines page, reached with the same segmented control, lists each cluster m
 
 Covered by `apps_tst_cluster_logic`, `apps_tst_cluster_ui` and `apps_tst_cluster_touch`.
 
+## Providers
+
+The native Providers app (`apps/providers`, `taos-providers`) is where the AI services and programs agents use are added and looked after. Its engine (`ProvidersEngine`) holds what each row and page says and every change; the QML only shows and calls. `apps/PARITY-providers.md` lists what it matches and the client operations behind each change, so an agent can do the same.
+
+A key is an argument of one call and is never a property or part of any text. A list request asks every provider and can take over ten seconds, so there is only one in flight, the last list stays on the screen, and what the controller has just taken is shown at once. Tests: `ctest -R providers`, against `apps/providers/tests/fake_providers_controller.py`.
+
 ## Controller behaviours the typed API accounts for
 
 * `GET /api/notifications` returns every pinned grant row plus at most 20

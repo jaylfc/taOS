@@ -1,0 +1,13 @@
+[Desktop Entry]
+Type=Application
+Version=1.5
+Name=Providers
+Comment=The AI services and programs your agents get models from
+Exec=taos-providers %U
+Icon=my.taos.providers
+Terminal=false
+Categories=Utility;
+StartupWMClass=my.taos.providers
+StartupNotify=true
+SingleMainWindow=true
+X-taOS-AppId=my.taos.providers
