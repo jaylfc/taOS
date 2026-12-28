@@ -20,8 +20,9 @@ The detail view has the tabs Logs, Traces, Persona, Memory, Framework, Skills, M
 (`AgentDetailPanel.tsx:30,121-156`). It has **no** Overview, Model, Permissions, Budget or Channels tab.
 Model change lives in the Framework tab (`FrameworkTab.tsx:62`), grants in the Registry panel
 (`RegistryPanel.tsx:344-361`), budget and wake-budget have routes but no web UI (grep of `desktop/src` finds none).
-The native Overview is therefore an addition, built only from fields the routes return. Uptime is returned by no
-route, so the native app shows "not reported" and never computes one.
+The native detail view is therefore an addition, built only from fields the routes return: state, lifecycle
+actions, recent activity first, then the facts. Uptime is returned by no route, so the native app has no uptime
+line and never computes one.
 
 ## List, identity, status
 
@@ -31,15 +32,15 @@ route, so the native app shows "not reported" and never computes one.
 | Live status overlay (Running, Frozen, Stopped, Error) | `GET /api/agents/containers` `A:281` | same filter as the list | first cut | web `applyLiveState` (`AgentsApp.tsx:47-62`): Frozen reads as running+paused; a failure of this call must not fail the list (`AgentsApp.tsx:34-44`); the store does the same |
 | Paused chip (flag or Frozen), stopped beats a stale paused flag | n/a (derived) | | first cut | `AgentRow.tsx:228-232`; status always has a text label |
 | Status text: Running, Stopped, Error, Deploying, Paused | n/a (derived) | | first cut | `AgentRow.tsx:19-40` |
-| Built-in taOS agent row (no lifecycle buttons, "protected") | `GET /api/taos-agent/config` `T:356` | any session | first cut | pinned first row, model from config, no start/stop/delete; detail panel is later |
+| Built-in taOS agent row (no lifecycle buttons, "protected") | `GET /api/taos-agent/config` `T:356` | any session | first cut | pinned first row with state and place, no start/stop/delete; the detail shows app, model and permitted models from config; the settings panel is later |
 | taOS agent detail (settings, model, permitted models, persona, activity, shell profile) | `T:334-534`, `GET /api/agents/taos-agent/trace` | admin for writes (`T:341`) | later | `TaosAgentDetailPanel.tsx` |
 | Owner shown in the admin view | `GET /api/agents/registry` `R:613` joined on `registry_canonical_id` to `user_id` | admin sees all rows; a member sees their own | first cut (id only) | the row has no owner field; a user display name needs a users route, so the id is shown |
 | Disk quota state and warning card | `GET /api/agents/{name}/disk` (`disk_quota.py:42`) | any session | later | `AgentsApp.tsx:239-262`, 80/90 percent states |
 | Expand quota +10 GB | `POST /api/agents/{name}/quota` (`disk_quota.py:52`) | any session | later | 409 on dir backend has its own sentence (`AgentsApp.tsx:312`) |
 | Framework "update available" marker | `GET /api/agents/{slug}/framework` (`framework.py:31`), `GET /api/frameworks/latest` | any session | later | |
 | Framework update | `POST /api/agents/{slug}/framework/update` (`framework.py:60`) | any session | later | |
-| Device the agent runs on: name, kind, reachable or offline; group and filter by device | config row `remote` = worker name (`agents.py:1114`, absent on the controller's own device); kind and status from `GET /api/cluster/workers` (`kind`, `status`) | any session for the list (a non-admin gets a reduced worker record) | first cut | name = worker name; no display name or icon field exists server side, so the icon is chosen from `kind` (`phone`, `worker`, controller). If the cluster list is refused the device shows as "unknown", never as failed. Missing server field: a per-agent device display name and a device kind that is not the worker `kind` string |
-| Search and filter | n/a | | first cut | beyond web: text search, status filter, keyboard |
+| Device the agent runs on: name, kind, reachable or offline; group and filter by device | config row `remote` = worker name (`agents.py:1114`, absent on the controller's own device); kind and status from `GET /api/cluster/workers` (`kind`, `status`) | any session for the list (a non-admin gets a reduced worker record) | first cut | name = worker name; no display name or icon field exists server side; the row says the place in words and the detail says the `kind` (`phone`, `worker`, controller). If the cluster list is refused the device shows as "unknown", never as failed. Missing server field: a per-agent device display name and a device kind that is not the worker `kind` string |
+| Search and filter | n/a | | first cut | beyond web: text search; one filter menu beside the search box (state with counts, device, group by device, refresh, clear filters), keyboard; a device group can be closed. `taos-agents --filters` opens the menu at start |
 | Live updates | polling; no agent event is published (`/api/os/events` has no agent kind that is emitted) | | first cut | visible-only poll plus refetch on every stream reconnect and after every action |
 | Refresh on focus | n/a | | first cut | window activation refetches |
 | Skeleton, empty, error, 403 states | n/a | | first cut | |
@@ -65,7 +66,7 @@ route, so the native app shows "not reported" and never computes one.
 
 | Tab (web) | Routes | Who | Status | Notes |
 |---|---|---|---|---|
-| Overview (native only) | list row, `containers` row (ip, memory_mb, cpu_cores, status), `GET /api/agents/{name}` `A:457`, `GET .../trace?limit=` | `_require_agent_access`: owner, admin, or the agent itself | first cut | status, model, framework, host, vectors, container, last activity from trace `created_at`; uptime "not reported" |
+| Overview (native only) | list row, `containers` row (ip, memory_mb, cpu_cores, status), `GET /api/agents/{name}` `A:457`, `GET .../trace?limit=` | `_require_agent_access`: owner, admin, or the agent itself | first cut | status, model, framework, host, vectors, container, last activity from trace `created_at`; no uptime line |
 | Logs, 10 s refresh | `GET /api/agents/{name}/logs?lines=100` `A:1555` | owner/admin/agent | later (live tail) | `AgentDetailPanel.tsx:62-85` |
 | Traces and OTel spans | `GET .../trace` `trace.py:68`, `GET .../otel-spans` `trace.py:103` | any session (audit rows filtered to the caller) | later | |
 | Persona (soul, agent md) | `PATCH /api/agents/{slug}/persona` `A:1820` | owner/admin | later | |

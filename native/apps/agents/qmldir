@@ -1,5 +1,9 @@
 singleton Tone 1.0 Tone.qml
-AgentIcon 1.0 AgentIcon.qml
-DeviceTag 1.0 DeviceTag.qml
 AgentRow 1.0 AgentRow.qml
+AgentList 1.0 AgentList.qml
+AgentSide 1.0 AgentSide.qml
+MenuChoice 1.0 MenuChoice.qml
+FilterMenu 1.0 FilterMenu.qml
+ActivityList 1.0 ActivityList.qml
+AgentFacts 1.0 AgentFacts.qml
 DetailPane 1.0 DetailPane.qml
