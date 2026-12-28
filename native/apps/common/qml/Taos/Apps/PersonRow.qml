@@ -5,7 +5,8 @@ import Taos.Apps 1.0
 
 // One person or agent in a list: avatar, name, one status line, the time, a new-count badge or a dot, and
 // optional labels [{text, tone}]. A long name or status ends in "..."; a label that does not fit is left out
-// whole, never cut. Return, Enter, Space and a click choose the row.
+// whole, never cut. Return, Enter, Space and a click choose the row. `problem` writes the status in the danger
+// colour and bold; an offline row stays quiet.
 C.ItemDelegate {
     id: root
     property string name: ""
@@ -14,6 +15,7 @@ C.ItemDelegate {
     property int newCount: 0
     property bool dot: false
     property bool attention: false        // the status asks something of the reader: accent and bold
+    property bool problem: false          // the status says something is wrong: danger colour and bold
     property var labels: []
     property bool selected: false
     property bool offline: false
@@ -129,8 +131,8 @@ C.ItemDelegate {
                     elide: Text.ElideRight
                     maximumLineCount: 1
                     font.pixelSize: Look.line
-                    font.weight: root.attention || root.newCount > 0 ? Font.DemiBold : Font.Normal
-                    color: root.quiet ? Look.textTertiary : root.attention ? Look.accent
+                    font.weight: root.problem || root.attention || root.newCount > 0 ? Font.DemiBold : Font.Normal
+                    color: root.quiet ? Look.textTertiary : root.problem ? Look.danger : root.attention ? Look.accent
                          : root.newCount > 0 ? Look.text : Look.textSecondary
                 }
                 Rectangle {
