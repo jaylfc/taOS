@@ -17,7 +17,9 @@ use serde::{Deserialize, Serialize};
 use crate::client::{Client, Req};
 use crate::error::{Error, Result};
 use crate::models::ModelRef;
-use crate::util::{encode_segment, lenient_vec, opt_flag, opt_int, opt_num, opt_text};
+use crate::util::{
+    encode_segment, lenient_vec, non_empty_text, opt_flag, opt_int, opt_num, opt_text,
+};
 
 /// A configured provider (`GET /api/providers`). The `api_key` field the
 /// server returns to admins is deliberately not modelled.
@@ -62,6 +64,15 @@ pub struct Provider {
     /// NAME of the secret that holds the key, never the key.
     #[serde(default, deserialize_with = "opt_text")]
     pub api_key_secret: Option<String>,
+    /// The key sits in the controller's settings file (an inline `api_key`).
+    /// Only that fact is kept; the value is dropped while the row is read.
+    /// Always false for a member, who is not sent the field.
+    #[serde(
+        default,
+        rename(deserialize = "api_key"),
+        deserialize_with = "non_empty_text"
+    )]
+    pub has_inline_key: bool,
     /// `running`, `stopped`, ...; only for programs taOS starts and stops.
     #[serde(default, deserialize_with = "opt_text")]
     pub lifecycle_state: Option<String>,

@@ -8,7 +8,7 @@ use std::time::Duration;
 use common::*;
 use taos_client::providers::{NewProvider, ProviderPatch};
 use taos_client::{Client, Error};
-use wiremock::matchers::method;
+use wiremock::matchers::{method, path};
 use wiremock::{Mock, MockServer, ResponseTemplate};
 
 const KEY: &str = "sk-test-NOT-A-KEY-7f3a9c";
@@ -124,6 +124,35 @@ async fn api_key_from_server_is_dropped() {
     assert!(
         !shown.contains("INLINE") && !shown.contains("\"api_key\""),
         "the inline key survived"
+    );
+}
+
+/// A provider whose key sits in the settings file does have a key: the row says so and nothing else.
+/// Fixed messages only: a dump in a failing run would print the key.
+#[tokio::test]
+async fn inline_key_is_a_flag_and_never_a_value() {
+    let (server, client) = signed_in().await;
+    let rows = serde_json::json!([
+        {"name": "inline", "type": "openai", "api_key": "sk-test-FLAG-NOT-A-KEY"},
+        {"name": "empty", "type": "openai", "api_key": ""},
+        {"name": "null", "type": "openai", "api_key": null},
+        {"name": "odd", "type": "openai", "api_key": 7},
+        {"name": "none", "type": "openai"},
+    ]);
+    Mock::given(method("GET"))
+        .and(path("/api/providers"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(rows))
+        .mount(&server)
+        .await;
+    let list = client.providers().list().await.unwrap();
+    let flags: Vec<bool> = list.iter().map(|p| p.has_inline_key).collect();
+    assert_eq!(flags, [true, false, false, false, false]);
+    for text in [format!("{list:?}"), serde_json::to_string(&list).unwrap()] {
+        assert!(!text.contains("sk-test-FLAG"), "the key is in the row");
+    }
+    assert_eq!(
+        serde_json::to_value(&list[0]).unwrap()["has_inline_key"],
+        true
     );
 }
 

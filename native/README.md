@@ -273,7 +273,7 @@ is newer than the docs'). The typed API follows the source.
 | Download list | bare list | `{downloads: [...]}` (`routes/models.py:525`) |
 | Download cancel | requested | no route exists |
 | Workers for members | full record | reduced record: name, status, tier, kind (`routes/cluster.py:344`) |
-| Provider models | `{id,name}` | seeded entries are `{name,size_mb}` with no `id` (`routes/providers.py:416`); entries also carry `api_key` for admins, which this crate never models |
+| Provider models | `{id,name}` | seeded entries are `{name,size_mb}` with no `id` (`routes/providers.py:416`); entries also carry `api_key` for admins, whose value this crate never keeps (only `has_inline_key`) |
 | Loaded models | has `host` | no entry sets `host` (`routes/models.py:855`, `:878`, `:896`) |
 | `/api/activity` | lists | `zram`, `network` and `gpu.load` become `{}` on error paths (`routes/activity.py:91`, `:101`, `:106`) |
 | Scheduler | statuses complete/running/error/rejected | also `queued`, `cancelled` (`tinyagentos/scheduler/types.py:34`, `:39`); routes answer 503 before the scheduler exists (`routes/scheduler.py:16`) |

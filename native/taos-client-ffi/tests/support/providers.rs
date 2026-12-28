@@ -33,7 +33,14 @@ fn providers_round_trip_and_the_key_stays_out_of_every_event() {
     let j = |s: &str| -> serde_json::Value { serde_json::from_str(s).unwrap() };
 
     assert!(ok(2, "providers.types", j("{}"))["cloud"].is_array());
-    let before = ok(3, "providers.list", j("{}")).as_array().unwrap().len();
+    let first = ok(3, "providers.list", j("{}"));
+    // the fake's "openai" row carries its key inline: the answer says so and drops it
+    assert_eq!(first[0]["has_inline_key"], true);
+    assert!(
+        !first.to_string().contains("sk-must"),
+        "an inline key crossed the C ABI"
+    );
+    let before = first.as_array().unwrap().len();
     ok(
         4,
         "secrets.create",
