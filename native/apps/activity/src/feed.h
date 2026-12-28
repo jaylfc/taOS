@@ -33,6 +33,10 @@ class ModelActivityFeed : public QObject
     /// Newest first, at most 200 rows, updated in place by `seq` (roles: seq, ts, event, model, worker, ...).
     Q_PROPERTY(Taos::JsonListModel *model READ eventModel CONSTANT)
     Q_PROPERTY(int count READ count NOTIFY eventsChanged)
+    /// What each model is doing, from the request events: name -> {open, since (start of the open request), last
+    /// (time of the newest event), rate (tokens a second of the last finished one, when reported)}. Empty when it
+    /// cannot be told: history not loaded, or a filter is narrowing the events.
+    Q_PROPERTY(QVariantMap states READ states NOTIFY statesChanged)
     Q_PROPERTY(QStringList workerOptions READ workerOptions NOTIFY optionsChanged)
     Q_PROPERTY(QStringList modelOptions READ modelOptions NOTIFY optionsChanged)
     Q_PROPERTY(QStringList eventTypes READ eventTypes NOTIFY optionsChanged)
@@ -62,6 +66,7 @@ public:
     QStringList modelOptions() const { auto l = m_models.values(); l.sort(); return l; }
     QStringList eventTypes() const { return m_types; }
     bool loading() const { return m_loading; }
+    QVariantMap states() const;
     bool live() const { return m_live; }
     QString errorText() const { return m_error; }
     bool signInNeeded() const { return m_signIn; }
@@ -74,6 +79,7 @@ Q_SIGNALS:
     void activeChanged();
     void filtersChanged();
     void eventsChanged();
+    void statesChanged();
     void optionsChanged();
     void loadingChanged();
     void liveChanged();

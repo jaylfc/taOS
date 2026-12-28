@@ -18,6 +18,8 @@ public:
 
     /// "12 B/s", "3.4 KB/s", "1.2 MB/s", "1.25 GB/s" (formatBytes).
     Q_INVOKABLE static QString rate(double bps);
+    /// Network speed in bits: "9.6 Mbit/s", "12 kbit/s" from BYTES per second.
+    Q_INVOKABLE static QString netRate(double bytesPerSecond);
     /// "1.5 GB", "512 MB", or an em dash for a negative (unknown) value (formatMb).
     Q_INVOKABLE static QString mb(double mb);
     /// "12 ms", "3.4 s", "2m 5s" (formatDuration); empty for a negative value.

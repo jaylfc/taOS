@@ -25,11 +25,11 @@ class ChatEngine : public QObject
     Q_PROPERTY(QObject *channels READ channelsObject CONSTANT)
     Q_PROPERTY(QObject *messages READ messagesObject CONSTANT)
     Q_PROPERTY(QString selectedId READ selectedId NOTIFY selectedChanged)
-    Q_PROPERTY(QString selectedName READ selectedName NOTIFY selectedChanged)
-    Q_PROPERTY(QString selectedSection READ selectedSection NOTIFY selectedChanged)
-    Q_PROPERTY(QString selectedType READ selectedType NOTIFY selectedChanged)
-    Q_PROPERTY(QString selectedTopic READ selectedTopic NOTIFY selectedChanged)
-    Q_PROPERTY(QStringList selectedMembers READ selectedMembers NOTIFY selectedChanged)
+    Q_PROPERTY(QString selectedName READ selectedName NOTIFY selectedInfoChanged)
+    Q_PROPERTY(QString selectedSection READ selectedSection NOTIFY selectedInfoChanged)
+    Q_PROPERTY(QString selectedType READ selectedType NOTIFY selectedInfoChanged)
+    Q_PROPERTY(QString selectedTopic READ selectedTopic NOTIFY selectedInfoChanged)
+    Q_PROPERTY(QStringList selectedMembers READ selectedMembers NOTIFY selectedInfoChanged)
     Q_PROPERTY(bool channelsLoaded READ channelsLoaded NOTIFY channelsChanged)
     Q_PROPERTY(bool channelsLoading READ channelsLoading NOTIFY channelsChanged)
     Q_PROPERTY(QString channelsError READ channelsError NOTIFY channelsChanged)
@@ -120,6 +120,7 @@ Q_SIGNALS:
     void runningChanged();
     void windowActiveChanged();
     void selectedChanged();
+    void selectedInfoChanged(); // name, section, type, topic or members of the open one: also when the lists arrive later
     void channelsChanged();
     void messagesStateChanged();
     void liveChanged();
@@ -185,11 +186,13 @@ private:
     QSet<QString> m_collapsed;
     QSet<QString> m_working;
     QHash<QString, QString> m_sectionById;
+    QStringList m_selectedInfo;
     QList<ChannelRow> m_channelRows;
     QString m_filter;
     QString m_stateFile;
     QString m_pendingDm;
     bool m_dmBusy = false;
+    int m_listSeq = 0;  // goes up with a conversation made here: lists asked for before it are dropped
     QHash<QString, Typing> m_typing;
     QString m_selected;
     QString m_pendingChannel;

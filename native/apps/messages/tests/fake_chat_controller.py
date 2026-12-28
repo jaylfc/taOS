@@ -12,7 +12,7 @@ Control: POST /__fake/chat {"seed": true} | {"frame": {...}, "channel_id": "x"} 
          | {"lonely_agent": "x"} (an agent with no conversation, for people search)
          | {"ws_down": bool} (refuse new sockets) | {"wipe": "x"} (empty a conversation)
          | {"arrive": id, "channel_id": "x", "text": t, "state": s} (stored, then told to joined sockets)
-         | {"hold_pages": bool} / {"hold_sends": bool} (the answer is read, then kept back until released)
+         | {"hold_pages": bool} / {"hold_sends": bool} / {"hold_lists": bool} (the answer is read, then kept back until released)
          | {"users": {session_token: user}} (what /auth/me answers for that session)
          ; a "frame" without channel_id goes to every socket (the hub's send_to_user, e.g. unread_tick)
          ; GET /__fake/chat -> posts, joins and how many pages and sends have been held.
@@ -70,8 +70,10 @@ def seed():
         ws_down=False,
         hold_pages=False,
         hold_sends=False,
+        hold_lists=False,
         held_pages=0,
         held_sends=0,
+        held_lists=0,
         users={},      # session token -> what /auth/me answers for it (default: the fixture)
         gets=[],       # chat GET paths, in order
         ws_tokens=[],  # the session of each chat socket opened
@@ -189,7 +191,10 @@ class H(fc.H):
             with lk:
                 chat["gets"].append(path)
         if path == "/api/chat/channels":
-            return self.send_json({"channels": chat["channels"]})
+            with lk:  # a copy, as for the messages below
+                rows = json.loads(json.dumps(chat["channels"]))
+            hold("list")
+            return self.send_json({"channels": rows})
         if path == "/api/chat/unread":
             return self.send_json({"unread": {k: v for k, v in chat["unread"].items() if v}})
         if path.startswith("/api/chat/channels/") and path.endswith("/notification-level"):
@@ -309,7 +314,7 @@ class H(fc.H):
             if verb == "GET":
                 with lk:
                     return self.send_json(dict(posts=chat["posts"], joined=[sorted(s["joined"]) for s in socks],
-                                               held_pages=chat["held_pages"], held_sends=chat["held_sends"],
+                                               held_pages=chat["held_pages"], held_sends=chat["held_sends"], held_lists=chat["held_lists"],
                                                gets=chat["gets"], ws_tokens=chat["ws_tokens"], sse_tokens=chat["sse_tokens"]))
             b = self.body()
             if b.get("seed"):
@@ -375,7 +380,7 @@ class H(fc.H):
                     chat["users"].update(b["users"])
             if "fail_send" in b:
                 chat["fail_send"] = b["fail_send"]
-            for k in ("hold_pages", "hold_sends"):
+            for k in ("hold_pages", "hold_sends", "hold_lists"):
                 if k in b:
                     chat[k] = b[k]
             if "wipe" in b:

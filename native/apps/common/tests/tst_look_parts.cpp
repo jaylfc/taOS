@@ -22,6 +22,16 @@ struct Phone
 
 QQuickItem *named(QQuickWindow *w, const QString &name) { return itemNamed(w->contentItem(), name); }
 
+QQuickItem *firstChild(QQuickItem *root, const std::function<bool(QQuickItem *)> &pred)
+{
+    if (!root || pred(root))
+        return root;
+    for (QQuickItem *c : root->childItems())
+        if (QQuickItem *r = firstChild(c, pred))
+            return r;
+    return nullptr;
+}
+
 const QString Short = u"Can I restart your phone tonight?"_s;
 const QString Long = u"Can I delete the old backups on the home server, all seven folders of them, including the ones "
                      "from before the move, the photos from the summer, the two copies of the shopping list, the "
@@ -269,6 +279,72 @@ private Q_SLOTS:
             QVERIFY(s && named(w.get(), u"sideAction"_s) && named(w.get(), u"sideSearch"_s) && named(w.get(), u"sideFilter"_s));
             QCOMPARE(s->width(), width == 390 ? 390.0 : 336.0);
         }
+    }
+
+    void aDangerPillSaysItInTheDangerColour()
+    {
+        KitProbe k;
+        auto token = k.make(u"QtObject { property color danger: Look.danger; property color text: Look.text }"_s);
+        const QColor danger = token->property("danger").value<QColor>();
+        const QColor plainInk = token->property("text").value<QColor>();
+        auto w = k.window(400, 200, u"Column { PillButton { objectName: \"d\"; big: true; glyph: \"stop\"; text: \"Stop\"; danger: true } "
+                                    "PillButton { objectName: \"p\"; big: true; glyph: \"stop\"; text: \"Stop\" } "
+                                    "PillButton { objectName: \"s\"; big: true; text: \"Go\"; variant: \"primary\"; danger: true } "
+                                    "PillButton { objectName: \"o\"; big: true; text: \"Off\"; enabled: false; danger: true } }"_s);
+        QVERIFY(w);
+        auto words = [&](const QString &pill, const QString &text) {
+            return firstChild(named(w.get(), pill), [&](QQuickItem *i) { return i->property("text").toString() == text && i->property("color").isValid(); });
+        };
+        auto glyph = [&](const QString &pill) {
+            return firstChild(named(w.get(), pill), [](QQuickItem *i) { return i->property("name").toString() == u"stop"_s; });
+        };
+        QVERIFY(words(u"d"_s, u"Stop"_s) && glyph(u"d"_s) && words(u"p"_s, u"Stop"_s) && glyph(u"p"_s) && words(u"s"_s, u"Go"_s)
+                && words(u"o"_s, u"Off"_s));
+        QCOMPARE(words(u"d"_s, u"Stop"_s)->property("color").value<QColor>(), danger);
+        QCOMPARE(glyph(u"d"_s)->property("color").value<QColor>(), danger);
+        QCOMPARE(words(u"p"_s, u"Stop"_s)->property("color").value<QColor>(), plainInk); // the default is as it was
+        QCOMPARE(glyph(u"p"_s)->property("color").value<QColor>(), plainInk);
+        QVERIFY(words(u"s"_s, u"Go"_s)->property("color").value<QColor>() != danger);
+        QVERIFY(words(u"o"_s, u"Off"_s)->property("color").value<QColor>() != danger);
+    }
+
+    void aSideListShowsAnActiveFilter()
+    {
+        KitProbe k;
+        auto w = k.window(1240, 600, u"SideList { objectName: \"s\"; height: 600; title: \"Agents\"; filterGlyph: \"filter\"; "
+                                     "filterName: \"Filter\"; searchObjectName: \"searchField\" }"_s);
+        QVERIFY(w);
+        auto *s = named(w.get(), u"s"_s);
+        auto *b = named(w.get(), u"sideFilter"_s);
+        QVERIFY(s && b);
+        QCOMPARE(s->property("filterItem").value<QQuickItem *>(), b);
+        QVERIFY(!b->property("primary").toBool());
+        s->setProperty("filterActive", true);
+        QVERIFY(b->property("primary").toBool());
+        // the search box can be named by the app, and is handed out for focus
+        auto *box = named(w.get(), u"searchField"_s);
+        QVERIFY(box);
+        QCOMPARE(s->property("searchItem").value<QQuickItem *>(), box);
+    }
+
+    void aProblemRowIsInTheDangerColourUnlessOffline()
+    {
+        KitProbe k;
+        auto token = k.make(u"QtObject { property color danger: Look.danger; property color third: Look.textTertiary; property color second: Look.textSecondary }"_s);
+        auto w = k.window(400, 100, u"PersonRow { objectName: \"r\"; width: 320; name: \"Analyst\"; status: \"Error\" }"_s);
+        QVERIFY(w);
+        auto *r = named(w.get(), u"r"_s);
+        auto *status = named(w.get(), u"personStatus"_s);
+        QVERIFY(r && status);
+        auto ink = [&] { return status->property("color").value<QColor>(); };
+        auto bold = [&] { return status->property("font").value<QFont>().weight() >= QFont::DemiBold; };
+        QCOMPARE(ink(), token->property("second").value<QColor>()); // the default is as it was
+        QVERIFY(!bold());
+        r->setProperty("problem", true);
+        QCOMPARE(ink(), token->property("danger").value<QColor>());
+        QVERIFY(bold());
+        r->setProperty("offline", true);
+        QCOMPARE(ink(), token->property("third").value<QColor>());
     }
 
     void noNewPartHasAColourOfItsOwn()

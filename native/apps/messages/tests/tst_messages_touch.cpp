@@ -85,7 +85,7 @@ private Q_SLOTS:
         open();
         QQuickItem *button = nullptr;
         QVERIFY(waitFor([&] {
-            button = findItem(m_win->contentItem(), [](QQuickItem *i) { return i->objectName() == u"switcherButton"_s && i->isVisible(); });
+            button = findItem(m_win->contentItem(), [](QQuickItem *i) { return i->objectName() == u"sideAction"_s && i->isVisible(); });
             return button != nullptr;
         }));
         QMetaObject::invokeMethod(button, "clicked");
@@ -166,7 +166,7 @@ private Q_SLOTS:
         QFETCH(int, results);
         open(extra ? QJsonObject{{u"seed"_s, true}, {u"extra_channels"_s, extra}} : QJsonObject{{u"seed"_s, true}});
         QQuickItem *button = nullptr;
-        QTRY_VERIFY((button = named(u"switcherButton"_s)));
+        QTRY_VERIFY((button = named(u"sideAction"_s)));
         QMetaObject::invokeMethod(button, "clicked");
         QQuickItem *field = nullptr;
         QTRY_VERIFY((field = named(u"switcherField"_s)));

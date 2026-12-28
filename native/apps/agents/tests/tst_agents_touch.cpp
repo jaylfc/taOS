@@ -86,6 +86,38 @@ private Q_SLOTS:
         QVERIFY(waitFor([this] { return visibleByName(u"confirmYes"_s) != nullptr; }));
         TOUCH_PAGE(m_win, "agents", u"stop-confirm"_s);
     }
+    void filter_menu()
+    {
+        open();
+        QVERIFY(listed());
+        QQuickItem *button = visibleByName(u"sideFilter"_s);
+        QVERIFY(button);
+        QMetaObject::invokeMethod(button, "clicked");
+        QVERIFY(waitFor([this] { return visibleByName(u"filterMenu"_s) != nullptr; }));
+        QTest::qWait(300);
+        TOUCH_PAGE(m_win, "agents", u"filter-menu"_s);
+    }
+    void a_press_outside_closes_the_sheet()
+    {
+        open();
+        QVERIFY(listed());
+        QMetaObject::invokeMethod(visibleByName(u"sideFilter"_s), "clicked");
+        QVERIFY(waitFor([this] { return visibleByName(u"filterMenu"_s) != nullptr; }));
+        QTest::qWait(300);
+        QTest::mouseClick(m_win, Qt::LeftButton, Qt::NoModifier, QPoint(m_win->width() / 2, 20));
+        QVERIFY(waitFor([this] { return visibleByName(u"filterMenu"_s) == nullptr; }, 3000));
+    }
+    void grouped()
+    {
+        open();
+        QVERIFY(listed());
+        QObject *dir = m_win->findChild<QObject *>(u"directory"_s);
+        QVERIFY(dir);
+        dir->setProperty("groupByDevice", true);
+        QVERIFY(waitFor([this] { return visibleByName(u"deviceGroup"_s) != nullptr; }));
+        QTest::qWait(300);
+        TOUCH_PAGE(m_win, "agents", u"grouped"_s);
+    }
     void empty()
     {
         open(u"empty"_s);

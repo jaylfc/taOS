@@ -196,6 +196,21 @@ The engine half of the new Messages look lives in C++ only (no QML yet; three ca
 
 Covered by `apps_tst_people` (with `apps_tst_messages` corrected for the new section order).
 
+## Agents: the window
+
+`native/apps/agents` is a face over the `AgentDirectory` engine (`src/agentdirectory.*`), built from the shared
+`Taos.Apps` parts. `AgentSide.qml` holds the search box, the filter button, the built-in agent and `AgentList.qml`;
+`FilterMenu.qml` holds state, device, grouping, refresh and clear; `DetailPane.qml` holds the header and controls,
+then `ActivityList.qml` and `AgentFacts.qml`. `Tone.qml` holds the words for states, actions and each kind of
+activity; a new kind in `tinyagentos/trace_store.py` needs words there (`apps_tst_agents_look` fails until it has).
+
+Stable object names for tests and agents: `searchField`, `sideFilter`, `filterMenu` (`stateAll`, `state_<state>`,
+`deviceFilter`, `device_all`, `device_<device>`, `groupToggle`, `refreshButton`, `clearFilters`), `taosAgentRow`,
+`agentList`, `deviceGroup`, `backButton`, `detailState`, `messageButton`, `action_<action>`, `confirmBar`,
+`confirmYes`, `confirmNo`, `failureBar`, `activityHeading`, `activityLine`, `facts`. A row carries `agentName`,
+`agentState`, `deviceName`, `deviceKind`, `deviceReach` and `status`. Start-up: `--agent <name>` opens that agent,
+`--filters` opens the filter menu.
+
 ## Cluster: devices
 
 The native Cluster app (`apps/cluster`, `taos-cluster`) is the devices page. A signed-in desktop reads `GET /api/devices` and, for the device that is open, `GET /api/devices/{id}/rights`. Each switch is one right the controller listed, with the same words as the web DeviceRights screen. A right that screen does not name is not shown.
@@ -433,6 +448,14 @@ overlap. `group_picker_reaches` (`tst_store_touch.cpp`) holds the gaps and runs 
 
 Every first-party app draws from the same parts, so a fix here reaches all of them.
 
+* **Activity** is its own CMake project (`native/apps/activity`) and adds `native/apps/common` as a
+  subdirectory itself, before `src` and `tests`, then calls `taos_apps_use_common` for the app and
+  each program that loads its pages. Its layout and states are in `apps/PARITY-activity.md`.
+* **Meter and chart tokens** in `Look`: `chart1` and `chart2` are the first and second line of a chart (accent
+  and purple, so two lines tell apart in every theme; a legend with words is still needed). `sideNarrow`,
+  `meterRow`, `meterName`, `meterValue`, `chartHeight`, `coreHeight`, `discHead` and `discRow` are the sizes of a
+  meter line and its discs.
+
 * **Icons** are `Glyph { name: "..." }`. The names are the keys of `paths` in
   `Glyph.qml`. A name that is not there draws nothing and logs a warning, and
   `apps_tst_glyphs` fails for any name an app's QML or C++ asks for that does not
@@ -501,19 +524,19 @@ Every first-party app draws from the same parts, so a fix here reaches all of th
 ### The parts of the new look
 
 No app draws its own of these. An app switches to them when it is redesigned;
-none does yet. All colours come from `Look`, and every control has a keyboard
+Agents has. All colours come from `Look`, and every control has a keyboard
 focus ring.
 
 | Part | What it is |
 |---|---|
 | `Avatar { filled: true; size: 44; key: id }` | Full colour with a white glyph or a `picture`. `agentColor` wins, else a steady colour from `key`. Without `filled` it is the quiet tile it always was. |
-| `PersonRow` | `name`, `status`, `time`, `newCount` or `dot`, `labels: [{text, tone}]`, `selected`, `attention`, `offline`. 38 px avatar, 44 on a phone. |
+| `PersonRow` | `name`, `status`, `time`, `newCount` or `dot`, `labels: [{text, tone}]`, `selected`, `attention`, `problem` (status in the danger colour and bold; offline wins), `offline`. 38 px avatar, 44 on a phone. |
 | `GroupHeader` | `title`, `count`, `groupColor`, `open` (bind the list's `visible` to it). A heading for a screen reader. |
-| `PillButton { big: true }` | 36 px, 44 on a phone. Without `big` it is as before. |
+| `PillButton { big: true }` | 36 px, 44 on a phone. Without `big` it is as before. `danger` writes a quiet pill's words and glyph in the danger colour. |
 | `RoundButton` | Icon only, 36 or 44 px. `accessibleName` is required and it warns without one. |
 | `SearchField` | 38 or 44 px, round, with a clear button and Escape. |
 | `AskCard` | `question`, `detail`, signals `reply`, `approve`, `reject`, `openRequest`. When the words need more than 4 lines there is no tick, only `Open`. |
-| `SideList` | The side column: `title`, a round action, search (`query`), an optional round filter, then its children. 336 px, the whole window when narrow. |
+| `SideList` | The side column: `title`, a round action, search (`query`), an optional round filter (`filterActive` paints it solid; `filterItem` anchors its menu), then its children. `searchItem` is the box, `searchObjectName` renames it. 336 px, the whole window when narrow. |
 | `ListDetail` | A list beside one open item: `list`, `detail`, `detailOpen`, `detailTitle`, signal `backRequested` (the owner closes). It decides by its own width with `Look.isCompact`; narrow shows one pane with a back control, and the open item keeps its state. |
 | `ConfirmSheet` | A shared dialog that asks for confirmation with `title`, `detail`, `confirmText`, `destructive`, `busy` and `errorText`. Emits `accepted` and `rejected`. Regular and wider: a centred dialog up to 420 px. Compact: a sheet from the bottom, full width. Focus starts on Cancel when destructive. Tab stays inside, Escape and a press outside reject, and focus returns to the control that opened it. `accepted` does not close it: the owner sets `busy` while it works, then calls `close()` or sets `errorText`. |
 | `ColorLabel` | A dot and a word in one of `Look.hue()`'s colours. |

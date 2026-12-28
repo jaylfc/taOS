@@ -5,7 +5,8 @@ import Taos.Apps 1.0
 
 // The side column of an app: title, one round button, search, then the list. 336 px wide; the whole window when
 // the window is narrow. Children go under the search box (give a list Layout.fillHeight). An optional second
-// round button sits beside the search box (`filterGlyph`).
+// round button sits beside the search box (`filterGlyph`); `filterActive` paints it solid to say a filter is on,
+// `filterItem` is that button (a menu's anchor) and `searchItem` the box, to give it the focus.
 Rectangle {
     id: root
     default property alias content: slot.data
@@ -17,6 +18,10 @@ Rectangle {
     property bool searchable: true
     property alias query: search.text
     property alias searchName: search.accessibleName
+    property alias searchObjectName: search.objectName
+    readonly property Item searchItem: search
+    property bool filterActive: false
+    readonly property Item filterItem: filterLoader.item
     readonly property bool touch: Look.phoneRoom(Window.width)
     signal action()
     signal filter()
@@ -65,12 +70,14 @@ Rectangle {
             spacing: 8
             SearchField { id: search; objectName: "sideSearch"; Layout.fillWidth: true }
             Loader {
+                id: filterLoader
                 active: root.filterGlyph !== ""
                 visible: active
                 sourceComponent: RoundButton {
                     objectName: "sideFilter"
                     size: search.implicitHeight
                     glyph: root.filterGlyph
+                    primary: root.filterActive
                     accessibleName: root.filterName
                     onClicked: root.filter()
                 }
