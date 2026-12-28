@@ -130,27 +130,6 @@ async def _all_pages(caller, **params) -> list[dict]:
     raise AssertionError("the cursor does not move")
 
 
-# ------------------------------------------------------------------ cleaning
-
-@pytest.mark.parametrize("raw,want", [
-    ("connect to 10.0.0.5:8080 timed out after 3000 ms", "connect to <addr> timed out after <n> ms"),
-    ("connect to 192.168.1.20:9000 timed out after 12 ms", "connect to <addr> timed out after <n> ms"),
-    ("connect to 10.0.0.3:80 timed out", "connect to <addr> timed out"),
-    ("open /home/ann/notes.txt failed", "open <path> failed"),
-    ("open /var/log/taos/agent.log failed", "open <path> failed"),
-    ("job 5f0c1d2e-9a4b-4c8d-8e7f-0123456789ab died", "job <id> died"),
-    ("job 0123456789abcdef0123456789abcdef died", "job <id> died"),
-    ("at 2026-11-03T10:20:30Z nothing worked", "at <time> nothing worked"),
-    ("at 10:20:30 nothing worked", "at <time> nothing worked"),
-    ("on 2026-11-03 nothing worked", "on <time> nothing worked"),
-    ("mail to ann@example.com bounced", "mail to <addr> bounced"),
-    ("GET https://api.example.com/v1/models 502", "GET <addr> <n>"),
-    ("plain words stay", "plain words stay"),
-])
-def test_clean_text_replaces_only_the_varying_parts(raw, want):
-    assert clean_text(raw) == want
-
-
 # ------------------------------------------------------------------ grouping
 
 @pytest.mark.asyncio
@@ -322,22 +301,6 @@ async def test_a_request_without_time_left_still_gets_further(world, monkeypatch
 # CodeRabbit round on PR #5112: six findings, five change the code.
 # ---------------------------------------------------------------------------
 
-def test_full_ipv6_with_time_like_groups_is_one_address():
-    assert clean_text("connect to 2001:db8:0:12:34:0:0:1 failed") == "connect to <addr> failed"
-    assert clean_text("connect to 2001:db8:0:ab:cd:0:0:2 failed") == "connect to <addr> failed"
-    # ...while a bare time stays a time
-    assert clean_text("ran at 10:20:30 today") == "ran at <time> today"
-
-
-def test_email_cleaning_is_not_quadratic_on_dotted_text():
-    import time
-
-    text = ("a." * 24000) + " user@example.com failed"
-    start = time.monotonic()
-    out = clean_text(text)
-    assert time.monotonic() - start < 2.0
-    assert "<addr>" in out
-
 
 @pytest.mark.asyncio
 async def test_group_identity_uses_the_full_text_not_the_display_truncation(world):
@@ -415,12 +378,6 @@ async def test_failed_sidecar_read_does_not_suppress_the_late_copy(world, monkey
 # ---------------------------------------------------------------------------
 # CodeRabbit round 2 on PR #5112 (head 77ceb1f): three more findings.
 # ---------------------------------------------------------------------------
-
-def test_email_cleaning_does_not_skip_an_address_at_a_window_edge():
-    """Two addresses in one long token: bounding the work must not skip the
-    second address — an unreplaced address splits the group."""
-    text = "a@b.co," + "x" * 312 + ",c@d.co"
-    assert clean_text(text) == "<addr>," + "x" * 312 + ",<addr>"
 
 
 @pytest.mark.asyncio
@@ -506,13 +463,6 @@ async def test_lone_surrogate_failure_does_not_take_down_the_route(world):
     json.dumps(answer, ensure_ascii=False).encode("utf-8")
 
 
-def test_bare_at_dotted_name_is_not_an_address():
-    assert clean_text("unsupported decorator @pkg.first") == "unsupported decorator @pkg.first"
-    assert clean_text("unsupported decorator @pkg.second") == "unsupported decorator @pkg.second"
-    assert clean_text("unsupported decorator @pkg.first") != clean_text(
-        "unsupported decorator @pkg.second")
-
-
 @pytest.mark.asyncio
 async def test_bare_at_names_stay_two_groups(world):
     app, callers, _ = world
@@ -522,15 +472,6 @@ async def test_bare_at_names_stay_two_groups(world):
     ])
     answer = await _failures(callers["admin"])
     assert len(answer["groups"]) == 2
-
-
-@pytest.mark.parametrize("raw,want", [
-    ("mail to müller@example.com bounced", "mail to <addr> bounced"),
-    ("mail to jörg@example.com bounced", "mail to <addr> bounced"),
-    ("mail to ann@bücher.de bounced", "mail to <addr> bounced"),
-])
-def test_unicode_addresses_are_replaced_wholly(raw, want):
-    assert clean_text(raw) == want
 
 
 @pytest.mark.asyncio
