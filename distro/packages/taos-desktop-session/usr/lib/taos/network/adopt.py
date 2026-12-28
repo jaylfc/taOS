@@ -32,13 +32,20 @@ def reconcile() -> str:
             journal.save(record, "switched")
             return "stop"
         files.log("an earlier takeover was cut short; putting the old files back")
-        journal.restore_files(record)
-        files.remove(journal.JOURNAL)
+        _put_back(record)
         return ""
     if phase in ("reverting", "reverted"):
-        journal.restore_files(record)
-        files.remove(journal.JOURNAL)
+        _put_back(record)
     return "stop"
+
+
+def _put_back(record: dict) -> None:
+    journal.restore_files(record)
+    files.remove(journal.JOURNAL)
+    # udev may have looked for the port before its stanza was back. ifup@ acts on allow-hotplug ports only,
+    # and runs after this service: without it the port would stay down until the next start.
+    for port in record["ports"]:
+        files.run("systemctl", "start", "--no-block", f"ifup@{port['iface']}.service")
 
 
 def _live(iface: str) -> bool:

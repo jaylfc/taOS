@@ -127,7 +127,12 @@ def test_cutDuringTheWayBackIsFinishedAtTheNextStart(tmp_path):
         rc = crash_after(m, steps, "adopt-verify")
         if rc != 77:
             break
+        putting_back = m.journal() is not None and m.journal()["phase"] in ("reverting", "reverted")
+        seen = len(m.calls())
         assert m.run("adopt").returncode == 0
+        if putting_back:
+            # udev ran before the stanza was back: an allow-hotplug port has to be raised by us
+            assert any("start --no-block ifup@enp0s1.service" in c for c in m.calls()[seen:]), steps
         # either the old way is back, or the new one is adopted again and will be judged
         if m.profile().is_file():
             assert m.journal()["phase"] == "switched"
