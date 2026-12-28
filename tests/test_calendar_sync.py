@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import asyncio
 import sqlite3
+import threading
 import time
 
 import pytest
@@ -10,6 +11,7 @@ import pytest_asyncio
 from httpx import ASGITransport, AsyncClient
 
 from taos_test_csrf import csrf_event_hooks
+from tinyagentos import calendar_series_store
 from tinyagentos.calendar_store import CalendarStore
 
 EVENTS = "/api/calendar/events"
@@ -325,3 +327,19 @@ async def test_a_series_moved_by_its_own_step_keeps_two_neighbouring_changes(cli
     # The changed two keep their own times; the series' other weeks surround them.
     assert sorted((e["start"][:10], e["title"]) for e in events) == [
         ("2027-03-22", "T"), ("2027-03-22", "second"), ("2027-03-29", "third")]
+
+
+@pytest.mark.asyncio
+async def test_looking_for_an_occurrence_does_not_hold_up_the_event_loop(client, monkeypatch):
+    series = await _series(client)
+    second = (await _range(client, *MARCH))[1]["recurrence_id"]
+    real, on = calendar_series_store.is_occurrence, []
+
+    def seen(*args):
+        on.append(threading.current_thread() is threading.main_thread())
+        return real(*args)
+
+    monkeypatch.setattr(calendar_series_store, "is_occurrence", seen)
+    resp = await client.delete(f"{EVENTS}/{series['id']}", params={"occurrence": second})
+    assert resp.status_code == 200, resp.text
+    assert on == [False]

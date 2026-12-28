@@ -436,3 +436,23 @@ async def test_deleting_a_calendar_that_has_events_answers_409(client):
     assert (await client.delete(cal)).status_code == 200
     resp = await client.post(f"/api/calendar/events/{evt['id']}/restore")
     assert resp.status_code == 409, resp.text
+
+
+@pytest.mark.asyncio
+async def test_a_registry_token_is_stopped_before_the_calendar(client, app):
+    """A registry JWT is not accepted on these routes at all: 401 for a read and a write."""
+    from tinyagentos.agent_registry_store import mint_registry_token
+
+    evt = await _new_event(client)
+    registry = app.state.agent_registry
+    if getattr(registry, "_db", None) is None:
+        await registry.init()
+    rec = await registry.register(framework="none", display_name="helper", user_id=evt["user_id"])
+    private_key, _public = app.state.agent_registry_keypair
+    token = mint_registry_token(rec["canonical_id"], private_key, user_id=evt["user_id"], framework="none")
+    async with AsyncClient(
+        transport=ASGITransport(app=app), base_url="http://test",
+        headers={"Authorization": f"Bearer {token}"},
+    ) as agent:
+        assert (await agent.get("/api/calendar/calendars")).status_code == 401
+        assert (await agent.post("/api/calendar/calendars", json={"name": "H"})).status_code == 401

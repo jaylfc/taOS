@@ -7,6 +7,7 @@ calendar sync sees them as one thing.
 """
 from __future__ import annotations
 
+import asyncio
 import json
 import time
 import uuid
@@ -91,7 +92,7 @@ class CalendarSeriesMixin:
             changed = next((
                 event_from_row(r) for r in await self._changed_rows(series_id, user_id)
                 if event_from_row(r)["recurrence_id"] == key), None)
-            if changed is None and not is_occurrence(when, series["rrule"], key):
+            if changed is None and not await asyncio.to_thread(is_occurrence, when, series["rrule"], key):
                 raise NoSuchOccurrence(NO_OCCURRENCE)
             return await work(series, when, key, changed)
 
