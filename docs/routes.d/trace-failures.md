@@ -26,7 +26,7 @@ failure is one line with a count. CLI: `taosctl observatory failures` with the s
   the failure's words are replaced by `<n>`, `<id>`, `<path>`, `<time>` and `<addr>`, so copies
   that differ only in those parts are one group. Per group: `count`, `agents`, `first_seen`,
   `last_seen` and up to 3 example ids; the full events stay behind the per-agent route.
-- **`key`** is the sha256 of the group's full cleaned text: a short, stable identity callers merging pages key on, however long the failure itself was.
+- **`key`** is the sha256 of the group's full cleaned text: a short, stable identity of the cleaned text, not of the group -- the same text under another kind or tool has the same `key`. Callers merging pages merge on `kind`, `tool` and `key` together, as `taosctl` already does, however long the failure itself was.
 - **Access** is that of `GET /api/agents/{name}/trace`, asked for each agent. Agents the caller
   may not read are left out without a word; naming one in `agent` is a `403`.
 - **`complete: false`** means the scan stopped early -- `stopped` says why: `files` (200 files
@@ -35,3 +35,4 @@ failure is one line with a count. CLI: `taosctl observatory failures` with the s
   A bucket is read whole or not at all, so no failure is counted twice and none is lost.
 - **`unreadable`** lists files that could not be read, as in the search. Events kept only in the
   JSONL files are counted too, once.
+- **Still being written**: counts for a window that is still being written can change on the next read.

@@ -479,3 +479,67 @@ async def test_two_long_texts_with_the_same_start_stay_two_groups(world):
         hashlib.sha256(clean_text(first).encode()).hexdigest(),
         hashlib.sha256(clean_text(second).encode()).hexdigest(),
     }
+
+
+# ---------------------------------------------------------------------------
+# Jay's follow-up on PR #5112 (2026-12-27, comment 8124939109): the three
+# CodeRabbit findings he verified on head 467559b8.
+# ---------------------------------------------------------------------------
+
+@pytest.mark.asyncio
+async def test_lone_surrogate_failure_does_not_take_down_the_route(world):
+    """A stored failure whose text holds a lone surrogate (an escaped
+    \\ud800 in a JSONL line, decoded by json.loads) must not fail the
+    whole page: it is cleaned once at the edge, so its group, its key and
+    the JSON answer are all safe, and the other failures still appear."""
+    app, callers, _ = world
+    root = app.state.data_dir
+    _write_jsonl(root, "x", [
+        _err("bad", T0, "boom \ud800 failed", "x"),
+        _err("good", T0 + 1, "disk full", "x"),
+    ])
+    answer = await _failures(callers["admin"])
+    texts = {g["text"] for g in answer["groups"]}
+    assert "disk full" in texts
+    assert any("boom" in t and "failed" in t and "\ud800" not in t for t in texts)
+    # the answer itself must be JSON-encodable without surrogates
+    json.dumps(answer, ensure_ascii=False).encode("utf-8")
+
+
+def test_bare_at_dotted_name_is_not_an_address():
+    assert clean_text("unsupported decorator @pkg.first") == "unsupported decorator @pkg.first"
+    assert clean_text("unsupported decorator @pkg.second") == "unsupported decorator @pkg.second"
+    assert clean_text("unsupported decorator @pkg.first") != clean_text(
+        "unsupported decorator @pkg.second")
+
+
+@pytest.mark.asyncio
+async def test_bare_at_names_stay_two_groups(world):
+    app, callers, _ = world
+    _write_db(app.state.data_dir, "x", [
+        _err("e1", T0, "unsupported decorator @pkg.first", "x"),
+        _err("e2", T0 + 1, "unsupported decorator @pkg.second", "x"),
+    ])
+    answer = await _failures(callers["admin"])
+    assert len(answer["groups"]) == 2
+
+
+@pytest.mark.parametrize("raw,want", [
+    ("mail to müller@example.com bounced", "mail to <addr> bounced"),
+    ("mail to jörg@example.com bounced", "mail to <addr> bounced"),
+    ("mail to ann@bücher.de bounced", "mail to <addr> bounced"),
+])
+def test_unicode_addresses_are_replaced_wholly(raw, want):
+    assert clean_text(raw) == want
+
+
+@pytest.mark.asyncio
+async def test_same_failure_for_two_unicode_people_is_one_group(world):
+    app, callers, _ = world
+    _write_db(app.state.data_dir, "x", [
+        _err("e1", T0, "mail to müller@example.com bounced", "x"),
+        _err("e2", T0 + 1, "mail to jörg@example.com bounced", "x"),
+    ])
+    answer = await _failures(callers["admin"])
+    g, = answer["groups"]
+    assert g["count"] == 2 and g["text"] == "mail to <addr> bounced"

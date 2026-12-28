@@ -90,6 +90,17 @@ _EMAIL_DOMAIN_CHARS = frozenset(
     "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789.-")
 
 
+def _is_email_local_char(ch: str) -> bool:
+    # Besides the ASCII punctuation of an address, any alphanumeric
+    # character counts -- including Unicode ones (müller, jörg) -- so a
+    # whole non-ASCII local part is replaced, not just its ASCII tail.
+    return ch in _EMAIL_LOCAL_CHARS or ch.isalnum()
+
+
+def _is_email_domain_char(ch: str) -> bool:
+    return ch in _EMAIL_DOMAIN_CHARS or ch.isalnum()
+
+
 def _sub_email(text: str) -> str:
     """Replace email addresses in linear time. The strict pattern retries
     the remaining suffix at every word boundary, so applying it to a whole
@@ -106,17 +117,20 @@ def _sub_email(text: str) -> str:
             out.append(text[i:])
             return "".join(out)
         start = at
-        while start > i and text[start - 1] in _EMAIL_LOCAL_CHARS and at - start < _EMAIL_MAX:
+        while start > i and _is_email_local_char(text[start - 1]) and at - start < _EMAIL_MAX:
             start -= 1
         end = at + 1
-        while end < len(text) and text[end] in _EMAIL_DOMAIN_CHARS and end - at <= _EMAIL_MAX:
+        while end < len(text) and _is_email_domain_char(text[end]) and end - at <= _EMAIL_MAX:
             end += 1
         while end > at + 1 and text[end - 1] == ".":
             end -= 1  # a trailing dot is the sentence's, not the address's
         candidate = text[start:end]
         domain = candidate.split("@", 1)[1] if "@" in candidate else ""
         out.append(text[i:start])
-        out.append("<addr>" if "." in domain else candidate)
+        # A candidate counts only with a local part (start < at): a bare
+        # "@pkg.first" is a dotted name, not an address, and replacing it
+        # would merge different failures that happen to share the wording.
+        out.append("<addr>" if start < at and "." in domain else candidate)
         i = end
 
 
@@ -160,7 +174,15 @@ def _failure_text(event: dict) -> str:
         text = event.get("error") or payload.get("result") or payload.get("message")
     else:  # llm_call
         text = event.get("error") or payload.get("message") or payload.get("error")
-    return "" if text is None else str(text)
+    if text is None:
+        return ""
+    # Clean lone surrogates once, here at the edge: json.loads turns an
+    # escaped \ud800 in a stored line into one, and it would otherwise
+    # raise UnicodeEncodeError when the group key is encoded (and break
+    # the JSON answer), so one stored failure would fail every page
+    # that includes it. Replacing it here makes the cleaned text, the
+    # key and the answer all safe.
+    return str(text).encode("utf-8", "replace").decode("utf-8")
 
 
 def _tool(event: dict) -> str | None:
@@ -195,10 +217,14 @@ class _Group:
             self.examples.append(str(event.get("id")))
 
     def answer(self) -> dict:
-        # `key` is the group's stable identity: the sha256 of the full
-        # cleaned text, so a long failure does not make a long answer.
-        # `text` is that text truncated for display. Callers merging pages
-        # must key on `key`: two different failures can share a `text`.
+        # `key` is the identity of the cleaned text, not of the group:
+        # the sha256 of the full cleaned text, so a long failure does not
+        # make a long answer, and the same text under another kind or
+        # tool has the same `key`. `text` is that text truncated for
+        # display. Callers merging pages must merge on `kind`, `tool`
+        # and `key` together, as taosctl already does: two different
+        # failures can share a `text`, and two different groups can
+        # share a `key`.
         return {"kind": self.kind, "tool": self.tool, "text": self.text[:200],
                 "key": hashlib.sha256(self.text.encode()).hexdigest(),
                 "count": self.count,
