@@ -244,3 +244,23 @@ async def test_a_late_old_answer_after_the_minute_does_not_drop_the_next_change(
         await _tasks(app.state)
     rows = await _stored(app, store, me)
     assert rows == {"a": start, "b": start + 62}, f"the change to b was dropped: {rows}"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("through", ["note", "note_use"])
+async def test_a_skipped_newer_answer_still_beats_a_late_older_one(app, client, monkeypatch, through):
+    """a at 0 is stored, a at 20 is skipped by the one-minute cooldown, then b
+    from 10 arrives late: a answered last, so a must stay the newest stored."""
+    store, me, _collector_ = await _rig(app)
+    start = time.time()
+    clock = SimpleNamespace(now=start)
+    monkeypatch.setattr(model_switches, "time", SimpleNamespace(time=lambda: clock.now))
+    for passed, model, at in [(0, "a", 0), (20, "a", 20), (25, "b", 10), (26, "b", 9)]:
+        clock.now = start + passed
+        if through == "note":
+            model_switches.note(app.state, "x", "Ann", model_switches.PREFIX + model, at=start + at, route="gateway")
+        else:
+            await model_switches.note_use(app.state, me, "", model, start + at, route="session")
+        await _tasks(app.state)
+    rows = await _stored(app, store, me)
+    assert rows == {"a": start + 20, "b": start + 10}, f"the late b hides the newer a: {rows}"

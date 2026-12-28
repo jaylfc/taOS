@@ -112,7 +112,8 @@ async def _resolve(state: object, store, principal: str) -> tuple[str, str] | No
 
 
 def _cooldown(state: object) -> dict:
-    """The in-memory last write per key, as (model, time, time of the use).
+    """The in-memory last write per key, as (model, time of the write, time of
+    the newest use, newest time of a use that was stored).
     The key is the pair a write is throttled over: (principal, route) before the owner is known, and
     (owner, cid, route) for the write itself. It forgets entries older than a
     minute once it holds more than 1000."""
@@ -122,36 +123,43 @@ def _cooldown(state: object) -> dict:
         setattr(state, "model_use_writes", cache)
     now = time.time()
     if len(cache) > _CAP:
-        for old in [k for k, (_m, t, _at) in cache.items() if now - t > MINUTE]:
+        for old in [k for k, (_m, t, _at, _stored) in cache.items() if now - t > MINUTE]:
             cache.pop(old, None)
     return cache
 
 
-def _decided(state: object, k: tuple, model: str, at: float | None = None) -> bool:
-    """True when this key may write: the model changed, or nothing was written
-    for it in the last minute. Records the model and the time.
+def _decided(state: object, k: tuple, model: str, at: float | None = None) -> list[tuple[str, float]]:
+    """The uses this key may write now, as (model, time); empty when it may not:
+    the same model was written in the last minute.
 
     A CHANGE of model always goes through, even inside a minute: A then B then A
     must store the second A, or B would stay the newest for ever. The same model
-    again inside the minute stays throttled. By this controller's clock, never by
-    the time of the use: that one can come from another machine and may lie in
-    the past. A late use of another model, older than the one remembered, is
-    written but not remembered: else the next real change would be dropped."""
+    again inside the minute stays throttled, and only its time is remembered. By
+    this controller's clock, never by the time of the use: that one can come from
+    another machine and may lie in the past. A late use of another model, older
+    than the one remembered, is written but not remembered: else the next real
+    change would be dropped. The remembered time goes with it when it was
+    throttled, or the late use would be the newest one stored."""
     now = time.time()
     # A time in the future would make every later change look late.
     at = now if at is None else min(at, now)
     cache = _cooldown(state)
     held = cache.get(k)
     if held is not None:
-        if held[0] != model and at < held[2]:
-            return True  # late, however long ago the last write was: written, not remembered
-        if held[0] == model:
-            if now - held[1] < MINUTE:
-                return False  # the same model again inside the minute: throttled
-            at = max(at, held[2])
+        last, written, newest, stored = held
+        if last != model and at < newest:
+            if newest <= stored:
+                return [(model, at)]
+            cache[k] = (last, written, newest, newest)
+            return [(last, newest), (model, at)]
+        if last == model:
+            at = max(at, newest)
+            if now - written < MINUTE:
+                cache[k] = (model, written, at, stored)
+                return []
         # A different model: a change goes through (fall through to record it).
-    cache[k] = (model, now, at)
-    return True
+    cache[k] = (model, now, at, at)
+    return [(model, at)]
 
 
 def _loop() -> asyncio.AbstractEventLoop | None:
@@ -186,9 +194,10 @@ def note(state: object, kind: str, principal: object, service: str,
     model = service[len(PREFIX):]
     now = at if at is not None else time.time()
     k = (principal, route)
-    if not _decided(state, k, model, now):
+    due = _decided(state, k, model, now)
+    if not due:
         return  # this principal and route had the same model in the last minute
-    coro = _write(state, store, principal, model, now, route)
+    coro = _write(state, store, principal, due, route)
     try:
         _create_supervised_task(coro, task_set)
     except RuntimeError:  # no running loop: the coroutine was never awaited
@@ -218,9 +227,9 @@ async def _use_coro(state: object, store, owner: str, cid: str, model: str, now:
     await _use(state, store, owner, cid, model, now, route)
 
 
-async def _write(state: object, store, principal: str, model: str, now: float,
+async def _write(state: object, store, principal: str, due: list[tuple[str, float]],
                  route: str = "") -> None:
-    """Resolve the owner and write the use once, unless this minute already
+    """Resolve the owner and write each use once, unless this minute already
     wrote the same model. A failure is logged by type only and frees the minute
     and the remembered model, so the next use is tried again."""
     try:
@@ -233,8 +242,9 @@ async def _write(state: object, store, principal: str, model: str, now: float,
         return
     # The coarse key above already holds the principal; the write is one per
     # (owner, model, agent, route) so a second agent of the same owner is its own.
-    if not await _use(state, store, resolved[0], resolved[1], model, now, route):
-        _cooldown(state).pop((principal, route), None)
+    for model, at in due:
+        if not await _use(state, store, resolved[0], resolved[1], model, at, route):
+            _cooldown(state).pop((principal, route), None)
 
 
 async def _use(state: object, store, owner: str, cid: str, model: str, now: float,
@@ -242,15 +252,17 @@ async def _use(state: object, store, owner: str, cid: str, model: str, now: floa
     """One write per minute per (owner, model, agent, route), decided before the
     read, and a change of model always goes through. False only when the write
     failed: then its minute and remembered model are free again."""
-    if not _decided(state, (owner, cid, route), model, now):
+    due = _decided(state, (owner, cid, route), model, now)
+    if not due:
         return True
     try:
         async with store._write_lock:
-            await store._db.execute(
-                "INSERT INTO activity_model_use_route (user_id, model, canonical_id, route, last_at) "
-                "VALUES (?, ?, ?, ?, ?) "
-                "ON CONFLICT(user_id, model, canonical_id, route) DO UPDATE SET last_at = MAX(last_at, excluded.last_at)",
-                (owner, model, cid, route, now))
+            for used, at in due:
+                await store._db.execute(
+                    "INSERT INTO activity_model_use_route (user_id, model, canonical_id, route, last_at) "
+                    "VALUES (?, ?, ?, ?, ?) "
+                    "ON CONFLICT(user_id, model, canonical_id, route) DO UPDATE SET last_at = MAX(last_at, excluded.last_at)",
+                    (owner, used, cid, route, at))
             await store._db.commit()
     except Exception as exc:  # noqa: BLE001 - the use log never disturbs the request
         logger.warning("activity: model use write failed (%s)", type(exc).__name__)
