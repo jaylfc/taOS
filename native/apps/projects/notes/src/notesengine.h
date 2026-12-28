@@ -187,6 +187,7 @@ private:
     // A save belongs to the project of its draft, also when another project is on screen by the time it is answered.
     void save(const QString &project);
     void write(const QString &project);
+    void noteGone(const QString &project);
     void saved(const QString &project, const QJsonObject &note);
     void saveFailed(const QString &project, const QString &words, bool again = true);
     void foundChanged(const QString &project, const QJsonArray &rows, const QJsonObject &note);
@@ -207,6 +208,7 @@ private:
     QHash<QString, NoteDraft> m_drafts;  ///< project id -> its draft
     QSet<QString> m_saves;               ///< projects with a save on its way
     Ask m_ask;
+    int m_personGen = 0;                 ///< bumped when the person changes: an older save answer is dropped
     bool m_busy = false;
     bool m_deleting = false;
     QString m_actionError;

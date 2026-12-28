@@ -330,6 +330,112 @@ private Q_SLOTS:
         QVERIFY(waitFor([&] { return lastBody(u"POST"_s) == u"text of a deleted note"_s && !shown(w, u"noteBodyField"_s); }));
     }
 
+    // Deleted between the read before the save and the write: the next press makes the new note.
+    void deleted_while_the_save_is_on_its_way()
+    {
+        QQuickWindow *w = editing(u"text of a note that went"_s);
+        QVERIFY(w);
+        hold(u"hold_update_ms"_s, 800);
+        QVERIFY(press(w, u"saveNoteButton"_s));
+        QVERIFY(waitFor([&] { return countMethod(u"PATCH"_s, u"/notes/"_s) == 1; }));
+        control({{u"notes"_s, QJsonObject{{u"remove"_s, u"note-0001"_s}}}});
+        hold(u"hold_update_ms"_s, 0);
+        QVERIFY(waitFor([&] { return shown(w, u"noteFormError"_s) != nullptr; }));
+        QCOMPARE(fieldText(w, u"noteBodyField"_s), u"text of a note that went"_s);
+        QVERIFY(shown(w, u"noteFormError"_s)->property("text").toString().contains(u"deleted somewhere else"_s));
+        QVERIFY(press(w, u"saveNoteButton"_s));
+        QVERIFY2(waitFor([&] { return lastBody(u"POST"_s) == u"text of a note that went"_s && !shown(w, u"noteBodyField"_s); }),
+                 "one more press does not make the new note");
+    }
+
+    // A save still on its way when the person changes is nobody's on this screen any more.
+    void a_late_answer_does_not_reach_the_next_person_data()
+    {
+        QTest::addColumn<QString>("held");
+        QTest::addColumn<bool>("gone");
+        QTest::newRow("the write") << u"hold_update_ms"_s << false;
+        QTest::newRow("the read before it") << u"hold_list_ms"_s << false;
+        QTest::newRow("the read, note gone") << u"hold_list_ms"_s << true;
+    }
+    void a_late_answer_does_not_reach_the_next_person()
+    {
+        QFETCH(QString, held);
+        QFETCH(bool, gone);
+        QQuickWindow *w = editing(u"written by alex"_s);
+        QVERIFY(w);
+        QObject *e = objNamed(w, u"notesEngine"_s);
+        const bool write = held == u"hold_update_ms"_s;
+        const QString method = write ? u"PATCH"_s : u"GET"_s;
+        const int before = countMethod(method, u"/prj-taos/notes"_s);
+        if (gone)
+            control({{u"notes"_s, QJsonObject{{u"remove"_s, u"note-0001"_s}}}});
+        hold(held, 1500);
+        QVERIFY(press(w, u"saveNoteButton"_s));
+        QVERIFY(waitFor([&] { return countMethod(method, u"/prj-taos/notes"_s) == before + 1; }));
+        hold(held, 0);
+        e->setProperty("personId", u"sam-id"_s);
+        QVERIFY2(!e->property("busy").toBool(), "the next person is kept waiting for a save that is not theirs");
+        if (!gone) {
+            QMetaObject::invokeMethod(e, "startNew");
+            e->setProperty("draftBody", u"written by sam"_s);
+        }
+        QTest::qWait(2200);
+        QCOMPARE(e->property("draftOpen").toBool(), !gone);
+        QCOMPARE(e->property("draftBody").toString(), gone ? QString() : u"written by sam"_s);
+        QVERIFY2(!e->property("hasConflict").toBool(), "the next person is shown a conflict");
+        QCOMPARE(e->property("actionError").toString(), QString());
+    }
+
+    // The next person's own waiting text is back while the other one's save is still on its way.
+    void a_late_save_does_not_drop_the_next_persons_waiting_text()
+    {
+        addNotes({QJsonObject{{u"title"_s, u"Note A"_s}, {u"body"_s, u"aaa"_s}, {u"updated_at"_s, 1000.0}}});
+        QQuickWindow *w = openTab();
+        QVERIFY(w);
+        QObject *e = objNamed(w, u"notesEngine"_s);
+        QVERIFY(waitFor([&] { return !e->property("personId").toString().isEmpty(); }));
+        const QString alex = e->property("personId").toString();
+        e->setProperty("personId", u"sam-id"_s);
+        QMetaObject::invokeMethod(e, "startNew");
+        e->setProperty("draftBody", u"sam was here first"_s);
+        e->setProperty("personId", alex);
+        QVERIFY(!e->property("draftOpen").toBool());
+        QVERIFY(openForEdit(w, u"noteRow-note-0001"_s));
+        shown(w, u"noteBodyField"_s)->setProperty("text", u"written by alex"_s);
+        hold(u"hold_update_ms"_s, 1500);
+        QVERIFY(press(w, u"saveNoteButton"_s));
+        QVERIFY(waitFor([&] { return countMethod(u"PATCH"_s, u"/notes/"_s) == 1; }));
+        hold(u"hold_update_ms"_s, 0);
+        e->setProperty("personId", u"sam-id"_s);
+        QCOMPARE(e->property("draftBody").toString(), u"sam was here first"_s);
+        QTest::qWait(2200);
+        QCOMPARE(e->property("draftBody").toString(), u"sam was here first"_s);
+    }
+
+    // Ctrl+S is for the form, not for what is behind the question.
+    void ctrl_s_does_nothing_behind_the_question()
+    {
+        QQuickWindow *w = openTab();
+        QVERIFY2(w, "notes tab did not open");
+        QVERIFY(startNew(w, u"Kept"_s, u"kept in taos"_s));
+        QVERIFY(toProject(w, u"prj-site"_s));
+        QVERIFY(asks(w, u"project"_s));
+        QVERIFY(press(w, u"noteLeaveStay"_s));
+        QVERIFY(dialogGone(w));
+        QVERIFY(startNew(w, u"Site"_s, u"written in site"_s));
+        QVERIFY(toProject(w, u"prj-taos"_s));
+        QVERIFY(asks(w, u"project"_s));
+        QCOMPARE(fieldText(w, u"noteBodyField"_s), u"kept in taos"_s);
+        QTest::keySequence(w, QKeySequence::Save);
+        QTest::qWait(500);
+        QCOMPARE(countMethod(u"POST"_s, u"/notes"_s), 0);
+        // the same key saves once nothing is asked, so it did reach the window above
+        QVERIFY(press(w, u"noteLeaveStay"_s));
+        QVERIFY(dialogGone(w));
+        QTest::keySequence(w, QKeySequence::Save);
+        QVERIFY(waitFor([&] { return countMethod(u"POST"_s, u"/api/projects/prj-taos/notes"_s) == 1; }));
+    }
+
     // Back or Cancel: Stay changes nothing, Escape is Stay, Discard goes, Save saves and goes.
     void leaving_with_unsaved_text_asks()
     {

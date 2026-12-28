@@ -15,7 +15,8 @@ Read, create, edit, and delete notes for a project.
 - A save belongs to the project of its draft, also when another project is on screen by the time it is answered.
 - **A change made somewhere else is never overwritten unseen.** Before saving an edit the app reads the note again. If `updated_at` is not the version that was opened, the form shows the other title and the whole other text under your own, and saves nothing until you choose "Use theirs" or "Keep mine". A third change made meanwhile is shown again. The route takes no version, so a change in the moment between that read and the write is not seen.
 - When the page is too short for the form (a small phone), the form scrolls; a conflict brings its two answers into view.
-- A note deleted somewhere else keeps your text in the form; saving again makes a new note.
+- A note deleted somewhere else keeps your text in the form; saving again makes a new note, also when the delete lands while the save is on its way.
+- A save still on its way when the person changes is answered to nobody: it does not touch the next person's text, list or questions.
 - The form stays open while the note is saved (Save says "Saving..." and cannot be pressed twice) and closes only when it was saved. When saving fails, every letter stays and the reason is in the form in plain words, with "Try again".
 - The first line in the list is plain words: Markdown marks are left out, `snake_case` and `2 * 3` stay as written.
 - Deletes a note only after confirmation with an explicit "cannot be undone" warning (this store has no trash). On the phone the note page goes back to the list only after the note was deleted; when deleting fails it stays and says so.

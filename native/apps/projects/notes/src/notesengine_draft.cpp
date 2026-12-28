@@ -24,6 +24,10 @@ QString saveWords(const Taos::Error &e)
         return QCoreApplication::translate("NotesEngine", "The note was not saved: you are not allowed to change notes here.");
     return QCoreApplication::translate("NotesEngine", "The note was not saved. Your text is kept; try again.");
 }
+QString deletedElsewhere()
+{
+    return QCoreApplication::translate("NotesEngine", "This note was deleted somewhere else. Your text is kept: saving it again makes a new note.");
+}
 // person id -> project id -> the text that person had not saved when they were signed out
 using KeptDrafts = QHash<QString, QHash<QString, NoteDraft>>;
 constexpr char keptDrafts[] = "_noteDrafts";
@@ -122,6 +126,10 @@ void NotesEngine::setPersonId(const QString &id)
         setConflict({});
         setActionError({});
         setAsk({});
+        // a save still on its way was the other person's: its answer is for nobody here
+        ++m_personGen;
+        m_saves.clear();
+        updateBusy();
     }
     m_personId = id;
     takeDraftsBack();
@@ -269,7 +277,9 @@ void NotesEngine::save(const QString &project)
         return;
     }
     // The write takes no version, so read the note first: a change made elsewhere is not to be overwritten unseen.
-    client()->http(u"GET"_s, u"/api/projects/%1/notes"_s.arg(enc(project)))->then(this, [this, project, noteId](const Taos::Result &r) {
+    client()->http(u"GET"_s, u"/api/projects/%1/notes"_s.arg(enc(project)))->then(this, [this, project, noteId, person = m_personGen](const Taos::Result &r) {
+        if (person != m_personGen)
+            return;
         if (!r.ok()) {
             saveFailed(project, saveWords(r.error));
             return;
@@ -285,10 +295,7 @@ void NotesEngine::save(const QString &project)
                 foundChanged(project, rows, note);
             return;
         }
-        m_drafts[project].becomeNew();
-        saveFailed(project, QCoreApplication::translate("NotesEngine", "This note was deleted somewhere else. Your text is kept: saving it again makes a new note."));
-        if (project == m_projectId)
-            Q_EMIT draftChanged();
+        noteGone(project);
     });
 }
 
@@ -299,12 +306,26 @@ void NotesEngine::write(const QString &project)
     const QString notes = u"/api/projects/%1/notes"_s.arg(enc(project));
     client()->http(isNew ? u"POST"_s : u"PATCH"_s, isNew ? notes : notes + u'/' + enc(d.noteId), {},
                    QJsonObject{{u"title"_s, d.title}, {u"body"_s, d.body}})
-        ->then(this, [this, project](const Taos::Result &r) {
+        ->then(this, [this, project, isNew, person = m_personGen](const Taos::Result &r) {
+            if (person != m_personGen)
+                return;
             if (r.ok())
                 saved(project, r.value.toObject());
+            else if (!isNew && r.error.kind() == Taos::Error::NotFound)
+                noteGone(project);
             else
                 saveFailed(project, saveWords(r.error));
         });
+}
+
+/// The note of this draft is not on the controller any more: what is written becomes a new note.
+void NotesEngine::noteGone(const QString &project)
+{
+    if (const auto d = m_drafts.find(project); d != m_drafts.end())
+        d->becomeNew();
+    saveFailed(project, deletedElsewhere());
+    if (project == m_projectId)
+        Q_EMIT draftChanged();
 }
 
 void NotesEngine::saved(const QString &project, const QJsonObject &note)
