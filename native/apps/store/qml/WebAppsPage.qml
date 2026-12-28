@@ -12,7 +12,7 @@ Item {
     property var engine
     property string query: ""
     readonly property real side: width < Look.storeHeroSplit ? Look.storeGutterPhone : Look.storeGutter
-    readonly property real headTop: width < Look.storeHeroSplit ? Look.space2 : Look.storeTop
+    readonly property real headTop: Window.width < Look.storeNarrow ? Look.space2 : Look.storeTop
     property string selected: ""
     signal openDetail(string id)
     signal addWebsite()

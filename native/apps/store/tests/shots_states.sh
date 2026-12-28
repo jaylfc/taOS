@@ -10,6 +10,8 @@ SIZES=${*:-"1240x800 1920x1080 3840x1200 800x900 390x844"}
 BIN="$B/store/tests/store_shots"
 [ -x "$BIN" ] || { echo "shots_states.sh: build the store_shots target first" >&2; exit 1; }
 mkdir -p "$OUT"
+# the pictures are drawn in Inter; taken from here before HOME is replaced below
+export STORE_SHOTS_FONT_DIR=${STORE_SHOTS_FONT_DIR:-$HOME/.fonts}
 H=$(mktemp -d); trap 'rm -rf "$H"' EXIT
 mkdir -p "$H/rt" "$H/tmp" "$H/mirror"; chmod 700 "$H/rt"
 export HOME=$H XDG_RUNTIME_DIR=$H/rt TMPDIR=$H/tmp XDG_CACHE_HOME=$H/cache

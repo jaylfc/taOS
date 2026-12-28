@@ -84,6 +84,7 @@ QtObject {
 
     // type scale (px)
     // The Store's sizes, from its approved pictures (a block of its own).
+    readonly property int storeNarrow: 760          // a narrower window has the header on top, not the side column
     readonly property int storeSide: 272            // the side column
     readonly property int storeGroupHead: 34        // "Yours" over its two rows
     readonly property int storeDevice: 56           // the controller at the foot of the side column

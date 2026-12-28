@@ -75,14 +75,14 @@ class TstStoreLook : public QObject
             m_win->setProperty("query", query);
         QTest::qWait(500);
     }
-    void open(const QJsonObject &patch = {}, const char *installedApps = "[]")
+    void open(const QJsonObject &patch = {}, const char *installedApps = "[]", const QString &profile = u"cpu-only"_s)
     {
         delete m_host;
         QDir(qEnvironmentVariable("XDG_DATA_HOME") + u"/taos"_s).removeRecursively();
         writeFile(m_groups.path() + u"/list.json"_s, QByteArray("{\"ok\":true,\"apps\":") + jq(installedApps) + "}");
         writeFile(m_groups.path() + u"/args.log"_s, {});
         m_fake->config({{u"store"_s, u"seed"_s}, {u"admin"_s, true}, {u"outcome"_s, QJsonObject()}, {u"install_delay_ms"_s, 0},
-                        {u"catalog_fail"_s, 0}, {u"patch"_s, patch}});
+                        {u"catalog_fail"_s, 0}, {u"patch"_s, patch}, {u"profile"_s, profile}});
         m_host = new AppHost(m_fake->url(), u"alex"_s, u"hunter2-secret-pw"_s, u"my.taos.store"_s);
         QVERIFY(m_host->waitSignedIn());
         m_win = m_host->load(u"qrc:/my.taos.store/Main.qml"_s);
@@ -294,6 +294,81 @@ private Q_SLOTS:
             const QJsonArray calls = m_fake->callsTo(u"/api/store/install-v2"_s);
             return !calls.isEmpty() && calls.last().toObject().value(u"body"_s).toObject().value(u"accepted"_s).toBool();
         }));
+    }
+
+    void a_long_licence_name_wraps_in_the_facts()
+    {
+        const QString name = u"Sample Terms of Service and Additional Conditions of Use"_s;
+        open({{u"gitea"_s, QJsonObject{{u"license"_s, name}}}});
+        m_win->resize(390, 844);
+        page(u"apps"_s, u"gitea"_s);
+        QQuickItem *fact = visibleByName(u"fact-licence"_s);
+        QVERIFY(fact);
+        QQuickItem *value = findItem(fact, [&](QQuickItem *i) { return i->property("text").toString() == name; });
+        QVERIFY(value);
+        QVERIFY2(!value->property("truncated").toBool(), "the licence is cut");
+        QVERIFY(value->property("lineCount").toInt() > 1);
+        const qreal bottom = value->mapToItem(fact, QPointF(0, value->height())).y();
+        QVERIFY2(bottom <= fact->height() + 0.5, qPrintable(u"text ends at %1 of %2"_s.arg(bottom).arg(fact->height())));
+    }
+
+    void one_option_is_singular()
+    {
+        open({{u"searxng"_s, QJsonObject{{u"config_schema"_s, QJsonArray{QJsonObject{{u"name"_s, u"a"_s}}, QJsonObject{{u"name"_s, u"b"_s}}}}}}});
+        const auto settings = [this](const QString &id) {
+            page(u"apps"_s, id);
+            QVariantList rows;
+            QMetaObject::invokeMethod(engine(), "asks", Q_RETURN_ARG(QVariantList, rows), Q_ARG(QString, id));
+            for (const QVariant &r : rows)
+                if (r.toMap().value(u"label"_s).toString() == u"Settings"_s)
+                    return r.toMap().value(u"value"_s).toString();
+            return QString();
+        };
+        QVERIFY(waitFor([&] { return !settings(u"gitea"_s).isEmpty(); }));
+        QCOMPARE(settings(u"gitea"_s), u"1 option to set after installing"_s);
+        QVERIFY(waitFor([&] { return !settings(u"searxng"_s).isEmpty(); }));
+        QCOMPARE(settings(u"searxng"_s), u"2 options to set after installing"_s);
+    }
+
+    void the_device_keeps_its_abbreviations_in_capitals()
+    {
+        for (const auto &[profile, words] : {std::pair{u"cpu-only"_s, u"CPU only"_s}, std::pair{u"x86-cuda-12gb"_s, u"x86 CUDA 12 GB"_s},
+                                             std::pair{u"arm-npu-16gb"_s, u"ARM NPU 16 GB"_s}}) {
+            open({}, "[]", profile);
+            QVERIFY(waitFor([this] { return !engine()->property("profileId").toString().isEmpty(); }));
+            QCOMPARE(m_win->property("deviceText").toString(), words);
+        }
+    }
+
+    void web_app_names_take_two_lines()
+    {
+        open();
+        QQuickItem *cell = visibleByName(u"disc-whatsapp-web"_s);
+        QVERIFY(cell);
+        QQuickItem *name = findItem(cell, [](QQuickItem *i) { return i->property("text").toString() == u"WhatsApp Web"_s; });
+        QVERIFY(name);
+        QCOMPARE(name->property("maximumLineCount").toInt(), 2);
+        QVERIFY2(!name->property("truncated").toBool(), "the name is cut");
+    }
+
+    void installed_has_one_group_of_each_kind()
+    {
+        open({}, "[{'id':'desk-sample','name':'Sample','group':'default','installed_version':'1.0','licence_accepted':{'accepted_at':'2026-01-01T12:00:00Z'}}]");
+        page(u"installed"_s);
+        QQuickItem *list = visibleByName(u"list-installed"_s);
+        QVERIFY(list);
+        QVariant model = list->property("model");
+        if (model.metaType() == QMetaType::fromType<QJSValue>())
+            model = model.value<QJSValue>().toVariant();
+        QStringList headers;
+        for (const QVariant &r : model.toList())
+            if (r.toMap().value(u"isHeader"_s).toBool())
+                headers << r.toMap().value(u"label"_s).toString();
+        QVERIFY2(!headers.isEmpty() && headers.removeDuplicates() == 0, qPrintable(headers.join(u", "_s)));
+        QCOMPARE(engine()->property("revision").isValid(), true);
+        QVariantMap app;
+        QMetaObject::invokeMethod(engine(), "app", Q_RETURN_ARG(QVariantMap, app), Q_ARG(QString, u"desk-sample"_s));
+        QCOMPARE(app.value(u"licenceAcceptedText"_s).toString(), u"Accepted 1 January 2026"_s);
     }
 
     void no_qml_warnings_on_the_page()

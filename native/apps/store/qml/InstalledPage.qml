@@ -11,14 +11,14 @@ Item {
     property var engine
     property string query: ""
     readonly property real side: width < Look.storeHeroSplit ? Look.storeGutterPhone : Look.storeGutter
-    readonly property real headTop: width < Look.storeHeroSplit ? Look.space2 : Look.storeTop
+    readonly property real headTop: Window.width < Look.storeNarrow ? Look.space2 : Look.storeTop
     signal openDetail(string id)
     signal gotoSection(string section)
     readonly property var all: visible && engine.revision >= 0 ? engine.installedRows() : []
     readonly property var rows: {
         const q = query.toLowerCase()
         const r = all.filter(x => q === "" || (x.name + " " + x.kindLabel + " " + x.subtitle).toLowerCase().indexOf(q) >= 0)
-        const order = { "app": 0, "agent": 1, "webapp": 2, "model": 3, "plugin": 4, "mcp": 5, "theme": 6 }
+        const order = { "app": 0, "containerapp": 0, "desktopplugin": 0, "agent": 1, "webapp": 2, "model": 3, "plugin": 4, "mcp": 5, "theme": 6 }
         r.sort((a, b) => (order[a.kind] - order[b.kind]) || a.name.localeCompare(b.name))
         // a header row before each kind (no ListView sections: the rows are plain data)
         const out = []
@@ -37,7 +37,7 @@ Item {
             Layout.fillWidth: true; Layout.margins: page.side; Layout.topMargin: page.headTop; Layout.bottomMargin: Look.space3; spacing: 2
             TaosText { text: qsTr("Installed"); font.pixelSize: Look.pageTitle; font.weight: Font.Bold
                        Accessible.ignored: false; Accessible.role: Accessible.Heading; Accessible.name: text }
-            TaosText { text: qsTr("%1 items").arg(page.rows.filter(x => !x.isHeader).length); color: Look.textSecondary; font.pixelSize: Look.small
+            TaosText { text: count === 1 ? qsTr("1 item") : qsTr("%1 items").arg(count); readonly property int count: page.rows.filter(x => !x.isHeader).length; color: Look.textSecondary; font.pixelSize: Look.small
                        font.features: { "tnum": 1 } }
         }
         Rectangle {

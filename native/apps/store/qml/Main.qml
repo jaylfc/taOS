@@ -22,7 +22,7 @@ TaosWindow {
     property string detailId: ""
     property string toastText: ""
     property alias engine: engine
-    readonly property bool narrow: width < 760
+    readonly property bool narrow: width < Look.storeNarrow
     readonly property bool phone: Look.phoneRoom(width)
     readonly property string shown: query !== "" && section === "discover" ? "search" : section
     connectionText: Taos.client.connectionState === Client.Reconnecting ? qsTr("Can't reach the controller. Retrying.") : ""
@@ -84,8 +84,9 @@ TaosWindow {
             if (win.needsSignIn) return qsTr("Signed out")
             return engine.usingSnapshot ? qsTr("Not connected") : qsTr("Reading this device")
         }
-        const t = p.replace(/-/g, " ")
-        return t.charAt(0).toUpperCase() + t.slice(1)
+        // the profile id in words: abbreviations keep their capitals ("cpu-only" is "CPU only")
+        const known = { cpu: "CPU", gpu: "GPU", npu: "NPU", ram: "RAM", vram: "VRAM", cuda: "CUDA", arm: "ARM", rocm: "ROCm", x86: "x86" }
+        return p.split("-").map((w, i) => known[w] || (/^\d+gb$/.test(w) ? w.replace("gb", " GB") : i === 0 ? w.charAt(0).toUpperCase() + w.slice(1) : w)).join(" ")
     }
     function countText(id) {
         if (engine.revision < 0 || id === "discover") return ""

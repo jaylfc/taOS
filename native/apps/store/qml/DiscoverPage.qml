@@ -16,6 +16,7 @@ Item {
     readonly property var themes: visible && engine.revision >= 0 ? engine.themes.themes : []
     readonly property bool empty: !hasHero && disc.shelves.length === 0
     readonly property bool phone: width < Look.storeHeroSplit
+    readonly property bool underHeader: Window.width < Look.storeNarrow
     readonly property real gutter: phone ? Look.storeGutterPhone : Look.storeGutter
     // web apps come second, after what is popular; the rest keep the engine's order
     readonly property var shelves: {
@@ -43,7 +44,7 @@ Item {
             ColumnLayout {
                 visible: page.empty && page.engine.loading
                 objectName: "discoverSkeleton"
-                Layout.fillWidth: true; Layout.topMargin: page.phone ? Look.space2 : Look.storeTop; spacing: Look.space4
+                Layout.fillWidth: true; Layout.topMargin: page.underHeader ? Look.space2 : Look.storeTop; spacing: Look.space4
                 Skeleton { Layout.fillWidth: true; Layout.preferredHeight: page.phone ? Look.storeHeroStacked : Look.storeHeroHeight; radius: Look.storeHeroRadius }
                 Skeleton { Layout.preferredWidth: Look.storeSkelTitle; Layout.preferredHeight: Look.storeSkelTitleHeight }
                 Repeater {
@@ -70,7 +71,7 @@ Item {
             DiscoverHero {
                 visible: page.hasHero
                 objectName: "hero"
-                Layout.fillWidth: true; Layout.topMargin: page.phone ? Look.space1 : Look.storeTop
+                Layout.fillWidth: true; Layout.topMargin: page.underHeader ? Look.space1 : Look.storeTop
                 engine: page.engine
                 entry: page.hero
                 onOpen: page.openDetail(page.hero.id)

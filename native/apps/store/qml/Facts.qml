@@ -33,15 +33,16 @@ Flow {
             required property var modelData
             objectName: "fact-" + modelData.id
             width: Math.floor(root.width / root.columns)
-            height: Look.storeFact
+            height: Math.max(Look.storeFact, words.implicitHeight + Look.space2)
             Accessible.role: Accessible.StaticText
             Accessible.name: modelData.name + ": " + modelData.value
             Column {
+                id: words
                 width: parent.width - Look.space4
                 spacing: 3
                 TaosText { width: parent.width; text: modelData.name; elide: Text.ElideRight
                            font.pixelSize: Look.small; color: Look.textTertiary }
-                TaosText { width: parent.width; text: modelData.value; elide: Text.ElideRight; tabular: true
+                TaosText { width: parent.width; text: modelData.value; wrapMode: Text.WrapAtWordBoundaryOrAnywhere; tabular: true
                            font.weight: Font.DemiBold }
             }
         }

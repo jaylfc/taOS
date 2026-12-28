@@ -3,6 +3,8 @@
 // the fake controller. Not a test: shots.sh runs it. STORE_SHOTS_DIR is where the pictures go, STORE_SHOTS_SIZES the
 // sizes ("1240x800,390x844"), TAOS_THEME_VARIANT and TAOS_PHONE_CHROME are read by the app as always.
 #include <QCursor>
+#include <QFontDatabase>
+#include <QFontInfo>
 #include <QTemporaryDir>
 
 #include "apphost.h"
@@ -154,6 +156,13 @@ class StoreShots : public QObject
         QTest::qWait(200);
         if (!tooltipGone())
             qWarning().noquote() << "tooltip still shown" << name << m_tag;
+        // and the text that asks for it really is drawn in it (the window's title bar keeps the system's own font)
+        const QList<QQuickItem *> words = findItems(m_win->contentItem(), [](QQuickItem *i) {
+            return i->inherits("QQuickText") && i->isVisible() && i->property("font").value<QFont>().family() == u"Inter"_s;
+        });
+        QVERIFY2(!words.isEmpty(), "nothing on the screen asks for Inter");
+        for (QQuickItem *w : words)
+            QCOMPARE(QFontInfo(w->property("font").value<QFont>()).family(), u"Inter"_s);
         const QImage img = m_win->grabWindow();
         QVERIFY2(img.save(u"%1/%2-%3.png"_s.arg(m_out, name, m_tag)), qPrintable(name));
     }
@@ -164,6 +173,11 @@ private Q_SLOTS:
         m_out = qEnvironmentVariable("STORE_SHOTS_DIR");
         QVERIFY2(!m_out.isEmpty(), "STORE_SHOTS_DIR");
         QDir().mkpath(m_out);
+        // Inter, the taOS face, from STORE_SHOTS_FONT_DIR: only this tool loads it, the run has a home of its own
+        const QDir fonts(qEnvironmentVariable("STORE_SHOTS_FONT_DIR"));
+        for (const QString &f : fonts.entryList({u"Inter*.ttf"_s, u"Inter*.otf"_s}, QDir::Files))
+            QFontDatabase::addApplicationFont(fonts.filePath(f));
+        QVERIFY2(QFontInfo(QFont(u"Inter"_s)).family() == u"Inter"_s, "Inter is not loaded: set STORE_SHOTS_FONT_DIR");
         const QString r = m_home.path();
         qputenv("HOME", r.toUtf8());
         qputenv("XDG_DATA_HOME", (r + u"/data"_s).toUtf8());

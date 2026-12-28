@@ -74,6 +74,8 @@ Item {
                         width: parent.width + Math.max(0, Math.min(root.gap - Look.space1, Look.space2))
                         anchors.horizontalCenter: parent.horizontalCenter
                         text: cell.name
+                        wrapMode: Text.WordWrap
+                        maximumLineCount: 2
                         elide: Text.ElideRight
                         horizontalAlignment: Text.AlignHCenter
                         font.pixelSize: Look.small

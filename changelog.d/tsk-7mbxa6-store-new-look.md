@@ -9,5 +9,8 @@
   between rows, Enter opens an app, Esc goes back, Ctrl+F or "/" goes to the search. Installing, licences, app groups,
   updates, sign-in and web apps work as before. The window can now be made as narrow as 340 pixels. Upgrading needs no
   action. Limitations: only container apps show an Update button, and "Popular" is not counted from installs.
+- **Tidier details in the Store:** Installed lists each kind once (container apps were mixed in among the themes), the
+  licence date reads as a normal date, the device is written "CPU only", one setting is "1 option", long licence names
+  wrap instead of being cut, and web app names may take two lines.
 - **New Immich and Nextcloud cover pictures** in the Store, replacing two with ragged edges (sources and licences in
   the Store's `assets/NOTICE`).

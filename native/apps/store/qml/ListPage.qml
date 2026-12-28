@@ -39,7 +39,7 @@ Item {
             spacing: Look.space4
 
             ColumnLayout {
-                Layout.fillWidth: true; Layout.topMargin: page.phone ? Look.space2 : Look.storeTop
+                Layout.fillWidth: true; Layout.topMargin: Window.width < Look.storeNarrow ? Look.space2 : Look.storeTop
                 spacing: Look.space2
                 RowLayout {
                     spacing: Look.space2

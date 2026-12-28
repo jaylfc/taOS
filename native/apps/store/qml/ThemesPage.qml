@@ -12,7 +12,7 @@ Item {
     property var engine
     property string query: ""
     readonly property real side: width < Look.storeHeroSplit ? Look.storeGutterPhone : Look.storeGutter
-    readonly property real headTop: width < Look.storeHeroSplit ? Look.space2 : Look.storeTop
+    readonly property real headTop: Window.width < Look.storeNarrow ? Look.space2 : Look.storeTop
     readonly property var all: visible && engine.revision >= 0 ? engine.themes.themes : []
     readonly property var rows: {
         const q = query.toLowerCase()

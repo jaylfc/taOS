@@ -16,7 +16,7 @@ The shapes are those the real routes return (tinyagentos/routes/store.py at orig
 Controls (POST /__fake/config): {"store": "seed"}, {"admin": bool}, {"outcome": {"<app>": {"status":..,"body":..}}},
 {"install_delay_ms": N}, {"catalog_fail": 403}, {"hide_type": "mcp"},
 {"patch": {"<app>": {"summary": "..."}}} (fields laid over catalogue entries), {"catalog_file": "<path>"} (serve the
-entries of a snapshot.json, for pictures of the page), {"catalog_delay_ms": N}. GET /__fake/calls -> [{"path","body"}].
+entries of a snapshot.json, for pictures of the page), {"catalog_delay_ms": N}, {"profile": "<hardware profile id>"}. GET /__fake/calls -> [{"path","body"}].
 """
 import json
 import os
@@ -55,6 +55,7 @@ def seed():
     fc.state["patch"] = {}
     fc.state["catalog_file"] = ""
     fc.state["catalog_delay_ms"] = 0
+    fc.state["profile"] = "cpu-only"
     fc.state["progress"] = {}
     fc.state["installed_ids"] = {"uptime-kuma": "1.0.0", "smolagents": "1.0.0"}
     fc.state["accepted"] = set()
@@ -131,7 +132,7 @@ class H(fc.H):
                     for i, v in st["installed_ids"].items()]
             return self.send_json({"installed": rows})
         if path == "/api/hardware":
-            return self.send_json({"profile_id": "cpu-only", "recommended_framework": "smolagents"})
+            return self.send_json({"profile_id": st["profile"], "recommended_framework": "smolagents"})
         if path == "/api/models":
             return self.send_json({"models": st["models"], "downloaded_files": [], "hardware_profile_id": "cpu-only"})
         parts = path.strip("/").split("/")
@@ -142,7 +143,7 @@ class H(fc.H):
             return self.send_json(dict(id=e["id"], name=e["name"], type=e["type"], version=e.get("version", ""), description=e.get("description", ""),
                                        homepage=e.get("homepage") or "https://example.org/" + e["id"], license=e.get("license", ""), requires=e.get("requires", {}),
                                        install={"method": e.get("install_method", "")}, hardware_tiers=e.get("hardware_tiers", {}),
-                                       config_schema=[{"name": "port"}] if e["id"] == "gitea" else [], variants=e.get("variants", []),
+                                       config_schema=e.get("config_schema", [{"name": "port"}] if e["id"] == "gitea" else []), variants=e.get("variants", []),
                                        capabilities=["search"] if e["id"] == "searxng" else [], installed=e["id"] in st["installed_ids"],
                                        state="installed" if e["id"] in st["installed_ids"] else "not_installed"))
         if parts[:4] == ["api", "store", "install-progress", "by-app"] and len(parts) == 5:
@@ -197,7 +198,7 @@ def control(self, verb, path):
     with fc.lock:
         if body.get("store") == "seed":
             seed()
-        for k in ("admin", "outcome", "install_delay_ms", "catalog_fail", "hide_type", "patch", "catalog_file", "catalog_delay_ms"):
+        for k in ("admin", "outcome", "install_delay_ms", "catalog_fail", "hide_type", "patch", "catalog_file", "catalog_delay_ms", "profile"):
             if k in body:
                 fc.state[k] = body[k]
     return _orig_control(self, verb, path)
