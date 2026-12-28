@@ -90,62 +90,45 @@ def _make_png_grey(depth, pixel_values, tRNS_value=None):
     return png
 
 
-def test_open_grey_png_trns_scaling():
-    """Test that 2-bit and 4-bit grey PNGs with tRNS have correct alpha.
-
-    For depth 2: key=1, pixel values [1, 0] -> alpha [0, 255]
-    For depth 4: key=1, pixel values [1, 0] -> alpha [0, 255]
-    """
-    from image_edit.app import _open_image, _decode_rgb_and_alpha
+def _alpha_of(png):
+    from image_edit.app import _decode_rgb_and_alpha, _open_image
     from image_edit.config import Settings
 
-    settings = Settings(model_dir='/tmp', threads=2)
+    image = _open_image(png, "image", Settings(model_dir="/tmp", threads=2))
+    alpha = _decode_rgb_and_alpha(image)[1]
+    return None if alpha is None else alpha.tolist()
 
-    # Test depth 2 with tRNS
-    png_d2 = _make_png_grey(2, [1, 0], tRNS_value=1)
-    image = _open_image(png_d2, "image", settings)
-    rgb, alpha = _decode_rgb_and_alpha(image)
-    assert alpha is not None, "Depth 2 with tRNS should have alpha"
-    assert alpha[0, 0] == 0, f"Key pixel should have alpha 0, got {alpha[0, 0]}"
-    assert alpha[0, 1] == 255, f"Other pixel should have alpha 255, got {alpha[0, 1]}"
 
-    # Test depth 4 with tRNS
-    png_d4 = _make_png_grey(4, [1, 0], tRNS_value=1)
-    image = _open_image(png_d4, "image", settings)
-    rgb, alpha = _decode_rgb_and_alpha(image)
-    assert alpha is not None, "Depth 4 with tRNS should have alpha"
-    assert alpha[0, 0] == 0, f"Key pixel should have alpha 0, got {alpha[0, 0]}"
-    assert alpha[0, 1] == 255, f"Other pixel should have alpha 255, got {alpha[0, 1]}"
+@pytest.mark.parametrize("depth", [1, 2, 4, 8])
+@pytest.mark.parametrize("key", [0, 1])
+def test_grey_png_transparent_value_survives(depth, key):
+    """The pixel with the transparent grey value is see-through, the other is not."""
+    png = _make_png_grey(depth, [key, 1 - key], tRNS_value=key)
+    assert _alpha_of(png) == [[0, 255]]
 
-    # Test depth 2 without tRNS -> alpha None
-    png_d2_no_trns = _make_png_grey(2, [1, 0], tRNS_value=None)
-    image = _open_image(png_d2_no_trns, "image", settings)
-    rgb, alpha = _decode_rgb_and_alpha(image)
-    assert alpha is None, f"Depth 2 without tRNS should have alpha None, got {alpha}"
 
-    # Test depth 4 without tRNS -> alpha None
-    png_d4_no_trns = _make_png_grey(4, [1, 0], tRNS_value=None)
-    image = _open_image(png_d4_no_trns, "image", settings)
-    rgb, alpha = _decode_rgb_and_alpha(image)
-    assert alpha is None, f"Depth 4 without tRNS should have alpha None, got {alpha}"
+@pytest.mark.parametrize("depth", [1, 2, 4, 8])
+def test_grey_png_without_transparency_has_no_alpha(depth):
+    assert _alpha_of(_make_png_grey(depth, [1, 0])) is None
 
-    # Test depth 1 (should pass, no scaling needed)
-    png_d1 = _make_png_grey(1, [1, 0], tRNS_value=1)
-    image = _open_image(png_d1, "image", settings)
-    rgb, alpha = _decode_rgb_and_alpha(image)
-    # Depth 1 doesn't scale transparency, but the test expects alpha 0 at key pixel
-    # Since depth 1 is not in the scaling branch, behavior depends on Pillow
-    # Just verify it doesn't crash
-    assert alpha is not None, "Depth 1 should have alpha"
 
-    # Test depth 8 (should pass, no scaling needed)
-    png_d8 = _make_png_grey(8, [1, 0], tRNS_value=1)
-    image = _open_image(png_d8, "image", settings)
-    rgb, alpha = _decode_rgb_and_alpha(image)
-    assert alpha is not None, "Depth 8 should have alpha"
-    assert alpha[0, 0] == 0, f"Key pixel should have alpha 0, got {alpha[0, 0]}"
-    assert alpha[0, 1] == 255, f"Other pixel should have alpha 255, got {alpha[0, 1]}"
+@pytest.mark.parametrize(("depth", "stored"), [(2, 0x05), (4, 0x11)])
+def test_grey_png_transparent_value_uses_only_the_low_bits(depth, stored):
+    """The PNG standard ignores the bits above the bit depth."""
+    assert _alpha_of(_make_png_grey(depth, [1, 0], tRNS_value=stored)) == [[0, 255]]
 
+
+@pytest.mark.parametrize("depth", [2, 4])
+def test_palette_png_transparent_index_is_not_scaled(depth):
+    """A palette picture stores a colour index, not a grey value."""
+    image = Image.new("P", (2, 1))
+    image.putpalette([c for i in range(2**depth) for c in (i * 10, 0, 0)])
+    image.putdata([1, 0])
+    buffer = io.BytesIO()
+    image.save(buffer, "PNG", bits=depth, transparency=1)
+    png = buffer.getvalue()
+    assert png[24] == depth
+    assert _alpha_of(png) == [[0, 255]]
 
 
 def _png_header_only(data: bytes) -> bytes:

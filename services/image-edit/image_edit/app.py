@@ -132,12 +132,18 @@ def _open_image(data: bytes, label: str, settings: Settings) -> Image.Image:
         image = Image.open(io.BytesIO(data))
     except Exception as exc:
         raise _RequestError(400, f"{label} could not be decoded") from exc
-    if image.format == "PNG" and isinstance(image.info.get("transparency"), int):
-        # Pillow scales pixels but leaves tRNS unscaled; re-scale transparency
-        depth = data[24]
+    if (
+        image.format == "PNG"
+        and image.mode == "L"
+        and isinstance(image.info.get("transparency"), int)
+    ):
+        # Pillow widens 2-bit and 4-bit grey pixels to 0-255 but leaves the
+        # transparent grey value (tRNS) as stored, so the two never match.
+        # Palette pictures (mode "P") carry a colour index here: never scale it.
+        depth = data[24]  # bit depth byte of the PNG header (IHDR)
         if depth in (2, 4):
-            transparency = image.info["transparency"]
-            image.info["transparency"] = transparency * (255 // (2 ** depth - 1))
+            top = 2**depth - 1
+            image.info["transparency"] = (image.info["transparency"] & top) * (255 // top)
     if label == "image" and max(image.size) > settings.max_dimension:
         raise _RequestError(
             413, f"image dimensions exceed the {settings.max_dimension} px limit"
