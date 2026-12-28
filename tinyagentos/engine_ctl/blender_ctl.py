@@ -77,17 +77,14 @@ def sandbox_argv(bwrap: str, blender: str, script: str, job_dir: str, *, device:
     for extra in ("/etc/ld.so.cache", "/etc/fonts", "/etc/alternatives", "/sys"):
         argv += ["--ro-bind-try", extra, extra]
     argv += ["--proc", "/proc", "--dev", "/dev"]
-    gpu_vars = ("CUDA_VISIBLE_DEVICES", "HIP_VISIBLE_DEVICES", "ROCR_VISIBLE_DEVICES")
     if device == "cpu":
-        for var in gpu_vars:
-            argv += ["--setenv", var, ""]
+        argv += ["--setenv", "CUDA_VISIBLE_DEVICES", "", "--setenv", "ROCR_VISIBLE_DEVICES", ""]
     else:
-        if device:
-            for var in gpu_vars:
-                argv += ["--setenv", var, device]
-        nvidia = [p for p in sorted(glob.glob("/dev/nvidia*"))
-                  if not (device and device.isdigit() and re.fullmatch(r"/dev/nvidia[0-9]+", p) and p != f"/dev/nvidia{device}")]
-        for dev in ["/dev/dri", "/dev/kfd", *nvidia]:
+        if device and device.startswith("nvidia:"):
+            argv += ["--setenv", "CUDA_VISIBLE_DEVICES", device.split(":", 1)[1]]
+        elif device and device.startswith("amd:"):
+            argv += ["--setenv", "ROCR_VISIBLE_DEVICES", device.split(":", 1)[1]]
+        for dev in ["/dev/dri", "/dev/kfd", *sorted(glob.glob("/dev/nvidia*"))]:
             if os.path.exists(dev):
                 argv += ["--dev-bind", dev, dev]
     argv += ["--size", str(MAX_TMP), "--tmpfs", "/tmp", "--ro-bind", os.path.dirname(blender), os.path.dirname(blender),

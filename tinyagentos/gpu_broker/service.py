@@ -16,9 +16,7 @@ def queue_enabled() -> bool:
 async def get_broker(app):
     """The app's broker, built on first use from config. None when engines are not configured."""
     existing = getattr(app.state, "gpu_broker", None)
-    if existing is not None:
-        if not getattr(app.state, "gpu_renders_resumed", False):
-            await _try_resume_renders(app, existing)
+    if existing is not None and getattr(app.state, "gpu_renders_resumed", False):
         return existing
     lock = getattr(app.state, "gpu_broker_lock", None)
     if lock is None:  # no await between the read and the write, so there is only ever one lock

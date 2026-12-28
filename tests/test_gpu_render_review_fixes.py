@@ -52,7 +52,13 @@ async def test_blender_adapter_stop_keeps_job_id_when_still_running():
     assert adapter.job_id == "job-1"
 
 
-def test_sandbox_argv_cpu_hides_gpus_and_gpu_restricts_visible_devices():
+def test_sandbox_argv_cpu_hides_gpus_and_multi_card_nvidia_and_amd(monkeypatch):
+    # Fake a 2-GPU host so /dev/nvidia0 and /dev/nvidia1 both exist.
+    fake_devs = ["/dev/nvidia0", "/dev/nvidia1", "/dev/nvidiactl", "/dev/dri", "/dev/kfd"]
+    monkeypatch.setattr(blender_ctl.glob, "glob", lambda pat: fake_devs[:3] if "nvidia" in pat else [])
+    monkeypatch.setattr(blender_ctl.os.path, "exists", lambda p: p in fake_devs)
+
+    # CPU ("none"): hides all GPU device nodes and clears visibility vars.
     argv_cpu = blender_ctl.sandbox_argv("/usr/bin/bwrap", "/opt/blender/blender", "/opt/render.py", "/tmp/j1", device="cpu")
     joined_cpu = " ".join(argv_cpu)
     assert "/dev/dri" not in joined_cpu
@@ -60,11 +66,85 @@ def test_sandbox_argv_cpu_hides_gpus_and_gpu_restricts_visible_devices():
     assert "/dev/nvidia" not in joined_cpu
     assert "CUDA_VISIBLE_DEVICES" in argv_cpu
 
-    argv_gpu = blender_ctl.sandbox_argv("/usr/bin/bwrap", "/opt/blender/blender", "/opt/render.py", "/tmp/j1", device="1")
-    idx = argv_gpu.index("CUDA_VISIBLE_DEVICES")
-    assert argv_gpu[idx + 1] == "1"
-    hidx = argv_gpu.index("HIP_VISIBLE_DEVICES")
-    assert argv_gpu[hidx + 1] == "1"
+    # Card 1 of 2 NVIDIA: binds ALL nvidia nodes, sets CUDA_VISIBLE_DEVICES=<uuid>, no AMD vars.
+    argv_nv = blender_ctl.sandbox_argv("/usr/bin/bwrap", "/opt/blender/blender", "/opt/render.py", "/tmp/j1", device="nvidia:GPU-card-1")
+    assert "/dev/nvidia0" in argv_nv
+    assert "/dev/nvidia1" in argv_nv
+    assert "/dev/nvidiactl" in argv_nv
+    assert argv_nv[argv_nv.index("CUDA_VISIBLE_DEVICES") + 1] == "GPU-card-1"
+    assert "HIP_VISIBLE_DEVICES" not in argv_nv
+    assert "ROCR_VISIBLE_DEVICES" not in argv_nv
+
+    # Card 1 of 2 AMD: sets ONLY ROCR_VISIBLE_DEVICES=1, never HIP_VISIBLE_DEVICES alongside it.
+    argv_amd = blender_ctl.sandbox_argv("/usr/bin/bwrap", "/opt/blender/blender", "/opt/render.py", "/tmp/j1", device="amd:1")
+    assert argv_amd[argv_amd.index("ROCR_VISIBLE_DEVICES") + 1] == "1"
+    assert "HIP_VISIBLE_DEVICES" not in argv_amd
+    assert "CUDA_VISIBLE_DEVICES" not in argv_amd
+
+
+def test_render_in_blender_refuses_when_assigned_gpu_not_found(monkeypatch):
+    import sys
+
+    fake_prefs = SimpleNamespace(compute_device_type="", devices=[], get_devices=lambda: None)
+    fake_bpy = SimpleNamespace(
+        context=SimpleNamespace(preferences=SimpleNamespace(addons={"cycles": SimpleNamespace(preferences=fake_prefs)})),
+    )
+    monkeypatch.setitem(sys.modules, "bpy", fake_bpy)
+    scene = SimpleNamespace(render=SimpleNamespace(engine="CYCLES"), cycles=SimpleNamespace(device=""))
+    src = Path(blender_ctl.SCRIPT).read_text()
+    ns = {"bpy": fake_bpy}
+    exec(compile(src.replace("\nmain()", "\n"), blender_ctl.SCRIPT, "exec"), ns)
+    with pytest.raises(RuntimeError, match="GPU"):
+        ns["use_card"](scene, "gpu")
+    assert ns["use_card"](scene, "cpu") == "CPU"
+    assert scene.cycles.device == "CPU"
+
+
+@pytest.mark.asyncio
+async def test_resume_partial_failure_does_not_requeue_running_job():
+    import asyncio
+    from tinyagentos.gpu_broker import service
+
+    queued = []
+    calls = 0
+
+    class _FakeStore:
+        async def unfinished(self, kind):
+            return [
+                {"id": "j1", "engine": "blender", "cancel_requested": 0},
+                {"id": "j2", "engine": "blender", "cancel_requested": 0},
+            ]
+
+        async def update_job(self, jid, **kw):
+            nonlocal calls
+            calls += 1
+            if jid == "j2" and calls == 2:
+                raise RuntimeError("transient db error on second job")
+
+    class _FakeBroker:
+        def __init__(self):
+            self.store = _FakeStore()
+            self.live = set()
+            self._queue = asyncio.Queue()
+
+        async def _event(self, jid, kind, data):
+            queued.append(jid)
+
+    broker = _FakeBroker()
+    app = SimpleNamespace(state=SimpleNamespace(gpu_broker=broker, gpu_renders_resumed=False, gpu_broker_lock=asyncio.Lock()))
+
+    # First lookup: j1 queues, j2 fails partway through resume.
+    await service.get_broker(app)
+    assert queued == ["j1"]
+    assert app.state.gpu_renders_resumed is False
+
+    # Simulate j1 moving onto the card (discarded from broker.live by _on_the_card).
+    broker.live.discard("j1")
+
+    # Next lookup retries resume: must queue ONLY j2, never j1 again.
+    await service.get_broker(app)
+    assert queued == ["j1", "j2"]
+    assert app.state.gpu_renders_resumed is True
 
 
 def test_taosctl_download_rejects_truncated_response_and_preserves_dest(tmp_path, monkeypatch):

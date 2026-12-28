@@ -106,6 +106,14 @@ def total_frames(job: dict) -> int:
     return job["settings"]["last"] - job["settings"]["first"] + 1
 
 
+def _active_renders(broker) -> set[str]:
+    active = getattr(broker, "_active_renders", None)
+    if active is None:
+        active = set()
+        broker._active_renders = active
+    return active
+
+
 async def submit(broker, *, job_id: str, settings: dict, agent: str | None, user_id: str | None, band: int,
                  app: str | None = None) -> str:
     """Queue a render whose scene is already at ``scene_path(broker, job_id)``."""
@@ -114,6 +122,7 @@ async def submit(broker, *, job_id: str, settings: dict, agent: str | None, user
                                   chat_ref=None, agent=agent, user_id=user_id, engine=engine, app=app, band=band)
     await broker._event(job_id, "queued", {"engine": engine, "band": band,
                                            "frames": settings["last"] - settings["first"] + 1})
+    _active_renders(broker).add(job_id)
     broker.live.add(job_id)
     broker._queue.put_nowait(job_id)
     return job_id
@@ -121,15 +130,17 @@ async def submit(broker, *, job_id: str, settings: dict, agent: str | None, user
 
 async def resume(broker) -> int:
     """Queue again the renders a restart cut off. Returns how many."""
+    active = _active_renders(broker)
     count = 0
     for job in await broker.store.unfinished("render"):
-        if job["id"] in broker.live:
+        if job["id"] in active:
             continue
         if job["cancel_requested"]:
             await _cancelled(broker, job["id"])
             continue
         await broker.store.update_job(job["id"], status="queued")
         await broker._event(job["id"], "queued", {"engine": job["engine"], "resumed": True})
+        active.add(job["id"])
         broker.live.add(job["id"])
         broker._queue.put_nowait(job["id"])
         count += 1
@@ -167,6 +178,7 @@ async def run(broker, job_id: str) -> None:
         logger.exception("render job %s failed", job_id)
         await _failed(broker, job_id, f"{type(exc).__name__}: {exc}")
     finally:
+        _active_renders(broker).discard(job_id)
         broker.live.discard(job_id)
         broker.ledger.wanting.pop(job_id, None)
         broker.ledger.aging.pop(job_id, None)
@@ -258,7 +270,9 @@ async def _turns(broker, job_id: str, engine, dev, blockers, unloaded, renewers,
         if (await engine.job_state(job_id))["state"] == "new":
             await engine.send_scene(job_id, scene_path(broker, job_id))
         stop_after = min(turn_s, left)
-        assigned_device = "cpu" if dev is None else str(dev.index)
+        assigned_device = "cpu" if dev is None else (
+            f"amd:{dev.index}" if dev.uuid.startswith("amd-") else f"nvidia:{dev.uuid}"
+        )
         await engine.start(job_id, {**{k: s[k] for k in ("first", "last", "width", "height", "samples", "format")},
                                     "skip": sorted(done), "stop_after_s": stop_after, "device": assigned_device})
         await broker._status(job_id, "running")

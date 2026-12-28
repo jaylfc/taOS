@@ -40,8 +40,7 @@ from tinyagentos.device_scopes import (
     VOICE_TTS,
     effective_scopes,
 )
-from tinyagentos.agent_route_paths import _is_agent_container_quota_path as _agent_quota_path, _is_agent_render_path
-def _is_agent_container_quota_path(method: str, path: str) -> bool: return _agent_quota_path(method, path)
+from tinyagentos.agent_route_paths import _is_agent_container_quota_path, _is_agent_render_path
 from tinyagentos.agent_token_route_log import call_and_record_bound_agent
 from tinyagentos.device_store import DEVICE_TOKEN_PREFIX
 from tinyagentos.rate_limit import MovingWindowLimiter

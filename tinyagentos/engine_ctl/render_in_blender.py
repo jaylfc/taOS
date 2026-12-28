@@ -51,8 +51,7 @@ def use_card(scene, device: str = "gpu") -> str:
                 dev.use = dev is assigned
             scene.cycles.device = "GPU"
             return kind
-    scene.cycles.device = "CPU"
-    return "CPU"
+    raise RuntimeError("assigned GPU not available in Cycles")
 
 
 def main() -> None:
@@ -84,7 +83,12 @@ def main() -> None:
     settings.file_format = "PNG" if a.format == "png" else "OPEN_EXR"
     render.use_file_extension = True
     render.use_sequencer = False
-    print(f"rendering with {use_card(scene, a.device)}", flush=True)
+    try:
+        used = use_card(scene, a.device)
+    except RuntimeError as exc:
+        print(f"{REFUSED} {exc}", flush=True)
+        sys.exit(3)
+    print(f"rendering with {used}", flush=True)
     for number in (int(n) for n in sys.stdin.read().split(",") if n):  # the frames to make
         part = os.path.join(a.job, "out", f"part_{number:04d}.{a.format}")
         scene.frame_set(number)
