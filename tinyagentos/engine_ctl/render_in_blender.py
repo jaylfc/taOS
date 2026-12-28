@@ -30,10 +30,13 @@ def outside_files() -> list[str]:
     return out
 
 
-def use_card(scene) -> str:
-    """Cycles on a graphics card of any maker when the sandbox shows one, else on the processor."""
+def use_card(scene, device: str = "gpu") -> str:
+    """Cycles on the broker-assigned graphics card when requested, else on the processor."""
     if scene.render.engine != "CYCLES":
         return scene.render.engine
+    if device == "cpu":
+        scene.cycles.device = "CPU"
+        return "CPU"
     preferences = bpy.context.preferences.addons["cycles"].preferences
     for kind in ("OPTIX", "CUDA", "HIP", "ONEAPI", "METAL"):
         try:
@@ -43,8 +46,9 @@ def use_card(scene) -> str:
         preferences.get_devices()
         cards = [d for d in preferences.devices if d.type == kind]
         if cards:
-            for device in preferences.devices:
-                device.use = device.type == kind
+            assigned = cards[0]
+            for dev in preferences.devices:
+                dev.use = dev is assigned
             scene.cycles.device = "GPU"
             return kind
     scene.cycles.device = "CPU"
@@ -57,6 +61,7 @@ def main() -> None:
     for name in ("width", "height", "samples"):
         p.add_argument(f"--{name}", type=int, required=True)
     p.add_argument("--format", choices=("png", "exr"), required=True)
+    p.add_argument("--device", choices=("cpu", "gpu"), default="gpu")
     a = p.parse_args(sys.argv[sys.argv.index("--") + 1:])
 
     needed = outside_files()
@@ -79,7 +84,7 @@ def main() -> None:
     settings.file_format = "PNG" if a.format == "png" else "OPEN_EXR"
     render.use_file_extension = True
     render.use_sequencer = False
-    print(f"rendering with {use_card(scene)}", flush=True)
+    print(f"rendering with {use_card(scene, a.device)}", flush=True)
     for number in (int(n) for n in sys.stdin.read().split(",") if n):  # the frames to make
         part = os.path.join(a.job, "out", f"part_{number:04d}.{a.format}")
         scene.frame_set(number)

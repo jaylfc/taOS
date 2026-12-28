@@ -17,12 +17,26 @@ async def get_broker(app):
     """The app's broker, built on first use from config. None when engines are not configured."""
     existing = getattr(app.state, "gpu_broker", None)
     if existing is not None:
+        if not getattr(app.state, "gpu_renders_resumed", False):
+            await _try_resume_renders(app, existing)
         return existing
     lock = getattr(app.state, "gpu_broker_lock", None)
     if lock is None:  # no await between the read and the write, so there is only ever one lock
         lock = app.state.gpu_broker_lock = asyncio.Lock()
     async with lock:  # building awaits: two callers at once must not build two brokers
-        return getattr(app.state, "gpu_broker", None) or await _build_broker(app)
+        broker = getattr(app.state, "gpu_broker", None) or await _build_broker(app)
+        if broker is not None and not getattr(app.state, "gpu_renders_resumed", False):
+            await _try_resume_renders(app, broker)
+        return broker
+
+
+async def _try_resume_renders(app, broker) -> None:
+    from tinyagentos.gpu_broker import render
+    try:
+        await render.resume(broker)
+        app.state.gpu_renders_resumed = True
+    except Exception:  # noqa: BLE001 - image jobs keep working; next lookup retries recovery
+        logger.exception("could not resume render jobs; will retry on next broker lookup")
 
 
 async def _build_broker(app):
@@ -34,7 +48,6 @@ async def _build_broker(app):
     from tinyagentos.gpu_broker.registry import image_engine_names, parse_engine_specs
     from tinyagentos.gpu_broker.placement_service import get_placement_store
     from tinyagentos.gpu_probe import probe_gpus
-    from tinyagentos.gpu_broker import render
 
     server = getattr(app.state.config, "server", None) or {}
     specs = parse_engine_specs(server)
@@ -65,8 +78,19 @@ async def _build_broker(app):
     await load_queue_config(broker)  # settings changed in taOStask / taosctl survive a restart
     broker.start()
     app.state.gpu_broker = broker
-    await render.resume(broker)  # renders a restart cut off continue at their first missing frame
+    app.state.gpu_renders_resumed = False
     return broker
+
+
+async def stop_gpu_broker(app) -> None:
+    """Drain render recovery and broker worker/job tasks before closing stores."""
+    task = getattr(app.state, "render_resume", None)
+    if task is not None and not task.done():
+        task.cancel()
+        await asyncio.gather(task, return_exceptions=True)
+    broker = getattr(app.state, "gpu_broker", None)
+    if broker is not None:
+        await broker.stop()
 
 
 async def resume_renders(app) -> None:

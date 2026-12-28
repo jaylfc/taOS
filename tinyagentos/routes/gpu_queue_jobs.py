@@ -7,6 +7,8 @@ when on but no engines are configured (same gate as routes/gpu_queue.py).
 """
 from __future__ import annotations
 
+import asyncio
+import re
 from pathlib import Path
 from urllib.parse import quote
 
@@ -89,7 +91,8 @@ async def _visible_job(broker, job_id: str, caller: Caller) -> dict:
 
 async def _render_record(broker, job: dict) -> dict:
     """What a render adds to the record: frames done, every event, one artifact per finished frame."""
-    names = [render.frame_name(n, job["settings"]["format"]) for n in render.done_frames(broker, job)]
+    done = await asyncio.to_thread(render.done_frames, broker, job)
+    names = [render.frame_name(n, job["settings"]["format"]) for n in done]
     return {
         "kind": "render",
         "settings": job["settings"],
@@ -120,10 +123,14 @@ async def get_gpu_queue_job_artifact(request: Request, job_id: str, name: str):
     broker = await _broker(request)
     job = await _visible_job(broker, job_id, caller)
     if job["kind"] == "render":
-        frames = {render.frame_name(n, job["settings"]["format"]) for n in render.done_frames(broker, job)}
-        if name not in frames:
+        s = job["settings"]
+        m = re.fullmatch(rf"frame_([0-9]{{4,7}})\.{re.escape(s['format'])}", name)
+        if not m or not s["first"] <= int(m.group(1)) <= s["last"]:
             raise HTTPException(404, "no such artifact")
-        return FileResponse(render.frames_dir(broker, job_id) / name)
+        frame_path = render.frames_dir(broker, job_id) / name
+        if not await asyncio.to_thread(frame_path.is_file):
+            raise HTTPException(404, "no such artifact")
+        return FileResponse(frame_path)
     result_path = job.get("result_path") or ""
     p = Path(result_path)
     if not result_path or p.name != name or not p.is_file():

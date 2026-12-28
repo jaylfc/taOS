@@ -92,10 +92,12 @@ class GpuBroker:
         if self._worker is None or self._worker.done():
             self._worker = asyncio.get_running_loop().create_task(self._work())
 
-    async def stop(self) -> None:
-        for t in (self._worker, *self._jobs):
-            if t:
-                t.cancel()
+    async def stop(self, timeout: float = 5.0) -> None:
+        tasks = [t for t in (self._worker, *list(self._jobs)) if t and not t.done()]
+        for t in tasks:
+            t.cancel()
+        if tasks:
+            await asyncio.wait(tasks, timeout=timeout)
 
     async def _work(self) -> None:
         """Hand each queued job its own task: a job waiting for a card never holds up the ones behind it.
@@ -292,8 +294,8 @@ class GpuBroker:
             self.ledger.engine(b.name, "held", job_id)
             await self._event(job_id, "unloading", {"engine": b.name, "holder": job_id, "reserved_mb": need_mb,
                                                      "eta_s": round(eta_s)})
-            await b.unload(holder=job_id, reason=f"{what} {job_id}", max_hold_s=hold_s, eta_s=eta_s)
             unloaded.append(b)
+            await b.unload(holder=job_id, reason=f"{what} {job_id}", max_hold_s=hold_s, eta_s=eta_s)
             renewers[b.name] = asyncio.get_running_loop().create_task(
                 self._renew_loop(b, job_id, hold_s, eta_s))
         sw.after = time.time()  # after the unloads: the baseline must not predate them

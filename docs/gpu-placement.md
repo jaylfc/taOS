@@ -143,9 +143,11 @@ folder of its own with bubblewrap, a token file of mode 0600, and the entry abov
   the card, it is given back and the render goes to the back until they have started. It continues
   at the first missing frame, also after a controller restart. A single frame that takes longer
   than a turn fails the job; raise `render_turn_s` for such scenes.
-- **Limits.** `max_run_s` (default 3600) is rendering time over all turns. The scene may be at most
-  `render_max_scene_mb` (default 2048). Both settings: `taosctl gpu config set` or
-  `PUT /api/gpu/queue/config`. A film is at most 100,000 frames, numbered up to 1,048,574.
+- **Limits.** `max_run_s` (default 3600) is rendering time over all turns, set per job on submission
+  (`--max-run-s` or the `max_run_s` query parameter). Queue-wide settings `render_turn_s`
+  (default 1200) and `render_max_scene_mb` (default 2048) are configured with
+  `taosctl gpu config set` or `PUT /api/gpu/queue/config`. A film is at most 100,000 frames,
+  numbered up to 1,048,574.
 - **The upload** is not a multipart form. The request body is the scene, written straight into the
   job's folder (never through `/tmp`) and counted as it arrives; the caller, the settings and a
   declared size are checked first. A scene that is too large or arrives only partly leaves nothing

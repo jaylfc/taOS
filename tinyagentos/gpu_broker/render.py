@@ -15,10 +15,12 @@ from __future__ import annotations
 import asyncio
 import logging
 import os
+import re
 import time
 import uuid
 from pathlib import Path
 
+from tinyagentos.atomic_io import durable_replace
 from tinyagentos.gpu_broker.admission import Cancelled, admit
 from tinyagentos.gpu_broker.broker import JobError
 from tinyagentos.gpu_broker.engine_kinds import runs_renders
@@ -62,15 +64,19 @@ def write_frame(path: Path, block: bytes) -> None:
         out.write(block)
 
 
-async def fetch_frame(engine, job_id: str, number: int, path: Path, limit: int) -> None:
+async def fetch_frame(engine, job_id: str, number: int, path: Path, limit: int, *, check=None) -> None:
     """Whole or not at all: a half-written frame must never count as done. Written as it arrives."""
     path.parent.mkdir(parents=True, exist_ok=True)
     part = path.with_name(path.name + ".part")
     part.unlink(missing_ok=True)  # this job's own unfinished file
     try:
         async for block in engine.frame(job_id, number, limit):
+            if check is not None:
+                await check()
             await asyncio.to_thread(write_frame, part, block)
-        os.replace(part, path)
+        if check is not None:
+            await check()
+        await asyncio.to_thread(durable_replace, part, path)
     finally:
         part.unlink(missing_ok=True)
 
@@ -81,7 +87,19 @@ def renderers(broker) -> list[str]:
 
 def done_frames(broker, job: dict) -> list[int]:
     s, where = job["settings"], frames_dir(broker, job["id"])
-    return [n for n in range(s["first"], s["last"] + 1) if (where / frame_name(n, s["format"])).is_file()]
+    if not where.is_dir():
+        return []
+    first, last, fmt = s["first"], s["last"], s["format"]
+    pat = re.compile(rf"^frame_([0-9]{{4,7}})\.{re.escape(fmt)}$")
+    found = []
+    with os.scandir(where) as entries:
+        for entry in entries:
+            m = pat.match(entry.name)
+            if m and entry.is_file(follow_symlinks=False):
+                n = int(m.group(1))
+                if first <= n <= last:
+                    found.append(n)
+    return sorted(found)
 
 
 def total_frames(job: dict) -> int:
@@ -105,6 +123,8 @@ async def resume(broker) -> int:
     """Queue again the renders a restart cut off. Returns how many."""
     count = 0
     for job in await broker.store.unfinished("render"):
+        if job["id"] in broker.live:
+            continue
         if job["cancel_requested"]:
             await _cancelled(broker, job["id"])
             continue
@@ -130,6 +150,7 @@ async def run(broker, job_id: str) -> None:
             if engine is None or not runs_renders(engine.spec.kind):
                 raise JobError(f"the render engine {job['engine']} is no longer configured")
             if len(done_frames(broker, job)) == total_frames(job):
+                await _reload_held_by(broker, job_id, engine)
                 break
             waiting = await _on_the_card(broker, job, engine)
             if not waiting:
@@ -189,11 +210,18 @@ async def _on_the_card(broker, job: dict, engine) -> set[str] | None:
         return await _turns(broker, job_id, engine, dev, blockers, unloaded, renewers, sw)
     finally:
         try:
+            stop_confirmed = True
             try:
                 await engine.stop()
             except EngineError as exc:  # it stops by itself at its end time
+                stop_confirmed = False
                 await broker._event(job_id, "engine_stop_failed", {"engine": engine.name, "error": str(exc)})
-            note = await broker._give_back(job_id, engine, unloaded, renewers, sw)
+            if stop_confirmed:
+                note = await broker._give_back(job_id, engine, unloaded, renewers, sw)
+            else:
+                for t in renewers.values():
+                    t.cancel()
+                note = f"{engine.name} stop was not confirmed; skipping resident reload until engine hold expires"
             if note:
                 await broker.store.update_job(job_id, error=note)
         finally:
@@ -230,8 +258,9 @@ async def _turns(broker, job_id: str, engine, dev, blockers, unloaded, renewers,
         if (await engine.job_state(job_id))["state"] == "new":
             await engine.send_scene(job_id, scene_path(broker, job_id))
         stop_after = min(turn_s, left)
+        assigned_device = "cpu" if dev is None else str(dev.index)
         await engine.start(job_id, {**{k: s[k] for k in ("first", "last", "width", "height", "samples", "format")},
-                                    "skip": sorted(done), "stop_after_s": stop_after})
+                                    "skip": sorted(done), "stop_after_s": stop_after, "device": assigned_device})
         await broker._status(job_id, "running")
         await broker._event(job_id, "running", {"engine": engine.name, "frames_left": total_frames(job) - len(done),
                                                 "eta_s": round(eta)})
@@ -260,15 +289,16 @@ async def _follow(broker, job_id: str, engine, s: dict, done: set[int]) -> tuple
     """
     loop = asyncio.get_running_loop()
     begun, ran_before, done_before = loop.time(), s.get("ran_s", 0.0), len(done)
+    run_deadline = begun + max(0.0, s["max_run_s"] - ran_before)
     silent_since = None
     try:
         while True:
             await asyncio.sleep(broker.t.poll_s)
             _asked_to_stop(await broker.store.get_job(job_id))
-            over = ran_before + loop.time() - begun >= s["max_run_s"]
+            over = loop.time() >= run_deadline
             try:
                 state = await engine.job_state(job_id)
-                await _take_frames(broker, job_id, engine, s, done, state)
+                await _take_frames(broker, job_id, engine, s, done, state, run_deadline=run_deadline)
             except EngineError as exc:
                 if over:
                     raise JobError(_over_time(s)) from exc
@@ -294,15 +324,24 @@ async def _follow(broker, job_id: str, engine, s: dict, done: set[int]) -> tuple
         await broker.store.update_job(job_id, settings=s)
 
 
-async def _take_frames(broker, job_id: str, engine, s: dict, done: set[int], state: dict) -> int:
+async def _take_frames(broker, job_id: str, engine, s: dict, done: set[int], state: dict,
+                       *, run_deadline: float | None = None) -> int:
     """Fetch the finished frames not yet here. Returns how many."""
     new, total = 0, s["last"] - s["first"] + 1
+    loop = asyncio.get_running_loop()
+
+    async def _check_during_download() -> None:
+        _asked_to_stop(await broker.store.get_job(job_id))
+        if run_deadline is not None and loop.time() >= run_deadline:
+            raise JobError(_over_time(s))
+
     for number in state.get("frames") or []:
         if number in done or not s["first"] <= number <= s["last"]:
             continue
-        _asked_to_stop(await broker.store.get_job(job_id))  # a long list of frames must not delay a cancel
+        await _check_during_download()
         await fetch_frame(engine, job_id, number, frames_dir(broker, job_id) / frame_name(number, s["format"]),
-                          s["width"] * s["height"] * MAX_PIXEL_BYTES + 1024 * 1024)
+                          s["width"] * s["height"] * MAX_PIXEL_BYTES + 1024 * 1024,
+                          check=_check_during_download)
         done.add(number)
         new += 1
         await broker._event(job_id, "frame", {"frame": number, "done": len(done), "total": total})
@@ -348,7 +387,29 @@ async def _let_them_go_first(broker, job_id: str, waiting: set[str]) -> None:
             pass
 
 
+async def _reload_held_by(broker, job_id: str, engine) -> None:
+    """Reload any resident engines still held by *job_id* after a restart recovery."""
+    held = []
+    for name, adapter in broker.adapters.items():
+        if name == engine.name or not hasattr(adapter, "load"):
+            continue
+        try:
+            st = await adapter.status()
+        except EngineError:
+            continue
+        if st.get("state") == "unloaded" and st.get("holder") == job_id:
+            held.append(adapter)
+    if held:
+        note = await broker._give_back(job_id, engine, held, {}, SwapState())
+        if note:
+            await broker.store.update_job(job_id, error=note)
+
+
 async def _finish(broker, job_id: str) -> None:
+    job = await broker.store.get_job(job_id)
+    if job and job["cancel_requested"]:
+        await _cancelled(broker, job_id)
+        return
     where = str(frames_dir(broker, job_id))
     await broker.store.update_job(job_id, status="done", result_path=where, finished_at=time.time())
     await broker._event(job_id, "done", {"result_path": where})

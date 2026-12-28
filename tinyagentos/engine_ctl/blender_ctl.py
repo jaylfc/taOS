@@ -68,21 +68,28 @@ def read_token(path: str) -> str:
     return token
 
 
-def sandbox_argv(bwrap: str, blender: str, script: str, job_dir: str) -> list[str]:
+def sandbox_argv(bwrap: str, blender: str, script: str, job_dir: str, *, device: str | None = None) -> list[str]:
     """The bubblewrap command line up to "--". Only *job_dir* is writable."""
     argv = [bwrap, "--unshare-all", "--die-with-parent", "--new-session", "--clearenv",
             "--setenv", "HOME", "/tmp", "--setenv", "PATH", "/usr/bin:/bin", "--ro-bind", "/usr", "/usr"]
     for top in ("/bin", "/sbin", "/lib", "/lib64"):
-        if os.path.islink(top):
-            argv += ["--symlink", os.readlink(top), top]
-        elif os.path.isdir(top):
-            argv += ["--ro-bind", top, top]
+        argv += ["--symlink", os.readlink(top), top] if os.path.islink(top) else (["--ro-bind", top, top] if os.path.isdir(top) else [])
     for extra in ("/etc/ld.so.cache", "/etc/fonts", "/etc/alternatives", "/sys"):
         argv += ["--ro-bind-try", extra, extra]
     argv += ["--proc", "/proc", "--dev", "/dev"]
-    for dev in ["/dev/dri", "/dev/kfd", *sorted(glob.glob("/dev/nvidia*"))]:  # any maker's card, or none
-        if os.path.exists(dev):
-            argv += ["--dev-bind", dev, dev]
+    gpu_vars = ("CUDA_VISIBLE_DEVICES", "HIP_VISIBLE_DEVICES", "ROCR_VISIBLE_DEVICES")
+    if device == "cpu":
+        for var in gpu_vars:
+            argv += ["--setenv", var, ""]
+    else:
+        if device:
+            for var in gpu_vars:
+                argv += ["--setenv", var, device]
+        nvidia = [p for p in sorted(glob.glob("/dev/nvidia*"))
+                  if not (device and device.isdigit() and re.fullmatch(r"/dev/nvidia[0-9]+", p) and p != f"/dev/nvidia{device}")]
+        for dev in ["/dev/dri", "/dev/kfd", *nvidia]:
+            if os.path.exists(dev):
+                argv += ["--dev-bind", dev, dev]
     argv += ["--size", str(MAX_TMP), "--tmpfs", "/tmp", "--ro-bind", os.path.dirname(blender), os.path.dirname(blender),
              "--ro-bind", script, script, "--bind", job_dir, job_dir, "--chdir", job_dir, "--"]
     return argv
@@ -169,6 +176,8 @@ class Engine:
                         raise OSError("the upload stopped early")
                     out.write(block)
                     size -= len(block)
+                out.flush()
+                os.fsync(out.fileno())
             with self.lock:
                 self._reap()
                 if self.job == job:
@@ -177,7 +186,10 @@ class Engine:
                 os.makedirs(self.job_dir(job), mode=0o700, exist_ok=True)
                 if os.path.lexists(path):
                     os.unlink(path)  # never write through a link a job may have left
-                os.replace(tmp, path)
+                os.replace(tmp, path)  # atomic-io-exempt: standalone stdlib-only controller; fsyncs file and dir
+                dfd = os.open(self.job_dir(job), os.O_RDONLY)
+                try: os.fsync(dfd)
+                finally: os.close(dfd)
                 self.results.pop(job, None)
             return 200, {"state": "ready"}
         except OSError as exc:
@@ -203,6 +215,9 @@ class Engine:
                 skip = {int(n) for n in body.get("skip") or []}
                 stop_after = float(body["stop_after_s"])
                 fmt = body["format"]
+                device = body.get("device")
+                if device is not None and not isinstance(device, str):
+                    raise ValueError
                 if fmt not in ("png", "exr") or not 0 <= first <= last < first + 100_000 or not stop_after > 0:
                     raise ValueError
             except (KeyError, TypeError, ValueError):
@@ -220,10 +235,11 @@ class Engine:
                 elif os.path.lexists(out):
                     os.unlink(out)
                 os.mkdir(out, 0o700)
-                argv = sandbox_argv(self.bwrap, self.blender, SCRIPT, job_dir) + [
+                argv = sandbox_argv(self.bwrap, self.blender, SCRIPT, job_dir, device=device) + [
                     self.blender, "--background", "--factory-startup", "--disable-autoexec", "--offline-mode",
                     "--python-exit-code", "1", scene, "--python", SCRIPT, "--", "--job", job_dir,
-                    "--width", str(width), "--height", str(height), "--samples", str(samples), "--format", fmt]
+                    "--width", str(width), "--height", str(height), "--samples", str(samples), "--format", fmt,
+                    "--device", "cpu" if device == "cpu" else "gpu"]
                 # the frame list goes in on stdin: a long film is more than one argument may hold.
                 # It and the log lie beside the job's folder, where the job cannot swap them.
                 with open(job_dir + ".frames", "w") as f:

@@ -40,7 +40,8 @@ from tinyagentos.device_scopes import (
     VOICE_TTS,
     effective_scopes,
 )
-from tinyagentos.agent_route_paths import _is_agent_container_quota_path, _is_agent_render_path
+from tinyagentos.agent_route_paths import _is_agent_container_quota_path as _agent_quota_path, _is_agent_render_path
+def _is_agent_container_quota_path(method: str, path: str) -> bool: return _agent_quota_path(method, path)
 from tinyagentos.agent_token_route_log import call_and_record_bound_agent
 from tinyagentos.device_store import DEVICE_TOKEN_PREFIX
 from tinyagentos.rate_limit import MovingWindowLimiter
@@ -1548,6 +1549,8 @@ class AuthMiddleware(BaseHTTPMiddleware):
                         # registry_jwt_candidate (route will 403).
                         if is_desktop_path:
                             return JSONResponse({"detail": "forbidden"}, status_code=403)
+                        elif _is_agent_render_path(request.method, path) and request.cookies.get("taos_session"):
+                            pass  # preserve session fallback on shared /api/gpu-queue/jobs routes
                         else:
                             request.state.user_id = None
                             request.state.is_admin = False

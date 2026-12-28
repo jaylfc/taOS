@@ -15,6 +15,7 @@ from dataclasses import dataclass
 from fastapi import APIRouter, HTTPException, Request
 
 from tinyagentos.agent_token_auth import check_agent_scope, registry_agent_caller
+from tinyagentos.atomic_io import durable_replace
 from tinyagentos.auth_context import current_user
 from tinyagentos.gpu_broker import render
 from tinyagentos.gpu_broker.bands import AGENT, default_band, is_live_person
@@ -49,7 +50,10 @@ class Caller:
 
 async def render_caller(request: Request) -> Caller:
     """Who asks: an agent holding the right (403 without it), else the signed-in person (401 without one)."""
-    if str(getattr(request.state, "via", "")).startswith("registry_jwt"):
+    via = str(getattr(request.state, "via", ""))
+    if via == "agent_token":
+        raise HTTPException(403, "render routes require an agent registry token with gpu_render scope")
+    if via.startswith("registry_jwt"):
         # the middleware gives the built-in agent its owner's id: it is still an agent, and needs the right
         agent = await check_agent_scope(request, SCOPE)
     else:
@@ -79,10 +83,11 @@ async def _keep_scene(broker, job_id: str, request: Request, limit: int) -> None
     """The body, straight into the job's folder, counted as it arrives. Nothing is left of a
     scene that is too large, is not a scene, or did not arrive whole."""
     path = render.scene_path(broker, job_id)
+    part = path.with_name(path.name + ".part")
     size, head, kept = 0, b"", False
     try:
         path.parent.mkdir(parents=True, exist_ok=True)
-        with open(path, "wb") as out:
+        with open(part, "wb") as out:
             async for block in request.stream():  # raises when the line drops
                 size += len(block)
                 if size > limit:
@@ -94,6 +99,7 @@ async def _keep_scene(broker, job_id: str, request: Request, limit: int) -> None
                 await asyncio.to_thread(out.write, block)
         if not head.startswith(MAGIC):
             raise HTTPException(400, "this is not a .blend file")
+        await asyncio.to_thread(durable_replace, part, path)
         kept = True
     except OSError as exc:
         raise HTTPException(507, f"the scene could not be kept: {exc.strerror}") from exc

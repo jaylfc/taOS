@@ -8,7 +8,7 @@ import httpx
 
 from helpers.gpu_queue_fakes import COMFY, GPU0, STRATA, World, install
 
-BLENDER = "http://blender.test:30191"
+BLENDER = "https://blender.test:30191"
 TOKEN = "tok-blender"
 _JOB = re.compile(r"^/jobs/(?P<id>[0-9a-f]+)(?P<rest>.*)$")
 

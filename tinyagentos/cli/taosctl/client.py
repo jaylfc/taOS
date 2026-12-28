@@ -105,10 +105,20 @@ class TaosClient:
     def download(self, path: str, dest) -> None:
         """Save what *path* answers to *dest*, whole or not at all."""
         part = Path(f"{dest}.part")
-        with self._open(urllib.request.Request(self.base_url + path, method="GET")) as resp, open(part, "wb") as out:
-            while block := resp.read(1024 * 1024):
-                out.write(block)
-        os.replace(part, dest)
+        try:
+            with self._open(urllib.request.Request(self.base_url + path, method="GET")) as resp, open(part, "wb") as out:
+                expected_hdr = resp.headers.get("Content-Length") if getattr(resp, "headers", None) else None
+                expected = int(expected_hdr) if expected_hdr and str(expected_hdr).isdigit() else None
+                received = 0
+                while block := resp.read(1024 * 1024):
+                    out.write(block)
+                    received += len(block)
+                if expected is not None and received != expected:
+                    raise TransportError(f"truncated download for {path}: got {received} of {expected} bytes")
+            os.replace(part, dest)
+        except Exception:
+            part.unlink(missing_ok=True)
+            raise
 
     def _open(self, req):
         if self.token:
