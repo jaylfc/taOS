@@ -433,6 +433,10 @@ overlap. `group_picker_reaches` (`tst_store_touch.cpp`) holds the gaps and runs 
 
 Every first-party app draws from the same parts, so a fix here reaches all of them.
 
+* **Activity** is its own CMake project (`native/apps/activity`) and adds `native/apps/common` as a
+  subdirectory itself, before `src` and `tests`, then calls `taos_apps_use_common` for the app and
+  each program that loads its pages. Its layout and states are in `apps/PARITY-activity.md`.
+
 * **Icons** are `Glyph { name: "..." }`. The names are the keys of `paths` in
   `Glyph.qml`. A name that is not there draws nothing and logs a warning, and
   `apps_tst_glyphs` fails for any name an app's QML or C++ asks for that does not

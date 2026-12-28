@@ -81,6 +81,36 @@ private Q_SLOTS:
         QCOMPARE(m(e.loadedModels().at(0)).value(u"host"_s).toString(), u"controller"_s);
     }
 
+    void sectionLinesAreEmptyUntilTheirDataArrived()
+    {
+        ActivityEngine e;
+        e.setClient(session->client());
+        for (const QString &k : {u"models"_s, u"jobs"_s, u"devices"_s, u"programs"_s})
+            QCOMPARE(e.lines().value(k).toString(), QString());
+        fake->act({{u"active"_s, 2}});
+        e.setActive(true);
+        QTRY_COMPARE_WITH_TIMEOUT(e.lines().value(u"devices"_s).toString(), u"1 online, 1 unknown"_s, 8000);
+        QTRY_COMPARE_WITH_TIMEOUT(e.lines().value(u"jobs"_s).toString(), u"2 running"_s, 8000);
+        QCOMPARE(e.lines().value(u"models"_s).toString(), u"%1 in memory"_s.arg(e.loadedModels().size()));
+        QCOMPARE(e.lines().value(u"programs"_s).toString(), u"rkllama uses the most memory"_s);
+    }
+
+    void modelStatesFollowRequestEventsAndAreUnknownWhenFiltered()
+    {
+        ModelActivityFeed f;
+        f.setClient(session->client());
+        QVERIFY(f.states().isEmpty());
+        f.setActive(true);
+        QTRY_VERIFY_WITH_TIMEOUT(f.live(), 8000);
+        QTRY_VERIFY_WITH_TIMEOUT(f.states().contains(u"qwen3:4b"_s), 8000);
+        QCOMPARE(m(f.states().value(u"qwen3:4b"_s)).value(u"open"_s).toInt(), 0);
+        QCOMPARE(m(f.states().value(u"qwen3:4b"_s)).value(u"rate"_s).toDouble(), 33.6);
+        fake->act({{u"add_event"_s, QJsonObject{{u"event"_s, u"request.start"_s}, {u"model"_s, u"qwen3:4b"_s}}}});
+        QTRY_COMPARE_WITH_TIMEOUT(m(f.states().value(u"qwen3:4b"_s)).value(u"open"_s).toInt(), 1, 8000);
+        f.setModelFilter(u"bge-m3"_s);
+        QVERIFY(f.states().isEmpty()); // a narrowed list cannot say what every model is doing
+    }
+
     void reducedWorkersUseServerStatus()
     {
         fake->act({{u"workers"_s, u"reduced"_s}});
