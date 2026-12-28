@@ -330,7 +330,8 @@ file and to those of its helpers for the name of the model and the time of each 
 `--no-activity` switches this off; the file is then not read for it. With `--session-text` it
 also answers for pages of session text, and with `--session-steps` for the command
 and output of one step, as described above. Any state it does not know
-is sent as `unknown`. The project is empty when the tool works in a home
+is sent as `unknown`. With the owner's [AI limits](#ai-limits-how-much-of-each-plan-is-left) switch
+on, the collector also changes the status line of the coding tools. The project is empty when the tool works in a home
 directory, and the tuiui instance is sent as a digest, not as its path. A line
 from tuiui that cannot be read is dropped and counted in the log. When tuiui
 stops answering, or sends nothing usable for 60 s, rows stay with state
@@ -397,7 +398,38 @@ after their reset. A session that ends keeps its reading.
 
 **Limits of this.** It moves only while a session of the tool gives answers. Two accounts of one
 tool on one machine show as one plan, and so do two accounts whose weeks reset within 5 minutes of
-each other. The collector does not send limits yet.
+each other.
+
+### How the collector reads them
+
+The numbers come from the JSON that Claude Code and Antigravity CLI give their own
+[status line command](https://code.claude.com/docs/en/statusline)
+([Antigravity](https://antigravity.google/docs/cli/statusline)). The collector sets everything up by
+itself, and only after an accepted sync answer whose `takes` names `limits`. No answer, an error or a
+restart changes nothing on disk.
+
+- It copies `limits_line.py` to `~/.local/share/taos/ai-limits/` and sets `statusLine` in
+  `~/.claude/settings.json` or `~/.gemini/antigravity-cli/settings.json`, where that tool is
+  installed. No other key changes, the file keeps its mode, and it is written through a temporary
+  file. When the tool rewrote it meanwhile it is read once more, else tried again at the next answer.
+- A status line you had is kept whole in `before-claude.json` / `before-antigravity.json` beside the
+  script, and is run by ours with the same input; its output and exit code are passed on. Antigravity
+  keeps your `stack_with_default`; with no status line of yours it is set to `true`.
+- A file that is not valid JSON, is a symbolic link or belongs to another user is left alone and
+  named once in the collector's log.
+- Switched off, your old value comes back, only if the value is still exactly ours; then our files go.
+  If you changed it meanwhile it stays. If a script of yours calls ours, the script and ours stay.
+- The command keeps, per session, `~/.local/state/taos/ai-limits/<tool>-<hash>.json` (mode 600,
+  folder 700): tool, windows and time. No path, model, e-mail or session id, no network.
+- The collector sends one entry per tool and bucket with a full list and when it changed, and removes
+  readings whose windows have all passed or that are older than 8 days. An answer of 400 or 422 to a
+  message with `limits` is followed by one full list without them (a controller set back to an older
+  version).
+- Needs `python3` on the `PATH` the tool runs its status line with.
+
+A project folder with its own status line hides ours there, the tool's setting that disables hooks
+switches it off, and print mode (`claude -p`) has no status line. The numbers move only while a
+session gives answers.
 
 ## A machine asks to be added
 
