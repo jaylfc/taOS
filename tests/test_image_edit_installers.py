@@ -93,6 +93,7 @@ case "$1" in
       [ "${FAKE_CONTAINER:-present}" = "present" ] && exit 0 || exit 1
     fi
     if [ "$2" = "ls" ]; then
+      [ "${FAKE_LS_FAIL:-0}" = "1" ] && exit 1
       [ -n "${FAKE_LS_NAMES:-}" ] && echo "$FAKE_LS_NAMES"
     fi ;;
   run)
@@ -184,3 +185,76 @@ def test_installer_removes_previous_once_new_container_answers_health(tmp_path):
     # the -previous container is dropped only after the new one started:
     # the final rm of it comes after "run -d" in the log
     assert log.rindex("rm -f taos-image-edit-previous") > log.index("run -d")
+
+
+def _run_installer_with_curl(tmp_path, curl_body, env_extra):
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir(exist_ok=True)
+    stub = bin_dir / "docker"
+    stub.write_text(_FAKE_DOCKER_V2)
+    stub.chmod(0o755)
+    curl = bin_dir / "curl"
+    curl.write_text(curl_body)
+    curl.chmod(0o755)
+    log = tmp_path / "docker.log"
+    env = {**os.environ, "PATH": f"{bin_dir}:{os.environ['PATH']}",
+           "FAKE_DOCKER_LOG": str(log), **env_extra}
+    proc = subprocess.run(["bash", str(ROOT / "scripts" / "install-image-edit.sh")],
+                          capture_output=True, text=True, env=env, timeout=60)
+    return proc, log.read_text() if log.exists() else ""
+
+
+_CURL_TERMINATES_INSTALLER = """#!/bin/bash
+# Simulate Ctrl-C / SIGTERM landing mid health-wait: the signal goes to
+# the installer (our parent), then this probe fails like a killed curl.
+kill -TERM "$PPID"
+exit 1
+"""
+
+
+def test_installer_restores_previous_when_interrupted_during_health_wait(tmp_path):
+    """After the rename+stop, an interrupt during the health wait must put
+    the previous container back: without a trap the script dies with the
+    old service renamed aside and stopped, and the next run removes it."""
+    proc, log = _run_installer_with_curl(
+        tmp_path, _CURL_TERMINATES_INSTALLER,
+        {"TAOS_IMAGE_EDIT_PORT": "30911", "TAOS_IMAGE_EDIT_HEALTH_TIMEOUT": "30"})
+    assert proc.returncode != 0
+    assert "rename taos-image-edit-previous taos-image-edit" in log
+    assert "start taos-image-edit" in log
+
+
+_CURL_HANGS = """#!/bin/bash
+# A health endpoint that accepts the connection but never answers: this
+# probe ignores --max-time and hangs, logging the args it was given.
+echo "$@" >> "$FAKE_CURL_LOG"
+sleep 5
+exit 1
+"""
+
+
+def test_installer_health_wait_bounds_a_hanging_health_probe(tmp_path):
+    """The health wait must be a real deadline, not an attempt count: each
+    probe gets a --max-time, and the wait gives up at the deadline even
+    when a probe overruns it."""
+    import time
+
+    curl_log = tmp_path / "curl.log"
+    start = time.monotonic()
+    proc, log = _run_installer_with_curl(
+        tmp_path, _CURL_HANGS,
+        {"TAOS_IMAGE_EDIT_PORT": "30911", "TAOS_IMAGE_EDIT_HEALTH_TIMEOUT": "3",
+         "FAKE_CURL_LOG": str(curl_log)})
+    elapsed = time.monotonic() - start
+    assert proc.returncode != 0
+    assert "--max-time" in curl_log.read_text()
+    assert elapsed < 12, elapsed
+    assert "rename taos-image-edit-previous taos-image-edit" in log
+
+
+def test_uninstaller_fails_when_the_container_listing_itself_fails(tmp_path):
+    """If the listing fails, the uninstaller does not know whether the
+    container exists: reporting "not present" would be a false success."""
+    proc, _log = _run_script(tmp_path, "uninstall-image-edit.sh",
+                             {"FAKE_CONTAINER": "absent", "FAKE_LS_FAIL": "1"})
+    assert proc.returncode != 0

@@ -57,27 +57,50 @@ fi
 log "building $IMAGE_EDIT_IMAGE from $SERVICE_DIR"
 docker build -t "$IMAGE_EDIT_IMAGE" "$SERVICE_DIR" || die "docker build failed"
 
-# Keep the working container recoverable until the replacement has
-# started: it is renamed aside, and put back if the new one cannot start.
+# Keep the working container recoverable until the replacement is
+# healthy: it is renamed aside, and put back if the new one cannot
+# serve — including when this script is interrupted anywhere between
+# the rename and the health check passing.
 IMAGE_EDIT_PREVIOUS="${IMAGE_EDIT_CONTAINER}-previous"
+_previous_set_aside=""
+_replacement_started=""
+# Put the set-aside container back under its real name and start it.
+# Used when the replacement cannot serve: a failed `docker run`, a
+# container that starts but never answers /health, or an interrupted
+# install. Idempotent: once the previous container is back under its
+# real name (or was never set aside), later calls do nothing.
+restore_previous() {
+    if [ -n "$_previous_set_aside" ]; then
+        if docker container inspect "$IMAGE_EDIT_PREVIOUS" >/dev/null 2>&1; then
+            docker rm -f "$IMAGE_EDIT_CONTAINER" >/dev/null 2>&1 || true
+            docker rename "$IMAGE_EDIT_PREVIOUS" "$IMAGE_EDIT_CONTAINER" || true
+            docker start "$IMAGE_EDIT_CONTAINER" >/dev/null || true
+        fi
+    elif [ -n "$_replacement_started" ]; then
+        docker rm -f "$IMAGE_EDIT_CONTAINER" >/dev/null 2>&1 || true
+    fi
+}
+# From the rename until the new container answers /health, ANY exit —
+# Ctrl-C, SIGTERM, or a failing command under `set -e` — must restore
+# the previous container rather than leave the old service renamed
+# aside and stopped (the next run would remove it for good). The trap
+# is cleared once the new container is healthy.
+_restore_on_exit() {
+    trap - INT TERM EXIT
+    restore_previous
+    exit 1
+}
+trap _restore_on_exit INT TERM EXIT
+
 docker rm -f "$IMAGE_EDIT_PREVIOUS" >/dev/null 2>&1 || true
 if docker container inspect "$IMAGE_EDIT_CONTAINER" >/dev/null 2>&1; then
     docker rename "$IMAGE_EDIT_CONTAINER" "$IMAGE_EDIT_PREVIOUS" || die "could not set the existing container aside"
+    _previous_set_aside="yes"
     # A renamed container keeps running and holding its published port;
     # stop it so a same-port replacement can bind. The restore path
     # starts it again.
     docker stop "$IMAGE_EDIT_PREVIOUS" >/dev/null 2>&1 || true
 fi
-# Put the set-aside container back under its real name and start it.
-# Used when the replacement cannot serve: a failed `docker run`, or a
-# container that starts but never answers /health.
-restore_previous() {
-    docker rm -f "$IMAGE_EDIT_CONTAINER" >/dev/null 2>&1 || true
-    if docker container inspect "$IMAGE_EDIT_PREVIOUS" >/dev/null 2>&1; then
-        docker rename "$IMAGE_EDIT_PREVIOUS" "$IMAGE_EDIT_CONTAINER" || true
-        docker start "$IMAGE_EDIT_CONTAINER" >/dev/null || true
-    fi
-}
 
 log "starting container $IMAGE_EDIT_CONTAINER on $IMAGE_EDIT_BIND:$IMAGE_EDIT_PORT (loopback only)"
 if ! docker run -d \
@@ -90,6 +113,7 @@ if ! docker run -d \
     restore_previous
     die "docker run failed — the previous container was restored"
 fi
+_replacement_started="yes"
 
 # `docker run` returning only proves the container started, not that the
 # service inside it is up: it may exit or crash-loop immediately. Keep the
@@ -97,8 +121,9 @@ fi
 # port; only then is the install a success worth dropping it for.
 log "waiting up to ${IMAGE_EDIT_HEALTH_TIMEOUT}s for http://$IMAGE_EDIT_BIND:$IMAGE_EDIT_PORT/health"
 healthy=""
-for _ in $(seq 1 "$IMAGE_EDIT_HEALTH_TIMEOUT"); do
-    if curl -fsS "http://$IMAGE_EDIT_BIND:$IMAGE_EDIT_PORT/health" >/dev/null 2>&1; then
+_health_deadline=$((SECONDS + IMAGE_EDIT_HEALTH_TIMEOUT))
+while [ "$SECONDS" -lt "$_health_deadline" ]; do
+    if curl -fsS --max-time 3 "http://$IMAGE_EDIT_BIND:$IMAGE_EDIT_PORT/health" >/dev/null 2>&1; then
         healthy="yes"
         break
     fi
@@ -109,6 +134,9 @@ if [ -z "$healthy" ]; then
     restore_previous
     die "the new container did not answer /health — the previous container was restored"
 fi
+# The new container is healthy: the previous one is no longer a
+# fallback, so the restore trap comes off before it is dropped.
+trap - INT TERM EXIT
 docker rm -f "$IMAGE_EDIT_PREVIOUS" >/dev/null 2>&1 || true
 
 log "image-edit installed: container $IMAGE_EDIT_CONTAINER, http://$IMAGE_EDIT_BIND:$IMAGE_EDIT_PORT"

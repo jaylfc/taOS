@@ -187,11 +187,14 @@ describe("EditView — outpaint availability", () => {
 
     render(<EditView image={mockImage} onApplyAdjust={vi.fn()} onEdited={vi.fn()} />);
     fireEvent.click(screen.getByRole("tab", { name: "Extend" }));
-    // no Apply button is offered; the install-a-backend hint shows instead
+    // the install-a-backend hint shows, and the Apply button is renamed
+    // to say why and is disabled — it must not be clickable in this state
     expect(
       await screen.findByText(/Install IOPaint or FLUX Fill from the Store/),
     ).toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: "Apply changes" })).not.toBeInTheDocument();
+    expect(
+      await screen.findByRole("button", { name: "Apply (install a backend first)" }),
+    ).toBeDisabled();
   });
 });
 

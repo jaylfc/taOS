@@ -24,7 +24,10 @@ if docker container inspect "$IMAGE_EDIT_CONTAINER" >/dev/null 2>&1; then
         warn "image-edit container $IMAGE_EDIT_CONTAINER could not be removed"
         exit 1
     fi
-elif docker container ls -a --format "{{.Names}}" 2>/dev/null | grep -qx "$IMAGE_EDIT_CONTAINER"; then
+elif ! _listing="$(docker container ls -a --format "{{.Names}}" 2>/dev/null)"; then
+    warn "docker did not answer the container listing; cannot tell whether $IMAGE_EDIT_CONTAINER exists"
+    exit 1
+elif printf '%s\n' "$_listing" | grep -qx "$IMAGE_EDIT_CONTAINER"; then
     warn "image-edit container $IMAGE_EDIT_CONTAINER exists but could not be inspected"
     exit 1
 elif docker version >/dev/null 2>&1; then
