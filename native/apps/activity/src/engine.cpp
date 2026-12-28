@@ -100,11 +100,12 @@ void ActivityEngine::setPhase(Phase p)
     Q_EMIT phaseChanged();
 }
 
-void ActivityEngine::setError(const QString &e)
+void ActivityEngine::setError(const QString &e, const QString &kind)
 {
-    if (m_error == e)
+    if (m_error == e && m_errorKind == kind)
         return;
     m_error = e;
+    m_errorKind = kind;
     Q_EMIT errorChanged();
 }
 
@@ -196,10 +197,15 @@ void ActivityEngine::finishBatch()
         if (hot >= 0)
             pushHistory(u"temp"_s, hot);
     } else {
-        setError(m_pending.e[0].isError() ? m_pending.e[0].userMessage() : tr("The controller sent no activity data."));
+        const Error::Kind k = m_pending.e[0].kind();
+        setError(m_pending.e[0].isError() ? m_pending.e[0].userMessage() : tr("The controller sent no activity data."),
+                 k == Error::Forbidden || k == Error::Unauthenticated ? u"refused"_s
+                     : k == Error::Network ? u"offline"_s : u"other"_s);
         if (m_phase == Loading)
             setPhase(Unavailable);
     }
+    if (m_pending.ok[1] && m_pending.v[1].isObject())
+        m_loadedKnown = true;
     if (m_pending.ok[1] && m_pending.v[1].isObject())
         m_localLoaded = m_pending.v[1].toObject().value(u"loaded"_s).toArray().toVariantList();
     if (m_pending.ok[2] && m_pending.v[2].isObject()) {
@@ -230,6 +236,7 @@ void ActivityEngine::refreshWorkers()
         m_workersInFlight = false;
         const bool ok = r.ok() && r.value.isArray(); // best effort: a failure keeps the last list
         if (ok) {
+            m_workersKnown = true;
             m_workersRaw = r.value.toArray().toVariantList();
             m_loaded = Fmt::mergeLoaded(m_localLoaded, m_workersRaw);
             rebuildWorkers();

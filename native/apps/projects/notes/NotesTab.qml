@@ -18,108 +18,42 @@ Item {
     required property var startupArgs
     objectName: "notesTab"
 
-    property bool composing: false
-    /// The note the form edits; empty when the form makes a new note.
-    property string editingId: ""
+    readonly property bool composing: engine.draftOpen
+    readonly property bool dirty: engine.draftDirty
     property bool confirmDelete: false
-    property string draftTitle: ""
-    property string draftBody: ""
-    property string projectShown: ""
+    readonly property string shownNote: engine.currentNoteId
     /// A phone shows the note or the form as its own page.
-    readonly property bool phoneDetail: root.narrow && (root.composing || engine.currentNoteId !== "")
-    readonly property bool saving: engine.busy && !engine.deleting
+    readonly property bool phoneDetail: root.narrow && (root.composing || root.shownNote !== "")
+
+    // The question whether to delete belongs to the note it was asked about.
+    onShownNoteChanged: root.confirmDelete = false
+    // The form is gone: the keyboard goes on in the note it leaves on screen.
+    onComposingChanged: { root.confirmDelete = false; if (!root.composing) Qt.callLater(noteView.focusStart) }
+    function saveForm() { engine.saveDraft() }
 
     NotesEngine {
         id: engine
         objectName: "notesEngine"
         projectId: root.context ? root.context.projectId : ""
+        personId: root.board.currentUserId
+        keeper: root.context
         active: root.active
     }
 
-    // another project: a draft or an open form belongs to the old one
-    onProjectShownChanged: {
-        root.composing = false
-        root.editingId = ""
-        root.confirmDelete = false
-        root.draftTitle = ""
-        root.draftBody = ""
+    NoteLeaveDialog { objectName: "noteLeaveDialog"; engine: engine }
+    Shortcut {
+        sequences: [StandardKey.Save]
+        enabled: root.active && root.composing
+        onActivated: engine.saveDraft()
     }
-    Component.onCompleted: root.projectShown = engine.projectId
+    // Closing the window with unsaved text asks first, and closes once the text is saved or thrown away.
+    Connections {
+        target: root.Window.window
+        function onClosing(close) { if (!engine.mayClose()) close.accepted = false }
+    }
     Connections {
         target: engine
-        function onProjectIdChanged() { root.projectShown = engine.projectId }
-        function onNoteSaved(noteId) {
-            root.composing = false
-            root.editingId = ""
-            root.draftTitle = ""
-            root.draftBody = ""
-        }
-        function onNoteDeleted(noteId) { root.confirmDelete = false }
-    }
-
-    function openNew() {
-        if (engine.busy)
-            return
-        root.editingId = ""
-        root.draftTitle = ""
-        root.draftBody = ""
-        root.confirmDelete = false
-        engine.clearActionError()
-        engine.clearSelection()
-        root.composing = true
-        titleField.forceActiveFocus()
-    }
-    function openEdit() {
-        if (engine.busy || engine.currentNoteId === "")
-            return
-        root.editingId = engine.currentNoteId
-        root.draftTitle = engine.currentNote.title || ""
-        root.draftBody = engine.currentNote.body || ""
-        root.confirmDelete = false
-        engine.clearActionError()
-        root.composing = true
-    }
-    function openNote(noteId) {
-        if (root.composing && engine.busy)
-            return
-        root.composing = false
-        root.editingId = ""
-        root.confirmDelete = false
-        engine.clearActionError()
-        engine.select(noteId)
-    }
-    function cancelForm() {
-        if (engine.busy)
-            return
-        root.composing = false
-        root.editingId = ""
-        root.draftTitle = ""
-        root.draftBody = ""
-        engine.clearActionError()
-    }
-    function saveForm() {
-        if (engine.busy)
-            return
-        if (root.editingId !== "")
-            engine.updateNote(root.editingId, root.draftTitle, root.draftBody)
-        else
-            engine.createNote(root.draftTitle, root.draftBody)
-    }
-    function goBack() {
-        if (engine.busy)
-            return
-        if (root.composing) {
-            root.cancelForm()
-            return
-        }
-        root.confirmDelete = false
-        engine.clearSelection()
-    }
-    function doDelete() {
-        const id = engine.currentNoteId
-        if (id === "" || engine.busy)
-            return
-        engine.deleteNote(id)
+        function onCloseAllowed() { root.Window.window.close() }
     }
 
     ColumnLayout {
@@ -137,7 +71,7 @@ Item {
                 glyph: "arrow-left"
                 text: qsTr("Back")
                 implicitHeight: Look.minHit
-                onClicked: root.goBack()
+                onClicked: engine.leave()
             }
             TaosText {
                 visible: !root.phoneDetail
@@ -154,7 +88,7 @@ Item {
                 glyph: "plus"
                 variant: "primary"
                 Layout.minimumHeight: root.narrow ? Look.minHit : 0
-                onClicked: root.openNew()
+                onClicked: engine.startNew()
             }
         }
 
@@ -239,7 +173,7 @@ Item {
                             model: engine.visibleNotes
                             selectedId: engine.currentNoteId
                             narrow: root.narrow
-                            onSelected: (noteId) => root.openNote(noteId)
+                            onSelected: (noteId) => { root.confirmDelete = false; engine.openNote(noteId) }
                         }
                     }
                 }
@@ -253,75 +187,24 @@ Item {
                 Layout.fillHeight: true
                 visible: !root.narrow || root.phoneDetail
 
-                // the form: it stays open while the note is saved, and keeps every letter when saving fails
-                ColumnLayout {
+                Flickable {     // a page too short for the form scrolls; a conflict shows its two answers
+                    id: formPage
                     anchors.fill: parent
                     anchors.margins: root.narrow ? 0 : Look.space5
-                    spacing: Look.space3
                     visible: root.composing
-
-                    TaosText {
-                        text: root.editingId !== "" ? qsTr("Edit note") : qsTr("New note")
-                        font.pixelSize: Look.heading
-                        font.weight: Font.DemiBold
-                        color: Look.text
-                    }
-                    TaosField {
-                        id: titleField
-                        objectName: "noteTitleField"
-                        Layout.fillWidth: true
-                        Layout.minimumHeight: root.narrow ? Look.minHit : 0
-                        placeholderText: qsTr("Title")
-                        accessibleName: qsTr("Note title")
-                        readOnly: root.saving
-                        text: root.draftTitle
-                        onTextChanged: root.draftTitle = text
-                    }
-                    C.ScrollView {
-                        Layout.fillWidth: true
-                        Layout.fillHeight: true
-                        C.TextArea {
-                            objectName: "noteBodyField"
-                            placeholderText: qsTr("Write the note in plain text. Markdown is supported when reading.")
-                            text: root.draftBody
-                            onTextChanged: root.draftBody = text
-                            readOnly: root.saving
-                            wrapMode: TextEdit.Wrap
-                            color: Look.text
-                            placeholderTextColor: Look.textTertiary
-                            background: Rectangle { radius: Look.radiusControl; color: Look.field; border.width: parent.activeFocus ? 2 : 1; border.color: parent.activeFocus ? Look.focusRing : Look.hairline }
-                            Accessible.role: Accessible.EditableText
-                            Accessible.name: qsTr("Note body")
-                        }
-                    }
-                    TaosText {
-                        objectName: "noteFormError"
-                        visible: engine.actionError !== "" && !engine.deleting
-                        text: engine.actionError
-                        color: Look.danger
-                        font.pixelSize: Look.small
-                        wrapMode: Text.Wrap
-                        Layout.fillWidth: true
-                        Accessible.role: Accessible.AlertMessage
-                    }
-                    RowLayout {
-                        Layout.alignment: Qt.AlignRight
-                        spacing: Look.space2
-                        TaosButton {
-                            objectName: "cancelNoteButton"
-                            text: qsTr("Cancel")
-                            enabled: !engine.busy
-                            Layout.minimumHeight: root.narrow ? Look.minHit : 0
-                            onClicked: root.cancelForm()
-                        }
-                        TaosButton {
-                            objectName: "saveNoteButton"
-                            variant: "primary"
-                            text: root.saving ? qsTr("Saving...") : qsTr("Save note")
-                            enabled: !engine.busy
-                            Layout.minimumHeight: root.narrow ? Look.minHit : 0
-                            onClicked: root.saveForm()
-                        }
+                    contentHeight: editor.height
+                    interactive: contentHeight > height
+                    boundsBehavior: Flickable.StopAtBounds
+                    clip: interactive
+                    readonly property real end: engine.hasConflict ? Math.max(0, contentHeight - height) : 0
+                    onEndChanged: contentY = end
+                    NoteEditor {
+                        id: editor
+                        width: formPage.width
+                        height: Math.max(formPage.height, implicitHeight)
+                        engine: engine
+                        narrow: root.narrow
+                        room: formPage.height
                     }
                 }
 
@@ -339,6 +222,7 @@ Item {
                     spacing: Look.space3
                     visible: !root.composing && engine.currentNoteId !== ""
                     NoteView {
+                        id: noteView
                         Layout.fillWidth: true
                         Layout.fillHeight: true
                         note: engine.currentNote
@@ -347,9 +231,9 @@ Item {
                         narrow: root.narrow
                         busy: engine.busy
                         confirmDelete: root.confirmDelete
-                        onRequestEdit: root.openEdit()
+                        onRequestEdit: engine.startEdit()
                         onRequestDelete: { engine.clearActionError(); root.confirmDelete = true }
-                        onConfirmDeleteNow: root.doDelete()
+                        onConfirmDeleteNow: engine.deleteNote(engine.currentNoteId)
                         onCancelDelete: root.confirmDelete = false
                     }
                     TaosText {
@@ -358,8 +242,6 @@ Item {
                         text: engine.actionError
                         color: Look.danger
                         font.pixelSize: Look.small
-                        wrapMode: Text.Wrap
-                        Layout.fillWidth: true
                     }
                 }
             }

@@ -143,6 +143,7 @@ void ChatEngine::startDm(const QString &agent)
             }
             // The answer is the whole conversation: it counts from now on, also when the
             // list cannot be read again right away.
+            ++m_listSeq;
             if (channelJson(id).isEmpty())
                 m_channels.append(row);
             rebuildChannels();

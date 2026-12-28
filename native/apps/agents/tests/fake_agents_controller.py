@@ -53,8 +53,8 @@ def seed():
         dict(name="ghost-box", status="offline", kind="worker"),
     ]
     fc.state["trace"] = [
-        dict(id="e2", kind="chat.reply", created_at=t - 120, model="qwen3-8b", error=None),
-        dict(id="e1", kind="tool.call", created_at=t - 900, model="qwen3-8b", error="timeout"),
+        dict(id="e2", kind="llm_call", created_at=t - 120, model="qwen3-8b", error=None),
+        dict(id="e1", kind="tool_call", created_at=t - 900, model="qwen3-8b", error="timeout"),
     ]
 
 
@@ -141,7 +141,7 @@ def control(self, verb, path):
             seed(); handled = True
         elif body.get("agents") == "empty":
             seed(); fc.state["agent_rows"] = []; fc.state["containers"] = {}; handled = True
-        for k in ("admin", "outcome", "agent_delay_ms", "list_fail"):
+        for k in ("admin", "outcome", "agent_delay_ms", "list_fail", "trace"):
             if k in body:
                 fc.state[k] = body[k]; handled = True
         if "set_container" in body:

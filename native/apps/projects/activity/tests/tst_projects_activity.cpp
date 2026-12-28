@@ -598,10 +598,10 @@ private Q_SLOTS:
         QQuickItem *more = shown(w, u"loadMore"_s);
         QQuickItem *filters = byName(w, u"personFilter"_s);
         QVERIFY(list && more && filters);
+        // Load more shows up with the answer; the list gives it its room in the next layout pass
+        QVERIFY2(waitFor([&] { return more->mapToScene({0, 0}).y() >= list->mapToScene({0, list->height()}).y() - 1; }), "Load more is not under the list");
         const qreal listTop = list->mapToScene({0, 0}).y();
-        const qreal listBottom = list->mapToScene({0, list->height()}).y();
         QVERIFY2(filters->mapToScene({0, filters->height()}).y() <= listTop + 1, "the filters are not above the list");
-        QVERIFY2(more->mapToScene({0, 0}).y() >= listBottom - 1, "Load more is not under the list");
         QVERIFY2(more->mapToScene({0, more->height()}).y() <= w->height() + 1, "Load more is off the page");
 
         control({{u"forbid"_s, QJsonArray{u"prj-taos"_s}}});

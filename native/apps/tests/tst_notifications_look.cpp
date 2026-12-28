@@ -230,6 +230,60 @@ class TstNotificationsLook : public QObject
         QVERIFY(waitFor([&] { return rows(m_feed) == before + 1; }));
     }
 
+    QQuickItem *shown(const QString &name)
+    {
+        return findItem(m_win->contentItem(), [&](QQuickItem *i) { return i->objectName() == name && i->isVisible(); });
+    }
+    void mouse(QQuickItem *i)
+    {
+        QVERIFY(i);
+        QTest::qWait(60);
+        QTest::mouseClick(m_win, Qt::LeftButton, {}, i->mapToScene(QPointF(i->width() / 2, i->height() / 2)).toPoint());
+        QTest::qWait(60);
+    }
+    bool menuIsOpen(bool open)
+    {
+        QObject *menu = m_win->findChild<QObject *>(u"filterMenu"_s);
+        return menu && waitFor([&] { return menu->property(open ? "opened" : "visible").toBool() == open; });
+    }
+    void openMenu()
+    {
+        QVERIFY(menuIsOpen(false));
+        mouse(shown(u"filterButton"_s));
+        QVERIFY(menuIsOpen(true));
+    }
+    // The lines of the open menu, top to bottom.
+    QList<QQuickItem *> menuLines()
+    {
+        QList<QQuickItem *> out = findItems(m_win->contentItem(), [](QQuickItem *i) {
+            return i->isVisible() && i->property("words").isValid();
+        });
+        std::sort(out.begin(), out.end(), [](QQuickItem *a, QQuickItem *b) { return a->mapToScene({}).y() < b->mapToScene({}).y(); });
+        return out;
+    }
+    QStringList menuWords()
+    {
+        QStringList out;
+        for (QQuickItem *i : menuLines())
+            out << i->property("words").toString();
+        return out;
+    }
+    QQuickItem *line(const QString &words)
+    {
+        for (QQuickItem *i : menuLines())
+            if (i->property("words").toString() == words)
+                return i;
+        return nullptr;
+    }
+    bool checked(const QString &words) { return line(words) && line(words)->property("ticked").toBool(); }
+    void choose(const QString &words)
+    {
+        openMenu();
+        QVERIFY2(line(words), qPrintable(words));
+        mouse(line(words));
+        QVERIFY(menuIsOpen(false));
+    }
+
 private Q_SLOTS:
     void initTestCase()
     {
@@ -963,6 +1017,447 @@ private Q_SLOTS:
         QCOMPARE(quit.size(), 0);
         QVERIFY(waitFor([&] { return quit.size() == 1; }, 2500));   // before the 3 second limit
         QCOMPARE(sentAtQuit, 3);
+    }
+
+    // ---------------------------------------------------------------- the head of the page
+
+    void the_head_stands_on_the_page()
+    {
+        openLoaded();
+        QQuickItem *head = shown(u"filterColumn"_s);
+        QVERIFY(head);
+        QVERIFY2(qAbs(head->width() - 680) < 1, qPrintable(QString::number(head->width())));
+        QQuickItem *title = shown(u"pageTitle"_s);
+        QVERIFY(title);
+        QCOMPARE(title->property("text").toString(), u"Notifications"_s);
+        QCOMPARE(title->property("font").value<QFont>().pixelSize(), 26);
+        QCOMPARE(title->property("font").value<QFont>().weight(), QFont::Bold);
+        QCOMPARE(QQmlProperty(title, u"Accessible.role"_s, qmlContext(title)).read().toInt(), int(QAccessible::Heading));
+        QQuickItem *clear = shown(u"clearAll"_s);
+        QQuickItem *filter = shown(u"filterButton"_s);
+        QVERIFY(clear && filter);
+        QVERIFY(clear->property("big").toBool());
+        QCOMPARE(clear->property("text").toString(), u"Clear all"_s);
+        QCOMPARE(filter->property("glyph").toString(), u"filter"_s);
+        QVERIFY(clear->mapToScene({}).x() < filter->mapToScene({}).x());
+        for (const QString &gone : {u"viewHistory"_s, u"footerRow"_s, u"filterAll"_s, u"sourceFilter"_s, u"markAllRead"_s})
+            QVERIFY2(!shown(gone), qPrintable(gone));
+    }
+
+    void the_undo_bar_comes_and_goes()
+    {
+        openLoaded();
+        QVERIFY(!shown(u"undoBar"_s));
+        m_feed->setProperty("clearDelayMs", 1200);
+        mouse(shown(u"clearAll"_s));
+        QVERIFY(waitFor([&] { return shown(u"undoBar"_s) && shown(u"undoClear"_s); }));
+        QCOMPARE(shown(u"undoText"_s)->property("text").toString(), u"3 cleared"_s);
+        QVERIFY(waitFor([&] { return !shown(u"undoBar"_s); }));
+        // one row, and with a filter on the button says "these"
+        m_fake->reseed();
+        openLoaded();
+        m_feed->setProperty("levelFilter", u"error"_s);
+        QTRY_COMPARE(rows(m_feed), 1);
+        QCOMPARE(shown(u"clearAll"_s)->property("text").toString(), u"Clear these"_s);
+        m_feed->setProperty("clearDelayMs", 60000);
+        mouse(shown(u"clearAll"_s));
+        QVERIFY(waitFor([&] { return shown(u"undoText"_s) != nullptr; }));
+        QCOMPARE(shown(u"undoText"_s)->property("text").toString(), u"1 cleared"_s);
+        QMetaObject::invokeMethod(m_feed, "undoClear");
+    }
+
+    void undo_by_keyboard()
+    {
+        openLoaded();
+        m_feed->setProperty("clearDelayMs", 60000);
+        QQuickItem *clear = shown(u"clearAll"_s);
+        clear->forceActiveFocus(Qt::TabFocusReason);
+        QTest::keyClick(m_win, Qt::Key_Return);
+        QVERIFY(waitFor([&] { return shown(u"undoClear"_s) && rows(m_feed) == 3; }));
+        QQuickItem *undo = shown(u"undoClear"_s);
+        for (int i = 0; i < 60 && !undo->hasActiveFocus(); ++i)
+            QTest::keyClick(m_win, Qt::Key_Tab);
+        QVERIFY2(undo->hasActiveFocus(), "Tab never reached Undo");
+        QTest::keyClick(m_win, Qt::Key_Space);
+        QVERIFY(waitFor([&] { return rows(m_feed) == 6 && !shown(u"undoBar"_s); }));
+    }
+
+    void clear_all_is_off_when_all_waits()
+    {
+        openLoaded();
+        m_feed->setProperty("clearDelayMs", 60000);
+        QQuickItem *clear = shown(u"clearAll"_s);
+        QVERIFY(clear->isEnabled());
+        m_feed->setProperty("sourceFilter", u"auth_broker"_s);
+        QTRY_COMPARE(rows(m_feed), 1);
+        QVERIFY(!clear->isEnabled());
+        mouse(clear);
+        QCOMPARE(m_feed->property("clearPending").toInt(), 0);
+        QCOMPARE(rows(m_feed), 1);
+    }
+
+    void the_menu_by_keyboard_alone()
+    {
+        openLoaded();
+        QQuickItem *button = shown(u"filterButton"_s);
+        QVERIFY(button);
+        button->forceActiveFocus(Qt::TabFocusReason);
+        QTest::keyClick(m_win, Qt::Key_Return);
+        QVERIFY(menuIsOpen(true));
+        QStringList want{u"Everything"_s, u"New only"_s, u"Information"_s, u"Good news"_s, u"Warnings"_s, u"Problems"_s,
+                         u"Access requests"_s, u"Sign-ins"_s, u"Apps"_s, u"Cluster"_s, u"Updates"_s, u"Mark all as read"_s};
+        QStringList got = menuWords();
+        want.sort();
+        got.sort();
+        QCOMPARE(got, want);
+        QCOMPARE(menuWords().first(), u"Everything"_s);
+        QCOMPARE(menuWords().last(), u"Mark all as read"_s);
+        QVERIFY(checked(u"Everything"_s));
+        // beside the button on a desktop
+        QQuickItem *panel = shown(u"filterList"_s);
+        QVERIFY(panel);
+        QVERIFY(panel->mapToScene({}).y() >= button->mapToScene({}).y() + button->height());
+        QVERIFY(qAbs(panel->mapToScene(QPointF(panel->width(), 0)).x() - button->mapToScene(QPointF(button->width(), 0)).x()) < 10);
+        QTest::keyClick(m_win, Qt::Key_Down);
+        QTest::keyClick(m_win, Qt::Key_Down);
+        QTest::keyClick(m_win, Qt::Key_Up);
+        QTest::keyClick(m_win, Qt::Key_Return);   // New only
+        QVERIFY(menuIsOpen(false));
+        QCOMPARE(m_feed->property("unreadOnly").toBool(), true);
+        QVERIFY(waitFor([&] { return button->hasActiveFocus(); }));
+        QTest::keyClick(m_win, Qt::Key_Return);
+        QVERIFY(menuIsOpen(true));
+        QVERIFY(checked(u"New only"_s));
+        QVERIFY(!checked(u"Everything"_s));
+        QTest::keyClick(m_win, Qt::Key_Escape);
+        QVERIFY(menuIsOpen(false));
+        QVERIFY(waitFor([&] { return button->hasActiveFocus(); }));
+    }
+
+    void a_menu_opened_by_mouse_shows_no_ring()
+    {
+        openLoaded();
+        openMenu();
+        for (QQuickItem *i : menuLines())
+            QVERIFY2(!i->property("visualFocus").toBool(), qPrintable(i->property("words").toString()));
+        QTest::keyClick(m_win, Qt::Key_Down);   // the keys show it from here on
+        QVERIFY(line(u"New only"_s)->property("visualFocus").toBool());
+        QTest::keyClick(m_win, Qt::Key_Escape);
+        QVERIFY(menuIsOpen(false));
+        QQuickItem *button = shown(u"filterButton"_s);
+        button->setFocus(false);
+        button->forceActiveFocus(Qt::TabFocusReason);
+        QTest::keyClick(m_win, Qt::Key_Return);
+        QVERIFY(menuIsOpen(true));
+        QVERIFY(line(u"Everything"_s)->property("visualFocus").toBool());
+    }
+
+    void a_choice_in_the_menu_filters()
+    {
+        openLoaded();
+        choose(u"Problems"_s);
+        QCOMPARE(m_feed->property("levelFilter").toString(), u"error"_s);
+        QTRY_COMPARE(rows(m_feed), 1);
+        choose(u"Good news"_s);
+        QCOMPARE(m_feed->property("levelFilter").toString(), u"success"_s);
+        choose(u"Warnings"_s);
+        QCOMPARE(m_feed->property("levelFilter").toString(), u"warning"_s);
+        choose(u"Information"_s);
+        QCOMPARE(m_feed->property("levelFilter").toString(), u"info"_s);
+        choose(u"Information"_s);   // once more takes it off, as the pill did
+        QCOMPARE(m_feed->property("levelFilter").toString(), QString());
+        choose(u"Updates"_s);
+        QCOMPARE(m_feed->property("sourceFilter").toString(), u"system.update"_s);
+        QTRY_COMPARE(rows(m_feed), 1);
+        choose(u"New only"_s);
+        QCOMPARE(m_feed->property("unreadOnly").toBool(), true);
+        choose(u"Everything"_s);
+        QCOMPARE(m_feed->property("sourceFilter").toString(), QString());
+        QCOMPARE(m_feed->property("unreadOnly").toBool(), false);
+        QTRY_COMPARE(rows(m_feed), 6);
+    }
+
+    void two_sources_with_one_name_are_one_line()
+    {
+        openLoaded();   // the list has both auth_requests and agent_scope_requests
+        openMenu();
+        QCOMPARE(menuWords().count(u"Access requests"_s), 1);
+        mouse(line(u"Access requests"_s));
+        const QStringList ids = m_feed->property("sourceFilter").toString().split(u',');
+        QCOMPARE(ids.size(), 2);
+        QVERIFY(ids.contains(u"auth_requests"_s) && ids.contains(u"agent_scope_requests"_s));
+        QTRY_COMPARE(rows(m_feed), 2);
+        openMenu();
+        QVERIFY(checked(u"Access requests"_s));
+        mouse(line(u"Access requests"_s));
+        QCOMPARE(m_feed->property("sourceFilter").toString(), QString());
+    }
+
+    void plain_words_for_every_source()
+    {
+        const QList<std::pair<QString, QString>> cases = {
+            {u"auth_requests"_s, u"Access requests"_s}, {u"agent_scope_requests"_s, u"Access requests"_s},
+            {u"decisions"_s, u"Questions from agents"_s}, {u"pair_requests"_s, u"New devices"_s},
+            {u"auth_broker"_s, u"Sign-ins"_s}, {u"system.update"_s, u"Updates"_s},
+            {u"app.installed"_s, u"Apps"_s}, {u"os:files"_s, u"Apps"_s}, {u"installed"_s, u"Apps"_s}, {u"downloaded"_s, u"Apps"_s},
+            {u"agent"_s, u"Agents"_s}, {u"agent.message"_s, u"Agents"_s}, {u"agent:ada"_s, u"Agents"_s},
+            {u"agent_stalled"_s, u"Agents"_s}, {u"agents.health"_s, u"Agents"_s}, {u"taos-agent"_s, u"Agents"_s},
+            {u"worker.join"_s, u"Cluster"_s}, {u"worker:pi"_s, u"Cluster"_s}, {u"backend.down"_s, u"Cluster"_s},
+            {u"placement"_s, u"Cluster"_s}, {u"cluster"_s, u"Cluster"_s}, {u"devices"_s, u"Devices"_s},
+            {u"device-link"_s, u"Devices"_s}, {u"disk_quota"_s, u"Storage"_s}, {u"system"_s, u"taOS"_s},
+            {u"system.health"_s, u"taOS"_s}, {u"notes.saved_file"_s, u"Notes saved file"_s}, {u"all"_s, u"All"_s},
+        };
+        for (const auto &[source, words] : cases)
+            QCOMPARE(js(u"L.sourceName('%1')"_s.arg(source)).toString(), words);
+    }
+
+    void the_button_says_that_a_filter_is_on()
+    {
+        openLoaded();
+        QQuickItem *button = shown(u"filterButton"_s);
+        QVERIFY(button);
+        QCOMPARE(button->property("accessibleName").toString(), u"Show only some"_s);
+        QVERIFY(!button->property("primary").toBool());
+        for (const auto &[property, value] : {std::pair<const char *, QVariant>{"levelFilter", u"error"_s},
+                                              {"sourceFilter", u"app.installed"_s}, {"unreadOnly", true}}) {
+            const QVariant before = m_feed->property(property);
+            m_feed->setProperty(property, value);
+            QCOMPARE(button->property("accessibleName").toString(), u"Show only some, on"_s);
+            QVERIFY(button->property("primary").toBool());
+            m_feed->setProperty(property, before);
+            QVERIFY(!button->property("primary").toBool());
+        }
+    }
+
+    void mark_all_as_read_from_the_menu()
+    {
+        openLoaded();
+        openMenu();
+        QVERIFY(line(u"Mark all as read"_s));
+        QVERIFY(line(u"Mark all as read"_s)->isEnabled());
+        QCOMPARE(line(u"Mark all as read"_s)->objectName(), u"markAllRead"_s);
+        mouse(line(u"Mark all as read"_s));
+        QVERIFY(waitFor([&] { return m_feed->property("unreadCount").toInt() == 0; }));
+        openMenu();
+        QVERIFY(!line(u"Mark all as read"_s)->isEnabled());
+    }
+
+    void the_empty_filter_says_so_and_shows_everything()
+    {
+        openLoaded();
+        m_feed->setProperty("levelFilter", u"error"_s);
+        m_feed->setProperty("unreadOnly", true);
+        QTRY_COMPARE(rows(m_feed), 0);
+        QVERIFY(waitFor([&] { return visibleText(m_win->contentItem(), u"Nothing here with this filter"_s).size() == 1; }));
+        QQuickItem *all = shown(u"showEverything"_s);
+        QVERIFY(all);
+        QCOMPARE(all->property("text").toString(), u"Show everything"_s);
+        mouse(all);
+        QTRY_COMPARE(rows(m_feed), 6);
+        QCOMPARE(m_feed->property("levelFilter").toString(), QString());
+        QCOMPARE(m_feed->property("unreadOnly").toBool(), false);
+    }
+
+    void the_head_at_390()
+    {
+        const auto restore = qScopeGuard([] { qunsetenv("TAOS_PHONE_CHROME"); });
+        qputenv("TAOS_PHONE_CHROME", "1");
+        openLoaded();
+        m_win->resize(390, 844);
+        QTest::qWait(200);
+        m_feed->setProperty("levelFilter", u"error"_s);
+        QQuickItem *title = shown(u"pageTitle"_s);
+        QQuickItem *button = shown(u"filterButton"_s);
+        QVERIFY(title && button);
+        QCOMPARE(title->property("font").value<QFont>().pixelSize(), 30);
+        QVERIFY(!shown(u"clearAll"_s));
+        QVERIFY2(!title->property("truncated").toBool(), "the title is cut");
+        const QRectF t = title->mapRectToScene(QRectF(0, 0, title->property("contentWidth").toReal(), title->height()));
+        const QRectF b = button->mapRectToScene(QRectF(0, 0, button->width(), button->height()));
+        QVERIFY(!t.intersects(b));
+        QVERIFY(t.left() >= 0 && b.right() <= 390 - 8);
+        openMenu();
+        QQuickItem *clear = shown(u"clearAll"_s);
+        QVERIFY2(clear, "a phone has Clear all in the menu");
+        QVERIFY(menuWords().contains(u"Clear these"_s));
+        // a sheet from the bottom
+        QQuickItem *list = shown(u"filterList"_s);
+        QVERIFY(list->mapToScene(QPointF(0, list->height())).y() > 844 - 40);
+        QVERIFY(list->width() > 350);
+        m_feed->setProperty("clearDelayMs", 60000);
+        mouse(clear);
+        QVERIFY(waitFor([&] { return shown(u"undoClear"_s) != nullptr; }));
+        QQuickItem *bar = shown(u"undoBar"_s);
+        const QRectF r = bar->mapRectToScene(QRectF(0, 0, bar->width(), bar->height()));
+        QVERIFY(r.left() >= 0 && r.right() <= 390 && r.bottom() <= 844);
+        QMetaObject::invokeMethod(m_feed, "undoClear");
+    }
+
+    void the_head_in_a_narrow_desktop_window()
+    {
+        openLoaded();
+        m_win->resize(360, 600);
+        QTest::qWait(200);
+        m_feed->setProperty("levelFilter", u"error"_s);
+        QTest::qWait(50);
+        QQuickItem *title = shown(u"pageTitle"_s);
+        QQuickItem *clear = shown(u"clearAll"_s);
+        QQuickItem *button = shown(u"filterButton"_s);
+        QVERIFY(title && clear && button);
+        QVERIFY2(!title->property("truncated").toBool(), "the title is cut");
+        QVERIFY(title->mapToScene(QPointF(title->property("contentWidth").toReal(), 0)).x() <= clear->mapToScene({}).x());
+        QVERIFY(button->mapToScene(QPointF(button->width(), 0)).x() <= 360);
+    }
+
+    void no_qml_warnings_with_the_menu_and_the_bar()
+    {
+        g_warnings.clear();
+        openLoaded();
+        openMenu();
+        mouse(line(u"Apps"_s));
+        m_feed->setProperty("sourceFilter", u""_s);
+        m_feed->setProperty("clearDelayMs", 60000);
+        mouse(shown(u"clearAll"_s));
+        QTest::qWait(200);
+        QVERIFY2(g_warnings.isEmpty(), qPrintable(g_warnings.join(u"\n"_s)));
+        QMetaObject::invokeMethod(m_feed, "undoClear");
+    }
+
+    // ---------------------------------------------------------------- undo and the focus
+
+    bool hasKeys(const QString &name)
+    {
+        QQuickItem *i = shown(name);
+        return i && i->hasActiveFocus() && i->property("visualFocus").toBool();
+    }
+    // Keyboard only: the pill on a desktop, the menu line on a phone.
+    void clearByKeys(bool phone)
+    {
+        QQuickItem *start = shown(phone ? u"filterButton"_s : u"clearAll"_s);
+        QVERIFY(start);
+        start->forceActiveFocus(Qt::TabFocusReason);
+        QTest::keyClick(m_win, Qt::Key_Return);
+        if (!phone)
+            return;
+        QVERIFY(menuIsOpen(true));
+        for (int i = 0; i < 30 && !hasKeys(u"clearAll"_s); ++i)
+            QTest::keyClick(m_win, Qt::Key_Down);
+        QVERIFY(hasKeys(u"clearAll"_s));
+        QTest::keyClick(m_win, Qt::Key_Return);
+        QVERIFY(menuIsOpen(false));
+    }
+
+    void a_keyboard_clear_hands_the_focus_to_undo_data()
+    {
+        QTest::addColumn<bool>("phone");
+        QTest::newRow("desktop") << false;
+        QTest::newRow("phone") << true;
+    }
+    void a_keyboard_clear_hands_the_focus_to_undo()
+    {
+        QFETCH(bool, phone);
+        const auto restore = qScopeGuard([] { qunsetenv("TAOS_PHONE_CHROME"); });
+        if (phone)
+            qputenv("TAOS_PHONE_CHROME", "1");
+        openLoaded();
+        if (phone)
+            m_win->resize(390, 844);
+        QTest::qWait(150);
+        m_feed->setProperty("clearDelayMs", 60000);
+        clearByKeys(phone);
+        QVERIFY2(waitFor([&] { return hasKeys(u"undoClear"_s); }), "Undo did not get the focus");
+        QTest::qWait(400);   // the menu has closed for good and has not taken it back
+        QVERIFY(hasKeys(u"undoClear"_s));
+        QTest::keyClick(m_win, Qt::Key_Return);
+        QVERIFY(waitFor([&] { return rows(m_feed) == 6 && !shown(u"undoBar"_s); }));
+        QVERIFY2(hasKeys(u"filterButton"_s), "after undo the focus is not on the filter button");
+        // and when the time runs out instead
+        m_feed->setProperty("clearDelayMs", 900);
+        clearByKeys(phone);
+        QVERIFY(waitFor([&] { return hasKeys(u"undoClear"_s); }));
+        QVERIFY(waitFor([&] { return !shown(u"undoBar"_s); }));
+        QVERIFY2(hasKeys(u"filterButton"_s), "after the time the focus is not on the filter button");
+    }
+
+    void a_clear_by_mouse_moves_no_focus_data() { a_keyboard_clear_hands_the_focus_to_undo_data(); }
+    void a_clear_by_mouse_moves_no_focus()
+    {
+        QFETCH(bool, phone);
+        const auto restore = qScopeGuard([] { qunsetenv("TAOS_PHONE_CHROME"); });
+        if (phone)
+            qputenv("TAOS_PHONE_CHROME", "1");
+        openLoaded();
+        if (phone)
+            m_win->resize(390, 844);
+        QTest::qWait(150);
+        m_feed->setProperty("clearDelayMs", 60000);
+        if (phone) {
+            openMenu();
+            mouse(shown(u"clearAll"_s));
+            QVERIFY(menuIsOpen(false));
+        } else {
+            mouse(shown(u"clearAll"_s));
+        }
+        QVERIFY(waitFor([&] { return shown(u"undoClear"_s) != nullptr; }));
+        QTest::qWait(300);
+        QVERIFY(!shown(u"undoClear"_s)->hasActiveFocus());
+        QVERIFY(!hasKeys(u"filterButton"_s));
+        // clicking Undo gives it the focus; it must not be left nowhere, and no ring appears
+        mouse(shown(u"undoClear"_s));
+        QVERIFY(waitFor([&] { return !shown(u"undoBar"_s); }));
+        QVERIFY(shown(u"filterButton"_s)->hasActiveFocus());
+        QVERIFY(!hasKeys(u"filterButton"_s));
+    }
+
+    void undo_is_the_tab_stop_after_clear_all()
+    {
+        openLoaded();
+        m_feed->setProperty("clearDelayMs", 60000);
+        mouse(shown(u"clearAll"_s));
+        // something new to clear, so that the pill is on while the bar is shown
+        addNote({{u"title"_s, u"Just in"_s}, {u"source"_s, u"misc.thing"_s}});
+        QQuickItem *pill = shown(u"clearAll"_s);
+        QVERIFY(pill && waitFor([&] { return pill->isEnabled(); }));
+        pill->forceActiveFocus(Qt::TabFocusReason);
+        QTest::keyClick(m_win, Qt::Key_Tab);
+        QVERIFY2(hasKeys(u"undoClear"_s), "Undo is not the stop after Clear all");
+        QTest::keyClick(m_win, Qt::Key_Backtab);
+        QVERIFY(hasKeys(u"clearAll"_s));
+        QTest::keyClick(m_win, Qt::Key_Tab);
+        QTest::keyClick(m_win, Qt::Key_Tab);
+        QVERIFY2(hasKeys(u"filterButton"_s), "after Undo comes the filter button");
+        // Tab goes all the way round: no two stops that hold each other
+        int back = 0;
+        for (int i = 1; i <= 60 && !back; ++i) {
+            QTest::keyClick(m_win, Qt::Key_Tab);
+            if (hasKeys(u"clearAll"_s))
+                back = i;
+        }
+        QVERIFY2(back > 3, qPrintable(u"back at Clear all after %1 presses"_s.arg(back)));
+        // without the bar the order is as it was
+        QMetaObject::invokeMethod(m_feed, "undoClear");
+        QVERIFY(waitFor([&] { return !shown(u"undoBar"_s); }));
+        pill->forceActiveFocus(Qt::TabFocusReason);
+        QTest::keyClick(m_win, Qt::Key_Tab);
+        QVERIFY(hasKeys(u"filterButton"_s));
+    }
+
+    void a_new_source_of_a_chosen_name_is_shown_too()
+    {
+        openLoaded();
+        choose(u"Apps"_s);
+        QCOMPARE(m_feed->property("sourceFilter").toString(), u"app.installed"_s);
+        QTRY_COMPARE(rows(m_feed), 1);
+        m_fake->config({{u"add_notification"_s, QJsonObject{{u"title"_s, u"Another app"_s}, {u"source"_s, u"installed"_s}}}});
+        QTRY_COMPARE(rows(m_feed), 2);
+        QStringList ids = m_feed->property("sourceFilter").toString().split(u',');
+        ids.sort();
+        QCOMPARE(ids, (QStringList{u"app.installed"_s, u"installed"_s}));
+        // a source with other words does not join
+        m_fake->config({{u"add_notification"_s, QJsonObject{{u"title"_s, u"A worker"_s}, {u"source"_s, u"worker.join"_s}}}});
+        QVERIFY(waitFor([&] { return m_feed->property("sources").toStringList().contains(u"worker.join"_s); }));
+        QCOMPARE(rows(m_feed), 2);
+        QVERIFY(!m_feed->property("sourceFilter").toString().contains(u"worker.join"_s));
     }
 
     // Stays last: every test after it would start signed out.

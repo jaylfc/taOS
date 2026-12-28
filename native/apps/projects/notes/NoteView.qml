@@ -17,6 +17,7 @@ ColumnLayout {
     signal requestDelete()
     signal confirmDeleteNow()
     signal cancelDelete()
+    function focusStart() { if (visible) editButton.forceActiveFocus() }
 
     spacing: Look.space3
 
@@ -32,6 +33,7 @@ ColumnLayout {
             wrapMode: Text.Wrap
         }
         TaosButton {
+            id: editButton
             objectName: "editNoteButton"
             visible: !root.confirmDelete
             enabled: !root.busy
@@ -122,6 +124,8 @@ ColumnLayout {
             text: bodyView.linkedHtml
             // TextArea draws links in Qt's own dark blue; a web link takes the accent colour instead
             readonly property string linkedHtml: root.noteHtml.replace(/<a\s+href="/g, '<a style="color:' + Look.accent + '" href="')
+            font.family: Look.family
+            font.pixelSize: Look.body
             wrapMode: TextEdit.Wrap
             color: Look.text
             selectionColor: Look.selection
