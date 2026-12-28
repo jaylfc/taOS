@@ -40,6 +40,7 @@ from tinyagentos.device_scopes import (
     VOICE_TTS,
     effective_scopes,
 )
+from tinyagentos.agent_route_paths import _is_agent_container_quota_path, _is_agent_render_path
 from tinyagentos.agent_token_route_log import call_and_record_bound_agent
 from tinyagentos.device_store import DEVICE_TOKEN_PREFIX
 from tinyagentos.rate_limit import MovingWindowLimiter
@@ -218,8 +219,6 @@ _CONTAINER_REQUEST_ACTION_ROUTES = (
     ("POST", re.compile(r"^/api/containers/requests/[^/]+/provision$")),
     ("POST", re.compile(r"^/api/containers/requests/[^/]+/destroy$")),
 )
-# Agent self-serve quota lookup.
-_AGENT_CONTAINER_QUOTA_ROUTE = ("GET", re.compile(r"^/api/agents/containers/quota$"))
 # Memory routes: agent tokens may reach these if they have the memory_read scope.
 _MEMORY_ROUTES = (
     ("GET", re.compile(r"^/api/memory/browse$")),
@@ -227,14 +226,6 @@ _MEMORY_ROUTES = (
     ("POST", re.compile(r"^/api/memory/remember$")),
     ("GET", re.compile(r"^/api/memory/collections/[^/]+$")),
     ("DELETE", re.compile(r"^/api/memory/chunk/[^/]+$")),
-)
-# Render jobs (scope gpu_render): submit, read the record and frames, cancel.
-# The routes verify the JWT + grant and show an agent only its own renders.
-_AGENT_RENDER_ROUTES = (
-    ("POST", re.compile(r"^/api/gpu/render-jobs$")),
-    ("GET", re.compile(r"^/api/gpu-queue/jobs/[^/]+$")),
-    ("GET", re.compile(r"^/api/gpu-queue/jobs/[^/]+/artifacts/[^/]+$")),
-    ("DELETE", re.compile(r"^/api/gpu/jobs/[^/]+$")),
 )
 # Every path that accepts a registry JWT in place of the admin session.  The
 # passthrough is allowlisted to exactly these paths -- a registry JWT must never
@@ -581,11 +572,6 @@ _AGENT_BIO_ROUTES = (
 )
 
 
-def _is_agent_render_path(method: str, path: str) -> bool:
-    """True only for the render job routes a gpu_render token may reach."""
-    return any(m == method and rx.match(path) for m, rx in _AGENT_RENDER_ROUTES)
-
-
 def _is_agent_task_path(method: str, path: str) -> bool:
     """True only for the exact subset of task routes a project_tasks token may
     reach.  Strict method + anchored-regex match; everything else is excluded."""
@@ -688,12 +674,6 @@ def _is_agent_secrets_self_path(method: str, path: str) -> bool:
 def _is_container_request_action_path(method: str, path: str) -> bool:
     """True only for POST /api/containers/requests/{id}/provision|destroy."""
     return any(m == method and rx.match(path) for m, rx in _CONTAINER_REQUEST_ACTION_ROUTES)
-
-
-def _is_agent_container_quota_path(method: str, path: str) -> bool:
-    """True only for GET /api/agents/containers/quota."""
-    m, rx = _AGENT_CONTAINER_QUOTA_ROUTE
-    return m == method and rx.match(path)
 
 
 # Skill-exec routes for the system taOS Agent (scope system_agent_exec).

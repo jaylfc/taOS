@@ -144,7 +144,9 @@ folder of its own with bubblewrap, a token file of mode 0600, and the entry abov
   than a turn fails the job; raise `render_turn_s` for such scenes.
 - **Limits.** `max_run_s` (default 3600) is rendering time over all turns. The scene may be at most
   `render_max_scene_mb` (default 2048). Both settings: `taosctl gpu config set` or
-  `PUT /api/gpu/queue/config`.
+  `PUT /api/gpu/queue/config`. The submit needs a `Content-Length` (411 without), and both it
+  and the caller are checked before any of the upload is read. A frame from the engine that is
+  far larger than its width and height allow fails the job.
 - **If the controller dies**, `blender-ctl` stops the render by itself at the end of the turn,
   before the hold on the unloaded engine runs out and that engine loads again.
 - **A scene is treated as hostile.** Blender runs inside bubblewrap with no network, a read-only
