@@ -126,6 +126,7 @@ def seed():
     fc.state["machines"] = machine_specs()
     fc.state["machines_fail"] = 0
     fc.state["machines_delay_ms"] = 0
+    fc.state["who_delay_ms"] = 0
     fc.state["machines_object"] = False
     fc.state["worker_gets"] = 0
     fc.state["identity"] = None
@@ -160,6 +161,8 @@ class H(fc.H):
         st = fc.state
         if path == "/__fake/calls":
             return self.send_json(st.get("cluster_calls", []))
+        if path == "/api/cluster/this-computer" and st.get("who_delay_ms"):
+            time.sleep(st["who_delay_ms"] / 1000.0)  # then the base class answers
         if path == "/api/cluster/workers":
             with fc.lock:
                 st["worker_gets"] = st.get("worker_gets", 0) + 1
@@ -240,11 +243,14 @@ def control(self, verb, path):
         elif body.get("machines") == "roles":
             fc.state["machines"] = role_specs()
         if "sitting" in body:
-            fc.set_sitting(body["sitting"])
+            if body["sitting"] is None:
+                fc.state["identity"] = fc.state["this_computer"] = None
+            else:
+                fc.set_sitting(body["sitting"])
         if body.get("same_name"):  # a worker that carries the controller's name
             fc.state["machines"] = machine_specs() + [dict(name=body["same_name"], platform="linux", status="online")]
         for k in ("rights_missing", "list_fail", "list_delay_ms", "rights_delay_ms", "save_delay_ms", "save_fail",
-                  "machines_fail", "machines_delay_ms", "machines_object"):
+                  "machines_fail", "machines_delay_ms", "machines_object", "who_delay_ms"):
             if k in body:
                 fc.state[k] = body[k]
         if "rename" in body:
