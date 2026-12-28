@@ -1,7 +1,7 @@
 # path	kind	reason
 # kinds: omitted (host file not installed), built (made by a recipe, never committed), changed (content differs on purpose), link (host copy installed as a symlink to the one repo copy), added
 bin/taos-kwin-session	changed	tsk-maaqnm: session start runs `taos-appgroups health` so app-group sockets lost to a reboot are re-applied; tsk-apzyiv: logout closes open windows via `taos-window close` before stopping KWin so site apps flush cookies cleanly; the display sleep stopgap service is stopped at session start, not restarted (taos-power replaces it); `--profile mobile` starts the phone session (locked, overlay defaults, screen guard required); one comment line reworded earlier (it named a person)
-bin/taos-kwin-bridge	changed	tsk-um3td6: the screenshot verbs refuse a locked session (screen_locked/locked_refusal before the spectacle call); the desktop session also loads the window-fit KWin script (not the phone session), starts scripts with Scripting.start and not by number, and checks that bridge.js answers
+bin/taos-kwin-bridge	changed	tsk-um3td6: the screenshot verbs refuse a locked session (screen_locked/locked_refusal before the spectacle call); the desktop session also loads the window-fit KWin script (not the phone session), starts scripts with Scripting.start and not by number, and checks that bridge.js answers; tsk-kbe3dp: every listed window carries its location
 bin/taos-kwin-swaybg	built	compiled binary, never committed: swaybg/build.sh builds it from the upstream tarball plus swaybg/taos-swaybg-namespace.patch
 bin/taos-kwin-wallpaper	changed	tsk-7j5n25, tsk-rac5zy: per-monitor sizing (including 90/270 deg rotation), live inotify reload starting the new swaybg before stopping the old one, atomic $XDG_STATE_HOME/taos/current-wallpaper link for the lock screen, and 5-second timeout fallback when no monitor answers
 bin/taos-session-select	omitted	chose between sway and KWin; the greeter wrapper starts taos-kwin-session directly (spec 4)
@@ -55,3 +55,4 @@ share/kwin/decorations/taos/contents/ui/GlassRegionBridge.qml	added	tsk-hppksc: 
 share/kwin/decorations/taos/contents/ui/RimBorder.qml	added	tsk-hppksc: 1 px top-to-bottom fading glass rim border without interior alpha bleed
 share/kwin/decorations/taos/contents/ui/AppIcon.qml	added	tsk-hppksc: optional Loader bridge to Kirigami.Icon for real app icons with monogram fallback
 share/kwin/decorations/taos/contents/ui/IconCheckBridge.qml	added	tsk-hppksc: optional Loader bridge to IconCheck of org.taos.kwin.glassregion: a letter for an app icon that draws nothing
+lib/taos_window_location.py	added	tsk-kbe3dp: the bridge says where every window runs, read from the window's process

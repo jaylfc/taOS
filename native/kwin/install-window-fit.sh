@@ -30,7 +30,8 @@ pidfile=$runtime/taos-shell/taos-kwin-bridge.pid
 entry=$prefix/session-bin/taos-kwin-bridge
 [ -L "$entry" ] || die "$entry is not a link to the bridge, so the session would not run the new one. Nothing was changed."
 if [ "$mode" = install ]; then
-    [ -f "$here/bridge/window-fit.js" ] && [ -f "$here/bridge/taos-kwin-bridge" ] || die "run it from a checkout of taOS"
+    [ -f "$here/bridge/window-fit.js" ] && [ -f "$here/bridge/taos-kwin-bridge" ] \
+        && [ -f "$here/bridge/taos_window_location.py" ] || die "run it from a checkout of taOS"
 else
     [ -f "$backup" ] || die "there is no $backup: nothing to put back"
 fi
@@ -101,6 +102,9 @@ if [ "$mode" = install ]; then
     # run twice, the backup stays the one from before the first run
     cmp -s "$here/bridge/taos-kwin-bridge" "$daemon" || cp -p "$daemon" "$backup"
     put 644 "$here/bridge/window-fit.js" "$rule"
+    # the module the new bridge reads window locations with: without it every location is unknown
+    mkdir -p "$prefix/lib"
+    put 644 "$here/bridge/taos_window_location.py" "$prefix/lib/taos_window_location.py"
     put 755 "$here/bridge/taos-kwin-bridge" "$daemon"
 else
     mv -f "$backup" "$daemon"
