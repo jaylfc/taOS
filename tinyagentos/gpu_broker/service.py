@@ -54,7 +54,41 @@ async def build_adapters(app, specs, *, token_lookup=None) -> dict:
     return adapters
 
 
-def _spec_from_service_record(rec: dict):
+def _host_key(host: str | None) -> str | None:
+    return host.casefold() if isinstance(host, str) else None
+
+
+def _warn_state(app_arg, broker) -> dict[str, tuple]:
+    owner = getattr(app_arg, "state", None) if app_arg is not None else broker
+    state = getattr(owner, "_svc_warn_reasons", None)
+    if state is None:
+        state = {}
+        try:
+            setattr(owner, "_svc_warn_reasons", state)
+        except Exception:
+            pass
+    return state
+
+
+def _warn_once(
+    prev: dict[str, tuple],
+    seen: dict[str, tuple],
+    service_id: str,
+    reason: tuple,
+    msg: str,
+    *args,
+) -> None:
+    seen[service_id] = reason
+    if prev.get(service_id) != reason:
+        logger.warning(msg, *args)
+
+
+def _spec_from_service_record(
+    rec: dict,
+    *,
+    warn_prev: dict[str, tuple] | None = None,
+    warn_seen: dict[str, tuple] | None = None,
+):
     """Map an online cluster_services record to an EngineSpec, or None if record-only."""
     from tinyagentos.gpu_broker.engine_kinds import ENGINE_KINDS
     from tinyagentos.gpu_broker.registry import EngineSpec
@@ -68,10 +102,22 @@ def _spec_from_service_record(rec: dict):
     if len(cards) == 0:
         return None
     if len(cards) > 1:
-        logger.warning(
-            "cluster service %s on %s spans %d cards; refusing broker adapter until card sets are supported",
-            rec.get("id"), rec.get("host"), len(cards),
-        )
+        sid = str(rec.get("id") or "")
+        reason = ("multi_card", rec.get("host"), len(cards))
+        if warn_prev is not None and warn_seen is not None:
+            _warn_once(
+                warn_prev,
+                warn_seen,
+                sid,
+                reason,
+                "cluster service %s on %s spans %d cards; refusing broker adapter until card sets are supported",
+                rec.get("id"), rec.get("host"), len(cards),
+            )
+        else:
+            logger.warning(
+                "cluster service %s on %s spans %d cards; refusing broker adapter until card sets are supported",
+                rec.get("id"), rec.get("host"), len(cards),
+            )
         return None
     url = rec.get("url")
     return EngineSpec(
@@ -147,26 +193,35 @@ async def reconcile_worker_service_adapters(target, records: list[dict], token_l
     if adapters is None:
         return {"added": [], "updated": [], "removed": []}
 
+    app_arg = target if hasattr(target, "state") else None
+    warn_prev = _warn_state(app_arg, broker)
+    warn_seen: dict[str, tuple] = {}
     broker_host = _broker_host(broker)
 
     wanted: dict = {}
     for rec in records:
-        spec = _spec_from_service_record(rec)
+        spec = _spec_from_service_record(rec, warn_prev=warn_prev, warn_seen=warn_seen)
         if spec is None:
             continue
         if broker_host is None:
             broker_host = spec.worker
-        elif spec.worker != broker_host:
-            logger.warning(
+        elif _host_key(spec.worker) != _host_key(broker_host):
+            _warn_once(
+                warn_prev,
+                warn_seen,
+                spec.name,
+                ("other_host", _host_key(spec.worker), _host_key(broker_host)),
                 "cluster service %s on worker %s skipped: broker is bound to host %s",
                 spec.name, spec.worker, broker_host,
             )
             continue
         wanted[spec.name] = spec
 
+    warn_prev.clear()
+    warn_prev.update(warn_seen)
+
     busy = await _engines_with_running_jobs(broker)
     added, updated, removed = [], [], []
-    app_arg = target if hasattr(target, "state") else None
 
     for name, spec in wanted.items():
         cur = adapters.get(name)
@@ -188,7 +243,26 @@ async def reconcile_worker_service_adapters(target, records: list[dict], token_l
             del adapters[name]
             removed.append(name)
 
-    if not adapters and not getattr(broker, "live", None) and app_arg is not None:
+    # Keep broker.image_engine and broker.default_engine pointing at live adapters.
+    from tinyagentos.gpu_broker.registry import image_engine_names
+
+    specs_now = [getattr(a, "spec", None) for a in adapters.values() if getattr(a, "spec", None) is not None]
+    img_names = list(image_engine_names(specs_now))
+    server = getattr(getattr(getattr(app_arg, "state", None), "config", None), "server", None) or {}
+    cfg_image = server.get("gpu_image_engine")
+
+    if hasattr(broker, "image_engine"):
+        if cfg_image and cfg_image in adapters:
+            broker.image_engine = cfg_image
+        elif broker.image_engine not in adapters:
+            broker.image_engine = img_names[0] if img_names else None
+
+    if hasattr(broker, "default_engine"):
+        if broker.default_engine is not None and broker.default_engine not in adapters:
+            broker.default_engine = img_names[0] if img_names else next(iter(adapters), None)
+
+    no_image_left = hasattr(broker, "image_engine") and not broker.image_engine
+    if (not adapters or no_image_left) and not getattr(broker, "live", None) and app_arg is not None:
         if getattr(app_arg.state, "gpu_broker", None) is broker:
             stop = getattr(broker, "stop", None)
             if callable(stop):
@@ -221,22 +295,30 @@ async def get_broker(app):
     # never mix with them.
     svc_store = getattr(app.state, "cluster_service_store", None)
     if svc_store is not None:
+        warn_prev = _warn_state(app, None)
+        warn_seen: dict[str, tuple] = {}
         broker_host = (specs[0].worker or "local") if specs else None
         known_names = {s.name for s in specs}
         for rec in await svc_store.list():
-            spec = _spec_from_service_record(rec)
+            spec = _spec_from_service_record(rec, warn_prev=warn_prev, warn_seen=warn_seen)
             if spec is None or spec.name in known_names:
                 continue
             if broker_host is None:
                 broker_host = spec.worker
-            elif spec.worker != broker_host:
-                logger.warning(
+            elif _host_key(spec.worker) != _host_key(broker_host):
+                _warn_once(
+                    warn_prev,
+                    warn_seen,
+                    spec.name,
+                    ("other_host", _host_key(spec.worker), _host_key(broker_host)),
                     "cluster service %s on worker %s skipped at broker init: broker is bound to host %s",
                     spec.name, spec.worker, broker_host,
                 )
                 continue
             specs.append(spec)
             known_names.add(spec.name)
+        warn_prev.clear()
+        warn_prev.update(warn_seen)
 
     timings = BrokerTimings(**server.get("gpu_queue_timings", {}))
     cards = cards_for(specs, getattr(app.state, "cluster_manager", None), timings.worker_sample_max_age_s,
