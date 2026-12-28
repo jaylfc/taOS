@@ -19,11 +19,15 @@ export const MASKED = "\u2022\u2022\u2022\u2022\u2022\u2022\u2022\u2022";
 
 export function AddEditDialog({
   initial,
+  saving = false,
+  error = null,
   onSave,
   onClose,
 }: {
   initial: Partial<Secret> | null;
-  onSave: (secret: Secret) => void;
+  saving?: boolean;
+  error?: string | null;
+  onSave: (secret: Secret) => void | Promise<void>;
   onClose: () => void;
 }) {
   const [name, setName] = useState(initial?.name ?? "");
@@ -36,12 +40,12 @@ export function AddEditDialog({
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!name.trim()) return;
-    onSave({
+    if (saving || !name.trim()) return;
+    void onSave({
       id: initial?.id ?? 0,
       name: name.trim(),
       category,
-      value: value || MASKED,
+      value,
       description: description.trim(),
       agents: agentsStr
         .split(",")
@@ -159,16 +163,23 @@ export function AddEditDialog({
               />
             </div>
 
+            {error && (
+              <p className="text-xs text-red-400" role="alert">
+                {error}
+              </p>
+            )}
+
             <div className="flex justify-end gap-2 pt-2">
               <Button
                 type="button"
                 variant="secondary"
                 onClick={onClose}
+                disabled={saving}
               >
                 Cancel
               </Button>
-              <Button type="submit">
-                {isEdit ? "Update" : "Add"}
+              <Button type="submit" disabled={saving}>
+                {saving ? (isEdit ? "Updating..." : "Adding...") : isEdit ? "Update" : "Add"}
               </Button>
             </div>
           </CardContent>
