@@ -37,6 +37,7 @@ add_library(taos_common STATIC
     dockpresence.cpp dockpresence.h
     themedef.cpp themedef.h themecatalog.cpp themecatalog.h
     appearance.cpp appearance.h thememanager.cpp thememanager.h
+    wallpaperindex.cpp wallpaperindex.h
     desktopview.cpp desktopview.h
     lockwatch.cpp lockwatch.h
     cli/themecli.cpp cli/themecli.h)

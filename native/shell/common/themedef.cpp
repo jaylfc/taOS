@@ -104,7 +104,8 @@ void parseSkin(const QJsonObject &o, ThemeDef *d, QStringList &errors) {
                      QStringLiteral("fontFamily"), QStringLiteral("fontSize"), QStringLiteral("iconStroke"),
                      QStringLiteral("titleBarHeight"), QStringLiteral("windowButtons"), QStringLiteral("barSurface"),
                      QStringLiteral("dockSurface"), QStringLiteral("activeTitle"), QStringLiteral("titleAlign"), QStringLiteral("density"), QStringLiteral("windowRadius"),
-                     QStringLiteral("windowGap"), QStringLiteral("wallpaper"), QStringLiteral("fontDisplay"), QStringLiteral("fontData"),
+                     QStringLiteral("windowGap"), QStringLiteral("wallpaper"), QStringLiteral("wallpaperId"),
+                     QStringLiteral("fontDisplay"), QStringLiteral("fontData"),
                      QStringLiteral("fonts"), QStringLiteral("titleCase"), QStringLiteral("titleTracking"), QStringLiteral("focusBorder"),
                      QStringLiteral("brackets"), QStringLiteral("blur"), QStringLiteral("texture")});
     Skin &k = d->skin;
@@ -160,6 +161,14 @@ void parseSkin(const QJsonObject &o, ThemeDef *d, QStringList &errors) {
             errors << QStringLiteral("skin.wallpaper must be a plain file name ending in .png, .jpg or .jpeg that sits in the theme folder");
         else k.wallpaper = v.toString();
     }
+    if (o.contains(QStringLiteral("wallpaperId"))) {
+        const QJsonValue v = o.value(QStringLiteral("wallpaperId"));
+        if (!v.isString() || !validThemeId(v.toString()))
+            errors << QStringLiteral("skin.wallpaperId must be a wallpaper id: lowercase letters, digits and dashes");
+        else k.wallpaperId = v.toString();
+    }
+    if (o.contains(QStringLiteral("wallpaper")) && o.contains(QStringLiteral("wallpaperId")))
+        errors << QStringLiteral("skin.wallpaper and skin.wallpaperId cannot both be set; give one of them");
     if (o.contains(QStringLiteral("windowButtons"))) {
         const QJsonValue v = o.value(QStringLiteral("windowButtons"));
         if (!v.isObject()) { errors << QStringLiteral("skin.windowButtons must be an object"); return; }

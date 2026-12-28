@@ -185,8 +185,11 @@ DesktopMenu::Result DesktopMenu::run(const QString &id, const QStringList &keys,
     if (verb == u"desktop.show-icons") return setting([](IconSettings *s) { s->show = !s->show; });
     if (verb == u"desktop.wallpaper" || verb == u"desktop.display") {
         QString e;
-        const QString section = verb == u"desktop.display" ? QStringLiteral("display") : QStringLiteral("appearance");
-        if (!FileOps::runApp(QStringLiteral("taos-settings"), {QStringLiteral("--section"), section}, &e)) return fail(e);
+        const QStringList args = verb == u"desktop.display"
+            ? QStringList{QStringLiteral("--section"), QStringLiteral("display")}
+            : QStringList{QStringLiteral("--section"), QStringLiteral("appearance"),
+                          QStringLiteral("--setting"), QStringLiteral("appearance.wallpaper")};
+        if (!FileOps::runApp(QStringLiteral("taos-settings"), args, &e)) return fail(e);
         return res;
     }
     if (verb == u"file.open") {

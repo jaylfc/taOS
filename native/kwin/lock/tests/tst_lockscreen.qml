@@ -164,4 +164,44 @@ TestCase {
         compare(f.lock.message, "Unlock did not respond. Try again.", "the watchdog explains the reset")
         f.lock.destroy()
     }
+
+    function relLum(c) {
+        function lin(x) { return x <= 0.03928 ? x / 12.92 : Math.pow((x + 0.055) / 1.055, 2.4) }
+        return 0.2126 * lin(c.r) + 0.7152 * lin(c.g) + 0.0722 * lin(c.b)
+    }
+
+    function test_scrimKeepsContrastOverPureWhiteWallpaper() {
+        var f = createLock()
+        var wp = null, scrim = null
+        var kids = f.lock.children
+        var wpIdx = -1, scrimIdx = -1
+        for (var i = 0; i < kids.length; i++) {
+            if (kids[i].objectName === "lock-wallpaper") { wp = kids[i]; wpIdx = i }
+            if (kids[i].objectName === "lock-wallpaper-scrim") { scrim = kids[i]; scrimIdx = i }
+        }
+        verify(wp !== null, "lock-wallpaper exists")
+        verify(scrim !== null, "lock-wallpaper-scrim exists")
+        verify(scrimIdx > wpIdx, "scrim is drawn above lock-wallpaper")
+
+        // Built-in wallpaper (no current-wallpaper-own): uses 25% #0B0B0C layer.
+        f.lock.hasOwnWallpaper = false
+        compare(scrim.color, Qt.color("#400B0B0C"), "built-in uses 25% scrim")
+
+        // Theme's own picture (current-wallpaper-own present): switches to strong layer (#A60B0B0C).
+        f.lock.hasOwnWallpaper = true
+        compare(scrim.color, Qt.color("#A60B0B0C"), "theme-own uses strong scrim")
+        // Worst case: pure white (#FFFFFF) theme-own wallpaper at wp.opacity over #0B0B0C, then strong scrim.
+        var base = 11.0 / 255.0
+        var afterWp = base * (1.0 - wp.opacity) + 1.0 * wp.opacity
+        var a = scrim.color.a
+        var bg = afterWp * (1.0 - a) + scrim.color.r * a
+        var bgLum = relLum(Qt.rgba(bg, bg, bg, 1.0))
+        var inkContrast = (relLum(f.lock.ink) + 0.05) / (bgLum + 0.05)
+        verify(inkContrast >= 4.5, "ink contrast >= 4.5 over pure white (got " + inkContrast + ")")
+
+        // Switching back to built-in restores the 25% scrim.
+        f.lock.hasOwnWallpaper = false
+        compare(scrim.color, Qt.color("#400B0B0C"), "switching back restores 25% scrim")
+        f.lock.destroy()
+    }
 }

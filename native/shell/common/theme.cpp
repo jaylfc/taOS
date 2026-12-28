@@ -72,7 +72,8 @@ QColor Theme::bevelDark() const {    // the text colour at 45 %, over the surfac
     return QColor::fromRgbF(s.redF() * 0.55 + t.redF() * 0.45, s.greenF() * 0.55 + t.greenF() * 0.45, s.blueF() * 0.55 + t.blueF() * 0.45);
 }
 
-bool Theme::apply(const ThemeDef &def, const QString &variantIn, bool reduceMotionFlag) {
+bool Theme::apply(const ThemeDef &def, const QString &variantIn, bool reduceMotionFlag,
+                  const QString &wallpaperIdIn, const QString &wallpaperPathOverride) {
     QString v = variantIn == QLatin1String("light") ? QStringLiteral("light") : QStringLiteral("dark");
     if (!def.colors.contains(v)) v = def.colors.contains(QStringLiteral("dark")) ? QStringLiteral("dark") : QStringLiteral("light");
     if (!def.colors.contains(v)) return false;
@@ -82,8 +83,15 @@ bool Theme::apply(const ThemeDef &def, const QString &variantIn, bool reduceMoti
     const QString oldButtons = windowButtons();
     m_themeButtons = validButtonSide(def.windowButtons) ? def.windowButtons : QStringLiteral("left");
     QString wallpaper;
-    if (!def.skin.wallpaper.isEmpty() && !def.builtin && !def.source.startsWith(QLatin1Char(':')))
+    QString wpId = wallpaperIdIn;
+    if (!wallpaperPathOverride.isEmpty()) {
+        wallpaper = wallpaperPathOverride;
+        wpId.clear();
+    } else if (wpId.isEmpty() && !def.skin.wallpaper.isEmpty() && !def.builtin && !def.source.startsWith(QLatin1Char(':'))) {
         wallpaper = QFileInfo(def.source).absolutePath() + QLatin1Char('/') + def.skin.wallpaper;
+    } else if (wpId.isEmpty() && !def.skin.wallpaperId.isEmpty()) {
+        wpId = def.skin.wallpaperId;
+    }
     // fonts the theme ships: loaded for this process (once per file), so the text follows the switch with no install
     if (qGuiApp && !def.builtin && !def.source.startsWith(QLatin1Char(':')))
         for (const QString &f : def.skin.fonts) {
@@ -93,12 +101,13 @@ bool Theme::apply(const ThemeDef &def, const QString &variantIn, bool reduceMoti
                 if (QFontDatabase::addApplicationFont(path) < 0) fprintf(stderr, "taos-theme: cannot load the font %s\n", qPrintable(path));
             }
         }
-    const bool skinDiffers = !(m_skin == def.skin) || m_wallpaper != wallpaper;
+    const bool skinDiffers = !(m_skin == def.skin) || m_wallpaper != wallpaper || m_wallpaperId != wpId;
     const bool layoutDiffers = !(m_layout == def.layout);
     const bool sideChanged = windowButtons() != oldButtons;
     m_skin = def.skin;
     m_layout = def.layout;
     m_wallpaper = wallpaper;
+    m_wallpaperId = wpId;
     bool same = m_have && m_id == def.id && m_variant == v && m_reduce == reduce && m_source == def.source;
     for (int i = 0; same && i < ThemeTokens::Count; ++i) same = m_to[i] == next[i];
     if (same) {

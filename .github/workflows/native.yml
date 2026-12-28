@@ -160,10 +160,11 @@ jobs:
       - name: KWin, Chromium, system Qt and the bridge's Python packages
         run: |
           apt-get update
-          apt-get install -y --no-install-recommends kwin-wayland kwin-common dbus-daemon dbus-bin python3-dbus \
+          apt-get install -y --no-install-recommends kwin-wayland kwin-common libkscreen-bin qt6-wayland dbus-daemon dbus-bin python3-dbus \
             python3-gi python3-pil chromium fonts-dejavu-core build-essential cmake ninja-build qt6-base-dev \
-            qt6-declarative-dev libgl1-mesa-dri libegl-mesa0 libgles2 qt6-svg-plugins \
-            qml6-module-org-kde-kirigami
+            qt6-declarative-dev qt6-declarative-dev-tools libgl1-mesa-dri libegl-mesa0 libgles2 qt6-svg-plugins \
+            qml6-module-org-kde-kirigami qml6-module-qt-labs-folderlistmodel qml6-module-qtquick-controls \
+            qml6-module-qtquick-templates qml6-module-qttest
       - name: Build org.taos.kwin.glassregion against Debian system Qt
         run: |
           cmake -S native/kwin/decoration/glassregion -B /tmp/build-glassregion -G Ninja -DCMAKE_BUILD_TYPE=Release
@@ -188,6 +189,13 @@ jobs:
           mkdir -p /tmp/frame-shots && chown tester:tester /tmp/frame-shots
           su tester -c 'TAOS_TEST_REQUIRE_KWIN=1 TAOS_KWIN_QML_DIR=/tmp/kwin-qml TAOS_FRAME_SHOTS_DIR=/tmp/frame-shots \
             python3 native/kwin/tests/window-fit/check_window_frames_blur_kwin.py'
+      - name: wallpaper screen-change reload in real KWin, lock contrast and lock screen QML tests
+        run: |
+          su tester -c 'TAOS_TEST_REQUIRE_KWIN=1 python3 native/kwin/tests/window-fit/test_wallpaper_screens_kwin.py'
+          python3 native/kwin/tests/test_lock_contrast.py
+          QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software /usr/lib/qt6/bin/qmltestrunner \
+            -input native/kwin/lock/tests/tst_lockscreen.qml
+          QMLTESTRUNNER=/usr/lib/qt6/bin/qmltestrunner bash native/kwin/tests/lock-mobile/run-lock-tests.sh
       - name: Upload window frame screenshots
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7
