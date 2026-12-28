@@ -5,6 +5,7 @@
 
 #include <QCoreApplication>
 #include <QDateTime>
+#include <QProcess>
 #include <QtQml/qqml.h>
 
 #include "taosqt/api.h"
@@ -14,7 +15,11 @@ using namespace Qt::StringLiterals;
 
 namespace Taos::Apps {
 
-ProvidersEngine::ProvidersEngine(QObject *parent) : QObject(parent) {}
+ProvidersEngine::ProvidersEngine(QObject *parent) : QObject(parent)
+{
+    m_refreshTimer.setInterval(30000);
+    connect(&m_refreshTimer, &QTimer::timeout, this, &ProvidersEngine::refresh);
+}
 
 Taos::Client *ProvidersEngine::client() const { return m_session ? m_session->client() : nullptr; }
 
@@ -49,6 +54,10 @@ void ProvidersEngine::setRunning(bool on)
         return;
     m_running = on;
     Q_EMIT runningChanged();
+    if (m_running && m_windowActive)
+        m_refreshTimer.start();
+    else
+        m_refreshTimer.stop();
     refresh();
 }
 
@@ -58,6 +67,10 @@ void ProvidersEngine::setWindowActive(bool on)
         return;
     m_windowActive = on;
     Q_EMIT windowActiveChanged();
+    if (m_running && m_windowActive)
+        m_refreshTimer.start();
+    else
+        m_refreshTimer.stop();
     // the controller asks every provider when it lists them: not on every click into the window
     if (on && !m_loading && QDateTime::currentMSecsSinceEpoch() - m_listedAt > 30000)
         refresh();
@@ -158,6 +171,11 @@ void ProvidersEngine::clearMessages()
     m_actionError.clear();
     m_notice.clear();
     Q_EMIT changed();
+}
+
+bool ProvidersEngine::openClusterApp()
+{
+    return QProcess::startDetached(u"taos-cluster"_s, {});
 }
 
 QJsonObject ProvidersEngine::provider(const QString &name) const

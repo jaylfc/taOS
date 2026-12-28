@@ -1,0 +1,2 @@
+- Replaced the separate native Providers app with the unified native Models app (`my.taos.models`, `taos-models`) with three pages: On your computers, Cloud services, and Offline model.
+- Kept backwards-compatible links for `my.taos.providers` (`NoDisplay=true`) and `taos-providers` so they open Models on Cloud services with a single icon in the launcher.

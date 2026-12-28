@@ -10,13 +10,15 @@ SideList {
     id: root
     objectName: "providerList"
     property var engine
+    property var groupsModel: engine.groups
+    property string listTitle: qsTr("Cloud services")
     readonly property bool compact: Look.isCompact(Window.width)
     signal addAsked()
 
-    title: qsTr("Providers")
+    title: listTitle
     actionGlyph: engine.admin ? "plus" : ""
-    actionName: qsTr("Add a provider")
-    searchName: qsTr("Search providers")
+    actionName: qsTr("Add a service")
+    searchName: qsTr("Search services")
     searchObjectName: "providerSearch"
     onQueryChanged: engine.query = query
     onAction: addAsked()
@@ -95,11 +97,11 @@ SideList {
     EmptyState {
         objectName: "emptyProviders"
         Layout.fillWidth: true
-        visible: root.engine.loaded && root.engine.groups.length === 0
+        visible: root.engine.loaded && root.groupsModel.length === 0
         glyph: "plug"
-        title: root.engine.count === 0 ? qsTr("No provider yet") : qsTr("Nothing found")
+        title: root.engine.count === 0 ? qsTr("No service yet") : qsTr("Nothing found")
         detail: root.engine.count > 0 ? ""
-                : root.engine.admin ? qsTr("Add a service or a program so agents have models to use.")
+                : root.engine.admin ? qsTr("Add a service or an engine so agents have models to use.")
                                     : qsTr("An administrator can add one.")
     }
 
@@ -116,7 +118,7 @@ SideList {
             width: scroll.width
             spacing: 2
             Repeater {
-                model: root.engine.groups
+                model: root.groupsModel
                 ColumnLayout {
                     id: group
                     required property var modelData

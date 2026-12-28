@@ -105,6 +105,14 @@ QVariantMap ProvidersEngine::row(const QString &name) const
     } else if (hasCheck || status == u"error"_s || status == u"offline"_s) {
         state = u"bad"_s;
         words = line = tr("Not answering");
+        if (hasCheck && managed) {
+            if (lifecycle == u"stopping"_s || lifecycle == u"draining"_s)
+                line = tr("Provider is shutting down. Wait for it to stop before testing.");
+            else if (lifecycle == u"starting"_s || (lifecycle == u"stopped"_s && autoManage))
+                line = tr("Starting service...");
+            else if (lifecycle == u"stopped"_s)
+                line = tr("Service is stopped. Start it manually or enable Auto manage.");
+        }
     }
     if (state == u"ok"_s || state == u"slow"_s || state == u"bad"_s) {
         const qint64 at = hasCheck ? qint64(checked.value("at"_L1).toDouble()) : m_listedAt;
@@ -115,7 +123,8 @@ QVariantMap ProvidersEngine::row(const QString &name) const
     }
 
     const QString secret = text(p, "api_key_secret"_L1);
-    QString keyState = u"none"_s, keyWords = tr("No key");
+    QString keyState = u"none"_s;
+    QString keyWords = (!cloud && !worker) ? tr("Not required") : tr("No key");
     if (!secret.isEmpty()) {
         keyState = u"stored"_s;
         keyWords = tr("Saved on the controller, never shown");
@@ -192,6 +201,46 @@ QVariantList ProvidersEngine::groups() const
     }
     QVariantList out;
     for (int i = 0; i < 3; ++i)
+        if (!rows[i].isEmpty())
+            out << QVariantMap{{u"title"_s, titles.at(i)}, {u"rows"_s, rows[i]}};
+    return out;
+}
+
+QVariantList ProvidersEngine::cloudGroups() const
+{
+    QVariantList rows;
+    const QString q = m_query.trimmed();
+    for (const QJsonValue &v : m_providers) {
+        const QVariantMap r = row(v.toObject().value("name"_L1).toString());
+        if (r.isEmpty() || r.value(u"group"_s).toInt() != 0)
+            continue;
+        if (!q.isEmpty() && !r.value(u"title"_s).toString().contains(q, Qt::CaseInsensitive)
+            && !r.value(u"kindLabel"_s).toString().contains(q, Qt::CaseInsensitive))
+            continue;
+        rows << r;
+    }
+    if (rows.isEmpty())
+        return {};
+    return {QVariantMap{{u"title"_s, tr("Cloud services")}, {u"rows"_s, rows}}};
+}
+
+QVariantList ProvidersEngine::computerGroups() const
+{
+    const QStringList titles{tr("On this computer"), tr("On other computers")};
+    QList<QVariantList> rows{{}, {}};
+    const QString q = m_query.trimmed();
+    for (const QJsonValue &v : m_providers) {
+        const QVariantMap r = row(v.toObject().value("name"_L1).toString());
+        const int g = r.value(u"group"_s).toInt();
+        if (r.isEmpty() || g == 0)
+            continue;
+        if (!q.isEmpty() && !r.value(u"title"_s).toString().contains(q, Qt::CaseInsensitive)
+            && !r.value(u"kindLabel"_s).toString().contains(q, Qt::CaseInsensitive))
+            continue;
+        rows[g - 1] << r;
+    }
+    QVariantList out;
+    for (int i = 0; i < 2; ++i)
         if (!rows[i].isEmpty())
             out << QVariantMap{{u"title"_s, titles.at(i)}, {u"rows"_s, rows[i]}};
     return out;

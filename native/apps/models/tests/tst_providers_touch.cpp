@@ -34,9 +34,11 @@ class TstProvidersTouch : public QObject
         m_fake->config({{u"seed"_s, seed}, {u"member"_s, false}, {u"fail"_s, QJsonValue()}});
         if (!config.isEmpty())
             m_fake->config(config);
-        m_host = new AppHost(m_fake->url(), u"alex"_s, u"hunter2-secret-pw"_s, u"my.taos.providers"_s);
+        m_host = new AppHost(m_fake->url(), u"alex"_s, u"hunter2-secret-pw"_s, u"my.taos.models"_s);
         QVERIFY(m_host->waitSignedIn());
-        m_win = m_host->load(u"qrc:/my.taos.providers/Main.qml"_s);
+        m_win = m_host->load(u"qrc:/my.taos.models/Main.qml"_s);
+        if (m_win)
+            m_win->setProperty("activePage", u"cloud"_s);
         QVERIFY(m_win);
         touch::toPhone(m_win);
     }
@@ -76,7 +78,10 @@ private Q_SLOTS:
     void program()
     {
         open();
-        page(u"Ollama"_s);
+        m_win->setProperty("activePage", u"computers"_s);
+        QVERIFY(shown(u"computerEngine_Ollama"_s));
+        click(u"computerEngine_Ollama"_s);
+        QVERIFY(shown(u"providerName"_s));
         TOUCH_PAGE(m_win, "providers", u"program"_s);
     }
     void add_pick()

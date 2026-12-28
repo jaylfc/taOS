@@ -9,6 +9,7 @@
 #include <QJsonArray>
 #include <QJsonObject>
 #include <QPointer>
+#include <QTimer>
 #include <QVariantList>
 #include <QVariantMap>
 #include <functional>
@@ -32,6 +33,8 @@ class ProvidersEngine : public QObject
     Q_PROPERTY(int count READ count NOTIFY changed)
     /// [{title, rows}] in the order Online services, On the controller, On other machines.
     Q_PROPERTY(QVariantList groups READ groups NOTIFY changed)
+    Q_PROPERTY(QVariantList cloudGroups READ cloudGroups NOTIFY changed)
+    Q_PROPERTY(QVariantList computerGroups READ computerGroups NOTIFY changed)
     Q_PROPERTY(QString query READ query WRITE setQuery NOTIFY changed)
     Q_PROPERTY(QString selected READ selected NOTIFY changed)
     /// The open provider (the keys of row()), empty when none is.
@@ -62,6 +65,8 @@ public:
     QString errorText() const { return m_errorText; }
     int count() const { return m_providers.size(); }
     QVariantList groups() const;
+    QVariantList cloudGroups() const;
+    QVariantList computerGroups() const;
     QString query() const { return m_query; }
     void setQuery(const QString &q);
     QString selected() const { return m_selected; }
@@ -93,6 +98,7 @@ public:
     Q_INVOKABLE void remove(const QString &name, bool deleteKey);
     /// Ask whether a service answers at an address, before adding it.
     Q_INVOKABLE void probe(const QString &type, const QString &url);
+    Q_INVOKABLE bool openClusterApp();
 
 Q_SIGNALS:
     void sessionChanged();
@@ -140,6 +146,7 @@ private:
     /// name -> {reachable, response_ms, at} from "Check now", newer than the list.
     QHash<QString, QJsonObject> m_checked;
     qint64 m_listedAt = 0;
+    QTimer m_refreshTimer;
     int m_gen = 0;
 };
 

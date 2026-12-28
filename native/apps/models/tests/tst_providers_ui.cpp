@@ -78,10 +78,11 @@ class TstProvidersUi : public QObject
         m_fake->config({{u"seed"_s, seed}, {u"member"_s, false}, {u"fail"_s, QJsonValue()}, {u"delay_ms"_s, 0}});
         if (!config.isEmpty())
             m_fake->config(config);
-        m_host = new AppHost(m_fake->url(), u"alex"_s, u"hunter2-secret-pw"_s, u"my.taos.providers"_s);
+        m_host = new AppHost(m_fake->url(), u"alex"_s, u"hunter2-secret-pw"_s, u"my.taos.models"_s);
         QVERIFY(m_host->waitSignedIn());
-        m_win = m_host->load(u"qrc:/my.taos.providers/Main.qml"_s);
+        m_win = m_host->load(u"qrc:/my.taos.models/Main.qml"_s);
         QVERIFY(m_win);
+        m_win->setProperty("activePage", u"cloud"_s);
         m_win->resize(w, h);
         QVERIFY(waitFor([&] { return m_win->width() == w; }));
     }
@@ -113,8 +114,8 @@ private Q_SLOTS:
         QVERIFY(waitFor([&] { return spoken(m_win->contentItem()).contains(u"Used by: Mira, Pip, Scout"_s); }));
         const QString all = spoken(m_win->contentItem());
         for (const QString &want : {u"Nous Portal, Not answering"_s, u"OpenAI, Switched off"_s,
-                                    u"OpenRouter, 312 models, answering"_s, u"Add a provider"_s,
-                                    u"Online services"_s, u"On the controller"_s, u"On other machines"_s})
+                                    u"OpenRouter, 312 models, answering"_s, u"Add a service"_s,
+                                    u"Cloud services"_s})
             QVERIFY2(all.contains(want), qPrintable(want));
     }
 
@@ -165,7 +166,8 @@ private Q_SLOTS:
     void worker_providers_are_read_only()
     {
         openList();
-        click(u"provider_studio/llama-cpp"_s);
+        m_win->setProperty("activePage", u"computers"_s);
+        click(u"computerEngine_studio/llama-cpp"_s);
         QVERIFY(waitFor([&] { return textOf(u"providerName"_s) == u"Studio PC"_s; }));
         QVERIFY(shown(u"readOnly"_s));
         for (const QString &n : {u"useSwitch"_s, u"replaceKey"_s, u"changeAddress"_s, u"checkNow"_s,

@@ -84,6 +84,12 @@ for desktop in "$here"/desktop/my.taos.*.desktop; do
     install -m 0644 "$desktop" "$prefix/share/applications/$id.desktop"
     echo "installed $name -> $app_dir/bin/$name, wrapper $prefix/bin/$name"
 done
+# Compatibility shim: `taos-providers` opens Models on the Cloud services page.
+if [ -x "$prefix/bin/taos-models" ]; then
+    printf '#!/bin/sh\nexec "%s/bin/taos-models" --page cloud "$@"\n' "$prefix" >"$prefix/bin/taos-providers.tmp"
+    chmod 0755 "$prefix/bin/taos-providers.tmp"
+    mv -f "$prefix/bin/taos-providers.tmp" "$prefix/bin/taos-providers"
+fi
 # Command line tools of the apps: the binary and the same wrapper (so the Qt environment is set), no launcher entry.
 #   taos-webapp   the web apps engine: web app instances launch as `taos-webapp launch <id>` from their .desktop files
 #   taos-session  the desktop's shared taOS sign-in: status, login (password on stdin), logout

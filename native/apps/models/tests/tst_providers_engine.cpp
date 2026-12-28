@@ -132,7 +132,7 @@ private Q_SLOTS:
         QCOMPARE(m_engine->row(u"OpenAI"_s).value(u"keyState"_s).toString(), u"inline"_s);
         QCOMPARE(m_engine->row(u"OpenAI"_s).value(u"keyWords"_s).toString(), u"Key saved in the settings file"_s);
         QCOMPARE(m_engine->row(u"Ollama"_s).value(u"keyState"_s).toString(), u"none"_s);
-        QCOMPARE(m_engine->row(u"Ollama"_s).value(u"keyWords"_s).toString(), u"No key"_s);
+        QCOMPARE(m_engine->row(u"Ollama"_s).value(u"keyWords"_s).toString(), u"Not required"_s);
     }
 
     void used_by_names_the_agents()
