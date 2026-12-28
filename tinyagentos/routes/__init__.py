@@ -229,6 +229,7 @@ def register_all_routers(app):
     # not found"). Its own routes are all literal, so this reorder cannot shadow
     # any dynamic route in the projects/agents routers.
     _mount(app, 'tinyagentos.routes.project_invites', _csrf)
+    _mount(app, 'tinyagentos.routes.agents_working', _csrf)
     _mount(app, 'tinyagentos.routes.agents', _csrf)
 
     # Persistent terminal lifecycle (#617): /api/agents/{name}/terminals...

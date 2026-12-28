@@ -119,16 +119,36 @@ def agent_nodes(names: list[str], rows: dict[str, dict], asking: dict[str, dict]
     return nodes
 
 
-async def owner_agent_moods(request, owner_id: str) -> list[dict]:
+async def owner_agent_moods(request, owner_id: str, *, is_admin: bool = False) -> list[dict]:
     """Each of *owner_id*'s agents with its current mood, reusing device_agents,
-    questions, own_sessions, and agent_mood without leaking task or session text."""
+    questions, own_sessions, and agent_mood without leaking task or session text.
+
+    Configured agents follow the same ownership boundary as GET /api/agents:
+    resolve_agent_owner(request, name) must match owner_id (an admin also sees
+    unowned configured agents where resolve_agent_owner returns None, never
+    another person's). Outside agents are already exact-owner filtered. Full
+    names are preserved without _cap so long names sharing a 48-char prefix stay
+    distinct.
+    """
+    from tinyagentos.auth_context import resolve_agent_owner
+
     state = request.app.state
+    configured_names = {
+        str(a.get("name") or "")
+        for a in (getattr(getattr(state, "config", None), "agents", None) or [])
+        if isinstance(a, dict) and a.get("name")
+    }
     raw_rows = await device_agents(request, owner_id)
     rows: dict[str, dict] = {}
     for row in raw_rows:
-        name = _cap(str(row.get("name") or ""), _CAP_NAME)
-        if name and name not in rows:
-            rows[name] = row
+        name = str(row.get("name") or "")
+        if not name or name in rows:
+            continue
+        if name in configured_names:
+            agent_owner = await resolve_agent_owner(request, name)
+            if agent_owner != owner_id and not (is_admin and agent_owner is None):
+                continue
+        rows[name] = row
     names = list(rows.keys())
     if not names:
         return []

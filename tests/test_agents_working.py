@@ -154,3 +154,60 @@ async def test_working_as_agent_name_still_reaches_its_own_routes(rig):
         r_own = await c.get("/api/agents/working/deploy-status", headers=headers)
         assert r_own.status_code == 200, r_own.text
         assert r_own.json()["status"] == "done"
+
+
+async def test_stray_unowned_agent_absent_for_member_present_for_admin(rig):
+    # Configured agent with no user_id / no registry_canonical_id.
+    rig.state.config.agents.append({"name": "stray", "host": "", "qmd_index": "stray"})
+    rig.status["stray"] = "Running"
+
+    bob_headers = {"Cookie": f"taos_session={rig.bob_session}"}
+    owner_headers = await _owner_cookie(rig)
+    async with h.bare_client(rig.hub) as c:
+        r_bob = await c.get("/api/agents/working", headers=bob_headers)
+        r_owner = await c.get("/api/agents/working", headers=owner_headers)
+    assert r_bob.status_code == 200, r_bob.text
+    assert r_owner.status_code == 200, r_owner.text
+
+    bob_names = {a["name"] for a in r_bob.json()["agents"]}
+    owner_names = {a["name"] for a in r_owner.json()["agents"]}
+    assert bob_names == {"bobs-badger"}
+    assert "stray" not in bob_names
+    assert owner_names == {"ann", "ben", "hidden-heron", "stray"}
+    assert "bobs-badger" not in owner_names
+
+
+async def test_member_agent_with_revoked_identity_is_absent(rig):
+    await rig.state.agent_registry.revoke(rig.ids["bobs-badger"])
+
+    bob_headers = {"Cookie": f"taos_session={rig.bob_session}"}
+    async with h.bare_client(rig.hub) as c:
+        r_bob = await c.get("/api/agents/working", headers=bob_headers)
+    assert r_bob.status_code == 200, r_bob.text
+    assert r_bob.json()["agents"] == []
+    assert r_bob.json()["working"] == 0
+
+
+async def test_long_names_sharing_48_char_prefix_stay_distinct(rig):
+    long_x = "a" * 48 + "x"
+    long_y = "a" * 48 + "y"
+    await rig.agent(long_x, rig.hub.owner_user_id)
+    await rig.agent(long_y, rig.hub.owner_user_id)
+    await rig_sessions(
+        rig,
+        [
+            (long_x, "working", "edit", time.time() - 5),
+            (long_y, "working", "command", time.time() - 5),
+        ],
+    )
+
+    headers = await _owner_cookie(rig)
+    async with h.bare_client(rig.hub) as c:
+        r = await c.get("/api/agents/working", headers=headers)
+    assert r.status_code == 200, r.text
+    body = r.json()
+    by_name = {a["name"]: a["mood"] for a in body["agents"]}
+    assert by_name[long_x] == "working"
+    assert by_name[long_y] == "working"
+    assert body["working"] == 2
+
