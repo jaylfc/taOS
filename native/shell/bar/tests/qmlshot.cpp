@@ -118,6 +118,7 @@ int main(int argc, char **argv) {
     nm.addWifi(askOff ? 30 : 100);
     nm.addEthernet(states ? 30 : 100, true, 1000, QStringLiteral("enp6s0"));
     if (!askOff) nm.addEthernet(states ? 10 : 20, states, states ? 1000 : 0, QStringLiteral("eno2"));
+    if (states) nm.addSavedEthernet(QStringLiteral("Wired"), QStringLiteral("enp6s0"), false);
     const QString home = nm.addAp("Home", 80, true);
     nm.addAp("Neighbour", 55, true); nm.addAp("Cafe Open", 42, false); nm.addAp("Corner Shop", 20, true); nm.addAp("Guest", 71, false);
     if (!askOff) nm.objs[WIFIDEV][WL]["ActiveAccessPoint"] = opath(home);
