@@ -107,7 +107,8 @@ SideList {
         ColumnLayout {
             objectName: "emptyState"
             anchors.centerIn: parent
-            width: Math.min(parent.width - Look.space5, 340)
+            // the shared part's text column is 320 wide and does not shrink: a hair more than the list, centred
+            width: Math.min(parent.width + Look.space2, 340)
             visible: side.dir.loaded && side.dir.totalCount === 0 && side.dir.errorText === ""
             spacing: Look.space3
             EmptyState {

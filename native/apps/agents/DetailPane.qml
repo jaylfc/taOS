@@ -65,7 +65,8 @@ Item {
             readonly property int side: pane.narrow ? 20 : 36
             x: side
             y: pane.narrow ? Look.space1 : 26
-            width: flick.width - 2 * side
+            // on a very wide window the column stops growing, so the controls stay near the name
+            width: Math.min(flick.width - 2 * side, Look.readWidth * 4 / 3)
             spacing: 22
 
             // ---- header ------------------------------------------------------
@@ -113,7 +114,8 @@ Item {
                         for (const c of children) if (c.implicitWidth > 0) w += c.implicitWidth + spacing
                         return Math.max(0, w - spacing)
                     }
-                    // on a narrow window Message has a line of its own and the others share one
+                    // when one line is too short, Message has a line of its own and the others share one
+                    readonly property bool stacked: pane.narrow || natural > header.width
                     readonly property real share: pane.actions.length > 0
                         ? Math.floor((width - (pane.actions.length - 1) * spacing) / pane.actions.length) : 0
                     Layout.fillWidth: header.columns === 1
@@ -121,7 +123,7 @@ Item {
 
                     PillButton {
                         objectName: "messageButton"
-                        width: pane.narrow ? pills.width : implicitWidth
+                        width: pills.stacked ? pills.width : implicitWidth
                         big: true
                         variant: "primary"
                         glyph: "message"
@@ -137,7 +139,7 @@ Item {
                         delegate: ActionPill {
                             required property string modelData
                             objectName: "action_" + modelData
-                            width: pane.narrow ? pills.share : implicitWidth
+                            width: pills.stacked ? pills.share : implicitWidth
                             text: Tone.actionLabel(modelData)
                             glyph: Tone.actionGlyph(modelData)
                             danger: modelData === "stop"
@@ -207,8 +209,7 @@ Item {
                 spacing: Look.space3
                 Accessible.role: Accessible.AlertMessage
                 Accessible.name: pane.failure
-                Glyph { name: pane.failure.indexOf("not allowed") >= 0 ? "lock" : "alert"; size: 16; color: Look.danger
-                        Layout.alignment: Qt.AlignTop; Layout.topMargin: 2 }
+                Glyph { name: pane.failure.indexOf("not allowed") >= 0 ? "lock" : "alert"; size: 16; color: Look.danger }
                 TaosText { Layout.fillWidth: true; text: pane.failure; wrapMode: Text.Wrap }
                 PillButton { text: qsTr("Dismiss"); big: true; onClicked: pane.dir.clearActionError(pane.agentName) }
             }
