@@ -312,6 +312,38 @@ private Q_SLOTS:
         }
     }
 
+    void the_focus_ring_shows_only_with_focus()
+    {
+        openAt(false);
+        m_input->setFocus(false);
+        QVERIFY(!named(qs("fieldRing")));
+        m_input->forceActiveFocus();
+        QQuickItem *ring = named(qs("fieldRing"));
+        QVERIFY(ring);
+        QCOMPARE(qRound(QQmlProperty(ring, qs("border.width")).read().toReal()), 2);
+        QCOMPARE(qRound(qmlRadius(ring)), 22);
+        QCOMPARE(qRound(ring->width()), qRound(m_field->width()));
+        QCOMPARE(qRound(ring->height()), qRound(m_field->height()));
+    }
+
+    void the_header_picture_says_who_it_is()
+    {
+        openAt(false);
+        const auto picture = [this](const QString &channel, const QString &glyph, bool person) {
+            m_engine->openChannel(channel);
+            QVERIFY(waitFor([this] { return !m_engine->messagesLoading(); }));
+            QQuickItem *a = headerAvatar();
+            QVERIFY(a);
+            QCOMPARE(a->property("glyph").toString(), glyph);
+            QCOMPARE(a->property("person").toBool(), person);
+            QVERIFY(a->property("filled").toBool());
+        };
+        picture(qs("ch-general"), qs("users"), false);   // a topic
+        picture(qs("ch-build"), qs("users"), false);     // a group
+        picture(qs("ch-alpha"), qs("bot"), false);       // an agent's
+        picture(qs("ch-jo"), QString(), true);           // a person's
+    }
+
     void the_list_of_names_opens_over_the_field()
     {
         for (const bool phone : {false, true}) {
