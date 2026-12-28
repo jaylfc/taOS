@@ -118,9 +118,65 @@ private slots:
         QCOMPARE(Gpus::normalisePci("0000:0A:00.0"), QStringLiteral("0000:0a:00.0"));
     }
 
+    // a paired worker may itself be called "local" or "controller": the name never makes it the controller
+    void aWorkerUnderAReservedNameIsAWorker() {
+        QHash<QString, QString> gpus;
+        const QVariantList older{QVariantMap{{"name", "local"}, {"platform", "linux"}},
+                                 QVariantMap{{"name", "controller"}, {"platform", "linux"}}};
+        for (const QVariant &v : ControllerFeed::shapeWorkers(older, "studio", 100, &gpus))
+            QVERIFY(!v.toMap().value("controller").toBool());
+        // a controller that sends the fields but could not tell which machine this is
+        const QVariantList untold{QVariantMap{{"name", "local"}, {"device_id", QVariant::fromValue(nullptr)},
+                                              {"is_controller", QVariant::fromValue(nullptr)}}};
+        const QVariantMap w = ControllerFeed::shapeWorkers(untold, "studio", 100, &gpus,
+                                                          {{"device_id", "dl-1"}, {"controller", QVariantMap{{"device_id", "dl-1"}}}})
+                                  .first().toMap();
+        QVERIFY(!w.value("controller").toBool());
+        QVERIFY(!w.value("self").toBool());
+        // an agent's device row says itself whether it is on the controller
+        QVERIFY(!ControllerFeed::shapeWorkers(QVariantList{QVariantMap{{"name", "local"}, {"local", false}}}, "studio", 100, &gpus)
+                     .first().toMap().value("controller").toBool());
+    }
+
+    void machinesAreToldApartById() {
+        const QVariantMap hearth{{"device_id", "dl-1"}, {"device_name", "hearth"}, {"is_controller", true}};
+        QVariantMap local = hearth, twin{{"name", "hearth"}, {"device_id", "worker:hearth:aaaa"}, {"is_controller", false}};
+        local.insert("name", "local");
+        local.insert("platform", "local");
+        const QVariantList rows{local, twin};
+        QHash<QString, QString> gpus;
+        const auto shown = [&](const QVariantList &list, const QString &host, const QVariantMap &who) {
+            QStringList out;
+            for (const QVariant &v : ControllerFeed::shapeWorkers(list, host, 100, &gpus, who)) {
+                const QVariantMap m = v.toMap();
+                out << m.value("name").toString() + (m.value("self").toBool() ? "*" : "");
+            }
+            return out;
+        };
+        // on the worker that carries the controller's name
+        QCOMPARE(shown(rows, "hearth", {{"device_id", "worker:hearth:aaaa"}, {"controller", hearth}}),
+                 (QStringList{"hearth*", "hearth, Controller"}));
+        // on the controller
+        QCOMPARE(shown(rows, "hearth", {{"device_id", "dl-1"}, {"controller", hearth}}),
+                 (QStringList{"hearth, Controller*", "hearth"}));
+        // an older controller: names only, and no host name makes a row this computer
+        const QVariantList old{QVariantMap{{"name", "local"}, {"platform", "local"}}, QVariantMap{{"name", "studio"}}};
+        QCOMPARE(shown(old, "studio", {}), (QStringList{"Controller", "studio"}));
+    }
+
     void feedShapes() {
         QHash<QString, QString> names;
-        const QVariantList w = ControllerFeed::shapeWorkers(fxJson("workers.json"), "studio", 1000000000, &names);
+        // signed in on the worker called studio
+        const QVariantMap who{{"device_id", "worker:studio:aaaa"},
+                              {"controller", QVariantMap{{"device_id", "dl-1"}, {"device_name", "hearth"}}}};
+        QVariantList rows = fxJson("workers.json").toList();
+        for (QVariant &v : rows) {
+            QVariantMap m = v.toMap();
+            m.insert("device_id", "worker:" + m.value("name").toString() + ":aaaa");
+            m.insert("is_controller", false);
+            v = m;
+        }
+        const QVariantList w = ControllerFeed::shapeWorkers(rows, "studio", 1000000000, &names, who);
         QCOMPARE(w.size(), 3);
         QCOMPARE(w[0].toMap().value("name").toString(), QStringLiteral("studio"));
         QVERIFY(w[0].toMap().value("self").toBool());
@@ -187,8 +243,12 @@ private slots:
     void boardFileForAgents() {
         qputenv("TAOS_OVERVIEW_CONFIG", (m_tmp.path() + "/cfg2/overview.json").toUtf8());
         ControllerFeed feed(m_tmp.path(), "studio");
-        feed.adopt(fxJson("agents.json"), fxJson("workers.json"), fxJson("decisions.json"), fxJson("notifications.json"),
-                   fxJson("backup.json"), 1000000000);
+        QVariantList rows = fxJson("workers.json").toList();
+        QVariantMap studio = rows.first().toMap();
+        studio.insert("device_id", "worker:studio:aaaa");
+        rows.first() = studio;
+        feed.adopt(fxJson("agents.json"), rows, fxJson("decisions.json"), fxJson("notifications.json"),
+                   fxJson("backup.json"), 1000000000, {{"device_id", "worker:studio:aaaa"}});
         WidgetConfigWatch widgets;
         const QString file = BoardState::filePath(m_tmp.path());
         BoardState b({nullptr, nullptr, &feed, nullptr, nullptr, nullptr, &widgets}, file);

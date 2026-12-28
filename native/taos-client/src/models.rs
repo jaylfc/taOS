@@ -269,6 +269,9 @@ pub struct Worker {
     /// What it could do after loading more.
     #[serde(default, deserialize_with = "lenient_vec")]
     pub potential_capabilities: Vec<String>,
+    /// Which machine this is about.
+    #[serde(flatten)]
+    pub ids: crate::identity::Identity,
 }
 
 impl Worker {

@@ -128,6 +128,8 @@ def seed():
     fc.state["machines_delay_ms"] = 0
     fc.state["machines_object"] = False
     fc.state["worker_gets"] = 0
+    fc.state["identity"] = None
+    fc.state["this_computer"] = None
 
 
 def _device(device_id):
@@ -168,7 +170,7 @@ class H(fc.H):
             if st.get("machines_object"):
                 return self.send_json({"items": []})
             now = time.time()
-            return self.send_json([_public_worker(s, now) for s in st.get("machines", [])])
+            return self.send_json([dict(_public_worker(s, now), **fc.ids(s["name"])) for s in st.get("machines", [])])
         if path == "/api/devices":
             with fc.lock:
                 st["device_gets"] = st.get("device_gets", 0) + 1
@@ -232,10 +234,15 @@ def control(self, verb, path):
             fc.state["devices"] = []
         if body.get("machines") == "seed":
             fc.state["machines"] = machine_specs()
+            fc.state["identity"] = fc.state["this_computer"] = None
         elif body.get("machines") == "empty":
             fc.state["machines"] = []
         elif body.get("machines") == "roles":
             fc.state["machines"] = role_specs()
+        if "sitting" in body:
+            fc.set_sitting(body["sitting"])
+        if body.get("same_name"):  # a worker that carries the controller's name
+            fc.state["machines"] = machine_specs() + [dict(name=body["same_name"], platform="linux", status="online")]
         for k in ("rights_missing", "list_fail", "list_delay_ms", "rights_delay_ms", "save_delay_ms", "save_fail",
                   "machines_fail", "machines_delay_ms", "machines_object"):
             if k in body:

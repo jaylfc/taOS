@@ -151,7 +151,7 @@ private Q_SLOTS:
         QCOMPARE(prop(u"side_programs"_s, "status"), QString());
         m_fake->act({{u"activity_delay_ms"_s, 0}});
         loaded();
-        QCOMPARE(prop(u"side_now"_s, "status"), u"Everything on this controller"_s);
+        QCOMPARE(prop(u"side_now"_s, "status"), u"Everything on Controller"_s);
         QTRY_VERIFY(prop(u"side_models"_s, "status").startsWith(u"%1 in memory"_s.arg(m_activity->loadedModels().size())));
         QTRY_COMPARE(prop(u"side_jobs"_s, "status"), u"3 running"_s);
         QCOMPARE(prop(u"side_devices"_s, "status"), u"1 online, 1 unknown"_s);

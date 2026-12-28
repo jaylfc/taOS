@@ -36,6 +36,7 @@ pub mod auth;
 pub mod chat;
 pub mod dashboard;
 pub mod decisions;
+pub mod identity;
 pub mod events;
 pub mod files;
 pub mod models;

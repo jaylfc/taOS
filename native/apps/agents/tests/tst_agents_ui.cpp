@@ -67,7 +67,7 @@ private Q_SLOTS:
         QCOMPARE(r->property("deviceReach").toString(), u"online"_s);
         auto *off = rowFor(m_win, u"builder"_s);
         QCOMPARE(off->property("deviceReach").toString(), u"offline"_s);
-        QCOMPARE(rowFor(m_win, u"researcher"_s)->property("deviceName").toString(), u"This device"_s);
+        QCOMPARE(rowFor(m_win, u"researcher"_s)->property("deviceName").toString(), u"Controller"_s);
         QVERIFY(byName(m_win, u"taosAgentRow"_s)->isVisible());
     }
 

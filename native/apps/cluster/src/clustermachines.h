@@ -11,6 +11,7 @@
 #include <QVariantMap>
 
 #include "taosqt/client.h"
+#include "taosqt/machines.h"
 #include "taosqt/session.h"
 
 namespace Taos::Apps {
@@ -74,6 +75,8 @@ private:
     bool m_loading = false;
     QString m_errorText, m_errorKind, m_selected;
     QVariantList m_machines;
+    QPointer<Taos::Machines> m_names; // the shared words for machines
+    QJsonArray m_rows;                // the last list, to say again when a name changes
     int m_listGen = 0;
 };
 

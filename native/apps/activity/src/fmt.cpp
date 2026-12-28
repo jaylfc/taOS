@@ -322,6 +322,9 @@ QVariantList Fmt::mergeLoaded(const QVariantList &local, const QVariantList &wor
                 QVariantMap row;
                 row[u"backend"_s] = backend;
                 row[u"host"_s] = str(w, u"name"_s);
+                for (const QString &k : {u"device_id"_s, u"device_name"_s, u"is_controller"_s, u"platform"_s})
+                    if (w.contains(k))
+                        row[k] = w.value(k);
                 if (mv.typeId() == QMetaType::QString) {
                     row[u"name"_s] = mv.toString();
                     row[u"purpose"_s] = QString();

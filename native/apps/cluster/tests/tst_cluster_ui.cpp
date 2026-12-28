@@ -535,7 +535,7 @@ private Q_SLOTS:
         QVERIFY(waitFor([this] { return byName(m_win, u"sideTitle"_s)->property("text").toString() == u"Machines"_s; }));
         QVERIFY(waitFor([this] { return machineUp(u"local"_s) && machineUp(u"gpu-box"_s) && machineUp(u"shed"_s) && machineUp(u"quiet"_s); }));
         auto *local = byName(m_win, u"machine_local"_s);
-        QCOMPARE(local->property("name").toString(), u"local"_s);
+        QCOMPARE(local->property("name").toString(), u"Controller"_s);
         QCOMPARE(local->property("status").toString(), u"Chat and embeddings"_s);
         QCOMPARE(local->property("time").toString(), u"On"_s);
         bool controller = false;
@@ -602,7 +602,7 @@ private Q_SLOTS:
         QVERIFY(!visibleByName(m_win, u"backButton"_s));
         click(byName(m_win, u"machine_local"_s));
         QVERIFY(waitFor([this] { return visibleByName(m_win, u"backButton"_s) && !visibleByName(m_win, u"listPane"_s); }));
-        QCOMPARE(byName(m_win, u"detailTitleText"_s)->property("text").toString(), u"local"_s);
+        QCOMPARE(byName(m_win, u"detailTitleText"_s)->property("text").toString(), u"Controller"_s);
         QVERIFY(waitFor([this] { return visibleByName(m_win, u"processorName"_s) != nullptr; }));
         QTest::keyClick(m_win, Qt::Key_Escape);
         QVERIFY(waitFor([this] { return visibleByName(m_win, u"listPane"_s) && machineUp(u"local"_s); }));

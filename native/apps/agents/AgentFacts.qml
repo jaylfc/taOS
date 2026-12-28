@@ -18,13 +18,13 @@ Flow {
         const a = agent || ({}), d = device, c = a.container || null
         const out = []
         if (isTaos) {
-            out.push(row(qsTr("Runs on"), qsTr("This device, built in. It cannot be stopped or deleted.")))
+            out.push(row(qsTr("Runs on"), qsTr("%1, built in. It cannot be stopped or deleted.").arg(dir.controllerLabel)))
             out.push(row(qsTr("App"), a.framework || qsTr("Not reported")))
             out.push(row(qsTr("Model"), a.model || qsTr("Not chosen")))
             out.push(row(qsTr("Permitted models"), (a.permitted_models && a.permitted_models.length) ? a.permitted_models.join(", ") : qsTr("None listed")))
             return out
         }
-        out.push(row(qsTr("Runs on"), (d.local ? qsTr("This device, the controller") : (d.name || qsTr("Unknown")) + ", " + Tone.deviceKindLabel(d.kind || "")) + ", " + Tone.reachWord(d.reach || "")))
+        out.push(row(qsTr("Runs on"), (d.isController ? d.label : (d.label || qsTr("Unknown")) + ", " + Tone.deviceKindLabel(d.kind || "")) + ", " + Tone.reachWord(d.reach || "")))
         out.push(row(qsTr("App"), a.framework || qsTr("Not set")))
         out.push(row(qsTr("Model"), a.model || qsTr("Not set")))
         out.push(row(qsTr("Address"), a.host || qsTr("Not reported")))

@@ -18,7 +18,7 @@ Panel {
     }
 
     Accessible.role: Accessible.Grouping
-    Accessible.name: worker.name
+    Accessible.name: worker.label
     Accessible.description: qsTr("Status: %1").arg(worker.stateLabel)
 
     RowLayout {
@@ -26,7 +26,7 @@ Panel {
         Avatar { filled: true; glyph: "server"; size: Look.discRow; agentColor: Look.fillHue("teal"); offline: card.worker.state !== 0 }
         Column {
             Layout.fillWidth: true
-            TaosText { width: parent.width; text: card.worker.name; font.weight: Font.DemiBold; elide: Text.ElideRight }
+            TaosText { width: parent.width; text: card.worker.label; font.weight: Font.DemiBold; elide: Text.ElideRight }
             TaosText { width: parent.width; visible: text !== ""; text: card.worker.shortHost || ""; elide: Text.ElideRight
                        font.pixelSize: Look.small; color: Look.textTertiary }
         }

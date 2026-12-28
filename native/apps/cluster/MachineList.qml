@@ -126,6 +126,7 @@ Item {
                             objectName: "machine_" + modelData.id
                             width: parent.width
                             name: modelData.name
+                            wrapWords: true
                             status: modelData.role
                             time: modelData.presenceWords
                             glyph: modelData.glyph

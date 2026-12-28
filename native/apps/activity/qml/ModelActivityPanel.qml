@@ -8,6 +8,8 @@ import Taos.Activity 1.0
 ColumnLayout {
     id: p
     property var feed
+    property var eng
+    function place(w) { return eng ? eng.place(w) : w }
     property double nowSec: 0
     property bool compact: false
     property int listHeight: 340
@@ -56,7 +58,7 @@ ColumnLayout {
         spacing: Look.phoneRoom(Window.width) ? Look.space4 : Look.space2
         Filter {
             accessibleName: qsTr("Filter by worker")
-            model: p.entries(qsTr("All workers"), p.feed.workerOptions)
+            model: p.entries(qsTr("All workers"), p.feed.workerOptions, p.place)
             current: p.feed.worker
             onPicked: (v) => p.feed.worker = v
         }
@@ -87,6 +89,7 @@ ColumnLayout {
         color: Look.textTertiary
     }
     ModelActivityList {
+        eng: p.eng
         Layout.fillWidth: true
         Layout.preferredHeight: p.feed.count === 0 ? 0 : p.listHeight
         visible: p.feed.count > 0

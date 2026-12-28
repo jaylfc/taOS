@@ -32,7 +32,7 @@ PageScroll {
         Layout.fillWidth: true
         wrapMode: Text.Wrap
         color: Look.textSecondary
-        text: qsTr("No models currently loaded. Backends report here when they hold a model in memory, on this host or any cluster worker.")
+        text: qsTr("No models currently loaded. Backends report here when they hold a model in memory, on the controller or any cluster worker.")
         Accessible.ignored: false; Accessible.role: Accessible.StaticText; Accessible.name: text
     }
     ColumnLayout {
@@ -51,6 +51,7 @@ PageScroll {
         }
     }
     ModelActivityPanel {
+        eng: page.eng
         feed: page.feed
         nowSec: page.eng.now
         compact: page.width < 620
