@@ -179,7 +179,15 @@ class BaseStore:
         async with self._tx_lock:
             for attempt in range(attempts):
                 try:
-                    await self._db.execute("BEGIN IMMEDIATE")
+                    idle = not self._db.in_transaction
+                    try:
+                        await self._db.execute("BEGIN IMMEDIATE")
+                    except asyncio.CancelledError:
+                        # The statement may still run: without this the
+                        # connection stays in a transaction for good.
+                        if idle:
+                            await self._rollback_safe(what)
+                        raise
                     try:
                         result = await work()
                         await self._db.commit()
