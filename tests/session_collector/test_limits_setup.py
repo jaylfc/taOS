@@ -219,3 +219,13 @@ def test_a_file_broken_while_on_is_taken_back_later(home):
     path.write_text(ours)
     limits_setup.take_away(home)
     assert _read(path) == {"statusLine": THEIRS}
+
+
+def test_a_home_with_a_quote_in_its_name_keeps_their_line(tmp_path):
+    odd = tmp_path / "o'home"
+    path = _write(odd, CLAUDE, {"statusLine": THEIRS})
+    limits_setup.set_up(odd)
+    limits_setup.set_up(odd)
+    assert _read(share(odd) / "before-claude.json") == {"statusLine": THEIRS}
+    limits_setup.take_away(odd)
+    assert _read(path) == {"statusLine": THEIRS}

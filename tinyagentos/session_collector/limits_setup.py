@@ -148,7 +148,7 @@ def _set_up(home: Path, tool: str) -> None:
         if line is not None and not isinstance(line, dict):
             raise _Leave("its statusLine is not understood")
         theirs = (line or {}).get("command")
-        if isinstance(theirs, str) and script in theirs:
+        if isinstance(theirs, str) and (theirs == command or script in theirs):
             return None  # ours, or a script of theirs that calls ours
         before = {"statusLine": line} if "statusLine" in data else {}
         atomic_write_bytes(share_folder(home) / f"before-{tool}.json", _json(before), mode=0o600)
