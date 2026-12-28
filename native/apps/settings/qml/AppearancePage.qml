@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 import QtQuick
+import QtQuick.Layouts
 import Taos.Apps 1.0
 import Taos.Settings 1.0
 
@@ -78,25 +79,24 @@ PageFrame {
     }
 
     SettingGroup {
-        settingId: "appearance.theme"
-        heading: qsTr("Colours")
-        plain: true
-        Flow {
-            width: parent.width
-            spacing: 14
-            Repeater {
-                model: page.themes.themes
-                delegate: ThemeDisc {
-                    required property var modelData
-                    theme: modelData
-                    onChose: if (page.themes.setTheme(modelData.id)) Settings.announce(page, qsTr("Theme: %1").arg(modelData.name))
+        SettingRow {
+            settingId: "appearance.theme"
+            title: qsTr("Colours")
+            Flow {
+                id: discs
+                Layout.fillWidth: parent.stackedRow
+                Layout.preferredWidth: Math.min(page.themes.themes.length * 68, 320)
+                spacing: 4
+                Repeater {
+                    model: page.themes.themes
+                    delegate: ThemeDisc {
+                        required property var modelData
+                        theme: modelData
+                        onChose: if (page.themes.setTheme(modelData.id)) Settings.announce(page, qsTr("Theme: %1").arg(modelData.name))
+                    }
                 }
             }
         }
-    }
-
-    SettingGroup {
-        heading: qsTr("Windows and motion")
         SettingRow {
             settingId: "appearance.windowButtons"
             Choice {

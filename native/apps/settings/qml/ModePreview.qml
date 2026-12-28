@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 import QtQuick
 import QtQuick.Controls.Basic as C
-import QtQuick.Shapes
 import Taos.Apps 1.0
 import Taos.Settings 1.0
 
@@ -50,8 +49,11 @@ C.AbstractButton {
             width: parent.width * 0.62; height: parent.height * 0.5
             radius: 6
             color: parent.colours.surface || "transparent"
-            Rectangle { x: 8; y: 8; width: parent.width * 0.4; height: 6; radius: 3; color: parent.parent.colours.text || "transparent"; opacity: 0.6 }
-            Rectangle { x: 8; y: 20; width: parent.width * 0.25; height: 6; radius: 3; color: parent.parent.colours.accent || "transparent" }
+            readonly property var colours: parent.colours
+            Rectangle { width: parent.width * 0.3; height: parent.height; radius: 6; color: parent.colours.text || "transparent"; opacity: 0.1 }
+            Rectangle { x: parent.width * 0.38; y: 10; width: parent.width * 0.4; height: 5; radius: 3; color: parent.colours.text || "transparent"; opacity: 0.5 }
+            Rectangle { x: parent.width * 0.38; y: 21; width: parent.width * 0.52; height: 5; radius: 3; color: parent.colours.text || "transparent"; opacity: 0.25 }
+            Rectangle { x: parent.width * 0.38; y: parent.height - 16; width: parent.width * 0.22; height: 8; radius: 4; color: parent.colours.accent || "transparent" }
         }
         Rectangle {
             x: parent.width * 0.3; width: parent.width * 0.4
@@ -69,28 +71,23 @@ C.AbstractButton {
             Item {
                 anchors { fill: parent; margins: 3 }
                 Desktop { anchors.fill: parent; colours: tile.mode === "dark" ? tile.dark : tile.light }
-                // the slant of "follow the day": the dark desktop, drawn only right of the line
+                // the slant of "follow the day": the dark desktop right of a line from 56 to 44 percent, drawn in thin
+                // strips because the software renderer clips to straight rectangles only
                 Item {
-                    id: cut
+                    id: slant
+                    anchors.fill: parent
                     visible: tile.mode === "auto"
-                    anchors { top: parent.top; bottom: parent.bottom; right: parent.right }
-                    width: Math.round(parent.width * 0.5)
-                    clip: true
-                    Desktop { x: cut.width - width; width: art.width - 6; height: cut.height; colours: tile.dark }
-                }
-                Shape {
-                    visible: tile.mode === "auto"
-                    x: cut.x
-                    height: parent.height
-                    preferredRendererType: Shape.CurveRenderer
-                    ShapePath {
-                        strokeWidth: 0
-                        strokeColor: "transparent"
-                        fillColor: tile.light.ground || "transparent"
-                        startX: 0; startY: 0
-                        PathLine { x: art.width * 0.12; y: 0 }
-                        PathLine { x: 0; y: art.height - 6 }
-                        PathLine { x: 0; y: 0 }
+                    Repeater {
+                        model: tile.mode === "auto" ? Math.ceil(slant.height / 3) : 0
+                        delegate: Item {
+                            required property int index
+                            x: Math.round(slant.width * (0.56 - 0.12 * (index * 3) / Math.max(1, slant.height)))
+                            y: index * 3
+                            width: slant.width - x
+                            height: Math.min(3, slant.height - y)
+                            clip: true
+                            Desktop { x: -parent.x; y: -parent.y; width: slant.width; height: slant.height; colours: tile.dark }
+                        }
                     }
                 }
                 CornerCaps { radius: 11; color: tile.backdrop; bottomLeft: true; bottomRight: true }

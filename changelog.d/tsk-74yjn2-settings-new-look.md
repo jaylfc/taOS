@@ -13,3 +13,4 @@
   still work.
 - Under the hood: shared parts of the new look gained a switch, a round segmented control, round fields and drop
   downs, and icons for screens, sound, network and devices.
+- Lock and screen leaves out "what it may show" while there is nothing to show under it.

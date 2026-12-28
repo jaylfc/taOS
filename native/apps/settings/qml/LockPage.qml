@@ -104,6 +104,7 @@ PageFrame {
     Note { tone: "danger"; text: Settings.saver.phase === "error" ? Settings.saver.message : Settings.saver.applyError }
     SettingGroup {
         heading: qsTr("Screensaver, what it may show")
+        visible: Settings.saver.phase === "empty" || Settings.saver.rows.length > 0
         SettingRow {
             title: qsTr("Nothing to choose yet")
             description: qsTr("Start the screensaver once, then choose here.")

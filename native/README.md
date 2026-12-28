@@ -409,6 +409,7 @@ it. `Choice` is the shared `Segmented` showing what is stored. The side column i
 
 Appearance draws Dark, Light and Follow the day as small desktops from each variant's own colours and the current
 wallpaper (`SettingsContext::modePreview`, read only). Tests: `tests/tst_newlook.cpp` (`ctest -R settings_newlook`).
+Pictures of every page and state: `look_shots <outdir> [loading|offline]`.
 
 ### Settings > Graphics and memory (`native/apps/settings`, section `gpu`)
 

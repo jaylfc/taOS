@@ -24,7 +24,7 @@ Item {
     readonly property real askGap: room ? Math.max(4, Math.ceil(Look.minHit - (netRow.height + ask.implicitHeight) / 2)) : 4
     readonly property real askBelow: room ? Math.max(8, Math.ceil((Look.minHit - ask.implicitHeight) / 2)) : 10
     readonly property bool narrow: width < 420 && buttons.implicitWidth > 120
-    implicitHeight: (room ? netRow.height : netRow.implicitHeight) + (ask.visible ? askGap + ask.implicitHeight + askBelow : 0)
+    implicitHeight: netRow.height + (ask.visible ? askGap + ask.implicitHeight + askBelow : 0)
     readonly property bool asking: wifi.passwordSsid === ssid
     Accessible.role: Accessible.ListItem
     Accessible.name: ssid
