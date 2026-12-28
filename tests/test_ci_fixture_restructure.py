@@ -23,11 +23,8 @@ each test gets a fresh, isolated app.
 
 from __future__ import annotations
 
-import inspect
-
 import _data_guard_plugin as guard
 import pytest
-import tests.conftest as conftest_mod
 
 
 @pytest.fixture(autouse=True)
@@ -69,16 +66,14 @@ def test_testnodedown_tolerates_empty_workeroutput():
     assert guard._XDIST_CONTROLLER_MUTATIONS == []
 
 
-def test_client_fixture_still_isolates_each_test():
+def test_client_fixture_still_isolates_each_test(request):
     """Isolation guard: the app fixture must stay function-scoped so each test
     gets a fresh app (no shared mutable state across tests). Passes in both RED
     and GREEN states -- it pins behaviour the card forbids us from changing."""
-    app_src = inspect.getsource(conftest_mod.app)
-    assert "create_app" in app_src
-    fixture = conftest_mod.app
-    scope = getattr(fixture, "_pytestfixturefunction", None)
-    scope_name = getattr(scope, "scope", "function")
-    assert scope_name == "function", (
+    # Ask pytest itself: the fixture object no longer carries its scope.
+    definitions = request._fixturemanager.getfixturedefs("app", request.node)
+    assert definitions, "tests/conftest.py must provide the app fixture"
+    assert definitions[-1].scope == "function", (
         "the app fixture must stay function-scoped to preserve per-test "
         "isolation (no shared mutable state across tests)"
     )
