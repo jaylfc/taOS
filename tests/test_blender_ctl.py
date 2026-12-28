@@ -6,6 +6,7 @@ import os
 import socket
 import subprocess
 import sys
+import threading
 import time
 import urllib.error
 import urllib.request
@@ -229,3 +230,39 @@ def test_the_token_may_not_lie_where_blender_is(tmp_path):
 def test_a_token_file_others_can_read_is_refused(ctl):
     with pytest.raises(AssertionError, match="0600"):
         ctl(mode=0o644)
+
+
+def test_the_render_is_started_by_a_thread_that_outlives_the_request(tmp_path, monkeypatch):
+    """bwrap --die-with-parent follows the starting THREAD: started by a request thread, the render dies with it."""
+    sys.path.insert(0, str(SCRIPT.parent))
+    try:
+        import blender_ctl
+    finally:
+        sys.path.remove(str(SCRIPT.parent))
+    for name in ("blender", "bwrap"):
+        (tmp_path / name).write_text("#!/bin/sh\n")
+        (tmp_path / name).chmod(0o755)
+    seen = []
+
+    class Proc:
+        pid, returncode = 0, None
+
+        def __init__(self, *args, **kwargs):
+            seen.append(threading.current_thread())
+
+        def poll(self):
+            return None
+
+    monkeypatch.setattr(blender_ctl.subprocess, "Popen", Proc)
+    engine = blender_ctl.Engine(str(tmp_path / "blender"), str(tmp_path / "bwrap"), str(tmp_path / "jobs"), 100)
+    os.makedirs(engine.job_dir("a1"))
+    (Path(engine.job_dir("a1")) / "scene.blend").write_bytes(b"BLENDER")
+    answers = []
+    request = threading.Thread(target=lambda: answers.append(engine.start("a1", {
+        "holder": "h", "first": 1, "last": 1, "width": 8, "height": 8, "samples": 1, "format": "png",
+        "stop_after_s": 60})))
+    request.start()
+    request.join()
+    engine.timer.cancel()
+    assert answers[0][0] == 200
+    assert seen[0] is not request and seen[0].is_alive()

@@ -78,7 +78,7 @@ async def test_a_new_kind_is_one_entry(tmp_path, monkeypatch, new_kind):
 
 
 def test_a_new_kind_is_named_when_another_one_is_refused(new_kind):
-    with pytest.raises(EngineConfigError, match=r"kind in \('strata-ctl', 'comfyui', 'other'\)"):
+    with pytest.raises(EngineConfigError, match=r"kind in \('strata-ctl', 'comfyui', 'blender', 'other'\)"):
         parse_engine_specs({"gpu_engines": [{**COMFY, "kind": "nope"}]})
 
 
@@ -88,7 +88,7 @@ def test_the_refusal_of_an_unknown_kind_reads_as_before(kind):
     with pytest.raises(EngineConfigError) as err:
         parse_engine_specs({"gpu_engines": [entry]})
     assert str(err.value) == (
-        f"gpu_engines entry needs name, kind in ('strata-ctl', 'comfyui') and url: {entry!r}")
+        f"gpu_engines entry needs name, kind in ('strata-ctl', 'comfyui', 'blender') and url: {entry!r}")
 
 
 def test_a_spec_of_an_unknown_kind_runs_no_images_and_has_no_ctl():

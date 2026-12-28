@@ -28,6 +28,7 @@ A render stops by itself after ``stop_after_s``, whether anybody asks or not.
 from __future__ import annotations
 
 import argparse
+import concurrent.futures
 import glob
 import hmac
 import json
@@ -48,6 +49,10 @@ MAX_SCENE = 2 * 1024 ** 3
 STOP_GRACE_S = 5.0
 REFUSED = "REFUSED:"
 SCRIPT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "render_in_blender.py")
+# Linux ties bwrap's --die-with-parent to the THREAD that started it, not the
+# process. A request thread ends with its answer and would take the render with
+# it, so every render is started by this one thread, which lives as long as the service.
+_SPAWNER = concurrent.futures.ThreadPoolExecutor(max_workers=1, thread_name_prefix="render-start")
 _ROUTE = re.compile(r"^/jobs/(?P<id>[0-9a-f]{1,32})(?P<rest>/scene|/start|/stop|/frames/[0-9]{1,7})?$")
 
 
@@ -210,8 +215,8 @@ class Engine:
                     "--frames", ",".join(map(str, frames)), "--width", str(width), "--height", str(height),
                     "--samples", str(samples), "--format", fmt]
                 with open(job_dir + ".log", "wb") as log:  # beside the job's folder: the job cannot swap it
-                    self.proc = subprocess.Popen(argv, stdin=subprocess.DEVNULL, stdout=log, stderr=log,
-                                                 start_new_session=True)
+                    self.proc = _SPAWNER.submit(subprocess.Popen, argv, stdin=subprocess.DEVNULL, stdout=log,
+                                                stderr=log, start_new_session=True).result()
             except OSError as exc:
                 self.last_error = f"could not start the render: {exc}"
                 return 500, {"error": self.last_error}
