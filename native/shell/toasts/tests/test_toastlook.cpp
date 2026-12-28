@@ -3,6 +3,8 @@
 // cross only for the controller's own pair and only when the whole text is readable, Hide never answers, a reply
 // opens in a second row, a phone-width screen, light and dark.
 #include <QImage>
+#include <QJsonDocument>
+#include <QJsonObject>
 #include <QPainter>
 
 #include "qmlrig.h"
@@ -216,22 +218,155 @@ private Q_SLOTS:
         QCOMPARE(body->property("lineCount").toInt(), 4);
     }
 
+    void a_question_with_a_note_has_no_send_button_and_keeps_its_tick_and_cross()
+    {
+        show(QmlRig::decision(1, u"Publish it?"_s, QmlRig::pair(), true));
+        QTRY_VERIFY(r.one(u"replyOpen"_s));
+        QCOMPARE(r.one(u"replyOpen"_s)->property("text").toString(), u"Note"_s);
+        r.click(r.one(u"replyOpen"_s));
+        QTRY_COMPARE(r.find(u"replyField"_s).size(), 1);
+        // no Send button on a question, the field takes the whole width
+        QVERIFY(r.find(u"replySend"_s).isEmpty());
+        QQuickItem *field = r.one(u"replyField"_s);
+        QQuickItem *yes = r.one(u"toastApprove"_s);
+        QQuickItem *no = r.one(u"toastReject"_s);
+        QVERIFY(field && yes && no);
+        QCOMPARE(QmlRig::a11yName(field), u"Add a note"_s);
+        QCOMPARE(QmlRig::rectOf(field).width(), QmlRig::rectOf(r.one(u"card"_s)).width() - 2 * 10);
+        QQuickItem *box = r.one(u"replyBox"_s);
+        QVERIFY(box);
+        QCOMPARE(box->width(), field->width());
+        // tick and cross stay visible and clickable while the field is open
+        QVERIFY(yes->isVisible() && no->isVisible());
+        QSignalSpy act(r.model, &ToastModel::actionRequested);
+        r.click(yes);
+        QTRY_COMPARE(act.size(), 1);
+        QCOMPARE(act[0][1].toString(), u"approve"_s);
+    }
+
+    void pressing_the_tick_with_a_note_sends_one_answer_and_its_note()
+    {
+        show(QmlRig::decision(1, u"Publish it?"_s, QmlRig::pair(), true));
+        r.click(r.one(u"replyOpen"_s));
+        QTRY_COMPARE(r.find(u"replyField"_s).size(), 1);
+        QTest::sendKeyEvent(QTest::Click, r.view, Qt::Key_unknown, u"the summary"_s, Qt::NoModifier);
+        QSignalSpy act(r.model, &ToastModel::actionRequested);
+        QSignalSpy rep(r.model, &ToastModel::replyRequested);
+        QQuickItem *yes = r.one(u"toastApprove"_s);
+        QVERIFY(yes);
+        r.click(yes);
+        QTRY_COMPARE(rep.size(), 1);
+        QCOMPARE(act.size(), 0);
+        const QJsonObject answer = QJsonDocument::fromJson(rep[0][1].toString().toUtf8()).object();
+        QCOMPARE(answer.value(u"value"_s).toString(), u"approve"_s);
+        QCOMPARE(answer.value(u"note"_s).toString(), u"the summary"_s);
+    }
+
+    void enter_alone_on_a_question_sends_nothing_and_keeps_the_note()
+    {
+        show(QmlRig::decision(1, u"Publish it?"_s, QmlRig::pair(), true));
+        r.click(r.one(u"replyOpen"_s));
+        QTRY_COMPARE(r.find(u"replyField"_s).size(), 1);
+        QTest::sendKeyEvent(QTest::Click, r.view, Qt::Key_unknown, u"the summary"_s, Qt::NoModifier);
+        QSignalSpy act(r.model, &ToastModel::actionRequested);
+        QSignalSpy rep(r.model, &ToastModel::replyRequested);
+        QTest::keyPress(r.view, Qt::Key_Return, Qt::NoModifier);
+        QQuickItem *tick = r.one(u"toastApprove"_s);
+        QVERIFY(tick);
+        QTRY_VERIFY(tick->hasActiveFocus()); // the focus is on the tick, and the tick is not pressed
+        // Enter held down repeats, and the repeats now reach the tick: they must not answer the question
+        for (int i = 0; i < 3; ++i) {
+            QKeyEvent again(QEvent::KeyPress, Qt::Key_Return, Qt::NoModifier, u"\r"_s, true);
+            QCoreApplication::sendEvent(r.view, &again);
+        }
+        QTest::keyRelease(r.view, Qt::Key_Return, Qt::NoModifier);
+        QTest::qWait(50);
+        QCOMPARE(act.size(), 0);
+        QCOMPARE(rep.size(), 0);
+        QQuickItem *input = r.one(u"replyText"_s);
+        QVERIFY(input);
+        QCOMPARE(input->property("text").toString(), u"the summary"_s);
+        // a second, separate Enter presses the tick, and the answer carries the note
+        QSignalSpy once(r.model, &ToastModel::replyRequested);
+        QTest::keyClick(r.view, Qt::Key_Return, Qt::NoModifier);
+        QTRY_COMPARE(once.size(), 1);
+        const QJsonObject answer = QJsonDocument::fromJson(once[0][1].toString().toUtf8()).object();
+        QCOMPARE(answer.value(u"value"_s).toString(), u"approve"_s);
+        QCOMPARE(answer.value(u"note"_s).toString(), u"the summary"_s);
+    }
+
+    void a_refused_question_shows_its_note_and_the_field_takes_the_keyboard_again()
+    {
+        const Toast question = QmlRig::decision(1, u"Publish it?"_s, QmlRig::pair(), true);
+        show(question);
+        r.click(r.one(u"replyOpen"_s));
+        QTRY_COMPARE(r.find(u"replyField"_s).size(), 1);
+        QTest::sendKeyEvent(QTest::Click, r.view, Qt::Key_unknown, u"the summary"_s, Qt::NoModifier);
+        r.click(r.one(u"toastApprove"_s));
+        QTRY_VERIFY(r.find(u"replyField"_s).isEmpty()); // on its way: nothing to type into
+        QVERIFY(!r.ctl->keyboard());
+        r.model->add(question); // refused: notifyd shows the question again
+        QTRY_COMPARE(r.find(u"replyField"_s).size(), 1);
+        QQuickItem *input = r.one(u"replyText"_s);
+        QVERIFY(input);
+        QCOMPARE(input->property("text").toString(), u"the summary"_s);
+        QVERIFY(!r.ctl->keyboard()); // it does not take the keyboard from the window the person is in now
+        r.click(input);
+        QTRY_VERIFY(r.ctl->keyboard());
+    }
+
+    void a_tick_without_a_note_works_as_before()
+    {
+        show(QmlRig::decision(1, u"Publish it?"_s, QmlRig::pair(), true));
+        r.click(r.one(u"replyOpen"_s));
+        QTRY_COMPARE(r.find(u"replyField"_s).size(), 1);
+        QSignalSpy act(r.model, &ToastModel::actionRequested);
+        r.click(r.one(u"toastApprove"_s));
+        QTRY_COMPARE(act.size(), 1);
+        QCOMPARE(act[0][1].toString(), u"approve"_s);
+    }
+
+    void a_message_still_has_its_send_button()
+    {
+        Toast t = QmlRig::mk(u"fd:1"_s, u"Mail"_s, u"New mail"_s, u"An invoice for you"_s);
+        t.inlineReply = true;
+        show(t);
+        QCOMPARE(r.one(u"replyOpen"_s)->property("text").toString(), u"Reply"_s);
+        r.click(r.one(u"replyOpen"_s));
+        QTRY_COMPARE(r.find(u"replyField"_s).size(), 1);
+        QQuickItem *send = r.one(u"replySend"_s);
+        QVERIFY(send);
+        QCOMPARE(QmlRig::a11yName(send), u"Send"_s);
+        QCOMPARE(send->width(), 40.0);
+        QCOMPARE(send->height(), 40.0);
+        // a message has a Send button the field's width does not take, and the tick is not there
+        QVERIFY(r.find(u"toastApprove"_s).isEmpty());
+        QVERIFY(r.find(u"toastReject"_s).isEmpty());
+        // Send sends the text as it is and closes the field; nothing is kept
+        QTest::sendKeyEvent(QTest::Click, r.view, Qt::Key_unknown, u"Thanks"_s, Qt::NoModifier);
+        QSignalSpy rep(r.model, &ToastModel::replyRequested);
+        r.click(send);
+        QTRY_COMPARE(rep.size(), 1);
+        QCOMPARE(rep[0][1].toString(), u"Thanks"_s);
+        QTRY_VERIFY(r.find(u"replyField"_s).isEmpty());
+        QVERIFY(r.model->draft(u"fd:1"_s).isEmpty());
+    }
+
     void reply_opens_a_second_row_and_keeps_its_draft()
     {
-        show(QmlRig::decision(1, u"Can I merge the menu fix?"_s, QmlRig::pair(), true));
+        // A message has a Send button and a field in a second row. (A question has no Send: the tick and the cross answer it.)
+        Toast t = QmlRig::mk(u"fd:1"_s, u"Mail"_s, u"New mail"_s, u"An invoice for you"_s);
+        t.inlineReply = true;
+        show(t);
         QQuickItem *reply = r.one(u"replyOpen"_s);
         QVERIFY(reply);
-        QVERIFY(r.one(u"toastApprove"_s));
         const qreal closed = r.one(u"card"_s) ? r.one(u"card"_s)->height() : 0;
         QCOMPARE(closed, 60.0);
         r.click(reply);
         QTRY_COMPARE(r.find(u"replyField"_s).size(), 1);
         QTRY_VERIFY(r.find(u"replyOpen"_s).isEmpty()); // Reply goes while the field is open
-        QQuickItem *yes = r.one(u"toastApprove"_s);    // cross and tick stay
-        QVERIFY(yes && r.one(u"toastReject"_s));
-        QVERIFY(!r.one(u"toastBody"_s)->property("truncated").toBool());
         QQuickItem *field = r.one(u"replyField"_s);
-        QVERIFY(QmlRig::rectOf(field).top() >= QmlRig::rectOf(yes).bottom());
+        QVERIFY(field);
         QQuickItem *send = r.one(u"replySend"_s);
         QVERIFY(send);
         QCOMPARE(send->width(), 40.0);

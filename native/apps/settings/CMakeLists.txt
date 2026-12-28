@@ -27,7 +27,8 @@ set(ENGINE_SOURCES
   ${TAOS_SHELL_DIR}/display/src/swayrunner.cpp ${TAOS_SHELL_DIR}/display/src/displaycontroller.cpp
   ${TAOS_SHELL_DIR}/display/src/outputwatcher.cpp ${TAOS_SHELL_DIR}/display/src/displaycontroller.h
   ${TAOS_SHELL_DIR}/display/src/outputwatcher.h ${TAOS_SHELL_DIR}/display/src/swayrunner.h
-  ${TAOS_SHELL_DIR}/bar/src/dbusutil.cpp ${TAOS_SHELL_DIR}/bar/src/nmclient.cpp ${TAOS_SHELL_DIR}/bar/src/bluezclient.cpp
+  ${TAOS_SHELL_DIR}/bar/src/dbusutil.cpp ${TAOS_SHELL_DIR}/bar/src/network.cpp ${TAOS_SHELL_DIR}/bar/src/network.h
+  ${TAOS_SHELL_DIR}/bar/src/nmclient.cpp ${TAOS_SHELL_DIR}/bar/src/bluezclient.cpp
   ${TAOS_SHELL_DIR}/bar/src/wifimodel.cpp ${TAOS_SHELL_DIR}/bar/src/btmodel.cpp
   ${TAOS_SHELL_DIR}/bar/src/audiostate.cpp ${TAOS_SHELL_DIR}/bar/src/audio.cpp ${TAOS_SHELL_DIR}/bar/src/pulsebackend.cpp ${TAOS_SHELL_DIR}/bar/src/pulsesamples.cpp
   ${TAOS_SHELL_DIR}/bar/src/audiobackend.h ${TAOS_SHELL_DIR}/bar/src/pulsebackend.h
@@ -50,10 +51,13 @@ add_compile_definitions(QT_DISABLE_DEPRECATED_BEFORE=0x060800 QT_NO_CAST_FROM_AS
 
 # Settings > Apps shows the web apps engine and the Store's overview of installed apps.
 add_subdirectory(${CMAKE_CURRENT_SOURCE_DIR}/../store/core store-core)
+# owner.cpp (inside the Store core) calls ownerDir(). Settings links the real directory, after that core.
+include(${CMAKE_CURRENT_SOURCE_DIR}/../../shell/appgroups/ownerdir.cmake)
 
 add_library(settings_core STATIC
   src/catalog.cpp src/navigator.cpp src/instance.cpp src/filesettings.cpp src/powersettings.cpp src/displaypage.cpp
-  src/aboutinfo.cpp src/shortcuts.cpp src/context.cpp src/gpuplacement.cpp src/gpugroupapp.cpp src/gpupage.cpp src/gpupagegroups.cpp src/updatepage.cpp)
+  src/aboutinfo.cpp src/shortcuts.cpp src/context.cpp src/gpuplacement.cpp src/gpugroupapp.cpp src/gpupage.cpp src/gpupagegroups.cpp src/updatepage.cpp
+  src/saversettings.cpp)
 target_sources(settings_core PRIVATE src/inputdevices.cpp)   # is a keyboard one can type on attached?
 target_include_directories(settings_core PUBLIC src)
 target_link_libraries(settings_core PUBLIC settings_engines taos_store_core taosqt Qt6::Core Qt6::Qml Qt6::Network)
@@ -69,8 +73,17 @@ taos_add_native_app(
   COMMENT "System settings: appearance, displays, dock, notifications, sound, network and more"
   CATEGORIES Settings System
   SOURCES src/main.cpp
-  LIBS settings_core Qt6::Quick Qt6::QuickControls2 Qt6::QuickShapes)
+  LIBS settings_core Qt6::Quick Qt6::QuickControls2 Qt6::QuickShapes taos_appgroups_ownerdir)
 qt_add_resources(taos-settings "settings_qml" PREFIX "/my.taos.settings" BASE ${SETTINGS_RES_BASE} FILES ${SETTINGS_QML_ABS})
+
+# The picture script of Settings > Apps starts this build. It is the same program with the test lookup of the
+# confirmation directory (TAOS_APPGROUPS_OWNER_DIR) in place of the real one, so the script never touches
+# /run/user/<uid>/taos. Never installed.
+add_executable(taos-settings-for-tests src/main.cpp)
+target_link_libraries(taos-settings-for-tests PRIVATE settings_core Qt6::Quick Qt6::QuickControls2 Qt6::QuickShapes
+                      taos_appgroups_ownerdir_for_tests)
+target_compile_definitions(taos-settings-for-tests PRIVATE TAOS_APP_ID="my.taos.settings" TAOS_APP_NAME="Settings")
+qt_add_resources(taos-settings-for-tests "taos-settings-for-tests_qml" PREFIX "/my.taos.settings" BASE ${SETTINGS_RES_BASE} FILES ${SETTINGS_QML_ABS})
 install(FILES ${CMAKE_CURRENT_SOURCE_DIR}/icons/my.taos.settings.svg
         DESTINATION share/icons/hicolor/scalable/apps)
 

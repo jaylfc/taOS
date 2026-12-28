@@ -22,6 +22,7 @@ Flow {
     signal open()
     signal more()
 
+    readonly property Item tick: approveButton // where Enter in a question's note field moves the focus
     readonly property bool pair: approveKey.length > 0
     readonly property bool openOnly: decision && !readable
     readonly property bool showTime: !pair && actions.length === 0 && !canReply && moreCount === 0 && !replying
@@ -81,7 +82,7 @@ Flow {
         // the one thing to do on a message, so it carries the accent
         style: !a.pair && a.actions.length === 0 ? "primary" : ""
         enabled: !a.busy
-        text: qsTr("Reply")
+        text: a.decision ? qsTr("Note") : qsTr("Reply")
         onActivated: a.reply()
     }
     ToastButton {
@@ -93,6 +94,7 @@ Flow {
         onActivated: a.action(a.rejectKey)
     }
     ToastButton {
+        id: approveButton
         objectName: "toastApprove"
         visible: a.pair && !a.openOnly
         glyph: "check"

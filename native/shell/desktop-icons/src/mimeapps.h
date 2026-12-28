@@ -19,4 +19,7 @@ namespace MimeApps {
 QVector<MimeApp> forType(const QString &mime, const QStringList &dataDirs = {}, const QStringList &configDirs = {});
 // Only the apps listed for exactly this type (forType falls back to the type's parents).
 QVector<MimeApp> forExactType(const QString &mime, const QStringList &dataDirs = {}, const QStringList &configDirs = {});
+// The desktop file id of the file manager that opens folders: the first app of forExactType("inode/directory")
+// whose desktop entry has the category FileManager (the person's default when it is one). Empty when there is none.
+QString fileManager(const QStringList &dataDirs = {}, const QStringList &configDirs = {});
 }

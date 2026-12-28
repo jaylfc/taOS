@@ -13,6 +13,8 @@
 #include "gpus.h"
 #include "localstats.h"
 #include "pools.h"
+#include "theme.h"
+#include "wallpaper.h"
 #include "widgetconfig.h"
 
 static QByteArray fx(const char *name) {
@@ -227,6 +229,40 @@ private slots:
         QCOMPARE(ed.value("windows").toInt(), 2);
         QVERIFY(ed.value("focused").toBool());
         QCOMPARE(g[1].toMap().value("label").toString(), QStringLiteral("dev-apps"));
+    }
+
+    void wallpaperQueuesRefreshWhileProcessRunning() {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const QString binDir = dir.path() + QStringLiteral("/bin");
+        QVERIFY(QDir().mkpath(binDir));
+        const QString p1 = dir.path() + QStringLiteral("/pic-1920x1080.png");
+        const QString p2 = dir.path() + QStringLiteral("/pic-2560x1440.png");
+        {
+            QFile f1(p1); QVERIFY(f1.open(QIODevice::WriteOnly)); f1.write("1");
+            QFile f2(p2); QVERIFY(f2.open(QIODevice::WriteOnly)); f2.write("2");
+        }
+        const QString stub = binDir + QStringLiteral("/taos-wallpaper");
+        {
+            QFile sf(stub);
+            QVERIFY(sf.open(QIODevice::WriteOnly));
+            sf.write(QStringLiteral("#!/bin/sh\nsleep 0.15\necho \"%1/pic-$5.png\"\n").arg(dir.path()).toUtf8());
+            sf.close();
+            QVERIFY(sf.setPermissions(QFileDevice::ReadOwner | QFileDevice::WriteOwner | QFileDevice::ExeOwner));
+        }
+        const QByteArray oldPath = qgetenv("PATH");
+        qputenv("PATH", (binDir + QLatin1Char(':') + QString::fromLocal8Bit(oldPath)).toUtf8());
+        qunsetenv("TAOS_OVD_WALLPAPER");
+
+        Theme theme;
+        Wallpaper wp(&theme);
+        // Trigger two quick size changes while the slow stand-in is still running:
+        // the second must be queued and run from finished() so we end on pic-2560x1440.png.
+        wp.setSize(QSize(1920, 1080));
+        wp.setSize(QSize(2560, 1440));
+        QTRY_VERIFY_WITH_TIMEOUT(wp.source().endsWith(QStringLiteral("/pic-2560x1440.png")), 4000);
+
+        qputenv("PATH", oldPath);
     }
 };
 

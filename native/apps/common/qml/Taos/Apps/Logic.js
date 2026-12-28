@@ -181,3 +181,80 @@ function gateDetails(metadata) {
     }
     return { title: g.title, rows: rows }
 }
+
+// Notification rows. Each function uses only its arguments: a row's payload is
+// row.data, and it can be missing.
+
+function textField(v) {
+    return typeof v === "string" ? v : ""
+}
+
+function notificationAgent(row) {
+    var data = row && row.data
+    if (!data || typeof data !== "object")
+        return ""
+    var name = textField(data.from_agent)
+    if (!name) name = textField(data.identity_claim)
+    if (!name) name = textField(data.canonical_id)
+    if (!name) name = textField(data.agent)
+    if (name.charAt(0) === "@")
+        name = name.slice(1)
+    return name
+}
+
+function notificationTile(source, level) {
+    var src = typeof source === "string" ? source : ""
+    var lv = typeof level === "string" ? level : ""
+    if (lv === "error")
+        return { glyph: "alert", hue: "red" }
+    if (lv === "warning")
+        return { glyph: "alert", hue: "orange" }
+    if (src === "system.update")
+        return { glyph: "refresh", hue: "purple" }
+    if (src === "app.installed" || src === "app.failed")
+        return { glyph: "download", hue: "blue" }
+    if (src.indexOf("worker.") === 0 || src.indexOf("backend.") === 0)
+        return { glyph: "server", hue: "teal" }
+    if (src === "disk_quota")
+        return { glyph: "hard-drive", hue: "orange" }
+    if (lv === "success")
+        return { glyph: "check", hue: "green" }
+    return { glyph: "bell", hue: "grey" }
+}
+
+function localParts(ms) {
+    var d = new Date(ms)
+    return { y: d.getFullYear(), m: d.getMonth(), d: d.getDate() }
+}
+
+function sameLocalDay(a, b) {
+    return a.y === b.y && a.m === b.m && a.d === b.d
+}
+
+function clockTime(ts, nowMs) {
+    var now = nowMs === undefined ? Date.now() : nowMs
+    var t = toMillis(ts)
+    var age = now - t
+    if (age >= 0 && age < 60000)
+        return { form: "now", text: "now" }
+    var a = localParts(t)
+    var b = localParts(now)
+    // The same local day comes before "yesterday". Asking yesterday first
+    // labelled every row of today as yesterday.
+    if (sameLocalDay(a, b))
+        return { form: "clock", text: "" }
+    var yest = new Date(b.y, b.m, b.d - 1)
+    if (sameLocalDay(a, localParts(yest.getTime())))
+        return { form: "yesterday", text: "Yesterday" }
+    var months = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
+    return { form: "date", text: a.d + " " + months[a.m] }
+}
+
+function notificationGroup(pinned, ts, nowMs) {
+    if (pinned)
+        return "waiting"
+    var now = nowMs === undefined ? Date.now() : nowMs
+    var a = localParts(toMillis(ts))
+    var b = localParts(now)
+    return sameLocalDay(a, b) ? "today" : "earlier"
+}

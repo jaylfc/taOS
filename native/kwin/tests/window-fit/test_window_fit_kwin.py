@@ -45,7 +45,8 @@ class Session:
     """A private KWin with a dock and the bridge daemon."""
 
     def __init__(self, root, outputs=1, scale=1, profile="desktop", dock=DOCK, start_bridge=True,
-                 supervised=False, kwinrc="[Windows]\nPlacement=Centered\n", extra_env=None):
+                 supervised=False, kwinrc="[Windows]\nPlacement=Centered\n", extra_env=None,
+                 extra_configs=None):
         self.dir = tempfile.mkdtemp(prefix="taos-fit-")
         self.procs = []
         self.seq = 0
@@ -68,6 +69,9 @@ class Session:
         env["PATH"] = stubs + ":" + env["PATH"]
         with open(os.path.join(env["XDG_CONFIG_HOME"], "kwinrc"), "w") as f:
             f.write(kwinrc)
+        for cfg_name, cfg_text in (extra_configs or {}).items():
+            with open(os.path.join(env["XDG_CONFIG_HOME"], cfg_name), "w") as f:
+                f.write(cfg_text)
         bus = subprocess.Popen(["dbus-daemon", "--session", "--nofork", "--print-address=1"], env=env,
                                stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True)
         self.procs.append(bus)

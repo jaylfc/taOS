@@ -13,6 +13,9 @@
 #include "pulsebackend.h"
 #include "soundengine.h"
 
+#include "lockwatch.h"
+#include "toastsettings.h"
+
 namespace {
 void out(const QString &s) { std::fputs(qPrintable(s + '\n'), stdout); }
 int fail(const QString &s) { std::fputs(qPrintable(QStringLiteral("taos-sound: ") + s + '\n'), stderr); return 1; }
@@ -135,7 +138,23 @@ int main(int argc, char **argv) {
         QObject::connect(&pulse, &AudioBackend::stateChanged, &wait, [&] { if (pulse.state().connected && pulse.state().defaultSinkDevice()) wait.quit(); });
         if (!pulse.state().connected) { giveUp.start(3000); wait.exec(); }
         if (!pulse.state().defaultSinkDevice()) return fail(QStringLiteral("no sound output to play on"));
+        // The same probes the running bar uses: Do Not Disturb is the `dnd` state of the toast settings
+        // (not the respect-dnd switch), and the lock is KWin's answer on the session bus, fails closed.
+        ToastSettings dndSettings;
+        Taos::Pairing::LockWatch lockWatch(QDBusConnection::sessionBus());
+        {
+            QEventLoop waitLock;
+            QTimer giveUpLock;
+            giveUpLock.setSingleShot(true);
+            QObject::connect(&lockWatch, &Taos::Pairing::LockWatch::lockedChanged, &waitLock, &QEventLoop::quit);
+            QObject::connect(&giveUpLock, &QTimer::timeout, &waitLock, &QEventLoop::quit);
+            lockWatch.start();
+            giveUpLock.start(1000);  // no answer within a second: count as locked
+            waitLock.exec();
+        }
         SoundEngine engine(&pulse, &settings, &catalog);
+        engine.setProbes([&dndSettings] { return dndSettings.dnd(); },
+                         [&lockWatch] { return lockWatch.locked(); });
         if (a.at(0).startsWith(QLatin1String("event:"))) {
             const QString why = engine.playEvent(a.at(0).mid(6));
             if (why == QLatin1String("unknown event")) return fail(QStringLiteral("unknown event \"%1\"").arg(a.at(0).mid(6)));

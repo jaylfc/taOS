@@ -17,10 +17,12 @@
 #include <unistd.h>
 
 #include "desktopview.h"
+#include "dockpresence.h"
 #include "barmanager.h"
 #include "audio.h"
 #include "baripc.h"
 #include "soundengine.h"
+#include "toastsettings.h"
 #include "battery.h"
 #include "pulsebackend.h"
 #include "clock.h"
@@ -156,6 +158,13 @@ int main(int argc, char **argv) {
     SoundCatalog soundCatalog;
     SoundEngine sounds(&pulse, &soundSettings, &soundCatalog);
     QObject::connect(&audio, &Audio::personChangedVolume, &sounds, &SoundEngine::volumeChangedByPerson);
+    // Do Not Disturb (the `dnd` key of the toast settings, followed live) and the lock screen (KWin's
+    // org.freedesktop.ScreenSaver). Both probes read a value already in memory: a key press never waits on D-Bus.
+    ToastSettings toastSettings;
+    Taos::Pairing::LockWatch lockWatch(QDBusConnection::sessionBus());
+    lockWatch.start();
+    sounds.setProbes([&toastSettings] { return toastSettings.dnd(); },
+                     [&lockWatch] { return lockWatch.locked(); });
     BarIpc ipc(&audio);
     ipc.setSounds(&sounds);
     if (!ipc.listen()) fprintf(stderr, "taos-bar: cannot listen on %s: volume keys will not work\n", qPrintable(ipc.path()));
@@ -176,7 +185,10 @@ int main(int argc, char **argv) {
     Workspaces workspaces(&swayMsg);
     if (haveSway) workspaces.start();
     DesktopView desktopView;   // the shared desktop view setting (icons or overview), see common/desktopview.h
+    DockPresenceClient dockPresence(QDBusConnection::sessionBus());
+    dockPresence.start();
     qmlRegisterSingletonInstance("Taos.Bar", 1, 0, "DesktopView", &desktopView);
+    qmlRegisterSingletonInstance("Taos.Bar", 1, 0, "DockPresence", &dockPresence);
     qmlRegisterSingletonInstance("Taos.Bar", 1, 0, "Workspaces", &workspaces);
     qmlRegisterSingletonInstance("Taos.Bar", 1, 0, "Display", &display);
     qmlRegisterSingletonInstance("Taos.Bar", 1, 0, "Theme", &theme);
@@ -205,6 +217,7 @@ int main(int argc, char **argv) {
     o.displayMenuUrl = QStringLiteral("qrc:/taos/bar/qml/DisplayMenu.qml");
     o.osdUrl = QStringLiteral("qrc:/taos/bar/qml/Osd.qml");
     o.host = &menuHost;
+    o.dockPresence = &dockPresence;
     BarManager mgr(o);
 
     fprintf(stderr, "taos-bar %s outputs=%s theme=%s/%s source=%s height=%d reduce-motion=%d\n", TAOS_BAR_VERSION,
@@ -248,7 +261,6 @@ int main(int argc, char **argv) {
     Taos::Pairing::PairingController::Options pairOpts;
     pairOpts.runtimeDir = qEnvironmentVariable("XDG_RUNTIME_DIR");
     Taos::Pairing::PairingController pairing(pairOpts);
-    Taos::Pairing::LockWatch lockWatch(QDBusConnection::sessionBus());
     Taos::Pairing::registerQmlTypes();
     Taos::Pairing::DialogHost pairDialog(&pairing, mgr.engine(), [](QQuickView *v, QScreen *s) {
         auto *w = LayerShellQt::Window::get(v);
@@ -287,7 +299,6 @@ int main(int argc, char **argv) {
     // The phone profile switches it off: nothing is asked, shown or bound.
     if (qEnvironmentVariable("TAOS_DEVICE_PAIRING") != QLatin1String("off")) {
         focusKey.start();
-        lockWatch.start();
         pairing.start();
     }
     // Screenshots and demos: TAOS_BAR_OPEN_MENU=network|audio opens that menu once the bar is up (no pointer needed).

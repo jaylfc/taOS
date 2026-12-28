@@ -14,9 +14,17 @@ Item {
     readonly property int insetTop: kind === "raised" ? bw : (lineSide === "top" ? bw : 0)
     readonly property int insetBottom: kind === "raised" ? bw : (lineSide === "bottom" ? bw : 0)
 
+    readonly property bool blurred: Theme.compositorBlur && s.kind === "translucent"
+
     Rectangle {
         anchors.fill: parent
-        color: s.kind === "solid" ? Theme.ground : s.kind === "raised" ? Theme.surface : Theme.barBackground
+        color: s.kind === "solid" ? Theme.ground : s.kind === "raised" ? Theme.surface : (s.blurred ? "transparent" : Theme.barBackground)
+        gradient: s.blurred ? barBlurGrad : null
+        Gradient {
+            id: barBlurGrad
+            GradientStop { position: 0.0; color: Theme.glassBlurTop }
+            GradientStop { position: 1.0; color: Theme.glassBlurBottom }
+        }
     }
     Rectangle {   // hairline
         visible: s.kind !== "raised" && s.bw > 0

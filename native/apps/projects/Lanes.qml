@@ -19,11 +19,13 @@ Item {
     signal cursorTo(string id)
     objectName: "lanes"
 
+    property bool hideFinished: root.engine.hideFinished
     function columnAt(scenePoint) {
         const p = headerRow.mapFromItem(null, scenePoint.x, scenePoint.y)
         if (p.x < 0 || p.x > headerRow.width || p.y < -4000 || p.y > 4000) return ""
-        const w = headerRow.width / 3
-        return ["ready", "inprogress", "done"][Math.max(0, Math.min(2, Math.floor(p.x / w)))]
+        const cols = hideFinished ? ["ready", "inprogress"] : ["ready", "inprogress", "done"]
+        const w = headerRow.width / cols.length
+        return cols[Math.max(0, Math.min(cols.length - 1, Math.floor(p.x / w)))]
     }
     function reveal(id) {}
 
@@ -38,8 +40,10 @@ Item {
             Layout.topMargin: 6
             spacing: 12
             Repeater {
-                model: [{t: qsTr("Ready"), c: root.engine.readyCount, id: "ready"}, {t: qsTr("In progress"), c: root.engine.progressCount, id: "inprogress"},
-                        {t: qsTr("Done"), c: root.engine.doneCount, id: "done"}]
+                model: hideFinished
+                    ? [{t: qsTr("Ready"), c: root.engine.readyCount, id: "ready"}, {t: qsTr("In progress"), c: root.engine.progressCount, id: "inprogress"}]
+                    : [{t: qsTr("Ready"), c: root.engine.readyCount, id: "ready"}, {t: qsTr("In progress"), c: root.engine.progressCount, id: "inprogress"},
+                       {t: qsTr("Done"), c: root.engine.doneCount, id: "done"}]
                 delegate: Rectangle {
                     required property var modelData
                     Layout.fillWidth: true
@@ -111,7 +115,7 @@ Item {
                     anchors { top: laneHead.bottom; topMargin: 8; left: parent.left; right: parent.right; bottom: parent.bottom }
                     spacing: 12
                     Repeater {
-                        model: [lane.ready, lane.progress, lane.done]
+                        model: hideFinished ? [lane.ready, lane.progress] : [lane.ready, lane.progress, lane.done]
                         delegate: BoardColumn {
                             required property var modelData
                             required property int index
@@ -121,7 +125,7 @@ Item {
                             inLane: true
                             model: modelData
                             count: modelData ? modelData.count : 0
-                            dropActive: root.dropColumn === ["ready", "inprogress", "done"][index]
+                            dropActive: root.dropColumn === (hideFinished ? ["ready", "inprogress"] : ["ready", "inprogress", "done"])[index]
                             emptyText: ""
                             delegate: BoardTile {
                                 width: ListView.view ? ListView.view.width : 240

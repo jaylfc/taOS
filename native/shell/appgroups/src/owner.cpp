@@ -105,16 +105,15 @@ void writeAll(int fd, QByteArray b)
 
 QByteArray json(const QJsonObject &o) { return QJsonDocument(o).toJson(QJsonDocument::Compact); }
 
-} // namespace
-
-QString ownerDir()
+// A real directory (lstat, so not a symlink), owned by this account, with no rights for group or others.
+bool privateDirectory(const QString &dir)
 {
-    const QString o = qEnvironmentVariable("TAOS_APPGROUPS_OWNER_DIR");
-    if (!o.isEmpty())
-        return o;
-    const QString x = qEnvironmentVariable("XDG_RUNTIME_DIR");
-    return x.isEmpty() ? QString() : x + u"/taos"_s;
+    const QByteArray p = QFile::encodeName(dir);
+    struct stat st{};
+    return !p.isEmpty() && ::lstat(p.constData(), &st) == 0 && S_ISDIR(st.st_mode) && st.st_uid == ::geteuid() && (st.st_mode & 077) == 0;
 }
+
+} // namespace
 
 QString ownerSocketPath()
 {
@@ -127,6 +126,11 @@ OwnerProof consumeOwnerNonce(const QString &nonce, const QString &action, const 
     OwnerProof r;
     if (nonce.isEmpty()) {
         r.error = u"no confirmation from the person was given"_s;
+        return r;
+    }
+    // The folder, before any connect. A directory others can enter is not the Store.
+    if (!privateDirectory(ownerDir())) {
+        r.error = u"the Store is not running, so there is nobody to confirm"_s;
         return r;
     }
     sockaddr_un addr;
@@ -256,7 +260,7 @@ bool OwnerGate::start(QString *error)
     QDir().mkpath(dir);
     ::chmod(QFile::encodeName(dir).constData(), 0700);
     struct stat st{};
-    if (::lstat(QFile::encodeName(dir).constData(), &st) != 0 || !S_ISDIR(st.st_mode) || st.st_uid != ::geteuid() || (st.st_mode & 077) != 0)
+    if (!privateDirectory(dir))
         return fail(u"the confirmation directory is not private to you"_s);
     // a live server already owns the socket: do not take it over
     if (::lstat(addr.sun_path, &st) == 0) {

@@ -9,7 +9,7 @@
 
 bool DockItem::operator==(const DockItem &o) const {
     return kind == o.kind && key == o.key && desktopId == o.desktopId && location == o.location && name == o.name && icon == o.icon && title == o.title
-        && pinned == o.pinned && running == o.running && focused == o.focused && launching == o.launching
+        && pinned == o.pinned && running == o.running && focused == o.focused && urgent == o.urgent && launching == o.launching
         && canNewWindow == o.canNewWindow && windows == o.windows && minimisedCount == o.minimisedCount && windowId == o.windowId
         && showLocationMark == o.showLocationMark && zone == o.zone && itemId == o.itemId && badge == o.badge && detail == o.detail;
 }
@@ -77,6 +77,7 @@ void DockModel::rebuild() {
         for (const WindowInfo &w : g->w) {
             it.windows << w.id;
             if (w.focused && !w.minimised) it.focused = true;
+            if (w.urgent) it.urgent = true;
             if (w.minimised) ++it.minimisedCount;
         }
         std::sort(it.windows.begin(), it.windows.end());
@@ -197,20 +198,45 @@ QVector<DockItem> DockModel::byZone(QVector<DockItem> pinned, QVector<DockItem> 
     for (QVector<DockItem> *items : {&pinned, &open})
         for (DockItem &it : *items)
             if (it.key == QLatin1String(kDecisionsApp)) { it.itemId = QStringLiteral("decisions"); it.badge = m_decisions; }
+    bool appsInSystem = false;
+    for (const DockZone &z : m_zones)
+        if (z.id == QLatin1String("system") && z.items.contains(QLatin1String("apps"))) appsInSystem = true;
+    bool launcherEmitted = appsInSystem;
     QVector<DockItem> out;
     for (const DockZone &z : m_zones) {
         if (!z.show) continue;
         if (z.id == QLatin1String("pinned")) {
+            if (!launcherEmitted) {
+                out << DockZoneItems::make(QStringLiteral("apps"), QStringLiteral("apps"), m_notifications, m_downloads, m_newestDownload);
+                launcherEmitted = true;
+            }
             for (DockItem &it : pinned) { it.zone = z.id; out << it; }
         } else if (z.id == QLatin1String("open")) {
+            if (!launcherEmitted) {
+                out << DockZoneItems::make(QStringLiteral("apps"), QStringLiteral("apps"), m_notifications, m_downloads, m_newestDownload);
+                launcherEmitted = true;
+            }
             if (!pinnedShown)
                 for (DockItem &it : pinned) if (it.running) { it.zone = z.id; out << it; }
             for (DockItem &it : open) { it.zone = z.id; out << it; }
             for (DockItem &it : mins) { it.zone = z.id; out << it; }
         } else {
+            // Measuring islands: agents, cpu, memory sit before status/pill; limits and disk sit after.
+            if (z.id == QLatin1String("system")) {
+                for (const QString &mid : {QStringLiteral("agents"), QStringLiteral("cpu"), QStringLiteral("memory")}) {
+                    if (m_visibleMetrics.contains(mid))
+                        out << DockZoneItems::make(QStringLiteral("metrics"), mid, m_notifications, m_downloads, m_newestDownload);
+                }
+            }
             for (const QString &id : z.items)
                 if (!(bellPinned && id == QLatin1String("notifications")))
                     out << DockZoneItems::make(z.id, id, m_notifications, m_downloads, m_newestDownload);
+            if (z.id == QLatin1String("system")) {
+                for (const QString &mid : {QStringLiteral("limits"), QStringLiteral("disk")}) {
+                    if (m_visibleMetrics.contains(mid))
+                        out << DockZoneItems::make(QStringLiteral("metrics"), mid, m_notifications, m_downloads, m_newestDownload);
+                }
+            }
         }
     }
     return out;
@@ -219,6 +245,12 @@ QVector<DockItem> DockModel::byZone(QVector<DockItem> pinned, QVector<DockItem> 
 void DockModel::setZones(const QVector<DockZone> &z) {
     if (z == m_zones) return;
     m_zones = z;
+    rebuild();
+}
+
+void DockModel::setVisibleMetrics(const QStringList &ids) {
+    if (ids == m_visibleMetrics) return;
+    m_visibleMetrics = ids;
     rebuild();
 }
 
@@ -242,9 +274,17 @@ void DockModel::setDownloads(int count, const QString &newest) {
 }
 
 QVector<DockModel::ZoneRun> DockModel::zoneRuns() const {
+    auto islandId = [](const DockItem &it) {
+        if (it.zone == QLatin1String("metrics")) return QStringLiteral("metric:") + it.itemId;
+        if (it.itemId == QLatin1String("pill")) return QStringLiteral("pill");
+        if (it.zone == QLatin1String("apps") || it.zone == QLatin1String("pinned") || it.zone == QLatin1String("open"))
+            return QStringLiteral("apps");
+        return it.zone;
+    };
     QVector<ZoneRun> runs;
     for (int i = 0; i < m_items.size(); ++i) {
-        if (runs.isEmpty() || runs.last().zone != m_items[i].zone) runs << ZoneRun{m_items[i].zone, i, 0};
+        const QString id = islandId(m_items[i]);
+        if (runs.isEmpty() || runs.last().zone != id) runs << ZoneRun{id, i, 0};
         ++runs.last().count;
     }
     return runs;
@@ -315,6 +355,7 @@ QVariant DockModel::data(const QModelIndex &i, int role) const {
     case PinnedRole: return it.pinned;
     case RunningRole: return it.running;
     case FocusedRole: return it.focused;
+    case UrgentRole: return it.urgent;
     case LaunchingRole: return it.launching;
     case WindowCountRole: return it.windows.size();
     case MinimisedCountRole: return it.minimisedCount;
@@ -338,7 +379,7 @@ QVariant DockModel::data(const QModelIndex &i, int role) const {
 
 QHash<int, QByteArray> DockModel::roleNames() const {
     return {{KindRole, "kind"}, {KeyRole, "key"}, {NameRole, "name"}, {IconRole, "icon"}, {PinnedRole, "pinned"},
-            {RunningRole, "running"}, {FocusedRole, "focused"}, {LaunchingRole, "launching"},
+            {RunningRole, "running"}, {FocusedRole, "focused"}, {UrgentRole, "urgent"}, {LaunchingRole, "launching"},
             {WindowCountRole, "windowCount"}, {MinimisedCountRole, "minimisedCount"}, {AccessibleRole, "accessibleText"},
             {TooltipRole, "tooltip"}, {WindowIdRole, "windowId"}, {TitleRole, "title"}, {LocationRole, "location"},
             {ShowLocationMarkRole, "showLocationMark"}, {TooltipDetailRole, "tooltipDetail"}, {ZoneRole, "zone"},

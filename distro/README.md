@@ -15,8 +15,8 @@ Packages live under `packages/<name>/` as plain dpkg-deb trees;
 | 4 | taos-gpu (driver) | `taos-gpu driver`: official vendor GPU drivers. An NVIDIA GPU gets NVIDIA's official driver from NVIDIA's own apt repo by default; `TAOS_NVIDIA_DRIVER=open` keeps the open-source driver, `skip` leaves it alone. AMD and Intel use the in-kernel driver with Mesa. Handles the Secure Boot key enrollment. |
 | 5 | taos-tools | `taos-screenshot [--json] [--output NAME] [file.png]`: grabs the Wayland session with grim, else the console framebuffer with fbgrab. Prints the path (or one JSON object with source, width and height). |
 | 6 | taos-power | `taos-power` command: a taOS machine does not sleep by default. The `always-on` profile (default without a battery) never suspends or hibernates; `battery` (default with a battery) allows suspend and changes nothing. An optional CPU tune is off unless chosen. Choose at install with `TAOS_POWER_PROFILE`. |
-| 7 | taos-wallpapers | The approved taOS wallpaper set (neural, flow, mesh, terrain), dark and light, pre-rendered JPEG at 3840x2160, 3840x1200 and 1080x2400 under `/usr/share/taos/wallpapers/<id>/` with an `index.json`. `taos-wallpaper list\|path` prints the best file for a size. |
-| 8 | taos-desktop-session | The graphical login screen (greetd, the native greeter or gtkgreet in a cage kiosk, VT 7) and the taOS desktop session on KWin. Installing it does not start the graphical login; `sudo taos-desktop enable` turns it on. |
+| 7 | taos-wallpapers | The approved taOS wallpaper set (neural, flow, mesh, terrain, fjord, dune), dark and light, pre-rendered JPEG for standard (3840x2160, 3840x2400), ultrawide (3440x1440, 3840x1200, 5120x1440) and phone (1080x2400) screens under `/usr/share/taos/wallpapers/<id>/` with an `index.json`. `taos-wallpaper list\|path` prints the best file for a size. |
+| 8 | taos-desktop-session | The graphical login screen (greetd, the native greeter or gtkgreet in a cage kiosk, VT 7), the taOS desktop session on KWin, and `taos-network` (NetworkManager for Wi-Fi with safe cable handover). Installing it does not start the graphical login; `sudo taos-desktop enable` turns it on. |
 
 ## Display GPU
 
@@ -66,13 +66,13 @@ The CPU tune is separate and optional (`TUNE=off` by default). `performance` set
 
 ## Wallpapers
 
-The set comes from the approved round 2 designs: four wallpapers (neural, the default, then flow, mesh and terrain), each with a dark and a light variant and the taOS wordmark in the centre. Every file is a JPEG at quality 90 named `<variant>-<WxH>.jpg` under `/usr/share/taos/wallpapers/<id>/`, in three sizes: 3840x2160 (desktop), 3840x1200 (ultrawide) and 1080x2400 (phone, portrait). `/usr/share/taos/wallpapers/index.json` lists id, title, variants and files, and names the default.
+Six wallpapers, each with a dark and a light variant: neural (the default), flow, mesh and terrain from the approved round 2 designs, with the taOS wordmark in the centre, and fjord and dune, two plain landscapes of soft waves without a wordmark. Every file is a JPEG named `<variant>-<WxH>.jpg` under `/usr/share/taos/wallpapers/<id>/`, in six sizes: 3840x2160 (16:9), 3840x2400 (16:10), 3440x1440 (21:9 ultrawide), 3840x1200 (32:10 ultrawide), 5120x1440 (32:9 ultrawide) and 1080x2400 (phone, portrait). Each size is drawn for its shape, not cut out of another one. `/usr/share/taos/wallpapers/index.json` lists id, title, variants and files, and names the default.
 
     taos-wallpaper list                                        # ids, the default is marked
     taos-wallpaper path                                        # default wallpaper, dark, 3840x2160
     taos-wallpaper path --variant light --size 1080x2400 mesh
 
-`taos-wallpaper path` picks the file closest to the requested size (same orientation first, then nearest aspect ratio, then the smallest file that is large enough) and prints its path. It does not talk to the compositor. The originals are WebGL2 shaders (one GLSL fragment shader each, plus a wordmark signed distance field generated from text at start-up), which no compositor wallpaper tool can run, so the package ships the rendered rasters only.
+`taos-wallpaper path` picks the file closest to the requested size (same orientation first, then nearest aspect ratio, then the smallest file that is large enough) and prints its path. It does not talk to the compositor. The originals of the first four are WebGL2 shaders (one GLSL fragment shader each, plus a wordmark signed distance field generated from text at start-up), which no compositor wallpaper tool can run, so the package ships the rendered rasters only.
 
 ## Desktop session
 
@@ -94,6 +94,23 @@ Display GPU: the session reads `/dev/dri/taos-display` (the symlink taos-gpu kee
     taos-desktop status          # enabled, VT, display GPU node, shell entry point
 
 Installing the package never starts greetd, never changes the default target and does not link the taOS login config in. Caveat: Debian's own greetd package enables its stock unit on first install (Debian's default target is graphical), so at the next boot stock greetd, a text login on VT 7 and not the taOS screen, can start. If that is unwanted run `sudo taos-desktop disable` right after installing. `taos-desktop status` shows `login screen: not active` until `enable`.
+
+## Network
+
+`taos-desktop-session` depends on `network-manager` and `wpasupplicant` so both first installs (`distro/setup.sh`) and existing desktops updated by `taos-update` receive working Wi-Fi management. To protect existing connections on first start, the package ships `/usr/lib/NetworkManager/conf.d/50-taos.conf` (non-conffile, `unmanaged-devices=*,except:type:wifi`) and writes `/etc/NetworkManager/conf.d/50-taos.conf` in `preinst` before `network-manager` configures and starts:
+
+- When `ifupdown`, `systemd-networkd` or `netplan` already manages a connection, `50-taos.conf` keeps NetworkManager on Wi-Fi only (`unmanaged-devices=*,except:type:wifi`), leaving cables, bridges, container links and tunnels untouched. If the default route itself runs over Wi-Fi through another tool, that wireless interface is also left unmanaged.
+- When no other network tool is configured, `50-taos.conf` unmanages only bridges, tunnels and container links.
+- Existing user files in `/etc/NetworkManager/conf.d/` are never overwritten, and no other network service is ever stopped or restarted.
+
+    taos-network status                         # NetworkManager state, config and taken cables
+    taos-network check                          # print the plan without changing anything
+    sudo taos-network setup                     # idempotent NetworkManager setup
+    sudo taos-network take-cable IFACE [--only-link]  # move a DHCP cable from ifupdown to NetworkManager
+    sudo taos-network undo-cable [IFACE]        # restore the backed-up ifupdown stanza and config
+    sudo taos-network undo                      # remove only what taos-network setup created
+
+`take-cable` understands `dhcp`, `mtu`, and `post-up ip addr add` directives in `/etc/network/interfaces` (or `interfaces.d/`) and refuses any unknown stanza without changing disk state. Before switching, it backs up the original files and arms a 3-minute independent per-interface `systemd-run` rollback timer (`taos-network-undo-cable-<IFACE>`) that runs `undo-cable <IFACE>` unless connectivity is proved (global address on `IFACE`, default route present, and gateway responds). Unless `--only-link` is passed, it refuses if the cable is the only working connection. The polkit policy `my.taos.network.take-cable` (`/usr/share/polkit-1/actions/my.taos.network.policy`) allows the desktop menu and Settings (Part 2) to invoke `pkexec /usr/sbin/taos-network take-cable IFACE` with administrator authentication; `taos-network` itself strictly validates `IFACE` (rejecting options, non-interface characters, `lo`, and virtual interfaces). `undo` restores any taken cables before removing `/etc/NetworkManager/conf.d/50-taos.conf`, so no interface is left without an owner.
 
 The older `os-build/` tree (Armbian per-board images) predates this and is
 not used by the desktop distro.

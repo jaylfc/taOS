@@ -54,10 +54,12 @@ struct Filters
     QString search;
     QStringList assignees, labels;
     QList<int> priorities;
-    bool any() const { return !search.isEmpty() || !assignees.isEmpty() || !labels.isEmpty() || !priorities.isEmpty(); }
+    bool hideFinished = false;
+    bool any() const { return !search.isEmpty() || !assignees.isEmpty() || !labels.isEmpty() || !priorities.isEmpty() || hideFinished; }
     int activeCount() const;
 };
 /// Search matches id, title, body and labels, case insensitive, every word. Assignee filter is holder or assignee.
+/// When hideFinished is true, cards with status "closed" are excluded.
 bool matches(const Card &c, const Filters &f);
 
 enum class GroupBy { Assignee, Parent, Label, Priority };

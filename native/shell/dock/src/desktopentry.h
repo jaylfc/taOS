@@ -14,6 +14,7 @@ struct DesktopEntry {
     QString id;               // file id without ".desktop" (subdirectories joined with "-")
     QString path;
     QString name, icon, exec, startupWMClass, taosAppId;
+    QStringList categories;     // Categories, split on ';'
     QString containerApp;     // X-taOS-ContainerApp: an app installed in an app group (its launcher, not a host copy of the same program)
     QString appGroup;         // X-taOS-AppGroup: the app group this entry belongs to (empty for a host app)
     QString webApp;           // X-taOS-WebApp: id of a web app this entry launches

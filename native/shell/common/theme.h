@@ -50,6 +50,12 @@ class Theme : public QObject {
     Q_PROPERTY(QColor glassTint READ glassTint NOTIFY changed)
     Q_PROPERTY(QColor glassVeil READ glassVeil NOTIFY changed)
     Q_PROPERTY(QColor glassStroke READ glassStroke NOTIFY changed)
+    // Real-blur glass tokens (used when KWin advertises blur + contrast): vertical tint guaranteed >= 4.5:1 text contrast, and fading 1 px rim.
+    Q_PROPERTY(bool compositorBlur READ compositorBlur CONSTANT)
+    Q_PROPERTY(QColor glassBlurTop READ glassBlurTop NOTIFY changed)
+    Q_PROPERTY(QColor glassBlurBottom READ glassBlurBottom NOTIFY changed)
+    Q_PROPERTY(QColor glassRimTop READ glassRimTop NOTIFY changed)
+    Q_PROPERTY(QColor glassRimBottom READ glassRimBottom NOTIFY changed)
     // Colour of drop shadows under menus and panels (opaque; the caller sets the opacity).
     Q_PROPERTY(QColor shadow READ shadow NOTIFY changed)
     Q_PROPERTY(QColor glassHighlight READ glassHighlight NOTIFY changed)
@@ -88,6 +94,7 @@ class Theme : public QObject {
     Q_PROPERTY(QString activeTitle READ activeTitle NOTIFY skinChanged)
     Q_PROPERTY(int trayWidth READ trayWidth NOTIFY changed)
     Q_PROPERTY(QString wallpaperPath READ wallpaperPath NOTIFY skinChanged)
+    Q_PROPERTY(QString wallpaperId READ wallpaperId NOTIFY skinChanged)
     Q_PROPERTY(QColor bevelLight READ bevelLight NOTIFY changed)
     Q_PROPERTY(QColor bevelDark READ bevelDark NOTIFY changed)
     // Layout: notify layoutChanged, once per theme switch.
@@ -108,7 +115,8 @@ public:
     // Show `def` in `variant` (falls back to dark when the theme lacks it). Animated when a
     // theme is already showing, transitionMs > 0 and motion is not reduced. Returns false
     // (nothing changes) when the definition has no usable variant.
-    bool apply(const ThemeDef &def, const QString &variant, bool reduceMotionFlag);
+    bool apply(const ThemeDef &def, const QString &variant, bool reduceMotionFlag,
+               const QString &wallpaperId = QString(), const QString &wallpaperPathOverride = QString());
 
     // Convenience for tools and tests: the first valid `<dir>/<id>/theme.json` of `searchDirs`,
     // else the theme file at `builtinPath`. Never animates. False (and `error`) when neither is usable.
@@ -154,6 +162,11 @@ public:
     QColor glassTint() const;
     QColor glassVeil() const;
     QColor glassStroke() const;
+    bool compositorBlur() const;
+    QColor glassBlurTop() const;
+    QColor glassBlurBottom() const;
+    QColor glassRimTop() const;
+    QColor glassRimBottom() const;
     QColor shadow() const { return QColor(0, 0, 0); }
     QColor glassHighlight() const;
     QColor scrim() const;
@@ -198,7 +211,8 @@ public:
     // The width of the taskbar's tray (display, network, sound and the clock), derived from the skin so that taos-bar,
     // which draws the tray, and taos-dock, which draws the taskbar beside it, agree without talking to each other.
     int trayWidth() const;
-    QString wallpaperPath() const { return m_wallpaper; }   // absolute, "" when the theme has none
+    QString wallpaperPath() const { return m_wallpaper; }   // absolute, "" when using a wallpaper index id or none
+    QString wallpaperId() const { return m_wallpaperId; }   // wallpaper index id, "" when using a theme's own file or none
     QColor bevelLight() const;   // the lit edge of a raised surface, derived from the tokens
     QColor bevelDark() const;    // the shaded edge
     // A corner radius the way the skin wants it: `base` (what the shell drew before skins) times radiusScale.
@@ -229,6 +243,7 @@ private:
     Skin m_skin;
     LayoutSpec m_layout;
     QString m_wallpaper;
+    QString m_wallpaperId;
     QSet<QString> m_fontFiles;
     QString m_themeButtons = QStringLiteral("left"), m_buttonsOverride;
     bool m_have = false, m_reduce = false;

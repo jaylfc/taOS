@@ -8,7 +8,7 @@
 
 bool WindowInfo::operator==(const WindowInfo &o) const {
     return id == o.id && appId == o.appId && title == o.title && pid == o.pid && workspace == o.workspace
-        && focused == o.focused && minimised == o.minimised && floating == o.floating
+        && focused == o.focused && urgent == o.urgent && minimised == o.minimised && floating == o.floating
         && fullscreen == o.fullscreen && fullSize == o.fullSize && output == o.output;
 }
 
@@ -34,6 +34,7 @@ bool parseList(const QByteArray &json, QVector<WindowInfo> *out, QString *error)
         w.pid = o.value(QStringLiteral("pid")).toInt();
         w.workspace = o.value(QStringLiteral("workspace")).toVariant().toString();
         w.focused = o.value(QStringLiteral("focused")).toBool();
+        w.urgent = o.value(QStringLiteral("urgent")).toBool(o.value(QStringLiteral("demands_attention")).toBool());
         w.minimised = o.value(QStringLiteral("minimised")).toBool();
         w.floating = o.value(QStringLiteral("floating")).toBool();
         w.fullscreen = o.value(QStringLiteral("fullscreen")).toBool();
@@ -74,6 +75,7 @@ QByteArray toJson(const QVector<WindowInfo> &ws) {
         o[QStringLiteral("pid")] = w.pid;
         o[QStringLiteral("workspace")] = w.workspace;
         o[QStringLiteral("focused")] = w.focused;
+        if (w.urgent) o[QStringLiteral("urgent")] = true;
         o[QStringLiteral("minimised")] = w.minimised;
         o[QStringLiteral("floating")] = w.floating;
         o[QStringLiteral("fullscreen")] = w.fullscreen;
@@ -105,6 +107,7 @@ static void walk(const QJsonObject &n, const QString &output, const QString &wor
             w.pid = pid;
             w.workspace = ws2 == QLatin1String("__i3_scratch") ? QString() : ws2;
             w.focused = n.value(QStringLiteral("focused")).toBool();
+            w.urgent = n.value(QStringLiteral("urgent")).toBool();
             w.floating = type == QLatin1String("floating_con");
             w.fullscreen = n.value(QStringLiteral("fullscreen_mode")).toInt() != 0;
             w.output = out2 == QLatin1String("__i3") ? QString() : out2;

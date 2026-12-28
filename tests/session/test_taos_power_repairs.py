@@ -44,7 +44,7 @@ def test_a_change_that_alters_nothing_in_the_plan_does_not_arm_again(rig):
     armed = []
     real = r.seat.arm
     r.seat.arm = lambda timeouts: (armed.append(list(timeouts)), real(timeouts))
-    r.change(dict(BEFORE, keep_on_media=False, sleep_battery=30, another_key=1))
+    r.change(dict(BEFORE, keep_on_media=False, sleep_battery=30, another_key=1, beam_cpu="cores", beam_net=True))
     assert armed == []
     r.seat.to(15)
     assert r.log[-2:] == [(15, "lock"), (15, "sleep")], r.log
@@ -135,7 +135,7 @@ NEVER = "The display stays on, so the screen never locks by itself."
 def stale_services():
     gone = subprocess.Popen(["true"])
     gone.wait()
-    return [pytest.param({"rules": 0}, id="old service"), pytest.param({"pid": gone.pid}, id="dead service"),
+    return [pytest.param({"rules": 0}, id="old service"), pytest.param({"rules": 2}, id="15 minute service"), pytest.param({"pid": gone.pid}, id="dead service"),
             pytest.param(None, id="no service")]
 
 
@@ -172,17 +172,17 @@ def test_a_file_without_a_screensaver_needs_no_new_service(env):
 def test_the_running_service_says_it_knows_the_rule(svc):
     write(svc.env.file, {"saver_start": 10, "display_off": 0})
     svc.start(armed=False)
-    wait_for(lambda: svc.comp.timeouts() == [25000], what="the lock timer")
+    wait_for(lambda: svc.comp.timeouts() == [10000, 15000], what="the lock timer")
     wait_for(lambda: "Sign out" not in svc.env.cli("status").stdout, what="the service's state")
     plan = svc.env.plan()
-    assert lock_times(plan) == [25] and "needs_sign_in" not in plan, plan
+    assert lock_times(plan) == [15] and "needs_sign_in" not in plan, plan
 
 
 # ---- 10.0 means the same to the service and the page ------------------------------------------------------------
 
 def test_a_whole_float_screensaver_time_is_that_time(env):
     write(env.file, '{"saver_start": 10.0, "display_off": 0}')
-    assert lock_times(env.plan()) == [1500]                            # 10, then the 15 minute password delay
+    assert lock_times(env.plan()) == [900]                             # 10, then the 5 minute password delay
     assert env.cli("get", "saver_start").stdout.strip() == "10"
     assert "saver_start" not in env.cli("status").stdout
 

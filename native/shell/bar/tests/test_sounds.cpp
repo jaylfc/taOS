@@ -313,6 +313,31 @@ private slots:
         locked = false; dnd = false;
         QCOMPARE(eng.blockedReason("notification"), QString());
     }
+    // Do Not Disturb and the lock screen follow their probes live, and the switches gate them.
+    void dndAndLockFollowProbesLive() {
+        Env e; SoundSettings s(e.cfg); SoundCatalog c = e.catalog();
+        FakeAudioBackend b; basic(b);
+        SoundEngine eng(&b, &s, &c);
+        bool dnd = false, locked = false;
+        eng.setProbes([&] { return dnd; }, [&] { return locked; });
+        QCOMPARE(eng.blockedReason("notification"), QString());
+        // locked with Do Not Disturb off: the lock screen silences
+        locked = true;
+        QCOMPARE(eng.blockedReason("notification"), QStringLiteral("lock screen"));
+        // allowed on the lock screen with Do Not Disturb off: nothing silences
+        eng.setAllowOnLock(true);
+        QCOMPARE(eng.blockedReason("notification"), QString());
+        // Do Not Disturb on: silences
+        dnd = true;
+        QCOMPARE(eng.blockedReason("notification"), QStringLiteral("do not disturb"));
+        // respecting it switched off: the state no longer matters
+        eng.setRespectDnd(false);
+        QCOMPARE(eng.blockedReason("notification"), QString());
+        // back to the default: unlocked and quiet
+        eng.setRespectDnd(true); eng.setAllowOnLock(false);
+        dnd = false; locked = false;
+        QCOMPARE(eng.blockedReason("notification"), QString());
+    }
     void everyEventCanBeOffAndFeedbackHasItsOwnSwitch() {
         Env e; SoundSettings s(e.cfg); SoundCatalog c = e.catalog();
         FakeAudioBackend b; basic(b);

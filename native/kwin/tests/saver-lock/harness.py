@@ -48,9 +48,10 @@ class Frame:
 
 
 class Desktop:
-    def __init__(self, binary, grant):
-        """binary: the built probe. grant: install its .desktop file before KWin starts."""
-        self.binary = binary
+    def __init__(self, binary, grant, login=None):
+        """binary: the built probe. grant: install its .desktop file before KWin starts. login: a program that
+        is logind on a system bus of its own, so KWin hears it (fake_login.py)."""
+        self.binary, self.login = binary, login
         self.dir = tempfile.mkdtemp(prefix="taos-saver-lock.")
         self.procs, self.seq, self.outer, self.input, self.capturing = [], 0, None, None, None
         env = {k: os.environ[k] for k in ("PATH", "LANG", "USER", "LOGNAME", "SHELL") if k in os.environ}
@@ -86,6 +87,15 @@ class Desktop:
                                stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True)
         self.procs.append(bus)
         env["DBUS_SESSION_BUS_ADDRESS"] = bus.stdout.readline().strip()
+        if self.login:
+            system = subprocess.Popen(["dbus-daemon", "--session", "--nofork", "--print-address=1"], env=env,
+                                      stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True)
+            self.procs.append(system)
+            env["DBUS_SYSTEM_BUS_ADDRESS"] = system.stdout.readline().strip()
+            self.logind = subprocess.Popen(["python3", self.login], env=env, stdin=subprocess.PIPE,
+                                           stdout=subprocess.PIPE, text=True)
+            self.procs.append(self.logind)
+            assert self.logind.stdout.readline().strip() == "up"
         sway_conf = os.path.join(self.dir, "sway.conf")
         with open(sway_conf, "w") as f:
             f.write("output * resolution %dx%d\ndefault_border none\nfor_window [title=\".*\"] fullscreen enable\n"

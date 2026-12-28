@@ -3,7 +3,11 @@
 // Test program only. It logs every input event it is given, so a test can show it was given none.
 //
 //   probe [--desktop] [--opaque] [--layer overlay|top] [--allow after-role|before-role|after-map|never]
-//         [--input empty|full] [--keyboard none|exclusive]
+//         [--input empty|full] [--keyboard none|exclusive] [--inhibit] [--open|--locked]
+// --open and --locked stand in for taos-saver-host: opaque, a "drew" line for each second in which it drew.
+// --open takes the keyboard and pointer and exits 0 on a key, click or touch (not on motion); only --locked asks
+// to be shown above the lock screen, and takes no input.
+// --inhibit holds a Wayland idle inhibitor for its window, as a video player does.
 #define _GNU_SOURCE
 #include <stdint.h>
 #include <stdio.h>
@@ -13,19 +17,23 @@
 #include <unistd.h>
 #include <wayland-client.h>
 
+#include "idle-inhibit-client.h"
 #include "lockscreen-overlay-client.h"
 #include "wlr-layer-shell-client.h"
+#include "xdg-shell-client.h"
 
 static struct wl_compositor *compositor;
 static struct wl_shm *shm;
 static struct wl_seat *seat;
 static struct zwlr_layer_shell_v1 *shell;
 static struct kde_lockscreen_overlay_v1 *overlay;
+static struct zwp_idle_inhibit_manager_v1 *inhibit_manager;
 static struct wl_surface *surface;
 static struct zwlr_layer_surface_v1 *layer_surface;
 
 static int width, height, configured, waiting;
-static int desktop, opaque, full_input, exclusive_keyboard, frames;
+static int desktop, opaque, full_input, exclusive_keyboard, inhibit, heartbeat, frames, window;
+static struct xdg_wm_base *wm;
 static struct buffer { struct wl_buffer *wl; uint32_t *px; int busy; } buffers[2];
 
 #define LOG(...) (printf(__VA_ARGS__), putchar('\n'), fflush(stdout))
@@ -33,7 +41,12 @@ static struct buffer { struct wl_buffer *wl; uint32_t *px; int busy; } buffers[2
 static void kb_keymap(void *d, struct wl_keyboard *k, uint32_t f, int32_t fd, uint32_t size) { close(fd); }
 static void kb_enter(void *d, struct wl_keyboard *k, uint32_t s, struct wl_surface *sf, struct wl_array *a) { LOG("INPUT keyboard enter"); }
 static void kb_leave(void *d, struct wl_keyboard *k, uint32_t s, struct wl_surface *sf) {}
-static void kb_key(void *d, struct wl_keyboard *k, uint32_t s, uint32_t t, uint32_t key, uint32_t state) { LOG("INPUT keyboard key %u %u", key, state); }
+static int leaves_on_input;   // --open: a key, a click or a touch ends it with code 0; motion does not
+static void dismissed(const char *by) { if (leaves_on_input) { LOG("dismissed by %s", by); exit(0); } }
+static void kb_key(void *d, struct wl_keyboard *k, uint32_t s, uint32_t t, uint32_t key, uint32_t state) {
+    LOG("INPUT keyboard key %u %u", key, state);
+    if (state) dismissed("a key");
+}
 static void kb_mods(void *d, struct wl_keyboard *k, uint32_t s, uint32_t a, uint32_t b, uint32_t c, uint32_t g) {}
 static void kb_repeat(void *d, struct wl_keyboard *k, int32_t r, int32_t dl) {}
 static const struct wl_keyboard_listener kb_listener = {kb_keymap, kb_enter, kb_leave, kb_key, kb_mods, kb_repeat};
@@ -41,11 +54,17 @@ static const struct wl_keyboard_listener kb_listener = {kb_keymap, kb_enter, kb_
 static void pt_enter(void *d, struct wl_pointer *p, uint32_t s, struct wl_surface *sf, wl_fixed_t x, wl_fixed_t y) { LOG("INPUT pointer enter"); }
 static void pt_leave(void *d, struct wl_pointer *p, uint32_t s, struct wl_surface *sf) {}
 static void pt_motion(void *d, struct wl_pointer *p, uint32_t t, wl_fixed_t x, wl_fixed_t y) { LOG("INPUT pointer motion"); }
-static void pt_button(void *d, struct wl_pointer *p, uint32_t s, uint32_t t, uint32_t b, uint32_t st) { LOG("INPUT pointer button %u %u", b, st); }
+static void pt_button(void *d, struct wl_pointer *p, uint32_t s, uint32_t t, uint32_t b, uint32_t st) {
+    LOG("INPUT pointer button %u %u", b, st);
+    if (st) dismissed("a click");
+}
 static void pt_axis(void *d, struct wl_pointer *p, uint32_t t, uint32_t a, wl_fixed_t v) { LOG("INPUT pointer axis"); }
 static const struct wl_pointer_listener pt_listener = {pt_enter, pt_leave, pt_motion, pt_button, pt_axis};
 
-static void tc_down(void *d, struct wl_touch *t, uint32_t s, uint32_t tm, struct wl_surface *sf, int32_t id, wl_fixed_t x, wl_fixed_t y) { LOG("INPUT touch down"); }
+static void tc_down(void *d, struct wl_touch *t, uint32_t s, uint32_t tm, struct wl_surface *sf, int32_t id, wl_fixed_t x, wl_fixed_t y) {
+    LOG("INPUT touch down");
+    dismissed("a touch");
+}
 static void tc_up(void *d, struct wl_touch *t, uint32_t s, uint32_t tm, int32_t id) {}
 static void tc_motion(void *d, struct wl_touch *t, uint32_t tm, int32_t id, wl_fixed_t x, wl_fixed_t y) {}
 static void tc_frame(void *d, struct wl_touch *t) {}
@@ -65,11 +84,16 @@ static void seat_caps(void *d, struct wl_seat *s, uint32_t caps) {
 static void seat_name(void *d, struct wl_seat *s, const char *n) {}
 static const struct wl_seat_listener seat_listener = {seat_caps, seat_name};
 
+static void wm_ping(void *d, struct xdg_wm_base *b, uint32_t serial) { xdg_wm_base_pong(b, serial); }
+static const struct xdg_wm_base_listener wm_listener = {wm_ping};
+
 static void global(void *d, struct wl_registry *r, uint32_t name, const char *iface, uint32_t version) {
     if (!strcmp(iface, "wl_compositor")) compositor = wl_registry_bind(r, name, &wl_compositor_interface, 4);
     else if (!strcmp(iface, "wl_shm")) shm = wl_registry_bind(r, name, &wl_shm_interface, 1);
     else if (!strcmp(iface, "wl_seat")) wl_seat_add_listener(seat = wl_registry_bind(r, name, &wl_seat_interface, 1), &seat_listener, NULL);
     else if (!strcmp(iface, "zwlr_layer_shell_v1")) shell = wl_registry_bind(r, name, &zwlr_layer_shell_v1_interface, 1);
+    else if (!strcmp(iface, "xdg_wm_base")) xdg_wm_base_add_listener(wm = wl_registry_bind(r, name, &xdg_wm_base_interface, 1), &wm_listener, NULL);
+    else if (!strcmp(iface, "zwp_idle_inhibit_manager_v1")) inhibit_manager = wl_registry_bind(r, name, &zwp_idle_inhibit_manager_v1_interface, 1);
     else if (!strcmp(iface, "kde_lockscreen_overlay_v1")) overlay = wl_registry_bind(r, name, &kde_lockscreen_overlay_v1_interface, 1);
 }
 static void global_remove(void *d, struct wl_registry *r, uint32_t name) {}
@@ -120,6 +144,8 @@ static void draw(uint32_t ms) {
     wl_surface_damage_buffer(surface, 0, 0, width, height);
     wl_surface_commit(surface);
     if (++frames == 1 || frames == 30) LOG("drawn frame %d", frames);
+    static uint32_t second = UINT32_MAX;
+    if (heartbeat && ms / 1000 != second) second = ms / 1000, LOG("drew");
 }
 
 static void configure(void *d, struct zwlr_layer_surface_v1 *ls, uint32_t serial, uint32_t w, uint32_t h) {
@@ -128,6 +154,13 @@ static void configure(void *d, struct zwlr_layer_surface_v1 *ls, uint32_t serial
 }
 static void closed(void *d, struct zwlr_layer_surface_v1 *ls) { LOG("closed by the compositor"); exit(4); }
 static const struct zwlr_layer_surface_v1_listener layer_listener = {configure, closed};
+
+// --window: an ordinary application window, full screen (a film, say).
+static void window_configure(void *d, struct xdg_surface *s, uint32_t serial) {
+    xdg_surface_ack_configure(s, serial);
+    if (!configured) { configured = 1; width = 640; height = 360; }
+}
+static const struct xdg_surface_listener window_listener = {window_configure};
 
 static void protocol_failed(struct wl_display *display) {
     const struct wl_interface *iface = NULL;
@@ -143,6 +176,10 @@ int main(int argc, char **argv) {
         const char *a = argv[i], *v = i + 1 < argc ? argv[i + 1] : "";
         if (!strcmp(a, "--desktop")) desktop = 1, layer = ZWLR_LAYER_SHELL_V1_LAYER_TOP, allow = "never";
         else if (!strcmp(a, "--opaque")) opaque = 1;
+        else if (!strcmp(a, "--inhibit")) inhibit = 1;
+        else if (!strcmp(a, "--window")) window = desktop = 1;
+        else if (!strcmp(a, "--open")) heartbeat = opaque = leaves_on_input = full_input = exclusive_keyboard = 1, allow = "never";
+        else if (!strcmp(a, "--locked")) heartbeat = opaque = 1;
         else if (!strcmp(a, "--layer")) layer = strcmp(v, "top") ? ZWLR_LAYER_SHELL_V1_LAYER_OVERLAY : ZWLR_LAYER_SHELL_V1_LAYER_TOP, i++;
         else if (!strcmp(a, "--allow")) allow = v, i++;
         else if (!strcmp(a, "--input")) full_input = !strcmp(v, "full"), i++;
@@ -159,6 +196,19 @@ int main(int argc, char **argv) {
     if (!desktop) LOG(overlay ? "kde_lockscreen_overlay_v1 offered" : "NO-PERMISSION kde_lockscreen_overlay_v1 not offered");
 
     surface = wl_compositor_create_surface(compositor);
+    if (window) {
+        struct xdg_surface *xs = xdg_wm_base_get_xdg_surface(wm, surface);
+        xdg_surface_add_listener(xs, &window_listener, NULL);
+        xdg_toplevel_set_fullscreen(xdg_surface_get_toplevel(xs), NULL);
+        wl_surface_commit(surface);
+        while (!configured)
+            if (wl_display_dispatch(display) < 0) protocol_failed(display);
+        make_buffers();
+        draw(0);
+        LOG("full screen window");
+        while (wl_display_dispatch(display) >= 0) {}
+        protocol_failed(display);
+    }
     int ask = overlay && strcmp(allow, "never");
     if (ask && !strcmp(allow, "before-role")) { kde_lockscreen_overlay_v1_allow(overlay, surface); LOG("allow sent before-role"); }
     layer_surface = zwlr_layer_shell_v1_get_layer_surface(shell, surface, NULL, layer, "taos-saver-proof");
@@ -172,6 +222,7 @@ int main(int argc, char **argv) {
         wl_surface_set_input_region(surface, none);
         wl_region_destroy(none);
     }
+    if (inhibit && inhibit_manager) zwp_idle_inhibit_manager_v1_create_inhibitor(inhibit_manager, surface), LOG("inhibiting");
     wl_surface_commit(surface);
     while (!configured)
         if (wl_display_dispatch(display) < 0) protocol_failed(display);

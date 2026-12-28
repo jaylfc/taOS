@@ -2,7 +2,9 @@
 // The Projects engine against the fake controller (REST and the project event stream through the Rust client).
 #include <QDir>
 #include <QElapsedTimer>
+#include <QFile>
 #include <QFileInfo>
+#include <QSettings>
 #include <QTemporaryDir>
 
 #include "apphost.h"
@@ -93,6 +95,18 @@ class TstProjectsEngine : public QObject
         return ok;
     }
 
+private:
+    // ---- Hide finished: remembered per project, counts stay true -------------------------------------
+    QString hideFile() { return m_cache.path() + u"/hide-finished.ini"_s; }
+    QString savedHide(const QString &project)
+    {
+        QSettings s(hideFile(), QSettings::IniFormat);
+        return s.value(u"hide/"_s + project, u"<unset>"_s).toString();
+    }
+    void forgetHide() { QFile::remove(hideFile()); }
+    void settled() { QTest::qWait(80); }   // setHideFinished rebuilds 25 ms later
+
+
 private Q_SLOTS:
     void initTestCase()
     {
@@ -112,6 +126,7 @@ private Q_SLOTS:
     {
         control({{u"seed"_s, true}, {u"unreachable"_s, false}, {u"delay_ms"_s, 0}, {u"hold"_s, QJsonValue()}, {u"forbid"_s, QJsonArray()}});
         BoardCache::clear();
+        QFile::remove(m_cache.path() + u"/hide-finished.ini"_s);   // each test starts with Hide finished off
     }
 
     void initial_load_counts_order_and_budget()
@@ -752,6 +767,195 @@ private Q_SLOTS:
         control({{u"delay_ms"_s, 0}});
         QVERIFY(waitFor([&] { return !e.loading() && e.actionsEnabled(); }, 15000));
     }
+
+    void hide_finished_is_remembered_per_project()
+    {
+        forgetHide();
+        {
+            BoardEngine e;
+            QVERIFY(openBoard(e));
+            QCOMPARE(e.selectedProjectId(), u"prj-taos"_s);
+            QVERIFY(!e.hideFinished());
+            e.toggleHideFinished();
+            QVERIFY(e.hideFinished());
+            settled();
+            // the other project has its own choice: off
+            e.selectProject(u"prj-site"_s);
+            QVERIFY(waitFor([&] { return e.selectedProjectId() == u"prj-site"_s && loaded(e); }));
+            QVERIFY(!e.hideFinished());
+            // back to the first: its own choice, on
+            e.selectProject(u"prj-taos"_s);
+            QVERIFY(waitFor([&] { return e.selectedProjectId() == u"prj-taos"_s && loaded(e); }));
+            QVERIFY(e.hideFinished());
+            // Clear switches it off and saves "off"
+            e.selectProject(u"prj-site"_s);
+            QVERIFY(waitFor([&] { return e.selectedProjectId() == u"prj-site"_s && loaded(e); }));
+            e.toggleHideFinished();
+            QVERIFY(e.hideFinished());
+            e.clearFilters();
+            QVERIFY(!e.hideFinished());
+            e.selectProject(u"prj-taos"_s);
+            QVERIFY(waitFor([&] { return e.selectedProjectId() == u"prj-taos"_s && loaded(e); }));
+        }
+        // a new start: each project opens with its own saved choice
+        {
+            BoardEngine e;
+            QVERIFY(openBoard(e));
+            QVERIFY2(e.hideFinished(), "prj-taos was left with Hide finished on, and opened without it");
+            e.selectProject(u"prj-site"_s);
+            QVERIFY(waitFor([&] { return e.selectedProjectId() == u"prj-site"_s && loaded(e); }));
+            QVERIFY2(!e.hideFinished(), "prj-site was cleared, and opened with Hide finished on");
+        }
+        forgetHide();
+    }
+
+    void hide_finished_keeps_the_done_count()
+    {
+        forgetHide();
+        BoardEngine e;
+        QVERIFY(openBoard(e));
+        const int done = e.doneCount(), shown = e.doneShown(), ready = e.readyCount();
+        QVERIFY(done > 0);
+        e.setHideFinished(true);
+        QVERIFY(waitFor([&] { return e.hideFinished(); }));
+        settled();
+        QVERIFY2(e.doneCount() == done, qPrintable(u"doneCount %1 with Hide finished on, %2 without"_s.arg(e.doneCount()).arg(done)));
+        QCOMPARE(e.doneShown(), shown);
+        QCOMPARE(e.readyCount(), ready);
+        QCOMPARE(e.activeFilterCount(), 1);
+        // the other filters still narrow the board, Done included, as they do without the switch
+        e.toggleLabel(u"ui"_s);
+        settled();
+        const int doneLabelled = e.doneCount(), readyLabelled = e.readyCount();
+        QVERIFY(readyLabelled < ready);
+        e.setHideFinished(false);
+        settled();
+        QCOMPARE(e.doneCount(), doneLabelled);
+        QCOMPARE(e.readyCount(), readyLabelled);
+        e.setHideFinished(true);
+        e.clearFilters();
+        settled();
+        QCOMPARE(e.doneCount(), done);
+        QVERIFY(!e.hideFinished());
+        forgetHide();
+    }
+
+    void the_flag_is_not_saved()
+    {
+        forgetHide();
+        {
+            BoardEngine e;
+            e.applyArguments({u"--hide-finished"_s});
+            QVERIFY(openBoard(e));
+            QVERIFY(e.hideFinished());
+            QVERIFY2(savedHide(u"prj-taos"_s) != u"true"_s, "the launch flag was saved");
+        }
+        {
+            BoardEngine e;
+            QVERIFY(openBoard(e));
+            QVERIFY2(!e.hideFinished(), "--hide-finished came back on the next start");
+            // a choice made by the person afterwards is saved as usual
+            e.toggleHideFinished();
+            QVERIFY(e.hideFinished());
+        }
+        {
+            BoardEngine e;
+            QVERIFY(openBoard(e));
+            QVERIFY(e.hideFinished());
+        }
+        forgetHide();
+    }
+
+    void hide_finished_settings_missing_or_broken_and_no_done_column()
+    {
+        forgetHide();
+        {
+            BoardEngine e;   // no settings file: off
+            QVERIFY(openBoard(e));
+            QVERIFY(!e.hideFinished());
+        }
+        {
+            QFile f(hideFile());
+            QVERIFY(f.open(QIODevice::WriteOnly));
+            f.write(QByteArray("[hide\nprj-taos\x00\xff=???\n=\n[[", 26));
+            f.close();
+            BoardEngine e;   // a broken settings file: off, and no crash
+            QVERIFY(openBoard(e));
+            QVERIFY(!e.hideFinished());
+            e.toggleHideFinished();
+            QVERIFY(e.hideFinished());
+        }
+        forgetHide();
+        {
+            // an empty project has no Done column to hide
+            BoardEngine e;
+            QVERIFY(openBoard(e));
+            e.selectProject(u"prj-empty"_s);
+            QVERIFY(waitFor([&] { return e.selectedProjectId() == u"prj-empty"_s && !e.loading(); }));
+            QCOMPARE(e.doneCount(), 0);
+            e.toggleHideFinished();
+            settled();
+            QVERIFY(e.hideFinished());
+            QCOMPARE(e.doneCount(), 0);
+            QCOMPARE(e.firstCardId(), QString());
+            e.toggleHideFinished();
+            e.selectProject(u"prj-site"_s);
+            QVERIFY(waitFor([&] { return e.selectedProjectId() == u"prj-site"_s && loaded(e); }));
+            QVERIFY(!e.hideFinished());   // the empty project's choice stays its own
+        }
+        forgetHide();
+    }
+
+    void a_finished_card_opened_on_purpose_stays_open()
+    {
+        forgetHide();
+        BoardEngine e;
+        QVERIFY(openBoard(e));
+        e.setHideFinished(true);
+        settled();
+        auto *d = e.doneModelPtr();
+        QVERIFY(d->count() > 0);
+        const QString done = d->idAt(0);
+        QCOMPARE(d->data(d->index(0), CardModel::StatusRole).toString(), u"closed"_s);
+        // opened on purpose (search, the palette): it is hidden in the views, but the detail was asked for
+        e.selectCard(done);
+        QCOMPARE(e.selectedCardId(), done);
+        settled();
+        QCOMPARE(e.selectedCardId(), done);
+        // a live event rebuilds the board: the detail must not jump to another card
+        elsewhere(firstId(e.readyModelPtr()), {{u"title"_s, u"changed elsewhere"_s}}, false);
+        QVERIFY(waitFor([&] { return titleOf(e, firstId(e.readyModelPtr())) == u"changed elsewhere"_s; }));
+        settled();
+        QVERIFY2(e.selectedCardId() == done, qPrintable(u"the finished card opened on purpose was left: selection is now %1"_s.arg(e.selectedCardId())));
+        // a refresh rebuilds it too
+        e.refresh();
+        QTest::qWait(800);
+        QVERIFY2(e.selectedCardId() == done, qPrintable(u"after a refresh the selection is %1"_s.arg(e.selectedCardId())));
+        forgetHide();
+    }
+
+    void a_finished_card_opened_by_the_card_flag_stays_open()
+    {
+        forgetHide();
+        QString done;
+        {
+            BoardEngine e;
+            QVERIFY(openBoard(e));
+            done = e.doneModelPtr()->idAt(0);
+        }
+        BoardEngine e;
+        e.applyArguments({u"--hide-finished"_s, u"--card"_s, done});
+        e.setRunning(true);
+        QVERIFY(waitFor([&] { return e.state() == u"ready"_s && !e.loading() && e.live(); }));
+        QVERIFY(e.hideFinished());
+        QTest::qWait(300);
+        QVERIFY(waitFor([&] { return e.selectedCardId() == done; }));
+        elsewhere(firstId(e.readyModelPtr()), {{u"title"_s, u"changed elsewhere"_s}}, false);
+        QTest::qWait(800);
+        QVERIFY2(e.selectedCardId() == done, qPrintable(u"--card %1 was left: selection is now %2"_s.arg(done, e.selectedCardId())));
+        forgetHide();
+    }
+
     void zz_signed_out_discards_the_cache_and_never_shows_a_form()
     {
         BoardEngine e;

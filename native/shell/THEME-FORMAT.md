@@ -53,6 +53,7 @@ Every key is optional. "Obeyed by" names the pieces that read the key today; a k
 | `windowRadius` | 0 to 32 px (0) | compositor window corners, sent by `taos-frame` (swayfx only) |
 | `windowGap` | 0 to 32 px (8) | gap between tiled windows, sent by `taos-frame` |
 | `wallpaper` | a plain file name `*.png`, `*.jpg` in the theme folder (none) | sent to the compositor by `taos-frame`; a theme without one gives the session's own wallpaper back |
+| `wallpaperId` | a wallpaper id from `/usr/share/taos/wallpapers/index.json` (none) | picks a shipped wallpaper pack entry (dark/light and per-monitor size resolved automatically); cannot be combined with `wallpaper` |
 
 `raised` is an opaque surface with a lit top and left edge and a shaded bottom and right edge, derived from the colour
 tokens. `solid` is the opaque ground colour with a hairline.
@@ -112,7 +113,7 @@ A person's choices live in `appearance.json` under `options.<theme id>.<key>`.
 
 ## Tools and exit codes
 
-`taos-theme list | get | set <theme> [--mode ..] | set-buttons | options | option | validate <file or folder> | export`
+`taos-theme list | get | set <theme> [--mode ..] | wallpapers | set-wallpaper <id>|theme | set-buttons | options | option | validate <file or folder> | export`
 
 Exit codes: 0 done or valid; 1 refused (unknown theme, unknown option or choice, invalid theme, cannot save);
 2 wrong usage; 3 a file given to `validate` cannot be read. `validate` prints one line per problem and a count.

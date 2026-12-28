@@ -63,6 +63,12 @@ bool read(const QString &path, Appearance *out, QString *error) {
             if (idRe.match(k.key()).hasMatch() && idRe.match(k.value().toString()).hasMatch())
                 out->options[t.key()].insert(k.key(), k.value().toString());
     }
+    const QJsonObject wps = d.object().value(QStringLiteral("wallpaper")).toObject();
+    for (auto t = wps.begin(); t != wps.end(); ++t) {
+        const QString wid = t.value().toString();
+        if (validThemeId(t.key()) && validThemeId(wid))
+            out->wallpaper.insert(t.key(), wid);
+    }
     return true;
 }
 
@@ -88,6 +94,11 @@ bool write(const QString &path, const Appearance &a, QString *error, bool worldR
         if (!m.isEmpty()) opts.insert(t.key(), m);
     }
     if (!opts.isEmpty()) o.insert(QStringLiteral("options"), opts);
+    QJsonObject wps;
+    for (auto t = a.wallpaper.cbegin(); t != a.wallpaper.cend(); ++t) {
+        if (validThemeId(t.key()) && validThemeId(t.value())) wps.insert(t.key(), t.value());
+    }
+    if (!wps.isEmpty()) o.insert(QStringLiteral("wallpaper"), wps);
     f.write(QJsonDocument(o).toJson(QJsonDocument::Indented));
     if (!f.commit()) {
         if (error) *error = QStringLiteral("cannot save %1").arg(path);
@@ -105,6 +116,16 @@ QString resolveVariant(const QString &mode, const QDateTime &now) {
         return (h >= kAutoLightFromHour && h < kAutoLightToHour) ? QStringLiteral("light") : QStringLiteral("dark");
     }
     return QStringLiteral("dark");
+}
+
+QDateTime nextVariantChange(const QString &mode, const QDateTime &now) {
+    if (mode != QLatin1String("auto") || !now.isValid()) return {};
+    const QDate today = now.date();
+    const QDateTime morning(today, QTime(kAutoLightFromHour, 0, 0), now.timeZone());
+    if (now < morning) return morning;
+    const QDateTime evening(today, QTime(kAutoLightToHour, 0, 0), now.timeZone());
+    if (now < evening) return evening;
+    return QDateTime(today.addDays(1), QTime(kAutoLightFromHour, 0, 0), now.timeZone());
 }
 
 }  // namespace AppearanceFile

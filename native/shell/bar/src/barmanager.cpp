@@ -1,9 +1,16 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 #include "barmanager.h"
 
+#include "dockpresence.h"
+
 #include <LayerShellQt/Window>
+#include "glasspanels.h"
+#include "glassregion.h"
 #include "menuhost.h"
 #include "theme.h"
+#include <QDBusConnection>
+#include <QDBusMessage>
+#include <QDBusPendingCall>
 #include <QGuiApplication>
 #include <QQuickItem>
 #include <QQuickView>
@@ -15,13 +22,15 @@
 BarManager::BarManager(const Options &o, QObject *parent) : QObject(parent), m_o(o) {}
 
 BarManager::~BarManager() {
-    if (m_menu) { m_menu->destroy(); delete m_menu; }
-    if (m_osd) { m_osd->destroy(); delete m_osd; }
+    if (m_menu) { delete m_menuBlur; m_menuBlur = nullptr; m_menu->destroy(); delete m_menu; }
+    if (m_osd) { delete m_osdBlur; m_osdBlur = nullptr; m_osd->destroy(); delete m_osd; }
     for (QQuickView *v : std::as_const(m_views)) {
+        delete m_blurs.take(v);
         v->destroy();
         delete v;
     }
     for (QQuickView *v : std::as_const(m_trays)) {
+        delete m_blurs.take(v);
         v->destroy();
         delete v;
     }
@@ -37,11 +46,32 @@ static bool bottomEdge(const Theme *t) { return t && t->barEdge() == QLatin1Stri
 // wanted ones again (the process, its menus and its volume key socket stay up).
 void BarManager::rebuild() {
     closeMenu();
-    for (QQuickView *v : std::as_const(m_views)) { v->destroy(); delete v; }
-    for (QQuickView *v : std::as_const(m_trays)) { v->destroy(); delete v; }
+    for (QQuickView *v : std::as_const(m_views)) { delete m_blurs.take(v); v->destroy(); delete v; }
+    for (QQuickView *v : std::as_const(m_trays)) { delete m_blurs.take(v); v->destroy(); delete v; }
     m_views.clear();
     m_trays.clear();
     for (QScreen *s : QGuiApplication::screens()) addScreen(s);
+}
+
+void BarManager::updateSurfaceBlur(QQuickView *v, const QString &surfaceKind, int radius) {
+    GlassRegion *blur = m_blurs.value(v);
+    if (!blur) return;
+    const bool allow = GlassRegion::shouldBlur(surfaceKind, GlassRegion::reduceTransparency(), GlassRegion::isPhoneProfile());
+    blur->setDark(!m_o.theme || m_o.theme->dark());
+    if (!allow || v->width() <= 0 || v->height() <= 0) {
+        blur->setEnabled(false);
+        blur->clear();
+        return;
+    }
+    blur->setEnabled(true);
+    blur->setRects({GlassRect{0, 0, v->width(), v->height(), radius}});
+}
+
+void BarManager::syncAllBlurs() {
+    const QString barKind = m_o.theme ? m_o.theme->barSurface() : QStringLiteral("translucent");
+    const QString dockKind = m_o.theme ? m_o.theme->dockSurface() : QStringLiteral("translucent");
+    for (QQuickView *v : std::as_const(m_views)) updateSurfaceBlur(v, barKind, 0);
+    for (QQuickView *v : std::as_const(m_trays)) updateSurfaceBlur(v, dockKind, 0);
 }
 
 QString BarManager::describeOutputs() const {
@@ -99,14 +129,47 @@ void BarManager::openMenu(const QString &kind, const QString &output, qreal anch
     m_menu = v;
     m_menuScreen = s;
     m_menuKind = kind;
+    m_menuBlur = new GlassRegion(v, this);
+    const QString surfKind = m_o.theme ? m_o.theme->barSurface() : QStringLiteral("translucent");
+    const bool allow = GlassRegion::shouldBlur(surfKind, GlassRegion::reduceTransparency(), GlassRegion::isPhoneProfile());
+    m_menuBlur->setDark(!m_o.theme || m_o.theme->dark());
+    m_menuBlur->setEnabled(allow);
+    if (allow && v->rootObject()) {
+        new GlassPanels::Tracker(v->rootObject(), [this](const QVector<GlassRect> &rects) {
+            if (!m_menuBlur) return;
+            m_menuBlur->setEnabled(!rects.isEmpty());
+            m_menuBlur->setRects(rects);
+        }, QStringLiteral("glassPanel"), v);
+    }
     if (m_o.host) m_o.host->setOpen(true, kind);
 }
 
+bool BarManager::osdVisible() const { return m_osd && m_osd->isVisible(); }
+
 void BarManager::showOsd(const QString &kind, int percent, bool muted) {
+    // Feed taos-pilld on the session bus (harmless no-op if taos-pilld is not running).
+    QDBusConnection bus = m_o.pilldBusName.isEmpty() ? QDBusConnection::sessionBus()
+                                                     : QDBusConnection(m_o.pilldBusName);
+    if (bus.isConnected()) {
+        if (kind == QLatin1String("volume")) {
+            QDBusMessage pm = QDBusMessage::createMethodCall(QStringLiteral("my.taos.Pilld"), QStringLiteral("/my/taos/Pilld"),
+                                                             QStringLiteral("my.taos.Pilld1"), QStringLiteral("PushVolume"));
+            pm.setArguments({percent, muted});
+            bus.asyncCall(pm);
+        } else if (kind == QLatin1String("brightness")) {
+            QDBusMessage pm = QDBusMessage::createMethodCall(QStringLiteral("my.taos.Pilld"), QStringLiteral("/my/taos/Pilld"),
+                                                             QStringLiteral("my.taos.Pilld1"), QStringLiteral("PushBrightness"));
+            pm.setArguments({percent});
+            bus.asyncCall(pm);
+        }
+    }
     if (m_o.osdUrl.isEmpty()) return;
+    QScreen *primary = QGuiApplication::primaryScreen();
+    if (!primary) return;
+    // Rule 6 of DESIGN.md section 5b: suppress the floating OSD only while the dock pill itself is live on this screen.
+    if (m_o.dockPresence && m_o.dockPresence->pillPresentOn(DockPresence::outputKey(primary->name()))) return;
     if (!m_osd) {
-        QScreen *s = QGuiApplication::primaryScreen();
-        if (!s) return;
+        QScreen *s = primary;
         auto *v = new QQuickView(&m_engine, nullptr);
         v->setScreen(s);
         v->setColor(Qt::transparent);
@@ -137,12 +200,25 @@ void BarManager::showOsd(const QString &kind, int percent, bool muted) {
         }
         v->show();  // stays mapped and clear between flashes: no map/unmap churn
         m_osd = v;
+        m_osdBlur = new GlassRegion(v, this);
+        if (v->rootObject()) {
+            new GlassPanels::Tracker(v->rootObject(), [this](const QVector<GlassRect> &rects) {
+                if (!m_osdBlur) return;
+                const QString surfKind = m_o.theme ? m_o.theme->barSurface() : QStringLiteral("translucent");
+                const bool allow = GlassRegion::shouldBlur(surfKind, GlassRegion::reduceTransparency(), GlassRegion::isPhoneProfile());
+                m_osdBlur->setDark(!m_o.theme || m_o.theme->dark());
+                const QVector<GlassRect> out = allow ? rects : QVector<GlassRect>{};
+                m_osdBlur->setEnabled(!out.isEmpty());
+                m_osdBlur->setRects(out);
+            }, QStringLiteral("osdCard"), v);
+        }
     }
     QMetaObject::invokeMethod(static_cast<QObject *>(m_osd->rootObject()), "flash", Q_ARG(QVariant, kind), Q_ARG(QVariant, percent), Q_ARG(QVariant, muted));
 }
 
 void BarManager::closeMenu() {
     if (!m_menu) return;
+    if (m_menuBlur) { m_menuBlur->clear(); delete m_menuBlur; m_menuBlur = nullptr; }
     QQuickView *v = m_menu;
     m_menu = nullptr;
     m_menuScreen = nullptr;
@@ -156,7 +232,11 @@ void BarManager::start() {
         connect(m_o.host, &MenuHost::openRequested, this, &BarManager::openMenu);
         connect(m_o.host, &MenuHost::closeFinished, this, &BarManager::closeMenu, Qt::QueuedConnection);
     }
-    if (m_o.theme) connect(m_o.theme, &Theme::layoutChanged, this, &BarManager::rebuild);
+    if (m_o.theme) {
+        connect(m_o.theme, &Theme::layoutChanged, this, &BarManager::rebuild);
+        connect(m_o.theme, &Theme::changed, this, &BarManager::syncAllBlurs);
+        connect(m_o.theme, &Theme::skinChanged, this, &BarManager::syncAllBlurs);
+    }
     connect(qGuiApp, &QGuiApplication::screenAdded, this, &BarManager::addScreen);
     connect(qGuiApp, &QGuiApplication::screenRemoved, this, &BarManager::removeScreen);
     for (QScreen *s : QGuiApplication::screens()) addScreen(s);
@@ -198,6 +278,8 @@ void BarManager::addTray(QScreen *s) {
         lw->setKeyboardInteractivity(LayerShellQt::Window::KeyboardInteractivityOnDemand);
     }
     v->show();
+    m_blurs.insert(v, new GlassRegion(v, this));
+    updateSurfaceBlur(v, m_o.theme->dockSurface(), 0);
     m_trays.insert(s, v);
     fprintf(stderr, "taos-bar: tray added on output %s\n", qPrintable(s->name()));
 }
@@ -248,16 +330,19 @@ void BarManager::addScreen(QScreen *s) {
                 qPrintable(s->name()));
     }
     v->show();
+    m_blurs.insert(v, new GlassRegion(v, this));
+    updateSurfaceBlur(v, m_o.theme ? m_o.theme->barSurface() : QStringLiteral("translucent"), 0);
     m_views.insert(s, v);
     fprintf(stderr, "taos-bar: bar added on output %s\n", qPrintable(s->name()));
 }
 
 void BarManager::removeScreen(QScreen *s) {
     if (s == m_menuScreen) closeMenu();
-    if (QQuickView *t = m_trays.take(s)) { t->destroy(); delete t; }
+    if (QQuickView *t = m_trays.take(s)) { delete m_blurs.take(t); t->destroy(); delete t; }
     QQuickView *v = m_views.take(s);
     if (!v) return;
     fprintf(stderr, "taos-bar: bar removed from output %s\n", qPrintable(s->name()));
+    delete m_blurs.take(v);
     v->destroy();
     delete v;
 }

@@ -10,6 +10,7 @@
 #include "desktopview.h"
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QFileInfo>
 
 // What shows on the desktop, and what the desktop does to files: never overwrite, never unlink, never leave the test home.
 class TestDesktopItems : public QObject {
@@ -188,6 +189,101 @@ private slots:
         QVERIFY(QFile::exists(h.desktop() + "/notes copy.md"));
         QVERIFY(FileOps::copyInto({src}, h.desktop(), &err));
         QVERIFY(QFile::exists(h.desktop() + "/notes copy 2.md"));
+    }
+    // Desktop files and mime lists for the file manager tests. Every one lives in the test home, and the
+    // system application dirs are out of reach, so the machine's own apps never take part.
+    static void putFile(const QString &path, const QByteArray &body) {
+        QVERIFY(QDir().mkpath(QFileInfo(path).absolutePath()));
+        QFile f(path);
+        QVERIFY(f.open(QIODevice::WriteOnly));
+        f.write(body);
+    }
+    static void putApp(const IconsHome &h, const QString &id, const QByteArray &categories) {
+        const QByteArray prog = id.chopped(8).toUtf8();
+        putFile(h.data() + "/applications/" + id,
+                "[Desktop Entry]\nType=Application\nName=" + prog + "\nExec=" + prog + " %U\nCategories=" + categories + "\n");
+    }
+    static void putCache(const IconsHome &h, const QByteArray &ids) {
+        putFile(h.data() + "/applications/mimeinfo.cache", "[MIME Cache]\ninode/directory=" + ids + "\n");
+    }
+    static void putDefault(const IconsHome &h, const QByteArray &id) {
+        putFile(h.dir.path() + "/config/mimeapps.list", "[Default Applications]\ninode/directory=" + id + "\n");
+    }
+    // A gio that only writes down how it was called, first on PATH.
+    static QString fakeGio(const IconsHome &h) {
+        const QString bin = h.dir.path() + "/bin";
+        putFile(bin + "/gio", "#!/bin/sh\necho \"$*\" >> \"" + h.dir.path().toUtf8() + "/gio.log\"\n");
+        QFile::setPermissions(bin + "/gio", QFile::ReadOwner | QFile::WriteOwner | QFile::ExeOwner);
+        qputenv("PATH", (bin + u':' + qEnvironmentVariable("PATH")).toUtf8());
+        return h.dir.path() + "/gio.log";
+    }
+    static QStringList gioCalls(const QString &log) {
+        QFile f(log);
+        if (!f.open(QIODevice::ReadOnly)) return {};
+        return QString::fromUtf8(f.readAll()).split(u'\n', Qt::SkipEmptyParts);
+    }
+    static DesktopItem itemOf(const QString &kind, const QString &path = {}) {
+        DesktopItem it;
+        it.kind = kind;
+        it.path = path;
+        return it;
+    }
+    void foldersOpenInTheFileManager() {
+        IconsHome h;
+        qputenv("XDG_DATA_DIRS", (h.dir.path() + "/sysdata").toUtf8());
+        putApp(h, "editor.desktop", "Utility;TextEditor;");
+        putApp(h, "files.desktop", "System;FileTools;FileManager;");
+        putApp(h, "otherfiles.desktop", "System;FileManager;");
+        const QStringList data{h.data()}, config{h.dir.path() + "/config"};
+
+        // editor first and file manager second in mimeinfo.cache: the file manager
+        putCache(h, "editor.desktop;files.desktop;");
+        QCOMPARE(MimeApps::fileManager(data, config), QStringLiteral("files.desktop"));
+
+        // an editor as the person's default for inode/directory still gives the file manager
+        putDefault(h, "editor.desktop;");
+        QCOMPARE(MimeApps::forExactType("inode/directory", data, config).first().id, QStringLiteral("editor.desktop"));
+        QCOMPARE(MimeApps::fileManager(data, config), QStringLiteral("files.desktop"));
+
+        // a file manager as the default beats another one
+        putCache(h, "editor.desktop;files.desktop;otherfiles.desktop;");
+        putDefault(h, "otherfiles.desktop;");
+        QCOMPARE(MimeApps::fileManager(data, config), QStringLiteral("otherfiles.desktop"));
+
+        // opening: the Trash, Home and a folder go to the file manager through gio launch
+        const QString log = fakeGio(h);
+        const QString files = h.data() + "/applications/otherfiles.desktop";
+        const QString folder = h.mkdir("Projects");
+        QString err;
+        QVERIFY2(FileOps::open(itemOf("trash"), &err), qPrintable(err));
+        QVERIFY2(FileOps::open(itemOf("home", QDir::homePath()), &err), qPrintable(err));
+        QVERIFY2(FileOps::open(itemOf("folder", folder), &err), qPrintable(err));
+        QTRY_COMPARE_WITH_TIMEOUT(gioCalls(log).size(), 3, 3000);
+        QCOMPARE(gioCalls(log), (QStringList{"launch " + files + " trash:///", "launch " + files + " " + QDir::homePath(),
+                                             "launch " + files + " " + folder}));
+
+        // a text file still goes to gio open
+        const QString text = h.write("notes.txt");
+        QVERIFY2(FileOps::open(itemOf("file", text), &err), qPrintable(err));
+        QTRY_COMPARE_WITH_TIMEOUT(gioCalls(log).size(), 4, 3000);
+        QCOMPARE(gioCalls(log).last(), QStringLiteral("open ") + text);
+    }
+    void noFileManagerOpensNothing() {
+        // only an editor: an empty string, and open of the Trash returns the error and starts nothing
+        IconsHome h;
+        qputenv("XDG_DATA_DIRS", (h.dir.path() + "/sysdata").toUtf8());
+        putApp(h, "editor.desktop", "Utility;TextEditor;");
+        putCache(h, "editor.desktop;");
+        putDefault(h, "editor.desktop;");
+        QCOMPARE(MimeApps::fileManager({h.data()}, {h.dir.path() + "/config"}), QString());
+        const QString log = fakeGio(h);
+        QString err;
+        QVERIFY(!FileOps::open(itemOf("trash"), &err));
+        QCOMPARE(err, QStringLiteral("No file manager is installed. Get one from the Store."));
+        QVERIFY(!FileOps::open(itemOf("folder", h.mkdir("Projects")), &err));
+        QCOMPARE(err, QStringLiteral("No file manager is installed. Get one from the Store."));
+        QTest::qWait(300);
+        QVERIFY(gioCalls(log).isEmpty());
     }
 };
 

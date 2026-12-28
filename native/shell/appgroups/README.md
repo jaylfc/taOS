@@ -127,13 +127,16 @@ No flag, environment value or text on the command line can accept a licence. The
 licence, and when the person presses "I agree" it mints a single-use nonce scoped to that action and subject
 (`licence.accept` for the app id, `update.unverified` for `<id>@<version>#<sha256>`), valid for two minutes, never cached
 (one per press). It hands the nonce to the command in the environment variable `TAOS_OWNER_NONCE`. The engine asks the
-Store over a 0600 socket in a 0700 per-user directory (`$XDG_RUNTIME_DIR/taos/`) to use the nonce up; the Store checks the
-peer uid with SO_PEERCRED, the engine checks the Store's uid the same way, and the socket has no request that mints.
-`accepted_by` is the account the Store runs as, taken from that answer, never from text. Without a valid nonce the
-command exits 10 and prints what the person must accept. The same pattern as `native/firmware` (`owner_nonce`). Limit,
-as there: a process running as the same user can still reach the socket (or serve its own); keeping an agent away from it
-takes a separate uid or a sandbox that hides the directory. `--accept-licence` and `--accepted-by` are accepted on the
-command line only so old callers fail with the exit 10 sentence instead of a usage error; they do nothing.
+Store over a 0600 socket in `/run/user/<uid>/taos/` (mode 0700, this account's own runtime directory, taken from the
+system and never from the caller) to use the nonce up. A caller cannot point the command at some other directory and
+have that directory confirm the install. The Store checks the peer uid with SO_PEERCRED, the engine checks the Store's
+uid the same way, and the socket has no request that mints. `accepted_by` is the account the Store runs as, taken from
+that answer, never from text. Without a valid nonce the command exits 10 and prints what the person must accept. The
+same pattern as `native/firmware` (`owner_nonce`). Limit, as there: a program that already runs as the same person on
+this machine can still reach the socket, and can replace the socket file itself. This does not stop that. Keeping an
+agent away from it takes a separate uid or a sandbox that hides the directory. `--accept-licence` and `--accepted-by`
+are accepted on the command line only so old callers fail with the exit 10 sentence instead of a usage error; they do
+nothing.
 
 Optional fields: `package` (the apt package left installed; its version is recorded as `installed_version`), `data`
 (paths in the app's home that hold its state; absent means the whole home, which is what `move` copies), `update_feed`

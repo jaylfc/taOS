@@ -6,8 +6,9 @@
 #include <QString>
 
 class QQuickView;
-
 class QScreen;
+class DockPresenceClient;
+class GlassRegion;
 class MenuHost;
 class Theme;
 
@@ -25,7 +26,9 @@ public:
         QString onlyOutput;  // empty: every output
         QString qmlUrl;
         QString networkMenuUrl, audioMenuUrl, displayMenuUrl, osdUrl;
+        QString pilldBusName;   // empty: session bus; private bus connection name in tests
         MenuHost *host = nullptr;
+        DockPresenceClient *dockPresence = nullptr;
     };
     BarManager(const Options &o, QObject *parent = nullptr);
     ~BarManager() override;
@@ -35,6 +38,7 @@ public:
     int barHeight() const;
     QString describeOutputs() const;
     bool menuOpen() const { return m_menu != nullptr; }
+    bool osdVisible() const;
 
 public slots:
     void openMenu(const QString &kind, const QString &output, qreal anchorRight);
@@ -47,12 +51,17 @@ private:
     void addScreen(QScreen *s);
     void addTray(QScreen *s);
     void removeScreen(QScreen *s);
+    void updateSurfaceBlur(QQuickView *v, const QString &surfaceKind, int radius = 0);
+    void syncAllBlurs();
     Options m_o;
     QQmlEngine m_engine;  // shared: singleton instances belong to one engine
     QHash<QScreen *, QQuickView *> m_views;
     QHash<QScreen *, QQuickView *> m_trays;   // taskbar layouts without a top bar: the tray, a surface of its own at the taskbar's end
+    QHash<QQuickView *, GlassRegion *> m_blurs;
     QQuickView *m_menu = nullptr;
+    GlassRegion *m_menuBlur = nullptr;
     QString m_menuKind;
     QQuickView *m_osd = nullptr;
+    GlassRegion *m_osdBlur = nullptr;
     QScreen *m_menuScreen = nullptr;
 };

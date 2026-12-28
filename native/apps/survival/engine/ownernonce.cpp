@@ -47,12 +47,6 @@ bool OwnerNonceStore::consume(const QString &nonce, const QString &action, const
     return ok;
 }
 
-QString ownerSocketPath()
-{
-    const QString rt = qEnvironmentVariable("XDG_RUNTIME_DIR");
-    return (rt.isEmpty() ? QStringLiteral("/tmp/taos-survival-") + QString::number(getuid()) : rt) + QStringLiteral("/taos-survival/owner.sock");
-}
-
 bool OwnerNonceServer::start(const QString &socketPath, QString *error)
 {
     const QString dir = QFileInfo(socketPath).absolutePath();

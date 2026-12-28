@@ -191,6 +191,8 @@ class H(fc.H):
                                other_value=b.get("other_value"), note=b.get("note"))
             self.push({"kind": "decision.answered", "id": d["id"]})
             return self.send_json(d)
+        if parts[:2] == ["api", "notifications"] and len(parts) == 4 and parts[3] == "archive":
+            self.record(path)
         return super().r_POST(path, q)
 
     def retire(self, source, request_id):
@@ -222,6 +224,14 @@ def control(self, verb, path):
                 if d["id"] == m.get("id"):
                     d.update({k: v for k, v in m.items() if k != "id"})
         self.send_json({"ok": True})   # no event: the app's card is now stale
+        return
+    if "mutate_notification" in body:
+        m = body["mutate_notification"]
+        with fc.lock:
+            for n in fc.state["notifications"]:
+                if n["id"] == m.get("id"):
+                    n.update({k: v for k, v in m.items() if k != "id"})
+        self.send_json({"ok": True})   # no event: the app's row is now stale
         return
     if "add_decision" in body:
         with fc.lock:

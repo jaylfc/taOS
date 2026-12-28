@@ -8,7 +8,7 @@ set(FAKE_BROWSER_SH ${STORE_DIR}/../../shell/webapp/tests/fakebrowser.sh)
 
 function(taos_store_test name)
   add_executable(${name} ${name}.cpp)
-  target_link_libraries(${name} PRIVATE taosqt Qt6::Test Qt6::Quick Qt6::QuickControls2 Qt6::Qml taos_store_core)
+  target_link_libraries(${name} PRIVATE taosqt Qt6::Test Qt6::Quick Qt6::QuickControls2 Qt6::Qml taos_store_core taos_appgroups_ownerdir_for_tests)
   target_include_directories(${name} PRIVATE ${CMAKE_SOURCE_DIR}/tests ${STORE_DIR}/src)
   target_compile_definitions(${name} PRIVATE FAKE_APPS_PY="${FAKE_STORE_PY}" FAKE_BROWSER="${FAKE_BROWSER_SH}" FAKE_APPGROUPS="${CMAKE_CURRENT_SOURCE_DIR}/fake_appgroups.sh"
                              WEBAPPS_JSON="${STORE_DIR}/catalog/webapps.json")
@@ -26,6 +26,7 @@ function(taos_store_test name)
            TAOS_APPEARANCE_MIRROR_DIR=${CMAKE_CURRENT_BINARY_DIR}/home_${name}/mirror
            TAOS_SYSTEM_APPEARANCE=${CMAKE_CURRENT_BINARY_DIR}/home_${name}/etc-appearance.json
            TAOS_SYSTEM_THEME_DIR=${CMAKE_CURRENT_BINARY_DIR}/home_${name}/system-themes
+           TAOS_APPGROUPS_OWNER_DIR=${CMAKE_CURRENT_BINARY_DIR}/rt_${name}/taos
            TAOS_WEBAPP_NO_NETWORK=1 QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software $<TARGET_FILE:${name}>)
   set_tests_properties(apps_${name} PROPERTIES TIMEOUT 300)
 endfunction()

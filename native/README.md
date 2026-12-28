@@ -196,6 +196,18 @@ The engine half of the new Messages look lives in C++ only (no QML yet; three ca
 
 Covered by `apps_tst_people` (with `apps_tst_messages` corrected for the new section order).
 
+## Cluster: devices
+
+The native Cluster app (`apps/cluster`, `taos-cluster`) is the devices page. A signed-in desktop reads `GET /api/devices` and, for the device that is open, `GET /api/devices/{id}/rights`. Each switch is one right the controller listed, with the same words as the web DeviceRights screen. A right that screen does not name is not shown.
+
+The switch shows the controller's answer. While a save is in flight it stays on the previous one and says it is saving. A failed save puts that answer back and says why. A reply for a device that is no longer open is dropped. After a save, and when the window becomes active, the list is read again.
+
+A narrow window (the shared compact width) shows the list or one device, with a way back. There is no sign-in form of this app's own: a signed-out session uses the shared sign-in card. An empty list, a controller that cannot be reached, and a controller without the rights route each have their own state. Removing a device, blocking one and pairing are not in this app.
+
+The Machines page, reached with the same segmented control, lists each cluster machine, on or away, with its role, and shows its hardware: processor, memory, storage and graphics cards, but only where the controller actually sent a figure.
+
+Covered by `apps_tst_cluster_logic`, `apps_tst_cluster_ui` and `apps_tst_cluster_touch`.
+
 ## Controller behaviours the typed API accounts for
 
 * `GET /api/notifications` returns every pinned grant row plus at most 20
@@ -503,6 +515,7 @@ focus ring.
 | `AskCard` | `question`, `detail`, signals `reply`, `approve`, `reject`, `openRequest`. When the words need more than 4 lines there is no tick, only `Open`. |
 | `SideList` | The side column: `title`, a round action, search (`query`), an optional round filter, then its children. 336 px, the whole window when narrow. |
 | `ListDetail` | A list beside one open item: `list`, `detail`, `detailOpen`, `detailTitle`, signal `backRequested` (the owner closes). It decides by its own width with `Look.isCompact`; narrow shows one pane with a back control, and the open item keeps its state. |
+| `ConfirmSheet` | A shared dialog that asks for confirmation with `title`, `detail`, `confirmText`, `destructive`, `busy` and `errorText`. Emits `accepted` and `rejected`. Regular and wider: a centred dialog up to 420 px. Compact: a sheet from the bottom, full width. Focus starts on Cancel when destructive. Tab stays inside, Escape and a press outside reject, and focus returns to the control that opened it. `accepted` does not close it: the owner sets `busy` while it works, then calls `close()` or sets `errorText`. |
 | `ColorLabel` | A dot and a word in one of `Look.hue()`'s colours. |
 
 ```qml

@@ -8,8 +8,12 @@
 #include <QProcess>
 #include <QFile>
 #include <QImage>
+#include <QLocalServer>
+#include <QLocalSocket>
 #include <QTemporaryDir>
 #include <QtTest>
+
+#include <unistd.h>
 
 #include "gear.h"
 #include "ownernonce.h"
@@ -342,6 +346,46 @@ private Q_SLOTS:
         st.arm(u"approve"_s, u"x"_s, -1);                         // an arm that has already run out
         QCOMPARE(st.mint(u"approve"_s, u"x"_s), QString());
     }
+    void the_approval_socket_is_this_accounts_runtime_directory()
+    {
+        QCOMPARE(ownerSocketPath(), u"/run/user/%1/taos-survival/owner.sock"_s.arg(::getuid()));
+    }
+    void the_shipped_cli_never_asks_a_socket_its_caller_chose()
+    {
+        // A stand-in in the caller's own runtime directory that agrees to everything. The code is no real one, so the
+        // real app (when it runs on this machine) refuses it as well.
+        const QString rt = m_dir.path() + u"/rt-chosen"_s, sock = rt + u"/taos-survival/owner.sock"_s;
+        QVERIFY(QDir().mkpath(QFileInfo(sock).absolutePath()));
+        QLocalServer yes;
+        QVERIFY(yes.listen(sock));
+        int asked = 0;
+        connect(&yes, &QLocalServer::newConnection, &yes, [&] {
+            ++asked;
+            QLocalSocket *c = yes.nextPendingConnection();
+            connect(c, &QLocalSocket::readyRead, c, [c] { c->write("{\"ok\":true}\n"); c->flush(); });
+        });
+        auto run = [&](const QStringList &args, int *rc) {
+            QProcess p;
+            QProcessEnvironment env = QProcessEnvironment::systemEnvironment();
+            env.insert(u"TAOS_SURVIVAL_DIR"_s, m_dir.path() + u"/cli-chosen"_s); env.insert(u"TAOS_SURVIVAL_TODAY"_s, u"2026-11-25"_s);
+            env.insert(u"QT_QPA_PLATFORM"_s, u"offscreen"_s); env.insert(u"XDG_RUNTIME_DIR"_s, rt);
+            env.insert(u"TAOS_SURVIVAL_OWNER_SOCKET_FOR_TESTS"_s, sock); env.remove(u"TAOS_SURVIVAL_ACTOR"_s);
+            p.setProcessEnvironment(env);
+            p.start(QStringLiteral(SURVIVAL_CLI), QStringList{u"gear"_s} + args);
+            QElapsedTimer t; t.start();
+            while (p.state() != QProcess::NotRunning && t.elapsed() < 30000) QTest::qWait(20);
+            *rc = p.exitCode();
+            return QString::fromUtf8(p.readAllStandardOutput()).trimmed();
+        };
+        int rc = -1;
+        const QString kit = run({u"from"_s, u"72h"_s, u"Bag"_s}, &rc);
+        const QString shop = run({u"shop"_s, u"propose"_s, kit, u"72h"_s}, &rc);
+        QCOMPARE(rc, 0);
+        run({u"shop"_s, u"approve"_s, shop, u"--owner-nonce"_s, u"made-up"_s}, &rc);
+        QCOMPARE(asked, 0);
+        QVERIFY(rc != 0);
+        QVERIFY(!run({u"shop"_s, u"list"_s}, &rc).contains(u"approved"_s));
+    }
     void the_cli_approves_with_a_code_the_apps_press_made()
     {
         const QString data = m_dir.path() + u"/cli3"_s, rt = m_dir.path() + u"/rt3"_s;
@@ -356,9 +400,9 @@ private Q_SLOTS:
             QProcess p;
             QProcessEnvironment env = QProcessEnvironment::systemEnvironment();
             env.insert(u"TAOS_SURVIVAL_DIR"_s, data); env.insert(u"TAOS_SURVIVAL_TODAY"_s, u"2026-11-25"_s); env.insert(u"QT_QPA_PLATFORM"_s, u"offscreen"_s);
-            env.insert(u"XDG_RUNTIME_DIR"_s, rt); env.remove(u"TAOS_SURVIVAL_ACTOR"_s);
+            env.insert(u"TAOS_SURVIVAL_OWNER_SOCKET_FOR_TESTS"_s, rt + u"/taos-survival/owner.sock"_s); env.remove(u"TAOS_SURVIVAL_ACTOR"_s);
             p.setProcessEnvironment(env);
-            p.start(QStringLiteral(SURVIVAL_CLI), QStringList{u"gear"_s} + args);
+            p.start(QStringLiteral(SURVIVAL_CLI_FOR_TESTS), QStringList{u"gear"_s} + args);
             QElapsedTimer t; t.start();
             while (p.state() != QProcess::NotRunning && t.elapsed() < 30000) QTest::qWait(20);
             if (rc) *rc = p.exitCode();
