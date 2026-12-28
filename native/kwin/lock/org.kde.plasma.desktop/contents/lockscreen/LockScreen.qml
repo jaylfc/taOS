@@ -2,6 +2,7 @@
 // taOS lock screen for KWin's screen locker (kscreenlocker_greet). Plain QtQuick only: no Plasma modules.
 // The greeter provides `authenticator` (PAM). Colours follow the taOS graphite dark tokens (QML hex is #AARRGGBB).
 import QtCore
+import Qt.labs.folderlistmodel
 import QtQuick
 import QtQuick.Controls
 
@@ -17,28 +18,62 @@ Item {
     property string pending: ""
 
     readonly property url defaultWallpaper: "file:///usr/share/taos/wallpapers/neural/dark-3840x1200.jpg"
-    property url wallpaperLink: StandardPaths.writableLocation(StandardPaths.HomeLocation) + "/.local/state/taos/current-wallpaper"
+    property url wallpaperStateDir: StandardPaths.writableLocation(StandardPaths.HomeLocation) + "/.local/state/taos"
+    property url ownWallpaperLink: wallpaperStateDir + "/current-wallpaper-own"
+    property url wallpaperLink: wallpaperStateDir + "/current-wallpaper"
+    property bool hasOwnWallpaper: false
+    property bool hasWallpaperLink: false
+    property bool ownLoadFailed: false
+    property bool linkLoadFailed: false
+    readonly property bool usingOwnWallpaper: hasOwnWallpaper && !ownLoadFailed
+
+    FolderListModel {
+        id: wpStateModel
+        folder: root.wallpaperStateDir
+        showDirs: false
+        showDotAndDotDot: false
+        showHidden: false
+        nameFilters: ["current-wallpaper", "current-wallpaper-own"]
+        function syncLinks() {
+            var own = false, cur = false
+            for (var i = 0; i < count; i++) {
+                var n = get(i, "fileName")
+                if (n === "current-wallpaper-own") own = true
+                else if (n === "current-wallpaper") cur = true
+            }
+            if (own !== root.hasOwnWallpaper) root.ownLoadFailed = false
+            if (cur !== root.hasWallpaperLink) root.linkLoadFailed = false
+            root.hasOwnWallpaper = own
+            root.hasWallpaperLink = cur
+        }
+        onCountChanged: syncLinks()
+        onStatusChanged: if (status === FolderListModel.Ready) syncLinks()
+    }
 
     Rectangle { anchors.fill: parent; color: "#0B0B0C" }
     Image {
         id: wallpaperImage
         objectName: "lock-wallpaper"
         anchors.fill: parent
-        source: root.wallpaperLink
+        source: (root.hasOwnWallpaper && !root.ownLoadFailed) ? root.ownWallpaperLink
+              : (root.hasWallpaperLink && !root.linkLoadFailed) ? root.wallpaperLink
+              : root.defaultWallpaper
         fillMode: Image.PreserveAspectCrop
         asynchronous: true
         cache: false
         opacity: 0.55
         onStatusChanged: {
-            if (status === Image.Error && source !== root.defaultWallpaper)
-                source = root.defaultWallpaper
+            if (status === Image.Error) {
+                if (source === root.ownWallpaperLink) root.ownLoadFailed = true
+                else if (source === root.wallpaperLink) root.linkLoadFailed = true
+            }
         }
     }
-    // Keeps >= 4.5 contrast for fixed light clock/hint text even over a bright theme-own wallpaper.
+    // 25% #0B0B0C over built-in dark wallpapers; strong layer over a theme's own picture (may be bright).
     Rectangle {
         objectName: "lock-wallpaper-scrim"
         anchors.fill: parent
-        color: "#A60B0B0C"
+        color: root.usingOwnWallpaper ? "#A60B0B0C" : "#400B0B0C"
     }
 
     Column {
@@ -56,7 +91,7 @@ Item {
         Text {
             id: date
             anchors.horizontalCenter: parent.horizontalCenter
-            color: root.inkDim
+            color: root.ink
             font.family: "Inter"; font.pixelSize: 20
             text: Qt.formatDate(new Date(), "dddd d MMMM")
         }
@@ -96,7 +131,7 @@ Item {
         Text {
             width: parent.width
             horizontalAlignment: Text.AlignHCenter
-            color: root.message.length ? root.danger : root.inkDim
+            color: root.message.length ? root.danger : root.ink
             font.family: "Inter"; font.pixelSize: 13
             text: root.message.length ? root.message : "Enter your password to unlock"
             wrapMode: Text.WordWrap

@@ -6,6 +6,7 @@
 // What it sends: GET requests to the local taOS controller for the widgets below (never anything a person
 // typed), and the torch POST. A failed or slow request hides that widget and never touches the keypad.
 import QtCore
+import Qt.labs.folderlistmodel
 import QtQuick
 import QtQuick.Shapes
 import "icons.js" as Icons
@@ -307,7 +308,37 @@ Item {
     }
 
     readonly property url defaultWallpaper: "file:///usr/share/taos/wallpapers/neural/dark-1080x2400.jpg"
-    property url wallpaperLink: StandardPaths.writableLocation(StandardPaths.HomeLocation) + "/.local/state/taos/current-wallpaper"
+    property url wallpaperStateDir: StandardPaths.writableLocation(StandardPaths.HomeLocation) + "/.local/state/taos"
+    property url ownWallpaperLink: wallpaperStateDir + "/current-wallpaper-own"
+    property url wallpaperLink: wallpaperStateDir + "/current-wallpaper"
+    property bool hasOwnWallpaper: false
+    property bool hasWallpaperLink: false
+    property bool ownLoadFailed: false
+    property bool linkLoadFailed: false
+    readonly property bool usingOwnWallpaper: hasOwnWallpaper && !ownLoadFailed
+
+    FolderListModel {
+        id: wpStateModel
+        folder: root.wallpaperStateDir
+        showDirs: false
+        showDotAndDotDot: false
+        showHidden: false
+        nameFilters: ["current-wallpaper", "current-wallpaper-own"]
+        function syncLinks() {
+            var own = false, cur = false
+            for (var i = 0; i < count; i++) {
+                var n = get(i, "fileName")
+                if (n === "current-wallpaper-own") own = true
+                else if (n === "current-wallpaper") cur = true
+            }
+            if (own !== root.hasOwnWallpaper) root.ownLoadFailed = false
+            if (cur !== root.hasWallpaperLink) root.linkLoadFailed = false
+            root.hasOwnWallpaper = own
+            root.hasWallpaperLink = cur
+        }
+        onCountChanged: syncLinks()
+        onStatusChanged: if (status === FolderListModel.Ready) syncLinks()
+    }
 
     // ---- look ---------------------------------------------------------------------------------------------
     Rectangle {
@@ -321,21 +352,25 @@ Item {
         id: wallpaperImage
         objectName: "lock-wallpaper"
         anchors.fill: parent
-        source: root.wallpaperLink
+        source: (root.hasOwnWallpaper && !root.ownLoadFailed) ? root.ownWallpaperLink
+              : (root.hasWallpaperLink && !root.linkLoadFailed) ? root.wallpaperLink
+              : root.defaultWallpaper
         fillMode: Image.PreserveAspectCrop
         asynchronous: true
         cache: false
         opacity: status === Image.Ready ? 0.55 : 0
         onStatusChanged: {
-            if (status === Image.Error && source !== root.defaultWallpaper)
-                source = root.defaultWallpaper
+            if (status === Image.Error) {
+                if (source === root.ownWallpaperLink) root.ownLoadFailed = true
+                else if (source === root.wallpaperLink) root.linkLoadFailed = true
+            }
         }
     }
-    // Keeps >= 4.5 contrast for fixed light lock text even over a bright theme-own wallpaper.
+    // 25% #0B0B0C over built-in dark wallpapers; strong layer over a theme's own picture (may be bright).
     Rectangle {
         objectName: "lock-wallpaper-scrim"
         anchors.fill: parent
-        color: "#AD0B0B0C"
+        color: root.usingOwnWallpaper ? "#AD0B0B0C" : "#400B0B0C"
     }
 
     // status row: taOS centred, battery right
@@ -344,7 +379,7 @@ Item {
         y: 24 * root.u; width: parent.width; height: 20 * root.u
         Text {
             anchors.centerIn: parent
-            text: "taOS"; color: "#CCFFFFFF"
+            text: "taOS"; color: root.ink
             font.pixelSize: 14 * root.u; font.weight: Font.Bold
         }
         Text {
@@ -352,7 +387,7 @@ Item {
             visible: root.batteryPercent >= 0
             anchors.right: parent.right; anchors.rightMargin: 13 * root.u
             anchors.verticalCenter: parent.verticalCenter
-            text: root.batteryPercent + "%"; color: "#94FFFFFF"
+            text: root.batteryPercent + "%"; color: root.ink
             font.pixelSize: 14 * root.u
         }
     }
@@ -369,7 +404,7 @@ Item {
                 objectName: "clock"
                 anchors.centerIn: parent
                 text: root.locale.toString(root.now, root.locale.timeFormat(Locale.ShortFormat))
-                color: "white"
+                color: root.ink
                 font.pixelSize: 88 * root.u; font.weight: Font.Normal
             }
         }
@@ -379,7 +414,7 @@ Item {
                 objectName: "date"
                 anchors.centerIn: parent
                 text: root.locale.toString(root.now, "dddd, MMMM d")
-                color: "#9EFFFFFF"
+                color: root.ink
                 font.pixelSize: 16 * root.u; font.weight: Font.Medium
             }
         }
@@ -396,7 +431,7 @@ Item {
                 spacing: 12 * root.u
                 Glyph {
                     anchors.verticalCenter: parent.verticalCenter
-                    size: 34 * root.u; color: "#EBFFFFFF"
+                    size: 34 * root.u; color: root.ink
                     paths: root.weather ? (Icons.weather[root.weather.icon] || Icons.weather.cloud) : []
                 }
                 Column {
@@ -408,20 +443,20 @@ Item {
                             anchors.baseline: lbl.baseline
                             text: root.weather ? Math.round(root.weather.temp) + "°" : ""
                             textFormat: Text.PlainText
-                            color: "white"; font.pixelSize: 26 * root.u; font.weight: Font.Light
+                            color: root.ink; font.pixelSize: 26 * root.u; font.weight: Font.Light
                         }
                         Text {
                             id: lbl
                             objectName: "weather-label"
                             text: root.weather ? String(root.weather.label || "") : ""
                             textFormat: Text.PlainText
-                            color: "#BDFFFFFF"; font.pixelSize: 15 * root.u; font.weight: Font.Medium
+                            color: root.ink; font.pixelSize: 15 * root.u; font.weight: Font.Medium
                         }
                     }
                     Text {
                         objectName: "weather-sub"
                         textFormat: Text.PlainText
-                        color: "#85FFFFFF"; font.pixelSize: 13 * root.u
+                        color: root.ink; font.pixelSize: 13 * root.u
                         text: {
                             var w = root.weather
                             if (!w) return ""
@@ -716,7 +751,7 @@ Item {
             Text {
                 anchors.horizontalCenter: parent.horizontalCenter
                 y: 12 * root.u + 25 * root.u
-                text: "Swipe up to unlock"; color: "#9EFFFFFF"
+                text: "Swipe up to unlock"; color: root.ink
                 font.pixelSize: 13.5 * root.u; font.weight: Font.Medium
             }
         }

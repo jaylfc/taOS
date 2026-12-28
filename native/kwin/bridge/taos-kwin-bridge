@@ -106,6 +106,25 @@ def log(msg):
     print("taos-kwin-bridge: " + msg, file=sys.stderr, flush=True)
 
 
+def signal_wallpaper_pid(pid_file):
+    """Send SIGHUP to the pid in *pid_file* ONLY if /proc/<pid>/cmdline names taos-kwin-wallpaper."""
+    try:
+        with open(pid_file, "r", encoding="utf-8") as fh:
+            pid = int(fh.read().strip())
+        if pid <= 1:
+            return False
+        with open(f"/proc/{pid}/cmdline", "rb") as fh:
+            cmdline = fh.read().decode("utf-8", errors="replace")
+        if "taos-kwin-wallpaper" not in cmdline:
+            log("ignoring stale wallpaper.pid %d (cmdline does not match taos-kwin-wallpaper)" % pid)
+            return False
+        os.kill(pid, signal.SIGHUP)
+        log("signalled wallpaper reload for screen change (pid %d)" % pid)
+        return True
+    except (OSError, ValueError):
+        return False
+
+
 # ---------------------------------------------------------------- daemon
 def daemon():
     import dbus
@@ -211,15 +230,7 @@ def daemon():
         @dbus.service.method(IFACE, in_signature="", out_signature="")
         def ScreensChanged(self):
             """Notify taos-kwin-wallpaper via SIGHUP when KWin reports a monitor change."""
-            pid_file = os.path.join(rundir, "wallpaper.pid")
-            try:
-                with open(pid_file, "r", encoding="utf-8") as fh:
-                    pid = int(fh.read().strip())
-                if pid > 1:
-                    os.kill(pid, signal.SIGHUP)
-                    log("signalled wallpaper reload for screen change (pid %d)" % pid)
-            except (OSError, ValueError):
-                pass
+            signal_wallpaper_pid(os.path.join(rundir, "wallpaper.pid"))
 
         @dbus.service.method(IFACE, in_signature="s", out_signature="b")
         def Run(self, name):

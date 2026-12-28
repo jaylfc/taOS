@@ -287,10 +287,51 @@ EOF
     for _ in $(seq 1 40); do grep -q "keeping previous wallpaper" "$d/err.log" 2>/dev/null && break; sleep 0.05; done
     kill -0 "$pid" 2>/dev/null && [ "$(ls "$d/pids"/*.pid 2>/dev/null | wc -l)" -eq 1 ] \
         && grep -q "good-3840x1200.png" "$d/pids"/*.pid \
-        && grep -q "keeping previous wallpaper" "$d/err.log"
+        && grep -q "keeping previous wallpaper" "$d/err.log" \
+        && [ "$(readlink -f "$d/state/taos/current-wallpaper")" = "$d/good-3840x1200.png" ]
     rc=$?
     kill "$pid" 2>/dev/null; wait "$pid" 2>/dev/null || true
     [ $rc -eq 0 ] || cat "$d/err.log"; rm -rf "$d"; return $rc
+}
+
+own_theme_wallpaper_creates_and_removes_own_link() {
+    local d rc; d=$(scratch); prepare "$d"
+    : >"$d/own-bright.png"
+    printf '#!/bin/sh\necho "{\\"variant\\": \\"light\\", \\"wallpaper\\": \\"\\", \\"wallpaperFile\\": \\"%s/own-bright.png\\"}"\n' "$d" >"$d/bin/taos-theme"
+    chmod 755 "$d/bin/taos-theme"
+    env -u XDG_CACHE_HOME XDG_STATE_HOME="$d/state" HOME="$d/person" PATH="$d/bin:/usr/bin:/bin" timeout 20 "$d/bin/taos-kwin-wallpaper"
+    [ -L "$d/state/taos/current-wallpaper-own" ] \
+        && [ "$(readlink -f "$d/state/taos/current-wallpaper-own")" = "$d/own-bright.png" ] \
+        && [ "$(readlink -f "$d/state/taos/current-wallpaper")" = "$d/own-bright.png" ]
+    rc=$?
+    if [ $rc -eq 0 ]; then
+        # Switch back to built-in wallpaper: current-wallpaper-own must be removed.
+        printf '#!/bin/sh\necho "{\\"variant\\": \\"dark\\", \\"wallpaper\\": \\"neural\\", \\"wallpaperFile\\": \\"\\"}"\n' >"$d/bin/taos-theme"
+        chmod 755 "$d/bin/taos-theme"
+        env -u XDG_CACHE_HOME XDG_STATE_HOME="$d/state" HOME="$d/person" PATH="$d/bin:/usr/bin:/bin" timeout 20 "$d/bin/taos-kwin-wallpaper"
+        [ ! -e "$d/state/taos/current-wallpaper-own" ] && [ ! -L "$d/state/taos/current-wallpaper-own" ]
+        rc=$?
+    fi
+    rm -rf "$d"; return $rc
+}
+
+bridge_screens_changed_refuses_foreign_pid() {
+    local d rc fpid; d=$(scratch)
+    sleep 30 &
+    fpid=$!
+    echo "$fpid" >"$d/wallpaper.pid"
+    python3 - "$KWIN_DIR/bridge/taos-kwin-bridge" "$d/wallpaper.pid" <<'PY'
+import importlib.machinery, importlib.util, sys
+loader = importlib.machinery.SourceFileLoader("taos_kwin_bridge", sys.argv[1])
+spec = importlib.util.spec_from_loader("taos_kwin_bridge", loader)
+mod = importlib.util.module_from_spec(spec)
+loader.exec_module(mod)
+assert mod.signal_wallpaper_pid(sys.argv[2]) is False, "foreign pid must not be signalled"
+PY
+    rc=$?
+    kill -0 "$fpid" 2>/dev/null || rc=1
+    kill "$fpid" 2>/dev/null; wait "$fpid" 2>/dev/null || true
+    rm -rf "$d"; return $rc
 }
 
 light_mode_symlink_points_at_dark_variant() {
@@ -313,4 +354,6 @@ check monitor_hotplug_unplug_and_rotate_via_sighup monitor_hotplug_unplug_and_ro
 check slow_draw_does_not_flash_before_new_draws slow_draw_does_not_flash_before_new_draws
 check failed_reload_keeps_previous_wallpaper failed_reload_keeps_previous_wallpaper
 check light_mode_symlink_points_at_dark_variant light_mode_symlink_points_at_dark_variant
+check own_theme_wallpaper_creates_and_removes_own_link own_theme_wallpaper_creates_and_removes_own_link
+check bridge_screens_changed_refuses_foreign_pid bridge_screens_changed_refuses_foreign_pid
 finish

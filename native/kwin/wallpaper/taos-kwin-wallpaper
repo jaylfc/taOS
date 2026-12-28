@@ -48,6 +48,11 @@ def state_link_path() -> str:
     return os.path.join(base, "taos", "current-wallpaper")
 
 
+def own_state_link_path() -> str:
+    base = os.environ.get("XDG_STATE_HOME") or os.path.join(os.path.expanduser("~"), ".local", "state")
+    return os.path.join(base, "taos", "current-wallpaper-own")
+
+
 def config_dir_path() -> str:
     base = os.environ.get("XDG_CONFIG_HOME") or os.path.join(os.path.expanduser("~"), ".config")
     return os.path.join(base, "taos")
@@ -204,10 +209,7 @@ def resolve_file(variant: str, size: str, wp_id: str, wp_file: str) -> str:
     return ""
 
 
-def update_current_link(target: str) -> None:
-    if not target:
-        return
-    link = state_link_path()
+def _atomic_symlink(link: str, target: str) -> None:
     parent = os.path.dirname(link)
     try:
         os.makedirs(parent, exist_ok=True)
@@ -222,8 +224,24 @@ def update_current_link(target: str) -> None:
         pass
 
 
-def build_swaybg_args(bg: str) -> tuple[list[str], str, str, float | None]:
-    """Return (argv, mode, lock_file, next_change_ts)."""
+def update_current_links(target: str, is_own: bool) -> None:
+    if not target:
+        return
+    _atomic_symlink(state_link_path(), target)
+    own_link = own_state_link_path()
+    if is_own:
+        _atomic_symlink(own_link, target)
+    else:
+        try:
+            os.unlink(own_link)
+        except FileNotFoundError:
+            pass
+        except OSError:
+            pass
+
+
+def build_swaybg_args(bg: str) -> tuple[list[str], str, str, bool, float | None]:
+    """Return (argv, mode, lock_file, is_own, next_change_ts)."""
     outputs = read_outputs()
     if outputs:
         fallback_size = outputs[0][1]
@@ -238,6 +256,7 @@ def build_swaybg_args(bg: str) -> tuple[list[str], str, str, float | None]:
     mode = str(st.get("mode") or "")
     wp_id = str(st.get("wallpaper") or "")
     wp_file = str(st.get("wallpaperFile") or "")
+    is_own = (not wp_id) and bool(wp_file) and os.path.isfile(wp_file) and os.access(wp_file, os.R_OK)
     next_change_ts = parse_next_change(st.get("nextChange")) if mode == "auto" else None
 
     args = [bg]
@@ -259,7 +278,7 @@ def build_swaybg_args(bg: str) -> tuple[list[str], str, str, float | None]:
 
     # The lock screen uses fixed light text, so current-wallpaper always points at the dark variant.
     lock_file = resolve_file("dark", fallback_size, wp_id, wp_file) or fallback_file
-    return args, mode, lock_file, next_change_ts
+    return args, mode, lock_file, is_own, next_change_ts
 
 
 class Inotify:
@@ -422,8 +441,7 @@ def main() -> int:
         nonlocal visible_proc, visible_argv, pending_proc, pending_argv, retire_old_at
         nonlocal current_mode, next_change_ts
         retire_if_ready()
-        argv, mode, lock_file, next_ts = build_swaybg_args(bg)
-        update_current_link(lock_file)
+        argv, mode, lock_file, is_own, next_ts = build_swaybg_args(bg)
         current_mode = mode
         next_change_ts = next_ts
 
@@ -449,16 +467,21 @@ def main() -> int:
             return None
 
         # Brief check to catch immediate exits (one-shot test stand-ins or startup failure).
+        # Only update the lock-screen symlinks after the new swaybg succeeds/survives startup,
+        # so a failed reload never moves the lock screen to a picture that failed.
         deadline = time.monotonic() + 0.05
         while time.monotonic() < deadline:
             rc = new_proc.poll()
             if rc is not None:
                 if visible_proc is None:
+                    if rc == 0:
+                        update_current_links(lock_file, is_own)
                     return rc
                 log(f"reload swaybg exited early (code {rc}); keeping previous wallpaper")
                 return None
             time.sleep(0.01)
 
+        update_current_links(lock_file, is_own)
         if visible_proc is None:
             visible_proc = new_proc
             visible_argv = argv
