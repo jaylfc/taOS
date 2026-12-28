@@ -2,6 +2,7 @@
 // Renders Settings > Graphics cards & memory offscreen against the fake controller and fake taos-appgroups, on every
 // GPU fixture, dark and light, desktop and phone width:   gpu_shots <outdir>
 #include <QDir>
+#include <QFontDatabase>
 #include <QGuiApplication>
 #include <QQmlApplicationEngine>
 #include <QQuickItem>
@@ -28,6 +29,7 @@ int main(int argc, char *argv[])
     qputenv("QT_QPA_PLATFORM", "offscreen");
     qputenv("QT_QUICK_BACKEND", "software");
     QGuiApplication app(argc, argv);
+    QFontDatabase::families();   // read the fonts now: the rig moves HOME, and a person's Inter goes with it
     const QString out = argc > 1 ? QString::fromLocal8Bit(argv[1]) : QDir::currentPath();
     QDir().mkpath(out);
 

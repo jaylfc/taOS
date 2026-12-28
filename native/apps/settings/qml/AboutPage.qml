@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 import QtQuick
 import Taos 1.0
+import Taos.Apps 1.0
 import Taos.Settings 1.0
-import Taos.Style 1.0
 
-PageBase {
+PageFrame {
     id: page
     sectionId: "about"
     readonly property var about: Settings.about
@@ -23,48 +23,49 @@ PageBase {
     }
     Component.onCompleted: { about.refresh(); loadVersion() }
 
-    Group {
+    SettingGroup {
         heading: qsTr("This device")
-        SRow {
+        SettingRow {
             settingId: "about.device"
-            Txt { text: page.about.deviceName; color: TaosStyle.textSecondary; wrapMode: Text.NoWrap; textFormat: Text.PlainText }
+            BodyText { text: page.about.deviceName; color: Look.textSecondary; wrapMode: Text.NoWrap; textFormat: Text.PlainText }
         }
-        SRow {
+        SettingRow {
             settingId: "about.controller"
-            Txt {
+            BodyText {
                 text: page.controllerUrl.length ? page.controllerUrl : qsTr("Not signed in")
-                color: TaosStyle.textSecondary
+                color: Look.textSecondary
                 wrapMode: Text.NoWrap
                 textFormat: Text.PlainText
             }
         }
-        SRow {
+        SettingRow {
             settingId: "about.version"
             note: page.versionState === "error" ? qsTr("The controller did not answer.") : ""
-            Txt {
+            BodyText {
                 visible: page.versionState !== "error"
                 text: page.versionState === "ready" ? page.version : qsTr("Looking up...")
-                color: TaosStyle.textSecondary
+                color: Look.textSecondary
                 wrapMode: Text.NoWrap
             }
-            Btn { visible: page.versionState === "error"; text: qsTr("Try again"); onClicked: page.loadVersion() }
+            PillButton { big: true; visible: page.versionState === "error"; text: qsTr("Try again"); onClicked: page.loadVersion() }
         }
     }
-    Group {
+    SettingGroup {
+        settingId: "about.hardware"
         heading: qsTr("Hardware")
         Repeater {
             model: page.about.rows
-            delegate: SRow {
+            delegate: SettingRow {
                 required property var modelData
                 title: modelData.label
-                Txt { text: modelData.value; color: TaosStyle.textSecondary; wrapMode: Text.NoWrap }
+                BodyText { text: modelData.value; color: Look.textSecondary; wrapMode: Text.NoWrap }
             }
         }
     }
-    Group {
-        SRow {
+    SettingGroup {
+        SettingRow {
             settingId: "about.activity"
-            Btn { text: qsTr("Open Activity"); onClicked: page.about.openActivity() }
+            PillButton { big: true; text: qsTr("Open Activity"); onClicked: page.about.openActivity() }
         }
     }
 }

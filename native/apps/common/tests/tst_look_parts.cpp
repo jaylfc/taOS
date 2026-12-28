@@ -347,6 +347,136 @@ private Q_SLOTS:
         QCOMPARE(ink(), token->property("third").value<QColor>());
     }
 
+    // the parts the Settings app added: each is off unless asked for
+    void aHeldSegmentedWaitsForItsOwner()
+    {
+        KitProbe k;
+        auto w = k.window(400, 100, u"Column { Segmented { objectName: \"h\"; pill: true; held: true; currentId: \"a\"; "
+                                    "model: [{id: \"a\", text: \"A\"}, {id: \"b\", text: \"B\"}] } "
+                                    "Segmented { objectName: \"p\"; currentId: \"a\"; model: [{id: \"a\", text: \"A\"}, {id: \"b\", text: \"B\"}] } }"_s);
+        QVERIFY(w);
+        auto *h = named(w.get(), u"h"_s);
+        auto *p = named(w.get(), u"p"_s);
+        QVERIFY(h && p);
+        QCOMPARE(p->implicitHeight(), 32.0); // the default is as it was
+        QCOMPARE(h->implicitHeight(), 36.0);
+        QSignalSpy asked(h, SIGNAL(activated(QString)));
+        h->forceActiveFocus();
+        QTest::keyClick(w.get(), Qt::Key_Right);
+        QCOMPARE(asked.size(), 1);
+        QCOMPARE(asked.first().first().toString(), u"b"_s);
+        QCOMPARE(h->property("currentId").toString(), u"a"_s);
+        p->forceActiveFocus();
+        QTest::keyClick(w.get(), Qt::Key_Right);
+        QCOMPARE(p->property("currentId").toString(), u"b"_s);
+    }
+
+    void aSwitchHasANameAndFlipsFromTheKeyboard()
+    {
+        KitProbe k;
+        auto w = k.window(400, 100, u"TaosSwitch { objectName: \"t\"; label: \"Reduce motion\" }"_s);
+        QVERIFY(w);
+        auto *t = named(w.get(), u"t"_s);
+        QVERIFY(t);
+        auto *a = QAccessible::queryAccessibleInterface(t);
+        QVERIFY(a);
+        QCOMPARE(a->text(QAccessible::Name), u"Reduce motion"_s);
+        QSignalSpy flipped(t, SIGNAL(flipped(bool)));
+        t->forceActiveFocus();
+        QTest::keyClick(w.get(), Qt::Key_Space);
+        QCOMPARE(flipped.size(), 1);
+        QVERIFY(flipped.first().first().toBool());
+    }
+
+    // A tap asks; the knob moves when what is stored does, so a refused change never shows.
+    void aSwitchShowsWhatIsStored()
+    {
+        KitProbe k;
+        auto w = k.window(400, 100, u"Item { property bool stored: false; "
+                                    "TaosSwitch { objectName: \"t\"; label: \"Bluetooth\"; checked: parent.stored } }"_s);
+        QVERIFY(w);
+        auto *t = named(w.get(), u"t"_s);
+        QSignalSpy flipped(t, SIGNAL(flipped(bool)));
+        t->forceActiveFocus();
+        QTest::keyClick(w.get(), Qt::Key_Space);
+        QCOMPARE(flipped.size(), 1);
+        QVERIFY(flipped.first().first().toBool());
+        QCOMPARE(t->property("checked").toBool(), false);           // refused: nothing was stored
+        t->parentItem()->setProperty("stored", true);
+        QCOMPARE(t->property("checked").toBool(), true);            // and the binding still holds
+        QTest::keyClick(w.get(), Qt::Key_Space);
+        QCOMPARE(flipped.size(), 2);
+        QVERIFY(!flipped.last().first().toBool());
+        t->parentItem()->setProperty("stored", false);
+        QCOMPARE(t->property("checked").toBool(), false);
+    }
+
+    void aSearchFieldSaysEscapeWasPressed()
+    {
+        KitProbe k;
+        auto w = k.window(400, 100, u"SearchField { objectName: \"f\"; text: \"zoom\" }"_s);
+        QVERIFY(w);
+        auto *f = named(w.get(), u"f"_s);
+        QVERIFY(f);
+        QSignalSpy escaped(f, SIGNAL(escaped()));
+        QVERIFY(escaped.isValid());
+        f->forceActiveFocus();
+        QTest::keyClick(w.get(), Qt::Key_Escape);
+        QCOMPARE(f->property("text").toString(), QString());
+        QCOMPARE(escaped.size(), 1);
+    }
+
+    void aPillFieldAndDropDownAreRoundAndOtherwiseAsTheyWere()
+    {
+        KitProbe k;
+        auto w = k.window(500, 200, u"Column { TaosField { objectName: \"f\"; width: 200 } TaosField { objectName: \"pf\"; width: 200; pill: true } "
+                                    "TaosCombo { objectName: \"c\"; width: 200; model: [\"a\"] } TaosCombo { objectName: \"pc\"; width: 200; model: [\"a\"]; pill: true } }"_s);
+        QVERIFY(w);
+        auto radius = [&](const QString &name) {
+            auto *bg = named(w.get(), name)->property("background").value<QQuickItem *>();
+            return bg->property("radius").toDouble();
+        };
+        auto height = [&](const QString &name) { return named(w.get(), name)->height(); };
+        QCOMPARE(radius(u"pf"_s), height(u"pf"_s) / 2);
+        QCOMPARE(radius(u"pc"_s), height(u"pc"_s) / 2);
+        QCOMPARE(radius(u"f"_s), 8.0);
+        QCOMPARE(radius(u"c"_s), 8.0);
+    }
+
+    void aFillingSegmentedSharesItsWidth()
+    {
+        KitProbe k;
+        auto w = k.window(500, 200, u"Column { Segmented { objectName: \"s\"; width: 300; fill: true; pill: true; "
+                                    "model: [{id: \"a\", text: \"A\"}, {id: \"b\", text: \"A much longer choice\"}] } "
+                                    "Segmented { objectName: \"p\"; model: [{id: \"a\", text: \"A\"}, {id: \"b\", text: \"A much longer choice\"}] } }"_s);
+        QVERIFY(w);
+        auto widths = [&](const QString &name) {
+            QList<double> out;
+            std::function<void(QQuickItem *)> walk = [&](QQuickItem *i) {
+                if (i->inherits("QQuickAbstractButton"))
+                    out << i->width();
+                for (QQuickItem *c : i->childItems())
+                    walk(c);
+            };
+            walk(named(w.get(), name));
+            return out;
+        };
+        QTRY_COMPARE(widths(u"s"_s).size(), 2);
+        QTRY_VERIFY(qAbs(widths(u"s"_s).at(0) - widths(u"s"_s).at(1)) <= 1);
+        QVERIFY(widths(u"p"_s).at(0) < widths(u"p"_s).at(1)); // the default is as it was
+    }
+
+    void theNewGlyphsExist()
+    {
+        KitProbe k;
+        auto g = k.make(u"Glyph {}"_s);
+        QVERIFY(g);
+        const QVariant v = g->property("paths");
+        const QVariantMap known = v.metaType() == QMetaType::fromType<QJSValue>() ? v.value<QJSValue>().toVariant().toMap() : v.toMap();
+        for (const char *name : {"wifi", "monitor", "volume", "bluetooth", "dock", "window", "cable", "headphones", "mouse"})
+            QVERIFY2(known.contains(QLatin1String(name)), name);
+    }
+
     // the optional parts of the new Store look: off unless asked for, so the apps that use these parts look as before
     void theNewOptionsAreOffUnlessAskedFor()
     {
@@ -396,7 +526,7 @@ private Q_SLOTS:
         static const QRegularExpression literal(u"[\"']\\s*#[0-9a-fA-F]{3,8}\\s*[\"']|[\"']\\s*rgba?\\(|Qt\\.(rgba|hsla|hsva)\\(\\s*[0-9.]|"
                                                 "[cC]olor\\s*:\\s*[\"'](?!transparent)[A-Za-z]+[\"']"_s);
         for (const char *part : {"Avatar", "ColorLabel", "PersonRow", "GroupHeader", "PillButton", "RoundButton", "SearchField",
-                                 "AskCard", "SideList"}) {
+                                 "AskCard", "SideList", "TaosSwitch"}) {
             QFile f(u"%1/Taos/Apps/%2.qml"_s.arg(QStringLiteral(KIT_DIR), QLatin1String(part)));
             QVERIFY2(f.open(QIODevice::ReadOnly), qPrintable(f.fileName()));
             const QString src = QString::fromUtf8(f.readAll());

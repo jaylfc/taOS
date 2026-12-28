@@ -187,6 +187,9 @@ QtObject {
     readonly property int coreHeight: 46
     readonly property int discHead: 64       // the disc beside a page's name
     readonly property int discRow: 36        // the disc of a row
+    readonly property int sideShort: 272     // the side column of Settings, as its picture draws it
+    readonly property int pageWidth: 700     // a settings page's column
+    readonly property int radiusGroup: 20    // a group of setting rows
 
     // Touch: what "compact" is and how big a target is are Taos.Style's (TaosStyle, TouchTarget.qml).
     readonly property int compactWidth: TaosStyle.compactWidth

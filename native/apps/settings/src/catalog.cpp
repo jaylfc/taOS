@@ -24,7 +24,7 @@ QVariantList Catalog::sections() const
 {
     QVariantList out;
     for (const SectionEntry &s : m_sections)
-        out << QVariantMap{{u"id"_s, s.id}, {u"title"_s, s.title}, {u"icon"_s, s.icon}, {u"component"_s, s.component}};
+        out << QVariantMap{{u"id"_s, s.id}, {u"title"_s, s.title}, {u"icon"_s, s.icon}, {u"component"_s, s.component}, {u"groupTitle"_s, s.group}};
     return out;
 }
 
@@ -132,29 +132,34 @@ QVariantList Catalog::search(const QString &query) const
 Catalog *Catalog::withBuiltins(QObject *parent)
 {
     auto *c = new Catalog(parent);
+    QString group;
     const auto sec = [&](const char16_t *id, const QString &title, const char16_t *icon, const char16_t *comp, QStringList kw) {
-        c->addSection({QString::fromUtf16(id), title, QString::fromUtf16(icon), QString::fromUtf16(comp), kw});
+        c->addSection({QString::fromUtf16(id), title, QString::fromUtf16(icon), QString::fromUtf16(comp), kw, group});
     };
+    group = tr("This desktop");
     sec(u"appearance", tr("Appearance"), u"appearance", u"AppearancePage.qml",
         {tr("theme"), tr("dark"), tr("light"), tr("colour"), tr("color"), tr("motion"), tr("animation"), tr("wallpaper"), tr("background")});
     sec(u"display", tr("Displays"), u"display", u"DisplayPage.qml",
         {tr("screen"), tr("monitor"), tr("resolution"), tr("refresh"), tr("scale"), tr("size")});
-    sec(u"lock", tr("Lock and screen"), u"lock", u"LockPage.qml",
-        {tr("sleep"), tr("lock"), tr("password"), tr("screensaver"), tr("screen saver"), tr("idle"), tr("display off"), tr("suspend"), tr("power")});
     sec(u"dock", tr("Dock"), u"dock", u"DockPage.qml", {tr("launcher"), tr("taskbar"), tr("icons")});
-    sec(u"notifications", tr("Notifications"), u"notifications", u"NotificationsPage.qml",
-        {tr("toasts"), tr("pop-ups"), tr("popup"), tr("alerts"), tr("banners"), tr("do not disturb"), tr("focus")});
     sec(u"desktop", tr("Desktop and windows"), u"desktop", u"DesktopPage.qml",
         {tr("tiling"), tr("windows"), tr("workspace"), tr("keyboard"), tr("shortcuts"), tr("keys")});
+    sec(u"lock", tr("Lock and screen"), u"lock", u"LockPage.qml",
+        {tr("sleep"), tr("lock"), tr("password"), tr("screensaver"), tr("screen saver"), tr("idle"), tr("display off"), tr("suspend"), tr("power")});
+    group = tr("Alerts");
+    sec(u"notifications", tr("Notifications"), u"notifications", u"NotificationsPage.qml",
+        {tr("toasts"), tr("pop-ups"), tr("popup"), tr("alerts"), tr("banners"), tr("do not disturb"), tr("focus")});
     sec(u"sound", tr("Sound"), u"sound", u"SoundPage.qml",
         {tr("audio"), tr("volume"), tr("speaker"), tr("microphone"), tr("headphones"), tr("mute")});
+    group = tr("Connections");
     sec(u"network", tr("Network and Bluetooth"), u"network", u"NetworkPage.qml",
         {tr("wifi"), tr("wi-fi"), tr("internet"), tr("wireless"), tr("bluetooth"), tr("ethernet")});
     sec(u"controller", tr("Controller"), u"controller", u"ControllerPage.qml",
         {tr("main controller"), tr("server"), tr("switch"), tr("sign in"), tr("address"), tr("pi")});
+    group = tr("This computer");
     sec(u"apps", tr("Apps"), u"apps", u"AppsPage.qml",
         {tr("web apps"), tr("applications"), tr("programs"), tr("install"), tr("remove"), tr("storage"), tr("sign in"), tr("pwa")});
-    sec(u"gpu", tr("Graphics & memory"), u"gpu", u"GpuPage.qml",
+    sec(u"gpu", tr("Graphics and memory"), u"gpu", u"GpuPage.qml",
         {tr("gpu"), tr("graphics card"), tr("vram"), tr("ram"), tr("memory limit"), tr("engine"), tr("model"), tr("app group"), tr("placement")});
     sec(u"updates", tr("Software update"), u"updates", u"UpdatesPage.qml",
         {tr("update"), tr("upgrade"), tr("new version"), tr("release"), tr("go back"), tr("roll back")});

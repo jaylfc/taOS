@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 import QtQuick
+import Taos.Apps 1.0
 import Taos.Settings 1.0
-import Taos.Style 1.0
 
 // Lock and screen: when the display turns off, when a password is needed, when the computer sleeps. The choices live in
 // ~/.config/taos/power.json; the taos-power service re-reads it at once, and `taos-power set` changes the same file.
-PageBase {
+PageFrame {
     id: page
     sectionId: "lock"
     readonly property var pw: Settings.power
@@ -43,24 +43,12 @@ PageBase {
         { value: 5, text: qsTr("5 minutes") }, { value: 10, text: qsTr("10 minutes") }, { value: 15, text: qsTr("15 minutes") },
         { value: 30, text: qsTr("30 minutes") }, { value: 60, text: qsTr("1 hour") }]
 
-    Txt {
-        width: parent.width
-        visible: page.pw.errorText.length > 0
-        text: page.pw.errorText
-        color: TaosStyle.danger
-        Accessible.role: Accessible.AlertMessage
-    }
-    Txt {
-        width: parent.width
-        visible: !page.pw.serviceRunning
-        text: qsTr("The screen timer is not running right now. Your choices are saved and apply as soon as it starts.")
-        color: TaosStyle.textSecondary
-        font.pixelSize: TaosStyle.smallSize
-    }
-    Group {
+    Note { tone: "danger"; text: page.pw.errorText }
+    Note { visible: !page.pw.serviceRunning; text: qsTr("The screen timer is not running right now. Your choices are saved and apply as soon as it starts.") }
+    SettingGroup {
         heading: qsTr("Screensaver")
         footnote: page.pw.saverNote
-        SRow {
+        SettingRow {
             settingId: "lock.saverStart"
             MinutesPicker {
                 implicitWidth: page.pickerWidth
@@ -72,10 +60,10 @@ PageBase {
         }
     }
     // The orbs with beams: this computer's own file, so they work without the hub and change in the running picture.
-    Group {
+    SettingGroup {
         heading: qsTr("Screensaver, orbs with beams")
         footnote: qsTr("What this computer does, as light. Changes show at once.")
-        SRow {
+        SettingRow {
             settingId: "lock.beamCpu"
             Picker {
                 id: beamCpu
@@ -91,44 +79,39 @@ PageBase {
                 }
             }
         }
-        SRow {
+        SettingRow {
             settingId: "lock.beamGpu"
-            Toggle { label: qsTr("Graphics cards"); checked: page.pw.beamGpu; onFlipped: (on) => { page.pw.set("beam_gpu", on); checked = Qt.binding(() => page.pw.beamGpu) } }
+            TaosSwitch { label: qsTr("Graphics cards"); checked: page.pw.beamGpu; onFlipped: (on) => { page.pw.set("beam_gpu", on); checked = Qt.binding(() => page.pw.beamGpu) } }
         }
-        SRow {
+        SettingRow {
             settingId: "lock.beamRam"
-            Toggle { label: qsTr("Memory (RAM)"); checked: page.pw.beamRam; onFlipped: (on) => { page.pw.set("beam_ram", on); checked = Qt.binding(() => page.pw.beamRam) } }
+            TaosSwitch { label: qsTr("Memory (RAM)"); checked: page.pw.beamRam; onFlipped: (on) => { page.pw.set("beam_ram", on); checked = Qt.binding(() => page.pw.beamRam) } }
         }
-        SRow {
+        SettingRow {
             settingId: "lock.beamDisk"
-            Toggle { label: qsTr("Drives"); checked: page.pw.beamDisk; onFlipped: (on) => { page.pw.set("beam_disk", on); checked = Qt.binding(() => page.pw.beamDisk) } }
+            TaosSwitch { label: qsTr("Drives"); checked: page.pw.beamDisk; onFlipped: (on) => { page.pw.set("beam_disk", on); checked = Qt.binding(() => page.pw.beamDisk) } }
         }
-        SRow {
+        SettingRow {
             settingId: "lock.beamNet"
-            Toggle { label: qsTr("Network"); checked: page.pw.beamNet; onFlipped: (on) => { page.pw.set("beam_net", on); checked = Qt.binding(() => page.pw.beamNet) } }
+            TaosSwitch { label: qsTr("Network"); checked: page.pw.beamNet; onFlipped: (on) => { page.pw.set("beam_net", on); checked = Qt.binding(() => page.pw.beamNet) } }
         }
-        SRow {
+        SettingRow {
             settingId: "lock.beamCore"
-            Toggle { label: qsTr("AI tokens a second"); checked: page.pw.beamCore; onFlipped: (on) => { page.pw.set("beam_core", on); checked = Qt.binding(() => page.pw.beamCore) } }
+            TaosSwitch { label: qsTr("AI tokens a second"); checked: page.pw.beamCore; onFlipped: (on) => { page.pw.set("beam_core", on); checked = Qt.binding(() => page.pw.beamCore) } }
         }
     }
     // What the screensaver may show, per computer account, from the hub's own rows (SettingsContext::saver).
-    Txt {
-        width: parent.width
-        visible: text.length > 0
-        text: Settings.saver.phase === "error" ? Settings.saver.message : Settings.saver.applyError
-        color: TaosStyle.danger
-        Accessible.role: Accessible.AlertMessage
-    }
-    Group {
+    Note { tone: "danger"; text: Settings.saver.phase === "error" ? Settings.saver.message : Settings.saver.applyError }
+    SettingGroup {
         heading: qsTr("Screensaver, what it may show")
-        SRow {
+        visible: Settings.saver.phase === "empty" || Settings.saver.rows.length > 0
+        SettingRow {
             title: qsTr("Nothing to choose yet")
             description: qsTr("Start the screensaver once, then choose here.")
             visible: Settings.saver.phase === "empty"
         }
         // The hub knows no row for this computer's account under its name: the person chooses the computer.
-        SRow {
+        SettingRow {
             title: qsTr("Computer")
             description: qsTr("This computer has no screensaver of yours yet. Choose the one to change.")
             visible: Settings.saver.rows.length > 0 && !Settings.saver.thisFound
@@ -143,17 +126,17 @@ PageBase {
                 onActivated: (i) => { Settings.saver.choose(i); currentIndex = Qt.binding(() => Settings.saver.current) }
             }
         }
-        SRow {
+        SettingRow {
             settingId: "lock.saverAgents"
             visible: Settings.saver.row.node_did !== undefined
             unavailable: Settings.saver.busy
-            Toggle {
+            TaosSwitch {
                 label: qsTr("Show my agents")
                 checked: Settings.saver.row.shown === true
                 onFlipped: (on) => { Settings.saver.set("shown", on); checked = Qt.binding(() => Settings.saver.row.shown === true) }
             }
         }
-        SRow {
+        SettingRow {
             settingId: "lock.saverLockedLevel"
             visible: Settings.saver.row.node_did !== undefined
             unavailable: Settings.saver.busy
@@ -173,10 +156,10 @@ PageBase {
             }
         }
     }
-    Group {
+    SettingGroup {
         heading: qsTr("Display")
         footnote: page.pw.displayNote
-        SRow {
+        SettingRow {
             settingId: "lock.displayOff"
             MinutesPicker {
                 implicitWidth: page.pickerWidth
@@ -186,16 +169,16 @@ PageBase {
                 onPicked: (v) => page.pw.set("display_off", v)
             }
         }
-        SRow {
+        SettingRow {
             settingId: "lock.oled"
             note: qsTr("On an OLED screen the clock, date, counts and the words at the orbs are drawn only for a moment after movement; off, they are always drawn.")
-            Toggle { label: qsTr("OLED screen"); checked: page.pw.oled; onFlipped: (on) => { page.pw.set("oled", on); checked = Qt.binding(() => page.pw.oled) } }
+            TaosSwitch { label: qsTr("OLED screen"); checked: page.pw.oled; onFlipped: (on) => { page.pw.set("oled", on); checked = Qt.binding(() => page.pw.oled) } }
         }
     }
-    Group {
+    SettingGroup {
         heading: qsTr("Lock")
         footnote: page.pw.lockNote
-        SRow {
+        SettingRow {
             settingId: "lock.requirePassword"
             MinutesPicker {
                 implicitWidth: page.pickerWidth
@@ -205,15 +188,15 @@ PageBase {
                 onPicked: (v) => page.pw.set("require_password", v)
             }
         }
-        SRow {
+        SettingRow {
             settingId: "lock.lockNow"
-            Btn { text: qsTr("Lock now"); onClicked: page.pw.lockNow() }
+            PillButton { big: true; text: qsTr("Lock now"); onClicked: page.pw.lockNow() }
         }
     }
-    Group {
+    SettingGroup {
         heading: qsTr("Sleep")
         footnote: page.pw.hasBattery ? "" : qsTr("A desktop computer does not sleep unless you choose a time.")
-        SRow {
+        SettingRow {
             settingId: "lock.sleepBattery"
             visible: page.pw.hasBattery
             MinutesPicker {
@@ -224,7 +207,7 @@ PageBase {
                 onPicked: (v) => page.pw.set("sleep_battery", v)
             }
         }
-        SRow {
+        SettingRow {
             settingId: "lock.sleep"
             title: page.pw.hasBattery ? qsTr("Sleep on the power adapter after") : Settings.catalog.title("lock.sleep")
             MinutesPicker {
@@ -236,27 +219,27 @@ PageBase {
             }
         }
     }
-    Group {
-        SRow {
+    SettingGroup {
+        SettingRow {
             title: qsTr("Advanced")
             description: qsTr("Playing media and dimming.")
-            Btn {
+            PillButton { big: true;
                 text: page.showAdvanced ? qsTr("Hide") : qsTr("Show")
                 Accessible.name: page.showAdvanced ? qsTr("Hide advanced settings") : qsTr("Show advanced settings")
                 onClicked: page.advancedOpen = !page.showAdvanced
             }
         }
     }
-    Group {
+    SettingGroup {
         visible: page.showAdvanced
-        SRow {
+        SettingRow {
             settingId: "lock.keepOnMedia"
-            Toggle { label: qsTr("Keep display on while media plays"); checked: page.pw.keepOnMedia; onFlipped: (on) => { page.pw.set("keep_on_media", on); checked = Qt.binding(() => page.pw.keepOnMedia) } }
+            TaosSwitch { label: qsTr("Keep display on while media plays"); checked: page.pw.keepOnMedia; onFlipped: (on) => { page.pw.set("keep_on_media", on); checked = Qt.binding(() => page.pw.keepOnMedia) } }
         }
-        SRow {
+        SettingRow {
             settingId: "lock.dim"
             note: qsTr("Dims the screen briefly before turning off, when supported by the display.")
-            Toggle { label: qsTr("Dim before turning off"); checked: page.pw.dimBeforeOff; onFlipped: (on) => { page.pw.set("dim_before_off", on); checked = Qt.binding(() => page.pw.dimBeforeOff) } }
+            TaosSwitch { label: qsTr("Dim before turning off"); checked: page.pw.dimBeforeOff; onFlipped: (on) => { page.pw.set("dim_before_off", on); checked = Qt.binding(() => page.pw.dimBeforeOff) } }
         }
     }
 }

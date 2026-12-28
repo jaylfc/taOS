@@ -2,6 +2,7 @@
 // Renders every first-cut page offscreen, in graphite dark and light, against fake engines and temp folders.
 //   settings_shots <outdir> [<plugin package> <state.json>]   (the plugin's panel, fed the state by hand)
 #include <QDir>
+#include <QFontDatabase>
 #include <QGuiApplication>
 #include <QQmlApplicationEngine>
 #include <QQuickItem>
@@ -21,9 +22,13 @@
 
 int main(int argc, char *argv[])
 {
-    qputenv("QT_QPA_PLATFORM", "offscreen");
-    qputenv("QT_QUICK_BACKEND", "software");
+    // TAOS_SHOTS_RHI=1 draws with the graphics renderer on your own X or Wayland test server, never a live session
+    if (!qEnvironmentVariableIsSet("TAOS_SHOTS_RHI")) {
+        qputenv("QT_QPA_PLATFORM", "offscreen");
+        qputenv("QT_QUICK_BACKEND", "software");
+    }
     QGuiApplication app(argc, argv);
+    QFontDatabase::families();   // read the fonts now: the rig moves HOME, and a person's Inter goes with it
     const QString out = argc > 1 ? QString::fromLocal8Bit(argv[1]) : QDir::currentPath();
     QDir().mkpath(out);
 
