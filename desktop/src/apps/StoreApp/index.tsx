@@ -7,7 +7,7 @@ import {
 import { Input } from "@/components/ui";
 import { fetchLatestFrameworks, LatestVersion } from "@/lib/framework-api";
 import type { CatalogApp, InstallTarget } from "./types";
-import { DevicePillBar, UnknownHardwareBanner } from "./DevicePillBar";
+import { DevicePillBar, TargetOptions, UnknownHardwareBanner } from "./DevicePillBar";
 import { BackendPillBar } from "./BackendPillBar";
 import { IncompatibleToggle } from "./IncompatibleToggle";
 import { filterCatalog, compatFromResolver, hasUnknownHardwareDevice } from "./filter";
@@ -23,7 +23,6 @@ import { useIsMobile } from "@/hooks/use-is-mobile";
 import { MobileStore } from "./MobileStore";
 import { AppIcon, StoreCover } from "./AppIcon";
 import { HostBadge } from "@/components/HostBadge";
-import { TargetOptions } from "@/components/MachineLabel";
 import { fetchInstallTargets, fetchRuntimeHosts, resolveRuntimeHostName, withoutRuntimeHost } from "./runtime-host";
 import { getApp } from "@/registry/app-registry";
 import { StudiosView } from "./StudiosView";

@@ -4,6 +4,7 @@
 
 ### Added
 
+- A signed-out caller of the open workers list is sent none of the new identity fields.
 - Every API row that names a machine also carries `device_id`, `device_name` and `is_controller`; `GET /api/cluster/this-computer` says which computer a session was signed in on (display only). `"local"` is still accepted everywhere it was. A computer that is paired again counts as a new computer.
 - Settings backups include `controller-id`, so a restore keeps the controller's identity. To name the controller, set `server.name` in the configuration; otherwise its short host name is shown.
 

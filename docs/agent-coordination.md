@@ -1484,7 +1484,8 @@ gets `None`, so its notices still broadcast there.
 Every row that names a machine carries three additive fields: `device_id` (which
 machine, decides), `device_name` (what to show) and `is_controller`. `"local"`
 stays the routing key for the controller (`target_remote`, `worker`, `node`) and
-is never a name to show. Unknown is `null`, never a guess.
+is never a name to show. Unknown is `null`, never a guess. `/api/cluster/workers`
+is open to signed-out callers, and they are sent none of the three.
 
 Routes: `/api/cluster/workers` (all tiers), `/api/cluster/resources`,
 `/api/cluster/install-targets`, `/api/cluster/map`, `/api/activity`,

@@ -57,7 +57,7 @@ def controller_device_id(data_dir) -> str | None:
 
         atomic_write_text(path, made + os.linesep, mode=0o644)
         return made
-    except (OSError, ValueError):
+    except Exception:  # a row without an id is fine, a failed GET is not
         logger.warning("cluster identity: no controller id could be kept", exc_info=True)
         return None
 

@@ -4,6 +4,8 @@ import { useMemo } from "react";
 import { X } from "lucide-react";
 import type { InstallTarget } from "./types";
 
+export { TargetOptions } from "@/components/MachineLabel";
+
 /** Banner rendered above the catalog when one or more selected devices have unknown hardware. */
 export function UnknownHardwareBanner({ devices }: { devices: InstallTarget[] }) {
   const unknownNames = devices

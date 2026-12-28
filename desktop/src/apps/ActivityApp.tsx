@@ -907,7 +907,7 @@ const { hardware, cpu, memory, npu, gpu, gpus, thermal, zram, disk, network, pro
                   // (e.g. an integrated GPU it does not schedule on). This
                   // avoids the same physical hardware appearing twice.
                   const isSelf =
-                    w.name === "local" ||
+                    ((w as MachineRow).is_controller ?? w.name === "local") ||
                     /\/\/(127\.0\.0\.1|localhost|\[::1\])(:|\/|$)/.test(w.url || "");
                   const controllerTiers = new Set(schedulerStats.resources.map((res) => res.tier));
                   const visibleCards = isSelf

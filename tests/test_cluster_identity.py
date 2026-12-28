@@ -355,27 +355,43 @@ async def test_the_desktop_sign_in_socket_marks_the_controller_across_a_restart(
 
 
 @pytest.mark.asyncio
-async def test_an_old_client_that_sends_local_still_installs_on_the_controller(client, tmp_path):
+async def test_an_old_client_that_sends_local_still_installs_on_the_controller(client):
+    """The LXC path is one where the target decides where the app is put."""
     from unittest.mock import AsyncMock, MagicMock, patch
 
-    from test_routes_store_install import (
-        _make_installed_apps, _make_registry, _make_service_manifest,
-    )
+    from test_routes_store_install import _make_installed_apps, _make_registry, _make_service_manifest
 
-    methods = [v for v in vars(__import__("test_routes_store_install")).values()
-               if isinstance(v, type) and hasattr(v, "_setup_ir")]
-    client._transport.app.state.registry = _make_registry(_make_service_manifest("old-app", method="docker"))
-    client._transport.app.state.installed_apps = _make_installed_apps()
-    ir = await methods[0]()._setup_ir(client, tmp_path)
-    try:
-        installer = MagicMock()
-        installer.install = AsyncMock(return_value={"success": True, "host_port": 31234})
-        installer.start = AsyncMock(return_value={"success": True})
-        with patch("tinyagentos.installers.docker_installer.DockerInstaller", return_value=installer):
-            resp = await client.post("/api/store/install-v2",
-                                     json={"manifest_id": "old-app", "target_remote": "local"})
-        assert resp.status_code == 200, resp.text
-        rows = await ir.list(item_id="old-app")
-        assert [(r["location_kind"], r["location_ref"]) for r in rows] == [("host", "local")]
-    finally:
-        await ir.close()
+    state = client._transport.app.state
+    state.registry = _make_registry(_make_service_manifest("old-app", method="lxc"))
+    state.installed_apps = _make_installed_apps()
+    lxc = MagicMock()
+    lxc.install = AsyncMock(return_value={"success": True, "host_port": 31000, "container": "taos-svc-old-app"})
+    with patch("tinyagentos.routes.store_install.LXCInstaller", return_value=lxc):
+        resp = await client.post("/api/store/install-v2", json={
+            "app_id": "old-app", "admin_password": "pw", "target_remote": "local"})
+    assert resp.status_code == 200, resp.text
+    assert resp.json()["target_remote"] == "local"
+    assert lxc.install.await_args.kwargs["target_remote"] is None
+
+
+@pytest.mark.asyncio
+async def test_a_caller_with_no_sign_in_is_told_no_ids_and_no_controller_name(hub):
+    await _controller_row(hub)
+    await _worker_row(hub)
+    async with _client(hub) as nobody:
+        r = await nobody.get("/api/cluster/workers")
+    assert r.status_code == 200 and len(r.json()) == 2
+    for row in r.json():
+        assert not {"device_id", "device_name", "is_controller"} & set(row)
+
+
+@pytest.mark.asyncio
+async def test_a_failed_controller_id_is_null_and_the_route_still_answers(hub, monkeypatch):
+    from tinyagentos import device_link
+
+    def broken(_path):
+        raise RuntimeError("no key")
+
+    (hub.app.state.data_dir / "controller-id").unlink(missing_ok=True)
+    monkeypatch.setattr(device_link, "load_or_create_keypair", broken)
+    assert (await _get(hub, "/api/activity"))["device_id"] is None
