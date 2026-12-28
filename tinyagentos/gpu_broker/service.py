@@ -89,25 +89,39 @@ async def _engines_with_running_jobs(broker) -> set[str]:
     busy: set[str] = set()
     store = getattr(broker, "store", None)
     live = getattr(broker, "live", None)
-    if store is not None and live:
-        for jid in list(live):
-            try:
-                job = await store.get_job(jid)
-            except Exception:
-                job = None
-            if job is not None and getattr(job, "engine", None):
-                busy.add(job.engine)
-    if store is not None and hasattr(store, "active_jobs"):
+    adapters = getattr(broker, "adapters", None) or {}
+    if not live:
+        return busy
+    all_svc = {name for name in adapters if name.startswith("svc-")}
+    if store is None:
+        return all_svc
+    for jid in list(live):
         try:
-            active = store.active_jobs()
-            if inspect.isawaitable(active):
-                active = await active
-            for job in active or []:
-                if getattr(job, "engine", None):
-                    busy.add(job.engine)
+            job = await store.get_job(jid)
         except Exception:
-            pass
+            logger.warning("cannot read live job %s; treating all svc- adapters as busy", jid, exc_info=True)
+            return all_svc
+        eng = job.get("engine") if isinstance(job, dict) else getattr(job, "engine", None)
+        if not eng:
+            return all_svc
+        busy.add(eng)
     return busy
+
+
+def _broker_host(broker) -> str | None:
+    """Fixed host of a broker: its probe card source if set, else its existing adapters ('local' for controller)."""
+    probe = getattr(broker, "_probe", None)
+    source = getattr(probe, "source", None)
+    if source:
+        return str(source)
+    adapters = getattr(broker, "adapters", None) or {}
+    for a in adapters.values():
+        w = getattr(getattr(a, "spec", None), "worker", None)
+        if w:
+            return w
+    if adapters:
+        return "local"
+    return None
 
 
 def _spec_signature(spec) -> tuple:
@@ -124,21 +138,16 @@ async def reconcile_worker_service_adapters(target, records: list[dict], token_l
     """Add, update or drop worker-service adapters to match cluster service records.
 
     Accepts either an app (with state.gpu_broker) or a broker-like object.
-    Enforces the one-host broker rule and never replaces or drops an adapter
-    while a job is live on it.
+    Enforces the one-host broker rule (counting 'local' as a host), never
+    replaces or drops an adapter while a job is live on it, and retires an
+    idle empty broker on app.state so the next get_broker() can bind a new host.
     """
     broker = getattr(getattr(target, "state", None), "gpu_broker", None) or target
     adapters = getattr(broker, "adapters", None)
     if adapters is None:
         return {"added": [], "updated": [], "removed": []}
 
-    # Determine the single host this broker serves (existing non-empty worker host, else first eligible record).
-    broker_host: str | None = None
-    for a in adapters.values():
-        w = getattr(getattr(a, "spec", None), "worker", None)
-        if w:
-            broker_host = w
-            break
+    broker_host = _broker_host(broker)
 
     wanted: dict = {}
     for rec in records:
@@ -147,7 +156,7 @@ async def reconcile_worker_service_adapters(target, records: list[dict], token_l
             continue
         if broker_host is None:
             broker_host = spec.worker
-        elif spec.worker and spec.worker != broker_host:
+        elif spec.worker != broker_host:
             logger.warning(
                 "cluster service %s on worker %s skipped: broker is bound to host %s",
                 spec.name, spec.worker, broker_host,
@@ -179,6 +188,15 @@ async def reconcile_worker_service_adapters(target, records: list[dict], token_l
             del adapters[name]
             removed.append(name)
 
+    if not adapters and not getattr(broker, "live", None) and app_arg is not None:
+        if getattr(app_arg.state, "gpu_broker", None) is broker:
+            stop = getattr(broker, "stop", None)
+            if callable(stop):
+                res = stop()
+                if inspect.isawaitable(res):
+                    await res
+            app_arg.state.gpu_broker = None
+
     return {"added": added, "updated": updated, "removed": removed}
 
 
@@ -199,9 +217,11 @@ async def get_broker(app):
     specs = list(parse_engine_specs(server))
 
     # Also include online worker-hosted records from cluster_services on first use.
+    # Local hand-written engines (worker=None) count as host "local" so worker records
+    # never mix with them.
     svc_store = getattr(app.state, "cluster_service_store", None)
     if svc_store is not None:
-        broker_host = next((s.worker for s in specs if s.worker), None)
+        broker_host = (specs[0].worker or "local") if specs else None
         known_names = {s.name for s in specs}
         for rec in await svc_store.list():
             spec = _spec_from_service_record(rec)
@@ -209,7 +229,7 @@ async def get_broker(app):
                 continue
             if broker_host is None:
                 broker_host = spec.worker
-            elif spec.worker and spec.worker != broker_host:
+            elif spec.worker != broker_host:
                 logger.warning(
                     "cluster service %s on worker %s skipped at broker init: broker is bound to host %s",
                     spec.name, spec.worker, broker_host,

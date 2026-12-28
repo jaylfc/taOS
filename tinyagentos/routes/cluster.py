@@ -341,7 +341,7 @@ class HeartbeatBody(BaseModel):
     # taOS #640: split-brain protection — worker echoes the controller's
     # generation. Legacy workers that don't send it get a pass.
     generation: int | None = None
-    services: list[dict] | None = None
+    services: object = None
 
 
 class RouteRequest(BaseModel):

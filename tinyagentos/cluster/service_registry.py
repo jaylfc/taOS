@@ -17,6 +17,14 @@ MAX_LIST_ITEMS = 16
 MAX_ITEM_LEN = 80
 
 
+def _valid_utf8(s: str) -> bool:
+    try:
+        s.encode("utf-8")
+        return True
+    except UnicodeEncodeError:
+        return False
+
+
 def _validate_str_list(val, *, field: str) -> list[str] | None:
     if val is None:
         return []
@@ -24,7 +32,7 @@ def _validate_str_list(val, *, field: str) -> list[str] | None:
         return None
     out: list[str] = []
     for item in val:
-        if not isinstance(item, str) or len(item) > MAX_ITEM_LEN:
+        if not isinstance(item, str) or len(item) > MAX_ITEM_LEN or not _valid_utf8(item):
             return None
         out.append(item)
     return out
@@ -35,17 +43,17 @@ def _normalize_service_entry(svc, *, worker: str, host_id: str | None) -> dict |
         logger.warning("worker %s advertised non-object service entry; skipping", worker)
         return None
     sid = svc.get("id")
-    if not isinstance(sid, str) or not _SVC_ID_RE.match(sid):
+    if not isinstance(sid, str) or not _SVC_ID_RE.fullmatch(sid):
         logger.warning("worker %s advertised invalid service id %r; skipping", worker, sid)
         return None
     raw_label = svc.get("label")
     label = sid if raw_label is None else raw_label
-    if not isinstance(label, str) or len(label) > MAX_LABEL_LEN:
+    if not isinstance(label, str) or len(label) > MAX_LABEL_LEN or not _valid_utf8(label):
         logger.warning("worker %s service %s has invalid label; skipping", worker, sid)
         return None
     raw_kind = svc.get("kind")
     kind = "unknown" if raw_kind is None else raw_kind
-    if not isinstance(kind, str) or not kind or len(kind) > MAX_KIND_LEN:
+    if not isinstance(kind, str) or not kind or len(kind) > MAX_KIND_LEN or not _valid_utf8(kind):
         logger.warning("worker %s service %s has invalid kind; skipping", worker, sid)
         return None
     caps = _validate_str_list(svc.get("capabilities"), field="capabilities")
@@ -182,10 +190,22 @@ async def handle_heartbeat_services(app, worker: str, status: str | None, servic
 
 def bind_offline_hook(app, cluster_manager) -> None:
     """Wire ClusterManager offline transitions to mark_worker_offline + broker reconcile."""
+    tasks: set[asyncio.Task] = set()
+    cluster_manager._offline_tasks = tasks
+
+    def _done(t: asyncio.Task) -> None:
+        tasks.discard(t)
+        if not t.cancelled():
+            exc = t.exception()
+            if exc is not None:
+                logger.error("cluster service offline hook failed", exc_info=exc)
+
     def _on_offline(worker_name: str) -> None:
         try:
             loop = asyncio.get_running_loop()
-            loop.create_task(handle_worker_offline(app, worker_name))
+            t = loop.create_task(handle_worker_offline(app, worker_name))
+            tasks.add(t)
+            t.add_done_callback(_done)
         except RuntimeError:
             logger.debug("no running event loop to mark %s services offline", worker_name)
 

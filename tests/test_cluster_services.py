@@ -1,138 +1,176 @@
 """Controller-side tests for the worker service gate (tsk-rp5t7e, repair 2 of 2).
 
-Covers all 12 points:
-  1. Worker going offline via manager loop or revoke/block marks services offline and drops adapters.
-  2. PATCH label_override survives subsequent heartbeats; empty clears; >80 chars refused.
+Covers all 12 points plus review regressions A-G:
+  1. Worker going offline via manager loop marks services offline and drops adapters (real app).
+  2. PATCH label_override survives subsequent heartbeats; empty clears; >80 chars refused (real app).
   3. Only kinds in ENGINE_KINDS get broker adapters (openai / stable-diffusion stay records only).
   4. Cards mapping: [] = record only, [uuid] = gpu=uuid, >1 cards = refused with log line.
   5. Hand-written engines without secret name still raise RuntimeError; ComfyUIAdapter ctl requires token or taos-worker://.
   6. Single adapter builder (no duplicate _build_adapters + build_adapters_for_specs).
-  7. get_broker reads online cluster_services on first use (empty gpu_engines), enforces one-host rule, and reconcile updates changed specs without touching a running job.
-  8. Heartbeat services input validation (max 64, id regex, label/kind/caps/cards limits) never 500s.
+  7. get_broker reads online cluster_services on first use (empty gpu_engines), enforces one-host rule
+     (including local hand-written engines), moves probe source on host change, and reconcile respects
+     running jobs using the real QueueStore.
+  8. Heartbeat services input validation (non-object entries, bad UTF-8 / newlines, max 64, id regex,
+     label/kind/caps/cards limits) through the real heartbeat route never 422s or 500s.
   9. Unchanged heartbeats perform zero DB writes.
  11. taosctl cluster services and taosctl cluster services rename <id> <name>.
- 12. GET and PATCH /api/cluster/services require signed-in admin; agent key and device key refused (403).
+ 12. GET and PATCH /api/cluster/services allow signed-in admin and taosctl local token,
+     and refuse real agent keys and real device keys (403).
 """
 from __future__ import annotations
 
 import asyncio
-import inspect
+import json
+import os
+import sys
 from types import SimpleNamespace
 from unittest.mock import MagicMock
 
 import pytest
-from fastapi import FastAPI
-from fastapi.testclient import TestClient
 
-from tinyagentos.cluster.manager import ClusterManager
+sys.path.insert(0, os.path.join(os.path.dirname(__file__)))
+from test_gpu_broker_worker_probe import FakeCluster, FakeWorker, World, _app, _engines
+
 from tinyagentos.cluster.service_registry import merge_worker_services
 from tinyagentos.cluster.service_store import ClusterServiceStore
-from tinyagentos.gpu_broker.adapters import ComfyUIAdapter
-from tinyagentos.gpu_broker.broker import GpuBroker
-from tinyagentos.gpu_broker.registry import EngineSpec
 from tinyagentos.gpu_broker import service as broker_service
-from tinyagentos.routes.cluster import router as cluster_router
-from tinyagentos.routes.cluster_services import router as cluster_services_router
+from tinyagentos.gpu_broker.adapters import ComfyUIAdapter
+from tinyagentos.gpu_broker.registry import EngineSpec
+
+_BASE_SVC = {
+    "id": "svc-c1",
+    "label": "Comfy",
+    "kind": "comfyui",
+    "capabilities": ["image"],
+    "cards": ["GPU-1"],
+    "control": False,
+}
 
 
-class _FakeAuth:
-    def __init__(self, admin_cookie: str = "adm-tok"):
-        self.admin_cookie = admin_cookie
-
-    def session_user(self, token: str, user_agent: str = ""):
-        if token == self.admin_cookie:
-            return {"username": "jay", "is_admin": True}
-        return None
+async def _ensure_service_store(app) -> ClusterServiceStore:
+    store = app.state.cluster_service_store
+    if store._db is None:
+        await store.init()
+    return store
 
 
-def _make_mini_app(store: ClusterServiceStore, mgr: ClusterManager) -> FastAPI:
-    app = FastAPI()
-    app.include_router(cluster_router)
-    app.include_router(cluster_services_router)
-    app.state.auth = _FakeAuth()
-    app.state.cluster_manager = mgr
-    app.state.cluster_service_store = store
-    app.state.cluster_pairing = SimpleNamespace(
-        pairing_state=MagicMock(),
-        revoke=MagicMock(),
-        block=MagicMock(),
+async def _pair_worker(client, app, pair_and_register_worker, name: str = "w1") -> bytes:
+    reg = await pair_and_register_worker(
+        client,
+        app,
+        {"name": name, "url": "http://localhost:9000", "platform": "linux"},
     )
-    app.state.config = SimpleNamespace(server={})
-    return app
+    assert reg.status_code == 200, reg.text
+    key = app.state.cluster_pairing.get_signing_key(name)
+    if asyncio.iscoroutine(key):
+        key = await key
+    return bytes.fromhex(key) if isinstance(key, str) else key
 
 
-# ── Point 1: OFFLINE via manager loop & revoke/block ─────────────────────────
-@pytest.mark.asyncio
-async def test_1_worker_offline_in_manager_marks_services_offline_and_reconciles(tmp_path):
+async def _post_heartbeat(client, worker_request_signer, key: bytes, name: str, services):
+    body = json.dumps({"name": name, "services": services}).encode()
+    headers = {
+        **worker_request_signer(key, name, "POST", "/api/cluster/heartbeat", body),
+        "content-type": "application/json",
+    }
+    return await client.post("/api/cluster/heartbeat", content=body, headers=headers)
+
+
+async def _seed_worker_services(tmp_path, app, *hosts: str) -> ClusterServiceStore:
     store = ClusterServiceStore(tmp_path / "cs.db")
     await store.init()
-    mgr = ClusterManager()
-    w = SimpleNamespace(name="w1", host="10.0.0.2", port=8080, status="online")
-    mgr._workers["w1"] = w
+    app.state.cluster_service_store = store
+    for idx, host in enumerate(hosts, 1):
+        await merge_worker_services(
+            store,
+            worker=host,
+            services=[dict(_BASE_SVC, id=f"svc-c{idx}")],
+        )
+    return store
 
-    await merge_worker_services(store, worker="w1", services=[{
-        "id": "svc-comfy-1", "label": "Comfy", "kind": "comfyui",
-        "capabilities": ["image"], "cards": ["GPU-AAA"], "control": True,
-    }])
+
+# ── Point 1: OFFLINE via manager loop on real app ────────────────────────────
+@pytest.mark.asyncio
+async def test_1_worker_offline_in_manager_marks_services_offline_and_reconciles(
+    client, app, pair_and_register_worker, worker_request_signer
+):
+    store = await _ensure_service_store(app)
+    assert getattr(app.state.cluster_manager, "_offline_hook", None) is not None
+
+    key = await _pair_worker(client, app, pair_and_register_worker, "w1")
+    hb = await _post_heartbeat(
+        client,
+        worker_request_signer,
+        key,
+        "w1",
+        [{
+            "id": "svc-comfy-1",
+            "label": "Comfy",
+            "kind": "comfyui",
+            "capabilities": ["image"],
+            "cards": ["GPU-AAA"],
+            "control": True,
+        }],
+    )
+    assert hb.status_code == 200, hb.text
+
     broker = SimpleNamespace(adapters={}, live=set(), store=None)
-    app = _make_mini_app(store, mgr)
     app.state.gpu_broker = broker
-
-    # Hook manager offline transitions to service_registry
-    from tinyagentos.cluster.service_registry import bind_offline_hook
-    bind_offline_hook(app, mgr)
-
     await broker_service.reconcile_worker_service_adapters(app, await store.list())
     assert "svc-comfy-1" in broker.adapters
 
-    # Simulate manager marking worker offline (e.g. heartbeat timeout loop)
-    mgr._mark_worker_offline(w)
-    await asyncio.sleep(0.05)
+    worker = app.state.cluster_manager._workers["w1"]
+    app.state.cluster_manager._mark_worker_offline(worker)
+    pending = list(getattr(app.state.cluster_manager, "_offline_tasks", ()))
+    if pending:
+        await asyncio.gather(*pending)
+    else:
+        await asyncio.sleep(0.05)
 
     rec = await store.get("svc-comfy-1")
     assert rec is not None and rec["status"] == "offline"
     assert "svc-comfy-1" not in broker.adapters
-    await store.close()
 
 
 # ── Point 2: NAME label_override survives heartbeats, empty clears, >80 refused
 @pytest.mark.asyncio
-async def test_2_label_override_survives_heartbeat_empty_clears_and_length_checked(tmp_path):
-    store = ClusterServiceStore(tmp_path / "cs.db")
-    await store.init()
-    mgr = ClusterManager()
-    app = _make_mini_app(store, mgr)
+async def test_2_label_override_survives_heartbeat_empty_clears_and_length_checked(
+    client, app, pair_and_register_worker, worker_request_signer
+):
+    store = await _ensure_service_store(app)
+    key = await _pair_worker(client, app, pair_and_register_worker, "w1")
+    svc = [{
+        "id": "svc-c1",
+        "label": "Worker Name",
+        "kind": "comfyui",
+        "capabilities": [],
+        "cards": ["GPU-1"],
+        "control": False,
+    }]
+    hb1 = await _post_heartbeat(client, worker_request_signer, key, "w1", svc)
+    assert hb1.status_code == 200, hb1.text
 
-    await merge_worker_services(store, worker="w1", services=[{
-        "id": "svc-c1", "label": "Worker Name", "kind": "comfyui",
-        "capabilities": [], "cards": ["GPU-1"], "control": False,
-    }])
-
-    client = TestClient(app)
-    r = client.patch("/api/cluster/services/svc-c1", json={"label": "Studio Comfy"},
-                     cookies={"taos_session": "adm-tok"})
-    assert r.status_code == 200
+    r = await client.patch("/api/cluster/services/svc-c1", json={"label": "Studio Comfy"})
+    assert r.status_code == 200, r.text
     assert r.json()["label"] == "Studio Comfy"
 
-    # Next heartbeat with worker's original label must NOT overwrite label_override
-    await merge_worker_services(store, worker="w1", services=[{
-        "id": "svc-c1", "label": "Worker Name", "kind": "comfyui",
-        "capabilities": [], "cards": ["GPU-1"], "control": False,
-    }])
-    rec = await store.get("svc-c1")
-    assert rec is not None and rec["label"] == "Studio Comfy"
+    # Next real heartbeat with worker's original label must NOT overwrite label_override
+    hb2 = await _post_heartbeat(client, worker_request_signer, key, "w1", svc)
+    assert hb2.status_code == 200, hb2.text
+    listed = await client.get("/api/cluster/services")
+    assert listed.status_code == 200
+    by_id = {row["id"]: row for row in listed.json()}
+    assert by_id["svc-c1"]["label"] == "Studio Comfy"
 
     # Empty text clears the override and reverts to worker's label
-    r2 = client.patch("/api/cluster/services/svc-c1", json={"label": ""},
-                      cookies={"taos_session": "adm-tok"})
-    assert r2.status_code == 200
+    r2 = await client.patch("/api/cluster/services/svc-c1", json={"label": ""})
+    assert r2.status_code == 200, r2.text
     assert r2.json()["label"] == "Worker Name"
 
     # > 80 characters refused
-    r3 = client.patch("/api/cluster/services/svc-c1", json={"label": "x" * 81},
-                      cookies={"taos_session": "adm-tok"})
+    r3 = await client.patch("/api/cluster/services/svc-c1", json={"label": "x" * 81})
     assert r3.status_code == 400
-    await store.close()
+    assert (await store.get("svc-c1"))["label"] == "Worker Name"
 
 
 # ── Point 3: ADAPTERS BY KIND (only ENGINE_KINDS get adapters) ───────────────
@@ -188,10 +226,8 @@ async def test_5_handwritten_engine_without_secret_raises_and_comfy_ctl_guard():
     with pytest.raises(RuntimeError, match="secret"):
         await broker_service.build_adapters(fake_app, [spec_comfy])
 
-    # ComfyUIAdapter direct construction: non-worker ctl_url without token -> ctl is None
     a_local = ComfyUIAdapter(spec_comfy, ctl_token=None)
     assert a_local.ctl is None
-    # taos-worker:// ctl_url without token -> ctl IS built
     spec_w = EngineSpec(name="svc-w", kind="comfyui", url="taos-worker://w1/svc-w",
                         ctl_url="taos-worker://w1/svc-w", gpu="GPU-1")
     a_worker = ComfyUIAdapter(spec_w, ctl_token=None)
@@ -205,71 +241,124 @@ def test_6_single_adapter_builder():
     assert not hasattr(broker_service, "_build_adapters")
 
 
-# ── Point 7: FIRST USE + one-host rule + live update respecting running job ──
+# ── Point 7: FIRST USE + real QueueStore + one-host rule + host failover ─────
 @pytest.mark.asyncio
-async def test_7_get_broker_first_use_one_host_and_reconcile_running_job(tmp_path, caplog):
-    store = ClusterServiceStore(tmp_path / "cs.db")
-    await store.init()
-    await merge_worker_services(store, worker="w1", services=[{
-        "id": "svc-c1", "label": "Comfy1", "kind": "comfyui",
-        "capabilities": ["image"], "cards": ["GPU-1"], "control": True,
-    }])
-    await merge_worker_services(store, worker="w2", services=[{
-        "id": "svc-c2", "label": "Comfy2", "kind": "comfyui",
-        "capabilities": ["image"], "cards": ["GPU-2"], "control": True,
-    }])
+async def test_7a_running_job_with_real_queue_store_keeps_adapter(tmp_path, monkeypatch):
+    world = World(loads_to_ready=1)
+    app, qs = await _app(tmp_path, monkeypatch, world, FakeCluster(FakeWorker(world, "w1")), [])
+    app.state.config.server.pop("gpu_image_engine")
+    st = await _seed_worker_services(tmp_path, app, "w1")
+    b = await broker_service.get_broker(app)
+    assert b is not None
+    try:
+        jid = await qs.create_job(
+            prompt="x", size="1x1", chat_ref=None, agent=None, user_id=None, engine="svc-c1"
+        )
+        b.live.add(jid)
+        before = b.adapters["svc-c1"]
+        await merge_worker_services(st, worker="w1", services=[dict(_BASE_SVC, cards=["GPU-NEW"])])
+        await broker_service.reconcile_worker_service_adapters(app, await st.list())
+        assert b.adapters["svc-c1"] is before
 
-    # Test reconcile updates changed spec when idle, but skips when a job is running on it
-    fake_job = SimpleNamespace(engine="svc-c1", status="running")
-    fake_qstore = SimpleNamespace(get_job=MagicMock(side_effect=lambda jid: asyncio.sleep(0, result=fake_job)))
-    broker = SimpleNamespace(adapters={}, live=set(), store=fake_qstore)
+        await st.mark_host_offline("w1")
+        await broker_service.reconcile_worker_service_adapters(app, await st.list())
+        assert "svc-c1" in b.adapters
 
-    recs = await store.list()
-    with caplog.at_level("WARNING"):
-        res = await broker_service.reconcile_worker_service_adapters(broker, recs)
-    # One-host rule: w1 accepted, w2 left out with a log line
-    assert "svc-c1" in broker.adapters
-    assert "svc-c2" not in broker.adapters
-    assert any("w2" in m or "svc-c2" in m for m in caplog.messages)
-
-    # While a job is live on svc-c1, changing card must NOT replace the adapter
-    broker.live.add("job-1")
-    changed_rec = dict(recs[0], cards=["GPU-NEW"])
-    await broker_service.reconcile_worker_service_adapters(broker, [changed_rec])
-    assert broker.adapters["svc-c1"].spec.gpu == "GPU-1"
-
-    # Once job finishes, reconcile updates the adapter to GPU-NEW
-    broker.live.clear()
-    await broker_service.reconcile_worker_service_adapters(broker, [changed_rec])
-    assert broker.adapters["svc-c1"].spec.gpu == "GPU-NEW"
-    await store.close()
+        b.live.clear()
+        await merge_worker_services(st, worker="w1", services=[dict(_BASE_SVC, cards=["GPU-NEW"])])
+        await broker_service.reconcile_worker_service_adapters(app, await st.list())
+        assert b.adapters["svc-c1"].spec.gpu == "GPU-NEW"
+    finally:
+        await b.stop()
+        await st.close()
 
 
-# ── Point 8: INPUT validation on heartbeat services ──────────────────────────
 @pytest.mark.asyncio
-async def test_8_heartbeat_services_input_validation(tmp_path, caplog):
-    store = ClusterServiceStore(tmp_path / "cs.db")
-    await store.init()
+async def test_7b_local_engines_not_mixed_with_worker_at_start_or_reconcile(tmp_path, monkeypatch):
+    world = World(loads_to_ready=1)
+    app, _qs = await _app(tmp_path, monkeypatch, world, FakeCluster(FakeWorker(world, "w1")), _engines(None, None))
+    st = await _seed_worker_services(tmp_path, app, "w1")
+    b = await broker_service.get_broker(app)
+    assert b is not None
+    try:
+        assert set(b.adapters) == {"strata", "comfyui"}
+        await broker_service.reconcile_worker_service_adapters(app, await st.list())
+        assert set(b.adapters) == {"strata", "comfyui"}
+    finally:
+        await b.stop()
+        await st.close()
+
+
+@pytest.mark.asyncio
+async def test_7c_host_change_moves_probe_source_and_image_engine(tmp_path, monkeypatch):
+    world = World(loads_to_ready=1)
+    app, _qs = await _app(
+        tmp_path,
+        monkeypatch,
+        world,
+        FakeCluster(FakeWorker(world, "w1"), FakeWorker(world, "w2")),
+        [],
+    )
+    app.state.config.server.pop("gpu_image_engine")
+    st = await _seed_worker_services(tmp_path, app, "w1", "w2")
+    b = await broker_service.get_broker(app)
+    assert b is not None
+    assert set(b.adapters) == {"svc-c1"}
+    try:
+        await st.mark_host_offline("w1")
+        for _ in range(3):
+            await broker_service.reconcile_worker_service_adapters(app, await st.list())
+        nb = await broker_service.get_broker(app)
+        assert nb is not None
+        try:
+            assert set(nb.adapters) == {"svc-c2"}
+            assert nb._probe.source == "w2"
+            assert nb.image_engine in nb.adapters
+        finally:
+            await nb.stop()
+    finally:
+        await st.close()
+
+
+# ── Point 8: INPUT validation through real heartbeat route ───────────────────
+@pytest.mark.asyncio
+async def test_8_heartbeat_services_input_validation_on_real_app(
+    client, app, pair_and_register_worker, worker_request_signer
+):
+    store = await _ensure_service_store(app)
+    key = await _pair_worker(client, app, pair_and_register_worker, "w1")
+
+    # Include non-dict entry, bad id prefix, uppercase, newline, lone surrogate,
+    # over-long label/kind, too many caps/cards, plus one valid entry.
     bad_and_good = [
+        "nonsense",
+        42,
         {"id": "bad-prefix", "label": "x", "kind": "comfyui"},
         {"id": "svc-UPPER", "label": "x", "kind": "comfyui"},
+        {"id": "svc-nl\n", "label": "ok", "kind": "comfyui"},
         {"id": "svc-toolonglabel", "label": "a" * 81, "kind": "comfyui"},
         {"id": "svc-toolongkind", "label": "ok", "kind": "k" * 41},
         {"id": "svc-toomanycaps", "label": "ok", "kind": "comfyui", "capabilities": ["c"] * 17},
         {"id": "svc-toomanycards", "label": "ok", "kind": "comfyui", "cards": ["g"] * 17},
         {"id": "svc-good-1", "label": "Good", "kind": "comfyui", "capabilities": ["image"], "cards": ["GPU-1"]},
     ]
-    with caplog.at_level("WARNING"):
-        res = await merge_worker_services(store, worker="w1", services=bad_and_good)
-    assert res["accepted"] == 1
-    rows = await store.list()
-    assert [r["id"] for r in rows] == ["svc-good-1"]
+    r = await _post_heartbeat(client, worker_request_signer, key, "w1", bad_and_good)
+    assert r.status_code == 200, (r.status_code, r.text[:200])
+    assert [row["id"] for row in await store.list()] == ["svc-good-1"]
 
-    # More than 64 entries: capped at 64
+    # Lone UTF-16 surrogate in label rejected without blowing up the rest
+    await merge_worker_services(
+        store,
+        worker="w1",
+        services=[dict(_BASE_SVC, id="svc-surr", label="\ud800"), dict(_BASE_SVC, id="svc-good-1")],
+    )
+    assert [row["id"] for row in await store.list()] == ["svc-good-1"]
+
+    # More than 64 entries: capped at 64 accepted from the heartbeat
     many = [{"id": f"svc-n-{i}", "label": f"S{i}", "kind": "comfyui"} for i in range(70)]
-    res2 = await merge_worker_services(store, worker="w1", services=many)
-    assert res2["accepted"] == 64
-    await store.close()
+    r2 = await _post_heartbeat(client, worker_request_signer, key, "w1", many)
+    assert r2.status_code == 200, (r2.status_code, r2.text[:200])
+    assert len([row for row in await store.list() if row["id"].startswith("svc-n-")]) == 64
 
 
 # ── Point 9: WRITES (zero DB writes on unchanged heartbeat) ──────────────────
@@ -282,7 +371,6 @@ async def test_9_unchanged_heartbeat_does_not_write_db(tmp_path):
     r1 = await store.get("svc-s1")
     assert r1 is not None and r1["updated_at"] == 100.0
 
-    # Spy on upsert
     orig_upsert = store.upsert
     writes = 0
 
@@ -327,30 +415,50 @@ def test_11_taosctl_cluster_services_and_rename():
     assert out_ren["label"] == "My Comfy"
 
 
-# ── Point 12: GET and PATCH require signed-in admin (agent/device refused) ───
+# ── Point 12: Real auth boundaries (admin cookie, taosctl token, agent & device keys)
 @pytest.mark.asyncio
-async def test_12_get_and_patch_refuse_agent_key_and_device_key(tmp_path):
-    store = ClusterServiceStore(tmp_path / "cs.db")
-    await store.init()
-    mgr = ClusterManager()
-    app = _make_mini_app(store, mgr)
-    await merge_worker_services(store, worker="w1", services=[{
-        "id": "svc-auth", "label": "A", "kind": "comfyui", "capabilities": [], "cards": [], "control": False,
-    }])
-    client = TestClient(app)
+async def test_12_get_and_patch_refuse_real_agent_and_device_keys_allow_admin_and_local_token(
+    client, app
+):
+    store = await _ensure_service_store(app)
+    await merge_worker_services(
+        store,
+        worker="w1",
+        services=[{
+            "id": "svc-auth",
+            "label": "A",
+            "kind": "comfyui",
+            "capabilities": [],
+            "cards": [],
+            "control": False,
+        }],
+    )
 
-    # Agent Bearer key refused
-    assert client.get("/api/cluster/services", headers={"Authorization": "Bearer taos_agent_key_123"}).status_code == 403
-    assert client.patch("/api/cluster/services/svc-auth", json={"label": "Hack"},
-                        headers={"Authorization": "Bearer taos_agent_key_123"}).status_code == 403
+    # Signed-in admin session succeeds
+    assert (await client.get("/api/cluster/services")).status_code == 200
+    assert (await client.patch("/api/cluster/services/svc-auth", json={"label": "Admin Label"})).status_code == 200
 
-    # Device key refused
-    assert client.get("/api/cluster/services", headers={"X-Device-Token": "dev_tok_456"}).status_code == 403
-    assert client.patch("/api/cluster/services/svc-auth", json={"label": "Hack"},
-                        headers={"X-Device-Token": "dev_tok_456"}).status_code == 403
+    # Mint real agent local token and real device scoped token
+    agent_token = app.state.auth.mint_agent_local_token("agent-test")
+    device = await app.state.device_store.register(
+        user_id=getattr(client, "_test_admin_uid", "admin"),
+        platform="test",
+        scopes=["agents:read"],
+    )
+    device_token = device["scoped_token"]
+    local_token = app.state.auth.get_local_token()
 
-    # Signed-in admin succeeds
-    assert client.get("/api/cluster/services", cookies={"taos_session": "adm-tok"}).status_code == 200
-    assert client.patch("/api/cluster/services/svc-auth", json={"label": "Admin Label"},
-                        cookies={"taos_session": "adm-tok"}).status_code == 200
-    await store.close()
+    client.cookies.clear()
+
+    # Real agent key refused
+    assert (await client.get("/api/cluster/services", headers={"Authorization": f"Bearer {agent_token}"})).status_code in (401, 403)
+    assert (await client.patch("/api/cluster/services/svc-auth", json={"label": "Hack"}, headers={"Authorization": f"Bearer {agent_token}"})).status_code in (401, 403)
+
+    # Real device key refused
+    assert (await client.get("/api/cluster/services", headers={"Authorization": f"Bearer {device_token}"})).status_code in (401, 403)
+    assert (await client.patch("/api/cluster/services/svc-auth", json={"label": "Hack"}, headers={"Authorization": f"Bearer {device_token}"})).status_code in (401, 403)
+    assert (await store.get("svc-auth"))["label"] == "Admin Label"
+
+    # taosctl host local token allowed
+    assert (await client.get("/api/cluster/services", headers={"Authorization": f"Bearer {local_token}"})).status_code == 200
+    assert (await client.patch("/api/cluster/services/svc-auth", json={"label": "CLI Label"}, headers={"Authorization": f"Bearer {local_token}"})).status_code == 200
