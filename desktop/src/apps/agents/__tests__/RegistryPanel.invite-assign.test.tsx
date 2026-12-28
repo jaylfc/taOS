@@ -90,7 +90,7 @@ describe("RegistryPanel invite + assign wiring", () => {
     expect(screen.getByRole("option", { name: /Alpha/ })).toBeInTheDocument();
   });
 
-  it("mints an OS-level invite (no project) with the entered alias and shows URL + PIN", async () => {
+  it("creates an OS-level invite (no project) with the entered alias and shows URL + PIN", async () => {
     await act(async () => {
       render(<RegistryPanel />);
     });
@@ -109,8 +109,8 @@ describe("RegistryPanel invite + assign wiring", () => {
       target: { value: "Scout" },
     });
 
-    // Mint → posts to the OS-level endpoint with the alias, no project.
-    fireEvent.click(screen.getByRole("button", { name: /Mint invite/i }));
+    // Create -> posts to the OS-level endpoint with the alias, no project.
+    fireEvent.click(screen.getByRole("button", { name: /Create invite/i }));
 
     await waitFor(() =>
       expect(
@@ -130,7 +130,7 @@ describe("RegistryPanel invite + assign wiring", () => {
     expect(screen.getByText("7788")).toBeInTheDocument();
   });
 
-  it("chains to the project-scoped mint dialog when a project is chosen", async () => {
+  it("chains to the project-scoped invite dialog when a project is chosen", async () => {
     await act(async () => {
       render(<RegistryPanel />);
     });

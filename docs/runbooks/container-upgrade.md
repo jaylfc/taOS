@@ -89,10 +89,11 @@ If any of these fail, open an issue with the runbook step that broke.
 
 ## Test
 
-`tests/test_container_upgrade.py` runs this flow end-to-end against a
-synthetic agent: writes a known file, upgrades, asserts the file is still
-there. The test exercises the whole `deploy_agent` path, so it also
-implicitly validates that `framework-swap.md` still holds.
+There is no single end-to-end test for this flow today. `tests/test_deployer.py`
+covers the `deploy_agent` path the upgrade reuses, so it also exercises what
+`framework-swap.md` relies on. When you add coverage, put it next to those
+tests and make it write a known file, upgrade, and assert the file is still
+there.
 
 ## If the rule has been violated
 
@@ -106,5 +107,5 @@ Symptoms that indicate state leaked into a container image somewhere:
 None of these should be possible under the rule. If any of them happen,
 work backwards from the symptom: the thing that was lost was being stored
 somewhere that wasn't mounted. Find the write site, move the storage
-to `data/` on the host, and add a test to
-`tests/test_framework_agnostic_runtime.py` that would have caught it.
+to `data/` on the host, and add a test
+(for example in `tests/test_deployer.py`) that would have caught it.

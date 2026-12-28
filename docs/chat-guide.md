@@ -317,6 +317,28 @@ Opening one closes the other.
 
 ---
 
+## Fork a conversation
+
+Open a message's overflow menu and choose **Fork conversation** to copy the
+thread up to and including that message into a new, independent conversation.
+The copy gets new message ids and keeps a link to its source; the original is
+never changed, so you can try a different direction without losing the first.
+(`POST /api/chat/channels/{id}/fork` with `message_id` and an optional `name`.)
+
+---
+
+## Compare agents side by side
+
+The Messages toolbar has a **Compare agents** toggle. It takes over the window
+and sends one prompt to 2 to 4 agents at once, showing each agent's streaming
+answer in its own pane with a token count and latency. Each pane has its own
+agent picker, **Add pane** (up to 4) and remove (down to 2), and a failed pane
+stays readable with a retry. On a phone the panes are swipeable full-width
+cards. The fan-out happens in the app, and comparison sessions are not saved.
+Use **Exit compare** to return to your channels.
+
+---
+
 ## Attachments
 
 **Quick:** Attach files via the paperclip button, drag-and-drop, or paste; up to

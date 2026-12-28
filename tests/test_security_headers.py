@@ -72,6 +72,20 @@ class TestSecurityHeaders:
         assert resp.headers.get("x-frame-options", "").upper() == "SAMEORIGIN"
         assert resp.headers.get("x-content-type-options", "").lower() == "nosniff"
 
+    @pytest.mark.asyncio
+    async def test_html_pages_use_same_origin_referrer_policy(self, client):
+        # A no-referrer policy makes browsers send Origin: null on same-origin
+        # form POSTs (Fetch spec), which broke first-run setup in Firefox and
+        # Chromium. HTML form pages must let the real Origin through; API
+        # responses keep no-referrer.
+        html = await client.get("/auth/login")
+        assert html.headers.get("referrer-policy") == "same-origin"
+        # Declare the icon so browsers do not fall back to /favicon.ico, which
+        # is not an exempt auth path and would answer 401 on the public page.
+        assert '/static/favicon.ico' in html.text
+        api = await client.get("/api/health")
+        assert api.headers.get("referrer-policy") == "no-referrer"
+
 
 def _connect_src(csp: str) -> list[str]:
     for directive in csp.split(";"):

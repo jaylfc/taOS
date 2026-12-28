@@ -20,44 +20,11 @@ import time
 import aiosqlite
 
 from tinyagentos.base_store import BaseStore
+from tinyagentos.cluster.pairing_schema import SCHEMA
 
 _EXPIRY_SECS = 15 * 60  # pending entries expire after 15 minutes
 _MAX_ATTEMPTS = 5        # failed code checks before the entry is invalidated
 
-SCHEMA = """
-CREATE TABLE IF NOT EXISTS cluster_pairings (
-    name                TEXT NOT NULL UNIQUE,
-    signing_key         BLOB,
-    pending_code_hash   TEXT,
-    pending_url         TEXT,
-    pending_platform    TEXT,
-    pending_ts          REAL,
-    claim_attempts      INTEGER NOT NULL DEFAULT 0,
-    confirmed           INTEGER NOT NULL DEFAULT 0,
-    created_ts          REAL,
-    confirmed_ts        REAL,
-    blocked             INTEGER NOT NULL DEFAULT 0,
-    revoked             INTEGER NOT NULL DEFAULT 0,
-    -- 'device' for a taOSusb board paired over BLE, 'worker' otherwise.
-    -- Bound to the key at issuance: a device's own signed requests can never
-    -- promote it to a worker (routes/cluster.py register_worker).
-    kind                TEXT NOT NULL DEFAULT 'worker'
-);
-
--- Manual (free-tier) pairing: the admin authorises a {url, code} pair in the
--- Cluster app BEFORE the worker is known by name, so this table is keyed by the
--- code hash, not the worker name. The worker then polls manual_claim with the
--- same code; that mints the key into cluster_pairings for its name and returns
--- the admin-supplied url as the authoritative address. Single-use, short TTL.
--- Single-use is enforced by DELETE-on-claim (not a consumed flag) so a claimed
--- or expired authorisation leaves no stale signing key at rest in the table.
-CREATE TABLE IF NOT EXISTS cluster_manual_pairings (
-    code_hash    TEXT PRIMARY KEY,
-    url          TEXT NOT NULL,
-    signing_key  BLOB NOT NULL,
-    created_ts   REAL NOT NULL
-);
-"""
 
 
 def _now() -> float:
@@ -114,6 +81,11 @@ class ClusterPairingStore(BaseStore):
             await self._db.execute(
                 "ALTER TABLE cluster_pairings ADD COLUMN kind TEXT NOT NULL DEFAULT 'worker'"
             )
+        for table in ("cluster_pairings", "cluster_manual_pairings"):
+            info = await (await self._db.execute(f"PRAGMA table_info({table})")).fetchall()
+            if "paired_by" not in {row[1] for row in info}:
+                await self._db.execute(
+                    f"ALTER TABLE {table} ADD COLUMN paired_by TEXT NOT NULL DEFAULT ''")
         await self._db.commit()
 
     # ------------------------------------------------------------------
@@ -154,7 +126,7 @@ class ClusterPairingStore(BaseStore):
         )
         await self._db.commit()
 
-    async def confirm(self, name: str, code: str) -> bool:
+    async def confirm(self, name: str, code: str, paired_by: str = "") -> bool:
         """Verify the code, mint a signing key, and mark confirmed=1.
 
         Returns True on success, False if the entry is absent, expired,
@@ -187,10 +159,11 @@ class ClusterPairingStore(BaseStore):
                    confirmed     = 1,
                    blocked       = 0,
                    revoked       = 0,
-                   confirmed_ts  = ?
+                   confirmed_ts  = ?,
+                   paired_by     = ?
              WHERE name = ?
             """,
-            (key, ts, name),
+            (key, ts, paired_by, name),
         )
         await self._db.commit()
         return True
@@ -244,7 +217,7 @@ class ClusterPairingStore(BaseStore):
             return None
         return key
 
-    async def manual_authorize(self, url: str, code: str) -> None:
+    async def manual_authorize(self, url: str, code: str, paired_by: str = "") -> None:
         """Authorise a manual (free-tier) pairing: store the admin-supplied url
         plus a freshly minted signing key, keyed by the code hash. The worker is
         not known by name yet. A re-authorise for the same code replaces the
@@ -256,14 +229,15 @@ class ClusterPairingStore(BaseStore):
         await self._db.execute(
             """
             INSERT INTO cluster_manual_pairings
-                (code_hash, url, signing_key, created_ts)
-            VALUES (?, ?, ?, ?)
+                (code_hash, url, signing_key, created_ts, paired_by)
+            VALUES (?, ?, ?, ?, ?)
             ON CONFLICT(code_hash) DO UPDATE SET
                 url         = excluded.url,
                 signing_key = excluded.signing_key,
-                created_ts  = excluded.created_ts
+                created_ts  = excluded.created_ts,
+                paired_by   = excluded.paired_by
             """,
-            (code_hash, url, key, _now()),
+            (code_hash, url, key, _now(), paired_by),
         )
         await self._db.commit()
 
@@ -278,7 +252,7 @@ class ClusterPairingStore(BaseStore):
             raise RuntimeError("ClusterPairingStore not initialised")
         code_hash = hashlib.sha256(code.encode()).hexdigest()
         cursor = await self._db.execute(
-            "SELECT url, signing_key, created_ts"
+            "SELECT url, signing_key, created_ts, paired_by"
             " FROM cluster_manual_pairings WHERE code_hash = ?",
             (code_hash,),
         )
@@ -312,10 +286,10 @@ class ClusterPairingStore(BaseStore):
             await self._db.commit()
             return None
         # Persist the key under the worker name so its signed requests authenticate.
-        await self._persist_new_key(name, key)
+        await self._persist_new_key(name, key, row["paired_by"])
         return key, url
 
-    async def _persist_new_key(self, name: str, key: bytes) -> None:
+    async def _persist_new_key(self, name: str, key: bytes, paired_by: str = "") -> None:
         """Write a freshly minted signing key into cluster_pairings for
         `name`, clearing blocked/revoked (a successful (re)pair restores the
         node's auth). Used by manual_claim (worker free-tier pairing), which
@@ -327,14 +301,15 @@ class ClusterPairingStore(BaseStore):
             raise RuntimeError("ClusterPairingStore not initialised")
         await self._db.execute(
             """
-            INSERT INTO cluster_pairings (name, signing_key, created_ts, confirmed)
-            VALUES (?, ?, ?, 0)
+            INSERT INTO cluster_pairings (name, signing_key, created_ts, confirmed, paired_by)
+            VALUES (?, ?, ?, 0, ?)
             ON CONFLICT(name) DO UPDATE SET
                 signing_key = excluded.signing_key,
+                paired_by   = excluded.paired_by,
                 blocked     = 0,
                 revoked     = 0
             """,
-            (name, key, _now()),
+            (name, key, _now(), paired_by),
         )
         await self._db.commit()
 
@@ -416,6 +391,11 @@ class ClusterPairingStore(BaseStore):
         if row["revoked"] or row["blocked"]:
             return None
         return bytes(row["signing_key"])
+
+    async def paired_by(self, name: str) -> str:
+        """Who confirmed or added this pairing; "" when that was not recorded."""
+        row = await self._fetch_row(name)
+        return (row["paired_by"] or "") if row is not None else ""
 
     async def record_failed_attempt(self, name: str) -> None:
         """Increment the failed-attempt counter for a worker.

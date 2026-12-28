@@ -5,6 +5,7 @@ import logging
 
 from fastapi import APIRouter, Request
 
+from tinyagentos.auth_context import can_access_agent, is_human_admin
 from tinyagentos.session_turns import stamp_turn
 
 router = APIRouter()
@@ -39,9 +40,83 @@ async def _capture_search_query(
         logger.debug(f"search capture failed: {e}")
 
 
+async def _agent_shared_with_caller(request: Request, name: str) -> bool:
+    """True when another person shared this agent with the signed-in one."""
+    shares = getattr(request.app.state, "user_shares", None)
+    uid = getattr(request.state, "user_id", None)
+    if shares is None or not uid or getattr(request.state, "agent_name", None):
+        return False
+    try:
+        return await shares.user_can_access("agent", name, str(uid))
+    except Exception:
+        logger.warning("search: agent share lookup failed", exc_info=True)
+        return False
+
+
+async def _message_identifiers(request: Request, own_agents: list[str]) -> list[str]:
+    """Every spelling a message of one of *own_agents* may be stored under.
+
+    The messages route keeps the address it was posted to, so besides the name
+    that is the canonical id or the registry handle. Each one passes the same
+    access check as that route: a spelling that now means somebody else's
+    agent is left out.
+    """
+    registry = getattr(request.app.state, "agent_registry", None)
+    found = dict.fromkeys(own_agents)
+    for agent in request.app.state.config.agents:
+        cid = agent.get("registry_canonical_id")
+        if not cid or agent.get("name") not in found:
+            continue
+        aliases = [cid]
+        try:
+            record = await registry.get(cid) if registry is not None else None
+        except RuntimeError:  # store not initialised
+            record = None
+        if record and record.get("handle"):
+            aliases.append(record["handle"])
+        for alias in aliases:
+            if await can_access_agent(request, alias):
+                found[alias] = None
+    return list(found)
+
+
+async def _find_messages(
+    store, q: str, limit: int, agent_names: list[str] | None,
+) -> list[dict]:
+    """Newest matching messages: all of them, or those of *agent_names* only.
+
+    Each agent is searched on its own so the limit applies after the scope,
+    not before it.
+    """
+    if agent_names is None:
+        return await store.search(q, limit=limit)
+    found: dict[int, dict] = {}
+    for name in agent_names:
+        for msg in await store.search(q, agent_name=name, limit=limit):
+            found[msg["id"]] = msg
+    newest = sorted(found.values(), key=lambda m: m["timestamp"], reverse=True)
+    return newest[:limit]
+
+
+async def _find_folders(store, agent_names: list[str] | None) -> list[dict]:
+    """All shared folders, or those any of *agent_names* has been given."""
+    if agent_names is None:
+        return await store.list_folders()
+    found: dict[int, dict] = {}
+    for name in agent_names:
+        for folder in await store.list_folders(agent_name=name):
+            found[folder["id"]] = folder
+    return sorted(found.values(), key=lambda f: f["name"])
+
+
 @router.get("/api/search")
 async def global_search(request: Request, q: str = "", limit: int = 5):
-    """Search across all platform data."""
+    """Search across platform data the caller may see.
+
+    An admin searches everything. Anyone else gets their own agents (and agents
+    shared with them), messages of their own agents, and the shared folders
+    their own agents have access to. Catalog apps are the same for everybody.
+    """
     if not q or len(q) < 2:
         return {"results": [], "query": q}
 
@@ -62,8 +137,22 @@ async def global_search(request: Request, q: str = "", limit: int = 5):
 
     # 1. Agents
     config = request.app.state.config
+    # None means "no scope": an admin, the host token, a single-password owner.
+    own_agents: list[str] | None = None
+    if not is_human_admin(request):
+        own_agents = [
+            a["name"] for a in config.agents
+            if a.get("name") and await can_access_agent(request, a["name"])
+        ]
     for agent in config.agents:
-        if query in agent.get("name", "").lower():
+        name = agent.get("name", "")
+        if query not in name.lower():
+            continue
+        if (
+            own_agents is None
+            or name in own_agents
+            or await _agent_shared_with_caller(request, name)
+        ):
             results.append({
                 "type": "agent",
                 "title": agent["name"],
@@ -87,7 +176,11 @@ async def global_search(request: Request, q: str = "", limit: int = 5):
     # 3. Messages
     try:
         msg_store = request.app.state.agent_messages
-        messages = await msg_store.search(q, limit=limit)
+        message_scope = (
+            None if own_agents is None
+            else await _message_identifiers(request, own_agents)
+        )
+        messages = await _find_messages(msg_store, q, limit, message_scope)
         for msg in messages:
             preview = msg["message"][:80] + ("..." if len(msg["message"]) > 80 else "")
             results.append({
@@ -101,7 +194,7 @@ async def global_search(request: Request, q: str = "", limit: int = 5):
 
     # 4. Shared folders
     try:
-        folders = await request.app.state.shared_folders.list_folders()
+        folders = await _find_folders(request.app.state.shared_folders, own_agents)
         for folder in folders:
             if query in folder.get("name", "").lower() or query in folder.get("description", "").lower():
                 results.append({

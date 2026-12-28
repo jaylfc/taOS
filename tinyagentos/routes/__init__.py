@@ -47,6 +47,10 @@ def register_all_routers(app):
     from tinyagentos.routes.github_sync import router as github_sync_router  # noqa: F401
     from tinyagentos.routes.decisions import router as decisions_router  # noqa: F401
     from tinyagentos.routes.devices import router as devices_router  # noqa: F401
+    from tinyagentos.routes.device_pair_requests import router as device_pair_requests_router  # noqa: F401
+    from tinyagentos.routes.device_voice import router as device_voice_router  # noqa: F401
+    from tinyagentos.routes.device_state import router as device_state_router  # noqa: F401
+    from tinyagentos.routes.device_avatar import router as device_avatar_router  # noqa: F401
     from tinyagentos.routes.observatory import router as observatory_router  # noqa: F401
     from tinyagentos.routes.store_install import router as store_install_router  # noqa: F401
     from tinyagentos.routes.guides import router as guides_router  # noqa: F401
@@ -195,7 +199,6 @@ def register_all_routers(app):
 
     _mount(app, 'tinyagentos.routes.auth', _csrf)
     _mount(app, 'tinyagentos.routes.system', _csrf)
-    _mount(app, 'tinyagentos.routes.drain', _csrf)
     _mount(app, 'tinyagentos.routes.offline_model', _csrf)
     _mount(app, 'tinyagentos.routes.other_systems', _csrf)
     _mount(app, 'tinyagentos.routes.hardware_wifi', _csrf)
@@ -203,8 +206,11 @@ def register_all_routers(app):
     _mount(app, 'tinyagentos.routes.dashboard', _csrf)
     _mount(app, 'tinyagentos.routes.memory_store', _csrf)
 
+    # Before /api/agents/{name}, so an agent named "view" cannot swallow it.
+    _mount(app, 'tinyagentos.routes.agent_view', _csrf)
     # Agent registry must be registered before the generic /api/agents/{name}
     # route so that /api/agents/registry/* paths resolve correctly.
+    _mount(app, 'tinyagentos.routes.agent_registry_transfer', _csrf)
     _mount(app, 'tinyagentos.routes.agent_registry', _csrf)
 
     # Consent loop - registered before /api/agents/{name} so that
@@ -216,13 +222,13 @@ def register_all_routers(app):
     # the {name} path segment (path length differs so this isn't strictly
     # required, but it keeps every /api/agents/... override grouped here).
     _mount(app, 'tinyagentos.routes.delegation', _csrf)
-
     # project_invites is registered before the agents router because it owns the
     # literal /api/agents/invites routes, which must win over the agents router's
     # /api/agents/{name} dynamic route (otherwise GET/DELETE resolve to "agent
     # not found"). Its own routes are all literal, so this reorder cannot shadow
     # any dynamic route in the projects/agents routers.
     _mount(app, 'tinyagentos.routes.project_invites', _csrf)
+    _mount(app, 'tinyagentos.routes.agents_working', _csrf)
     _mount(app, 'tinyagentos.routes.agents', _csrf)
 
     # Persistent terminal lifecycle (#617): /api/agents/{name}/terminals...
@@ -247,26 +253,9 @@ def register_all_routers(app):
     _mount(app, 'tinyagentos.routes.decisions', _csrf)
     _mount(app, 'tinyagentos.routes.devices', _csrf)
 
-    # CSRF-exempt like peer_router: the pairing endpoints are called by an
-    # external device that has no session cookie yet (the opaque
-    # pair_request_id is the capability); CSRF is a cookie-auth defence.
-    from tinyagentos.routes.device_pair_requests import router as device_pair_requests_router
-    app.include_router(device_pair_requests_router)
-
-    # Device voice (S6/S6b): device-bearer only, so CSRF-exempt like the pair
-    # routes (the bearer is not an ambient cookie credential).
-    from tinyagentos.routes.device_voice import router as device_voice_router
-    app.include_router(device_voice_router)
-
-    # Device state (S2b): device-bearer only, so CSRF-exempt like the pair
-    # routes (the bearer is not an ambient cookie credential).
-    from tinyagentos.routes.device_state import router as device_state_router
-    app.include_router(device_state_router)
-
-    # Device avatar (S2b/S3): device-bearer only, so CSRF-exempt like the pair
-    # routes (the bearer is not an ambient cookie credential).
-    from tinyagentos.routes.device_avatar import router as device_avatar_router
-    app.include_router(device_avatar_router)
+    # Device-bearer routers (pair, voice, state, avatar), CSRF-exempt.
+    from tinyagentos.routes.device_group import include_device_routers
+    include_device_routers(app)
 
     _mount(app, 'tinyagentos.routes.observatory', _csrf)
     _mount(app, 'tinyagentos.routes.store_install', _csrf)
@@ -328,7 +317,9 @@ def register_all_routers(app):
 
     _mount(app, 'tinyagentos.routes.import_data', _csrf)
 
-    _mount(app, 'tinyagentos.routes.cluster', _csrf)
+    # cluster + drain + lock_feed routers wired together (tsk-iwcu2s rework).
+    from tinyagentos.routes.cluster_group import include_cluster_routers
+    include_cluster_routers(app, _csrf)
 
     _mount(app, 'tinyagentos.routes.cluster_migrate', _csrf)
 
@@ -400,9 +391,8 @@ def register_all_routers(app):
 
     _mount(app, 'tinyagentos.routes.terminal', _csrf)
 
-    _mount(app, 'tinyagentos.routes.skills', _csrf)
-
-    _mount(app, 'tinyagentos.routes.skill_exec', _csrf)
+    for _name in ('skills', 'skill_exec', 'mcp_agent'):
+        _mount(app, f'tinyagentos.routes.{_name}', _csrf)
 
     _mount(app, 'tinyagentos.routes.activity', _csrf)
 
@@ -556,7 +546,17 @@ def register_all_routers(app):
     _mount(app, 'tinyagentos.routes.todo', _csrf)
 
     _mount(app, 'tinyagentos.routes.coding_sessions', _csrf)
-
+    _mount(app, 'tinyagentos.routes.coding_collectors', _csrf)
+    _mount(app, 'tinyagentos.routes.coding_agent_links', _csrf)
+    _mount(app, 'tinyagentos.routes.coding_collector_requests', _csrf)
+    _mount(app, 'tinyagentos.routes.coding_collector_workers', _csrf)
+    _mount(app, 'tinyagentos.routes.device_coding_sessions', _csrf)
+    _mount(app, 'tinyagentos.routes.coding_pages', _csrf)
+    _mount(app, 'tinyagentos.routes.device_tasks', _csrf)
+    _mount(app, 'tinyagentos.routes.device_activity', _csrf)
+    _mount(app, 'tinyagentos.routes.device_alerts', _csrf)
+    _mount(app, 'tinyagentos.routes.activity_agents', _csrf)
+    _mount(app, 'tinyagentos.routes.device_rights', _csrf)
     _mount(app, 'tinyagentos.routes.receipts', _csrf)
 
     _mount(app, 'tinyagentos.routes.library', _csrf)

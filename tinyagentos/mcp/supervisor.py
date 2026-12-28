@@ -7,6 +7,7 @@ import os
 import signal
 import time
 from dataclasses import dataclass, field
+from pathlib import Path
 from typing import AsyncIterator
 
 from tinyagentos.mcp.registry import MCPServerStore
@@ -136,12 +137,26 @@ class MCPSupervisor:
                 env = dict(os.environ)
             env.update(secret_env)
 
+        # A stored ``cwd`` key (written by the npm installer for its app dir)
+        # makes the child spawn there instead of in the controller's working
+        # directory: ``npm exec --prefix <dir> -- <package>`` resolves a
+        # scoped package's bin only inside the prefix, so launching it from
+        # anywhere else exits 127 (CodeRabbit PR #4878). A non-string or a
+        # missing dir is ignored rather than failing the start.
+        cwd = None
+        config = server.get("config")
+        if isinstance(config, dict):
+            candidate = config.get("cwd")
+            if isinstance(candidate, str) and candidate and Path(candidate).is_dir():
+                cwd = candidate
+
         try:
             proc = await asyncio.create_subprocess_exec(
                 *cmd,
                 stdout=asyncio.subprocess.PIPE,
                 stderr=asyncio.subprocess.PIPE,
                 env=env,
+                cwd=cwd,
             )
         except Exception as exc:
             logger.exception("mcp start: failed to spawn %s", server_id)

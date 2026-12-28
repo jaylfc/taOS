@@ -5,7 +5,6 @@ import pytest
 
 from tinyagentos.push import (
     NullUnifiedPushSender,
-    UnifiedPushSender,
     build_unifiedpush_payload,
     send_device_push,
 )

@@ -475,3 +475,71 @@ async def test_map_is_read_only_for_cluster_state(client, app):
     assert resp.status_code == 200, resp.text
 
     assert (worker.tier_id, list(worker.potential_capabilities), worker.status) == before
+
+
+@pytest.mark.asyncio
+async def test_map_canonicalises_legacy_speech_labels(client, app):
+    """Legacy short labels from an older worker show once, under the long names.
+
+    The worker record is inserted directly, bypassing registration: its
+    top-level capabilities are already canonical (registration canonicalises
+    them), but its backends and manifest model entries still carry the
+    legacy `asr`/`tts` labels, as an older worker or manifest would report
+    them. The map must show only the long names — never both spellings of
+    one capability for the same machine.
+    """
+    now = time.time()
+    _put_worker(
+        app,
+        WorkerInfo(
+            name="speech-box",
+            url="http://10.0.0.9:9000",
+            platform="linux",
+            status="online",
+            last_heartbeat=now,
+            hardware={"ram_mb": 16384, "cpu": {"arch": "x86_64", "cores": 4}, "gpu": {}, "npu": {}},
+            capabilities=["speech-to-text", "text-to-speech"],
+            backends=[
+                {
+                    "name": "whisper",
+                    "type": "whisper",
+                    "status": "ok",
+                    "capabilities": ["asr"],
+                    "models": [{"name": "whisper-large"}],
+                    "loaded_models": [{"name": "whisper-large"}],
+                    "available_models": [
+                        {"model_id": "whisper-large", "capability": "asr", "status": "loaded"},
+                    ],
+                },
+                {
+                    "name": "kokoro",
+                    "type": "kokoro",
+                    "status": "ok",
+                    "capabilities": ["tts"],
+                    "models": [{"name": "kokoro-82m"}],
+                    "loaded_models": [{"name": "kokoro-82m"}],
+                    "available_models": [
+                        {"model_id": "kokoro-82m", "capability": "tts", "status": "loaded"},
+                    ],
+                },
+            ],
+            models=["whisper-large", "kokoro-82m"],
+        ),
+    )
+
+    resp = await client.get("/api/cluster/map")
+    assert resp.status_code == 200, resp.text
+    data = resp.json()
+
+    node = next((n for n in data["nodes"] if n["name"] == "speech-box"), None)
+    assert node is not None, data
+
+    aggregate_names = {c["capability"] for c in data["capabilities"]}
+    assert "asr" not in aggregate_names and "tts" not in aggregate_names, aggregate_names
+    assert {"speech-to-text", "text-to-speech"} <= aggregate_names, aggregate_names
+
+    backend_caps = {c for b in node["backends"] for c in b["capabilities"]}
+    assert backend_caps == {"speech-to-text", "text-to-speech"}, backend_caps
+
+    placement_caps = {row["capability"] for row in node["placement"] if row["capability"]}
+    assert placement_caps == {"speech-to-text", "text-to-speech"}, placement_caps

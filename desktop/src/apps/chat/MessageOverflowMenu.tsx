@@ -10,12 +10,13 @@ export interface MessageOverflowMenuProps {
   onCopyText?: () => void;
   onPin: () => void;
   onMarkUnread: () => void;
+  onFork?: () => void;
   onClose?: () => void;
 }
 
 export function MessageOverflowMenu({
   isOwn, isHuman, isPinned = false,
-  onEdit, onDelete, onCopyLink, onCopyText, onPin, onMarkUnread, onClose,
+  onEdit, onDelete, onCopyLink, onCopyText, onPin, onMarkUnread, onFork, onClose,
 }: MessageOverflowMenuProps) {
   const containerRef = useRef<HTMLDivElement>(null);
 
@@ -69,6 +70,8 @@ export function MessageOverflowMenu({
         className="block w-full text-left px-3 py-1.5 hover:bg-white/5 focus:bg-white/5 focus:outline-none">Copy link</button>
       {onCopyText && <button role="menuitem" onClick={onCopyText}
         className="block w-full text-left px-3 py-1.5 hover:bg-white/5 focus:bg-white/5 focus:outline-none">Copy text</button>}
+      {onFork && <button role="menuitem" onClick={onFork}
+        className="block w-full text-left px-3 py-1.5 hover:bg-white/5 focus:bg-white/5 focus:outline-none">Fork conversation</button>}
       {isHuman && (
         <button role="menuitem" onClick={onPin}
           className="block w-full text-left px-3 py-1.5 hover:bg-white/5 focus:bg-white/5 focus:outline-none">

@@ -58,7 +58,7 @@ async def _resolve_config(
     """Load the account password from the SecretsStore and build a connection
     config. Returns None when the secret is missing (account misconfigured)."""
     secrets = request.app.state.secrets
-    rec = await secrets.get(account["secret_name"])
+    rec = await secrets.get(account["secret_name"], source="mail")
     if not rec or not rec.get("value"):
         return None
     return MailAccountConfig(

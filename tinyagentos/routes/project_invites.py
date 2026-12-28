@@ -25,8 +25,10 @@ from tinyagentos.auth_context import (
     is_agent_token,
     require_owner_or_admin,
 )
+from tinyagentos.agent_any_scope import project_invite_scope_error
 from tinyagentos.auth_middleware import rate_limit_ok, rate_limit_retry_after
 from tinyagentos.notification_labels import admin_user_ids, project_label
+from tinyagentos.projects.cloud_invite_link import invite_url_for, relay_fit_for_invites
 from tinyagentos.projects.invite_store import (
     InviteAlreadyRedeemedError,
     InviteExpiredError,
@@ -36,7 +38,12 @@ from tinyagentos.projects.invite_store import (
 )
 from tinyagentos.rate_limit import rate_limited_response
 from tinyagentos.routes.a2a_bus import _is_url_safe_for_credential
-from tinyagentos.routes.agent_auth_requests import VALID_SCOPES
+from tinyagentos.routes.invite_token_guidance import (
+    _grok_storage_lines,
+    _token_apis,
+    _token_lifetime_lines,
+)
+from tinyagentos.routes.agent_auth_requests import _PROJECT_SCOPES, VALID_SCOPES
 
 logger = logging.getLogger(__name__)
 router = APIRouter()
@@ -105,7 +112,7 @@ class RedeemInviteIn(BaseModel):
 # (project-less) invite has no project to bind them to, so they are stripped
 # before minting rather than granted verbatim: an OS invite must never hand out
 # project-scoped authority that resolves to no project.
-_PROJECT_SCOPED = {"project_tasks", "project_tasks_create", "project_tasks_update", "canvas_read", "canvas_write", "notifications_write"}
+_PROJECT_SCOPED = _PROJECT_SCOPES | {"notifications_write"}
 
 
 def _strip_reserved_project_prefix(slug: str) -> str:
@@ -415,6 +422,7 @@ async def build_os_connection_bundle(
         apis["a2a_bus_send"] = "/api/a2a/bus/send"
         apis["a2a_bus_messages"] = "/api/a2a/bus/messages"
         apis["a2a_bus_channels"] = "/api/a2a/bus/channels"
+    _token_apis(apis)
 
     delivery = {
         "stream_path": "/api/a2a/bus/stream?channel={channel}&since={cursor}",
@@ -534,6 +542,7 @@ async def build_connection_bundle(
         apis["a2a_bus_send"] = "/api/a2a/bus/send"
         apis["a2a_bus_messages"] = "/api/a2a/bus/messages"
         apis["a2a_bus_channels"] = "/api/a2a/bus/channels"
+    _token_apis(apis)
 
     delivery = {
         "stream_path": "/api/a2a/bus/stream?channel={channel}&since={cursor}",
@@ -695,23 +704,9 @@ def _build_guide_markdown(
     else:
         lines.append("- A2A bus: NOT granted.")
     lines.append("")
+    lines.extend(_token_lifetime_lines())
     if harness == "grok":
-        lines.append("## TOKEN STORAGE AND POLLING (Grok-specific)")
-        lines.append("")
-        lines.append(
-            "Store the taOS agent token ONLY via the Grok secure form. "
-            "Never write the token to a file or include it in a chat message."
-        )
-        lines.append(
-            f"Set a Grok routine to poll the taOS status endpoint every {check_interval_secs} seconds. "
-            "Polling is for onboarding only (to retrieve your token). "
-            "Ongoing messages and @mentions arrive on the A2A bus, and ready tasks are found by the timed check of `tasks/ready`."
-        )
-        lines.append(
-            "This token is readable by every bot on this Grok account. "
-            "Treat it as a shared secret."
-        )
-        lines.append("")
+        lines.extend(_grok_storage_lines(check_interval_secs))
     lines.append("## WRITE THIS INTO YOUR OWN PERSISTENT MEMORY NOW")
     lines.append("")
     if harness == "grok":
@@ -787,23 +782,9 @@ def _build_os_guide_markdown(
     else:
         lines.append("- A2A bus: NOT granted.")
     lines.append("")
+    lines.extend(_token_lifetime_lines())
     if harness == "grok":
-        lines.append("## TOKEN STORAGE AND POLLING (Grok-specific)")
-        lines.append("")
-        lines.append(
-            "Store the taOS agent token ONLY via the Grok secure form. "
-            "Never write the token to a file or include it in a chat message."
-        )
-        lines.append(
-            f"Set a Grok routine to poll the taOS status endpoint every {check_interval_secs} seconds. "
-            "Polling is for onboarding only (to retrieve your token). "
-            "Ongoing messages and @mentions arrive on the A2A bus, and ready tasks are found by the timed check of `tasks/ready`."
-        )
-        lines.append(
-            "This token is readable by every bot on this Grok account. "
-            "Treat it as a shared secret."
-        )
-        lines.append("")
+        lines.extend(_grok_storage_lines(check_interval_secs))
     lines.append("## WRITE THIS INTO YOUR OWN PERSISTENT MEMORY NOW")
     lines.append("")
     if harness == "grok":
@@ -868,12 +849,9 @@ async def mint_invite(
         raise HTTPException(status_code=403, detail="forbidden")
     # Reject unknown scopes at mint so an owner can never create an auto-invite
     # whose scopes can never redeem successfully (issue #1993).
-    unknown = sorted(set(payload.scopes) - VALID_SCOPES)
-    if unknown:
-        return JSONResponse(
-            {"error": f"unknown scopes: {unknown}; valid: {sorted(VALID_SCOPES)}"},
-            status_code=400,
-        )
+    scope_error = project_invite_scope_error(payload.scopes, VALID_SCOPES)
+    if scope_error:
+        return JSONResponse({"error": scope_error}, status_code=400)
 
     kind = payload.kind
     if kind not in ("agent", "cloud_agent"):
@@ -887,7 +865,7 @@ async def mint_invite(
     # cloud_agent kind: require a safe HTTPS relay URL and default check_interval_secs to 900.
     if kind == "cloud_agent":
         relay_url = os.environ.get("TAOS_CONTROLLER_RELAY_URL", "").strip()
-        if not relay_url or not _is_url_safe_for_credential(relay_url, allow_private=False):
+        if not relay_fit_for_invites(relay_url):
             return JSONResponse(
                 {
                     "error": (
@@ -922,6 +900,7 @@ async def mint_invite(
         "scopes": record["scopes"],
         "approval_mode": record["approval_mode"],
         "check_interval_secs": record["check_interval_secs"],
+        "invite_url": invite_url_for(kind, relay_url if kind == "cloud_agent" else "", record["invite_id"]),
     }
 
 

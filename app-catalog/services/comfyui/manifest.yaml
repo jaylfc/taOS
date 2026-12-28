@@ -11,7 +11,9 @@ hardware_tiers:
 homepage: https://github.com/comfyanonymous/ComfyUI
 id: comfyui
 install:
-  image: ghcr.io/ai-dock/comfyui:0.3.0
+  gpu:
+    device: any
+  image: ghcr.io/ai-dock/comfyui:v2-cuda-12.1.1-base-22.04-v0.2.7
   method: docker
   ports:
   - 8188

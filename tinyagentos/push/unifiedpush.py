@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import logging
+import os
 from typing import Protocol
 from urllib.parse import urlparse
 
@@ -63,12 +64,17 @@ def _actions_for_row(row: dict) -> list[dict] | None:
 
 
 class HttpUnifiedPushSender:
-    def __init__(self, *, client: httpx.AsyncClient | None = None):
+    def __init__(
+        self, *,
+        client: httpx.AsyncClient | None = None,
+        endpoint: str | None = None,
+    ):
         # Push tokens are user-supplied URLs, so the default client pins each
         # connection to the address the guard checked. allow_private mirrors
         # the send() validation: a LAN distributor is fine, loopback is not.
         self._client = client or guarded_async_client(allow_private=True)
         self._owns_client = client is None
+        self.endpoint = endpoint
 
     async def send(self, push_token: str, payload: dict) -> bool:
         try:
@@ -89,3 +95,10 @@ class HttpUnifiedPushSender:
     async def aclose(self) -> None:
         if self._owns_client and self._client is not None:
             await self._client.aclose()
+
+
+def unifiedpush_sender_from_env() -> UnifiedPushSender:
+    distributor = os.environ.get("TAOS_UNIFIEDPUSH_DISTRIBUTOR", "").strip()
+    if distributor:
+        return HttpUnifiedPushSender(endpoint=distributor)
+    return NullUnifiedPushSender()

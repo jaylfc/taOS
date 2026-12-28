@@ -9,7 +9,9 @@ session cookie -- the token IS the identity.
 Config (a credential file, chmod 600), path in $TAOS_CRED or ~/.taos-agent.cred:
 
     TAOS_API=http://<host>:6969
-    TAOS_BUS=http://<host>:7900          # optional; A2A over the same host
+    TAOS_BUS=http://<host>:6969          # the controller: its authenticated
+                                          # proxy /api/a2a/bus/*, never the
+                                          # raw :7900 bus
     TAOS_TOKEN=<your registry JWT>       # from the invite approval
     TAOS_CANONICAL=<your-canonical-id>   # e.g. myagent-20260718-013717
     TAOS_PROJECT=prj-xxxxxx              # the project you were granted
@@ -27,13 +29,14 @@ Exit code of `check` is 0 with a card id on stdout when work is available, so a
 wrapper can gate on it. Prints nothing and exits 0 when idle.
 """
 import json
+import re
 import os
 import sys
 import urllib.request
 import urllib.error
 
 
-_KEYS = ("TAOS_API", "TAOS_BUS", "TAOS_TOKEN", "TAOS_CANONICAL", "TAOS_PROJECT")
+_KEYS = ("TAOS_API", "TAOS_BUS", "TAOS_TOKEN", "TAOS_CANONICAL", "TAOS_PROJECT", "TAOS_HANDLE")
 
 
 def _load_cfg():
@@ -67,6 +70,8 @@ BUS = (CFG.get("TAOS_BUS") or "").rstrip("/")
 TOKEN = CFG["TAOS_TOKEN"]
 ME = CFG["TAOS_CANONICAL"]
 PROJECT = CFG["TAOS_PROJECT"]
+# Other agents address the handle, so mentions arrive under either name.
+NAMES = [n for n in (ME, CFG.get("TAOS_HANDLE", "")) if n]
 
 
 def _req(base, path, payload=None, method=None):
@@ -81,9 +86,26 @@ def _req(base, path, payload=None, method=None):
 
 
 def _msgs(channel, limit=5):
-    """Recent messages on an A2A channel, tolerant of list-or-dict responses."""
-    d = _req(BUS, f"/a2a/messages?thread={channel}&limit={limit}")
+    """Recent messages on an A2A channel, tolerant of list-or-dict responses.
+
+    The proxy answers a bus outage with HTTP 200 and ``available: false``;
+    that is a failed read, not an empty channel, so it raises and the
+    caller's warning names it."""
+    d = _req(BUS, f"/api/a2a/bus/messages?channel={channel}&limit={limit}")
+    if isinstance(d, dict) and d.get("available") is False:
+        raise RuntimeError("the bus reports itself unavailable")
     return d if isinstance(d, list) else d.get("messages", [])
+
+
+def _mentioned(body) -> bool:
+    """True when a message addresses one of this agent's names as a whole
+    token (optionally @-prefixed): a short handle must not match inside
+    other words — 'robot' and '@bot-2' are not mentions of 'bot'."""
+    b = (body or "").lower()
+    return any(
+        re.search(r"(?<![a-z0-9-])@?" + re.escape(n.lower()) + r"(?![a-z0-9-])", b)
+        for n in NAMES
+    )
 
 
 def _claimable(t):
@@ -118,7 +140,10 @@ def cmd_check():
             c.strip() for c in (os.environ.get("TAOS_WATCH") or "").split(",") if c.strip()
         }
         try:
-            names = [c.get("channel") for c in _req(BUS, "/a2a/channels").get("channels", [])]
+            chans = _req(BUS, "/api/a2a/bus/channels")
+            if isinstance(chans, dict) and chans.get("available") is False:
+                raise RuntimeError("the bus reports itself unavailable")
+            names = [c.get("channel") for c in chans.get("channels", [])]
             for name in names:
                 if name not in watch:
                     continue
@@ -126,10 +151,14 @@ def cmd_check():
                     print(f"[watch:{name}] {m.get('from')}: {(m.get('body') or '')[:200]}")
             for name in names:
                 for m in _msgs(name):
-                    if ME.lower() in (m.get("body") or "").lower():
+                    if _mentioned(m.get("body")):
                         print(f"[mention:{name}] {m.get('from')}: {(m.get('body') or '')[:200]}")
-        except Exception:
-            pass
+        except Exception as exc:
+            # A stale TAOS_BUS (the old raw-bus value) must not fail silently:
+            # the card lookup still works, but mentions would quietly vanish.
+            print(f"warning: could not read the bus at {BUS} ({exc}); mentions may be "
+                  "missing. TAOS_BUS must be the controller address — see the join-kit "
+                  "README's upgrade note.", file=sys.stderr)
     # Next claimable board card (highest priority first).
     tasks = _req(API, f"/api/projects/{PROJECT}/tasks?status=open").get("items", [])
     cands = sorted(
@@ -164,7 +193,7 @@ def cmd_close(tid, reason=""):
 def cmd_say(channel, message):
     if not BUS:
         sys.exit("TAOS_BUS not set")
-    print(_req(BUS, "/a2a/send", {"from": ME, "thread": channel, "body": message}))
+    print(_req(BUS, "/api/a2a/bus/send", {"thread": channel, "body": message}))
 
 
 def main():

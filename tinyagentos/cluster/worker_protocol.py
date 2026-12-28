@@ -31,6 +31,18 @@ logger = logging.getLogger(__name__)
 # Anchored with \Z rather than $: $ also matches immediately before a trailing
 # newline, so "gpu-cuda-0\n" would validate and then be stored and compared
 # verbatim by the lease path.
+# Seconds between two worker heartbeats (the worker run loop's sleep). Shared
+# so freshness bounds on heartbeat-carried samples can be derived from it.
+WORKER_HEARTBEAT_INTERVAL_S = 5
+
+# The most disk entries a worker may carry in ``hardware.disks`` (tsk-bguwkt).
+# ONE shared constant for both sides: the worker caps its list at this limit
+# before sending (CR 4999710109: a worker with more than 64 TYPE=disk rows used
+# to send them all and be rejected with a 400, failing registration and every
+# heartbeat), and the controller validates against the same number. Importing
+# it here keeps the two from drifting; this module imports nothing from routes.
+MAX_DISK_INVENTORY_ENTRIES = 64
+
 RESOURCE_CLASS_RE = re.compile(
     r"^(?:"
     r"cpu-inference"
@@ -56,6 +68,34 @@ def invalid_resource_classes(resources: list[str] | None) -> list[str]:
     ]
 
 
+# Legacy speech capability labels (taOS #3231). Workers shipped before the
+# rename report "asr" / "tts"; the worker vocabulary is the long names from
+# scheduler/types.py -- "speech-to-text" / "text-to-speech" -- the same
+# labels discovery, scoring and benchmarks already use. ONE shared map for
+# both sides: the controller canonicalises whatever a worker registers or
+# heartbeats, so an un-upgraded worker keeps routing during an upgrade.
+LEGACY_CAPABILITY_ALIASES: dict[str, str] = {
+    "asr": "speech-to-text",
+    "tts": "text-to-speech",
+}
+
+
+def canonical_capability(name: str) -> str:
+    """The canonical capability label for ``name`` (legacy aliases mapped)."""
+    return LEGACY_CAPABILITY_ALIASES.get(name, name)
+
+
+def canonical_capabilities(names) -> list[str]:
+    """``names`` with legacy aliases mapped to their canonical labels,
+    de-duplicated, order preserved."""
+    result: list[str] = []
+    for name in names or []:
+        canon = canonical_capability(name)
+        if canon not in result:
+            result.append(canon)
+    return result
+
+
 @dataclass
 class WorkerInfo:
     """Cluster worker record populated by register/heartbeat."""
@@ -67,7 +107,7 @@ class WorkerInfo:
     backends: list[dict] = field(default_factory=list)  # Available inference backends; name is "type:port"
     models: list[str] = field(default_factory=list)     # Currently loaded models
     available_models: list[dict] = field(default_factory=list)  # Models this worker CAN load (from local manifest)
-    capabilities: list[str] = field(default_factory=list)  # embed, chat, rerank, image-gen, tts, etc
+    capabilities: list[str] = field(default_factory=list)  # embed, chat, rerank, image-gen, text-to-speech, etc
     # "worker" (a job-running cluster worker) or "device" (a taOSusb board
     # paired over Bluetooth -- see cluster/ble/pairing.py). A device is
     # never a placement candidate for any job type, the model mesh
@@ -137,6 +177,16 @@ class WorkerInfo:
     # Used by claim_lease to count leases granted during heartbeat transit.
     # None = unknown (legacy workers, or receipts without age).
     vram_sampled_at: float | None = None
+    # Per-card report (tsk-3whzhd): one dict per GPU the worker could probe,
+    # any vendor (see tinyagentos/cluster/gpu_devices.py for the row shape).
+    # None = this worker never sent the list (older worker: the single
+    # free_vram_mb figure above is all there is). In memory only: a sample
+    # is meaningless after a controller restart, so it is never persisted.
+    gpu_devices: list[dict] | None = None
+    # Controller-clock time the per-card sample was TAKEN (receipt minus the
+    # worker-reported age). Readers compare it with a freshness bound; an old
+    # sample reads as unknown, never as the last value or as zero.
+    gpu_devices_sampled_at: float | None = None
 
 
 @dataclass
@@ -178,3 +228,6 @@ class GpuLease:
     granted_at: float = 0.0
     claim_channel: str = ""
     epoch: str = ""
+    # The card the lease was admitted against, as read at grant time
+    # (tsk-3whzhd). None for a worker with no per-card report.
+    device: dict | None = None

@@ -1,0 +1,2759 @@
+{
+  "quiet": [
+    [
+      {
+        "place": [
+          982.83108,
+          532.937567
+        ],
+        "size": 27,
+        "colour": "#C9A2FF",
+        "light": 0.8,
+        "shape": "hub",
+        "label": "memory"
+      },
+      {
+        "place": [
+          944.02471,
+          538.113289
+        ],
+        "size": 5.94,
+        "colour": "#C9A2FF",
+        "light": 0.72,
+        "shape": "dot",
+        "label": "memory"
+      },
+      {
+        "place": [
+          997.751959,
+          496.742403
+        ],
+        "size": 5.94,
+        "colour": "#C9A2FF",
+        "light": 0.72,
+        "shape": "dot",
+        "label": "memory"
+      },
+      {
+        "place": [
+          1006.716572,
+          563.957009
+        ],
+        "size": 5.94,
+        "colour": "#C9A2FF",
+        "light": 0.72,
+        "shape": "dot",
+        "label": "memory"
+      },
+      {
+        "place": [
+          1215.307102,
+          101.874304
+        ],
+        "size": 18.750439,
+        "colour": "#5CC8F5",
+        "light": 0.601951,
+        "shape": "ball",
+        "label": "agent:mina"
+      },
+      {
+        "place": [
+          744.441711,
+          956.773881
+        ],
+        "size": 22.425,
+        "colour": "#B48CFF",
+        "light": 0.6,
+        "shape": "hollow",
+        "label": "agent:omar"
+      },
+      {
+        "place": [
+          744.441711,
+          956.773881
+        ],
+        "size": 6.375149,
+        "colour": "#C9CCD6",
+        "light": 0.35,
+        "shape": "spark",
+        "label": "agent:omar>agent:mina",
+        "from": "agent:omar",
+        "to": "agent:mina"
+      }
+    ],
+    [
+      {
+        "place": [
+          988.65092,
+          531.048289
+        ],
+        "size": 27,
+        "colour": "#C9A2FF",
+        "light": 0.8,
+        "shape": "hub",
+        "label": "memory"
+      },
+      {
+        "place": [
+          952.836373,
+          546.860965
+        ],
+        "size": 5.94,
+        "colour": "#C9A2FF",
+        "light": 0.72,
+        "shape": "dot",
+        "label": "memory"
+      },
+      {
+        "place": [
+          992.864014,
+          492.125644
+        ],
+        "size": 5.94,
+        "colour": "#C9A2FF",
+        "light": 0.72,
+        "shape": "dot",
+        "label": "memory"
+      },
+      {
+        "place": [
+          1020.252373,
+          554.158259
+        ],
+        "size": 5.94,
+        "colour": "#C9A2FF",
+        "light": 0.72,
+        "shape": "dot",
+        "label": "memory"
+      },
+      {
+        "place": [
+          1678.514963,
+          270.889488
+        ],
+        "size": 17.280005,
+        "colour": "#5CC8F5",
+        "light": 0.507693,
+        "shape": "ball",
+        "label": "agent:mina"
+      },
+      {
+        "place": [
+          296.645173,
+          769.806447
+        ],
+        "size": 22.425,
+        "colour": "#B48CFF",
+        "light": 0.6,
+        "shape": "hollow",
+        "label": "agent:omar"
+      },
+      {
+        "place": [
+          757.268436,
+          603.500794
+        ],
+        "size": 5.875202,
+        "colour": "#C9CCD6",
+        "light": 0.35,
+        "shape": "spark",
+        "label": "agent:mina>agent:omar",
+        "from": "agent:mina",
+        "to": "agent:omar"
+      }
+    ],
+    [
+      {
+        "place": [
+          931.91814,
+          557.050318
+        ],
+        "size": 27,
+        "colour": "#C9A2FF",
+        "light": 0.8,
+        "shape": "hub",
+        "label": "memory"
+      },
+      {
+        "place": [
+          894.111212,
+          546.883773
+        ],
+        "size": 5.94,
+        "colour": "#C9A2FF",
+        "light": 0.72,
+        "shape": "dot",
+        "label": "memory"
+      },
+      {
+        "place": [
+          942.017118,
+          594.875351
+        ],
+        "size": 5.94,
+        "colour": "#C9A2FF",
+        "light": 0.72,
+        "shape": "dot",
+        "label": "memory"
+      },
+      {
+        "place": [
+          959.626091,
+          529.39183
+        ],
+        "size": 5.94,
+        "colour": "#C9A2FF",
+        "light": 0.72,
+        "shape": "dot",
+        "label": "memory"
+      },
+      {
+        "place": [
+          120.749895,
+          656.517312
+        ],
+        "size": 20.190441,
+        "colour": "#5CC8F5",
+        "light": 0.694259,
+        "shape": "ball",
+        "label": "agent:mina"
+      },
+      {
+        "place": [
+          1744.697433,
+          437.019117
+        ],
+        "size": 22.425,
+        "colour": "#B48CFF",
+        "light": 0.6,
+        "shape": "hollow",
+        "label": "agent:omar"
+      }
+    ],
+    [
+      {
+        "place": [
+          983.098859,
+          533.60401
+        ],
+        "size": 27,
+        "colour": "#C9A2FF",
+        "light": 0.8,
+        "shape": "hub",
+        "label": "memory"
+      },
+      {
+        "place": [
+          945.171458,
+          543.31147
+        ],
+        "size": 5.94,
+        "colour": "#C9A2FF",
+        "light": 0.72,
+        "shape": "dot",
+        "label": "memory"
+      },
+      {
+        "place": [
+          993.655653,
+          495.904188
+        ],
+        "size": 5.94,
+        "colour": "#C9A2FF",
+        "light": 0.72,
+        "shape": "dot",
+        "label": "memory"
+      },
+      {
+        "place": [
+          1010.469466,
+          561.596374
+        ],
+        "size": 5.94,
+        "colour": "#C9A2FF",
+        "light": 0.72,
+        "shape": "dot",
+        "label": "memory"
+      },
+      {
+        "place": [
+          1573.69685,
+          839.883275
+        ],
+        "size": 19.949514,
+        "colour": "#5CC8F5",
+        "light": 0.678815,
+        "shape": "ball",
+        "label": "agent:mina"
+      },
+      {
+        "place": [
+          385.311354,
+          205.925495
+        ],
+        "size": 22.425,
+        "colour": "#B48CFF",
+        "light": 0.6,
+        "shape": "hollow",
+        "label": "agent:omar"
+      }
+    ],
+    [
+      {
+        "place": [
+          971.519886,
+          553.090793
+        ],
+        "size": 27,
+        "colour": "#C9A2FF",
+        "light": 0.8,
+        "shape": "hub",
+        "label": "memory"
+      },
+      {
+        "place": [
+          934.998755,
+          567.195027
+        ],
+        "size": 5.94,
+        "colour": "#C9A2FF",
+        "light": 0.72,
+        "shape": "dot",
+        "label": "memory"
+      },
+      {
+        "place": [
+          977.565827,
+          514.410447
+        ],
+        "size": 5.94,
+        "colour": "#C9A2FF",
+        "light": 0.72,
+        "shape": "dot",
+        "label": "memory"
+      },
+      {
+        "place": [
+          1001.995078,
+          577.666903
+        ],
+        "size": 5.94,
+        "colour": "#C9A2FF",
+        "light": 0.72,
+        "shape": "dot",
+        "label": "memory"
+      },
+      {
+        "place": [
+          143.351881,
+          661.60894
+        ],
+        "size": 19.358446,
+        "colour": "#5CC8F5",
+        "light": 0.640926,
+        "shape": "ball",
+        "label": "agent:mina"
+      },
+      {
+        "place": [
+          1792.662028,
+          440.387677
+        ],
+        "size": 22.425,
+        "colour": "#B48CFF",
+        "light": 0.6,
+        "shape": "hollow",
+        "label": "agent:omar"
+      },
+      {
+        "place": [
+          1792.662028,
+          440.387677
+        ],
+        "size": 6.581872,
+        "colour": "#C9CCD6",
+        "light": 0.35,
+        "shape": "spark",
+        "label": "agent:omar>agent:mina",
+        "from": "agent:omar",
+        "to": "agent:mina"
+      }
+    ]
+  ],
+  "busy": [
+    [
+      {
+        "place": [
+          600.597378,
+          541.156317
+        ],
+        "size": 27,
+        "colour": "#6FE3FF",
+        "light": 0.8,
+        "shape": "hub",
+        "label": "a2a"
+      },
+      {
+        "place": [
+          856.336657,
+          552.707122
+        ],
+        "size": 27,
+        "colour": "#C9A2FF",
+        "light": 0.8,
+        "shape": "hub",
+        "label": "memory"
+      },
+      {
+        "place": [
+          1112.075937,
+          564.257927
+        ],
+        "size": 27,
+        "colour": "#FFB86B",
+        "light": 0.8,
+        "shape": "hub",
+        "label": "model:opus"
+      },
+      {
+        "place": [
+          1367.815216,
+          575.808731
+        ],
+        "size": 27,
+        "colour": "#F2F2F5",
+        "light": 0.8,
+        "shape": "hub",
+        "label": "tasks"
+      },
+      {
+        "place": [
+          578.105726,
+          509.111847
+        ],
+        "size": 5.94,
+        "colour": "#6FE3FF",
+        "light": 0.72,
+        "shape": "dot",
+        "label": "a2a"
+      },
+      {
+        "place": [
+          584.091879,
+          576.656895
+        ],
+        "size": 5.94,
+        "colour": "#6FE3FF",
+        "light": 0.72,
+        "shape": "dot",
+        "label": "a2a"
+      },
+      {
+        "place": [
+          639.59453,
+          537.70021
+        ],
+        "size": 5.94,
+        "colour": "#6FE3FF",
+        "light": 0.72,
+        "shape": "dot",
+        "label": "a2a"
+      },
+      {
+        "place": [
+          833.845005,
+          520.662652
+        ],
+        "size": 5.94,
+        "colour": "#C9A2FF",
+        "light": 0.72,
+        "shape": "dot",
+        "label": "memory"
+      },
+      {
+        "place": [
+          839.831158,
+          588.207699
+        ],
+        "size": 5.94,
+        "colour": "#C9A2FF",
+        "light": 0.72,
+        "shape": "dot",
+        "label": "memory"
+      },
+      {
+        "place": [
+          895.333809,
+          549.251014
+        ],
+        "size": 5.94,
+        "colour": "#C9A2FF",
+        "light": 0.72,
+        "shape": "dot",
+        "label": "memory"
+      },
+      {
+        "place": [
+          1089.584284,
+          532.213456
+        ],
+        "size": 5.94,
+        "colour": "#FFB86B",
+        "light": 0.72,
+        "shape": "dot",
+        "label": "model:opus"
+      },
+      {
+        "place": [
+          1095.570438,
+          599.758504
+        ],
+        "size": 5.94,
+        "colour": "#FFB86B",
+        "light": 0.72,
+        "shape": "dot",
+        "label": "model:opus"
+      },
+      {
+        "place": [
+          1151.073088,
+          560.801819
+        ],
+        "size": 5.94,
+        "colour": "#FFB86B",
+        "light": 0.72,
+        "shape": "dot",
+        "label": "model:opus"
+      },
+      {
+        "place": [
+          1345.323563,
+          543.764261
+        ],
+        "size": 5.94,
+        "colour": "#F2F2F5",
+        "light": 0.72,
+        "shape": "dot",
+        "label": "tasks"
+      },
+      {
+        "place": [
+          1351.309717,
+          611.309309
+        ],
+        "size": 5.94,
+        "colour": "#F2F2F5",
+        "light": 0.72,
+        "shape": "dot",
+        "label": "tasks"
+      },
+      {
+        "place": [
+          1406.812367,
+          572.352624
+        ],
+        "size": 5.94,
+        "colour": "#F2F2F5",
+        "light": 0.72,
+        "shape": "dot",
+        "label": "tasks"
+      },
+      {
+        "place": [
+          1350.651521,
+          953.343704
+        ],
+        "size": 21.385682,
+        "colour": "#3EE6C4",
+        "light": 0.956316,
+        "shape": "ball",
+        "label": "agent:ada"
+      },
+      {
+        "place": [
+          130.330535,
+          517.161667
+        ],
+        "size": 17.161089,
+        "colour": "#F28C5A",
+        "light": 0.550105,
+        "shape": "ball",
+        "label": "agent:ben"
+      },
+      {
+        "place": [
+          1468.186734,
+          188.752806
+        ],
+        "size": 17.277345,
+        "colour": "#7FD962",
+        "light": 0.507522,
+        "shape": "ball",
+        "label": "agent:cy"
+      },
+      {
+        "place": [
+          130.330535,
+          517.161667
+        ],
+        "size": 5.83477,
+        "colour": "#C9CCD6",
+        "light": 0.35,
+        "shape": "spark",
+        "label": "agent:ben>agent:cy",
+        "from": "agent:ben",
+        "to": "agent:cy"
+      }
+    ],
+    [
+      {
+        "place": [
+          606.090371,
+          531.159227
+        ],
+        "size": 27,
+        "colour": "#6FE3FF",
+        "light": 0.8,
+        "shape": "hub",
+        "label": "a2a"
+      },
+      {
+        "place": [
+          861.536219,
+          547.994284
+        ],
+        "size": 27,
+        "colour": "#C9A2FF",
+        "light": 0.8,
+        "shape": "hub",
+        "label": "memory"
+      },
+      {
+        "place": [
+          1116.982066,
+          564.829341
+        ],
+        "size": 27,
+        "colour": "#FFB86B",
+        "light": 0.8,
+        "shape": "hub",
+        "label": "model:opus"
+      },
+      {
+        "place": [
+          1372.427913,
+          581.664398
+        ],
+        "size": 27,
+        "colour": "#F2F2F5",
+        "light": 0.8,
+        "shape": "hub",
+        "label": "tasks"
+      },
+      {
+        "place": [
+          567.97121,
+          540.084026
+        ],
+        "size": 5.94,
+        "colour": "#6FE3FF",
+        "light": 0.72,
+        "shape": "dot",
+        "label": "a2a"
+      },
+      {
+        "place": [
+          617.42085,
+          493.684665
+        ],
+        "size": 5.94,
+        "colour": "#6FE3FF",
+        "light": 0.72,
+        "shape": "dot",
+        "label": "a2a"
+      },
+      {
+        "place": [
+          632.879055,
+          559.70899
+        ],
+        "size": 5.94,
+        "colour": "#6FE3FF",
+        "light": 0.72,
+        "shape": "dot",
+        "label": "a2a"
+      },
+      {
+        "place": [
+          823.417057,
+          556.919083
+        ],
+        "size": 5.94,
+        "colour": "#C9A2FF",
+        "light": 0.72,
+        "shape": "dot",
+        "label": "memory"
+      },
+      {
+        "place": [
+          872.866697,
+          510.519722
+        ],
+        "size": 5.94,
+        "colour": "#C9A2FF",
+        "light": 0.72,
+        "shape": "dot",
+        "label": "memory"
+      },
+      {
+        "place": [
+          888.324902,
+          576.544047
+        ],
+        "size": 5.94,
+        "colour": "#C9A2FF",
+        "light": 0.72,
+        "shape": "dot",
+        "label": "memory"
+      },
+      {
+        "place": [
+          1078.862904,
+          573.75414
+        ],
+        "size": 5.94,
+        "colour": "#FFB86B",
+        "light": 0.72,
+        "shape": "dot",
+        "label": "model:opus"
+      },
+      {
+        "place": [
+          1128.312544,
+          527.354779
+        ],
+        "size": 5.94,
+        "colour": "#FFB86B",
+        "light": 0.72,
+        "shape": "dot",
+        "label": "model:opus"
+      },
+      {
+        "place": [
+          1143.770749,
+          593.379104
+        ],
+        "size": 5.94,
+        "colour": "#FFB86B",
+        "light": 0.72,
+        "shape": "dot",
+        "label": "model:opus"
+      },
+      {
+        "place": [
+          1334.308752,
+          590.589196
+        ],
+        "size": 5.94,
+        "colour": "#F2F2F5",
+        "light": 0.72,
+        "shape": "dot",
+        "label": "tasks"
+      },
+      {
+        "place": [
+          1383.758391,
+          544.189836
+        ],
+        "size": 5.94,
+        "colour": "#F2F2F5",
+        "light": 0.72,
+        "shape": "dot",
+        "label": "tasks"
+      },
+      {
+        "place": [
+          1399.216596,
+          610.21416
+        ],
+        "size": 5.94,
+        "colour": "#F2F2F5",
+        "light": 0.72,
+        "shape": "dot",
+        "label": "tasks"
+      },
+      {
+        "place": [
+          1079.262036,
+          987.417616
+        ],
+        "size": 17.295249,
+        "colour": "#3EE6C4",
+        "light": 0.563005,
+        "shape": "ball",
+        "label": "agent:ada"
+      },
+      {
+        "place": [
+          207.575977,
+          372.940785
+        ],
+        "size": 21.719327,
+        "colour": "#F28C5A",
+        "light": 0.988397,
+        "shape": "ball",
+        "label": "agent:ben"
+      },
+      {
+        "place": [
+          1690.5225,
+          289.95945
+        ],
+        "size": 18.441124,
+        "colour": "#7FD962",
+        "light": 0.582123,
+        "shape": "ball",
+        "label": "agent:cy"
+      },
+      {
+        "place": [
+          1079.262036,
+          987.417616
+        ],
+        "size": 15.203529,
+        "colour": "#3EE6C4",
+        "light": 1,
+        "shape": "comet",
+        "label": "1",
+        "from": "agent:ada",
+        "to": "agent:ben",
+        "via": "a2a"
+      },
+      {
+        "place": [
+          1079.262036,
+          987.417616
+        ],
+        "size": 6.572195,
+        "colour": "#FFFFFF",
+        "light": 1,
+        "shape": "head",
+        "label": "1",
+        "from": "agent:ada",
+        "to": "agent:ben",
+        "via": "a2a"
+      }
+    ],
+    [
+      {
+        "place": [
+          606.201039,
+          526.944172
+        ],
+        "size": 27,
+        "colour": "#6FE3FF",
+        "light": 0.8,
+        "shape": "hub",
+        "label": "a2a"
+      },
+      {
+        "place": [
+          861.519277,
+          545.614933
+        ],
+        "size": 27,
+        "colour": "#C9A2FF",
+        "light": 0.8,
+        "shape": "hub",
+        "label": "memory"
+      },
+      {
+        "place": [
+          1116.837515,
+          564.285694
+        ],
+        "size": 27,
+        "colour": "#FFB86B",
+        "light": 0.8,
+        "shape": "hub",
+        "label": "model:opus"
+      },
+      {
+        "place": [
+          1372.155753,
+          582.956455
+        ],
+        "size": 27,
+        "colour": "#F2F2F5",
+        "light": 0.8,
+        "shape": "hub",
+        "label": "tasks"
+      },
+      {
+        "place": [
+          584.070004,
+          494.649594
+        ],
+        "size": 5.94,
+        "colour": "#6FE3FF",
+        "light": 0.72,
+        "shape": "dot",
+        "label": "a2a"
+      },
+      {
+        "place": [
+          589.298631,
+          562.2575
+        ],
+        "size": 5.94,
+        "colour": "#6FE3FF",
+        "light": 0.72,
+        "shape": "dot",
+        "label": "a2a"
+      },
+      {
+        "place": [
+          645.234481,
+          523.925423
+        ],
+        "size": 5.94,
+        "colour": "#6FE3FF",
+        "light": 0.72,
+        "shape": "dot",
+        "label": "a2a"
+      },
+      {
+        "place": [
+          839.388242,
+          513.320355
+        ],
+        "size": 5.94,
+        "colour": "#C9A2FF",
+        "light": 0.72,
+        "shape": "dot",
+        "label": "memory"
+      },
+      {
+        "place": [
+          844.616869,
+          580.928261
+        ],
+        "size": 5.94,
+        "colour": "#C9A2FF",
+        "light": 0.72,
+        "shape": "dot",
+        "label": "memory"
+      },
+      {
+        "place": [
+          900.552719,
+          542.596184
+        ],
+        "size": 5.94,
+        "colour": "#C9A2FF",
+        "light": 0.72,
+        "shape": "dot",
+        "label": "memory"
+      },
+      {
+        "place": [
+          1094.70648,
+          531.991116
+        ],
+        "size": 5.94,
+        "colour": "#FFB86B",
+        "light": 0.72,
+        "shape": "dot",
+        "label": "model:opus"
+      },
+      {
+        "place": [
+          1099.935107,
+          599.599022
+        ],
+        "size": 5.94,
+        "colour": "#FFB86B",
+        "light": 0.72,
+        "shape": "dot",
+        "label": "model:opus"
+      },
+      {
+        "place": [
+          1155.870957,
+          561.266945
+        ],
+        "size": 5.94,
+        "colour": "#FFB86B",
+        "light": 0.72,
+        "shape": "dot",
+        "label": "model:opus"
+      },
+      {
+        "place": [
+          1350.024718,
+          550.661877
+        ],
+        "size": 5.94,
+        "colour": "#F2F2F5",
+        "light": 0.72,
+        "shape": "dot",
+        "label": "tasks"
+      },
+      {
+        "place": [
+          1355.253345,
+          618.269783
+        ],
+        "size": 5.94,
+        "colour": "#F2F2F5",
+        "light": 0.72,
+        "shape": "dot",
+        "label": "tasks"
+      },
+      {
+        "place": [
+          1411.189195,
+          579.937706
+        ],
+        "size": 5.94,
+        "colour": "#F2F2F5",
+        "light": 0.72,
+        "shape": "dot",
+        "label": "tasks"
+      },
+      {
+        "place": [
+          961.704324,
+          986.651678
+        ],
+        "size": 17.218899,
+        "colour": "#3EE6C4",
+        "light": 0.555663,
+        "shape": "ball",
+        "label": "agent:ada"
+      },
+      {
+        "place": [
+          265.933447,
+          319.978171
+        ],
+        "size": 21.617752,
+        "colour": "#F28C5A",
+        "light": 0.97863,
+        "shape": "ball",
+        "label": "agent:ben"
+      },
+      {
+        "place": [
+          1752.912059,
+          340.419095
+        ],
+        "size": 18.436048,
+        "colour": "#7FD962",
+        "light": 0.581798,
+        "shape": "ball",
+        "label": "agent:cy"
+      },
+      {
+        "place": [
+          682.104933,
+          619.725579
+        ],
+        "size": 1.681381,
+        "colour": "#3EE6C4",
+        "light": 0.088889,
+        "shape": "trail",
+        "label": "1",
+        "from": "agent:ada",
+        "to": "agent:ben",
+        "via": "a2a"
+      },
+      {
+        "place": [
+          672.101998,
+          608.131839
+        ],
+        "size": 3.362761,
+        "colour": "#3EE6C4",
+        "light": 0.177778,
+        "shape": "trail",
+        "label": "1",
+        "from": "agent:ada",
+        "to": "agent:ben",
+        "via": "a2a"
+      },
+      {
+        "place": [
+          662.246073,
+          596.536203
+        ],
+        "size": 5.044142,
+        "colour": "#3EE6C4",
+        "light": 0.266667,
+        "shape": "trail",
+        "label": "1",
+        "from": "agent:ada",
+        "to": "agent:ben",
+        "via": "a2a"
+      },
+      {
+        "place": [
+          652.537222,
+          584.939058
+        ],
+        "size": 6.725523,
+        "colour": "#3EE6C4",
+        "light": 0.355556,
+        "shape": "trail",
+        "label": "1",
+        "from": "agent:ada",
+        "to": "agent:ben",
+        "via": "a2a"
+      },
+      {
+        "place": [
+          642.975504,
+          573.340789
+        ],
+        "size": 8.406903,
+        "colour": "#3EE6C4",
+        "light": 0.444444,
+        "shape": "trail",
+        "label": "1",
+        "from": "agent:ada",
+        "to": "agent:ben",
+        "via": "a2a"
+      },
+      {
+        "place": [
+          633.560976,
+          561.74178
+        ],
+        "size": 10.088284,
+        "colour": "#3EE6C4",
+        "light": 0.533333,
+        "shape": "trail",
+        "label": "1",
+        "from": "agent:ada",
+        "to": "agent:ben",
+        "via": "a2a"
+      },
+      {
+        "place": [
+          624.29369,
+          550.142418
+        ],
+        "size": 11.769665,
+        "colour": "#3EE6C4",
+        "light": 0.622222,
+        "shape": "trail",
+        "label": "1",
+        "from": "agent:ada",
+        "to": "agent:ben",
+        "via": "a2a"
+      },
+      {
+        "place": [
+          615.173696,
+          538.543087
+        ],
+        "size": 13.451046,
+        "colour": "#3EE6C4",
+        "light": 0.711111,
+        "shape": "trail",
+        "label": "1",
+        "from": "agent:ada",
+        "to": "agent:ben",
+        "via": "a2a"
+      },
+      {
+        "place": [
+          606.201039,
+          526.944172
+        ],
+        "size": 15.132426,
+        "colour": "#3EE6C4",
+        "light": 1,
+        "shape": "comet",
+        "label": "1",
+        "from": "agent:ada",
+        "to": "agent:ben",
+        "via": "a2a"
+      },
+      {
+        "place": [
+          606.201039,
+          526.944172
+        ],
+        "size": 6.543181,
+        "colour": "#FFFFFF",
+        "light": 1,
+        "shape": "head",
+        "label": "1",
+        "from": "agent:ada",
+        "to": "agent:ben",
+        "via": "a2a"
+      }
+    ],
+    [
+      {
+        "place": [
+          605.226694,
+          522.715231
+        ],
+        "size": 27,
+        "colour": "#6FE3FF",
+        "light": 0.8,
+        "shape": "hub",
+        "label": "a2a"
+      },
+      {
+        "place": [
+          860.41902,
+          543.034608
+        ],
+        "size": 27,
+        "colour": "#C9A2FF",
+        "light": 0.8,
+        "shape": "hub",
+        "label": "memory"
+      },
+      {
+        "place": [
+          1115.611345,
+          563.353985
+        ],
+        "size": 27,
+        "colour": "#FFB86B",
+        "light": 0.8,
+        "shape": "hub",
+        "label": "model:opus"
+      },
+      {
+        "place": [
+          1370.803671,
+          583.673362
+        ],
+        "size": 27,
+        "colour": "#F2F2F5",
+        "light": 0.8,
+        "shape": "hub",
+        "label": "tasks"
+      },
+      {
+        "place": [
+          566.188574,
+          519.757584
+        ],
+        "size": 5.94,
+        "colour": "#6FE3FF",
+        "light": 0.72,
+        "shape": "dot",
+        "label": "a2a"
+      },
+      {
+        "place": [
+          622.184358,
+          558.002058
+        ],
+        "size": 5.94,
+        "colour": "#6FE3FF",
+        "light": 0.72,
+        "shape": "dot",
+        "label": "a2a"
+      },
+      {
+        "place": [
+          627.307152,
+          490.38605
+        ],
+        "size": 5.94,
+        "colour": "#6FE3FF",
+        "light": 0.72,
+        "shape": "dot",
+        "label": "a2a"
+      },
+      {
+        "place": [
+          821.3809,
+          540.076961
+        ],
+        "size": 5.94,
+        "colour": "#C9A2FF",
+        "light": 0.72,
+        "shape": "dot",
+        "label": "memory"
+      },
+      {
+        "place": [
+          877.376683,
+          578.321435
+        ],
+        "size": 5.94,
+        "colour": "#C9A2FF",
+        "light": 0.72,
+        "shape": "dot",
+        "label": "memory"
+      },
+      {
+        "place": [
+          882.499477,
+          510.705427
+        ],
+        "size": 5.94,
+        "colour": "#C9A2FF",
+        "light": 0.72,
+        "shape": "dot",
+        "label": "memory"
+      },
+      {
+        "place": [
+          1076.573225,
+          560.396338
+        ],
+        "size": 5.94,
+        "colour": "#FFB86B",
+        "light": 0.72,
+        "shape": "dot",
+        "label": "model:opus"
+      },
+      {
+        "place": [
+          1132.569008,
+          598.640812
+        ],
+        "size": 5.94,
+        "colour": "#FFB86B",
+        "light": 0.72,
+        "shape": "dot",
+        "label": "model:opus"
+      },
+      {
+        "place": [
+          1137.691802,
+          531.024804
+        ],
+        "size": 5.94,
+        "colour": "#FFB86B",
+        "light": 0.72,
+        "shape": "dot",
+        "label": "model:opus"
+      },
+      {
+        "place": [
+          1331.76555,
+          580.715715
+        ],
+        "size": 5.94,
+        "colour": "#F2F2F5",
+        "light": 0.72,
+        "shape": "dot",
+        "label": "tasks"
+      },
+      {
+        "place": [
+          1387.761334,
+          618.960189
+        ],
+        "size": 5.94,
+        "colour": "#F2F2F5",
+        "light": 0.72,
+        "shape": "dot",
+        "label": "tasks"
+      },
+      {
+        "place": [
+          1392.884128,
+          551.344181
+        ],
+        "size": 5.94,
+        "colour": "#F2F2F5",
+        "light": 0.72,
+        "shape": "dot",
+        "label": "tasks"
+      },
+      {
+        "place": [
+          842.26836,
+          977.696943
+        ],
+        "size": 17.17364,
+        "colour": "#3EE6C4",
+        "light": 0.551312,
+        "shape": "ball",
+        "label": "agent:ada"
+      },
+      {
+        "place": [
+          338.343244,
+          271.127159
+        ],
+        "size": 21.487312,
+        "colour": "#F28C5A",
+        "light": 0.966088,
+        "shape": "ball",
+        "label": "agent:ben"
+      },
+      {
+        "place": [
+          1798.023334,
+          395.26903
+        ],
+        "size": 21.81115,
+        "colour": "#7FD962",
+        "light": 0.798151,
+        "shape": "ball",
+        "label": "agent:cy"
+      },
+      {
+        "place": [
+          1160.853351,
+          783.554305
+        ],
+        "size": 5.839038,
+        "colour": "#C9CCD6",
+        "light": 0.35,
+        "shape": "spark",
+        "label": "agent:ada>agent:cy",
+        "from": "agent:ada",
+        "to": "agent:cy"
+      },
+      {
+        "place": [
+          379.348267,
+          329.132642
+        ],
+        "size": 1.671235,
+        "colour": "#3EE6C4",
+        "light": 0.088889,
+        "shape": "trail",
+        "label": "1",
+        "from": "agent:ada",
+        "to": "agent:ben",
+        "via": "a2a"
+      },
+      {
+        "place": [
+          373.854338,
+          322.060309
+        ],
+        "size": 3.342471,
+        "colour": "#3EE6C4",
+        "light": 0.177778,
+        "shape": "trail",
+        "label": "1",
+        "from": "agent:ada",
+        "to": "agent:ben",
+        "via": "a2a"
+      },
+      {
+        "place": [
+          368.464407,
+          314.936544
+        ],
+        "size": 5.013706,
+        "colour": "#3EE6C4",
+        "light": 0.266667,
+        "shape": "trail",
+        "label": "1",
+        "from": "agent:ada",
+        "to": "agent:ben",
+        "via": "a2a"
+      },
+      {
+        "place": [
+          363.179094,
+          307.761583
+        ],
+        "size": 6.684941,
+        "colour": "#3EE6C4",
+        "light": 0.355556,
+        "shape": "trail",
+        "label": "1",
+        "from": "agent:ada",
+        "to": "agent:ben",
+        "via": "a2a"
+      },
+      {
+        "place": [
+          357.999014,
+          300.535663
+        ],
+        "size": 8.356177,
+        "colour": "#3EE6C4",
+        "light": 0.444444,
+        "shape": "trail",
+        "label": "1",
+        "from": "agent:ada",
+        "to": "agent:ben",
+        "via": "a2a"
+      },
+      {
+        "place": [
+          352.924781,
+          293.259021
+        ],
+        "size": 10.027412,
+        "colour": "#3EE6C4",
+        "light": 0.533333,
+        "shape": "trail",
+        "label": "1",
+        "from": "agent:ada",
+        "to": "agent:ben",
+        "via": "a2a"
+      },
+      {
+        "place": [
+          347.957004,
+          285.931897
+        ],
+        "size": 11.698647,
+        "colour": "#3EE6C4",
+        "light": 0.622222,
+        "shape": "trail",
+        "label": "1",
+        "from": "agent:ada",
+        "to": "agent:ben",
+        "via": "a2a"
+      },
+      {
+        "place": [
+          343.096291,
+          278.554529
+        ],
+        "size": 13.369883,
+        "colour": "#3EE6C4",
+        "light": 0.711111,
+        "shape": "trail",
+        "label": "1",
+        "from": "agent:ada",
+        "to": "agent:ben",
+        "via": "a2a"
+      },
+      {
+        "place": [
+          338.343244,
+          271.127159
+        ],
+        "size": 15.041118,
+        "colour": "#3EE6C4",
+        "light": 1,
+        "shape": "comet",
+        "label": "1",
+        "from": "agent:ada",
+        "to": "agent:ben",
+        "via": "a2a"
+      },
+      {
+        "place": [
+          338.343244,
+          271.127159
+        ],
+        "size": 6.525983,
+        "colour": "#FFFFFF",
+        "light": 1,
+        "shape": "head",
+        "label": "1",
+        "from": "agent:ada",
+        "to": "agent:ben",
+        "via": "a2a"
+      }
+    ],
+    [
+      {
+        "place": [
+          584.474798,
+          498.112848
+        ],
+        "size": 27,
+        "colour": "#6FE3FF",
+        "light": 0.8,
+        "shape": "hub",
+        "label": "a2a"
+      },
+      {
+        "place": [
+          839.272553,
+          522.893967
+        ],
+        "size": 27,
+        "colour": "#C9A2FF",
+        "light": 0.8,
+        "shape": "hub",
+        "label": "memory"
+      },
+      {
+        "place": [
+          1094.070309,
+          547.675087
+        ],
+        "size": 27,
+        "colour": "#FFB86B",
+        "light": 0.8,
+        "shape": "hub",
+        "label": "model:opus"
+      },
+      {
+        "place": [
+          1348.868064,
+          572.456207
+        ],
+        "size": 27,
+        "colour": "#F2F2F5",
+        "light": 0.8,
+        "shape": "hub",
+        "label": "tasks"
+      },
+      {
+        "place": [
+          548.47104,
+          482.735854
+        ],
+        "size": 5.94,
+        "colour": "#6FE3FF",
+        "light": 0.72,
+        "shape": "dot",
+        "label": "a2a"
+      },
+      {
+        "place": [
+          589.15981,
+          536.981513
+        ],
+        "size": 5.94,
+        "colour": "#6FE3FF",
+        "light": 0.72,
+        "shape": "dot",
+        "label": "a2a"
+      },
+      {
+        "place": [
+          615.793544,
+          474.621176
+        ],
+        "size": 5.94,
+        "colour": "#6FE3FF",
+        "light": 0.72,
+        "shape": "dot",
+        "label": "a2a"
+      },
+      {
+        "place": [
+          803.268796,
+          507.516974
+        ],
+        "size": 5.94,
+        "colour": "#C9A2FF",
+        "light": 0.72,
+        "shape": "dot",
+        "label": "memory"
+      },
+      {
+        "place": [
+          843.957565,
+          561.762633
+        ],
+        "size": 5.94,
+        "colour": "#C9A2FF",
+        "light": 0.72,
+        "shape": "dot",
+        "label": "memory"
+      },
+      {
+        "place": [
+          870.591299,
+          499.402295
+        ],
+        "size": 5.94,
+        "colour": "#C9A2FF",
+        "light": 0.72,
+        "shape": "dot",
+        "label": "memory"
+      },
+      {
+        "place": [
+          1058.066551,
+          532.298093
+        ],
+        "size": 5.94,
+        "colour": "#FFB86B",
+        "light": 0.72,
+        "shape": "dot",
+        "label": "model:opus"
+      },
+      {
+        "place": [
+          1098.75532,
+          586.543753
+        ],
+        "size": 5.94,
+        "colour": "#FFB86B",
+        "light": 0.72,
+        "shape": "dot",
+        "label": "model:opus"
+      },
+      {
+        "place": [
+          1125.389055,
+          524.183415
+        ],
+        "size": 5.94,
+        "colour": "#FFB86B",
+        "light": 0.72,
+        "shape": "dot",
+        "label": "model:opus"
+      },
+      {
+        "place": [
+          1312.864306,
+          557.079213
+        ],
+        "size": 5.94,
+        "colour": "#F2F2F5",
+        "light": 0.72,
+        "shape": "dot",
+        "label": "tasks"
+      },
+      {
+        "place": [
+          1353.553076,
+          611.324872
+        ],
+        "size": 5.94,
+        "colour": "#F2F2F5",
+        "light": 0.72,
+        "shape": "dot",
+        "label": "tasks"
+      },
+      {
+        "place": [
+          1380.18681,
+          548.964535
+        ],
+        "size": 5.94,
+        "colour": "#F2F2F5",
+        "light": 0.72,
+        "shape": "dot",
+        "label": "tasks"
+      },
+      {
+        "place": [
+          116.959721,
+          600.596081
+        ],
+        "size": 18.126151,
+        "colour": "#3EE6C4",
+        "light": 0.642899,
+        "shape": "ball",
+        "label": "agent:ada"
+      },
+      {
+        "place": [
+          1295.215835,
+          128.713583
+        ],
+        "size": 19.414106,
+        "colour": "#F28C5A",
+        "light": 0.766741,
+        "shape": "ball",
+        "label": "agent:ben"
+      },
+      {
+        "place": [
+          1473.41546,
+          895.235014
+        ],
+        "size": 20.545463,
+        "colour": "#7FD962",
+        "light": 0.717017,
+        "shape": "ball",
+        "label": "agent:cy"
+      },
+      {
+        "place": [
+          1295.215835,
+          128.713583
+        ],
+        "size": 6.600796,
+        "colour": "#C9CCD6",
+        "light": 0.35,
+        "shape": "spark",
+        "label": "agent:cy>agent:ben",
+        "from": "agent:cy",
+        "to": "agent:ben"
+      },
+      {
+        "place": [
+          926.349938,
+          443.45915
+        ],
+        "size": 1.59798,
+        "colour": "#F28C5A",
+        "light": 0.088889,
+        "shape": "trail",
+        "label": "2",
+        "from": "agent:ben",
+        "to": "agent:cy",
+        "via": "memory"
+      },
+      {
+        "place": [
+          915.930587,
+          453.471784
+        ],
+        "size": 3.195961,
+        "colour": "#F28C5A",
+        "light": 0.177778,
+        "shape": "trail",
+        "label": "2",
+        "from": "agent:ben",
+        "to": "agent:cy",
+        "via": "memory"
+      },
+      {
+        "place": [
+          905.377684,
+          463.461348
+        ],
+        "size": 4.793941,
+        "colour": "#F28C5A",
+        "light": 0.266667,
+        "shape": "trail",
+        "label": "2",
+        "from": "agent:ben",
+        "to": "agent:cy",
+        "via": "memory"
+      },
+      {
+        "place": [
+          894.691528,
+          473.427479
+        ],
+        "size": 6.391922,
+        "colour": "#F28C5A",
+        "light": 0.355556,
+        "shape": "trail",
+        "label": "2",
+        "from": "agent:ben",
+        "to": "agent:cy",
+        "via": "memory"
+      },
+      {
+        "place": [
+          883.872418,
+          483.369816
+        ],
+        "size": 7.989902,
+        "colour": "#F28C5A",
+        "light": 0.444444,
+        "shape": "trail",
+        "label": "2",
+        "from": "agent:ben",
+        "to": "agent:cy",
+        "via": "memory"
+      },
+      {
+        "place": [
+          872.920659,
+          493.287994
+        ],
+        "size": 9.587883,
+        "colour": "#F28C5A",
+        "light": 0.533333,
+        "shape": "trail",
+        "label": "2",
+        "from": "agent:ben",
+        "to": "agent:cy",
+        "via": "memory"
+      },
+      {
+        "place": [
+          861.836556,
+          503.181653
+        ],
+        "size": 11.185863,
+        "colour": "#F28C5A",
+        "light": 0.622222,
+        "shape": "trail",
+        "label": "2",
+        "from": "agent:ben",
+        "to": "agent:cy",
+        "via": "memory"
+      },
+      {
+        "place": [
+          850.620417,
+          513.050431
+        ],
+        "size": 12.783844,
+        "colour": "#F28C5A",
+        "light": 0.711111,
+        "shape": "trail",
+        "label": "2",
+        "from": "agent:ben",
+        "to": "agent:cy",
+        "via": "memory"
+      },
+      {
+        "place": [
+          839.272553,
+          522.893967
+        ],
+        "size": 14.381824,
+        "colour": "#F28C5A",
+        "light": 1,
+        "shape": "comet",
+        "label": "2",
+        "from": "agent:ben",
+        "to": "agent:cy",
+        "via": "memory"
+      },
+      {
+        "place": [
+          839.272553,
+          522.893967
+        ],
+        "size": 7.37736,
+        "colour": "#FFFFFF",
+        "light": 1,
+        "shape": "head",
+        "label": "2",
+        "from": "agent:ben",
+        "to": "agent:cy",
+        "via": "memory"
+      }
+    ]
+  ],
+  "asks": [
+    [
+      {
+        "place": [
+          779.029111,
+          436.063172
+        ],
+        "size": 22.5,
+        "colour": "#6FE3FF",
+        "light": 0.8,
+        "shape": "hub",
+        "label": "a2a"
+      },
+      {
+        "place": [
+          746.43597,
+          437.504624
+        ],
+        "size": 4.95,
+        "colour": "#6FE3FF",
+        "light": 0.72,
+        "shape": "dot",
+        "label": "a2a"
+      },
+      {
+        "place": [
+          794.077347,
+          407.115958
+        ],
+        "size": 4.95,
+        "colour": "#6FE3FF",
+        "light": 0.72,
+        "shape": "dot",
+        "label": "a2a"
+      },
+      {
+        "place": [
+          796.574016,
+          463.568934
+        ],
+        "size": 4.95,
+        "colour": "#6FE3FF",
+        "light": 0.72,
+        "shape": "dot",
+        "label": "a2a"
+      },
+      {
+        "place": [
+          1120.42284,
+          761.203735
+        ],
+        "size": 17.419427,
+        "colour": "#E879C9",
+        "light": 0.739956,
+        "shape": "ball",
+        "label": "agent:quinn"
+      },
+      {
+        "place": [
+          454.776419,
+          114.511198
+        ],
+        "size": 17.810579,
+        "colour": "#7C9BFF",
+        "light": 0.770045,
+        "shape": "ball",
+        "label": "agent:rio"
+      },
+      {
+        "place": [
+          1120.42284,
+          761.203735
+        ],
+        "size": 37.451767,
+        "colour": "#F5B841",
+        "light": 0.85,
+        "shape": "ring",
+        "label": "agent:quinn"
+      },
+      {
+        "place": [
+          1120.42284,
+          761.203735
+        ],
+        "size": 53.129251,
+        "colour": "#F5B841",
+        "light": 0.55,
+        "shape": "ring",
+        "label": "agent:quinn"
+      },
+      {
+        "place": [
+          1120.42284,
+          761.203735
+        ],
+        "size": 5.922605,
+        "colour": "#C9CCD6",
+        "light": 0.35,
+        "shape": "spark",
+        "label": "agent:quinn>agent:rio",
+        "from": "agent:quinn",
+        "to": "agent:rio"
+      }
+    ],
+    [
+      {
+        "place": [
+          774.352687,
+          435.462819
+        ],
+        "size": 22.5,
+        "colour": "#6FE3FF",
+        "light": 0.8,
+        "shape": "hub",
+        "label": "a2a"
+      },
+      {
+        "place": [
+          753.101749,
+          410.708258
+        ],
+        "size": 4.95,
+        "colour": "#6FE3FF",
+        "light": 0.72,
+        "shape": "dot",
+        "label": "a2a"
+      },
+      {
+        "place": [
+          763.540077,
+          466.243951
+        ],
+        "size": 4.95,
+        "colour": "#6FE3FF",
+        "light": 0.72,
+        "shape": "dot",
+        "label": "a2a"
+      },
+      {
+        "place": [
+          806.416234,
+          429.436248
+        ],
+        "size": 4.95,
+        "colour": "#6FE3FF",
+        "light": 0.72,
+        "shape": "dot",
+        "label": "a2a"
+      },
+      {
+        "place": [
+          877.718474,
+          805.835286
+        ],
+        "size": 15.977791,
+        "colour": "#E879C9",
+        "light": 0.629061,
+        "shape": "ball",
+        "label": "agent:quinn"
+      },
+      {
+        "place": [
+          677.000495,
+          78.297825
+        ],
+        "size": 16.530998,
+        "colour": "#7C9BFF",
+        "light": 0.671615,
+        "shape": "ball",
+        "label": "agent:rio"
+      },
+      {
+        "place": [
+          877.718474,
+          805.835286
+        ],
+        "size": 34.352251,
+        "colour": "#F5B841",
+        "light": 0.85,
+        "shape": "ring",
+        "label": "agent:quinn"
+      },
+      {
+        "place": [
+          877.718474,
+          805.835286
+        ],
+        "size": 48.732263,
+        "colour": "#F5B841",
+        "light": 0.55,
+        "shape": "ring",
+        "label": "agent:quinn"
+      },
+      {
+        "place": [
+          931.724239,
+          799.959268
+        ],
+        "size": 35.151141,
+        "colour": "#E879C9",
+        "light": 0.75,
+        "shape": "card",
+        "label": "agent:quinn"
+      },
+      {
+        "place": [
+          877.718474,
+          805.835286
+        ],
+        "size": 11.571698,
+        "colour": "#E879C9",
+        "light": 1,
+        "shape": "comet",
+        "label": "1",
+        "from": "agent:quinn",
+        "to": "agent:rio",
+        "via": "a2a"
+      },
+      {
+        "place": [
+          877.718474,
+          805.835286
+        ],
+        "size": 6.071561,
+        "colour": "#FFFFFF",
+        "light": 1,
+        "shape": "head",
+        "label": "1",
+        "from": "agent:quinn",
+        "to": "agent:rio",
+        "via": "a2a"
+      }
+    ],
+    [
+      {
+        "place": [
+          773.981205,
+          435.778754
+        ],
+        "size": 22.5,
+        "colour": "#6FE3FF",
+        "light": 0.8,
+        "shape": "hub",
+        "label": "a2a"
+      },
+      {
+        "place": [
+          741.373954,
+          436.854761
+        ],
+        "size": 4.95,
+        "colour": "#6FE3FF",
+        "light": 0.72,
+        "shape": "dot",
+        "label": "a2a"
+      },
+      {
+        "place": [
+          789.352981,
+          407.002043
+        ],
+        "size": 4.95,
+        "colour": "#6FE3FF",
+        "light": 0.72,
+        "shape": "dot",
+        "label": "a2a"
+      },
+      {
+        "place": [
+          791.21668,
+          463.479459
+        ],
+        "size": 4.95,
+        "colour": "#6FE3FF",
+        "light": 0.72,
+        "shape": "dot",
+        "label": "a2a"
+      },
+      {
+        "place": [
+          775.757318,
+          811.515596
+        ],
+        "size": 17.971327,
+        "colour": "#E879C9",
+        "light": 0.78241,
+        "shape": "ball",
+        "label": "agent:quinn"
+      },
+      {
+        "place": [
+          771.568434,
+          75.747474
+        ],
+        "size": 17.644746,
+        "colour": "#7C9BFF",
+        "light": 0.757288,
+        "shape": "ball",
+        "label": "agent:rio"
+      },
+      {
+        "place": [
+          775.757318,
+          811.515596
+        ],
+        "size": 38.638352,
+        "colour": "#F5B841",
+        "light": 0.85,
+        "shape": "ring",
+        "label": "agent:quinn"
+      },
+      {
+        "place": [
+          775.757318,
+          811.515596
+        ],
+        "size": 54.812546,
+        "colour": "#F5B841",
+        "light": 0.55,
+        "shape": "ring",
+        "label": "agent:quinn"
+      },
+      {
+        "place": [
+          826.474646,
+          845.593
+        ],
+        "size": 39.536919,
+        "colour": "#E879C9",
+        "light": 0.75,
+        "shape": "card",
+        "label": "agent:quinn"
+      },
+      {
+        "place": [
+          778.411847,
+          510.746291
+        ],
+        "size": 1.39777,
+        "colour": "#E879C9",
+        "light": 0.088889,
+        "shape": "trail",
+        "label": "1",
+        "from": "agent:quinn",
+        "to": "agent:rio",
+        "via": "a2a"
+      },
+      {
+        "place": [
+          777.409539,
+          501.387817
+        ],
+        "size": 2.79554,
+        "colour": "#E879C9",
+        "light": 0.177778,
+        "shape": "trail",
+        "label": "1",
+        "from": "agent:quinn",
+        "to": "agent:rio",
+        "via": "a2a"
+      },
+      {
+        "place": [
+          776.535311,
+          492.025066
+        ],
+        "size": 4.19331,
+        "colour": "#E879C9",
+        "light": 0.266667,
+        "shape": "trail",
+        "label": "1",
+        "from": "agent:quinn",
+        "to": "agent:rio",
+        "via": "a2a"
+      },
+      {
+        "place": [
+          775.789197,
+          482.658395
+        ],
+        "size": 5.591079,
+        "colour": "#E879C9",
+        "light": 0.355556,
+        "shape": "trail",
+        "label": "1",
+        "from": "agent:quinn",
+        "to": "agent:rio",
+        "via": "a2a"
+      },
+      {
+        "place": [
+          775.171225,
+          473.288161
+        ],
+        "size": 6.988849,
+        "colour": "#E879C9",
+        "light": 0.444444,
+        "shape": "trail",
+        "label": "1",
+        "from": "agent:quinn",
+        "to": "agent:rio",
+        "via": "a2a"
+      },
+      {
+        "place": [
+          774.68142,
+          463.914722
+        ],
+        "size": 8.386619,
+        "colour": "#E879C9",
+        "light": 0.533333,
+        "shape": "trail",
+        "label": "1",
+        "from": "agent:quinn",
+        "to": "agent:rio",
+        "via": "a2a"
+      },
+      {
+        "place": [
+          774.319804,
+          454.538436
+        ],
+        "size": 9.784389,
+        "colour": "#E879C9",
+        "light": 0.622222,
+        "shape": "trail",
+        "label": "1",
+        "from": "agent:quinn",
+        "to": "agent:rio",
+        "via": "a2a"
+      },
+      {
+        "place": [
+          774.086394,
+          445.159661
+        ],
+        "size": 11.182159,
+        "colour": "#E879C9",
+        "light": 0.711111,
+        "shape": "trail",
+        "label": "1",
+        "from": "agent:quinn",
+        "to": "agent:rio",
+        "via": "a2a"
+      },
+      {
+        "place": [
+          773.981205,
+          435.778754
+        ],
+        "size": 12.579929,
+        "colour": "#E879C9",
+        "light": 1,
+        "shape": "comet",
+        "label": "1",
+        "from": "agent:quinn",
+        "to": "agent:rio",
+        "via": "a2a"
+      },
+      {
+        "place": [
+          773.981205,
+          435.778754
+        ],
+        "size": 6.829104,
+        "colour": "#FFFFFF",
+        "light": 1,
+        "shape": "head",
+        "label": "1",
+        "from": "agent:quinn",
+        "to": "agent:rio",
+        "via": "a2a"
+      }
+    ],
+    [
+      {
+        "place": [
+          774.637692,
+          436.377049
+        ],
+        "size": 22.5,
+        "colour": "#6FE3FF",
+        "light": 0.8,
+        "shape": "hub",
+        "label": "a2a"
+      },
+      {
+        "place": [
+          755.064961,
+          462.478751
+        ],
+        "size": 4.95,
+        "colour": "#6FE3FF",
+        "light": 0.72,
+        "shape": "dot",
+        "label": "a2a"
+      },
+      {
+        "place": [
+          761.819321,
+          406.375716
+        ],
+        "size": 4.95,
+        "colour": "#6FE3FF",
+        "light": 0.72,
+        "shape": "dot",
+        "label": "a2a"
+      },
+      {
+        "place": [
+          807.028794,
+          440.276681
+        ],
+        "size": 4.95,
+        "colour": "#6FE3FF",
+        "light": 0.72,
+        "shape": "dot",
+        "label": "a2a"
+      },
+      {
+        "place": [
+          674.671591,
+          809.835121
+        ],
+        "size": 14.496203,
+        "colour": "#E879C9",
+        "light": 0.515093,
+        "shape": "ball",
+        "label": "agent:quinn"
+      },
+      {
+        "place": [
+          867.407714,
+          80.0669
+        ],
+        "size": 14.327383,
+        "colour": "#7C9BFF",
+        "light": 0.502106,
+        "shape": "ball",
+        "label": "agent:rio"
+      },
+      {
+        "place": [
+          674.671591,
+          809.835121
+        ],
+        "size": 31.166837,
+        "colour": "#F5B841",
+        "light": 0.85,
+        "shape": "ring",
+        "label": "agent:quinn"
+      },
+      {
+        "place": [
+          674.671591,
+          809.835121
+        ],
+        "size": 44.213421,
+        "colour": "#F5B841",
+        "light": 0.55,
+        "shape": "ring",
+        "label": "agent:quinn"
+      },
+      {
+        "place": [
+          688.253204,
+          857.213989
+        ],
+        "size": 31.891648,
+        "colour": "#E879C9",
+        "light": 0.75,
+        "shape": "card",
+        "label": "agent:quinn"
+      },
+      {
+        "place": [
+          803.16234,
+          323.322974
+        ],
+        "size": 4.87131,
+        "colour": "#C9CCD6",
+        "light": 0.35,
+        "shape": "spark",
+        "label": "agent:rio>agent:quinn",
+        "from": "agent:rio",
+        "to": "agent:quinn"
+      },
+      {
+        "place": [
+          833.448909,
+          150.173418
+        ],
+        "size": 1.127482,
+        "colour": "#E879C9",
+        "light": 0.088889,
+        "shape": "trail",
+        "label": "1",
+        "from": "agent:quinn",
+        "to": "agent:rio",
+        "via": "a2a"
+      },
+      {
+        "place": [
+          837.277976,
+          141.37002
+        ],
+        "size": 2.254965,
+        "colour": "#E879C9",
+        "light": 0.177778,
+        "shape": "trail",
+        "label": "1",
+        "from": "agent:quinn",
+        "to": "agent:rio",
+        "via": "a2a"
+      },
+      {
+        "place": [
+          841.225974,
+          132.577466
+        ],
+        "size": 3.382447,
+        "colour": "#E879C9",
+        "light": 0.266667,
+        "shape": "trail",
+        "label": "1",
+        "from": "agent:quinn",
+        "to": "agent:rio",
+        "via": "a2a"
+      },
+      {
+        "place": [
+          845.292838,
+          123.796062
+        ],
+        "size": 4.50993,
+        "colour": "#E879C9",
+        "light": 0.355556,
+        "shape": "trail",
+        "label": "1",
+        "from": "agent:quinn",
+        "to": "agent:rio",
+        "via": "a2a"
+      },
+      {
+        "place": [
+          849.478501,
+          115.02611
+        ],
+        "size": 5.637412,
+        "colour": "#E879C9",
+        "light": 0.444444,
+        "shape": "trail",
+        "label": "1",
+        "from": "agent:quinn",
+        "to": "agent:rio",
+        "via": "a2a"
+      },
+      {
+        "place": [
+          853.782894,
+          106.267914
+        ],
+        "size": 6.764895,
+        "colour": "#E879C9",
+        "light": 0.533333,
+        "shape": "trail",
+        "label": "1",
+        "from": "agent:quinn",
+        "to": "agent:rio",
+        "via": "a2a"
+      },
+      {
+        "place": [
+          858.205943,
+          97.521779
+        ],
+        "size": 7.892377,
+        "colour": "#E879C9",
+        "light": 0.622222,
+        "shape": "trail",
+        "label": "1",
+        "from": "agent:quinn",
+        "to": "agent:rio",
+        "via": "a2a"
+      },
+      {
+        "place": [
+          862.747576,
+          88.788006
+        ],
+        "size": 9.01986,
+        "colour": "#E879C9",
+        "light": 0.711111,
+        "shape": "trail",
+        "label": "1",
+        "from": "agent:quinn",
+        "to": "agent:rio",
+        "via": "a2a"
+      },
+      {
+        "place": [
+          867.407714,
+          80.0669
+        ],
+        "size": 10.147342,
+        "colour": "#E879C9",
+        "light": 1,
+        "shape": "comet",
+        "label": "1",
+        "from": "agent:quinn",
+        "to": "agent:rio",
+        "via": "a2a"
+      },
+      {
+        "place": [
+          867.407714,
+          80.0669
+        ],
+        "size": 6,
+        "colour": "#FFFFFF",
+        "light": 1,
+        "shape": "head",
+        "label": "1",
+        "from": "agent:quinn",
+        "to": "agent:rio",
+        "via": "a2a"
+      }
+    ],
+    [
+      {
+        "place": [
+          815.279941,
+          448.605565
+        ],
+        "size": 22.5,
+        "colour": "#6FE3FF",
+        "light": 0.8,
+        "shape": "hub",
+        "label": "a2a"
+      },
+      {
+        "place": [
+          795.449116,
+          422.699408
+        ],
+        "size": 4.95,
+        "colour": "#6FE3FF",
+        "light": 0.72,
+        "shape": "dot",
+        "label": "a2a"
+      },
+      {
+        "place": [
+          802.759963,
+          478.732642
+        ],
+        "size": 4.95,
+        "colour": "#6FE3FF",
+        "light": 0.72,
+        "shape": "dot",
+        "label": "a2a"
+      },
+      {
+        "place": [
+          847.630744,
+          444.384646
+        ],
+        "size": 4.95,
+        "colour": "#6FE3FF",
+        "light": 0.72,
+        "shape": "dot",
+        "label": "a2a"
+      },
+      {
+        "place": [
+          290.664634,
+          194.033493
+        ],
+        "size": 17.446866,
+        "colour": "#E879C9",
+        "light": 0.742067,
+        "shape": "ball",
+        "label": "agent:quinn"
+      },
+      {
+        "place": [
+          1339.493424,
+          689.749006
+        ],
+        "size": 17.831032,
+        "colour": "#7C9BFF",
+        "light": 0.771618,
+        "shape": "ball",
+        "label": "agent:rio"
+      },
+      {
+        "place": [
+          290.664634,
+          194.033493
+        ],
+        "size": 37.510762,
+        "colour": "#F5B841",
+        "light": 0.85,
+        "shape": "ring",
+        "label": "agent:quinn"
+      },
+      {
+        "place": [
+          290.664634,
+          194.033493
+        ],
+        "size": 53.212942,
+        "colour": "#F5B841",
+        "light": 0.55,
+        "shape": "ring",
+        "label": "agent:quinn"
+      },
+      {
+        "place": [
+          290.664634,
+          194.033493
+        ],
+        "size": 5.931934,
+        "colour": "#C9CCD6",
+        "light": 0.35,
+        "shape": "spark",
+        "label": "agent:quinn>agent:rio",
+        "from": "agent:quinn",
+        "to": "agent:rio"
+      }
+    ]
+  ]
+}

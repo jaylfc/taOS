@@ -16,18 +16,22 @@ Update the version string to the next `1.0.0-beta.N` in exactly these files (kee
 
 ### 2. Update CHANGELOG.md
 
-Move the items under `## [Unreleased]` into a new dated section at the top:
+Pending changes live as fragments in `changelog.d/` (see
+[`changelog-fragments.md`](changelog-fragments.md)), plus any hand-written lines under
+`## [Unreleased]`. Fold the fragments into a new dated section:
 
 ```
-## [1.0.0-beta.N] - YYYY-MM-DD
+python3 scripts/collate_changelog.py 1.0.0-beta.N        # --dry-run prints without writing
 ```
 
-Group bullets under `Added`, `Changed`, and `Fixed`. Keep each bullet one concise line.
-Leave `## [Unreleased]` empty and ready for the next cycle.
+This writes `## [1.0.0-beta.N] - YYYY-MM-DD` beneath `## [Unreleased]`, grouped as
+`Added`, `Changed`, `Fixed`, `Removed`, `Security`, and deletes the fragments it
+consumed. Then move any bullets still under `## [Unreleased]` into that section
+and leave `[Unreleased]` empty. Keep each bullet one concise line.
 
 ### 3. Open a PR to dev
 
-Commit the version bump and changelog update together. Open a PR targeting `dev`.
+Commit the version bump and the changelog update (the new section and the deleted fragments) together. Open a PR targeting `dev`.
 CI runs the backend pytest suite and frontend vitest on every PR; both must be green before merging.
 
 ### 4. Promote dev to master

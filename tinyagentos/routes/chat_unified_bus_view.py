@@ -21,12 +21,35 @@ import logging
 from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import JSONResponse
 
+from tinyagentos.text_repair import clean_json
+from tinyagentos.a2a_bus_access import _bus_read_headers
 from tinyagentos.routes.a2a_bus import _authorize_bus_read, _bus_url
 from tinyagentos.routes.chat import caller_can_read_channel, channel_read_denied
 
 logger = logging.getLogger(__name__)
 
 router = APIRouter()
+
+
+async def _bus_read_credential(request: Request) -> str | None:
+    """The credential the unified chat view's bus GETs should carry, or None.
+
+    The /api/chat/v2 routes authorize the caller themselves (channel
+    membership, or the admin gate); this resolves ONLY the bus credential --
+    the same value ``_authorize_bus_read`` returns for a caller that may be
+    here: the controller's service identity token for an admin session or
+    host-local-token caller, the caller's own registry JWT for an agent.
+
+    ``_authorize_bus_read`` RAISES 401/403 for a caller with no
+    bus-verifiable credential of its own (a session member); that raise is
+    the a2a_bus proxy's fail-closed gate, not this route's authorization, so
+    it is caught here: a member's read goes on as today without a credential
+    (degraded, not broken), exactly as the card requires.
+    """
+    try:
+        return await _authorize_bus_read(request)
+    except HTTPException:
+        return None
 
 
 def _get_bus_channel_for_channel_id(channel_id: str, channel_data: dict) -> str:
@@ -75,21 +98,38 @@ async def _authorize_message_read(request: Request, thread: str | None):
     return denied
 
 
-async def _proxy_to_bus(method: str, path: str, params: dict | None = None, body: dict | None = None):
+async def _proxy_to_bus(
+    method: str,
+    path: str,
+    params: dict | None = None,
+    body: dict | None = None,
+    credential: str | None = None,
+    repair: bool = True,
+):
     """Proxy requests to the A2A bus for unified chat.
 
     This is the core proxy function that forwards requests to the bus
     while handling errors gracefully.
+
+    ``credential`` is the bus credential resolved for this caller (see
+    ``_bus_read_credential``); on GET calls it rides the upstream request
+    under the same crossing rule as the a2a_bus proxy (https anywhere, http
+    only on loopback; never logged; never on a redirect). The two POST calls
+    (read-cursor rewind, mark-read) stay credential-less as before.
+
+    ``repair=False`` gives the answer as it came, for a caller that first has
+    to compare names in it and repairs the text afterwards.
     """
     import httpx
 
     bus_url = _get_unified_bus_url()
     url = f"{bus_url}{path}"
+    headers = _bus_read_headers(credential) if method.upper() == "GET" else {}
 
     try:
-        async with httpx.AsyncClient(timeout=5.0) as client:
+        async with httpx.AsyncClient(timeout=5.0, follow_redirects=False) as client:
             if method.upper() == "GET":
-                response = await client.get(url, params=params)
+                response = await client.get(url, params=params, headers=headers or None)
             elif method.upper() == "POST":
                 response = await client.post(url, json=body)
             elif method.upper() == "PUT":
@@ -102,7 +142,8 @@ async def _proxy_to_bus(method: str, path: str, params: dict | None = None, body
                 raise HTTPException(status_code=405, detail="Method not supported")
 
             response.raise_for_status()
-            return response.json()
+            data = response.json()
+            return clean_json(data) if repair else data
 
     except httpx.HTTPStatusError as exc:
         status = exc.response.status_code
@@ -136,9 +177,10 @@ async def list_channels_view(request: Request, member: str | None = None, archiv
         params["project_id"] = project_id
 
     try:
-        data = await _proxy_to_bus("GET", "/a2a/channels", params=params)
+        credential = await _bus_read_credential(request)
+        data = await _proxy_to_bus("GET", "/a2a/channels", params=params, credential=credential, repair=False)
         channels = data.get("channels", []) if isinstance(data, dict) else []
-        channels = [c for c in channels if caller_can_read_channel(request, c)]
+        channels = [clean_json(c) for c in channels if caller_can_read_channel(request, c)]
         for channel in channels:
             channel["unified_bus"] = True
         logger.debug("List channels view retrieved %d channels from bus", len(channels))
@@ -171,7 +213,8 @@ async def get_channel_view(channel_id: str, request: Request):
     bus_thread = _get_bus_channel_for_channel_id(channel_id, {"id": channel_id})
 
     try:
-        channel = await _proxy_to_bus("GET", f"/a2a/channels/{bus_thread}")
+        credential = await _bus_read_credential(request)
+        channel = await _proxy_to_bus("GET", f"/a2a/channels/{bus_thread}", credential=credential)
         logger.debug("Get channel view retrieved %s from bus", channel_id)
         channel["unified_bus"] = True
         return channel
@@ -215,7 +258,8 @@ async def get_channel_messages_view(
         if since is not None:
             params["since"] = since
 
-        messages_data = await _proxy_to_bus("GET", "/a2a/messages", params=params)
+        credential = await _bus_read_credential(request)
+        messages_data = await _proxy_to_bus("GET", "/a2a/messages", params=params, credential=credential)
         if before is not None:
             # The thread is on the bus (a bus 404 falls through to the local
             # store below, where `before` still works).
@@ -257,7 +301,8 @@ async def get_message_view(message_id: str, request: Request):
     """View: Get message from the bus."""
 
     try:
-        message = await _proxy_to_bus("GET", f"/a2a/messages/{message_id}")
+        credential = await _bus_read_credential(request)
+        message = await _proxy_to_bus("GET", f"/a2a/messages/{message_id}", credential=credential)
         logger.debug("Get message view retrieved %s from bus", message_id)
 
         denied = await _authorize_message_read(request, message.get("thread") or message.get("channel_id"))
@@ -293,7 +338,8 @@ async def get_unread_view(request: Request):
     """View: Get unread counts from the bus."""
 
     try:
-        unread_counts = await _proxy_to_bus("GET", "/a2a/unread")
+        credential = await _bus_read_credential(request)
+        unread_counts = await _proxy_to_bus("GET", "/a2a/unread", credential=credential)
         logger.debug("Get unread view retrieved counts from bus")
         return unread_counts
     except HTTPException as exc:

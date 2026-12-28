@@ -1,0 +1,36 @@
+id: grok-build
+name: Grok Build
+type: agent-framework
+verification_status: experimental
+version: 1.0.112
+description: "Grok Build CLI agent (the `grok` command): a per-agent container running the pinned grok CLI, signed in with the person's own Grok / SuperGrok login or an optional xAI API key, driven by the taOS bridge (grok_build_bridge)."
+homepage: https://x.ai/cli
+license: Proprietary (xAI terms, accepted by the person at sign-in; not bundled)
+icon: /static/app-icons/grok-build.svg
+
+requires:
+  ram_mb: 512
+  disk_mb: 1000
+
+install:
+  method: script
+  note: |
+    In-repo installer: tinyagentos/scripts/install_grok-build.sh (the deployer
+    prefers it over the generic pip path when present). Downloads the pinned
+    grok CLI binary (1.0.112, linux x86_64 or aarch64) from its versioned URL
+    and refuses it unless the sha256 matches the value pinned in the script,
+    installs it as /usr/local/bin/grok with auto-update off, and wires the
+    taOS bridge (tinyagentos/scripts/grok_build_bridge, pushed to
+    /tmp/grok_build_bridge before this script runs) as
+    taos-grok-build-bridge.service. Every taOS message is one headless
+    `grok` run in /root/grok-work. Credentials are NOT handled here: the
+    person signs in once with `grok login --device-auth` in the container
+    shell, or grants an XAI_API_KEY secret (written 0600 to
+    /root/.config/taos/grok.env).
+
+hardware_tiers:
+  arm-npu-16gb: full
+  arm-npu-32gb: full
+  x86-cuda-12gb: full
+  x86-vulkan-8gb: full
+  cpu-only: full

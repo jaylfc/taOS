@@ -65,6 +65,19 @@ class MCPServerStore(BaseStore):
         transport: str,
         config: dict | None = None,
     ) -> None:
+        # Update in place when the server already exists. INSERT OR REPLACE
+        # would delete the row's attachments through ON DELETE CASCADE and
+        # reset the persisted runtime fields (running/pid/last_*), so a
+        # repeat install of an attached plugin silently lost its grants
+        # (CodeRabbit PR #4878 store_install.py:660).
+        existing = await self.get_server(server_id)
+        if existing is not None:
+            await self._db.execute(
+                "UPDATE mcp_servers SET version = ?, config = ?, transport = ? WHERE id = ?",
+                (version, json.dumps(config or {}), transport, server_id),
+            )
+            await self._db.commit()
+            return
         now = int(time.time())
         await self._db.execute(
             "INSERT OR REPLACE INTO mcp_servers "

@@ -81,6 +81,16 @@ class BusGate:
             self._set("denied", "Offline: bus access was denied by the owner."
                       + (f" Reason: {why}" if why else ""))
             return "denied"
+        if status == "expired":
+            # The controller expired the stale request. Clear the saved id so
+            # the next check files a fresh request instead of polling a dead
+            # one forever (an expired row can no longer be approved).
+            status_file.save_request_id(self.dir, "")
+            self._set(
+                "pending",
+                "Offline: bus access request expired; filing a fresh request for owner approval.",
+            )
+            return "pending"
         self._set("pending", "Offline: waiting for approval of bus access by the owner in taOS.")
         return "pending"
 

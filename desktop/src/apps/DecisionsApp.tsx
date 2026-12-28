@@ -14,10 +14,18 @@ import {
   KeyRound,
 } from "lucide-react";
 import { Button, Textarea } from "@/components/ui";
-import { ConsentActions } from "@/components/ConsentActions";
 import { useRefreshOnFocus } from "@/hooks/use-refresh-on-focus";
+import { serverErrorText } from "./decisions/serverError";
+import {
+  AuthRequestCard,
+  ScopeRequestCard,
+  relativeTime,
+  type AuthRequest,
+  type ScopeRequest,
+} from "./decisions/requestCards";
 import { useOsEvents } from "@/hooks/use-os-events";
 import { GateGrantDetails } from "@/components/GateGrantDetails";
+import { PairingRights } from "@/components/DeviceRights";
 
 type DecisionType =
   | "single_select"
@@ -76,54 +84,6 @@ interface Decision {
   withdrawn_by?: string | null;
   // Grant-bearing metadata for a server-raised gate decision (tsk-mul5pa).
   metadata?: Record<string, unknown> | null;
-}
-
-// A pending external-agent access request (consent loop). Surfaced here as an
-// audit/manager view alongside decisions; the inline Allow/Deny reuses the same
-// ConsentActions as the bell + toast.
-interface AuthRequest {
-  id: string;
-  identity_claim: string;
-  framework: string;
-  requested_scopes: string[];
-  reason?: string;
-  created_ts?: string;
-  project_id?: string;
-  duration_secs?: number;
-  human_duration?: string;
-}
-
-// A pending scope request from an ALREADY-REGISTERED agent asking for more
-// scopes on its own identity (GET /api/agents/scope-requests). A different
-// collection from AuthRequest: approving adds grants to the existing
-// canonical_id and mints nothing.
-interface ScopeRequest {
-  id: string;
-  canonical_id: string;
-  agent_display_name?: string;
-  requested_scopes: string[];
-  project_id?: string | null;
-  reason?: string;
-  created_ts?: string;
-}
-
-// created_at is stored as an epoch-seconds REAL on the backend, but the API
-// may also serialise ISO strings; normalise both to milliseconds.
-function toMillis(ts: number | string): number {
-  if (typeof ts === "number") return ts < 1e12 ? ts * 1000 : ts;
-  const parsed = Date.parse(ts);
-  return Number.isNaN(parsed) ? Date.now() : parsed;
-}
-
-function relativeTime(ts: number | string): string {
-  const diff = Date.now() - toMillis(ts);
-  const mins = Math.floor(diff / 60_000);
-  if (mins < 1) return "just now";
-  if (mins < 60) return `${mins}m ago`;
-  const hrs = Math.floor(mins / 60);
-  if (hrs < 24) return `${hrs}h ago`;
-  const days = Math.floor(hrs / 24);
-  return `${days}d ago`;
 }
 
 const TYPE_LABEL: Record<DecisionType, string> = {
@@ -209,7 +169,13 @@ function DecisionCard({
   onAddNote,
 }: {
   decision: Decision;
-  onAnswer: (id: string, value: string | string[], otherValue?: string, note?: string) => Promise<void>;
+  onAnswer: (
+    id: string,
+    value: string | string[],
+    otherValue?: string,
+    note?: string,
+    deviceRights?: string[],
+  ) => Promise<void>;
   onAddNote?: (id: string, text: string) => Promise<void>;
 }) {
   const [multi, setMulti] = useState<string[]>([]);
@@ -222,12 +188,20 @@ function DecisionCard({
   const [error, setError] = useState<string | null>(null);
   const [noteText, setNoteText] = useState("");
   const [noteSubmitting, setNoteSubmitting] = useState(false);
+  const [deviceRights, setDeviceRights] = useState<string[]>([]);
+  const isPairing = decision.metadata?.kind === "device_pairing";
 
   async function submit(value: string | string[]) {
     setError(null);
     setSubmitting(true);
     try {
-      await onAnswer(decision.id, value, otherText.trim() || undefined, note.trim() || undefined);
+      await onAnswer(
+        decision.id,
+        value,
+        otherText.trim() || undefined,
+        note.trim() || undefined,
+        isPairing && value === "approve" ? deviceRights : undefined,
+      );
     } catch (e) {
       setError(e instanceof Error ? e.message : "Could not record answer.");
     } finally {
@@ -278,6 +252,9 @@ function DecisionCard({
       <div className="flex flex-col gap-1">
         <p className="text-sm font-semibold text-shell-text">{decision.question}</p>
       <GateGrantDetails metadata={decision.metadata} />
+      {isPairing && decision.status === "pending" && (
+        <PairingRights chosen={deviceRights} onChange={setDeviceRights} disabled={submitting} />
+      )}
       {decision.context && (
         <p className="text-xs leading-relaxed text-shell-text-secondary">
           {decision.context}
@@ -659,134 +636,6 @@ function AnsweredCard({ decision }: { decision: Decision }) {
   );
 }
 
-function AuthRequestCard({
-  req,
-  onResolved,
-}: {
-  req: AuthRequest;
-  onResolved: () => void;
-}) {
-  return (
-    <li className="flex flex-col gap-2 rounded-xl border border-shell-border bg-shell-bg-deep p-4">
-      <div className="flex flex-wrap items-center gap-2">
-        <span className="inline-flex items-center gap-1 rounded-full bg-amber-500/10 px-2 py-0.5 text-xs font-medium text-amber-400">
-          <ShieldQuestion size={11} className="shrink-0" />
-          Access request
-        </span>
-        <span className="rounded-full bg-shell-surface px-2 py-0.5 text-xs text-shell-text-secondary">
-          {req.framework}
-        </span>
-      </div>
-      <p className="text-sm font-medium text-shell-text break-all">{req.identity_claim}</p>
-      {req.reason && (
-        <p className="text-xs italic text-shell-text-secondary">"{req.reason}"</p>
-      )}
-      {req.requested_scopes.length > 0 && (
-        <div className="flex flex-wrap gap-1.5">
-          {req.requested_scopes.map((s) => (
-            <span
-              key={s}
-              className="rounded bg-shell-surface px-2 py-0.5 text-[11px] font-mono text-shell-text-secondary"
-            >
-              {s}
-            </span>
-          ))}
-        </div>
-      )}
-      <ConsentActions
-        requestId={req.id}
-        scopes={req.requested_scopes}
-        requestedProjectId={req.project_id}
-        humanDuration={req.human_duration}
-        onResolved={onResolved}
-      />
-    </li>
-  );
-}
-
-function ScopeRequestCard({
-  req,
-  onResolved,
-}: {
-  req: ScopeRequest;
-  onResolved: () => void;
-}) {
-  // Every requested scope starts ticked; unticking narrows the grant. The
-  // backend enforces narrow-not-widen, so only a subset can ever be sent.
-  const [granted, setGranted] = useState<string[]>(req.requested_scopes);
-  function toggle(scope: string) {
-    setGranted((cur) =>
-      cur.includes(scope)
-        ? cur.filter((s) => s !== scope)
-        : req.requested_scopes.filter((s) => s === scope || cur.includes(s)),
-    );
-  }
-  const display = req.agent_display_name?.trim();
-  return (
-    <li className="flex flex-col gap-2 rounded-xl border border-shell-border bg-shell-bg-deep p-4">
-      <div className="flex flex-wrap items-center gap-2">
-        <span className="inline-flex items-center gap-1 rounded-full bg-amber-500/10 px-2 py-0.5 text-xs font-medium text-amber-400">
-          <KeyRound size={11} className="shrink-0" />
-          Scope request
-        </span>
-        {/* The agent-supplied project_id is only what was ASKED for. The
-            binding that will actually apply is shown by ConsentActions below:
-            a global-capable grant lands OS-wide regardless (#3452). */}
-        <span className="rounded-full bg-shell-surface px-2 py-0.5 text-xs text-shell-text-secondary">
-          {req.project_id ? (
-            <>
-              Requested project <code>{req.project_id}</code>
-            </>
-          ) : (
-            "No project requested"
-          )}
-        </span>
-        {req.created_ts && (
-          <span className="ml-auto inline-flex items-center gap-1 text-xs text-shell-text-tertiary">
-            <Clock size={11} className="shrink-0" />
-            {relativeTime(req.created_ts)}
-          </span>
-        )}
-      </div>
-      <p className="text-sm font-medium text-shell-text break-all">
-        {display && display !== req.canonical_id && <span className="mr-1.5">{display}</span>}
-        <code className="text-xs text-shell-text-secondary">{req.canonical_id}</code>
-      </p>
-      {req.reason && (
-        <p className="text-xs italic text-shell-text-secondary">"{req.reason}"</p>
-      )}
-      <fieldset className="flex flex-wrap gap-2">
-        <legend className="sr-only">Scopes to grant</legend>
-        {req.requested_scopes.map((s) => (
-          <label
-            key={s}
-            className="inline-flex items-center gap-1 rounded bg-shell-surface px-2 py-0.5 text-[11px] font-mono text-shell-text-secondary"
-          >
-            <input
-              type="checkbox"
-              checked={granted.includes(s)}
-              onChange={() => toggle(s)}
-              aria-label={`Grant ${s}`}
-            />
-            {s}
-          </label>
-        ))}
-      </fieldset>
-      <ConsentActions
-        requestId={req.id}
-        source="agent_scope_requests"
-        canonicalId={req.canonical_id}
-        scopes={req.requested_scopes}
-        grantedScopes={granted}
-        requestedProjectId={req.project_id ?? undefined}
-        denyReasonRequired
-        showEffectiveBinding
-        onResolved={onResolved}
-      />
-    </li>
-  );
-}
-
 type TabKey = "pending" | "answered" | "withdrawn";
 
 export function DecisionsApp({ windowId: _windowId }: { windowId: string }) {
@@ -881,8 +730,15 @@ export function DecisionsApp({ windowId: _windowId }: { windowId: string }) {
   });
 
   const answer = useCallback(
-    async (id: string, value: string | string[], otherValue?: string, note?: string) => {
+    async (
+      id: string,
+      value: string | string[],
+      otherValue?: string,
+      note?: string,
+      deviceRights?: string[],
+    ) => {
       const body: Record<string, unknown> = { value };
+      if (deviceRights?.length) body.device_rights = deviceRights;
       if (otherValue !== undefined) body.other_value = otherValue;
       if (note !== undefined) body.note = note;
       const res = await fetch(`/api/decisions/${id}/answer`, {
@@ -892,10 +748,7 @@ export function DecisionsApp({ windowId: _windowId }: { windowId: string }) {
       });
       if (!res.ok) {
         const data = await res.json().catch(() => ({}));
-        const detail = data?.detail;
-        throw new Error(
-          typeof detail === "string" ? detail : "Could not record answer.",
-        );
+        throw new Error(serverErrorText(data, "Could not record answer."));
       }
       await load({ silent: true });
     },
@@ -911,10 +764,7 @@ export function DecisionsApp({ windowId: _windowId }: { windowId: string }) {
       });
       if (!res.ok) {
         const data = await res.json().catch(() => ({}));
-        const detail = data?.detail;
-        throw new Error(
-          typeof detail === "string" ? detail : "Could not add note.",
-        );
+        throw new Error(serverErrorText(data, "Could not add note."));
       }
       await load({ silent: true });
     },

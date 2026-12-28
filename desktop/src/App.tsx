@@ -9,11 +9,13 @@ import { SearchPalette } from "@/components/SearchPalette";
 import { ShortcutProvider, useShortcut } from "@/hooks/use-shortcut-registry";
 import { useSessionPersistence } from "@/hooks/use-session-persistence";
 import { useDeviceMode } from "@/hooks/use-device-mode";
+import { useWallpaperSurface } from "@/hooks/use-wallpaper-surface";
 import { useMobileControl } from "@/hooks/use-desktop-control";
 import { useIsPwa } from "@/hooks/use-is-pwa";
 import { useLayoutStore } from "@/stores/layout-store";
-import { useThemeStore, restoreActiveTheme, installWebkitRepaintGuards } from "@/stores/theme-store";
+import { restoreActiveTheme, installWebkitRepaintGuards } from "@/stores/theme-store";
 import { useOnAuthReady } from "@/hooks/use-on-auth-ready";
+import { useAuthReadyStore } from "@/stores/auth-ready-store";
 import { usePushClickHandler } from "@/hooks/use-push-click";
 import { useProcessStore } from "@/stores/process-store";
 import { useDockStore } from "@/stores/dock-store";
@@ -196,24 +198,20 @@ export function App() {
   const [activeWindowId, setActiveWindowId] = useState<string | null>(null);
 
   const mode = useDeviceMode();
-  const wallpaperImage = useThemeStore((s) => s.wallpaperImage);
-  const wallpaperMobileImage = useThemeStore((s) => s.wallpaperMobileImage);
-  const wallpaperFallback = useThemeStore((s) => s.wallpaperFallback);
-  const wallpaperLightImage = useThemeStore((s) => s.wallpaperLightImage);
-  const wallpaperLightMobileImage = useThemeStore((s) => s.wallpaperLightMobileImage);
-  const wallpaperLightFallback = useThemeStore((s) => s.wallpaperLightFallback);
-  const scheme = useThemeStore((s) => s.scheme);
-  const wallpaperKind = useThemeStore((s) => s.wallpaperKind);
-  const wallpaperComponent = useThemeStore((s) => s.wallpaperComponent);
-  const wallpaperOverlayText = useThemeStore((s) => s.wallpaperOverlayText);
-  const showOverlayText = useThemeStore((s) => s.showOverlayText);
-  const reduceEffects = useThemeStore((s) => s.reduceEffects);
-  const wallpaperFit = useThemeStore((s) => s.wallpaperFit);
-  const isAnimatedWallpaper = wallpaperKind === "animated";
-  const useLightWallpaper = scheme === "light" && !!wallpaperLightImage;
-  const effWallpaperImage = useLightWallpaper ? wallpaperLightImage : wallpaperImage;
-  const effWallpaperMobile = useLightWallpaper ? wallpaperLightMobileImage : wallpaperMobileImage;
-  const effWallpaperFallback = useLightWallpaper ? wallpaperLightFallback : wallpaperFallback;
+  // tsk-eklkjk: the wallpaper resolution (active wallpaper, the picture that
+  // fits the viewport, and the render knobs) lives in useWallpaperSurface so
+  // this file does not grow.
+  const {
+    effWallpaperImage,
+    effWallpaperMobile,
+    effWallpaperFallback,
+    isAnimatedWallpaper,
+    wallpaperComponent,
+    wallpaperOverlayText,
+    showOverlayText,
+    reduceEffects,
+    wallpaperFit,
+  } = useWallpaperSurface();
   const windows = useProcessStore((s) => s.windows);
   const openWindow = useProcessStore((s) => s.openWindow);
   const removeWindow = useProcessStore((s) => s.removeWindow);
@@ -274,12 +272,11 @@ export function App() {
   // box (#58). An explicit user choice is always honored and never overridden.
   usePerfAutoDetect();
 
-  // Sync the persistent backend notification feed into the bell (desktop and
-  // mobile both render NotificationCentre under this component).
-  useServerNotifications();
-  // Open a persistent SSE connection for real-time OS updates. This is the
-  // primary push channel; useServerNotifications falls back to polling.
-  useEventStream();
+  // Sync the notification feed + SSE push connection, gated on auth readiness
+  // (#1601/#1603) so a logged-out shell never 401s against /api/notifications.
+  const authReady = useAuthReadyStore((s) => s.ready);
+  useServerNotifications(authReady);
+  useEventStream(authReady);
 
   // WebKit blanks backdrop-filter surfaces when the tab is hidden then shown
   // again (switching back into taOS); re-composite them on return. Not

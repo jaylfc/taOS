@@ -14,7 +14,6 @@ Example: `a friendly cartoon fox under a tree, autumn leaves, warm light, waterc
 - Front-load what matters. Earlier words carry more weight.
 - One clear scene. Don't pack unrelated ideas; generate separate images instead.
 - Name the style explicitly: "children's book illustration", "flat minimalist vector logo".
-- Match the user's intent, not a generic version.
 
 ## Negative prompt
 

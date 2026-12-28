@@ -31,6 +31,7 @@ from typing import Any
 import httpx
 
 from tinyagentos import litellm_config
+from tinyagentos.cluster.worker_link_transport import make_http_client
 from tinyagentos.llm_gateway import forward as _forward
 from tinyagentos.llm_gateway.errors import GatewayError, bad_request, upstream_error
 from tinyagentos.llm_gateway.resolve import Route, route_from_entry
@@ -196,7 +197,7 @@ async def _embed_one(route: Route, body: dict, requested: str, principal: str, s
     what = f"the backend for model {route.model_name!r}"
     started = time.monotonic()
     try:
-        async with httpx.AsyncClient(timeout=_forward.TIMEOUT, follow_redirects=False) as client:
+        async with make_http_client(timeout=_forward.TIMEOUT, follow_redirects=False) as client:
             resp = await client.post(url, json=payload, headers=headers)
     except httpx.TimeoutException:
         raise upstream_error(f"{what} timed out") from None

@@ -14,15 +14,15 @@
 
 **"Can you build me an app?"** — Not yet. Apps come from the Store today. Feature requests are welcome on the community page.
 
-**"Is my data private?"** — Your chats, files, and memory stay on your hardware and are never uploaded. Only a cloud model call (if you added a cloud provider) sends your content out. taOS uses the internet for model downloads, app installs, and update checks, but those carry no personal data.
+**"Is my data private?"** — Your chats, files, and memory stay on your hardware and are never uploaded. Only a cloud model call (if you added a provider) sends content out.
 
-**"Something failed to install."** — taOS is in beta; some manifests have not been tried on every hardware combination. Open an issue with the name and error text.
+**"Something failed to install."** — taOS is in beta; not every manifest is tried on every hardware combination. Open an issue with the name and error text.
 
 **"How do I add another machine to the cluster?"** — Open Cluster on your main taOS, then on the other machine run the worker script from Cluster's add-machine instructions. Approve the pairing code in Cluster.
 
 **"What models can I run?"** — Open Models: the catalog marks what fits your hardware. Small boards run 1-3B quantized well; 8GB handles 7B quantized; GPUs and Apple Silicon handle larger. Cloud models work on anything with a provider key.
 
-**"How do I back up taOS?"** — Copy the whole data directory while taOS is stopped, or use Settings > Backups.
+**"How do I back up taOS?"** Stop taOS, copy its data directory. Settings backup: config only, can hold keys.
 
 **"Where do I report a bug?"** — github.com/jaylfc/taOS/issues with error text and hardware. Mention if it broke after an update.
 

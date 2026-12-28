@@ -37,6 +37,7 @@ def _run_join_in_place(
     incus_port: int | None,
     incus_address: str | None,
     replace_incus_listener: bool,
+    enroll_incus: bool = True,
 ) -> None:
     """Join this machine as a worker in place (no worker LXC).
 
@@ -56,10 +57,24 @@ def _run_join_in_place(
         kwargs["incus_address"] = incus_address
     if replace_incus_listener:
         kwargs["replace_incus_listener"] = True
+    if not enroll_incus:
+        kwargs["enroll_incus"] = False
     try:
         asyncio.run(run_join_in_place_daemon(controller, name, **kwargs))
     except KeyboardInterrupt:
         pass
+
+
+def _run_pair_only(controller: str, name: str | None) -> None:
+    """Pair in the foreground (PIN on this terminal), then exit 0."""
+    import asyncio
+
+    from tinyagentos.worker.join_in_place import run_pair_only
+
+    try:
+        asyncio.run(run_pair_only(controller, name))
+    except KeyboardInterrupt:
+        sys.exit(130)
 
 
 def main():
@@ -95,12 +110,29 @@ def main():
         "refusing (join-in-place only; an existing listener may serve other "
         "clients)",
     )
+    parser.add_argument(
+        "--no-incus-enroll",
+        action="store_true",
+        help="join-in-place only: register and heartbeat but leave this host's "
+        "incus configuration alone and skip the incus remote enrollment",
+    )
+    parser.add_argument(
+        "--pair-only",
+        action="store_true",
+        help="Pair with the controller in the foreground (prints the PIN), "
+        "then exit 0 without registering; exits at once when already paired",
+    )
     args = parser.parse_args()
+
+    if args.pair_only:
+        _run_pair_only(args.controller, args.name)
+        return
 
     if args.join_in_place:
         _run_join_in_place(
             args.controller, args.name, args.incus_port,
             args.incus_address, args.replace_incus_listener,
+            not args.no_incus_enroll,
         )
         return
 

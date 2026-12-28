@@ -54,13 +54,16 @@ os-build/
 │   ├── orangepi5plus.md
 │   ├── orangepi5.md
 │   ├── rock5b.md
-│   └── rpi5.md
+│   ├── rpi4.md
+│   ├── rpi5.md
+│   └── apple-silicon.md
 └── userpatches/
     ├── customize-image.sh          # Runs inside chroot during build
     ├── extensions/
     │   └── tinyagentos.sh          # Armbian build extension
     └── overlay/                    # Files copied into image filesystem
         └── etc/
+            ├── avahi/services/tinyagentos.service
             ├── motd
             ├── skel/.bashrc
             └── systemd/system/tinyagentos.service

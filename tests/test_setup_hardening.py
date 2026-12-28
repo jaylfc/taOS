@@ -102,6 +102,27 @@ async def test_setup_forms_accept_same_origin_and_plain_posts(app, anon):
 
 
 @pytest.mark.asyncio
+async def test_setup_form_accepts_null_origin_when_browser_says_same_origin(app, anon):
+    """Firefox/Chromium send Origin: null on a form POST under no-referrer;
+    Sec-Fetch-Site: same-origin still proves this is our own page."""
+    r = await anon.post("/auth/setup", data={"username": "owner", "password": "firstpass123"},
+                        headers={"Origin": "null", "Sec-Fetch-Site": "same-origin"},
+                        follow_redirects=False)
+    assert r.status_code == 303, r.text
+    assert "taos_session" in r.headers.get("set-cookie", "")
+    assert app.state.auth.is_configured()
+
+
+@pytest.mark.asyncio
+async def test_setup_form_refuses_null_origin_without_same_origin_signal(app, anon):
+    r = await anon.post("/auth/setup", data={"username": "owner", "password": "firstpass123"},
+                        headers={"Origin": "null"}, follow_redirects=False)
+    assert r.status_code == 403, r.text
+    assert not app.state.auth.is_configured()
+    assert "taos_session" not in r.headers.get("set-cookie", "")
+
+
+@pytest.mark.asyncio
 async def test_setup_complete_has_a_minimum_password_length(app, anon):
     r = await anon.post("/setup/complete", data={"password": "short"}, follow_redirects=False)
     assert r.status_code == 400

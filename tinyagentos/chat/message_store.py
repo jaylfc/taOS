@@ -109,11 +109,8 @@ class ChatMessageStore(BaseStore):
         # Serialises concurrent content_blocks read-modify-write operations
         self._content_lock = asyncio.Lock()
         # Serialises send_message so a burst of concurrent posts never has one
-        # post's read cursor open (a held WAL snapshot) while another post's
-        # INSERT upgrades to a write: with the channel store committing on its
-        # own connection in between, SQLite refuses that upgrade at once with
-        # "database is locked" (busy_timeout does not apply), which 500'd the
-        # post.
+        # post's read cursor open while another's INSERT upgrades to a write
+        # (SQLite refuses that upgrade with "database is locked"; 500'd posts).
         self._send_lock = asyncio.Lock()
 
     async def init(self) -> None:
@@ -207,6 +204,12 @@ class ChatMessageStore(BaseStore):
             await self._immediate_write(_insert, what="chat_messages.send_message")
             return await self.get_message(msg_id)
 
+    async def fork_conversation(self, source_channel_id, message_id, author_id, channel_store, *, name=None):
+        # Copy the conversation up to ``message_id`` into a new, independent
+        # conversation (copy semantics; taOS #142). See tinyagentos.chat.fork.
+        from tinyagentos.chat.fork import fork_conversation as _fork
+        return await _fork(self, source_channel_id, message_id, author_id, channel_store, name=name)
+
     async def send_remote_message(
         self,
         channel_id: str,
@@ -222,12 +225,9 @@ class ChatMessageStore(BaseStore):
         created_at: float | None = None,
     ) -> dict | None:
         """Insert a DM received from a remote contact, deduplicating on
-        ``(channel_id, remote_msg_id)``.
-
-        Returns the message dict on success, or ``None`` when the message
-        was already delivered (duplicate).  ``author_id`` is namespaced as
-        ``hub:{username}`` per the collab spec.
-
+        ``(channel_id, remote_msg_id)``. Returns the message dict on success, or
+        ``None`` when the message was already delivered (duplicate).
+        ``author_id`` is namespaced as ``hub:{username}`` per the collab spec.
         The caller MUST commit the message before sending the delivery ack.
         """
         import sqlite3

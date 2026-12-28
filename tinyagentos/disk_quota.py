@@ -7,9 +7,11 @@ the UI can read them without a live query.
 from __future__ import annotations
 
 import asyncio
+import json
 import logging
 import re
 import time
+from types import SimpleNamespace
 from typing import TYPE_CHECKING
 
 from tinyagentos.size_units import BYTES_PER_GIB, parse_size_bytes
@@ -84,10 +86,12 @@ class DiskQuotaMonitor:
     WARN_THRESHOLD = 0.875
     HARD_THRESHOLD = 1.0
 
-    def __init__(self, config: "AppConfig", container_backend, notifications: "NotificationStore"):
+    def __init__(self, config: "AppConfig", container_backend, notifications: "NotificationStore", *, registry=None, auth=None):
         self._config = config
         self._backend = container_backend
         self._notifications = notifications
+        self._registry = registry
+        self._auth = auth
         self._last_state: dict[str, str] = {}
 
     async def scan_all(self) -> list[dict]:
@@ -136,11 +140,14 @@ class DiskQuotaMonitor:
             raise RuntimeError(f"incus resize failed: {out.strip()}")
 
         agent["disk_quota_gib"] = new_size_gib
+        from tinyagentos.notification_recipient import owner_for_agent
+
         await self._notifications.emit_event(
             "disk_quota",
             f"Agent {agent_name} quota updated",
             f"Disk quota set to {new_size_gib} GiB",
             level="info",
+            user_id=await owner_for_agent(agent_name, config=self._config, registry=self._registry, auth=self._auth),
         )
         return {"ok": True, "agent_name": agent_name, "new_quota_gib": new_size_gib,
                 "message": f"quota set to {new_size_gib} GiB"}
@@ -315,7 +322,12 @@ class DiskQuotaMonitor:
             level = "info"
 
         try:
-            await self._notifications.emit_event("disk_quota", title, msg, level=level)
+            from tinyagentos.notification_recipient import owner_for_agent
+
+            await self._notifications.emit_event(
+                "disk_quota", title, msg, level=level,
+                user_id=await owner_for_agent(agent_name, config=self._config, registry=self._registry, auth=self._auth),
+            )
         except Exception:
             logger.warning("disk_quota: notification emit failed for %s", agent_name, exc_info=True)
 
@@ -343,6 +355,7 @@ def _default_data_dir():
 
 
 async def _cli_scan() -> None:
+    from tinyagentos.agent_registry_store import AgentRegistryStore
     from tinyagentos.config import load_config, save_config
     from tinyagentos.notifications import NotificationStore
 
@@ -359,8 +372,33 @@ async def _cli_scan() -> None:
         from tinyagentos.containers.lxc import LXCBackend
         backend = LXCBackend()
 
-    monitor = DiskQuotaMonitor(config, backend, notif_store)
-    results = await monitor.scan_all()
+    # Read the accounts from their file: an AuthManager would also tidy the
+    # sessions of the running controller. They are read per notice, so a broken
+    # file costs a notice its owner and never the scan.
+    def list_users() -> list[dict]:
+        accounts = data_dir / ".auth_user.json"
+        if not accounts.exists():
+            return []
+        # Only a missing file means "no accounts"; {} or a bad row is a broken one.
+        users = json.loads(accounts.read_text())["users"]
+        if not isinstance(users, list) or not all(isinstance(u, dict) and u.get("id") for u in users):
+            raise ValueError(f"{accounts.name} has no usable list of accounts")
+        return users
+
+    registry = AgentRegistryStore(data_dir / "agent_registry.db")
+    try:
+        await registry.init()
+    except Exception:
+        logger.warning("disk_quota: agent list unreadable, notices go to the admin", exc_info=True)
+    try:
+        monitor = DiskQuotaMonitor(
+            config, backend, notif_store,
+            registry=registry, auth=SimpleNamespace(list_users=list_users),
+        )
+        results = await monitor.scan_all()
+    finally:
+        await registry.close()
+        await notif_store.close()
 
     save_config(config, data_dir / "config.yaml")
 
@@ -369,8 +407,6 @@ async def _cli_scan() -> None:
             "disk_quota: %s  %.2f/%.0f GiB  %s",
             r["name"], r["used_gib"], r["quota_gib"], r["state"],
         )
-
-    await notif_store.close()
 
 
 if __name__ == "__main__":

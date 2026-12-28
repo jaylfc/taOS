@@ -77,6 +77,12 @@ _REGISTRY: list[dict] = [
         "verification_status": "experimental",
     },
     {
+        "id": "grok-build",
+        "name": "Grok Build",
+        "description": "Grok Build CLI agent (`grok`) driven one headless turn at a time via the taOS bridge (grok_build_bridge)",
+        "verification_status": "experimental",
+    },
+    {
         "id": "deer-flow",
         "name": "DeerFlow",
         "description": "DeerFlow LangGraph SuperAgent harness (runs API bridge)",

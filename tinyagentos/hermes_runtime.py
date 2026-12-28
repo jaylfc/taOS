@@ -42,7 +42,7 @@ async def hermes_key_present(app_state: Any) -> bool:
     if store is None:
         return False
     try:
-        row = await store.get(HERMES_API_KEY_SECRET)
+        row = await store.get(HERMES_API_KEY_SECRET, source="hermes")
     except Exception:  # noqa: BLE001 - a broken store means no key
         logger.warning("hermes_runtime: could not read the secrets store")
         return False

@@ -222,7 +222,7 @@ async def _ingest_task(app, item_id: str, store, storage_dir: Path) -> None:
         taosmd_admin_token = None
         secrets = getattr(app.state, "secrets", None)
         if secrets:
-            secret = await secrets.get("taosmd-admin-token")
+            secret = await secrets.get("taosmd-admin-token", source="library")
             if secret:
                 taosmd_admin_token = secret["value"]
         indexed = await handoff_to_collections(

@@ -7,6 +7,7 @@ from pathlib import Path
 from tinyagentos.kilo_agent.bridge_env import is_kilo_key_name
 from tinyagentos.kilo_agent.env_file import PushFn, RunFn, write_kilo_env
 from tinyagentos.kilo_agent.git_guard import install_git_guard
+from tinyagentos.kilo_agent.owner_identity import GitOwner
 from tinyagentos.kilo_agent.rotation import KILO_SERVE_UNIT
 
 logger = logging.getLogger(__name__)
@@ -42,7 +43,7 @@ async def _push_identity_modules(container: str, push: PushFn, run: RunFn) -> No
 
 
 async def provision_kilo_agent(
-    container: str, key: str | None, *, push: PushFn, run: RunFn
+    container: str, key: str | None, *, push: PushFn, run: RunFn, owner: GitOwner
 ) -> list[str]:
     """Write the key file, install the git guard and the identity gate modules.
 
@@ -55,7 +56,8 @@ async def provision_kilo_agent(
         steps.append("kilo_env")
     else:
         logger.info("Deploy %s: no KILO_API_KEY secret; sign in with `kilo auth login`", container)
-    await install_git_guard(container, push=push, run=run)
+    await install_git_guard(container, push=push, run=run,
+                            name=owner.name, email=owner.email)
     steps.append("git_guard")
     await _push_identity_modules(container, push, run)
     steps.append("kilo_identity")

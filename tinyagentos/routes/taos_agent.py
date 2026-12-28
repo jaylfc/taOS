@@ -47,14 +47,21 @@ from tinyagentos.adapters.picoclaw_cli_adapter import PicoClawCliAdapter, PicoCl
 from tinyagentos.agent_loop import AgentLoop, LoopAction
 from tinyagentos.auth_context import CurrentUser, current_user
 from tinyagentos.claude_code_runtime import ClaudeCodeBinaryNotFoundError, ClaudeCodeTokenMissingError
-from tinyagentos.hermes_runtime import HERMES_API_KEY_SECRET, hermes_api_url
+from tinyagentos.hermes_runtime import hermes_api_url
 from tinyagentos.kilo_runtime import KiloBinaryNotFoundError, KiloKeyMissingError
 from tinyagentos.opencode_runtime import OpenCodeBinaryNotFoundError
 from tinyagentos.picoclaw_runtime import PicoClawBinaryNotFoundError
+from tinyagentos.taos_agent_cli_harnesses import (
+    grok_build_adapter,
+    grok_build_harness_or_problem,
+    hermes_key_or_problem,
+    save_grok_build_session,
+)
 from tinyagentos.taos_agent_runtime import (
     DEVICE_CLASS_CHOICES,
     FRAMEWORK_CHOICES,
     FRAMEWORK_CLAUDE_CODE,
+    FRAMEWORK_GROK_BUILD,
     FRAMEWORK_HERMES,
     FRAMEWORK_KILO,
     FRAMEWORK_PICOCLAW,
@@ -609,27 +616,9 @@ async def chat(request: Request, body: ChatRequest):
 
     use_hermes = system_agent_framework(app_state) == FRAMEWORK_HERMES
     if use_hermes:
-        # Read the hermes_api_key secret (same lookup hermes_key_present uses).
-        store = getattr(app_state, "secrets", None)
-        if store is None:
-            return JSONResponse(
-                {"error": "Hermes is not ready: add a hermes_api_key secret (the api_server's API_SERVER_KEY) in Secrets, or switch the taOS Agent to opencode."},
-                status_code=503,
-            )
-        try:
-            row = await store.get(HERMES_API_KEY_SECRET)
-        except Exception:
-            logger.warning("taos-agent: could not read the secrets store")
-            return JSONResponse(
-                {"error": "Hermes is not ready: add a hermes_api_key secret (the api_server's API_SERVER_KEY) in Secrets, or switch the taOS Agent to opencode."},
-                status_code=503,
-            )
-        key = (row or {}).get("value") or ""
-        if not key:
-            return JSONResponse(
-                {"error": "Hermes is not ready: add a hermes_api_key secret (the api_server's API_SERVER_KEY) in Secrets, or switch the taOS Agent to opencode."},
-                status_code=503,
-            )
+        key, problem = await hermes_key_or_problem(app_state)
+        if problem is not None:
+            return problem
         harness = None
 
     use_kilo = system_agent_framework(app_state) == FRAMEWORK_KILO
@@ -657,7 +646,14 @@ async def chat(request: Request, body: ChatRequest):
                 status_code=503,
             )
 
-    if not (use_picoclaw or use_claude_code or use_hermes or use_kilo):
+    use_grok_build = system_agent_framework(app_state) == FRAMEWORK_GROK_BUILD
+    if use_grok_build:
+        harness, problem = await grok_build_harness_or_problem(app_state, model, system_prompt)
+        if problem is not None:
+            return problem
+
+    use_cli = use_kilo or use_grok_build
+    if not (use_picoclaw or use_claude_code or use_hermes or use_cli):
         # opencode is always given the in-process gateway (/api/llm/v1), the
         # only LLM path since LiteLLM removal 2b-2a. When it cannot serve the
         # model, say so up front instead of starting a server that will only
@@ -672,7 +668,7 @@ async def chat(request: Request, body: ChatRequest):
 
     # Ensure the host opencode server is running.
     try:
-        server = None if (use_picoclaw or use_claude_code or use_hermes or use_kilo) else await ensure_taos_opencode_server(request.app.state, model)
+        server = None if (use_picoclaw or use_claude_code or use_hermes or use_cli) else await ensure_taos_opencode_server(request.app.state, model)
     except OpenCodeBinaryNotFoundError as exc:
         # The binary genuinely isn't reachable (not on PATH, not at the
         # installer's default location) — a clear install instruction, not a
@@ -725,6 +721,8 @@ async def chat(request: Request, body: ChatRequest):
             adapter.session_id = getattr(app_state, "taos_kilo_session_id", None)
         else:
             adapter.session_id = None
+    elif use_grok_build:
+        adapter = grok_build_adapter(app_state, harness, system_prompt, sink)
     elif use_picoclaw:
         adapter = PicoClawCliAdapter(PicoClawCliConfig(harness=harness, system=system_prompt), sink)
     elif use_hermes:
@@ -823,7 +821,7 @@ async def chat(request: Request, body: ChatRequest):
     async def _drive() -> None:
         try:
             await adapter.ensure_session()
-            if not (use_picoclaw or use_claude_code or use_hermes or use_kilo):
+            if not (use_picoclaw or use_claude_code or use_hermes or use_cli):
                 app_state.taos_opencode_session_id = adapter.session_id
                 # Keep the per-agent session cache in sync (agent-as-a-model path).
                 sess = getattr(app_state, "taos_opencode_sessions", None)
@@ -832,9 +830,11 @@ async def chat(request: Request, body: ChatRequest):
             await adapter.prompt(text, trace_id=trace_id, attachments=attachments)
             if use_claude_code and adapter.session_id:
                 app_state.taos_claude_code_session_id = adapter.session_id
-            if use_kilo and adapter.session_id:
+            if use_kilo:  # None after a failed turn: the next one starts fresh
                 app_state.taos_kilo_session_id = adapter.session_id
                 app_state.taos_kilo_session_prompt = system_prompt
+            if use_grok_build:
+                save_grok_build_session(app_state, adapter, system_prompt)
             await adapter.close()
         except Exception as exc:
             logger.exception("taos-agent: drive task error")

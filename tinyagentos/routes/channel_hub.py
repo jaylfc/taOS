@@ -130,7 +130,7 @@ async def connect_bot(request: Request):
 
     # Resolve the bot token from secrets store
     secrets_store = request.app.state.secrets
-    secret_record = await secrets_store.get(bot_token_secret)
+    secret_record = await secrets_store.get(bot_token_secret, source="channel-hub")
     if not secret_record:
         return JSONResponse({"error": f"Secret '{bot_token_secret}' not found"}, status_code=404)
     bot_token = secret_record.get("value", "")

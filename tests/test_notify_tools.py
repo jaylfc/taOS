@@ -10,8 +10,10 @@ class FakeNotifications:
     def __init__(self):
         self.added = []
 
-    async def add(self, *, title, message, level="info", source="system"):
-        self.added.append({"title": title, "message": message, "level": level, "source": source})
+    async def add(self, *, title, message, level="info", source="system", user_id=None):
+        self.added.append(
+            {"title": title, "message": message, "level": level, "source": source, "user_id": user_id}
+        )
 
 
 def _request(notifs):
@@ -30,6 +32,8 @@ async def test_sends_notification():
     assert n["title"] == "Agent update"
     assert n["level"] == "info"
     assert n["source"] == "agent"
+    # The notice belongs to the agent's owner (the authenticated caller), not everyone.
+    assert n["user_id"] == "user-1"
 
 
 @pytest.mark.asyncio

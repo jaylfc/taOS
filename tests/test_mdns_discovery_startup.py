@@ -26,7 +26,6 @@ from __future__ import annotations
 
 import threading
 from pathlib import Path
-from unittest.mock import AsyncMock, patch
 
 import pytest
 import yaml
@@ -90,6 +89,7 @@ def spy_zeroconf(monkeypatch):
     monkeypatch.setattr(mp, "AsyncZeroconf", _SpyZeroconf)
     monkeypatch.setattr(mp, "AddressResolver", _StubResolver)
     monkeypatch.setattr(mp, "_detect_primary_ipv4", lambda: ["127.0.0.1"])
+    monkeypatch.setattr(mp, "published_ipv4", lambda own, *_: own)
     return _SpyZeroconf
 
 

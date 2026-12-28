@@ -426,3 +426,40 @@ The owner approved the design and directed: pick the best long-term option for e
 6. **Priority for user pulls vs. agent inference:** a user-initiated model pull defaults to `BACKGROUND` (30) and will wait behind all inference until aging promotes it (§8.3). Alternative: user pulls start at `INTERACTIVE_AGENT` (20). Which matches intent?
 7. **Contended-admission latency:** is the ≤ 2 s drain-tick admission delay acceptable for the contended case, or should the event-driven wakeup (release → immediate drain) ship in Phase A?
 8. **Future:** per-worker queues on cluster nodes (the arbiter's cluster admission is capacity-only today, `gpu_arbiter.py:363-392`); image-gen backends through the gateway; RK3588 memory probe.
+
+## Slice 1 addendum: ComfyUI server lifecycle through comfy-ctl
+
+Measured on the RTX 3090: ComfyUI cannot start while Strata is loaded (CUDA
+out of memory at startup); its `/free` leaves about 386 MiB (the CUDA context)
+on the card and only stopping the server returns it; server start to
+`/system_stats` took 12 s, a 512x512 SD1.5 25-step image 5 s, Strata load 39 s.
+So the broker starts and stops the ComfyUI server inside the swap window.
+
+Order per image job: unload Strata (hold) -> VRAM check -> record the card's
+baseline -> comfy-ctl load + wait ready -> run -> optional `/free` -> comfy-ctl
+unload -> VRAM back to baseline plus `baseline_margin_mb` -> Strata load ->
+ready -> release. A failed comfy-ctl unload, or a card that did not return,
+never blocks the Strata reload: the job notes it and records an event
+(`comfy_stop_failed`, `vram_not_returned`).
+
+comfy-ctl is one stdlib-only file, `tinyagentos/engine_ctl/comfy_ctl.py`, run
+with ComfyUI's own venv python:
+
+    <venv>/bin/python comfy_ctl.py --comfy-dir <ComfyUI dir> --token-file <0600 file> \
+        --python <venv python> --comfy-port 30188 --listen-host 127.0.0.1 --listen-port 30189
+
+Same contract shape as strata-ctl: `GET /engine/status`, `GET /engine/ready`,
+`POST /engine/load {holder}` (202), `POST /engine/unload {holder, wait_s}`
+(SIGTERM, then SIGKILL after `wait_s`). Every endpoint needs the Bearer token;
+the token file must be mode 0600 or it refuses to start. Env equivalents:
+`COMFY_CTL_COMFY_DIR`, `COMFY_CTL_PYTHON`, `COMFY_CTL_COMFY_PORT`,
+`COMFY_CTL_LISTEN_HOST`, `COMFY_CTL_LISTEN_PORT`, `COMFY_CTL_TOKEN_FILE`.
+
+Engine config for the ComfyUI entry in `config.server.gpu_engines` gains
+`ctl_url` and `ctl_token_secret`; `config.server.gpu_queue_timings` gains
+`baseline_margin_mb` (default 256).
+
+Chat during a hold: while strata-ctl holds Strata, its gateway answers 503
+`engine_held` with `Retry-After`. The controller's model gateway
+(`tinyagentos/llm_gateway/engine_hold.py`) waits and re-checks at most every
+10 s, up to the 120 s request timeout, instead of failing over.

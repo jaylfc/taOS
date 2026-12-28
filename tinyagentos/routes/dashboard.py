@@ -130,6 +130,18 @@ async def api_health(request: Request, detailed: bool = False):
         if ci else {"status": "unavailable", "reason": ""}
     )
 
+    names = getattr(request.app.state, "a2a_names", None)
+    outcome = getattr(names, "last_outcome", None) if names is not None else None
+    if outcome:
+        block = {"status": outcome.get("status", "unknown")}
+        if outcome.get("revision"):
+            block["revision"] = outcome["revision"]
+        if outcome.get("at"):
+            block["at"] = outcome["at"]
+        if outcome.get("reason"):
+            block["reason"] = str(outcome["reason"])[:200]
+        subsystems["a2a_names"] = block
+
     return {**basic, "subsystems": subsystems}
 
 

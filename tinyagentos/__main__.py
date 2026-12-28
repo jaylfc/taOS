@@ -268,6 +268,9 @@ def _serve_dual_port(app, *, host: str, port: int, proxy_port: int, gateway_port
     main_server = _NoSignalServer(main_config)
     proxy_server = _NoSignalServer(proxy_config) if proxy_config is not None else None
     tls_server = _NoSignalServer(tls_config) if tls_config is not None else None
+    if tls_server is not None and hasattr(app, "state"):
+        # False until the port is bound, and again once it is shutting down.
+        app.state.device_tls_running = lambda: bool(tls_server.started and not tls_server.should_exit)
     sidecars = (_NoSignalServer(gateway_config),) if gateway_config is not None else ()
     if agent_ctl_config is not None:
         agent_ctl_server = _NoSignalServer(agent_ctl_config)

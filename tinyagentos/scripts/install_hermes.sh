@@ -69,12 +69,12 @@ API_SERVER_KEY=$LLM_KEY
 ENVEOF
 chmod 600 /root/.hermes/.env
 
-log "patching /root/.hermes/config.yaml model.{provider,base_url,api_key}"
+log "patching /root/.hermes/config.yaml model.{provider,base_url,api_key} and mcp_servers.taos"
 pip3 install --break-system-packages --quiet pyyaml httpx 2>&1 | tail -3
 # Read MODEL/LLM_KEY via os.environ so any shell-special characters in the
 # values can't break the python literal or be interpreted as code. The
 # unquoted heredoc would otherwise interpolate them as bash strings first.
-TAOS_MODEL_ENV="$MODEL" TAOS_LLM_KEY_ENV="$LLM_KEY" python3 - <<'PYEOF'
+TAOS_MODEL_ENV="$MODEL" TAOS_LLM_KEY_ENV="$LLM_KEY" TAOS_BRIDGE_URL_ENV="$BRIDGE_URL" python3 - <<'PYEOF'
 import yaml, os
 p = "/root/.hermes/config.yaml"
 data = yaml.safe_load(open(p).read()) if os.path.exists(p) else {}
@@ -83,6 +83,14 @@ m["default"] = os.environ["TAOS_MODEL_ENV"]
 m["provider"] = "custom"
 m["base_url"] = "http://127.0.0.1:4000/v1"
 m["api_key"] = os.environ["TAOS_LLM_KEY_ENV"]
+# taOS skills (image generation and the rest) arrive as tools over MCP. The
+# bearer is this agent's own gateway key; the controller decides the tool list
+# from it. Only the "taos" entry is ours: the owner's other servers are kept.
+servers = data.setdefault("mcp_servers", {})
+servers["taos"] = {
+    "url": os.environ["TAOS_BRIDGE_URL_ENV"].rstrip("/") + "/mcp/agent",
+    "headers": {"Authorization": "Bearer " + os.environ["TAOS_LLM_KEY_ENV"]},
+}
 with open(p, "w") as f: yaml.safe_dump(data, f, default_flow_style=False)
 print("model patched OK")
 PYEOF

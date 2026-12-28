@@ -1,0 +1,3 @@
+### Fixed
+
+- GPU queue: a job whose placement allows no usable card no longer waits silently in `queued`. It gets a `blocked` event with a plain reason and fails at once when the combination is impossible (for example `ComfyUI is limited to RTX 3060, but its engine runs on RTX 3090`), or waits in status `blocked` when the card is only busy. Each job now runs in its own task, so a blocked job never holds up the ones behind it, and a placement change or a freed card wakes waiting jobs to re-check. `DELETE /api/images/jobs/{id}` cancels a queued or blocked job (owner or admin) and records a `cancelled` event.

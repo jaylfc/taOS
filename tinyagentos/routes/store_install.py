@@ -35,6 +35,7 @@ from tinyagentos.catalog.resolver import (
 )
 from tinyagentos.cluster.capabilities import hardware_to_targets
 from tinyagentos.installers.base import get_installer
+from tinyagentos.installers.packaged import register_store_plugin, run_packaged_install
 from tinyagentos.installers.lxc_installer import LXCInstaller
 from tinyagentos.installers.ollama_installer import resolve_ollama_url
 from tinyagentos.task_utils import _create_supervised_task
@@ -638,95 +639,27 @@ async def _legacy_install(request: Request, body: dict, app_id: str | None, targ
         )
         return JSONResponse({"ok": True, "app_id": app_id, "status": "installed", **inst_result})
 
-    # docker / pip — actually run the installer.
-    # Previously this branch fell straight through to the installed-apps
-    # store, which only marks the app installed in the registry without
-    # running anything. That left services like open-webui / perplexica /
-    # anything-llm in a "stale" state forever (filed as #410). Now we
-    # invoke DockerInstaller / PipInstaller and only mark installed when
-    # the underlying tool succeeds.
-    if backend in ("docker", "pip"):
-        # Apps_dir defaults to data_dir/apps so an unprivileged install
-        # works without /opt write access. Tests can override via
-        # app.state.apps_dir on a tmp path.
-        apps_dir = getattr(request.app.state, "apps_dir", None)
-        if apps_dir is None:
-            data_dir = getattr(request.app.state, "data_dir", None)
-            if data_dir is not None:
-                from pathlib import Path as _Path
-                apps_dir = _Path(data_dir) / "apps"
-        try:
-            from tinyagentos.installers.docker_installer import DockerInstaller
-            from tinyagentos.installers.pip_installer import PipInstaller
-            installer = (
-                DockerInstaller(apps_dir=apps_dir) if backend == "docker"
-                else PipInstaller(apps_dir=apps_dir)
-            )
-            inst_result = await installer.install(app_id, install_config)
-        except (FileNotFoundError, ImportError) as exc:
-            # Binary or installer module missing on this controller.
-            return JSONResponse(
-                {"error": f"{backend} not available on this controller: {exc}"},
-                status_code=500,
-            )
-        except (OSError, RuntimeError) as exc:
-            # Filesystem / process-launch / runtime errors. logger.exception
-            # captures the traceback for debugging; the response message is
-            # intentionally narrower to avoid leaking internal paths.
-            logger.exception("_legacy_install: %s installer raised", backend)
-            return JSONResponse({"error": f"{backend} install failed: {exc}"}, status_code=500)
-        if not inst_result.get("success"):
-            return JSONResponse(
-                {"error": inst_result.get("error", f"{backend} install failed")},
-                status_code=500,
-            )
-        # Auto-start docker compose so the service is actually serving
-        # on its declared ports. Pip installs don't have a generic start
-        # command — those are libraries the user invokes from code.
-        if backend == "docker":
-            try:
-                start_result = await installer.start(app_id)
-                if not start_result.get("success"):
-                    detail = start_result.get("output", "") or start_result.get("error", "")
-                    logger.error(
-                        "_legacy_install: docker compose up failed for %s: %s",
-                        app_id, detail[:500],
-                    )
-                    return JSONResponse(
-                        {
-                            "ok": False,
-                            "error": (
-                                f"App container failed to start: {detail[:200] or 'unknown error'}. "
-                                "Port conflict or image error — check logs."
-                            ),
-                        },
-                        status_code=500,
-                    )
-            except (FileNotFoundError, OSError, RuntimeError) as exc:
-                logger.error(
-                    "_legacy_install: docker compose up raised for %s: %s", app_id, exc,
-                )
-                return JSONResponse(
-                    {
-                        "ok": False,
-                        "error": (
-                            f"App container failed to start: {exc}. "
-                            "Port conflict or image error — check logs."
-                        ),
-                    },
-                    status_code=500,
-                 )
+    # docker, pip, npm and remote run an installer before the app is marked.
+    packaged = await run_packaged_install(request, app_id, backend, install_config)
+    if isinstance(packaged, JSONResponse):
+        return packaged
+    inst_result = packaged if isinstance(packaged, dict) else {}
 
     # Reject unknown install methods instead of silently marking installed.
     _KNOWN_BACKENDS = frozenset({
         "rkllama", "rkllamacpp", "lxc", "script", "docker", "pip",
-        "download", "huggingface", "ollama",
+        "download", "huggingface", "ollama", "npm", "remote",
     })
     if backend not in _KNOWN_BACKENDS:
         return JSONResponse(
             {"error": f"unknown install method {backend!r} for {app_id}"},
             status_code=400,
         )
+
+    if getattr(manifest, "type", "") == "plugin":
+        reg_err = await register_store_plugin(request, manifest, inst_result)
+        if reg_err:
+            return JSONResponse({"error": reg_err}, status_code=500)
 
     # Default: delegate to InstalledAppsStore (records the install in db / store).
     store = request.app.state.installed_apps

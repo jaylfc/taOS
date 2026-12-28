@@ -370,7 +370,7 @@ EXPECTED_FRAMEWORKS = {
     "openclaw", "smolagents", "generic", "pocketflow", "langroid",
     "openai-agents-sdk", "hermes", "opencrabs", "agent-zero", "ironclaw",
     "microclaw", "moltis", "nanoclaw", "nullclaw", "picoclaw", "shibaclaw",
-    "zeroclaw", "thclaws", "claude_code", "kilo", "nanobot", "deer-flow",
+    "zeroclaw", "thclaws", "claude_code", "kilo", "grok-build", "nanobot", "deer-flow",
 }
 
 

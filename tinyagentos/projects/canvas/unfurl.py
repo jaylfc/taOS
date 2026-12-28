@@ -7,14 +7,11 @@ dict with title=url and empty description.
 from __future__ import annotations
 
 import asyncio
-import ipaddress
 import logging
 import re
 import time
 from html.parser import HTMLParser
 from urllib.parse import urljoin, urlparse
-
-import httpx
 
 logger = logging.getLogger(__name__)
 
@@ -24,30 +21,21 @@ _TIMEOUT = 5.0
 _MAX_BODY_BYTES = 1_000_000
 
 
-async def _check_ssrf_safe(host: str) -> None:
-    """Resolve host and reject private / loopback / link-local addresses."""
-    loop = asyncio.get_running_loop()
-    infos = await loop.getaddrinfo(host, None)
-    for _family, _type, _proto, _canon, sockaddr in infos:
-        ip = ipaddress.ip_address(sockaddr[0])
-        if (
-            ip.is_private or ip.is_loopback or ip.is_link_local
-            or ip.is_multicast or ip.is_reserved or ip.is_unspecified
-        ):
-            raise ValueError(f"refusing to fetch non-public address: {ip}")
-
-
 async def _http_get(url: str) -> tuple[int, str]:
-    """Indirection seam for tests. Production path enforces SSRF + size cap."""
+    """Indirection seam for tests. Production path enforces the shared outbound guard + size cap."""
     parsed = urlparse(url)
     if parsed.scheme not in ("http", "https"):
         raise ValueError(f"unsupported scheme: {parsed.scheme!r}")
     if not parsed.hostname:
         raise ValueError("missing host")
-    await _check_ssrf_safe(parsed.hostname)
-    # follow_redirects=False so a redirect to localhost/private cannot bypass
-    # the resolution check above.
-    async with httpx.AsyncClient(
+    # Imported here: tinyagentos.routes pulls in a lot, and projects must not
+    # import it at module load.
+    from tinyagentos.routes.desktop_browser.ssrf import guarded_async_client
+
+    # The guarded client resolves once, validates every address and connects
+    # to that checked address (no second lookup to rebind). Redirects stay off
+    # so a 3xx cannot point the fetch somewhere unchecked.
+    async with guarded_async_client(
         follow_redirects=False,
         timeout=_TIMEOUT,
         headers={"User-Agent": "taOS-canvas-unfurl/0.1"},

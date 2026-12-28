@@ -290,7 +290,7 @@ def test_launchd_plist_is_written_to_library_launchagents(tmp_path: Path) -> Non
         "CONTROLLER_URL=http://controller:6969\n"
         "WORKER_NAME=mac-mini-worker\n"
         "TAOS_WORKER_RESOURCES=gpu-metal,cpu-inference\n"
-        f'launchctl() {{ printf \'launchctl %s\\n\' "$*" >> "$FAKE_HOME/launchctl.log"; }}\n'
+        'launchctl() { printf \'launchctl %s\\n\' "$*" >> "$FAKE_HOME/launchctl.log"; }\n'
         + functions
         + "\ninstall_macos_launchd\n"
     )
@@ -363,7 +363,7 @@ def test_pair_step_writes_the_key_where_the_launchd_agent_looks(tmp_path: Path) 
         "CONTROLLER_URL=http://controller:6969\n"
         "WORKER_NAME=mac-mini-worker\n"
         "TAOS_WORKER_RESOURCES=gpu-metal,cpu-inference\n"
-        f'launchctl() {{ printf \'launchctl %s\\n\' "$*" >> "$FAKE_HOME/launchctl.log"; }}\n'
+        'launchctl() { printf \'launchctl %s\\n\' "$*" >> "$FAKE_HOME/launchctl.log"; }\n'
         + functions
         + "\npair_worker\ninstall_macos_launchd\n"
     )

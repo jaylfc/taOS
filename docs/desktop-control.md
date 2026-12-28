@@ -97,11 +97,13 @@ curl -X POST http://<host>:6969/api/desktop/command \
   -d '{"kind":"open-app","payload":{"app":"projects"}}'
 ```
 
-## Follow-up
+## Agent tools and read-back
 
-Built (this PR): the controller→browser transport above. **Next:** the agent MCP
-tools (`open_app`, `arrange_windows`, plus the data tools that wrap existing
-project/canvas/image routes) that call `POST /api/desktop/command`, and the
-matching agent-manual entry — they land together so the manual only advertises
-capabilities the agent can actually invoke. `getLayout` over the channel (a
-browser→backend read round-trip) is deferred until screen-aware arrange needs it.
+The agent tools that call this transport are built: `open_app` and `arrange_windows` (both
+`POST /api/desktop/command`), and `read_layout` (`POST /api/desktop/layout`). Screen and layout
+reads are a browser round-trip: the route emits a `screenshot` or `layout` command, the desktop
+answers to `POST /api/desktop/screenshot-result` / `layout-result`, and the call returns 409 when
+no desktop is connected or 504 when none answers in time. Callers: a signed-in session, the host
+local token, or the built-in taOS agent's registry token (which acts as the install owner); any
+other agent token gets 403. The data tools (projects, tasks, canvas, images) do not use this
+channel. See `.claude/skills/taos-agent/SKILL.md`.
