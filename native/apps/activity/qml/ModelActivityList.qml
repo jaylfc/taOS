@@ -1,27 +1,27 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
+// The event rows of the model-activity feed. Up and Down move along it.
 import QtQuick
-import QtQuick.Controls
 import QtQuick.Layouts
-import Taos.Style 1.0
+import Taos.Apps 1.0
 import Taos.Activity 1.0
 
-// The event rows of the model-activity feed.
 ListView {
     id: list
     property var feed
     property double nowSec: 0
     property bool compact: false
     clip: true
-    spacing: 2
     boundsBehavior: Flickable.StopAtBounds
+    activeFocusOnTab: true
+    keyNavigationEnabled: true
     Accessible.role: Accessible.List
     Accessible.name: qsTr("Model activity events")
     model: feed.model
-    ScrollBar.vertical: ScrollBar { interactive: TaosStyle.phoneRoom(Window.width) ? false : undefined }
-    add: Transition { NumberAnimation { property: "opacity"; from: 0; to: 1; duration: Pal.dur(260) } }
-    displaced: Transition { NumberAnimation { property: "y"; duration: Pal.dur(220); easing.type: Easing.OutCubic } }
+    TaosScrollBar.vertical: TaosScrollBar {}
+
     delegate: Item {
         id: row
+        required property int index
         required property int seq
         required property real ts
         required property string event
@@ -31,32 +31,36 @@ ListView {
         required property var tokens_out
         required property var token_rate
         width: ListView.view.width
-        height: 28
+        height: 34
         readonly property var ev: ({ tokens_out: tokens_out, token_rate: token_rate })
-        readonly property string kind: Fmt.modelKind(model)
-        readonly property string glyph: kind === "vector" ? "∷" : kind === "image" ? "▣" : kind === "audio" ? "♪"
-                                      : kind === "vision" ? "◎" : kind === "code" ? "‹›" : "◉"
-        readonly property color tone: Pal.tone(Fmt.eventTone(event))
+        readonly property var tones: ["neutral", "success", "warning", "danger", "accent"]
         Accessible.role: Accessible.ListItem
         Accessible.name: (model || qsTr("unknown")) + ", " + Fmt.eventLabel(event) + ", " + worker + ", " + Fmt.relative(ts, list.nowSec)
-        RowLayout {
+        Rectangle {
             anchors.fill: parent
-            spacing: 10
-            Txt { text: row.glyph; color: TaosStyle.textTertiary; font.pixelSize: 12; Layout.preferredWidth: 18; horizontalAlignment: Text.AlignHCenter }
-            Txt { text: row.model || qsTr("unknown"); font.pixelSize: 12; Layout.fillWidth: true; Layout.minimumWidth: 80 }
-            Txt { visible: !list.compact; text: row.worker; font.pixelSize: 12; color: TaosStyle.textTertiary; Layout.preferredWidth: 96 }
-            Chip { text: Fmt.eventLabel(row.event); tone: row.tone; implicitHeight: 20 }
-            Txt {
+            radius: Look.radiusControl
+            color: list.activeFocus && list.currentIndex === row.index ? Look.selection : "transparent"
+        }
+        RowLayout {
+            anchors { fill: parent; leftMargin: Look.space1; rightMargin: Look.space1 }
+            spacing: Look.space3
+            TaosText { text: row.model || qsTr("unknown"); font.pixelSize: Look.small; Layout.fillWidth: true
+                       Layout.minimumWidth: 80; elide: Text.ElideRight }
+            TaosText { visible: !list.compact; text: row.worker; font.pixelSize: Look.small; color: Look.textTertiary
+                       Layout.preferredWidth: 96; elide: Text.ElideRight }
+            Chip { text: Fmt.eventLabel(row.event); tone: row.tones[Fmt.eventTone(row.event)] }
+            TaosText {
                 visible: !list.compact
                 text: row.event === "request.finish" && row.duration_ms !== null ? Fmt.duration(row.duration_ms) : ""
-                font.pixelSize: 12; color: TaosStyle.textTertiary; horizontalAlignment: Text.AlignRight; Layout.preferredWidth: 64
+                font.pixelSize: Look.small; color: Look.textTertiary; horizontalAlignment: Text.AlignRight; Layout.preferredWidth: 64
             }
-            Txt {
+            TaosText {
                 visible: !list.compact
                 text: Fmt.tokens(row.ev)
-                font.pixelSize: 12; color: TaosStyle.textSecondary; horizontalAlignment: Text.AlignRight; Layout.preferredWidth: 130
+                font.pixelSize: Look.small; color: Look.textSecondary; horizontalAlignment: Text.AlignRight; Layout.preferredWidth: 130
             }
-            Txt { text: Fmt.relative(row.ts, list.nowSec); font.pixelSize: 12; color: TaosStyle.textTertiary; horizontalAlignment: Text.AlignRight; Layout.preferredWidth: 64 }
+            TaosText { text: Fmt.relative(row.ts, list.nowSec); font.pixelSize: Look.small; color: Look.textTertiary
+                       horizontalAlignment: Text.AlignRight; Layout.preferredWidth: 64 }
         }
     }
 }

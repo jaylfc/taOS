@@ -6,35 +6,41 @@ Build: `cmake -S native/apps/activity -B build -G Ninja -DCMAKE_PREFIX_PATH=<Qt 
 
 Design: `ActivityEngine` and `ModelActivityFeed` are the service layer (controller API through
 the foundation `Client`, `Client::http`, `Client::openStream`); QML holds view state only
-(scroll, expanded cards, the three feed filters). The graph history is a 60-sample in-memory
+(the page shown, scroll, opened lines, the three feed filters). The graph history is a 60-sample in-memory
 view buffer built from the polls; it is never saved and the web app keeps nothing richer.
+
+The look is the 28 December one, drawn with the shared parts (`Taos.Apps`): a side column with five
+sections (Now, Models, Jobs, Devices, Programs), each with one live line, and a page for each. Below
+720 px the app is one column: title, one line, the meters as cards, then the four sections as rows
+that open with Back (Esc works too).
 
 | Spec item | Status |
 |---|---|
-| Header: title, system line, Restart AI services (admin only), Refresh | done |
-| CPU card: overall %, load average, per-core bars "C{n} {GHz}", live graph | done |
-| NPU card (only if type present): freq, TOPS, per-core bars, debugfs hint when no cores | done |
-| Memory: usage bar, swap bar if any, ZRAM rows if any, graph | done |
-| GPU: one card per GPU the controller reports (`gpus[]`, `gpu.devices[]`, or the single `gpu` block); load and VRAM graphs; "Stats unavailable" | done in the app. The controller reports ONE GPU only, see Gaps |
-| Disk: usage, used/total GB, read/write rates, graph | done |
-| Thermal: zones in C, hot/warm/normal as colour AND word, graph of hottest | done |
-| Network: per-interface rx/tx, aggregate graph | done |
-| Loaded Models (n): local rows (host defaults to controller) + every worker backend `loaded_models` (strings or objects); exact empty string | done |
-| Cluster workers: refresh button, tier chip, status pill, backend chips, current and latent capability chips, exact empty state; docs link opens in the user's browser | done |
-| Worker status from heartbeat age (60 s / 300 s); `status` string when `last_heartbeat` missing (reduced and `cluster_read` tiers) | done |
-| Scheduler: counters (errors red, rejected amber), resource tiles, last 8 tasks coloured by status | done |
-| Top Processes: pid, user, name, CPU %, RSS | done |
-| Model Activity: history seed, SSE merged by `seq` (never replaced), 200 cap, filters (worker, model grow from seen; event types from server), live dot, event labels, duration and tokens with rate, relative time | done |
+| Side column: Now, Models (in memory, answering), Jobs (running; left out without a scheduler), Devices (online, away, unknown), Programs (most memory). A line with no data yet is empty | done |
+| Header: controller, cores and memory, Restart AI services (admin only), Refresh. Ctrl+R and F5 refresh | done |
+| One line per part the controller reports: Processor, Memory, one per graphics card, NPU, Network, Drives, Temperatures. A part that is not reported has no line | done |
+| Processor: overall %, clock, temperature when a zone is plainly the processor's, per-core bars (tap, or Left and Right, to read one core). Opened: name, architecture, load average | done |
+| Memory: used of total, %, swapped. Opened: swap figures and ZRAM rows | done |
+| Graphics card: load and graphics memory lines with a legend, used of total; "Stats unavailable" without readings. Opened: clock, memory % | done. The controller's own GPU detection limits what arrives, see Gaps |
+| NPU: type, TOPS, temperature, per-core bars, average; the debugfs note without core readings | done |
+| Network: in and out in bits per second with a legend. Opened: per interface | done |
+| Drives: read and written with a legend, % full, free. Opened: used of total, read and write rates | done |
+| Temperatures: every zone that is not already in its part's line, with "warm" and "hot" as words | done |
+| Charts: 2 px line, light fill for one line, end dot; repaint only on new data and never while hidden; text summary for assistive technology | done |
+| Now page: "In memory now" (size, what each does) and "Working on" (running jobs), hidden when empty | done |
+| Models page: loaded models (purpose, host, backend, memory, graphics memory) and the model activity feed (live state, filters, refresh, 200 cap) | done |
+| Jobs page: counters, what the scheduler can run on (current and potential), the last 8 jobs | done |
+| Devices page: workers (tier, state, hardware, backends, current and potential capabilities), refresh, link to add a worker | done |
+| Programs page: PID, user, name, CPU %, memory | done |
 | Model activity over the session cookie; local token shows "Sign in to see model activity" | done (tested fake and real) |
-| First batch: four calls in parallel, only `/api/activity` decides success, others keep last good, error string kept | done |
-| Cadence: 2 s batch (tasks `limit=8`), 10 s workers, manual refresh, refresh on window-active | done |
-| Pause when hidden (timers stop, stream closed); resume refreshes at once | done (improvement over the web app, per Native notes) |
-| States: spinner, "Activity data unavailable" + error, each empty state with the spec strings | done |
-| Restart dialog: confirm, running, done (per-unit results, "Restart results" list), error; 403 text "Admin access is required to restart AI services."; else server `error`; else "The restart request failed."; refresh after success | done |
-| Phone: one column, collapsible cards, Model Activity and Top Processes as pushed pages with Back | done (below 640 px wide) |
-| Accessibility: all spec labels, dialog role, graphs expose a text summary (now, average, peak), bars expose their value as text, no per-poll announcements (only state changes: live/offline, errors, restart result) | done |
-| Reduced motion (`TaosStyle.reduceMotion`): graph slide, bar and pulse animations off | done |
-| Inter font | set as the family; Inter is not installed on this host, screenshots from the offscreen harness use the fallback |
+| First batch: four calls in parallel, only `/api/activity` decides success, others keep last good | done |
+| Cadence: 2 s batch (tasks `limit=8`), 10 s workers, manual refresh, refresh on window-active; paused when hidden | done |
+| States: loading shapes, refused, offline, other failure (each with Try again); a banner over the last reading when a newer one fails | done |
+| Restart dialog: confirm, running, done (per-unit results, "Restart results" list), error; 403 text "Admin access is required to restart AI services."; else server `error`; else "The restart request failed."; refresh after success | done, unchanged in behaviour |
+| Worker status from heartbeat age (60 s / 300 s); `status` string when `last_heartbeat` is missing | done |
+| Accessibility: named lines, buttons and rows; dialog role; charts have a text summary (now, average, peak); core bars give their values as text; stable objectNames for agents; no per-poll announcements | done |
+| Keyboard: Tab through sections, buttons and lines, arrows in the side column and phone rows, Enter opens, Esc goes back | done |
+| Reduced motion (`TaosStyle.reduceMotion`): no transitions | done |
 
 ## Gaps and notes
 * **Multiple GPUs (controller change needed).** `tinyagentos/routes/activity.py:142-148` returns a
@@ -59,5 +65,12 @@ view buffer built from the polls; it is never saved and the web app keeps nothin
   deferred; each worker's hardware summary line is on its Cluster tile.
 * Glass blur does not render offscreen; the translucent fill, sheen and hairline do. Verify blur on
   a real desktop session.
-* Tests: `tst_fmt` (16), `tst_engine` (22, fake controller), `tst_activity_real` (real controller,
-  skipped unless `TAOS_REAL_URL`). `activity-shots` renders offscreen screenshots against the fake controller.
+* **Not shown because the controller does not report it:** how long it has been on, a count of all
+  programs (it lists ten), jobs waiting for a slot (the scheduler has no queue figure), and a job's
+  title.
+* **What a model is doing** comes from the model activity events (request start and finish). With a
+  filter set on the Models page, or without a session cookie, it is not guessed: no "answering".
+* Tests: `tst_fmt`, `tst_engine` (fake controller), `tst_activity_page` (the window: side lines, meters,
+  legends, admin, hidden window, phone, warnings), `tst_activity_touch`, `tst_signin`,
+  `tst_activity_real` (real controller, skipped unless `TAOS_REAL_URL`). `activity-shots` renders
+  offscreen screenshots against the fake controller; its scenes are listed at the top of `shots.cpp`.

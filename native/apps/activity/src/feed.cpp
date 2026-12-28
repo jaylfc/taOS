@@ -45,6 +45,7 @@ void ModelActivityFeed::setWorker(const QString &v)
     if (m_worker == v) return;
     m_worker = v;
     Q_EMIT filtersChanged();
+    Q_EMIT statesChanged();
     if (m_active) restart(true);
 }
 void ModelActivityFeed::setModelFilter(const QString &v)
@@ -52,6 +53,7 @@ void ModelActivityFeed::setModelFilter(const QString &v)
     if (m_modelFilter == v) return;
     m_modelFilter = v;
     Q_EMIT filtersChanged();
+    Q_EMIT statesChanged();
     if (m_active) restart(true);
 }
 void ModelActivityFeed::setEventType(const QString &v)
@@ -59,6 +61,7 @@ void ModelActivityFeed::setEventType(const QString &v)
     if (m_event == v) return;
     m_event = v;
     Q_EMIT filtersChanged();
+    Q_EMIT statesChanged();
     if (m_active) restart(true);
 }
 
@@ -129,6 +132,7 @@ void ModelActivityFeed::restart(bool clear)
             return;
         m_loading = false;
         Q_EMIT loadingChanged();
+        Q_EMIT statesChanged();
         if (!r.ok()) {
             const bool auth = r.error.kind() == Error::Unauthenticated;
             setError(auth ? tr("Sign in to see model activity") : r.error.userMessage(), auth);
@@ -190,6 +194,37 @@ void ModelActivityFeed::absorb(const QJsonArray &events)
         Q_EMIT optionsChanged();
 }
 
+QVariantMap ModelActivityFeed::states() const
+{
+    QVariantMap out;
+    if (m_loading || !m_error.isEmpty() || !m_worker.isEmpty() || !m_modelFilter.isEmpty() || !m_event.isEmpty())
+        return out;
+    for (auto it = m_bySeq.constBegin(); it != m_bySeq.constEnd(); ++it) { // oldest first
+        const QString model = it->value(u"model"_s).toString();
+        if (model.isEmpty())
+            continue;
+        QVariantMap s = out.value(model).toMap();
+        const QString event = it->value(u"event"_s).toString();
+        const double ts = it->value(u"ts"_s).toDouble();
+        int open = s.value(u"open"_s).toInt();
+        if (event == u"request.start"_s) {
+            ++open;
+            s[u"since"_s] = ts;
+        } else if (event == u"request.finish"_s) {
+            open = std::max(0, open - 1);
+            const QJsonValue rate = it->value(u"token_rate"_s);
+            if (rate.isDouble())
+                s[u"rate"_s] = rate.toDouble();
+        } else if (event == u"model.unload"_s || event == u"model.evict"_s) {
+            open = 0;
+        }
+        s[u"open"_s] = open;
+        s[u"last"_s] = ts;
+        out[model] = s;
+    }
+    return out;
+}
+
 void ModelActivityFeed::publish()
 {
     QJsonArray rows;
@@ -199,6 +234,7 @@ void ModelActivityFeed::publish()
     }
     m_model->setRows(rows);
     Q_EMIT eventsChanged();
+    Q_EMIT statesChanged();
 }
 
 } // namespace Taos::Activity

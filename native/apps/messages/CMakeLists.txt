@@ -51,6 +51,18 @@ add_test(NAME apps_tst_history COMMAND ${CMAKE_COMMAND} -E env XDG_RUNTIME_DIR=$
          QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software $<TARGET_FILE:tst_history>)
 set_tests_properties(apps_tst_history PROPERTIES TIMEOUT 300)
 
+# The side column look: the list itself.
+add_executable(tst_side_look tests/tst_side_look.cpp)
+target_link_libraries(tst_side_look PRIVATE taos_messages_engine taosqt Qt6::Test Qt6::Quick Qt6::QuickControls2 Qt6::Qml)
+target_include_directories(tst_side_look PRIVATE ${CMAKE_CURRENT_SOURCE_DIR} ${CMAKE_CURRENT_SOURCE_DIR}/../tests)
+target_compile_definitions(tst_side_look PRIVATE FAKE_APPS_PY="${CMAKE_CURRENT_SOURCE_DIR}/tests/fake_chat_controller.py")
+taos_apps_use_common(tst_side_look)
+qt_add_resources(tst_side_look "tst_side_look_qml" PREFIX "/my.taos.messages" BASE ${CMAKE_CURRENT_SOURCE_DIR} FILES ${_abs})
+add_test(NAME apps_tst_side_look COMMAND ${CMAKE_COMMAND} -E env XDG_RUNTIME_DIR=${CMAKE_CURRENT_BINARY_DIR}/rt_side_look
+         XDG_CONFIG_HOME=${CMAKE_CURRENT_BINARY_DIR}/cfg_side_look
+         QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software $<TARGET_FILE:tst_side_look>)
+set_tests_properties(apps_tst_side_look PROPERTIES TIMEOUT 300)
+
 # What lands while a page is on its way, and what a dropped socket missed.
 add_executable(tst_inflight tests/tst_inflight.cpp)
 target_link_libraries(tst_inflight PRIVATE taos_messages_engine taosqt Qt6::Test Qt6::Quick)
@@ -96,6 +108,22 @@ add_test(NAME apps_tst_messages_touch COMMAND ${CMAKE_COMMAND} -E env XDG_RUNTIM
          XDG_CONFIG_HOME=${CMAKE_CURRENT_BINARY_DIR}/cfg_touch
          QT_QPA_PLATFORM=offscreen $<TARGET_FILE:tst_messages_touch>)
 set_tests_properties(apps_tst_messages_touch PROPERTIES TIMEOUT 300)
+
+# The header and the text field: what it measures and at which width.
+add_executable(tst_field_look tests/tst_field_look.cpp)
+target_link_libraries(tst_field_look PRIVATE taos_messages_engine taosqt Qt6::Test Qt6::Quick Qt6::QuickControls2 Qt6::Qml)
+target_include_directories(tst_field_look PRIVATE ${CMAKE_CURRENT_SOURCE_DIR} ${CMAKE_CURRENT_SOURCE_DIR}/../tests)
+target_compile_definitions(tst_field_look PRIVATE FAKE_APPS_PY="${CMAKE_CURRENT_SOURCE_DIR}/tests/fake_chat_controller.py")
+taos_apps_use_common(tst_field_look)
+set(_abs)
+foreach(f ${MESSAGES_QML})
+  list(APPEND _abs ${CMAKE_CURRENT_SOURCE_DIR}/${f})
+endforeach()
+qt_add_resources(tst_field_look "tst_field_look_qml" PREFIX "/my.taos.messages" BASE ${CMAKE_CURRENT_SOURCE_DIR} FILES ${_abs})
+add_test(NAME apps_tst_field_look COMMAND ${CMAKE_COMMAND} -E env XDG_RUNTIME_DIR=${CMAKE_CURRENT_BINARY_DIR}/rt_tst_field_look
+         XDG_CONFIG_HOME=${CMAKE_CURRENT_BINARY_DIR}/cfg_tst_field_look
+         QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software $<TARGET_FILE:tst_field_look>)
+set_tests_properties(apps_tst_field_look PROPERTIES TIMEOUT 300)
 
 # Messages people: search, start a chat, the state file.
 add_executable(tst_people tests/tst_people.cpp)

@@ -59,7 +59,7 @@ TaosWindow {
             visible: !win.compact || !win.inDetail
             Layout.fillHeight: true
             Layout.fillWidth: win.compact
-            Layout.preferredWidth: win.compact ? -1 : Look.sideNarrow
+            Layout.preferredWidth: win.compact ? -1 : Look.sideShort
             title: qsTr("Settings")
             searchName: qsTr("Search settings")
             color: win.compact ? Look.ground : Look.surface

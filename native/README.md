@@ -410,6 +410,7 @@ it. `Choice` is the shared `Segmented` showing what is stored. The side column i
 Appearance draws Dark, Light and Follow the day as small desktops from each variant's own colours and the current
 wallpaper (`SettingsContext::modePreview`, read only). Tests: `tests/tst_newlook.cpp` (`ctest -R settings_newlook`).
 Pictures of every page and state: `look_shots <outdir> [loading|offline]`.
+Its side column is `Look.sideShort`, its page column `Look.pageWidth` and its group corners `Look.radiusGroup`.
 
 ### Settings > Graphics and memory (`native/apps/settings`, section `gpu`)
 
@@ -462,6 +463,14 @@ overlap. `group_picker_reaches` (`tst_store_touch.cpp`) holds the gaps and runs 
 ## Shared app kit (`native/apps/common`, QML module `Taos.Apps`)
 
 Every first-party app draws from the same parts, so a fix here reaches all of them.
+
+* **Activity** is its own CMake project (`native/apps/activity`) and adds `native/apps/common` as a
+  subdirectory itself, before `src` and `tests`, then calls `taos_apps_use_common` for the app and
+  each program that loads its pages. Its layout and states are in `apps/PARITY-activity.md`.
+* **Meter and chart tokens** in `Look`: `chart1` and `chart2` are the first and second line of a chart (accent
+  and purple, so two lines tell apart in every theme; a legend with words is still needed). `sideNarrow`,
+  `meterRow`, `meterName`, `meterValue`, `chartHeight`, `coreHeight`, `discHead` and `discRow` are the sizes of a
+  meter line and its discs.
 
 * **Icons** are `Glyph { name: "..." }`. The names are the keys of `paths` in
   `Glyph.qml`. A name that is not there draws nothing and logs a warning, and

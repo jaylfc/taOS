@@ -9,6 +9,7 @@
 #include <QUrl>
 #include <QtQml/qqml.h>
 #include <algorithm>
+#include <utility>
 
 #include "chatlogic.h"
 
@@ -56,17 +57,6 @@ QString loadWords(const Taos::Error &e)
     return QCoreApplication::translate("NotesEngine", "The notes could not be loaded. Try again.");
 }
 
-QString saveWords(const Taos::Error &e)
-{
-    if (e.kind() == Taos::Error::Network)
-        return QCoreApplication::translate("NotesEngine", "The note was not saved: the controller cannot be reached. Your text is kept.");
-    if (e.kind() == Taos::Error::NotFound)
-        return QCoreApplication::translate("NotesEngine", "The note was not saved: it no longer exists.");
-    if (e.kind() == Taos::Error::Forbidden)
-        return QCoreApplication::translate("NotesEngine", "The note was not saved: you are not allowed to change notes here.");
-    return QCoreApplication::translate("NotesEngine", "The note was not saved. Your text is kept; try again.");
-}
-
 QString deleteWords(const Taos::Error &e)
 {
     if (e.kind() == Taos::Error::Network)
@@ -81,6 +71,8 @@ QString deleteWords(const Taos::Error &e)
 
 NotesEngine::NotesEngine(QObject *parent) : QObject(parent) {}
 
+NotesEngine::~NotesEngine() { putDraftsAway(); }
+
 void NotesEngine::registerTypes() { qmlRegisterType<NotesEngine>("Taos.Projects", 1, 0, "NotesEngine"); }
 
 Taos::Client *NotesEngine::client() const { return m_client ? m_client.data() : Taos::defaultClient(); }
@@ -89,10 +81,10 @@ void NotesEngine::setProjectId(const QString &id)
 {
     if (id == m_projectId)
         return;
-    m_projectId = id;
-    // every answer still on its way belongs to the old project
+    const QString left = std::exchange(m_projectId, id);
+    // every list or delete answer still on its way belongs to the old project
     ++m_loadGen;
-    ++m_writeGen;
+    ++m_deleteGen;
     m_notes.clear();
     m_current.clear();
     m_currentHtml.clear();
@@ -101,15 +93,25 @@ void NotesEngine::setProjectId(const QString &id)
     m_askedNames.clear();
     m_namesInFlight = false;
     m_namesAgain = false;
-    setBusy(false);
+    m_deleting = false;
+    updateBusy();
     setActionError({});
+    setConflict({});    // the next save of that draft finds it again
+    if (!m_drafts.value(left).dirty() && !m_saves.contains(left))
+        m_drafts.remove(left);
     Q_EMIT projectIdChanged();
+    Q_EMIT draftChanged();
     Q_EMIT notesChanged();
     rebuildVisible();
     Q_EMIT currentNoteChanged();
     setState(u"loading"_s);
     if (m_active && !m_projectId.isEmpty())
         refresh();
+    // The project is changed already. Its draft waits there; ask what to do with it. A save on its way answers itself.
+    if (m_drafts.contains(left) && !m_saves.contains(left))
+        setAsk({u"project"_s, left, {}, {}, {}});
+    else if (!m_ask.kind.isEmpty() && (m_ask.kind == u"leave"_s || m_ask.project == m_projectId))
+        setAsk({});
 }
 
 void NotesEngine::setActive(bool a)
@@ -130,13 +132,19 @@ void NotesEngine::setState(const QString &s, const QString &err)
     Q_EMIT stateChanged();
 }
 
-void NotesEngine::setBusy(bool b, bool deleting)
+void NotesEngine::setDeleting(bool on)
 {
-    if (m_busy == b && m_deleting == (b && deleting))
+    if (m_deleting == on)
         return;
-    m_busy = b;
-    m_deleting = b && deleting;
+    m_deleting = on;
+    updateBusy();
+}
+
+void NotesEngine::updateBusy()
+{
+    m_busy = m_deleting || m_saves.contains(m_projectId);
     Q_EMIT busyChanged();
+    Q_EMIT askChanged();
 }
 
 void NotesEngine::setActionError(const QString &e)
@@ -156,19 +164,6 @@ void NotesEngine::setSearchText(const QString &s)
     m_search = s;
     Q_EMIT searchTextChanged();
     rebuildVisible();
-}
-
-QString NotesEngine::firstLine(const QString &body)
-{
-    QString t = body;
-    t.replace(u"\r\n"_s, u"\n"_s);
-    t.replace(u'\r', u'\n');
-    for (const QString &line : t.split(u'\n')) {
-        const QString trimmed = line.trimmed();
-        if (!trimmed.isEmpty())
-            return trimmed.left(140);
-    }
-    return {};
 }
 
 QString NotesEngine::webLinksOnly(const QString &html)
@@ -202,7 +197,7 @@ QVariantMap NotesEngine::rowOf(const QJsonObject &o) const
                     {u"authorKind"_s, o.value(u"author_kind"_s).toString()},
                     {u"createdAt"_s, o.value(u"created_at"_s).toDouble()},
                     {u"updatedAt"_s, o.value(u"updated_at"_s).toDouble()},
-                    {u"preview"_s, firstLine(body)}};
+                    {u"preview"_s, notePreview(body)}};
     nameRow(row);
     return row;
 }
@@ -416,105 +411,27 @@ void NotesEngine::clearSelection()
     setCurrent({});
 }
 
-void NotesEngine::finishWrite()
+void NotesEngine::setConflict(const QVariantMap &row)
 {
-    setBusy(false);
-}
-
-void NotesEngine::createNote(const QString &title, const QString &body)
-{
-    if (m_projectId.isEmpty() || !client() || m_busy)
+    if (m_conflictNote.isEmpty() && row.isEmpty())
         return;
-    setBusy(true);
-    setActionError({});
-    const int gen = ++m_writeGen;
-    const QString project = m_projectId;
-    const QJsonObject payload{{u"title"_s, title}, {u"body"_s, body}};
-    client()->http(u"POST"_s, u"/api/projects/%1/notes"_s.arg(enc(project)), {}, payload)
-        ->then(this, [this, gen, project](const Taos::Result &r) {
-            if (gen != m_writeGen || project != m_projectId)
-                return;
-            finishWrite();
-            if (!r.ok()) {
-                setActionError(saveWords(r.error));
-                return;
-            }
-            // a list answer from before this note is older than it: drop it
-            ++m_loadGen;
-            const QVariantMap row = rowOf(r.value.toObject());
-            QVariantList next;
-            next.reserve(m_notes.size() + 1);
-            next << row;
-            for (const QVariant &v : std::as_const(m_notes))
-                if (v.toMap().value(u"id"_s).toString() != row.value(u"id"_s).toString())
-                    next << v;
-            m_notes = next;
-            sortNotes();
-            Q_EMIT notesChanged();
-            rebuildVisible();
-            setCurrent(row);
-            if (m_state != u"ready"_s) {
-                // the first load is still on its way and was dropped above: ask again for the whole list
-                setState(u"ready"_s);
-                refresh();
-            }
-            if (wantedName(row.value(u"authorId"_s).toString()))
-                fetchNames();
-            Q_EMIT noteSaved(row.value(u"id"_s).toString());
-        });
-}
-
-void NotesEngine::updateNote(const QString &noteId, const QString &title, const QString &body)
-{
-    if (m_projectId.isEmpty() || !client() || noteId.isEmpty() || m_busy)
-        return;
-    setBusy(true);
-    setActionError({});
-    const int gen = ++m_writeGen;
-    const QString project = m_projectId;
-    const QJsonObject payload{{u"title"_s, title}, {u"body"_s, body}};
-    client()->http(u"PATCH"_s, u"/api/projects/%1/notes/%2"_s.arg(enc(project), enc(noteId)), {}, payload)
-        ->then(this, [this, gen, project, noteId](const Taos::Result &r) {
-            if (gen != m_writeGen || project != m_projectId)
-                return;
-            finishWrite();
-            if (!r.ok()) {
-                setActionError(saveWords(r.error));
-                return;
-            }
-            ++m_loadGen;
-            const QVariantMap row = rowOf(r.value.toObject());
-            bool found = false;
-            for (QVariant &v : m_notes) {
-                if (v.toMap().value(u"id"_s).toString() == noteId) {
-                    v = row;
-                    found = true;
-                }
-            }
-            if (!found)
-                m_notes << row;
-            sortNotes();
-            Q_EMIT notesChanged();
-            rebuildVisible();
-            setCurrent(row);
-            setState(u"ready"_s);
-            Q_EMIT noteSaved(noteId);
-        });
+    m_conflictNote = row;
+    Q_EMIT conflictChanged();
 }
 
 void NotesEngine::deleteNote(const QString &noteId)
 {
     if (m_projectId.isEmpty() || !client() || noteId.isEmpty() || m_busy)
         return;
-    setBusy(true, true);
+    setDeleting(true);
     setActionError({});
-    const int gen = ++m_writeGen;
+    const int gen = ++m_deleteGen;
     const QString project = m_projectId;
     client()->http(u"DELETE"_s, u"/api/projects/%1/notes/%2"_s.arg(enc(project), enc(noteId)))
         ->then(this, [this, gen, project, noteId](const Taos::Result &r) {
-            if (gen != m_writeGen || project != m_projectId)
+            if (gen != m_deleteGen || project != m_projectId)
                 return;
-            finishWrite();
+            setDeleting(false);
             if (!r.ok()) {
                 setActionError(deleteWords(r.error));
                 return;
