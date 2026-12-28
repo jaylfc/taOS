@@ -133,9 +133,11 @@ def cmd_status(args):
     elif lock.get("due_in") is not None:
         print("lock due in %d s (the screensaver start has passed)" % lock["due_in"])
     print("timers armed: %s" % (", ".join("%gs" % (ms / 1000) for ms in running["armed_ms"]) or "none"))
-    print("paused by inhibit: %s (%d held)" % ("yes" if running["paused"] else "no", len(running["inhibitors"])))
+    print("paused by a video: %s (%d held)" % ("yes" if running["paused"] else "no", len(running["inhibitors"])))
     for name, what in sorted(running["names"].items()):
         print("screensaver service %s: %s" % (name, what))
+    for held in running["inhibitors"]:
+        print("  held by %s (%s): %s" % (held["application"], "video" if held["video"] else "other", held["reason"] or "no reason given"))
     return 0
 
 

@@ -136,7 +136,7 @@ Catalog *Catalog::withBuiltins(QObject *parent)
         c->addSection({QString::fromUtf16(id), title, QString::fromUtf16(icon), QString::fromUtf16(comp), kw});
     };
     sec(u"appearance", tr("Appearance"), u"appearance", u"AppearancePage.qml",
-        {tr("theme"), tr("dark"), tr("light"), tr("colour"), tr("color"), tr("motion"), tr("animation")});
+        {tr("theme"), tr("dark"), tr("light"), tr("colour"), tr("color"), tr("motion"), tr("animation"), tr("wallpaper"), tr("background")});
     sec(u"display", tr("Displays"), u"display", u"DisplayPage.qml",
         {tr("screen"), tr("monitor"), tr("resolution"), tr("refresh"), tr("scale"), tr("size")});
     sec(u"lock", tr("Lock and screen"), u"lock", u"LockPage.qml",
@@ -168,6 +168,8 @@ Catalog *Catalog::withBuiltins(QObject *parent)
         {tr("dark mode"), tr("light mode"), tr("auto"), tr("night")});
     set(u"appearance.theme", u"appearance", tr("Theme"), tr("The colours of taOS and its apps."),
         {tr("graphite"), tr("colours"), tr("palette"), tr("accent")});
+    set(u"appearance.wallpaper", u"appearance", tr("Wallpaper"), tr("The picture behind your windows and on the lock screen."),
+        {tr("background"), tr("picture"), tr("desktop"), tr("lock screen")});
     set(u"appearance.windowButtons", u"appearance", tr("Window buttons"), tr("Which side the close, minimise and full size buttons are on."),
         {tr("close"), tr("minimise"), tr("title bar"), tr("left"), tr("right")});
     set(u"appearance.reduceMotion", u"appearance", tr("Reduce motion"), tr("Fewer animations."),
@@ -253,6 +255,7 @@ Catalog *Catalog::withBuiltins(QObject *parent)
         {tr("screenshot"), tr("trash"), tr("error"), tr("login"), tr("device"), tr("notification")});
     set(u"sound.quiet", u"sound", tr("Stay quiet"), tr("Do Not Disturb and the lock screen."), {tr("dnd"), tr("do not disturb"), tr("lock")});
     set(u"network.wifi", u"network", tr("Wi-Fi"), tr("Turn Wi-Fi on or off and join a network."), {tr("wifi"), tr("wireless"), tr("internet"), tr("password")});
+    set(u"network.ethernet", u"network", tr("Ethernet"), tr("Turn wired Ethernet on or off."), {tr("ethernet"), tr("cable"), tr("wired"), tr("lan")});
     set(u"network.status", u"network", tr("Connection"), tr("How this device is connected right now."), {tr("ethernet"), tr("cable"), tr("online")});
     set(u"network.bluetooth", u"network", tr("Bluetooth"), tr("Turn Bluetooth on or off and connect devices."), {tr("headphones"), tr("pair"), tr("keyboard"), tr("mouse")});
     set(u"controller.current", u"controller", tr("Main controller"), tr("The controller this device is signed in to."), {tr("address"), tr("server"), tr("signed in")});

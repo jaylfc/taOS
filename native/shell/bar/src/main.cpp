@@ -17,6 +17,7 @@
 #include <unistd.h>
 
 #include "desktopview.h"
+#include "dockpresence.h"
 #include "barmanager.h"
 #include "audio.h"
 #include "baripc.h"
@@ -184,7 +185,10 @@ int main(int argc, char **argv) {
     Workspaces workspaces(&swayMsg);
     if (haveSway) workspaces.start();
     DesktopView desktopView;   // the shared desktop view setting (icons or overview), see common/desktopview.h
+    DockPresenceClient dockPresence(QDBusConnection::sessionBus());
+    dockPresence.start();
     qmlRegisterSingletonInstance("Taos.Bar", 1, 0, "DesktopView", &desktopView);
+    qmlRegisterSingletonInstance("Taos.Bar", 1, 0, "DockPresence", &dockPresence);
     qmlRegisterSingletonInstance("Taos.Bar", 1, 0, "Workspaces", &workspaces);
     qmlRegisterSingletonInstance("Taos.Bar", 1, 0, "Display", &display);
     qmlRegisterSingletonInstance("Taos.Bar", 1, 0, "Theme", &theme);
@@ -213,6 +217,7 @@ int main(int argc, char **argv) {
     o.displayMenuUrl = QStringLiteral("qrc:/taos/bar/qml/DisplayMenu.qml");
     o.osdUrl = QStringLiteral("qrc:/taos/bar/qml/Osd.qml");
     o.host = &menuHost;
+    o.dockPresence = &dockPresence;
     BarManager mgr(o);
 
     fprintf(stderr, "taos-bar %s outputs=%s theme=%s/%s source=%s height=%d reduce-motion=%d\n", TAOS_BAR_VERSION,

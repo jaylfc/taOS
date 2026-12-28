@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // toastshot: renders toasts offscreen over the wallpaper, for screenshots and design review.
-//   toastshot <out.png> [--scene default|reply|critical|grouped|decision|decision-sent|dm-reply|board|board-reply|long|focus|refused] [--size WxH] [--theme id] [--light]
+//   toastshot <out.png> [--scene default|reply|critical|grouped|decision|decision-reply|decision-sent|dm-reply|board|board-reply|long|focus|refused] [--size WxH] [--theme id] [--light]
 //             [--position top-right|top-left|bottom-right|bottom-left] [--wallpaper file|none]
 // board is every card of the design board (newest first, so added in reverse); long is a decision too long to
 // approve; focus puts the keyboard on a tick, which shows Hide and a tooltip.
@@ -115,7 +115,14 @@ int main(int argc, char **argv)
         {u"has_default"_s, true}, {u"inline_reply"_s, true}, {u"reply_placeholder"_s, u"Reply to Research agent"_s},
         {u"location"_s, u"taOS controller"_s}, {u"expire_ms"_s, 0}, {u"awaits_answer"_s, true}, {u"actions"_s, QJsonArray()}};
 
-    if (scene == u"decision"_s || scene == u"decision-sent"_s) {
+    if (scene == u"decision-reply"_s) {
+        model.add(build);
+        model.add(toastFromPresenter(dmJson));
+        model.add(toastFromPresenter(decisionJson));
+        // the decision's field is open with the note the person typed, as it is after a refused answer
+        model.setDraft(u"fd:1073741824"_s, QString(u"the summary of the three papers"));
+        model.setReplyOpen(u"fd:1073741824"_s, true);
+    } else if (scene == u"decision"_s || scene == u"decision-sent"_s) {
         model.add(build);
         model.add(toastFromPresenter(dmJson));
         model.add(toastFromPresenter(decisionJson));

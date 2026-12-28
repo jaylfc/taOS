@@ -27,7 +27,7 @@ struct DockItem {
     QString location;         // X-taOS-Location of this item's app ("host", "app-group:<name>", ...); empty when there is none
     bool showLocationMark = false;   // the corner mark is worth showing: a duplicated name or a non-host item
     QString name, icon, title;
-    bool pinned = false, running = false, focused = false, launching = false;
+    bool pinned = false, running = false, focused = false, urgent = false, launching = false;
     bool canNewWindow = false;   // a second window can be asked for (an action, or an app that allows several)
     QVector<int> windows;     // every window of the app, minimised ones included, by id
     int minimisedCount = 0;
@@ -70,7 +70,7 @@ class DockModel : public QAbstractListModel {
     Q_PROPERTY(int pinnedCount READ pinnedCount NOTIFY countChanged)
     Q_PROPERTY(int pinnedStart READ pinnedStart NOTIFY countChanged)
 public:
-    enum Role { KindRole = Qt::UserRole + 1, KeyRole, NameRole, IconRole, PinnedRole, RunningRole, FocusedRole, LaunchingRole,
+    enum Role { KindRole = Qt::UserRole + 1, KeyRole, NameRole, IconRole, PinnedRole, RunningRole, FocusedRole, UrgentRole, LaunchingRole,
                 WindowCountRole, MinimisedCountRole, AccessibleRole, TooltipRole, WindowIdRole, TitleRole, LocationRole,
                 ShowLocationMarkRole, TooltipDetailRole,   // TooltipDetailRole: the tip's second line, the location
                 ZoneRole, ItemIdRole, BadgeRole, RowRole, ZoneLabelRole };
@@ -78,6 +78,8 @@ public:
     explicit DockModel(QObject *parent = nullptr);
 
     void setZones(const QVector<DockZone> &zones);
+    void setVisibleMetrics(const QStringList &ids);
+    QStringList visibleMetrics() const { return m_visibleMetrics; }
     void setNotificationCount(int n);                       // -1: unknown
     void setDecisionCount(int n);                           // -1: unknown
     void setDownloads(int count, const QString &newest);   // count -1: unknown
@@ -138,6 +140,7 @@ private:
     QSet<QString> m_launching;
     QVector<SpaceInfo> m_spaces;
     QVector<DockZone> m_zones = DockZones::defaults();
+    QStringList m_visibleMetrics;
     int m_notifications = -1;
     int m_decisions = -1;
     int m_downloads = -1;

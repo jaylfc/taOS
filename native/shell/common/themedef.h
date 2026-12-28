@@ -61,6 +61,7 @@ struct Skin {
     int windowRadius = 0;                     // 0..32 px, corner radius of windows (compositor, swayfx only)
     int windowGap = 8;                        // 0..32 px, gap between tiled windows (compositor)
     QString wallpaper;                        // "" or a png/jpg file name inside the theme folder
+    QString wallpaperId;                      // "" or a plain wallpaper id from the wallpaper index
     bool operator==(const Skin &o) const {
         return fontDisplay == o.fontDisplay && fontData == o.fontData && fonts == o.fonts && titleCase == o.titleCase
             && titleTracking == o.titleTracking && focusBorder == o.focusBorder && brackets == o.brackets && blur == o.blur
@@ -68,14 +69,14 @@ struct Skin {
             && fontFamily == o.fontFamily && fontSize == o.fontSize && iconStroke == o.iconStroke
             && titleBarHeight == o.titleBarHeight && buttonShape == o.buttonShape && buttonSize == o.buttonSize
             && buttonOrder == o.buttonOrder && activeTitle == o.activeTitle && titleAlign == o.titleAlign && barSurface == o.barSurface && dockSurface == o.dockSurface
-            && density == o.density && windowRadius == o.windowRadius && windowGap == o.windowGap && wallpaper == o.wallpaper;
+            && density == o.density && windowRadius == o.windowRadius && windowGap == o.windowGap && wallpaper == o.wallpaper && wallpaperId == o.wallpaperId;
     }
 };
 
 // Optional `layout` section: which shell pieces exist and where they sit. Same rule: absent means today's shell.
 struct LayoutSpec {
     bool topBar = true;                       // the top status bar exists
-    int barHeight = 40;                       // 24..64 px
+    int barHeight = 34;                       // 24..64 px
     QString barEdge = QStringLiteral("top");  // top | bottom
     QString clock = QStringLiteral("right");  // left | center | right, in the top bar (in the taskbar the clock is in the tray)
     QString barStyle = QStringLiteral("bar"); // bar | strip: the top bar as a thin instrument strip (marks, workspace ticks, tick meter volume)

@@ -16,21 +16,25 @@ CHECK = NATIVE / "ci" / "check-bundle-components.py"
 
 PIECES = (
     "taos-bar taos-dock taos-window taos-display taos-theme taos-launcher taos-search taos-notifyd "
-    "taos-appgroups taos-desktop-icons taos-toasts taos-saver-host"
+    "taos-pilld taos-appgroups taos-desktop-icons taos-toasts taos-saver-host"
 ).split()
-APPS = (
-    "taos-dashboard taos-notifications taos-decisions taos-settings taos-agents taos-messages "
-    "taos-projects taos-task taos-store taos-setup"
-).split()
+# One desktop file per app of ours; its Exec line names the program the apps build makes.
+APPS = sorted(
+    line.removeprefix("Exec=").split()[0]
+    for entry in (NATIVE / "apps" / "desktop").glob("my.taos.*.desktop")
+    for line in entry.read_text().splitlines()
+    if line.startswith("Exec=")
+)
+
 
 def _stand_in(path: Path) -> None:
     path.write_text("#!/bin/sh\nexit 0\n")
     path.chmod(0o755)
 
 
-def _bundle(tmp_path: Path, pieces: list[str]) -> Path:
+def _bundle(tmp_path: Path, pieces: list[str], *, with_kwin_qml: bool = True) -> Path:
     """Install the given shell pieces with the real installer and pack the root with the real packer."""
-    shell, apps, root, out = (tmp_path / n for n in ("shell", "apps", "root", "out"))
+    shell, apps, kwin_qml, root, out = (tmp_path / n for n in ("shell", "apps", "kwin-qml", "root", "out"))
     for d in (shell, apps, root / "usr" / "bin"):
         d.mkdir(parents=True)
     for name in pieces:
@@ -38,8 +42,16 @@ def _bundle(tmp_path: Path, pieces: list[str]) -> Path:
     for name in APPS:
         _stand_in(apps / name)
     _stand_in(root / "usr" / "bin" / "spectacle")
+    install_cmd = ["sh", NATIVE / "install-desktop.sh", "--root", root, "--shell-build", shell, "--apps-build", apps]
+    if with_kwin_qml:
+        mod = kwin_qml / "org" / "taos" / "kwin" / "glassregion"
+        mod.mkdir(parents=True)
+        (mod / "qmldir").write_text("module org.taos.kwin.glassregion\nplugin taosglassregionplugin\n")
+        (mod / "qt-abi").write_text("6.8\n")
+        _stand_in(mod / "libtaosglassregionplugin.so")
+        install_cmd.extend(["--kwin-qml-dir", kwin_qml])
     for command in (
-        ["sh", NATIVE / "install-desktop.sh", "--root", root, "--shell-build", shell, "--apps-build", apps],
+        install_cmd,
         ["sh", NATIVE / "ci" / "build-native-bundle.sh", "--root", root, "--out", out],
     ):
         r = subprocess.run([str(c) for c in command], capture_output=True, text=True, umask=0o022)
@@ -59,6 +71,8 @@ def test_bundle_with_the_overview_desktop_passes(tmp_path):
     ).stdout.split()
     assert "opt/taos/shell/bin/taos-overview-desktop" in listing
     assert "usr/local/bin/taos-overview-desktop" in listing
+    assert "opt/taos/shell/bin/taos-pilld" in listing
+    assert "usr/local/bin/taos-pilld" in listing
     r = _check(archive)
     assert r.returncode == 0, r.stdout + r.stderr
 
@@ -118,6 +132,20 @@ def test_a_granted_program_must_be_in_the_bundle(tmp_path):
     r = _check(_bundle(tmp_path, [p for p in PIECES if p != "taos-saver-host"] + ["taos-overview-desktop"]))
     assert r.returncode == 1, r.stdout + r.stderr
     assert "opt/taos/shell/bin/taos-saver-host (granted by my.taos.saver.desktop)" in r.stderr
+
+
+def test_bundle_without_kwin_glassregion_qml_fails(tmp_path):
+    r = _check(_bundle(tmp_path, [*PIECES, "taos-overview-desktop"], with_kwin_qml=False))
+    assert r.returncode == 1, r.stdout + r.stderr
+    assert "opt/taos/shell/kwin-qml/org/taos/kwin/glassregion/qmldir" in r.stderr
+
+
+def test_bundle_without_one_of_our_apps_fails(tmp_path):
+    root = _unpacked(tmp_path, _bundle(tmp_path, [*PIECES, "taos-overview-desktop"]))
+    (root / "opt/taos/apps/bin/taos-cluster").unlink()
+    r = subprocess.run(["python3", str(CHECK), str(root)], capture_output=True, text=True)
+    assert r.returncode == 1, r.stdout + r.stderr
+    assert "opt/taos/apps/bin/taos-cluster" in r.stderr
 
 
 def test_ci_checks_the_packed_bundle():

@@ -1,8 +1,60 @@
 #!/bin/sh
 set -e
+root=${DPKG_ROOT:-${TAOS_ROOT:-}}
 # The sway session's configuration files are not part of this package any more: remove them as
 # conffiles (an unmodified one is deleted, a modified one is kept as <name>.dpkg-bak).
 dpkg-maintscript-helper rm_conffile /etc/taos/sway/config 0.2.0~ -- "$@"
 dpkg-maintscript-helper rm_conffile /etc/taos/sway/config-effects 0.2.0~ -- "$@"
 dpkg-maintscript-helper rm_conffile /etc/taos/sway.d/00-taos.conf 0.2.0~ -- "$@"
+
+# Ensure NetworkManager leaves existing cable connections, bridges, tunnels and container links
+# untouched on first start. Never overwrite an existing user file in conf.d.
+case "$1" in
+    install|upgrade)
+        nm_conf="$root/etc/NetworkManager/conf.d/50-taos.conf"
+        if [ ! -e "$nm_conf" ]; then
+            other=0
+            for f in "$root/etc/network/interfaces" "$root/etc/network/interfaces.d"/*; do
+                [ -f "$f" ] || continue
+                if awk '/^[[:space:]]*(#|$)/ { next } $1 == "iface" && $2 != "lo" { found=1 } END { exit !found }' "$f"; then
+                    other=1
+                    break
+                fi
+            done
+            if [ "$other" -eq 0 ]; then
+                for d in "$root/etc/systemd/network" "$root/run/systemd/network"; do
+                    [ -d "$d" ] || continue
+                    for f in "$d"/*.network; do
+                        if [ -f "$f" ]; then
+                            other=1
+                            break 2
+                        fi
+                    done
+                done
+            fi
+            if [ "$other" -eq 0 ] && [ -d "$root/etc/netplan" ]; then
+                for f in "$root/etc/netplan"/*.yaml "$root/etc/netplan"/*.yml; do
+                    if [ -f "$f" ]; then
+                        other=1
+                        break
+                    fi
+                done
+            fi
+            mkdir -p "$root/etc/NetworkManager/conf.d" "$root/var/lib/taos/network"
+            {
+                echo "# Managed by taos-network. Do not edit by hand; use taos-network."
+                echo "[keyfile]"
+                if [ "$other" -eq 1 ]; then
+                    echo "unmanaged-devices=*,except:type:wifi"
+                else
+                    echo "unmanaged-devices=type:bridge;type:tun;type:wireguard;type:veth;interface-name:tailscale*;interface-name:incusbr*;interface-name:virbr*;interface-name:docker*;interface-name:lxdbr*;interface-name:veth*;interface-name:wg*;interface-name:tun*;interface-name:tap*;interface-name:zt*"
+                fi
+            } > "$nm_conf"
+            chmod 0644 "$nm_conf"
+            if [ ! -f "$root/var/lib/taos/network/state" ] || ! grep -Fq "created_conf=1" "$root/var/lib/taos/network/state"; then
+                echo "created_conf=1" >> "$root/var/lib/taos/network/state"
+            fi
+        fi
+        ;;
+esac
 exit 0

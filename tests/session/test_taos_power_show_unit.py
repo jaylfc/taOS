@@ -82,7 +82,7 @@ def test_a_compositor_gone_as_the_pulse_is_dropped_is_a_lost_compositor():
 
     client = wlidle.IdleClient.__new__(wlidle.IdleClient)
     client.sock, client.buf, client.notifications = Gone(), b"", {}
-    client.watching = client.probing = None
+    client.watching = client.probing = client.waiting = None
     client.pulsing = 9
     with pytest.raises(wlidle.IdleError):
         client.events()

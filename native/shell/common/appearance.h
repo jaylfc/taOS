@@ -12,7 +12,12 @@ struct Appearance {
     QString windowButtons;   // "" (follow the theme), "left" or "right": the person's own choice of button side
     // The person's choices inside themes that offer options: theme id -> option key -> choice id.
     QMap<QString, QMap<QString, QString>> options;
-    bool operator==(const Appearance &o) const { return theme == o.theme && mode == o.mode && windowButtons == o.windowButtons && options == o.options; }
+    // The person's wallpaper pick per theme: theme id -> wallpaper id.
+    QMap<QString, QString> wallpaper;
+    bool operator==(const Appearance &o) const {
+        return theme == o.theme && mode == o.mode && windowButtons == o.windowButtons
+            && options == o.options && wallpaper == o.wallpaper;
+    }
     bool operator!=(const Appearance &o) const { return !(*this == o); }
 };
 
@@ -32,4 +37,6 @@ bool write(const QString &path, const Appearance &a, QString *error = nullptr, b
 constexpr int kAutoLightFromHour = 7;
 constexpr int kAutoLightToHour = 19;
 QString resolveVariant(const QString &mode, const QDateTime &now);
+// Next local time when "auto" changes variant; invalid QDateTime for fixed "dark"/"light" modes.
+QDateTime nextVariantChange(const QString &mode, const QDateTime &now);
 }  // namespace AppearanceFile

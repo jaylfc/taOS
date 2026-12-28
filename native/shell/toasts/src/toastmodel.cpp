@@ -109,11 +109,17 @@ Verdict ToastModel::add(const Toast &t)
     const int i = indexOf(t.key);
     if (i >= 0) {
         Held &h = m_held[i]; // a replace: same place, fresh time (and answerable again: an answer was refused)
+        // A controller question that comes back with the same key (its answer was refused) keeps the note the
+        // person typed and opens its field again, so it can be given again. An app's message is not touched:
+        // its reply was the answer and nothing is kept.
+        const bool keepNote = t.awaitsAnswer && !t.actions.isEmpty() && !h.draft.isEmpty();
         h.t = t;
         h.busy = false;
         h.deadline = 0;
         h.remaining = -1;
         h.armed = false;
+        if (keepNote)
+            h.openReply = true;
     } else {
         Held h;
         h.t = t;
@@ -129,6 +135,11 @@ void ToastModel::take(const QString &key)
     const int i = indexOf(key);
     if (i >= 0)
         m_held.removeAt(i);
+    if (!m_pinnedKey.isEmpty() && m_pinnedKey == key) {
+        const QString closed = m_pinnedKey;
+        m_pinnedKey.clear();
+        Q_EMIT pinnedCardClosed(closed);
+    }
 }
 
 void ToastModel::remove(const QString &key)
@@ -142,7 +153,34 @@ void ToastModel::remove(const QString &key)
 void ToastModel::clearSource(const QString &source)
 {
     m_held.erase(std::remove_if(m_held.begin(), m_held.end(), [&](const Held &h) { return h.t.source == source; }), m_held.end());
+    if (!m_pinnedKey.isEmpty() && indexOf(m_pinnedKey) < 0) {
+        const QString closed = m_pinnedKey;
+        m_pinnedKey.clear();
+        Q_EMIT pinnedCardClosed(closed);
+    }
     rebuild();
+}
+
+bool ToastModel::pinCard(quint32 notifyId, QString *pinnedKey)
+{
+    const QString fdKey = u"fd:%1"_s.arg(notifyId);
+    const QString bareKey = QString::number(notifyId);
+    int idx = indexOf(fdKey);
+    if (idx < 0) idx = indexOf(bareKey);
+    if (idx < 0) return false;
+    Held &h = m_held[idx];
+    if (!m_pinnedKey.isEmpty() && m_pinnedKey != h.t.key) {
+        const QString oldPinned = m_pinnedKey;
+        m_pinnedKey.clear();
+        Q_EMIT pinnedCardClosed(oldPinned);
+    }
+    m_pinnedKey = h.t.key;
+    h.deadline = 0;
+    h.remaining = -1;
+    h.armed = false;
+    if (pinnedKey) *pinnedKey = m_pinnedKey;
+    rebuild();
+    return true;
 }
 
 bool ToastModel::contains(const QString &key) const { return indexOf(key) >= 0; }
@@ -169,21 +207,25 @@ void ToastModel::rebuild()
     // A toast whose reply field is open stands for its group instead, so a new toast of the same app cannot
     // replace the one a person is typing into -- and a group with an open reply is always shown, never pushed
     // into the overflow line by newer toasts of other apps.
-    struct Group { QString app; QString head; qint64 newest = 0; int size = 0; bool openReply = false; };
+    struct Group { QString app; QString head; qint64 newest = 0; int size = 0; bool openReply = false; bool pinned = false; };
     QList<Group> groups;
     for (const Held &h : std::as_const(m_held)) {
+        const bool isPinned = !m_pinnedKey.isEmpty() && h.t.key == m_pinnedKey;
         auto g = std::find_if(groups.begin(), groups.end(), [&](const Group &x) { return x.app == h.t.appKey; });
         if (g == groups.end()) {
-            groups.append({h.t.appKey, h.t.key, h.seq, 1, h.openReply || !h.draft.isEmpty()});
+            groups.append({h.t.appKey, h.t.key, h.seq, 1, h.openReply || !h.draft.isEmpty(), isPinned});
             continue;
         }
         ++g->size;
         if (h.seq > g->newest)
             g->newest = h.seq; // always: the group's place in the order follows its newest toast
-        if (h.openReply || !h.draft.isEmpty()) {
+        if (isPinned) {
+            g->pinned = true;
+            g->head = h.t.key; // a card explicitly opened from the pill stands for its group
+        } else if (!g->pinned && (h.openReply || !h.draft.isEmpty())) {
             g->openReply = true;
             g->head = h.t.key; // the card with the open reply (or a typed draft) stands for the group
-        } else if (!g->openReply && h.seq == g->newest) {
+        } else if (!g->pinned && !g->openReply && h.seq == g->newest) {
             g->head = h.t.key;
         }
     }
@@ -192,9 +234,15 @@ void ToastModel::rebuild()
     QStringList rows;
     QHash<QString, int> stack;
     int hidden = 0;
-    // First the groups with an open reply (they must stay reachable), then the newest groups for the rest.
+    // First the pinned card opened from the pill, then open-reply groups, then the newest groups for the rest.
     for (const Group &g : std::as_const(groups)) {
-        if (g.openReply && rows.size() < max) {
+        if (g.pinned && rows.size() < max) {
+            rows << g.head;
+            stack.insert(g.head, g.size);
+        }
+    }
+    for (const Group &g : std::as_const(groups)) {
+        if (g.openReply && !rows.contains(g.head) && rows.size() < max) {
             rows << g.head;
             stack.insert(g.head, g.size);
         }
@@ -391,11 +439,13 @@ void ToastModel::reply(const QString &key, const QString &text)
     // Marked answered before the signal goes out: a controller item stops its clock and refuses a second
     // answer while notifyd works on it. The signal still goes out first, so a listener can read the model as
     // it was (the QML handler runs in the row); clearing before the emit could take the row away mid-call.
-    // The draft and the open state clear here regardless: a refused answer shows the toast again, it does
-    // not keep the typed text.
+    // The draft is kept for a question (a controller answer carries its note), and its field opens again when
+    // the controller shows the same question back (see add): a refused answer comes with the note still in it.
+    // An app's message (and a plain reply) is not kept: its text was the answer.
     if (markBusy(key))
         Q_EMIT replyRequested(key, text);
-    m_held[i].draft.clear();
+    if (m_held[i].t.actions.isEmpty() || !m_held[i].t.awaitsAnswer)
+        m_held[i].draft.clear();
     m_held[i].openReply = false;
     rebuild();
 }

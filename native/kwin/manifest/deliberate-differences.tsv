@@ -3,17 +3,17 @@
 bin/taos-kwin-session	changed	tsk-maaqnm: session start runs `taos-appgroups health` so app-group sockets lost to a reboot are re-applied; tsk-apzyiv: logout closes open windows via `taos-window close` before stopping KWin so site apps flush cookies cleanly; the display sleep stopgap service is stopped at session start, not restarted (taos-power replaces it); `--profile mobile` starts the phone session (locked, overlay defaults, screen guard required); one comment line reworded earlier (it named a person)
 bin/taos-kwin-bridge	changed	tsk-um3td6: the screenshot verbs refuse a locked session (screen_locked/locked_refusal before the spectacle call); the desktop session also loads the window-fit KWin script (not the phone session), starts scripts with Scripting.start and not by number, and checks that bridge.js answers
 bin/taos-kwin-swaybg	built	compiled binary, never committed: swaybg/build.sh builds it from the upstream tarball plus swaybg/taos-swaybg-namespace.patch
-bin/taos-kwin-wallpaper	changed	tsk-7j5n25: with no monitor kscreen-doctor never answers: the question ends after five seconds and the size of the last monitor seen is used, so an update goes through while the monitor sleeps
+bin/taos-kwin-wallpaper	changed	tsk-7j5n25, tsk-rac5zy: per-monitor sizing (including 90/270 deg rotation), live inotify reload starting the new swaybg before stopping the old one, atomic $XDG_STATE_HOME/taos/current-wallpaper link for the lock screen, and 5-second timeout fallback when no monitor answers
 bin/taos-session-select	omitted	chose between sway and KWin; the greeter wrapper starts taos-kwin-session directly (spec 4)
 session-bin/taos-session-select	omitted	link to the omitted selector
 session-bin/taos-kwin-bridge	link	the host held a second byte-identical copy of the bridge; one copy in the repo, linked here
 share/plasma/shells/org.taos.mobileshell/metadata.json	added	phone lock screen (slice L1): a new shell package for the mobile profile, not on the first host
-share/plasma/shells/org.taos.mobileshell/contents/lockscreen/LockScreen.qml	added	phone lock screen (slice L1): a new shell package for the mobile profile, not on the first host
+share/plasma/shells/org.taos.mobileshell/contents/lockscreen/LockScreen.qml	added	phone lock screen (slice L1, tsk-rac5zy): a new shell package for the mobile profile, reading ~/.local/state/taos/current-wallpaper with fallback to the default portrait wallpaper
 share/plasma/shells/org.taos.mobileshell/contents/lockscreen/Keypad.qml	added	phone lock screen (slice L1): a new shell package for the mobile profile, not on the first host
 share/plasma/shells/org.taos.mobileshell/contents/lockscreen/Glyph.qml	added	phone lock screen (slice L1): a new shell package for the mobile profile, not on the first host
 share/plasma/shells/org.taos.mobileshell/contents/lockscreen/icons.js	added	phone lock screen (slice L1): a new shell package for the mobile profile, not on the first host
 share/profiles/mobile/plasmashellrc	added	mobile profile: selects the phone lock package; kept out of share/defaults so the desktop seeder never applies it
-share/plasma/shells/org.kde.plasma.desktop/contents/lockscreen/LockScreen.qml	changed	tsk-zt652n: the Plasma 6 unlock order (PAM starts on Enter, the secret is sent only when asked for, a watchdog gives the field back); the fixed screen was verified with a real lock and unlock on the desktop machine before this commit
+share/plasma/shells/org.kde.plasma.desktop/contents/lockscreen/LockScreen.qml	changed	tsk-zt652n, tsk-rac5zy: Plasma 6 unlock order (PAM starts on Enter, watchdog gives the field back) and reads ~/.local/state/taos/current-wallpaper with fallback to the default desktop wallpaper
 bin/taos-power	added	display sleep, lock and inhibit service replacing the hand-placed swayidle stopgap
 lib/taos_power/__init__.py	added	display sleep, lock and inhibit service replacing the hand-placed swayidle stopgap
 lib/taos_power/actions.py	added	display sleep, lock and inhibit service replacing the hand-placed swayidle stopgap
@@ -48,4 +48,10 @@ share/kwin-scripts/window-edges.js	added	taOS edge rule: a resized edge stops at
 share/kwin-scripts/window-tiles.js	added	taOS tiling rule: top and bottom quick tiles get equal heights, loaded by the bridge in the desktop session only
 share/kwin-scripts/window-fit.js	added	taOS window rule: a new window fits the usable area (above the dock, below the bar), loaded by the bridge in the desktop session only
 share/kwin-scripts/bridge.js	changed	toasts: the shortcut list gains Meta+Shift+N, which moves the keyboard to the notifications
-share/kwin/decorations/taos/contents/ui/main.qml	changed	the title area is in window coordinates, so only the top 3 px of the bar resize and every row below moves
+share/kwin/decorations/taos/contents/ui/main.qml	changed	tsk-hppksc: Islands (default) and Glass frame styles with live auroraerc reload, hideInactive, and optional GlassRegion blur mask
+share/kwin/decorations/taos/contents/ui/IslandsFrame.qml	added	tsk-hppksc: Islands (style B, default) KWin decoration view
+share/kwin/decorations/taos/contents/ui/GlassFrame.qml	added	tsk-hppksc: Glass frame (style C) KWin decoration view
+share/kwin/decorations/taos/contents/ui/GlassRegionBridge.qml	added	tsk-hppksc: optional Loader bridge to org.taos.kwin.glassregion C++ QML plugin
+share/kwin/decorations/taos/contents/ui/RimBorder.qml	added	tsk-hppksc: 1 px top-to-bottom fading glass rim border without interior alpha bleed
+share/kwin/decorations/taos/contents/ui/AppIcon.qml	added	tsk-hppksc: optional Loader bridge to Kirigami.Icon for real app icons with monogram fallback
+share/kwin/decorations/taos/contents/ui/IconCheckBridge.qml	added	tsk-hppksc: optional Loader bridge to IconCheck of org.taos.kwin.glassregion: a letter for an app icon that draws nothing

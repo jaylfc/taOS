@@ -7,6 +7,7 @@
 #include <QSysInfo>
 #include <QThread>
 #include <QVariantMap>
+#include <memory>
 
 static QByteArray slurp(const QString &p) {
     QFile f(p);
@@ -139,17 +140,20 @@ QVariantList LocalStats::readDisks() {
 
 // statvfs on a wedged filesystem (a stuck network or NTFS mount) can block for ever: read the disks on a
 // worker thread, one read in flight; a read that never returns only stops disk updates, never the board.
+// The worker writes only to a shared result; QThread::finished delivers it on the GUI thread and disconnects
+// automatically if LocalStats is destroyed first.
 void LocalStats::tickDisks() {
     if (m_diskBusy) return;
     m_diskBusy = true;
-    QThread *t = QThread::create([this] {
-        const QVariantList d = readDisks();
-        QMetaObject::invokeMethod(this, [this, d] {
-            m_diskBusy = false;
-            if (d == m_disks) return;
-            m_disks = d;
-            emit disksChanged();
-        }, Qt::QueuedConnection);
+    auto result = std::make_shared<QVariantList>();
+    QThread *t = QThread::create([result] {
+        *result = readDisks();
+    });
+    connect(t, &QThread::finished, this, [this, result] {
+        m_diskBusy = false;
+        if (*result == m_disks) return;
+        m_disks = *result;
+        emit disksChanged();
     });
     connect(t, &QThread::finished, t, &QObject::deleteLater);
     t->start();

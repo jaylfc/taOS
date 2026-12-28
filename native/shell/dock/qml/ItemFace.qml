@@ -11,7 +11,7 @@ Item {
     id: face
     property Item slot
     readonly property bool cells: slot.cells
-    readonly property bool glyph: slot.kind === "system" || (slot.kind === "widget" && slot.itemId !== "clock")
+    readonly property bool glyph: (slot.kind === "system" && slot.itemId !== "status") || (slot.kind === "widget" && slot.itemId !== "clock")
 
     // the cell: a hexagon (pointy top) or a square, the accent at 16 percent, 34 percent on hover, solid for the focused app
     Shape {
@@ -39,12 +39,12 @@ Item {
             }
         }
     }
-    Rectangle {   // hover and focus plate
-        visible: !face.cells
+    Rectangle {   // focus and press plate (hover uses spring lift + scale instead of a box)
+        visible: !face.cells && (slot.kbd || slot.pressed)
         anchors.fill: parent
-        anchors.margins: -4
+        anchors.margins: -3
         radius: Math.round(10 * Theme.radiusScale)
-        color: slot.pressed ? Theme.pressed : slot.hovered ? Theme.hover : "transparent"
+        color: slot.pressed ? Theme.pressed : "transparent"
         border.width: slot.kbd ? 2 : 0
         border.color: Theme.focusRing
         Behavior on color { enabled: !Theme.reduceMotion; ColorAnimation { duration: 120 } }
@@ -53,7 +53,11 @@ Item {
         id: img
         anchors.fill: parent
         visible: ok
-        source: slot.icon !== "" && (slot.kind === "app" || slot.kind === "minimised") ? "image://dockicon/" + slot.icon + (Dock.iconRevision ? "?r=" + Dock.iconRevision : "") : ""
+        source: (slot.kind === "app" || slot.kind === "minimised")
+                ? "image://dockicon/" + (slot.icon !== "" ? slot.icon : "taos-app-fallback")
+                  + "?v=" + (Theme.dark ? "dark" : "light")
+                  + (Dock.iconRevision ? "&r=" + Dock.iconRevision : "")
+                : ""
         sourceSize.width: Dock.iconSize * 2
         sourceSize.height: Dock.iconSize * 2
         fillMode: Image.PreserveAspectFit
@@ -69,19 +73,21 @@ Item {
             contrast: 0.3
         }
     }
-    // the apps item: nine dots, the way into every app (the launcher's menu)
+    // the apps item: four dots (2x2) in the accent colour, the way into every app (the launcher)
     Grid {
+        objectName: "launcherDots"
         visible: slot.kind === "apps"
         anchors.centerIn: parent
-        columns: 3
-        spacing: Math.max(2, Math.round(parent.width * 0.1))
+        columns: 2
+        readonly property int dotPx: Math.max(5, Math.round(face.width * 8 / 28))
+        spacing: Math.max(2, Math.round(face.width * 4 / 28))
         Repeater {
-            model: 9
+            model: 4
             Rectangle {
                 required property int index
-                width: Math.max(4, Math.round(face.width * 0.16)); height: width
-                radius: Math.round(width * 0.3 * Theme.radiusScale)
-                color: face.cells ? (slot.hovered ? Theme.text : Theme.accent) : (index === 4 ? Theme.accent : Theme.text)
+                width: parent.dotPx; height: parent.dotPx
+                radius: Math.max(2, Math.round(width * 3 / 8 * Theme.radiusScale))
+                color: Theme.accent
             }
         }
     }

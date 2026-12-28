@@ -17,7 +17,7 @@ public:
     MenuHost(NmClient *nm, BluezClient *bt, Audio *audio, QObject *parent = nullptr);
     bool isOpen() const { return m_open; }
     // Switches the backends of that menu to live (or back). One menu at a time.
-    void setOpen(bool on, const QString &kind);
+    Q_INVOKABLE void setOpen(bool on, const QString &kind);
 
     // From the bar: open the network menu on `output`, its right edge under `anchorRight` (px).
     Q_INVOKABLE void openNetwork(const QString &output, qreal anchorRight);

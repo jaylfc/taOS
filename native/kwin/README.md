@@ -13,7 +13,7 @@ distribution's own `kwin-wayland` package (GPL-2.0-or-later, a dependency, never
 | `lock/` | the taOS lock screen, in the path kscreenlocker reads (it borrows a Plasma shell package name), plus its Qt Quick Test (`lock/tests/`, registered as the `lockscreen-unlock-order` ctest) that pins the Plasma 6 unlock order |
 | `grants/` | what KWin needs to find installed apps and their permissions: the minimal application menu, the Spectacle definitions and defaults, and `distribution-deps.list`: the programs the distribution provides that a grant may Exec while the bundle does not ship them (Spectacle, installed by the session package and the netinst first boot). `check-static.sh` accepts a grant whose program is in that list even when the install root does not have it; anything neither shipped nor declared still fails |
 | `power/` | `taos-power`: display sleep, lock and sleep. The idle service (a supervised shell component), the `taos-power get\|set\|plan\|status\|lock\|picture` command line and the inhibit service for playing video. See below |
-| `wallpaper/` | the wallpaper launcher for the "desktop" layer |
+| `wallpaper/` | `taos-kwin-wallpaper`: per-monitor swaybg launcher on the "desktop" layer (always prepends `-o '*'` fallback for hotplugged monitors), watches `appearance.json` with inotify and reloads on SIGHUP (including `workspace.screensChanged` forwarded by `taos-kwin-bridge`), keeps the last surely-visible swaybg for 1.5 s overlap so reloads do not flash and keeps the previous wallpaper on reload failure, checks `auto` mode's `nextChange` in-process without polling, and maintains `$XDG_STATE_HOME/taos/current-wallpaper` pointing to the dark variant for the lock screens (which also apply a dark contrast scrim over bright theme-own pictures) |
 | `swaybg/` | recipe, patch and licence of the wallpaper layer binary. The binary is never committed: `swaybg/build.sh` builds it |
 | `manifest/` | `host-listing.tsv`: the read-only listing (mode, sha256, link targets) of the hand-placed tree; `deliberate-differences.tsv`: every way the repo install differs, with the reason |
 | `layout.tsv`, `install.sh`, `check-static.sh` | repo path to install path; `install.sh --destdir DIR` installs into `DIR/opt/taos/kwin`; `check-static.sh` is the check `native/install-desktop.sh` runs before installing |
@@ -41,11 +41,18 @@ KWin is then killed if it does not quit by itself, also when a stop was asked fo
 unit's cgroup, so systemd cannot be relied on for that. A guard that writes no health file ends the session after a minute. The
 watcher only ever ends its own KWin: once that is gone it leaves and stops nothing, because a newer session may be running.
 
-## Title bar: move and resize (`decoration/`)
+## Title bar: move, resize and frame styles (`decoration/`)
 
-A drag anywhere on the taOS title bar moves the window. Only the top 3 px of the bar resize it from the top (with the
-corners there). The sides, the bottom and the corners are also grabbed just outside the window (7 px). Aurorae passes
-no grab area above a window on to KWin, so the top strip is inside the bar.
+The taOS Aurorae decoration (`decoration/taos/contents/ui/`) supports two styles configured in `auroraerc` under `[taos]` and reloaded live on KWin reconfigure (no logout or KWin restart):
+
+- **`islands` (default):** 48 px top border (40 px floating glass islands with 8 px gap; 4 px gaps when maximised), 0 px sides/bottom. Island 1 holds close, minimise and full-size buttons (`32x28` cells, glyphs always visible, close turns danger on hover, unsupported buttons hidden on dialogs); Island 2 holds the app icon and elided title. Optional `hideInactive=true` fades both islands out in 160 ms on inactive windows (0 ms when animations are off), clears the blur mask, keeps the 48 px strip reserved, and brings the islands back on hover. The shadow is drawn around the window body only, not around the empty strip between and beside the islands.
+- **`glass`:** 44 px top border, 8 px sides and bottom (0 px sides/bottom and radius 0 when maximised), one glass pane (`radius: 24`), 15 px ring buttons on the left (glyphs on group hover) and centred icon and title.
+
+Real blur behind the glass is supplied to KWin via `supportsMask: true` and `decorationMask` (`QRegion`) from the optional C++ QML module `org.taos.kwin.glassregion` (`decoration/glassregion/`, built in CI, shipped in the native bundle under `/opt/taos/shell/kwin-qml` and added to `QML_IMPORT_PATH` by `taos-kwin-session`). `main.qml` loads it through a `Loader` (`GlassRegionBridge.qml`), so the decoration still loads cleanly without blur if the compiled plugin is absent. The mask is given in item coordinates, shadow padding included: KWin's Aurorae takes the padding off itself (`updateBlur`), so taking it off here as well would put the blur 26 px left of and 18 px above the glass.
+
+The title shows the app's icon through `AppIcon.qml` (`Kirigami.Icon`). Most app icons are SVG files, which Qt only draws with `qt6-svg-plugins` (a dependency of the session package). `IconCheck` of the same C++ module looks at the icon's pixels: an icon that draws nothing gives way to the first letter of the title.
+
+A drag anywhere on the taOS title bar (including the transparent strip between islands) moves the window. Only the top 3 px of the bar resize it from the top (with the corners there). The sides, the bottom and the corners are also grabbed just outside the window (7 px). Aurorae passes no grab area above a window on to KWin, so the top strip is inside the bar.
 
 ## Edge rule: a resized edge stops at the gap (`bridge/window-edges.js`)
 
@@ -114,7 +121,7 @@ nothing in the repo started; `taos-kwin-session` now only stops that old unit at
   | `saver_start` | minutes without input before the screensaver starts; `0` or `never` is no screensaver | 0 |
   | `require_password` | minutes after the screensaver starts or the display turns off, whichever is first, before a password is needed; `0` immediately, `-1` or `never` | 0 (5 with a screensaver) |
   | `sleep_ac`, `sleep_battery` | minutes before the computer suspends (mains, battery); `never` | never |
-  | `keep_on_media` | a playing video (an inhibit) keeps everything on | true |
+  | `keep_on_media` | a playing video keeps everything on until the screen is locked; any other program that asks (a chat app, music, a call, a download) only holds back sleep | true |
   | `dim_before_off` | dim the screen 30 s before it turns off (needs a display timeout of 2 minutes or more) | true |
 
   `taos-power plan` prints the timers these settings make; `taos-power status` shows the service, its inhibits and which

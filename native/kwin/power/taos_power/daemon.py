@@ -2,7 +2,7 @@
 """`taos-power daemon`: the idle service the session supervisor runs.
 
 Reads power.json, arms the compositor's idle timers, carries out lock, display off and sleep, and
-pauses the timers while something holds an inhibit. Re-reads the file when it changes (no logout),
+pauses the timers while a video plays. Re-reads the file when it changes (no logout),
 and re-arms when the compositor restarts. It never exits because of a missing compositor.
 """
 import os
@@ -40,6 +40,9 @@ class NullIdle:
         pass
 
     def pulse(self):
+        pass
+
+    def later(self, ms):
         pass
 
 
