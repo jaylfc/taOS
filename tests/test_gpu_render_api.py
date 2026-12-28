@@ -419,3 +419,32 @@ async def test_app_start_up_takes_up_a_render_left_in_the_queue(app, monkeypatch
     async with app.router.lifespan_context(app):
         await asyncio.wait_for(app.state.render_resume, 30)
     assert seen == [app]
+
+
+@pytest.mark.asyncio
+async def test_non_blend_is_refused_on_first_bytes_with_nothing_left(api):
+    """A non-.blend stream must be rejected on its first bytes without reading the rest or leaving a folder."""
+    blocks = [b"NOTBLEND" * 1024] + [b"X" * 1024] * 9
+    status, reads = await _raw_submit(api.broker, blocks=blocks)
+    assert status == 400
+    assert reads == 1, f"expected early reject on first chunk, read {reads}"
+    render_dir = api.broker.results_dir / "render"
+    assert not render_dir.exists() or not list(render_dir.iterdir())
+
+
+def test_failing_submit_leaves_no_folder_and_keeps_existing_jobs(api, monkeypatch):
+    """If render.submit fails after upload, its scene folder is removed; existing DB-backed jobs stay."""
+    from tinyagentos.gpu_broker import render as render_mod
+
+    r_ok = _post(api.client, {"x-test-user": "u1"})
+    assert r_ok.status_code == 202
+    keep_id = r_ok.json()["job_id"]
+
+    async def boom(*args, **kwargs):
+        raise RuntimeError("db down")
+
+    monkeypatch.setattr(render_mod, "submit", boom)
+    with pytest.raises(RuntimeError, match="db down"):
+        _post(api.client, {"x-test-user": "u1"})
+    dirs = sorted(p.name for p in (api.broker.results_dir / "render").iterdir())
+    assert dirs == [keep_id], dirs

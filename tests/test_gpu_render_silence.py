@@ -116,3 +116,24 @@ async def test_a_turn_length_raised_during_a_render_does_not_reach_it(tmp_path, 
     _, job, _, _ = await _run(tmp_path, monkeypatch, w, during=raise_it)
     assert job["status"] == "done" and len(w.starts) == 3, job
     assert [s["stop_after_s"] for s in w.starts] == [1200] * 3
+
+
+async def test_frame_fetched_before_dropped_connection_still_counts_as_progress(tmp_path, monkeypatch):
+    """If frame 1 is fetched and frame 2 hits a transient drop before the turn stops, progress is kept."""
+    import httpx
+    w = RenderWorld(per_poll=2, per_turn=2)
+    orig = w.blender_handler
+    dropped = False
+
+    def flaky(req):
+        nonlocal dropped
+        if req.url.path.endswith("/frames/2") and not dropped:
+            dropped = True
+            w.frames = [1]  # turn stops after frame 1 was already fetched
+            w.rendering = False
+            raise httpx.ConnectError("transient drop on frame 2", request=req)
+        return orig(req)
+
+    monkeypatch.setattr(w, "blender_handler", flaky)
+    _, job, _, _ = await _run(tmp_path, monkeypatch, w, submit={"first": 1, "last": 3})
+    assert job["status"] == "done", job

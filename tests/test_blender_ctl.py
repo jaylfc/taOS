@@ -299,3 +299,94 @@ def test_the_longest_skip_list_fits_the_request(ctl):
         "samples": 1, "format": "png", "stop_after_s": 60})
     assert status == 200, body
     assert _until(port, ("done", "failed"))["frames"] == [last]
+
+
+def test_stop_answers_while_a_slow_upload_runs_and_rechecks_running_job(ctl, tmp_path):
+    """A slow scene upload must not hold the engine lock and block stop(), and must re-check before replacing."""
+    import http.client
+    port = ctl()
+    assert _req(port, "PUT", f"/jobs/{JOB}/scene", raw=b"BLENDER slow")[0] == 200
+    assert _req(port, "POST", f"/jobs/{JOB}/start", {
+        "holder": JOB, "first": 1, "last": 1, "width": 8, "height": 8, "samples": 1, "format": "png",
+        "stop_after_s": 60})[0] == 200
+
+    # Start a slow PUT for another job b2 that sends headers + 1 byte and blocks
+    release = threading.Event()
+    sent_first = threading.Event()
+    upload_status = []
+
+    def slow_put(job_id: str):
+        c = http.client.HTTPConnection("127.0.0.1", port, timeout=10)
+        c.putrequest("PUT", f"/jobs/{job_id}/scene")
+        c.putheader("Authorization", f"Bearer {TOKEN}")
+        c.putheader("Content-Length", "10")
+        c.endheaders()
+        c.send(b"BLENDER")
+        sent_first.set()
+        release.wait(10)
+        c.send(b"123")
+        r = c.getresponse()
+        upload_status.append(r.status)
+        r.read()
+        c.close()
+
+    t = threading.Thread(target=slow_put, args=("b2",), daemon=True)
+    t.start()
+    assert sent_first.wait(5)
+    t0 = time.monotonic()
+    st, _ = _req(port, "POST", f"/jobs/{JOB}/stop", {"holder": JOB})
+    elapsed = time.monotonic() - t0
+    release.set()
+    t.join(5)
+    assert st == 200 and elapsed < 2.0, (st, elapsed)
+    assert upload_status == [200]
+
+    # Now verify put_scene re-checks self.job == job before replacing scene.blend
+    sys.path.insert(0, str(SCRIPT.parent))
+    try:
+        import blender_ctl
+    finally:
+        sys.path.remove(str(SCRIPT.parent))
+    eng = blender_ctl.Engine(str(tmp_path / "blender"), str(tmp_path / "bwrap"), str(tmp_path / "jobs2"), 100)
+    os.makedirs(eng.job_dir("c3"), exist_ok=True)
+    scene = Path(eng.job_dir("c3")) / "scene.blend"
+    scene.write_bytes(b"BLENDER original")
+
+    class SlowStream:
+        def __init__(self):
+            self.n = 0
+
+        def read(self, _):
+            if self.n == 0:
+                self.n = 1
+                eng.job = "c3"  # job started while upload was streaming
+                return b"BLENDER new!"
+            return b""
+
+    code, _ = eng.put_scene("c3", SlowStream(), 12)
+    assert code == 409
+    assert scene.read_bytes() == b"BLENDER original"
+
+
+@pytest.mark.parametrize("kind", ["file", "fifo", "link"])
+def test_start_replaces_hostile_out_entry(ctl, tmp_path, kind):
+    """If a previous run replaced out with a regular file, FIFO, or symlink, start() cleans it safely."""
+    port = ctl()
+    assert _req(port, "PUT", f"/jobs/{JOB}/scene", raw=b"BLENDER ok")[0] == 200
+    out = tmp_path / "jobs" / JOB / "out"
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    marker = outside / "keep.txt"
+    marker.write_text("safe")
+    if kind == "file":
+        out.write_text("not a dir")
+    elif kind == "fifo":
+        os.mkfifo(out)
+    else:
+        out.symlink_to(outside)
+    status, body = _req(port, "POST", f"/jobs/{JOB}/start", {
+        "holder": JOB, "first": 1, "last": 1, "width": 8, "height": 8, "samples": 1, "format": "png",
+        "stop_after_s": 60})
+    assert status == 200, body
+    assert _until(port, ("done", "failed"))["state"] == "done"
+    assert marker.read_text() == "safe"

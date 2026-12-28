@@ -8,6 +8,7 @@ registry token with the ``gpu_render`` right and sees only its own renders.
 """
 from __future__ import annotations
 
+import asyncio
 import shutil
 from dataclasses import dataclass
 
@@ -88,7 +89,9 @@ async def _keep_scene(broker, job_id: str, request: Request, limit: int) -> None
                     raise _too_large(limit)
                 if len(head) < 8:
                     head += block[:8 - len(head)]
-                out.write(block)
+                    if head and not any(m.startswith(head) or head.startswith(m) for m in MAGIC):
+                        raise HTTPException(400, "this is not a .blend file")
+                await asyncio.to_thread(out.write, block)
         if not head.startswith(MAGIC):
             raise HTTPException(400, "this is not a .blend file")
         kept = True
@@ -147,6 +150,11 @@ async def submit_render_job(request: Request):
     else:
         band = default_band(agent=None, chat_ref=None, live_person=is_live_person(
             user_id=caller.user_id, via=getattr(request.state, "via", None), agent_name=None, owner=caller.user_id))
-    await render.submit(broker, job_id=job_id, settings=settings, agent=caller.agent, user_id=caller.user_id,
-                        band=band, app=app)
+    try:
+        await render.submit(broker, job_id=job_id, settings=settings, agent=caller.agent, user_id=caller.user_id,
+                            band=band, app=app)
+    except BaseException:
+        if await broker.store.get_job(job_id) is None:
+            shutil.rmtree(render.job_dir(broker, job_id), ignore_errors=True)
+        raise
     return {"job_id": job_id}

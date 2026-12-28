@@ -83,7 +83,7 @@ async def test_a_full_disk_on_the_controller_fails_the_job_and_reloads(tmp_path,
     def full(path, data):
         raise OSError(28, "No space left on device")
 
-    monkeypatch.setattr(render, "write_frame", full)
+    monkeypatch.setattr("tinyagentos.gpu_broker.render.write_frame", full)
     await broker.run_job(job_id)
     job = await qs.get_job(job_id)
     assert job["status"] == "failed" and "No space left" in job["error"], job

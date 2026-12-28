@@ -46,6 +46,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 DEFAULT_CTL_PORT = 30191
 MAX_BODY = 1024 * 1024
 MAX_SCENE = 2 * 1024 ** 3
+MAX_TMP = 512 * 1024 * 1024
 STOP_GRACE_S = 5.0
 REFUSED = "REFUSED:"
 SCRIPT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "render_in_blender.py")
@@ -82,7 +83,7 @@ def sandbox_argv(bwrap: str, blender: str, script: str, job_dir: str) -> list[st
     for dev in ["/dev/dri", "/dev/kfd", *sorted(glob.glob("/dev/nvidia*"))]:  # any maker's card, or none
         if os.path.exists(dev):
             argv += ["--dev-bind", dev, dev]
-    argv += ["--tmpfs", "/tmp", "--ro-bind", os.path.dirname(blender), os.path.dirname(blender),
+    argv += ["--size", str(MAX_TMP), "--tmpfs", "/tmp", "--ro-bind", os.path.dirname(blender), os.path.dirname(blender),
              "--ro-bind", script, script, "--bind", job_dir, job_dir, "--chdir", job_dir, "--"]
     return argv
 
@@ -156,25 +157,33 @@ class Engine:
             self._reap()
             if self.job == job:
                 return 409, {"error": "this job is running"}
-            path = os.path.join(self.job_dir(job), "scene.blend")
-            try:
+        tmp = os.path.join(self.jobs_dir, f".{job}.{threading.get_ident()}.{time.monotonic_ns()}.part")
+        path = os.path.join(self.job_dir(job), "scene.blend")
+        try:
+            os.makedirs(self.jobs_dir, mode=0o700, exist_ok=True)
+            fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
+            with os.fdopen(fd, "wb") as out:
+                while size > 0:
+                    block = stream.read(min(size, 1024 * 1024))
+                    if not block:
+                        raise OSError("the upload stopped early")
+                    out.write(block)
+                    size -= len(block)
+            with self.lock:
+                self._reap()
+                if self.job == job:
+                    os.unlink(tmp)
+                    return 409, {"error": "this job is running"}
                 os.makedirs(self.job_dir(job), mode=0o700, exist_ok=True)
                 if os.path.lexists(path):
                     os.unlink(path)  # never write through a link a job may have left
-                fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
-                with os.fdopen(fd, "wb") as out:
-                    while size > 0:
-                        block = stream.read(min(size, 1024 * 1024))
-                        if not block:
-                            raise OSError("the upload stopped early")
-                        out.write(block)
-                        size -= len(block)
-            except OSError as exc:
-                if os.path.lexists(path):
-                    os.unlink(path)
-                return 507, {"error": f"the scene could not be kept: {exc}"}
-            self.results.pop(job, None)
+                os.replace(tmp, path)
+                self.results.pop(job, None)
             return 200, {"state": "ready"}
+        except OSError as exc:
+            if os.path.lexists(tmp):
+                os.unlink(tmp)
+            return 507, {"error": f"the scene could not be kept: {exc}"}
 
     def start(self, job: str, body: dict) -> tuple[int, dict]:
         with self.lock:
@@ -208,6 +217,8 @@ class Engine:
                     os.unlink(out)
                 elif os.path.isdir(out):
                     shutil.rmtree(out)
+                elif os.path.lexists(out):
+                    os.unlink(out)
                 os.mkdir(out, 0o700)
                 argv = sandbox_argv(self.bwrap, self.blender, SCRIPT, job_dir) + [
                     self.blender, "--background", "--factory-startup", "--disable-autoexec", "--offline-mode",

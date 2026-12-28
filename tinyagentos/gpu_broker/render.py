@@ -69,7 +69,7 @@ async def fetch_frame(engine, job_id: str, number: int, path: Path, limit: int) 
     part.unlink(missing_ok=True)  # this job's own unfinished file
     try:
         async for block in engine.frame(job_id, number, limit):
-            write_frame(part, block)
+            await asyncio.to_thread(write_frame, part, block)
         os.replace(part, path)
     finally:
         part.unlink(missing_ok=True)
@@ -259,7 +259,7 @@ async def _follow(broker, job_id: str, engine, s: dict, done: set[int]) -> tuple
     an answer with an error status fails the job at once.
     """
     loop = asyncio.get_running_loop()
-    begun, ran_before, new = loop.time(), s.get("ran_s", 0.0), 0
+    begun, ran_before, done_before = loop.time(), s.get("ran_s", 0.0), len(done)
     silent_since = None
     try:
         while True:
@@ -268,7 +268,7 @@ async def _follow(broker, job_id: str, engine, s: dict, done: set[int]) -> tuple
             over = ran_before + loop.time() - begun >= s["max_run_s"]
             try:
                 state = await engine.job_state(job_id)
-                new += await _take_frames(broker, job_id, engine, s, done, state)
+                await _take_frames(broker, job_id, engine, s, done, state)
             except EngineError as exc:
                 if over:
                     raise JobError(_over_time(s)) from exc
@@ -286,7 +286,7 @@ async def _follow(broker, job_id: str, engine, s: dict, done: set[int]) -> tuple
             if state["state"] in ("new", "ready"):  # it was started, and the engine no longer knows that
                 raise JobError(f"{engine.name} lost the render (was it restarted?)")
             if state["state"] != "running":
-                return new, state
+                return len(done) - done_before, state
             if over:
                 raise JobError(_over_time(s))
     finally:

@@ -6,6 +6,8 @@ of giving the card back treats it like any other engine.
 """
 from __future__ import annotations
 
+import asyncio
+
 import httpx
 
 from tinyagentos.asset_gen.comfyui_client import FreeResult
@@ -59,7 +61,7 @@ class BlenderCtlAdapter:
 
         async def chunks():
             with open(path, "rb") as f:
-                while block := f.read(1024 * 1024):
+                while block := await asyncio.to_thread(f.read, 1024 * 1024):
                     yield block
 
         try:
