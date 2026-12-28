@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-// Tests for the new project "Add elements" second step
+// Step two of the new project form, "Add elements", through the window against the fake controller
+// (create/tests/fake_create.py mirrors create_project and create_element in routes/projects.py). With
+// TAOS_CREATE_SHOTS=<dir> the steps are saved as pictures.
 #include <QDir>
 #include <QTemporaryDir>
 
@@ -17,7 +19,7 @@ class TstProjectsCreateElements : public QObject
     void knob(const QString &key, const QJsonValue &v) { control({{u"create"_s, QJsonObject{{key, v}}}}); }
     QJsonArray posts() { return jsonOf(httpRaw(m_port, "GET", "/__fake/projects", {})).value(u"create_posts"_s).toArray(); }
     QJsonArray elementPosts() { return jsonOf(httpRaw(m_port, "GET", "/__fake/projects", {})).value(u"element_posts"_s).toArray(); }
-    QObject *named(QQuickWindow *w, const QString &n) { return w->findChild<QObject *>(n, Qt::FindChildrenRecursively); }
+    static QObject *named(QQuickWindow *w, const QString &n) { return w->findChild<QObject *>(n, Qt::FindChildrenRecursively); }
     static QObject *engineOf(QQuickWindow *w) { return named(w, u"engine"_s); }
     static QObject *dialog(QQuickWindow *w) { return named(w, u"newProjectDialog"_s); }
     static bool isOpen(QQuickWindow *w) { return dialog(w) && dialog(w)->property("visible").toBool(); }
@@ -42,34 +44,218 @@ class TstProjectsCreateElements : public QObject
         return waitFor([&] { QQuickItem *f = shown(w, u"projectName"_s); return isOpen(w) && f && f->hasActiveFocus(); });
     }
 
-public Q_SLOTS:
-    void initTestCase() { qputenv("TAOS_PROJECTS_CACHE", m_cache.path().toUtf8()); m_fake = new FakeHost; QVERIFY2(m_fake->ok(), "fake did not start"); m_port = m_fake->url().port(); m_host = new AppHost(m_fake->url(), u"alex"_s, u"hunter2-secret-pw"_s, u"my.taos.projects"_s); QVERIFY(m_host->waitSignedIn()); }
-    void cleanupTestCase() { delete m_host; delete m_fake; }
-    void init() { control({{u"seed"_s, true}, {u"unreachable"_s, false}}); for (const QString &f : QDir(m_cache.path()).entryList({u"*.json"_s, u"*.ini"_s})) QFile::remove(m_cache.path() + u'/' + f); }
+    bool isShown(QQuickWindow *w, const QString &n) { return shown(w, n) != nullptr; }
+    QStringList sent(const QString &key)
+    {
+        QStringList out;
+        for (const QJsonValue &v : elementPosts())
+            out << v.toObject().value(key).toString();
+        return out;
+    }
+    // The form at step two with these element names, typed as a person types them.
+    QQuickWindow *stepTwo(int w, int h, const QString &project, const QStringList &elements)
+    {
+        QQuickWindow *win = open(w, h);
+        if (!win || !openForm(win))
+            return nullptr;
+        type(win, project);
+        if (!clickOn(win, u"addElements"_s))
+            return nullptr;
+        for (int i = 0; i < elements.size(); ++i) {
+            if (i > 0 && !clickOn(win, u"addElementRow"_s))
+                return nullptr;
+            const QString field = u"elementName%1"_s.arg(i);
+            if (!waitFor([&] { QQuickItem *f = shown(win, field); return f && f->hasActiveFocus(); })) {
+                qWarning() << "no focus in" << field;
+                return nullptr;
+            }
+            type(win, elements.at(i));
+        }
+        return win;
+    }
+    static void sizes()
+    {
+        QTest::addColumn<int>("w");
+        QTest::addColumn<int>("h");
+        QTest::newRow("desktop") << 1280 << 820;
+        QTest::newRow("phone") << 390 << 844;
+    }
 
-    void step_two_sends_the_project_then_each_element_data() { QTest::addColumn<int>("w"); QTest::addColumn<int>("h"); QTest::newRow("d") << 1280 << 820; QTest::newRow("p") << 390 << 844; }
-    void step_two_sends_the_project_then_each_element() { QFETCH(int,w); QFETCH(int,h); QQuickWindow *w = open(w,h); QVERIFY(w); QVERIFY2(openForm(w), "no button"); type(w, u"Garden Shed"_s); QObject *d = named(w, u"newProjectDialog"_s); QVERIFY(d); QCOMPARE(dialog->property("step").toInt(), 1); QTest::keyClick(w, Qt::Key_Return); QObject *a = named(w, u"addElements"_s); if (a) QTest::mouseClick(a, Qt::LeftButton); else d->setProperty("step", 2); QObject *e = named(w, u"createElements"_s); QVERIFY(e); e->addRow(u"My Element"_s); d->setProperty("step", 2); QObject *c = named(w, u"createProject"_s); QVERIFY(c); QTest::mouseClick(c, Qt::LeftButton); QVERIFY(waitFor([&] { return !isOpen(w); })); QCOMPARE(posts().size(), 1); const QJsonObject s = posts().at(0).toObject(); QCOMPARE(s.value(u"name"_s).toString(), u"Garden Shed"_s); QCOMPARE(s.value(u"slug"_s).toString(), u"garden-shed"_s); QCOMPARE(elementPosts().size(), 1); const QJsonObject elem = elementPosts().at(0).toObject(); QCOMPARE(elem.value(u"name"_s).toString(), u"My Element"_s); QCOMPARE(elem.value(u"slug"_s).toString(), u"my-element"_s); QCOMPARE(elem.value(u"type"_s).toString(), u"generic"_s); }
+private Q_SLOTS:
+    void initTestCase()
+    {
+        QVERIFY2(m_cache.isValid(), "no temporary folder for the app's cache");
+        qputenv("TAOS_PROJECTS_CACHE", m_cache.path().toUtf8());
+        m_fake = new FakeHost;
+        QVERIFY2(m_fake->ok(), "fake did not start");
+        m_port = m_fake->url().port();
+        m_host = new AppHost(m_fake->url(), u"alex"_s, u"hunter2-secret-pw"_s, u"my.taos.projects"_s);
+        QVERIFY(m_host->waitSignedIn());
+    }
+    void cleanupTestCase()
+    {
+        delete m_host;
+        delete m_fake;
+    }
+    void init()
+    {
+        control({{u"seed"_s, true}, {u"unreachable"_s, false}});
+        for (const QString &f : QDir(m_cache.path()).entryList({u"*.json"_s, u"*.ini"_s}))
+            QFile::remove(m_cache.path() + u'/' + f);
+    }
+    void cleanup() { m_host->unload(); }
 
-    void a_failed_element_keeps_the_project_and_says_so_data() { QTest::addColumn<int>("w"); QTest::addColumn<int>("h"); QTest::newRow("d") << 1280 << 820; QTest::newRow("p") << 390 << 844; }
-    void a_failed_element_keeps_the_project_and_says_so() { QFETCH(int,w); QFETCH(int,h); QQuickWindow *w = open(w,h); QVERIFY(w); QVERIFY2(openForm(w), "no button"); type(w, u"Project Name"_s); QObject *d = named(w, u"newProjectDialog"_s); d->setProperty("step", 2); QObject *e = named(w, u"createElements"_s); QVERIFY(e); e->addRow(u"First Element"_s); e->addRow(u"Second Element"_s); e->addRow(u"Third Element"_s); QObject *c = named(w, u"createProject"_s); QVERIFY(c); QTest::mouseClick(c, Qt::LeftButton); QVERIFY(waitFor([&] { return !isOpen(w); })); QCOMPARE(posts().size(), 1); QCOMPARE(elementPosts().size(), 2); QCOMPARE(e->rowNames().at(1), u"Second Element"_s); }
+    void step_two_sends_the_project_then_each_element_data() { sizes(); }
+    void step_two_sends_the_project_then_each_element()
+    {
+        QFETCH(int, w);
+        QFETCH(int, h);
+        QQuickWindow *win = stepTwo(w, h, u"Garden Shed"_s, {u"My Element"_s, u"Its Docs"_s});
+        QVERIFY(win);
+        QVERIFY(posts().isEmpty());
+        shot(win, u"elements"_s);
+        QVERIFY(clickOn(win, u"createProject"_s));
+        QVERIFY(waitFor([&] { return !isOpen(win); }));
+        QCOMPARE(posts().size(), 1);
+        QCOMPARE(posts().at(0).toObject().value(u"slug"_s).toString(), u"garden-shed"_s);
+        QCOMPARE(sent(u"name"_s), QStringList({u"My Element"_s, u"Its Docs"_s}));
+        QCOMPARE(sent(u"slug"_s), QStringList({u"my-element"_s, u"its-docs"_s}));
+        QCOMPARE(sent(u"type"_s), QStringList({u"generic"_s, u"generic"_s}));
+    }
 
-    void try_again_sends_only_the_failed_rows_data() { QTest::addColumn<int>("w"); QTest::addColumn<int>("h"); QTest::newRow("d") << 1280 << 820; QTest::newRow("p") << 390 << 844; }
-    void try_again_sends_only_the_failed_rows() { QFETCH(int,w); QFETCH(int,h); QQuickWindow *w = open(w,h); QVERIFY(w); QVERIFY2(openForm(w), "no button"); type(w, u"Project Name"_s); QObject *d = named(w, u"newProjectDialog"_s); d->setProperty("step", 2); QObject *e = named(w, u"createElements"_s); QVERIFY(e); e->addRow(u"First Element"_s); e->addRow(u"Second Element"_s); e->addRow(u"Third Element"_s); QObject *c = named(w, u"createProject"_s); QVERIFY(c); QTest::mouseClick(c, Qt::LeftButton); QVERIFY(waitFor([&] { return !isOpen(w); })); QCOMPARE(elementPosts().size(), 2); }
+    void a_chosen_kind_is_sent()
+    {
+        QQuickWindow *win = stepTwo(1280, 820, u"Kinds"_s, {u"Site"_s});
+        QVERIFY(win);
+        QQuickItem *combo = shown(win, u"elementKind0"_s);
+        QVERIFY(combo);
+        combo->forceActiveFocus(Qt::TabFocusReason);
+        QTest::keyClick(win, Qt::Key_Down);
+        QTest::keyClick(win, Qt::Key_Down);
+        QVERIFY(clickOn(win, u"createProject"_s));
+        QVERIFY(waitFor([&] { return !isOpen(win); }));
+        QCOMPARE(sent(u"type"_s), QStringList(u"website"_s));
+    }
 
-    void a_refused_project_sends_no_element_data() { QTest::addColumn<int>("w"); QTest::addColumn<int>("h"); QTest::newRow("d") << 1280 << 820; QTest::newRow("p") << 390 << 844; }
-    void a_refused_project_sends_no_element() { QFETCH(int,w); QFETCH(int,h); QQuickWindow *w = open(w,h); QVERIFY(w); QVERIFY2(openForm(w), "no button"); type(w, u"Project Name"_s); QObject *d = named(w, u"newProjectDialog"_s); d->setProperty("step", 2); QObject *c = named(w, u"createProject"_s); QVERIFY(c); knob(u"fail", QJsonObject{{u"status", 409}, {u"body", u"{\"error\":\"UNIQUE constraint failed: projects.slug\"}"_s}}); QTest::mouseClick(c, Qt::LeftButton); QVERIFY(waitFor([&] { return isOpen(w); })); QCOMPARE(elementPosts().size(), 0); QCOMPARE(dialog->property("step").toInt(), 1); }
+    void a_row_is_removed_and_an_empty_one_left_out()
+    {
+        QQuickWindow *win = stepTwo(1280, 820, u"Trim"_s, {u"Gone"_s, u"Kept"_s});
+        QVERIFY(win);
+        QVERIFY(clickOn(win, u"elementRemove0"_s));
+        QVERIFY(clickOn(win, u"addElementRow"_s));
+        QVERIFY(clickOn(win, u"createProject"_s));
+        QVERIFY(waitFor([&] { return !isOpen(win); }));
+        QCOMPARE(sent(u"name"_s), QStringList(u"Kept"_s));
+    }
 
-    void a_double_click_creates_everything_once_data() { QTest::addColumn<int>("w"); QTest::addColumn<int>("h"); QTest::newRow("d") << 1280 << 820; QTest::newRow("p") << 390 << 844; }
-    void a_double_click_creates_everything_once() { QFETCH(int,w); QFETCH(int,h); QQuickWindow *w = open(w,h); QVERIFY(w); QVERIFY2(openForm(w), "no button"); type(w, u"Once"_s); QObject *d = named(w, u"newProjectDialog"_s); d->setProperty("step", 2); QObject *e = named(w, u"createElements"_s); QVERIFY(e); e->addRow(u"Single Element"_s); QObject *c = steady(w, {u"createProject"_s}); QVERIFY(c); const QPoint at = centre(c); QTest::mouseClick(w, Qt::LeftButton, {}, at); QTest::mouseClick(w, Qt::LeftButton, {}, at); QVERIFY(waitFor([&] { return !isOpen(w); })); QCOMPARE(posts().size(), 1); QCOMPARE(elementPosts().size(), 1); }
+    void a_name_with_no_short_name_says_so_and_nothing_is_sent()
+    {
+        QQuickWindow *win = stepTwo(1280, 820, u"Signs"_s, {u"!!!"_s});
+        QVERIFY(win);
+        QVERIFY(waitFor([&] { return textOf(win, u"elementProblem0"_s) == u"Use at least one Latin letter or number."_s; }));
+        QQuickItem *create = shown(win, u"createProject"_s);
+        QVERIFY(create);
+        QVERIFY(!create->isEnabled());
+        QVERIFY(posts().isEmpty());
+    }
 
-    void create_in_step_one_sends_no_element_data() { QTest::addColumn<int>("w"); QTest::addColumn<int>("h"); QTest::newRow("d") << 1280 << 820; QTest::newRow("p") << 390 << 844; }
-    void create_in_step_one_sends_no_element() { QFETCH(int,w); QFETCH(int,h); QQuickWindow *w = open(w,h); QVERIFY(w); QVERIFY2(openForm(w), "no button"); type(w, u"Step One Project"_s); QObject *c = named(w, u"createProject"_s); QVERIFY(c); QTest::mouseClick(c, Qt::LeftButton); QVERIFY(waitFor([&] { return !isOpen(w); })); QCOMPARE(posts().size(), 1); const QJsonObject s = posts().at(0).toObject(); QCOMPARE(s.value(u"name"_s).toString(), u"Step One Project"_s); }
+    void two_equal_names_get_different_short_names()
+    {
+        QQuickWindow *win = stepTwo(1280, 820, u"Twins"_s, {u"Same Name"_s, u"Same Name"_s});
+        QVERIFY(win);
+        QVERIFY(clickOn(win, u"createProject"_s));
+        QVERIFY(waitFor([&] { return !isOpen(win); }));
+        QCOMPARE(sent(u"slug"_s), QStringList({u"same-name"_s, u"same-name-2"_s}));
+    }
 
-    void two_equal_names_get_different_short_names_data() { QTest::addColumn<int>("w"); QTest::addColumn<int>("h"); QTest::newRow("d") << 1280 << 820; QTest::newRow("p") << 390 << 844; }
-    void two_equal_names_get_different_short_names() { QFETCH(int,w); QFETCH(int,h); QQuickWindow *w = open(w,h); QVERIFY(w); QVERIFY2(openForm(w), "no button"); QObject *d = named(w, u"newProjectDialog"_s); d->setProperty("step", 2); QObject *e = named(w, u"createElements"_s); QVERIFY(e); e->addRow(u"Same Name"_s); e->addRow(u"Same Name"_s); QObject *c = named(w, u"createProject"_s); QVERIFY(c); QTest::mouseClick(c, Qt::LeftButton); QVERIFY(waitFor([&] { return !isOpen(w); })); QCOMPARE(posts().size(), 1); QCOMPARE(elementPosts().size(), 2); const QJsonObject e1 = elementPosts().at(0).toObject(); const QJsonObject e2 = elementPosts().at(1).toObject(); QCOMPARE(e1.value(u"slug"_s).toString(), u"same-name"_s); QCOMPARE(e2.value(u"slug"_s).toString(), u"same-name-2"_s); }
+    void a_failed_element_keeps_the_form_and_try_again_sends_only_it_data() { sizes(); }
+    void a_failed_element_keeps_the_form_and_try_again_sends_only_it()
+    {
+        QFETCH(int, w);
+        QFETCH(int, h);
+        knob(u"refuse_element"_s, u"Second"_s);
+        QQuickWindow *win = stepTwo(w, h, u"Three Parts"_s, {u"First"_s, u"Second"_s, u"Third"_s});
+        QVERIFY(win);
+        QVERIFY(clickOn(win, u"createProject"_s));
+        QVERIFY(waitFor([&] { return isShown(win, u"elementProblem1"_s); }));
+        QVERIFY(waitFor([&] { QQuickItem *b = shown(win, u"createProject"_s); return b && b->isEnabled(); }));
+        QVERIFY(isOpen(win));
+        QCOMPARE(sent(u"name"_s), QStringList({u"First"_s, u"Second"_s, u"Third"_s}));
+        QCOMPARE(textOf(win, u"createProject"_s), u"Try again"_s);
+        QVERIFY(!isShown(win, u"elementProblem0"_s));
+        QVERIFY(!isShown(win, u"elementRemove0"_s));
+        shot(win, u"element-failed"_s);
+        knob(u"refuse_element"_s, u""_s);
+        QVERIFY(clickOn(win, u"createProject"_s));
+        QVERIFY(waitFor([&] { return !isOpen(win); }));
+        QCOMPARE(posts().size(), 1);
+        QCOMPARE(sent(u"name"_s), QStringList({u"First"_s, u"Second"_s, u"Third"_s, u"Second"_s}));
+    }
 
-    void the_phone_shows_the_step_in_the_sheet_data() { QTest::addColumn<int>("w"); QTest::addColumn<int>("h"); QTest::newRow("p") << 390 << 844; }
-    void the_phone_shows_the_step_in_the_sheet() { QQuickWindow *w = open(390, 844); QVERIFY(w); QVERIFY2(openForm(w), "no button"); QObject *d = named(w, u"newProjectDialog"_s); QVERIFY(d); QObject *e = named(w, u"createElements"_s); QVERIFY(e); QCOMPARE(e->rowCount(), 0); e->addRow(u"Phone Element"_s); QCOMPARE(e->rowCount(), 1); QCOMPARE(e->rowNames().at(0), u"Phone Element"_s); QCOMPARE(e->rowSlugs().at(0), u"phone-element"_s); }
+    void leaving_after_a_failed_element_opens_the_project_data()
+    {
+        QTest::addColumn<bool>("escape");
+        QTest::newRow("button") << false;
+        QTest::newRow("escape") << true;
+    }
+    void leaving_after_a_failed_element_opens_the_project()
+    {
+        QFETCH(bool, escape);
+        knob(u"refuse_element"_s, u"Broken"_s);
+        QQuickWindow *win = stepTwo(1280, 820, u"Left Open"_s, {u"Broken"_s});
+        QVERIFY(win);
+        QVERIFY(clickOn(win, u"createProject"_s));
+        QVERIFY(waitFor([&] { return isShown(win, u"elementProblem0"_s); }));
+        if (escape)
+            QTest::keyClick(win, Qt::Key_Escape);
+        else
+            QVERIFY(clickOn(win, u"cancelProject"_s));
+        QVERIFY(waitFor([&] { return !isOpen(win); }));
+        QVERIFY(waitFor([&] { return engineOf(win)->property("selectedProjectId").toString().startsWith(u"prj-new"_s); }));
+    }
+
+    void a_refused_project_sends_no_element_and_goes_back_data() { sizes(); }
+    void a_refused_project_sends_no_element_and_goes_back()
+    {
+        QFETCH(int, w);
+        QFETCH(int, h);
+        knob(u"fail"_s, QJsonObject{{u"status"_s, 409}, {u"body"_s, QJsonObject{{u"field"_s, u"slug"_s}}}});
+        QQuickWindow *win = stepTwo(w, h, u"Taken"_s, {u"A Part"_s});
+        QVERIFY(win);
+        QVERIFY(clickOn(win, u"createProject"_s));
+        QVERIFY(waitFor([&] { return isShown(win, u"projectSlugError"_s); }));
+        QVERIFY(isOpen(win));
+        QVERIFY(elementPosts().isEmpty());
+        QCOMPARE(dialog(win)->property("step").toInt(), 1);
+    }
+
+    void a_double_click_creates_everything_once()
+    {
+        knob(u"hold_ms"_s, 300);
+        QQuickWindow *win = stepTwo(1280, 820, u"Once"_s, {u"Single"_s});
+        QVERIFY(win);
+        QQuickItem *c = steady(win, {u"createProject"_s});
+        QVERIFY(c);
+        const QPoint at = centre(c);
+        QTest::mouseClick(win, Qt::LeftButton, {}, at);
+        QTest::mouseClick(win, Qt::LeftButton, {}, at);
+        QVERIFY(waitFor([&] { return !isOpen(win); }));
+        QCOMPARE(posts().size(), 1);
+        QCOMPARE(elementPosts().size(), 1);
+    }
+
+    void create_in_step_one_sends_no_element_even_after_step_two()
+    {
+        QQuickWindow *win = stepTwo(1280, 820, u"Step One"_s, {u"Never Sent"_s});
+        QVERIFY(win);
+        QVERIFY(clickOn(win, u"cancelProject"_s)); // "Back" here
+        QVERIFY(waitFor([&] { return isShown(win, u"projectName"_s); }));
+        QVERIFY(isOpen(win));
+        QVERIFY(clickOn(win, u"createProject"_s));
+        QVERIFY(waitFor([&] { return !isOpen(win); }));
+        QCOMPARE(posts().size(), 1);
+        QVERIFY(elementPosts().isEmpty());
+    }
 };
 
 QTEST_MAIN(TstProjectsCreateElements)

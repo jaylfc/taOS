@@ -6,4 +6,4 @@ list(APPEND PROJECTS_QML create/ElementsStep.qml)
 list(APPEND PROJECTS_TAB_SOURCES ${CMAKE_CURRENT_LIST_DIR}/src/createengine.cpp ${CMAKE_CURRENT_LIST_DIR}/src/createengine.h
      ${CMAKE_CURRENT_LIST_DIR}/src/boardadopt.cpp ${CMAKE_CURRENT_LIST_DIR}/src/createelements.cpp ${CMAKE_CURRENT_LIST_DIR}/src/createelements.h)
 taos_projects_tab_test(create tests/tst_projects_create.cpp)
-taos_projects_tab_test(create tests/tst_projects_create_elements.cpp)
+taos_projects_tab_test(create_elements tests/tst_projects_create_elements.cpp)

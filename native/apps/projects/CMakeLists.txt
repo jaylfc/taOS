@@ -1,4 +1,3 @@
-cmake_minimum_required(VERSION 3.10)
 # SPDX-License-Identifier: AGPL-3.0-or-later
 find_package(Qt6 6.8 REQUIRED COMPONENTS Qml Quick QuickControls2 Gui Test)
 

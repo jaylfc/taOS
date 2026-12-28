@@ -2,188 +2,190 @@
 #include "createelements.h"
 
 #include <QCoreApplication>
-#include <QJsonArray>
 #include <QJsonObject>
-#include <QQmlEngine>
+#include <QSet>
+#include <QUrl>
+#include <QtQml/qqml.h>
+
+#include "createengine.h"
 
 using namespace Qt::StringLiterals;
 
 namespace Taos::ProjectsApp {
 
-CreateElements::CreateElements(QObject *parent) : QObject(parent) {}
+namespace {
+QString tr(const char *s) { return QCoreApplication::translate("CreateElements", s); }
 
-void CreateElements::addRow(const QString &n)
+QString noSlug() { return tr("Use at least one Latin letter or number."); }
+
+QString refusal(const Taos::Error &e)
 {
-    Row row{n, "generic", generateSlug(n), false};
-    m_rows.append(row);
-    Q_EMIT rowsChanged();
-}
-
-void CreateElements::removeRow(int i)
-{
-    if (i < 0 || i >= m_rows.size()) return;
-    m_rows.removeAt(i);
-    Q_EMIT rowsChanged();
-}
-
-int CreateElements::rowCount() const { return m_rows.size(); }
-
-QStringList CreateElements::rowNames() const
-{
-    QStringList o;
-    for (const auto &r : m_rows) o << r.name;
-    return o;
-}
-
-QStringList CreateElements::rowKinds() const
-{
-    QStringList o;
-    for (const auto &r : m_rows) o << r.kind;
-    return o;
-}
-
-QStringList CreateElements::rowSlugs() const
-{
-    QStringList o;
-    for (const auto &r : m_rows) o << r.slug;
-    return o;
-}
-
-QString CreateElements::generateSlug(const QString &n)
-{
-    QString o; bool g = false;
-    for (const QChar c : n.normalized(QString::NormalizationForm_KD).toLower()) {
-        if ((c >= u'a' && c <= u'z') || (c >= u'0' && c <= u'9')) {
-            if (g && !o.isEmpty()) o += u'-';
-            o += c; g = false;
-        } else if (!c.isMark() && c != u'\'' && c != QChar(0x2019)) g = true;
-    }
-    o.truncate(63); while (o.endsWith(u'-')) o.chop(1);
-    return o.isEmpty() ? {} : o;
-}
-
-QStringList CreateElements::usedBaseSlugs() const
-{
-    QStringList o; QSet<QString> s;
-    for (const auto &r : m_rows)
-        if (!r.slug.isEmpty() && !s.contains(r.slug)) o << r.slug, s.insert(r.slug);
-    return o;
-}
-
-bool CreateElements::slugExists(const QString &s) const
-{
-    for (const auto &r : m_rows)
-        if (r.slug == s) return true;
-    return false;
-}
-
-QStringList createelements_strings(const QJsonValue &v)
-{
-    QStringList o;
-    for (const QJsonValue &i : v.toArray()) o << i.toString();
-    return o;
-}
-
-void CreateElements::submit(const QString &n, const QString &s, const QString &d)
-{
-    QList<Row> nr; QSet<QString> us;
-    for (const auto &r : m_rows) {
-        if (r.name.trimmed().isEmpty()) continue;
-        QString b = generateSlug(r.name);
-        if (b.isEmpty()) { Row rw = r; rw.failed = true; nr.append(rw); continue; }
-        QString sl = b; int su = 2;
-        while (us.contains(sl)) sl = b + QString("-%1").arg(su++);
-        Row rw = r; rw.slug = sl; nr.append(rw); us.insert(sl);
-    }
-    if (nr.isEmpty()) { m_formError = tr("At least one element name is required."); m_busy = false; m_gen++; Q_EMIT stateChanged(); Q_EMIT formErrorChanged(); return; }
-    m_gen++; m_busy = true; m_formError.clear(); m_projectId.clear(); Q_EMIT busyChanged(); Q_EMIT stateChanged(); Q_EMIT formErrorChanged();
-    auto *c = this->client();
-    if (!c) { m_busy = false; m_formError = tr("No client available."); m_gen++; Q_EMIT stateChanged(); Q_EMIT formErrorChanged(); return; }
-    QJsonObject pb{{u"name"_s, n.trimmed()}, {u"slug"_s, s}, {u"description"_s, d.trimmed()}};
-    c->http(u"POST"_s, u"/api/projects"_s, {}, pb)->then(this, [this, gen = m_gen](const Taos::Result &r) {
-        if (gen != m_gen) return;
-        m_busy = false; m_gen++; Q_EMIT stateChanged(); Q_EMIT formErrorChanged();
-        if (!r.ok()) { refused(r.error); Q_EMIT projectRefused(); return; }
-        QJsonObject ro = r.value.toObject();
-        m_projectId = ro.value(u"id"_s).toString();
-        if (m_projectId.isEmpty()) { m_formError = tr("Your home device sent an answer this app does not understand."); Q_EMIT stateChanged(); Q_EMIT formErrorChanged(); return; }
-        sendElements(m_projectId, nr);
-    });
-}
-
-void CreateElements::sendElements(const QString &pid, const QList<Row> &nr)
-{
-    int i = -1;
-    for (int j = 0; j < nr.size(); ++j) if (!nr[j].failed) { i = j; break; }
-    if (i == -1) { m_gen++; Q_EMIT stateChanged(); Q_EMIT formErrorChanged(); Q_EMIT allElementsSent(QVariantMap()); return; }
-    const Row &r = nr[i]; const QString &nme = r.name, &sl = r.slug;
-    m_failedRow = i;
-    cfhttp(pid, nme, sl, r.kind, i, nr);
-}
-
-void CreateElements::sendElementsNext(const QString &pid, const QList<Row> &nr)
-{
-    int i = -1;
-    for (int j = 0; j < nr.size(); ++j) if (!nr[j].failed) { i = j; break; }
-    if (i == -1) { m_gen++; Q_EMIT stateChanged(); Q_EMIT formErrorChanged(); Q_EMIT allElementsSent(QVariantMap()); return; }
-    const Row &r = nr[i]; const QString &nme = r.name, &sl = r.slug;
-    cfhttp(pid, nme, sl, r.kind, i, nr);
-}
-
-void CreateElements::cfhttp(const QString &pid, const QString &n, const QString &s, const QString &t, int i, const QList<Row> &nr)
-{
-    client()->http(u"POST"_s, u"/api/projects/%1/elements"_s.arg(pid), {}, QJsonObject{{u"name"_s, n}, {u"slug"_s, s}, {u"type"_s, t}})->then(this, [this, gen = m_gen, pid, nr, i](const Taos::Result &r) {
-        if (gen != m_gen) return;
-        if (r.ok) sendElementsNext(pid, nr);
-        else { refused(r.error); for (auto &r : m_rows) if (r.name == n && r.slug == s) { r.failed = true; break; } Q_EMIT elementFailed(i, n); sendElementsNext(pid, nr); }
-    });
-}
-
-void CreateElements::refused(const Taos::Error &e)
-{
-    const QJsonObject said = e.fields().toObject(); const QString f = said.value(u"field"_s).toString();
     switch (e.kind()) {
-    case Taos::Error::Conflict:
-        if (f == u"name"_s) { m_nameError = tr("Another project already has this name."); m_nameSuggestions = createelements_strings(said.value(u"suggestions"_s)); }
-        else if (f == u"slug"_s) { m_slugError = tr("Another project already has this short name."); m_slugSuggestions = createelements_strings(said.value(u"suggestions"_s)); }
-        else { m_formError = tr("That name or short name is already in use. Change one and try again."); }
-        break;
-    case Taos::Error::Forbidden: m_formError = tr("You are not allowed to create projects here."); break;
-    case Taos::Error::Validation:
-    case Taos::Error::BadRequest: m_formError = tr("Your home device did not accept these details. Check them and try again."); break;
-    case Taos::Error::Network: m_formError = tr("No answer from your home device. Check the connection and try again."); break;
-    case Taos::Error::Server: m_formError = tr("Your home device had a problem. Try again in a moment."); break;
-    default: m_formError = e.userMessage();
+    case Taos::Error::Conflict: return tr("The project already has an element with this short name.");
+    case Taos::Error::Network: return tr("No answer from your home device.");
+    case Taos::Error::Server: return tr("Your home device had a problem.");
+    case Taos::Error::Forbidden: return tr("You are not allowed to add elements here.");
+    default: return e.userMessage();
     }
-    m_busy = false; m_gen++; Q_EMIT stateChanged(); Q_EMIT formErrorChanged();
+}
+} // namespace
+
+QHash<int, QByteArray> CreateElements::roleNames() const
+{
+    return {{NameRole, "name"}, {KindRole, "kind"}, {SlugRole, "slug"}, {ProblemRole, "problem"}, {SentRole, "sent"}};
+}
+
+QVariant CreateElements::data(const QModelIndex &index, int role) const
+{
+    if (index.row() < 0 || index.row() >= m_rows.size())
+        return {};
+    const Row &r = m_rows.at(index.row());
+    switch (role) {
+    case NameRole: return r.name;
+    case KindRole: return r.kind;
+    case SlugRole: return r.slug;
+    case ProblemRole: return r.problem;
+    case SentRole: return r.sent;
+    }
+    return {};
+}
+
+bool CreateElements::canSend() const
+{
+    bool any = false;
+    for (const Row &r : m_rows) {
+        if (r.name.trimmed().isEmpty())
+            continue;
+        if (r.slug.isEmpty())
+            return false;
+        any = true;
+    }
+    return any;
+}
+
+void CreateElements::touch(int row) { Q_EMIT dataChanged(index(row), index(row)); }
+
+// Each named row's short name; two rows of one name get -2, -3.
+void CreateElements::makeSlugs()
+{
+    QSet<QString> used;
+    for (int i = 0; i < m_rows.size(); ++i) {
+        Row &r = m_rows[i];
+        const QString base = CreateEngine::slugFor(r.name);
+        QString slug = base;
+        for (int n = 2; !slug.isEmpty() && used.contains(slug); ++n) {
+            const QString suffix = u"-%1"_s.arg(n);
+            slug = base.left(63 - suffix.size()) + suffix;
+        }
+        used.insert(slug);
+        const QString problem = !r.name.trimmed().isEmpty() && slug.isEmpty() ? noSlug() : QString();
+        if (slug != r.slug || problem != r.problem) {
+            r.slug = slug;
+            r.problem = problem;
+            touch(i);
+        }
+    }
+}
+
+void CreateElements::add(const QString &name)
+{
+    if (m_busy || !m_projectId.isEmpty())
+        return;
+    beginInsertRows({}, count(), count());
+    m_rows.append({name, u"generic"_s, {}, {}, false});
+    endInsertRows();
+    makeSlugs();
+    Q_EMIT changed();
+}
+
+void CreateElements::remove(int row)
+{
+    if (m_busy || !m_projectId.isEmpty() || row < 0 || row >= m_rows.size())
+        return;
+    beginRemoveRows({}, row, row);
+    m_rows.removeAt(row);
+    endRemoveRows();
+    makeSlugs();
+    Q_EMIT changed();
+}
+
+void CreateElements::setName(int row, const QString &name)
+{
+    if (m_busy || !m_projectId.isEmpty() || row < 0 || row >= m_rows.size() || m_rows.at(row).name == name)
+        return;
+    m_rows[row].name = name;
+    touch(row);
+    makeSlugs();
+    Q_EMIT changed();
+}
+
+void CreateElements::setKind(int row, const QString &kind)
+{
+    if (m_busy || !m_projectId.isEmpty() || row < 0 || row >= m_rows.size() || kind.isEmpty())
+        return;
+    m_rows[row].kind = kind;
+    touch(row);
+}
+
+void CreateElements::send(const QString &projectId)
+{
+    if (m_busy || projectId.isEmpty() || !client())
+        return;
+    m_projectId = projectId;
+    m_busy = true;
+    for (int i = 0; i < m_rows.size(); ++i) {
+        if (!m_rows.at(i).sent && !m_rows.at(i).problem.isEmpty()) {
+            m_rows[i].problem.clear();
+            touch(i);
+        }
+    }
+    Q_EMIT changed();
+    sendFrom(0);
+}
+
+void CreateElements::sendFrom(int row)
+{
+    while (row < m_rows.size() && (m_rows.at(row).sent || m_rows.at(row).name.trimmed().isEmpty()))
+        ++row;
+    if (row >= m_rows.size()) {
+        m_busy = false;
+        Q_EMIT changed();
+        for (const Row &r : std::as_const(m_rows))
+            if (!r.sent && !r.name.trimmed().isEmpty())
+                return;
+        Q_EMIT allSent();
+        return;
+    }
+    const Row &r = m_rows.at(row);
+    const QJsonObject body{{u"name"_s, r.name.trimmed()}, {u"slug"_s, r.slug}, {u"type"_s, r.kind}};
+    const QString path = u"/api/projects/%1/elements"_s.arg(QString::fromLatin1(QUrl::toPercentEncoding(m_projectId)));
+    client()->http(u"POST"_s, path, {}, body)->then(this, [this, row, gen = m_gen](const Taos::Result &res) {
+        if (gen != m_gen)
+            return;
+        m_rows[row].sent = res.ok();
+        m_rows[row].problem = res.ok() ? QString() : refusal(res.error);
+        touch(row);
+        sendFrom(row + 1);
+    });
 }
 
 void CreateElements::reset()
 {
-    m_rows.clear(); m_busy = false; m_gen++; m_projectId.clear();
-    Q_EMIT rowsChanged(); Q_EMIT stateChanged(); Q_EMIT formErrorChanged();
+    ++m_gen;
+    beginResetModel();
+    m_rows.clear();
+    endResetModel();
+    m_projectId.clear();
+    m_busy = false;
+    Q_EMIT changed();
 }
 
-void CreateElements::tryAgain()
-{
-    for (auto &r : m_rows) if (r.failed) r.failed = false;
-    QList<Row> fr; for (const auto &r : m_rows) if (r.failed) fr.append(r);
-    if (fr.isEmpty()) { m_gen++; Q_EMIT stateChanged(); Q_EMIT formErrorChanged(); Q_EMIT allElementsSent(QVariantMap()); return; }
-    sendFailedElements(fr);
-}
-
-void CreateElements::sendFailedElements(const QList<Row> &fr)
-{
-    if (fr.isEmpty()) { m_gen++; Q_EMIT stateChanged(); Q_EMIT formErrorChanged(); Q_EMIT allElementsSent(QVariantMap()); return; }
-    const Row &r = fr.first(); const QString &n = r.name, &s = r.slug;
-    if (m_projectId.isEmpty()) { m_formError = tr("Project must be created first."); m_gen++; Q_EMIT stateChanged(); Q_EMIT formErrorChanged(); return; }
-    client()->http(u"POST"_s, u"/api/projects/%1/elements"_s.arg(m_projectId), {}, QJsonObject{{u"name"_s, n}, {u"slug"_s, s}, {u"type"_s, r.kind}})->then(this, [this, gen = m_gen, fr](const Taos::Result &r) {
-        if (gen != m_gen) return;
-        if (!r.ok) { refused(r.error); for (auto &r : m_rows) if (r.name == n && r.slug == s) r.failed = false; }
-        QList<Row> remaining; for (int i = 1; i < fr.size(); ++i) remaining.append(fr[i]);
-        sendFailedElements(remaining);
-    });
-}
-
-Taos::Client *CreateElements::client() const { return Taos::defaultClient(); }
 } // namespace Taos::ProjectsApp
+
+namespace {
+void registerCreateElementsTypes()
+{
+    qmlRegisterType<Taos::ProjectsApp::CreateElements>("Taos.Projects", 1, 0, "CreateElements");
+}
+Q_COREAPP_STARTUP_FUNCTION(registerCreateElementsTypes)
+}

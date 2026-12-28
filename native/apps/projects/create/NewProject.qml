@@ -1,17 +1,23 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 import QtQuick
-import QtQuick.Controls 1.0 as C
+import QtQuick.Controls.Basic as C
 import QtQuick.Layouts
 import Taos.Apps 1.0
 import Taos.Projects 1.0
 
-// "New project": a name, a short name made from it, and a description.
-// A dialog on a desktop; on a phone a full sheet with Cancel and Create at the top.
-// It stays open, with everything typed, until the controller has said yes.
+// "New project": a name, a short name made from it, and a description. A dialog on a desktop; on a phone a
+// full sheet with Cancel and Create at the top, where the on-screen keyboard cannot cover them. It stays open,
+// with everything typed, until the controller has said yes. "Add elements" leads to an optional second step:
+// parts of the project, sent once the project is made. If one of those is refused the form stays, with "Try
+// again" for the rows that are missing and "Open project" to leave it there.
 C.Popup {
     id: root
     property bool sheet: false
     property int step: 1
+    /// The controller's row, once step two has made the project and before the form is left.
+    property var made: null
+    readonly property bool working: form.busy || rowsToSend.busy
+    readonly property bool canCreate: !working && (made !== null || (form.canSubmit && (step === 1 || rowsToSend.canSend)))
     /// The project exists (the controller's row).
     signal created(var project)
 
@@ -26,22 +32,61 @@ C.Popup {
     x: sheet || !parent ? 0 : Math.round((parent.width - width) / 2)
     y: sheet || !parent ? 0 : Math.max(Look.space5, Math.round((parent.height - height) / 3))
     // a click beside the dialog would throw away what was typed
-    closePolicy: form.busy ? C.Popup.NoAutoClose : C.Popup.CloseOnEscape
+    // once the project exists, leaving the form opens it (Escape is handled below)
+    closePolicy: working || made !== null ? C.Popup.NoAutoClose : C.Popup.CloseOnEscape
+    C.Overlay.modal: Rectangle { color: Look.scrim }
     background: Rectangle {
         radius: root.sheet ? 0 : Look.radiusCard
         color: Look.ground
         border.width: root.sheet ? 0 : 1
         border.color: Look.hairline
     }
-    onAboutToShow: form.reset()
+    function clear() {
+        form.reset()
+        rowsToSend.reset()
+        root.made = null
+        root.step = 1
+    }
+    function openProject() {
+        const project = root.made
+        root.close()
+        root.created(project)
+    }
+    function primary() {
+        if (!root.canCreate)
+            return
+        if (root.made !== null)
+            rowsToSend.send(root.made.id)
+        else
+            form.submit()
+    }
+    function addElements() {
+        root.step = 2
+        if (rowsToSend.count === 0)
+            step2.addRow()
+        else
+            step2.focusRow(0)
+    }
+    onAboutToShow: root.clear()
     onOpened: nameField.forceActiveFocus()
     // nothing typed is kept, and an answer still on its way is dropped (sign-out closes the form this way)
-    onClosed: form.reset()
+    onClosed: root.clear()
 
     CreateEngine {
         id: form
         objectName: "createEngine"
-        onCreated: (project) => { root.close(); root.created(project) }
+        onCreated: (project) => {
+            root.made = project
+            if (root.step === 2)
+                rowsToSend.send(project.id)
+            else
+                root.openProject()
+        }
+        // a refusal is shown at its field, which is in step one
+        onStateChanged: if (root.step === 2 && !busy && (nameError !== "" || slugError !== "" || formError !== "")) {
+            root.step = 1
+            nameField.forceActiveFocus()
+        }
         // typing into a field breaks a plain binding, so the values are put back by hand
         onNameChanged: if (nameField.text !== name) nameField.text = name
         onSlugChanged: if (slugField.text !== slug) {
@@ -51,8 +96,13 @@ C.Popup {
         }
         onDescriptionChanged: if (aboutField.text !== description) aboutField.text = description
     }
+    CreateElements {
+        id: rowsToSend
+        objectName: "createElements"
+        onAllSent: root.openProject()
+    }
     component Heading: TaosText {
-        text: qsTr("New project")
+        text: root.step === 1 ? qsTr("New project") : qsTr("Add elements")
         font.pixelSize: root.sheet ? Look.cardTitle : Look.heading
         font.weight: Font.DemiBold
         Accessible.ignored: false
@@ -68,20 +118,96 @@ C.Popup {
     contentItem: FocusScope {
         implicitHeight: column.implicitHeight
         Accessible.role: Accessible.Dialog
-        Accessible.name: qsTr("New project")
-        ColumnLayout {
+        Accessible.name: root.step === 1 ? qsTr("New project") : qsTr("Add elements")
+        Keys.onEscapePressed: (event) => {
+            if (root.made !== null && !root.working)
+                root.openProject()
+            else
+                event.accepted = false
+        }
+        GridLayout {
             id: column
             anchors.fill: parent
-            spacing: Look.space4
+            columns: 1
+            rowSpacing: 0
 
-            // Step 1: name, short name, description
-            RowLayout {
-                id: step1
-                visible: root.step === 1
-                spacing: Look.space4
+            // Cancel and Create, once: the top bar of a phone's sheet, the foot of a desktop's dialog
+            Item {
+                Layout.row: root.sheet ? 0 : 2
+                Layout.fillWidth: true
+                implicitHeight: root.sheet ? 56 : createButton.implicitHeight + Look.space5
+                TaosButton {
+                    id: cancelButton
+                    objectName: "cancelProject"
+                    x: root.sheet ? Look.space2 : createButton.x - width - Look.space2
+                    y: createButton.y
+                    implicitHeight: root.sheet ? Look.minHit : 34
+                    text: root.made !== null ? (root.sheet ? qsTr("Open") : qsTr("Open project"))
+                                             : root.step === 2 ? qsTr("Back") : qsTr("Cancel")
+                    accessibleName: root.made !== null ? qsTr("Open project") : text
+                    variant: "ghost"
+                    enabled: !root.working
+                    KeyNavigation.tab: createButton.enabled ? createButton : root.step === 1 ? nameField : null
+                    onClicked: {
+                        if (root.made !== null) {
+                            root.openProject()
+                        } else if (root.step === 2) {
+                            root.step = 1
+                            nameField.forceActiveFocus()
+                        } else {
+                            root.close()
+                        }
+                    }
+                }
+                Heading {
+                    visible: root.sheet
+                    anchors.horizontalCenter: parent.horizontalCenter
+                    y: createButton.y + (createButton.height - height) / 2
+                }
+                TaosButton {
+                    id: createButton
+                    objectName: "createProject"
+                    x: parent.width - width - (root.sheet ? Look.space3 : Look.space5)
+                    y: root.sheet ? (parent.height - height) / 2 : 0
+                    implicitHeight: root.sheet ? Look.minHit : 34
+                    text: root.working ? qsTr("Creating\u2026") : root.made !== null ? qsTr("Try again")
+                          : root.step === 2 && !root.sheet ? qsTr("Create project & elements") : qsTr("Create")
+                    accessibleName: root.working ? qsTr("Creating the project") : root.made !== null ? qsTr("Try again")
+                                    : root.step === 2 ? qsTr("Create project and elements") : qsTr("Create project")
+                    variant: "primary"
+                    enabled: root.canCreate
+                    onClicked: root.primary()
+                }
+                Rectangle { visible: root.sheet; anchors.bottom: parent.bottom; width: parent.width; height: 1; color: Look.hairline }
+            }
+            Heading { visible: !root.sheet; Layout.row: 0; Layout.margins: Look.space5; Layout.bottomMargin: 0 }
 
-                // Name field
+            Flickable {
+                id: flick
+                Layout.row: 1
+                Layout.fillWidth: true
+                Layout.fillHeight: true
+                readonly property Item page: root.step === 1 ? fields : step2
+                implicitHeight: page.implicitHeight + 2 * fields.y
+                contentHeight: implicitHeight
+                onPageChanged: contentY = 0
+                function reveal(item) {
+                    const top = item.mapToItem(contentItem, 0, 0).y
+                    if (top < contentY)
+                        contentY = Math.max(0, top - Look.space2)
+                    else if (top + item.height > contentY + height)
+                        contentY = Math.min(contentHeight - height, top + item.height - height + Look.space2)
+                }
+                clip: true
+                boundsBehavior: Flickable.StopAtBounds
                 ColumnLayout {
+                    id: fields
+                    visible: root.step === 1
+                    x: root.sheet ? Look.space4 : Look.space5
+                    y: Look.space4
+                    width: flick.width - 2 * x
+                    spacing: Look.space4
+
                     FormField {
                         Layout.fillWidth: true
                         label: qsTr("Name")
@@ -92,6 +218,7 @@ C.Popup {
                         TaosField {
                             id: nameField
                             objectName: "projectName"
+                            invalid: form.nameError !== ""
                             Layout.fillWidth: true
                             implicitHeight: root.sheet ? Look.minHit : 34
                             readOnly: form.busy
@@ -101,10 +228,6 @@ C.Popup {
                             onAccepted: form.submit()
                         }
                     }
-                }
-
-                // Short name field (read-only, made from name)
-                ColumnLayout {
                     FormField {
                         Layout.fillWidth: true
                         label: qsTr("Short name")
@@ -116,6 +239,7 @@ C.Popup {
                         TaosField {
                             id: slugField
                             objectName: "projectSlug"
+                            invalid: form.slugError !== ""
                             Layout.fillWidth: true
                             implicitHeight: root.sheet ? Look.minHit : 34
                             readOnly: form.busy
@@ -127,10 +251,6 @@ C.Popup {
                             onAccepted: form.submit()
                         }
                     }
-                }
-
-                // Description field
-                ColumnLayout {
                     FormField {
                         Layout.fillWidth: true
                         label: qsTr("Description (optional)")
@@ -144,141 +264,41 @@ C.Popup {
                             onEdited: form.description = text
                         }
                     }
-                }
-            }
-
-            // Step 2: element rows
-            ColumnLayout {
-                id: step2
-                visible: root.step === 2
-                spacing: Look.space4
-
-                // Error display at top
-                C.RowLayout {
-                    anchors.left: parent.left
-                    anchors.right: parent.right
-                    C.Text {
-                        objectName: "elementFormError"
+                    TaosButton {
+                        objectName: "addElements"
+                        implicitHeight: root.sheet ? Look.minHit : 34
+                        glyph: "plus"
+                        text: qsTr("Add elements")
+                        enabled: form.canSubmit
+                        onClicked: root.addElements()
+                    }
+                    RowLayout {
+                        visible: form.formError !== ""
                         Layout.fillWidth: true
-                        text: elements.formError
-                        wrapMode: Text.WordWrap
-                        Accessible.ignored: false
-                        Accessible.role: Accessible.AlertMessage
-                        Accessible.name: qsTr("Element form error")
-                    }
-                    visible: !elements.formError.isEmpty()
-                }
-
-                // Rows area
-                C.ColumnLayout {
-                    id: rowsLayout
-                    anchors.fill: parent
-                    anchors margins: Look.space4
-                    spacing: Look.space4
-
-                    // Rows are populated dynamically by CreateElements QObject
-                }
-
-                // "Add another" button at the bottom
-                C.RowLayout {
-                    id: addLayout
-                    anchors.bottom: parent.bottom
-                    anchors.centerIn: true
-                    spacing: Look.space2
-                    C.Button {
-                        text: qsTr("Add another element")
-                        onClicked: elements.addRow(qsTr(""))
-                        enabled: !elements.busy
-                    }
-                    C.Button {
-                        text: qsTr("Remove")
-                        visible: elements.rowCount > 0
-                        onClicked: elements.removeRow(elements.rowCount - 1)
-                        enabled: !elements.busy
-                    }
-                }
-            }
-
-            // Top bar: Cancel, Add elements, and Create/Next buttons
-            C.RowLayout {
-                id: buttonBar
-                Layout.row: root.sheet ? 0 : 2
-                Layout.fillWidth: true
-                implicitHeight: root.sheet ? 56 : createButton.implicitHeight + Look.space5
-                TaosButton {
-                    id: cancelButton
-                    objectName: "cancelProject"
-                    x: root.sheet ? Look.space2 : createButton.x - width - Look.space2
-                    y: createButton.y
-                    implicitHeight: root.sheet ? Look.minHit : 34
-                    text: qsTr("Cancel")
-                    variant: "ghost"
-                    enabled: !form.busy
-                    KeyNavigation.tab: createButton.enabled ? createButton : nameField
-                    onClicked: root.close()
-                }
-                TaosButton {
-                    id: backButton
-                    objectName: "backButton"
-                    x: root.sheet ? Look.space2 : cancelButton.x - width - Look.space2
-                    y: createButton.y
-                    implicitHeight: root.sheet ? Look.minHit : 34
-                    text: qsTr("Back")
-                    variant: "ghost"
-                    enabled: root.step === 2 && !form.busy
-                    KeyNavigation.tab: root.step === 2 ? createButton : nameField
-                    onClicked: {
-                        root.step = 1;
-                    }
-                    visible: root.step === 2
-                }
-                TaosButton {
-                    id: addElementsButton
-                    objectName: "addElements"
-                    x: parent.width - width - (root.sheet ? Look.space3 : Look.space5 * 2)
-                    y: createButton.y
-                    implicitHeight: root.sheet ? Look.minHit : 34
-                    text: qsTr("Add elements")
-                    variant: "ghost"
-                    enabled: root.step === 1 && form.canSubmit && !form.busy
-                    onClicked: {
-                        root.step = 2;
-                    }
-                    visible: root.step === 1
-                }
-                TaosButton {
-                    id: createButton
-                    objectName: "createProject"
-                    x: parent.width - width - (root.sheet ? Look.space3 : Look.space5)
-                    y: root.sheet ? (parent.height - height) / 2 : 0
-                    implicitHeight: root.sheet ? Look.minHit : 34
-                    text: form.busy ? qsTr("Creating\u2026") : (root.step === 1 ? qsTr("Create") : qsTr("Create project & elements"))
-                    accessibleName: form.busy ? qsTr("Creating the project") : (root.step === 1 ? qsTr("Create project") : qsTr("Create project & elements"))
-                    variant: "primary"
-                    enabled: form.canSubmit && (root.step !== 2 || elements.rowCount > 0)
-                    onClicked: {
-                        if (root.step === 1) {
-                            form.submit();
-                        } else {
-                            // Create project and elements
-                            if (form.canSubmit) {
-                                form.busy = true;
-                                Q_EMIT stateChanged();
-                                // First create the project, then elements
-                                elements.submit(form.name, form.slug, form.description);
-                            }
+                        spacing: Look.space2
+                        Glyph { Layout.alignment: Qt.AlignTop; Layout.topMargin: 2; name: "alert"; size: 16; stroke: 2; color: Look.danger }
+                        TaosText {
+                            objectName: "projectFormError"
+                            Layout.fillWidth: true
+                            text: form.formError
+                            wrapMode: Text.WordWrap
+                            Accessible.ignored: false
+                            Accessible.role: Accessible.AlertMessage
+                            Accessible.name: text
                         }
                     }
                 }
-                Rectangle { visible: root.sheet; anchors.bottom: parent.bottom; width: parent.width; height: 1; color: Look.hairline }
-            }
-
-            // While busy, show progress overlay
-            C.ProgressBar {
-                visible: form.busy
-                anchors.centerIn: parent
-                C.Overlay.modal: Rectangle { color: Look.scrim }
-                C.Text { text: qsTr("Creating..."); anchors.centerIn: parent }
+                ElementsStep {
+                    id: step2
+                    visible: root.step === 2
+                    x: fields.x
+                    y: fields.y
+                    width: fields.width
+                    elements: rowsToSend
+                    sheet: root.sheet
+                    locked: root.made !== null
+                    onReveal: (item) => Qt.callLater(flick.reveal, item)
+                }
             }
         }
     }
