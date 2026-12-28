@@ -83,6 +83,27 @@ class TstProjectsOverviewPeople : public QObject
             return nullptr;
         return shown(w, u"recentCard"_s);
     }
+    // Every row of the recent list, top to bottom, once it is whole; empty if it never is. The list builds only
+    // its first row while it is hidden, and the rest in the layout pass after it shows, so one row is not the list.
+    static QList<QQuickItem *> wholeRecentList(QQuickWindow *w, int ms = 10000)
+    {
+        QList<QQuickItem *> rows;
+        const bool whole = waitFor([&] {
+            QQuickItem *c = card(w, u"recentCard"_s);
+            QObject *e = c ? c->findChild<QObject *>(u"recentEngine"_s) : nullptr;
+            if (!e || e->property("recentState").toString() != u"ready"_s)
+                return false;
+            const QVariantList said = e->property("recent").toList();
+            rows = rowsNamed(c, u"recentRow"_s);
+            if (said.isEmpty() || rows.size() != said.size())
+                return false;
+            for (qsizetype i = 0; i < rows.size(); ++i)
+                if (rows.at(i)->property("sentence") != said.at(i).toMap().value(u"sentence"_s))
+                    return false;
+            return true;
+        }, ms);
+        return whole ? rows : QList<QQuickItem *>();
+    }
     // The row whose sentence is exactly `sentence`, once the list has settled.
     QQuickItem *recentRow(QQuickWindow *w, const QString &sentence)
     {
@@ -265,7 +286,7 @@ def handle(handler, verb, path, query, body):
         QVERIFY2(w, "the overview did not open");
         QQuickItem *c = recent(w);
         QVERIFY2(c, "the recent card is not on the overview");
-        QVERIFY2(waitFor([&] { return !rowsNamed(c, u"recentRow"_s).isEmpty(); }, 10000), "no recent rows");
+        QVERIFY2(!wholeRecentList(w).isEmpty(), "the recent list did not fill");
         const QString id = claimedCard(w);
         QVERIFY2(!id.isEmpty(), "no claimed card row");
         const QString title = titleOf(w, id);
@@ -305,7 +326,7 @@ def handle(handler, verb, path, query, body):
         QQuickWindow *w = open();
         QVERIFY2(w, "the overview did not open");
         QVERIFY2(recent(w), "the recent card is not on the overview");
-        QVERIFY2(waitFor([&] { return !rowsNamed(card(w, u"recentCard"_s), u"recentRow"_s).isEmpty(); }, 10000), "no recent rows");
+        QVERIFY2(!wholeRecentList(w).isEmpty(), "the recent list did not fill");
         const QString bare = u"taOS dev closed a card"_s;
         QQuickItem *bareRow = recentRow(w, bare);
         QVERIFY2(bareRow, qPrintable(u"no row for [%1]"_s.arg(bare)));
@@ -365,7 +386,7 @@ def handle(handler, verb, path, query, body):
         QQuickWindow *w = open();
         QVERIFY2(w && people(w) && recent(w), "the cards are not on the overview");
         QVERIFY2(waitFor([&] { return table(w) == QStringList{u"You 2/1"_s}; }, 8000), qPrintable(table(w).join(u" | "_s)));
-        QVERIFY(waitFor([&] { return sentences(w).size() >= 3; }));
+        QVERIFY2(wholeRecentList(w, 8000).size() >= 3, "the recent list did not fill");
         const QString all = sentences(w).join(u" || "_s);
         QVERIFY2(all.contains(u"You created "_s), qPrintable(all));
     }
@@ -483,8 +504,8 @@ def handle(handler, verb, path, query, body):
     {
         QQuickWindow *w = open();
         QVERIFY2(w && recent(w), "the recent card is not on the overview");
-        QVERIFY(waitFor([&] { return sentences(w).size() >= 3; }, 8000));
-        const QList<QQuickItem *> rows = rowsNamed(card(w, u"recentCard"_s), u"recentRow"_s);
+        const QList<QQuickItem *> rows = wholeRecentList(w, 8000);
+        QVERIFY2(rows.size() >= 3, "the recent list did not fill");
         rows.first()->forceActiveFocus(Qt::TabFocusReason);
         QTest::keyClick(w, Qt::Key_Down);
         QCOMPARE(rows.indexOf(w->activeFocusItem()), 1);
