@@ -111,6 +111,39 @@ describe("theme-store", () => {
     expect(new Set(ids).size).toBe(ids.length);
   });
 
+  it("tsk-eklkjk: the five new wallpapers carry per-size files and a thumb", () => {
+    const SIZES = [
+      "1080x2400",
+      "3440x1440",
+      "3840x1200",
+      "3840x2160",
+      "3840x2400",
+      "5120x1440",
+    ];
+    const list = useThemeStore.getState().getWallpapers();
+    for (const id of ["fjord", "dune", "flow", "mesh", "terrain"]) {
+      const wp = list.find((w) => w.id === id);
+      expect(wp, `missing wallpaper ${id}`).toBeDefined();
+      expect(wp!.files, `${id} has no files`).toBeDefined();
+      expect(wp!.thumb, `${id} has no thumb`).toMatch(/thumb\.jpg/);
+      for (const s of SIZES) {
+        expect(wp!.files!.dark[s], `${id} dark ${s}`).toContain(`dark-${s}.jpg`);
+        expect(wp!.files!.light[s], `${id} light ${s}`).toContain(`light-${s}.jpg`);
+      }
+      // every existing wallpaper of today is untouched: the new ones are additive
+      expect(wp!.kind).toBe("image");
+    }
+  });
+
+  it("tsk-eklkjk: a stored choice of today (graphite) still resolves to the same picture", () => {
+    useThemeStore.getState().setWallpaper("graphite");
+    const s = useThemeStore.getState();
+    expect(s.wallpaperId).toBe("graphite");
+    expect(s.wallpaperImage).toBe("url('/static/wallpaper-graphite.png')");
+    // an old wallpaper has no files map, so pickWallpaperFile is not involved
+    expect(s.getWallpapers().find((w) => w.id === "graphite")!.files).toBeUndefined();
+  });
+
   it("getWallpapersBySection returns structured sections with theme-default first", () => {
     const sections = useThemeStore.getState().getWallpapersBySection();
     expect(sections.length).toBe(4);
@@ -124,8 +157,9 @@ describe("theme-store", () => {
     // builtin section
     expect(sections[1].id).toBe("builtin");
     expect(sections[1].label).toBe("Built-in");
-    // All 11 wallpapers minus the theme default (graphite) = 10
-    expect(sections[1].items.length).toBe(10);
+    // All wallpapers minus the theme default (graphite). tsk-eklkjk added five
+    // (fjord, dune, flow, mesh, terrain), so 16 - 1 = 15.
+    expect(sections[1].items.length).toBe(15);
     const builtinIds = sections[1].items.map((w) => w.id);
     expect(builtinIds).not.toContain("graphite"); // deduplicated
 
