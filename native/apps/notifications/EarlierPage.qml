@@ -66,6 +66,11 @@ Item {
             }
             return
         }
+        // "Show more" may be about to go: its focus must land somewhere
+        const button = list.footerItem ? list.footerItem.button : null
+        const held = more && button !== null && button.activeFocus
+        const byKeys = held && button.visualFocus
+        const first = entries.count
         if (!more)
             entries.clear()
         for (let i = 0; i < answer.items.length; i++) {
@@ -82,6 +87,8 @@ Item {
         if (!more) {
             list.currentIndex = 0
             list.positionViewAtBeginning()
+        } else if (held && nextBefore === "") {
+            list.walkTo(Math.min(first, entries.count - 1), byKeys)
         }
     }
     // "Today", "Yesterday", "3 December", and the year when it is not this one
@@ -120,7 +127,9 @@ Item {
         x: (parent.width - width) / 2
         y: 8
         width: Math.min(parent.width - 24, 680)
-        columns: page.phone ? 2 : 3
+        // too narrow for the title and the field beside each other: the field gets its own line
+        readonly property bool stacked: page.phone || Look.isCompact(page.width)
+        columns: stacked ? 2 : 3
         columnSpacing: 8
         rowSpacing: 8
         RoundButton {
@@ -146,8 +155,8 @@ Item {
         TaosField {
             id: search
             objectName: "earlierSearch"
-            Layout.columnSpan: page.phone ? 2 : 1
-            Layout.fillWidth: page.phone
+            Layout.columnSpan: head.stacked ? 2 : 1
+            Layout.fillWidth: head.stacked
             Layout.preferredWidth: 220
             Layout.preferredHeight: page.phone ? Look.minHit : 36
             placeholderText: qsTr("Search")
@@ -181,14 +190,14 @@ Item {
         // one Tab stop for the list; the arrows walk it
         readonly property Item rowStop: count > 0 && currentItem ? currentItem.stop : null
         readonly property Item lastStop: rowStop || search
-        function walkTo(index) {
+        function walkTo(index, byKeys) {
             if (index < 0 || index >= count)
                 return
             currentIndex = index
             positionViewAtIndex(index, ListView.Contain)
             forceLayout()
             if (currentItem)
-                currentItem.takeFocus()
+                currentItem.takeFocus(byKeys !== false)
         }
 
         section.property: "day"
@@ -228,9 +237,9 @@ Item {
             readonly property string timeText: Qt.formatTime(new Date(Logic.toMillis(ts)), "HH:mm")
 
             readonly property Item stop: row
-            function takeFocus() {
-                row.byMouse = false
-                row.forceActiveFocus(Qt.TabFocusReason)
+            function takeFocus(byKeys) {
+                row.byMouse = !byKeys
+                row.forceActiveFocus(byKeys ? Qt.TabFocusReason : Qt.OtherFocusReason)
             }
             function open() {
                 if (opens)
@@ -420,6 +429,9 @@ Item {
                      detail: qsTr("Check that your home server is on and connected, then try again.")
                      Layout.alignment: Qt.AlignHCenter }
         TaosButton { objectName: "historyRetry"; Layout.alignment: Qt.AlignHCenter; text: qsTr("Try again"); glyph: "history"
-                     onClicked: page.ask(false) }
+                     onClicked: {   // it goes away while asking
+                         backButton.forceActiveFocus(visualFocus ? Qt.TabFocusReason : Qt.PopupFocusReason)
+                         page.ask(false)
+                     } }
     }
 }

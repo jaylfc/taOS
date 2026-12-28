@@ -1585,7 +1585,7 @@ private Q_SLOTS:
         QVERIFY(!lastAsk().contains(u"q"_s) && !lastAsk().contains(u"before"_s));
     }
 
-    void a_cleared_entry_is_there_too_and_an_old_one_never_cleared()
+    void an_old_entry_that_was_never_cleared_is_there()
     {
         openLoaded();
         const qint64 old = QDateTime::currentSecsSinceEpoch() - 400 * 86400;
@@ -1622,7 +1622,7 @@ private Q_SLOTS:
         QCOMPARE(history().last(), u"The very first"_s);
     }
 
-    void the_very_first_entry_can_be_reached_after_a_full_page()
+    void the_very_first_entry_can_be_reached()
     {
         openLoaded();
         addOlder(94);   // 100 in all: the last page is full, the one after it is empty
@@ -1789,6 +1789,69 @@ private Q_SLOTS:
         }));
     }
 
+    // A button that goes away with the focus on it must not leave the keyboard nowhere.
+    bool keysAreSomewhere()
+    {
+        QQuickItem *f = m_win->activeFocusItem();
+        return f && f->isVisible() && !f->objectName().isEmpty();
+    }
+    void the_focus_goes_to_the_new_rows_when_show_more_goes()
+    {
+        openLoaded();
+        addOlder(60);
+        QVERIFY(openHistory());
+        const QString firstNew = u"Old 44"_s;   // the 51st row
+        showMore()->forceActiveFocus(Qt::TabFocusReason);
+        QTest::keyClick(m_win, Qt::Key_Space);
+        QVERIFY(waitFor([&] { return historyRows() == 66 && !showMore(); }));
+        QCOMPARE(history().at(50), firstNew);
+        QVERIFY2(waitFor([&] { QQuickItem *f = m_win->activeFocusItem(); return f && accName(f).startsWith(firstNew + u". "_s); }, 1000),
+                 keysAreSomewhere() ? qPrintable(m_win->activeFocusItem()->objectName()) : "nowhere");
+    }
+    void the_focus_stays_on_a_row_after_an_empty_last_page()
+    {
+        openLoaded();
+        addOlder(94);
+        QVERIFY(openHistory());
+        click(showMore());
+        QVERIFY(waitFor([&] { return historyRows() == 100 && showMore(); }));
+        showMore()->forceActiveFocus(Qt::TabFocusReason);
+        QTest::keyClick(m_win, Qt::Key_Space);
+        QVERIFY(waitFor([&] { return !showMore(); }));
+        QVERIFY2(waitFor([&] { QQuickItem *f = m_win->activeFocusItem(); return f && accName(f).startsWith(u"The very first. "_s); }, 1000),
+                 "the focus is not on the last row");
+    }
+    void try_again_does_not_drop_the_focus()
+    {
+        openLoaded();
+        m_fake->config({{u"fail"_s, QJsonObject{{u"path"_s, u"/api/notifications/history"_s}, {u"status"_s, 500}, {u"times"_s, 1}}}});
+        click(shown(u"earlierButton"_s));
+        QVERIFY(waitFor([&] { return shown(u"historyRetry"_s) != nullptr; }));
+        shown(u"historyRetry"_s)->forceActiveFocus(Qt::TabFocusReason);
+        QTest::keyClick(m_win, Qt::Key_Return);
+        if (historyRows() == 0 && shown(u"historyRetry"_s))
+            QTest::keyClick(m_win, Qt::Key_Space);
+        QVERIFY(waitFor([&] { return historyRows() == 6; }));
+        QVERIFY2(hasKeys(u"backButton"_s), "the focus is nowhere");
+    }
+
+    void the_history_head_in_a_small_window()
+    {
+        openLoaded();
+        m_win->resize(360, 640);
+        QTest::qWait(200);
+        QVERIFY(openHistory());
+        QQuickItem *title = shown(u"historyTitle"_s);
+        QQuickItem *search = shown(u"earlierSearch"_s);
+        QVERIFY(title && search);
+        QVERIFY(!title->property("truncated").toBool());
+        QVERIFY2(title->property("contentWidth").toReal() <= title->width() + 0.5,
+                 qPrintable(u"title %1 in %2"_s.arg(title->property("contentWidth").toReal()).arg(title->width())));
+        QVERIFY(title->width() >= title->implicitWidth() - 0.5);   // not squeezed smaller
+        QVERIFY(search->mapToScene({}).y() > title->mapToScene({}).y() + title->height() - 1);
+        QVERIFY(search->mapToScene(QPointF(search->width(), 0)).x() <= 360.5);
+    }
+
     void nothing_is_asked_while_it_is_closed()
     {
         openLoaded();
@@ -1803,7 +1866,7 @@ private Q_SLOTS:
         QCOMPARE(asks(), 1);
     }
 
-    void what_changed_is_there_when_opened_again()
+    void an_entry_cleared_or_arrived_is_there_when_opened_again()
     {
         openLoaded();
         QVERIFY(openHistory());
@@ -1813,15 +1876,16 @@ private Q_SLOTS:
         QVERIFY(openHistory());
         QVERIFY(waitFor([&] { return history().contains(u"Just arrived"_s); }));
         click(shown(u"backButton"_s));
+        const int before = asks();
         m_feed->setProperty("clearDelayMs", 0);
         QMetaObject::invokeMethod(m_feed, "clearAll");
         QVERIFY(waitFor([&] { return rows(m_feed) == 3 && m_feed->property("clearPending").toInt() == 0; }));
         QTest::qWait(200);
         QVERIFY(openHistory());
-        QVERIFY(waitFor([&] { return historyRows() == 7; }));
+        QVERIFY(waitFor([&] { return asks() == before + 1 && historyRows() == 7; }));
     }
 
-    void loading_is_said_only_the_first_time()
+    void every_state_loading_only_the_first_time()
     {
         openLoaded();
         m_fake->config({{u"history_delay"_s, QJsonObject{{QString(), 600}}}});
@@ -1836,7 +1900,7 @@ private Q_SLOTS:
         QCOMPARE(historyRows(), 6);
     }
 
-    void nothing_there_and_nothing_found()
+    void every_state_nothing_found()
     {
         openLoaded();
         QVERIFY(openHistory());
@@ -1849,7 +1913,7 @@ private Q_SLOTS:
         QVERIFY(waitFor([&] { return historyRows() == 6 && !shown(u"historyNoMatch"_s); }));
     }
 
-    void an_empty_history_says_so()
+    void every_state_nothing_there()
     {
         openLoaded();
         m_fake->config({{u"history_empty"_s, true}});
@@ -1859,7 +1923,7 @@ private Q_SLOTS:
         QVERIFY(!showMore() && !shown(u"historyLoading"_s));
     }
 
-    void it_fails_and_try_again_works()
+    void every_state_failed_and_try_again()
     {
         openLoaded();
         QVERIFY(openHistory());
@@ -1880,7 +1944,7 @@ private Q_SLOTS:
         QVERIFY(waitFor([&] { return historyRows() == 6 && !shown(u"historyError"_s); }));
     }
 
-    void show_more_fails_and_keeps_the_rows()
+    void every_state_show_more_failed()
     {
         openLoaded();
         addOlder(60);
@@ -1894,7 +1958,7 @@ private Q_SLOTS:
         QVERIFY(waitFor([&] { return historyRows() == 66 && !showMore(); }));
     }
 
-    void history_text_is_plain_text()
+    void text_is_plain_text()
     {
         openLoaded();
         const QString title = u"<b>bold</b> & co"_s;
@@ -1912,7 +1976,7 @@ private Q_SLOTS:
         }
     }
 
-    void the_history_page_at_390()
+    void the_page_at_390()
     {
         const auto restore = qScopeGuard([] { qunsetenv("TAOS_PHONE_CHROME"); });
         qputenv("TAOS_PHONE_CHROME", "1");
@@ -1935,7 +1999,7 @@ private Q_SLOTS:
         QVERIFY(!shown(u"historyTitle"_s)->property("truncated").toBool());
     }
 
-    void the_history_page_warns_nothing()
+    void no_qml_warnings_on_the_history_page()
     {
         openLoaded();
         addOlder(120);
@@ -1961,6 +2025,7 @@ private Q_SLOTS:
         QTest::qWait(500);
         m_host->session().signIn(u"alex"_s, u"hunter2-secret-pw"_s);
         QVERIFY(m_host->waitSignedIn());
+        openLoaded();   // fails here, not in the next test, if signing in again did not take
     }
 
     // Stays last: every test after it would start signed out.
