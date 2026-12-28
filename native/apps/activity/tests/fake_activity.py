@@ -35,6 +35,30 @@ A = {}
 open_streams = {"n": 0}   # survives reset: handlers of earlier tests are still closing
 
 
+orig_login = H.login
+
+
+def login(self):
+    """The login answer carries is_admin too: it follows the `admin` switch, as /auth/me does."""
+    send = self.send_json
+
+    def as_switched(body, *a, **kw):
+        if isinstance(body, str):
+            d = json.loads(body)
+            d["user"]["is_admin"] = bool(A["admin"])
+            body = d
+        return send(body, *a, **kw)
+
+    self.send_json = as_switched
+    try:
+        return orig_login(self)
+    finally:
+        del self.send_json
+
+
+H.login = login
+
+
 def reset_act():
     A.clear()
     A.update(

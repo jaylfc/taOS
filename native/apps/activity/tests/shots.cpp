@@ -2,12 +2,15 @@
 // activity-shots: offscreen screenshots of the Activity app's main views, from
 // the QML sources, with the same context the generated main() builds.
 //   activity-shots <controller url> <user> <password> <qml dir> <out dir> <scene>...
-// Scenes: desktop, desktop-tall, light, restart-confirm, restart-done,
-// restart-error, phone, phone-processes, phone-activity, unavailable.
+// Scenes: desktop (1240x800), desktop-tall, desktop-wide (3840x1200), light, models, jobs, devices, programs,
+// restart-confirm, restart-done, restart-error, phone, phone-processes, phone-activity, phone-jobs,
+// phone-devices, phone-end, unavailable, offline (prints OFFLINE-NOW: stop the controller then), and state-<name> /
+// phone-state-<name> (shot as it stands, with no wait for a reading: the caller sets the controller up).
 // `FAKE_ACT` environment variable "http://host:port" is only a convention for
 // the caller; the scene may POST fake_activity.py control calls itself with
 // `--act <json>` pairs before it (see the tests README in the parity doc).
 #include <QGuiApplication>
+#include <QMouseEvent>
 #include <QQmlApplicationEngine>
 #include <QQuickWindow>
 #include <QTimer>
@@ -78,6 +81,10 @@ int main(int argc, char *argv[])
         return 3;
     eng->setPollIntervalMs(250);   // fill the graphs quickly; the app itself polls every 2 s
     auto shot = [&](const QString &name) {
+        // the offscreen pointer starts on the close button: move it away, or its tip is in the picture
+        const QPointF at(win->width() - 3, win->height() - 3);
+        QMouseEvent away(QEvent::MouseMove, at, at, Qt::NoButton, Qt::NoButton, Qt::NoModifier);
+        QCoreApplication::sendEvent(win, &away);
         wait(400);
         const bool ok = win->grabWindow().save(QDir(outDir).filePath(name + u".png"_s));
         qInfo("%s: %s", qUtf8Printable(name), ok ? "saved" : "FAILED");
@@ -85,17 +92,19 @@ int main(int argc, char *argv[])
     auto call = [&](const char *fn) { QMetaObject::invokeMethod(win, fn); };
     for (const QString &scene : scenes) {
         const bool phone = scene.startsWith(u"phone"_s);
-        win->resize(phone ? QSize(390, 844) : (scene == u"desktop-tall"_s ? QSize(1180, 2500) : QSize(1180, 860)));
+        win->resize(phone ? QSize(390, 844)
+                          : scene == u"desktop-tall"_s ? QSize(1240, 1600)
+                          : scene == u"desktop-wide"_s ? QSize(3840, 1200) : QSize(1240, 800));
         if (scene == u"desktop-1280"_s)
             win->resize(1280, 800);
         wait(300);
-        if (scene == u"unavailable"_s) {
+        if (scene == u"unavailable"_s || scene.contains(u"state-"_s)) {
             wait(1500);
             shot(scene);
             continue;
         }
-        // fill the graphs: ~45 samples at 250 ms
-        for (int i = 0; i < 80 && eng->history().value(u"cpu"_s).toList().size() < 45; ++i)
+        // fill the graphs: 60 samples at 250 ms
+        for (int i = 0; i < 100 && eng->history().value(u"cpu"_s).toList().size() < 60; ++i)
             wait(250);
         wait(1200);
         if (scene == u"restart-confirm"_s || scene == u"restart-done"_s || scene == u"restart-error"_s) {
@@ -106,6 +115,20 @@ int main(int argc, char *argv[])
                     wait(100);
             }
             wait(500);
+        } else if (scene == u"models"_s || scene == u"jobs"_s || scene == u"devices"_s || scene == u"programs"_s
+                   || scene == u"phone-jobs"_s || scene == u"phone-devices"_s) {
+            win->setProperty("page", scene.section(u'-', -1));
+            wait(800);
+        } else if (scene == u"offline"_s) {
+            fprintf(stdout, "OFFLINE-NOW\n");
+            fflush(stdout);
+            for (int i = 0; i < 100 && eng->errorKind() != u"offline"_s; ++i)
+                wait(100);
+            wait(400);
+        } else if (scene == u"phone-end"_s) {
+            if (auto *page = win->findChild<QObject *>(u"page_now"_s))
+                page->setProperty("contentY", page->property("contentHeight").toDouble() - page->property("height").toDouble());
+            wait(400);
         } else if (scene == u"phone-processes"_s) {
             call("showProcesses");
             wait(600);
