@@ -95,10 +95,19 @@ def _newer(new: tuple, old: tuple) -> bool:
     return new[0] > old[0]
 
 
-def _newest_window(readings: list) -> tuple:
-    """Several machines' ``(used, resets_at, seen_at)`` for one window kind ->
-    the one that counts. The newest reset anchors the window, so the answer
-    never depends on the order (comparing them in pairs can go in a circle)."""
+def _replaces(new: tuple, old: tuple, now: float) -> bool:
+    """As ``_newer``, but a reading that is still running beats an expired one."""
+    if (new[1] > now) != (old[1] > now):
+        return new[1] > now
+    return _newer(new, old)
+
+
+def _newest_window(readings: list, now: float) -> tuple:
+    """Several ``(used, resets_at, seen_at)`` for one window kind -> the one
+    that counts. Expired ones only count when nothing is still running. The
+    newest reset anchors the window, so the answer never depends on the order
+    (comparing them in pairs can go in a circle)."""
+    readings = [r for r in readings if r[1] > now] or readings
     newest = max(r[1] for r in readings)
     current = [r for r in readings if newest - r[1] <= SAME_RESET_S]
     top = max(r[0] for r in current)
@@ -129,7 +138,7 @@ def _plans(rows: list, now: float) -> list[dict]:
         for unit in members:
             for kind, new in unit["windows"].items():
                 readings.setdefault(kind, []).append(new)
-        merged = {kind: _newest_window(found) for kind, found in readings.items()}
+        merged = {kind: _newest_window(found, now) for kind, found in readings.items()}
         if "week" in merged and merged["week"][1] <= now:
             continue  # the next answer brings the new week
         valid = [(kind, *merged[kind]) for kind in KINDS
@@ -145,6 +154,28 @@ def _plans(rows: list, now: float) -> list[dict]:
                         for kind, used, reset, _ in valid],
         })
     out.sort(key=lambda p: (TOOLS.index(p["tool"]), BUCKETS.index(p["bucket"])))
+    return out
+
+
+def _one_per_plan(entries: list, now: float) -> dict[tuple[str, str], dict]:
+    """A message may name a plan several times, one per session. They are
+    picked from as a set, so their order changes nothing. A session still on a
+    week older than the newest one in the message is left out whole."""
+    found: dict[tuple[str, str], list[dict]] = {}
+    for tool, bucket, windows in entries:
+        windows = {k: w for k, w in windows.items()
+                   if now - KEPT_AFTER_S <= w[1] <= now + MOST_AHEAD_S}
+        if windows:
+            found.setdefault((tool, bucket), []).append(windows)
+    out = {}
+    for plan, sessions in found.items():
+        newest = max((w["week"][1] for w in sessions if "week" in w), default=0)
+        current = [w for w in sessions
+                   if "week" not in w or w["week"][1] >= newest - SAME_RESET_S]
+        out[plan] = {
+            kind: _newest_window([(*w[kind], now) for w in current if kind in w], now)[:2]
+            for kind in KINDS if any(kind in w for w in current)
+        }
     return out
 
 
@@ -199,11 +230,8 @@ class AiLimits:
         if not entries or not await self._all(
                 "SELECT 1 FROM coding_live_limits_on WHERE user_id = ?", (who["user_id"],)):
             return
-        for tool, bucket, windows in entries:
-            windows = {k: w for k, w in windows.items()
-                       if now - KEPT_AFTER_S <= w[1] <= now + MOST_AHEAD_S}
-            if windows:
-                await self._take_entry(who, (who["collector_id"], tool, bucket), windows, now)
+        for (tool, bucket), windows in _one_per_plan(entries, now).items():
+            await self._take_entry(who, (who["collector_id"], tool, bucket), windows, now)
 
     async def _take_entry(self, who: dict, key: tuple, windows: dict, now: float) -> None:
         where = "collector_id = ? AND tool = ? AND bucket = ?"
@@ -219,7 +247,7 @@ class AiLimits:
                 await self._db.execute(f"DELETE FROM coding_live_limits WHERE {where}", key)
                 held = {}
         for kind, (used, reset) in windows.items():
-            if kind not in held or _newer((used, reset), held[kind]):
+            if kind not in held or _replaces((used, reset), held[kind], now):
                 held[kind] = (used, reset, now)
                 await self._db.execute(
                     "INSERT OR REPLACE INTO coding_live_limits (collector_id, user_id, tool, "

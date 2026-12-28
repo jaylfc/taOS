@@ -191,7 +191,7 @@ async def test_equal_use_in_one_window_keeps_the_later_reset_and_the_older_sight
     rows = [("a", "claude", "main", None, "5h", 50.0, five, now - 9)]
     other = [("a", "claude", "main", None, "5h", 50.0, five + 100, now)]
     for pair in (rows + other, other + rows):
-        merged = _newest_window([(r[5], r[6], r[7]) for r in pair])
+        merged = _newest_window([(r[5], r[6], r[7]) for r in pair], now)
         assert merged == (50.0, five + 100, now - 9)
 
 
