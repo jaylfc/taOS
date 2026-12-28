@@ -1,0 +1,2 @@
+- Added due date and reminder fields to To do task creation and editing (desktop and mobile layouts), sending ISO-8601 timestamps with explicit timezone offsets.
+- Added a background To do reminder job that notifies the list owner once when a reminder passes, persists delivery state across restarts, re-arms when edited, and stays silent for ticked or archived items.

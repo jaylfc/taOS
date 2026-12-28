@@ -1,0 +1,221 @@
+"""Tests for To do reminder job and persistence (tsk-lqs6ev)."""
+
+from __future__ import annotations
+
+import time
+from types import SimpleNamespace
+
+import pytest
+import pytest_asyncio
+
+from tinyagentos.notifications import NotificationStore
+from tinyagentos.todo.reminder_runner import run_due_reminders_once
+from tinyagentos.todo.todo_store import TodoStore
+
+
+@pytest_asyncio.fixture
+async def env(tmp_path):
+    """Fresh TodoStore + NotificationStore wired into a minimal app_state."""
+    todo_db = tmp_path / "todo.db"
+    notif_db = tmp_path / "notifications.db"
+    todo_store = TodoStore(todo_db)
+    notif_store = NotificationStore(notif_db)
+    await todo_store.init()
+    await notif_store.init()
+    state = SimpleNamespace(todo_store=todo_store, notifications=notif_store)
+    yield state, todo_db, notif_db
+    await todo_store.close()
+    await notif_store.close()
+
+
+@pytest.mark.asyncio
+async def test_reminder_fires_once_for_owner_and_survives_restart(env):
+    state, todo_db, _notif_db = env
+    now = 1_800_000_000.0
+    doc = await state.todo_store.create_list("user-alice", "Errands")
+    item = await state.todo_store.add_item(
+        doc["id"], "Call the dentist", author="user-alice", remind_at=now - 5.0
+    )
+
+    # First sweep sends one notification to the list owner.
+    sent = await run_due_reminders_once(state, now=now)
+    assert sent == 1
+
+    notifs = await state.notifications.list(user_id="user-alice", unread_only=True)
+    assert len(notifs) == 1
+    assert notifs[0]["source"] == "todo"
+    assert notifs[0]["user_id"] == "user-alice"
+    assert "Call the dentist" in notifs[0]["message"]
+    assert notifs[0]["data"]["item_id"] == item["id"]
+    assert notifs[0]["data"]["list_id"] == doc["id"]
+
+    # Another user does not receive the owner's reminder.
+    bob_notifs = await state.notifications.list(user_id="user-bob", unread_only=True)
+    assert bob_notifs == []
+
+    # Second sweep in the same process does not re-send.
+    assert await run_due_reminders_once(state, now=now + 60.0) == 0
+
+    # Simulate a server restart by closing and re-opening TodoStore on the same DB.
+    await state.todo_store.close()
+    reopened = TodoStore(todo_db)
+    await reopened.init()
+    state.todo_store = reopened
+
+    assert await run_due_reminders_once(state, now=now + 120.0) == 0
+    notifs_after = await state.notifications.list(user_id="user-alice", unread_only=True)
+    assert len(notifs_after) == 1
+
+
+@pytest.mark.asyncio
+async def test_late_reminder_after_downtime_fires_once(env):
+    state, todo_db, _notif_db = env
+    scheduled = 1_800_000_000.0
+    doc = await state.todo_store.create_list("user-alice", "Home")
+    await state.todo_store.add_item(
+        doc["id"], "Take bins out", author="user-alice", remind_at=scheduled
+    )
+
+    # Simulate downtime: close before remind_at, reopen 3 hours later.
+    await state.todo_store.close()
+    reopened = TodoStore(todo_db)
+    await reopened.init()
+    state.todo_store = reopened
+
+    after_downtime = scheduled + 3 * 3600.0
+    assert await run_due_reminders_once(state, now=after_downtime) == 1
+    assert await run_due_reminders_once(state, now=after_downtime + 60.0) == 0
+
+    notifs = await state.notifications.list(user_id="user-alice", unread_only=True)
+    assert len(notifs) == 1
+    assert "Take bins out" in notifs[0]["message"]
+
+
+@pytest.mark.asyncio
+async def test_editing_remind_at_rearms_reminder(env):
+    state, _todo_db, _notif_db = env
+    t0 = 1_800_000_000.0
+    doc = await state.todo_store.create_list("user-alice", "Work")
+    item = await state.todo_store.add_item(
+        doc["id"], "Send invoice", author="user-alice", remind_at=t0 - 10.0
+    )
+
+    assert await run_due_reminders_once(state, now=t0) == 1
+    assert await run_due_reminders_once(state, now=t0 + 10.0) == 0
+
+    # Editing remind_at to a future time re-arms the reminder.
+    t_new = t0 + 600.0
+    updated = await state.todo_store.patch_item(item["id"], remind_at=t_new)
+    assert updated["reminded_at"] is None
+
+    # Not due yet before t_new.
+    assert await run_due_reminders_once(state, now=t_new - 1.0) == 0
+    # Fires once when t_new arrives.
+    assert await run_due_reminders_once(state, now=t_new + 1.0) == 1
+    assert await run_due_reminders_once(state, now=t_new + 60.0) == 0
+
+    notifs = await state.notifications.list(user_id="user-alice")
+    assert len(notifs) == 2
+
+
+@pytest.mark.asyncio
+async def test_ticked_and_archived_items_stay_silent(env):
+    state, _todo_db, _notif_db = env
+    now = 1_800_000_000.0
+
+    # Ticked (done) item in an active list.
+    active = await state.todo_store.create_list("user-alice", "Active")
+    done_item = await state.todo_store.add_item(
+        active["id"], "Already finished", author="user-alice", remind_at=now - 30.0
+    )
+    await state.todo_store.patch_item(done_item["id"], done=True)
+
+    # Open item in an archived list.
+    archived = await state.todo_store.create_list("user-alice", "Old list")
+    await state.todo_store.add_item(
+        archived["id"], "Archived task", author="user-alice", remind_at=now - 30.0
+    )
+    await state.todo_store.archive_list(archived["id"])
+
+    # Future item not yet due.
+    await state.todo_store.add_item(
+        active["id"], "Future task", author="user-alice", remind_at=now + 3600.0
+    )
+
+    assert await run_due_reminders_once(state, now=now) == 0
+    notifs = await state.notifications.list(user_id="user-alice")
+    assert notifs == []
+
+
+@pytest.mark.asyncio
+async def test_dismissing_once_clears_across_devices(env):
+    state, _todo_db, _notif_db = env
+    now = 1_800_000_000.0
+    doc = await state.todo_store.create_list("user-alice", "Sync")
+    await state.todo_store.add_item(
+        doc["id"], "Check oven", author="user-alice", remind_at=now - 1.0
+    )
+
+    assert await run_due_reminders_once(state, now=now) == 1
+
+    # Device A fetches unread notifications and marks it read.
+    device_a_unread = await state.notifications.list(
+        user_id="user-alice", unread_only=True
+    )
+    assert len(device_a_unread) == 1
+    notif_id = device_a_unread[0]["id"]
+    await state.notifications.mark_read(notif_id, user_id="user-alice")
+
+    # Device B sees zero unread notifications for the owner.
+    device_b_unread = await state.notifications.list(
+        user_id="user-alice", unread_only=True
+    )
+    assert device_b_unread == []
+
+
+@pytest.mark.asyncio
+async def test_existing_db_migrates_reminded_at_column(tmp_path):
+    """A pre-existing todo.db without reminded_at upgrades cleanly in _post_init."""
+    import aiosqlite
+
+    db_path = tmp_path / "legacy_todo.db"
+    async with aiosqlite.connect(db_path) as db:
+        await db.executescript(
+            """
+            CREATE TABLE todo_lists (
+                id TEXT PRIMARY KEY,
+                owner_user_id TEXT NOT NULL,
+                title TEXT NOT NULL DEFAULT '',
+                migrated_from TEXT,
+                migration_complete INTEGER NOT NULL DEFAULT 0,
+                created_at REAL NOT NULL,
+                updated_at REAL NOT NULL,
+                archived_at REAL
+            );
+            CREATE TABLE todo_items (
+                id TEXT PRIMARY KEY,
+                list_id TEXT NOT NULL REFERENCES todo_lists(id),
+                text TEXT NOT NULL DEFAULT '',
+                done INTEGER NOT NULL DEFAULT 0,
+                position INTEGER NOT NULL DEFAULT 0,
+                due_at REAL,
+                remind_at REAL,
+                author TEXT NOT NULL DEFAULT '',
+                created_at REAL NOT NULL,
+                updated_at REAL NOT NULL
+            );
+            INSERT INTO todo_lists VALUES ('tl-old', 'user-alice', 'Legacy', NULL, 0, 100, 100, NULL);
+            INSERT INTO todo_items VALUES ('ti-old', 'tl-old', 'Old task', 0, 0, NULL, 150.0, 'user-alice', 100, 100);
+            """
+        )
+        await db.commit()
+
+    store = TodoStore(db_path)
+    await store.init()
+    try:
+        due = await store.list_due_reminders(time.time())
+        assert len(due) == 1
+        assert due[0]["id"] == "ti-old"
+        assert due[0]["owner_user_id"] == "user-alice"
+    finally:
+        await store.close()
