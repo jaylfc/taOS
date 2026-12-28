@@ -21,6 +21,7 @@ Item {
     readonly property string kindText: e.kind === "webapp" ? qsTr("Web app") : e.kind === "model" ? qsTr("Model") : e.kind === "agent" ? qsTr("Agent framework")
                                        : e.kind === "plugin" ? qsTr("Controller plugin") : e.kind === "desktopplugin" ? qsTr("taOS plugin")
                                        : e.kind === "mcp" ? qsTr("Tool server") : qsTr("App")
+    readonly property string category: e.categoryLabel ? e.categoryLabel : ""
     property string variant: ""
     onAppIdChanged: { variant = ""; engine.loadDetail(appId); scroll.contentItem.contentY = 0 }
     Component.onCompleted: engine.loadDetail(appId)
@@ -110,7 +111,7 @@ Item {
                     lineHeight: 1.4
                     color: Look.textSecondary
                 }
-                TaosText { visible: !!page.e.categoryLabel; text: page.kindText + "  ·  " + page.e.categoryLabel.charAt(0).toUpperCase() + page.e.categoryLabel.slice(1)
+                TaosText { visible: !!page.e.categoryLabel; text: page.kindText + "  ·  " + page.category.charAt(0).toUpperCase() + page.category.slice(1)
                            font.pixelSize: Look.small; color: Look.textTertiary }
             }
 

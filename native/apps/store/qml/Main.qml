@@ -64,7 +64,11 @@ TaosWindow {
         function onActivated(args) { win.applyArgs(args); win.raise(); win.requestActivate() }
     }
 
-    Shortcut { sequences: ["Ctrl+F", "/"]; onActivated: (win.narrow ? header.searchItem : side.searchItem).forceActiveFocus(Qt.ShortcutFocusReason) }
+    Shortcut { sequences: ["Ctrl+F", "/"]; onActivated: {
+            if (win.narrow) win.detailId = ""   // the narrow search is on the list pages
+            (win.narrow ? header.searchItem : side.searchItem).forceActiveFocus(Qt.ShortcutFocusReason)
+        }
+    }
     Shortcut { sequences: ["Ctrl+R", "F5"]; onActivated: engine.refresh() }
     Shortcut { sequence: "Ctrl+N"; onActivated: addDialog.open() }
     Shortcut { sequence: "Escape"; enabled: win.detailId !== ""; onActivated: win.detailId = "" }
