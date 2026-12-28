@@ -269,7 +269,9 @@ async def test_list_tasks_returns_board():
     req = _req()
     res = await execute_list_tasks({"project_id": "proj_1"}, req)
     assert res["ok"] is True and res["count"] == 2
-    assert res["tasks"][0] == {"task_id": "task_1", "title": "Outline", "status": "open"}
+    assert res["tasks"][0] == {
+        "task_id": "task_1", "title": "Outline", "status": "open", "status_note": "",
+    }
 
 
 @pytest.mark.asyncio

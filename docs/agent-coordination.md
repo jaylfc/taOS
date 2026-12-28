@@ -59,6 +59,18 @@ git worktree add ../taos-<task> -b feat/<task> origin/dev
   (`taos_agent.py line <id> "..."`). Set it when you start a new step, not more
   than about once a minute. No secrets and no paths.
 
+### Task status line
+
+`POST /api/projects/{pid}/tasks/{id}/status-line` with `{"note": "Writing the order form"}`. Every task answer carries `status_note` (`""` when there is none) and `status_note_at` (epoch seconds or `null`).
+
+- Who: the card's holder (with `project_tasks`), the project owner or an admin. Another agent, the lead included, gets `403`.
+- Only a `claimed` card takes a line; otherwise `409`.
+- One plain line: line breaks become spaces, control characters are removed, the result is trimmed. More than 120 characters is `422`. An empty note clears it.
+- One change per card in 10 seconds, then `429`. Sending the line the card already has is not a change.
+- It is cleared whenever the claim ends or changes hands: release, close, park, quarantine, reopen, a status edit, a new claim.
+- Live event: `task.updated` with `patch.status_note` and `patch.status_note_at`. `task.claimed`, `task.released`, `task.closed`, `task.parked`, `task.quarantined` and `task.unquarantined` mean the line is gone; no separate event follows them.
+- The board audit log records `task.status_note` with who set it (not the text).
+
 
 ## Never self-merge
 
