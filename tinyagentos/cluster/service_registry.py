@@ -3,26 +3,31 @@ from __future__ import annotations
 
 import asyncio
 import logging
-import re
 
 from tinyagentos.cluster.link_frames import worker_url
-from tinyagentos.cluster.service_store import ClusterServiceStore, MAX_LABEL_LEN
+from tinyagentos.cluster.service_limits import (
+    MAX_ITEM_LEN,
+    MAX_KIND_LEN,
+    MAX_LABEL_LEN,
+    MAX_LIST_ITEMS,
+    MAX_SERVICES_PER_HEARTBEAT,
+    SERVICE_ID_RE as _SVC_ID_RE,
+    valid_utf8 as _valid_utf8,
+)
+from tinyagentos.cluster.service_store import ClusterServiceStore
 
 logger = logging.getLogger(__name__)
 
-_SVC_ID_RE = re.compile(r"^svc-[a-z0-9-]{1,60}$")
-MAX_SERVICES_PER_HEARTBEAT = 64
-MAX_KIND_LEN = 40
-MAX_LIST_ITEMS = 16
-MAX_ITEM_LEN = 80
 
-
-def _valid_utf8(s: str) -> bool:
-    try:
-        s.encode("utf-8")
-        return True
-    except UnicodeEncodeError:
-        return False
+def _service_lock(app) -> asyncio.Lock:
+    state = getattr(app, "state", None)
+    if state is None:
+        return asyncio.Lock()
+    lock = getattr(state, "_cluster_services_lock", None)
+    if lock is None:
+        lock = asyncio.Lock()
+        state._cluster_services_lock = lock
+    return lock
 
 
 def _validate_str_list(val, *, field: str) -> list[str] | None:
@@ -38,7 +43,9 @@ def _validate_str_list(val, *, field: str) -> list[str] | None:
     return out
 
 
-def _normalize_service_entry(svc, *, worker: str, host_id: str | None) -> dict | None:
+def _normalize_service_entry(
+    svc, *, worker: str, host_id: str | None, worker_status: str = "online"
+) -> dict | None:
     if not isinstance(svc, dict):
         logger.warning("worker %s advertised non-object service entry; skipping", worker)
         return None
@@ -75,7 +82,7 @@ def _normalize_service_entry(svc, *, worker: str, host_id: str | None) -> dict |
         "cards": cards,
         "control": bool(svc.get("control")),
         "url": worker_url(worker, sid),
-        "status": "online",
+        "status": worker_status,
         "missing_heartbeats": 0,
     }
 
@@ -104,6 +111,7 @@ async def merge_worker_services(
     services: list[dict] | None,
     now: float | None = None,
     host_id: str | None = None,
+    worker_status: str = "online",
 ) -> dict:
     if services is None:
         return {"accepted": 0, "seen": 0}
@@ -123,7 +131,7 @@ async def merge_worker_services(
     seen: set[str] = set()
     accepted = 0
     for svc in services:
-        rec = _normalize_service_entry(svc, worker=worker, host_id=host_id)
+        rec = _normalize_service_entry(svc, worker=worker, host_id=host_id, worker_status=worker_status)
         if rec is None:
             continue
         sid = rec["id"]
@@ -134,9 +142,15 @@ async def merge_worker_services(
                 worker, sid, owner["host"],
             )
             continue
-        seen.add(sid)
         if not _record_unchanged(owner, rec):
-            await store.upsert(rec, now=now)
+            wrote = await store.upsert(rec, now=now)
+            if not wrote:
+                logger.warning(
+                    "worker %s attempted to overwrite service %s; refused by store owner check",
+                    worker, sid,
+                )
+                continue
+        seen.add(sid)
         accepted += 1
 
     # Missing services: mark offline after 3 missed heartbeats; skip write if already offline.
@@ -159,31 +173,59 @@ async def mark_worker_offline(store: ClusterServiceStore, *, worker: str) -> Non
     await store.mark_host_offline(worker)
 
 
+async def reconcile_services_for_app(app) -> None:
+    """Reconcile broker adapters from cluster_service_store under the per-app service lock."""
+    store = getattr(getattr(app, "state", None), "cluster_service_store", None)
+    if store is None:
+        return
+    async with _service_lock(app):
+        from tinyagentos.gpu_broker.service import reconcile_worker_service_adapters
+        records = await store.list()
+        await reconcile_worker_service_adapters(app, records)
+
+
 async def handle_worker_offline(app, worker: str) -> None:
     """Mark all services on ``worker`` offline and reconcile broker adapters."""
     store = getattr(getattr(app, "state", None), "cluster_service_store", None)
     if store is None:
         return
-    await mark_worker_offline(store, worker=worker)
-    from tinyagentos.gpu_broker.service import reconcile_worker_service_adapters
-    records = await store.list()
-    await reconcile_worker_service_adapters(app, records)
+    async with _service_lock(app):
+        await mark_worker_offline(store, worker=worker)
+        from tinyagentos.gpu_broker.service import reconcile_worker_service_adapters
+        records = await store.list()
+        await reconcile_worker_service_adapters(app, records)
 
 
 async def handle_heartbeat_services(app, worker: str, status: str | None, services: list[dict] | None) -> None:
-    """Process the ``services`` list (or offline status) from a worker heartbeat."""
+    """Process the ``services`` list (or status transition) from a worker heartbeat."""
     store = getattr(getattr(app, "state", None), "cluster_service_store", None)
     if store is None:
         return
     try:
-        if status == "offline":
-            await mark_worker_offline(store, worker=worker)
-        elif services is not None:
-            await merge_worker_services(store, worker=worker, services=services)
-        if status == "offline" or services is not None:
-            from tinyagentos.gpu_broker.service import reconcile_worker_service_adapters
-            records = await store.list()
-            await reconcile_worker_service_adapters(app, records)
+        async with _service_lock(app):
+            mgr = getattr(getattr(app, "state", None), "cluster_manager", None)
+            w_obj = mgr.get_worker(worker) if mgr is not None and hasattr(mgr, "get_worker") else None
+            live_status = getattr(w_obj, "status", None) if w_obj is not None else status
+            effective = live_status or status or "online"
+
+            should_reconcile = False
+            if effective == "offline" or status == "offline":
+                await mark_worker_offline(store, worker=worker)
+                should_reconcile = True
+            elif effective in ("draining", "yielded"):
+                if services is not None:
+                    await merge_worker_services(store, worker=worker, services=services, worker_status=effective)
+                else:
+                    await store.set_host_status(worker, effective)
+                should_reconcile = True
+            elif services is not None:
+                await merge_worker_services(store, worker=worker, services=services, worker_status="online")
+                should_reconcile = True
+
+            if should_reconcile:
+                from tinyagentos.gpu_broker.service import reconcile_worker_service_adapters
+                records = await store.list()
+                await reconcile_worker_service_adapters(app, records)
     except Exception:
         logger.exception("cluster service reconcile failed for %s", worker)
 

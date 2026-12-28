@@ -90,7 +90,8 @@ def _pair_ok(rules, method: str, path: str) -> bool:
     return False
 
 def _releases(kind: str, path: str) -> bool:
-    return (kind == "comfyui" and path == "/engine/unload") or (kind == "strata-ctl" and path == "/engine/load")
+    action = (KIND_RULES.get(kind) or ((), (), ""))[2]
+    return bool(action and path == action)
 
 def _drop_resp(name: str) -> bool:
     low = name.lower()

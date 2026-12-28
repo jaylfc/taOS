@@ -131,27 +131,12 @@ def _spec_from_service_record(
     )
 
 
-async def _engines_with_running_jobs(broker) -> set[str]:
-    busy: set[str] = set()
-    store = getattr(broker, "store", None)
-    live = getattr(broker, "live", None)
-    adapters = getattr(broker, "adapters", None) or {}
-    if not live:
-        return busy
-    all_svc = {name for name in adapters if name.startswith("svc-")}
-    if store is None:
-        return all_svc
-    for jid in list(live):
-        try:
-            job = await store.get_job(jid)
-        except Exception:
-            logger.warning("cannot read live job %s; treating all svc- adapters as busy", jid, exc_info=True)
-            return all_svc
-        eng = job.get("engine") if isinstance(job, dict) else getattr(job, "engine", None)
-        if not eng:
-            return all_svc
-        busy.add(eng)
-    return busy
+def _engines_with_running_jobs(broker) -> set[str]:
+    """Return engine names currently held by queued/admitting/running jobs on *broker*."""
+    engine_use = getattr(broker, "engine_use", None)
+    if engine_use:
+        return set(engine_use.values())
+    return set()
 
 
 def _broker_host(broker) -> str | None:
@@ -177,7 +162,19 @@ def _spec_signature(spec) -> tuple:
         getattr(spec, "ctl_url", None),
         getattr(spec, "gpu", None),
         getattr(spec, "worker", None),
+        getattr(spec, "label", None),
     )
+
+
+def _bind_idle_reconcile(app_arg, broker) -> None:
+    if app_arg is None or not hasattr(broker, "_on_engine_idle"):
+        return
+
+    async def _reconcile_when_idle() -> None:
+        from tinyagentos.cluster.service_registry import reconcile_services_for_app
+        await reconcile_services_for_app(app_arg)
+
+    broker._on_engine_idle = _reconcile_when_idle
 
 
 async def reconcile_worker_service_adapters(target, records: list[dict], token_lookup=None) -> dict:
@@ -194,6 +191,14 @@ async def reconcile_worker_service_adapters(target, records: list[dict], token_l
         return {"added": [], "updated": [], "removed": []}
 
     app_arg = target if hasattr(target, "state") else None
+    _bind_idle_reconcile(app_arg, broker)
+    svc_adapters = getattr(broker, "service_adapters", None)
+    if svc_adapters is None:
+        svc_adapters = set()
+        try:
+            broker.service_adapters = svc_adapters
+        except Exception:
+            pass
     warn_prev = _warn_state(app_arg, broker)
     warn_seen: dict[str, tuple] = {}
     broker_host = _broker_host(broker)
@@ -220,30 +225,42 @@ async def reconcile_worker_service_adapters(target, records: list[dict], token_l
     warn_prev.clear()
     warn_prev.update(warn_seen)
 
-    busy = await _engines_with_running_jobs(broker)
+    busy = _engines_with_running_jobs(broker)
     added, updated, removed = [], [], []
+    deferred = False
 
     for name, spec in wanted.items():
         cur = adapters.get(name)
         if cur is None:
             built = await build_adapters(app_arg, [spec], token_lookup=token_lookup)
             adapters.update(built)
+            svc_adapters.add(name)
             added.append(name)
+        elif name not in svc_adapters:
+            # Hand-written engine with the same name: never overwrite from service records.
+            continue
         elif _spec_signature(getattr(cur, "spec", None)) != _spec_signature(spec):
             if name in busy:
+                deferred = True
                 continue
             built = await build_adapters(app_arg, [spec], token_lookup=token_lookup)
             adapters.update(built)
             updated.append(name)
 
     for name in list(adapters.keys()):
-        if name.startswith("svc-") and name not in wanted:
+        if name in svc_adapters and name not in wanted:
             if name in busy:
+                deferred = True
                 continue
             del adapters[name]
+            svc_adapters.discard(name)
             removed.append(name)
 
+    if deferred and hasattr(broker, "_deferred_reconcile"):
+        broker._deferred_reconcile = True
+
     # Keep broker.image_engine and broker.default_engine pointing at live adapters.
+    # Preserve the current image_engine (including queue_config choice) while its adapter exists.
     from tinyagentos.gpu_broker.registry import image_engine_names
 
     specs_now = [getattr(a, "spec", None) for a in adapters.values() if getattr(a, "spec", None) is not None]
@@ -252,17 +269,22 @@ async def reconcile_worker_service_adapters(target, records: list[dict], token_l
     cfg_image = server.get("gpu_image_engine")
 
     if hasattr(broker, "image_engine"):
-        if cfg_image and cfg_image in adapters:
-            broker.image_engine = cfg_image
-        elif broker.image_engine not in adapters:
-            broker.image_engine = img_names[0] if img_names else None
+        if broker.image_engine not in adapters:
+            if cfg_image and cfg_image in adapters:
+                broker.image_engine = cfg_image
+            else:
+                broker.image_engine = img_names[0] if img_names else None
+            qcfg = getattr(broker, "qcfg", None)
+            if qcfg is not None:
+                qcfg.gpu_image_engine = broker.image_engine or ""
 
     if hasattr(broker, "default_engine"):
         if broker.default_engine is not None and broker.default_engine not in adapters:
             broker.default_engine = img_names[0] if img_names else next(iter(adapters), None)
 
+    in_use = bool(busy) or bool(getattr(broker, "live", None))
     no_image_left = hasattr(broker, "image_engine") and not broker.image_engine
-    if (not adapters or no_image_left) and not getattr(broker, "live", None) and app_arg is not None:
+    if (not adapters or no_image_left) and not in_use and app_arg is not None:
         if getattr(app_arg.state, "gpu_broker", None) is broker:
             stop = getattr(broker, "stop", None)
             if callable(stop):
@@ -294,6 +316,7 @@ async def get_broker(app):
     # Local hand-written engines (worker=None) count as host "local" so worker records
     # never mix with them.
     svc_store = getattr(app.state, "cluster_service_store", None)
+    service_adapter_names: set[str] = set()
     if svc_store is not None:
         warn_prev = _warn_state(app, None)
         warn_seen: dict[str, tuple] = {}
@@ -317,6 +340,7 @@ async def get_broker(app):
                 continue
             specs.append(spec)
             known_names.add(spec.name)
+            service_adapter_names.add(spec.name)
         warn_prev.clear()
         warn_prev.update(warn_seen)
 
@@ -334,6 +358,8 @@ async def get_broker(app):
     default = next((s.name for s in specs if s.default), None)
     broker = GpuBroker(store=store, placement=placement, adapters=adapters, probe=cards,
                        image_engine=image_engine, default_engine=default, poster=poster, timings=timings)
+    broker.service_adapters = set(service_adapter_names)
+    _bind_idle_reconcile(app, broker)
     await load_queue_config(broker)
     broker.start()
     app.state.gpu_broker = broker

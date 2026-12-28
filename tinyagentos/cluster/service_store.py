@@ -5,8 +5,7 @@ import json
 import time
 
 from tinyagentos.base_store import BaseStore
-
-MAX_LABEL_LEN = 80
+from tinyagentos.cluster.service_limits import MAX_LABEL_LEN
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS cluster_services (
@@ -63,7 +62,10 @@ class ClusterServiceStore(BaseStore):
             cols = {row[1] for row in await cur.fetchall()}
         if "label_override" not in cols:
             await self._db.execute("ALTER TABLE cluster_services ADD COLUMN label_override TEXT")
-            await self._db.commit()
+        # At controller startup every persisted service starts offline until a fresh heartbeat;
+        # label_override is preserved untouched.
+        await self._db.execute("UPDATE cluster_services SET status='offline' WHERE status!='offline'")
+        await self._db.commit()
 
     async def list(self) -> list[dict]:
         async with self._db.execute(
@@ -80,18 +82,19 @@ class ClusterServiceStore(BaseStore):
             r = await cur.fetchone()
         return _row_to_dict(r) if r else None
 
-    async def upsert(self, rec: dict, *, now: float | None = None) -> None:
+    async def upsert(self, rec: dict, *, now: float | None = None) -> bool:
         now = time.time() if now is None else now
         worker_label = rec.get("worker_label", rec["label"])
-        await self._db.execute(
+        cur = await self._db.execute(
             """
             INSERT INTO cluster_services (id, host, host_id, label, kind, capabilities, cards, control, url, status, missing_heartbeats, updated_at)
             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             ON CONFLICT(id) DO UPDATE SET
-                host=excluded.host, host_id=excluded.host_id, label=excluded.label, kind=excluded.kind,
+                host_id=excluded.host_id, label=excluded.label, kind=excluded.kind,
                 capabilities=excluded.capabilities, cards=excluded.cards, control=excluded.control,
                 url=excluded.url, status=excluded.status, missing_heartbeats=excluded.missing_heartbeats,
                 updated_at=excluded.updated_at
+            WHERE cluster_services.host = excluded.host
             """,
             (
                 rec["id"], rec["host"], rec.get("host_id"), worker_label, rec["kind"],
@@ -99,6 +102,14 @@ class ClusterServiceStore(BaseStore):
                 1 if rec.get("control") else 0, rec["url"], rec.get("status", "online"),
                 int(rec.get("missing_heartbeats", 0)), now,
             ),
+        )
+        await self._db.commit()
+        return cur.rowcount > 0
+
+    async def set_host_status(self, host: str, status: str) -> None:
+        await self._db.execute(
+            "UPDATE cluster_services SET status=?, updated_at=? WHERE host=? AND status!=?",
+            (status, time.time(), host, status),
         )
         await self._db.commit()
 

@@ -34,4 +34,6 @@ async def rename_cluster_service(service_id: str, body: RenameBody, request: Req
         return JSONResponse({"detail": str(exc)}, status_code=400)
     if rec is None:
         return JSONResponse({"detail": "not found"}, status_code=404)
+    from tinyagentos.cluster.service_registry import reconcile_services_for_app
+    await reconcile_services_for_app(request.app)
     return rec

@@ -65,6 +65,10 @@ class GpuBroker:
         self.ledger = DeviceLedger()  # holders, reserved MiB and engine states per card
         self.hub = EventHub()  # live fan-out to /api/gpu/stream
         self.live: set[str] = set()  # jobs whose admission is running in this process
+        self.engine_use: dict[str, str] = {}  # job_id (or submit slot) -> engine currently in use
+        self.service_adapters: set[str] = set()  # adapter names created from cluster_services records
+        self._deferred_reconcile: bool = False
+        self._on_engine_idle = None
         self.qcfg = None  # QueueConfig, loaded from the store on first use (queue_config.load)
 
     def label_for(self, engine: str | None) -> str:
@@ -72,18 +76,49 @@ class GpuBroker:
         a = self.adapters.get(engine or "")
         return a.spec.display_label if a is not None else (engine or "")
 
+    async def _release_engine_use(self, key: str | None) -> None:
+        if not key:
+            return
+        eng = self.engine_use.pop(key, None)
+        if eng is None:
+            return
+        if eng not in self.engine_use.values() and self._deferred_reconcile and callable(self._on_engine_idle):
+            self._deferred_reconcile = False
+            try:
+                res = self._on_engine_idle()
+                if asyncio.iscoroutine(res):
+                    await res
+            except Exception:  # noqa: BLE001 - never break job completion on deferred reconcile
+                logger.exception("deferred service reconcile failed after engine %s became idle", eng)
+
     # -- intake ---------------------------------------------------------
     async def submit(self, *, prompt: str, size: str, chat_ref: str | None, agent: str | None = None,
                      user_id: str | None = None, app: str | None = None, band: int | None = None) -> str:
         """Queue an image job. ``band`` is already checked by the caller (band 0 only for a live person)."""
         if band is None:
             band = default_band(live_person=False, agent=agent, chat_ref=chat_ref)
-        job_id = await self.store.create_job(prompt=prompt, size=size, chat_ref=chat_ref, agent=agent,
-                                             user_id=user_id, engine=self.image_engine, app=app, band=band)
-        await self._event(job_id, "queued", {"engine": self.image_engine, "band": band})
-        self.live.add(job_id)  # only once a worker will pick it up: a live job holds the line
-        self._queue.put_nowait(job_id)
-        return job_id
+        engine = self.image_engine
+        slot = f"__submitting_{time.monotonic_ns()}_{id(object())}"
+        if engine:
+            self.engine_use[slot] = engine
+        job_id: str | None = None
+        try:
+            job_id = await self.store.create_job(prompt=prompt, size=size, chat_ref=chat_ref, agent=agent,
+                                                 user_id=user_id, engine=engine, app=app, band=band)
+            if engine:
+                self.engine_use[job_id] = engine
+                self.engine_use.pop(slot, None)
+                slot = ""
+            await self._event(job_id, "queued", {"engine": engine, "band": band})
+            self.live.add(job_id)  # only once a worker will pick it up: a live job holds the line
+            self._queue.put_nowait(job_id)
+            return job_id
+        except BaseException:
+            if slot:
+                await self._release_engine_use(slot)
+            if job_id:
+                await self._release_engine_use(job_id)
+            raise
 
     def start(self) -> None:
         if self._worker is None or self._worker.done():
@@ -131,6 +166,7 @@ class GpuBroker:
         self.ledger.aging.pop(job_id, None)
         self.notify_placement_changed()
         self.hub.publish("reordered")  # open streams get the new positions at once
+        await self._release_engine_use(job_id)
         return True
 
     # -- helpers --------------------------------------------------------
@@ -190,59 +226,69 @@ class GpuBroker:
 
     # -- the job --------------------------------------------------------
     async def run_job(self, job_id: str) -> None:
-        job = await self.store.get_job(job_id)
-        if job["status"] == "cancelled":
-            return
-        # the engine the job was queued for, even if the default changed while it waited
-        comfy = self.adapters.get(job.get("engine") or "") or self.adapters[self.image_engine]
-        unloaded: list = []
-        renewers: dict = {}
-        sw = SwapState()
-        image = None
-        error: str | None = None
-        dev = None
         try:
-            async def _fetch_checkpoints():
-                found = await comfy.checkpoints()
-                if not found:
-                    raise JobError(f"no image model installed in {self.label_for(comfy.name)}")
-                return found
+            job = await self.store.get_job(job_id)
+            if job["status"] == "cancelled":
+                return
+            # Use the engine recorded for the job; if it is gone, fail cleanly instead of running elsewhere.
+            recorded = job.get("engine") or ""
+            target_engine = recorded or self.image_engine
+            comfy = self.adapters.get(target_engine or "")
+            if comfy is None:
+                await self._fail(job_id, f"image engine {target_engine!r} is no longer available")
+                return
+            if job_id not in self.engine_use:
+                self.engine_use[job_id] = comfy.name
+            unloaded: list = []
+            renewers: dict = {}
+            sw = SwapState()
+            image = None
+            error: str | None = None
+            dev = None
+            try:
+                async def _fetch_checkpoints():
+                    found = await comfy.checkpoints()
+                    if not found:
+                        raise JobError(f"no image model installed in {self.label_for(comfy.name)}")
+                    return found
 
-            # An unmanaged server's checkpoints are fetched inside admit only after engine/app placement passes.
-            checkpoints = None
-            fetch = _fetch_checkpoints if comfy.ctl is None else None
-            try:
-                dev, blockers, model = await admit(self, job, comfy, checkpoints, fetch)  # returns with the card locked
-            finally:
-                self.live.discard(job_id)
-                self.ledger.wanting.pop(job_id, None)
-                self.ledger.aging.pop(job_id, None)
-                self.hub.publish("reordered")  # admitted, refused or cancelled: the line behind it moves
-            self.ledger.hold(dev.uuid, job_id)
-            self.notify_placement_changed()  # the jobs behind it move up a place
-            await self.store.update_job(job_id, device=dev.uuid, started_at=time.time())
-            if model:
-                checkpoints = [model]
-            try:
-                image = await self._run_on_card(job, comfy, dev, blockers, checkpoints, unloaded, renewers, sw)
-            finally:
+                # An unmanaged server's checkpoints are fetched inside admit only after engine/app placement passes.
+                checkpoints = None
+                fetch = _fetch_checkpoints if comfy.ctl is None else None
                 try:
-                    error = await self._give_back(job_id, comfy, unloaded, renewers, sw)
+                    dev, blockers, model = await admit(self, job, comfy, checkpoints, fetch)  # returns with the card locked
                 finally:
-                    self.ledger.release(dev.uuid, job_id)
-                    self.lock_for(dev.uuid).release()
-                    self.notify_placement_changed()
-        except Cancelled:
-            return
-        except (JobError, EngineError, PlacementRefused) as exc:
-            error = f"{error}; {exc}" if error else str(exc)
-            await self._fail(job_id, error)
-            return
-        except Exception as exc:  # noqa: BLE001 - recorded on the job, never swallowed
-            logger.exception("job %s failed", job_id)
-            await self._fail(job_id, f"{type(exc).__name__}: {exc}")
-            return
-        await self._finish(job, image, error)
+                    self.live.discard(job_id)
+                    self.ledger.wanting.pop(job_id, None)
+                    self.ledger.aging.pop(job_id, None)
+                    self.hub.publish("reordered")  # admitted, refused or cancelled: the line behind it moves
+                self.ledger.hold(dev.uuid, job_id)
+                self.notify_placement_changed()  # the jobs behind it move up a place
+                await self.store.update_job(job_id, device=dev.uuid, started_at=time.time())
+                if model:
+                    checkpoints = [model]
+                try:
+                    image = await self._run_on_card(job, comfy, dev, blockers, checkpoints, unloaded, renewers, sw)
+                finally:
+                    try:
+                        error = await self._give_back(job_id, comfy, unloaded, renewers, sw)
+                    finally:
+                        self.ledger.release(dev.uuid, job_id)
+                        self.lock_for(dev.uuid).release()
+                        self.notify_placement_changed()
+            except Cancelled:
+                return
+            except (JobError, EngineError, PlacementRefused) as exc:
+                error = f"{error}; {exc}" if error else str(exc)
+                await self._fail(job_id, error)
+                return
+            except Exception as exc:  # noqa: BLE001 - recorded on the job, never swallowed
+                logger.exception("job %s failed", job_id)
+                await self._fail(job_id, f"{type(exc).__name__}: {exc}")
+                return
+            await self._finish(job, image, error)
+        finally:
+            await self._release_engine_use(job_id)
 
     async def _run_on_card(self, job, comfy, dev, blockers, checkpoints, unloaded, renewers, sw):
         job_id = job["id"]

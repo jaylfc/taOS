@@ -7,16 +7,24 @@ from __future__ import annotations
 import json
 import logging
 import os
-import re
 import stat
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit
 
+from tinyagentos.atomic_io import atomic_write_bytes
+from tinyagentos.cluster.service_limits import (
+    MAX_ITEM_LEN,
+    MAX_KIND_LEN,
+    MAX_LABEL_LEN,
+    MAX_LIST_ITEMS,
+    SERVICE_ID_RE,
+    valid_utf8,
+)
+
 logger = logging.getLogger(__name__)
 
-SERVICE_ID_RE = re.compile(r"^svc-[a-z0-9-]{1,60}$")
 DEFAULT_RECONNECT_GRACE_S = 25
 DEFAULT_HOLD_GRACE_S = 60
 _LOOPBACK_HOSTS = {"127.0.0.1", "localhost", "::1"}
@@ -27,7 +35,11 @@ class ManifestError(ValueError):
 
 
 def _is_str_list(value: Any) -> bool:
-    return isinstance(value, list) and all(isinstance(x, str) for x in value)
+    return (
+        isinstance(value, list)
+        and len(value) <= MAX_LIST_ITEMS
+        and all(isinstance(x, str) and len(x) <= MAX_ITEM_LEN and valid_utf8(x) for x in value)
+    )
 
 
 def _require_loopback(url: str) -> None:
@@ -151,12 +163,12 @@ class ServiceManifest:
             allow = _parse_allowlist(raw.get("allowlist"))
         if not isinstance(sid, str) or SERVICE_ID_RE.fullmatch(sid) is None:
             raise ManifestError("id is invalid")
-        if not isinstance(label, str) or not label:
-            raise ManifestError("label required")
-        if not isinstance(kind, str) or not kind:
-            raise ManifestError("kind required")
+        if not isinstance(label, str) or not label or len(label) > MAX_LABEL_LEN or not valid_utf8(label):
+            raise ManifestError("label invalid")
+        if not isinstance(kind, str) or not kind or len(kind) > MAX_KIND_LEN or not valid_utf8(kind):
+            raise ManifestError("kind invalid")
         if not _is_str_list(caps) or not _is_str_list(cards):
-            raise ManifestError("capabilities/cards must be string lists")
+            raise ManifestError("capabilities/cards invalid")
         ctl = ServiceCtl.from_dict(ctl_raw, reconnect_grace_s=reconnect_grace_s) if ctl_raw is not None else None
         return cls(
             id=sid, label=label, kind=kind, capabilities=list(caps), cards=list(cards),
@@ -203,11 +215,5 @@ def write_manifest(directory: Path, manifest: dict) -> Path:
     os.chmod(directory, 0o700)
     path = directory / f"{manifest['id']}.json"
     data = json.dumps(manifest, indent=2, sort_keys=True).encode("utf-8")
-    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-    try:
-        os.write(fd, data)
-        os.fsync(fd)
-    finally:
-        os.close(fd)
-    os.chmod(path, 0o600)
+    atomic_write_bytes(path, data, mode=0o600)
     return path

@@ -201,7 +201,8 @@ paired cluster worker. Give each engine in `gpu_engines` the worker's name:
   that holder with the controller pin, and it reads the pin when the call arrives (the pin
   can be written after the worker starts). With no pin those three calls answer 409.
   The holder is recorded only after the control point answers 2xx, and it is forgotten
-  after a successful `comfyui` unload or a successful `strata-ctl` load. GET `/engine/status`
+  after a successful safe action for that kind (`comfyui` or `comfy-ctl` unload, or
+  `strata-ctl` load). GET `/engine/status`
   shows the holder with this worker's own prefix removed, so the controller can look the
   job up. A holder that carries a different prefix is left unchanged.
 - If the link goes down, the gate keeps one task. Each service waits its own
@@ -220,7 +221,12 @@ paired cluster worker. Give each engine in `gpu_engines` the worker's name:
   a worker overwriting another worker's `svc-` id, marks missing services
   offline after 3 missed heartbeats, and marks all of a worker's services
   offline when the worker goes offline. Broker adapters for worker image/ctl
-  records are reconciled live (add/update/remove) without restart; services with
+  records are reconciled live (add/update/remove) without restart: a service that
+  disappears, or a worker that starts draining or yields, takes no new image jobs
+  while leaving any picture already being made to finish cleanly before the adapter
+  is removed. On controller startup all persisted service records begin offline
+  (keeping any `label_override`) until a fresh heartbeat arrives; revoking or
+  blocking a worker cleans up its services regardless of its prior status. Services with
   no cards stay record-only and multi-card services are refused with a log line
   until the broker supports card sets; `taos-worker://` ctl adapters send no
   controller-side Authorization (the gate adds it).

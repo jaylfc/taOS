@@ -192,7 +192,7 @@ async def test_7a_running_job_with_real_queue_store_keeps_adapter(tmp_path, monk
     assert b is not None
     try:
         jid = await qs.create_job(prompt="x", size="1x1", chat_ref=None, agent=None, user_id=None, engine="svc-c1")
-        b.live.add(jid)
+        b.engine_use[jid] = "svc-c1"
         before = b.adapters["svc-c1"]
         await merge_worker_services(st, worker="w1", services=[dict(_BASE_SVC, cards=["GPU-NEW"])])
         await broker_service.reconcile_worker_service_adapters(app, await st.list())
@@ -200,7 +200,7 @@ async def test_7a_running_job_with_real_queue_store_keeps_adapter(tmp_path, monk
         await st.mark_host_offline("w1")
         await broker_service.reconcile_worker_service_adapters(app, await st.list())
         assert "svc-c1" in b.adapters
-        b.live.clear()
+        b.engine_use.clear()
         await merge_worker_services(st, worker="w1", services=[dict(_BASE_SVC, cards=["GPU-NEW"])])
         await broker_service.reconcile_worker_service_adapters(app, await st.list())
         assert b.adapters["svc-c1"].spec.gpu == "GPU-NEW"
