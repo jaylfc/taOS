@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import io
+import struct
+import zlib
 
 import numpy as np
 import pytest
@@ -16,6 +18,117 @@ from image_edit_helper import (
     png_bytes,
 )
 
+
+def _make_png_grey(depth, pixel_values, tRNS_value=None):
+    """Create a grayscale PNG with given bit depth and pixel values.
+
+    Args:
+        depth: bit depth (1, 2, 4, or 8)
+        pixel_values: flat list of pixel values (row by row)
+        tRNS_value: transparency value (for tRNS chunk), or None
+    """
+    width = 2
+    height = 1
+
+    signature = b'\x89PNG\r\n\x1a\n'
+
+    # IHDR
+    ihdr_data = struct.pack('>IIBBBBB', width, height, depth, 0, 0, 0, 0)
+    ihdr_crc = struct.pack('>I', zlib.crc32(b'IHDR' + ihdr_data) & 0xffffffff)
+    ihdr_chunk = struct.pack('>I', 13) + b'IHDR' + ihdr_data + ihdr_crc
+
+    # tRNS (2 bytes as Pillow expects for grayscale)
+    trns_chunk = None
+    if tRNS_value is not None:
+        trns_data = struct.pack('BB', 0, tRNS_value)  # 2 bytes as Pillow expects
+        trns_crc = struct.pack('>I', zlib.crc32(b'tRNS' + trns_data) & 0xffffffff)
+        trns_chunk = struct.pack('>I', 2) + b'tRNS' + trns_data + trns_crc
+
+    # Build IDAT data: filter byte 0 + packed pixel data
+    all_row_data = b'\x00'  # filter byte
+    pixel_bytes = bytearray()
+    if depth == 8:
+        pixel_bytes = bytes(pixel_values)
+    elif depth == 4:
+        for i in range(0, len(pixel_values), 2):
+            if i + 1 < len(pixel_values):
+                pixel_bytes.append((pixel_values[i] << 4) | pixel_values[i + 1])
+            else:
+                pixel_bytes.append(pixel_values[i] << 4)
+    elif depth == 2:
+        for i in range(0, len(pixel_values), 4):
+            byte = 0
+            for j in range(4):
+                if i + j < len(pixel_values):
+                    bit_pos = (3 - j) * 2
+                    byte |= (pixel_values[i + j] & 0x03) << bit_pos
+            pixel_bytes.append(byte)
+    elif depth == 1:
+        for i in range(0, len(pixel_values), 8):
+            byte = 0
+            for j in range(8):
+                if i + j < len(pixel_values):
+                    byte |= (pixel_values[i + j] & 0x01) << (7 - j)
+            pixel_bytes.append(byte)
+    pixel_bytes = bytes(pixel_bytes)
+
+    all_row_data += pixel_bytes
+
+    compressed = zlib.compress(all_row_data)
+    idat_len = struct.pack('>I', len(compressed))
+    idat_crc = struct.pack('>I', zlib.crc32(b'IDAT' + compressed) & 0xffffffff)
+    idat_chunk = idat_len + b'IDAT' + compressed + idat_crc
+
+    # IEND
+    iend_crc = struct.pack('>I', zlib.crc32(b'IEND') & 0xffffffff)
+    iend_chunk = struct.pack('>I', 0) + b'IEND' + iend_crc
+
+    if trns_chunk is not None:
+        png = signature + ihdr_chunk + trns_chunk + idat_chunk + iend_chunk
+    else:
+        png = signature + ihdr_chunk + idat_chunk + iend_chunk
+    return png
+
+
+def _alpha_of(png):
+    from image_edit.app import _decode_rgb_and_alpha, _open_image
+    from image_edit.config import Settings
+
+    image = _open_image(png, "image", Settings(model_dir="/tmp", threads=2))
+    alpha = _decode_rgb_and_alpha(image)[1]
+    return None if alpha is None else alpha.tolist()
+
+
+@pytest.mark.parametrize("depth", [1, 2, 4, 8])
+@pytest.mark.parametrize("key", [0, 1])
+def test_grey_png_transparent_value_survives(depth, key):
+    """The pixel with the transparent grey value is see-through, the other is not."""
+    png = _make_png_grey(depth, [key, 1 - key], tRNS_value=key)
+    assert _alpha_of(png) == [[0, 255]]
+
+
+@pytest.mark.parametrize("depth", [1, 2, 4, 8])
+def test_grey_png_without_transparency_has_no_alpha(depth):
+    assert _alpha_of(_make_png_grey(depth, [1, 0])) is None
+
+
+@pytest.mark.parametrize(("depth", "stored"), [(2, 0x05), (4, 0x11)])
+def test_grey_png_transparent_value_uses_only_the_low_bits(depth, stored):
+    """The PNG standard ignores the bits above the bit depth."""
+    assert _alpha_of(_make_png_grey(depth, [1, 0], tRNS_value=stored)) == [[0, 255]]
+
+
+@pytest.mark.parametrize("depth", [2, 4])
+def test_palette_png_transparent_index_is_not_scaled(depth):
+    """A palette picture stores a colour index, not a grey value."""
+    image = Image.new("P", (2, 1))
+    image.putpalette([c for i in range(2**depth) for c in (i * 10, 0, 0)])
+    image.putdata([1, 0])
+    buffer = io.BytesIO()
+    image.save(buffer, "PNG", bits=depth, transparency=1)
+    png = buffer.getvalue()
+    assert png[24] == depth
+    assert _alpha_of(png) == [[0, 255]]
 
 
 def _png_header_only(data: bytes) -> bytes:

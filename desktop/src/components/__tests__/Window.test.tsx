@@ -1,6 +1,7 @@
 import { describe, it, expect, beforeEach, vi } from "vitest";
 import { render, screen, fireEvent, act, waitFor } from "@testing-library/react";
 import { useProcessStore, type WindowState } from "@/stores/process-store";
+import { useLookStore } from "@/stores/look-store";
 
 // Registry returns a minimal manifest; WindowContent is stubbed so the test
 // stays focused on the Window chrome + lifecycle, not whatever app it hosts.
@@ -87,5 +88,24 @@ describe("Window lifecycle", () => {
     fireEvent.click(screen.getByLabelText("Minimize window"));
     const win = useProcessStore.getState().windows.find((w) => w.id === "win-1");
     expect(win!.minimized).toBe(true);
+  });
+
+  it("keeps the running app when the look or the window frame changes", () => {
+    useLookStore.setState({ look: "glass", frameStyle: "islands" });
+    render(<Window win={baseWin} onDrag={noop} onDragStop={noopSnap} />);
+    // A remounted app loses its state (a terminal its session), so the very
+    // same element has to survive every switch.
+    const app = screen.getByTestId("window-content");
+    for (const next of [
+      { frameStyle: "glass" },
+      { look: "classic" },
+      { look: "glass", frameStyle: "islands" },
+      { look: "classic" },
+      { look: "glass", frameStyle: "glass" },
+      { frameStyle: "islands" },
+    ] as const) {
+      act(() => useLookStore.setState(next));
+      expect(screen.getByTestId("window-content"), JSON.stringify(next)).toBe(app);
+    }
   });
 });

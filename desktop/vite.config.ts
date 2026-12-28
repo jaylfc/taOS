@@ -249,6 +249,13 @@ export default defineConfig({
       "**/node_modules/**",
       "**/dist/**",
       "tests/**",
+      // The window-frame harness specs are Playwright tests: they drive a real
+      // browser through @playwright/test, whose test.describe() vitest cannot
+      // collect (it fails the whole run with "did not expect test.describe()
+      // to be called here"). They run under their own config instead:
+      //   npx playwright test --config frame-harness/playwright.config.ts
+      // (tsk-ujycpe, round 3).
+      "frame-harness/**",
       // QUARANTINE (#114): these suites drift against in-progress redesigns or
       // are order-dependent. They are excluded so the CI vitest gate stays
       // green over the ~1,900 healthy tests. Un-exclude each as its owning work

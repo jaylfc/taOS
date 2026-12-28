@@ -43,7 +43,10 @@ function WallpaperTile({
           wp.kind === "animated"
             ? { background: "radial-gradient(120% 120% at 50% 46%, #2a2a2e 0%, #1d1d1f 45%, #101011 100%)" }
             : {
-                backgroundImage: wp.image,
+                // tsk-eklkjk: prefer the small thumb.jpg for the tile (the 4K
+                // file is far heavier than a 96px-tall tile needs); fall back to
+                // the plain image for the single-image wallpapers.
+                backgroundImage: wp.thumb ?? wp.image,
                 backgroundColor: wp.fallback,
                 backgroundSize: "cover",
                 backgroundPosition: "center",
@@ -223,6 +226,9 @@ export function WallpaperPicker({ open, onClose }: Props) {
                             wallpaperLightImage: image,
                             wallpaperLightMobileImage: image,
                             wallpaperLightFallback: "#f0f0f0",
+                            // One picture for every size: files left from the last
+                            // wallpaper would win over it.
+                            wallpaperFiles: undefined,
                             wallpaperKind: "image",
                             wallpaperOverlayText: label,
                             wallpaperIdByTheme: {

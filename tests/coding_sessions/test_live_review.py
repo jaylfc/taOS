@@ -132,8 +132,7 @@ async def test_an_error_in_the_session_list_leaves_the_stream_running(live, cloc
 
     monkeypatch.setattr(live.app.state.coding_live_store, "sessions_and_links", broken)
     stream = Stream(live, device)
-    await stream.settle()
-    await stream.settle()
+    await stream.until(lambda: len(calls) > 1)
     assert not stream.task.done()
     assert len(calls) > 1
     assert _session_events(await stream.end()) == []
@@ -224,7 +223,7 @@ async def test_a_change_is_not_lost_to_one_read_error(live, clock, monkeypatch):
     assert (await live.sync(made["credential"], full(row()))).status_code == 200
     device = await live.device(live.admin_id)
     stream = Stream(live, device)
-    await stream.settle()
+    await stream.events(1)
 
     # One failure of the check that runs after the changed list was read.
     real, failed = _SessionFeed._allowed, []
@@ -237,12 +236,14 @@ async def test_a_change_is_not_lost_to_one_read_error(live, clock, monkeypatch):
 
     monkeypatch.setattr(_SessionFeed, "_allowed", allowed)
     assert (await live.sync(made["credential"], delta(row(state="waiting")))).status_code == 200
-    await stream.settle()
-    await stream.settle()
+
+    def states(events):
+        return [r["state"] for _, d in events for r in d.get("sessions", [d])]
+
+    await stream.until(lambda: "waiting" in states(_session_events(stream.sent.decode())))
     assert failed
     events = _session_events(await stream.end())
-    states = [r["state"] for e, d in events for r in (d["sessions"] if "sessions" in d else [d])]
-    assert states[-1] == "waiting", events
+    assert states(events)[-1] == "waiting", events
 
 
 @pytest.mark.asyncio
