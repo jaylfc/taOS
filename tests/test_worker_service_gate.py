@@ -4,27 +4,23 @@ RED-first: these tests define the gate contract before implementation.
 """
 from __future__ import annotations
 
-import asyncio
 import json
 import os
 import stat
-from pathlib import Path
 
 import httpx
 import pytest
 
 from tinyagentos.worker.service_manifest import (
     ServiceManifest,
-    load_manifests,
-    write_manifest,
 )
-from tinyagentos.worker.service_gate import ServiceGate, GateRequest, GateResponse
+from tinyagentos.worker.service_gate import ServiceGate, GateRequest
 from tinyagentos.cluster.service_store import ClusterServiceStore
 from tinyagentos.cluster.service_registry import (
     merge_worker_services,
     mark_worker_offline,
 )
-from tinyagentos.gpu_broker.adapters import ComfyUIAdapter, StrataCtlAdapter
+from tinyagentos.gpu_broker.adapters import ComfyUIAdapter
 from tinyagentos.gpu_broker.registry import EngineSpec
 build_adapters_for_specs = None  # imported lazily in tests that need it
 

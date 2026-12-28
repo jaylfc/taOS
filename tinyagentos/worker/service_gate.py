@@ -99,9 +99,8 @@ def _drop_resp(name: str) -> bool:
 
 
 def _read_holder(body: bytes):
-    raw = body.decode("utf-8") if body else ""
     try:
-        payload = json.loads(raw or "{}")
+        payload = json.loads((body.decode("utf-8") if body else "") or "{}")
     except (json.JSONDecodeError, UnicodeDecodeError):
         return _err(409, "holder required")
     if not isinstance(payload, dict):
@@ -344,12 +343,12 @@ class ServiceGate:
                 self._backoff(sid)
 
     async def _deadman_one(self, manifest: ServiceManifest) -> str:
-        spec = KIND_RULES.get(manifest.kind)
-        action = spec[2] if spec else ""
+        action = (KIND_RULES.get(manifest.kind) or ((), (), ""))[2]
         if not action:
             return "done"
-        holder = self._last_holder.get(manifest.id) or await self._status_holder(manifest)
-        if not holder:
+        prefix = self._prefix()
+        holder = (self._last_holder.get(manifest.id) or await self._status_holder(manifest)) if prefix else None
+        if not holder or not holder.startswith(prefix + ":"):
             return "retry"
         payload: dict[str, Any] = {"holder": holder}
         if action == "/engine/unload":
