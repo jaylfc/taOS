@@ -3,8 +3,11 @@ import {
   computePlacement,
   boxBlurRgba,
   createPreparedWallpaperBuilder,
+  extractGradientExtremes,
+  sampleExtremes,
   type WallpaperFitMode,
 } from "./prepared-wallpaper";
+import { computeGlassAlpha, contrastRatio, relativeLuminance } from "./glass-mode";
 
 describe("computePlacement", () => {
   const dstW = 120;
@@ -142,5 +145,64 @@ describe("createPreparedWallpaperBuilder", () => {
     });
     await expect(builder.build("url(/missing.jpg)")).resolves.toBeNull();
     expect(builder.current()).toBeNull();
+  });
+
+  it("defers revoking the previous blob URL until after build resolves", async () => {
+    const revoked: string[] = [];
+    let n = 0;
+    const builder = createPreparedWallpaperBuilder(
+      async () => ({ url: `blob:v${++n}`, minRgb: [0, 0, 0], maxRgb: [255, 255, 255] }),
+      (u) => revoked.push(u),
+    );
+    await builder.build("a");
+    await builder.build("b");
+    expect(revoked).toEqual([]);
+    await new Promise((r) => setTimeout(r, 10));
+    expect(revoked).toEqual(["blob:v1"]);
+  });
+});
+
+describe("center placement with scale and gradient extremes", () => {
+  it("scales centered image dimensions by the canvas scale", () => {
+    const p = computePlacement(400, 200, 120, 240, "center", 0.25);
+    expect(p).toEqual({ kind: "draw", dx: 10, dy: 95, dw: 100, dh: 50 });
+  });
+
+  it("reads bright gradient stops so dark mode reaches >= 4.5:1 contrast", () => {
+    const { maxRgb } = extractGradientExtremes("linear-gradient(135deg, #ffffff 0%, #f1f5f9 100%)", "dark");
+    expect(maxRgb).toEqual([255, 255, 255]);
+    const tint: [number, number, number] = [29, 29, 31];
+    const alpha = computeGlassAlpha({
+      scheme: "dark",
+      baseAlpha: 0.55,
+      tintRgb: tint,
+      textRgb: [255, 255, 255],
+      textAlpha: 0.85,
+      sampleRgb: maxRgb,
+    });
+    const bg: [number, number, number] = [
+      Math.round(tint[0] * alpha + maxRgb[0] * (1 - alpha)),
+      Math.round(tint[1] * alpha + maxRgb[1] * (1 - alpha)),
+      Math.round(tint[2] * alpha + maxRgb[2] * (1 - alpha)),
+    ];
+    const txt: [number, number, number] = [
+      Math.round(255 * 0.85 + bg[0] * 0.15),
+      Math.round(255 * 0.85 + bg[1] * 0.15),
+      Math.round(255 * 0.85 + bg[2] * 0.15),
+    ];
+    expect(contrastRatio(txt, bg)).toBeGreaterThanOrEqual(4.5);
+  });
+});
+
+describe("sampleExtremes", () => {
+  it("takes the brightest and darkest colour as the contrast formula sees them", () => {
+    // Weighted without gamma, grey (195) comes out above pure green (182).
+    const green: [number, number, number] = [0, 255, 0];
+    const grey: [number, number, number] = [195, 195, 195];
+    const buf = new Uint8ClampedArray([...grey, 255, ...green, 255, ...grey, 255]);
+    const { minRgb, maxRgb } = sampleExtremes(buf);
+    expect(maxRgb).toEqual(green);
+    expect(minRgb).toEqual(grey);
+    expect(relativeLuminance(maxRgb)).toBeGreaterThan(relativeLuminance(minRgb));
   });
 });

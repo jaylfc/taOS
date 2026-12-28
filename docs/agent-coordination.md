@@ -278,7 +278,13 @@ purge before the entry moves (retry once the bindings file is readable), and a
 restore whose fresh token cannot be installed leaves the container stopped.
 Restores run one at a time: a second restore of the same archive answers `404`.
 `GET /api/agents/containers` follows the agent list's visibility: a member sees
-only their own agents' containers.
+only their own agents' containers. `GET /api/agents/working` returns
+`{"agents": [{"name": ..., "mood": "working|needs_you|idle|paused|offline"}], "working": N}`
+for the signed-in person's own agents only, reusing `saver_cards.agent_mood`
+(live coding session state and open questions) so a running container with no
+active session reports `idle` rather than `working`. No task text, session text,
+or other person's ids are included; per-agent tokens are refused (`403`) and
+unauthenticated calls receive `401`.
 
 **A configured agent's owner is its canonical id, not its name.** Deploy gives a
 repeated display name a unique config name (`helper-2`) while the registry slug
@@ -2715,6 +2721,18 @@ member-visible view of what is loaded.
   `token_rate` are populated on `request.finish`.
 - Telemetry is best-effort at every hook: a feed failure is logged and never
   fails a model load or an inference request.
+
+### Which models the screensaver shows
+
+`GET /api/activity/model-switches` (signed-in person only) lists every model the
+person's agents used in the last 30 days, every model with a switch, and every
+model the screensaver picture still keeps: the newest one of each agent and
+route stays there after its hour, until the person hides it. A kept model lists
+the active agents that keep it, under the same filter the picture uses, so it is
+never listed with no agent under it. Models used in a
+coding session count for a device only when it holds `sessions:read`. The uses
+stay on this controller when an agent is moved to another one. Details:
+[`routes.d/device-activity.md`](routes.d/device-activity.md).
 
 ## LoRA Studio routes (session-only, no agent scope)
 

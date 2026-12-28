@@ -93,8 +93,6 @@
   /* Glass surface tokens (dark defaults, mixed from active theme tokens) */
   --glass-a: 0.55;
   --glass-sat: 1.55;
-  --glass-top: color-mix(in srgb, var(--color-shell-bg) calc(var(--glass-a) * 100%), transparent);
-  --glass-bottom: color-mix(in srgb, var(--color-shell-bg-deep) min(100%, calc(var(--glass-a) * 100% + 14%)), transparent);
   --glass-rim: #ffffff5c;
   --glass-rim-2: #ffffff1a;
   --glass-shadow: 0 10px 34px #0000006b, 0 2px 6px #0003;
@@ -224,23 +222,29 @@
   --glass-shadow: 0 10px 34px #1a2a3040, 0 2px 6px #0003;
 }
 
-/* Shared glass surface rim edge (1 px light edge on all modes except solid) */
-/* The .taos-glass rule deliberately does NOT set position: the Glass component
-   puts `relative` on its own class list instead, so a caller's position utility
-   (absolute in the hidden islands of tsk-ujycpe round 4 point 2) wins the
-   cascade instead of being pinned by a stylesheet rule. */
-.taos-glass:not([data-glass="solid"])::before {
-  content: "";
-  position: absolute;
-  inset: 0;
-  border-radius: inherit;
-  padding: 1px;
-  background: linear-gradient(180deg, var(--glass-rim), var(--glass-rim-2));
-  -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
-  -webkit-mask-composite: xor;
-  mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
-  mask-composite: exclude;
-  pointer-events: none;
+/* Shared glass surface rim edge (1 px light edge on all modes except solid).
+   Placed in @layer components so Tailwind @layer utilities (e.g. fixed) win over
+   position: relative, and --glass-top/--glass-bottom are declared on .taos-glass
+   itself so per-element --glass-a overrides take effect. */
+@layer components {
+  .taos-glass {
+    position: relative;
+    --glass-top: color-mix(in srgb, var(--color-shell-bg) calc(var(--glass-a) * 100%), transparent);
+    --glass-bottom: color-mix(in srgb, var(--color-shell-bg-deep) min(100%, calc(var(--glass-a) * 100% + 14%)), transparent);
+  }
+  .taos-glass:not([data-glass="solid"])::before {
+    content: "";
+    position: absolute;
+    inset: 0;
+    border-radius: inherit;
+    padding: 1px;
+    background: linear-gradient(180deg, var(--glass-rim), var(--glass-rim-2));
+    -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+    -webkit-mask-composite: xor;
+    mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+    mask-composite: exclude;
+    pointer-events: none;
+  }
 }
 
 /* Islands title in text-only mode (hide-inactive, unfocused window): just the

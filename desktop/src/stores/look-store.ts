@@ -86,12 +86,15 @@ export const useLookStore = create<LookStore>((set) => ({
 
 if (typeof window !== "undefined") {
   window.addEventListener("storage", (e: StorageEvent) => {
-    if (e.key === LOOK_STORAGE_KEY) {
-      useLookStore.setState({ look: parseLook(e.newValue) });
-    } else if (e.key === FRAME_STYLE_STORAGE_KEY) {
-      useLookStore.setState({ frameStyle: parseFrameStyle(e.newValue) });
-    } else if (e.key === HIDE_INACTIVE_STORAGE_KEY) {
-      useLookStore.setState({ hideInactiveIslands: e.newValue === "on" });
+    // A null key means the whole storage was cleared: every choice is read again.
+    if (e.key === LOOK_STORAGE_KEY || e.key === null) {
+      useLookStore.setState({ look: readSavedLook() });
+    }
+    if (e.key === FRAME_STYLE_STORAGE_KEY || e.key === null) {
+      useLookStore.setState({ frameStyle: readSavedFrameStyle() });
+    }
+    if (e.key === HIDE_INACTIVE_STORAGE_KEY || e.key === null) {
+      useLookStore.setState({ hideInactiveIslands: readSavedHideInactive() });
     }
   });
 }

@@ -9,10 +9,11 @@ import { SearchPalette } from "@/components/SearchPalette";
 import { ShortcutProvider, useShortcut } from "@/hooks/use-shortcut-registry";
 import { useSessionPersistence } from "@/hooks/use-session-persistence";
 import { useDeviceMode } from "@/hooks/use-device-mode";
+import { useWallpaperSurface } from "@/hooks/use-wallpaper-surface";
 import { useMobileControl } from "@/hooks/use-desktop-control";
 import { useIsPwa } from "@/hooks/use-is-pwa";
 import { useLayoutStore } from "@/stores/layout-store";
-import { useThemeStore, restoreActiveTheme, installWebkitRepaintGuards } from "@/stores/theme-store";
+import { restoreActiveTheme, installWebkitRepaintGuards } from "@/stores/theme-store";
 import { useOnAuthReady } from "@/hooks/use-on-auth-ready";
 import { useAuthReadyStore } from "@/stores/auth-ready-store";
 import { usePushClickHandler } from "@/hooks/use-push-click";
@@ -20,7 +21,6 @@ import { useProcessStore } from "@/stores/process-store";
 import { useDockStore } from "@/stores/dock-store";
 import { getApp, pinnedAppId, pinnedLaunchProps } from "@/registry/app-registry";
 import { MobileDock, useMobileDockMetrics } from "@/components/mobile/MobileDock";
-import { useEffectiveWallpaper } from "@/components/glass/use-effective-wallpaper";
 import { CardSwitcher } from "@/components/mobile/CardSwitcher";
 import { MobileTopBar, MOBILE_TOP_BAR_HEIGHT } from "@/components/mobile/MobileTopBar";
 import { MobileAppWindow } from "@/components/mobile/MobileAppWindow";
@@ -198,17 +198,20 @@ export function App() {
   const [activeWindowId, setActiveWindowId] = useState<string | null>(null);
 
   const mode = useDeviceMode();
-  const wallpaperComponent = useThemeStore((s) => s.wallpaperComponent);
-  const wallpaperOverlayText = useThemeStore((s) => s.wallpaperOverlayText);
-  const showOverlayText = useThemeStore((s) => s.showOverlayText);
-  const reduceEffects = useThemeStore((s) => s.reduceEffects);
-  const wallpaperFit = useThemeStore((s) => s.wallpaperFit);
+  // tsk-eklkjk: the wallpaper resolution (active wallpaper, the picture that
+  // fits the viewport, and the render knobs) lives in useWallpaperSurface so
+  // this file does not grow.
   const {
-    isAnimated: isAnimatedWallpaper,
-    desktopImage: effWallpaperImage,
-    mobileImage: effWallpaperMobile,
-    fallback: effWallpaperFallback,
-  } = useEffectiveWallpaper();
+    effWallpaperImage,
+    effWallpaperMobile,
+    effWallpaperFallback,
+    isAnimatedWallpaper,
+    wallpaperComponent,
+    wallpaperOverlayText,
+    showOverlayText,
+    reduceEffects,
+    wallpaperFit,
+  } = useWallpaperSurface();
   const windows = useProcessStore((s) => s.windows);
   const openWindow = useProcessStore((s) => s.openWindow);
   const removeWindow = useProcessStore((s) => s.removeWindow);

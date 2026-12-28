@@ -37,8 +37,9 @@ describe("look-store", () => {
     expect(useLookStore.getState().look).toBe("classic");
   });
 
-  it("syncs changes from another window via the storage event", () => {
+  it("syncs changes from another window via the storage event including clear()", () => {
     expect(useLookStore.getState().look).toBe("glass");
+    localStorage.setItem(LOOK_STORAGE_KEY, "classic");
     window.dispatchEvent(
       new StorageEvent("storage", {
         key: LOOK_STORAGE_KEY,
@@ -47,12 +48,18 @@ describe("look-store", () => {
     );
     expect(useLookStore.getState().look).toBe("classic");
 
+    // Older queued event with stale newValue still reads live localStorage.
     window.dispatchEvent(
       new StorageEvent("storage", {
         key: LOOK_STORAGE_KEY,
-        newValue: "bogus",
+        newValue: "glass",
       }),
     );
+    expect(useLookStore.getState().look).toBe("classic");
+
+    // Storage clear (key === null) resets to default glass.
+    localStorage.clear();
+    window.dispatchEvent(new StorageEvent("storage", { key: null }));
     expect(useLookStore.getState().look).toBe("glass");
   });
 });

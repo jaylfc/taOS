@@ -114,7 +114,7 @@ export function MobileDock({ onOpenApp, onToggleSwitcher, onOpenLaunchpad, activ
                   width: 4,
                   height: 4,
                   borderRadius: "50%",
-                  background: "rgba(255,255,255,0.7)",
+                  background: look === "glass" ? "var(--color-shell-text)" : "rgba(255,255,255,0.7)",
                 }}
               />
             )}
@@ -129,7 +129,7 @@ export function MobileDock({ onOpenApp, onToggleSwitcher, onOpenLaunchpad, activ
                   width: 3,
                   height: 3,
                   borderRadius: "50%",
-                  background: "rgba(255,255,255,0.3)",
+                  background: look === "glass" ? "var(--color-shell-text-tertiary)" : "rgba(255,255,255,0.3)",
                 }}
               />
             )}
@@ -141,7 +141,7 @@ export function MobileDock({ onOpenApp, onToggleSwitcher, onOpenLaunchpad, activ
         style={{
           width: 1,
           height: 28,
-          background: "rgba(255,255,255,0.15)",
+          background: look === "glass" ? "var(--color-shell-border)" : "rgba(255,255,255,0.15)",
           margin: "0 6px",
           flexShrink: 0,
         }}
@@ -154,8 +154,8 @@ export function MobileDock({ onOpenApp, onToggleSwitcher, onOpenLaunchpad, activ
           width: 44,
           height: 44,
           borderRadius: 12,
-          background: "rgba(255,255,255,0.06)",
-          border: "1px solid rgba(255,255,255,0.1)",
+          background: look === "glass" ? "var(--color-shell-subtle)" : "rgba(255,255,255,0.06)",
+          border: look === "glass" ? "1px solid var(--color-shell-border)" : "1px solid rgba(255,255,255,0.1)",
           display: "flex",
           alignItems: "center",
           justifyContent: "center",
@@ -163,7 +163,7 @@ export function MobileDock({ onOpenApp, onToggleSwitcher, onOpenLaunchpad, activ
           padding: 0,
         }}
       >
-        <icons.Layers size={20} style={{ color: "rgba(255,255,255,0.7)" }} />
+        <icons.Layers size={20} style={{ color: look === "glass" ? "var(--color-shell-text)" : "rgba(255,255,255,0.7)" }} />
       </button>
     </>
   );

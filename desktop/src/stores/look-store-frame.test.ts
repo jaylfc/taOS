@@ -48,14 +48,25 @@ describe("look-store frame style + hideInactiveIslands", () => {
   });
 
   it("syncs frame style and hideInactive from another window via storage events", () => {
+    localStorage.setItem(FRAME_STYLE_STORAGE_KEY, "glass");
     window.dispatchEvent(
       new StorageEvent("storage", { key: FRAME_STYLE_STORAGE_KEY, newValue: "glass" }),
     );
     expect(useLookStore.getState().frameStyle).toBe("glass");
+    localStorage.setItem(HIDE_INACTIVE_STORAGE_KEY, "on");
     window.dispatchEvent(
       new StorageEvent("storage", { key: HIDE_INACTIVE_STORAGE_KEY, newValue: "on" }),
     );
     expect(useLookStore.getState().hideInactiveIslands).toBe(true);
+  });
+
+  it("goes back to the defaults when another window clears the storage", () => {
+    useLookStore.getState().setFrameStyle("glass");
+    useLookStore.getState().setHideInactiveIslands(true);
+    localStorage.clear();
+    window.dispatchEvent(new StorageEvent("storage", { key: null }));
+    expect(useLookStore.getState().frameStyle).toBe("islands");
+    expect(useLookStore.getState().hideInactiveIslands).toBe(false);
   });
 
   it("handles storage that throws without breaking", () => {

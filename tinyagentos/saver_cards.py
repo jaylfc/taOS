@@ -97,17 +97,82 @@ async def own_sessions(state, who: People, owner_id: str, rows: dict[str, dict])
     return {name: own[0] for name, own in found.items() if len(own) == 1}
 
 
+def agent_mood(name: str, row: dict | None, asking: dict[str, dict], sessions: dict[str, dict]) -> str:
+    """Shared mood rule for screensaver nodes and GET /api/agents/working."""
+    if name in asking:
+        return "needs_you"
+    session_mood = _SESSION_MOODS.get((sessions.get(name) or {}).get("state"))
+    if session_mood:
+        return session_mood
+    return _MOODS.get(str((row or {}).get("status") or "").lower(), "offline")
+
+
 def agent_nodes(names: list[str], rows: dict[str, dict], asking: dict[str, dict],
                 sessions: dict[str, dict]) -> list[dict]:
     nodes = []
     for name in names:
         row = rows.get(name) or {}
-        mood = "needs_you" if name in asking else _SESSION_MOODS.get((sessions.get(name) or {}).get("state")) \
-            or _MOODS.get(str(row.get("status") or "").lower(), "offline")
+        mood = agent_mood(name, row, asking, sessions)
         nodes.append({"id": f"agent:{name}", "kind": "agent", "name": name,
                       "colour": _colour(str(row.get("name") or name)), "mood": mood,
                       "activity_shown": True, "facts": [], "last": row.get("last_seen")})
     return nodes
+
+
+async def owner_agent_moods(request, owner_id: str, *, is_admin: bool = False) -> list[dict]:
+    """Each of *owner_id*'s agents with its current mood, reusing device_agents,
+    questions, own_sessions, and agent_mood without leaking task or session text.
+
+    Configured agents follow the same ownership boundary as GET /api/agents:
+    resolve_agent_owner(request, name) must match owner_id (an admin also sees
+    unowned configured agents where resolve_agent_owner returns None, never
+    another person's). Outside agents are already exact-owner filtered. Full
+    names are preserved without _cap so long names sharing a 48-char prefix stay
+    distinct.
+    """
+    from tinyagentos.auth_context import resolve_agent_owner
+
+    state = request.app.state
+    configured_names = {
+        str(a.get("name") or "")
+        for a in (getattr(getattr(state, "config", None), "agents", None) or [])
+        if isinstance(a, dict) and a.get("name")
+    }
+    raw_rows = await device_agents(request, owner_id)
+    rows: dict[str, dict] = {}
+    for row in raw_rows:
+        name = str(row.get("name") or "")
+        if not name or name in rows:
+            continue
+        if name in configured_names:
+            agent_owner = await resolve_agent_owner(request, name)
+            if agent_owner != owner_id and not (is_admin and agent_owner is None):
+                continue
+        rows[name] = row
+    names = list(rows.keys())
+    if not names:
+        return []
+    who = People(owner_id)
+    for name, row in rows.items():
+        ids = [key(i) for i in (row.get("ids") or ()) if key(i)]
+        primary = ids[0] if ids else key(name)
+        for cid in ids:
+            who.who[cid] = cid
+            who.names[cid] = name
+        if key(name):
+            who.who.setdefault(key(name), primary)
+            who.names.setdefault(primary, name)
+    asking = (
+        await questions(state, who, owner_id, names)
+        if getattr(state, "decision_store", None) is not None
+        else {}
+    )
+    # device_agents already matched pending decisions across all keys (including external display names) into row["attention"].
+    for name, row in rows.items():
+        if row.get("attention") and name not in asking:
+            asking[name] = row
+    sessions = await own_sessions(state, who, owner_id, rows)
+    return [{"name": name, "mood": agent_mood(name, rows.get(name), asking, sessions)} for name in names]
 
 
 def question_cards(asking: dict[str, dict], *, text: bool) -> list[dict]:

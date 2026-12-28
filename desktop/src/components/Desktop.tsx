@@ -4,6 +4,7 @@ import { useProcessStore } from "@/stores/process-store";
 import { useThemeStore } from "@/stores/theme-store";
 import { useWidgetStore } from "@/stores/widget-store";
 import { useSnapZones } from "@/hooks/use-snap-zones";
+import { usePickedWallpaper } from "@/hooks/use-picked-wallpaper";
 import { useDeepNavigation } from "@/hooks/use-deep-navigation";
 import { useDesktopControl } from "@/hooks/use-desktop-control";
 import { useDesktopCommandStream } from "@/hooks/use-desktop-command-stream";
@@ -32,6 +33,7 @@ export function Desktop() {
   const wallpaperLightImage = useThemeStore((s) => s.wallpaperLightImage);
   const wallpaperLightMobileImage = useThemeStore((s) => s.wallpaperLightMobileImage);
   const wallpaperLightFallback = useThemeStore((s) => s.wallpaperLightFallback);
+  const wallpaperFiles = useThemeStore((s) => s.wallpaperFiles);
   const scheme = useThemeStore((s) => s.scheme);
   const wallpaperKind = useThemeStore((s) => s.wallpaperKind);
   const wallpaperComponent = useThemeStore((s) => s.wallpaperComponent);
@@ -42,8 +44,13 @@ export function Desktop() {
   const isAnimated = wallpaperKind === "animated";
   // Invert the wallpaper with the theme: use the light variant when present.
   const useLight = scheme === "light" && !!wallpaperLightImage;
-  const effImage = useLight ? wallpaperLightImage : wallpaperImage;
-  const effMobile = useLight ? wallpaperLightMobileImage : wallpaperMobileImage;
+  // tsk-eklkjk: a wallpaper that ships per-size files picks the picture that
+  // fits the viewport (orientation, aspect, size) instead of using the single
+  // image. The picked url already accounts for the scheme, so it replaces both
+  // the desktop and mobile image; the single-image wallpapers keep effImage.
+  const { url: pickedUrl } = usePickedWallpaper(wallpaperFiles, scheme);
+  const effImage = pickedUrl ?? (useLight ? wallpaperLightImage : wallpaperImage);
+  const effMobile = pickedUrl ?? (useLight ? wallpaperLightMobileImage : wallpaperMobileImage);
   const effFallback = useLight ? wallpaperLightFallback : wallpaperFallback;
   const { showWidgets, toggleWidgets } = useWidgetStore();
   const [contextMenu, setContextMenu] = useState<ContextMenuState>(null);
