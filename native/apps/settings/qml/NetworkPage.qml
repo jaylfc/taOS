@@ -68,7 +68,7 @@ PageBase {
                 readonly property bool room: TaosStyle.phoneRoom(Window.width)
                 readonly property real askGap: room ? Math.max(4, Math.ceil(TaosStyle.minHit - (netRow.height + ask.implicitHeight) / 2)) : 4
                 readonly property real askBelow: room ? Math.max(8, Math.ceil((TaosStyle.minHit - ask.implicitHeight) / 2)) : 8
-                implicitHeight: (room ? netRow.height : netRow.implicitHeight) + (ask.visible ? askGap + ask.implicitHeight + askBelow : 0)
+                implicitHeight: netRow.height + (ask.visible ? askGap + ask.implicitHeight + askBelow : 0)
                 readonly property bool asking: page.wifi.passwordSsid === ssid
                 Accessible.role: Accessible.ListItem
                 Accessible.name: ssid

@@ -502,8 +502,8 @@ bool NmClient::portConnected(const EthDev &d) const {
 bool NmClient::portOn(const EthDev &d) const {
     if (d.state == StUnmanaged) return linkUp(d.iface);
     if (d.state > StDisconnected) return true;
-    if (d.state == StDisconnected) return false;
-    // no cable yet: off only when every profile of this port says not to connect
+    // not connected (no cable, or no address yet): off only when every profile of this port says not to connect
+    if (m_addingOff.contains(d.iface)) return false;
     const QStringList profiles = portProfiles(d);
     for (const QString &c : profiles) {
         if (m_ethConns.value(c).value(QStringLiteral("connection")).value(QStringLiteral("autoconnect"), true).toBool())
@@ -651,15 +651,17 @@ void NmClient::portFailed(bool on, const QDBusMessage &reply) {
 }
 
 void NmClient::setAutoconnect(const QString &conn, bool on, std::function<void()> then, const QString &bindTo) {
-    DBusSettings updated = m_ethConns.value(conn);
+    const DBusSettings before = m_ethConns.value(conn);
+    DBusSettings updated = before;
     QVariantMap c = updated.value(QStringLiteral("connection"));
     c.insert(QStringLiteral("autoconnect"), on);
     if (!bindTo.isEmpty()) c.insert(QStringLiteral("interface-name"), bindTo);
     updated.insert(QStringLiteral("connection"), c);
+    // Shown at once: NetworkManager may drop the link before it has answered about the profile.
+    m_ethConns.insert(conn, updated);
     call(m_bus, m_service, conn, QString::fromLatin1(kConn), QStringLiteral("Update"), {QVariant::fromValue(updated)}, this,
-         [this, conn, updated, on, then](const QDBusMessage &r) {
-             if (isError(r)) { portFailed(on, r); return; }
-             m_ethConns.insert(conn, updated);
+         [this, conn, before, on, then](const QDBusMessage &r) {
+             if (isError(r)) { m_ethConns.insert(conn, before); portFailed(on, r); return; }
              scheduleRebuild();
              if (then) then();
          });
@@ -723,11 +725,15 @@ void NmClient::setPortEnabled(const QString &iface, bool on, bool confirmed) {
         }
         // A port without a profile of its own would be started again by NetworkManager at the next start.
         if (profiles.isEmpty()) {
+            m_addingOff.insert(iface);
+            const DBusSettings off = newProfile(false);
             call(m_bus, m_service, QString::fromLatin1(kSettings), QString::fromLatin1(kSettingsIface),
-                 QStringLiteral("AddConnection"), {QVariant::fromValue(newProfile(false))}, this,
-                 [this](const QDBusMessage &r) {
-                     if (isError(r)) portFailed(false, r);
-                     else loadKnown();
+                 QStringLiteral("AddConnection"), {QVariant::fromValue(off)}, this,
+                 [this, iface, off](const QDBusMessage &r) {
+                     m_addingOff.remove(iface);
+                     if (isError(r)) { portFailed(false, r); return; }
+                     m_ethConns.insert(r.arguments().value(0).value<QDBusObjectPath>().path(), off);
+                     loadKnown();
                  });
         }
         if (d.state > StDisconnected) {

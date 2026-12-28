@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 #pragma once
+#include <QSet>
 #include <QAbstractListModel>
 #include <QDBusConnection>
 #include <QDBusMessage>
@@ -175,6 +176,7 @@ private:
     int m_wifiState = 0;
     QHash<QString, EthDev> m_ethDevs;
     QHash<QString, DBusSettings> m_ethConns;  // conn path -> settings
+    QSet<QString> m_addingOff;  // ports being switched off whose first profile NetworkManager has not confirmed
     QString m_confirmIface;
     PortRunner m_portRunner;
     std::function<QString(const QString &)> m_address = External::address;

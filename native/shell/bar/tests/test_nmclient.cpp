@@ -343,7 +343,8 @@ private slots:
         QTRY_VERIFY(isOn("eno2"));
         client->setPortEnabled("eno2", false);
         QTRY_VERIFY(!isOn("eno2"));
-        QVERIFY(nm->called(NM + ".Settings.AddConnection"));
+        QTRY_VERIFY(nm->called(NM + ".Settings.AddConnection"));
+        QTest::qWait(150);
         QVERIFY(!nm->called(DEV + ".Disconnect"));
         client->setPortEnabled("eno2", true);
         QTRY_VERIFY(isOn("eno2"));
@@ -406,6 +407,42 @@ private slots:
         client->confirmEthernetOff();
         QTRY_VERIFY(!isOn("enp6s0"));
         QVERIFY(!client->ethernetConfirmPending());
+    }
+    // A cable that is in but gets no address ends disconnected; nobody switched it off.
+    void aCableThatGetsNoAddressIsNotOff() {
+        nm->addWifi(100);
+        nm->addEthernet(30, true, 1000, QStringLiteral("enp6s0"));
+        nm->addEthernet(30, true, 1000, QStringLiteral("eno2"));
+        nm->addSavedEthernet(QStringLiteral("On"), QStringLiteral("enp6s0"), true);
+        nm->addSavedEthernet(QStringLiteral("Off"), QStringLiteral("eno2"), false);
+        startClient();
+        QTRY_COMPARE(port("eno2").value("text").toString(), QStringLiteral("Off"));
+        QVERIFY(!isOn("eno2"));
+        QTRY_COMPARE(port("enp6s0").value("text").toString(), QStringLiteral("Not connected"));
+        QVERIFY(isOn("enp6s0"));
+    }
+    // NetworkManager drops the link before it has answered about the profile: the switch must not flick back.
+    void theSwitchStaysOffWhileNetworkManagerAnswers_data() {
+        QTest::addColumn<bool>("saved");
+        QTest::newRow("saved profile") << true;
+        QTest::newRow("no profile yet") << false;
+    }
+    void theSwitchStaysOffWhileNetworkManagerAnswers() {
+        QFETCH(bool, saved);
+        nm->addWifi(100);
+        const QString dev = nm->addEthernet(100, true, 1000, QStringLiteral("enp6s0"));
+        if (saved) nm->addSavedEthernet(QStringLiteral("Wired connection 1"), QStringLiteral("enp6s0"), true);
+        startClient();
+        QTRY_VERIFY(isOn("enp6s0"));
+        QTest::qWait(150);
+        const auto silent = [](const QDBusMessage &) {};
+        nm->methods[NM + ".Settings.Connection.Update"] = silent;
+        nm->methods[NM + ".Settings.AddConnection"] = silent;
+        client->setPortEnabled("enp6s0", false);
+        QTRY_COMPARE(nm->objs[dev][DEV].value("State").toUInt(), 30u);
+        QTest::qWait(150);
+        QVERIFY(!isOn("enp6s0"));
+        QCOMPARE(port("enp6s0").value("text").toString(), QStringLiteral("Off"));
     }
     // A profile can be bound to a port by name, by hardware address, or not at all.
     void aProfileBoundByAddressBelongsToThatPortOnly() {

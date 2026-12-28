@@ -145,6 +145,21 @@ private Q_SLOTS:
         QTRY_COMPARE(f->property("text").toString(), QString());
     }
     // One switch per cable port, also for a port NetworkManager does not run.
+    // Desktop width: a network row is 48 high, and the Wi-Fi group must hold all of it.
+    void the_wifi_group_is_as_high_as_its_rows()
+    {
+        m_win->resize(800, 800);
+        const auto neighbour = [](QQuickItem *i) { return i->property("ssid").toString() == u"Neighbour"_s; };
+        QVERIFY(waitFor([&] { return item(neighbour) != nullptr; }, 5000));
+        QTest::qWait(200);
+        QQuickItem *net = item(neighbour);
+        for (QQuickItem *child : net->childItems())
+            if (child->isVisible())
+                QVERIFY2(child->y() + child->height() <= net->height(), qPrintable(u"a row of %1 in %2"_s.arg(child->height()).arg(net->height())));
+        QQuickItem *box = net->parentItem()->parentItem();
+        QVERIFY(net->mapToItem(box, QPointF(0, net->height())).y() <= box->height());
+    }
+
     void every_cable_port_has_a_working_switch()
     {
         for (const auto &[state, iface] : {std::pair<uint, QString>{100u, u"enp6s0"_s}, std::pair<uint, QString>{10u, u"eno2"_s}}) {
