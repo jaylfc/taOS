@@ -84,16 +84,30 @@ FocusScope {
         MouseArea { anchors.fill: parent; acceptedButtons: Qt.AllButtons }
         NumberAnimation { id: openAnim; target: panel; property: "opacity"; from: 0; to: 1; duration: 140; easing.type: Easing.OutCubic }
 
-        Rectangle { id: shadowSource; anchors.fill: parent; radius: 14; color: Theme.ground; visible: false; layer.enabled: true }
+        // MultiEffect draws its source as well. With real blur that opaque copy would hide the glass, so the mask cuts the
+        // panel out and only the shadow around it stays. The source has its own margin: source and mask are the same picture.
+        Item {
+            id: shadowSource
+            anchors.fill: parent
+            anchors.margins: -48
+            visible: false
+            layer.enabled: true
+            Rectangle { anchors.fill: parent; anchors.margins: 48; radius: 14; color: Theme.ground }
+        }
         MultiEffect {
             anchors.fill: shadowSource
             source: shadowSource
-            autoPaddingEnabled: true
+            autoPaddingEnabled: false
             shadowEnabled: true
             shadowColor: "black"
             shadowOpacity: root.dark ? 0.45 : 0.28
             shadowBlur: 1.0
             shadowVerticalOffset: 8
+            maskEnabled: Theme.compositorBlur && Theme.dockSurface === "translucent"
+            maskSource: shadowSource
+            maskInverted: true
+            maskThresholdMin: 0.5
+            maskSpreadAtMin: 1.0
         }
         Rectangle {
             objectName: "glassPanel"

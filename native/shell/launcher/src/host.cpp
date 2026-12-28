@@ -5,14 +5,22 @@
 #include <QGuiApplication>
 #include <QScreen>
 
+#include "glasspanels.h"
+#include "glassregion.h"
 #include "runner.h"
+#include "theme.h"
 
 namespace taos::launcher {
 
-Host::Host(QQmlEngine *engine, Controller *c, QObject *parent) : QObject(parent), m_engine(engine), m_c(c) {
+Host::Host(QQmlEngine *engine, Controller *c, Theme *theme, QObject *parent)
+    : QObject(parent), m_engine(engine), m_c(c), m_theme(theme) {
     connect(c, &Controller::showWindow, this, &Host::show);
     connect(c, &Controller::hideWindow, this, &Host::hide);
     connect(qGuiApp, &QGuiApplication::aboutToQuit, this, [this] { if (m_view) m_view->hide(); });
+    if (m_theme) {
+        connect(m_theme, &Theme::changed, this, [this] { if (m_tracker) m_tracker->schedule(); });
+        connect(m_theme, &Theme::skinChanged, this, [this] { if (m_tracker) m_tracker->schedule(); });
+    }
 }
 
 Host::~Host() {
@@ -70,9 +78,24 @@ void Host::show() {
         w->setKeyboardInteractivity(home ? LayerShellQt::Window::KeyboardInteractivityOnDemand : LayerShellQt::Window::KeyboardInteractivityExclusive);
     }
     m_view->show();
+    if (!m_blur) m_blur = new GlassRegion(m_view, this);
+    if (!m_tracker && m_view->rootObject()) {
+        m_tracker = new GlassPanels::Tracker(m_view->rootObject(), [this](const QVector<GlassRect> &rects) {
+            if (!m_blur || !m_view) return;
+            const QString surfKind = m_theme ? m_theme->dockSurface() : QStringLiteral("translucent");
+            const bool allow = m_view->isVisible() && GlassRegion::shouldBlur(surfKind, GlassRegion::reduceTransparency(), GlassRegion::isPhoneProfile());
+            m_blur->setDark(!m_theme || m_theme->dark());
+            const QVector<GlassRect> out = allow ? rects : QVector<GlassRect>{};
+            m_blur->setEnabled(!out.isEmpty());
+            m_blur->setRects(out);
+        }, QStringLiteral("glassPanel"), m_view);
+    } else if (m_tracker) {
+        m_tracker->syncNow();
+    }
 }
 
 void Host::hide() {
+    if (m_blur) { m_blur->setEnabled(false); m_blur->clear(); }
     if (m_view) m_view->hide();
 }
 

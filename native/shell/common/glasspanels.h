@@ -6,6 +6,7 @@
 #include <QSet>
 #include <QString>
 #include <QTimer>
+#include <QVariant>
 #include <QVector>
 #include <functional>
 
@@ -47,6 +48,8 @@ inline QVector<GlassRect> collect(QQuickItem *root, const QString &name = QStrin
     QVector<GlassRect> rects;
     const auto items = find(root, name);
     for (QQuickItem *panel : items) {
+        const QVariant wants = panel->property("wantsBlur");   // a panel that is solid right now says so
+        if (wants.isValid() && !wants.toBool()) continue;
         const qreal w = panel->width();
         const qreal h = panel->height();
         if (w <= 0 || h <= 0) continue;

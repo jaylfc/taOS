@@ -16,25 +16,30 @@ Item {
     readonly property bool dark: Theme.variant !== "light"
 
     // Soft drop shadow, painted from a rounded rect so it follows the corners.
-    Rectangle {
+    // MultiEffect draws its source as well. With real blur that opaque copy would hide the glass, so the mask cuts the
+    // panel out and only the shadow around it stays. The source has its own margin: source and mask are the same picture.
+    Item {
         id: shadowSource
         anchors.fill: parent
-        radius: gp.radius
-        color: Theme.ground  // same colour as the tint's base, so only the shadow shows beyond the edge
+        anchors.margins: -48
         visible: false
         layer.enabled: true
+        Rectangle { anchors.fill: parent; anchors.margins: 48; radius: gp.radius; color: Theme.ground }
     }
     MultiEffect {
         anchors.fill: shadowSource
         source: shadowSource
-        autoPaddingEnabled: true
+        autoPaddingEnabled: false
         shadowColor: "black"
         shadowOpacity: Math.min(1, (gp.dark ? 0.45 : 0.28) * Theme.shadowStrength)
         shadowEnabled: Theme.shadowStrength > 0
         shadowBlur: 1.0
         shadowVerticalOffset: 10
-        opacity: 1
-        // Only the shadow is wanted; the source rect is covered by the tint below.
+        maskEnabled: gp.blurred
+        maskSource: shadowSource
+        maskInverted: true
+        maskThresholdMin: 0.5
+        maskSpreadAtMin: 1.0
     }
     Rectangle {
         anchors.fill: parent

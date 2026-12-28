@@ -35,6 +35,11 @@ class Style : public QObject {
     Q_PROPERTY(QColor glassVeil READ glassVeil NOTIFY changed)
     Q_PROPERTY(QColor glassStroke READ glassStroke NOTIFY changed)
     Q_PROPERTY(QColor glassHighlight READ glassHighlight NOTIFY changed)
+    Q_PROPERTY(bool compositorBlur READ compositorBlur CONSTANT)
+    Q_PROPERTY(QColor glassBlurTop READ glassBlurTop NOTIFY changed)
+    Q_PROPERTY(QColor glassBlurBottom READ glassBlurBottom NOTIFY changed)
+    Q_PROPERTY(QColor glassRimTop READ glassRimTop NOTIFY changed)
+    Q_PROPERTY(QColor glassRimBottom READ glassRimBottom NOTIFY changed)
     Q_PROPERTY(QColor scrim READ scrim NOTIFY changed)
     Q_PROPERTY(qreal blurRadius READ blurRadius CONSTANT)
     Q_PROPERTY(bool dark READ dark NOTIFY changed)
@@ -90,6 +95,11 @@ public:
     QColor glassVeil() const { return m_t->glassVeil(); }
     QColor glassStroke() const { return m_t->glassStroke(); }
     QColor glassHighlight() const { return m_t->glassHighlight(); }
+    bool compositorBlur() const { return m_t->compositorBlur(); }
+    QColor glassBlurTop() const { return m_t->glassBlurTop(); }
+    QColor glassBlurBottom() const { return m_t->glassBlurBottom(); }
+    QColor glassRimTop() const { return m_t->glassRimTop(); }
+    QColor glassRimBottom() const { return m_t->glassRimBottom(); }
     QColor scrim() const { return m_t->scrim(); }
     qreal blurRadius() const { return m_t->blurRadius(); }
     bool dark() const { return m_t->dark(); }
