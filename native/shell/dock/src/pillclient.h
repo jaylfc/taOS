@@ -68,7 +68,7 @@ private slots:
 
 private:
     void registerAndFetch();
-    void clearItem();
+    bool clearItem();
 
     QDBusConnection m_bus;
     QDBusServiceWatcher *m_watcher = nullptr;

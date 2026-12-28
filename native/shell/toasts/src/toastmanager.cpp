@@ -35,15 +35,19 @@ ToastManager::~ToastManager()
 bool ToastManager::wanted(QScreen *s) const
 {
     // Suppress floating toasts only while the dock pill itself is live on this output, unless the person
-    // explicitly clicked "Open" in the pill to view the full card on this output.
+    // explicitly clicked "Open" in the pill to view a specific card on this output.
     const QString outKey = s ? DockPresence::outputKey(s->name()) : QString();
-    if (m_dockPresence && !outKey.isEmpty() && m_dockPresence->pillPresentOn(outKey) && !m_openOutputs.contains(outKey))
+    if (m_dockPresence && !outKey.isEmpty() && m_dockPresence->pillPresentOn(outKey) && !m_openCards.contains(outKey))
         return false;
     return m_settings->outputs() == u"all"_s || s == QGuiApplication::primaryScreen();
 }
 
-void ToastManager::openCard(quint32, const QString &output)
+void ToastManager::openCard(quint32 notifyId, const QString &output)
 {
+    auto *model = qobject_cast<ToastModel *>(m_ctl->modelObject());
+    QString pinnedKey;
+    if (!model || !model->pinCard(notifyId, &pinnedKey))
+        return; // card not in model (expired, muted, DND, or unknown): set no override
     QScreen *target = nullptr;
     if (!output.isEmpty()) {
         for (QScreen *s : QGuiApplication::screens()) {
@@ -57,7 +61,7 @@ void ToastManager::openCard(quint32, const QString &output)
         target = QGuiApplication::primaryScreen();
     if (!target)
         return;
-    m_openOutputs.insert(DockPresence::outputKey(target->name()));
+    m_openCards.insert(DockPresence::outputKey(target->name()), pinnedKey);
     syncScreens();
     if (QQuickView *v = m_views.value(target))
         fit(v);
@@ -82,12 +86,21 @@ void ToastManager::start()
         };
         connect(model, &QAbstractItemModel::rowsInserted, this, refit);
         connect(model, &QAbstractItemModel::modelReset, this, refit);
-        connect(model, &QAbstractItemModel::rowsRemoved, this, [this, model] {
-            if (model->rowCount() == 0 && !m_openOutputs.isEmpty()) {
-                m_openOutputs.clear();
-                syncScreens();
-            }
-        });
+        if (auto *tm = qobject_cast<ToastModel *>(model)) {
+            connect(tm, &ToastModel::pinnedCardClosed, this, [this](const QString &closedKey) {
+                bool changed = false;
+                for (auto it = m_openCards.begin(); it != m_openCards.end();) {
+                    if (it.value() == closedKey) {
+                        it = m_openCards.erase(it);
+                        changed = true;
+                    } else {
+                        ++it;
+                    }
+                }
+                if (changed)
+                    syncScreens();
+            });
+        }
     }
     syncScreens();
 }

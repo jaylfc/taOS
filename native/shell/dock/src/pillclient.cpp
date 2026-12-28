@@ -72,13 +72,17 @@ void PillClient::onServiceRegistered(const QString &) {
 }
 
 void PillClient::onServiceUnregistered(const QString &) {
+    const bool wasConnected = m_connected;
     m_connected = false;
-    clearItem();
+    const bool cleared = clearItem();
+    if (wasConnected && !cleared) emit changed();
 }
 
 void PillClient::onItemsChanged(const QString &json) {
+    const bool wasConnected = m_connected;
     m_connected = true;
     applyItemsJson(json);
+    if (!wasConnected && m_kind == QLatin1String("rest")) emit changed();
 }
 
 void PillClient::onLockedChanged(bool locked) {
@@ -91,7 +95,7 @@ void PillClient::setLockedState(bool locked) {
     emit changed();
 }
 
-void PillClient::clearItem() {
+bool PillClient::clearItem() {
     const bool had = m_kind != QLatin1String("rest") || !m_itemId.isEmpty();
     m_kind = QStringLiteral("rest");
     m_itemId.clear();
@@ -103,6 +107,7 @@ void PillClient::clearItem() {
     m_muted = false;
     m_actions.clear();
     if (had) emit changed();
+    return had;
 }
 
 void PillClient::applyItemsJson(const QString &json) {
@@ -119,12 +124,12 @@ void PillClient::applyItemsJson(const QString &json) {
     }
     const QString prevId = m_itemId;
     const quint32 prevNotifyId = m_notifyId;
+    const QString prevTitle = m_title;
+    const QString prevBody = m_body;
+    const QVariantList prevActions = m_actions;
     m_kind = kind;
     m_itemId = top.value(u"id"_s).toString();
     m_notifyId = quint32(top.value(u"notifyId"_s).toInteger(0));
-    if (m_itemId != prevId || m_notifyId != prevNotifyId) {
-        m_itemChangedTimer.restart();
-    }
     m_title = top.value(u"title"_s).toString();
     m_body = top.value(u"body"_s).toString();
     m_appName = top.value(u"appName"_s).toString();
@@ -139,6 +144,9 @@ void PillClient::applyItemsJson(const QString &json) {
         if (!key.isEmpty() || !label.isEmpty()) {
             m_actions << QVariantMap{{u"key"_s, key}, {u"label"_s, label.isEmpty() ? key : label}};
         }
+    }
+    if (m_itemId != prevId || m_notifyId != prevNotifyId || m_title != prevTitle || m_body != prevBody || m_actions != prevActions) {
+        m_itemChangedTimer.restart();
     }
     emit changed();
 

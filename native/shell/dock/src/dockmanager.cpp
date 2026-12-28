@@ -111,7 +111,7 @@ void DockManager::start() {
             if (wanted(s) && !m_views.contains(s)) addScreen(s);
     });
     if (!m_presence) {
-        m_presence = new DockPresenceServer(QDBusConnection::sessionBus(), this);
+        m_presence = new DockPresenceServer(m_presenceBus, this);
         m_presence->start();
     }
     for (QScreen *s : QGuiApplication::screens()) addScreen(s);

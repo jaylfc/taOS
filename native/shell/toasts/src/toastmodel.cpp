@@ -135,6 +135,11 @@ void ToastModel::take(const QString &key)
     const int i = indexOf(key);
     if (i >= 0)
         m_held.removeAt(i);
+    if (!m_pinnedKey.isEmpty() && m_pinnedKey == key) {
+        const QString closed = m_pinnedKey;
+        m_pinnedKey.clear();
+        Q_EMIT pinnedCardClosed(closed);
+    }
 }
 
 void ToastModel::remove(const QString &key)
@@ -148,7 +153,29 @@ void ToastModel::remove(const QString &key)
 void ToastModel::clearSource(const QString &source)
 {
     m_held.erase(std::remove_if(m_held.begin(), m_held.end(), [&](const Held &h) { return h.t.source == source; }), m_held.end());
+    if (!m_pinnedKey.isEmpty() && indexOf(m_pinnedKey) < 0) {
+        const QString closed = m_pinnedKey;
+        m_pinnedKey.clear();
+        Q_EMIT pinnedCardClosed(closed);
+    }
     rebuild();
+}
+
+bool ToastModel::pinCard(quint32 notifyId, QString *pinnedKey)
+{
+    const QString fdKey = u"fd:%1"_s.arg(notifyId);
+    const QString bareKey = QString::number(notifyId);
+    int idx = indexOf(fdKey);
+    if (idx < 0) idx = indexOf(bareKey);
+    if (idx < 0) return false;
+    Held &h = m_held[idx];
+    m_pinnedKey = h.t.key;
+    h.deadline = 0;
+    h.remaining = -1;
+    h.armed = false;
+    if (pinnedKey) *pinnedKey = m_pinnedKey;
+    rebuild();
+    return true;
 }
 
 bool ToastModel::contains(const QString &key) const { return indexOf(key) >= 0; }
@@ -175,21 +202,25 @@ void ToastModel::rebuild()
     // A toast whose reply field is open stands for its group instead, so a new toast of the same app cannot
     // replace the one a person is typing into -- and a group with an open reply is always shown, never pushed
     // into the overflow line by newer toasts of other apps.
-    struct Group { QString app; QString head; qint64 newest = 0; int size = 0; bool openReply = false; };
+    struct Group { QString app; QString head; qint64 newest = 0; int size = 0; bool openReply = false; bool pinned = false; };
     QList<Group> groups;
     for (const Held &h : std::as_const(m_held)) {
+        const bool isPinned = !m_pinnedKey.isEmpty() && h.t.key == m_pinnedKey;
         auto g = std::find_if(groups.begin(), groups.end(), [&](const Group &x) { return x.app == h.t.appKey; });
         if (g == groups.end()) {
-            groups.append({h.t.appKey, h.t.key, h.seq, 1, h.openReply || !h.draft.isEmpty()});
+            groups.append({h.t.appKey, h.t.key, h.seq, 1, h.openReply || !h.draft.isEmpty(), isPinned});
             continue;
         }
         ++g->size;
         if (h.seq > g->newest)
             g->newest = h.seq; // always: the group's place in the order follows its newest toast
-        if (h.openReply || !h.draft.isEmpty()) {
+        if (isPinned) {
+            g->pinned = true;
+            g->head = h.t.key; // a card explicitly opened from the pill stands for its group
+        } else if (!g->pinned && (h.openReply || !h.draft.isEmpty())) {
             g->openReply = true;
             g->head = h.t.key; // the card with the open reply (or a typed draft) stands for the group
-        } else if (!g->openReply && h.seq == g->newest) {
+        } else if (!g->pinned && !g->openReply && h.seq == g->newest) {
             g->head = h.t.key;
         }
     }
@@ -198,9 +229,15 @@ void ToastModel::rebuild()
     QStringList rows;
     QHash<QString, int> stack;
     int hidden = 0;
-    // First the groups with an open reply (they must stay reachable), then the newest groups for the rest.
+    // First the pinned card opened from the pill, then open-reply groups, then the newest groups for the rest.
     for (const Group &g : std::as_const(groups)) {
-        if (g.openReply && rows.size() < max) {
+        if (g.pinned && rows.size() < max) {
+            rows << g.head;
+            stack.insert(g.head, g.size);
+        }
+    }
+    for (const Group &g : std::as_const(groups)) {
+        if (g.openReply && !rows.contains(g.head) && rows.size() < max) {
             rows << g.head;
             stack.insert(g.head, g.size);
         }

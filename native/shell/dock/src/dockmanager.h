@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 #pragma once
+#include <QDBusConnection>
 #include <QHash>
 #include <QObject>
 #include <QQmlEngine>
@@ -22,6 +23,7 @@ public:
                 DockMetrics *metrics = nullptr, QObject *parent = nullptr);
     ~DockManager() override;
     void start();
+    void setPresenceBus(const QDBusConnection &bus) { m_presenceBus = bus; }
     void openQuickSettingsPage(const QString &kind, const QString &outputName = QString());
     bool showsPillIsland() const;
 private slots:
@@ -49,6 +51,7 @@ private:
     Theme *m_theme;
     PillClient *m_pill = nullptr;
     DockMetrics *m_metrics = nullptr;
+    QDBusConnection m_presenceBus = QDBusConnection::sessionBus();
     DockPresenceServer *m_presence = nullptr;
     QHash<QScreen *, QQuickView *> m_views;
     QHash<QQuickView *, GlassRegion *> m_blurs;
