@@ -26,23 +26,25 @@ _SIDECARS = ("", "-wal", "-shm")
 _WILDCARD_HOSTS = ("", "0.0.0.0", "::")
 
 
-def _controller_endpoint(data_dir: Path) -> tuple[str, int]:
+def controller_endpoint(data_dir: Path) -> tuple[str, int]:
     """The host and port the controller binds, mirroring ``tinyagentos.__main__``:
-    ``TAOS_HOST`` / ``TAOS_PORT`` win (defaults 127.0.0.1 / 6969 when only one is
-    set), else ``server.host`` / ``server.port`` from the data dir's config.yaml
-    (defaults 0.0.0.0 / 6969). Read-only: ``load_config`` may rewrite
+    ``TAOS_HOST`` / ``TAOS_PORT`` win, else ``server.host`` / ``server.port`` from
+    the data dir's config.yaml (defaults 0.0.0.0 / 6969). With only ``TAOS_PORT``
+    set the host is 127.0.0.1. Read-only: ``load_config`` may rewrite
     config.yaml, which a safety probe must never do."""
     env_host = os.environ.get("TAOS_HOST")
     env_port = os.environ.get("TAOS_PORT")
-    if env_host or env_port:
-        return env_host or "127.0.0.1", int(env_port) if env_port else 6969
+    if env_port:
+        return env_host or "127.0.0.1", int(env_port)
+    host, port = "0.0.0.0", 6969
     try:
         import yaml
 
         server = (yaml.safe_load((data_dir / "config.yaml").read_text()) or {}).get("server", {})
-        return str(server.get("host", "0.0.0.0")), int(server.get("port", 6969))
+        host, port = str(server.get("host", host)), int(server.get("port", port))
     except (OSError, ValueError, TypeError, AttributeError, yaml.YAMLError):
-        return "0.0.0.0", 6969
+        pass
+    return env_host or host, port
 
 
 def _probe_host(host: str) -> str:
@@ -100,7 +102,7 @@ def reset_cli(argv) -> int:
     override = ns.data_dir or os.environ.get("TAOS_DATA_DIR")
     data_dir = resolve_data_dir(Path(override) if override else None)
 
-    host, port = _controller_endpoint(data_dir)
+    host, port = controller_endpoint(data_dir)
     host = _probe_host(host)
     if not ns.force and controller_is_up(port, host):
         print(f"The taOS controller is running on {host}:{port}. Stop it first "

@@ -103,59 +103,71 @@ def test_main_defaults_port_when_absent(monkeypatch, tmp_path):
     assert port_holder["port"] == 6969
 
 
-def test_gui_honors_taos_port_over_config(monkeypatch, tmp_path, spa_stub):
+def test_main_uses_the_example_config_of_a_first_run(monkeypatch, tmp_path):
+    """create_app() copies config.yaml.example on a first run; the listener must
+    bind the port from that copy, not the default read before it existed."""
     data_dir = tmp_path / "data"
-    _write_config(data_dir, port=5555)
     monkeypatch.setenv("TAOS_DATA_DIR", str(data_dir))
-    monkeypatch.setenv("TAOS_PORT", "9111")
+    monkeypatch.delenv("TAOS_PORT", raising=False)
 
-    captured: dict[str, object] = {}
+    def first_run(*args, **kwargs):
+        _write_config(data_dir, port=8888)
+        return object()
 
-    def fake_load_config(path):
-        captured["path"] = Path(path)
-        return SimpleNamespace(server={"port": 5555})
+    ports: list[int] = []
+    with patch("uvicorn.run", side_effect=lambda app, host, port, **kw: ports.append(port)), \
+         patch.object(app_mod, "create_app", side_effect=first_run):
+        app_mod.main()
 
-    opened: list[str] = []
+    assert ports == [8888]
 
-    def fake_popen(*args, **kwargs):
+
+@pytest.fixture
+def opened(monkeypatch, spa_stub):
+    """URLs gui() opens, with no app-mode browser installed."""
+    def no_browser(*args, **kwargs):
         raise FileNotFoundError("no browser installed")
 
-    with patch.object(app_mod, "load_config", side_effect=fake_load_config), \
-         patch("subprocess.Popen", side_effect=fake_popen), \
-         patch("webbrowser.open", side_effect=lambda url: opened.append(url)):
-        app_mod.gui()
-
-    assert opened == ["http://localhost:9111"]  # TAOS_PORT wins over config 5555
-    assert captured["path"] == data_dir / "config.yaml"
+    urls: list[str] = []
+    monkeypatch.setattr("subprocess.Popen", no_browser)
+    monkeypatch.setattr("webbrowser.open", urls.append)
+    return urls
 
 
-def test_gui_uses_config_port_when_env_unset(monkeypatch, tmp_path, spa_stub):
+@pytest.mark.parametrize(
+    ("env", "config_port", "expected"),
+    [
+        ({"TAOS_PORT": "9111"}, 5555, 9111),  # TAOS_PORT wins over the config
+        ({}, 5555, 5555),
+        ({"TAOS_HOST": "127.0.0.1"}, 5555, 5555),  # only the host is overridden
+        ({}, None, 6969),
+    ],
+)
+def test_gui_opens_the_port_the_controller_binds(monkeypatch, tmp_path, opened, env, config_port, expected):
     data_dir = tmp_path / "data"
-    _write_config(data_dir, port=5555)
+    _write_config(data_dir, port=config_port)
+    for name in ("TAOS_HOST", "TAOS_PORT"):
+        monkeypatch.delenv(name, raising=False)
     monkeypatch.setenv("TAOS_DATA_DIR", str(data_dir))
+    for name, value in env.items():
+        monkeypatch.setenv(name, value)
+
+    app_mod.gui()
+
+    assert opened == [f"http://localhost:{expected}"]
+
+
+def test_gui_never_rewrites_the_config(monkeypatch, tmp_path, opened):
+    """load_config() saves a legacy config that has no litellm_port. gui() only
+    opens a browser and may run without write access, so it must not."""
+    data_dir = tmp_path / "data"
+    path = _write_config(data_dir, port=5555)
+    before = path.read_bytes()
+    monkeypatch.setenv("TAOS_DATA_DIR", str(data_dir))
+    monkeypatch.delenv("TAOS_HOST", raising=False)
     monkeypatch.delenv("TAOS_PORT", raising=False)
 
-    opened: list[str] = []
-
-    with patch.object(app_mod, "load_config", return_value=SimpleNamespace(server={"port": 5555})), \
-         patch("subprocess.Popen", side_effect=lambda *a, **k: (_ for _ in ()).throw(FileNotFoundError("no browser"))), \
-         patch("webbrowser.open", side_effect=lambda url: opened.append(url)):
-        app_mod.gui()
+    app_mod.gui()
 
     assert opened == ["http://localhost:5555"]
-
-
-def test_gui_defaults_port_when_absent(monkeypatch, tmp_path, spa_stub):
-    data_dir = tmp_path / "data"
-    _write_config(data_dir, port=None)
-    monkeypatch.setenv("TAOS_DATA_DIR", str(data_dir))
-    monkeypatch.delenv("TAOS_PORT", raising=False)
-
-    opened: list[str] = []
-
-    with patch.object(app_mod, "load_config", return_value=SimpleNamespace(server={})), \
-         patch("subprocess.Popen", side_effect=lambda *a, **k: (_ for _ in ()).throw(FileNotFoundError("no browser"))), \
-         patch("webbrowser.open", side_effect=lambda url: opened.append(url)):
-        app_mod.gui()
-
-    assert opened == ["http://localhost:6969"]
+    assert path.read_bytes() == before

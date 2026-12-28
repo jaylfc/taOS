@@ -30,13 +30,15 @@ def main() -> None:
 
     config_path = (data_dir or (PROJECT_DIR / "data")) / "config.yaml"
 
+    # create_app() first: on a first run it copies config.yaml.example, and the
+    # listener must bind the port from that copy.
+    app = create_app(data_dir=data_dir)
     config = load_config(config_path)
     if env_host or env_port:
         host = env_host or "127.0.0.1"
-        port = int(env_port) if env_port else 6969
     else:
         host = config.server.get("host", "0.0.0.0")
-        port = config.server.get("port", 6969)
+    port = int(env_port) if env_port else config.server.get("port", 6969)
 
     # Browser-proxy origin port. Precedence: TAOS_BROWSER_PROXY_PORT env >
     # config server.browser_proxy_port > default 6970. Set to 0 (or empty)
@@ -47,8 +49,6 @@ def main() -> None:
         proxy_port = int(env_proxy_port) if env_proxy_port.strip() else 0
     else:
         proxy_port = int(config.server.get("browser_proxy_port", 6970) or 0)
-
-    app = create_app(data_dir=data_dir)
 
     # Record the main origin port so the browser proxy can build a
     # frame-ancestors CSP that lets the shell (main port) embed the

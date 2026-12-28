@@ -65,6 +65,48 @@ def test_main_falls_back_to_config_when_env_unset(monkeypatch):
     assert captured["port"] == 6969
 
 
+def _run_main_with_config(monkeypatch, tmp_path, create_app):
+    """Drive main() on a private data dir and return the (host, port) it binds."""
+    monkeypatch.setenv("TAOS_DATA_DIR", str(tmp_path / "data"))
+    monkeypatch.delenv("TAOS_PORT", raising=False)
+    monkeypatch.setenv("TAOS_BROWSER_PROXY_PORT", "0")
+    monkeypatch.setenv("TAOS_LLM_GATEWAY_PORT", "0")
+    monkeypatch.setenv("TAOS_AGENT_CONTROLLER_PORT", "0")
+    from tinyagentos import __main__ as m
+
+    _disable_tls_device_listener(monkeypatch, m)
+    monkeypatch.setattr(m, "_seed_data_dir", lambda target: target.mkdir(parents=True, exist_ok=True))
+    bound = []
+    with patch("uvicorn.run", side_effect=lambda app, host, port, **kw: bound.append((host, port))), \
+         patch.object(m, "create_app", side_effect=create_app):
+        m.main()
+    return bound
+
+
+def test_main_keeps_the_config_port_when_only_the_host_is_set(monkeypatch, tmp_path):
+    """create_app() advertises the config port, so the listener must bind it too."""
+    monkeypatch.setenv("TAOS_HOST", "127.0.0.1")
+    (tmp_path / "data").mkdir()
+    (tmp_path / "data" / "config.yaml").write_text("server:\n  port: 8888\n")
+
+    bound = _run_main_with_config(monkeypatch, tmp_path, lambda **kw: object())
+
+    assert bound == [("127.0.0.1", 8888)]
+
+
+def test_main_uses_the_example_config_of_a_first_run(monkeypatch, tmp_path):
+    """create_app() copies config.yaml.example on a first run; bind the port from it."""
+    monkeypatch.delenv("TAOS_HOST", raising=False)
+
+    def first_run(data_dir=None):
+        (data_dir / "config.yaml").write_text("server:\n  port: 8888\n")
+        return object()
+
+    bound = _run_main_with_config(monkeypatch, tmp_path, first_run)
+
+    assert bound == [("0.0.0.0", 8888)]
+
+
 def _run_main_capturing_serve(monkeypatch, gateway_flag):
     from types import SimpleNamespace
 

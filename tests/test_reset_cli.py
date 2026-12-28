@@ -174,7 +174,7 @@ def test_controller_probe_env_host_beats_config(tmp_path, monkeypatch):
     monkeypatch.setattr(reset_cli, "controller_is_up",
                         lambda port, host="127.0.0.1": seen.append((host, port)) or True)
     assert reset_cli.reset_cli(["--onboarding", "--yes", "--data-dir", str(tmp_path)]) == 1
-    assert seen == [("192.0.2.9", 6969)]
+    assert seen == [("192.0.2.9", 7171)]  # the port still comes from the config
 
 
 def test_wildcard_bind_probes_loopback(tmp_path, monkeypatch):

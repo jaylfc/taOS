@@ -2623,8 +2623,10 @@ def main():
         raise SystemExit(desktop_cli(sys.argv[2:]))
 
     import uvicorn
-    config = load_config(resolve_data_dir() / "config.yaml")
     app = create_app()
+    # After create_app(): on a first run it copies config.yaml.example, and the
+    # listener must bind the port from that copy.
+    config = load_config(resolve_data_dir() / "config.yaml")
     port = int(os.environ.get("TAOS_PORT", config.server.get("port", 6969)))
     uvicorn.run(
         app,
@@ -2650,8 +2652,10 @@ def gui():
         )
         raise SystemExit(503)
 
-    config = load_config(resolve_data_dir() / "config.yaml")
-    port = int(os.environ.get("TAOS_PORT", config.server.get("port", 6969)))
+    # Read-only: load_config() may rewrite config.yaml, and this command only
+    # opens a browser, so it must work without write access to the data dir.
+    from tinyagentos.reset_cli import controller_endpoint
+    _, port = controller_endpoint(resolve_data_dir())
     url = f"http://localhost:{port}"
     # Try Chromium in app mode first (cleanest look), fall back to default browser
     for browser in ["chromium-browser", "chromium", "google-chrome"]:
