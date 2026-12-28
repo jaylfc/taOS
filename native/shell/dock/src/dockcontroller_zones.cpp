@@ -71,6 +71,26 @@ void DockController::attachMetrics(DockMetrics *metrics) {
     relayout();
 }
 
+namespace {
+int halvesForPx(int px, int nominalCell, bool vertical) {
+    return vertical ? 2 : std::max(2, (px * 2 + nominalCell - 1) / nominalCell);
+}
+
+int dockItemHalves(const QString &iid, int statusHalves, int agentsSquares, bool agentsCompact,
+                   int nominalCell, bool vertical) {
+    if (iid == QLatin1String("clock")) return 3;
+    if (iid == QLatin1String("status")) return statusHalves;
+    if (iid == QLatin1String("agents")) {
+        return halvesForPx(agentsCompact ? 28 : (110 + agentsSquares * 12), nominalCell, vertical);
+    }
+    if (iid == QLatin1String("cpu")) return halvesForPx(122, nominalCell, vertical);
+    if (iid == QLatin1String("memory")) return halvesForPx(132, nominalCell, vertical);
+    if (iid == QLatin1String("limits")) return halvesForPx(26, nominalCell, vertical);
+    if (iid == QLatin1String("disk")) return halvesForPx(112, nominalCell, vertical);
+    return 2;
+}
+}  // namespace
+
 // Fold order of DESIGN.md section 6 when the horizontal row does not fit the output width:
 // disk, processor (cpu), memory, AI limits (limits), agents to icon-only, then the dock's own shrink rule.
 // The pill and status islands never fold.
@@ -100,12 +120,9 @@ void DockController::syncMetricsFold() {
     const int nominalCell = int(std::lround(nominalIcon * 32.0 / 28.0));
     const int nominalCross = int(std::lround(nominalIcon * 20.0 / 28.0)) * 2;
     const int avail = m_output.width() - 16 - 40;   // screen width minus margins and side shadow room
-    auto halvesForPx = [&](int px) {
-        return std::max(2, (px * 2 + nominalCell - 1) / nominalCell);
-    };
     const QString style = DockZones::effectiveStyle(m_settings.zoneStyle(), m_themeZones, m_cells);
     const int statusReqPx = 92 + (m_statusBtOn ? 28 : 0) + (m_statusBatteryPresent ? 62 : 0);
-    const int statusHalves = std::max(3, halvesForPx(statusReqPx));
+    const int statusHalves = std::max(3, halvesForPx(statusReqPx, nominalCell, false));
     const int agentsSquares = m_metrics ? std::min(int(m_metrics->agentStates().size()), DockMetrics::kMaxAgentSquares) : 0;
 
     // Precompute non-metric zone runs from the current model once so probing never mutates m_model.
@@ -119,10 +136,7 @@ void DockController::syncMetricsFold() {
         if (run.zone.startsWith(QLatin1String("metric:"))) continue;
         QVector<int> lengths;
         for (int i = run.first; i < run.first + run.count; ++i) {
-            const QString &iid = items[i].itemId;
-            if (iid == QLatin1String("clock")) lengths << 3;
-            else if (iid == QLatin1String("status")) lengths << statusHalves;
-            else lengths << 2;
+            lengths << dockItemHalves(items[i].itemId, statusHalves, agentsSquares, false, nominalCell, false);
         }
         if (run.zone == QLatin1String("status") || run.zone == QLatin1String("pill") || seenPostMetrics) {
             seenPostMetrics = true;
@@ -132,15 +146,6 @@ void DockController::syncMetricsFold() {
             beforeMetrics << lengths;
         }
     }
-
-    auto metricHalves = [&](const QString &iid, bool isCompact) {
-        if (iid == QLatin1String("agents")) return halvesForPx(isCompact ? 28 : (110 + agentsSquares * 12));
-        if (iid == QLatin1String("cpu")) return halvesForPx(122);
-        if (iid == QLatin1String("memory")) return halvesForPx(132);
-        if (iid == QLatin1String("limits")) return halvesForPx(26);
-        if (iid == QLatin1String("disk")) return halvesForPx(112);
-        return 2;
-    };
 
     auto fitsAtNominal = [&](const QStringList &candidate, bool isCompact) {
         LayoutInput probe;
@@ -156,7 +161,7 @@ void DockController::syncMetricsFold() {
         probe.pillExtraCross = m_pillExpanded ? std::max(0, 64 - nominalCross) : 0;
         probe.zones = beforeMetrics;
         for (const QString &mid : candidate)
-            probe.zones << QVector<int>{metricHalves(mid, isCompact)};
+            probe.zones << QVector<int>{dockItemHalves(mid, statusHalves, agentsSquares, isCompact, nominalCell, false)};
         probe.pillZoneIndex = (pillIdxInAfter >= 0) ? (probe.zones.size() + pillIdxInAfter) : -1;
         for (const QVector<int> &z : afterMetrics)
             probe.zones << z;
@@ -193,13 +198,9 @@ void DockController::zoneInput(LayoutInput *in) {
     const int nominalIcon = DockLayout::iconFor(m_settings.size());
     const int nominalCell = int(std::lround(nominalIcon * 32.0 / 28.0));
     const int nominalCross = int(std::lround(nominalIcon * 20.0 / 28.0)) * 2;
-    auto halvesForPx = [&](int px) {
-        return vertical ? 2 : std::max(2, (px * 2 + nominalCell - 1) / nominalCell);
-    };
     const int statusReqPx = 92 + (m_statusBtOn ? 28 : 0) + (m_statusBatteryPresent ? 62 : 0);
-    const int statusHalves = vertical ? 2 : std::max(3, halvesForPx(statusReqPx));
-    const int agentsSquares = m_metrics ? m_metrics->agentStates().size() : 0;
-    const int agentsPx = m_agentsCompact ? 28 : (110 + agentsSquares * 12);
+    const int statusHalves = vertical ? 2 : std::max(3, halvesForPx(statusReqPx, nominalCell, vertical));
+    const int agentsSquares = m_metrics ? std::min(int(m_metrics->agentStates().size()), DockMetrics::kMaxAgentSquares) : 0;
     const auto &items = m_model.items();
     in->pillZoneIndex = -1;
     in->pillWidthPx = m_pillWidthPx;
@@ -210,15 +211,7 @@ void DockController::zoneInput(LayoutInput *in) {
         if (run.zone == QLatin1String("pill")) in->pillZoneIndex = zi;
         QVector<int> lengths;
         for (int i = run.first; i < run.first + run.count; ++i) {
-            const QString &iid = items[i].itemId;
-            if (iid == QLatin1String("clock")) lengths << 3;
-            else if (iid == QLatin1String("status")) lengths << statusHalves;
-            else if (iid == QLatin1String("agents")) lengths << halvesForPx(agentsPx);
-            else if (iid == QLatin1String("cpu")) lengths << halvesForPx(122);
-            else if (iid == QLatin1String("memory")) lengths << halvesForPx(132);
-            else if (iid == QLatin1String("limits")) lengths << halvesForPx(26);
-            else if (iid == QLatin1String("disk")) lengths << halvesForPx(112);
-            else lengths << 2;
+            lengths << dockItemHalves(items[i].itemId, statusHalves, agentsSquares, m_agentsCompact, nominalCell, vertical);
         }
         in->zones << lengths;
     }
