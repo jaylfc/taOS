@@ -2,16 +2,10 @@
 #include "membersadmin.h"
 
 #include <QCoreApplication>
-#include <QDateTime>
 #include <QHash>
-#include <QJsonArray>
-#include <QJsonDocument>
-#include <QJsonObject>
 #include <QJsonValue>
 #include <QUrl>
 #include <QtQml/qqml.h>
-#include <functional>
-#include <memory>
 
 using namespace Qt::StringLiterals;
 
@@ -23,6 +17,9 @@ QString enc(const QString &s) { return QString::fromLatin1(QUrl::toPercentEncodi
 
 QString errorWords(const Taos::Error &e)
 {
+    // the controller answers a forbidden change with a bare "forbidden": say who may
+    if (e.kind() == Taos::Error::Forbidden)
+        return QCoreApplication::translate("MembersAdmin", "Only the project owner or an admin may do this.");
     const QString m = e.message().trimmed();
     if (m.isEmpty() || e.kind() == Taos::Error::Network || e.kind() == Taos::Error::Server)
         return e.userMessage();
@@ -67,153 +64,113 @@ QString frameworkWord(const QString &fw)
     return t;
 }
 
+bool refused(const Taos::Error &e) { return e.kind() == Taos::Error::Forbidden || e.kind() == Taos::Error::NotFound; }
+
 } // namespace
 
-MembersAdmin::MembersAdmin(QObject *parent) : QObject(parent) {}
-
 void MembersAdmin::registerTypes() { qmlRegisterType<MembersAdmin>("Taos.Projects", 1, 0, "MembersAdmin"); }
-
-Taos::Client *MembersAdmin::client() const
-{
-    return m_projectId.isEmpty() ? nullptr : Taos::defaultClient();
-}
-
-QString MembersAdmin::projectId() const { return m_projectId; }
 
 void MembersAdmin::setProjectId(const QString &id)
 {
     if (id == m_projectId)
         return;
     m_projectId = id;
-    ++m_gen;   // a reply for the old project answers into nothing
+    ++m_gen;          // an answer for the old project answers into nothing
+    ++m_projectGen;
     m_members.clear();
-    m_byMember.clear();
-    m_registry.clear();
-    m_canManage = false;
-    m_selectedId.clear();
-    setError(QString());
+    setActionError({});
+    setState(u"loading"_s);
     Q_EMIT projectIdChanged();
     Q_EMIT membersChanged();
-    Q_EMIT selectedIdChanged();
-    if (m_active)
-        load(m_gen);
+    refresh();
 }
 
-void MembersAdmin::setActive(bool active)
+void MembersAdmin::setActive(bool on)
 {
-    if (active == m_active)
+    if (on == m_active)
         return;
-    m_active = active;
+    m_active = on;
     Q_EMIT activeChanged();
-    if (m_projectId.isEmpty())
-        return;
-    if (active)
-        load(m_gen);
-    else
-        m_state = u"idle"_s;
+    refresh();
 }
 
-void MembersAdmin::refresh() { if (m_active && !m_projectId.isEmpty()) load(m_gen); }
-void MembersAdmin::retry() { setError(QString()); if (m_active && !m_projectId.isEmpty()) load(m_gen); }
-
-void MembersAdmin::setError(const QString &e)
+void MembersAdmin::setState(const QString &state, const QString &error)
 {
-    if (e == m_error)
+    if (state == m_state && error == m_error)
         return;
-    m_error = e;
-    Q_EMIT errorTextChanged();
-}
-
-void MembersAdmin::clearError() { setError(QString()); }
-
-void MembersAdmin::load(int gen)
-{
-    if (m_projectId.isEmpty() || !client())
-        return;
-    m_state = u"loading"_s;
+    m_state = state;
+    m_error = error;
     Q_EMIT stateChanged();
-    ++m_gen;
-    const int g = m_gen;
+}
 
-    // Who is asking and who owns the project decide what the page offers (the routes' own gate). Both
-    // answers are needed before anything else is asked.
-    struct Who { QJsonObject me, project; Taos::Error err; int left = 2; };
-    auto who = std::make_shared<Who>();
-    std::function<void()> done;
-    done = [this, g, who, &done] {
-        if (--who->left > 0 || g != m_gen)
+void MembersAdmin::setActionError(const QString &e)
+{
+    if (e == m_actionError)
+        return;
+    m_actionError = e;
+    Q_EMIT actionErrorChanged();
+}
+
+void MembersAdmin::failLoad(const Taos::Error &error)
+{
+    if (refused(error))
+        setState(u"notowner"_s);
+    else
+        setState(u"error"_s, errorWords(error));
+}
+
+// Who is asking and who owns the project first (the routes' own gate), then the members, then the registry for
+// their names. A reload keeps the rows on screen until the new ones are in.
+void MembersAdmin::refresh()
+{
+    if (!m_active || m_projectId.isEmpty() || !client())
+        return;
+    const int gen = ++m_gen;
+    if (m_state != u"ready"_s)
+        setState(u"loading"_s);
+    client()->call(u"auth.me"_s)->then(this, [this, gen](const Taos::Result &r) {
+        if (gen != m_gen)
             return;
-        if (who->err.isError()) {
-            m_canManage = false;
-            const bool blocked = who->err.kind() == Taos::Error::Forbidden || who->err.kind() == Taos::Error::NotFound;
-            m_state = blocked ? u"notowner"_s : u"error"_s;
-            m_error = blocked ? QString() : errorWords(who->err);
-            Q_EMIT stateChanged();
-            Q_EMIT errorTextChanged();
-            Q_EMIT membersChanged();
+        if (!r.ok()) {
+            failLoad(r.error);
             return;
         }
-        const QString me = who->me.value(u"id"_s).toString();
-        m_canManage = who->me.value(u"is_admin"_s).toBool()
-                      || (!me.isEmpty() && who->project.value(u"user_id"_s).toString() == me);
-        if (!m_canManage) {
-            m_members.clear();
-            m_byMember.clear();
-            m_state = u"notowner"_s;
-            Q_EMIT membersChanged();
-            Q_EMIT stateChanged();
-            return;
-        }
-        // The members and the registry; "ready" once both are in, so nothing moves under the pointer.
-        auto left = std::make_shared<int>(2);
-        auto landed = [this, g, left] {
-            if (--*left == 0 && g == m_gen && m_state == u"loading"_s)
-                m_state = u"ready"_s;
-            Q_EMIT stateChanged();
-        };
-        client()->http(u"GET"_s, u"/api/projects/%1/members"_s.arg(enc(m_projectId)))
-            ->then(this, [this, g, landed](const Taos::Result &r) {
-                if (g != m_gen)
-                    return;
-                if (!r.ok()) {
-                    if (r.error.kind() == Taos::Error::Forbidden || r.error.kind() == Taos::Error::NotFound) {
-                        m_canManage = false;
-                        m_state = u"notowner"_s;
-                    } else {
-                        m_state = u"error"_s;
-                        m_error = errorWords(r.error);
-                    }
-                    Q_EMIT stateChanged();
-                    Q_EMIT errorTextChanged();
-                    Q_EMIT membersChanged();
-                    return;
-                }
-                client()->http(u"GET"_s, u"/api/agents/registry"_s)
-                    ->then(this, [this, g, rows = r.value.toObject().value(u"items"_s).toArray(), landed](const Taos::Result &reg) {
-                        if (g != m_gen)
-                            return;
-                        applyMembers(rows, reg.ok() ? reg.value.toArray() : QJsonArray());
-                        landed();
-                    });
-            });
-        client()->http(u"GET"_s, u"/api/projects/%1"_s.arg(enc(m_projectId)))
-            ->then(this, [who, done](const Taos::Result &r) {
-                if (r.ok())
-                    who->project = r.value.toObject();
-                else if (!who->err.isError())
-                    who->err = r.error;
-                done();
-            });
-        client()->call(u"auth.me"_s)->then(this, [who, done](const Taos::Result &r) {
-            if (r.ok()) {
-                const QJsonObject o = r.value.toObject();
-                who->me = o.contains(u"user"_s) ? o.value(u"user"_s).toObject() : o;
-            } else {
-                who->err = r.error;
-            }
-            done();
+        const QJsonObject o = r.value.toObject();
+        const QJsonObject me = o.contains(u"user"_s) ? o.value(u"user"_s).toObject() : o;
+        m_me = me.value(u"id"_s).toString();
+        const bool admin = me.value(u"is_admin"_s).toBool();
+        // the raw row: the typed projects.get drops user_id, the owner the gate is about
+        client()->http(u"GET"_s, u"/api/projects/%1"_s.arg(enc(m_projectId)))->then(this, [this, gen, admin](const Taos::Result &p) {
+            if (gen != m_gen)
+                return;
+            if (!p.ok())
+                failLoad(p.error);
+            else if (admin || (!m_me.isEmpty() && p.value.toObject().value(u"user_id"_s).toString() == m_me))
+                loadMembers(gen);
+            else
+                setState(u"notowner"_s);
         });
-    };
+    });
+}
+
+void MembersAdmin::loadMembers(int gen)
+{
+    client()->http(u"GET"_s, u"/api/projects/%1/members"_s.arg(enc(m_projectId)))->then(this, [this, gen](const Taos::Result &r) {
+        if (gen != m_gen)
+            return;
+        if (!r.ok()) {
+            failLoad(r.error);
+            return;
+        }
+        const QJsonArray rows = r.value.toObject().value(u"items"_s).toArray();
+        client()->http(u"GET"_s, u"/api/agents/registry"_s)->then(this, [this, gen, rows](const Taos::Result &reg) {
+            if (gen != m_gen)
+                return;
+            // without the registry the members still show, under their ids, with their status unknown
+            applyMembers(rows, reg.ok() ? reg.value.toArray() : QJsonArray());
+            setState(u"ready"_s);
+        });
+    });
 }
 
 void MembersAdmin::applyMembers(const QJsonArray &rows, const QJsonArray &registry)
@@ -246,9 +203,8 @@ void MembersAdmin::applyMembers(const QJsonArray &rows, const QJsonArray &regist
                                         : external ? u"External agent"_s
                                                    : kind == u"clone"_s ? u"Agent copy"_s
                                                                        : u"Agent"_s;
-        const QString name = isHuman ? (m.value(u"display_name"_s).toString().isEmpty() ? u"Member"_s
-                                        : m.value(u"display_name"_s).toString())
-                                   : (!display.isEmpty() ? display : (!handle.isEmpty() ? QStringLiteral("@%1").arg(handle) : id));
+        const QString name = isHuman ? (id == m_me ? tr("You") : tr("A project member"))
+                                     : (!display.isEmpty() ? display : (!handle.isEmpty() ? u"@%1"_s.arg(handle) : id));
         QVariantMap row{
             {u"id"_s, id},
             {u"name"_s, name},
@@ -265,191 +221,65 @@ void MembersAdmin::applyMembers(const QJsonArray &rows, const QJsonArray &regist
             {u"statusTone"_s, isHuman ? u"neutral"_s : statusTone(reg.value(u"status"_s).toString())},
             {u"displayName"_s, isHuman ? QString() : display},
         };
-        m_byMember.insert(id, row);
-        // Also insert by registry keys so lookups by handle/canonical_id work
-        if (!canonical.isEmpty())
-            m_byMember.insert(canonical, row);
-        if (!handle.isEmpty() && !m_byMember.contains(handle))
-            m_byMember.insert(handle, row);
         out << row;
     }
-    m_members = out;
-    m_registry.clear();
-    for (const QJsonValue &v : registry) {
-        const QJsonObject o = v.toObject();
-        const QString cid = o.value(u"canonical_id"_s).toString();
-        const QString handle = o.value(u"handle"_s).toString();
-        if (!cid.isEmpty())
-            m_registry.insert(cid, o);
-        if (!handle.isEmpty())
-            m_registry.insert(handle, o);
+    if (out != m_members) {
+        m_members = out;
+        Q_EMIT membersChanged();
     }
-    Q_EMIT membersChanged();
 }
 
 QVariantMap MembersAdmin::member(const QString &id) const
 {
-    return m_byMember.value(id);
+    for (const QVariant &v : m_members)
+        if (v.toMap().value(u"id"_s).toString() == id)
+            return v.toMap();
+    QVariantMap none;
+    for (const auto &key : {u"id"_s, u"name"_s, u"handle"_s, u"kind"_s, u"kindText"_s, u"glyph"_s, u"canonicalId"_s,
+                            u"framework"_s, u"statusText"_s, u"statusTone"_s, u"displayName"_s})
+        none.insert(key, QString());
+    for (const auto &key : {u"lead"_s, u"canReadCanvas"_s, u"canEditCanvas"_s})
+        none.insert(key, false);
+    return none;
 }
 
-QString MembersAdmin::memberName(const QString &memberId) const
-{
-    const QVariantMap m = m_byMember.value(memberId);
-    if (m.isEmpty())
-        return QString();
-    if (m.value(u"kind"_s).toString() == u"person"_s)
-        return m.value(u"name"_s).toString();
-    const QString display = m.value(u"displayName"_s).toString();
-    if (!display.isEmpty())
-        return display;
-    return m.value(u"name"_s).toString();
-}
+QString MembersAdmin::frameworkLabel(const QString &framework) const { return frameworkWord(framework); }
 
-bool MembersAdmin::isPerson(const QString &memberId) const
+// One change: the members are read again whether it was taken or refused.
+void MembersAdmin::patch(const QString &path, const QJsonObject &body, const QString &failed)
 {
-    return m_byMember.value(memberId).value(u"kind"_s).toString() == u"person"_s;
-}
-
-bool MembersAdmin::canRename(const QString &memberId) const
-{
-    const QVariantMap m = m_byMember.value(memberId);
-    if (m.isEmpty())
-        return false;
-    return m.value(u"kind"_s).toString() != u"person"_s && !m.value(u"canonicalId"_s).toString().isEmpty();
-}
-
-bool MembersAdmin::agentCanReadCanvas(const QString &memberId) const
-{
-    return m_byMember.value(memberId).value(u"canReadCanvas"_s).toBool();
-}
-
-bool MembersAdmin::agentCanEditCanvas(const QString &memberId) const
-{
-    return m_byMember.value(memberId).value(u"canEditCanvas"_s).toBool();
-}
-
-QString MembersAdmin::agentDisplayName(const QString &canonicalId) const
-{
-    const QJsonObject o = m_registry.value(canonicalId);
-    return o.isEmpty() ? QString() : o.value(u"display_name"_s).toString();
-}
-
-QStringList MembersAdmin::frameworkOptions() const
-{
-    QStringList out;
-    for (const QJsonValue &v : m_registry.values()) {
-        const QString fw = v.toObject().value(u"framework"_s).toString();
-        if (!fw.isEmpty() && !out.contains(fw))
-            out << fw;
-    }
-    return out;
-}
-
-QString MembersAdmin::frameworkLabel(const QString &framework) const
-{
-    return frameworkLabelStatic(framework);
-}
-
-QString MembersAdmin::frameworkLabelStatic(const QString &framework)
-{
-    return frameworkWord(framework);
-}
-
-void MembersAdmin::setSelectedId(const QString &id)
-{
-    if (id == m_selectedId)
-        return;
-    m_selectedId = id;
-    Q_EMIT selectedIdChanged();
+    setActionError({});
+    client()->http(u"PATCH"_s, path, {}, body)->then(this, [this, failed, project = m_projectGen](const Taos::Result &r) {
+        if (project != m_projectGen)
+            return;
+        if (!r.ok())
+            setActionError(failed.arg(errorWords(r.error)));
+        refresh();
+    });
 }
 
 void MembersAdmin::setLead(const QString &memberId)
 {
-    if (m_projectId.isEmpty() || !client() || !m_canManage)
+    if (!canChange())
         return;
-    const int g = ++m_gen;
     const QJsonValue member = memberId.isEmpty() ? QJsonValue(QJsonValue::Null) : QJsonValue(memberId);
-    client()->http(u"PATCH"_s, u"/api/projects/%1/lead"_s.arg(enc(m_projectId)), {},
-                   QJsonObject{{u"member_id"_s, member}})
-        ->then(this, [this, g, memberId](const Taos::Result &r) {
-            if (g != m_gen)
-                return;
-            if (!r.ok()) {
-                setError(errorWords(r.error));
-                // Re-read so the page shows the lead the controller still holds, not the click.
-                load(m_gen);
-                Q_EMIT stateChanged();
-                return;
-            }
-            setError(QString());
-            Q_EMIT actionErrorChanged();
-            load(m_gen);
-        });
+    patch(u"/api/projects/%1/lead"_s.arg(enc(m_projectId)), {{u"member_id"_s, member}}, tr("The lead was not changed. %1"));
 }
-
-void MembersAdmin::setActionError(const QString &e)
-{
-    if (e == m_actionError)
-        return;
-    m_actionError = e;
-    Q_EMIT actionErrorChanged();
-}
-
-void MembersAdmin::clearLead() { setLead(QString()); }
 
 void MembersAdmin::renameAgent(const QString &canonicalId, const QString &displayName)
 {
-    if (m_projectId.isEmpty() || !client() || !m_canManage)
-        return;
     const QString name = displayName.trimmed();
-    if (name.isEmpty())
+    if (!canChange() || canonicalId.isEmpty() || name.isEmpty())
         return;
-    const int g = ++m_gen;
-    client()->http(u"PATCH"_s, u"/api/agents/registry/%1"_s.arg(enc(canonicalId)), {},
-                   QJsonObject{{u"display_name"_s, name}})
-        ->then(this, [this, g, canonicalId, name](const Taos::Result &r) {
-            if (g != m_gen)
-                return;
-            if (!r.ok()) {
-                setError(u"Rename failed: "_s + errorWords(r.error));
-                Q_EMIT actionErrorChanged();
-                return;
-            }
-            setError(QString());
-            Q_EMIT actionErrorChanged();
-            load(m_gen);   // the new name is in the registry and shows everywhere
-        });
+    patch(u"/api/agents/registry/%1"_s.arg(enc(canonicalId)), {{u"display_name"_s, name}}, tr("The name was not changed. %1"));
 }
 
 void MembersAdmin::setCanvasPermissions(const QString &memberId, bool canRead, bool canEdit)
 {
-    if (m_projectId.isEmpty() || !client() || !m_canManage)
+    if (!canChange() || (canEdit && !canRead))
         return;
-    // Edit without seeing is not offered: the route would refuse it and the page would look broken.
-    if (canEdit && !canRead)
-        return;
-    const int g = ++m_gen;
-    QJsonObject body;
-    if (canRead)
-        body.insert(u"read"_s, true);
-    if (canEdit)
-        body.insert(u"edit"_s, true);
-    client()->http(u"PATCH"_s, u"/api/projects/%1/canvas/permissions/%2"_s.arg(enc(m_projectId), enc(memberId)), {}, body)
-        ->then(this, [this, g, memberId](const Taos::Result &r) {
-            if (g != m_gen)
-                return;
-            if (!r.ok()) {
-                // Refused: put the page back to what the controller holds, then say so.
-                setError(u"Canvas permission was not changed: "_s + errorWords(r.error));
-                Q_EMIT actionErrorChanged();
-                load(m_gen);
-                Q_EMIT stateChanged();
-                return;
-            }
-            setError(QString());
-            Q_EMIT actionErrorChanged();
-            load(m_gen);
-        });
+    patch(u"/api/projects/%1/canvas/permissions/%2"_s.arg(enc(m_projectId), enc(memberId)),
+          {{u"can_read_canvas"_s, canRead}, {u"can_edit_canvas"_s, canEdit}}, tr("The canvas permission was not changed. %1"));
 }
 
 } // namespace Taos::ProjectsApp

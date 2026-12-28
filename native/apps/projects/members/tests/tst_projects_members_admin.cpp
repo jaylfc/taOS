@@ -64,7 +64,7 @@ QJsonObject fakeState(quint16 port)
     return QJsonDocument::fromJson(httpRaw(port, QStringLiteral("GET"), QStringLiteral("/__fake/projects"), QByteArray())).object();
 }
 
-QJsonArray reqs(quint16 port) { return fakeState(port).value(u"reqs"_s).toArray(); }
+QJsonArray reqs(quint16 port) { return fakeState(port).value(u"admin_reqs"_s).toArray(); }
 
 bool sent(quint16 port, const char *method, const char *path)
 {
@@ -87,10 +87,7 @@ const char *cs(const QString &s)
     return buf.c_str();
 }
 
-QObject *objNamed(QQuickWindow *w, const char *name)
-{
-    return w->findChild<QObject *>(name, Qt::FindChildrenRecursively);
-}
+
 
 QQuickItem *shown(QQuickWindow *w, const char *name)
 {
@@ -116,6 +113,13 @@ bool poll(const std::function<bool()> &cond, int ms = 8000)
         QTest::qWait(20);
     }
     return cond();
+}
+
+// An engine of the Members page: the app's pages are not QObject children of the window.
+QObject *objNamed(QQuickWindow *w, const char *name)
+{
+    QQuickItem *page = findItem(w->contentItem(), [](QQuickItem *i) { return i->objectName() == u"membersTab"_s; });
+    return page ? page->findChild<QObject *>(name, Qt::FindChildrenRecursively) : nullptr;
 }
 
 // The item once it is shown, enabled and has stopped moving.
@@ -149,93 +153,63 @@ class TstProjectsMembersAdmin : public QObject
     quint16 m_port = 0;
     AppHost *m_host = nullptr;
     QTemporaryDir m_cache;
-    QQuickWindow *m_window = nullptr;
 
+    // The real app, signed in, on its Members tab.
     QQuickWindow *openMembersTab(int w, int h)
     {
-        // Load the Members tab page itself in a window with a project context and a board stub, rather than
-        // through the app's page Host: the page owns the four actions and the phone layout. The app's own
-        // shell is covered by the other tests; this drives the page the card is about.
-        QQuickView *view = new QQuickView;
-        QQmlEngine *engine = view->engine();
-        view->resize(w, h);
-        view->show();
-        QQuickWindow *win = view;
+        QQuickWindow *win = m_host->load(u"qrc:/my.taos.projects/Main.qml"_s);
+        if (!win)
+            return nullptr;
+        win->resize(w, h);
         win->requestActivate();
-
-        QObject *context = new QObject(win);
-        context->setProperty("projectId", QStringLiteral("prj-taos"));
-        context->setProperty("name", QStringLiteral("taOS"));
-        QObject *board = new QObject(win);
-        view->engine()->addImportPath(QStringLiteral("qrc:/my.taos.projects"));
-        view->engine()->addImportPath(QStringLiteral("qrc:/taos/qml"));
-        QQmlComponent component(view->engine(), QUrl(QStringLiteral("qrc:/my.taos.projects/members/MembersTab.qml")));
-        if (component.status() != QQmlComponent::Ready) {
-            qDebug() << "MembersTab component error:" << component.errors();
-            delete win;
+        QObject *board = win->findChild<QObject *>(u"engine"_s);
+        if (!board || !poll([&] { return board->property("state").toString() == u"ready"_s && board->property("readyCount").toInt() > 0; }, 20000))
             return nullptr;
-        }
-        QQuickItem *page = qobject_cast<QQuickItem *>(component.create(nullptr));
-        if (!page) {
-            qDebug() << "MembersTab create failed" << component.errors();
-            delete win;
+        QObject *tabs = win->findChild<QObject *>(u"tabRegistry"_s);
+        if (!tabs || !poll([&] { return tabs->property("ids").toStringList().contains(u"members"_s); }))
             return nullptr;
-        }
-        page->setProperty("context", QVariant::fromValue(context));
-        page->setProperty("board", QVariant::fromValue(board));
-        // The page's own properties before the first frame, so the engines get the project id at once.
-        qDebug() << "context set:" << context->property("projectId").toString() << "page ctx:" << page->property("context").typeName()
-                 << "page id:" << page->objectName() << "parent:" << page->parent();
-        qDebug() << "before any set, admin:" << (objNamed(win, "membersAdmin") ? "yes" : "no")
-                 << "children:" << page->childItems().size() << "engine:" << (objNamed(win, "membersEngine") ? "yes" : "no")
-                 << "engine child0:" << page->childItems().value(0)->childItems().size()
-                 << "engine child0 name:" << page->childItems().value(0)->childItems().value(0)->metaObject()->className()
-                 << "root child0:" << win->contentItem()->childItems().value(0)->metaObject()->className();
-        page->setProperty("narrow", w < 700);
-        qDebug() << "before show, admin parent:" << (objNamed(win, "membersAdmin") ? "yes" : "no")
-                 << "page parent is root:" << (page->parent() == win->contentItem())
-                 << "root kids:" << win->contentItem()->childItems().size();
-        page->setProperty("mid", w >= 700 && w < 1100);
-        page->setProperty("active", true);
-        page->setProperty("startupArgs", QVariantList());
-        qDebug() << "before parent, page parent is root:" << (page->parent() == win->contentItem())
-                 << "kids:" << win->contentItem()->childItems().size();
-        page->setParent(view->contentItem());
-        qDebug() << "after parent, page parent is root:" << (page->parent() == win->contentItem())
-                 << "kids:" << win->contentItem()->childItems().size()
-                 << "page rect:" << page->width() << page->height()
-                 << "page visible:" << page->isVisible() << "enabled:" << page->isEnabled()
-                 << "parent rect:" << win->contentItem()->width() << win->contentItem()->height();
-        page->setWidth(w);
-        page->setHeight(h);
-        qDebug() << "after size, page rect:" << page->width() << page->height()
-                 << "parent rect:" << win->contentItem()->width() << win->contentItem()->height()
-                 << "win width:" << win->width() << "win height:" << win->height();
-        qDebug() << "early admin:" << (objNamed(win, "membersAdmin") ? "yes" : "no");
-        page->setX(0);
-        page->setY(0);
-        win->show();
-        QTest::qWait(50);
-
+        QMetaObject::invokeMethod(tabs, "pick", Q_ARG(QVariant, u"members"_s));
+        if (!poll([&] { return shown(win, "membersTab") != nullptr && objNamed(win, "membersAdmin") != nullptr; }))
+            return nullptr;
         QObject *admin = objNamed(win, "membersAdmin");
-        qDebug() << "poll start:" << (admin ? admin->property("state").toString() : QString())
-                 << "ctx:" << admin->property("projectId").toString() << "active:" << admin->property("active").toBool()
-                 << "members:" << admin->property("members").toList().size();
-        QObject *pageCtx = page->property("context").value<QObject *>();
-        qDebug() << "page ctx object:" << (pageCtx ? "yes" : "no")
-                 << "same as context:" << (pageCtx == context)
-                 << "page ctx id:" << (pageCtx ? pageCtx->property("projectId").toString() : QString());
-        qDebug() << "page props before ctx set:" << page->property("narrow").toBool() << page->property("active").toBool();
-        qDebug() << "props now:" << admin->property("projectId").toString()
-                 << page->property("narrow").toBool() << page->property("active").toBool();
-        if (!admin || !poll([&] { return admin->property("state").toString() == QStringLiteral("ready"); }, 15000)) {
-            qDebug() << "admin not ready" << (admin ? admin->property("state").toString() : QStringLiteral("no admin"))
-                     << "error" << (admin ? admin->property("errorText").toString() : QString());
-            delete win;
+        if (!poll([&] { return admin->property("state").toString() == u"ready"_s; }, 15000)) {
+            qWarning() << "members not ready:" << admin->property("state").toString() << admin->property("errorText").toString();
             return nullptr;
         }
-        m_window = win;
         return win;
+    }
+
+    // Text of the named item on screen; empty when it is not there.
+    static QString text(QQuickWindow *w, const char *name)
+    {
+        QQuickItem *i = shown(w, name);
+        return i ? i->property("text").toString() : QString();
+    }
+    static bool checked(QQuickWindow *w, const char *name)
+    {
+        QQuickItem *i = shown(w, name);
+        return i && i->property("checked").toBool();
+    }
+    // The body of the last PATCH to a path ending so.
+    QJsonObject lastBody(const QString &path)
+    {
+        QJsonObject out;
+        for (const QJsonValue &v : reqs(m_port))
+            if (v.toObject().value(u"path"_s).toString().endsWith(path))
+                out = v.toObject().value(u"body"_s).toObject();
+        return out;
+    }
+    void refuse(const QString &what) { control(m_port, {{u"members_admin"_s, QJsonObject{{what, true}}}}); }
+    QQuickWindow *details(const char *row, int width = 1280, int height = 820)
+    {
+        QQuickWindow *w = openMembersTab(width, height);
+        if (!w)
+            return nullptr;
+        QQuickItem *item = steady(w, row);
+        if (!item)
+            return nullptr;
+        clickItem(w, item);
+        return poll([&] { return shown(w, "memberDetails") != nullptr; }) ? w : nullptr;
     }
 
     QObject *admin(QQuickWindow *w) { return objNamed(w, "membersAdmin"); }
@@ -260,15 +234,16 @@ private Q_SLOTS:
     }
     void cleanupTestCase()
     {
-        delete m_window;
         delete m_host;
         delete m_fake;
     }
     void init()
     {
-        control(m_port, {{ u"seed"_s,  true}, { u"unreachable"_s,  false}, { u"forbid"_s,  QJsonArray()},
-                         { u"lead_refused"_s,  false}, { u"canvas_refused"_s,  false}, { u"registry_refused"_s,  false}});
+        control(m_port, {{u"seed"_s, true}});
+        for (const QString &f : QDir(m_cache.path()).entryList(QDir::Files))
+            QFile::remove(m_cache.path() + u'/' + f);
     }
+    void cleanup() { m_host->unload(); }
 
     // The lead moves and clears, and the page reads back what the controller holds.
     void the_lead_moves_and_clears()
@@ -322,11 +297,6 @@ private Q_SLOTS:
         QQuickWindow *w = openMembersTab(1280, 820);
         QVERIFY2(w, "the Members tab did not open");
         QVERIFY(poll([&] { return memberIds(w).contains(QStringLiteral("ag-7f3a21")); }));
-        control(m_port, {{ u"seed"_s,  true}, { u"canvas_refused"_s,  false}});
-        m_host->unload();
-        w = openMembersTab(1280, 820);
-        QVERIFY2(w, "the Members tab did not reopen");
-        QVERIFY(poll([&] { return memberIds(w).contains(QStringLiteral("ag-7f3a21")); }));
         clickItem(w, steady(w, "member-pick-ag-7f3a21"));
         QVERIFY2(poll([&] { return shown(w, "memberDetails") != nullptr; }), "the details did not open");
 
@@ -341,17 +311,75 @@ private Q_SLOTS:
                  "the page did not show read on after it was accepted");
 
         // Now refuse an edit: the controller answers 403, the page shows the error, and edit stays off.
-        control(m_port, {{ u"canvas_refused"_s,  true}});
+        refuse(u"canvas_refused"_s);
         QQuickItem *edit = steady(w, "canvasEditCheck");
         QVERIFY2(edit, "the edit checkbox was not shown");
         QVERIFY(edit->property("enabled").toBool());
         clickItem(w, edit);
-        QVERIFY2(poll([&] { return objNamed(w, "membersActionError") != nullptr; }),
-                 "a refused canvas change showed no error");
-        QVERIFY(!objNamed(w, "membersActionError")->property("text").toString().isEmpty());
+        QVERIFY2(poll([&] { return text(w, "membersActionError").contains(u"owner or an admin"_s, Qt::CaseInsensitive); }),
+                 cs(u"a refused canvas change showed no words: "_s + text(w, "membersActionError")));
         QVERIFY2(poll([&] { return !objNamed(w, "canvasEditCheck")->property("checked").toBool(); }),
                  "the page kept an edit it did not get");
         QVERIFY(objNamed(w, "canvasReadCheck")->property("checked").toBool());
+    }
+
+    // The route takes can_read_canvas and can_edit_canvas, and a right can be taken away again. Taking away the
+    // reading takes the editing with it.
+    void canvas_rights_use_the_routes_words_and_can_be_taken_away()
+    {
+        QQuickWindow *w = details("member-pick-ag-7f3a21");
+        QVERIFY(w);
+        clickItem(w, steady(w, "canvasReadCheck"));
+        QVERIFY2(poll([&] { return checked(w, "canvasReadCheck"); }), "read did not turn on");
+        QCOMPARE(lastBody(u"/permissions/ag-7f3a21"_s).value(u"can_read_canvas"_s), QJsonValue(true));
+        clickItem(w, steady(w, "canvasEditCheck"));
+        QVERIFY2(poll([&] { return checked(w, "canvasEditCheck"); }), "edit did not turn on");
+        clickItem(w, steady(w, "canvasReadCheck"));
+        QVERIFY2(poll([&] { return !checked(w, "canvasReadCheck") && !checked(w, "canvasEditCheck"); }), "read did not turn off");
+        const QJsonObject sentBody = lastBody(u"/permissions/ag-7f3a21"_s);
+        QCOMPARE(sentBody.value(u"can_read_canvas"_s), QJsonValue(false));
+        QCOMPARE(sentBody.value(u"can_edit_canvas"_s), QJsonValue(false));
+        QVERIFY(!shown(w, "membersActionError"));
+    }
+
+    void the_framework_is_named()
+    {
+        QQuickWindow *w = details("member-pick-ag-7f3a21");
+        QVERIFY(w);
+        QCOMPARE(text(w, "frameworkChip"), u"Claude Code"_s);
+    }
+
+    // A refused lead change and a refused rename say why, and nothing changes.
+    void a_refused_change_says_why()
+    {
+        QQuickWindow *w = openMembersTab(1280, 820);
+        QVERIFY(w);
+        QVERIFY(!shown(w, "membersActionError"));
+        refuse(u"lead_refused"_s);
+        clickItem(w, steady(w, "lead-hognek"));
+        QVERIFY2(poll([&] { return !text(w, "membersActionError").isEmpty(); }), "a refused lead change says nothing");
+        QCOMPARE(lastLead(m_port), u"ag-7f3a21"_s);
+        refuse(u"registry_refused"_s);
+        clickItem(w, steady(w, "member-pick-hognek"));
+        QQuickItem *field = steady(w, "renameField");
+        QVERIFY(field);
+        field->setProperty("text", u"other name"_s);
+        clickItem(w, steady(w, "renameSave"));
+        QVERIFY2(poll([&] { return text(w, "membersActionError").contains(u"not accepting"_s, Qt::CaseInsensitive); }),
+                 cs(u"a refused rename says: "_s + text(w, "membersActionError")));
+    }
+
+    // Desktop: the list stays beside the details. Escape closes them.
+    void the_desktop_keeps_the_list_beside_the_details()
+    {
+        QQuickWindow *w = details("member-pick-ag-7f3a21");
+        QVERIFY(w);
+        QVERIFY2(shown(w, "member-pick-hognek"), "the list is gone while the details are open");
+        clickItem(w, steady(w, "member-pick-hognek"));
+        QVERIFY2(poll([&] { return shown(w, "memberDetails") && shown(w, "memberDetails")->property("memberId").toString() == u"hognek"_s; }),
+                 "the list beside the details does not change them");
+        QTest::keyClick(w, Qt::Key_Escape);
+        QVERIFY2(poll([&] { return !shown(w, "memberDetails"); }), "Escape did not close the details");
     }
 
     // People have no agent-only controls: no rename, no canvas checks, no framework chip.

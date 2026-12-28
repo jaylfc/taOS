@@ -4,342 +4,269 @@ import QtQuick.Controls.Basic as C
 import QtQuick.Layouts
 import Taos.Projects 1.0
 import Taos.Apps 1.0
+import "."
 
-// The Members tab: the project's people and agents with their lead, names and canvas rights, the existing
-// list and invite flow, and details for the chosen member. On desktop the chosen member's details sit
-// beside the list; on a phone they open as a page with Back. The Members dialog (MembersPanel.qml) stays
-// for quick access from the board.
-//
-// The list rows come from MembersList.qml (not edited here). That component has no selection signal and
-// its rows are not clickable for anything but remove, so the tab chooses a member with a picker built
-// from the shared ListRow over the same engine; the details pane is fed from MembersAdmin, the engine for
-// the four actions this tab owns (lead, rename by canonical id, canvas rights).
-//
-// `context` is the Projects app's ProjectContext: its projectId and its name are on the object itself, so
-// the page reads them the way the rest of the app does.
+// The project's people and agents with their lead, names and canvas rights. A wide window shows the list and the
+// chosen member side by side; a phone opens the member as its own page with Back. Invites and removals are in the
+// Members dialog, which the Members button above the tabs opens.
 FocusScope {
     id: root
     property var context
     property var board
     property bool narrow: false
     property bool mid: false
-    property bool active: true
+    property bool active: false
     property var startupArgs: []
 
     objectName: "membersTab"
-    focus: true
 
-    property string chosenId: ""    // the member whose details are shown; empty means none chosen
-    property string view: "list"   // list | details
+    property string chosenId: ""    // the member whose details are shown; empty means none
+    readonly property bool detailsOpen: root.chosenId !== ""
+    readonly property bool ready: admin.state === "ready"
 
-    readonly property bool detailsOpen: root.view === "details" && root.chosenId !== ""
-
-    // The page does no work while `active` is false: both engines idle, and they load again when the tab
-    // comes back.
     MembersAdmin {
         id: admin
         objectName: "membersAdmin"
-        projectId: root.context.projectId
+        projectId: root.context ? root.context.projectId : ""
         active: root.active
-        onMembersChanged: if (root.chosenId !== "" && !admin.member(root.chosenId)) root.chosenId = ""
+        onProjectIdChanged: root.chosenId = ""
+        onMembersChanged: if (root.chosenId !== "" && admin.member(root.chosenId).id === "") root.chosenId = ""
     }
-
-    MembersEngine {
-        id: members
-        objectName: "membersEngine"
-        projectId: root.context.projectId
-        onMintedChanged: if (root.visible && Object.keys(minted).length > 0) root.view = "list"
-        onProjectIdChanged: if (root.visible) { root.view = "list"; root.chosenId = ""; members.refresh() }
-    }
-
-    onActiveChanged: {
-        if (active) { admin.refresh(); members.refresh() }
-        else admin.setActive(false)
-    }
+    StableModel { id: people; source: admin.members }
 
     function openDetails(id) {
-        if (id === "")
-            return;
-        root.chosenId = id;
-        root.view = "details";
+        root.chosenId = id
+        Qt.callLater(root.narrow ? back.forceActiveFocus : details.focusStart)
     }
     function closeDetails() {
-        root.view = "list";
-        root.chosenId = "";
-    }
-    function retry() { admin.retry(); members.refresh(); }
-    function bindDetails(item, narrow) {
-        if (!item)
-            return
-        item.narrow = narrow
-        item.mid = root.mid
-        item.admin = admin
-        item.memberId = root.chosenId
-        item.close.connect(root.closeDetails)
+        const at = people.value.findIndex(m => m.id === root.chosenId)
+        root.chosenId = ""
+        const row = list.itemAtIndex(at)
+        if (row)
+            row.forceActiveFocus(Qt.BacktabFocusReason)
     }
 
-    // ---- header -------------------------------------------------------------------------------
+    Keys.onEscapePressed: (event) => {
+        if (root.detailsOpen)
+            root.closeDetails()
+        else
+            event.accepted = false
+    }
+
+    Accessible.role: Accessible.Pane
+    Accessible.name: qsTr("Project members")
+
     ColumnLayout {
-        id: header
-        anchors {
-            top: parent.top
-            left: parent.left
-            right: parent.right
-            margins: root.narrow ? Look.space3 : Look.space5
-        }
-        spacing: Look.space2
+        anchors.fill: parent
+        anchors.margins: root.narrow ? Look.space4 : Look.space6
+        spacing: Look.space3
 
-        RowLayout {
-            Layout.fillWidth: true
-            spacing: Look.space2
-            TaosText {
-                text: qsTr("Members")
-                font.pixelSize: root.narrow ? Look.phoneTitle : Look.pageTitle
-                font.weight: Font.DemiBold
-                Accessible.role: Accessible.Heading
-                Accessible.name: qsTr("Members")
-            }
-            TaosText {
-                id: projectName
-                text: root.context.name
-                visible: text !== ""
-                color: Look.textSecondary
-                font.pixelSize: Look.body
-                elide: Text.ElideRight
-                Layout.fillWidth: true
-            }
-            TaosButton {
-                objectName: "membersRetry"
-                visible: admin.state === "error"
-                text: qsTr("Try again")
-                glyph: "refresh"
-                variant: "secondary"
-                onClicked: root.retry()
-            }
-            TaosButton {
-                objectName: "membersClose"
-                visible: root.view === "details"
-                glyph: "arrow-left"
-                variant: "ghost"
-                compact: !root.narrow
-                accessibleName: qsTr("Back to the members list")
-                onClicked: root.closeDetails()
-            }
+        TaosButton {
+            id: back
+            objectName: "membersPhoneBack"
+            visible: root.narrow && root.detailsOpen
+            glyph: "arrow-left"
+            text: qsTr("Back")
+            accessibleName: qsTr("Back to the members list")
+            implicitHeight: Look.minHit
+            onClicked: root.closeDetails()
         }
-
-        StatusBanner {
-            Layout.fillWidth: true
+        TaosText {
+            visible: !(root.narrow && root.detailsOpen)
+            text: qsTr("Members")
+            font.pixelSize: Look.pageTitle
+            font.weight: Font.DemiBold
+            Accessible.ignored: false
+            Accessible.role: Accessible.Heading
+            Accessible.name: text
+        }
+        // not a StatusBanner: that one has a single line, and the reason must be readable on a phone
+        Rectangle {
+            id: refusal
             objectName: "membersActionError"
-            visible: admin.actionError !== ""
-            tone: "danger"
-            glyph: "alert"
-            text: admin.actionError
-            actionText: qsTr("Dismiss")
-            onAction: admin.clearActionError()
-        }
-        StatusBanner {
+            property string text: admin.actionError
             Layout.fillWidth: true
-            objectName: "membersLoadError"
-            visible: admin.state === "error" && admin.actionError === ""
-            tone: "warning"
-            glyph: "wifi-off"
-            text: admin.errorText
-            actionText: qsTr("Try again")
-            onAction: root.retry()
-        }
-        StatusBanner {
-            Layout.fillWidth: true
-            objectName: "membersNotOwner"
-            visible: admin.state === "notowner"
-            tone: "warning"
-            glyph: "lock"
-            text: qsTr("Only the owner manages members")
-            actionText: ""
-        }
-    }
-
-    // ---- body ---------------------------------------------------------------------------------
-    C.ScrollView {
-        id: scroll
-        anchors { top: header.bottom; bottom: parent.bottom; left: parent.left; right: parent.right }
-        visible: admin.state === "ready"
-        C.ScrollBar.vertical.interactive: Look.phoneRoom(Window.width) ? false : undefined
-        C.ScrollBar.horizontal.interactive: Look.phoneRoom(Window.width) ? false : undefined
-        contentWidth: availableWidth
-        clip: true
-
-        ColumnLayout {
-            id: body
-            width: parent.width
-            spacing: Look.space2
-
-            // Desktop: the chosen member's details beside the list. Loaded from its own file by relative
-            // source (a QML import would need a module qmldir for this folder).
-            Loader {
-                id: details
-                visible: root.detailsOpen && !root.narrow
-                source: root.detailsOpen ? "MemberDetails.qml" : ""
-                onLoaded: root.bindDetails(item, false)
-                onItemChanged: if (item) item.memberId = root.chosenId
-                Layout.fillWidth: true
-                Layout.maximumWidth: 520
-                Layout.fillHeight: true
-                Layout.topMargin: Look.space2
+            visible: text !== ""
+            implicitHeight: refusalRow.implicitHeight + 2 * Look.space2
+            radius: Look.radiusControl
+            color: Look.tint(Look.tone("danger"), 0.12)
+            border.width: 1
+            border.color: Look.tint(Look.tone("danger"), 0.30)
+            Accessible.role: Accessible.StaticText
+            Accessible.name: text
+            onTextChanged: if (text !== "") Accessible.announce(text, Accessible.Assertive)
+            RowLayout {
+                id: refusalRow
+                anchors { left: parent.left; right: parent.right; verticalCenter: parent.verticalCenter
+                          leftMargin: Look.space3; rightMargin: Look.space2 }
+                spacing: Look.space2
+                Glyph { name: "alert"; size: 15; stroke: 1.9; color: Look.tone("danger") }
+                TaosText {
+                    Layout.fillWidth: true
+                    text: refusal.text
+                    wrapMode: Text.Wrap
+                    font.pixelSize: Look.body
+                }
+                TaosButton {
+                    text: qsTr("Dismiss")
+                    variant: "ghost"
+                    implicitHeight: root.narrow ? Look.minHit : 26
+                    onClicked: admin.clearActionError()
+                }
             }
+        }
+
+        Item {
+            Layout.fillWidth: true
+            Layout.fillHeight: true
 
             ColumnLayout {
-                id: listColumn
-                visible: !root.detailsOpen || root.narrow
-                Layout.fillWidth: true
-                spacing: Look.space1
-
-                // The picker: the tab's way to say which member the details are for. MembersList.qml's rows
-                // are not clickable for this (no selection hook), so this list uses the shared ListRow.
-                ColumnLayout {
-                    id: picker
-                    visible: root.view === "list"
-                    Layout.fillWidth: true
-                    spacing: Look.space1
-
+                objectName: "membersLoading"
+                anchors { left: parent.left; right: parent.right; top: parent.top }
+                visible: admin.state === "loading"
+                spacing: Look.space3
+                Accessible.role: Accessible.ProgressBar
+                Accessible.name: qsTr("Loading the members")
+                Repeater {
+                    model: 4
                     RowLayout {
-                        id: section
-                        Layout.fillWidth: true
-                        Layout.leftMargin: Look.space4
-                        Layout.rightMargin: Look.space4
-                        Layout.topMargin: Look.space3
-                        Layout.bottomMargin: Look.space1
-                        spacing: Look.space2
-                        TaosText {
-                            text: qsTr("Choose a member for details")
-                            font.pixelSize: Look.small
-                            font.weight: Font.DemiBold
-                            color: Look.textSecondary
-                            Accessible.role: Accessible.Heading
-                            Accessible.name: qsTr("Choose a member for details")
+                        spacing: Look.space3
+                        Skeleton { implicitWidth: 36; implicitHeight: 36 }
+                        ColumnLayout {
+                            spacing: Look.space2
+                            Skeleton { implicitWidth: 160; implicitHeight: 12 }
+                            Skeleton { implicitWidth: 220; implicitHeight: 10 }
                         }
-                        TaosText {
-                            text: admin.memberCount()
-                            font.pixelSize: Look.small
-                            color: Look.textTertiary
-                            tabular: true
-                        }
-                        Item { Layout.fillWidth: true }
                     }
+                }
+            }
+            ColumnLayout {
+                anchors.centerIn: parent
+                width: Math.min(parent.width, 360)
+                visible: admin.state === "error"
+                spacing: Look.space3
+                EmptyState {
+                    Layout.fillWidth: true
+                    glyph: "wifi-off"
+                    tone: "warning"
+                    title: qsTr("Members could not be loaded")
+                    detail: admin.errorText
+                }
+                TaosButton {
+                    objectName: "membersRetry"
+                    Layout.alignment: Qt.AlignHCenter
+                    text: qsTr("Try again")
+                    onClicked: admin.refresh()
+                }
+            }
+            EmptyState {
+                objectName: "membersNotOwner"
+                anchors.centerIn: parent
+                width: Math.min(parent.width, 360)
+                visible: admin.state === "notowner"
+                glyph: "lock"
+                title: qsTr("Only the owner manages members")
+                detail: qsTr("The people and agents of this project are open to its owner and to admins.")
+            }
 
-                    Repeater {
-                        model: admin.members
+            RowLayout {
+                anchors.fill: parent
+                visible: root.ready
+                spacing: Look.space4
+
+                Rectangle {
+                    Layout.fillHeight: true
+                    Layout.fillWidth: root.narrow
+                    Layout.preferredWidth: root.narrow ? -1 : (root.mid ? 320 : 400)
+                    visible: !(root.narrow && root.detailsOpen)
+                    radius: root.narrow ? 0 : Look.radiusCard
+                    color: root.narrow ? "transparent" : Look.card
+                    border.width: root.narrow ? 0 : 1
+                    border.color: Look.hairline
+
+                    ListView {
+                        id: list
+                        objectName: "membersList"
+                        anchors.fill: parent
+                        anchors.margins: root.narrow ? 0 : Look.space2
+                        clip: true
+                        model: people.value
+                        spacing: Look.space1
+                        Accessible.role: Accessible.List
+                        Accessible.name: qsTr("People and agents")
+                        C.ScrollBar.vertical: C.ScrollBar { interactive: !Look.phoneRoom(Window.width) }
+
                         delegate: ListRow {
+                            id: row
                             required property var modelData
+                            required property int index
                             objectName: "member-pick-" + modelData.id
-                            Layout.fillWidth: true
-                            Layout.leftMargin: Look.space2
-                            Layout.rightMargin: Look.space2
-                            clickable: true
+                            width: ListView.view ? ListView.view.width : implicitWidth
+                            selected: !root.narrow && root.chosenId === modelData.id
                             glyph: modelData.glyph
                             tone: modelData.lead ? "accent" : "neutral"
                             title: modelData.name
-                            subtitle: [modelData.handle, modelData.kindText].filter(s => s !== "").join("  ·  ")
+                            // a phone row has room for one of the two; a name that is the handle is not said twice
+                            readonly property string handle: modelData.handle === modelData.name ? "" : modelData.handle
+                            subtitle: root.narrow ? (handle || modelData.kindText)
+                                                  : [handle, modelData.kindText].filter(s => s !== "").join("  ·  ")
                             detail: modelData.lead ? qsTr("Project lead") : ""
                             onClicked: root.openDetails(modelData.id)
+                            function step(by) {
+                                const next = list.itemAtIndex(index + by)
+                                if (next)
+                                    next.forceActiveFocus(by > 0 ? Qt.TabFocusReason : Qt.BacktabFocusReason)
+                            }
+                            Keys.onUpPressed: step(-1)
+                            Keys.onDownPressed: step(1)
                             trailing: Component {
-                                RowLayout {
-                                    spacing: Look.space2
-                                    TaosButton {
-                                        objectName: "lead-" + picker.modelData.id
-                                        visible: admin.member(picker.modelData.id).lead !== true
-                                        text: qsTr("Lead")
-                                        glyph: "star"
-                                        variant: "ghost"
-                                        compact: root.narrow
-                                        implicitWidth: root.narrow ? 44 : implicitWidth
-                                        implicitHeight: root.narrow ? 44 : implicitHeight
-                                        accessibleName: qsTr("Make %1 the project lead").arg(picker.modelData.name)
-                                        onClicked: admin.setLead(picker.modelData.id)
-                                    }
-                                    TaosButton {
-                                        objectName: "clearlead-" + picker.modelData.id
-                                        visible: admin.member(picker.modelData.id).lead === true
-                                        text: qsTr("Clear lead")
-                                        glyph: "close"
-                                        variant: "ghost"
-                                        compact: root.narrow
-                                        implicitWidth: root.narrow ? 44 : implicitWidth
-                                        implicitHeight: root.narrow ? 44 : implicitHeight
-                                        accessibleName: qsTr("Clear the project lead")
-                                        onClicked: admin.clearLead()
-                                    }
+                                TaosButton {
+                                    objectName: (row.modelData.lead ? "clearlead-" : "lead-") + row.modelData.id
+                                    text: row.modelData.lead ? qsTr("Clear lead") : qsTr("Make lead")
+                                    variant: "ghost"
+                                    compact: !root.narrow
+                                    implicitHeight: root.narrow ? Look.minHit : 26
+                                    accessibleName: row.modelData.lead ? qsTr("Clear the project lead")
+                                                                       : qsTr("Make %1 the project lead").arg(row.modelData.name)
+                                    onClicked: row.modelData.lead ? admin.clearLead() : admin.setLead(row.modelData.id)
                                 }
                             }
                         }
                     }
-
-                    TaosText {
-                        visible: admin.memberCount() === 0
-                        Layout.fillWidth: true
-                        Layout.margins: Look.space4
-                        wrapMode: Text.Wrap
-                        color: Look.textSecondary
-                        font.pixelSize: Look.body
-                        text: qsTr("No one is on this project yet. Invite an agent to start.")
+                    EmptyState {
+                        anchors.centerIn: parent
+                        width: Math.min(parent.width - 2 * Look.space4, 320)
+                        visible: list.count === 0
+                        glyph: "users"
+                        title: qsTr("No one is on this project")
+                        detail: qsTr("Use Members above the tabs to invite an agent.")
                     }
                 }
 
-                // The existing list and invite flow, reused as it is. It is a file in the app root
-                // (../MembersList.qml), so it is loaded by relative source here, the way the tab would
-                // load any file the app carries outside its own folder.
-                Loader {
-                    id: membersListLoader
-                    source: "../MembersList.qml"
-                    onLoaded: {
-                        if (item) {
-                            item.engine = members
-                            item.sheet = root.narrow
-                        }
-                    }
+                Item {
                     Layout.fillWidth: true
+                    Layout.fillHeight: true
+                    visible: !root.narrow || root.detailsOpen
+
+                    EmptyState {
+                        anchors.centerIn: parent
+                        width: Math.min(parent.width, 320)
+                        visible: !root.detailsOpen
+                        glyph: "user"
+                        title: qsTr("Select a member")
+                        detail: qsTr("Choose someone in the list to see and change their settings.")
+                    }
+                    MemberDetails {
+                        id: details
+                        anchors.fill: parent
+                        visible: root.detailsOpen
+                        admin: admin
+                        memberId: root.chosenId
+                        narrow: root.narrow
+                        onClose: root.closeDetails()
+                    }
                 }
             }
         }
     }
-
-    // Phone: the details open as a page over the list, with Back, and the list is not shown behind it.
-    ColumnLayout {
-        id: phonePage
-        anchors {
-            top: header.bottom
-            bottom: parent.bottom
-            left: parent.left
-            right: parent.right
-            margins: root.narrow ? Look.space3 : 0
-        }
-        visible: root.narrow && root.detailsOpen
-        spacing: Look.space2
-
-        TaosButton {
-            objectName: "membersPhoneBack"
-            glyph: "arrow-left"
-            variant: "ghost"
-            accessibleName: qsTr("Back to the members list")
-            onClicked: root.closeDetails()
-        }
-        Loader {
-            id: phoneDetails
-            source: root.detailsOpen ? "MemberDetails.qml" : ""
-            onLoaded: root.bindDetails(item, true)
-            onItemChanged: if (item && root.chosenId !== "") item.memberId = root.chosenId
-            Layout.fillWidth: true
-            Layout.fillHeight: true
-        }
-    }
-
-    // ---- keyboard ------------------------------------------------------------------------------
-    Keys.onPressed: (event) => {
-        if (event.key === Qt.Key_Escape && root.view === "details") {
-            root.closeDetails();
-            event.accepted = true;
-        }
-    }
-
-    Accessible.role: Accessible.MainRegion
-    Accessible.name: qsTr("Project members")
 }
