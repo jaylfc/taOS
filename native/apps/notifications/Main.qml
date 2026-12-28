@@ -26,6 +26,8 @@ TaosWindow {
     property string toastText: ""
     property bool toastIsError: false
     readonly property bool phone: Look.phoneRoom(width)
+    property bool undoShown: false
+    readonly property bool clearPillOn: clearPill.item !== null && clearPill.item.enabled
     readonly property bool filtered: feed.levelFilter !== "" || feed.sourceFilter !== "" || feed.unreadOnly
     connectionText: Taos.client.connectionState === Client.Reconnecting ? qsTr("Can't reach the controller. Retrying.") : ""
 
@@ -46,6 +48,15 @@ TaosWindow {
     }
     Connections {
         target: feed
+        // The bar is shown and hidden here, so that the focus can be read before Undo goes:
+        // it moves on to the filter button, never to nowhere.
+        function onClearPendingChanged() {
+            const show = feed.clearPending > 0
+            const had = undoButton.activeFocus
+            const reason = undoButton.visualFocus ? Qt.TabFocusReason : Qt.PopupFocusReason
+            win.undoShown = show
+            if (!show && had) filterButton.forceActiveFocus(reason)
+        }
         function onClearFinished() {
             if (closingForClear) {
                 finishClose()
@@ -127,6 +138,7 @@ TaosWindow {
                 Item { Layout.fillWidth: true }
                 // on a phone this is a line of the menu
                 Loader {
+                    id: clearPill
                     active: !win.phone
                     visible: active
                     sourceComponent: PillButton {
@@ -134,7 +146,13 @@ TaosWindow {
                         big: true
                         text: win.filtered ? qsTr("Clear these") : qsTr("Clear all")
                         enabled: feed.clearableCount > 0
-                        onClicked: feed.clearAll()
+                        // while the bar is shown, Undo is the next stop
+                        KeyNavigation.tab: win.undoShown ? undoButton : null
+                        onClicked: {
+                            const byKeys = visualFocus   // read first: the pill goes off and loses it
+                            feed.clearAll()
+                            if (byKeys && win.undoShown) undoButton.forceActiveFocus(Qt.TabFocusReason)
+                        }
                     }
                 }
                 RoundButton {
@@ -271,6 +289,7 @@ TaosWindow {
         id: filterMenu
         store: feed
         button: filterButton
+        undo: undoButton
         sheet: win.phone
     }
 
@@ -278,7 +297,7 @@ TaosWindow {
     Rectangle {
         id: undoBar
         objectName: "undoBar"
-        visible: win.signedIn && feed.clearPending > 0
+        visible: win.signedIn && win.undoShown
         anchors { bottom: parent.bottom; bottomMargin: 16; horizontalCenter: parent.horizontalCenter }
         width: undoRow.implicitWidth + 24
         height: undoRow.implicitHeight + 12
@@ -299,7 +318,12 @@ TaosWindow {
                 Accessible.name: text
             }
             PillButton {
+                id: undoButton
                 objectName: "undoClear"
+                // after Clear all, then on to the filter button; the pill leads here, so the
+                // ordinary Tab round does not stop here a second time
+                focusPolicy: win.clearPillOn ? Qt.ClickFocus : Qt.StrongFocus
+                KeyNavigation.tab: win.clearPillOn ? filterButton : null
                 big: true
                 text: qsTr("Undo")
                 onClicked: feed.undoClear()

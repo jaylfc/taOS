@@ -1323,6 +1323,143 @@ private Q_SLOTS:
         QMetaObject::invokeMethod(m_feed, "undoClear");
     }
 
+    // ---------------------------------------------------------------- undo and the focus
+
+    bool hasKeys(const QString &name)
+    {
+        QQuickItem *i = shown(name);
+        return i && i->hasActiveFocus() && i->property("visualFocus").toBool();
+    }
+    // Keyboard only: the pill on a desktop, the menu line on a phone.
+    void clearByKeys(bool phone)
+    {
+        QQuickItem *start = shown(phone ? u"filterButton"_s : u"clearAll"_s);
+        QVERIFY(start);
+        start->forceActiveFocus(Qt::TabFocusReason);
+        QTest::keyClick(m_win, Qt::Key_Return);
+        if (!phone)
+            return;
+        QVERIFY(menuIsOpen(true));
+        for (int i = 0; i < 30 && !hasKeys(u"clearAll"_s); ++i)
+            QTest::keyClick(m_win, Qt::Key_Down);
+        QVERIFY(hasKeys(u"clearAll"_s));
+        QTest::keyClick(m_win, Qt::Key_Return);
+        QVERIFY(menuIsOpen(false));
+    }
+
+    void a_keyboard_clear_hands_the_focus_to_undo_data()
+    {
+        QTest::addColumn<bool>("phone");
+        QTest::newRow("desktop") << false;
+        QTest::newRow("phone") << true;
+    }
+    void a_keyboard_clear_hands_the_focus_to_undo()
+    {
+        QFETCH(bool, phone);
+        const auto restore = qScopeGuard([] { qunsetenv("TAOS_PHONE_CHROME"); });
+        if (phone)
+            qputenv("TAOS_PHONE_CHROME", "1");
+        openLoaded();
+        if (phone)
+            m_win->resize(390, 844);
+        QTest::qWait(150);
+        m_feed->setProperty("clearDelayMs", 60000);
+        clearByKeys(phone);
+        QVERIFY2(waitFor([&] { return hasKeys(u"undoClear"_s); }), "Undo did not get the focus");
+        QTest::qWait(400);   // the menu has closed for good and has not taken it back
+        QVERIFY(hasKeys(u"undoClear"_s));
+        QTest::keyClick(m_win, Qt::Key_Return);
+        QVERIFY(waitFor([&] { return rows(m_feed) == 6 && !shown(u"undoBar"_s); }));
+        QVERIFY2(hasKeys(u"filterButton"_s), "after undo the focus is not on the filter button");
+        // and when the time runs out instead
+        m_feed->setProperty("clearDelayMs", 900);
+        clearByKeys(phone);
+        QVERIFY(waitFor([&] { return hasKeys(u"undoClear"_s); }));
+        QVERIFY(waitFor([&] { return !shown(u"undoBar"_s); }));
+        QVERIFY2(hasKeys(u"filterButton"_s), "after the time the focus is not on the filter button");
+    }
+
+    void a_clear_by_mouse_moves_no_focus_data() { a_keyboard_clear_hands_the_focus_to_undo_data(); }
+    void a_clear_by_mouse_moves_no_focus()
+    {
+        QFETCH(bool, phone);
+        const auto restore = qScopeGuard([] { qunsetenv("TAOS_PHONE_CHROME"); });
+        if (phone)
+            qputenv("TAOS_PHONE_CHROME", "1");
+        openLoaded();
+        if (phone)
+            m_win->resize(390, 844);
+        QTest::qWait(150);
+        m_feed->setProperty("clearDelayMs", 60000);
+        if (phone) {
+            openMenu();
+            mouse(shown(u"clearAll"_s));
+            QVERIFY(menuIsOpen(false));
+        } else {
+            mouse(shown(u"clearAll"_s));
+        }
+        QVERIFY(waitFor([&] { return shown(u"undoClear"_s) != nullptr; }));
+        QTest::qWait(300);
+        QVERIFY(!shown(u"undoClear"_s)->hasActiveFocus());
+        QVERIFY(!hasKeys(u"filterButton"_s));
+        // clicking Undo gives it the focus; it must not be left nowhere, and no ring appears
+        mouse(shown(u"undoClear"_s));
+        QVERIFY(waitFor([&] { return !shown(u"undoBar"_s); }));
+        QVERIFY(shown(u"filterButton"_s)->hasActiveFocus());
+        QVERIFY(!hasKeys(u"filterButton"_s));
+    }
+
+    void undo_is_the_tab_stop_after_clear_all()
+    {
+        openLoaded();
+        m_feed->setProperty("clearDelayMs", 60000);
+        mouse(shown(u"clearAll"_s));
+        // something new to clear, so that the pill is on while the bar is shown
+        addNote({{u"title"_s, u"Just in"_s}, {u"source"_s, u"misc.thing"_s}});
+        QQuickItem *pill = shown(u"clearAll"_s);
+        QVERIFY(pill && waitFor([&] { return pill->isEnabled(); }));
+        pill->forceActiveFocus(Qt::TabFocusReason);
+        QTest::keyClick(m_win, Qt::Key_Tab);
+        QVERIFY2(hasKeys(u"undoClear"_s), "Undo is not the stop after Clear all");
+        QTest::keyClick(m_win, Qt::Key_Backtab);
+        QVERIFY(hasKeys(u"clearAll"_s));
+        QTest::keyClick(m_win, Qt::Key_Tab);
+        QTest::keyClick(m_win, Qt::Key_Tab);
+        QVERIFY2(hasKeys(u"filterButton"_s), "after Undo comes the filter button");
+        // Tab goes all the way round: no two stops that hold each other
+        int back = 0;
+        for (int i = 1; i <= 60 && !back; ++i) {
+            QTest::keyClick(m_win, Qt::Key_Tab);
+            if (hasKeys(u"clearAll"_s))
+                back = i;
+        }
+        QVERIFY2(back > 3, qPrintable(u"back at Clear all after %1 presses"_s.arg(back)));
+        // without the bar the order is as it was
+        QMetaObject::invokeMethod(m_feed, "undoClear");
+        QVERIFY(waitFor([&] { return !shown(u"undoBar"_s); }));
+        pill->forceActiveFocus(Qt::TabFocusReason);
+        QTest::keyClick(m_win, Qt::Key_Tab);
+        QVERIFY(hasKeys(u"filterButton"_s));
+    }
+
+    void a_new_source_of_a_chosen_name_is_shown_too()
+    {
+        openLoaded();
+        choose(u"Apps"_s);
+        QCOMPARE(m_feed->property("sourceFilter").toString(), u"app.installed"_s);
+        QTRY_COMPARE(rows(m_feed), 1);
+        m_fake->config({{u"add_notification"_s, QJsonObject{{u"title"_s, u"Another app"_s}, {u"source"_s, u"installed"_s}}}});
+        QTRY_COMPARE(rows(m_feed), 2);
+        QStringList ids = m_feed->property("sourceFilter").toString().split(u',');
+        ids.sort();
+        QCOMPARE(ids, (QStringList{u"app.installed"_s, u"installed"_s}));
+        // a source with other words does not join
+        m_fake->config({{u"add_notification"_s, QJsonObject{{u"title"_s, u"A worker"_s}, {u"source"_s, u"worker.join"_s}}}});
+        QVERIFY(waitFor([&] { return m_feed->property("sources").toStringList().contains(u"worker.join"_s); }));
+        QCOMPARE(rows(m_feed), 2);
+        QVERIFY(!m_feed->property("sourceFilter").toString().contains(u"worker.join"_s));
+    }
+
     // Stays last: every test after it would start signed out.
     void signing_out_drops_it()
     {

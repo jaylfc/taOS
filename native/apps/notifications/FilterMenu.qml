@@ -14,6 +14,8 @@ C.Popup {
     objectName: "filterMenu"
     property var store                // the NotificationFeed
     property Item button              // what opened it
+    property Item undo                // where the focus goes after a clear by keyboard
+    property Item handOn: null
     property bool sheet: false        // a phone: from the bottom, with "Clear all" in it
     property bool byKeyboard: false
     property int current: 0
@@ -67,7 +69,7 @@ C.Popup {
         return out
     }
 
-    function choose(line) {
+    function choose(line, byKeys) {
         if (!line || !line.usable)
             return
         const key = line.key
@@ -79,6 +81,8 @@ C.Popup {
             store.unreadOnly = !store.unreadOnly
         } else if (key === "clear") {
             store.clearAll()
+            if (byKeys)
+                handOn = undo
         } else if (key === "read") {
             store.markAllRead()
         } else if (line.ids !== undefined) {
@@ -115,7 +119,25 @@ C.Popup {
 
     onAboutToShow: { flick.contentY = 0; place() }
     onOpened: focusLine(0)
-    onClosed: if (button) button.forceActiveFocus(byKeyboard ? Qt.TabFocusReason : Qt.PopupFocusReason)
+    onClosed: {
+        const to = handOn && handOn.visible ? handOn : button
+        if (to)
+            to.forceActiveFocus(handOn || byKeyboard ? Qt.TabFocusReason : Qt.PopupFocusReason)
+        handOn = null
+    }
+    // A filter on "Apps" means every source of that name, also one that turns up while it is on.
+    Connections {
+        target: root.store
+        function onCountsChanged() {
+            const chosen = root.store.sourceFilter.split(",").filter(id => id !== "")
+            if (chosen.length === 0)
+                return
+            const names = chosen.map(id => Logic.sourceName(id))
+            const late = root.store.sources.filter(id => chosen.indexOf(id) < 0 && names.indexOf(Logic.sourceName(id)) >= 0)
+            if (late.length > 0)
+                root.store.sourceFilter = chosen.concat(late).join(",")
+        }
+    }
     Connections {
         target: root.parent
         function onWidthChanged() { Qt.callLater(root.place) }
@@ -166,8 +188,8 @@ C.Popup {
                     Accessible.name: words
                     Accessible.checkable: line.tickable === true
                     Accessible.checked: ticked
-                    Accessible.onPressAction: root.choose(line)
-                    onClicked: root.choose(line)
+                    Accessible.onPressAction: root.choose(line, false)
+                    onClicked: root.choose(line, false)
                     Keys.onPressed: (e) => {
                         e.accepted = true
                         if (e.key === Qt.Key_Up) {
@@ -176,7 +198,7 @@ C.Popup {
                             root.step(1)
                         } else if (e.key === Qt.Key_Return || e.key === Qt.Key_Enter || e.key === Qt.Key_Space) {
                             root.byKeyboard = true
-                            root.choose(row.line)
+                            root.choose(row.line, true)
                         } else if (e.key === Qt.Key_Escape) {
                             root.byKeyboard = true
                             root.close()
