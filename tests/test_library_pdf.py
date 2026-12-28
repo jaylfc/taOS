@@ -3,11 +3,13 @@ from __future__ import annotations
 
 import base64
 import json
+import threading
 from pathlib import Path
 
 import pytest
 import pytest_asyncio
 
+from tinyagentos import library_pipeline
 from tinyagentos.library_pipeline import run_pipeline
 from tinyagentos.library_store import LibraryStore
 
@@ -89,3 +91,26 @@ async def test_pdf_with_a_short_filter_name_on_an_inline_image_is_read(lib_store
     assert (await lib_store.get_item(item_id))["status"] == "ready"
     written = (storage_dir / "text" / f"{item_id}_pdf.txt").read_text()
     assert "Before" in written and "After" in written
+
+
+@pytest.mark.asyncio
+async def test_pdf_is_read_outside_the_event_loop(lib_store, storage_dir, monkeypatch):
+    """A large PDF must not hold up other requests while its text is read."""
+    threads = []
+    real = library_pipeline.read_pdf
+
+    def spy(path):
+        threads.append(threading.get_ident())
+        return real(path)
+
+    monkeypatch.setattr(library_pipeline, "read_pdf", spy)
+    file_path = storage_dir / "plain.pdf"
+    _write_pdf(file_path, b"BT /F1 12 Tf 20 100 Td (Hello) Tj ET", b"")
+    item_id = await lib_store.create_item(
+        kind="pdf", title="plain.pdf", storage_path=str(file_path)
+    )
+
+    await run_pipeline(lib_store, item_id, storage_dir)
+
+    assert (await lib_store.get_item(item_id))["status"] == "ready"
+    assert threads and threading.get_ident() not in threads

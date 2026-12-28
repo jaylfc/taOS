@@ -255,7 +255,7 @@ class PdfProcessor(Processor):
             return artifacts
 
         try:
-            page_count, pages_text = read_pdf(p)
+            page_count, pages_text = await asyncio.to_thread(read_pdf, p)
         except UnreadablePdfError as exc:
             await self._record_rejection(item, str(exc))
             return artifacts
