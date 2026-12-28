@@ -6,6 +6,7 @@ import json
 from unittest.mock import ANY
 
 import pytest
+from httpx import ASGITransport, AsyncClient
 
 from .conftest import LIST, TLS, bearer, delta, full, row
 
@@ -27,22 +28,38 @@ def fast(monkeypatch):
 
 class Stream:
     """The real /events route through the whole app. httpx hands the body over
-    only when the response ends, so revoking the device ends it."""
+    only when the response ends, so revoking the device ends it. What the app
+    has sent so far is kept in ``sent``, for tests that wait for an event."""
 
     def __init__(self, live, device, last_event_id=None):
         self.live, self.device = live, device
+        self.sent = b""
         headers = bearer(device["scoped_token"])
         if last_event_id is not None:
             headers["Last-Event-ID"] = str(last_event_id)
 
+        async def app(scope, receive, send):
+            async def keep(message):
+                if message["type"] == "http.response.body":
+                    self.sent += message.get("body", b"")
+                await send(message)
+
+            await live.app(scope, receive, keep)
+
         async def run():
-            async with live.anon(TLS) as c:
+            async with AsyncClient(transport=ASGITransport(app=app), base_url=TLS) as c:
                 return await c.get(EVENTS, headers=headers)
 
         self.task = asyncio.ensure_future(run())
 
     async def settle(self):
+        """Time for something that must NOT come. For an event that must come
+        use ``events``: a busy machine can take longer than this."""
         await asyncio.sleep(0.4)
+
+    async def events(self, count: int):
+        """Wait until ``count`` session events were sent."""
+        await self.until(lambda: len(_session_events(self.sent.decode())) >= count)
 
     async def until(self, seen, timeout=10):
         """Wait for ``seen()`` to be true, polling every 0.01 s, instead of
@@ -164,8 +181,10 @@ async def test_two_people_never_see_each_other(live, clock, fast):
     assert [s["project"] for s in (await live.get_list(bob_dev)).json()["sessions"]] == ["bobs-secret"]
 
     admin_stream, bob_stream = Stream(live, admin_dev), Stream(live, bob_dev)
-    await admin_stream.settle()
+    await admin_stream.events(1)
+    await bob_stream.events(1)
     await live.sync(bob_cred, delta(row(project="bobs-secret", state="waiting")))
+    await bob_stream.events(2)
     await admin_stream.settle()
     admin_text, bob_text = await admin_stream.end(), await bob_stream.end()
     assert "bobs-secret" not in admin_text and "admins-own" not in bob_text
@@ -182,13 +201,13 @@ async def test_stream_carries_snapshot_then_changes(live, clock, fast):
     listed = (await live.get_list(device)).json()
     sid = listed["sessions"][0]["id"]
     stream = Stream(live, device, last_event_id=listed["cursor"])
-    await stream.settle()
+    await stream.events(1)
     await live.sync(cred, delta(row(state="waiting")))
-    await stream.settle()
+    await stream.events(2)
     clock.t += 61
-    await stream.settle()
+    await stream.events(3)
     await live.sync(cred, full())
-    await stream.settle()
+    await stream.events(4)
     events = _session_events(await stream.end())
     assert [e for e, _ in events] == [
         "coding_sessions.snapshot", "coding_session.upsert",
@@ -207,7 +226,7 @@ async def test_resume_shows_what_ended_while_disconnected(live, clock, fast):
     cursor = (await live.get_list(device)).json()["cursor"]
     await live.sync(cred, full())  # ends while no stream is open
     stream = Stream(live, device, last_event_id=cursor)
-    await stream.settle()
+    await stream.events(1)
     assert _session_events(await stream.end()) == [("coding_sessions.snapshot", {"sessions": []})]
 
 
@@ -220,9 +239,10 @@ async def test_device_without_the_right_gets_no_session_event(live, clock, fast)
     allowed = await live.device(live.admin_id)
     plain = await live.device(live.admin_id, right=False)
     a, b = Stream(live, allowed), Stream(live, plain)
-    await a.settle()
+    await a.events(1)
     await live.sync(cred, delta(row(project="quiet-project", state="waiting")))
-    await a.settle()
+    await a.events(2)
+    await b.settle()
     text = await b.end()
     assert _session_events(text) == [] and "quiet-project" not in text
     assert len(_session_events(await a.end())) == 2
@@ -239,7 +259,7 @@ async def test_switching_the_right_off_stops_a_running_stream(live, clock, fast)
     await live.sync(cred, full(row()))
     device = await live.device(live.admin_id)
     stream = Stream(live, device)
-    await stream.settle()
+    await stream.events(1)
     r = await live.admin.put(_switch(device), json={"enabled": False})
     assert r.status_code == 200, r.text
     await live.sync(cred, delta(row(state="waiting")))
