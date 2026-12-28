@@ -428,7 +428,10 @@ restart changes nothing on disk.
   If you changed it meanwhile it stays. If a script of yours calls ours, the script and ours stay.
 - The command keeps, per session, `~/.local/state/taos/ai-limits/<tool>-<hash>.json` (mode 600,
   folder 700): tool, windows and time. No path, model, e-mail or session id, no network.
-- The collector sends one entry per tool and bucket with a full list and when it changed, and removes
+- The collector sends the readings with a full list and when they changed: one entry per tool and
+  bucket, more only where several readings of a window still count, by the rule above. It sends at
+  most 16; a plan that does not fit goes as one entry with the highest use and the newest reset.
+  It removes
   readings whose windows have all passed or that are older than 8 days; of the rest, the newest 500
   files count. An answer of 400 or 422 to a
   message with `limits` is followed by one full list without them (a controller set back to an older

@@ -22,6 +22,7 @@ _KEPT_S = 8 * 86400
 _SAME_RESET_S = 300
 _MOST_BYTES = 8192
 _MOST_FILES = 500
+_MOST_ENTRIES = 16  # what the controller reads of one message
 
 
 def _load(path: Path) -> list[tuple[str, str, float, float]] | None:
@@ -43,11 +44,47 @@ def _load(path: Path) -> list[tuple[str, str, float, float]] | None:
         return None
 
 
-def _newer(new: tuple, old: tuple) -> bool:
-    """(used, resets_at): the later reset wins, within the same one the higher use."""
-    if abs(new[1] - old[1]) > _SAME_RESET_S:
-        return new[1] > old[1]
-    return new[0] > old[0]
+def _kept(readings: list, now: float) -> list:
+    """The ``(used, resets_at)`` of one window that can still count, the newest
+    reset first: the controller's own rule, so it gets the readings and not an
+    answer made from them. Expired ones only count when nothing is running."""
+    readings = [r for r in readings if r[1] > now] or readings
+    newest = max((r[1] for r in readings), default=0)
+    out: list = []
+    for used, reset in sorted(readings, key=lambda r: (-r[1], -r[0])):
+        if reset >= newest - _SAME_RESET_S and (not out or used > out[-1][0]):
+            out.append((used, reset))
+    return out
+
+
+def _entry(tool: str, bucket: str, windows: dict) -> dict:
+    return {"tool": tool, "bucket": bucket, "windows": [
+        {"kind": k, "used": windows[k][0], "resets_at": windows[k][1]}
+        for k in ("5h", "week") if k in windows]}
+
+
+def _entries(found: dict, now: float) -> list[dict]:
+    """``{(tool, bucket): [session, ...]}`` -> the field. Nearly always one
+    entry a plan; more only where several readings of a window still count."""
+    firsts, rest = [], []
+    room = _MOST_ENTRIES - len(found)  # every plan has its first entry
+    for (tool, bucket), sessions in sorted(found.items()):
+        week = max((s["week"][1] for s in sessions if "week" in s), default=None)
+        current = [s for s in sessions  # not from before the week rolled over: its 5h too
+                   if "week" not in s or s["week"][1] >= week - _SAME_RESET_S]
+        kept = {k: _kept([s[k] for s in current if k in s], now) for k in ("5h", "week")}
+        first = {k: v[0] for k, v in kept.items() if v}
+        # A further 5h reading goes with the newest week, so the controller
+        # judges its week like the first one's.
+        more = [{**first, "5h": five} for five in kept["5h"][1:]]
+        more += [{"week": one} for one in kept["week"][1:]]
+        if len(more) > room:  # no place: never more left than the readings say
+            first = {k: (v[-1][0], v[0][1]) for k, v in kept.items() if v}
+            more = []
+        room -= len(more)
+        firsts.append(_entry(tool, bucket, first))
+        rest += [_entry(tool, bucket, one) for one in more]
+    return firsts + rest
 
 
 def _newest_first(folder: Path, now: float) -> list[tuple[str, Path, float]]:
@@ -76,8 +113,7 @@ def _newest_first(folder: Path, now: float) -> list[tuple[str, Path, float]]:
 
 
 def read_folder(home: Path, now: float) -> list[dict]:
-    """The ``limits`` field from all readings, one entry for each tool and
-    bucket. Removes what is old, only names of our own pattern."""
+    """The ``limits`` field from all readings. Removes what is old, only names of our own pattern."""
     found: dict[tuple[str, str], list[dict]] = {}
     counted = 0
     for tool, path, age in _newest_first(state_folder(home), now):
@@ -96,20 +132,7 @@ def read_folder(home: Path, now: float) -> list[dict]:
             by_bucket.setdefault(bucket, {})[kind] = (used, reset)
         for bucket, one in by_bucket.items():
             found.setdefault((tool, bucket), []).append(one)
-    out = []
-    for (tool, bucket), sessions in sorted(found.items()):
-        week = max((s["week"][1] for s in sessions if "week" in s), default=None)
-        merged: dict[str, tuple] = {}
-        for session in sessions:
-            if "week" in session and session["week"][1] < week - _SAME_RESET_S:
-                continue  # from before the week rolled over: its 5h too
-            for kind, value in session.items():
-                if kind not in merged or _newer(value, merged[kind]):
-                    merged[kind] = value
-        out.append({"tool": tool, "bucket": bucket, "windows": [
-            {"kind": k, "used": merged[k][0], "resets_at": merged[k][1]}
-            for k in ("5h", "week") if k in merged]})
-    return out
+    return _entries(found, now)
 
 
 class Limits:

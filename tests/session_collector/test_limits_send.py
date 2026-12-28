@@ -4,6 +4,7 @@ on the other end."""
 from __future__ import annotations
 
 import asyncio
+import itertools
 import json
 import os
 import time
@@ -332,3 +333,69 @@ async def test_the_newest_500_files_count_and_old_ones_beyond_are_still_tidied(h
     assert got["windows"] == [{"kind": "week", "used": 1, "resets_at": week}]
     assert not passed.exists() and not ancient.exists()
     assert len(readings(home)) == 503  # beyond the cap: not counted, not removed
+
+
+def _chain(home, order, week, five):
+    """(80, R), (60, R+200), (40, R+400), one file each, oldest first in *order*."""
+    for age, i in enumerate(reversed(order)):
+        used, later = ((80, 0), (60, 200), (40, 400))[i]
+        _file(home, _n(i), ("main", "week", 1, week), ("main", "5h", used, five + later),
+              age=60 * age)
+
+
+async def test_a_chain_of_readings_gives_the_same_message_in_every_file_order(home):
+    now = time.time()
+    week, five = now + 86400, now + 3600
+    seen = []
+    for order in itertools.permutations(range(3)):
+        _chain(home, order, week, five)
+        seen.append(read_folder(home, now))
+    w = {"kind": "week", "used": 1, "resets_at": week}
+    # (80, R) is more than 5 minutes behind the newest reset. The other two both
+    # still count, so both are sent: the newest reset first.
+    assert seen == [[
+        {"tool": "claude", "bucket": "main",
+         "windows": [{"kind": "5h", "used": 40, "resets_at": five + 400}, w]},
+        {"tool": "claude", "bucket": "main",
+         "windows": [{"kind": "5h", "used": 60, "resets_at": five + 200}, w]},
+    ]] * 6
+
+
+async def test_two_weeks_that_both_still_count_are_both_sent(home):
+    now = time.time()
+    week = now + 86400
+    _file(home, _n(1), ("main", "week", 70, week))
+    _file(home, _n(2), ("main", "week", 20, week + 200))
+    assert read_folder(home, now) == [
+        {"tool": "claude", "bucket": "main",
+         "windows": [{"kind": "week", "used": 20, "resets_at": week + 200}]},
+        {"tool": "claude", "bucket": "main",
+         "windows": [{"kind": "week", "used": 70, "resets_at": week}]},
+    ]
+
+
+async def test_a_running_reading_goes_before_an_expired_one(home):
+    now = time.time()
+    week = now + 86400
+    _file(home, _n(1), ("main", "week", 1, week), ("main", "5h", 90, now - 50))
+    _file(home, _n(2), ("main", "week", 1, week), ("main", "5h", 10, now + 100))
+    got, = read_folder(home, now)
+    assert got["windows"][0] == {"kind": "5h", "used": 10, "resets_at": now + 100}
+
+
+async def test_more_than_the_controller_reads_every_plan_keeps_a_place(home):
+    now = time.time()
+    week, five = now + 86400, now + 3600
+    plans = [("antigravity", "gemini"), ("antigravity", "other"), ("claude", "main")]
+    for p, (tool, bucket) in enumerate(plans):
+        for i in range(10):  # all ten can still count: less use, a later reset
+            _file(home, _n(100 * p + i, tool), (bucket, "week", 1, week),
+                  (bucket, "5h", 50 - i, five + 10 * i))
+    got = read_folder(home, now)
+    assert len(got) <= 16
+    assert [(e["tool"], e["bucket"]) for e in got[:3]] == plans
+    by_plan = {plan: [e for e in got if (e["tool"], e["bucket"]) == plan] for plan in plans}
+    assert [len(by_plan[p]) for p in plans] == [10, 1, 1]
+    for plan in plans[1:]:  # no room: one entry, the highest use until the newest reset
+        assert by_plan[plan][0]["windows"][0] == {
+            "kind": "5h", "used": 50, "resets_at": five + 90}

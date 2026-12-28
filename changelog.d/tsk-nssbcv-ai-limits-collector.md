@@ -8,6 +8,8 @@
     runs, with the same input, output and exit code. Antigravity keeps its default line.
   - With the switch off, your old setting comes back, unless you changed it in the meantime, and the
     files taOS made are removed.
+  - With several sessions open, the readings that still count are sent as they are, so taOS shows
+    the same numbers as the sessions themselves report, in whatever order they were written.
   - Only the tool, the usage windows and the time are kept and sent. No sign-in token is read, no
     address of the tools' makers is called, and no path, model, e-mail or session id is stored.
   - A settings file that is not valid JSON, is a link or belongs to someone else is never touched;
