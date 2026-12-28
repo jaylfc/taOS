@@ -18,10 +18,14 @@ PIECES = (
     "taos-bar taos-dock taos-window taos-display taos-theme taos-launcher taos-search taos-notifyd "
     "taos-pilld taos-appgroups taos-desktop-icons taos-toasts taos-saver-host"
 ).split()
-APPS = (
-    "taos-dashboard taos-notifications taos-decisions taos-settings taos-agents taos-messages "
-    "taos-projects taos-task taos-store taos-setup"
-).split()
+# One desktop file per app of ours; its Exec line names the program the apps build makes.
+APPS = sorted(
+    line.removeprefix("Exec=").split()[0]
+    for entry in (NATIVE / "apps" / "desktop").glob("my.taos.*.desktop")
+    for line in entry.read_text().splitlines()
+    if line.startswith("Exec=")
+)
+
 
 def _stand_in(path: Path) -> None:
     path.write_text("#!/bin/sh\nexit 0\n")
@@ -134,6 +138,14 @@ def test_bundle_without_kwin_glassregion_qml_fails(tmp_path):
     r = _check(_bundle(tmp_path, [*PIECES, "taos-overview-desktop"], with_kwin_qml=False))
     assert r.returncode == 1, r.stdout + r.stderr
     assert "opt/taos/shell/kwin-qml/org/taos/kwin/glassregion/qmldir" in r.stderr
+
+
+def test_bundle_without_one_of_our_apps_fails(tmp_path):
+    root = _unpacked(tmp_path, _bundle(tmp_path, [*PIECES, "taos-overview-desktop"]))
+    (root / "opt/taos/apps/bin/taos-cluster").unlink()
+    r = subprocess.run(["python3", str(CHECK), str(root)], capture_output=True, text=True)
+    assert r.returncode == 1, r.stdout + r.stderr
+    assert "opt/taos/apps/bin/taos-cluster" in r.stderr
 
 
 def test_ci_checks_the_packed_bundle():

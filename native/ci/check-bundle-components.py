@@ -13,6 +13,9 @@ usr/local/bin) or as a program of the KWin component (opt/taos/kwin/bin).
 A program built for the tests only (its name ends in -for-tests) must not be in the bundle: such a program
 takes settings from its caller that the shipped one refuses.
 
+Every app of ours with a desktop file (native/apps/desktop) must be in the bundle: the program, its wrapper and the
+desktop file. The installer only warns about an app it did not find, and Cluster was once left out that way.
+
 A program that a grant of ours names (opt/taos/kwin/share/applications) must be in the bundle. With the session
 package given, every file under opt/taos/kwin must be in that package too: a desktop update takes the folder from
 the package alone, so a file that is only in the bundle never reaches a desktop that updates.
@@ -26,6 +29,7 @@ import tempfile
 from pathlib import Path
 
 PROFILE = "opt/taos/kwin/shell.env"
+APP_DESKTOP_FILES = Path(__file__).resolve().parents[1] / "apps/desktop"
 
 
 def missing_components(root):
@@ -52,6 +56,20 @@ def missing_granted(root):
         for program in re.findall(r"^Exec=/(opt/taos/\S+)", grant.read_text(), re.M):
             if not (root / program).is_file():
                 missing.append(f"{program} (granted by {grant.name})")
+    return missing
+
+
+def missing_apps(root):
+    """The files of our own apps (one desktop file each in the source) that the bundle lacks."""
+    entries = sorted(APP_DESKTOP_FILES.glob("my.taos.*.desktop"))
+    if not entries:
+        return [f"any app: there is no desktop file in {APP_DESKTOP_FILES}"]
+    missing = []
+    for entry in entries:
+        name = re.search(r"^Exec=(\S+)", entry.read_text(), re.M).group(1)
+        for path in (f"opt/taos/apps/bin/{name}", f"usr/local/bin/{name}", f"usr/local/share/applications/{entry.name}"):
+            if not (root / path).is_file():
+                missing.append(path)
     return missing
 
 
@@ -93,7 +111,7 @@ def main(argv):
         else:
             root = Path(tmp)
             subprocess.run(["tar", "--zstd", "-xf", str(source), "-C", tmp], check=True)
-        missing = missing_components(root) + missing_granted(root) + missing_kwin_qml(root)
+        missing = missing_components(root) + missing_apps(root) + missing_granted(root) + missing_kwin_qml(root)
         unpackaged = not_in_package(root, Path(argv[2])) if len(argv) == 3 else []
         unwanted = test_programs(root)
     for path in missing:
