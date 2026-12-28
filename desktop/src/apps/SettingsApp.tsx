@@ -35,8 +35,10 @@ import { useIsMobile } from "@/hooks/use-is-mobile";
 import { useThemeStore } from "@/stores/theme-store";
 import { WALLPAPER_FIT_OPTIONS } from "@/stores/theme-store";
 import { useDockStore } from "@/stores/dock-store";
+import { useLookStore } from "@/stores/look-store";
 import { useLayoutStore } from "@/stores/layout-store";
 import { ThemesPanel } from "@/apps/SettingsApp/ThemesPanel";
+import { WindowFrameSection } from "@/apps/SettingsApp/WindowFrameSection";
 import { safeFetch, ProgressBar, RestartProgressModal } from "@/apps/SettingsApp/_shared";
 import { WallpaperPicker } from "@/components/WallpaperPicker";
 import { UpdatesSection } from "@/apps/SettingsApp/UpdatesPanel";
@@ -819,6 +821,8 @@ export function DesktopDockSection() {
   const dockPosition = useDockStore((s) => s.position);
   const applyDockSize = useDockStore((s) => s.setIconSize);
   const applyDockPosition = useDockStore((s) => s.setPosition);
+  const look = useLookStore((s) => s.look);
+  const setLook = useLookStore((s) => s.setLook);
   const fullscreenOnLaunch = useLayoutStore((s) => s.fullscreenOnLaunch);
   const setFullscreenOnLaunch = useLayoutStore((s) => s.setFullscreenOnLaunch);
 
@@ -838,7 +842,12 @@ export function DesktopDockSection() {
   const wallpaperLabel = currentWallpaper?.label ?? "Unknown";
 
   const isLight = scheme === "light";
-  const thumbImage = isLight && wallpaperLightImage ? wallpaperLightImage : wallpaperImage;
+  // tsk-eklkjk: a wallpaper that ships per-size files also carries a small
+  // thumb.jpg for the picker tile (never the 4K file); the single-image
+  // wallpapers keep the plain image. `thumb` is a top-level Wallpaper field,
+  // not a key inside the size-keyed `files` map.
+  const thumbImage =
+    currentWallpaper?.thumb ?? (isLight && wallpaperLightImage ? wallpaperLightImage : wallpaperImage);
   const thumbFallback = isLight && wallpaperLightFallback ? wallpaperLightFallback : wallpaperFallback;
 
   const thumbnailStyle: React.CSSProperties =
@@ -930,6 +939,30 @@ export function DesktopDockSection() {
             ))}
           </div>
         </Card>
+
+        <Card className="p-4">
+          <p className="text-sm font-medium mb-3">Look</p>
+          <div className="flex gap-2" role="group" aria-label="Look">
+            {(
+              [
+                { value: "glass", label: "Glass" },
+                { value: "classic", label: "Classic" },
+              ] as const
+            ).map((opt) => (
+              <Button
+                key={opt.value}
+                variant={look === opt.value ? "secondary" : "outline"}
+                size="sm"
+                onClick={() => setLook(opt.value)}
+                aria-pressed={look === opt.value}
+              >
+                {opt.label}
+              </Button>
+            ))}
+          </div>
+        </Card>
+
+        <WindowFrameSection />
 
         <Card className="p-4">
           <p className="text-sm font-medium mb-3">Dock position</p>

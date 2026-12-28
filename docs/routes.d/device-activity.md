@@ -28,7 +28,8 @@ and in which thread, never what was written:
   `memory`, `reviewer` or `model`; `pulses[].kind` is `message`, `request`,
   `answer`, `save` or `exchange`.
 - `reviewer` appears after Memory when this device sees at least one Reviewer
-  line from the last hour. Facts: `Last` (the agent that asked), then `Result`
+  line from the last hour, or while the owner has any stored review use for an
+  agent it shows (then with no facts until a review happens again). Facts: `Last` (the agent that asked), then `Result`
   (`Passed`, `Changes needed` or `No result`) when the newest seen review is
   done, then `Model` (short name) when the device may see models. They are of the
   newest review only, never the result of the one before. A review line
@@ -37,8 +38,16 @@ and in which thread, never what was written:
   pulses: an agent that is off or belongs to somebody else leaves no Reviewer
   node, no line and no model light.
 - Models (`model:<name>`) only with the right `activity:read`, off by default:
-  each one asked in the last hour, at most six, with the number of answers and
-  for the gateway the provider. A request through the LLM gateway is a
+  each one asked in the last hour, or the newest model of its agent and route
+  for an agent the owner shows, at most twelve, with the number of answers and
+  for the gateway the provider. The stay rule counts the `session` and `''`
+  routes only when the device holds `sessions:read`, the permission an answer in
+  a coding session needs; a device without it sees neither such a model's node
+  nor its last time. The gateway and review routes are not gated. A model whose
+  last answer is older than the hour stays while its agent is shown, with
+  `No answers in the last hour`; it leaves when the owner hides it or its agent
+  is switched off or stopped. A
+  request through the LLM gateway is a
   `request` and an `answer`; one that failed or broke off has no `answer`. An
   answer in a coding session is one `exchange` from `session:<id>` through the
   model and back; it needs `sessions:read` too. A model's name is short ("Opus",

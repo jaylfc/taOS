@@ -3,35 +3,19 @@ import type { ThemeConfig } from "@/theme/theme-config";
 import { ALLOWED_TOKENS } from "@/theme/theme-config";
 import { BUILTIN_THEMES } from "@/theme/builtin-themes";
 import { randomId } from "@/lib/uid";
+// tsk-eklkjk: the Wallpaper type and the five owner-requested wallpapers live
+// in builtin-wallpapers.ts (split out so this file stays within its size
+// baseline). Re-exported so existing importers of `Wallpaper` from theme-store
+// keep working.
+import { BUILTIN_WALLPAPERS } from "@/stores/builtin-wallpapers";
+
+export type { Wallpaper } from "@/stores/builtin-wallpapers";
+import type { Wallpaper } from "@/stores/builtin-wallpapers";
 
 // Wallpapers are split into (image, fallback) pairs rather than a single
 // background-shorthand so CSS media queries can control background-size
 // per viewport (cover on desktop, contain on mobile so the full image is
 // visible instead of cropped at the edges).
-
-export interface Wallpaper {
-  id: string;
-  label: string;
-  image: string; // desktop background-image (empty for animated wallpapers)
-  mobileImage?: string; // portrait-cropped variant, falls back to `image` if absent
-  fallback: string; // background-color used as a fallback colour behind the image
-  // "image" = CSS background (url/gradient); "animated" = a live render component
-  // selected by `component`. Defaults to "image" when absent.
-  kind?: "image" | "animated";
-  // Render component id for animated wallpapers (e.g. "neural"). New animated
-  // wallpapers register a renderer and reference it here.
-  component?: string;
-  // Optional default slogan overlaid (centered) on top of this wallpaper. null /
-  // absent = no slogan. The overlay is generic, not tied to any wallpaper kind;
-  // the user can toggle it off. Styling (colour/size/effects) defaults for now.
-  overlayText?: string | null;
-  // Optional light-scheme variants. When the active theme reads as light, these
-  // are used instead so the wallpaper inverts with the theme. Fall back to the
-  // dark image when absent.
-  lightImage?: string;
-  lightMobileImage?: string;
-  lightFallback?: string;
-}
 
 // Section of wallpaper items shown in the picker, grouped by source.
 export interface WallpaperSection {
@@ -123,6 +107,10 @@ const WALLPAPERS: Wallpaper[] = [
     image: "linear-gradient(165deg, #16181f 0%, #1f232c 50%, #252a35 100%)",
     fallback: "#16181f",
   },
+  // tsk-eklkjk: the five owner-requested wallpapers (builtin-wallpapers.ts),
+  // each carrying per-size picture files that pickWallpaperFile() matches to
+  // the viewport.
+  ...BUILTIN_WALLPAPERS,
 ];
 
 // Default wallpaper for taOS Dark: the animated graphite field.
@@ -140,6 +128,10 @@ function wallpaperFields(wp: Wallpaper, id: string) {
     wallpaperLightImage: wp.lightImage ?? "",
     wallpaperLightMobileImage: wp.lightMobileImage ?? wp.lightImage ?? "",
     wallpaperLightFallback: wp.lightFallback ?? wp.fallback,
+    // tsk-eklkjk: the per-size picture files (dark + light) so a consumer can
+    // pick the picture that fits the viewport with pickWallpaperFile(). Undefined
+    // for the wallpapers that ship a single image (they have no files map).
+    wallpaperFiles: wp.files,
     wallpaperKind: wp.kind ?? "image",
     wallpaperComponent: wp.component ?? null,
     wallpaperOverlayText: wp.overlayText ?? null,
@@ -244,6 +236,10 @@ interface ThemeStore {
   wallpaperLightImage: string;
   wallpaperLightMobileImage: string;
   wallpaperLightFallback: string;
+  // tsk-eklkjk: per-size picture files (dark + light) of the active wallpaper,
+  // or undefined for wallpapers that ship a single image. Consumers feed this to
+  // pickWallpaperFile() with the viewport in device pixels.
+  wallpaperFiles: { dark: Record<string, string>; light: Record<string, string> } | undefined;
   scheme: "light" | "dark";
   wallpaperKind: "image" | "animated";
   wallpaperComponent: string | null;
@@ -285,6 +281,7 @@ export const useThemeStore = create<ThemeStore>((set, get) => ({
   wallpaperLightImage: DEFAULT_WP.lightImage ?? "",
   wallpaperLightMobileImage: DEFAULT_WP.lightMobileImage ?? DEFAULT_WP.lightImage ?? "",
   wallpaperLightFallback: DEFAULT_WP.lightFallback ?? DEFAULT_WP.fallback,
+  wallpaperFiles: DEFAULT_WP.files,
   scheme: "dark",
   wallpaperKind: DEFAULT_WP.kind ?? "image",
   wallpaperComponent: DEFAULT_WP.component ?? null,

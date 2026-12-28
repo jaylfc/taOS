@@ -278,7 +278,13 @@ purge before the entry moves (retry once the bindings file is readable), and a
 restore whose fresh token cannot be installed leaves the container stopped.
 Restores run one at a time: a second restore of the same archive answers `404`.
 `GET /api/agents/containers` follows the agent list's visibility: a member sees
-only their own agents' containers.
+only their own agents' containers. `GET /api/agents/working` returns
+`{"agents": [{"name": ..., "mood": "working|needs_you|idle|paused|offline"}], "working": N}`
+for the signed-in person's own agents only, reusing `saver_cards.agent_mood`
+(live coding session state and open questions) so a running container with no
+active session reports `idle` rather than `working`. No task text, session text,
+or other person's ids are included; per-agent tokens are refused (`403`) and
+unauthenticated calls receive `401`.
 
 **A configured agent's owner is its canonical id, not its name.** Deploy gives a
 repeated display name a unique config name (`helper-2`) while the registry slug
@@ -2716,6 +2722,18 @@ member-visible view of what is loaded.
 - Telemetry is best-effort at every hook: a feed failure is logged and never
   fails a model load or an inference request.
 
+### Which models the screensaver shows
+
+`GET /api/activity/model-switches` (signed-in person only) lists every model the
+person's agents used in the last 30 days, every model with a switch, and every
+model the screensaver picture still keeps: the newest one of each agent and
+route stays there after its hour, until the person hides it. A kept model lists
+the active agents that keep it, under the same filter the picture uses, so it is
+never listed with no agent under it. Models used in a
+coding session count for a device only when it holds `sessions:read`. The uses
+stay on this controller when an agent is moved to another one. Details:
+[`routes.d/device-activity.md`](routes.d/device-activity.md).
+
 ## LoRA Studio routes (session-only, no agent scope)
 
 Route module `tinyagentos/routes/lora_studio.py`. These are OWNER routes: they
@@ -4317,16 +4335,20 @@ Using it: `GET /api/saver/v1/activity?locked=0|1&lock=<32 hex>&boot=&after=` wit
 
 | Level | What the answer holds |
 | --- | --- |
-| `all` | agent, session, service and model nodes with names and facts, pulses, and cards: an open question of an agent (first line, 96 characters) and its current line (180 characters) |
-| `names` | the same without any written text: no node facts, cards only say that there is a question |
+| `all` | agent, session, service and model nodes with names and facts, pulses, and cards: an open question of an agent (first line, 96 characters), its current line (180 characters), what its coding session does right now and that it waits |
+| `names` | the same without any written text: no node facts, cards only say that there is a question, that the agent works or that it waits |
 | `none` | node ids and kinds (`agent`, `session`, `service`; all models are one service), pulses with kinds and times, `view: "locked"`; no names, no cards |
 
-No level carries the name of a thread, a message between agents, thread text, memory text, files or a question's `context`. Only agents the person switched on for activity are in it (`PUT /api/activity/agents/{canonical_id}`), and only that person's open questions. While locked, ids are replaced at every level by values that change with `lock`; `from`, `to` and `via` of every pulse are ids of nodes in the same answer. The current line is the newest of the last 20 stored messages that the agent wrote to the user or to itself, never one to or from another agent, never JSON or a tool or system event; a name that another person's agent has too gives no line. Only a deployed agent has a line, because it gets its name when it is registered and only a restore can change it: an agent from outside can take over a name at any time. There is also none when another agent may have had the name since this one was registered, for example while it was archived. Not noticed is an agent registered earlier that a restore gave the name later and that was then deleted for good. The question shown is the agent's oldest open one among the person's newest 500, asked under its id or its name, with or without `@`. The rows a paired device gets still match a deployed agent by its exact name only, so they can show another question or none. The message store keeps no person, so there is no current line at all while any admin other than the person exists, or while another person has an agent named `user`; a row written by an admin who was later demoted or removed cannot be told apart. An agent node's `mood` is `needs_you`, `paused`, `offline` or `idle`: the hub never says `working`, because nothing there measures it, so `idle` does not mean the agent is resting (the program works it out from the pulses it has seen lately from that agent).
+No level carries the name of a thread, a message between agents, thread text, memory text, files or a question's `context`. Only agents the person switched on for activity are in it (`PUT /api/activity/agents/{canonical_id}`), and only that person's open questions. While locked, ids are replaced at every level by values that change with `lock`; `from`, `to` and `via` of every pulse are ids of nodes in the same answer. The current line is the newest of the last 20 stored messages that the agent wrote to the user or to itself, never one to or from another agent, never JSON or a tool or system event; a name that another person's agent has too gives no line. Only a deployed agent has a line, because it gets its name when it is registered and only a restore can change it: an agent from outside can take over a name at any time. There is also none when another agent may have had the name since this one was registered, for example while it was archived. Not noticed is an agent registered earlier that a restore gave the name later and that was then deleted for good. The question shown is the agent's oldest open one among the person's newest 500, asked under its id or its name, with or without `@`. The rows a paired device gets still match a deployed agent by its exact name only, so they can show another question or none. The message store keeps no person, so there is no current line at all while any admin other than the person exists, or while another person has an agent named `user`; a row written by an admin who was later demoted or removed cannot be told apart. An agent node's `mood` is `working`, `needs_you`, `paused`, `offline` or `idle`. The hub says `working` only for an agent with one live coding session that works; for any other agent nothing there measures it, so `idle` does not mean the agent is resting (the program works it out from the pulses it has seen lately from that agent).
+
+Cards (`cards` in the answer, levels `all` and `names`): `asks` (an open question, or a coding session that waits for its person), `works` (the current step of the agent's own live coding session, `at` = when the step began) and `says` (the current line, `all` only). `works` and a waiting session carry `text`, `tool` and `machine` at `all` only; the text is one of a fixed list, never something the session wrote. A `works` card is in every answer for as long as the step lasts and gone afterwards. An agent with several live sessions has none, because nobody can say which one speaks for it, and neither has one whose session belongs to a registration that is switched off, also when another registration of the same name is shown. When the coding sessions cannot be read, the answer comes without them, as long as none of the person's agents is switched off. With one switched off, the hub needs the sessions to know which to hide, and it keeps that list for up to 10 seconds. While the list stands, the answer comes without the sessions; when it has to be made anew (it ran out, or an agent was switched on or off), the hub refuses the whole answer (`503`) until the sessions can be read again.
+
+Tokens (`tokens` in the answer, `{"rate": <tokens a second>}`, level `all` only, open or locked): how fast the hub's own model servers write, all of them together. Only for a person who is an admin, because the servers belong to the hub and the number counts everybody's requests. It is read from the servers' own counter (`GET <server>/metrics` as JSON with `totals.output_tokens`, `totals.since` and `live`, as the Strata engine gives it), so requests that did not come through the hub count too. Asked are the enabled model servers of the hub's provider list at an address at home (this machine, a private or tailnet address, a local name), never a cloud provider, without a key and without following a redirect, and only while a screensaver asks. The reading runs beside the answer, about every two seconds; a server without such a counter is asked again after a minute. `0` means that a counter is there and nothing is written. No field means that nothing counts: cloud models, other engines and servers that only a worker knows are not counted yet, and nothing is estimated.
 
 The person's switches, one row per computer account and person, made when the computer first asks (owner session + CSRF, own rows only):
 
 - `GET /api/settings/cluster-sso/savers` - `{"savers": [{"node_did","computer","local_uid","shown","open_level","locked_level","last_seen"}]}`.
-- `PUT /api/settings/cluster-sso/savers/{node_did}/{local_uid}` with any of `shown` (bool), `open_level`, `locked_level` (`all`, `names`, `none`). New rows: shown, `open_level` `all`, `locked_level` `none`. Anybody in the room can read what the locked level allows.
+- `PUT /api/settings/cluster-sso/savers/{node_did}/{local_uid}` with any of `shown` (bool), `open_level`, `locked_level` (`all`, `names`, `none`). New rows: shown, `open_level` `all`, `locked_level` `all`; a row with `none` from before that default moves to `all` once, unless the audit has a `saver_settings` line of that person for that computer, or old audit lines were already trimmed. Anybody in the room can read what the locked level allows.
 
 Removing an account deletes that person's computer links, opt-ins, screensaver rows and keys.
 

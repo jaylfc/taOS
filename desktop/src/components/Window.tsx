@@ -2,10 +2,12 @@ import { memo, useCallback, useRef, useState } from "react";
 import { Rnd } from "react-rnd";
 import { motion, useReducedMotion } from "motion/react";
 import { useProcessStore, type WindowState, type SnapPosition } from "@/stores/process-store";
+import { useLookStore } from "@/stores/look-store";
 import { getApp } from "@/registry/app-registry";
 import { getSnapBounds } from "@/hooks/use-snap-zones";
 import { useIsMobile } from "@/hooks/use-is-mobile";
 import { WindowContent } from "./WindowContent";
+import { WindowFrame } from "./window/WindowFrame";
 import { InstallHelperPanel } from "./InstallHelperPanel";
 
 interface Props {
@@ -28,6 +30,9 @@ function WindowImpl({ win, onDrag, onDragStop }: Props) {
   const updatePosition = useProcessStore((s) => s.updatePosition);
   const updateBounds = useProcessStore((s) => s.updateBounds);
   const snapWindow = useProcessStore((s) => s.snapWindow);
+  const classic = useLookStore((s) => s.look) === "classic";
+  const frameStyle = useLookStore((s) => s.frameStyle);
+  const hideInactiveIslands = useLookStore((s) => s.hideInactiveIslands);
   const app = getApp(win.appId);
   const preSnapRef = useRef<{ x: number; y: number; w: number; h: number } | null>(null);
   const isMobile = useIsMobile();
@@ -166,16 +171,38 @@ function WindowImpl({ win, onDrag, onDragStop }: Props) {
         ? { duration: 0.26, ease: [0.4, 0, 0.2, 1] as const }
         : { duration: 0.18, ease: [0.16, 1, 0.3, 1] as const };
 
+  const chrome = {
+    title: app?.name ?? win.appId,
+    maximized: win.maximized,
+    onInstall: app?.pwa && !isMobile ? () => setInstallOpen(true) : undefined,
+    onClose: () => closeWindow(win.id),
+    onMinimize: () => minimizeWindow(win.id),
+    onMaximize: () => maximizeWindow(win.id),
+  };
+  const installPanel = installOpen && app && (
+    <InstallHelperPanel
+      appId={win.appId}
+      appName={app.name}
+      onClose={() => setInstallOpen(false)}
+    />
+  );
+
   return (
     <Rnd
       position={{ x: displayPos.x, y: displayPos.y }}
       size={{ width: displaySize.w, height: displaySize.h }}
       minWidth={minSize.w}
       minHeight={minSize.h}
-      style={{ zIndex: win.zIndex }}
+      style={{
+        zIndex: win.zIndex,
+        // Islands: the gaps between the pills belong to what lies behind the
+        // window; the pills and the content take the pointer back.
+        pointerEvents: win.minimized || (!classic && frameStyle === "islands") ? "none" : undefined,
+      }}
+      resizeHandleWrapperStyle={{ pointerEvents: "auto" }}
       dragHandleClassName="window-titlebar"
       disableDragging={win.maximized || isMobile}
-      enableResizing={!win.maximized && !win.snapped && !isMobile}
+      enableResizing={!win.minimized && !win.maximized && !win.snapped && !isMobile}
       onDragStart={handleDragStart}
       onDrag={handleDrag}
       onDragStop={handleDragStop}
@@ -187,11 +214,17 @@ function WindowImpl({ win, onDrag, onDragStop }: Props) {
       onContextMenu={(e: React.MouseEvent) => e.stopPropagation()}
     >
       <motion.div
-        className={`flex flex-col h-full rounded-[var(--spacing-window-radius)] overflow-hidden border ${
-          win.focused
-            ? "border-shell-border-strong shadow-[var(--shadow-window)]"
-            : "border-shell-border shadow-[var(--shadow-window-unfocused)]"
-        }`}
+        // A minimised window stays mounted but takes no clicks and no focus.
+        inert={win.minimized}
+        className={
+          classic
+            ? `flex flex-col h-full rounded-[var(--spacing-window-radius)] overflow-hidden border ${
+                win.focused
+                  ? "border-shell-border-strong shadow-[var(--shadow-window)]"
+                  : "border-shell-border shadow-[var(--shadow-window-unfocused)]"
+              }`
+            : "flex flex-col h-full"
+        }
         initial={{ opacity: 0, scale: 0.96 }}
         animate={animate}
         transition={transition}
@@ -199,114 +232,39 @@ function WindowImpl({ win, onDrag, onDragStop }: Props) {
           if (win.closing) removeWindow(win.id);
         }}
         style={{
-          backgroundColor: "var(--color-shell-bg)",
+          // Transparent in both glass frames: the frame owns every painted surface
+          // (islands: the pills and the content box; glass: the pane), so no
+          // opaque sheet can lie behind the glass pane and stick out square
+          // behind its rounded corners. No overflow-hidden here either, so the
+          // pane and the content box paint their shadows past the box edge.
+          backgroundColor: classic ? "var(--color-shell-bg)" : "transparent",
           transformOrigin: "center center",
           willChange: dragging ? "transform" : "auto",
-          contain: "layout paint",
-          pointerEvents: win.minimized ? "none" : undefined,
+          // Layout containment only. `paint` would cut everything the children
+          // draw outside this box, which removed the window shadow entirely.
+          contain: classic ? "layout paint" : "layout",
         }}
       >
-        {/* Titlebar — macOS-style traffic lights. Icons appear inside each
-            button when the user hovers anywhere on the group (matches the
-            macOS pattern where hover state is shared across all three). */}
-        <div className="window-titlebar flex items-center h-8 px-3 shrink-0 bg-shell-surface select-none cursor-default">
-          <div className="flex gap-1.5 items-center group/traffic">
-            <button
-              className="w-3 h-3 rounded-full bg-traffic-close hover:brightness-110 flex items-center justify-center"
-              onClick={(e) => { e.stopPropagation(); closeWindow(win.id); }}
-              aria-label="Close window"
-              title="Close"
-            >
-              <svg
-                className="opacity-0 group-hover/traffic:opacity-100 transition-opacity duration-100"
-                width="7" height="7" viewBox="0 0 7 7"
-                style={{ color: "rgba(0,0,0,0.55)" }}
-              >
-                <path d="M1.5 1.5L5.5 5.5M5.5 1.5L1.5 5.5" stroke="currentColor" strokeWidth="1.25" strokeLinecap="round" />
-              </svg>
-            </button>
-            <button
-              className="w-3 h-3 rounded-full bg-traffic-minimize hover:brightness-110 flex items-center justify-center"
-              onClick={(e) => { e.stopPropagation(); minimizeWindow(win.id); }}
-              aria-label="Minimize window"
-              title="Minimize"
-            >
-              <svg
-                className="opacity-0 group-hover/traffic:opacity-100 transition-opacity duration-100"
-                width="7" height="7" viewBox="0 0 7 7"
-                style={{ color: "rgba(0,0,0,0.55)" }}
-              >
-                <path d="M1 3.5H6" stroke="currentColor" strokeWidth="1.25" strokeLinecap="round" />
-              </svg>
-            </button>
-            <button
-              className="w-3 h-3 rounded-full bg-traffic-maximize hover:brightness-110 flex items-center justify-center"
-              onClick={(e) => { e.stopPropagation(); maximizeWindow(win.id); }}
-              aria-label={win.maximized ? "Restore window" : "Maximize window"}
-              title={win.maximized ? "Restore" : "Maximize"}
-            >
-              {win.maximized ? (
-                /* Inward arrows = restore */
-                <svg
-                  className="opacity-0 group-hover/traffic:opacity-100 transition-opacity duration-100"
-                  width="7" height="7" viewBox="0 0 7 7"
-                  style={{ color: "rgba(0,0,0,0.55)" }}
-                >
-                  <path d="M4.5 1V2.5H6M6 2.5L4 4.5" stroke="currentColor" strokeWidth="1.1" strokeLinecap="round" strokeLinejoin="round" fill="none" />
-                  <path d="M2.5 6V4.5H1M1 4.5L3 2.5" stroke="currentColor" strokeWidth="1.1" strokeLinecap="round" strokeLinejoin="round" fill="none" />
-                </svg>
-              ) : (
-                /* Outward arrows = maximize */
-                <svg
-                  className="opacity-0 group-hover/traffic:opacity-100 transition-opacity duration-100"
-                  width="7" height="7" viewBox="0 0 7 7"
-                  style={{ color: "rgba(0,0,0,0.55)" }}
-                >
-                  <path d="M1 3V1H3M1 1L3 3" stroke="currentColor" strokeWidth="1.1" strokeLinecap="round" strokeLinejoin="round" fill="none" />
-                  <path d="M6 4V6H4M6 6L4 4" stroke="currentColor" strokeWidth="1.1" strokeLinecap="round" strokeLinejoin="round" fill="none" />
-                </svg>
-              )}
-            </button>
-          </div>
-          <div className="flex-1 text-center text-xs text-shell-text-secondary truncate">
-            {app?.name ?? win.appId}
-          </div>
-          <div className="w-12 flex items-center justify-end">
-            {app?.pwa && !isMobile && (
-              <button
-                className="flex items-center justify-center w-5 h-5 rounded opacity-50 hover:opacity-90 hover:bg-shell-surface-hover transition-opacity"
-                onClick={(e) => {
-                  e.stopPropagation();
-                  setInstallOpen(true);
-                }}
-                aria-label={`Install ${app.name} as app`}
-                title={`Install ${app.name}`}
-              >
-                <svg width="11" height="11" viewBox="0 0 11 11" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round">
-                  <path d="M5.5 1v6M2.5 5l3 3 3-3" />
-                  <path d="M1 9h9" />
-                </svg>
-              </button>
-            )}
-            {installOpen && app && (
-              <InstallHelperPanel
-                appId={win.appId}
-                appName={app.name}
-                onClose={() => setInstallOpen(false)}
-              />
-            )}
-          </div>
-        </div>
-
-        {/* Content */}
-        <div className="flex-1 overflow-auto bg-shell-bg-deep">
+        {/* Classic look: the title bar of before. Glass look: Islands (default)
+            floats the buttons and the app icon + name as separate glass pills
+            over the wallpaper; Glass frame lays the content into a pane of
+            glass. One frame for all three, so changing the look keeps the
+            running app; it is presentational and owns the drag handle. */}
+        <WindowFrame
+          {...chrome}
+          frameStyle={classic ? "classic" : frameStyle}
+          focused={win.focused}
+          hideInactiveIslands={hideInactiveIslands}
+          iconName={app?.icon ?? ""}
+          installPanel={installPanel}
+        >
           <WindowContent
             appId={win.appId}
             windowId={win.id}
             props={win.props}
             launchNonce={win.launchNonce}
           />
-        </div>
+        </WindowFrame>
       </motion.div>
     </Rnd>
   );

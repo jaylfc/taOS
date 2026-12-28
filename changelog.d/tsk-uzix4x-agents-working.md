@@ -1,0 +1,1 @@
+- Added `GET /api/agents/working` for signed-in sessions so the dock can tell which of a person's agents are actively working (`working`), waiting on a question (`needs_you`), or `idle` using the shared live coding session mood rule from `saver_cards`.
