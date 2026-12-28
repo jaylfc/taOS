@@ -9,6 +9,7 @@
 #include <QScreen>
 #include <cstdio>
 
+#include "dockmetrics.h"
 #include "dockpresence.h"
 #include "glasspanels.h"
 #include "glassregion.h"
@@ -23,8 +24,8 @@ static QString scope(const char *onSway) {
     return QFileInfo::exists(qEnvironmentVariable("SWAYSOCK")) ? QString::fromLatin1(onSway) : QStringLiteral("dock");
 }
 
-DockManager::DockManager(DockController *c, QQmlEngine *engine, Theme *theme, PillClient *pill, QObject *parent)
-    : QObject(parent), m_c(c), m_engine(engine), m_theme(theme), m_pill(pill) {}
+DockManager::DockManager(DockController *c, QQmlEngine *engine, Theme *theme, PillClient *pill, DockMetrics *metrics, QObject *parent)
+    : QObject(parent), m_c(c), m_engine(engine), m_theme(theme), m_pill(pill), m_metrics(metrics) {}
 
 bool DockManager::taskbar() const { return m_theme && m_theme->dockMode() == QLatin1String("taskbar"); }   // "cells" is the floating dock, drawn differently
 
@@ -132,6 +133,10 @@ bool DockManager::showsPillIsland() const {
 }
 
 void DockManager::syncPresence() {
+    if (m_metrics) {
+        const bool dockVisible = !taskbar() && !m_views.isEmpty() && !(m_c->autohide() && !m_c->revealed());
+        m_metrics->setVisible(dockVisible);
+    }
     if (!m_presence) return;
     QStringList outs;
     for (auto it = m_views.cbegin(); it != m_views.cend(); ++it) {

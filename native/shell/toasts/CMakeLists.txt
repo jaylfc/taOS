@@ -3,15 +3,21 @@
 # the taos-notifyd link, the CLI) is a static library so the tests link the very code the binary runs.
 find_package(Qt6 REQUIRED COMPONENTS Core Gui DBus Quick Qml Test)
 
-add_library(taostoasts_core STATIC
+# Headless DND/muted-app filter rules (no QtQuick/QtGui) so daemons like taos-pilld can reuse decide() and ToastSettings.
+add_library(taostoasts_rules STATIC
     src/toast.cpp src/toast.h
-    src/toastsettings.cpp src/toastsettings.h
+    src/toastsettings.cpp src/toastsettings.h)
+target_include_directories(taostoasts_rules PUBLIC src ../common)
+target_link_libraries(taostoasts_rules PUBLIC Qt6::Core)
+set_target_properties(taostoasts_rules PROPERTIES POSITION_INDEPENDENT_CODE ON)
+
+add_library(taostoasts_core STATIC
     src/toastmodel.cpp src/toastmodel.h
     src/notifydlink.cpp src/notifydlink.h
     src/toastcli.cpp src/toastcli.h
     src/toastcontroller.cpp src/toastcontroller.h)
 target_include_directories(taostoasts_core PUBLIC src)
-target_link_libraries(taostoasts_core PUBLIC taos_common taos_iconwatch Qt6::Core Qt6::Gui Qt6::DBus Qt6::Quick Qt6::Qml)
+target_link_libraries(taostoasts_core PUBLIC taostoasts_rules taos_common taos_iconwatch Qt6::Core Qt6::Gui Qt6::DBus Qt6::Quick Qt6::Qml)
 target_compile_definitions(taostoasts_core PUBLIC TAOS_TOASTS_VERSION="${PROJECT_VERSION}")
 
 qt_add_executable(taos-toasts src/main.cpp src/toastmanager.cpp src/toastmanager.h src/toastipc.cpp src/toastipc.h)

@@ -78,6 +78,8 @@ public:
     explicit DockModel(QObject *parent = nullptr);
 
     void setZones(const QVector<DockZone> &zones);
+    void setVisibleMetrics(const QStringList &ids);
+    QStringList visibleMetrics() const { return m_visibleMetrics; }
     void setNotificationCount(int n);                       // -1: unknown
     void setDecisionCount(int n);                           // -1: unknown
     void setDownloads(int count, const QString &newest);   // count -1: unknown
@@ -138,6 +140,7 @@ private:
     QSet<QString> m_launching;
     QVector<SpaceInfo> m_spaces;
     QVector<DockZone> m_zones = DockZones::defaults();
+    QStringList m_visibleMetrics;
     int m_notifications = -1;
     int m_decisions = -1;
     int m_downloads = -1;

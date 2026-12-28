@@ -20,9 +20,10 @@ add_library(taosdock_core STATIC
     src/livesources.cpp src/livesources.h
     src/decisioncount.cpp src/decisioncount.h
     src/pillclient.cpp src/pillclient.h
+    src/dockmetrics.cpp src/dockmetrics.h
     ../common/session/desktopcreds.cpp ../common/session/desktopcreds.h)
 target_include_directories(taosdock_core PUBLIC src ../common/session)
-target_link_libraries(taosdock_core PUBLIC taos_common taos_iconwatch Qt6::Core Qt6::Gui Qt6::Network Qt6::DBus Qt6::Quick Qt6::Qml)
+target_link_libraries(taosdock_core PUBLIC taos_common taos_iconwatch taos_localstats Qt6::Core Qt6::Gui Qt6::Network Qt6::DBus Qt6::Quick Qt6::Qml)
 target_compile_definitions(taosdock_core PUBLIC TAOS_DOCK_VERSION="${PROJECT_VERSION}")
 
 set(TAOS_DOCK_SHARED_BAR_QML
@@ -84,6 +85,7 @@ qt_add_resources(taos-dock dock_resources
         qml/ClockFace.qml
         qml/StatusFace.qml
         qml/PillFace.qml
+        qml/MetricFace.qml
         qml/QuickSettings.qml)
 qt_add_resources(taos-dock dock_bar_resources
     PREFIX /taos/bar
@@ -111,6 +113,7 @@ taos_dock_test(test_dockmenu)
 taos_dock_test(test_taskbarmodel)
 taos_dock_test(test_dockzones)
 taos_dock_test(test_decisioncount)
+taos_dock_test(test_dockmetrics)
 
 # Dev tool: renders the dock, its menu and the settings popover offscreen (tests/dockshot.cpp).
 qt_add_executable(dockshot tests/dockshot.cpp)
@@ -163,7 +166,7 @@ qt_add_resources(test_dockpill dockpill_dock_resources
     FILES qml/Dock.qml qml/Taskbar.qml qml/TaskbarButton.qml qml/DockItem.qml qml/DockMenu.qml
         qml/DockSettings.qml qml/Tip.qml qml/MenuGlyph.qml qml/MenuPanel.qml qml/DockGlass.qml
         qml/ItemFace.qml qml/ZoneGlyph.qml qml/ClockFace.qml qml/StatusFace.qml qml/PillFace.qml
-        qml/QuickSettings.qml)
+        qml/MetricFace.qml qml/QuickSettings.qml)
 qt_add_resources(test_dockpill dockpill_toasts_resources
     PREFIX /taos/toasts
     BASE ${CMAKE_CURRENT_SOURCE_DIR}/../toasts

@@ -24,6 +24,7 @@
 #include <QtQml>
 
 #include "dockcontroller.h"
+#include "dockmetrics.h"
 #include "iconprovider.h"
 #include "pillclient.h"
 #include "theme.h"
@@ -138,6 +139,16 @@ int main(int argc, char **argv) {
     ShotNet shotNet;
     ShotAudio shotAudio;
     ShotBt shotBt;
+    DockMetrics shotMetrics(QDBusConnection(QStringLiteral("dockshot-none")));
+    shotMetrics.setDisableControllerPoll(true);
+    if (a.contains(QLatin1String("--metrics"))) {
+        shotMetrics.setTestAgents(true, 3, {true, true, false, true, false, true, false});
+        shotMetrics.setTestCpu(true, 41, {32, 38, 30, 52, 29, 44, 38, 56, 40, 48, 41});
+        shotMetrics.setTestMemory(true, 62, QStringLiteral("19.8 GB"));
+        shotMetrics.setTestLimits(true, 71, 38);
+        shotMetrics.setTestDisk(true, QStringLiteral("1.2 TB"));
+        dock.attachMetrics(&shotMetrics);
+    }
     PillClient shotPill(QDBusConnection(QStringLiteral("dockshot-none")));
     dock.attachPill(&shotPill);
     const QString pillMode = opt("--pill", QStringLiteral("rest"));
@@ -156,6 +167,7 @@ int main(int argc, char **argv) {
     qmlRegisterSingletonInstance("Taos.Dock", 1, 0, "Dock", &dock);
     qmlRegisterSingletonInstance("Taos.Dock", 1, 0, "DockSettings", dock.settings());
     qmlRegisterSingletonInstance("Taos.Dock", 1, 0, "Pill", &shotPill);
+    qmlRegisterSingletonInstance("Taos.Dock", 1, 0, "Metrics", &shotMetrics);
     qmlRegisterSingletonInstance("Taos.Dock", 1, 0, "Network", &shotNet);
     qmlRegisterSingletonInstance("Taos.Dock", 1, 0, "Audio", &shotAudio);
     qmlRegisterSingletonInstance("Taos.Dock", 1, 0, "Bluetooth", &shotBt);

@@ -140,6 +140,8 @@ bool DockController::effectiveAutohide() const {
 void DockController::setOutputSize(const QSize &s) { m_output = s; relayout(); }
 
 void DockController::relayout() {
+    if (m_inMetricFold) return;
+    syncMetricsFold();
     LayoutInput in;
     in.position = m_settings.position();
     in.size = m_settings.size();

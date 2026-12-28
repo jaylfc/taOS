@@ -94,6 +94,15 @@ bool read(const QString &path, DockConfig *out, QString *error) {
             if (!id.isEmpty() && !out->pinned.contains(id)) out->pinned << id;
         }
     }
+    if (o.value(QStringLiteral("hiddenMetrics")).isArray()) {
+        static const QStringList kValidMetrics = {
+            QStringLiteral("agents"), QStringLiteral("cpu"), QStringLiteral("memory"),
+            QStringLiteral("limits"), QStringLiteral("disk")};
+        for (const QJsonValue &v : o.value(QStringLiteral("hiddenMetrics")).toArray()) {
+            const QString id = v.toString();
+            if (kValidMetrics.contains(id) && !out->hiddenMetrics.contains(id)) out->hiddenMetrics << id;
+        }
+    }
     return true;
 }
 
@@ -116,6 +125,7 @@ bool write(const QString &path, const DockConfig &c, QString *error) {
         o[QStringLiteral("pillMigrated")] = true;
     }
     if (c.zoneStyle != QLatin1String("theme")) o[QStringLiteral("zoneStyle")] = c.zoneStyle;
+    if (!c.hiddenMetrics.isEmpty()) o[QStringLiteral("hiddenMetrics")] = QJsonArray::fromStringList(c.hiddenMetrics);
     QSaveFile f(path);   // temp file next to the target, renamed over it on commit
     if (!f.open(QIODevice::WriteOnly)) { if (error) *error = f.errorString(); return false; }
     f.write(QJsonDocument(o).toJson(QJsonDocument::Indented));
@@ -260,6 +270,24 @@ QVariantMap DockSettings::zonesShown() const {
     QVariantMap m;
     for (const DockZone &z : m_c.zones) m[z.id] = z.show;
     return m;
+}
+
+QVariantMap DockSettings::metricsShown() const {
+    QVariantMap m;
+    for (const QString &id : {QStringLiteral("agents"), QStringLiteral("cpu"), QStringLiteral("memory"),
+                              QStringLiteral("limits"), QStringLiteral("disk")})
+        m[id] = !m_c.hiddenMetrics.contains(id);
+    return m;
+}
+
+bool DockSettings::setMetricShown(const QString &id, bool show) {
+    static const QStringList kValid = {QStringLiteral("agents"), QStringLiteral("cpu"), QStringLiteral("memory"),
+                                       QStringLiteral("limits"), QStringLiteral("disk")};
+    if (!kValid.contains(id)) return false;
+    DockConfig c = m_c;
+    if (show) c.hiddenMetrics.removeAll(id);
+    else if (!c.hiddenMetrics.contains(id)) c.hiddenMetrics << id;
+    return commit(c);
 }
 
 bool DockSettings::setZoneShown(const QString &zone, bool show) {

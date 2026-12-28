@@ -16,6 +16,7 @@
 #include "taskbarmodel.h"
 #include "windowengine.h"
 
+class DockMetrics;
 class PillClient;
 
 // The dock's brain and its QML face: owns the setting, the application index, the window engine and
@@ -48,6 +49,8 @@ class DockController : public QObject {
     Q_PROPERTY(QVariantList dividers READ dividers NOTIFY layoutChanged)
     Q_PROPERTY(bool pillExpanded READ pillExpanded NOTIFY layoutChanged)
     Q_PROPERTY(int pillExtraCross READ pillExtraCross NOTIFY layoutChanged)
+    Q_PROPERTY(bool agentsCompact READ agentsCompact NOTIFY layoutChanged)
+    Q_PROPERTY(QStringList visibleMetrics READ visibleMetrics NOTIFY layoutChanged)
     Q_PROPERTY(int iconRevision READ iconRevision NOTIFY iconsChanged)
 public:
     struct Options {
@@ -152,8 +155,11 @@ public:
     // Pill island live state: widens and/or expands the pill island (height >= 60 px for agent questions).
     void setPillGeometry(int widthPx, bool expanded);
     void attachPill(PillClient *pill);
+    void attachMetrics(DockMetrics *metrics);
     bool pillExpanded() const { return m_pillExpanded; }
     int pillExtraCross() const { return m_layout.pillExtraCross; }
+    bool agentsCompact() const { return m_agentsCompact; }
+    QStringList visibleMetrics() const { return m_model.visibleMetrics(); }
 
     // Performs an action (also used by the tests).
     void perform(const DockAction &a);
@@ -187,6 +193,7 @@ private:
     void invokeRow(const DockMenuRow &r, int menuRow);
     bool invokeZoneRow(const DockMenuRow &r, int menuRow);   // the zone and dock-option rows (dockcontroller_zones.cpp)
     void zoneInput(LayoutInput *in);
+    void syncMetricsFold();
     void showMenu(std::function<QVector<DockMenuRow>()> build, qreal x, qreal y, int row);
     static QVariantList toVariant(const QVector<DockMenuRow> &rows);
     Options m_o;
@@ -208,6 +215,9 @@ private:
     bool m_statusBtOn = false, m_statusBatteryPresent = false;
     int m_pillWidthPx = 166;
     bool m_pillExpanded = false;
+    DockMetrics *m_metrics = nullptr;
+    bool m_agentsCompact = false;
+    bool m_inMetricFold = false;
     QVariantList m_menuRows;
     QVector<DockMenuRow> m_menu;
     std::function<QVector<DockMenuRow>()> m_menuBuild;     // rebuilds the open menu when the spaces arrive

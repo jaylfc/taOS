@@ -221,9 +221,22 @@ QVector<DockItem> DockModel::byZone(QVector<DockItem> pinned, QVector<DockItem> 
             for (DockItem &it : open) { it.zone = z.id; out << it; }
             for (DockItem &it : mins) { it.zone = z.id; out << it; }
         } else {
+            // Measuring islands: agents, cpu, memory sit before status/pill; limits and disk sit after.
+            if (z.id == QLatin1String("system")) {
+                for (const QString &mid : {QStringLiteral("agents"), QStringLiteral("cpu"), QStringLiteral("memory")}) {
+                    if (m_visibleMetrics.contains(mid))
+                        out << DockZoneItems::make(QStringLiteral("metrics"), mid, m_notifications, m_downloads, m_newestDownload);
+                }
+            }
             for (const QString &id : z.items)
                 if (!(bellPinned && id == QLatin1String("notifications")))
                     out << DockZoneItems::make(z.id, id, m_notifications, m_downloads, m_newestDownload);
+            if (z.id == QLatin1String("system")) {
+                for (const QString &mid : {QStringLiteral("limits"), QStringLiteral("disk")}) {
+                    if (m_visibleMetrics.contains(mid))
+                        out << DockZoneItems::make(QStringLiteral("metrics"), mid, m_notifications, m_downloads, m_newestDownload);
+                }
+            }
         }
     }
     return out;
@@ -232,6 +245,12 @@ QVector<DockItem> DockModel::byZone(QVector<DockItem> pinned, QVector<DockItem> 
 void DockModel::setZones(const QVector<DockZone> &z) {
     if (z == m_zones) return;
     m_zones = z;
+    rebuild();
+}
+
+void DockModel::setVisibleMetrics(const QStringList &ids) {
+    if (ids == m_visibleMetrics) return;
+    m_visibleMetrics = ids;
     rebuild();
 }
 
@@ -256,6 +275,7 @@ void DockModel::setDownloads(int count, const QString &newest) {
 
 QVector<DockModel::ZoneRun> DockModel::zoneRuns() const {
     auto islandId = [](const DockItem &it) {
+        if (it.zone == QLatin1String("metrics")) return QStringLiteral("metric:") + it.itemId;
         if (it.itemId == QLatin1String("pill")) return QStringLiteral("pill");
         if (it.zone == QLatin1String("apps") || it.zone == QLatin1String("pinned") || it.zone == QLatin1String("open"))
             return QStringLiteral("apps");
