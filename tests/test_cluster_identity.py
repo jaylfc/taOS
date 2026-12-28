@@ -5,7 +5,6 @@ Every test drives the real route through the real app, middleware and stores.
 from __future__ import annotations
 
 import io
-import json
 import tarfile
 from types import SimpleNamespace
 
