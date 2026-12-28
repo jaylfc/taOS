@@ -340,3 +340,29 @@ def test_taosctl_submit_status_fetch_cancel(tmp_path):
     assert seen[-1] == ("download", "/u/1", str(tmp_path / "out" / "frame_0001.png"))
     _gpu_render._cancel(SimpleNamespace(job="ab12"), Client())
     assert seen[-1] == ("delete", "/api/gpu/jobs/ab12")
+
+
+@pytest.mark.asyncio
+async def test_app_start_up_takes_up_a_render_left_in_the_queue(app, monkeypatch):
+    """The real lifespan, with only the memory store check stubbed: nobody sends a request."""
+    from tinyagentos import memory_store_guard
+    from tinyagentos.gpu_broker import service
+
+    async def no_store(data_dir):
+        return None
+
+    seen = []
+
+    async def fake_broker(started):
+        seen.append(started)
+
+    monkeypatch.setenv("TAOS_GPU_QUEUE", "on")
+    monkeypatch.setattr(memory_store_guard, "check_at_startup", no_store)
+    monkeypatch.setattr(service, "get_broker", fake_broker)
+    await app.state.gpu_queue_store.init()
+    await app.state.gpu_queue_store.create_job(job_id="abc123", kind="render", settings={}, prompt="", size="",
+                                               chat_ref=None, agent=None, user_id="u1", engine="blender")
+    await app.state.gpu_queue_store.close()
+    async with app.router.lifespan_context(app):
+        await asyncio.wait_for(app.state.render_resume, 30)
+    assert seen == [app]

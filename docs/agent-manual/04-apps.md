@@ -8,7 +8,7 @@
 - **Agents**: deploy or import agents (e.g. Hermes), configure, start, stop. Pick framework, model, and base images.
 - **Projects**: boards/docs; request access via auth-request.
 - **Files**: browse agent workspaces, user workspace, shared folders. Upload and download.
-- **Store**: one-click install of community apps. Each app gets its own container and a safe port.
+- **Store**: one-click install of community apps, each in its own container on a safe port.
 - **Models**: see and pull local models; pin cloud models.
 - **Providers**: add cloud API keys (OpenAI, Anthropic, and compatible).
 - **Cluster**: pair other machines into the compute mesh with a six-digit code. Devices tab unpairs.
@@ -17,6 +17,6 @@
 - **Activity**: live feed of everything agents do (tool calls, model calls, errors).
 - **Decisions**: your inbox for agent approvals and questions.
 - **Observatory**: watch the agent fleet; pause or throttle work lanes.
-- **Rendering**: Blender scenes render on the graphics queue (`taosctl gpu render submit|status|fetch|cancel`, grant `gpu_render`). Pack every file into the .blend. Only where a `blender` engine is set up; the Store cannot install one yet.
+- **Render**: `taosctl gpu render` (`gpu_render`).
 - **Notifications**: the bell. Agents post to it with the `notifications_write` grant.
-- Other bundled apps (Library, Channels, Secrets, Routines, Images, MCP, Guides and more); if you do not know one, guess from its name and point to Guides.
+- Others (Library, Channels, Secrets, Routines, Images, MCP, Guides...): guess from the name, point to Guides.
