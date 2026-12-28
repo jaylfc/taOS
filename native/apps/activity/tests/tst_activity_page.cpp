@@ -328,6 +328,24 @@ private Q_SLOTS:
         QTest::qWait(400);
         QVERIFY2(g_warnings.isEmpty(), qPrintable(g_warnings.join(u'\n')));
     }
+
+    // "this computer" is never the part that is cut off
+    void a_long_computer_name_is_shown_whole_on_a_phone()
+    {
+        m_fake->base({{u"sitting"_s, QJsonObject{{u"controller"_s, u"hearth"_s}, {u"here"_s, u"longdeskname"_s}}}});
+        m_fake->act({{u"extra_worker"_s, u"longdeskname"_s}});
+        signIn();
+        for (const int width : {360, 390}) {
+            open(width, 844);
+            loaded();
+            QTRY_VERIFY(item(u"row_devices"_s));
+            press(u"row_devices"_s);
+            QTRY_VERIFY(item(u"deviceName_longdeskname"_s));
+            QTRY_COMPARE(prop(u"deviceName_longdeskname"_s, "text"), u"longdeskname, this computer"_s);
+            QTest::qWait(300);
+            QVERIFY2(!item(u"deviceName_longdeskname"_s)->property("truncated").toBool(), qPrintable(QString::number(width)));
+        }
+    }
 };
 
 QTEST_MAIN(TstActivityPage)

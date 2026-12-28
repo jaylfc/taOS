@@ -238,7 +238,8 @@ def r_get(self, path, q):
         w[0]["hardware"] = {"cpu": {"model": "AMD Ryzen 9 5950X @ 3.4GHz"}, "ram_mb": 65536,
                             "gpu": {"type": "nvidia", "model": "NVIDIA GeForce RTX 3090", "vram_mb": 24576}}
         if A["extra_worker"]:
-            w.append({"name": A["extra_worker"], "status": "online", "kind": "worker", "backends": []})
+            w.append({"name": A["extra_worker"], "status": "online", "kind": "worker", "backends": [],
+                      "tier_id": "x86-cuda-12gb"})
         return self.send_json([dict(x, **fc.ids(x["name"])) for x in w] if A["workers"] != "empty" else [])
     if path == "/api/activity/models":
         if self.headers.get("Authorization", "").startswith("Bearer "):

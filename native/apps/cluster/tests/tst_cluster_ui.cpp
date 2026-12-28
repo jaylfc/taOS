@@ -541,7 +541,7 @@ private Q_SLOTS:
         bool controller = false;
         for (const QVariant &v : local->property("labels").toList())
             controller = controller || v.toMap().value(u"text"_s).toString() == u"Controller"_s;
-        QVERIFY(controller);
+        QVERIFY(!controller); // the name already says it: said once
         QCOMPARE(byName(m_win, u"machine_shed"_s)->property("time").toString(), u"Away"_s);
         QCOMPARE(byName(m_win, u"machine_shed"_s)->property("status").toString(), u"Embeddings"_s);
         QVERIFY(byName(m_win, u"machine_shed"_s)->property("offline").toBool());
