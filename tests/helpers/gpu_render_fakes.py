@@ -26,6 +26,7 @@ class RenderWorld(World):
         self.job: dict | None = None
         self.frames: list[int] = []
         self.on_poll = None  # called on every state read, to act in the middle of a render
+        self.frame_bytes: bytes | None = None  # what every frame download answers
         self.stuck = False  # a render that makes no progress until it is stopped
 
     def used_mb(self) -> int:
@@ -59,7 +60,7 @@ class RenderWorld(World):
             return httpx.Response(200, json={})
         if rest.startswith("/frames/"):
             n = int(rest.rsplit("/", 1)[1])
-            return httpx.Response(200, content=b"frame %d" % n)
+            return httpx.Response(200, content=self.frame_bytes or b"frame %d" % n)
         if rest == "" and req.method == "DELETE":
             self.scenes.pop(job_id, None)
             return httpx.Response(200, json={})

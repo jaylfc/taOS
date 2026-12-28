@@ -1,6 +1,7 @@
 """Flag, lazy construction and wiring of the broker from ``app.state``."""
 from __future__ import annotations
 
+import asyncio
 import logging
 
 from tinyagentos.gpu_queue_flag import gpu_queue_mode
@@ -17,6 +18,14 @@ async def get_broker(app):
     existing = getattr(app.state, "gpu_broker", None)
     if existing is not None:
         return existing
+    lock = getattr(app.state, "gpu_broker_lock", None)
+    if lock is None:  # no await between the read and the write, so there is only ever one lock
+        lock = app.state.gpu_broker_lock = asyncio.Lock()
+    async with lock:  # building awaits: two callers at once must not build two brokers
+        return getattr(app.state, "gpu_broker", None) or await _build_broker(app)
+
+
+async def _build_broker(app):
     from tinyagentos.gpu_broker.broker import BrokerTimings, GpuBroker
     from tinyagentos.gpu_broker.card_source import cards_for
     from tinyagentos.gpu_broker.chat_post import ChatImagePoster

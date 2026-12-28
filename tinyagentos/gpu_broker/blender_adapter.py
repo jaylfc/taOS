@@ -75,8 +75,25 @@ class BlenderCtlAdapter:
         self.job_id = job_id  # before the call: a start that half worked is stopped too
         await self._call("POST", f"/jobs/{job_id}/start", json={"holder": job_id, **body})
 
-    async def frame(self, job_id: str, number: int) -> bytes:
-        return (await self._call("GET", f"/jobs/{job_id}/frames/{number}")).content
+    async def frame(self, job_id: str, number: int, limit: int):
+        """The finished frame in blocks; more than *limit* bytes is refused."""
+        size = 0
+        try:
+            async with make_http_client(timeout=self._timeout) as c:
+                async with c.stream("GET", f"{self.spec.url}/jobs/{job_id}/frames/{number}",
+                                    headers={"Authorization": f"Bearer {self._token}"}) as r:
+                    if r.status_code != 200:
+                        raise EngineError(f"{self.name} did not give frame {number} ({r.status_code})",
+                                          r.status_code)
+                    async for block in r.aiter_bytes(1024 * 1024):
+                        size += len(block)
+                        if size > limit:
+                            raise EngineError(f"{self.name}: frame {number} is larger than {limit} bytes")
+                        yield block
+        except EngineError:
+            raise
+        except httpx.HTTPError as exc:
+            raise EngineError(f"{self.name} unreachable: {exc}") from exc
 
     async def stop(self) -> None:
         if self.job_id is None:

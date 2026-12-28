@@ -14,7 +14,7 @@ import pytest
 from fastapi import FastAPI, Request
 from fastapi.testclient import TestClient
 
-from helpers.gpu_render_fakes import BLENDER, COMFY, GPU0, STRATA, TOKEN, RenderWorld, install
+from helpers.gpu_render_fakes import BLENDER, COMFY, STRATA, TOKEN, RenderWorld, install
 from tinyagentos.gpu_broker import engine_kinds
 from tinyagentos.gpu_broker.adapters import ComfyUIAdapter, StrataCtlAdapter
 from tinyagentos.gpu_broker.broker import BrokerTimings, GpuBroker
@@ -311,6 +311,69 @@ async def test_no_graphics_card_renders_on_the_processor_and_unloads_nothing(tmp
 
 
 @pytest.mark.asyncio
+async def test_a_render_waiting_for_the_processor_holds_no_card_job_back(tmp_path, monkeypatch):
+    w = RenderWorld(per_poll=0)  # the first render never finishes by itself
+    broker, qs = await _make(tmp_path, monkeypatch, w, gpu="none")
+    renders = [await _submit(broker), await _submit(broker)]
+    tasks = [asyncio.create_task(broker.run_job(j)) for j in renders]
+    await asyncio.sleep(0.1)
+    image = await broker.submit(prompt="a fox", size="64x64", chat_ref=None, agent="ann", band=4)
+    try:
+        await asyncio.wait_for(broker.run_job(image), 5)
+        assert (await qs.get_job(image))["status"] == "done"
+    finally:
+        for j in reversed(renders):
+            await broker.cancel_job(j)
+        await asyncio.wait_for(asyncio.gather(*tasks), 10)
+
+
+@pytest.mark.asyncio
+async def test_two_callers_at_once_get_one_broker(tmp_path, monkeypatch):
+    """The start-up resume and a first request must not build two, which would run a render twice."""
+    from types import SimpleNamespace
+
+    from tinyagentos.gpu_broker.service import get_broker
+
+    install(monkeypatch, RenderWorld())
+    monkeypatch.setenv("TAOS_GPU_QUEUE", "on")
+    qs = QueueStore(tmp_path / "q.db")
+    await qs.init()
+    ps = GpuPlacementStore(tmp_path / "p.db")
+    await ps.init()
+
+    class Secrets:
+        async def get(self, name, source=None):
+            await asyncio.sleep(0.02)
+            return {"value": "tok"}
+
+    engines = [{"name": "comfyui", "kind": "comfyui", "url": COMFY, "gpu": "0"},
+               {"name": "blender", "kind": "blender", "url": BLENDER, "token_secret": "B", "gpu": "0"}]
+    state = SimpleNamespace(config=SimpleNamespace(server={"gpu_engines": engines}), secrets=Secrets(),
+                            gpu_queue_store=qs, gpu_placement_store=ps, data_dir=tmp_path, chat_messages=None,
+                            chat_channels=None, chat_hub=None, cluster_manager=None)
+    app = SimpleNamespace(state=state)
+    first, second = await asyncio.gather(get_broker(app), get_broker(app))
+    try:
+        assert first is not None and first is second
+    finally:
+        for broker in {id(first): first, id(second): second}.values():
+            await broker.stop()
+        await qs.close()
+
+
+@pytest.mark.asyncio
+async def test_a_frame_far_larger_than_its_size_allows_is_refused_and_not_kept(tmp_path, monkeypatch):
+    w = RenderWorld()
+    w.frame_bytes = b"0" * (3 * 1024 * 1024)  # a 64 x 64 frame
+    broker, qs = await _make(tmp_path, monkeypatch, w)
+    job_id = await _submit(broker)
+    await asyncio.wait_for(broker.run_job(job_id), 15)
+    job = await qs.get_job(job_id)
+    assert job["status"] == "failed" and "larger than" in job["error"], job
+    assert not list(render.frames_dir(broker, job_id).glob("*")) and _reloaded(w)
+
+
+@pytest.mark.asyncio
 async def test_a_database_from_before_render_jobs_opens_with_every_job_unchanged(tmp_path):
     path = tmp_path / "old.db"
     old = sqlite3.connect(path)
@@ -333,7 +396,6 @@ async def test_a_database_from_before_render_jobs_opens_with_every_job_unchanged
 # -- the API ----------------------------------------------------------------
 
 def _app(broker, registry=None):
-    from tinyagentos.auth_context import CurrentUser, current_user
     from tinyagentos.routes import gpu_jobs, gpu_queue, gpu_queue_jobs, gpu_render
 
     app = FastAPI()
@@ -457,6 +519,119 @@ def test_an_agent_without_the_right_is_403_and_one_with_it_owns_its_job(api, mon
     assert api.client.delete(f"/api/gpu/jobs/{job_id}", headers=b).status_code == 404
     assert api.client.delete(f"/api/gpu/jobs/{job_id}", headers=a).status_code == 200
     assert _post(api.client, {}).status_code == 401
+
+
+@pytest.mark.asyncio
+async def test_real_app_real_tokens_and_a_plain_session(app, tmp_data_dir, tmp_path, monkeypatch):
+    """No stand-ins for sign-in: the app's middleware, registry, grants and tokens."""
+    from httpx import ASGITransport, AsyncClient
+
+    from taos_test_csrf import csrf_event_hooks
+    from tinyagentos.agent_registry_store import mint_registry_token
+
+    monkeypatch.setenv("TAOS_GPU_QUEUE", "on")
+    for name in ("agent_registry", "agent_grants", "metrics"):
+        store = getattr(app.state, name)
+        if store._db is None:
+            await store.init()
+    app.state.auth.setup_user("admin", "Test Admin", "", "testpass")
+    owner = app.state.auth.find_user("admin")["id"]
+    session = app.state.auth.create_session(user_id=owner, long_lived=True)
+    app.state._startup_complete = True
+    broker, qs = await _make(tmp_path, monkeypatch, RenderWorld())
+    app.state.gpu_broker = broker
+    priv = app.state.agent_registry_keypair[0]
+
+    async def agent(handle, *scopes):
+        record = await app.state.agent_registry.register(framework="taosmd", display_name=handle,
+                                                         origin="taos-deployed", handle=handle, user_id=owner)
+        cid = record["canonical_id"]
+        for scope in scopes:
+            await app.state.agent_grants.add_grant(cid, scope)
+        token = mint_registry_token(cid, priv, user_id=owner, framework="taosmd")
+        return cid, {"Authorization": f"Bearer {token}"}
+
+    cid, mine = await agent("@renderer", "gpu_render")
+    _, other = await agent("@other", "gpu_render")
+    _, unallowed = await agent("@nothing", "a2a_send")
+    transport = ASGITransport(app=app)
+    hooks = csrf_event_hooks()
+    try:
+        async with AsyncClient(transport=transport, base_url="http://test", event_hooks=hooks) as bare:
+            assert (await _post(bare, unallowed)).status_code == 403
+            assert (await _post(bare, {})).status_code == 401
+            sent = await _post(bare, mine)
+            assert sent.status_code == 202, sent.text
+            job = sent.json()["job_id"]
+            row = await qs.get_job(job)
+            assert (row["agent"], row["user_id"], row["band"]) == (cid, owner, 3)
+            record = await bare.get(f"/api/gpu-queue/jobs/{job}", headers=mine)
+            assert record.status_code == 200 and record.json()["kind"] == "render", record.text
+            assert (await bare.get(f"/api/gpu-queue/jobs/{job}", headers=other)).status_code == 404
+            assert (await bare.delete(f"/api/gpu/jobs/{job}", headers=other)).status_code == 404
+            assert (await bare.get(f"/api/gpu-queue/jobs/{job}", headers=unallowed)).status_code == 403
+            # the right opens nothing else
+            assert (await bare.get("/api/gpu/jobs", headers=mine)).status_code in (401, 403)
+            assert (await bare.get("/api/gpu/queue/config", headers=mine)).status_code in (401, 403)
+            assert (await bare.delete(f"/api/gpu/jobs/{job}", headers=mine)).status_code == 200
+        # a plain session still reaches the two routes now on the agent list
+        await qs.create_job(job_id="img1", prompt="p", size="64x64", chat_ref=None, agent=None, user_id=owner,
+                            engine="comfyui")
+        async with AsyncClient(transport=transport, base_url="http://test", event_hooks=hooks,
+                               cookies={"taos_session": session}) as person:
+            assert (await person.get("/api/gpu-queue/jobs/img1")).status_code == 200
+            assert (await person.get(f"/api/gpu-queue/jobs/{job}")).status_code == 200  # the agent's owner
+            assert (await person.delete("/api/gpu/jobs/img1")).status_code == 200
+    finally:
+        await qs.close()
+        for name in ("agent_registry", "agent_grants", "metrics"):
+            await getattr(app.state, name).close()
+
+
+def test_the_cli_client_uploads_and_downloads_over_a_real_socket(api, tmp_path):
+    import socket
+    import threading
+    import time
+
+    import uvicorn
+
+    from tinyagentos.cli.taosctl.client import TaosClient
+    from tinyagentos.cli.taosctl.commands import _gpu_render
+
+    app = _app(api.broker)
+
+    @app.middleware("http")
+    async def signed_in(request: Request, call_next):
+        request.state.user_id, request.state.is_admin, request.state.via = "u1", False, "session"
+        return await call_next(request)
+
+    with socket.socket() as sock:
+        sock.bind(("127.0.0.1", 0))
+        port = sock.getsockname()[1]
+    server = uvicorn.Server(uvicorn.Config(app, host="127.0.0.1", port=port, log_level="error", lifespan="off"))
+    thread = threading.Thread(target=server.run, daemon=True)
+    thread.start()
+    try:
+        for _ in range(200):
+            if server.started:
+                break
+            time.sleep(0.02)
+        client = TaosClient(f"http://127.0.0.1:{port}", token=None)
+        scene = tmp_path / 'a "quoted" film.blend'
+        scene.write_bytes(b"BLENDER" + bytes(range(256)) * 9000)  # over two blocks, every byte value
+        args = SimpleNamespace(scene=str(scene), frames="1-2", width=64, height=64, samples=4, format="png",
+                               memory_mib=None, max_run_s=600)
+        job_id = _gpu_render._submit(args, client)["job_id"]
+        assert render.scene_path(api.broker, job_id).read_bytes() == scene.read_bytes()
+        frame = render.frames_dir(api.broker, job_id) / "frame_0001.png"
+        frame.parent.mkdir(parents=True)
+        frame.write_bytes(scene.read_bytes())
+        out = _gpu_render._fetch(SimpleNamespace(job=job_id, out=str(tmp_path / "out")), client)
+        assert out["saved"] == [str(tmp_path / "out" / "frame_0001.png")]
+        assert (tmp_path / "out" / "frame_0001.png").read_bytes() == scene.read_bytes()
+    finally:
+        server.should_exit = True
+        thread.join(10)
 
 
 def test_the_right_is_one_that_can_be_granted_and_reaches_only_these_routes():

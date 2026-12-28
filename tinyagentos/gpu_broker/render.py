@@ -29,6 +29,7 @@ from tinyagentos.gpu_broker.queue_view import config
 
 logger = logging.getLogger(__name__)
 
+MAX_PIXEL_BYTES = 32  # twice a 32-bit float RGBA picture: more than any frame of that size is
 NO_CARD = "none"  # an engine with gpu: none renders on the processor and nothing is unloaded for it
 
 
@@ -56,12 +57,22 @@ def frame_name(number: int, fmt: str) -> str:
     return f"frame_{number:04d}.{fmt}"
 
 
-def write_frame(path: Path, data: bytes) -> None:
-    """Whole or not at all: a half-written frame must never count as done."""
+def write_frame(path: Path, block: bytes) -> None:
+    with open(path, "ab") as out:
+        out.write(block)
+
+
+async def fetch_frame(engine, job_id: str, number: int, path: Path, limit: int) -> None:
+    """Whole or not at all: a half-written frame must never count as done. Written as it arrives."""
     path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_name(path.name + ".part")
-    tmp.write_bytes(data)
-    os.replace(tmp, path)
+    part = path.with_name(path.name + ".part")
+    part.unlink(missing_ok=True)  # this job's own unfinished file
+    try:
+        async for block in engine.frame(job_id, number, limit):
+            write_frame(part, block)
+        os.replace(part, path)
+    finally:
+        part.unlink(missing_ok=True)
 
 
 def renderers(broker) -> list[str]:
@@ -149,6 +160,9 @@ async def _on_the_card(broker, job: dict, engine) -> set[str] | None:
     """Take a card (or the processor), render turns on it, give it back. Returns who it gave way to."""
     job_id, dev, blockers = job["id"], None, []
     if engine.spec.gpu == NO_CARD:
+        # it wants no card: said before it waits, or everybody ranked behind it would wait for it to look
+        broker.ledger.wanting[job_id] = []
+        broker.notify_placement_changed()
         lock = broker.lock_for(f"processor:{engine.name}")
         await lock.acquire()
         if not await broker.store.claim_job(job_id):
@@ -250,8 +264,8 @@ async def _follow(broker, job_id: str, engine, s: dict, done: set[int]) -> tuple
             for number in state.get("frames") or []:
                 if number in done or not s["first"] <= number <= s["last"]:
                     continue
-                write_frame(frames_dir(broker, job_id) / frame_name(number, s["format"]),
-                            await engine.frame(job_id, number))
+                await fetch_frame(engine, job_id, number, frames_dir(broker, job_id) / frame_name(number, s["format"]),
+                                  s["width"] * s["height"] * MAX_PIXEL_BYTES + 1024 * 1024)
                 done.add(number)
                 new += 1
                 await broker._event(job_id, "frame", {"frame": number, "done": len(done), "total": total})
