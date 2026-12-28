@@ -5,6 +5,9 @@
 #include <QJsonDocument>
 #include <algorithm>
 
+#include "toast.h"
+#include "toastsettings.h"
+
 using namespace Qt::StringLiterals;
 
 namespace Taos::Pilld {
@@ -16,6 +19,10 @@ void PillStore::setLocked(bool locked) {
     m_locked = locked;
     Q_EMIT lockedChanged(m_locked);
     Q_EMIT changed();
+}
+
+void PillStore::setToastSettings(ToastSettings *settings) {
+    m_toastSettings = settings;
 }
 
 void PillStore::cancelTimer(const QString &id) {
@@ -99,7 +106,23 @@ void PillStore::pushBrightness(int percent, const QString &sender) {
 
 void PillStore::ingestNotification(quint32 notifyId, const QString &appName, const QString &title,
                                    const QString &body, const QStringList &actions, bool isQuestion,
-                                   const QString &sender) {
+                                   const QString &sender, const QString &appKey, const QString &urgency) {
+    // Apply the exact same Do Not Disturb and muted-app rule as taos-toasts (decide() in toasts/src/toast.cpp).
+    // Turning DND on or muting an app affects new arrivals and replacements (replacing a shown notification
+    // removes it), matching ToastModel::add() so already-shown items finish naturally.
+    if (m_toastSettings) {
+        Toast t;
+        t.app = appName;
+        t.appKey = appKey.isEmpty() ? appName.toLower() : appKey;
+        t.urgency = (urgency == u"low"_s || urgency == u"critical"_s) ? urgency : u"normal"_s;
+        const QStringList mutedList = m_toastSettings->muted();
+        const Verdict v = decide(t, m_toastSettings->dnd(), QSet<QString>(mutedList.begin(), mutedList.end()));
+        if (v != Verdict::Show) {
+            closeNotification(notifyId);
+            return;
+        }
+    }
+
     // Always drop any stale code item when a notification is replaced.
     const QString cid = u"code:%1"_s.arg(notifyId);
     cancelTimer(cid);

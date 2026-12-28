@@ -7,6 +7,8 @@
 
 #include "pillitem.h"
 
+class ToastSettings;
+
 namespace Taos::Pilld {
 
 // Owns the single ordered list of pill items, expiry timers, and fail-closed lock gate.
@@ -17,6 +19,8 @@ public:
 
     bool locked() const { return m_locked; }
     void setLocked(bool locked);
+    // Live Do Not Disturb and muted-app filter (same ToastSettings + decide() rule as taos-toasts).
+    void setToastSettings(ToastSettings *settings);
 
     // Override TTLs for deterministic unit tests (0 = keep defaults).
     void setVolumeTtlMs(int ms) { m_volumeTtlMs = ms; }
@@ -30,7 +34,8 @@ public:
     void pushBrightness(int percent, const QString &sender = QString());
     void ingestNotification(quint32 notifyId, const QString &appName, const QString &title,
                             const QString &body, const QStringList &actions, bool isQuestion,
-                            const QString &sender = QString());
+                            const QString &sender = QString(), const QString &appKey = QString(),
+                            const QString &urgency = QStringLiteral("normal"));
     void closeNotification(quint32 notifyId);
     void pushMedia(const QString &playerId, const QString &title, const QString &artist,
                    const QString &artUrl, bool playing, bool canControl, const QString &sender = QString());
@@ -55,6 +60,7 @@ private:
     void scheduleExpiry(const QString &id, int ttlMs);
 
     bool m_locked = true;  // fail closed until LockWatch proves unlocked
+    ToastSettings *m_toastSettings = nullptr;
     int m_volumeTtlMs = kVolumeBrightnessTtlMs;
     int m_codeTtlMs = kLoginCodeTtlMs;
     qint64 m_seq = 0;

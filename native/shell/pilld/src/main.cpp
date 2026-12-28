@@ -10,6 +10,7 @@
 #include "lockwatch.h"
 #include "pillservice.h"
 #include "pillstore.h"
+#include "toastsettings.h"
 
 namespace {
 int g_sigPipe[2] = {-1, -1};
@@ -52,6 +53,8 @@ int main(int argc, char **argv) {
     }
 
     Taos::Pilld::PillStore store;
+    ToastSettings toastSettings;
+    store.setToastSettings(&toastSettings);
     Taos::Pairing::LockWatch lockWatch(bus);
     store.setLocked(lockWatch.locked());
     QObject::connect(&lockWatch, &Taos::Pairing::LockWatch::lockedChanged,

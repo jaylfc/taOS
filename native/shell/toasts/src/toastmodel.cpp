@@ -169,6 +169,11 @@ bool ToastModel::pinCard(quint32 notifyId, QString *pinnedKey)
     if (idx < 0) idx = indexOf(bareKey);
     if (idx < 0) return false;
     Held &h = m_held[idx];
+    if (!m_pinnedKey.isEmpty() && m_pinnedKey != h.t.key) {
+        const QString oldPinned = m_pinnedKey;
+        m_pinnedKey.clear();
+        Q_EMIT pinnedCardClosed(oldPinned);
+    }
     m_pinnedKey = h.t.key;
     h.deadline = 0;
     h.remaining = -1;
