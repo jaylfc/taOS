@@ -1425,7 +1425,9 @@ private Q_SLOTS:
         QVERIFY(hasKeys(u"clearAll"_s));
         QTest::keyClick(m_win, Qt::Key_Tab);
         QTest::keyClick(m_win, Qt::Key_Tab);
-        QVERIFY2(hasKeys(u"filterButton"_s), "after Undo comes the filter button");
+        QVERIFY2(hasKeys(u"earlierButton"_s), "after Undo comes the clock");
+        QTest::keyClick(m_win, Qt::Key_Tab);
+        QVERIFY2(hasKeys(u"filterButton"_s), "then the filter button");
         // Tab goes all the way round: no two stops that hold each other
         int back = 0;
         for (int i = 1; i <= 60 && !back; ++i) {
@@ -1438,6 +1440,8 @@ private Q_SLOTS:
         QMetaObject::invokeMethod(m_feed, "undoClear");
         QVERIFY(waitFor([&] { return !shown(u"undoBar"_s); }));
         pill->forceActiveFocus(Qt::TabFocusReason);
+        QTest::keyClick(m_win, Qt::Key_Tab);
+        QVERIFY(hasKeys(u"earlierButton"_s));
         QTest::keyClick(m_win, Qt::Key_Tab);
         QVERIFY(hasKeys(u"filterButton"_s));
     }
@@ -1460,6 +1464,454 @@ private Q_SLOTS:
         QVERIFY(!m_feed->property("sourceFilter").toString().contains(u"worker.join"_s));
     }
 
+    // ---- the history ------------------------------------------------------
+
+    // Open it with the clock and wait until the controller has answered.
+    bool openHistory()
+    {
+        QQuickItem *clock = shown(u"earlierButton"_s);
+        if (!clock) {
+            QTest::qFail("there is no clock button", __FILE__, __LINE__);
+            return false;
+        }
+        click(clock);
+        return waitFor([&] { return shown(u"historyPage"_s) && historyRows() > 0; });
+    }
+    QAbstractItemModel *historyModel() { return m_win->findChild<QAbstractItemModel *>(u"historyModel"_s); }
+    int historyRows()
+    {
+        auto *m = historyModel();
+        return m ? m->rowCount() : -1;
+    }
+    QStringList history(const char *role = "title")
+    {
+        QStringList out;
+        if (auto *m = historyModel()) {
+            const int key = m->roleNames().key(QByteArray(role));
+            for (int i = 0; i < m->rowCount(); ++i)
+                out << m->index(i, 0).data(key).toString();
+        }
+        return out;
+    }
+    int asks() { return int(m_fake->callsTo(u"/api/notifications/history"_s).size()); }
+    QJsonObject lastAsk()
+    {
+        const QJsonArray a = m_fake->callsTo(u"/api/notifications/history"_s);
+        return a.isEmpty() ? QJsonObject() : a.last().toObject().value(u"body"_s).toObject();
+    }
+    static QJsonObject entry(int id, qint64 ts, const QString &title, bool archived = false)
+    {
+        return {{u"id"_s, id}, {u"timestamp"_s, ts}, {u"level"_s, u"info"_s}, {u"title"_s, title},
+                {u"message"_s, u"old words"_s}, {u"read"_s, true}, {u"source"_s, u"misc.old"_s},
+                {u"data"_s, QJsonValue()}, {u"user_id"_s, QJsonValue()}, {u"archived"_s, archived}};
+    }
+    // `n` older entries, a minute apart, three days back; the last of them is the very first.
+    void addOlder(int n)
+    {
+        const qint64 from = QDateTime::currentSecsSinceEpoch() - 3 * 86400;
+        QJsonArray a;
+        for (int i = 0; i < n; ++i)
+            a.append(entry(1000 + n - i, from - i * 60,
+                           i == n - 1 ? u"The very first"_s : u"Old %1"_s.arg(i), i % 2 == 0));
+        m_fake->config({{u"older"_s, a}});
+    }
+    QQuickItem *showMore() { return shown(u"showMore"_s); }
+    void type(const QString &text)
+    {
+        for (const QChar c : text)
+            QTest::keyClick(m_win, c.toLatin1());
+    }
+    QQuickItem *historyRow(const QString &title)
+    {
+        return findItem(m_win->contentItem(), [&](QQuickItem *i) {
+            return i->objectName() == u"historyRow"_s && i->isVisible() && accName(i).startsWith(title + u". "_s);
+        });
+    }
+    static QString textOf(QQuickItem *i) { return i ? i->property("text").toString() : QString(); }
+
+    void the_clock_opens_it_and_back_returns_the_focus()
+    {
+        openLoaded();
+        QQuickItem *clock = shown(u"earlierButton"_s);
+        QVERIFY2(clock, "there is no clock button");
+        QCOMPARE(clock->property("glyph").toString(), u"clock"_s);
+        QCOMPARE(accName(clock), u"History"_s);
+        // between Clear all and the filter
+        auto x = [&](const QString &n) { QQuickItem *i = shown(n); return i ? i->mapToScene(QPointF()).x() : -1.0; };
+        QVERIFY(x(u"clearAll"_s) < x(u"earlierButton"_s));
+        QVERIFY(x(u"earlierButton"_s) < x(u"filterButton"_s));
+
+        clock->forceActiveFocus(Qt::TabFocusReason);
+        QTest::keyClick(m_win, Qt::Key_Space);
+        QVERIFY(waitFor([&] { return shown(u"historyPage"_s) != nullptr; }));
+        QVERIFY(!shown(u"notificationList"_s) && !shown(u"pageTitle"_s) && !shown(u"filterButton"_s));
+        QCOMPARE(textOf(shown(u"historyTitle"_s)), u"History"_s);
+        QCOMPARE(accName(shown(u"backButton"_s)), u"Back to Notifications"_s);
+        QCOMPARE(shown(u"earlierSearch"_s)->property("placeholderText").toString(), u"Search"_s);
+        QCOMPARE(accName(shown(u"earlierSearch"_s)), u"Search"_s);
+        QVERIFY2(waitFor([&] { return hasKeys(u"backButton"_s); }), "the focus did not come to the page");
+
+        // Escape empties the search first, then goes back
+        shown(u"earlierSearch"_s)->forceActiveFocus(Qt::TabFocusReason);
+        type(u"zz"_s);
+        QTest::keyClick(m_win, Qt::Key_Escape);
+        QVERIFY(shown(u"historyPage"_s));
+        QCOMPARE(textOf(shown(u"earlierSearch"_s)), QString());
+        QTest::keyClick(m_win, Qt::Key_Escape);
+        QVERIFY(waitFor([&] { return !shown(u"historyPage"_s); }));
+        QVERIFY(shown(u"notificationList"_s));
+        QVERIFY(hasKeys(u"earlierButton"_s));
+        // and the Back button
+        click(shown(u"earlierButton"_s));
+        QVERIFY(waitFor([&] { return shown(u"backButton"_s) != nullptr; }));
+        click(shown(u"backButton"_s));
+        QVERIFY(waitFor([&] { return !shown(u"historyPage"_s) && hasKeys(u"earlierButton"_s); }));
+    }
+
+    void a_cleared_row_is_there()
+    {
+        openLoaded();
+        const QString title = roleAt(m_feed, 3, "title").toString();
+        QVERIFY(!title.isEmpty());
+        m_feed->setProperty("clearDelayMs", 0);
+        QMetaObject::invokeMethod(m_feed, "clearAll");
+        QVERIFY(waitFor([&] { return rows(m_feed) == 3 && m_feed->property("clearPending").toInt() == 0; }));
+        QTest::qWait(200);
+        QVERIFY(openHistory());
+        QCOMPARE(historyRows(), 6);
+        QVERIFY2(history().contains(title), qPrintable(history().join(u", "_s)));
+        QCOMPARE(lastAsk().value(u"state"_s).toString(), u"all"_s);
+        QCOMPARE(lastAsk().value(u"limit"_s).toString(), u"50"_s);
+        QVERIFY(!lastAsk().contains(u"q"_s) && !lastAsk().contains(u"before"_s));
+    }
+
+    void a_cleared_entry_is_there_too_and_an_old_one_never_cleared()
+    {
+        openLoaded();
+        const qint64 old = QDateTime::currentSecsSinceEpoch() - 400 * 86400;
+        m_fake->config({{u"older"_s, QJsonArray{entry(900, old, u"Old never cleared"_s),
+                                                  entry(901, old - 60, u"Old cleared"_s, true)}}});
+        QVERIFY(openHistory());
+        QVERIFY(history().contains(u"Old never cleared"_s));
+        QVERIFY(history().contains(u"Old cleared"_s));
+        QCOMPARE(historyRows(), 8);
+    }
+
+    void show_more_gets_the_next_page_once()
+    {
+        openLoaded();
+        addOlder(114);
+        QVERIFY(openHistory());
+        QCOMPARE(historyRows(), 50);
+        QVERIFY(showMore());
+        QCOMPARE(textOf(showMore()), u"Show more"_s);
+        const QString cursor = u"%1:%2"_s.arg(history("ts").last(), history("nid").last());
+        const int before = asks();
+        click(showMore());
+        click(showMore());   // a second press while it is on its way asks nothing
+        QVERIFY(waitFor([&] { return historyRows() == 100; }));
+        QTest::qWait(150);
+        QCOMPARE(asks(), before + 1);
+        QCOMPARE(lastAsk().value(u"before"_s).toString(), cursor);
+        QCOMPARE(lastAsk().value(u"state"_s).toString(), u"all"_s);
+        click(showMore());
+        QVERIFY(waitFor([&] { return historyRows() == 120; }));
+        QVERIFY(waitFor([&] { return !showMore(); }));
+        const QStringList ids = history("nid");
+        QCOMPARE(QSet<QString>(ids.begin(), ids.end()).size(), 120);
+        QCOMPARE(history().last(), u"The very first"_s);
+    }
+
+    void the_very_first_entry_can_be_reached_after_a_full_page()
+    {
+        openLoaded();
+        addOlder(94);   // 100 in all: the last page is full, the one after it is empty
+        QVERIFY(openHistory());
+        click(showMore());
+        QVERIFY(waitFor([&] { return historyRows() == 100 && showMore(); }));
+        QCOMPARE(history().last(), u"The very first"_s);
+        const int before = asks();
+        click(showMore());
+        QVERIFY(waitFor([&] { return asks() == before + 1 && !showMore(); }));
+        QCOMPARE(historyRows(), 100);
+        QVERIFY(!shown(u"historyEmpty"_s));
+    }
+
+    void searching_asks_the_controller()
+    {
+        openLoaded();
+        addOlder(114);
+        const qint64 old = QDateTime::currentSecsSinceEpoch() - 500 * 86400;
+        m_fake->config({{u"older"_s, QJsonArray{entry(5, old, u"Disk 50% full"_s)}}});
+        QVERIFY(openHistory());
+        const int before = asks();
+        shown(u"earlierSearch"_s)->forceActiveFocus(Qt::TabFocusReason);
+        type(u"50% f"_s);
+        QCOMPARE(asks(), before);   // not on every key
+        QVERIFY(waitFor([&] { return historyRows() == 1; }));
+        QCOMPARE(asks(), before + 1);
+        QCOMPARE(lastAsk().value(u"q"_s).toString(), u"50% f"_s);
+        QCOMPARE(lastAsk().value(u"state"_s).toString(), u"all"_s);
+        QCOMPARE(history(), QStringList{u"Disk 50% full"_s});   // far past the first page
+    }
+
+    void a_late_answer_is_thrown_away()
+    {
+        openLoaded();
+        m_fake->config({{u"history_delay"_s, QJsonObject{{u"a"_s, 900}}}});
+        QVERIFY(openHistory());
+        const int before = asks();
+        shown(u"earlierSearch"_s)->forceActiveFocus(Qt::TabFocusReason);
+        type(u"a"_s);
+        QVERIFY(waitFor([&] { return asks() == before + 1; }));
+        type(u"pp"_s);
+        QVERIFY(waitFor([&] { return lastAsk().value(u"q"_s).toString() == u"app"_s; }));
+        QVERIFY(waitFor([&] { return historyRows() > 0 && historyRows() < 6; }));
+        const QStringList answer = history();
+        QTest::qWait(1200);
+        QCOMPARE(history(), answer);
+    }
+
+    void the_days_have_headings()
+    {
+        openLoaded();
+        const QDateTime now = QDateTime::currentDateTime();
+        auto at = [&](const QDate &d) { return QDateTime(d, QTime(12, 0)).toSecsSinceEpoch(); };
+        const QDate far(now.date().year() - 2, 12, 3);
+        m_fake->config({{u"seed"_s, true}});
+        QJsonArray older{entry(901, at(now.date().addDays(-1)), u"From yesterday"_s),
+                         entry(902, at(far), u"From long ago"_s)};
+        m_fake->config({{u"older"_s, older}});
+        QVERIFY(openHistory());
+        QQuickItem *list = shown(u"historyList"_s);
+        QVERIFY(list);
+        list->setHeight(4000);   // every row and heading exists
+        QStringList headings;
+        QVERIFY(waitFor([&] {
+            headings.clear();
+            auto items = findItems(m_win->contentItem(), [](QQuickItem *i) { return i->objectName() == u"dayHeading"_s && i->isVisible(); });
+            std::sort(items.begin(), items.end(), [](QQuickItem *a, QQuickItem *b) { return a->mapToScene({}).y() < b->mapToScene({}).y(); });
+            for (QQuickItem *i : items)
+                headings << textOf(i);
+            return headings.size() == 3;
+        }));
+        QCOMPARE(headings, (QStringList{u"Today"_s, u"Yesterday"_s, u"3 December %1"_s.arg(far.year())}));
+    }
+
+    void a_row_with_a_target_opens_it_and_others_are_no_buttons()
+    {
+        openLoaded();
+        QVERIFY(openHistory());
+        QSignalSpy opened(m_feed, SIGNAL(openAppRequested(QString,QVariantMap)));
+        QQuickItem *to = nullptr, *none = nullptr;
+        const int key = historyModel()->roleNames().key("source");
+        QString targeted, plain;
+        for (int i = 0; i < historyRows(); ++i) {
+            const QString source = historyModel()->index(i, 0).data(key).toString();
+            if (source == u"app.installed"_s)
+                targeted = history().at(i);
+            if (source == u"auth_broker"_s)
+                plain = history().at(i);
+        }
+        QVERIFY(!targeted.isEmpty() && !plain.isEmpty());
+        QVERIFY(waitFor([&] { return (to = historyRow(targeted)) && (none = historyRow(plain)); }));
+        auto role = [](QQuickItem *i) { return QQmlProperty(i, u"Accessible.role"_s, qmlContext(i)).read().toInt(); };
+        QCOMPARE(role(to), int(QAccessible::Button));
+        QVERIFY(role(none) != int(QAccessible::Button));
+        mouse(none);
+        QCOMPARE(opened.count(), 0);
+        mouse(to);
+        QCOMPARE(opened.count(), 1);
+        QCOMPARE(opened.at(0).at(0).toString(), u"my.taos.store"_s);
+    }
+
+    void rows_are_walked_with_the_keys()
+    {
+        openLoaded();
+        QVERIFY(openHistory());
+        QQuickItem *first = nullptr, *second = nullptr;
+        QVERIFY(waitFor([&] { return (first = historyRow(history().at(0))) && (second = historyRow(history().at(1))); }));
+        first->forceActiveFocus(Qt::TabFocusReason);
+        QTest::keyClick(m_win, Qt::Key_Down);
+        QVERIFY(waitFor([&] { return second->hasActiveFocus(); }));
+        QTest::keyClick(m_win, Qt::Key_Up);
+        QVERIFY(waitFor([&] { return first->hasActiveFocus(); }));
+        QTest::keyClick(m_win, Qt::Key_End);
+        QVERIFY(waitFor([&] { QQuickItem *f = m_win->activeFocusItem(); return f && accName(f).startsWith(history().last()); }));
+        QTest::keyClick(m_win, Qt::Key_Home);
+        QVERIFY(waitFor([&] { QQuickItem *f = m_win->activeFocusItem(); return f && accName(f).startsWith(history().first()); }));
+        // one stop: Tab leaves the list
+        QTest::keyClick(m_win, Qt::Key_Tab);
+        QVERIFY(m_win->activeFocusItem()->objectName() != u"historyRow"_s);
+    }
+
+    void nothing_is_asked_while_it_is_closed()
+    {
+        openLoaded();
+        addNote({{u"title"_s, u"New one"_s}});
+        QTest::qWait(500);
+        QCOMPARE(asks(), 0);
+        QVERIFY(openHistory());
+        QCOMPARE(asks(), 1);
+        click(shown(u"backButton"_s));
+        addNote({{u"title"_s, u"Another one"_s}});
+        QTest::qWait(500);
+        QCOMPARE(asks(), 1);
+    }
+
+    void what_changed_is_there_when_opened_again()
+    {
+        openLoaded();
+        QVERIFY(openHistory());
+        QVERIFY(!history().contains(u"Just arrived"_s));
+        click(shown(u"backButton"_s));
+        addNote({{u"title"_s, u"Just arrived"_s}});
+        QVERIFY(openHistory());
+        QVERIFY(waitFor([&] { return history().contains(u"Just arrived"_s); }));
+        click(shown(u"backButton"_s));
+        m_feed->setProperty("clearDelayMs", 0);
+        QMetaObject::invokeMethod(m_feed, "clearAll");
+        QVERIFY(waitFor([&] { return rows(m_feed) == 3 && m_feed->property("clearPending").toInt() == 0; }));
+        QTest::qWait(200);
+        QVERIFY(openHistory());
+        QVERIFY(waitFor([&] { return historyRows() == 7; }));
+    }
+
+    void loading_is_said_only_the_first_time()
+    {
+        openLoaded();
+        m_fake->config({{u"history_delay"_s, QJsonObject{{QString(), 600}}}});
+        click(shown(u"earlierButton"_s));
+        QVERIFY(waitFor([&] { return shown(u"historyLoading"_s) != nullptr; }, 500));
+        QCOMPARE(textOf(shown(u"historyLoading"_s)), u"Loading..."_s);
+        QVERIFY(waitFor([&] { return historyRows() == 6 && !shown(u"historyLoading"_s); }));
+        click(shown(u"backButton"_s));
+        click(shown(u"earlierButton"_s));
+        QTest::qWait(150);
+        QVERIFY(!shown(u"historyLoading"_s));
+        QCOMPARE(historyRows(), 6);
+    }
+
+    void nothing_there_and_nothing_found()
+    {
+        openLoaded();
+        QVERIFY(openHistory());
+        shown(u"earlierSearch"_s)->forceActiveFocus(Qt::TabFocusReason);
+        type(u"qqqq"_s);
+        QVERIFY(waitFor([&] { return shown(u"historyNoMatch"_s) != nullptr; }));
+        QCOMPARE(textOf(shown(u"historyNoMatch"_s)), u"Nothing found"_s);
+        QVERIFY(!shown(u"historyEmpty"_s));
+        QTest::keyClick(m_win, Qt::Key_Escape);
+        QVERIFY(waitFor([&] { return historyRows() == 6 && !shown(u"historyNoMatch"_s); }));
+    }
+
+    void an_empty_history_says_so()
+    {
+        openLoaded();
+        m_fake->config({{u"history_empty"_s, true}});
+        click(shown(u"earlierButton"_s));
+        QVERIFY(waitFor([&] { return shown(u"historyEmpty"_s) != nullptr; }));
+        QCOMPARE(textOf(shown(u"historyEmpty"_s)), u"No notifications yet"_s);
+        QVERIFY(!showMore() && !shown(u"historyLoading"_s));
+    }
+
+    void it_fails_and_try_again_works()
+    {
+        openLoaded();
+        m_fake->config({{u"fail"_s, QJsonObject{{u"path"_s, u"/api/notifications/history"_s}, {u"status"_s, 500}, {u"times"_s, 1}}}});
+        click(shown(u"earlierButton"_s));
+        QVERIFY(waitFor([&] { return shown(u"historyError"_s) != nullptr; }));
+        QVERIFY(containsText(shown(u"historyError"_s), u"Can't load the history"_s));
+        QQuickItem *again = shown(u"historyRetry"_s);
+        QVERIFY(again);
+        QCOMPARE(textOf(again), u"Try again"_s);
+        click(again);
+        QVERIFY(waitFor([&] { return historyRows() == 6 && !shown(u"historyError"_s); }));
+    }
+
+    void show_more_fails_and_keeps_the_rows()
+    {
+        openLoaded();
+        addOlder(60);
+        QVERIFY(openHistory());
+        m_fake->config({{u"fail"_s, QJsonObject{{u"path"_s, u"/api/notifications/history"_s}, {u"status"_s, 500}, {u"times"_s, 1}}}});
+        click(showMore());
+        QVERIFY(waitFor([&] { return showMore() && textOf(showMore()) == u"Try again"_s; }));
+        QCOMPARE(historyRows(), 50);
+        QVERIFY(!shown(u"historyError"_s));
+        click(showMore());
+        QVERIFY(waitFor([&] { return historyRows() == 66 && !showMore(); }));
+    }
+
+    void history_text_is_plain_text()
+    {
+        openLoaded();
+        const QString title = u"<b>bold</b> & co"_s;
+        const qint64 now = QDateTime::currentSecsSinceEpoch() + 5;
+        QJsonObject row = entry(950, now, title);
+        row.insert(u"message"_s, u"<img src=x>"_s);
+        m_fake->config({{u"older"_s, QJsonArray{row}}});
+        QVERIFY(openHistory());
+        QQuickItem *item = nullptr;
+        QVERIFY(waitFor([&] { return (item = historyRow(title)) != nullptr; }));
+        for (const QString &words : {title, u"<img src=x>"_s}) {
+            QQuickItem *t = findItem(item, [&](QQuickItem *i) { return i->property("text").toString() == words; });
+            QVERIFY(t);
+            QCOMPARE(t->property("textFormat").toInt(), int(Qt::PlainText));
+        }
+    }
+
+    void the_history_page_at_390()
+    {
+        const auto restore = qScopeGuard([] { qunsetenv("TAOS_PHONE_CHROME"); });
+        qputenv("TAOS_PHONE_CHROME", "1");
+        openLoaded();
+        m_win->resize(390, 844);
+        QTest::qWait(200);
+        addOlder(60);
+        QVERIFY(openHistory());
+        QTest::qWait(200);
+        for (const QString &name : {u"backButton"_s, u"historyTitle"_s, u"earlierSearch"_s, u"historyList"_s}) {
+            QQuickItem *i = shown(name);
+            QVERIFY2(i, qPrintable(name));
+            const QRectF r = i->mapRectToScene(QRectF(0, 0, i->width(), i->height()));
+            QVERIFY2(r.left() >= 0 && r.right() <= 390.5, qPrintable(u"%1: %2..%3"_s.arg(name).arg(r.left()).arg(r.right())));
+        }
+        QCOMPARE(shown(u"backButton"_s)->height(), 44);
+        // the search has a line of its own
+        QVERIFY(shown(u"earlierSearch"_s)->mapToScene({}).y() >= shown(u"backButton"_s)->mapToScene({}).y() + 44);
+        QVERIFY(shown(u"earlierSearch"_s)->width() > 340);
+        QVERIFY(!shown(u"historyTitle"_s)->property("truncated").toBool());
+    }
+
+    void the_history_page_warns_nothing()
+    {
+        openLoaded();
+        addOlder(120);
+        QVERIFY(openHistory());
+        click(showMore());
+        QVERIFY(waitFor([&] { return historyRows() == 100; }));
+        m_fake->config({{u"history_delay"_s, QJsonObject{{QString(), 300}}}});
+        click(shown(u"backButton"_s));
+        click(shown(u"earlierButton"_s));
+        click(shown(u"backButton"_s));   // the answer lands on a closed page
+        QTest::qWait(600);
+        QVERIFY2(g_warnings.isEmpty(), qPrintable(g_warnings.join(u"\n"_s)));
+    }
+
+    void signing_out_forgets_the_history()
+    {
+        openLoaded();
+        QVERIFY(openHistory());
+        m_host->session().signOut();
+        QVERIFY(waitFor([&] { return !shown(u"historyPage"_s) && historyRows() == 0; }));
+        // signed in again for the tests after this one; the sign-out has to be over first
+        QVERIFY(waitFor([&] { return m_host->session().state() == Taos::Session::SignedOut; }));
+        QTest::qWait(500);
+        m_host->session().signIn(u"alex"_s, u"hunter2-secret-pw"_s);
+        QVERIFY(m_host->waitSignedIn());
+    }
+
     // Stays last: every test after it would start signed out.
     void signing_out_drops_it()
     {
@@ -1473,6 +1925,7 @@ private Q_SLOTS:
         QVERIFY(waitFor([&] { return rows(m_feed) == 6; }));
         QVERIFY(m_fake->callsTo(u"/api/notifications/4/archive"_s).isEmpty());
     }
+
 };
 
 QTEST_MAIN(TstNotificationsLook)
