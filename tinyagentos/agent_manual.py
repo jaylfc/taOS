@@ -49,6 +49,12 @@ While you hold a card and have a registry token, keep its status line true:
 `{"note": "Writing the order form"}`. Set it when you start a new step, not
 more than about once a minute. One plain line, at most 120 characters, no
 secrets and no file paths. An empty note clears it.
+
+When the work is finished and a person or another agent should look before it
+is closed, `POST .../tasks/<tsk-id>/to-check`. The card stays yours and waits in
+the To check column; you cannot claim another card until it is closed or
+released. `POST .../tasks/<tsk-id>/send-back` with an optional
+`{"comment": "..."}` takes it back to work.
 """
 
 _SECTION_LEAD_IS = """\

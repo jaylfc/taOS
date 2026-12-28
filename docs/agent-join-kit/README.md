@@ -218,6 +218,7 @@ echo "$work"
 #    python3 taos_agent.py line    <card_id> "writing the tests"   # at each new step
 #    ... do the coding work in your own session, open a PR ...
 #    python3 taos_agent.py comment <card_id> "opened PR #NNN: <summary>"
+#    python3 taos_agent.py tocheck <card_id>   # if someone should look before close
 #    python3 taos_agent.py close   <card_id> "done in PR #NNN"
 #    python3 taos_agent.py say     build "worked <card_id>, PR #NNN up for review"
 ```

@@ -6,6 +6,7 @@ import { MetadataPane } from "./modal/MetadataPane";
 import { SubTasks } from "./modal/SubTasks";
 import { Relationships } from "./modal/Relationships";
 import { Activity } from "./modal/Activity";
+import { CheckBar } from "./CheckBar";
 import { projectsApi } from "../../../lib/projects";
 import type { Task } from "./types";
 import { useIsMobile } from "../../../hooks/use-is-mobile";
@@ -52,6 +53,12 @@ export function TaskModal({ projectId, taskId, currentUserId, onClose, onPrev, o
   }, [taskId, onClose, onNext, onPrev]);
 
   const isMobile = useIsMobile();
+
+  const reload = async () => {
+    const all = (await projectsApi.tasks.list(projectId)) as unknown as Task[];
+    setAllTasks(all);
+    setTask(all.find((t) => t.id === taskId) ?? null);
+  };
 
   const onChangeStatus = async (newStatus: string) => {
     if (!task) return;
@@ -108,6 +115,7 @@ export function TaskModal({ projectId, taskId, currentUserId, onClose, onPrev, o
         hasPrev={!!onPrev}
         hasNext={!!onNext}
         onChangeStatus={onChangeStatus}
+        checkSlot={<CheckBar projectId={projectId} task={task} onDone={reload} />}
         heroSlot={<Hero task={task} />}
         metadataSlot={
           <MetadataPane
@@ -143,6 +151,7 @@ export function TaskModal({ projectId, taskId, currentUserId, onClose, onPrev, o
               <main className={styles.main}>
                 <h1 className={styles.title}>{task.title}</h1>
                 {task.status_note && <p className={styles.statusLine} data-testid="status-line">{task.status_note}</p>}
+                <CheckBar projectId={projectId} task={task} onDone={reload} />
                 {task.body && <p className={styles.bodyText}>{task.body}</p>}
                 <SubTasks all={allTasks} parentId={task.id} />
                 <Relationships projectId={projectId} taskId={task.id} />

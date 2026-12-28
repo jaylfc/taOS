@@ -21,6 +21,7 @@ export interface Task {
   strike_count?: number;
   status_note?: string;
   status_note_at?: number | null;
+  to_check_at?: number | null;
   latest_strike?: { id: string; task_id: string; step: string; log_tail: string; actor: string; created_at: number } | null;
 }
 

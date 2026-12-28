@@ -517,6 +517,7 @@ async def build_connection_bundle(
         apis["tasks_ready"] = f"/api/projects/{pid}/tasks/ready"
         apis["task_lifecycle"] = f"/api/projects/{pid}/tasks/{{task_id}}/(claim|release|close|reopen)"
         apis["task_status_line"] = f"/api/projects/{pid}/tasks/{{task_id}}/status-line"
+        apis["task_to_check"] = f"/api/projects/{pid}/tasks/{{task_id}}/(to-check|send-back)"
         apis["task_comments"] = f"/api/projects/{pid}/tasks/{{task_id}}/comments"
     if has_tasks_create:
         apis["task_create"] = f"/api/projects/{pid}/tasks"
@@ -646,6 +647,8 @@ def _build_guide_markdown(
             " On a card you hold, say what you are doing: POST {\"note\": ...} to its "
             "status-line when you start a new step, not more than about once a minute, "
             "no secrets and no paths."
+            " When the work is finished and someone should look before it is closed, "
+            "POST to its to-check."
         )
     else:
         lines.append(
