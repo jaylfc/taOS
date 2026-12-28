@@ -23,6 +23,9 @@ class PillClient : public QObject {
     Q_PROPERTY(bool muted READ muted NOTIFY changed)
     Q_PROPERTY(bool locked READ locked NOTIFY changed)
     Q_PROPERTY(bool expanded READ expanded NOTIFY changed)
+    Q_PROPERTY(bool cardShown READ cardShown NOTIFY changed)
+    Q_PROPERTY(QVariantMap media READ media NOTIFY changed)
+    Q_PROPERTY(QVariantMap timer READ timer NOTIFY changed)
     Q_PROPERTY(bool connected READ connected NOTIFY changed)
     Q_PROPERTY(QVariantList actions READ actions NOTIFY changed)
     Q_PROPERTY(QString announcement READ announcement NOTIFY announcementChanged)
@@ -39,7 +42,15 @@ public:
     int percent() const { return m_percent; }
     bool muted() const { return m_muted; }
     bool locked() const { return m_locked; }
-    bool expanded() const { return m_kind == QLatin1String("question"); }
+    bool expanded() const { return m_kind == QLatin1String("question") || cardShown(); }
+    // The open music and timer card. A question, code, level or notification shows in its place meanwhile.
+    bool cardShown() const {
+        return m_open && !m_locked && (m_kind == QLatin1String("rest") || m_kind == QLatin1String("media")
+               || m_kind == QLatin1String("timer") || m_kind == QLatin1String("timer_end")
+               || m_kind == QLatin1String("privacy"));
+    }
+    QVariantMap media() const { return m_media; }
+    QVariantMap timer() const { return m_timer; }
     bool connected() const { return m_connected; }
     QVariantList actions() const { return m_actions; }
     QString announcement() const { return m_announcement; }
@@ -51,6 +62,13 @@ public:
 
     void setOpenCardHandler(std::function<void(quint32, const QString &)> fn) { m_openCardHandler = std::move(fn); }
     void setAnswerGuardMs(int ms) { m_answerGuardMs = ms; }
+    Q_INVOKABLE void setOpen(bool open);
+    Q_INVOKABLE void mediaControl(const QString &action);
+    Q_INVOKABLE void seekMedia(double positionMs);
+    Q_INVOKABLE void startTimer(int seconds, const QString &kind) { call(QStringLiteral("StartTimer"), {seconds, kind}); }
+    Q_INVOKABLE void pauseTimer() { call(QStringLiteral("PauseTimer")); }
+    Q_INVOKABLE void resumeTimer() { call(QStringLiteral("ResumeTimer")); }
+    Q_INVOKABLE void cancelTimer() { call(QStringLiteral("CancelTimer")); }
 
     // For offline tests and dockshot: feed a raw GetItems JSON payload directly.
     void applyItemsJson(const QString &json);
@@ -68,6 +86,8 @@ private slots:
 
 private:
     void registerAndFetch();
+    void call(const QString &method, const QVariantList &args = {});
+    void refreshMedia();
     bool clearItem();
 
     QDBusConnection m_bus;
@@ -83,6 +103,9 @@ private:
     int m_percent = 0;
     bool m_muted = false;
     QVariantList m_actions;
+    QVariantMap m_media;
+    QVariantMap m_timer;
+    bool m_open = false;
     QString m_lastAnnouncedQuestionId;
     QString m_announcement;
     QElapsedTimer m_itemChangedTimer;

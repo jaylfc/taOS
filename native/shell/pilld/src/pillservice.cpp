@@ -7,6 +7,9 @@
 #include <QDBusPendingCall>
 #include <QDBusPendingCallWatcher>
 
+#include "mprissource.h"
+#include "pilltimer.h"
+
 #include "shellcaller.h"
 
 using namespace Qt::StringLiterals;
@@ -94,6 +97,8 @@ QString PillService::getItems() {
     return m_store->toJson();
 }
 
+bool PillService::isLocked() { return requireFace() ? m_store->locked() : true; }
+
 void PillService::pushVolume(int percent, bool muted) { m_store->pushVolume(percent, muted, currentSender()); }
 void PillService::pushBrightness(int percent) { m_store->pushBrightness(percent, currentSender()); }
 
@@ -158,7 +163,39 @@ void PillService::dismiss(const QString &id) {
             return;
         }
     }
+    if (id == QLatin1String(kTimerItemId)) {
+        cancelTimer();
+        return;
+    }
     m_store->remove(id);
+}
+
+void PillService::mediaControl(const QString &id, const QString &action) {
+    if (requireFace() && m_mpris) m_mpris->control(id, action);
+}
+
+void PillService::mediaSeek(const QString &id, qlonglong positionMs) {
+    if (requireFace() && m_mpris && !m_store->locked()) m_mpris->seek(id, positionMs);
+}
+
+void PillService::refreshMedia(const QString &id) {
+    if (requireFace() && m_mpris) m_mpris->refresh(id);
+}
+
+void PillService::startTimer(int seconds, const QString &kind) {
+    if (requireFace() && m_timer && !m_store->locked()) m_timer->startTimer(seconds, kind);
+}
+
+void PillService::pauseTimer() {
+    if (requireFace() && m_timer && !m_store->locked()) m_timer->pause();
+}
+
+void PillService::resumeTimer() {
+    if (requireFace() && m_timer && !m_store->locked()) m_timer->resume();
+}
+
+void PillService::cancelTimer() {
+    if (requireFace() && m_timer && !m_store->locked()) m_timer->cancel();
 }
 
 void PillService::invokeAction(quint32 notifyId, const QString &key) {

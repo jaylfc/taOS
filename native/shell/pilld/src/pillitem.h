@@ -56,10 +56,21 @@ struct PillItem {
     QString artUrl;  // sanitized: only file: (<= 4 MB) or data:image/... (<= 64 KB), never http(s)
     bool playing = false;
     bool canControl = false;
+    bool canPlayPause = false;
+    bool canNext = false;
+    bool canPrevious = false;
+    bool canSeek = false;
+    qint64 positionMs = 0;    // where the track was at positionAtMs (never polled)
+    qint64 positionAtMs = 0;  // wall clock
+    qint64 lengthMs = 0;
+    QString trackId;          // for SetPosition; never serialized
+    QString icon;             // the player's desktop id, shown when there is no usable cover
 
     // Timer
     qint64 remainingMs = 0;
     bool timerEnded = false;
+    bool paused = false;
+    qint64 endsAtMs = 0;  // wall clock; 0 unless running
 
     // Privacy ("mic" or "camera")
     QString privacyKind;

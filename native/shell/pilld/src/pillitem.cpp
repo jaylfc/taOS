@@ -157,6 +157,9 @@ QJsonObject itemToJson(const PillItem &item, bool locked) {
                 {u"priority"_s, priorityFor(item.kind)},
                 {u"playing"_s, item.playing},
                 {u"canControl"_s, item.canControl},
+                {u"canPlayPause"_s, item.canPlayPause},
+                {u"canNext"_s, item.canNext},
+                {u"canPrevious"_s, item.canPrevious},
             };
         }
         return {};
@@ -199,12 +202,23 @@ QJsonObject itemToJson(const PillItem &item, bool locked) {
         o.insert(u"artUrl"_s, item.artUrl);
         o.insert(u"playing"_s, item.playing);
         o.insert(u"canControl"_s, item.canControl);
+        o.insert(u"canPlayPause"_s, item.canPlayPause);
+        o.insert(u"canNext"_s, item.canNext);
+        o.insert(u"canPrevious"_s, item.canPrevious);
+        o.insert(u"canSeek"_s, item.canSeek);
+        o.insert(u"positionMs"_s, item.positionMs);
+        o.insert(u"positionAtMs"_s, item.positionAtMs);
+        o.insert(u"lengthMs"_s, item.lengthMs);
+        o.insert(u"appName"_s, item.appName);
+        o.insert(u"icon"_s, item.icon);
         break;
     case PillKind::Timer:
     case PillKind::TimerEnd:
         o.insert(u"title"_s, item.title);
         o.insert(u"remainingMs"_s, item.remainingMs);
         o.insert(u"ended"_s, item.timerEnded);
+        o.insert(u"paused"_s, item.paused);
+        o.insert(u"endsAtMs"_s, item.endsAtMs);
         break;
     case PillKind::Privacy:
         o.insert(u"privacyKind"_s, item.privacyKind);

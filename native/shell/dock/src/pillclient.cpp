@@ -54,6 +54,16 @@ void PillClient::registerAndFetch() {
         QDBusPendingReply<QString> reply = *w;
         if (reply.isError()) return;
         m_connected = true;
+        // LockedChanged only announces changes: ask for the state itself before showing anything.
+        QDBusMessage lock = QDBusMessage::createMethodCall(
+            QString::fromLatin1(kPillService), QString::fromLatin1(kPillPath),
+            QString::fromLatin1(kPillIface), QStringLiteral("IsLocked"));
+        auto *lw = new QDBusPendingCallWatcher(m_bus.asyncCall(lock), this);
+        connect(lw, &QDBusPendingCallWatcher::finished, this, [this](QDBusPendingCallWatcher *w3) {
+            w3->deleteLater();
+            QDBusPendingReply<bool> r3 = *w3;
+            if (!r3.isError()) setLockedState(r3.value());
+        });
         QDBusMessage get = QDBusMessage::createMethodCall(
             QString::fromLatin1(kPillService), QString::fromLatin1(kPillPath),
             QString::fromLatin1(kPillIface), QStringLiteral("GetItems"));
@@ -74,6 +84,7 @@ void PillClient::onServiceRegistered(const QString &) {
 void PillClient::onServiceUnregistered(const QString &) {
     const bool wasConnected = m_connected;
     m_connected = false;
+    m_open = false;
     const bool cleared = clearItem();
     if (wasConnected && !cleared) emit changed();
 }
@@ -92,11 +103,23 @@ void PillClient::onLockedChanged(bool locked) {
 void PillClient::setLockedState(bool locked) {
     if (m_locked == locked) return;
     m_locked = locked;
+    if (locked) {
+        // Drop the words at once: the filtered list from taos-pilld arrives a moment later.
+        m_open = false;
+        m_title.clear();
+        m_body.clear();
+        m_appName.clear();
+        m_actions.clear();
+        m_timer.clear();
+        for (const char *key : {"title", "artist", "artUrl", "appName", "icon"}) m_media.remove(QLatin1String(key));
+    }
     emit changed();
 }
 
 bool PillClient::clearItem() {
-    const bool had = m_kind != QLatin1String("rest") || !m_itemId.isEmpty();
+    const bool had = m_kind != QLatin1String("rest") || !m_itemId.isEmpty() || !m_media.isEmpty() || !m_timer.isEmpty();
+    m_media.clear();
+    m_timer.clear();
     m_kind = QStringLiteral("rest");
     m_itemId.clear();
     m_notifyId = 0;
@@ -148,6 +171,17 @@ void PillClient::applyItemsJson(const QString &json) {
     if (m_itemId != prevId || m_notifyId != prevNotifyId || m_title != prevTitle || m_body != prevBody || m_actions != prevActions) {
         m_itemChangedTimer.restart();
     }
+    const QString prevMedia = m_media.value(u"id"_s).toString();
+    m_media.clear();
+    m_timer.clear();
+    for (const QJsonValue &v : doc.array()) {
+        const QJsonObject o = v.toObject();
+        const QString k = o.value(u"kind"_s).toString();
+        if (k == u"media"_s && m_media.isEmpty()) m_media = o.toVariantMap();
+        if ((k == u"timer"_s || k == u"timer_end"_s) && m_timer.isEmpty()) m_timer = o.toVariantMap();
+    }
+    if (m_kind == u"question"_s) m_open = false;
+    if (cardShown() && m_media.value(u"id"_s).toString() != prevMedia) refreshMedia();
     emit changed();
 
     // Announce each new agent question once for screen readers.
@@ -168,6 +202,38 @@ void PillClient::invokeAction(quint32 notifyId, const QString &key) {
         QString::fromLatin1(kPillIface), QStringLiteral("InvokeAction"));
     m.setArguments({notifyId, key});
     m_bus.asyncCall(m);
+}
+
+void PillClient::call(const QString &method, const QVariantList &args) {
+    if (!m_bus.isConnected()) return;
+    QDBusMessage m = QDBusMessage::createMethodCall(
+        QString::fromLatin1(kPillService), QString::fromLatin1(kPillPath),
+        QString::fromLatin1(kPillIface), method);
+    m.setArguments(args);
+    m_bus.asyncCall(m);
+}
+
+void PillClient::setOpen(bool open) {
+    if (open && m_locked) return;
+    if (m_open == open) return;
+    m_open = open;
+    if (open) refreshMedia();  // the position is read when it is about to be shown, never polled
+    emit changed();
+}
+
+void PillClient::refreshMedia() {
+    const QString id = m_media.value(u"id"_s).toString();
+    if (!id.isEmpty()) call(u"RefreshMedia"_s, {id});
+}
+
+void PillClient::mediaControl(const QString &action) {
+    const QString id = m_media.value(u"id"_s).toString();
+    if (!id.isEmpty()) call(u"MediaControl"_s, {id, action});
+}
+
+void PillClient::seekMedia(double positionMs) {
+    const QString id = m_media.value(u"id"_s).toString();
+    if (!id.isEmpty()) call(u"MediaSeek"_s, {id, qlonglong(positionMs)});
 }
 
 void PillClient::openCard(quint32 notifyId, const QString &output) {

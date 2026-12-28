@@ -94,7 +94,11 @@ Item {
             else { var it = items.itemAt(focusIndex); if (it) it.openMenuHere(false) }
             e.accepted = true
         }
-        else if (e.key === Qt.Key_Escape) { Dock.releaseKeyboard(); e.accepted = true }
+        else if (e.key === Qt.Key_Escape) {
+            if (typeof Pill !== "undefined" && Pill && Pill.cardShown) Pill.setOpen(false)  // the card first
+            else Dock.releaseKeyboard()
+            e.accepted = true
+        }
     }
 
     Item {

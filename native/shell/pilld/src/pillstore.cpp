@@ -52,6 +52,21 @@ void PillStore::upsert(PillItem item) {
     Q_EMIT changed();
 }
 
+void PillStore::update(PillItem item) {
+    const auto it = m_items.constFind(item.id);
+    if (it == m_items.constEnd()) {
+        upsert(std::move(item));
+        return;
+    }
+    item.updatedAtMs = it->updatedAtMs;
+    if (itemToJson(item, false) == itemToJson(*it, false) && item.trackId == it->trackId) return;
+    const bool newChange = item.kind != PillKind::Media || item.playing != it->playing || item.title != it->title
+                           || item.artist != it->artist || item.trackId != it->trackId;
+    if (newChange) item.updatedAtMs = ++m_seq;
+    m_items.insert(item.id, item);
+    Q_EMIT changed();
+}
+
 bool PillStore::remove(const QString &id) {
     cancelTimer(id);
     if (!m_items.remove(id)) return false;
@@ -249,6 +264,7 @@ QList<PillItem> PillStore::orderedItems() const {
     std::sort(out.begin(), out.end(), [](const PillItem &a, const PillItem &b) {
         const int pa = priorityFor(a.kind), pb = priorityFor(b.kind);
         if (pa != pb) return pa > pb;
+        if (a.kind == PillKind::Media && a.playing != b.playing) return a.playing;
         return a.updatedAtMs > b.updatedAtMs;
     });
     return out;
