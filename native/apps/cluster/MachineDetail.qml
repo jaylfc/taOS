@@ -8,7 +8,8 @@ Item {
     id: root
     required property var machines
 
-    readonly property var current: machines.machine(machines.selectedId)
+    // Reading the list makes this follow each refresh, not only a change of selection.
+    readonly property var current: { machines.machines; return machines.machine(machines.selectedId) }
     readonly property bool wide: !Look.isCompact(Window.width)
     readonly property bool listEmpty: machines.loaded && machines.count === 0 && machines.errorText === ""
     readonly property bool listFailed: !machines.loaded && !machines.loading && machines.errorText !== ""
@@ -201,10 +202,10 @@ Item {
                     Accessible.name: text
                 }
                 Repeater {
-                    model: root.graphics
+                    model: root.graphics.length
                     delegate: HardwareCard {
                         required property int index
-                        required property var modelData
+                        readonly property var modelData: root.graphics[index] || ({})
                         width: parent.width
                         textName: "gpu_" + index
                         useName: "gpuUse_" + index

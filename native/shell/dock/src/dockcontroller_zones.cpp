@@ -162,6 +162,8 @@ void DockController::syncMetricsFold() {
         probe.zones = beforeMetrics;
         for (const QString &mid : candidate)
             probe.zones << QVector<int>{dockItemHalves(mid, statusHalves, agentsSquares, isCompact, nominalCell, false)};
+        probe.roundZoneIndex = candidate.contains(QStringLiteral("limits"))
+            ? beforeMetrics.size() + candidate.indexOf(QStringLiteral("limits")) : -1;
         probe.pillZoneIndex = (pillIdxInAfter >= 0) ? (probe.zones.size() + pillIdxInAfter) : -1;
         for (const QVector<int> &z : afterMetrics)
             probe.zones << z;
@@ -203,12 +205,14 @@ void DockController::zoneInput(LayoutInput *in) {
     const int agentsSquares = m_metrics ? std::min(int(m_metrics->agentStates().size()), DockMetrics::kMaxAgentSquares) : 0;
     const auto &items = m_model.items();
     in->pillZoneIndex = -1;
+    in->roundZoneIndex = -1;
     in->pillWidthPx = m_pillWidthPx;
     in->pillExtraCross = (!vertical && m_pillExpanded) ? std::max(0, 64 - nominalCross) : 0;
     const QVector<DockModel::ZoneRun> runs = m_model.zoneRuns();
     for (int zi = 0; zi < runs.size(); ++zi) {
         const DockModel::ZoneRun &run = runs[zi];
         if (run.zone == QLatin1String("pill")) in->pillZoneIndex = zi;
+        if (run.zone == QLatin1String("metric:limits")) in->roundZoneIndex = zi;   // the AI limits ring sits in a circle
         QVector<int> lengths;
         for (int i = run.first; i < run.first + run.count; ++i) {
             lengths << dockItemHalves(items[i].itemId, statusHalves, agentsSquares, m_agentsCompact, nominalCell, vertical);

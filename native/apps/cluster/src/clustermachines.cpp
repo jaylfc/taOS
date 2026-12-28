@@ -270,14 +270,15 @@ QVariantList graphicsOf(const QJsonObject &worker)
     return out;
 }
 
-QVariantMap machineFrom(const QJsonObject &o, qint64 nowMs, int &hueCursor)
+QVariantMap machineFrom(const QJsonObject &o, const Taos::Machines *machines, qint64 nowMs, int &hueCursor)
 {
-    const QString name = o.value(u"name"_s).toString();
-    const bool controller = name == u"local"_s || o.value(u"platform"_s).toString() == u"local"_s;
+    const QString name = o.value(u"name"_s).toString(); // the routing key: ids and requests
+    const QVariantMap row = o.toVariantMap();
+    const bool controller = machines ? machines->isController(row) : false;
     const bool on = machineOn(o, nowMs);
     QVariantMap m;
     m.insert(u"id"_s, name);
-    m.insert(u"name"_s, name);
+    m.insert(u"name"_s, machines ? machines->label(row) : name);
     m.insert(u"role"_s, roleOf(o, controller));
     m.insert(u"presence"_s, on ? u"on"_s : u"away"_s);
     m.insert(u"presenceWords"_s, on ? ClusterMachines::tr("On") : ClusterMachines::tr("Away"));
@@ -345,6 +346,7 @@ void ClusterMachines::clearForNewPerson()
 {
     ++m_listGen;
     m_machines.clear();
+    m_rows = {};
     m_selected.clear();
     m_errorText.clear();
     m_errorKind.clear();
@@ -369,6 +371,14 @@ void ClusterMachines::loadList()
     auto *c = client();
     if (!c)
         return;
+    if (!m_names || m_names->parent() != c) {
+        m_names = Taos::Machines::of(c);
+        connect(m_names, &Taos::Machines::changed, this, [this] {
+            if (m_loaded)
+                applyList(m_rows);
+        });
+    }
+    m_names->refresh();
     const int gen = ++m_listGen;
     if (!m_loaded) {
         m_loading = true;
@@ -402,6 +412,7 @@ void ClusterMachines::failList(const Taos::Error &e)
 
 void ClusterMachines::applyList(const QJsonArray &rows)
 {
+    m_rows = rows;
     QVariantList next;
     int hueCursor = 0;
     const qint64 now = QDateTime::currentMSecsSinceEpoch();
@@ -411,7 +422,7 @@ void ClusterMachines::applyList(const QJsonArray &rows)
         const QString name = v.toObject().value(u"name"_s).toString();
         if (name.isEmpty())
             continue;
-        next.append(machineFrom(v.toObject(), now, hueCursor));
+        next.append(machineFrom(v.toObject(), m_names, now, hueCursor));
     }
     m_machines = next;
     m_loaded = true;

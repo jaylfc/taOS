@@ -10,12 +10,6 @@ Item {
     property string page: "machines"
     signal pageChosen(string id)
 
-    function labelsFor(m) {
-        if (m.controller)
-            return [{text: qsTr("Controller"), tone: "neutral"}]
-        return []
-    }
-
     SideList {
         anchors.fill: parent
         title: qsTr("Machines")
@@ -126,12 +120,12 @@ Item {
                             objectName: "machine_" + modelData.id
                             width: parent.width
                             name: modelData.name
+                            wrapWords: true
                             status: modelData.role
                             time: modelData.presenceWords
                             glyph: modelData.glyph
                             offline: modelData.offline
                             agentColor: Look.fillHue(modelData.hue)
-                            labels: root.labelsFor(modelData)
                             selected: root.machines.selectedId === modelData.id
                             onClicked: root.machines.select(modelData.id)
                         }

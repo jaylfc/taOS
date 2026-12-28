@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 #include "controllerfeed.h"
+#include "taosqt/machinewords.h"
 
 #include <cstdio>
 
@@ -64,7 +65,7 @@ static void manualCookies(QNetworkRequest &req) {
     req.setAttribute(QNetworkRequest::CookieSaveControlAttribute, QNetworkRequest::Manual);
 }
 
-void ControllerFeed::get(const QString &path, Handler ok) {
+void ControllerFeed::get(const QString &path, Handler ok, bool optional) {
     const Taos::Notifyd::Credentials c = Taos::Notifyd::readCredentials(m_runtimeDir);
     if (!c.valid()) {
         setState(SignedOut, tr("Sign in to taOS to see this."));
@@ -77,7 +78,7 @@ void ControllerFeed::get(const QString &path, Handler ok) {
     manualCookies(req);
     req.setTransferTimeout(15000);
     QNetworkReply *r = m_net.get(req);
-    connect(r, &QNetworkReply::finished, this, [this, r, ok, path] {
+    connect(r, &QNetworkReply::finished, this, [this, r, ok, path, optional] {
         r->deleteLater();
         const int status = r->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
         if (status != 200)
@@ -86,6 +87,13 @@ void ControllerFeed::get(const QString &path, Handler ok) {
         // 401: the session is gone, so every section is signed out. 403 is one route this account may not
         // read: only that section stays empty, the rest of the board keeps its data.
         if (status == 401 || (status == 403 && !m_loaded)) { setState(SignedOut, tr("Sign in to taOS to see this.")); return; }
+        // an optional question never changes the board's state: 404 is "no such route" (an empty answer),
+        // anything else is no answer at all
+        if (optional) {
+            if (status == 200) ok(QJsonDocument::fromJson(r->readAll()).toVariant());
+            else ok(status == 404 ? QVariant(QVariantMap()) : QVariant());
+            return;
+        }
         if (status == 403) return;
         if (r->error() != QNetworkReply::NoError || status != 200) {
             if (!m_loaded) setState(Unreachable, tr("Cannot reach the taOS controller."));
@@ -123,18 +131,24 @@ QVariantList ControllerFeed::shapeAgents(const QVariant &json) {
     return out;
 }
 
-QVariantList ControllerFeed::shapeWorkers(const QVariant &json, const QString &host, double now, QHash<QString, QString> *gpuNames) {
+QVariantList ControllerFeed::shapeWorkers(const QVariant &json, const QString &host, double now, QHash<QString, QString> *gpuNames,
+                                          const QVariantMap &who) {
+    namespace Words = Taos::MachineWords;
+    const QVariantMap controller = who.value(QStringLiteral("controller")).toMap();
     QVariantList out;
     for (const QVariant &v : json.toList()) {
         const QVariantMap w = v.toMap();
         const QVariantMap hw = w.value(QStringLiteral("hardware")).toMap();
         QVariantMap m;
         const QString name = w.value(QStringLiteral("name")).toString();
-        const bool self = !host.isEmpty() && name.compare(host, Qt::CaseInsensitive) == 0;
-        // The controller's own built-in worker is registered as "local" on platform "local": say what it is.
-        const bool controller = name == u"local" && w.value(QStringLiteral("platform")).toString() == u"local";
-        m.insert(QStringLiteral("name"), controller ? tr("Controller") : name);
-        m.insert(QStringLiteral("controller"), controller);
+        const bool self = Words::isHere(w, who, controller);
+        // GPU names are matched by PCI address: without an answer about which computer this is, the host name
+        // still finds them. It never makes a row "this computer".
+        const bool cards = self || (who.value(QStringLiteral("device_id")).toString().isEmpty() && !host.isEmpty()
+                                    && name.compare(host, Qt::CaseInsensitive) == 0);
+        const bool isController = Words::isController(w);
+        m.insert(QStringLiteral("name"), Words::titled(w, controller));
+        m.insert(QStringLiteral("controller"), isController);
         m.insert(QStringLiteral("self"), self);
         m.insert(QStringLiteral("online"), w.value(QStringLiteral("status")).toString() == QLatin1String("online"));
         const double hb = w.value(QStringLiteral("last_heartbeat")).toDouble();
@@ -147,14 +161,14 @@ QVariantList ControllerFeed::shapeWorkers(const QVariant &json, const QString &h
             const QString type = gm.value(QStringLiteral("type")).toString();
             if (type.isEmpty() || type == QLatin1String("none")) continue;
             ++gpuCount;
-            if (self && gpuNames) {
+            if (cards && gpuNames) {
                 const QString pci = gm.value(QStringLiteral("pci_address")).toString().toLower();
                 const QString model = gm.value(QStringLiteral("model")).toString();
                 if (!pci.isEmpty() && !model.isEmpty()) gpuNames->insert(pci, model);
             }
         }
         m.insert(QStringLiteral("gpus"), gpuCount);
-        m.insert(QStringLiteral("platform"), controller ? QString() : w.value(QStringLiteral("platform")).toString());
+        m.insert(QStringLiteral("platform"), isController ? QString() : w.value(QStringLiteral("platform")).toString());
         out << m;
     }
     std::stable_sort(out.begin(), out.end(), [](const QVariant &x, const QVariant &y) {
@@ -223,10 +237,11 @@ QVariantList ControllerFeed::shapeNotifications(const QVariant &json, int *unrea
 }
 
 void ControllerFeed::adopt(const QVariant &agents, const QVariant &workers, const QVariant &decisions,
-                           const QVariant &notifications, const QVariant &backup, double now) {
+                           const QVariant &notifications, const QVariant &backup, double now, const QVariantMap &who) {
+    m_who = who;
     m_agents = shapeAgents(agents);
     m_gpuNames.clear();
-    m_workers = shapeWorkers(workers, m_host, now, &m_gpuNames);
+    m_workers = shapeWorkers(workers, m_host, now, &m_gpuNames, m_who);
     m_decisions = shapeDecisions(decisions);
     m_notifications = shapeNotifications(notifications, &m_unread);
     m_backup = backup.toMap();
@@ -259,12 +274,16 @@ void ControllerFeed::refreshAll() {
         m_agents = shapeAgents(v);
         emit agentsChanged();
     });
-    get(QStringLiteral("/api/cluster/workers"), [this](const QVariant &v) {
-        QHash<QString, QString> names;
-        m_workers = shapeWorkers(v, m_host, nowSecs(), &names);
-        m_gpuNames = names;
-        emit workersChanged();
-    });
+    // which computer this is, then the machines; an older controller has no such route
+    get(QStringLiteral("/api/cluster/this-computer"), [this](const QVariant &who) {
+        if (who.isValid()) m_who = who.toMap();
+        get(QStringLiteral("/api/cluster/workers"), [this](const QVariant &v) {
+            QHash<QString, QString> names;
+            m_workers = shapeWorkers(v, m_host, nowSecs(), &names, m_who);
+            m_gpuNames = names;
+            emit workersChanged();
+        });
+    }, true);
 }
 
 ControllerFeed::Refetch ControllerFeed::refetchFor(const QString &type) {

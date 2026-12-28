@@ -74,7 +74,8 @@ Item {
         if (itemId === "agents") return qsTr("Agents, %1 working, open Agents").arg(Metrics.agentsWorking)
         if (itemId === "cpu") return qsTr("Processor, %1 percent, open Activity").arg(Metrics.cpuPercent)
         if (itemId === "memory") return qsTr("Memory, %1, %2 percent, open Activity").arg(Metrics.memoryUsedText).arg(Metrics.memoryPercent)
-        if (itemId === "limits") return qsTr("AI limits, %1 percent remaining, open Activity").arg(Metrics.limitsPrimaryPercent)
+        if (itemId === "limits") return Metrics.limitsText === "" ? qsTr("AI limits, %1 percent remaining, open Activity").arg(Metrics.limitsPrimaryPercent)
+                                                                   : qsTr("AI limits, %1, open Activity").arg(Metrics.limitsText.split("\n").join(". "))
         if (itemId === "disk") return qsTr("Disk, %1 free, open Activity").arg(Metrics.diskFreeText)
         return accessibleText
     }
@@ -278,7 +279,7 @@ Item {
                 var c = slot.centre()
                 // the clock's tip is the full date; every other item says its name and its second line
                 if (slot.isClock) Dock.showTip(Qt.formatDate(new Date(), Locale.LongFormat), c.x, c.y, "")
-                else Dock.showTip(slot.tooltip, c.x, c.y, slot.tooltipDetail)
+                else Dock.showTip(slot.tooltip, c.x, c.y, slot.itemId === "limits" && slot.hasMetrics ? Metrics.limitsText : slot.tooltipDetail)
             }
         }
     }

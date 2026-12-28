@@ -132,6 +132,10 @@ taos-wallpaper list
 # back by hand has modified conffiles, and what is there is kept.
 apt-get install -y -o Dpkg::Options::=--force-confdef -o Dpkg::Options::=--force-confold --reinstall "$here"/dist/taos-desktop-session_*_all.deb
 
+# NetworkManager takes over the installer's cable or Wi-Fi now, with a proof and a way back, so the first
+# login already has a switch for every port. Where it cannot, the old way stays and the switches still work.
+taos-network adopt --finish-install || echo "setup.sh: the network stays as it was" >&2
+
 # Step 8a: software update (taos-update): the root part behind Settings > Software update.
 apt-get install -y --reinstall "$here"/dist/taos-update_*_all.deb
 

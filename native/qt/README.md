@@ -145,3 +145,13 @@ asks the account service and calls `Session::useBearerToken()`. No app changes.
 Typed C++ structs for the rows (apps get JSON; `JsonListModel` exposes the
 keys as roles), WebSocket chat, the file domain ops (`taos-client` has them;
 add ops to `taos-client-ffi/src/ops.rs` and the header).
+
+## Which machine a row is about
+
+Apps never compare `"local"`, `"controller"` or host names themselves. Rows carry
+`device_id`, `device_name` and `is_controller`; `Taos::Machines::of(client)` turns
+a row into words (`label(row)`, `isHere(row)`, `controller()`), from the
+controller's answer to `GET /api/cluster/this-computer`. The rules themselves are
+in `taosqt/machinewords.h`, header only, for shell parts that do not link
+`taosqt`. "this computer" is said only where the ids match; not known means names
+only.

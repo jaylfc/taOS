@@ -13,7 +13,6 @@ import pytest
 REPO = Path(__file__).resolve().parents[1]
 PKG = REPO / "distro" / "packages" / "taos-desktop-session"
 CLI = PKG / "usr" / "sbin" / "taos-network"
-POLICY = PKG / "usr" / "share" / "polkit-1" / "actions" / "my.taos.network.policy"
 SHIPPED_CONF = PKG / "usr" / "lib" / "NetworkManager" / "conf.d" / "50-taos.conf"
 CONTROL = PKG / "DEBIAN" / "control"
 CONFFILES = PKG / "DEBIAN" / "conffiles"
@@ -378,8 +377,6 @@ def test_sessionPackageDependsOnNetworkManager():
     assert "wpasupplicant" in deps
     assert CLI.is_file() and os.access(CLI, os.X_OK)
     assert SHIPPED_CONF.is_file()
-    assert POLICY.is_file()
-    assert "my.taos.network.take-cable" in POLICY.read_text(encoding="utf-8")
     # 50-taos.conf must NOT be a conffile (otherwise dpkg holds it as .dpkg-new during NM configure)
     assert "50-taos.conf" not in CONFFILES.read_text(encoding="utf-8")
 

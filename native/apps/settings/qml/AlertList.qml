@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 import QtQuick
 import QtQuick.Layouts
+import Taos.Apps 1.0
 import Taos.Settings 1.0
-import Taos.Style 1.0
 
 // The alert sounds as one list: pick one to keep it and hear it. Up and down keys move and play, Enter or Space
 // plays the current one again. A sound the person imported has a Remove button.
@@ -34,7 +34,7 @@ FocusScope {
             required property int index
             readonly property bool current: modelData.active
             width: ListView.view.width
-            height: 48
+            height: 52
             Accessible.role: Accessible.RadioButton
             Accessible.name: modelData.name
             Accessible.checked: current
@@ -43,43 +43,41 @@ FocusScope {
 
             Rectangle {
                 anchors { fill: parent; leftMargin: 6; rightMargin: 6; topMargin: 2; bottomMargin: 2 }
-                radius: 8
-                color: del.current ? TaosStyle.selection : (hover.hovered ? TaosStyle.raised : "transparent")
+                radius: Look.radiusRow
+                color: del.current ? Look.selection : (hover.hovered ? Look.hover : "transparent")
                 border.width: root.activeFocus && view.currentIndex === del.index ? 2 : 0
-                border.color: TaosStyle.focusRing
-                Behavior on color { ColorAnimation { duration: TaosStyle.reduceMotion ? 0 : 150 } }
+                border.color: Look.focusRing
+                Behavior on color { ColorAnimation { duration: Look.fast } }
             }
             RowLayout {
-                anchors { fill: parent; leftMargin: 16; rightMargin: 16 }
+                anchors { fill: parent; leftMargin: 18; rightMargin: 18 }
                 spacing: 12
                 Item {
                     Layout.preferredWidth: 18; Layout.preferredHeight: 18
-                    Icon { anchors.centerIn: parent; name: "check"; size: 16; color: TaosStyle.accent; visible: del.current }
+                    Glyph { anchors.centerIn: parent; name: "check"; size: 16; stroke: 2.2; color: Look.accent; visible: del.current }
                 }
                 ColumnLayout {
                     Layout.fillWidth: true
                     spacing: 0
-                    Txt { Layout.fillWidth: true; text: del.modelData.name; font.weight: del.current ? Font.DemiBold : Font.Normal; wrapMode: Text.NoWrap; elide: Text.ElideRight; Accessible.ignored: true }
-                    Txt {
+                    TaosText { Layout.fillWidth: true; text: del.modelData.name; font.weight: del.current ? Font.DemiBold : Font.Normal; elide: Text.ElideRight }
+                    TaosText {
                         Layout.fillWidth: true
                         visible: text.length > 0
                         text: del.current && root.sounds.alertIsDefault ? qsTr("Theme default")
                             : del.modelData.kind === "imported" ? qsTr("Your sound") : ""
-                        font.pixelSize: 12
-                        color: TaosStyle.textSecondary
-                        wrapMode: Text.NoWrap
-                        Accessible.ignored: true
+                        font.pixelSize: Look.small
+                        color: Look.textSecondary
                     }
                 }
-                Btn {
+                PillButton {
                     visible: del.modelData.kind === "imported"
                     text: qsTr("Remove")
-                    kind: "danger"
-                    implicitHeight: 28
+                    danger: true
+                    big: true
                     onClicked: root.sounds.removeImported(del.modelData.id)
-                    Accessible.name: qsTr("Remove %1").arg(del.modelData.name)
+                    accessibleName: qsTr("Remove %1").arg(del.modelData.name)
                 }
-                Icon { name: "play"; size: 14; color: TaosStyle.textSecondary; opacity: hover.hovered || del.current ? 1 : 0 }
+                Glyph { name: "play"; size: 14; color: Look.textSecondary; opacity: hover.hovered || del.current ? 1 : 0 }
             }
             HoverHandler { id: hover }
             TapHandler {

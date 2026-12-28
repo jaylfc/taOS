@@ -12,7 +12,7 @@ untouched by this directory.
 | `weather/` : `taos-weather-cache` and its systemd units | opt-in weather for the login screen |
 | `notifyd/` : `taos-notifyd`, the freedesktop notification server | version 0 (section below) |
 | `pilld/` : `taos-pilld`, the headless pill state daemon (`my.taos.Pilld`) | version 0 ([its README](pilld/README.md)); started by the KWin profile and fed by `taos-notifyd` and `taos-bar` |
-| `dock/` : `taos-dock`, the floating glass island dock | version 0; apps island first on the left, measuring islands (`MetricFace.qml` / `DockMetrics`, sharing `common/stats/localstats.cpp` with the overview desktop at 2 s and controller `GET /api/agents/working` at 15 s with single in-flight guard and `common/lockwatch` fail-closed lock gating, section 6 fold order, AI limits hidden until a real source exists), status island with live quick settings, live pill island (`PillFace.qml` / `PillClient` over `my.taos.Pilld`), 40 px default (`small`) capsule height, 14 px screen-edge gap (`TAOS_DOCK_GAP=14`), and bundled `Waves`, `Glass` and `Contrast` icon sets in `native/apps/icons/taos-sets/`. While `taos-dock` reports pill presence on a screen via `my.taos.DockPresence` (`PillOutputs`), `taos-bar` suppresses its floating OSD and `taos-toasts` suppresses toast popups on that screen. |
+| `dock/` : `taos-dock`, the floating glass island dock | version 0; apps island first on the left, measuring islands (`MetricFace.qml` / `DockMetrics`, sharing `common/stats/localstats.cpp` with the overview desktop at 2 s and controller `GET /api/agents/working` at 15 s with single in-flight guard and `common/lockwatch` fail-closed lock gating, section 6 fold order, AI limits rings from `GET /api/ai-limits`, see "Dock AI limits island"), status island with live quick settings, live pill island (`PillFace.qml` / `PillClient` over `my.taos.Pilld`), 40 px default (`small`) capsule height, 14 px screen-edge gap (`TAOS_DOCK_GAP=14`), and bundled `Waves`, `Glass` and `Contrast` icon sets in `native/apps/icons/taos-sets/`. While `taos-dock` reports pill presence on a screen via `my.taos.DockPresence` (`PillOutputs`), `taos-bar` suppresses its floating OSD and `taos-toasts` suppresses toast popups on that screen. |
 | `desktop-icons/` : `taos-desktop-icons`, Home, Trash and `~/Desktop` on the desktop with the rich menu | version 0 ([its README](desktop-icons/README.md): keys, menus, settings, CLI); started by the KWin profile; hidden while the desktop view (`common/desktopview.h`) is the overview; Properties shows sizes as "347 kB" |
 | `toasts/` : `taos-toasts`, the toast surface (interactive notification popups) | version 0 (section below) |
 | `common/` | theme loader, glass style, compositor blur/contrast (`glassregion.h` using `org_kde_kwin_blur_manager` v1 and `org_kde_kwin_contrast_manager` v2), and the shared app location model (`location.h`) used by the bar, the greeter, the overview, the launcher and the dock. KWin reads the blur region only when a new blur object is attached to the surface, so `GlassRegion` attaches a new one for every change of shape. A panel that draws its own drop shadow must cut itself out of it (see `Glass.qml`): `MultiEffect` also draws its source, and that solid copy hides the blur |
@@ -718,8 +718,8 @@ run only while it is open.
 
 | Section | Backend | Shows |
 |---|---|---|
-| Wi-Fi | NetworkManager (`org.freedesktop.NetworkManager`, system bus) | on/off switch (visible and disabled when the hardware switch is off or Wi-Fi is unmanaged), current network first with a tick, others by signal, padlock on secured ones, saved ones can be forgotten, "Other network..." for hidden SSIDs, password asked in a pill field and sent only over D-Bus |
-| Ethernet | NetworkManager (all wired ports tracked; connected port wins), or `/sys/class/net` when unmanaged or when NetworkManager is absent | on/off switch (sets `connection.autoconnect` so off stays off after restart; asks "This is your only connection. Turn it off?" before turning off the sole active link; disabled with "The cable is managed by another program on this computer" and a "Let taOS manage it" button calling `pkexec /usr/sbin/taos-network take-cable IFACE` when unmanaged); hidden when the machine has no wired port |
+| Wi-Fi | NetworkManager (`org.freedesktop.NetworkManager`, system bus) | on/off switch (visible and disabled when the hardware switch is off; a card NetworkManager does not run shows "Connected to <name>" with no switch or list), current network first with a tick, others by signal, padlock on secured ones, saved ones can be forgotten, "Other network..." for hidden SSIDs, password asked in a pill field and sent only over D-Bus |
+| Ethernet | NetworkManager, one row for each cable port (`NmClient.ethernetPorts`) | every port has its own on/off switch, a separate target from its row: state is "Connected, <address>", "Not connected" (cable in, no address), "Cable unplugged" or "Off" (only when switched off). A port NetworkManager runs: off sets `connection.autoconnect=false` on its profiles (adding one when it has none) and disconnects, so it stays off after a restart. A port's profiles are those bound to it by name or hardware address; one bound to nothing counts for the port that runs it (or the only port) and is bound to that port by name when another port would take it. A port it does not run: `pkexec /usr/sbin/taos-network port-off IFACE` / `port-on IFACE`. Turning off the only working connection asks "This is your only connection. Turn it off?". Neither face says who runs a port. Without NetworkManager the cable's state is shown from `/sys/class/net`. |
 | Bluetooth | BlueZ (`org.bluez`, system bus) | on/off switch, paired devices with connected state and battery, "Nearby" while discovering, pair; passkey confirm, PIN and permission requests are answered in the menu (a BlueZ `Agent1` registered while the menu is open) |
 
 The menu needs NetworkManager and BlueZ running. Without NetworkManager it
@@ -727,10 +727,10 @@ checks `/sys/class/net/*/wireless` and says "Wi-Fi is not set up on this
 computer yet. Run the taOS update to finish it." when a wireless adapter is
 present, or "This computer has no Wi-Fi adapter" when none exists (never
 "not available" when an adapter exists). `NmClient.reason` reports `ok`,
-`service_missing`, `no_adapter`, `hardware_off`, `off`, or `unmanaged`. When a
-wired device is unmanaged (state 10) or NetworkManager is absent, the bar icon
-and Ethernet text read from `/sys` so a live cable never reads as offline. The
-5 s `/sys` timer runs only while NetworkManager is absent. Passwords, PSKs and
+`service_missing`, `no_adapter`, `hardware_off`, `off`, or `external`. When a
+link is run by something else (state 10) or NetworkManager is absent, the bar icon
+and the texts read the kernel's own state so a live link never reads as offline. A
+5 s timer runs only while such a link exists or NetworkManager is absent. Passwords, PSKs and
 link keys are never logged; BlueZ keeps the link keys itself.
 
 Permissions (Debian 13, NetworkManager 1.52): scanning and the Wi-Fi switch are
@@ -839,10 +839,18 @@ The tooltip is two lines: the app's name, with the location below it, smaller an
 location; the taskbar button its "Name: Title" over the location). The models carry the two lines as the `tooltip` and
 `tooltipDetail` roles; a tip with no location (unknown, or the Apps cell) stays one line. The accessible name keeps one
 string ("Chromium (internet-apps), not running"), and a non-host item, or one whose name another item shares, carries a corner letter
-(G group, C container, V vm, R remote, W web, H host). A window that matches no entry and whose engine reports no
-location shows its bare name: the location is unknown, never assumed to be the host. The KWin bridge reports no
-location per window today, so a running app-group window pairs with its entry through StartupWMClass and
-`X-taOS-AppId` (`DesktopIndex::matchWindow`). `dockshot --scene tip --app <key> [--apps dir]` renders a hovered tip.
+(G group, C container, V vm, R remote, W web, H host). The KWin bridge gives every window its place
+(`location` in `taos-window list --json`), read from the window's
+process: "host"; "app-group:<name>" for an app-group window (its pid is the container runtime's socket proxy, and
+the group is the container on the proxy's listening side); "container:<name>" for another container; "" when it
+cannot be read, which is never taken to mean this computer. With a known place a window pairs only with a
+launcher of that place (`DesktopIndex::matchWindowWithSandbox`), so the same app installed on the computer and
+in a group gives two dock items, each with its own label, pin, unpin and "New window". A window of this
+computer also pairs with a web app's launcher, which is a browser window of this computer. A window whose place
+has no launcher for it shows its program name with that place, and cannot be pinned. With an unknown place (the
+sway engine, or a bridge that cannot read the process) a window pairs by StartupWMClass and `X-taOS-AppId` as
+`DesktopIndex::matchWindow` does, preferring the app-group entry; if it matches nothing it shows its bare name.
+`dockshot --scene tip --app <key> [--apps dir]` renders a hovered tip.
 Minimised state lives in the compositor (the sway
 mark `taos_min_<conid>`); the dock keeps none, so a restarted dock rebuilds from the window list. The window
 engine behind it is `SwayEngine` (a fallback to be replaced by `taos_window_core`) or, with
@@ -966,6 +974,36 @@ vanishes or switches to taskbar mode, a 2-second grace timer expires and `taos-b
 controls never disappear. Inside the dock's System zone, the `status` item (`StatusFace.qml`) shows network state,
 volume and battery and opens the blurred `QuickSettings.qml` panel (radius 28, `glassPanel`), backed by the shared
 `taosbar_core` `NmClient`, `Network`, `BluezClient`, `Audio` and `Battery` singletons.
+
+## Dock AI limits island
+
+How much of each AI plan is left, as rings in the dock (`dock/src/ailimits.*` for the rules,
+`dock/src/dockmetrics_limits.cpp` for the request).
+
+* **Where the numbers come from:** `GET /api/ai-limits` on the controller, asked with the desktop's own session on the
+  same 15 s poll as the agents island, one request at a time, only while the dock is shown and the screen is unlocked.
+* **When it shows:** only with at least one plan that still has a valid window. A 404 (a controller without the route),
+  401, any other error, an answer that cannot be read or an empty list hides it at once; old numbers are not kept.
+  The controller answers an empty list until the person turns AI limits on there.
+* **Rings:** one per plan. One plan: the outer ring. Two: outer and inner, in the answer's order. More: the two with the
+  least left, in the answer's order. A ring turns to the warning colour below 45 % left. Nothing is animated.
+* **Island:** with island zones (the default `pills` style) a circle as high as the other islands, on a bottom and a
+  side dock and at every size; with one strip (`dividers`, `gaps`, a theme's cells) an ordinary slot.
+* **Passed windows:** a window whose reset time has passed is not shown, also between two polls. When a plan's weekly
+  window has passed the whole plan goes until the next answer brings the new week.
+* **Tip and spoken name:** one line per plan, all of them, for example `Claude: week 71 % left, resets Thu 10:00;
+  5 hours 12 % left, resets 17:00`: every window says its own reset, day and time in the person's locale, and a reset
+  today only the time. A reading older than 30 minutes adds how old it is (`seen 3 hours ago`). A tip with several
+  plan lines is left-aligned.
+* **Press and switch:** a press opens Activity, like the other measuring islands. The island's switch in the dock's
+  settings and "Hide from Dock" work as before; the dock keeps asking while it is switched off, so that the switch stays
+  there to turn it on again.
+* **Elsewhere:** the lines in the web app's Activity and the on/off switch in the web and native Settings are separate
+  work and not part of the dock.
+
+Tests: `test_dockailimits` (fake controller on 127.0.0.1, controlled clock) and `test_dockailimitsqml` (the real
+`Dock.qml`). A picture from a saved answer: `dockshot out.png --metrics --limits answer.json [--now <epoch seconds>]`
+(with `--scene tip --app metrics:limits` for the tip).
 
 ## Installing the whole desktop
 

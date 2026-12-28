@@ -10,6 +10,7 @@ The daemon owns org.taos.KWinBridge on the session bus. A KWin script (bridge.js
 list to it on every change; verbs are carried out by loading a one-shot KWin script. Window ids in
 the taos-window contract are positive integers: the first 7 hex digits of KWin's window uuid, plus 1.
 """
+import importlib.util
 import json
 import os
 import signal
@@ -32,6 +33,22 @@ TILES_SCRIPT_NAME = "taos-window-tiles"
 # A resized edge stops at the gap beside the dock.
 EDGES_SCRIPT = os.path.join(PREFIX, "share/kwin-scripts/window-edges.js")
 EDGES_SCRIPT_NAME = "taos-window-edges"
+
+
+
+def window_location():
+    """The module that says where a window runs (beside this file in the tree, ../lib when installed), or
+    None: then every location is unknown and the bridge still runs."""
+    here = os.path.dirname(os.path.realpath(__file__))
+    for d in (here, os.path.join(here, "..", "lib")):
+        path = os.path.join(d, "taos_window_location.py")
+        if os.path.isfile(path):
+            spec = importlib.util.spec_from_file_location("taos_window_location", path)
+            mod = importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(mod)
+            return mod
+    return None
+
 
 # Named commands a key can run (bridge.js names the key; nothing from the script is executed as text).
 COMMANDS = {
@@ -134,6 +151,10 @@ def daemon():
 
     DBusGMainLoop(set_as_default=True)
     bus = dbus.SessionBus()
+    location = window_location()
+    locator = location.Locator(os.environ.get("TAOS_KWIN_BRIDGE_PROC", "/proc")) if location else None
+    if not locator:
+        log("taos_window_location.py is not installed: no window says where it runs")
     rundir = os.path.join(os.environ.get("XDG_RUNTIME_DIR", "/tmp"), "taos-kwin")
     os.makedirs(rundir, mode=0o700, exist_ok=True)
 
@@ -163,6 +184,7 @@ def daemon():
         def __init__(self):
             super().__init__(dbus.service.BusName(SVC, bus, do_not_queue=True), OPATH)
             self.state = '{"windows":[],"spaces":[],"last_minimised":[]}'
+            self.pushed = None   # the script's last list, as it sent it
             self.seq = 0
             self.waiting = {}
             self.expect = {}   # app id -> deadline: a link was just opened in this app
@@ -171,9 +193,10 @@ def daemon():
         @dbus.service.method(IFACE, in_signature="s", out_signature="")
         def Update(self, payload):
             self.reported = True
-            if payload == self.state:
+            if payload == self.pushed:
                 return
-            self.state = str(payload)
+            self.pushed = str(payload)
+            self.state = location.annotate(self.pushed, locator) if locator else self.pushed
             tmp = os.path.join(rundir, ".windows.json.tmp")
             with open(tmp, "w") as f:
                 f.write(self.state)
@@ -419,7 +442,7 @@ def contract_list(state):
         ws = cur if w.get("all_desktops") or not desks else desks[0]
         out.append({
             "id": int_id(w["uuid"]), "app_id": w.get("res_class") or w.get("app_id", ""), "title": w.get("title", ""),
-            "pid": w.get("pid", 0), "workspace": ws, "focused": w.get("focused", False),
+            "pid": w.get("pid", 0), "location": w.get("location", ""), "workspace": ws, "focused": w.get("focused", False),
             "minimised": w.get("minimised", False), "floating": True, "fullscreen": w.get("fullscreen", False),
             "full_size": w.get("maximised", False), "output": w.get("output", ""),
             "geometry": {"x": w.get("x"), "y": w.get("y"), "width": w.get("width"), "height": w.get("height")},

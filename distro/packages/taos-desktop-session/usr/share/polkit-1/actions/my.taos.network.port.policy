@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE policyconfig PUBLIC "-//freedesktop//DTD PolicyKit Policy Configuration 1.0//EN"
+ "http://www.freedesktop.org/standards/PolicyKit/1/policyconfig.dtd">
+<policyconfig>
+  <vendor>taOS</vendor>
+  <action id="my.taos.network.port-off">
+    <description>Switch a network port off</description>
+    <message>Switching a network port off</message>
+    <defaults>
+      <allow_any>auth_admin</allow_any>
+      <allow_inactive>auth_admin</allow_inactive>
+      <allow_active>yes</allow_active>
+    </defaults>
+    <annotate key="org.freedesktop.policykit.exec.path">/usr/sbin/taos-network</annotate>
+    <annotate key="org.freedesktop.policykit.exec.argv1">port-off</annotate>
+  </action>
+  <action id="my.taos.network.port-on">
+    <description>Switch a network port on</description>
+    <message>Switching a network port on</message>
+    <defaults>
+      <allow_any>auth_admin</allow_any>
+      <allow_inactive>auth_admin</allow_inactive>
+      <allow_active>yes</allow_active>
+    </defaults>
+    <annotate key="org.freedesktop.policykit.exec.path">/usr/sbin/taos-network</annotate>
+    <annotate key="org.freedesktop.policykit.exec.argv1">port-on</annotate>
+  </action>
+</policyconfig>

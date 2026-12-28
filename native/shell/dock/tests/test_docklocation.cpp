@@ -176,7 +176,7 @@ private slots:
         QCOMPARE(tipDetail(QStringLiteral("win:5")), QStringLiteral("internet-apps"));
         QCOMPARE(role(QStringLiteral("win:5"), DockModel::AccessibleRole), QStringLiteral("News, minimised window of Chromium (internet-apps)"));
     }
-    // The KWin bridge reports no location for a window (empty), so a running app-group window pairs with its
+    // A window whose location is unknown (empty), as from an engine that cannot tell, pairs a running app-group window with its
     // pinned entry through StartupWMClass / X-taOS-AppId: one icon, running, still naming its group.
     void runningAppGroupWindowPairsWithItsPinnedEntry() {
         dock->model()->setWindows({win(7, "chromium", "News", true)});

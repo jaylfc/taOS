@@ -242,7 +242,7 @@ private Q_SLOTS:
         QQmlComponent c(m_engine.get());
         c.setData(u"import QtQuick\nimport \".\"\nWindow { width: 540; height: 1200; visible: true\n"
                   "  QtObject { id: fake; property int revision: 1; function webapps() { return { isBusy: function(id) { return false }, busyText: function(id) { return \"\" } } } }\n"
-                  "  Group { x: 16; y: 100; width: 508; heading: \"Web apps\"\n"
+                  "  SettingGroup { x: 16; y: 100; width: 508; heading: \"Web apps\"\n"
                   "    WebAppRow { overview: fake; open: true; renaming: %1\n"
                   "                inst: ({id: \"a\", name: \"Video\", host: \"example.org\", sizeText: \"2 MB\", lastUsedText: \"today\", app_id: \"web.a\", letter: \"V\"}) }\n"
                   "    WebAppRow { overview: fake; inst: ({id: \"b\", name: \"Mail\", host: \"example.net\", sizeText: \"1 MB\", lastUsedText: \"today\", letter: \"M\"}) }\n"

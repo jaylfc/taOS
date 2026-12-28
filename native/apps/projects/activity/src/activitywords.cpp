@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 #include "activitywords.h"
 
+#include <QCoreApplication>
+#include <QHash>
+
 namespace Taos::ProjectsApp::Activity {
 
 /// Turn an unknown kind into plain words: dots become spaces, multiple spaces
@@ -85,6 +88,57 @@ QString kindToWord(QStringView kind)
         return it.value();
     // Unknown kind: dots turned into spaces, plain words, never raw data.
     return kindFallback(kind);
+}
+
+namespace {
+struct Forms { const char *titled; const char *bare; };   // %1 the person, %2 the card's title
+
+#define S(x) QT_TRANSLATE_NOOP("ActivityWords", x)
+const QHash<QString, Forms> &sentences()
+{
+    static const QHash<QString, Forms> map{
+        {QStringLiteral("project.created"),          {nullptr, S("%1 created the project")}},
+        {QStringLiteral("project.updated"),          {nullptr, S("%1 updated the project")}},
+        {QStringLiteral("project.settings.updated"), {nullptr, S("%1 changed the project settings")}},
+        {QStringLiteral("project.archived"),         {nullptr, S("%1 archived the project")}},
+        {QStringLiteral("project.deleted"),          {nullptr, S("%1 deleted the project")}},
+        {QStringLiteral("project.lead_changed"),     {nullptr, S("%1 changed the project lead")}},
+        {QStringLiteral("member.added"),             {nullptr, S("%1 added a member")}},
+        {QStringLiteral("member.removed"),           {nullptr, S("%1 removed a member")}},
+        {QStringLiteral("member.grants_revoked"),    {nullptr, S("%1 revoked a member's grants")}},
+        {QStringLiteral("task.created"),             {S("%1 created %2"), S("%1 created a card")}},
+        {QStringLiteral("task.claimed"),             {S("%1 claimed %2"), S("%1 claimed a card")}},
+        {QStringLiteral("task.claimable"),           {S("%1 marked %2 claimable"), S("%1 marked a card claimable")}},
+        {QStringLiteral("task.closed"),              {S("%1 closed %2"), S("%1 closed a card")}},
+        {QStringLiteral("task.reopened"),            {S("%1 reopened %2"), S("%1 reopened a card")}},
+        {QStringLiteral("task.unquarantined"),       {S("%1 released %2 from quarantine"), S("%1 released a card from quarantine")}},
+        {QStringLiteral("checklist.item.created"),   {S("%1 added a checklist item to %2"), S("%1 added a checklist item")}},
+        {QStringLiteral("element.created"),          {nullptr, S("%1 created an element")}},
+        {QStringLiteral("element.updated"),          {nullptr, S("%1 updated an element")}},
+        {QStringLiteral("element.archived"),         {nullptr, S("%1 archived an element")}},
+        {QStringLiteral("element.deleted"),          {nullptr, S("%1 deleted an element")}},
+        {QStringLiteral("list.created"),             {nullptr, S("%1 created a list")}},
+        {QStringLiteral("list.updated"),             {nullptr, S("%1 updated a list")}},
+        {QStringLiteral("list.deleted"),             {nullptr, S("%1 deleted a list")}},
+        {QStringLiteral("entry.created"),            {nullptr, S("%1 added a list entry")}},
+        {QStringLiteral("entry.updated"),            {nullptr, S("%1 updated a list entry")}},
+        {QStringLiteral("entry.reordered"),          {nullptr, S("%1 reordered a list")}},
+        {QStringLiteral("entry.deleted"),            {nullptr, S("%1 deleted a list entry")}},
+    };
+    return map;
+}
+#undef S
+} // namespace
+
+QString sentence(const QString &name, QStringView kind, const QString &title)
+{
+    const Forms forms = sentences().value(kind.toString(), {nullptr, nullptr});
+    if (!title.isEmpty() && forms.titled)
+        return QCoreApplication::translate("ActivityWords", forms.titled).arg(name, title);
+    if (forms.bare)
+        return QCoreApplication::translate("ActivityWords", forms.bare).arg(name);
+    const QString label = kindToWord(kind);
+    return title.isEmpty() ? QStringLiteral("%1 %2").arg(name, label) : QStringLiteral("%1 %2 %3").arg(name, label, title);
 }
 
 } // namespace Taos::ProjectsApp::Activity

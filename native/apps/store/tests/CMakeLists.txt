@@ -35,3 +35,26 @@ taos_store_test(tst_store_logic)
 taos_store_test(tst_store_ui)
 taos_store_test(tst_store_touch)
 taos_store_test(tst_store_pills)
+# the new look: its own catalogue files (TAOS_STORE_CATALOG_DIR), the Store's cover pictures
+taos_store_test(tst_store_look)
+file(GLOB _covers ${STORE_DIR}/assets/covers/*)
+qt_add_resources(tst_store_look "tst_store_look_covers" PREFIX "/my.taos.store" BASE ${STORE_DIR} FILES ${_covers})
+set_tests_properties(apps_tst_store_look PROPERTIES TIMEOUT 600)
+
+# pictures of every state, for review (shots.sh runs it; it is not a test)
+add_executable(store_shots EXCLUDE_FROM_ALL store_shots.cpp)
+target_link_libraries(store_shots PRIVATE taosqt taos_common Qt6::Test Qt6::Quick Qt6::QuickControls2 Qt6::Qml taos_store_core taos_appgroups_ownerdir_for_tests)
+target_include_directories(store_shots PRIVATE ${CMAKE_SOURCE_DIR}/tests ${STORE_DIR}/src)
+target_compile_definitions(store_shots PRIVATE FAKE_APPS_PY="${FAKE_STORE_PY}" FAKE_BROWSER="${FAKE_BROWSER_SH}"
+  FAKE_APPGROUPS="${CMAKE_CURRENT_SOURCE_DIR}/fake_appgroups.sh" WEBAPPS_JSON="${STORE_DIR}/catalog/webapps.json"
+  SNAPSHOT_JSON="${STORE_DIR}/catalog/snapshot.json")
+taos_apps_use_common(store_shots)
+set(_shot_qml)
+foreach(f ${TAOS_STORE_QML})
+  list(APPEND _shot_qml ${STORE_DIR}/qml/${f})
+endforeach()
+qt_add_resources(store_shots "store_shots_qml" PREFIX "/my.taos.store" BASE ${STORE_DIR}/qml FILES ${_shot_qml})
+file(GLOB_RECURSE _shot_art ${STORE_DIR}/assets/icons/* ${STORE_DIR}/assets/covers/*)
+qt_add_resources(store_shots "store_shots_art" PREFIX "/my.taos.store" BASE ${STORE_DIR}
+  FILES ${_shot_art} ${STORE_DIR}/catalog/webapps.json ${STORE_DIR}/catalog/snapshot.json ${STORE_DIR}/catalog/art-index.json
+        ${STORE_DIR}/catalog/curated.json)

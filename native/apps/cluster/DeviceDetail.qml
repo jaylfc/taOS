@@ -9,7 +9,8 @@ Item {
     id: root
     required property var devices
 
-    readonly property var current: devices.device(devices.selectedId)
+    // Reading the list makes this follow each refresh, not only a change of selection.
+    readonly property var current: { devices.devices; return devices.device(devices.selectedId) }
     readonly property bool wide: !Look.isCompact(Window.width)
     readonly property bool listEmpty: devices.loaded && devices.count === 0 && devices.errorText === ""
     readonly property bool listFailed: !devices.loaded && !devices.loading && devices.errorText !== ""
@@ -87,6 +88,7 @@ Item {
             }
 
             TaosText {
+                objectName: "detailName"
                 visible: root.devices.selectedId !== "" && root.wide
                 width: parent.width
                 text: root.current.name || ""
