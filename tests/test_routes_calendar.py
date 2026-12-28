@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import pytest
 import pytest_asyncio
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from httpx import ASGITransport, AsyncClient
 
 from taos_test_csrf import csrf_event_hooks
@@ -97,6 +97,7 @@ async def test_event_crud(client, app):
             "start": start,
             "end": end,
             "calendar_id": cal_id,
+            "timezone": "UTC",
             "location": "Room A",
             "notes": "Discuss project",
             "attendees": [{"name": "Alice", "email": "alice@example.com", "status": "pending"}],
@@ -112,7 +113,7 @@ async def test_event_crud(client, app):
     # List events
     resp = await client.get(
         "/api/calendar/events",
-        params={"start": start, "end": end, "calendar_id": cal_id},
+        params={"start": start, "end": end, "calendar_id": cal_id, "timezone": "UTC"},
     )
     assert resp.status_code == 200, resp.text
     events = resp.json()
@@ -133,7 +134,7 @@ async def test_event_crud(client, app):
     )
     assert resp.status_code == 200
     assert resp.json()["title"] == "Updated Meeting"
-    assert resp.json()["start"] == datetime.fromisoformat(new_start).timestamp()
+    assert resp.json()["start"] == new_start
 
     # Move event via /move endpoint (shift_days)
     resp = await client.post(
@@ -143,8 +144,8 @@ async def test_event_crud(client, app):
     assert resp.status_code == 200
     moved = resp.json()
     # Should be shifted by 7 days
-    expected_start = datetime.fromisoformat(new_start).timestamp() + 7 * 86400
-    assert abs(moved["start"] - expected_start) < 1
+    expected_start = datetime.fromisoformat(new_start) + timedelta(days=7)
+    assert datetime.fromisoformat(moved["start"]) == expected_start
 
     # Delete event (soft)
     resp = await client.delete(f"/api/calendar/events/{evt_id}")
@@ -155,7 +156,6 @@ async def test_event_crud(client, app):
     wide_start = now.replace(hour=0, minute=0, second=0, microsecond=0).isoformat()
     wide_end = now.replace(hour=23, minute=59, second=59, microsecond=0).isoformat()
     # Add 8 days to cover the moved event
-    from datetime import timedelta
     wide_end_dt = datetime.fromisoformat(wide_end) + timedelta(days=8)
     wide_end = wide_end_dt.isoformat()
     
@@ -195,6 +195,7 @@ async def test_event_timezone_handling(client, app):
             "start": "2024-01-01T09:00:00",  # no timezone
             "end": "2024-01-01T10:00:00",
             "calendar_id": cal_id,
+            "timezone": "UTC",
         },
     )
     assert resp.status_code == 400
@@ -208,6 +209,7 @@ async def test_event_timezone_handling(client, app):
             "start": "2024-01-01T09:00:00+00:00",
             "end": "2024-01-01T10:00:00+00:00",
             "calendar_id": cal_id,
+            "timezone": "UTC",
         },
     )
     assert resp.status_code == 200
@@ -242,7 +244,7 @@ async def test_user_isolation(client, app):
 
     resp = await client.post(
         "/api/calendar/events",
-        json={"title": "User1 Event", "start": start, "end": end, "calendar_id": cal1_id},
+        json={"title": "User1 Event", "start": start, "end": end, "calendar_id": cal1_id, "timezone": "UTC"},
     )
     resp.json()["id"]
 
@@ -254,7 +256,7 @@ async def test_user_isolation(client, app):
 
     resp = await client2.post(
         "/api/calendar/events",
-        json={"title": "User2 Event", "start": start, "end": end, "calendar_id": cal2_id},
+        json={"title": "User2 Event", "start": start, "end": end, "calendar_id": cal2_id, "timezone": "UTC"},
     )
 
     # User 1 sees only their data
@@ -303,11 +305,12 @@ async def test_attendee_validation(client, app):
             "start": start,
             "end": end,
             "calendar_id": cal_id,
+            "timezone": "UTC",
             "attendees": [{"name": "Alice"}],  # missing email
         },
     )
-    assert resp.status_code == 400
-    assert "attendee" in resp.json()["error"]
+    assert resp.status_code == 422
+    assert "attendees" in resp.text
 
     # Valid attendee
     resp = await client.post(
@@ -317,6 +320,7 @@ async def test_attendee_validation(client, app):
             "start": start,
             "end": end,
             "calendar_id": cal_id,
+            "timezone": "UTC",
             "attendees": [{"name": "Alice", "email": "alice@example.com"}],
         },
     )
@@ -340,7 +344,7 @@ async def test_move_event_shift_days(client, app):
 
     resp = await client.post(
         "/api/calendar/events",
-        json={"title": "Weekly", "start": start, "end": end, "calendar_id": cal_id},
+        json={"title": "Weekly", "start": start, "end": end, "calendar_id": cal_id, "timezone": "UTC"},
     )
     evt_id = resp.json()["id"]
     original_start = resp.json()["start"]
@@ -352,14 +356,15 @@ async def test_move_event_shift_days(client, app):
     )
     assert resp.status_code == 200
     moved = resp.json()
-    assert abs(moved["start"] - (original_start + 7 * 86400)) < 1
+    expected = datetime.fromisoformat(original_start) + timedelta(days=7)
+    assert datetime.fromisoformat(moved["start"]) == expected
 
 
 async def _new_event(client, start="2026-12-22T09:00:00+00:00", end="2026-12-22T10:00:00+00:00"):
     cal = (await client.post("/api/calendar/calendars", json={"name": "C"})).json()
     resp = await client.post(
         "/api/calendar/events",
-        json={"calendar_id": cal["id"], "title": "T", "start": start, "end": end},
+        json={"calendar_id": cal["id"], "title": "T", "start": start, "end": end, "timezone": "UTC"},
     )
     assert resp.status_code == 200, resp.text
     return resp.json()
@@ -386,8 +391,18 @@ async def test_an_agent_does_not_get_its_owners_calendar(client, app):
             ("GET", "/api/calendar/calendars"),
             ("GET", f"/api/calendar/events/{evt['id']}"),
             ("DELETE", f"/api/calendar/events/{evt['id']}"),
+            ("POST", "/api/calendar/calendars"),
+            ("PATCH", f"/api/calendar/calendars/{evt['calendar_id']}"),
+            ("DELETE", f"/api/calendar/calendars/{evt['calendar_id']}"),
+            ("POST", f"/api/calendar/calendars/{evt['calendar_id']}/restore"),
+            ("GET", f"/api/calendar/calendars/{evt['calendar_id']}"),
+            ("GET", "/api/calendar/events?start=2026-01-01T00:00:00Z&end=2027-01-01T00:00:00Z"),
+            ("POST", "/api/calendar/events"),
+            ("PATCH", f"/api/calendar/events/{evt['id']}"),
+            ("POST", f"/api/calendar/events/{evt['id']}/move"),
+            ("POST", f"/api/calendar/events/{evt['id']}/restore"),
         ):
-            resp = await agent.request(method, path)
+            resp = await agent.request(method, path, json={"name": "x"} if method != "GET" else None)
             assert resp.status_code == 403, f"{method} {path}: {resp.status_code} {resp.text}"
     assert (await client.get(f"/api/calendar/events/{evt['id']}")).status_code == 200
 

@@ -129,6 +129,12 @@ def is_agent_token(request: Request) -> bool:
     return getattr(request.state, "via", None) == "agent_token"
 
 
+def is_agent_caller(request: Request) -> bool:
+    """True for any credential that is an agent's: its local token or a registry JWT."""
+    via = str(getattr(request.state, "via", None) or "")
+    return is_agent_token(request) or bool(agent_bound_name(request)) or via.startswith("registry_jwt")
+
+
 def is_local_token_caller(request: Request) -> bool:
     """True for either local-token credential: the host token or an agent token.
 

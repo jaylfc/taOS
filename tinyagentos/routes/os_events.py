@@ -36,6 +36,8 @@ from fastapi import APIRouter
 from fastapi.requests import Request
 from fastapi.responses import JSONResponse, StreamingResponse
 
+from tinyagentos.auth_context import is_agent_caller
+
 logger = logging.getLogger(__name__)
 
 router = APIRouter()
@@ -108,6 +110,8 @@ async def os_events(request: Request):
     allowed_kinds = _requested or None
 
     user_ch = f"user:{user_id}"
+    # The calendar is the person's own: there is no agent permission for it.
+    agent = is_agent_caller(request)
 
     async def gen():
         # Subscribe and start the relays INSIDE the generator, not in the
@@ -165,6 +169,8 @@ async def os_events(request: Request):
                             "dropped": dropped,
                         }
                     ) + "\n\n"
+                if agent and event.source == "calendar":
+                    continue
                 # No kind filter here: _relay already dropped everything this
                 # subscriber did not ask for, before it could take a slot.
                 # tsk-yh36f7: lift the scalar project_id out of the payload so

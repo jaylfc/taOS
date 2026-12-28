@@ -1,121 +1,32 @@
-"""Calendar Engine API routes.
+"""Calendar API under /api/calendar/.
 
-Unified SQLite-backed calendar backend for native Qt and web views.
-Multi-user account-scoped with live SSE events on /api/events/stream.
+Every route works on the signed-in person's own rows; anyone else's answers
+404. Agents have no calendar permission yet and get 403. Live changes go to the
+person's /api/events/stream.
 """
 from __future__ import annotations
 
-import re
-from datetime import datetime
 from typing import Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi.responses import JSONResponse
-from pydantic import BaseModel, Field, field_validator
 
-from tinyagentos.auth_context import CurrentUser, agent_bound_name, current_user, is_agent_token
-from tinyagentos.calendar_store import CalendarGone, CalendarNotEmpty, CalendarStore
+from tinyagentos.auth_context import CurrentUser, current_user, is_agent_caller
+from tinyagentos.calendar_events_store import CalendarGone, CalendarNotFound
+from tinyagentos.calendar_models import CalendarCreate, CalendarPatch, EventCreate, EventMove, EventPatch
+from tinyagentos.calendar_store import CalendarNotEmpty, CalendarStore, VersionConflict
+from tinyagentos.calendar_times import changed_time, make_time, parse_range
 
 
 def _people_only(request: Request) -> None:
     """403 for an agent: there is no calendar permission for agents yet."""
-    via = str(getattr(request.state, "via", None) or "")
-    if is_agent_token(request) or agent_bound_name(request) or via.startswith("registry_jwt"):
+    if is_agent_caller(request):
         raise HTTPException(status_code=403, detail="agents have no access to the calendar")
 
 
 router = APIRouter(dependencies=[Depends(_people_only)])
 
-_HEX_COLOR = re.compile(r"#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{6})")
-
-
-# --------------------------------------------------------------------- models
-
-
-class CalendarCreate(BaseModel):
-    name: str = Field(..., min_length=1)
-    color: str = "#3b82f6"
-    description: str = ""
-    is_default: bool = False
-
-    @field_validator("name")
-    @classmethod
-    def _strip_name(cls, v: str) -> str:
-        v = v.strip()
-        if not v:
-            raise ValueError("name must not be empty or whitespace-only")
-        return v
-
-    @field_validator("color")
-    @classmethod
-    def _validate_color(cls, v: str) -> str:
-        v = v.strip()
-        if not _HEX_COLOR.fullmatch(v):
-            raise ValueError("color must be a hex color like #3b82f6 or #fff")
-        return v
-
-
-class CalendarPatch(BaseModel):
-    name: Optional[str] = None
-    color: Optional[str] = None
-    description: Optional[str] = None
-    is_default: Optional[bool] = None
-
-    @field_validator("name")
-    @classmethod
-    def _validate_name(cls, v: Optional[str]) -> Optional[str]:
-        if v is not None:
-            v = v.strip()
-            if not v:
-                raise ValueError("name must not be empty or whitespace-only")
-        return v
-
-    @field_validator("color")
-    @classmethod
-    def _validate_color(cls, v: Optional[str]) -> Optional[str]:
-        if v is not None:
-            v = v.strip()
-            if not _HEX_COLOR.fullmatch(v):
-                raise ValueError("color must be a hex color like #3b82f6 or #fff")
-        return v
-
-
-class EventCreate(BaseModel):
-    title: str = Field(..., min_length=1)
-    start: str
-    end: str
-    all_day: bool = False
-    calendar_id: str
-    location: str = ""
-    notes: str = ""
-    attendees: list[dict] = Field(default_factory=list)
-
-    @field_validator("title")
-    @classmethod
-    def _strip_title(cls, v: str) -> str:
-        v = v.strip()
-        if not v:
-            raise ValueError("title must not be empty or whitespace-only")
-        return v
-
-
-class EventPatch(BaseModel):
-    title: Optional[str] = None
-    start: Optional[str] = None
-    end: Optional[str] = None
-    all_day: Optional[bool] = None
-    location: Optional[str] = None
-    notes: Optional[str] = None
-    attendees: Optional[list[dict]] = None
-
-
-class EventMove(BaseModel):
-    start: Optional[str] = None
-    end: Optional[str] = None
-    shift_days: Optional[int] = None
-
-
-# -------------------------------------------------------------------- helpers
+_Version = Query(None, ge=1, description="Refuse with 409 if the stored version differs")
 
 
 def _get_store(request: Request) -> CalendarStore:
@@ -125,15 +36,25 @@ def _get_store(request: Request) -> CalendarStore:
     return store
 
 
-def _parse_iso_ts(val: str) -> float:
-    """Parse ISO datetime string to UTC timestamp. Requires timezone info."""
+def _error(status: int, message: str, **extra) -> JSONResponse:
+    return JSONResponse({"error": message, **extra}, status_code=status)
+
+
+async def _answer(work, wrap: str | None = None):
+    """Run a store call and turn what it raises, or None, into the HTTP answer."""
     try:
-        dt = datetime.fromisoformat(val)
-    except ValueError:
-        raise ValueError(f"invalid ISO datetime: {val!r}")
-    if dt.tzinfo is None:
-        raise ValueError(f"datetime requires timezone offset: {val!r}")
-    return dt.timestamp()
+        result = await work
+    except VersionConflict as e:
+        return _error(409, "version conflict", current=e.current)
+    except (CalendarNotEmpty, CalendarGone) as e:
+        return _error(409, str(e))
+    except CalendarNotFound as e:
+        return _error(404, str(e))
+    except ValueError as e:
+        return _error(400, str(e))
+    if result is None:
+        return _error(404, "not found")
+    return {"status": wrap, "event": result} if wrap else result
 
 
 # ---------------------------------------------------------------- calendars
@@ -141,39 +62,21 @@ def _parse_iso_ts(val: str) -> float:
 
 @router.get("/api/calendar/calendars")
 async def list_calendars(
-    request: Request, user: CurrentUser = Depends(current_user)
+    request: Request, include_deleted: bool = False, user: CurrentUser = Depends(current_user)
 ):
-    store = _get_store(request)
-    return await store.list_calendars(user.user_id)
+    return await _get_store(request).list_calendars(user.user_id, include_deleted=include_deleted)
 
 
 @router.post("/api/calendar/calendars")
 async def create_calendar(
-    body: CalendarCreate,
-    request: Request,
-    user: CurrentUser = Depends(current_user),
+    body: CalendarCreate, request: Request, user: CurrentUser = Depends(current_user)
 ):
-    store = _get_store(request)
-    return await store.create_calendar(
-        user_id=user.user_id,
-        name=body.name,
-        color=body.color,
-        description=body.description,
-        is_default=body.is_default,
-    )
+    return await _get_store(request).create_calendar(user_id=user.user_id, **body.model_dump())
 
 
 @router.get("/api/calendar/calendars/{calendar_id}")
-async def get_calendar(
-    calendar_id: str,
-    request: Request,
-    user: CurrentUser = Depends(current_user),
-):
-    store = _get_store(request)
-    cal = await store.get_calendar(calendar_id, user.user_id)
-    if cal is None:
-        return JSONResponse({"error": "not found"}, status_code=404)
-    return cal
+async def get_calendar(calendar_id: str, request: Request, user: CurrentUser = Depends(current_user)):
+    return await _answer(_get_store(request).get_calendar(calendar_id, user.user_id))
 
 
 @router.patch("/api/calendar/calendars/{calendar_id}")
@@ -184,33 +87,33 @@ async def patch_calendar(
     user: CurrentUser = Depends(current_user),
 ):
     store = _get_store(request)
-    cal = await store.get_calendar(calendar_id, user.user_id)
-    if cal is None:
-        return JSONResponse({"error": "not found"}, status_code=404)
-    return await store.update_calendar(
-        calendar_id,
-        user.user_id,
-        name=body.name,
-        color=body.color,
-        description=body.description,
-        is_default=body.is_default,
-    )
+    return await _answer(store.update_calendar(calendar_id, user.user_id, **body.model_dump()))
 
 
 @router.delete("/api/calendar/calendars/{calendar_id}")
 async def delete_calendar(
     calendar_id: str,
     request: Request,
+    version: Optional[int] = _Version,
     user: CurrentUser = Depends(current_user),
 ):
-    store = _get_store(request)
-    try:
-        deleted = await store.delete_calendar(calendar_id, user.user_id)
-    except CalendarNotEmpty as e:
-        return JSONResponse({"error": str(e)}, status_code=409)
-    if not deleted:
-        return JSONResponse({"error": "not found"}, status_code=404)
-    return {"status": "deleted"}
+    result = await _answer(
+        _get_store(request).delete_calendar(calendar_id, user.user_id, version=version)
+    )
+    return result if isinstance(result, JSONResponse) else {"status": "deleted", "calendar": result}
+
+
+@router.post("/api/calendar/calendars/{calendar_id}/restore")
+async def restore_calendar(
+    calendar_id: str,
+    request: Request,
+    version: Optional[int] = _Version,
+    user: CurrentUser = Depends(current_user),
+):
+    result = await _answer(
+        _get_store(request).restore_calendar(calendar_id, user.user_id, version=version)
+    )
+    return result if isinstance(result, JSONResponse) else {"status": "restored", "calendar": result}
 
 
 # ---------------------------------------------------------------- events
@@ -219,69 +122,38 @@ async def delete_calendar(
 @router.get("/api/calendar/events")
 async def list_events(
     request: Request,
-    start: str = Query(..., description="ISO datetime with timezone, inclusive start"),
-    end: str = Query(..., description="ISO datetime with timezone, inclusive end"),
+    start: str = Query(..., description="ISO datetime with offset, inclusive"),
+    end: str = Query(..., description="ISO datetime with offset, exclusive"),
     calendar_id: Optional[str] = Query(None, description="Filter by calendar"),
     include_deleted: bool = False,
     user: CurrentUser = Depends(current_user),
 ):
-    store = _get_store(request)
     try:
-        start_ts = _parse_iso_ts(start)
-        end_ts = _parse_iso_ts(end)
+        span = parse_range(start, end)
     except ValueError as e:
-        return JSONResponse({"error": str(e)}, status_code=400)
-    if start_ts > end_ts:
-        return JSONResponse(
-            {"error": "start must be before or equal to end"}, status_code=400
-        )
-    return await store.list_events(
-        user.user_id,
-        start=start_ts,
-        end=end_ts,
-        calendar_id=calendar_id,
-        include_deleted=include_deleted,
+        return _error(400, str(e))
+    return await _get_store(request).list_events(
+        user.user_id, span=span, calendar_id=calendar_id, include_deleted=include_deleted
     )
 
 
 @router.post("/api/calendar/events")
-async def create_event(
-    body: EventCreate,
-    request: Request,
-    user: CurrentUser = Depends(current_user),
-):
-    store = _get_store(request)
+async def create_event(body: EventCreate, request: Request, user: CurrentUser = Depends(current_user)):
     try:
-        start_ts = _parse_iso_ts(body.start)
-        end_ts = _parse_iso_ts(body.end)
-    except ValueError as e:
-        return JSONResponse({"error": str(e)}, status_code=400)
-    if start_ts > end_ts:
-        return JSONResponse(
-            {"error": "start must be before or equal to end"}, status_code=400
-        )
-    # Validate attendees structure
-    for a in body.attendees:
-        if not isinstance(a, dict) or "name" not in a or "email" not in a:
-            return JSONResponse(
-                {"error": "each attendee must have name and email"}, status_code=400
-            )
-        if "status" not in a:
-            a["status"] = "pending"
-    try:
-        return await store.create_event(
-            user_id=user.user_id,
-            calendar_id=body.calendar_id,
-            title=body.title,
-            start=start_ts,
-            end=end_ts,
-            all_day=body.all_day,
-            location=body.location,
-            notes=body.notes,
-            attendees=body.attendees,
+        when = make_time(
+            is_all_day=body.all_day, start=body.start, end=body.end, zone=body.timezone
         )
     except ValueError as e:
-        return JSONResponse({"error": str(e)}, status_code=404)
+        return _error(400, str(e))
+    return await _answer(_get_store(request).create_event(
+        user_id=user.user_id,
+        calendar_id=body.calendar_id,
+        title=body.title,
+        when=when,
+        location=body.location,
+        notes=body.notes,
+        attendees=[a.model_dump() for a in body.attendees],
+    ))
 
 
 @router.get("/api/calendar/events/{event_id}")
@@ -291,11 +163,9 @@ async def get_event(
     include_deleted: bool = False,
     user: CurrentUser = Depends(current_user),
 ):
-    store = _get_store(request)
-    evt = await store.get_event(event_id, user.user_id, include_deleted=include_deleted)
-    if evt is None:
-        return JSONResponse({"error": "not found"}, status_code=404)
-    return evt
+    return await _answer(
+        _get_store(request).get_event(event_id, user.user_id, include_deleted=include_deleted)
+    )
 
 
 @router.patch("/api/calendar/events/{event_id}")
@@ -305,47 +175,23 @@ async def patch_event(
     request: Request,
     user: CurrentUser = Depends(current_user),
 ):
-    store = _get_store(request)
-    kwargs = {}
-    if body.title is not None:
-        if not body.title.strip():
-            return JSONResponse(
-                {"error": "title must not be empty or whitespace-only"}, status_code=400
+    retime = None
+    if any(v is not None for v in (body.start, body.end, body.timezone, body.all_day)):
+        def retime(old):
+            return changed_time(
+                old, is_all_day=body.all_day, start=body.start, end=body.end, zone=body.timezone
             )
-        kwargs["title"] = body.title.strip()
-    if body.start is not None:
-        try:
-            kwargs["start"] = _parse_iso_ts(body.start)
-        except ValueError as e:
-            return JSONResponse({"error": str(e)}, status_code=400)
-    if body.end is not None:
-        try:
-            kwargs["end"] = _parse_iso_ts(body.end)
-        except ValueError as e:
-            return JSONResponse({"error": str(e)}, status_code=400)
-    if body.all_day is not None:
-        kwargs["all_day"] = body.all_day
-    if body.location is not None:
-        kwargs["location"] = body.location
-    if body.notes is not None:
-        kwargs["notes"] = body.notes
-    if body.attendees is not None:
-        for a in body.attendees:
-            if not isinstance(a, dict) or "name" not in a or "email" not in a:
-                return JSONResponse(
-                    {"error": "each attendee must have name and email"}, status_code=400
-                )
-            if "status" not in a:
-                a["status"] = "pending"
-        kwargs["attendees"] = body.attendees
-
-    try:
-        evt = await store.update_event(event_id, user.user_id, **kwargs)
-    except ValueError as e:
-        return JSONResponse({"error": str(e)}, status_code=400)
-    if evt is None:
-        return JSONResponse({"error": "not found"}, status_code=404)
-    return evt
+    return await _answer(_get_store(request).update_event(
+        event_id,
+        user.user_id,
+        version=body.version,
+        retime=retime,
+        title=body.title,
+        location=body.location,
+        notes=body.notes,
+        calendar_id=body.calendar_id,
+        attendees=None if body.attendees is None else [a.model_dump() for a in body.attendees],
+    ))
 
 
 @router.post("/api/calendar/events/{event_id}/move")
@@ -356,52 +202,40 @@ async def move_event(
     user: CurrentUser = Depends(current_user),
 ):
     store = _get_store(request)
-    if body.shift_days is not None:
-        evt = await store.shift_event(event_id, user.user_id, shift_days=body.shift_days)
-    else:
-        if body.start is None or body.end is None:
-            return JSONResponse(
-                {"error": "must provide start+end OR shift_days"}, status_code=400
-            )
-        try:
-            start_ts = _parse_iso_ts(body.start)
-            end_ts = _parse_iso_ts(body.end)
-        except ValueError as e:
-            return JSONResponse({"error": str(e)}, status_code=400)
-        if start_ts > end_ts:
-            return JSONResponse(
-                {"error": "start must be before or equal to end"}, status_code=400
-            )
-        evt = await store.move_event(event_id, user.user_id, start=start_ts, end=end_ts)
-    if evt is None:
-        return JSONResponse({"error": "not found"}, status_code=404)
-    return evt
+    by_days = body.shift_days is not None
+    times = (body.start, body.end)
+    if (by_days and any(times)) or (not by_days and not all(times)):
+        return _error(400, "must provide start+end OR shift_days")
+    if by_days:
+        return await _answer(
+            store.shift_event(event_id, user.user_id, body.shift_days, version=body.version)
+        )
+
+    def retime(old):
+        return changed_time(old, is_all_day=None, start=body.start, end=body.end, zone=None)
+
+    return await _answer(
+        store.update_event(event_id, user.user_id, version=body.version, retime=retime)
+    )
 
 
 @router.delete("/api/calendar/events/{event_id}")
 async def delete_event(
     event_id: str,
     request: Request,
+    version: Optional[int] = _Version,
     user: CurrentUser = Depends(current_user),
 ):
     store = _get_store(request)
-    evt = await store.delete_event(event_id, user.user_id)
-    if evt is None:
-        return JSONResponse({"error": "not found"}, status_code=404)
-    return {"status": "deleted", "event": evt}
+    return await _answer(store.delete_event(event_id, user.user_id, version=version), "deleted")
 
 
 @router.post("/api/calendar/events/{event_id}/restore")
 async def restore_event(
     event_id: str,
     request: Request,
+    version: Optional[int] = _Version,
     user: CurrentUser = Depends(current_user),
 ):
     store = _get_store(request)
-    try:
-        evt = await store.restore_event(event_id, user.user_id)
-    except CalendarGone as e:
-        return JSONResponse({"error": str(e)}, status_code=409)
-    if evt is None:
-        return JSONResponse({"error": "not found"}, status_code=404)
-    return {"status": "restored", "event": evt}
+    return await _answer(store.restore_event(event_id, user.user_id, version=version), "restored")

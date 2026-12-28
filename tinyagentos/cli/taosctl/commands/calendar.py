@@ -1,11 +1,13 @@
 """taosctl calendar -- manage calendars and events."""
 from __future__ import annotations
 
+import argparse
 import json
 import sys
 from datetime import datetime, timezone
 
 NOUN = "calendar"
+_VERSION_HELP = "Fail if the stored version is not this one"
 
 
 def register(subparsers) -> None:
@@ -27,7 +29,7 @@ def register(subparsers) -> None:
     # list events
     lep = verbs.add_parser("list-events", help="List events in a date range")
     lep.add_argument("--start", required=True, help="ISO datetime with timezone (inclusive)")
-    lep.add_argument("--end", required=True, help="ISO datetime with timezone (inclusive)")
+    lep.add_argument("--end", required=True, help="ISO datetime with timezone (exclusive)")
     lep.add_argument("--calendar-id", help="Filter by calendar")
     lep.add_argument("--include-deleted", action="store_true", help="Include soft-deleted events")
     lep.set_defaults(func=_list_events)
@@ -35,8 +37,9 @@ def register(subparsers) -> None:
     # create event
     cep = verbs.add_parser("create-event", help="Create an event")
     cep.add_argument("--title", required=True, help="Event title")
-    cep.add_argument("--start", required=True, help="ISO datetime with timezone")
-    cep.add_argument("--end", required=True, help="ISO datetime with timezone")
+    cep.add_argument("--start", required=True, help="ISO datetime with offset; a date with --all-day")
+    cep.add_argument("--end", required=True, help="Like --start; for --all-day the day after the last one")
+    cep.add_argument("--timezone", help="IANA time zone, needed unless --all-day (e.g. Europe/London)")
     cep.add_argument("--all-day", action="store_true", help="All-day event")
     cep.add_argument("--calendar-id", required=True, help="Calendar ID")
     cep.add_argument("--location", default="", help="Event location")
@@ -50,27 +53,36 @@ def register(subparsers) -> None:
     mep.add_argument("--shift-days", type=int, help="Shift event by N days (e.g. 7 for next week)")
     mep.add_argument("--start", help="New start ISO datetime with timezone")
     mep.add_argument("--end", help="New end ISO datetime with timezone")
+    mep.add_argument("--version", type=int, help=_VERSION_HELP)
     mep.set_defaults(func=_move_event)
+
+    uep = verbs.add_parser("update-event", help="Change an event")
+    uep.add_argument("event_id", help="Event ID")
+    for flag in ("title", "start", "end", "timezone", "calendar-id", "location", "notes"):
+        uep.add_argument(f"--{flag}")
+    uep.add_argument("--all-day", action=argparse.BooleanOptionalAction, help="Needs --start and --end")
+    uep.add_argument("--attendees", default="", help="JSON array that replaces the attendees")
+    uep.add_argument("--version", type=int, help=_VERSION_HELP)
+    uep.set_defaults(func=_update_event)
 
     # delete event
     dep = verbs.add_parser("delete", help="Soft-delete an event")
     dep.add_argument("event_id", help="Event ID")
+    dep.add_argument("--version", type=int, help=_VERSION_HELP)
     dep.set_defaults(func=_delete_event)
+
+    for verb, func, what, arg in (
+        ("restore", _restore_event, "Undo the delete of an event", "event_id"),
+        ("delete-calendar", _delete_calendar, "Delete an empty calendar (can be undone)", "calendar_id"),
+        ("restore-calendar", _restore_calendar, "Undo the delete of a calendar", "calendar_id"),
+    ):
+        sub = verbs.add_parser(verb, help=what)
+        sub.add_argument(arg)
+        sub.set_defaults(func=func)
 
     # seed demo data
     sep = verbs.add_parser("seed-demo", help="Seed demo calendars and events")
     sep.set_defaults(func=_seed_demo)
-
-
-def _parse_iso(val: str) -> float:
-    dt = datetime.fromisoformat(val)
-    if dt.tzinfo is None:
-        raise SystemExit(f"datetime requires timezone offset: {val!r}")
-    return dt.timestamp()
-
-
-def _fmt_ts(ts: float) -> str:
-    return datetime.fromtimestamp(ts, tz=timezone.utc).isoformat()
 
 
 def _list_calendars(args, client):
@@ -99,13 +111,19 @@ def _list_events(args, client):
     return client.get("/api/calendar/events", params=params)
 
 
+def _attendees(text: str) -> list:
+    try:
+        return json.loads(text)
+    except json.JSONDecodeError as e:
+        raise SystemExit(f"invalid attendees JSON: {e}")
+
+
+def _given(args, *names) -> dict:
+    """The named options that were actually passed."""
+    return {n: getattr(args, n) for n in names if getattr(args, n, None) is not None}
+
+
 def _create_event(args, client):
-    attendees = []
-    if args.attendees:
-        try:
-            attendees = json.loads(args.attendees)
-        except json.JSONDecodeError as e:
-            raise SystemExit(f"invalid attendees JSON: {e}")
     body = {
         "title": args.title,
         "start": args.start,
@@ -114,25 +132,43 @@ def _create_event(args, client):
         "calendar_id": args.calendar_id,
         "location": args.location,
         "notes": args.notes,
-        "attendees": attendees,
+        "attendees": _attendees(args.attendees) if args.attendees else [],
+        **_given(args, "timezone"),
     }
     return client.post("/api/calendar/events", body=body)
+
+
+def _update_event(args, client):
+    body = _given(args, "title", "start", "end", "timezone", "calendar_id", "location", "notes",
+                  "all_day", "version")
+    if args.attendees:
+        body["attendees"] = _attendees(args.attendees)
+    return client.patch(f"/api/calendar/events/{args.event_id}", body=body)
 
 
 def _move_event(args, client):
     if args.shift_days is None and (args.start is None or args.end is None):
         raise SystemExit("must provide --shift-days OR both --start and --end")
-    body = {}
-    if args.shift_days is not None:
-        body["shift_days"] = args.shift_days
-    else:
-        body["start"] = args.start
-        body["end"] = args.end
+    body = _given(args, "shift_days", "start", "end", "version")
     return client.post(f"/api/calendar/events/{args.event_id}/move", body=body)
 
 
 def _delete_event(args, client):
-    return client.delete(f"/api/calendar/events/{args.event_id}")
+    path = f"/api/calendar/events/{args.event_id}"
+    params = _given(args, "version")
+    return client.delete(path, params=params) if params else client.delete(path)
+
+
+def _restore_event(args, client):
+    return client.post(f"/api/calendar/events/{args.event_id}/restore")
+
+
+def _delete_calendar(args, client):
+    return client.delete(f"/api/calendar/calendars/{args.calendar_id}")
+
+
+def _restore_calendar(args, client):
+    return client.post(f"/api/calendar/calendars/{args.calendar_id}/restore")
 
 
 def _seed_demo(args, client):
@@ -188,6 +224,7 @@ def _seed_demo(args, client):
     ]
 
     for ev in events:
+        ev["timezone"] = "UTC"
         created = client.post("/api/calendar/events", body=ev)
         print(f"Created event: {created['title']} ({created['id']})", file=sys.stderr)
 

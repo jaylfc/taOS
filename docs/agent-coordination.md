@@ -4431,14 +4431,15 @@ is answering. Details and the per-framework table: `docs/agents/taos-skills-mcp.
 
 ## Calendar (`/api/calendar/*`)
 
-Calendars and events of the signed-in person, stored in `data/calendar.db`. Every route works only on the caller's own data; another person's calendar or event answers 404. An agent gets 403: there is no calendar permission for agents yet.
+Calendars and events of the signed-in person, stored in `data/calendar.db`. Every route works only on the caller's own data; anyone else's calendar or event answers 404. Agents have no calendar permission yet: a local agent token gets 403, a registry JWT 401, and neither gets calendar frames on `/api/events/stream` or `/api/os/events`.
 
-- `GET`/`POST /api/calendar/calendars`, `GET`/`PATCH`/`DELETE /api/calendar/calendars/{id}`
+- `GET`/`POST /api/calendar/calendars`, `GET`/`PATCH`/`DELETE /api/calendar/calendars/{id}`, `POST .../{id}/restore`
 - `GET /api/calendar/events?start=&end=` (optional `calendar_id`, `include_deleted`), `POST /api/calendar/events`
-- `GET`/`PATCH`/`DELETE /api/calendar/events/{id}`; delete can be undone with `POST /api/calendar/events/{id}/restore`
-- `POST /api/calendar/events/{id}/move`: `{"start", "end"}` or `{"shift_days": 7}`
-- Request times are ISO 8601 with a time zone offset; a time without one answers 400. In answers `start` and `end` are Unix timestamps in seconds.
-- A calendar that still has events is not deleted (409). An event whose calendar is gone cannot be restored (409).
-- Attendees are `{"name", "email"}`; `status` is `pending` when it is left out.
-- Changes are sent to the person's own event stream (`GET /api/events/stream`) as `calendar.event_created`, `calendar.event_updated` and `calendar.event_deleted`, with only `entity_type` (`calendars` or `events`) and `id`; read the new state from the API.
-- CLI: `taosctl calendar list|create|list-events|create-event|move|delete|seed-demo`
+- `GET`/`PATCH`/`DELETE /api/calendar/events/{id}`, `POST .../{id}/move` (`{"start","end"}` or `{"shift_days":7}`), `POST .../{id}/restore`
+- A timed event has `start`/`end` as ISO 8601 with offset and needs `timezone` (IANA). Answers give them in that zone. An all-day event has dates, `end` being the day after the last one.
+- A range is `[start, end)` and returns every event that overlaps it. `shift_days` keeps the local clock time across summer time changes.
+- Events carry `uid` and `version`. A write that sends an older `version` answers 409 with `current`.
+- Delete only marks. A calendar with live events is not deleted (409); restore a calendar before its events.
+- Live frames are `calendar.event_created|updated|deleted` with `entity_type` and `id` only.
+- Errors: 400 bad time, 404 not yours or gone, 409 conflict, 422 unknown field or over a limit.
+- CLI: `taosctl calendar list|create|list-events|create-event|update-event|move|delete|restore|delete-calendar|restore-calendar|seed-demo`

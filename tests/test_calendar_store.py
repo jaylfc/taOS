@@ -7,8 +7,28 @@ import sqlite3
 import pytest
 import pytest_asyncio
 
-from tinyagentos.calendar_store import CalendarGone, CalendarNotEmpty, CalendarStore
+from tinyagentos.calendar_events_store import CalendarGone
+from tinyagentos.calendar_store import CalendarNotEmpty, CalendarStore
+from tinyagentos.calendar_times import changed_time, parse_range, public_times, timed
 from tinyagentos.events.bus import EventBus
+
+
+def _when(start, end):
+    return timed(start, end, "UTC")
+
+
+def _iso(ts):
+    return public_times(_when(ts, ts))[0]
+
+
+def _span(start, end):
+    return parse_range(_iso(start), _iso(end))
+
+
+def _new_times(start=None, end=None):
+    return lambda old: changed_time(
+        old, is_all_day=None, zone=None,
+        start=None if start is None else _iso(start), end=None if end is None else _iso(end))
 
 
 @pytest_asyncio.fixture
@@ -92,13 +112,13 @@ class TestCalendars:
     async def test_delete_calendar(self, store):
         cal = await store.create_calendar(user_id="user1", name="ToDelete")
         deleted = await store.delete_calendar(cal["id"], "user1")
-        assert deleted is True
+        assert deleted["deleted"] is True
         assert await store.get_calendar(cal["id"], "user1") is None
 
         # Not found for other user
         cal2 = await store.create_calendar(user_id="user2", name="Other")
         deleted = await store.delete_calendar(cal2["id"], "user1")
-        assert deleted is False
+        assert deleted is None
 
 
 class TestEvents:
@@ -112,20 +132,19 @@ class TestEvents:
             user_id="user1",
             calendar_id=cal["id"],
             title="Meeting",
-            start=start,
-            end=end,
+            when=_when(start, end),
             location="Room A",
             notes="Discussion",
             attendees=[{"name": "Alice", "email": "alice@example.com", "status": "accepted"}],
         )
 
-        events = await store.list_events("user1", start=start - 100, end=end + 100)
+        events = await store.list_events("user1", span=_span(start - 100, end + 100))
         assert len(events) == 1
         e = events[0]
         assert e["id"] == evt["id"]
         assert e["title"] == "Meeting"
-        assert e["start"] == start
-        assert e["end"] == end
+        assert e["start"] == _iso(start)
+        assert e["end"] == _iso(end)
         assert e["location"] == "Room A"
         assert e["notes"] == "Discussion"
         assert len(e["attendees"]) == 1
@@ -139,11 +158,11 @@ class TestEvents:
         start = 1704067200.0
         end = start + 3600
 
-        await store.create_event(user_id="user1", calendar_id=cal1["id"], title="E1", start=start, end=end)
-        await store.create_event(user_id="user2", calendar_id=cal2["id"], title="E2", start=start, end=end)
+        await store.create_event(user_id="user1", calendar_id=cal1["id"], title="E1", when=_when(start, end))
+        await store.create_event(user_id="user2", calendar_id=cal2["id"], title="E2", when=_when(start, end))
 
-        u1 = await store.list_events("user1", start=start - 100, end=end + 100)
-        u2 = await store.list_events("user2", start=start - 100, end=end + 100)
+        u1 = await store.list_events("user1", span=_span(start - 100, end + 100))
+        u2 = await store.list_events("user2", span=_span(start - 100, end + 100))
         assert len(u1) == 1
         assert u1[0]["title"] == "E1"
         assert len(u2) == 1
@@ -156,12 +175,12 @@ class TestEvents:
         start = 1704067200.0
         end = start + 3600
 
-        await store.create_event(user_id="user1", calendar_id=cal1["id"], title="E1", start=start, end=end)
-        await store.create_event(user_id="user1", calendar_id=cal2["id"], title="E2", start=start, end=end)
+        await store.create_event(user_id="user1", calendar_id=cal1["id"], title="E1", when=_when(start, end))
+        await store.create_event(user_id="user1", calendar_id=cal2["id"], title="E2", when=_when(start, end))
 
-        all_events = await store.list_events("user1", start=start - 100, end=end + 100)
-        cal1_events = await store.list_events("user1", start=start - 100, end=end + 100, calendar_id=cal1["id"])
-        cal2_events = await store.list_events("user1", start=start - 100, end=end + 100, calendar_id=cal2["id"])
+        all_events = await store.list_events("user1", span=_span(start - 100, end + 100))
+        cal1_events = await store.list_events("user1", span=_span(start - 100, end + 100), calendar_id=cal1["id"])
+        cal2_events = await store.list_events("user1", span=_span(start - 100, end + 100), calendar_id=cal2["id"])
 
         assert len(all_events) == 2
         assert len(cal1_events) == 1
@@ -176,17 +195,17 @@ class TestEvents:
         day2 = 1704153600.0  # Jan 2
         day3 = 1704240000.0  # Jan 3
 
-        await store.create_event(user_id="user1", calendar_id=cal["id"], title="Day1", start=day1, end=day1 + 3600)
-        await store.create_event(user_id="user1", calendar_id=cal["id"], title="Day2", start=day2, end=day2 + 3600)
-        await store.create_event(user_id="user1", calendar_id=cal["id"], title="Day3", start=day3, end=day3 + 3600)
+        await store.create_event(user_id="user1", calendar_id=cal["id"], title="Day1", when=_when(day1, day1 + 3600))
+        await store.create_event(user_id="user1", calendar_id=cal["id"], title="Day2", when=_when(day2, day2 + 3600))
+        await store.create_event(user_id="user1", calendar_id=cal["id"], title="Day3", when=_when(day3, day3 + 3600))
 
         # Query day2 only
-        events = await store.list_events("user1", start=day2 - 1, end=day2 + 1)
+        events = await store.list_events("user1", span=_span(day2 - 1, day2 + 1))
         assert len(events) == 1
         assert events[0]["title"] == "Day2"
 
         # Query day1-day2
-        events = await store.list_events("user1", start=day1 - 1, end=day2 + 1)
+        events = await store.list_events("user1", span=_span(day1 - 1, day2 + 1))
         assert len(events) == 2
         titles = [e["title"] for e in events]
         assert "Day1" in titles
@@ -198,7 +217,7 @@ class TestEvents:
         start = 1704067200.0
         end = start + 3600
 
-        created = await store.create_event(user_id="user1", calendar_id=cal["id"], title="Test", start=start, end=end)
+        created = await store.create_event(user_id="user1", calendar_id=cal["id"], title="Test", when=_when(start, end))
         fetched = await store.get_event(created["id"], "user1")
         assert fetched["id"] == created["id"]
         assert fetched["title"] == "Test"
@@ -209,11 +228,11 @@ class TestEvents:
         start = 1704067200.0
         end = start + 3600
 
-        created = await store.create_event(user_id="user1", calendar_id=cal["id"], title="Old", start=start, end=end)
+        created = await store.create_event(user_id="user1", calendar_id=cal["id"], title="Old", when=_when(start, end))
         updated = await store.update_event(created["id"], "user1", title="New", location="Room B")
         assert updated["title"] == "New"
         assert updated["location"] == "Room B"
-        assert updated["start"] == start  # unchanged
+        assert updated["start"] == _iso(start)  # unchanged
 
     @pytest.mark.asyncio
     async def test_move_event(self, store):
@@ -221,12 +240,12 @@ class TestEvents:
         start = 1704067200.0
         end = start + 3600
 
-        created = await store.create_event(user_id="user1", calendar_id=cal["id"], title="Test", start=start, end=end)
+        created = await store.create_event(user_id="user1", calendar_id=cal["id"], title="Test", when=_when(start, end))
         new_start = start + 86400
         new_end = end + 86400
-        moved = await store.move_event(created["id"], "user1", start=new_start, end=new_end)
-        assert moved["start"] == new_start
-        assert moved["end"] == new_end
+        moved = await store.update_event(created["id"], "user1", retime=_new_times(new_start, new_end))
+        assert moved["start"] == _iso(new_start)
+        assert moved["end"] == _iso(new_end)
 
     @pytest.mark.asyncio
     async def test_shift_event(self, store):
@@ -234,10 +253,10 @@ class TestEvents:
         start = 1704067200.0
         end = start + 3600
 
-        created = await store.create_event(user_id="user1", calendar_id=cal["id"], title="Test", start=start, end=end)
-        shifted = await store.shift_event(created["id"], "user1", shift_days=7)
-        assert shifted["start"] == start + 7 * 86400
-        assert shifted["end"] == end + 7 * 86400
+        created = await store.create_event(user_id="user1", calendar_id=cal["id"], title="Test", when=_when(start, end))
+        shifted = await store.shift_event(created["id"], "user1", days=7)
+        assert shifted["start"] == _iso(start + 7 * 86400)
+        assert shifted["end"] == _iso(end + 7 * 86400)
 
     @pytest.mark.asyncio
     async def test_soft_delete_event(self, store):
@@ -245,17 +264,17 @@ class TestEvents:
         start = 1704067200.0
         end = start + 3600
 
-        created = await store.create_event(user_id="user1", calendar_id=cal["id"], title="Test", start=start, end=end)
+        created = await store.create_event(user_id="user1", calendar_id=cal["id"], title="Test", when=_when(start, end))
         deleted = await store.delete_event(created["id"], "user1")
         assert deleted["deleted"] is True
         assert deleted["deleted_at"] is not None
 
         # Not in normal list
-        events = await store.list_events("user1", start=start - 100, end=end + 100)
+        events = await store.list_events("user1", span=_span(start - 100, end + 100))
         assert len(events) == 0
 
         # But in include_deleted
-        events = await store.list_events("user1", start=start - 100, end=end + 100, include_deleted=True)
+        events = await store.list_events("user1", span=_span(start - 100, end + 100), include_deleted=True)
         assert len(events) == 1
         assert events[0]["deleted"] is True
 
@@ -265,13 +284,13 @@ class TestEvents:
         start = 1704067200.0
         end = start + 3600
 
-        created = await store.create_event(user_id="user1", calendar_id=cal["id"], title="Test", start=start, end=end)
+        created = await store.create_event(user_id="user1", calendar_id=cal["id"], title="Test", when=_when(start, end))
         await store.delete_event(created["id"], "user1")
         restored = await store.restore_event(created["id"], "user1")
         assert restored["deleted"] is False
         assert restored["deleted_at"] is None
 
-        events = await store.list_events("user1", start=start - 100, end=end + 100)
+        events = await store.list_events("user1", span=_span(start - 100, end + 100))
         assert len(events) == 1
 
 
@@ -289,7 +308,7 @@ class TestSSEEvents:
             q.get_nowait()
 
         await store.create_event(
-            user_id="user1", calendar_id=cal["id"], title="Test", start=start, end=end
+            user_id="user1", calendar_id=cal["id"], title="Test", when=_when(start, end)
         )
 
         ev = await q.get()
@@ -302,7 +321,7 @@ class TestSSEEvents:
         start = 1704067200.0
         end = start + 3600
 
-        created = await store.create_event(user_id="user1", calendar_id=cal["id"], title="Old", start=start, end=end)
+        created = await store.create_event(user_id="user1", calendar_id=cal["id"], title="Old", when=_when(start, end))
 
         # Subscribe AFTER event creation, so we only see the update
         q = await store._event_bus.subscribe("user:user1")
@@ -322,7 +341,7 @@ class TestSSEEvents:
         start = 1704067200.0
         end = start + 3600
 
-        created = await store.create_event(user_id="user1", calendar_id=cal["id"], title="Test", start=start, end=end)
+        created = await store.create_event(user_id="user1", calendar_id=cal["id"], title="Test", when=_when(start, end))
 
         # Subscribe AFTER event creation
         q = await store._event_bus.subscribe("user:user1")
@@ -357,7 +376,7 @@ class TestSSEEvents:
 async def _event(store, start=1000.0, end=2000.0, cal=None):
     cal = cal or await store.create_calendar(user_id="user1", name="C")
     return await store.create_event(
-        user_id="user1", calendar_id=cal["id"], title="Secret title", start=start, end=end
+        user_id="user1", calendar_id=cal["id"], title="Secret title", when=_when(start, end)
     )
 
 
@@ -383,16 +402,16 @@ async def test_two_shifts_at_once_both_count(store):
     evt = await _event(store)
     await asyncio.gather(*(store.shift_event(evt["id"], "user1", 7) for _ in range(2)))
     after = await store.get_event(evt["id"], "user1")
-    assert (after["start"], after["end"]) == (1000.0 + 14 * 86400, 2000.0 + 14 * 86400)
+    assert (after["start"], after["end"]) == (_iso(1000.0 + 14 * 86400), _iso(2000.0 + 14 * 86400))
 
 
 @pytest.mark.asyncio
 async def test_a_start_after_the_stored_end_is_refused(store):
     evt = await _event(store)
     with pytest.raises(ValueError, match="start must be before"):
-        await store.update_event(evt["id"], "user1", start=3000.0)
-    assert (await store.get_event(evt["id"], "user1"))["start"] == 1000.0
-    assert (await store.update_event(evt["id"], "user1", end=2500.0))["end"] == 2500.0
+        await store.update_event(evt["id"], "user1", retime=_new_times(start=3000.0))
+    assert (await store.get_event(evt["id"], "user1"))["start"] == _iso(1000.0)
+    assert (await store.update_event(evt["id"], "user1", retime=_new_times(end=2500.0)))["end"] == _iso(2500.0)
 
 
 @pytest.mark.asyncio
@@ -401,7 +420,7 @@ async def test_a_calendar_with_events_is_not_deleted(store):
     with pytest.raises(CalendarNotEmpty):
         await store.delete_calendar(evt["calendar_id"], "user1")
     await store.delete_event(evt["id"], "user1")
-    assert await store.delete_calendar(evt["calendar_id"], "user1") is True
+    assert (await store.delete_calendar(evt["calendar_id"], "user1"))["deleted"] is True
     with pytest.raises(CalendarGone):
         await store.restore_event(evt["id"], "user1")
 

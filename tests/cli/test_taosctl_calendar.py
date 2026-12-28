@@ -321,3 +321,38 @@ def test_seed_demo_keeps_stdout_for_the_result(capsys):
     out = capsys.readouterr()
     assert out.out == ""
     assert "Created calendar" in out.err
+
+
+@pytest.mark.parametrize("argv,call", [
+    (["calendar", "create-event", "--title", "T", "--start", "s", "--end", "e", "--calendar-id", "c",
+      "--timezone", "Europe/London"],
+     ("POST", "/api/calendar/events", {
+         "title": "T", "start": "s", "end": "e", "all_day": False, "calendar_id": "c", "location": "",
+         "notes": "", "attendees": [], "timezone": "Europe/London"})),
+    (["calendar", "move", "evt-1", "--shift-days", "7", "--version", "3"],
+     ("POST", "/api/calendar/events/evt-1/move", {"shift_days": 7, "version": 3})),
+    (["calendar", "delete", "evt-1", "--version", "3"],
+     ("DELETE", "/api/calendar/events/evt-1", {"version": 3})),
+    (["calendar", "restore", "evt-1"], ("POST", "/api/calendar/events/evt-1/restore", None)),
+    (["calendar", "update-event", "evt-1", "--title", "N", "--version", "2"],
+     ("PATCH", "/api/calendar/events/evt-1", {"title": "N", "version": 2})),
+    (["calendar", "delete-calendar", "cal-1"], ("DELETE", "/api/calendar/calendars/cal-1", None)),
+    (["calendar", "restore-calendar", "cal-1"], ("POST", "/api/calendar/calendars/cal-1/restore", None)),
+])
+def test_the_command_line_can_do_what_the_api_does(monkeypatch, argv, call):
+    class Client(_FakeClient):
+        def post(self, path, body=None, params=None):
+            self.calls.append(("POST", path, body))
+            return {}
+
+        def patch(self, path, body=None):
+            self.calls.append(("PATCH", path, body))
+            return {}
+
+        def delete(self, path, params=None):
+            self.calls.append(("DELETE", path, params))
+            return {}
+
+    fake = Client()
+    assert _run(monkeypatch, argv, fake) == 0
+    assert call in fake.calls
