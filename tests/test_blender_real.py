@@ -172,3 +172,42 @@ def test_from_inside_there_is_no_network_no_home_and_one_writable_folder(tmp_pat
     out = subprocess.run(argv + ["/usr/bin/python3", "-c", code], capture_output=True, text=True, timeout=30,
                          env={**os.environ, "SECRET_X": "1"})
     assert json.loads(out.stdout) == [[], ["lo"], True, False], out.stderr
+
+
+@pytest.mark.asyncio
+async def test_a_job_goes_from_the_queue_through_the_real_engine_and_back(ctl, scenes, tmp_path_factory):
+    """The controller's own adapter against the real blender-ctl, processor only, no stand-in between."""
+    from tinyagentos.gpu_broker import render
+    from tinyagentos.gpu_broker.adapters import ComfyUIAdapter
+    from tinyagentos.gpu_broker.blender_adapter import BlenderCtlAdapter
+    from tinyagentos.gpu_broker.broker import BrokerTimings, GpuBroker
+    from tinyagentos.gpu_broker.queue_store import QueueStore
+    from tinyagentos.gpu_broker.registry import EngineSpec
+    from tinyagentos.gpu_placement_store import GpuPlacementStore
+
+    port, _ = ctl
+    home = tmp_path_factory.mktemp("controller")
+    store, placement = QueueStore(home / "q.db"), GpuPlacementStore(home / "p.db")
+    await store.init()
+    await placement.init()
+    adapters = {
+        "comfyui": ComfyUIAdapter(EngineSpec("comfyui", "comfyui", "http://127.0.0.1:1", None, "0")),
+        "blender": BlenderCtlAdapter(EngineSpec("blender", "blender", f"http://127.0.0.1:{port}", "B", "none"),
+                                     token=TOKEN),
+    }
+    broker = GpuBroker(store=store, placement=placement, adapters=adapters, probe=lambda: [],
+                       image_engine="comfyui", default_engine=None, poster=None,
+                       timings=BrokerTimings(poll_s=0.2), results_dir=home / "results")
+    job_id = render.new_job_id()
+    render.scene_path(broker, job_id).parent.mkdir(parents=True)
+    render.scene_path(broker, job_id).write_bytes((scenes / "good.blend").read_bytes())
+    await render.submit(broker, job_id=job_id, agent=None, user_id="u1", band=1, settings={
+        "first": 1, "last": 2, "width": 160, "height": 90, "samples": 4, "format": "exr",
+        "memory_mib": None, "max_run_s": 120})
+    await broker.run_job(job_id)
+    job = await store.get_job(job_id)
+    await store.close()
+    assert job["status"] == "done", job
+    frames = sorted(render.frames_dir(broker, job_id).iterdir())
+    assert [f.name for f in frames] == ["frame_0001.exr", "frame_0002.exr"]
+    assert all(f.read_bytes().startswith(b"\x76\x2f\x31\x01") for f in frames)  # the EXR magic number
