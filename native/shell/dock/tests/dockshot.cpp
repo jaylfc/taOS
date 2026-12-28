@@ -34,7 +34,7 @@ class ShotNet : public QObject {
     Q_PROPERTY(QString kind READ kind CONSTANT)
     Q_PROPERTY(int strength READ strength CONSTANT)
 public:
-    QString kind() const { return QStringLiteral("ethernet"); }
+    QString kind() const { return QStringLiteral("wired"); }
     int strength() const { return 100; }
 };
 class ShotAudio : public QObject {

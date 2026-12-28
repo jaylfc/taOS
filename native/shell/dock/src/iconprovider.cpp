@@ -22,10 +22,29 @@ bool isBundledTaosIcon(const QString &id) {
         || id == QLatin1String("taos-app-tile-light");
 }
 
-QIcon lookupIcon(const QString &id) {
+QIcon lookupSetIcon(const QString &id, bool dark) {
+    if (id.isEmpty() || id.startsWith(QLatin1Char('/'))) return {};
+    const QString variant = dark ? QStringLiteral("dark") : QStringLiteral("light");
+    const QString rel = QStringLiteral("/taos-sets/waves/") + variant + QLatin1Char('/') + id + QStringLiteral(".svg");
+    for (const QString &d : QIcon::themeSearchPaths()) {
+        const QString f = d + rel;
+        if (QFileInfo::exists(f)) return QIcon(f);
+    }
+    for (const QString &base : {QStringLiteral("/usr/local/share/icons"), QStringLiteral("/usr/share/icons")}) {
+        const QString f = base + rel;
+        if (QFileInfo::exists(f)) return QIcon(f);
+    }
+    return {};
+}
+
+QIcon lookupIcon(const QString &id, bool dark = true) {
     if (id.isEmpty()) return {};
     if (id.startsWith(QLatin1Char('/'))) {
         return QFileInfo::exists(id) ? QIcon(id) : QIcon();
+    }
+    if (isBundledTaosIcon(id)) {
+        QIcon setIc = lookupSetIcon(id, dark);
+        if (!setIc.isNull()) return setIc;
     }
     QIcon ic = QIcon::fromTheme(id);
     if (ic.isNull()) ic = QIcon::fromTheme(id.toLower());
@@ -40,9 +59,11 @@ QIcon lookupIcon(const QString &id) {
 }
 
 QIcon lookupTile(bool dark) {
+    QIcon tile = lookupSetIcon(QStringLiteral("taos-app-tile"), dark);
+    if (!tile.isNull()) return tile;
     const QString primary = dark ? QStringLiteral("taos-app-tile-dark") : QStringLiteral("taos-app-tile-light");
-    QIcon tile = lookupIcon(primary);
-    if (tile.isNull()) tile = lookupIcon(QStringLiteral("taos-app-tile"));
+    tile = lookupIcon(primary, dark);
+    if (tile.isNull()) tile = lookupIcon(QStringLiteral("taos-app-tile"), dark);
     return tile;
 }
 
@@ -61,10 +82,10 @@ QPixmap DockIconProvider::requestPixmap(const QString &rawId, QSize *size, const
         else if (v == QLatin1String("dark")) dark = true;
     }
 
-    QIcon ic = lookupIcon(id);
+    QIcon ic = lookupIcon(id, dark);
     if (ic.isNull()) {
         // Missing icon: use taos-app-fallback.svg (never a letter).
-        QIcon fb = lookupIcon(QStringLiteral("taos-app-fallback"));
+        QIcon fb = lookupIcon(QStringLiteral("taos-app-fallback"), dark);
         QPixmap pm = fb.isNull() ? QPixmap() : fb.pixmap(want);
         if (pm.isNull()) { pm = QPixmap(1, 1); pm.fill(Qt::transparent); }
         if (size) *size = pm.size();

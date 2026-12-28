@@ -19,12 +19,12 @@ Item {
     Item {
         id: shadowSource
         anchors.fill: parent
-        anchors.margins: -36
+        anchors.margins: -44
         visible: false
         layer.enabled: true
         Rectangle {
             anchors.fill: parent
-            anchors.margins: 36
+            anchors.margins: 44
             topLeftRadius: glass.flatLeft ? 0 : glass.r
             bottomLeftRadius: glass.flatLeft || glass.flatBottom ? 0 : glass.r
             topRightRadius: glass.flatRight ? 0 : glass.r
@@ -38,7 +38,7 @@ Item {
         autoPaddingEnabled: false
         shadowEnabled: Theme.shadowStrength > 0 && !Dock.attached
         shadowColor: Theme.shadow
-        shadowOpacity: Math.min(1, (glass.dark ? 0.42 : 0.25) * Theme.shadowStrength)
+        shadowOpacity: Math.min(1, (glass.dark ? 0.42 : 0.16) * Theme.shadowStrength)
         shadowBlur: 1.0
         shadowVerticalOffset: 10
         maskEnabled: glass.blurred
