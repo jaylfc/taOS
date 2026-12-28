@@ -249,6 +249,11 @@ Item {
             width: list.width
             height: card.height
 
+            // The software renderer paints an icon that is wholly clipped away as if it had no clip,
+            // over the head. It is 22 px in the middle of the picture: not painted while outside.
+            readonly property real iconTop: y + card.height / 2 - 11
+            readonly property bool iconInView: iconTop + 22 > list.contentY && iconTop < list.contentY + list.height
+
             Rectangle {
                 id: card
                 x: (parent.width - width) / 2
@@ -308,6 +313,7 @@ Item {
                         width: 44
                         height: 44
                         anchors.verticalCenter: parent.verticalCenter
+                        opacity: entry.iconInView ? 1 : 0
                         Avatar {
                             visible: entry.agentName !== ""
                             size: 44

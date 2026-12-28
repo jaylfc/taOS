@@ -1852,6 +1852,43 @@ private Q_SLOTS:
         QVERIFY(search->mapToScene(QPointF(search->width(), 0)).x() <= 360.5);
     }
 
+    // Scrolled, nothing of a row may be drawn over the head, and the end of the list is whole.
+    void a_scrolled_history_keeps_to_its_place()
+    {
+        openLoaded();
+        addOlder(60);
+        QVERIFY(openHistory());
+        QQuickItem *list = shown(u"historyList"_s);
+        QVERIFY(list);
+        QTest::qWait(300);
+        // the pointer away from the window buttons: their tooltip is not what is looked at here
+        QTest::mouseMove(m_win, QPoint(m_win->width() / 2, m_win->height() - 40));
+        QTest::qWait(900);
+        const int pageTop = int(shown(u"historyPage"_s)->mapToScene({}).y());
+        const QRect head(0, pageTop, m_win->width(), int(list->mapToScene({}).y()) - pageTop);
+        const QImage atTop = m_win->grabWindow().copy(head);
+        QMetaObject::invokeMethod(list, "positionViewAtEnd");
+        QTest::qWait(300);
+        const QImage scrolled = m_win->grabWindow().copy(head);
+        if (scrolled != atTop && qEnvironmentVariableIsSet("TAOS_TEST_KEEP")) {
+            atTop.save(qEnvironmentVariable("TAOS_TEST_KEEP") + u"/head-top.png"_s);
+            scrolled.save(qEnvironmentVariable("TAOS_TEST_KEEP") + u"/head-scrolled.png"_s);
+        }
+        QVERIFY2(scrolled == atTop, "something of the list is drawn over the head");
+        // a row half out: its picture is outside, its card still reaches in
+        for (int by = 40; by <= 70; by += 10) {
+            list->setProperty("contentY", list->property("originY").toReal() + 600 + by);
+            QTest::qWait(150);
+            QVERIFY2(m_win->grabWindow().copy(head) == atTop, qPrintable(u"drawn over the head at %1"_s.arg(by)));
+        }
+        QMetaObject::invokeMethod(list, "positionViewAtEnd");
+        QTest::qWait(300);
+        QQuickItem *more = showMore();
+        QVERIFY(more);
+        const qreal bottom = more->mapToItem(list, QPointF(0, more->height())).y();
+        QVERIFY2(bottom <= list->height() + 0.5, qPrintable(u"Show more ends at %1 of %2"_s.arg(bottom).arg(list->height())));
+    }
+
     void nothing_is_asked_while_it_is_closed()
     {
         openLoaded();
