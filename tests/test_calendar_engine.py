@@ -33,9 +33,9 @@ async def _calendar(client, **extra):
 
 
 async def _event(client, start="2026-12-22T09:00:00+00:00", end="2026-12-22T10:00:00+00:00", **extra):
-    body = {"title": "T", "start": start, "end": end, "timezone": "Europe/London", **extra}
+    body = {"title": "T", "start": start, "end": end, "tzid": "Europe/London", **extra}
     if body.get("all_day"):
-        body.pop("timezone")
+        body.pop("tzid")
     if "calendar_id" not in body:
         body["calendar_id"] = (await _calendar(client))["id"]
     resp = await client.post(EVENTS, json=body)
@@ -82,7 +82,7 @@ async def test_another_person_gets_404_on_every_route_even_an_admin(client, app)
             ("POST", calendar + "/restore", None),
             ("PATCH", f"{EVENTS}/{mine['id']}", {"calendar_id": theirs["calendar_id"]}),
             ("POST", EVENTS, {"title": "x", "start": "2026-12-22T09:00:00Z", "end": "2026-12-22T10:00:00Z",
-                              "timezone": "UTC", "calendar_id": theirs["calendar_id"]}),
+                              "tzid": "UTC", "calendar_id": theirs["calendar_id"]}),
         ):
             resp = await client.request(method, path, json=body)
             assert resp.status_code == 404, f"{method} {path}: {resp.status_code} {resp.text}"
@@ -140,7 +140,7 @@ async def test_the_stream_gives_calendar_events_to_a_person_and_not_to_an_agent(
 @pytest.mark.asyncio
 async def test_a_timed_event_is_stored_in_utc_and_keeps_its_zone(client, app):
     evt = await _event(client, "2026-07-01T09:00:00+01:00", "2026-07-01T10:00:00+01:00")
-    assert evt["timezone"] == "Europe/London"
+    assert evt["tzid"] == "Europe/London"
     assert evt["start"] == "2026-07-01T09:00:00+01:00"
     utc = await _event(client, "2026-07-01T08:00:00Z", "2026-07-01T09:00:00Z")
     assert utc["start"] == "2026-07-01T09:00:00+01:00"
@@ -154,14 +154,14 @@ async def test_a_timed_event_needs_a_real_time_zone(client):
     cal = (await _calendar(client))["id"]
     body = {"title": "T", "calendar_id": cal, "start": "2026-07-01T09:00:00Z", "end": "2026-07-01T10:00:00Z"}
     for zone in (None, "Mars/Olympus", "Europe", "../etc/passwd", "+01:00"):
-        resp = await client.post(EVENTS, json={**body, **({"timezone": zone} if zone else {})})
+        resp = await client.post(EVENTS, json={**body, **({"tzid": zone} if zone else {})})
         assert resp.status_code == 400, f"{zone}: {resp.status_code} {resp.text}"
 
 
 @pytest.mark.asyncio
 async def test_an_all_day_event_is_a_date_and_not_an_instant(client):
     evt = await _event(client, "2026-12-25", "2026-12-26", all_day=True)
-    assert (evt["start"], evt["end"], evt["timezone"]) == ("2026-12-25", "2026-12-26", "")
+    assert (evt["start"], evt["end"], evt["tzid"]) == ("2026-12-25", "2026-12-26", "")
     cal = evt["calendar_id"]
     for start, end in (
         ("2026-12-25T00:00:00Z", "2026-12-25T10:00:00Z"),
@@ -225,10 +225,10 @@ async def test_switching_to_all_day_and_back_needs_the_whole_new_time(client):
     assert (await client.patch(url, json={"all_day": True})).status_code == 400
     resp = await client.patch(url, json={"all_day": True, "start": "2026-12-22", "end": "2026-12-23"})
     assert resp.status_code == 200, resp.text
-    assert resp.json()["timezone"] == ""
+    assert resp.json()["tzid"] == ""
     assert (await client.patch(url, json={"all_day": False})).status_code == 400
     resp = await client.patch(url, json={"all_day": False, "start": "2026-12-22T09:00:00Z",
-                                         "end": "2026-12-22T10:00:00Z", "timezone": "Asia/Tokyo"})
+                                         "end": "2026-12-22T10:00:00Z", "tzid": "Asia/Tokyo"})
     assert resp.json()["start"] == "2026-12-22T18:00:00+09:00", resp.text
 
 
@@ -245,17 +245,9 @@ async def test_a_move_takes_days_or_times_but_not_both(client):
 @pytest.mark.asyncio
 async def test_a_time_far_outside_the_calendar_is_refused_not_a_crash(client):
     cal = (await _calendar(client))["id"]
-    body = {"title": "T", "calendar_id": cal, "timezone": "UTC",
+    body = {"title": "T", "calendar_id": cal, "tzid": "UTC",
             "start": "0001-01-01T00:00:00+14:00", "end": "9999-12-31T23:00:00-12:00"}
     assert (await client.post(EVENTS, json=body)).status_code == 400
-
-
-@pytest.mark.asyncio
-async def test_the_repeat_rule_is_kept_empty_and_cannot_be_set(client):
-    evt = await _event(client)
-    assert evt["rrule"] == ""
-    resp = await client.patch(f"{EVENTS}/{evt['id']}", json={"rrule": "FREQ=DAILY"})
-    assert resp.status_code == 422, resp.text
 
 
 # ------------------------------------------------------------------- versions
@@ -264,10 +256,10 @@ async def test_the_repeat_rule_is_kept_empty_and_cannot_be_set(client):
 @pytest.mark.asyncio
 async def test_uid_stays_and_version_counts_and_an_old_version_is_refused(client):
     evt = await _event(client)
-    assert evt["uid"] and evt["version"] == 1
+    assert evt["ical_uid"] and evt["version"] == 1
     url = f"{EVENTS}/{evt['id']}"
     second = (await client.patch(url, json={"title": "two", "version": 1})).json()
-    assert (second["version"], second["uid"]) == (2, evt["uid"])
+    assert (second["version"], second["ical_uid"]) == (2, evt["ical_uid"])
     for method, path, body in (
         ("PATCH", url, {"title": "stale", "version": 1}),
         ("POST", url + "/move", {"shift_days": 1, "version": 1}),
@@ -280,7 +272,7 @@ async def test_uid_stays_and_version_counts_and_an_old_version_is_refused(client
     assert (await client.delete(url + "?version=2")).status_code == 200
     assert (await client.post(url + "/restore?version=2")).status_code == 409
     restored = (await client.post(url + "/restore?version=3")).json()["event"]
-    assert (restored["version"], restored["uid"]) == (4, evt["uid"])
+    assert (restored["version"], restored["ical_uid"]) == (4, evt["ical_uid"])
 
 
 @pytest.mark.asyncio
@@ -405,10 +397,10 @@ async def test_the_real_start_upgrades_the_first_tables(app):
         store = app.state.calendar_store
         assert [(c["name"], c["version"], c["deleted"]) for c in await store.list_calendars("u")] == [("Old", 1, False)]
         timed = await store.get_event("evt-timed", "u")
-        assert (timed["start"], timed["timezone"], timed["version"], timed["uid"]) == (
+        assert (timed["start"], timed["tzid"], timed["version"], timed["ical_uid"]) == (
             "2026-07-01T08:00:00+00:00", "UTC", 1, "evt-timed")
         day = await store.get_event("evt-day", "u")
-        assert (day["start"], day["end"], day["timezone"]) == ("2026-12-25", "2026-12-26", "")
+        assert (day["start"], day["end"], day["tzid"]) == ("2026-12-25", "2026-12-26", "")
     again = CalendarStore(path)
     await again.init()
     assert (await again.get_event("evt-day", "u"))["start"] == "2026-12-25"
@@ -443,3 +435,19 @@ async def test_the_os_event_stream_does_not_tell_an_agent_about_the_calendar_eit
 
     assert await first_kind(via="session") == "calendar.event_created"
     assert await first_kind(via="agent_token", agent_name="helper") == "other.thing"
+
+
+@pytest.mark.parametrize("state", [
+    {"via": "agent_token"},
+    {"via": "session", "agent_name": "helper"},
+    {"via": "registry_jwt_native_agent"},
+])
+def test_each_mark_of_an_agent_is_refused_on_its_own(state):
+    from fastapi import HTTPException
+
+    from tinyagentos.calendar_http import people_only
+
+    with pytest.raises(HTTPException) as refused:
+        people_only(SimpleNamespace(state=SimpleNamespace(**state)))
+    assert refused.value.status_code == 403
+    assert people_only(SimpleNamespace(state=SimpleNamespace(via="session"))) is None

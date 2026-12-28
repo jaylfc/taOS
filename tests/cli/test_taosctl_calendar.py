@@ -325,10 +325,11 @@ def test_seed_demo_keeps_stdout_for_the_result(capsys):
 
 @pytest.mark.parametrize("argv,call", [
     (["calendar", "create-event", "--title", "T", "--start", "s", "--end", "e", "--calendar-id", "c",
-      "--timezone", "Europe/London"],
+      "--tzid", "Europe/London", "--rrule", "FREQ=WEEKLY", "--exdate", "d1", "--exdate", "d2"],
      ("POST", "/api/calendar/events", {
          "title": "T", "start": "s", "end": "e", "all_day": False, "calendar_id": "c", "location": "",
-         "notes": "", "attendees": [], "timezone": "Europe/London"})),
+         "notes": "", "attendees": [], "tzid": "Europe/London", "rrule": "FREQ=WEEKLY",
+         "exdates": ["d1", "d2"]})),
     (["calendar", "move", "evt-1", "--shift-days", "7", "--version", "3"],
      ("POST", "/api/calendar/events/evt-1/move", {"shift_days": 7, "version": 3})),
     (["calendar", "delete", "evt-1", "--version", "3"],
@@ -338,6 +339,14 @@ def test_seed_demo_keeps_stdout_for_the_result(capsys):
      ("PATCH", "/api/calendar/events/evt-1", {"title": "N", "version": 2})),
     (["calendar", "delete-calendar", "cal-1"], ("DELETE", "/api/calendar/calendars/cal-1", None)),
     (["calendar", "restore-calendar", "cal-1"], ("POST", "/api/calendar/calendars/cal-1/restore", None)),
+    (["calendar", "move", "evt-1", "--shift-days", "1", "--occurrence", "o"],
+     ("POST", "/api/calendar/events/evt-1/move", {"shift_days": 1, "occurrence": "o"})),
+    (["calendar", "delete", "evt-1", "--occurrence", "o"],
+     ("DELETE", "/api/calendar/events/evt-1", {"occurrence": "o"})),
+    (["calendar", "restore", "evt-1", "--occurrence", "o"],
+     ("POST", "/api/calendar/events/evt-1/restore?occurrence=o", None)),
+    (["calendar", "changes", "cal-1", "--since", "4"],
+     ("GET", "/api/calendar/changes", {"calendar_id": "cal-1", "since": 4})),
 ])
 def test_the_command_line_can_do_what_the_api_does(monkeypatch, argv, call):
     class Client(_FakeClient):

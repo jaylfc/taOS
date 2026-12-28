@@ -97,7 +97,7 @@ async def test_event_crud(client, app):
             "start": start,
             "end": end,
             "calendar_id": cal_id,
-            "timezone": "UTC",
+            "tzid": "UTC",
             "location": "Room A",
             "notes": "Discuss project",
             "attendees": [{"name": "Alice", "email": "alice@example.com", "status": "pending"}],
@@ -113,7 +113,7 @@ async def test_event_crud(client, app):
     # List events
     resp = await client.get(
         "/api/calendar/events",
-        params={"start": start, "end": end, "calendar_id": cal_id, "timezone": "UTC"},
+        params={"start": start, "end": end, "calendar_id": cal_id, "tzid": "UTC"},
     )
     assert resp.status_code == 200, resp.text
     events = resp.json()
@@ -195,7 +195,7 @@ async def test_event_timezone_handling(client, app):
             "start": "2024-01-01T09:00:00",  # no timezone
             "end": "2024-01-01T10:00:00",
             "calendar_id": cal_id,
-            "timezone": "UTC",
+            "tzid": "UTC",
         },
     )
     assert resp.status_code == 400
@@ -209,7 +209,7 @@ async def test_event_timezone_handling(client, app):
             "start": "2024-01-01T09:00:00+00:00",
             "end": "2024-01-01T10:00:00+00:00",
             "calendar_id": cal_id,
-            "timezone": "UTC",
+            "tzid": "UTC",
         },
     )
     assert resp.status_code == 200
@@ -244,7 +244,7 @@ async def test_user_isolation(client, app):
 
     resp = await client.post(
         "/api/calendar/events",
-        json={"title": "User1 Event", "start": start, "end": end, "calendar_id": cal1_id, "timezone": "UTC"},
+        json={"title": "User1 Event", "start": start, "end": end, "calendar_id": cal1_id, "tzid": "UTC"},
     )
     resp.json()["id"]
 
@@ -256,7 +256,7 @@ async def test_user_isolation(client, app):
 
     resp = await client2.post(
         "/api/calendar/events",
-        json={"title": "User2 Event", "start": start, "end": end, "calendar_id": cal2_id, "timezone": "UTC"},
+        json={"title": "User2 Event", "start": start, "end": end, "calendar_id": cal2_id, "tzid": "UTC"},
     )
 
     # User 1 sees only their data
@@ -305,7 +305,7 @@ async def test_attendee_validation(client, app):
             "start": start,
             "end": end,
             "calendar_id": cal_id,
-            "timezone": "UTC",
+            "tzid": "UTC",
             "attendees": [{"name": "Alice"}],  # missing email
         },
     )
@@ -320,7 +320,7 @@ async def test_attendee_validation(client, app):
             "start": start,
             "end": end,
             "calendar_id": cal_id,
-            "timezone": "UTC",
+            "tzid": "UTC",
             "attendees": [{"name": "Alice", "email": "alice@example.com"}],
         },
     )
@@ -344,7 +344,7 @@ async def test_move_event_shift_days(client, app):
 
     resp = await client.post(
         "/api/calendar/events",
-        json={"title": "Weekly", "start": start, "end": end, "calendar_id": cal_id, "timezone": "UTC"},
+        json={"title": "Weekly", "start": start, "end": end, "calendar_id": cal_id, "tzid": "UTC"},
     )
     evt_id = resp.json()["id"]
     original_start = resp.json()["start"]
@@ -364,7 +364,7 @@ async def _new_event(client, start="2026-12-22T09:00:00+00:00", end="2026-12-22T
     cal = (await client.post("/api/calendar/calendars", json={"name": "C"})).json()
     resp = await client.post(
         "/api/calendar/events",
-        json={"calendar_id": cal["id"], "title": "T", "start": start, "end": end, "timezone": "UTC"},
+        json={"calendar_id": cal["id"], "title": "T", "start": start, "end": end, "tzid": "UTC"},
     )
     assert resp.status_code == 200, resp.text
     return resp.json()

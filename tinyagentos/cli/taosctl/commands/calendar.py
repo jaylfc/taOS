@@ -5,9 +5,11 @@ import argparse
 import json
 import sys
 from datetime import datetime, timezone
+from urllib.parse import urlencode
 
 NOUN = "calendar"
 _VERSION_HELP = "Fail if the stored version is not this one"
+_OCCURRENCE_HELP = "Only this occurrence of a repeating event (its recurrence_id)"
 
 
 def register(subparsers) -> None:
@@ -39,7 +41,10 @@ def register(subparsers) -> None:
     cep.add_argument("--title", required=True, help="Event title")
     cep.add_argument("--start", required=True, help="ISO datetime with offset; a date with --all-day")
     cep.add_argument("--end", required=True, help="Like --start; for --all-day the day after the last one")
-    cep.add_argument("--timezone", help="IANA time zone, needed unless --all-day (e.g. Europe/London)")
+    cep.add_argument("--tzid", help="IANA time zone, needed unless --all-day (e.g. Europe/London)")
+    cep.add_argument("--rrule", help="Repeat rule, e.g. FREQ=WEEKLY;BYDAY=MO")
+    cep.add_argument("--exdate", action="append", dest="exdates", help="Occurrence to leave out (repeatable)")
+    cep.add_argument("--ical-uid", help="iCalendar UID (made when absent)")
     cep.add_argument("--all-day", action="store_true", help="All-day event")
     cep.add_argument("--calendar-id", required=True, help="Calendar ID")
     cep.add_argument("--location", default="", help="Event location")
@@ -53,13 +58,16 @@ def register(subparsers) -> None:
     mep.add_argument("--shift-days", type=int, help="Shift event by N days (e.g. 7 for next week)")
     mep.add_argument("--start", help="New start ISO datetime with timezone")
     mep.add_argument("--end", help="New end ISO datetime with timezone")
+    mep.add_argument("--occurrence", help=_OCCURRENCE_HELP)
     mep.add_argument("--version", type=int, help=_VERSION_HELP)
     mep.set_defaults(func=_move_event)
 
     uep = verbs.add_parser("update-event", help="Change an event")
     uep.add_argument("event_id", help="Event ID")
-    for flag in ("title", "start", "end", "timezone", "calendar-id", "location", "notes"):
+    for flag in ("title", "start", "end", "tzid", "calendar-id", "location", "notes", "rrule"):
         uep.add_argument(f"--{flag}")
+    uep.add_argument("--exdate", action="append", dest="exdates", help="Replaces the exdates (repeatable)")
+    uep.add_argument("--occurrence", help=_OCCURRENCE_HELP)
     uep.add_argument("--all-day", action=argparse.BooleanOptionalAction, help="Needs --start and --end")
     uep.add_argument("--attendees", default="", help="JSON array that replaces the attendees")
     uep.add_argument("--version", type=int, help=_VERSION_HELP)
@@ -68,11 +76,21 @@ def register(subparsers) -> None:
     # delete event
     dep = verbs.add_parser("delete", help="Soft-delete an event")
     dep.add_argument("event_id", help="Event ID")
+    dep.add_argument("--occurrence", help=_OCCURRENCE_HELP)
     dep.add_argument("--version", type=int, help=_VERSION_HELP)
     dep.set_defaults(func=_delete_event)
 
+    rep = verbs.add_parser("restore", help="Undo the delete of an event")
+    rep.add_argument("event_id")
+    rep.add_argument("--occurrence", help=_OCCURRENCE_HELP)
+    rep.set_defaults(func=_restore_event)
+
+    chp = verbs.add_parser("changes", help="What changed in a calendar since a change_seq")
+    chp.add_argument("calendar_id")
+    chp.add_argument("--since", type=int, default=0)
+    chp.set_defaults(func=_changes)
+
     for verb, func, what, arg in (
-        ("restore", _restore_event, "Undo the delete of an event", "event_id"),
         ("delete-calendar", _delete_calendar, "Delete an empty calendar (can be undone)", "calendar_id"),
         ("restore-calendar", _restore_calendar, "Undo the delete of a calendar", "calendar_id"),
     ):
@@ -133,14 +151,14 @@ def _create_event(args, client):
         "location": args.location,
         "notes": args.notes,
         "attendees": _attendees(args.attendees) if args.attendees else [],
-        **_given(args, "timezone"),
+        **_given(args, "tzid", "rrule", "exdates", "ical_uid"),
     }
     return client.post("/api/calendar/events", body=body)
 
 
 def _update_event(args, client):
-    body = _given(args, "title", "start", "end", "timezone", "calendar_id", "location", "notes",
-                  "all_day", "version")
+    body = _given(args, "title", "start", "end", "tzid", "calendar_id", "location", "notes",
+                  "all_day", "rrule", "exdates", "occurrence", "version")
     if args.attendees:
         body["attendees"] = _attendees(args.attendees)
     return client.patch(f"/api/calendar/events/{args.event_id}", body=body)
@@ -149,18 +167,24 @@ def _update_event(args, client):
 def _move_event(args, client):
     if args.shift_days is None and (args.start is None or args.end is None):
         raise SystemExit("must provide --shift-days OR both --start and --end")
-    body = _given(args, "shift_days", "start", "end", "version")
+    body = _given(args, "shift_days", "start", "end", "occurrence", "version")
     return client.post(f"/api/calendar/events/{args.event_id}/move", body=body)
 
 
 def _delete_event(args, client):
     path = f"/api/calendar/events/{args.event_id}"
-    params = _given(args, "version")
+    params = _given(args, "occurrence", "version")
     return client.delete(path, params=params) if params else client.delete(path)
 
 
 def _restore_event(args, client):
-    return client.post(f"/api/calendar/events/{args.event_id}/restore")
+    path = f"/api/calendar/events/{args.event_id}/restore"
+    params = _given(args, "occurrence")
+    return client.post(f"{path}?{urlencode(params)}" if params else path)
+
+
+def _changes(args, client):
+    return client.get("/api/calendar/changes", params={"calendar_id": args.calendar_id, "since": args.since})
 
 
 def _delete_calendar(args, client):
@@ -224,7 +248,7 @@ def _seed_demo(args, client):
     ]
 
     for ev in events:
-        ev["timezone"] = "UTC"
+        ev["tzid"] = "UTC"
         created = client.post("/api/calendar/events", body=ev)
         print(f"Created event: {created['title']} ({created['id']})", file=sys.stderr)
 

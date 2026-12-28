@@ -13,8 +13,9 @@ import uuid
 from typing import TYPE_CHECKING
 
 from tinyagentos.base_store import BaseStore
-from tinyagentos.calendar_events_store import CalendarEventsMixin
+from tinyagentos.calendar_events_store import PARENT_LIVE, CalendarEventsMixin
 from tinyagentos.calendar_schema import CALENDAR_COLUMNS, SCHEMA, calendar_from_row, upgrade
+from tinyagentos.calendar_series_store import CalendarSeriesMixin
 from tinyagentos.events.bus import SystemEvent
 
 if TYPE_CHECKING:
@@ -33,7 +34,19 @@ class VersionConflict(Exception):
         self.current = current
 
 
-class CalendarStore(CalendarEventsMixin, BaseStore):
+class PreconditionFailed(Exception):
+    """If-Match named an etag that is not the stored one."""
+
+
+def check_unchanged(record: dict, version: int | None, if_match: tuple[str, ...] | None) -> None:
+    """Refuse a write made from an older copy than the stored one."""
+    if if_match is not None and "*" not in if_match and record.get("etag") not in if_match:
+        raise PreconditionFailed("the event changed since it was read")
+    if version is not None and version != record["version"]:
+        raise VersionConflict(record)
+
+
+class CalendarStore(CalendarEventsMixin, CalendarSeriesMixin, BaseStore):
     SCHEMA = SCHEMA
 
     def __init__(self, db_path, *, event_bus: "EventBus | None" = None):
@@ -86,7 +99,7 @@ class CalendarStore(CalendarEventsMixin, BaseStore):
                 await self._clear_default(user_id)
             await self._db.execute(
                 "INSERT INTO calendars (id, user_id, name, color, description, is_default, "
-                "created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                "created_at, updated_at, change_seq) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1)",
                 (calendar_id, user_id, name, color, description, int(is_default), now, now),
             )
             return await self._live_calendar(calendar_id, user_id)
@@ -97,7 +110,8 @@ class CalendarStore(CalendarEventsMixin, BaseStore):
 
     async def _clear_default(self, user_id: str) -> None:
         await self._db.execute(
-            "UPDATE calendars SET is_default = 0, version = version + 1, updated_at = ? "
+            "UPDATE calendars SET is_default = 0, version = version + 1, "
+            "change_seq = change_seq + 1, updated_at = ? "
             "WHERE user_id = ? AND is_default = 1",
             (int(time.time()), user_id),
         )
@@ -131,8 +145,10 @@ class CalendarStore(CalendarEventsMixin, BaseStore):
         """Mark an empty calendar deleted. Raises CalendarNotEmpty while it has live events."""
 
         async def change(_cal: dict, _row) -> dict:
+            # A changed occurrence of a deleted series is not a live event.
             cursor = await self._db.execute(
-                "SELECT 1 FROM events WHERE calendar_id = ? AND user_id = ? AND deleted = 0 LIMIT 1",
+                "SELECT 1 FROM events WHERE calendar_id = ? AND user_id = ? AND deleted = 0 "
+                f"AND {PARENT_LIVE} LIMIT 1",
                 (calendar_id, user_id),
             )
             if await cursor.fetchone():
@@ -165,8 +181,29 @@ class CalendarStore(CalendarEventsMixin, BaseStore):
         )
         return await cursor.fetchone()
 
+    async def _bump(self, calendar_id: str, user_id: str) -> int:
+        """Raise the calendar's change_seq. Only inside the transaction of the write it counts."""
+        await self._db.execute(
+            "UPDATE calendars SET change_seq = change_seq + 1 WHERE id = ? AND user_id = ?",
+            (calendar_id, user_id),
+        )
+        row = await (await self._db.execute(
+            "SELECT change_seq FROM calendars WHERE id = ? AND user_id = ?", (calendar_id, user_id)
+        )).fetchone()
+        return row[0]
+
+    async def _write_fields(self, table: str, row_id: str, user_id: str, fields: dict) -> None:
+        # Column names come from this package, never from a request.
+        names = ", ".join(f"{c} = ?" for c in fields)
+        await self._db.execute(
+            f"UPDATE {table} SET {names}, version = version + 1, updated_at = ? "
+            "WHERE id = ? AND user_id = ?",
+            (*fields.values(), int(time.time()), row_id, user_id),
+        )
+
     async def _change_row(
-        self, table, columns, from_row, row_id, user_id, *, version, change, kind, restoring=False
+        self, table, columns, from_row, row_id, user_id, *, version, change, kind, restoring=False,
+        if_match: tuple[str, ...] | None = None,
     ) -> dict | None:
         """Read a row, check the version, let *change* name the new columns, write them.
 
@@ -181,18 +218,15 @@ class CalendarStore(CalendarEventsMixin, BaseStore):
             record = from_row(row)
             if record["deleted"] and not restoring:
                 return None, False
-            if version is not None and version != record["version"]:
-                raise VersionConflict(record)
+            check_unchanged(record, version, if_match)
             fields = await change(record, row)
             if not fields:
                 return record, False
-            # Column names come from this package, never from a request.
-            names = ", ".join(f"{c} = ?" for c in fields)
-            await self._db.execute(
-                f"UPDATE {table} SET {names}, version = version + 1, updated_at = ? "
-                "WHERE id = ? AND user_id = ?",
-                (*fields.values(), int(time.time()), row_id, user_id),
-            )
+            if table == "events":
+                await self._write_event(record, user_id, fields)
+            else:
+                await self._write_fields(table, row_id, user_id, fields)
+                await self._bump(row_id, user_id)
             return from_row(await self._row(table, columns, row_id, user_id)), True
 
         record, changed = await self._immediate_write(work, what=f"{table} change")

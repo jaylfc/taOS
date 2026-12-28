@@ -33,9 +33,9 @@ def _zone_names() -> frozenset[str]:
 
 def check_zone(name: str | None) -> str:
     if not name:
-        raise ValueError("a timed event needs a timezone (an IANA name such as Europe/London)")
+        raise ValueError("a timed event needs a tzid (an IANA name such as Europe/London)")
     if name not in _zone_names():
-        raise ValueError(f"unknown timezone: {name!r}")
+        raise ValueError(f"unknown tzid: {name!r}")
     return name
 
 
@@ -87,7 +87,7 @@ def timed(start_ts: float, end_ts: float, zone: str) -> EventTime:
 def make_time(*, is_all_day: bool, start: str, end: str, zone: str | None) -> EventTime:
     if is_all_day:
         if zone:
-            raise ValueError("an all-day event has no timezone")
+            raise ValueError("an all-day event has no tzid")
         return all_day(parse_date(start), parse_date(end))
     return timed(parse_instant(start).timestamp(), parse_instant(end).timestamp(), check_zone(zone))
 
@@ -101,7 +101,7 @@ def changed_time(
         raise ValueError("changing all_day needs both start and end")
     if new_all_day:
         if zone:
-            raise ValueError("an all-day event has no timezone")
+            raise ValueError("an all-day event has no tzid")
         return all_day(parse_date(start or old.start_date), parse_date(end or old.end_date))
     return timed(
         old.start_ts if start is None else parse_instant(start).timestamp(),

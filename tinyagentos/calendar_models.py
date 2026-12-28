@@ -18,6 +18,9 @@ When = Annotated[str, Field(max_length=40)]
 Zone = Annotated[str, Field(max_length=64)]
 CalendarId = Annotated[str, Field(max_length=64)]
 Version = Annotated[int, Field(ge=1)]
+Rule = Annotated[str, Field(max_length=500)]
+Exdates = Annotated[list[When], Field(max_length=1000)]
+IcalUid = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=255)]
 MAX_ATTENDEES = 200
 
 
@@ -53,24 +56,30 @@ class EventCreate(_Body):
     title: Title
     start: When
     end: When
-    timezone: Optional[Zone] = None
+    tzid: Optional[Zone] = None
     all_day: bool = False
     calendar_id: CalendarId
     location: Location = ""
     notes: Notes = ""
     attendees: Attendees = Field(default_factory=list)
+    rrule: Rule = ""
+    exdates: Exdates = Field(default_factory=list)
+    ical_uid: Optional[IcalUid] = None
 
 
 class EventPatch(_Body):
     title: Optional[Title] = None
     start: Optional[When] = None
     end: Optional[When] = None
-    timezone: Optional[Zone] = None
+    tzid: Optional[Zone] = None
     all_day: Optional[bool] = None
     calendar_id: Optional[CalendarId] = None
     location: Optional[Location] = None
     notes: Optional[Notes] = None
     attendees: Optional[Attendees] = None
+    rrule: Optional[Rule] = None
+    exdates: Optional[Exdates] = None
+    occurrence: Optional[When] = None
     version: Optional[Version] = None
 
 
@@ -78,4 +87,5 @@ class EventMove(_Body):
     start: Optional[When] = None
     end: Optional[When] = None
     shift_days: Optional[Annotated[int, Field(ge=-36500, le=36500)]] = None
+    occurrence: Optional[When] = None
     version: Optional[Version] = None

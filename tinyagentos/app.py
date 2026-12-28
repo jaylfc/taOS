@@ -2100,7 +2100,6 @@ def create_app(data_dir: Path | None = None, catalog_dir: Path | None = None) ->
         await secrets_store.close()
         await broker_store.close()
         await mail_store.close()
-        await calendar_store.close()
         await notif_store.close()
         await device_link_store.close()
         await notif_push_store.close()
