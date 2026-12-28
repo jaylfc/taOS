@@ -184,7 +184,7 @@ FocusScope {
                 }
             }
             // Measuring islands: each can be switched on/off independently (persisted in dock.json).
-            // Islands without a live source (such as AI limits until its source exists) are hidden here too.
+            // Islands without a live source (such as AI limits with no plan to show) are hidden here too.
             Item {
                 id: metricsRow
                 width: parent.width

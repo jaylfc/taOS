@@ -4,28 +4,15 @@
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
-#include <QNetworkRequest>
-#include <QUrl>
 #include <cmath>
 
+#include "controllerrequest.h"
 #include "desktopcreds.h"
 
 using namespace Qt::StringLiterals;
 
 namespace {
 constexpr int kHistoryMax = 12;
-
-QNetworkRequest makeReq(const QString &baseUrl, const QString &path, const QString &session, const QString &ua) {
-    QNetworkRequest req{QUrl(baseUrl + path)};
-    req.setHeader(QNetworkRequest::UserAgentHeader, ua);
-    req.setRawHeader("Cookie", "taos_session=" + session.toUtf8());
-    req.setRawHeader("Accept", "application/json");
-    req.setAttribute(QNetworkRequest::CookieLoadControlAttribute, QNetworkRequest::Manual);
-    req.setAttribute(QNetworkRequest::CookieSaveControlAttribute, QNetworkRequest::Manual);
-    req.setAttribute(QNetworkRequest::RedirectPolicyAttribute, QNetworkRequest::ManualRedirectPolicy);
-    req.setTransferTimeout(4000);
-    return req;
-}
 }  // namespace
 
 DockMetrics::DockMetrics(const QDBusConnection &bus, QObject *parent)
@@ -36,6 +23,8 @@ DockMetrics::DockMetrics(const QDBusConnection &bus, QObject *parent)
     connect(&m_local, &LocalStats::disksChanged, this, &DockMetrics::onDisksChanged);
     m_controllerTimer.setInterval(kControllerPollMs);
     connect(&m_controllerTimer, &QTimer::timeout, this, &DockMetrics::pollController);
+    m_limitsTimer.setSingleShot(true);
+    connect(&m_limitsTimer, &QTimer::timeout, this, &DockMetrics::refreshLimits);
 
     connect(&m_lockWatch, &Taos::Pairing::LockWatch::lockedChanged, this, &DockMetrics::setLocked);
     m_locked = m_lockWatch.locked();
@@ -58,12 +47,14 @@ void DockMetrics::syncActive() {
     const bool on = active();
     m_local.setActive(on);
     if (on) {
+        if (!m_limitPlans.isEmpty()) refreshLimits();   // what passed while hidden or locked is not shown
         if (!m_disableController) {
             pollController();
             if (!m_controllerTimer.isActive()) m_controllerTimer.start();
         }
     } else {
         m_controllerTimer.stop();
+        m_limitsTimer.stop();
     }
 }
 
@@ -175,6 +166,7 @@ void DockMetrics::pollController() {
     if (m_disableController || !active()) return;
     const auto creds = Taos::Shell::readCredentials(m_runtimeDir);
     if (!creds.valid()) {
+        dropLimits();
         if (m_agentsAvailable) {
             m_agentsAvailable = false;
             m_agentsWorking = 0;
@@ -185,12 +177,13 @@ void DockMetrics::pollController() {
         return;
     }
     fetchAgents(creds.baseUrl, creds.session, creds.userAgent);
+    fetchLimits(creds.baseUrl, creds.session, creds.userAgent);
 }
 
 void DockMetrics::fetchAgents(const QString &baseUrl, const QString &session, const QString &userAgent) {
     // Never stack requests while one is already in flight.
     if (!m_agentsReply.isNull()) return;
-    QNetworkReply *r = m_net.get(makeReq(baseUrl, u"/api/agents/working"_s, session, userAgent));
+    QNetworkReply *r = m_net.get(controllerRequest(baseUrl, u"/api/agents/working"_s, session, userAgent));
     m_agentsReply = r;
     connect(r, &QNetworkReply::finished, this, [this, r] {
         if (m_agentsReply == r) m_agentsReply.clear();

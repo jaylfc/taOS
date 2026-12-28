@@ -225,12 +225,14 @@ Item {
         width: 26; height: 26
 
         RingGauge {
+            objectName: "metricLimitsOuter"
             anchors.fill: parent
             percent: mf.hasMetrics ? Metrics.limitsPrimaryPercent : 0
             arcColor: (mf.hasMetrics && Metrics.limitsPrimaryPercent < 45) ? Theme.attention : Theme.accent
             strokeW: 2.6
         }
         RingGauge {
+            objectName: "metricLimitsInner"
             visible: mf.hasMetrics && Metrics.limitsSecondaryPercent >= 0
             anchors.centerIn: parent
             width: 14; height: 14

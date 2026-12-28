@@ -3,7 +3,8 @@ import QtQuick
 import Taos.Dock
 
 // A dock tooltip: its own small surface, sized to the text. Two lines when there is a detail: the name,
-// then (smaller, in the secondary colour) where the app runs. Neither line wraps; the tip takes the wider.
+// then (smaller, in the secondary colour) where the app runs. No line wraps; the tip takes the widest. A detail
+// with line breaks (AI limits: one plan each) is one line each, always as plain text (names come from outside).
 Rectangle {
     id: tip
     property string text: ""
@@ -61,14 +62,18 @@ Rectangle {
             id: label
             anchors.horizontalCenter: parent.horizontalCenter
             text: tip.text
+            textFormat: Text.PlainText
             color: Theme.text
             font.family: Theme.fontStack
             font.pixelSize: 12
         }
         Text {
+            objectName: "tipDetail"
             anchors.horizontalCenter: parent.horizontalCenter
+            horizontalAlignment: Text.AlignHCenter
             visible: tip.detail !== ""
             text: tip.detail
+            textFormat: Text.PlainText
             color: Theme.textSecondary
             font.family: label.font.family
             font.pixelSize: label.font.pixelSize - 1
