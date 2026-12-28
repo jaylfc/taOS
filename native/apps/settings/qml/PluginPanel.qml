@@ -48,6 +48,7 @@ SettingGroup {
         SettingRow {
             property var spec: ({})
             objectName: "pluginStatus"
+            divider: !!parent && parent.y > 0
             title: g.rev >= 0 ? g.face.fill(spec.text || "") : ""
         }
     }
@@ -58,7 +59,7 @@ SettingGroup {
             property var spec: ({})
             objectName: "pluginBattery"
             height: 72
-            Rectangle { x: 18; width: parent.width - 36; height: 1; color: Look.hairline; visible: br.y > 0 }
+            Rectangle { x: 18; width: parent.width - 36; height: 1; color: Look.hairline; visible: !!br.parent && br.parent.y > 0 }
             Row {
                 id: cells
                 anchors { fill: parent; leftMargin: 18; rightMargin: 18 }
@@ -121,7 +122,7 @@ SettingGroup {
             function labelOf(v) { const l = spec.labels ? spec.labels[v] : undefined; return l && l.label ? l.label : v }
             objectName: "pluginSegmented"
             height: grid.implicitHeight + 22
-            Rectangle { x: 18; width: parent.width - 36; height: 1; color: Look.hairline; visible: sr.y > 0 }
+            Rectangle { x: 18; width: parent.width - 36; height: 1; color: Look.hairline; visible: !!sr.parent && sr.parent.y > 0 }
             GridLayout {
                 id: grid
                 anchors { left: parent.left; right: parent.right; verticalCenter: parent.verticalCenter; leftMargin: 18; rightMargin: 18 }
@@ -148,6 +149,7 @@ SettingGroup {
             id: tg
             property var spec: ({})
             objectName: "pluginToggle"
+            divider: !!parent && parent.y > 0
             title: spec.title || ""
             note: spec.note || ""
             TaosSwitch { label: tg.title; checked: g.rev >= 0 ? g.face.flag(tg.spec.bind) : false

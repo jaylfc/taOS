@@ -21,7 +21,7 @@ PageFrame {
         SettingRow {
             settingId: "network.status"
             glyph: page.wifi.kind === "wired" ? "cable" : page.wifi.kind === "wifi" ? "wifi" : "wifi-off"
-            tileColor: page.wifi.kind === "wifi" || page.wifi.kind === "wired" ? Look.hue("green") : Look.textTertiary
+            tileColor: page.wifi.kind === "wifi" || page.wifi.kind === "wired" ? Look.fillHue("green") : Look.avatarOffline
             description: !page.wifi.available ? qsTr("NetworkManager is not running, so only what is known is shown.")
                        : page.wifi.kind === "wifi" ? qsTr("Connected to %1").arg(page.wifi.activeSsid)
                        : page.wifi.kind === "wired" ? qsTr("Connected by cable") : qsTr("Not connected")
@@ -158,9 +158,10 @@ PageFrame {
                     required property bool connected
                     required property bool busy
                     required property string description
+                    readonly property bool hearable: icon.indexOf("audio") === 0
                     title: name
                     note: description
-                    glyph: icon.indexOf("audio") === 0 ? "headphones" : icon.indexOf("mouse") >= 0 ? "mouse" : "bluetooth"
+                    glyph: hearable ? "headphones" : icon.indexOf("mouse") >= 0 ? "mouse" : "bluetooth"
                     glyphColor: connected ? Look.accent : Look.text
                     PillButton { big: true; text: qsTr("Forget"); onClicked: page.bt.forget(path) }
                     PillButton {

@@ -42,6 +42,7 @@ C.AbstractButton {
             source: parent.colours.wallpaper || ""
             sourceSize.width: 424
             fillMode: Image.PreserveAspectCrop
+            clip: true             // a crop paints outside its box
             asynchronous: true
         }
         Rectangle {
@@ -78,7 +79,7 @@ C.AbstractButton {
                     anchors.fill: parent
                     visible: tile.mode === "auto"
                     Repeater {
-                        model: tile.mode === "auto" ? Math.ceil(slant.height / 3) : 0
+                        model: tile.mode === "auto" ? Math.max(0, Math.ceil(slant.height / 3)) : 0
                         delegate: Item {
                             required property int index
                             x: Math.round(slant.width * (0.56 - 0.12 * (index * 3) / Math.max(1, slant.height)))

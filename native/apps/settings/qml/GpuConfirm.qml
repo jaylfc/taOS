@@ -13,7 +13,9 @@ Rectangle {
     signal confirmed()
     signal cancelled()
     objectName: "gpuConfirm"
-    color: Look.scrim
+    // Dark themes dim with their scrim; a light theme's scrim lightens, which leaves the sheet floating on a washed
+    // page, so a light theme dims with its own text colour instead.
+    color: Look.dark ? Look.scrim : Qt.rgba(Look.text.r, Look.text.g, Look.text.b, 0.32)
     visible: false
     Accessible.role: Accessible.Dialog
     Accessible.name: qsTr("Apply this change?")

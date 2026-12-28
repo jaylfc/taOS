@@ -28,6 +28,7 @@ FocusScope {
         sourceSize.width: 320
         sourceSize.height: 180
         fillMode: Image.PreserveAspectCrop
+        clip: true             // a crop paints outside its box
         asynchronous: true
     }
     CornerCaps { radius: Look.radius10; color: tile.backdrop; bottomLeft: true; bottomRight: true }

@@ -17,6 +17,7 @@ Item {
     property string noteTone: "neutral"
     property bool unavailable: false        // dims the row and disables its control
     property bool flat: false               // outside a card: the head of the list under it, its description left out
+    property bool divider: y > 0            // a hairline above: between two rows only
     property string glyph: ""               // a glyph before the words
     property color glyphColor: Look.text
     property real glyphStrength: 1
@@ -45,9 +46,9 @@ Item {
         visible: opacity > 0
         Behavior on opacity { NumberAnimation { duration: Look.base } }
     }
-    // between two rows only: the column puts the first visible row at its top
+    // the column puts the first visible row at its top
     Rectangle {
-        visible: !row.flat && row.y > 0
+        visible: !row.flat && row.divider
         x: 18
         width: parent.width - 36
         height: 1

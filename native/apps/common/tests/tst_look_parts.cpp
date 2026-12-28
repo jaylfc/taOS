@@ -403,6 +403,46 @@ private Q_SLOTS:
         QCOMPARE(escaped.size(), 1);
     }
 
+    void aPillFieldAndDropDownAreRoundAndOtherwiseAsTheyWere()
+    {
+        KitProbe k;
+        auto w = k.window(500, 200, u"Column { TaosField { objectName: \"f\"; width: 200 } TaosField { objectName: \"pf\"; width: 200; pill: true } "
+                                    "TaosCombo { objectName: \"c\"; width: 200; model: [\"a\"] } TaosCombo { objectName: \"pc\"; width: 200; model: [\"a\"]; pill: true } }"_s);
+        QVERIFY(w);
+        auto radius = [&](const QString &name) {
+            auto *bg = named(w.get(), name)->property("background").value<QQuickItem *>();
+            return bg->property("radius").toDouble();
+        };
+        auto height = [&](const QString &name) { return named(w.get(), name)->height(); };
+        QCOMPARE(radius(u"pf"_s), height(u"pf"_s) / 2);
+        QCOMPARE(radius(u"pc"_s), height(u"pc"_s) / 2);
+        QCOMPARE(radius(u"f"_s), 8.0);
+        QCOMPARE(radius(u"c"_s), 8.0);
+    }
+
+    void aFillingSegmentedSharesItsWidth()
+    {
+        KitProbe k;
+        auto w = k.window(500, 200, u"Column { Segmented { objectName: \"s\"; width: 300; fill: true; pill: true; "
+                                    "model: [{id: \"a\", text: \"A\"}, {id: \"b\", text: \"A much longer choice\"}] } "
+                                    "Segmented { objectName: \"p\"; model: [{id: \"a\", text: \"A\"}, {id: \"b\", text: \"A much longer choice\"}] } }"_s);
+        QVERIFY(w);
+        auto widths = [&](const QString &name) {
+            QList<double> out;
+            std::function<void(QQuickItem *)> walk = [&](QQuickItem *i) {
+                if (i->inherits("QQuickAbstractButton"))
+                    out << i->width();
+                for (QQuickItem *c : i->childItems())
+                    walk(c);
+            };
+            walk(named(w.get(), name));
+            return out;
+        };
+        QTRY_COMPARE(widths(u"s"_s).size(), 2);
+        QTRY_VERIFY(qAbs(widths(u"s"_s).at(0) - widths(u"s"_s).at(1)) <= 1);
+        QVERIFY(widths(u"p"_s).at(0) < widths(u"p"_s).at(1)); // the default is as it was
+    }
+
     void theNewGlyphsExist()
     {
         KitProbe k;

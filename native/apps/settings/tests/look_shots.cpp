@@ -4,6 +4,7 @@
 //   look_shots <outdir>             everything below but the two states of a page that has never had an answer
 //   look_shots <outdir> loading     Graphics and memory while the controller has not answered
 //   look_shots <outdir> offline     the same page when the controller cannot be reached
+//   look_shots <outdir> tall        the long pages in one tall window, to see below the fold
 #include <QDir>
 #include <QGuiApplication>
 #include <QImage>
@@ -103,7 +104,7 @@ int main(int argc, char *argv[])
     const int port = only == u"loading"_s ? silent.serverPort() : 9;
     Taos::Client away(hostOptions(QUrl(u"http://127.0.0.1:%1"_s.arg(port))));
     away.setBearerToken(u"shots"_s);
-    rig.ctx->gpu()->setClient(only.isEmpty() ? &client : &away);
+    rig.ctx->gpu()->setClient(only.isEmpty() || only == u"tall"_s ? &client : &away);
     rig.ctx->gpu()->setAppGroupsProgram(QStringLiteral(FAKE_APPGROUPS));
     fake.config({{u"fixture"_s, u"two_mixed"_s}});
 
@@ -133,6 +134,18 @@ int main(int argc, char *argv[])
         if (img.isNull() || !img.save(out + u'/' + name + suffix + u".png"_s)) { qWarning("cannot save %s", qPrintable(name)); ++failures; }
     };
     const QString powerFile = rig.path(u"config/taos/power.json"_s);
+    if (only == u"tall"_s) {
+        for (const QString &mode : {u"dark"_s, u"light"_s}) {
+            rig.ctx->themes()->choose(u"graphite"_s, mode);
+            suffix = u"-%1-tall"_s.arg(mode);
+            w->resize(1240, 2200);
+            for (const QString &page : {u"sound"_s, u"lock"_s, u"desktop"_s, u"apps"_s, u"network"_s}) {
+                rig.ctx->nav()->navigate(page);
+                shot(page);
+            }
+        }
+        return failures ? 2 : 0;
+    }
     if (!only.isEmpty()) {
         for (const QSize size : {QSize(1240, 800), QSize(390, 844)}) {
             for (const QString &mode : {u"dark"_s, u"light"_s}) {
@@ -158,10 +171,6 @@ int main(int argc, char *argv[])
             if (phone) {
                 rig.ctx->nav()->navigate(u"appearance"_s);
                 w->setProperty("inDetail", false);
-                QQuickItem *list = findItem(w->contentItem(), [](QQuickItem *i) { return i->objectName() == u"sectionList"_s; });
-                QTest::qWait(300);
-                if (list)
-                    QMetaObject::invokeMethod(list, "positionViewAtBeginning");
                 shot(u"sections"_s);
             }
             for (const QVariant &s : rig.ctx->property("catalog").value<QObject *>()->property("sections").toList()) {

@@ -27,6 +27,10 @@ ListView {
     keyNavigationEnabled: true
     activeFocusOnTab: true
     highlightFollowsCurrentItem: true
+    highlightMoveDuration: 0
+    // the section can change while the list is put away (a deep link, search): show it when the list comes back
+    onVisibleChanged: if (visible) Qt.callLater(showCurrent)
+    function showCurrent() { if (currentIndex === 0) positionViewAtBeginning(); else positionViewAtIndex(currentIndex, ListView.Contain) }
     onCurrentIndexChanged: if (activeFocus && currentIndex >= 0) Settings.nav.navigate(sections[currentIndex].id)
     Accessible.role: Accessible.List
     Accessible.name: qsTr("Settings sections")
