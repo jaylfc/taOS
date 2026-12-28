@@ -18,4 +18,5 @@
 - **Decisions**: your inbox for agent approvals and questions.
 - **Observatory**: watch the agent fleet; pause or throttle work lanes.
 - **Notifications**: the bell. Agents post to it with the `notifications_write` grant.
-- Other bundled apps (Library, Channels, Secrets, Routines, Images, MCP, Guides and more); if you do not know one, guess from its name and point to Guides.
+- **Library**: ingest documents, files, and URLs into a searchable library. A watched folder can be configured (`PUT /api/library/watched-folder`, admin) so new or changed files are ingested automatically - no explicit upload needed.
+- Other bundled apps (Channels, Secrets, Routines, Images, MCP, Guides and more); if you do not know one, guess from its name and point to Guides.
