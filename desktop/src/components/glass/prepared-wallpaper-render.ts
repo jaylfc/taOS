@@ -141,7 +141,7 @@ export function saturateRgba(buf: Uint8ClampedArray, sat: number): void {
     const r = buf[i] ?? 0;
     const g = buf[i + 1] ?? 0;
     const b = buf[i + 2] ?? 0;
-    const lum = 0.2126 * r + 0.7152 * g + 0.7152 * 0 + 0.0722 * b;
+    const lum = 0.2126 * r + 0.7152 * g + 0.0722 * b;
     buf[i] = Math.max(0, Math.min(255, Math.round(lum + (r - lum) * sat)));
     buf[i + 1] = Math.max(0, Math.min(255, Math.round(lum + (g - lum) * sat)));
     buf[i + 2] = Math.max(0, Math.min(255, Math.round(lum + (b - lum) * sat)));
@@ -213,6 +213,7 @@ export function extractGradientExtremes(
     }
   }
   if (minRgb && maxRgb) return { minRgb, maxRgb };
+  // Unparseable gradient: assume worst case (black in light, white in dark).
   return { minRgb: [0, 0, 0], maxRgb: [255, 255, 255] };
 }
 
@@ -221,6 +222,7 @@ export function isSameOriginImageUrl(imgUrl: string, baseHref?: string): boolean
   if (!trimmed) return false;
   if (/^(data|blob):/i.test(trimmed)) return true;
   if (!baseHref) {
+    // Relative path without a scheme/authority is same-origin; explicit http(s):// without base is treated as cross-origin.
     return !/^[a-z][a-z0-9+.-]*:/i.test(trimmed) && !trimmed.startsWith("//");
   }
   try {
@@ -251,6 +253,7 @@ export async function renderPreparedInBrowser(params: RenderParams): Promise<Pre
 
   const baseHref = typeof window !== "undefined" ? window.location.href : undefined;
   if (!isSameOriginImageUrl(imgUrl, baseHref)) {
+    // Never issue a cross-origin request for an external wallpaper; fall straight back to dense glass.
     return null;
   }
 
