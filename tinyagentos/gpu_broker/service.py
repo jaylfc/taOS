@@ -279,8 +279,8 @@ async def reconcile_worker_service_adapters(target, records: list[dict], token_l
     cfg_image = server.get("gpu_image_engine")
 
     if hasattr(broker, "image_engine"):
-        if broker.image_engine not in adapters or broker.image_engine in retiring:
-            if cfg_image and cfg_image in adapters and cfg_image not in retiring:
+        if broker.image_engine not in img_names:
+            if cfg_image in img_names:
                 broker.image_engine = cfg_image
             else:
                 broker.image_engine = img_names[0] if img_names else None
@@ -308,10 +308,21 @@ async def reconcile_worker_service_adapters(target, records: list[dict], token_l
 
 
 async def get_broker(app):
-    """The app's broker, built on first use from config and online cluster_services."""
+    """The app's broker, built on first use from config and online cluster_services.
+
+    Built under the service lock: a worker that goes offline or drains meanwhile is
+    handled after the broker is in place, so its adapter is never left behind.
+    """
     existing = getattr(app.state, "gpu_broker", None)
     if existing is not None:
         return existing
+    from tinyagentos.cluster.service_registry import _service_lock
+
+    async with _service_lock(app):
+        return getattr(app.state, "gpu_broker", None) or await _build_broker(app)
+
+
+async def _build_broker(app):
     from tinyagentos.gpu_broker.broker import BrokerTimings, GpuBroker
     from tinyagentos.gpu_broker.card_source import cards_for
     from tinyagentos.gpu_broker.chat_post import ChatImagePoster

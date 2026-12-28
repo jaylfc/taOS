@@ -184,13 +184,19 @@ async def reconcile_services_for_app(app) -> None:
         await reconcile_worker_service_adapters(app, records)
 
 
-async def handle_worker_offline(app, worker: str) -> None:
-    """Mark all services on ``worker`` offline and reconcile broker adapters."""
+async def handle_worker_offline(app, worker: str, *, still_offline=None) -> None:
+    """Mark all services on ``worker`` offline and reconcile broker adapters.
+
+    ``still_offline`` is asked once the lock is held: a queued call must not undo a
+    reconnect that got there first.
+    """
     store = getattr(getattr(app, "state", None), "cluster_service_store", None)
     if store is None:
         return
     try:
         async with _service_lock(app):
+            if still_offline is not None and not still_offline():
+                return
             await mark_worker_offline(store, worker=worker)
             from tinyagentos.gpu_broker.service import reconcile_worker_service_adapters
             records = await store.list()
@@ -216,7 +222,7 @@ async def handle_heartbeat_services(app, worker: str, status: str | None, servic
             if effective == "offline" or status == "offline":
                 await mark_worker_offline(store, worker=worker)
                 should_reconcile = True
-            elif effective in ("draining", "yielded"):
+            elif effective in ("draining", "yielded", "updating"):
                 if services is not None:
                     await merge_worker_services(store, worker=worker, services=services, worker_status=effective)
                 else:
@@ -247,9 +253,13 @@ def bind_offline_hook(app, cluster_manager) -> None:
                 logger.error("cluster service offline hook failed", exc_info=exc)
 
     def _on_offline(worker_name: str) -> None:
+        def _still_offline() -> bool:
+            current = cluster_manager.get_worker(worker_name)
+            return current is None or current.status == "offline"
+
         try:
             loop = asyncio.get_running_loop()
-            t = loop.create_task(handle_worker_offline(app, worker_name))
+            t = loop.create_task(handle_worker_offline(app, worker_name, still_offline=_still_offline))
             tasks.add(t)
             t.add_done_callback(_done)
         except RuntimeError:

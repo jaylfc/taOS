@@ -13,6 +13,8 @@ from urllib.parse import unquote
 import httpx
 
 from tinyagentos.worker.link_pin import load_pin
+from tinyagentos.worker.service_drain import DrainingRoutes
+from tinyagentos.worker.service_kinds import KIND_RULES
 from tinyagentos.worker.service_manifest import ServiceManifest, load_manifests
 
 logger = logging.getLogger(__name__)
@@ -27,36 +29,6 @@ RECONNECT_GRACE_S_DEFAULT = 25
 _HOLDER_PATHS = {"/engine/load", "/engine/unload", "/engine/renew"}
 _JSON = {"content-type": "application/json"}
 _NO_SIG = object()
-
-# kind -> (engine pairs, ctl pairs, safe action). Unknown kind allows nothing.
-_CTL = (
-    ("GET", "/engine/status"),
-    ("GET", "/engine/ready"),
-    ("POST", "/engine/load"),
-    ("POST", "/engine/unload"),
-    ("POST", "/engine/renew"),
-)
-_COMFY = (
-    ("POST", "/prompt"),
-    ("GET", "/history"),
-    ("GET", "/history/*"),
-    ("GET", "/view"),
-    ("POST", "/free"),
-    ("POST", "/interrupt"),
-    ("GET", "/system_stats"),
-    ("GET", "/object_info"),
-    ("GET", "/object_info/*"),
-)
-_OPENAI = (
-    ("GET", "/v1/models"),
-    ("POST", "/v1/*"),
-)
-KIND_RULES: dict[str, tuple] = {
-    "comfyui": (_COMFY, _CTL, "/engine/unload"),
-    "comfy-ctl": ((), _CTL, "/engine/unload"),
-    "strata-ctl": ((), _CTL, "/engine/load"),
-    "openai-compatible": (_OPENAI, (), ""),
-}
 
 
 def _err(status: int, message: str) -> "GateResponse":
@@ -158,6 +130,7 @@ class ServiceGate:
         self._clock = clock or time.monotonic
         self._sleep = sleep or asyncio.sleep
         self._manifests = {m.id: m for m in manifests}
+        self._draining = DrainingRoutes(self._clock)
         self._sig: Any = _NO_SIG
         self._heartbeat_rows: list[dict] = []
         self._last_holder: dict[str, str] = {}
@@ -238,15 +211,24 @@ class ServiceGate:
     def _reload_if_changed(self) -> None:
         if self._services_dir is None:
             return
+        if self._down_at is None:  # while the link is down the dead-man still needs these routes
+            self._draining.prune()
         sig = self._dir_sig()
         if sig == self._sig:
             return
-        if sig is None:
-            self._manifests = {}
-        else:
-            loaded = load_manifests(self._services_dir, reconnect_grace_s=self._reconnect_grace_s)
-            self._manifests = {m.id: m for m in loaded}
+        loaded = [] if sig is None else load_manifests(self._services_dir, reconnect_grace_s=self._reconnect_grace_s)
+        new = {m.id: m for m in loaded}
+        self._draining.replace(self._manifests, new, self._last_holder)
+        self._manifests = new
         self._sig = sig
+
+    def _all_routes(self) -> dict[str, ServiceManifest]:
+        return {**self._draining.routes, **self._manifests}
+
+    def _may_finish(self, sid: str, method: str, path: str, holder: str | None) -> bool:
+        held = self._last_holder.get(sid)
+        same = bool(held and holder) and held in (holder, f"{self._prefix()}:{holder}")
+        return self._draining.allows(method, path, same_holder=same, held=bool(held))
 
     def heartbeat_services(self) -> list[dict]:
         """Public service list for the heartbeat. A bad directory never raises."""
@@ -315,7 +297,7 @@ class ServiceGate:
     async def _deadman_loop(self) -> None:
         while not self._stopped and self._down_at is not None:
             now = self._clock()
-            due = [when for when in (self._due_at(sid, m) for sid, m in list(self._manifests.items())) if when is not None]
+            due = [when for when in (self._due_at(sid, m) for sid, m in self._all_routes().items()) if when is not None]
             if not due:
                 return
             delay = min(due) - now
@@ -328,7 +310,7 @@ class ServiceGate:
     async def _sweep(self, *, now: float) -> None:
         if self._down_at is None or self._stopped:
             return
-        for sid, manifest in list(self._manifests.items()):
+        for sid, manifest in self._all_routes().items():
             when = self._due_at(sid, manifest)
             if when is None or now < when:
                 continue
@@ -466,7 +448,7 @@ class ServiceGate:
     async def handle(self, req: GateRequest) -> GateResponse:
         if req.service == RESERVED_PREFIX or req.service.startswith(RESERVED_PREFIX + "/"):
             return _err(404, "reserved")
-        manifest = self._manifests.get(req.service)
+        manifest = self._all_routes().get(req.service)
         if manifest is None:
             return _err(404, "no such service")
         path = _normalize_path(req.path)
@@ -476,13 +458,23 @@ class ServiceGate:
             return _err(403, "not allowlisted")
         if not self._allowed(manifest, req.method, path):
             return _err(403, "not allowlisted")
+        holder = None
         if manifest.ctl is not None and path in _HOLDER_PATHS:
             parsed = _read_holder(req.body or b"")
             if isinstance(parsed, GateResponse):
                 return parsed
             if self._prefix() is None:
                 return _err(409, "controller not pinned")
-        resp = await self._forward(manifest, req)
+            holder = parsed[1]
+        if req.service not in self._manifests and not self._may_finish(req.service, req.method, path, holder):
+            return _err(404, "no such service")
+        status = None
+        self._draining.begin(req.service)
+        try:
+            resp = await self._forward(manifest, req)
+            status = resp.status
+        finally:
+            self._draining.end(req.service, req.method, path, status)
         if req.method.upper() == "GET" and path == "/engine/status":
             resp = self._strip_own_prefix(resp)
         return resp

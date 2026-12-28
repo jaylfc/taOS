@@ -222,9 +222,11 @@ paired cluster worker. Give each engine in `gpu_engines` the worker's name:
   offline after 3 missed heartbeats, and marks all of a worker's services
   offline when the worker goes offline. Broker adapters for worker image/ctl
   records are reconciled live (add/update/remove) without restart: a service that
-  disappears, or a worker that starts draining or yields, takes no new image jobs
-  while leaving any picture already being made to finish cleanly before the adapter
-  is removed. On controller startup all persisted service records begin offline
+  disappears, or a worker that starts draining, updating or yields, takes no new image
+  jobs while leaving any picture already being made to finish cleanly before the adapter
+  is removed. The worker does its part: it keeps the route of a removed service that is
+  still at work, but only for reading results, cleaning up, and the job that already
+  holds the engine. Three minutes after the last request that route is gone too. On controller startup all persisted service records begin offline
   (keeping any `label_override`) until a fresh heartbeat arrives; revoking or
   blocking a worker cleans up its services regardless of its prior status. Services with
   no cards stay record-only and multi-card services are refused with a log line
