@@ -113,12 +113,14 @@ int main(int argc, char **argv) {
     if (!bus.start()) { fprintf(stderr, "no dbus-daemon\n"); return 1; }
     auto fakeConn = bus.connect("fake"), clientConn = bus.connect("client");
     FakeNm nm(fakeConn);
-    nm.addWifi(100);
-    nm.addEthernet(100, true, 1000, QStringLiteral("enp6s0"));
-    nm.addEthernet(20, false, 0, QStringLiteral("eno2"));
+    // --ask-off: one cable is the only connection and is being switched off. --port-states: one port off, one run elsewhere.
+    const bool askOff = a.contains("--ask-off"), states = a.contains("--port-states");
+    nm.addWifi(askOff ? 30 : 100);
+    nm.addEthernet(states ? 30 : 100, true, 1000, QStringLiteral("enp6s0"));
+    if (!askOff) nm.addEthernet(states ? 10 : 20, states, states ? 1000 : 0, QStringLiteral("eno2"));
     const QString home = nm.addAp("Home", 80, true);
     nm.addAp("Neighbour", 55, true); nm.addAp("Cafe Open", 42, false); nm.addAp("Corner Shop", 20, true); nm.addAp("Guest", 71, false);
-    nm.objs[WIFIDEV][WL]["ActiveAccessPoint"] = opath(home);
+    if (!askOff) nm.objs[WIFIDEV][WL]["ActiveAccessPoint"] = opath(home);
     nm.addSaved("Home");
     fakeConn.registerService("org.freedesktop.NetworkManager");
     auto fakeBzConn = bus.connect("fakebz");
@@ -217,6 +219,8 @@ int main(int argc, char **argv) {
         QTimer::singleShot(300, [&] { emit ab.meterLevel(0.55); });
         if (a.contains("--pairing")) v.rootObject()->setProperty("pairing", true);
     }
+    if (what == "net" && askOff)
+        QTimer::singleShot(400, &app, [&nmc] { nmc.setPortEnabled(QStringLiteral("enp6s0"), false); });
     if ((what == "audio" || what == "net") && a.contains("--ask"))
         QTimer::singleShot(200, [&] { emit bzc.agent()->requested(BluezAgent::Confirm, HCI + "/dev_04", QStringLiteral("482913")); });
     const bool btError = a.contains("--bt-error");

@@ -157,19 +157,6 @@ private Q_SLOTS:
                      qPrintable(name));
             QVERIFY(sw->isEnabled());
         }
-        const QString shots = qEnvironmentVariable("TAOS_SETTINGS_SHOT_DIR");
-        if (shots.isEmpty())
-            return;
-        for (const QString &mode : {u"dark"_s, u"light"_s}) {
-            QVERIFY(m_rig->ctx->themes()->setMode(mode));
-            for (const int width : {800, 390}) {
-                m_win->resize(width, 800);
-                QTest::qWait(400);
-                m_win->setColor(mode == u"light"_s ? QColor(0xecececu) : QColor(0x1b1d22u));  // the shot's backdrop only
-                QTest::qWait(100);
-                m_win->grabWindow().save(shots + u"/settings-network-%1-%2.png"_s.arg(width > 500 ? u"wide"_s : u"narrow"_s, mode));
-            }
-        }
     }
 };
 

@@ -142,6 +142,12 @@ public:
         };
     }
     QMap<QString, DBusSettings> connSettings;
+    // The profile a port is running now, as Device.ActiveConnection -> Connection.Active.Connection.
+    void setActive(const QString &dev, const QString &conn) {
+        const QString active = ROOT + "/ActiveConnection/" + QString::number(50 + ++connSeq);
+        objs[active][NM + ".Connection.Active"] = {{"Connection", opath(conn)}};
+        objs[dev][DEV]["ActiveConnection"] = opath(active);
+    }
 
     void addWifi(uint state = 30) {
         devices << WIFIDEV;

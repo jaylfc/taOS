@@ -139,15 +139,16 @@ private slots:
 
 private:
     struct Ap { QString path, ssid; int strength = 0, flags = 0, wpa = 0, rsn = 0; };
-    struct EthDev { QString path, iface; int state = 0, speed = 0; bool carrier = false; };
+    struct EthDev { QString path, iface; int state = 0, speed = 0; bool carrier = false; QString mac, profile; };  // profile: the one running
     const EthDev *bestEthernet() const;
     bool isOnlyConnection(const QString &devPath) const;
     bool linkUp(const QString &iface) const;
     bool portOn(const EthDev &d) const;
     bool portConnected(const EthDev &d) const;
     QString portText(const EthDev &d) const;
-    QStringList portProfiles(const QString &iface) const;
-    void setAutoconnect(const QString &conn, bool on, std::function<void()> then = {});
+    QStringList portProfiles(const EthDev &d) const;
+    void loadActive(const QString &devPath, const QString &active);
+    void setAutoconnect(const QString &conn, bool on, std::function<void()> then = {}, const QString &bindTo = {});
     void portFailed(bool on, const QDBusMessage &reply = QDBusMessage());
     QString externalState() const;
     void watchExternal();

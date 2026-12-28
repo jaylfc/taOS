@@ -165,6 +165,8 @@ void NmClient::loadDevice(const QString &path) {
             ed.path = path;
             ed.iface = iface;
             ed.state = state;
+            ed.mac = p.value(QStringLiteral("HwAddress")).toString();
+            loadActive(path, p.value(QStringLiteral("ActiveConnection")).value<QDBusObjectPath>().path());
             getAll(m_bus, m_service, path, QString::fromLatin1(kWired), this, [this, path](const QVariantMap &w, bool ok2) {
                 if (!ok2 || !m_ethDevs.contains(path)) return;
                 EthDev &e = m_ethDevs[path];
@@ -175,6 +177,19 @@ void NmClient::loadDevice(const QString &path) {
         }
         scheduleRebuild();
     });
+}
+
+void NmClient::loadActive(const QString &devPath, const QString &active) {
+    if (active.isEmpty() || active == QLatin1String("/")) {
+        if (m_ethDevs.contains(devPath)) m_ethDevs[devPath].profile.clear();
+        return;
+    }
+    getAll(m_bus, m_service, active, QStringLiteral("org.freedesktop.NetworkManager.Connection.Active"), this,
+           [this, devPath](const QVariantMap &p, bool ok) {
+               if (!ok || !m_ethDevs.contains(devPath)) return;
+               m_ethDevs[devPath].profile = p.value(QStringLiteral("Connection")).value<QDBusObjectPath>().path();
+               scheduleRebuild();
+           });
 }
 
 static void fillAp(const QVariantMap &p, QString *ssid, int *strength, int *flags, int *wpa, int *rsn) {
@@ -282,6 +297,9 @@ void NmClient::onProps(const QDBusMessage &m) {
         if (p.contains(QStringLiteral("Interface"))) ed.iface = p.value(QStringLiteral("Interface")).toString();
         if (p.contains(QStringLiteral("Speed"))) ed.speed = p.value(QStringLiteral("Speed")).toInt();
         if (p.contains(QStringLiteral("Carrier"))) ed.carrier = p.value(QStringLiteral("Carrier")).toBool();
+        if (p.contains(QStringLiteral("HwAddress"))) ed.mac = p.value(QStringLiteral("HwAddress")).toString();
+        if (p.contains(QStringLiteral("ActiveConnection")))
+            loadActive(path, p.value(QStringLiteral("ActiveConnection")).value<QDBusObjectPath>().path());
     } else if (m_aps.contains(path)) {
         Ap &ap = m_aps[path];
         fillAp(p, &ap.ssid, &ap.strength, &ap.flags, &ap.wpa, &ap.rsn);
@@ -486,7 +504,7 @@ bool NmClient::portOn(const EthDev &d) const {
     if (d.state > StDisconnected) return true;
     if (d.state == StDisconnected) return false;
     // no cable yet: off only when every profile of this port says not to connect
-    const QStringList profiles = portProfiles(d.iface);
+    const QStringList profiles = portProfiles(d);
     for (const QString &c : profiles) {
         if (m_ethConns.value(c).value(QStringLiteral("connection")).value(QStringLiteral("autoconnect"), true).toBool())
             return true;
@@ -494,17 +512,20 @@ bool NmClient::portOn(const EthDev &d) const {
     return profiles.isEmpty();
 }
 
-// The profiles that can start on this port: its own, and those bound to no port.
-QStringList NmClient::portProfiles(const QString &iface) const {
-    QStringList own, any;
+// The profiles of this port: bound to it by name or hardware address, and one bound to nothing when it is
+// the only port or this port is running it.
+QStringList NmClient::portProfiles(const EthDev &d) const {
+    const QByteArray mac = QByteArray::fromHex(d.mac.toLatin1().replace(':', ""));
+    QStringList own, loose;
     for (auto it = m_ethConns.cbegin(); it != m_ethConns.cend(); ++it) {
-        const QString want = it.value().value(QStringLiteral("connection")).value(QStringLiteral("interface-name")).toString();
-        if (want == iface) own << it.key();
-        else if (want.isEmpty()) any << it.key();
+        const QString name = it.value().value(QStringLiteral("connection")).value(QStringLiteral("interface-name")).toString();
+        const QByteArray bound = toBytes(it.value().value(QStringLiteral("802-3-ethernet")).value(QStringLiteral("mac-address")));
+        if (!name.isEmpty() ? name == d.iface : (!bound.isEmpty() && bound == mac)) own << it.key();
+        else if (name.isEmpty() && bound.isEmpty() && (m_ethDevs.size() == 1 || it.key() == d.profile)) loose << it.key();
     }
     own.sort();
-    any.sort();
-    return own + any;
+    loose.sort();
+    return own + loose;
 }
 
 QVariantList NmClient::ethernetPorts() const {
@@ -629,10 +650,11 @@ void NmClient::portFailed(bool on, const QDBusMessage &reply) {
     emit changed();
 }
 
-void NmClient::setAutoconnect(const QString &conn, bool on, std::function<void()> then) {
+void NmClient::setAutoconnect(const QString &conn, bool on, std::function<void()> then, const QString &bindTo) {
     DBusSettings updated = m_ethConns.value(conn);
     QVariantMap c = updated.value(QStringLiteral("connection"));
     c.insert(QStringLiteral("autoconnect"), on);
+    if (!bindTo.isEmpty()) c.insert(QStringLiteral("interface-name"), bindTo);
     updated.insert(QStringLiteral("connection"), c);
     call(m_bus, m_service, conn, QString::fromLatin1(kConn), QStringLiteral("Update"), {QVariant::fromValue(updated)}, this,
          [this, conn, updated, on, then](const QDBusMessage &r) {
@@ -669,7 +691,7 @@ void NmClient::setPortEnabled(const QString &iface, bool on, bool confirmed) {
         return;
     }
 
-    const QStringList profiles = portProfiles(iface);
+    const QStringList profiles = portProfiles(d);
     const auto newProfile = [iface](bool autoconnect) {
         DBusSettings s;
         s.insert(QStringLiteral("connection"), QVariantMap{{QStringLiteral("id"), QStringLiteral("taos-cable-") + iface},
@@ -682,12 +704,25 @@ void NmClient::setPortEnabled(const QString &iface, bool on, bool confirmed) {
     };
 
     if (!on) {
-        for (const QString &c : profiles) setAutoconnect(c, false);
+        // With several ports, a profile bound to nothing would start on whichever comes first: bind it to the port
+        // that runs it now, so switching this one off leaves the others as they are.
+        if (m_ethDevs.size() > 1) {
+            for (auto it = m_ethDevs.cbegin(); it != m_ethDevs.cend(); ++it) {
+                const DBusSettings running = m_ethConns.value(it.value().profile);
+                if (it.key() == devPath || running.isEmpty()) continue;
+                const QVariantMap c = running.value(QStringLiteral("connection"));
+                if (c.value(QStringLiteral("interface-name")).toString().isEmpty()
+                    && toBytes(running.value(QStringLiteral("802-3-ethernet")).value(QStringLiteral("mac-address"))).isEmpty())
+                    setAutoconnect(it.value().profile, c.value(QStringLiteral("autoconnect"), true).toBool(), {}, it.value().iface);
+            }
+        }
+        const bool pin = m_ethDevs.size() > 1;
+        for (const QString &c : profiles) {
+            const bool nameless = m_ethConns.value(c).value(QStringLiteral("connection")).value(QStringLiteral("interface-name")).toString().isEmpty();
+            setAutoconnect(c, false, {}, pin && nameless && c == d.profile ? iface : QString());
+        }
         // A port without a profile of its own would be started again by NetworkManager at the next start.
-        const bool own = !profiles.isEmpty()
-                         && m_ethConns.value(profiles.first()).value(QStringLiteral("connection"))
-                                .value(QStringLiteral("interface-name")).toString() == iface;
-        if (!own) {
+        if (profiles.isEmpty()) {
             call(m_bus, m_service, QString::fromLatin1(kSettings), QString::fromLatin1(kSettingsIface),
                  QStringLiteral("AddConnection"), {QVariant::fromValue(newProfile(false))}, this,
                  [this](const QDBusMessage &r) {

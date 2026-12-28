@@ -407,6 +407,59 @@ private slots:
         QTRY_VERIFY(!isOn("enp6s0"));
         QVERIFY(!client->ethernetConfirmPending());
     }
+    // A profile can be bound to a port by name, by hardware address, or not at all.
+    void aProfileBoundByAddressBelongsToThatPortOnly() {
+        nm->addWifi(100);
+        const QString a = nm->addEthernet(100, true, 1000, QStringLiteral("enp6s0"));
+        const QString b = nm->addEthernet(30, false, 0, QStringLiteral("eno2"));
+        nm->objs[a][DEV]["HwAddress"] = QStringLiteral("02:00:00:00:00:0A");
+        nm->objs[b][DEV]["HwAddress"] = QStringLiteral("02:00:00:00:00:0B");
+        const QString conn = nm->addSavedEthernet(QStringLiteral("Wired connection 1"), QString(), true);
+        nm->connSettings[conn]["connection"].remove("interface-name");
+        nm->connSettings[conn]["802-3-ethernet"]["mac-address"] = QByteArray::fromHex("02000000000a");
+        startClient();
+        QTRY_VERIFY(isOn("enp6s0"));
+        QTest::qWait(150);
+        client->setPortEnabled("eno2", false);
+        QTest::qWait(150);
+        QVERIFY2(autoconnect(conn), "switching the other port off left this profile alone");
+        client->setPortEnabled("enp6s0", false);
+        QTRY_VERIFY(!autoconnect(conn));
+        nm->methods.remove(NM + ".AddAndActivateConnection");
+        client->setPortEnabled("enp6s0", true);
+        QTRY_VERIFY(autoconnect(conn));
+        QTRY_VERIFY(nm->called(NM + ".ActivateConnection"));
+    }
+    void aProfileBoundToNothingStaysWithThePortThatRunsIt() {
+        nm->addWifi(100);
+        const QString a = nm->addEthernet(100, true, 1000, QStringLiteral("enp6s0"));
+        nm->addEthernet(100, true, 1000, QStringLiteral("eno2"));
+        const QString conn = nm->addSavedEthernet(QStringLiteral("Static"), QString(), true);
+        nm->connSettings[conn]["connection"].remove("interface-name");
+        nm->setActive(a, conn);
+        startClient();
+        QTRY_VERIFY(isOn("enp6s0"));
+        QTest::qWait(150);
+        client->setPortEnabled("eno2", false);
+        QTRY_VERIFY(!isOn("eno2"));
+        QTRY_COMPARE(nm->connSettings.value(conn).value("connection").value("interface-name").toString(), QStringLiteral("enp6s0"));
+        QVERIFY2(autoconnect(conn), "the port that runs it keeps it");
+    }
+    void onAgainPrefersTheExistingProfileOfAOnlyPort() {
+        nm->addWifi(100);
+        nm->addEthernet(100, true, 1000, QStringLiteral("enp6s0"));
+        const QString conn = nm->addSavedEthernet(QStringLiteral("Static"), QString(), true);
+        nm->connSettings[conn]["connection"].remove("interface-name");
+        startClient();
+        QTRY_VERIFY(isOn("enp6s0"));
+        QTest::qWait(150);
+        client->setPortEnabled("enp6s0", false);
+        QTRY_VERIFY(!autoconnect(conn));
+        QVERIFY2(!nm->called(NM + ".Settings.AddConnection"), "no empty profile beside the real one");
+        client->setPortEnabled("enp6s0", true);
+        QTRY_VERIFY(autoconnect(conn));
+        QVERIFY(!nm->called(NM + ".AddAndActivateConnection"));
+    }
 };
 QTEST_MAIN(TestNmClient)
 #include "test_nmclient.moc"
