@@ -254,15 +254,27 @@ class PdfProcessor(Processor):
             return artifacts
 
         from pypdf import PdfReader
+        from pypdf.errors import DeprecationError
         reader = PdfReader(str(p))
         pdf_meta = {"page_count": len(reader.pages), "has_text": False}
 
         # Extract text from all pages
         pages_text: list[str] = []
-        for page in reader.pages:
-            page_text = page.extract_text()
-            if page_text:
-                pages_text.append(page_text)
+        try:
+            for page in reader.pages:
+                page_text = page.extract_text()
+                if page_text:
+                    pages_text.append(page_text)
+        except DeprecationError as exc:
+            # pypdf 7 refuses short filter names (/A85, /Fl) on a page stream.
+            # The PDF standard allows them only for images inside a page.
+            logger.error("PdfProcessor: rejected %s: %s", storage_path, exc)
+            await self._record_rejection(
+                item,
+                "This PDF is not built to the PDF standard and cannot be read. "
+                "Open it, save it as a new PDF and add that one.",
+            )
+            return artifacts
 
         if pages_text:
             text_content = "\n\n".join(pages_text)
