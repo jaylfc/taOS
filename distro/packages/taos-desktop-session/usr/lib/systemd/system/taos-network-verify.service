@@ -1,0 +1,10 @@
+# After the start: checks a takeover and goes back to the old way if it does not work.
+[Unit]
+Description=taOS checks the network it took over
+After=NetworkManager.service networking.service network.target
+ConditionPathExists=/var/lib/taos/network/adopt/journal.json
+
+[Service]
+# exec, not oneshot: the start of the computer and the login screen do not wait for the check
+Type=exec
+ExecStart=/usr/sbin/taos-network adopt-verify

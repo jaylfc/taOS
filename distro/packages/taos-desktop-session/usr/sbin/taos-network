@@ -42,7 +42,7 @@ acquire_lock() {
     mkdir -p "$STATE_DIR"
     exec 9>"$LOCK_FILE"
     if command -v flock >/dev/null 2>&1; then
-        if ! flock -n 9; then
+        if ! flock -w "${1:-0}" 9; then
             die "Another network change is already in progress. Try again in a moment."
         fi
     fi
@@ -193,6 +193,23 @@ iface_owned_by_other() {
     return 1
 }
 
+# Real cable ports that the interfaces files do not name anywhere and no other tool runs.
+free_cable_ports() {
+    [ -d "$SYS_NET" ] || return 0
+    for d in "$SYS_NET"/*; do
+        [ -e "$d/device" ] && [ ! -d "$d/wireless" ] || continue
+        iface=${d##*/}
+        is_virtual_iface "$iface" && continue
+        named=0
+        for f in $(list_ifupdown_files); do
+            if grep -v '^[[:space:]]*#' "$f" | grep -qwF -- "$iface"; then
+                named=1
+            fi
+        done
+        [ "$named" -eq 0 ] && ! iface_owned_by_other "$iface" && printf '%s\n' "$iface"
+    done
+}
+
 default_route_wifi_other() {
     if ! command -v ip >/dev/null 2>&1; then
         return 0
@@ -233,6 +250,13 @@ render_conf() {
             printf 'unmanaged-devices=%s\n' "$spec"
         else
             spec="*,except:type:wifi"
+            if [ "$owners" = "ifupdown" ]; then
+                # Ports nobody else has any settings for are NetworkManager's, so each has its switch.
+                for iface in $(free_cable_ports); do
+                    case " $(echo $taken) " in *" $iface "*) continue ;; esac
+                    spec="$spec,except:interface-name:$iface"
+                done
+            fi
             for iface in $taken; do
                 spec="$spec,except:interface-name:$iface"
             done
@@ -315,6 +339,12 @@ wait_until_managed() {
     return 1
 }
 
+# The adoption engine lives beside the command in the package (../lib/taos/network).
+run_python() {
+    lib=${TAOS_NETWORK_LIB:-"$(dirname "$(readlink -f "$0")")/../lib/taos/network"}
+    TAOS_NETWORK_SELF=$0 python3 -I -B "$lib/cli.py" "$@"
+}
+
 cmd_status() {
     owners=$(detect_other_owners)
     echo "network-manager: $(nm_is_installed && echo installed || echo missing)"
@@ -393,7 +423,7 @@ cmd_undo() {
         fi
     fi
     rm -f "$STATE_FILE" "$TAKEN_FILE" "$STATE_DIR/last-take-cable"
-    rm -rf "$STATE_DIR"/take-cable-*
+    rm -rf "$STATE_DIR"/take-cable-* "$STATE_DIR/adopt"
     rmdir "$STATE_DIR" 2>/dev/null || true
 }
 
@@ -456,155 +486,7 @@ cmd_take_cable() {
     # Parse and validate ifupdown stanza without mutating anything yet (python3 -I so root never imports cwd).
     parsed_dir=$(mktemp -d "${TMPDIR:-/tmp}/taos-net-parse.XXXXXX")
     trap 'rm -rf "$parsed_dir"' EXIT
-    python3 -I - "$iface" "$IFUPDOWN_FILE" "$IFUPDOWN_DIR" "$parsed_dir" <<'PY'
-import ipaddress
-import os
-import re
-import sys
-import uuid
-from pathlib import Path
-
-TOP_KEYWORDS = {
-    "iface", "auto", "mapping", "source", "source-directory",
-    "no-auto-down", "no-scripts", "rename",
-}
-
-def is_top_level(head: str) -> bool:
-    return head in TOP_KEYWORDS or head.startswith("allow-")
-
-def main():
-    iface, main_file, drop_dir, out_dir = sys.argv[1:5]
-    files = []
-    if os.path.isfile(main_file):
-        files.append(Path(main_file))
-    if os.path.isdir(drop_dir):
-        for name in sorted(os.listdir(drop_dir)):
-            p = Path(drop_dir) / name
-            if p.is_file():
-                files.append(p)
-
-    found_file = None
-    mtu = None
-    extra_addrs = []
-    new_lines_by_file = {}
-    removed_lines_by_file = {}
-
-    ip_add_re = re.compile(
-        r'^(?:/usr/sbin/|/sbin/)?ip\s+(?:addr|address)\s+add\s+(\S+)\s+dev\s+(\S+)(?:\s*\|\|\s*true)?$'
-    )
-
-    for path in files:
-        lines = path.read_text(encoding="utf-8").splitlines(keepends=True)
-        out = []
-        removed = []
-        in_stanza = False
-        file_matched = False
-        for idx, raw in enumerate(lines, 1):
-            stripped = raw.strip()
-            if not stripped or stripped.startswith("#"):
-                if not in_stanza:
-                    out.append(raw)
-                continue
-
-            tokens = stripped.split()
-            head = tokens[0]
-
-            if in_stanza and not is_top_level(head):
-                parts = stripped.split(None, 1)
-                key = parts[0]
-                val = parts[1].strip() if len(parts) > 1 else ""
-                if key == "mtu":
-                    if not val.isdigit() or int(val) < 68 or int(val) > 65535:
-                        sys.stderr.write(f"taos-network: unsupported mtu in {path}:{idx}: {stripped}\n")
-                        sys.exit(1)
-                    mtu = int(val)
-                elif key in ("post-up", "up"):
-                    m = ip_add_re.match(val)
-                    if not m or m.group(2) != iface:
-                        sys.stderr.write(f"taos-network: unsupported stanza directive in {path}:{idx}: {stripped}\n")
-                        sys.exit(1)
-                    cidr = m.group(1)
-                    if "/" not in cidr:
-                        sys.stderr.write(f"taos-network: extra address must include prefix length in {path}:{idx}: {cidr}\n")
-                        sys.exit(1)
-                    try:
-                        ipaddress.IPv4Interface(cidr)
-                    except ValueError as exc:
-                        sys.stderr.write(f"taos-network: invalid IPv4 address in {path}:{idx}: {cidr} ({exc})\n")
-                        sys.exit(1)
-                    extra_addrs.append(cidr)
-                else:
-                    sys.stderr.write(f"taos-network: unsupported stanza directive in {path}:{idx}: {stripped}\n")
-                    sys.exit(1)
-                removed.append(raw)
-                continue
-
-            if in_stanza and is_top_level(head):
-                in_stanza = False
-
-            if head in ("auto", "allow-hotplug"):
-                rest = [t for t in tokens[1:] if t != iface]
-                if len(rest) != len(tokens[1:]):
-                    file_matched = True
-                    removed.append(f"{head} {iface}\n")
-                    if rest:
-                        out.append(f"{head} {' '.join(rest)}\n")
-                    continue
-                out.append(raw)
-            elif head == "iface" and len(tokens) >= 2 and tokens[1] == iface:
-                if len(tokens) != 4 or tokens[2] != "inet" or tokens[3] != "dhcp":
-                    sys.stderr.write(f"taos-network: unsupported iface line in {path}:{idx}: {stripped}\n")
-                    sys.exit(1)
-                in_stanza = True
-                file_matched = True
-                found_file = path
-                removed.append(raw)
-            else:
-                out.append(raw)
-
-        if file_matched:
-            new_lines_by_file[path] = "".join(out)
-            removed_lines_by_file[path] = "".join(removed)
-
-    if found_file is None:
-        sys.stderr.write(f"taos-network: no ifupdown stanza found for {iface}\n")
-        sys.exit(1)
-
-    conn_uuid = str(uuid.uuid5(uuid.NAMESPACE_DNS, f"taos-cable-{iface}"))
-    prof = [
-        "[connection]",
-        f"id=taos-cable-{iface}",
-        f"uuid={conn_uuid}",
-        "type=ethernet",
-        f"interface-name={iface}",
-        "autoconnect=true",
-        "",
-    ]
-    if mtu is not None:
-        prof += ["[ethernet]", f"mtu={mtu}", ""]
-    prof += ["[ipv4]", "method=auto"]
-    for i, cidr in enumerate(extra_addrs, 1):
-        prof.append(f"address{i}={cidr}")
-    prof += ["", "[ipv6]", "method=auto", ""]
-
-    out_p = Path(out_dir)
-    (out_p / "profile.nmconnection").write_text("\n".join(prof), encoding="utf-8")
-    (out_p / "uuid").write_text(conn_uuid + "\n", encoding="utf-8")
-    manifest = []
-    for i, (src, content) in enumerate(new_lines_by_file.items()):
-        (out_p / f"new-{i}").write_text(content, encoding="utf-8")
-        (out_p / f"removed-{i}").write_text(removed_lines_by_file[src], encoding="utf-8")
-        manifest.append(f"{i}\t{src}\n")
-    (out_p / "manifest").write_text("".join(manifest), encoding="utf-8")
-
-try:
-    main()
-except SystemExit:
-    raise
-except Exception as exc:
-    sys.stderr.write(f"taos-network: could not parse interfaces file: {exc}\n")
-    sys.exit(1)
-PY
+    run_python parse-cable "$iface" "$parsed_dir" || exit 1
 
     conn_uuid=$(cat "$parsed_dir/uuid")
     unit="${ROLLBACK_UNIT}-${iface}"
@@ -816,6 +698,17 @@ undo_one_cable() {
 cmd_undo_cable() {
     acquire_lock
     iface=${1:-}
+    # A takeover made by itself at a start is undone from its own record (status 3: not one of those).
+    if [ -n "$(ls "$STATE_DIR"/adopt/*.json 2>/dev/null)" ]; then
+        rc=0
+        run_python undo "$iface" || rc=$?
+        if [ "$rc" -ne 3 ]; then
+            [ "$rc" -eq 0 ] || return "$rc"
+            if [ -n "$iface" ] || ! [ -s "$TAKEN_FILE" ]; then
+                return 0
+            fi
+        fi
+    fi
     if [ -n "$iface" ]; then
         undo_one_cable "$iface"
         return 0
@@ -842,8 +735,19 @@ case "$cmd" in
     take-cable) shift; cmd_take_cable "$@" ;;
     undo-cable) shift; cmd_undo_cable "$@" ;;
     undo) shift; cmd_undo "$@" ;;
+    conf) shift; acquire_lock; write_conf_if_needed ;;
+    adopt|adopt-verify|adopt-release|port-off|port-on|ports-apply)
+        shift
+        if [ "${1:-}" = "--finish-install" ] && [ -z "${TAOS_NETWORK_UNIT:-}" ] && [ -z "$ROOT" ] \
+                && [ -d /run/systemd/system ]; then
+            # its own unit: a dropped remote shell must not stop the handover half way. A oneshot
+            # start returns when the command has ended.
+            exec systemd-run --collect --pipe --quiet --unit=taos-network-finish --property=Type=oneshot \
+                --setenv=TAOS_NETWORK_UNIT=1 /usr/sbin/taos-network adopt --finish-install
+        fi
+        acquire_lock 300; run_python "$cmd" "$@" ;;
     *)
-        echo "usage: taos-network status|check|setup|take-cable IFACE [--only-link]|undo-cable [IFACE]|undo" >&2
+        echo "usage: taos-network status|check|setup|port-off IFACE|port-on IFACE|adopt [--live|--finish-install]|adopt-verify|take-cable IFACE [--only-link]|undo-cable [IFACE]|undo" >&2
         exit 2
         ;;
 esac
