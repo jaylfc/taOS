@@ -23,8 +23,12 @@
 
 `POST .../{name}/deploy`, `POST .../{name}/remote`, `POST /api/cluster/move`, `/route`, `/promote-archived`: `403 {"detail": "forbidden"}` unless admin session or the local token. Workers (heartbeat, pairing, leases, capabilities) keep their HMAC / possession gates.
 
+### GET /api/cluster/workers/{name}/instances
+
+Read-only `incus list <remote>: --all-projects` on an enrolled worker (admin or local token): `{name, status, type, project, created_at, agent, managed}`, `managed` = a taOS container record. `404` no worker, `409` no incus remote, `502` incus failed or unparseable.
+
 ## Common behaviour
 
-- `404` when the node is absent from the PAIRING store; `503` when the pairing store is unavailable
+- `404`/`503` pairing-store lines apply to the mutation routes; the instances route 404s from the cluster manager, never reads the pairing store
 - Revoke and block mark the in-memory worker **offline immediately** so the scheduler stops routing to it
 - Blocked devices keep consuming a per-user slot (`list_for_user` returns `revoked=0 OR blocked=1`) until unblocked

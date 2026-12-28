@@ -273,6 +273,19 @@ FRAMEWORKS: dict[str, dict] = {
              "icon": "terminal", "requires_capability": "agent.shell"},
         ],
     },
+    "grok-build": {
+        "id": "grok-build",
+        "name": "Grok Build",
+        "description": "Grok Build CLI agent (the `grok` command): a per-agent container signed in with the person's own Grok / SuperGrok login (`grok login`) or an optional XAI_API_KEY secret, or the taOS Agent harness signed in with an `xai_api_key` secret stored in Secrets",
+        "verification_status": "experimental",
+        "slash_commands": [
+            {"name": "help", "description": "Show Grok Build help"},
+        ],
+        "shortcuts": [
+            {"kind": "container-terminal", "label": "Container shell",
+             "icon": "terminal", "requires_capability": "agent.shell"},
+        ],
+    },
     "shibaclaw": {
         "id": "shibaclaw",
         "name": "ShibaClaw",

@@ -116,6 +116,9 @@ desktop/node_modules
 /package-lock.json
 /vitest.config.ts
 /vitest.config.js
+# JSON reporter output from a vitest run at the repo root. The gate runs
+# vitest from desktop/, where @testing-library/react is installed.
+/.vitest/
 # Local-only operational playbook (contains LAN IP + ops detail; agents read it from the working tree)
 docs/AGENT_HANDOFF.md
 docs/audit/
@@ -226,3 +229,10 @@ apps/*/.secret_key
 apps/*/docker-compose.yaml
 apps/*/.env
 apps/*/.env.*
+
+# Window-frame harness capture assets: the fjord wallpaper jpgs are
+# extracted on demand from the wallpaper-files-web branch for the delivery
+# picture capture (tsk-ujycpe). They are owned by the wallpaper card
+# (tsk-eklkjk, exec/wallpaper-files-web) and must NOT be duplicated into this
+# branch; the frame tests do not need them.
+desktop/frame-harness/wallpapers/

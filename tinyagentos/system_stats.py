@@ -51,32 +51,17 @@ def read_rknpu_load() -> float | None:
 
 
 def read_nvidia_vram() -> tuple[int, int] | None:
-    """Return (used_mb, total_mb) for the first NVIDIA GPU, or None."""
-    if not shutil.which("nvidia-smi"):
+    """Return (used_mb, total_mb) summed over ALL NVIDIA GPUs, or None.
+
+    Aggregate view for dashboards and heartbeats. Admission must use the
+    per-device rows from ``tinyagentos.gpu_probe.probe_gpus`` instead.
+    """
+    from tinyagentos.gpu_probe import aggregate_used_total, probe_gpus
+
+    devices = probe_gpus()
+    if not devices:
         return None
-    try:
-        out = subprocess.run(
-            [
-                "nvidia-smi",
-                "--query-gpu=memory.used,memory.total",
-                "--format=csv,noheader,nounits",
-            ],
-            capture_output=True,
-            text=True,
-            timeout=3,
-        )
-    except (subprocess.SubprocessError, FileNotFoundError):
-        return None
-    if out.returncode != 0:
-        return None
-    line = out.stdout.strip().splitlines()[:1]
-    if not line:
-        return None
-    try:
-        used_str, total_str = [p.strip() for p in line[0].split(",", 1)]
-        return int(used_str), int(total_str)
-    except (ValueError, IndexError):
-        return None
+    return aggregate_used_total(devices)
 
 
 def read_rocm_vram() -> tuple[int, int] | None:
@@ -115,7 +100,7 @@ def read_rocm_vram() -> tuple[int, int] | None:
 
 
 def read_nvidia_gpu_load() -> float | None:
-    """Return NVIDIA GPU utilisation as a percentage, or None."""
+    """Return NVIDIA GPU utilisation (mean over all cards) as a percentage, or None."""
     if not shutil.which("nvidia-smi"):
         return None
     try:
@@ -133,13 +118,15 @@ def read_nvidia_gpu_load() -> float | None:
         return None
     if out.returncode != 0:
         return None
-    line = out.stdout.strip().splitlines()[:1]
-    if not line:
+    loads: list[float] = []
+    for line in out.stdout.strip().splitlines():
+        try:
+            loads.append(float(line.strip()))
+        except ValueError:
+            continue
+    if not loads:
         return None
-    try:
-        return float(line[0].strip())
-    except ValueError:
-        return None
+    return sum(loads) / len(loads)
 
 
 def get_npu_usage(npu_type: str) -> float | None:

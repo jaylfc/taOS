@@ -8,7 +8,7 @@ GET    /api/agents/registry/revoked          - global revocation feed (admin/loc
 GET    /api/agents/registry/inactive         - all non-active entries for the bus (admin only)
 GET    /api/agents/registry/grants           - active grant feed for @taOSmd enforcement (admin only)
 GET    /api/agents/registry                  - list registry entries (admin: all; member: own)
-GET    /api/agents/registry/{id}             - read a single entry (owner or admin; else 404)
+GET    /api/agents/registry/{id}             - read a single entry (owner or admin; else 404; 410 + moved_to once moved)
 PATCH  /api/agents/registry/{id}             - update mutable fields (owner or admin)
 DELETE /api/agents/registry/{id}             - revoke an entry (owner or admin)
 POST   /api/agents/registry/{id}/approve     - lifecycle: pending → active (admin only)
@@ -33,13 +33,17 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict, field_validator
 
+from tinyagentos.activity.view import forget
 from tinyagentos.agent_registry_store import (
     CONTROLLER_ORIGIN,
     TOKEN_STORAGE_GUIDANCE,
     mint_registry_token,
 )
+from tinyagentos.agent_grants_store import shelf_grant_active
 from tinyagentos.agent_token_auth import check_agent_identity, check_agent_scope
 from tinyagentos.auth_context import CurrentUser, current_user, require_admin
+from tinyagentos.notification_recipient import existing_person_or_admin
+from tinyagentos.routes.agent_registry_transfer import moved_answer
 
 logger = logging.getLogger(__name__)
 
@@ -117,6 +121,7 @@ _ALLOWED_SCOPES = frozenset({
     "chat_session",
     "secrets_read_own",
     "project_tasks",
+    "project_tasks_read",
     "project_tasks_create",
     "project_tasks_update",
     "project_doc_review",
@@ -598,17 +603,6 @@ async def list_inactive_entries(
     return {"inactive": await store.list_inactive()}
 
 
-def _shelf_grant_active(g: dict) -> bool:
-    from datetime import datetime, timezone
-    exp = g.get("expires_at")
-    if not exp:
-        return True
-    try:
-        return datetime.fromisoformat(exp) > datetime.now(timezone.utc)
-    except ValueError:
-        return False
-
-
 @router.get("/api/agents/registry/grants")
 async def list_active_grants(request: Request, canonical_id: Optional[str] = None):
     """Return the active grant feed for A2A bus enforcement.
@@ -653,7 +647,7 @@ async def list_active_grants(request: Request, canonical_id: Optional[str] = Non
             ]
         shelf_grants = [
             g for g in await grants_store.list_shelf_grants(canonical_id)
-            if _shelf_grant_active(g)
+            if shelf_grant_active(g)
         ]
     else:
         grants = await grants_store.list_active_grants()
@@ -912,6 +906,8 @@ async def get_registry_entry(
         return JSONResponse({"error": "not found"}, status_code=404)
     if not user.is_admin and user.user_id != record["user_id"]:
         return JSONResponse({"error": "not found"}, status_code=404)
+    if record.get("status") == "moved":  # moved to another controller: point there
+        return await moved_answer(store, canonical_id)
     return record
 
 
@@ -968,6 +964,7 @@ async def patch_registry_entry(
                     message=f"Agent {canonical_id} renamed from {old_name!r} to {new_name!r}",
                     level="info",
                     source="agent_registry",
+                    user_id=existing_person_or_admin(record.get("user_id"), getattr(request.app.state, "auth", None)),
                 )
             except Exception:
                 logger.warning("rename notification failed for %s", canonical_id, exc_info=True)
@@ -1003,6 +1000,7 @@ async def revoke_registry_entry(
         revoked = await store.revoke(canonical_id)
     except (ValueError, KeyError) as exc:
         return JSONResponse({"error": str(exc)}, status_code=409)
+    forget(request.app.state, record["user_id"])
     
     await _audit_governance(
         request,
@@ -1040,6 +1038,7 @@ async def _transition(
         updated = await store.set_status(canonical_id, new_status, actor=user.user_id)
     except (ValueError, KeyError) as exc:
         return JSONResponse({"error": str(exc)}, status_code=409)
+    forget(request.app.state, record["user_id"])
 
     await _audit_governance(
         request,

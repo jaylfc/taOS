@@ -1,0 +1,1 @@
+- Design: router, job queue and universal GPU broker (engine adapters, virtual endpoints, GPU leases, waiting indicator, priority bands).

@@ -1,0 +1,8 @@
+# image-edit service dependencies (its own venv; no torch, per #4491).
+# Pinned to the versions the part 1 build was verified against
+# (Python 3.12, onnxruntime is the CPU build).
+fastapi==0.168.4
+uvicorn[standard]==0.58.0
+onnxruntime==1.32.0
+numpy==2.5.5
+Pillow==13.0.0

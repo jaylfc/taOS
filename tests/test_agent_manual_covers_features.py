@@ -65,6 +65,20 @@ KILO_AGENTS = (
     ],
 )
 
+# 3b. Grok Build agents: deploy, one-time `grok login`, optional xAI key,
+#     bridge DM, bus-approval gate, troubleshooting.
+GROK_BUILD_AGENTS = (
+    "docs/agent-manual/repo/17-grok-build-agents.md",
+    [
+        "Deploy a Grok Build agent",
+        "grok login --device-auth",
+        "XAI_API_KEY",
+        "taos-grok-build-bridge",
+        "journal",
+        "bus-approval",
+    ],
+)
+
 # 4. Human bus assertions (#4732): from=human:<uid>, 600 s, bus-id binding, 503.
 HUMAN_ASSERTIONS = (
     "docs/agent-coordination.md",
@@ -89,6 +103,7 @@ FEATURES = [
     ("content-blocks", CONTENT_BLOCKS),
     ("board-paging", BOARD_PAGING),
     ("kilo-agents", KILO_AGENTS),
+    ("grok-build-agents", GROK_BUILD_AGENTS),
     ("human-assertions", HUMAN_ASSERTIONS),
     ("verified-team-member", VERIFIED_TEAM_MEMBER),
 ]
@@ -119,6 +134,13 @@ def test_kilo_agents_documented():
     content = _read(rel)
     missing = [t for t in tokens if t not in content]
     assert not missing, f"{rel} missing kilo-agent tokens: {missing}"
+
+
+def test_grok_build_agents_documented():
+    rel, tokens = GROK_BUILD_AGENTS
+    content = _read(rel)
+    missing = [t for t in tokens if t not in content]
+    assert not missing, f"{rel} missing grok-build-agent tokens: {missing}"
 
 
 def test_human_assertions_documented():

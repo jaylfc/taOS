@@ -281,7 +281,7 @@ function formatStars(n: number): string {
    AppCard -- used in grid views (non-discover sections)
    ------------------------------------------------------------------ */
 
-function AppCard(props: {
+export function AppCard(props: {
   app: CatalogApp;
   affected: number;
   onInstall: (id: string) => void;

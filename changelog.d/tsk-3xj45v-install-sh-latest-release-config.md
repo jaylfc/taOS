@@ -1,0 +1,5 @@
+### Fixed
+- On a fresh install, the public `install.sh` now resolves the latest published taOS GitHub release tag at install time (no token, with a rate-limit-free `/releases/latest` web redirect fallback if `api.github.com` returns 403) and checks out that tag's commit instead of the stale `66accad8b` pin, while keeping `TAOS_INSTALL_COMMIT` as an explicit override and failing clearly without falling back to an arbitrary branch head when release resolution fails.
+- `install.sh` now creates `data/config.yaml` from `data/config.yaml.example` when absent (never overwriting an existing config) and skips same-file copies when `INSTALL_DIR` is `/opt/tinyagentos`.
+- A fresh install refuses a non-empty install directory that is not a taOS checkout instead of cloning into it, and a failed checkout is undone so a retry selects the revision again. A re-run over an existing checkout still updates it to `master`.
+- The systemd unit now passes `TAOS_DATA_DIR`, so a custom data directory is the one the controller uses.

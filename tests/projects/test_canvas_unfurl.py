@@ -44,3 +44,93 @@ async def test_unfurl_handles_timeout():
                AsyncMock(side_effect=TimeoutError)):
         meta = await fetch_link_metadata("https://x.example/page")
     assert meta["title"] == "https://x.example/page"
+
+
+# --- outbound-request guard (shared SSRF guard) -----------------------------
+
+import ipaddress
+import socket
+
+import httpcore
+from httpcore._backends.anyio import AnyIOBackend
+
+_PUBLIC = "93.184.216.34"
+
+
+class _Net:
+    """Scripted resolver plus a connection recorder.
+
+    Stands in for `socket.getaddrinfo` (a different answer per call for the
+    same name) and for the point where httpcore opens the socket: it does
+    the connection's own lookup, records the address it lands on, then
+    refuses the connection so nothing real is ever contacted.
+    """
+
+    def __init__(self, answers: dict[str, list[str]] | None = None) -> None:
+        self.answers = answers or {}
+        self.calls: dict[str, int] = {}
+        self.connected: list[str] = []
+
+    def getaddrinfo(self, host, port=0, *args, **kwargs):
+        name = host.decode() if isinstance(host, bytes) else str(host)
+        try:
+            ipaddress.ip_address(name)
+            addr = name
+        except ValueError:
+            script = self.answers[name.lower()]
+            i = min(self.calls.get(name.lower(), 0), len(script) - 1)
+            self.calls[name.lower()] = i + 1
+            addr = script[i]
+        family = socket.AF_INET6 if ":" in addr else socket.AF_INET
+        return [(family, socket.SOCK_STREAM, socket.IPPROTO_TCP, "",
+                 (addr, port if isinstance(port, int) else 0))]
+
+    async def connect_tcp(self, backend, host, port, *args, **kwargs):
+        addr = self.getaddrinfo(host, port)[0][4][0]
+        self.connected.append(addr)
+        raise httpcore.ConnectError("test: connection refused")
+
+    def patched(self):
+        from contextlib import ExitStack
+        stack = ExitStack()
+        stack.enter_context(patch("socket.getaddrinfo", self.getaddrinfo))
+        stack.enter_context(patch.object(
+            AnyIOBackend, "connect_tcp",
+            lambda b, *a, **k: self.connect_tcp(b, *a, **k),
+        ))
+        return stack
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("url", [
+    "http://100.64.0.1/",           # CGNAT literal
+    "http://[fec0::1]/",            # deprecated IPv6 site-local literal
+])
+async def test_unfurl_refuses_blocked_literal(url):
+    net = _Net()
+    with net.patched():
+        meta = await fetch_link_metadata(url)
+    assert net.connected == [], f"connection opened against {net.connected}"
+    assert meta["title"] == url
+    assert meta["description"] == ""
+
+
+@pytest.mark.asyncio
+async def test_unfurl_refuses_rebinding_second_lookup():
+    net = _Net({"rebind.test": [_PUBLIC, "127.0.0.1"]})
+    with net.patched():
+        meta = await fetch_link_metadata("http://rebind.test/page")
+    assert "127.0.0.1" not in net.connected, (
+        f"connection opened against {net.connected}"
+    )
+    assert meta["title"] == "http://rebind.test/page"
+
+
+@pytest.mark.asyncio
+async def test_unfurl_public_host_still_connects():
+    """Control: a host that resolves public is dialled at that address."""
+    net = _Net({"ok.test": [_PUBLIC, _PUBLIC]})
+    with net.patched():
+        meta = await fetch_link_metadata("http://ok.test/page")
+    assert net.connected == [_PUBLIC]
+    assert meta["title"] == "http://ok.test/page"  # refused connection -> fallback

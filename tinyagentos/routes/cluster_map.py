@@ -32,6 +32,7 @@ import time
 from fastapi import APIRouter, Request
 
 from tinyagentos.cluster.capabilities import potential_capabilities, worker_tier_id
+from tinyagentos.cluster.worker_protocol import canonical_capability
 from tinyagentos.routes.auth import _require_admin
 
 router = APIRouter()
@@ -87,7 +88,7 @@ def _placement_for(worker) -> list[dict]:
         seen.add(key)
         rows.append({
             "model_id": model_id,
-            "capability": capability or "",
+            "capability": canonical_capability(capability) if capability else "",
             "backend": backend_name,
             "backend_type": backend_type,
             "backend_status": backend_status,
@@ -263,7 +264,7 @@ async def cluster_map(request: Request):
             if not isinstance(b, dict):
                 continue
             bstatus = str(b.get("status") or "")
-            bcaps = [str(c) for c in (b.get("capabilities") or [])]
+            bcaps = [canonical_capability(str(c)) for c in (b.get("capabilities") or [])]
             backends.append({
                 "name": str(b.get("name") or b.get("type") or ""),
                 "type": str(b.get("type") or ""),

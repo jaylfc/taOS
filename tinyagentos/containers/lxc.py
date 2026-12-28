@@ -319,6 +319,9 @@ class LXCBackend(ContainerBackend):
             if ecode != 0:
                 logger.error(f"incus env set {key} failed: {eout}")
 
+        from tinyagentos.containers import record_created  # that module imports this one
+
+        await record_created(name)
         return {"success": True, "name": name}
 
     async def exec_in_container(

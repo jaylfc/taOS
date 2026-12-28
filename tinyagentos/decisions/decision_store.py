@@ -422,6 +422,19 @@ class DecisionStore(BaseStore):
         await self._db.commit()
         return cur.rowcount == 1
 
+    async def supersede_if_pending(self, decision_id: str) -> bool:
+        """Mark *decision_id* superseded only while it is still pending.
+
+        Used by expiry cleanup, which must not replace an owner's answer that
+        completed concurrently after it read the decision snapshot.
+        """
+        cur = await self._db.execute(
+            "UPDATE decisions SET status = 'superseded' WHERE id = ? AND status = 'pending'",
+            (decision_id,),
+        )
+        await self._db.commit()
+        return cur.rowcount == 1
+
     async def withdraw(self, decision_id: str, reason: str, withdrawn_by: str) -> dict | None:
         """Asker-side withdraw of a moot decision (tsk-5dulr5). Allowed only
         from ``pending``; answered/superseded/withdrawn are terminal. The row

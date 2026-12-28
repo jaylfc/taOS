@@ -1,13 +1,11 @@
 from __future__ import annotations
 
 import ipaddress
-import json
 import logging
 import logging.handlers
 import re
 import secrets
 from datetime import UTC, datetime
-from pathlib import Path
 from urllib.parse import urlencode
 
 from fastapi import HTTPException, Request
@@ -27,93 +25,26 @@ from tinyagentos.agent_token_auth import (
 )
 from tinyagentos.auth import AuthStoreCorruptError
 from tinyagentos.device_scopes import (
+    ACTIVITY_READ,
     AGENTS_READ,
     CHAT_SEND,
     DECISIONS_ANSWER,
     FILES_UPLOAD,
     LIBRARY_INGEST,
     PUSH_REGISTER,
+    SESSIONS_CONTENT,
+    SESSIONS_STEPS,
+    SESSIONS_READ,
+    TASKS_READ,
     VOICE_STT,
     VOICE_TTS,
     effective_scopes,
 )
+from tinyagentos.agent_token_route_log import call_and_record_bound_agent
 from tinyagentos.device_store import DEVICE_TOKEN_PREFIX
 from tinyagentos.rate_limit import MovingWindowLimiter
 
 logger = logging.getLogger(__name__)
-
-
-class _RaisingRotatingFileHandler(logging.handlers.RotatingFileHandler):
-    def handleError(self, record):
-        raise
-
-
-def _get_agent_token_routes_logger(data_dir: Path) -> logging.Logger:
-    """Return the module-level logger for agent token route recording.
-
-    The logger writes JSON lines to {data_dir}/logs/agent-token-routes.jsonl
-    with a RotatingFileHandler (maxBytes=5MB, backupCount=3). The handler is
-    attached once, propagate=False so logs don't bubble to root.
-    """
-    log_logger = logging.getLogger("taos.agent_token_routes")
-    log_logger.propagate = False
-    log_logger.setLevel(logging.INFO)
-
-    log_dir = data_dir / "logs"
-    log_dir.mkdir(parents=True, exist_ok=True)
-    log_path = log_dir / "agent-token-routes.jsonl"
-
-    # Attach handler only once if not already attached to this path
-    for handler in log_logger.handlers:
-        if isinstance(handler, logging.handlers.RotatingFileHandler):
-            if handler.baseFilename == str(log_path):
-                return log_logger
-    # Remove any existing handlers before attaching new one
-    for handler in log_logger.handlers[:]:
-        log_logger.removeHandler(handler)
-        handler.close()
-
-    handler = _RaisingRotatingFileHandler(
-        log_path, maxBytes=5 * 1024 * 1024, backupCount=3, encoding="utf-8"
-    )
-    # JSON line formatter: just the message (we format as JSON in the caller)
-    handler.setFormatter(logging.Formatter("%(message)s"))
-    log_logger.addHandler(handler)
-
-    return log_logger
-
-
-async def _call_and_record_bound_agent(
-    request: Request, call_next, auth_mgr, bound_agent: str
-):
-    """Call the next handler and record the bound-agent local-token route.
-
-    Sets request.state.agent_name, calls call_next, writes the same JSON log
-    line as the non-exempt local-token path (inside the same try/except), and
-    returns the response.
-    """
-    request.state.agent_name = bound_agent
-    response = await call_next(request)
-    # Record the bound-agent local-token request (LOG ONLY)
-    try:
-        route_obj = request.scope.get("route")
-        route_template = getattr(route_obj, "path", None) or "<unmatched>"
-        log_entry = {
-            "ts": datetime.now(UTC).isoformat().replace("+00:00", "Z"),
-            "method": request.method,
-            "route": route_template,
-            "agent": bound_agent,
-            "status": response.status_code,
-        }
-        log_logger = _get_agent_token_routes_logger(auth_mgr.data_dir)
-        log_logger.info(json.dumps(log_entry, separators=(",", ":")))
-    except Exception:
-        # Warning must never raise into the request either
-        try:
-            logger.warning("Failed to record agent token route", exc_info=True)
-        except Exception:
-            pass
-    return response
 
 
 def _resolve_bound_local_token_agent(request: Request, auth_mgr, presented: str):
@@ -211,7 +142,7 @@ async def _stamp_local_token_identity(request: Request, auth_mgr, presented: str
 # password. See routes.auth.swipe_unlock.
 # Note /auth/pin (set/clear a PIN) is deliberately absent from this set: those
 # require a live session and must stay gated here.
-EXEMPT_PATHS = {"/auth/login", "/auth/console-ticket", "/auth/pin-login", "/auth/swipe-unlock", "/auth/osk.js", "/auth/pin-panel.js", "/auth/lock-screen.js", "/auth/lock-widgets", "/auth/lock-weather", "/auth/lock-notifications", "/auth/lock-stats", "/auth/lock-panels", "/auth/lock-events", "/auth/lock-state", "/auth/lock-power-menu", "/auth/lock-screen-off", "/auth/lock-screen-on", "/auth/lock-brightness", "/auth/lock-torch", "/auth/lock-volume", "/auth/lock-volume-key", "/auth/lock-charge", "/auth/lock-radios", "/auth/lock-usb", "/auth/lock-power-action", "/auth/lock-app", "/auth/device-agent/heartbeat", "/auth/device-agent/message", "/auth/lock-call", "/auth/lock-call/ring", "/auth/lock-call/reset", "/auth/lock-call/action", "/auth/lock-call/dismiss", "/auth/setup", "/auth/status", "/auth/me", "/auth/complete", "/auth/lock", "/api/health", "/api/version", "/setup", "/setup/complete", "/redeem", "/api/desktop/browser/push/vapid-public-key", "/api/desktop/browser/proxy-config", "/sw.js", "/desktop", "/desktop/index.html", "/chat-pwa", "/app.html", "/manifest", "/api/agents/registry/pubkey", "/api/share/destinations"}
+EXEMPT_PATHS = {"/auth/login", "/auth/console-ticket", "/auth/pin-login", "/auth/swipe-unlock", "/auth/osk.js", "/auth/pin-panel.js", "/auth/lock-screen.js", "/auth/lock-widgets", "/auth/lock-weather", "/auth/lock-notifications", "/auth/lock-stats", "/auth/lock-panels", "/auth/lock-events", "/auth/lock-state", "/auth/lock-power-menu", "/auth/lock-screen-off", "/auth/lock-screen-on", "/auth/lock-brightness", "/auth/lock-torch", "/auth/lock-volume", "/auth/lock-volume-key", "/auth/lock-charge", "/auth/lock-radios", "/auth/lock-usb", "/auth/lock-power-action", "/auth/lock-app", "/auth/device-agent/heartbeat", "/auth/device-agent/message", "/auth/lock-call", "/auth/lock-call/ring", "/auth/lock-call/reset", "/auth/lock-call/action", "/auth/lock-call/dismiss", "/auth/setup", "/auth/status", "/auth/me", "/auth/complete", "/auth/lock", "/api/health", "/api/version", "/setup", "/setup/complete", "/redeem", "/api/desktop/browser/push/vapid-public-key", "/api/desktop/browser/proxy-config", "/sw.js", "/desktop", "/desktop/index.html", "/chat-pwa", "/app.html", "/manifest", "/api/agents/registry/pubkey", "/api/share/destinations", "/api/cluster/sso/issue", "/api/cluster/sso/node-issue", "/api/cluster/sso/node-release", "/api/cluster/sso/node-saver", "/api/cluster/lock-feed"}
 
 # Registry feed endpoints accept EITHER an admin session OR a registry JWT.
 # When a Bearer token is present for these paths the request bypasses the
@@ -234,6 +165,12 @@ _A2A_BUS_READ_PATHS = frozenset({
 # forwards that token to the bus so the bus can verify the sender).
 _A2A_BUS_WRITE_PATHS = frozenset({
     "/api/a2a/bus/send",
+})
+# Inbox link routes (tsk-fxom6t): claim, heartbeat, ack, inbox stream. The
+# per-message state route (dynamic id) is matched by regex in _dispatch.
+_A2A_BUS_INBOX_PATHS = frozenset({
+    "/api/a2a/bus/link/claim", "/api/a2a/bus/link/heartbeat", "/api/a2a/bus/ack",
+    "/api/a2a/bus/inbox/stream",
 })
 # Self-only chat session routes: an agent drains its own chat events and posts
 # its own replies with its registry JWT (scope chat_session, verified by the
@@ -306,6 +243,7 @@ _AGENT_TOKEN_PATHS = (
     _REGISTRY_FEED_PATHS
     | _A2A_BUS_READ_PATHS
     | _A2A_BUS_WRITE_PATHS
+    | _A2A_BUS_INBOX_PATHS
     | _AGENT_CHAT_SESSION_PATHS
     | _A2A_GPU_READ_PATHS
     | _A2A_GPU_WRITE_PATHS
@@ -509,6 +447,16 @@ _DEVICE_BEARER_PATHS = (
     # P0 S3: device events SSE (agents read). Device-bearer only; the route names
     # its own scope via device_scope(), this entry is what lets the Bearer past.
     ("GET", re.compile(r"^/api/device/v1/events$"), AGENTS_READ),
+    # Who turned to whom, as names and times.
+    ("GET", re.compile(r"^/api/device/v1/activity$"), AGENTS_READ),
+    ("GET", re.compile(r"^/api/device/v1/alerts$"), ACTIVITY_READ),
+    # Coding sessions live list. Off until the owner grants sessions:read.
+    ("GET", re.compile(r"^/api/device/v1/coding-sessions$"), SESSIONS_READ),
+    # Text of one session. Off until the owner grants sessions:content.
+    ("GET", re.compile(r"^/api/device/v1/coding-sessions/[^/]+/messages$"), SESSIONS_CONTENT),
+    ("GET", re.compile(r"^/api/device/v1/coding-sessions/[^/]+/step$"), SESSIONS_STEPS),
+    # Read-only task list. Off until the owner grants tasks:read.
+    ("GET", re.compile(r"^/api/device/v1/tasks$"), TASKS_READ),
     # S2b/S3: device avatar (agents read). Device-bearer only; the route names
     # its own scope via device_scope(), this entry lets the Bearer past.
     ("GET", re.compile(r"^/api/device/v1/agents/[^/]+/avatar$"), AGENTS_READ),
@@ -530,6 +478,9 @@ _DEVICE_EXEMPT_SCOPED_PATHS = (
 def _is_device_bearer_path(method: str, path: str) -> bool:
     """True only for the exact device-bearer self-service routes. Strict
     method + anchored-regex match; everything else stays session-only."""
+    # A device removing itself needs no scope, so it is not in the scope table.
+    if method == "DELETE" and path == "/api/device/v1/self":
+        return True
     return any(m == method and rx.match(path) for m, rx, _scope in _DEVICE_BEARER_PATHS)
 
 
@@ -797,6 +748,11 @@ EXEMPT_PREFIXES = (
 _AUTH_REQUEST_BASE = "/api/agents/auth-requests"
 _AUTH_REQUEST_PREFIX = "/api/agents/auth-requests/"
 
+# Device pairing (docs/device-api-v1.md): a new device has no credential yet.
+# It creates a request and polls it; the opaque request id is the capability.
+# The approval is a Decision, which needs a signed-in admin.
+_DEVICE_PAIR_BASE = "/api/devices/pair-requests"
+
 # Cluster pairing: announce and claim are unauthenticated (the pairing code is
 # the proof of possession).  Pending and confirm require an admin session and
 # are NOT exempt.  Worker register and heartbeat are session-exempt because the
@@ -869,6 +825,12 @@ _LLM_GATEWAY_SPEECH = "/api/llm/v1/audio/speech"  # local text-to-speech
 # the client, not as "bad credentials".
 _LLM_GATEWAY_PREFIX = "/api/llm/"
 
+# taOS MCP server for deployed agents (routes/mcp_agent.py). The agent's own
+# gateway key is the credential and the ROUTE checks it (kind "agent" only,
+# 401 otherwise). One exact path; every method on it is exempt so an MCP
+# client's GET/DELETE probes get the route's answer, not a session redirect.
+_MCP_AGENT_PATH = "/mcp/agent"
+
 # Screencast media (routes/cast.py): a TV fetches the cast media URL ITSELF and
 # carries no session, cookie or bearer. The cast token in the URL IS the
 # credential and the ROUTE enforces it (401 unknown/expired/revoked, 403 wrong
@@ -884,7 +846,7 @@ _CAST_MEDIA_PREFIX = "/cast/media/"
 # request.state.is_admin and short-circuit the route's check. The agent-model
 # surface (/v1/models) is credential-owned too, but its dependency reads only the
 # consent key and ignores is_admin, so it needs no exclusion here.
-_CREDENTIAL_OWNED_EXEMPT_PATHS = frozenset({_LLM_GATEWAY_MODELS})
+_CREDENTIAL_OWNED_EXEMPT_PATHS = frozenset({_LLM_GATEWAY_MODELS, _MCP_AGENT_PATH, "/api/cluster/lock-feed", "/api/saver/v1/activity"})
 
 
 def _unauthenticated(path: str, body: dict) -> JSONResponse:
@@ -1031,6 +993,14 @@ def _drop_session_cookie(request: Request) -> None:
         request.__dict__.pop(cached, None)
 
 
+def _pair_call_with_sign_in(request: Request, path: str) -> bool:
+    """A pair call that carries a credential goes through the gate like any
+    other; only a device with none takes the exemption."""
+    return path.startswith(_DEVICE_PAIR_BASE) and (
+        "authorization" in request.headers or "taos_session" in request.cookies
+    )
+
+
 def _is_exempt(method: str, path: str) -> bool:
     """Return True if this request should bypass the auth gate.
 
@@ -1057,6 +1027,12 @@ def _is_exempt(method: str, path: str) -> bool:
     """
     if path in EXEMPT_PATHS or any(path.startswith(p) for p in EXEMPT_PREFIXES):
         return True
+    # Coding sessions collector: the route checks the collector credential
+    # itself. That credential passes no other gate.
+    if method == "POST" and path in ("/api/coding-sessions/collector/sync",
+                                     "/api/coding-sessions/collector/pages/next",
+                                     "/api/coding-sessions/collector/pages/answer"):
+        return True
     # POST /api/agents/auth-requests (exact) — external agent creates a request.
     if method == "POST" and path == _AUTH_REQUEST_BASE:
         return True
@@ -1064,6 +1040,26 @@ def _is_exempt(method: str, path: str) -> bool:
     # single path segment after the prefix (no further slashes → not a subaction).
     if method == "GET" and path.startswith(_AUTH_REQUEST_PREFIX):
         tail = path[len(_AUTH_REQUEST_PREFIX):]
+        if tail and "/" not in tail:
+            return True
+    # A collector asking to be allowed; the poll checks the request's own secret.
+    if method == "POST" and path == "/api/coding-sessions/collector/requests":
+        return True
+    # A paired worker about its own containers; signed, checked by the route.
+    if method == "POST" and path in ("/api/cluster/coding-collector/containers",
+                                     "/api/cluster/coding-collector/credential"):
+        return True
+    if method == "GET" and re.fullmatch(r"/api/coding-sessions/collector/requests/[0-9a-f]{32}", path):
+        return True
+    if method == "POST" and path == _DEVICE_PAIR_BASE:
+        return True
+    if method == "GET" and path.startswith(_DEVICE_PAIR_BASE + "/"):
+        tail = path[len(_DEVICE_PAIR_BASE) + 1:]
+        if tail and "/" not in tail and tail != "active":  # the owner's route
+            return True
+    # The scan step: the device secret and the scan secret are the proof.
+    if method == "POST" and path.startswith(_DEVICE_PAIR_BASE + "/") and path.endswith("/scan"):
+        tail = path[len(_DEVICE_PAIR_BASE) + 1:-len("/scan")]
         if tail and "/" not in tail:
             return True
     # Cluster pairing — announce and claim are unauthenticated.
@@ -1143,9 +1139,11 @@ def _is_exempt(method: str, path: str) -> bool:
         return True
     if method == "POST" and path == _LLM_GATEWAY_SPEECH:
         return True
+    if path == _MCP_AGENT_PATH:
+        return True
     # Cast media -- cast-token auth lives in the route (see the constants
     # block above). Read methods only.
-    if method in ("GET", "HEAD") and path.startswith(_CAST_MEDIA_PREFIX):
+    if (method == "GET" and path == "/api/saver/v1/activity") or (method in ("GET", "HEAD") and path.startswith(_CAST_MEDIA_PREFIX)):
         return True
     # Device-link wire endpoints -- authenticated by paired peer token plus
     # Ed25519 envelope signature by the wire router's SignedWireRoute (the
@@ -1219,12 +1217,11 @@ class AuthMiddleware(BaseHTTPMiddleware):
         # endpoints, cluster heartbeat). Without this, a cached old client
         # could bypass onboarding by hitting an /api endpoint that the
         # not-configured branch used to allow through unconditionally.
-        #
         # Exempt paths do not require auth, but if a valid session cookie is
         # present we preserve the caller's identity so route handlers can serve
         # a reduced view to unauthenticated callers and the full view to
         # authenticated admins (e.g. GET /api/cluster/workers).
-        if _is_exempt(request.method, path):
+        if _is_exempt(request.method, path) and not _pair_call_with_sign_in(request, path):
             token = request.cookies.get("taos_session")
             if token:
                 user_agent = request.headers.get("user-agent", "")
@@ -1236,6 +1233,7 @@ class AuthMiddleware(BaseHTTPMiddleware):
                         user_record.get("is_admin") if user_record else False
                     )
                     request.state.via = "session"
+                    request.state.session_validated = True  # cookie-only memo for verify_csrf
                     return await call_next(request)
             # taOS #3227: on exempt GET paths, a valid bearer token also
             # authenticates the caller. Headless integrations (local token,
@@ -1262,7 +1260,7 @@ class AuthMiddleware(BaseHTTPMiddleware):
                         if bound_agent is False:
                             return _unauthenticated(path, {"error": "Authentication required"})
                         if bound_agent:
-                            return await _call_and_record_bound_agent(
+                            return await call_and_record_bound_agent(
                                 request, call_next, auth_mgr, bound_agent
                             )
                         return await call_next(request)
@@ -1420,7 +1418,7 @@ class AuthMiddleware(BaseHTTPMiddleware):
                 if bound_agent is False:
                     return _unauthenticated(path, {"error": "Authentication required"})
                 if bound_agent:
-                    return await _call_and_record_bound_agent(
+                    return await call_and_record_bound_agent(
                         request, call_next, auth_mgr, bound_agent
                     )
                 return await call_next(request)
@@ -1475,6 +1473,7 @@ class AuthMiddleware(BaseHTTPMiddleware):
                 else:
                     is_allowlisted = (
                         path in _AGENT_TOKEN_PATHS
+                        or (request.method == "POST" and re.match(r"^/api/a2a/bus/inbox/[0-9]+/state$", path))
                         or _is_agent_task_path(request.method, path)
                         or _is_agent_doc_review_path(request.method, path)
                         or _is_agent_notes_path(request.method, path)
@@ -1488,6 +1487,7 @@ class AuthMiddleware(BaseHTTPMiddleware):
                         or _is_agent_bio_path(request.method, path)
                         or _is_agent_secrets_self_path(request.method, path)
                         or _is_agent_auth_broker_path(request.method, path)
+                        or (request.method, path) == ("POST", "/api/activity/reviews")  # verifies the agent itself
                         or _is_container_request_action_path(request.method, path)
                         or _is_agent_container_quota_path(request.method, path)
                         or _is_agent_skill_exec_path(request.method, path)
@@ -1610,7 +1610,6 @@ class AuthMiddleware(BaseHTTPMiddleware):
             return await call_next(request)
 
         # 4) Session cookie
-        # Check session cookie
         token = request.cookies.get("taos_session")
         if token:
             user_agent = request.headers.get("user-agent", "")
@@ -1622,6 +1621,7 @@ class AuthMiddleware(BaseHTTPMiddleware):
                     user_record.get("is_admin") if user_record else False
                 )
                 request.state.via = "session"
+                request.state.session_validated = True  # cookie-only memo for verify_csrf
                 return await call_next(request)
 
         # First boot: no user yet. Browsers go to the desktop, whose OOBE

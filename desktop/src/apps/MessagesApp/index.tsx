@@ -51,11 +51,8 @@ import { AllThreadsList } from "../chat/AllThreadsList";
 import { ChannelSwitcher } from "../chat/ChannelSwitcher";
 import { useChatNotifications } from "../chat/useChatNotifications";
 import { AgentSessionControls } from "../chat/AgentSessionControls";
-import {
-  fetchConversations,
-  createConversation,
-  type AgentConversation,
-} from "../chat/agent-sessions";
+import { AgentActions } from "../chat/AgentActions";
+import { useAgentSession } from "./useAgentSession";
 import { MessageInput } from "../chat/MessageInput";
 import { applyUnreadTick, channelNavTarget } from "../chat/tick-nav";
 import { detectComposerToken, spliceComposerToken } from "../chat/composer-tokens";
@@ -67,8 +64,8 @@ import { AttachmentGallery } from "../chat/AttachmentGallery";
 import {
   pinMessage, unpinMessage, listPins,
   editMessage as apiEditMessage, deleteMessage as apiDeleteMessage,
-  editAgentReply as apiEditAgentReply,
-  markUnread as apiMarkUnread,
+  editAgentReply as apiEditAgentReply, markUnread as apiMarkUnread,
+  forkConversation as apiForkConversation,
 } from "@/lib/chat-messages-api";
 import { getReceipts, markSeen, type Receipt } from "@/lib/a2a-receipts-api";
 import { projectsApi, type Project } from "@/lib/projects";
@@ -99,6 +96,8 @@ import { A2aBusMessageView, useBusChannels } from "../chat/A2aBusPanel";
 import { useRefreshOnFocus } from "@/hooks/use-refresh-on-focus";
 import { useDecisionEventsStore } from "@/stores/decision-events-store";
 import { MobileMessagesToolbar } from "./MobileMessages";
+import { CompareView } from "../chat/CompareView";
+import { useCompareMode } from "../chat/use-compare-mode";
 
 /* ------------------------------------------------------------------ */
 /*  Types                                                              */
@@ -1226,8 +1225,6 @@ export function MessagesApp({
   const [archivedAgents, setArchivedAgents] = useState<ArchivedAgentEntry[]>([]);
   const [agentRosterReady, setAgentRosterReady] = useState(false);
   const [selectedChannel, setSelectedChannel] = useState<string | null>(null);
-  const [agentConversations, setAgentConversations] = useState<AgentConversation[]>([]);
-  const [creatingConversation, setCreatingConversation] = useState(false);
   const selectedChannelRef = useRef<string | null>(null);
   // External taOSmd coordination bus (read-only). Selecting a bus channel is a
   // separate mode from the internal project channels: when busSelected is set,
@@ -1252,6 +1249,7 @@ export function MessagesApp({
   const [input, setInput] = useState("");
   const [wsStatus, setWsStatus] = useState<WsStatus>("disconnected");
   const [showCreate, setShowCreate] = useState(false);
+  const compare = useCompareMode(); // #137 split-view comparison
   const [showEmoji, setShowEmoji] = useState<{ messageId: string; rect: DOMRect } | null>(null); // message id + anchor
   const [viewingCanvas, setViewingCanvas] = useState<{ url: string; title?: string } | null>(null);
   const [newChannel, setNewChannel] = useState({ name: "", type: "topic" as "topic" | "group", topic: "" });
@@ -2532,6 +2530,16 @@ export function MessagesApp({
     }
   };
 
+  const handleFork = async (msgId: string) => {
+    setOverflowMenu(null);
+    const ch = selectedChannel;
+    if (!ch) return;
+    try {
+      const newChannelId = await apiForkConversation(ch, msgId);
+      if (newChannelId) { await fetchChannels(); setSelectedChannel(newChannelId); }
+    } catch (e) { setSendError((e as Error).message); }
+  };
+
   const handlePinRequest = async (msgId: string) => {
     try {
       await pinMessage(msgId);
@@ -2593,46 +2601,24 @@ export function MessagesApp({
   const currentChannel = allChannels.find((c) => c.id === selectedChannel);
   const isCurrentArchived = currentChannel?.settings?.archived === true;
 
-  /* ---- agent conversation sessions (#2123) ---- */
-  const dmAgentSlug =
-    currentChannel?.type === "dm"
-      ? (currentChannel.members ?? []).find((m) => m !== "user")
-      : undefined;
-
-  const lastMessageId = messages.length ? (messages[messages.length - 1]?.id ?? null) : null;
-  useEffect(() => {
-    if (!dmAgentSlug) {
-      setAgentConversations([]);
-      return;
-    }
-    let cancelled = false;
-    fetchConversations(dmAgentSlug)
-      .then((list) => { if (!cancelled) setAgentConversations(list); })
-      .catch(() => { if (!cancelled) setAgentConversations([]); });
-    return () => { cancelled = true; };
-  }, [dmAgentSlug, selectedChannel, lastMessageId]);
-
-  const handleNewConversation = useCallback(async () => {
-    if (!dmAgentSlug || creatingConversation) return;
-    const originChannel = selectedChannelRef.current;
-    setCreatingConversation(true);
-    try {
-      const conv = await createConversation(dmAgentSlug, scope?.projectId);
-      await fetchChannels();
-      // If the user navigated away while creation was in flight, the
-      // new session simply exists in the list — do not select it over
-      // the channel the user chose in the meantime.
-      if (selectedChannelRef.current !== originChannel) return;
-      setAgentConversations(
-        await fetchConversations(dmAgentSlug).catch(() => [] as AgentConversation[]),
-      );
-      handleSelectChannel(conv.id);
-    } catch {
-      /* ignore — the selector stays on the current conversation */
-    } finally {
-      setCreatingConversation(false);
-    }
-  }, [dmAgentSlug, creatingConversation, fetchChannels, handleSelectChannel, scope?.projectId]);
+  /* ---- agent conversation sessions + actions (#2123) ----
+   * Moved to useAgentSession.ts (size ratchet); same behaviour, one call site. */
+  const {
+    dmAgentSlug,
+    agentShortcuts,
+    desktopStatus,
+    agentConversations,
+    creatingConversation,
+    handleNewConversation,
+  } = useAgentSession({
+    currentChannel,
+    selectedChannel,
+    lastMessageId: messages.length ? (messages[messages.length - 1]?.id ?? null) : null,
+    projectId: scope?.projectId,
+    fetchChannels,
+    handleSelectChannel,
+    selectedChannelRef,
+  });
   // #1741: derive the stall banner. Silent for the first 20s of no activity
   // (healthy responses resolve well before then), a soft "taking longer" hint
   // after, and an amber "may be stalled" warning with a recovery pointer at 75s.
@@ -2918,6 +2904,14 @@ export function MessagesApp({
               </div>
             )}
           </div>
+          {dmAgentSlug && (
+            <AgentActions
+              agentSlug={dmAgentSlug}
+              shortcuts={agentShortcuts}
+              desktopStatus={desktopStatus}
+              isMobile
+            />
+          )}
         </header>
       )}
       {selectedChannel && dmAgentSlug && (
@@ -3242,9 +3236,14 @@ className="shrink-0 p-0.5 rounded hover:bg-shell-surface-active transition-color
         hasSelectedChannel={selectedChannel !== null}
         title={title}
         onNewChannel={() => setShowCreate(true)}
+        onToggleCompare={compare.toggle}
+        compareActive={compare.active}
       />
-
-      {/* Master-detail — MobileSplitView handles mobile single-pane + desktop split */}
+      {compare.active ? (
+        <div className="flex-1 min-h-0">
+          <CompareView panes={compare.panes} send={compare.send} agents={compare.agents} phone={isMobile} onPanesChange={compare.setPanes} />
+        </div>
+      ) : (
       <div className="flex-1 min-h-0 overflow-hidden">
         <MobileSplitView
           selectedId={selectedChannel ?? busSelected}
@@ -3254,12 +3253,22 @@ className="shrink-0 p-0.5 rounded hover:bg-shell-surface-active transition-color
           // (and its toolbar), so suppressing the nav title removes the doubled
           // name and the dead space it took up. Desktop keeps it.
           detailTitle={isMobile ? undefined : (busSelected ?? currentChannel?.name)}
+          detailActions={
+            !isMobile && dmAgentSlug ? (
+              <AgentActions
+                agentSlug={dmAgentSlug}
+                shortcuts={agentShortcuts}
+                desktopStatus={desktopStatus}
+              />
+            ) : undefined
+          }
           listWidth={240}
           hideDetailNav={isMobile && selectedChannel !== null && busSelected === null}
           list={channelListUI}
           detail={messageAreaUI}
         />
       </div>
+      )}
 
       {/* ---- Message Overflow Menu ---- */}
       {overflowMenu && (() => {
@@ -3275,7 +3284,7 @@ className="shrink-0 p-0.5 rounded hover:bg-shell-surface-active transition-color
             onCopyLink={() => handleCopyLink(msg.id)}
             onCopyText={() => handleCopyText(msg.id)}
             onPin={() => handlePin(msg)}
-            onMarkUnread={() => handleMarkUnread(msg.id)}
+            onMarkUnread={() => handleMarkUnread(msg.id)} onFork={() => handleFork(msg.id)}
             onClose={() => setOverflowMenu(null)}
           />
         );

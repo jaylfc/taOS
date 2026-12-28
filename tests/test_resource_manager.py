@@ -148,7 +148,6 @@ class TestDetectNpu:
             return real_read_text(self, *args, **kwargs)
         monkeypatch.setattr(_Path, "read_text", fake_read_text)
 
-        real_run = hw_mod._run
         def fake_run(*a, **k):
             return ""
         monkeypatch.setattr(hw_mod, "_run", fake_run)
@@ -178,10 +177,14 @@ class TestDetectGpu:
     def test_parses_nvidia_smi_output(self):
         mock_result = MagicMock()
         mock_result.returncode = 0
-        mock_result.stdout = "RTX 4090, 24576, 1\n"
-        with patch("subprocess.run", return_value=mock_result) as mock_run:
+        mock_result.stdout = "0, GPU-aaaa, RTX 4090, 24576, 100\n"
+        with patch("shutil.which", return_value="/usr/bin/nvidia-smi"), patch(
+            "subprocess.run", return_value=mock_result
+        ) as mock_run:
             result = _detect_gpu()
-        assert result == {"name": "RTX 4090", "vram_mb": 24576, "count": 1}
+        assert result["name"] == "RTX 4090"
+        assert result["vram_mb"] == 24576
+        assert result["count"] == 1
         mock_run.assert_called_once()
 
     def test_returns_empty_when_nvidia_smi_fails(self):
@@ -351,15 +354,6 @@ class TestResourceManager:
         from tinyagentos.scheduling.resource_manager import ResourceManager
         queue = AsyncMock()
         mgr = ResourceManager(job_queue=queue, ollama_url="http://ollama:11434")
-
-        fake_snap = _make_snapshot(
-            cpu_cores=8,
-            npu_cores=3,
-            gpu={"name": "RTX 4090", "vram_mb": 24576, "count": 1},
-            ram_available_mb=16384,
-            ollama_models=["qwen3.5:4b"],
-            cluster_workers=[{"name": "w1"}],
-        )
 
         with (
             patch("tinyagentos.scheduling.resource_manager._count_cpu_cores", return_value=8),

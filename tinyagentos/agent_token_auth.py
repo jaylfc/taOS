@@ -107,10 +107,10 @@ async def _active_project_grants_by_project(
     registry,
     grants_store,
     canonical_id: str,
-    scope: str,
+    scope: str | tuple[str, ...],
     now: datetime | None = None,
 ) -> dict[str, dict]:
-    """Internal helper returning active grants keyed by project_id.
+    """Active grants of ``scope`` (any one of them, for a tuple) keyed by project_id.
 
     Same logic as ``active_project_grants`` but preserves the full grant dict
     for each project. Used by ``check_agent_project_grants`` to avoid
@@ -123,10 +123,10 @@ async def _active_project_grants_by_project(
     if now is None:
         now = datetime.now(timezone.utc)
 
-    grants = await grants_store.list_grants(canonical_id)
+    wanted = (scope,) if isinstance(scope, str) else scope
     by_project: dict[str, dict] = {}
-    for g in grants:
-        if g.get("scope") != scope:
+    for g in await grants_store.list_grants(canonical_id):
+        if g.get("scope") not in wanted:
             continue
         pid = g.get("project_id")
         if not pid:
@@ -508,14 +508,14 @@ async def check_agent_scope_for_project(
 
 
 async def check_agent_project_grants(
-    request: Request, required_scope: str
+    request: Request, required_scope: str | tuple[str, ...]
 ) -> tuple[Optional[str], dict[str, dict]]:
     """Resolve an agent's project-bound grants with ONE grant-store read.
 
     This is the cross-project sibling of ``check_agent_scope_for_project``: it
     performs the SAME full identity chain (EdDSA signature, active registry
     record, rotation cutoff) exactly once, then returns every ACTIVE grant of
-    ``required_scope`` keyed by ``project_id`` so a caller can authorize many
+    ``required_scope`` (a tuple: any of them) keyed by ``project_id`` so a caller can authorize many
     projects in O(1) per project instead of re-fetching ``list_grants`` and
     re-verifying the token for each one (the N+1 that a multi-project aggregate
     would otherwise pay).

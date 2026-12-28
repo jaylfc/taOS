@@ -204,9 +204,17 @@ def test_installer_pip_uses_constraints_file():
         if not match:
             continue
         args = match.group(1)
-        assert f"-c {constraints_rel}" in args, (
+        assert f"-c {constraints_rel}" in args or '-c "$_pins"' in args, (
             f"pip install in install-server.sh lacks -c {constraints_rel}: {stripped}"
         )
+    # "$_pins" is the committed file; on Alpine without the onnxruntime line and
+    # nothing else (test_alpine_uses_its_own_onnxruntime runs it).
+    pins = [line.strip() for line in installer.read_text().splitlines() if "_pins=" in line]
+    assert pins == [
+        f"local _pins={constraints_rel}",
+        "_pins=.venv/install-constraints.txt",
+        '_pins="$(_controller_constraints)" || return 1',
+    ]
 
 
 def test_constraints_file_matches_lock():

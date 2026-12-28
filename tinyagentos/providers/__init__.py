@@ -119,3 +119,15 @@ CHAT_BACKEND_TYPE_MAP: dict[str, str] = {
     "rkllama": "ollama_chat",
     "hailo-ollama": "ollama_chat",
 }
+
+
+def repoint(backend: dict, url: str) -> None:
+    """Change a configured backend's URL.
+
+    ``engine`` is the owner's word about the server at the OLD address, so a new
+    address drops it: the gateway then stops sending engine-specific headers
+    until the owner marks the new one.
+    """
+    if url.rstrip("/") != str(backend.get("url", "")).rstrip("/"):
+        backend.pop("engine", None)
+    backend["url"] = url

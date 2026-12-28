@@ -4,6 +4,15 @@ import { type AgentModel } from "@/components/ModelPickerFlow";
 /*  Shared types                                                        */
 /* ------------------------------------------------------------------ */
 
+export interface AgentPermissions {
+  filesystem?: "read" | "write" | "none";
+  network?: "allow" | "deny" | "allowlist";
+  network_allowlist?: string[];
+  clipboard?: "yes" | "no";
+  camera?: "yes" | "no";
+  audio?: "yes" | "no";
+}
+
 export interface Agent {
   name: string;
   display_name?: string;
@@ -30,6 +39,8 @@ export interface Agent {
   migrated_to_v2_personas?: boolean;
   framework_version_sha?: string | null;
   memory_mode?: "both" | "framework" | "taosmd";
+  /** Declared permissions (taOS #133): recorded, not enforced. */
+  permissions?: AgentPermissions;
 }
 
 export interface DiskState {

@@ -19,9 +19,11 @@ def test_new_id_rejects_unknown_prefix():
         new_id("bad")
 
 
-def test_friendly_project_id_uses_slug_and_month():
+def test_friendly_project_id_uses_slug_and_creation_day():
     from tinyagentos.projects.ids import friendly_project_id
-    assert friendly_project_id("taOS", now=1759276800) == "prj-taos-2510"
+    # tsk-2r3uiy: the id carries the creation DAY as DDMMYY (UTC), not yymm.
+    # 1759276800 = 2025-10-01T00:00:00Z.
+    assert friendly_project_id("taOS", now=1759276800) == "prj-taos-011025"
 
 
 def test_friendly_project_id_empty_stem_falls_back():

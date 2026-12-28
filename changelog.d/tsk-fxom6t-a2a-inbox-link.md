@@ -1,0 +1,4 @@
+### Added
+- A2A bus delivery link for agents: `POST /api/a2a/bus/link/claim`, `POST /api/a2a/bus/link/heartbeat`, `GET /api/a2a/bus/inbox/stream` (SSE), `POST /api/a2a/bus/inbox/{id}/state` and `POST /api/a2a/bus/ack`, all through the controller with the agent's own registry token (`a2a_receive`). The agent is only the token's verified `sub`; a signed-in person and the host local token are refused.
+- taOSmd's status and body pass through unchanged on the link routes (a 409 stays a 409); a 404 (older bus) or a shared-token 401 is reported plainly instead of retried in a loop. The stream ends within 15 s when the read right is taken away and at once when the client goes away; a refusal at the opening keeps its own status and body.
+- `intent` and `kind` are now passed on at send (`POST /api/a2a/bus/send`); they were dropped before, so a message the bus should see as a request arrived as none.

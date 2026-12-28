@@ -53,22 +53,26 @@ def _detect_npu() -> int:
 
 
 def _detect_gpu() -> dict:
-    """Detect GPU via nvidia-smi. Returns {name, vram_mb, count} or empty dict."""
+    """Detect NVIDIA GPUs. Returns {name, vram_mb, count} or empty dict.
+
+    ``name`` is the first card's, ``vram_mb`` is summed over every card and
+    ``count`` is the number of cards. ``devices`` lists each card by UUID.
+    """
     try:
-        import subprocess
-        result = subprocess.run(
-            ["nvidia-smi", "--query-gpu=name,memory.total,count", "--format=csv,noheader,nounits"],
-            capture_output=True, text=True, timeout=5,
-        )
-        if result.returncode == 0:
-            line = result.stdout.strip().split("\n")[0]
-            parts = [p.strip() for p in line.split(",")]
-            if len(parts) >= 2:
-                return {
-                    "name": parts[0],
-                    "vram_mb": int(float(parts[1])),
-                    "count": int(parts[2]) if len(parts) > 2 else 1,
-                }
+        from tinyagentos.gpu_probe import probe_gpus
+
+        devices = probe_gpus(timeout=5)
+        if devices:
+            return {
+                "name": devices[0].name,
+                "vram_mb": sum(d.total_mb for d in devices),
+                "count": len(devices),
+                "devices": [
+                    {"uuid": d.uuid, "index": d.index, "name": d.name,
+                     "vram_mb": d.total_mb}
+                    for d in devices
+                ],
+            }
     except Exception:
         pass
     return {}

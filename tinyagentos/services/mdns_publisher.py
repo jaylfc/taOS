@@ -13,6 +13,10 @@ This is a *nice-to-have* -- if multicast is disabled, a port is already
 bound by another responder, or anything else goes wrong, we log and move
 on. The controller's HTTP server is still reachable via its IP address.
 
+Only the addresses of real network cards are announced
+(:mod:`tinyagentos.services.lan_addresses`), each on its own network through
+its own zeroconf instance.
+
 Coexists fine with a system avahi-daemon: multiple responders on the
 same multicast group is normal mDNS behaviour, not a conflict.
 
@@ -37,10 +41,15 @@ import secrets
 import socket
 from pathlib import Path
 
-from zeroconf import AddressResolver, ServiceInfo
-from zeroconf.asyncio import AsyncZeroconf
+from zeroconf import AddressResolver, IPVersion, ServiceInfo
+from zeroconf.asyncio import AsyncServiceInfo, AsyncZeroconf
 
 from tinyagentos.atomic_io import atomic_write_text
+from tinyagentos.services.lan_addresses import (
+    hear_only_own_card,
+    published_ipv4,
+    same_network,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -56,6 +65,18 @@ TXT_KEY_TIER = "tier"
 _HOSTNAME_PATTERN = re.compile(r"^taos(-[a-z0-9]{4})?\.local\.$")
 
 
+def _default_route_ipv4() -> str | None:
+    """The address the default route leaves from (a UDP connect, nothing sent)."""
+    try:
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sock:
+            sock.connect(("8.8.8.8", 80))
+            return sock.getsockname()[0]
+    except OSError as exc:
+        # No default route (offline LAN, gateway-less switch).
+        logger.debug("mDNS: default-route probe failed: %s", exc)
+        return None
+
+
 def _detect_primary_ipv4() -> list[str]:
     """Return all non-loopback, non-link-local IPv4 addresses.
 
@@ -65,15 +86,7 @@ def _detect_primary_ipv4() -> list[str]:
     enumerates every interface without requiring network I/O, so the
     service still publishes on hosts with no default route.
     """
-    primary: str | None = None
-    try:
-        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sock:
-            sock.connect(("8.8.8.8", 80))
-            primary = sock.getsockname()[0]
-    except OSError as exc:
-        # No default route (offline LAN, gateway-less switch): the ifaddr
-        # enumeration below still finds the interfaces.
-        logger.debug("mDNS: default-route probe failed, using ifaddr: %s", exc)
+    primary = _default_route_ipv4()
 
     try:
         import ifaddr
@@ -174,6 +187,15 @@ async def choose_hostname(zc: AsyncZeroconf, data_dir: Path, own_ips: list[str])
     return candidate
 
 
+async def heard_addresses(zc, type_: str, name: str) -> list[str]:
+    """The IPv4 addresses answered for ``name`` on ``zc``'s network, or none."""
+    await zc.zeroconf.async_wait_for_start()
+    info = AsyncServiceInfo(type_, name)
+    if await info.async_request(zc.zeroconf, 1500):
+        return info.parsed_addresses(IPVersion.V4Only)
+    return []
+
+
 class MdnsPublisher:
     """Publishes the controller as ``_http._tcp`` on the local network."""
 
@@ -187,7 +209,9 @@ class MdnsPublisher:
         fingerprint: str | None = None,
         tier: str | None = None,
         advertise_tier: bool = True,
+        sys_root: Path = Path("/sys"),
     ) -> None:
+        self._sys_root = sys_root
         self._data_dir = data_dir
         self._service_name = service_name
         self._port = port
@@ -203,9 +227,8 @@ class MdnsPublisher:
         # advertise_tier=False keeps it out of the TXT records; the URL
         # and fingerprint -- what pairing actually needs -- still go out.
         self._advertise_tier = advertise_tier
-        self._zc: AsyncZeroconf | None = None
-        self._info: ServiceInfo | None = None
-        self._discovery_info: ServiceInfo | None = None
+        # One (zeroconf instance, registered records) pair per announced card.
+        self._links: list[tuple[AsyncZeroconf, list[ServiceInfo]]] = []
         self._active = False
         self._chosen_hostname: str = "taos.local."
         self._service_instance_name: str | None = None
@@ -264,94 +287,129 @@ class MdnsPublisher:
             finally:
                 await zc.async_close()
 
-            # Build ServiceInfo with chosen hostname
+            announce = published_ipv4(
+                addresses, _default_route_ipv4(), self._sys_root
+            )
+            if not announce:
+                logger.warning(
+                    "mDNS: skipping publish: no network card or default route"
+                )
+                return
+            for ip in announce:
+                try:
+                    await self._publish_on(ip)
+                except Exception:
+                    logger.exception("mDNS: publish on %s failed", ip)
+        except Exception:
+            logger.exception("mDNS: publish failed — continuing without")
+            self._active = False
+
+    async def _link_heard_on(self, zc, ip: str) -> list[ServiceInfo] | None:
+        """The records of an earlier card that answers on this card's network.
+
+        Overlapping prefixes are no proof of one network, so the record has to
+        be heard here, with that card's address and no other.
+        """
+        links = {socket.inet_ntoa(r[0].addresses[0]): r for _, r in self._links}
+        for address, records in links.items():
+            if not same_network(address, ip):
+                continue
+            heard = await heard_addresses(zc, records[0].type, records[0].name)
+            if heard and set(heard) <= set(links):
+                return links[heard[0]]
+        return None
+
+    async def _publish_on(self, ip: str) -> None:
+        """Announce one card's address on that card's network only."""
+        zc = AsyncZeroconf(interfaces=[ip])
+        try:
+            # An unbound listener answers other cards' queries too. One card
+            # is still announced then; unreachable would be worse.
+            if not hear_only_own_card(zc, ip) and self._links:
+                raise OSError("listener not bound to its card")
+            # On a network an earlier card already serves, those records are
+            # our own: without cooperating_responders zeroconf would take them
+            # for a conflict. On any other network the normal conflict check
+            # runs, as another controller may hold the name there.
+            shared = await self._link_heard_on(zc, ip)
+            ours = shared is not None
+            known = shared or (self._links[0][1] if self._links else [])
+            earlier = {i.type: i.name for i in known}
             info = ServiceInfo(
                 _SERVICE_TYPE,
-                f"{self._service_name}.{_SERVICE_TYPE}",
-                addresses=[socket.inet_aton(ip) for ip in addresses],
+                earlier.get(_SERVICE_TYPE, f"{self._service_name}.{_SERVICE_TYPE}"),
+                addresses=[socket.inet_aton(ip)],
                 port=self._port,
                 properties={"path": "/"},
                 server=self._chosen_hostname,
             )
-            zc = AsyncZeroconf()
-            try:
-                await zc.async_register_service(info, allow_name_change=True)
-            except Exception:
-                # async_register_service can raise after the AsyncZeroconf
-                # is constructed (port conflict, multicast disabled mid-init,
-                # etc.). Close the half-built instance so its sockets and
-                # multicast subscriptions don't leak; re-raise into the
-                # outer except for logging.
-                try:
-                    await zc.async_close()
-                except Exception:
-                    logger.exception(
-                        "mDNS: cleanup after failed register also failed"
-                    )
-                raise
-            self._zc = zc
-            self._info = info
-            self._service_instance_name = info.name
-            self._active = True
-            logger.info(
-                "mDNS: published %s at http://%s:%d/ (ips=%s)",
-                self._service_name,
-                self._chosen_hostname.rstrip("."),
-                self._port,
-                ", ".join(addresses),
+            await zc.async_register_service(
+                info,
+                allow_name_change=True,
+                cooperating_responders=ours,
             )
-            if self._fingerprint:
-                # Add-on to the _http publish: a failure here must not
-                # take the working registration down with it.
-                try:
-                    discovery_info = self._discovery_service_info(addresses)
-                    await zc.async_register_service(
-                        discovery_info, allow_name_change=True
-                    )
-                    self._discovery_info = discovery_info
-                    logger.info(
-                        "mDNS: published discovery service %s "
-                        "(fingerprint=%s..., tier=%s)",
-                        DISCOVERY_SERVICE_TYPE,
-                        self._fingerprint[:8],
-                        self._tier or "unknown",
-                    )
-                except Exception:
-                    logger.exception(
-                        "mDNS: discovery service publish failed -- "
-                        "continuing without"
-                    )
-                    self._discovery_info = None
         except Exception:
-            logger.exception("mDNS: publish failed — continuing without")
-            self._active = False
+            # Registration can fail after the sockets exist: close them.
+            try:
+                await zc.async_close()
+            except Exception:
+                logger.exception("mDNS: cleanup after failed register also failed")
+            raise
+        records = [info]
+        self._links.append((zc, records))
+        self._service_instance_name = self._links[0][1][0].name
+        self._active = True
+        logger.info(
+            "mDNS: published %s at http://%s:%d/ (ip=%s)",
+            self._service_name,
+            self._chosen_hostname.rstrip("."),
+            self._port,
+            ip,
+        )
+        if not self._fingerprint:
+            return
+        # Add-on to the _http publish: a failure here must not take the
+        # working registration down with it.
+        try:
+            discovery = self._discovery_service_info([ip])
+            discovery_name = earlier.get(DISCOVERY_SERVICE_TYPE)
+            if discovery_name:
+                discovery.name = discovery_name
+            await zc.async_register_service(
+                discovery,
+                allow_name_change=True,
+                cooperating_responders=ours and discovery_name is not None,
+            )
+            records.append(discovery)
+            logger.info(
+                "mDNS: published discovery service %s (fingerprint=%s..., tier=%s)",
+                DISCOVERY_SERVICE_TYPE,
+                self._fingerprint[:8],
+                self._tier or "unknown",
+            )
+        except Exception:
+            logger.exception(
+                "mDNS: discovery service publish failed -- continuing without"
+            )
 
     async def stop(self) -> None:
         """Unregister and close. No-op if start() failed."""
         if not self._active:
             return
         try:
-            if self._zc is not None:
+            for zc, records in self._links:
                 # Each step is attempted independently: one failing
-                # unregister must not skip the other, or the close.
-                if self._discovery_info is not None:
+                # unregister must not skip the others, or a close.
+                for info in reversed(records):
                     try:
-                        await self._zc.async_unregister_service(
-                            self._discovery_info
-                        )
+                        await zc.async_unregister_service(info)
                     except Exception:
-                        logger.exception("mDNS: discovery unregister failed")
-                if self._info is not None:
-                    try:
-                        await self._zc.async_unregister_service(self._info)
-                    except Exception:
-                        logger.exception("mDNS: unregister failed")
-                await self._zc.async_close()
-        except Exception:
-            logger.exception("mDNS: stop failed")
+                        logger.exception("mDNS: unregister of %s failed", info.type)
+                try:
+                    await zc.async_close()
+                except Exception:
+                    logger.exception("mDNS: close failed")
         finally:
             self._active = False
-            self._zc = None
-            self._info = None
-            self._discovery_info = None
+            self._links = []
             self._service_instance_name = None

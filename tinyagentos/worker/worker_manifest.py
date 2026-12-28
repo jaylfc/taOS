@@ -20,7 +20,7 @@ The file format is::
           "port": 9090,
           "vram_required_gb": 5.3,
           "health_url": "http://127.0.0.1:9090/health",
-          "capability": "text|embed|tts|asr"
+          "capability": "text|embed|text-to-speech|speech-to-text"
         }
       ]
     }

@@ -47,7 +47,7 @@ def _make_mock_secrets(*, private_key: str | None = None) -> MagicMock:
     """Return a mock SecretsStore that returns ``private_key`` for the App key."""
     secrets = MagicMock()
     if private_key is not None:
-        async def _get(name: str):
+        async def _get(name: str, **_kwargs):
             if name == "github-app-private-key":
                 return {"value": private_key}
             return None

@@ -3,7 +3,12 @@ import { X, Bell, BellOff, CheckCheck, Trash2, History } from "lucide-react";
 import { useNotificationStore, type Notification } from "@/stores/notification-store";
 import { useProcessStore } from "@/stores/process-store";
 import { getApp } from "@/registry/app-registry";
-import { markServerRead, markAllServerRead, fetchServerNotifications } from "@/lib/server-notifications";
+import {
+  markServerRead,
+  markAllServerRead,
+  fetchServerNotifications,
+  fetchNotificationHistory,
+} from "@/lib/server-notifications";
 import {
   getPushState,
   enableNotificationsPush,
@@ -14,6 +19,13 @@ import { SetupChecklist } from "@/components/SetupChecklist";
 import { ConsentActions, consentPayload } from "@/components/ConsentActions";
 import { SignInActions, signInPayload } from "@/components/SignInActions";
 import { useOsEvents } from "@/hooks/use-os-events";
+
+// tsk-cq63gg HYBRID (Jay's ruling 12-10 on PR 4805): the History tab is a
+// compact preview. The full view with filters and search lives in the
+// standalone Notification History app; this tab shows the last
+// HISTORY_PREVIEW_LIMIT notifications newest-first and hands off via the
+// "More history" button.
+const HISTORY_PREVIEW_LIMIT = 20;
 
 function formatTime(ts: number): string {
   const delta = Date.now() - ts;
@@ -159,6 +171,88 @@ function NotificationItem({
   );
 }
 
+// tsk-cq63gg HYBRID: compact History preview for the Notifications app tab.
+// Newest-first, capped at HISTORY_PREVIEW_LIMIT, with a hand-off button to
+// the full Notification History app (filters and search live there).
+function HistoryPreview() {
+  const openWindow = useProcessStore((s) => s.openWindow);
+  const [items, setItems] = useState<Notification[] | null>(null);
+  const [error, setError] = useState(false);
+  const [reloadKey, setReloadKey] = useState(0);
+
+  useEffect(() => {
+    let alive = true;
+    setError(false);
+    fetchNotificationHistory({ limit: HISTORY_PREVIEW_LIMIT })
+      .then((page) => {
+        if (!alive) return;
+        const sorted = [...page.items].sort((a, b) => b.timestamp - a.timestamp);
+        setItems(sorted.slice(0, HISTORY_PREVIEW_LIMIT));
+      })
+      .catch(() => {
+        if (alive) setError(true);
+      });
+    return () => {
+      alive = false;
+    };
+  }, [reloadKey]);
+
+  const openFullHistory = () => {
+    const size = getApp("notification-history")?.defaultSize ?? { w: 900, h: 600 };
+    openWindow("notification-history", size);
+  };
+
+  return (
+    <div className="flex flex-col flex-1 min-h-0">
+      <div className="flex-1 min-h-0 overflow-y-auto">
+        {items === null && !error && (
+          <div className="px-4 py-12 text-center">
+            <History size={24} className="mx-auto text-shell-text-tertiary mb-2" />
+            <p className="text-xs text-shell-text-tertiary">Loading history...</p>
+          </div>
+        )}
+        {error && (
+          <div className="px-4 py-12 text-center">
+            <p className="text-xs text-shell-text-tertiary mb-2">Could not load history.</p>
+            <button
+              onClick={() => setReloadKey((k) => k + 1)}
+              className="text-[11px] font-medium text-accent hover:underline"
+            >
+              Retry
+            </button>
+          </div>
+        )}
+        {items !== null && items.length === 0 && !error && (
+          <div className="px-4 py-12 text-center">
+            <History size={24} className="mx-auto text-shell-text-tertiary mb-2" />
+            <p className="text-xs text-shell-text-tertiary">No history yet</p>
+          </div>
+        )}
+        {items?.map((n) => (
+          <div key={n.id} className="border-b border-white/5 px-4 py-2.5">
+            <div className="flex items-center gap-2 min-w-0">
+              <span className="text-xs font-medium text-shell-text truncate">{n.title}</span>
+            </div>
+            <div className="flex items-center gap-2 mt-0.5">
+              <span className="text-[10px] text-shell-text-tertiary">{formatTime(n.timestamp)}</span>
+              <span className="text-[10px] text-shell-text-tertiary">.</span>
+              <span className="text-[10px] text-shell-text-tertiary">{n.source}</span>
+            </div>
+          </div>
+        ))}
+      </div>
+      <div className="border-t border-white/10 px-3 py-2">
+        <button
+          onClick={openFullHistory}
+          className="w-full px-3 py-1.5 text-xs font-medium rounded text-accent hover:bg-accent/10 transition-colors"
+        >
+          More history
+        </button>
+      </div>
+    </div>
+  );
+}
+
 export function NotificationsApp({ windowId: _windowId }: { windowId: string }) {
   const notifications = useNotificationStore((s) => s.notifications);
   const markRead = useNotificationStore((s) => s.markRead);
@@ -168,6 +262,11 @@ export function NotificationsApp({ windowId: _windowId }: { windowId: string }) 
   const archiveRead = useNotificationStore((s) => s.archiveRead);
   const openWindow = useProcessStore((s) => s.openWindow);
   const [checklistDismissed, setChecklistDismissed] = useState(false);
+  // tsk-cq63gg HYBRID: Inbox + History tabs. The History tab is a compact
+  // preview; the full view is the standalone Notification History app, which
+  // opens via the tab's "More history" button (and via the dock / redirects,
+  // which target that app directly, not this one).
+  const [tab, setTab] = useState<"inbox" | "history">("inbox");
 
   const active = useMemo(() => notifications.filter((n) => !n.archived), [notifications]);
 
@@ -198,11 +297,6 @@ export function NotificationsApp({ windowId: _windowId }: { windowId: string }) 
     void markAllServerRead();
   };
 
-  const openHistory = () => {
-    const size = getApp("notification-history")?.defaultSize ?? { w: 900, h: 600 };
-    openWindow("notification-history", size);
-  };
-
   return (
     <div className="flex flex-col h-full bg-shell-bg text-shell-text">
       {stale && (
@@ -214,54 +308,70 @@ export function NotificationsApp({ windowId: _windowId }: { windowId: string }) 
       {!checklistDismissed && (
         <SetupChecklist onDismissed={() => setChecklistDismissed(true)} />
       )}
-      <div className="flex-1 overflow-y-auto">
-        {active.length === 0 ? (
-          <div className="px-4 py-12 text-center">
-            <Bell size={24} className="mx-auto text-shell-text-tertiary mb-2" />
-            <p className="text-xs text-shell-text-tertiary">No notifications</p>
-          </div>
-        ) : (
-          <>
-            {active.map((n) => (
-              <NotificationItem
-                key={n.id}
-                n={n}
-                onDismiss={dismiss}
-                onResolveConsent={archiveRead}
-                onItemClick={handleItemClick}
-              />
-            ))}
-          </>
-        )}
-      </div>
-      <div className="border-t border-white/10 px-3 py-2 flex items-center gap-2">
-        {active.length > 0 && (
-          <>
-            <button
-              onClick={handleMarkAllRead}
-              className="p-1.5 rounded hover:bg-white/5"
-              title="Mark all read"
-            >
-              <CheckCheck size={14} className="text-shell-text-tertiary" />
-            </button>
-            <button
-              onClick={clearAll}
-              className="p-1.5 rounded hover:bg-white/5"
-              title="Clear all"
-            >
-              <Trash2 size={14} className="text-shell-text-tertiary" />
-            </button>
-          </>
-        )}
+      <div role="tablist" aria-label="Notification views" className="shrink-0 flex items-center gap-1 px-3 py-2 border-b border-white/10">
         <button
-          onClick={openHistory}
-          aria-label="View history"
-          className="flex-1 flex items-center justify-center gap-2 px-3 py-2 text-xs font-medium text-accent hover:bg-white/5 rounded transition-colors"
+          role="tab"
+          aria-selected={tab === "inbox"}
+          onClick={() => setTab("inbox")}
+          className={`px-3 py-1.5 text-xs font-medium rounded transition-colors ${tab === "inbox" ? "bg-accent/20 text-accent" : "text-shell-text-secondary hover:bg-white/5"}`}
         >
-          <History size={13} aria-hidden="true" />
-          View history
+          Inbox
+        </button>
+        <button
+          role="tab"
+          aria-selected={tab === "history"}
+          onClick={() => setTab("history")}
+          className={`px-3 py-1.5 text-xs font-medium rounded transition-colors ${tab === "history" ? "bg-accent/20 text-accent" : "text-shell-text-secondary hover:bg-white/5"}`}
+        >
+          History
         </button>
       </div>
+      {tab === "inbox" ? (
+        <>
+          <div className="flex-1 overflow-y-auto">
+            {active.length === 0 ? (
+              <div className="px-4 py-12 text-center">
+                <Bell size={24} className="mx-auto text-shell-text-tertiary mb-2" />
+                <p className="text-xs text-shell-text-tertiary">No notifications</p>
+              </div>
+            ) : (
+              <>
+                {active.map((n) => (
+                  <NotificationItem
+                    key={n.id}
+                    n={n}
+                    onDismiss={dismiss}
+                    onResolveConsent={archiveRead}
+                    onItemClick={handleItemClick}
+                  />
+                ))}
+              </>
+            )}
+          </div>
+          <div className="border-t border-white/10 px-3 py-2 flex items-center gap-2">
+            {active.length > 0 && (
+              <>
+                <button
+                  onClick={handleMarkAllRead}
+                  className="p-1.5 rounded hover:bg-white/5"
+                  title="Mark all read"
+                >
+                  <CheckCheck size={14} className="text-shell-text-tertiary" />
+                </button>
+                <button
+                  onClick={clearAll}
+                  className="p-1.5 rounded hover:bg-white/5"
+                  title="Clear all"
+                >
+                  <Trash2 size={14} className="text-shell-text-tertiary" />
+                </button>
+              </>
+            )}
+          </div>
+        </>
+      ) : (
+        <HistoryPreview />
+      )}
     </div>
   );
 }

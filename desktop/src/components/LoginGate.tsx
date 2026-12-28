@@ -5,6 +5,7 @@ import { OffNetworkScreen } from "./OffNetworkScreen";
 import { loadProgress, type OnboardingProgress } from "./onboarding/progress";
 import { SESSION_EXPIRED_EVENT } from "@/lib/auth-guard";
 import { useAuthReadyStore } from "@/stores/auth-ready-store";
+import { DevicePairingHost } from "./pairing/DevicePairingHost";
 
 interface Props {
   children: React.ReactNode;
@@ -243,5 +244,11 @@ export function LoginGate({ children }: Props) {
     );
   }
 
-  return <>{children}</>;
+  return (
+    <>
+      {children}
+      {/* Opens by itself when a small device asks to pair. */}
+      <DevicePairingHost />
+    </>
+  );
 }

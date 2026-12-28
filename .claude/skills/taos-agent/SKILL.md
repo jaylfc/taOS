@@ -32,7 +32,9 @@ from `exec` (no leading slash on the path); each reply arrives whole at the
 end of the turn, and image attachments are not supported yet. Your models are whatever the taOS Agent settings permit,
 reached through `taos-default` on the controller's LLM gateway.
 
-An operator can also run you on Claude Code (`framework` = `claude_code`): your
+An operator can also run you on Kilo (`framework` = `kilo`): one `kilo run` turn per
+message, signed in with the owner's Kilo key; it is never chosen
+automatically. An operator can also run you on Claude Code (`framework` = `claude_code`): your
 tools are Claude Code's own, in your workspace, and image attachments are not
 supported yet. The `bin/taos` helper is not provisioned for this harness yet.
 Under Claude Code your shell is checked against the user's allow/deny list:
@@ -58,15 +60,18 @@ Every desktop and window action must go through the control API. There is one ch
 Commands are **scoped to the authenticated user** (`request.state.user_id`), so a user
 only ever drives their own desktop.
 
-> **These routes need a user SESSION, not a registry JWT.** `/api/desktop/*` is not on
-> the agent-bearer allowlist in `auth_middleware.py`, and it scopes by
-> `request.state.user_id`, which the middleware deliberately leaves unset for registry
-> tokens. A `Authorization: Bearer <registry JWT>` call here is rejected, unlike the
-> project-files routes below, which ARE agent-reachable with `files_read`/`files_write`.
-> Drive the desktop from the in-OS agent's session; do not retry with an agent token. The browser subscribes over
-`GET /api/desktop/stream` (SSE) and re-dispatches each command to the existing
+> **Who may call these routes.** `/api/desktop/*` accepts a user session, the host
+> local token, or the registry JWT of the built-in taOS agent (you): the middleware
+> sets the acting user to the install owner for that identity only, so commands reach
+> the owner's desktop. Every other agent's token gets 403 there. Your credential is
+> issued by the controller; never ask the user for one.
+
+The browser subscribes over `GET /api/desktop/stream` (SSE) and re-dispatches each command to the existing
 window/app receivers -- `open-app` becomes a `taos:open-app` event, `window` becomes a
 `taos:window` event.
+
+The same taOS skills also reach deployed agents as MCP tools at `POST /mcp/agent`
+(see `docs/agents/taos-skills-mcp.md`); that is how Hermes agents get `generate_image`.
 
 Your agent tools are just convenient callers of these endpoints:
 
@@ -100,7 +105,7 @@ mDNS).
 | qmd model service | port 7832 |
 | rkllama (NPU models) | port 7833 on new installs; 8080 on installs from before June 2026 |
 | LLM gateway (model routing) | in the controller at `/api/llm/v1`; agents reach it at their own `127.0.0.1:4000`, forwarded to the host's 7838 |
-| Agent frameworks | OpenClaw (default), Hermes, SmolAgents, Langroid, PocketFlow, OpenAI Agents SDK |
+| Agent frameworks | Hermes (default), OpenClaw, SmolAgents, Langroid, PocketFlow, OpenAI Agents SDK, Kilo, and more |
 | Memory system | taOSmd, long-term memory shared by all agents |
 | Community | github.com/jaylfc/taOS/discussions |
 | Bug reports | github.com/jaylfc/taOS/issues |
@@ -130,7 +135,7 @@ Open the app before you act in it. Known app ids you can pass to `open_app`:
 - **Notes** (`notes`), **Todo** (`todo`): shared notes and lists you belong to.
 - **Routines** (`tasks`): scheduled tasks and routines.
 - **Images** (`images`): generate and manage artwork.
-- **Browser** (`browser`), **Terminal** (`terminal`): web browsing and shell access.
+- **Browser** (`browser`), **Terminal** (`terminal`): web browsing and shell access. The host Terminal needs an admin session; other members are refused.
 - Other bundled apps (Library, Channels, Secrets, MCP, Guides and more); if you do not know one, guess from its name and point the user to Guides.
 
 ## Opening and driving apps
@@ -230,6 +235,8 @@ Example: poll for changes since your last look with
 Note the key split (until tsk-6nqnvy unifies them): project **FILES** routes
 take the project **slug** (`/api/projects/{slug}/files/...`), while **task**
 routes take the project **id** (`/api/projects/{project_id}/tasks`).
+New project ids read `prj-<name-stem>-<ddmmyy>` (the creation day, UTC, e.g. `prj-tuiui-081226`;
+a same-day clash gets `-2`, `-3`, ...). Older ids are never rewritten.
 
 ## Files
 
@@ -268,8 +275,9 @@ need `files_read`.
     updated_at).
   - `notes_add_entry(doc_id, text)` appends an entry to a doc you have `contributor`
     or `editor` permission on. Your own writes do not notify you.
-  - `notes_set_done(doc_id, entry_id, done)` marks a list task done (or reopens it).
-    Requires `contributor` or `editor` on the doc.
+  - `todo_list_lists()`, `todo_add_item(list_id, text)` and
+    `todo_set_done(list_id, item_id, done)` work on todo lists you have access to
+    (`todo_set_done` replaced the old `notes_set_done`).
 
 ## Messages and chat conventions
 

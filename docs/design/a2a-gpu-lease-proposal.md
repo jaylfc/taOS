@@ -255,10 +255,11 @@ last heartbeat. But `free_vram_mb` is good enough for the 80% case.
 
 ### Multiple GPU resources on one worker
 `resource_id = "worker-name:gpu-cuda-0"` vs `"worker-name:gpu-cuda-1"` allows
-per-GPU leases. The free/used VRAM fields on WorkerInfo are per-worker (first GPU
-only today — `gpu_vram_snapshot()` probes GPU 0). Multi-GPU workers would need the
-heartbeat to report per-GPU VRAM before per-GPU leases work correctly; until then,
-a single `gpu-cuda-0` resource_id represents the worker's GPU capacity.
+per-GPU leases. Since tsk-3whzhd the heartbeat reports each card's VRAM
+(`gpu_devices`, `WorkerInfo.gpu_devices`) and a lease is admitted against the
+card it names (by id, uuid or `any`; `tinyagentos/cluster/gpu_devices.py`). The
+per-worker `free_vram_mb`/`used_vram_mb` fields remain for workers that send no
+per-card rows.
 
 ## Implementation Plan (prototype on fork)
 

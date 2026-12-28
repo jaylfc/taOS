@@ -19,14 +19,16 @@ Procedures and architecture for contributing to
   tinyagentos/                 ← server package
     app.py                     ← FastAPI app factory: lifespan, route registration
     config.py                  ← Platform config, hardware detection
-    routes/                    ← one APIRouter module per feature area (~170 modules)
+    routes/                    ← one APIRouter module per feature area (~200 modules)
     templates/                 ← minimal: agent_debugger.html only (frontend is React SPA)
     channel_hub/               ← framework-agnostic messaging: connectors + MessageRouter
     adapters/                  ← per-framework agent adapters (generic ~20 lines, acp ~500); each declares verification_status
     cluster/                   ← distributed compute: worker registry, task routing, GPU lease
     worker/                    ← cross-platform worker apps (system tray, Android, iOS); self-update: tinyagentos/worker/self_update.py, POST /api/cluster/workers/{name}/update-outcome, scripts/taos-deploy-helper.sh trigger-update (README section "Self-update")
     *_store.py, base_store.py  ← data layer: top-level BaseStore subclasses (aiosqlite); one SQLite file per store; no stores/ dir
-    chat/ projects/ mcp/       ← chat, project board/canvas/A2A, MCP proxy+permissions
+    chat/ projects/ mcp/       ← chat, project board/canvas/A2A, MCP proxy+permissions, `mcp/agent_server.py` (taOS skills at `/mcp/agent`)
+    llm_gateway/ gpu_broker/   ← in-process LLM gateway (the only LLM path; LiteLLM is gone) and the GPU job queue (off unless TAOS_GPU_QUEUE=on)
+    kilo_agent/ cli/taosctl/   ← Kilo agent deploy helpers; the taosctl CLI
     installers/ containers/    ← model/app installers; Docker + LXC backends
     migrations/                ← DB migrations
   desktop/                     ← React + TypeScript SPA (Vite)
@@ -52,7 +54,8 @@ Procedures and architecture for contributing to
   exists (`agent_debugger.html`); if you must touch it, match its existing Pico CSS + htmx style.
 - **Frontend** - React + TypeScript SPA in `desktop/`. Built with Vite: `npm run build` outputs
   to `static/desktop/` (gitignored). For development: `npm run dev` serves with hot reload on
-  port 5173. One concern per component; API calls in dedicated hooks or service files.
+  port 5173, localhost only (never add `--host` or a network `server.host`/`preview.host`;
+  `scripts/vite_dev_server_exposure_guard.py` fails CI if anything does). One concern per component; API calls in dedicated hooks or service files.
 - **Cluster** - worker registration, routing to remote nodes, model archive/promotion on capable
   hardware, GPU lease claim/release, hardware-tier compatibility.
 
@@ -152,6 +155,9 @@ fix. `scripts/check_dependency_audit_ignores.py` (run by
 list every run so it cannot rot: it probes `uv lock --upgrade-package` per
 ignored package to see whether a fixed version now resolves, and runs
 `pip-audit` WITHOUT the ignore flags to catch any finding not on the list.
+It does that for the environment CI installed (the newest versions) and for
+every file whose pins users really get: `uv.lock`, `scripts/install-constraints.txt`
+and `tinyagentos/requirements.lock`. Raise a package in all three.
 If it fires: a resolvable fix means take the upgrade and drop the entry; a
 new advisory means triage it, never blanket-add it. Entries for tool-level
 deps the project does not pin set `check_upgrade = false`.
@@ -275,10 +281,14 @@ time, so patching the module attribute AFTER `create_app` does nothing.
   component test fails CI), `desktop-e2e` (the Playwright suite under `desktop/tests`, run on
   webkit - see "Desktop SPA build + test" below), a "Verify app starts" `create_app` import
   smoke, `lint`
-  (`compileall` plus `ruff check tinyagentos/` - the E/F/I rules configured in
-  `[tool.ruff]` in `pyproject.toml`, so unused imports, undefined names and
-  import-order regressions fail CI; run the same command locally before pushing),
-  and `docs-build`. `docs-build` is the only job with the mkdocs
+  (`compileall` plus ruff with the `F` and `E9` rules from `[tool.ruff.lint]` in
+  `pyproject.toml`: unused imports, undefined names, redefinitions and syntax errors fail CI.
+  On a PR only the Python files that PR changed are linted, via `scripts/ruff_diff_ratchet.py`;
+  on a push the whole tree is. Run `uv run ruff check <your files>` locally before pushing),
+  and `docs-build`. A separate file-size gate (`.github/workflows/file-size-gate.yml`,
+  `scripts/check_file_size.py`, baseline `docs/file-size-baseline.json`) blocks a PR that grows a
+  source file over 500 lines past its baselined size; a new oversized file needs a
+  `Size-Reviewed:` trailer. `docs-build` is the only job with the mkdocs
   toolchain installed (mkdocs is NOT a project dependency, so `uv sync` does not provide
   it): it runs `tests/test_mkdocs_exclude.py` with `TAOS_DOCS_BUILD_TESTS=1`, which turns
   off the `importorskip` the ordinary shards rely on — put any test that has to build the
@@ -313,6 +323,23 @@ time, so patching the module attribute AFTER `create_app` does nothing.
   `edited` activity type (which is what a base change fires) so the new diff is
   actually inspected. If you change a PR's base and this gate goes red, that is
   the new diff being judged, not a flake -- re-read what the failure names.
+- **Deleted-symbols gate** (`.github/workflows/deleted-symbols-gate.yml`): fails a PR whose
+  merge result lacks any Python symbol (def/class/test name) that the target branch has now,
+  however old it is. It exists for branches cut before other work landed: git merges those
+  cleanly and the newer code is gone. Deleting on purpose needs a
+  `Removes-Intentionally: path/file.py:qualified_name, ...` trailer in the PR body (the path is
+  part of the name; a bare function or class name waives nothing). Also unlisted elsewhere:
+  `pr-base-guard.yml` (one-time comment on PRs opened against `master`) and `fork-audit.yml`
+  (daily fork-vs-upstream drift scan).
+- **Install E2E** (`.github/workflows/install-e2e.yml`): runs the real
+  `scripts/install-server.sh` from the checkout on Debian 13, Debian 12 and
+  Ubuntu 24.04, on both amd64 and arm64 runners, and asserts
+  `tinyagentos.service` is active, `/api/health` returns 200 and
+  `docker compose` works. It is the end-to-end guard for the installer's
+  distro/package fallbacks (the Docker official-repo path and its rollback),
+  so a change to `scripts/install-server.sh` that only unit-tests clean is
+  still exercised here against the real apt. Its self-test lives in
+  `tests/test_install_e2e_workflow.py`.
 
 ## PR / CI flow (fork specifics)
 
@@ -640,7 +667,11 @@ modification; the rest fire only when a matching file is added or deleted. Test 
 
 The changelog rule is the one that catches most PRs: any non-test change under
 `tinyagentos/` or `desktop/src/` needs a `changelog.d/<pr>-<slug>.md` fragment (preferred
-over editing `CHANGELOG.md` directly, which conflicts between PRs).
+over editing `CHANGELOG.md` directly, which conflicts between PRs). A dedicated workflow
+enforces the same rule and is authoritative regardless of local hooks:
+`.github/workflows/changelog-fragment-gate.yml` (`scripts/check_changelog_fragment.py`);
+its escape hatches are the `no-changelog-needed` PR label or a `Changelog-Not-Needed: <why>`
+trailer in the PR body. `docs/changelog-fragments.md` has the fragment format.
 
 `.github/workflows/doc-gate.yml` is authoritative (a local `--no-verify` does not bypass it) and
 also runs `scripts/check_schema_migrations.py` (the SCHEMA-before-migrations guard, see Pitfalls).
@@ -674,7 +705,8 @@ A class that some other class under `tinyagentos/` subclasses **and** that decla
 `SCHEMA` of its own is skipped too, and the gate prints the exemption. Such a base exists
 to be inherited from, never to be assigned to `app.state` - `ProjectsDBStore` in
 `tinyagentos/projects/tx.py` carries the shared `projects.db` transaction helper for the
-eight stores on that file, owns no tables and is never instantiated. A class that declares
+nine store subclasses across `tinyagentos/projects/`, owns no tables and is never
+instantiated. A class that declares
 `SCHEMA` owns tables, so it is a store and stays policed however many subclasses it grows:
 subclassing an unwired store does not launder it past the gate.
 
@@ -739,6 +771,17 @@ still fails. Local actions (`./...`) pass; `docker://` refs need an `@sha256:` d
   restate them so the two cannot drift. What follows is only the part specific to
   working here as an agent.
 
+## UI design rules
+
+Two design rules from CONTRIBUTING.md ("Design laws") gate every UI change, web or native:
+
+- **Live surfaces.** UI auto-refreshes and carries motion (`docs/design/live-surface-law.md`).
+- **Accessible to people and agents.** Every control has an accessible name and role
+  (Qt `Accessible.*`, semantic HTML and ARIA), works from the keyboard with visible focus,
+  has a stable identifier that does not change with language or theme, and has an API or
+  command path for agents; state changes are announced and meaning never rests on colour
+  alone. Reviews bounce unlabelled controls, mouse-only paths and actions with no agent path.
+
 ## Verification (agent specifics)
 
 Green is a claim, not evidence. The repo-level cases are in CONTRIBUTING.md. These are
@@ -795,9 +838,10 @@ The `desktop-e2e` CI job onboards a throwaway first user via `/auth/setup` and
 hands Playwright the session cookie as a storage state (`E2E_STORAGE_STATE`).
 Do the same locally, or expect those specs to fail on a 401.
 
-Seed that session under the **browser's** user-agent, not curl's. `auth.py:1011`
-stores a SHA-256 of the creating user-agent on the session and `:1048` compares
-it on every validation, so a session minted by a plain `curl` is rejected the
+Seed that session under the **browser's** user-agent, not curl's.
+`AuthManager.create_session` in `tinyagentos/auth.py` stores a SHA-256 of the creating
+user-agent on the session and `validate_session` compares it on every validation, so a
+session minted by a plain `curl` is rejected the
 moment WebKit replays the cookie: `/desktop/` 302s to `/auth/login?next=/desktop/`
 and the API answers `401 {"error":"Authentication required"}`. The CI job reads
 the UA out of `require("@playwright/test").devices["iPhone 14"].userAgent` and
@@ -850,12 +894,11 @@ controls which hardware profiles see the app as recommended.
   poll or re-push). A returning contributor's CI runs automatically; if your checks show only bots
   green but no test/spa-build jobs at all, check `gh api "repos/jaylfc/taOS/actions/runs?head_sha=<sha>"`
   for `action_required` before assuming CI passed - bot-only green is NOT CI green.
-- **No formatter/linter *config* yet, but CI is not silent.** There is no `.ruff.toml` and no
-  `[tool.ruff]`/`[tool.black]`/`[tool.mypy]` section in `pyproject.toml` (ruff may land soon -
-  check `pyproject.toml` before assuming). CI does run a `lint` job (`python -m compileall
-  tinyagentos/`), so any syntax error fails CI, and `.githooks/pre-commit` + `.githooks/commit-msg`
-  run the doc-gate + schema-migration checks locally (enable them with `scripts/install-git-hooks.sh`).
-  Match the surrounding code style manually.
+- **Lint is a diff ratchet, not a formatter.** `pyproject.toml` has `[tool.ruff]` (line length 120)
+  with only `F` and `E9` selected, and no black or mypy config. CI's `lint` job runs `compileall`
+  plus ruff on the Python files your PR changed; `.githooks/pre-commit` + `.githooks/commit-msg`
+  run the doc-gate + schema-migration checks locally (enable them with
+  `scripts/install-git-hooks.sh`). Match the surrounding code style manually.
 - **Secrets have a dedicated store.** `tinyagentos/secrets.py` (routes in
   `tinyagentos/routes/secrets.py`, attached as `app.state.secrets`) is the credential store. Store
   credentials there - never in config or in code.
@@ -870,8 +913,8 @@ controls which hardware profiles see the app as recommended.
   `WebSocket`) so it is injectable on both scopes and can skip when there is no HTTP method - a
   plain `Request` param (or `Request | None`) `TypeError`s on a websocket route and breaks it (this
   is exactly what broke `/ws/chat`). Do session auth *inside* the handler (see `chat_ws` in
-  `routes/chat.py`). Note: tests bypass CSRF via an autouse conftest patch, so a local green run
-  does **not** prove CSRF behavior - only `tests/test_csrf.py` exercises the real check.
+  `routes/chat.py`). CSRF enforcement is ON in tests (see "CSRF in tests - ON by default" above):
+  the old autouse carve-out was removed, so a green local run does exercise `verify_csrf`.
 - **SCHEMA-before-migrations can brick boot.** `BaseStore.init()` runs `SCHEMA` before
   `MIGRATIONS`/`_post_init`, so a `CREATE INDEX` in `SCHEMA` on a migration-added column bricks boot
   on an *existing* DB while every fresh-DB test still passes. `scripts/check_schema_migrations.py`

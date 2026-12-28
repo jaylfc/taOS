@@ -6,10 +6,10 @@ import subprocess
 
 import pytest
 
-from tinyagentos.kilo_agent.git_guard import OWNER_IDENT, hook_files
+from tinyagentos.kilo_agent.git_guard import hook_files
 
-GOOD = {"GIT_AUTHOR_NAME": "jaylfc", "GIT_AUTHOR_EMAIL": "jaylfc25@gmail.com",
-        "GIT_COMMITTER_NAME": "jaylfc", "GIT_COMMITTER_EMAIL": "jaylfc25@gmail.com"}
+GOOD = {"GIT_AUTHOR_NAME": "Sam Owner", "GIT_AUTHOR_EMAIL": "sam@example.com",
+        "GIT_COMMITTER_NAME": "Sam Owner", "GIT_COMMITTER_EMAIL": "sam@example.com"}
 
 
 def _git(cwd, *args, env=None, check=True):
@@ -25,7 +25,7 @@ def _git(cwd, *args, env=None, check=True):
 def repo(tmp_path):
     hooks = tmp_path / "hooks"
     hooks.mkdir()
-    for name, text in hook_files().items():
+    for name, text in hook_files(GOOD["GIT_AUTHOR_NAME"], GOOD["GIT_AUTHOR_EMAIL"]).items():
         p = hooks / name
         p.write_text(text)
         p.chmod(0o755)
@@ -38,8 +38,8 @@ def repo(tmp_path):
     return work
 
 
-def test_owner_ident_is_jaylfc():
-    assert OWNER_IDENT == "jaylfc <jaylfc25@gmail.com>"
+def test_hooks_carry_the_identity_passed_in():
+    assert "owner='A B <a@taos.invalid>'" in hook_files("A B", "a@taos.invalid")["pre-commit"]
 
 
 def test_commit_as_jaylfc_is_allowed(repo):

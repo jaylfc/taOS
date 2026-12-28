@@ -6,11 +6,16 @@ rename, revoke, and run governance transitions (approve/reject/suspend/
 reactivate) on registered agent identities without the web UI. Distinct from the
 ``agents`` group, which drives deploy/lifecycle on /api/agents.
 
+Moving a registry to another controller (ids unchanged): ``export`` on the
+source, ``import`` on the controller, then ``mark-moved`` on the source.
+
 Skipped: POST /api/agents/registry/register, a signed-pubkey enrolment flow that
 expects a cryptographically prepared payload, not a shell verb.
 """
 from __future__ import annotations
 
+import json
+import os
 import sys
 from urllib.parse import quote
 
@@ -70,6 +75,26 @@ def register(subparsers) -> None:
     ra = verbs.add_parser("reactivate", help="Reactivate a suspended agent (admin)")
     ra.add_argument("canonical_id")
     ra.set_defaults(func=_reactivate)
+
+    ex = verbs.add_parser("export", help="Export this registry to move it to a controller (admin)")
+    ex.add_argument("--source", default=None, help="Name recorded as the source machine "
+                    "(default: this machine's host name)")
+    ex.add_argument("--out", default=None, help="Write the document to this file (mode 0600)")
+    ex.set_defaults(func=_export)
+
+    im = verbs.add_parser("import", help="Import an export, canonical ids unchanged (admin)")
+    im.add_argument("file", help="Export document written by `agent-registry export`")
+    im.add_argument("--include-inactive", action="store_true",
+                    help="Also import rows whose status is not active")
+    im.add_argument("--owner-user-id", default=None,
+                    help="Give every imported row this owner (a user id on this controller)")
+    im.add_argument("--result-out", default=None, help="Save the per-row result to this file")
+    im.set_defaults(func=_import)
+
+    mm = verbs.add_parser("mark-moved", help="Mark rows the controller imported as moved (admin)")
+    mm.add_argument("--controller", required=True, help="The controller's address")
+    mm.add_argument("--result", required=True, help="Result file from `agent-registry import`")
+    mm.set_defaults(func=_mark_moved)
 
 
 def _cid(args):
@@ -144,3 +169,44 @@ def _suspend(args, client):
 
 def _reactivate(args, client):
     return client.post(f"/api/agents/registry/{_cid(args)}/reactivate")
+
+
+def _write_private(path: str, doc) -> None:
+    # Registry rows name owners and agents: keep the file to its owner.
+    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, "w") as fh:
+        json.dump(doc, fh, indent=2)
+    os.chmod(path, 0o600)
+
+
+def _read_json(path: str):
+    with open(path) as fh:
+        return json.load(fh)
+
+
+def _export(args, client):
+    params = {"source": args.source} if args.source else None
+    doc = client.get("/api/agents/registry/export", params=params)
+    if not args.out:
+        return doc
+    _write_private(args.out, doc)
+    return {"written": args.out, "agents": len(doc.get("agents", [])),
+            "sponsorships": len(doc.get("sponsorships", []))}
+
+
+def _import(args, client):
+    body = {"document": _read_json(args.file), "include_inactive": args.include_inactive}
+    if args.owner_user_id:
+        body["owner_user_id"] = args.owner_user_id
+    result = client.post("/api/agents/registry/import", body)
+    if args.result_out:
+        _write_private(args.result_out, result)
+    return result
+
+
+def _mark_moved(args, client):
+    # Only rows the controller now holds (imported now, or already identical).
+    rows = _read_json(args.result).get("rows", [])
+    ids = [r["canonical_id"] for r in rows if r.get("outcome") in ("imported", "unchanged")]
+    return client.post("/api/agents/registry/mark-moved",
+                       {"controller": args.controller, "canonical_ids": ids})

@@ -8,8 +8,9 @@ active registry identity asks the owner/admin for ADDITIONAL scope grants on
 that same identity.  Approval writes grants to the existing canonical_id; it
 never registers a second identity.
 
-The state machine mirrors ``auth_requests``: pending → accepted | refused
-(terminal).  ``set_decision`` is atomic — a conditional UPDATE that only
+The state machine mirrors ``auth_requests``: pending -> accepted | refused,
+or expired when the row is older than the agent-request TTL. Those three
+are terminal. ``set_decision`` is atomic, a conditional UPDATE that only
 matches rows still in ``pending`` status, so two concurrent approvals cannot
 both win a read-check-then-write race.  ``create`` is atomic the same way: the
 per-agent pending cap is a condition ON the INSERT, so a burst of concurrent
@@ -212,6 +213,14 @@ class AgentScopeRequestsStore(BaseStore):
         now = datetime.now(timezone.utc).isoformat()
         granted_json = json.dumps(granted_scopes) if granted_scopes is not None else None
 
+        # Read the current row before UPDATE; no await occurs after commit(),
+        # so a post-commit read failure/cancellation cannot look like an
+        # uncommitted decision to callers that would roll back grants.
+        _cursor = await self._db.execute(
+            "SELECT * FROM agent_scope_requests WHERE id = ?", (request_id,)
+        )
+        _row = await _cursor.fetchone()
+        existing = _row_to_dict(_row) if _row is not None else None
         cur = await self._db.execute(
             """
             UPDATE agent_scope_requests
@@ -230,7 +239,17 @@ class AgentScopeRequestsStore(BaseStore):
             # Already decided — caller should treat as conflict.
             return None
 
-        return await self.get(request_id)
+        updated = dict(existing) if existing is not None else {"id": request_id}
+        updated.update(
+            {
+                "status": status,
+                "granted_scopes": list(granted_scopes) if granted_scopes is not None else None,
+                "decided_ts": now,
+                "decided_by": decided_by,
+                "deny_reason": deny_reason,
+            }
+        )
+        return updated
 
     # ------------------------------------------------------------------
     # Read
@@ -281,8 +300,9 @@ class AgentScopeRequestsStore(BaseStore):
         distinguishable from a successful one: the caller can see that a
         request it believes was approved is in fact still 'pending'.
 
-        Decided rows are never deleted (there is no retention sweep and
-        ``set_decision`` only updates), so an agent that has cycled through a
+        Decided rows are never deleted (expiry changes a pending row's status,
+        it does not remove the row, and ``set_decision`` only updates), so an
+        agent that has cycled through a
         long decision history would otherwise return a response whose size
         grows without limit. At most ``limit`` rows come back
         (``DEFAULT_LIST_LIMIT`` when unset).
@@ -359,3 +379,14 @@ class AgentScopeRequestsStore(BaseStore):
             )
         ).fetchone()
         return row[0] if row else 0
+
+    async def expire_stale(self) -> list[str]:
+        """Mark pending rows older than the TTL as expired. Returns flipped ids.
+
+        A created_ts that cannot be parsed stays pending.
+        """
+        if self._db is None:
+            raise RuntimeError("AgentScopeRequestsStore not initialised")
+        from tinyagentos.agent_request_expiry import expire_pending
+
+        return await expire_pending(self._db, "agent_scope_requests")

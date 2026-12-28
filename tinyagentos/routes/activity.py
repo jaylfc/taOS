@@ -6,7 +6,10 @@ from dataclasses import asdict
 from fastapi import APIRouter, Request
 from fastapi.responses import JSONResponse
 
+from tinyagentos.routes.activity_models import router as models_router
+
 router = APIRouter()
+router.include_router(models_router)
 
 
 @router.get("/api/activity")

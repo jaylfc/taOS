@@ -268,7 +268,7 @@ async def test_update_reports_a_failed_daemon_reload(client, system_install, sys
 async def test_a_bug_in_the_refresh_is_reported_and_does_not_stop_the_restart(
     client, system_install, systemctl, monkeypatch,
 ):
-    async def boom(project_dir):
+    async def boom(project_dir, skip):
         raise RuntimeError("unexpected")
 
     monkeypatch.setattr(settings_mod, "_refresh_graceful_stop_artifacts", boom)

@@ -13,7 +13,12 @@
 #     chmod +x install-server.sh
 #     sudo ./install-server.sh
 #
+# Options:
+#     --runtime lxc|docker      container runtime (default: lxc). Deploying agents does not work on Docker yet.
+#                               Piped: curl -fsSL <url> | sudo sh -s -- --runtime lxc
+#
 # Environment overrides:
+#     TAOS_CONTAINER_RUNTIME    same as --runtime, for unattended installs
 #     TAOS_INSTALL_DIR    where to install (default: ~/tinyagentos)
 #     TAOS_BRANCH         git branch or tag (default: master)
 #     TAOS_REPO           git remote (default: https://github.com/jaylfc/taOS)
@@ -85,6 +90,10 @@ if [ -z "${BASH_VERSION:-}" ]; then
     fi
     exec bash "$_taos_self" "$@"
 fi
+
+# Where sh IS bash (Fedora, Arch) the gate above is skipped and bash stays in
+# POSIX mode, in which a failed redirection on `:` ends the script silently.
+set +o posix
 
 set -euo pipefail
 
@@ -189,6 +198,113 @@ log()  { printf '\033[1;34m[server-install]\033[0m %s\n' "$*"; }
 warn() { printf '\033[1;33m[server-install]\033[0m %s\n' "$*" >&2; }
 die()  { printf '\033[1;31m[server-install]\033[0m %s\n' "$*" >&2; exit 1; }
 
+# Resolve the container runtime the install will use (jaylfc/taOS#122).
+#
+# Only an explicit choice (--runtime, or TAOS_CONTAINER_RUNTIME for unattended
+# installs) sets or changes the runtime pin. Without one, a re-run keeps the pin
+# the install already has, and an install with no pin gets none, so the
+# controller decides for itself as before. LXC stays the install default.
+#
+#   RESOLVED_CONTAINER_RUNTIME  which runtime to install (lxc when unchosen)
+#   RUNTIME_PIN                 what to persist for the controller; may be empty
+#   RUNTIME_PINNED              1 when chosen on this run (absence is then fatal)
+#
+# This runs before anything is installed, so a bad value or an unsupported
+# choice is reported first.
+runtime_available() {
+    # Availability probe for a runtime name. Overridable in tests (the harness
+    # stubs AVAIL); in production it checks the runtime's CLI on PATH.
+    local probe
+    case "$1" in
+        lxc)    probe="incus" ;;
+        docker) probe="docker" ;;
+        *)      probe="$1" ;;
+    esac
+    command -v "$probe" >/dev/null 2>&1
+}
+
+# Where an earlier install may have written its pin, most authoritative first.
+runtime_pin_files() {
+    printf '%s\n' /etc/systemd/system/tinyagentos.service \
+        "${HOME:-}/.config/systemd/user/tinyagentos.service" \
+        "$INSTALL_DIR/scripts/taos-run.sh"
+}
+
+# Print the pin held by the first of the given files that exists. That file is
+# the answer even when it has no pin: an older file must not bring one back.
+read_persisted_runtime_pin() {
+    local f
+    for f in "$@"; do
+        [[ -f "$f" ]] || continue
+        sed -nE '/^(Environment=|export )/s/.*TAOS_CONTAINER_RUNTIME=([a-z]+).*/\1/p' "$f" 2>/dev/null | tail -n 1
+        return 0
+    done
+}
+
+resolve_container_runtime() {
+    local requested="${TAOS_CONTAINER_RUNTIME:-}" pinned=0 pin="" file
+    local files=()
+    [[ -n "$requested" ]] && pinned=1
+    while [[ $# -gt 0 ]]; do
+        case "$1" in
+            --runtime|--runtime=*)
+                if [[ "$1" == --runtime=* ]]; then
+                    requested="${1#--runtime=}"
+                else
+                    requested="${2:-}"
+                    [[ "$requested" == -* ]] && requested=""
+                    # Never `shift 2` past the end: it shifts nothing and loops.
+                    [[ $# -ge 2 ]] && shift
+                fi
+                [[ -n "$requested" ]] || die "--runtime needs a value: lxc or docker"
+                pinned=1
+                ;;
+            *) ;;  # other arguments are not ours
+        esac
+        shift
+    done
+    if [[ "$pinned" == "1" ]]; then
+        case "$requested" in
+            lxc|docker) ;;
+            *) die "--runtime '$requested' is not valid; expected one of: lxc, docker (LXC stays the default)" ;;
+        esac
+        pin="$requested"
+    else
+        while IFS= read -r file; do files+=("$file"); done < <(runtime_pin_files)
+        pin="$(read_persisted_runtime_pin "${files[@]}")"
+        requested="${pin:-lxc}"
+    fi
+    if [[ -n "$pin" && "$(uname -s)" == "Darwin" ]]; then
+        warn "--runtime $pin has no effect on macOS; nothing is pinned"
+        pin="" pinned=0 requested="lxc"
+    fi
+    # TAOS_SKIP_DOCKER=1 skips the Docker setup step entirely, so a pinned
+    # docker runtime would install nothing and never start a daemon. Refuse
+    # up front instead of pretending the runtime was set up.
+    if [[ "$pinned" == "1" && "$requested" == "docker" && "${TAOS_SKIP_DOCKER:-0}" == "1" ]]; then
+        die "--runtime docker with TAOS_SKIP_DOCKER=1: Docker is the chosen runtime but TAOS_SKIP_DOCKER=1 skips its setup, so it would never start. Unset TAOS_SKIP_DOCKER, or pick --runtime lxc."
+    fi
+    if [[ "$pin" == "docker" ]]; then
+        warn "Docker runtime chosen. Deploying agents does not work on Docker yet: agent deploy uses incus,"
+        warn "and --runtime docker does not install incus. Unless incus is already on this machine, agent"
+        warn "deploys will fail. To deploy agents, stop now and re-run with --runtime lxc."
+    fi
+    echo "$requested"
+    RESOLVED_CONTAINER_RUNTIME="$requested"
+    RUNTIME_PIN="$pin"
+    export RUNTIME_PINNED="$pinned"
+    # Exporting an unchosen default would reach the no-systemd controller as a pin.
+    if [[ -n "$pin" ]]; then
+        export TAOS_CONTAINER_RUNTIME="$pin"
+    else
+        unset TAOS_CONTAINER_RUNTIME
+    fi
+    log "container runtime: $requested (pin=${pin:-none}; chosen on this run=$pinned)" >&2
+}
+
+# Parse and report the choice now, before the first package is touched.
+resolve_container_runtime "$@" >/dev/null
+
 # Curl retry flags: use --retry-all-errors only if supported (curl >= 7.71)
 CURL_RETRY=(--retry 5 --retry-delay 3 --connect-timeout 15 --max-time 60)
 if curl --help all 2>/dev/null | grep -- '--retry-all-errors' >/dev/null; then
@@ -213,7 +329,9 @@ APT_RETRY=(-o Acquire::Retries=3)
 # captured per attempt (and echoed through tee, so the install log
 # still shows it live), and a failed attempt is re-run only when its
 # output carries a network-drop marker -- IncompleteRead,
-# ProtocolError, a timeout, a broken connection. Anything else (a
+# ProtocolError, a timeout, a broken connection, or npm's words for them
+# (a package npm unpacked only partly shows as a missing module or a tar
+# entry error). Anything else (a
 # dependency conflict, a failed source build) cannot be fixed by
 # re-running, so it fails on the first attempt and the real error
 # surfaces immediately instead of after two pointless retries.
@@ -233,7 +351,7 @@ retry() {
             rm -f "$out"
             return 1
         fi
-        if ! grep -qiE 'incompleteread|protocolerror|timeout|connection broken' "$out"; then
+        if ! grep -qiE 'incompleteread|protocolerror|timeout|connection broken|ECONNRESET|ETIMEDOUT|EAI_AGAIN|socket hang up|TAR_ENTRY_ERROR|ERR_MODULE_NOT_FOUND' "$out"; then
             warn "failure shows no sign of a network drop -- not retrying: $*"
             rm -f "$out"
             return 1
@@ -250,9 +368,22 @@ retry() {
 # purpose: the updater mirrors them, and
 # tests/test_updater_dep_install.py matches the editable-install
 # line literally.
+# PyPI has no onnxruntime for musl. Alpine brings its own (py3-onnxruntime, seen
+# through --system-site-packages) in its own version, so that pin is left out.
+_controller_constraints() {
+    local _pins=scripts/install-constraints.txt
+    if command -v apk >/dev/null 2>&1; then
+        grep -v '^onnxruntime==' "$_pins" > .venv/install-constraints.txt || return 1
+        _pins=.venv/install-constraints.txt
+    fi
+    echo "$_pins"
+}
+
 _install_controller_deps() {
-./.venv/bin/pip install --quiet --retries 10 --timeout 60 --upgrade pip -c scripts/install-constraints.txt &&
-./.venv/bin/pip install --quiet --retries 10 --timeout 60 -c scripts/install-constraints.txt -e ".${_taos_extras:+[$_taos_extras]}"
+local _pins
+_pins="$(_controller_constraints)" || return 1
+./.venv/bin/pip install --quiet --retries 10 --timeout 60 --upgrade pip -c "$_pins" &&
+./.venv/bin/pip install --quiet --retries 10 --timeout 60 -c "$_pins" -e ".${_taos_extras:+[$_taos_extras]}"
 }
 
 log "os=$os_name arch=$arch"
@@ -1094,6 +1225,34 @@ COW_EFFECTIVE_MODE="n/a"
 # A failed Incus install is non-fatal: taOS still starts; cluster and
 # worker-container features are simply unavailable until one is added.
 
+# Incus needs an ID range for root to create containers. Some systems, Fedora
+# for one, give root none
+# (https://linuxcontainers.org/incus/docs/main/installing/#machine-setup).
+# Incus reads it when it starts. An existing range is kept, and the new one
+# begins after every range that somebody else holds. Sets _incus_ids_added.
+_incus_root_ids() {
+    local _dir="${TAOS_ID_RANGE_DIR:-/etc}" _f _start _nl _have=(/dev/null)
+    _incus_ids_added=0
+    # awk reads each file on its own: joined into one stream, a missing final
+    # newline would swallow the first line of the next file.
+    for _f in "$_dir/subuid" "$_dir/subgid"; do
+        if [[ -r "$_f" ]]; then _have+=("$_f"); fi
+    done
+    _start=$(awk -F: 'BEGIN {m = 1000000} $2 + $3 > m {m = $2 + $3} END {printf "%.0f", m}' \
+        "${_have[@]}") || true
+    for _f in "$_dir/subuid" "$_dir/subgid"; do
+        grep -qs '^root:' "$_f" && continue
+        # A last line without a newline would be joined to the new one.
+        _nl=""
+        if [[ -n "$(tail -c1 "$_f" 2>/dev/null)" ]]; then _nl=$'\n'; fi
+        if echo "${_nl}root:${_start:-1000000}:1000000000" | sudo tee -a "$_f" >/dev/null; then
+            _incus_ids_added=1
+        else
+            warn "could not give root an ID range in $_f - agent containers may not start"
+        fi
+    done
+}
+
 _start_incusd() {
     local _systemd_run_dir="${TAOS_SYSTEMD_RUN_DIR:-/run/systemd/system}"
     local _openrc_run_dir="${TAOS_OPENRC_RUN_DIR:-/run/openrc}"
@@ -1128,15 +1287,123 @@ _start_incusd() {
     fi
 }
 
+# Verify the chosen runtime is actually present AFTER the install attempt.
+# Called by the main flow after ensure_container_runtime has tried to install
+# the chosen runtime.
+#
+# Die ONLY when the runtime was EXPLICITLY pinned (--runtime flag or
+# TAOS_CONTAINER_RUNTIME env set by the user). With no pin (default lxc), a
+# runtime still absent after install WARNS and CONTINUES -- container setup is
+# optional on hosts like WSL/minimal VMs, and the pre-flag behaviour must be
+# preserved. Darwin skips the check entirely: ensure_
+# container_runtime returns 0 there (Apple Containerization, no incus), so a
+# capability check would break every Mac install.
+verify_container_runtime_available() {
+    if [[ "${os_name:-}" == "Darwin" ]]; then
+        log "container runtime: macOS - skipping the post-install capability check (Apple Containerization framework)"
+        return 0
+    fi
+    local requested="${RESOLVED_CONTAINER_RUNTIME:-lxc}"
+    if runtime_available "$requested"; then
+        log "container runtime '$requested' available after install"
+        return 0
+    fi
+    local probe
+    case "$requested" in
+        lxc)    probe="incus" ;;
+        docker) probe="docker" ;;
+        *)      probe="$requested" ;;
+    esac
+    if [[ "${RUNTIME_PINNED:-0}" == "1" ]]; then
+        die "container runtime '$requested' is unavailable on this host: the '$probe' command was not found on PATH even after the install attempt. Install it (e.g. 'sudo apt install incus' for lxc, or 'sudo apt install docker.io' for docker) or pick another runtime with --runtime (lxc|docker)."
+    fi
+    warn "container runtime '$requested' is unavailable on this host (the '$probe' command was not found after the install attempt) - continuing; agent containers may be unavailable. Pass --runtime to pin a runtime you have installed."
+    return 0
+}
+
+# A start can return before the daemon answers (OpenRC, some units). Waits
+# about 60 s; "incus admin waitready" is not there in every version.
+_wait_incusd() {
+    local _end=$((SECONDS + 60)) _try _left
+    sudo incus admin waitready --timeout=60 >/dev/null 2>&1 && return 0
+    for ((_try = 0; _try < 30; _try++)); do
+        # A daemon that takes the connection and never replies would hold the
+        # query for an hour, so it gets only the time that is left.
+        _left=$((_end - SECONDS))
+        (( _left > 0 )) || break
+        sudo timeout "$_left" incus storage list -f csv >/dev/null 2>&1 && return 0
+        sleep 2
+    done
+    return 1
+}
+
+_restart_incusd() {
+    if [[ -d "${TAOS_SYSTEMD_RUN_DIR:-/run/systemd/system}" ]]; then
+        sudo systemctl restart incus.service
+    elif [[ -f /etc/init.d/incusd ]]; then
+        sudo rc-service incusd restart
+    else
+        sudo rc-service incus restart
+    fi
+}
+
 ensure_container_runtime() {
     if [[ "$os_name" == "Darwin" ]]; then
         log "container runtime: macOS — Apple Containerization framework (macOS 26+) will be used"
         return 0
     fi
 
+    # An explicit --runtime docker pin (jaylfc/taOS#122) installs the Docker
+    # Engine as the chosen runtime instead of the default incus path. The pin is
+    # validated by resolve_container_runtime (name only); the capability check
+    # runs after this function returns (verify_container_runtime_available).
+    if [[ "${RESOLVED_CONTAINER_RUNTIME:-}" == "docker" ]]; then
+        _install_docker_engine_as_runtime
+        COW_EFFECTIVE_MODE="docker"
+        return 0
+    fi
+
     # Check if any supported runtime is already present
     if command -v incus >/dev/null 2>&1; then
         log "container runtime: incus $(incus --version 2>/dev/null | head -1) — ok"
+        # Installed is not set up: an earlier run may have stopped right after
+        # the package. Finish that, but only while no storage pool exists, so
+        # an Incus somebody configured stays as it is, also when it is stopped
+        # (it has a database once it has run).
+        # Only an answered query says whether there is a pool: a failed one
+        # is not an empty list.
+        local _pools
+        if ! _pools=$(sudo incus storage list -f csv 2>/dev/null); then
+            if sudo test -d "${TAOS_INCUS_DIR:-/var/lib/incus}/database"; then
+                warn "incus was set up earlier but does not answer - left as it is. Agents need it running."
+                COW_EFFECTIVE_MODE="existing"
+                return 0
+            fi
+            log "container runtime: incus was never started - starting it"
+            _incus_root_ids
+            _start_incusd || return 0
+            if ! _wait_incusd || ! _pools=$(sudo incus storage list -f csv 2>/dev/null); then
+                warn "incus was started but does not answer - left as it is. Once it answers, run the installer again to finish its setup."
+                COW_EFFECTIVE_MODE="existing"
+                return 0
+            fi
+        fi
+        if [[ -z "$_pools" ]]; then
+            log "container runtime: incus has no storage yet - initialising it"
+            _incus_root_ids
+            # Without storage there is no container a restart could stop.
+            if (( _incus_ids_added )); then
+                _restart_incusd || warn "could not restart incus - agent containers may not start until it is restarted"
+                if ! _wait_incusd; then
+                    warn "incus does not answer after its restart - left as it is. Once it answers, run the installer again to finish its setup."
+                    COW_EFFECTIVE_MODE="existing"
+                    return 0
+                fi
+            fi
+            _incus_storage_init "$COW_FS_TYPE"
+            sudo incus admin init --auto >/dev/null 2>&1 \
+                || warn "incus admin init --auto failed - you may need to configure storage manually"
+        fi
         # incus pre-existed, so _incus_storage_init below never runs and
         # COW_EFFECTIVE_MODE would stay "n/a" (which reads as "no incus").
         # Reflect the existing default pool's driver in the summary instead.
@@ -1281,9 +1548,13 @@ ensure_container_runtime() {
         fi
     elif command -v dnf >/dev/null 2>&1; then
         log "installing incus via dnf"
-        sudo dnf install -y -q incus \
-            && installed=1 \
-            || warn "dnf install incus failed — continuing without container support"
+        # Fedora does not start a service it installs.
+        if sudo dnf install -y -q incus; then
+            installed=1
+            _incus_start_service=1
+        else
+            warn "dnf install incus failed — continuing without container support"
+        fi
     elif command -v pacman >/dev/null 2>&1; then
         if pacman -Si incus >/dev/null 2>&1; then
             log "installing incus via pacman"
@@ -1323,7 +1594,10 @@ ensure_container_runtime() {
         warn "  worker containers will be unavailable until a runtime is installed"
     fi
 
-    if (( installed && _incus_start_service )); then _start_incusd || installed=0; fi
+    if (( installed && _incus_start_service )); then
+        _incus_root_ids
+        _start_incusd || installed=0
+    fi
 
     if (( installed )); then
         if command -v incus >/dev/null 2>&1; then
@@ -1347,6 +1621,40 @@ ensure_container_runtime() {
             warn "incus admin init --auto failed — you may need to configure storage manually"
             warn "  see: https://linuxcontainers.org/incus/docs/main/howto/initialize/"
         fi
+    fi
+}
+
+# Install the Docker Engine as the chosen container runtime (jaylfc/taOS#122).
+# Called by ensure_container_runtime when docker is the chosen runtime. Uses the
+# in-distro engine (docker.io on Debian/Ubuntu, moby-engine on Fedora, etc.) so
+# the controller is self-contained and headless. Linux only (the caller returns
+# earlier on macOS). Capability is NOT checked here -- the
+# post-install verify_container_runtime_available step dies if docker is still
+# absent after this attempt.
+_install_docker_engine_as_runtime() {
+    if command -v docker >/dev/null 2>&1; then
+        log "container runtime: docker already present ($(docker --version 2>/dev/null | head -1))"
+        return 0
+    fi
+    log "installing Docker Engine as the chosen container runtime (--runtime docker)"
+    if command -v apt-get >/dev/null 2>&1; then
+        sudo DEBIAN_FRONTEND=noninteractive apt-get "${APT_RETRY[@]}" install -y -qq docker.io \
+            || warn "apt install docker.io failed -- see /var/log/apt/term.log"
+        # A release without a docker.io package can still get Docker from its
+        # own repo. Only when no docker is there: a package that installed but
+        # reported an error stays.
+        if ! command -v docker >/dev/null 2>&1; then
+            _apt_install_docker_official_repo \
+                || warn "Docker's official repo did not provide Docker either"
+        fi
+    elif command -v dnf >/dev/null 2>&1; then
+        sudo dnf install -y -q moby-engine || warn "dnf install moby-engine failed"
+    elif command -v pacman >/dev/null 2>&1; then
+        sudo pacman -Sy --noconfirm --needed docker || warn "pacman install docker failed"
+    elif command -v apk >/dev/null 2>&1; then
+        sudo apk add --no-cache docker || warn "apk add docker failed"
+    else
+        warn "unrecognised package manager -- install Docker manually (docker.io / moby-engine)"
     fi
 }
 
@@ -1520,8 +1828,34 @@ _docker_apt_restore() {
 # held deps) leaves the host worse off than before the installer ran.
 _docker_restore_distro_pkgs() {
     local pkgs="$1"
+    local repo_pkgs_before="${2:-}"
     [[ -n "$pkgs" ]] || return 0
     log "restoring the distro Docker packages: $pkgs"
+    # A docker-ce install that failed AFTER unpacking a Docker-repo package
+    # can leave that package installed (e.g. docker-buildx-plugin). It owns
+    # /usr/libexec/docker/cli-plugins/docker-buildx -- the same file Debian's
+    # docker-buildx owns -- so reinstalling the distro packages on top of it
+    # hits the file conflict and fails. Purge any leftover Docker-repo package
+    # first so the restore below lands cleanly (CodeRabbit Major on #4814/#4815).
+    # A Docker-repo package that was ALREADY installed before the fallback ran
+    # (e.g. a host carrying docker-ce + Debian docker-buildx) must NOT be
+    # purged -- that would remove a working engine -- so the purge list is the
+    # leftover packages minus the pre-fallback snapshot (round-2 CodeRabbit
+    # Major on #4814/#4815).
+    local _docker_leftover _docker_purge
+    _docker_leftover="$(dpkg -l docker-buildx-plugin docker-ce docker-ce-cli containerd.io docker-compose-plugin 2>/dev/null \
+        | awk '$1 ~ /^i/{print $2}' \
+        | grep -E '^(docker-buildx-plugin|docker-ce|docker-ce-cli|containerd\.io|docker-compose-plugin)$' || true)"
+    _docker_purge="$(comm -23 \
+        <(printf '%s\n' "$_docker_leftover" | sort -u) \
+        <(printf '%s\n' "$repo_pkgs_before" | tr ' ' '\n' | sort -u) \
+        | tr '\n' ' ')"
+    if [[ -n "$_docker_purge" ]]; then
+        log "purging leftover Docker-repo packages before restoring distro ones: $_docker_purge"
+        # shellcheck disable=SC2086
+        sudo DEBIAN_FRONTEND=noninteractive apt-get "${APT_RETRY[@]}" purge -y -qq $_docker_purge \
+            || warn "could not purge $_docker_purge -- the distro reinstall below may still conflict"
+    fi
     # shellcheck disable=SC2086
     if sudo DEBIAN_FRONTEND=noninteractive apt-get "${APT_RETRY[@]}" install -y -qq $pkgs; then
         return 0
@@ -1641,6 +1975,13 @@ _apt_install_docker_official_repo() {
     local _docker_created_keyring=0
     local _docker_created_list=0
     local _docker_removed_pkgs=""
+    # Snapshot the Docker-repo packages installed BEFORE this fallback mutates
+    # anything, so the rollback purges only packages THIS run left behind and
+    # never a pre-existing engine (round-2 CodeRabbit Major on #4814/#4815).
+    local _docker_repo_pkgs_before=""
+    _docker_repo_pkgs_before="$(dpkg -l docker-buildx-plugin docker-ce docker-ce-cli containerd.io docker-compose-plugin 2>/dev/null \
+        | awk '$1 ~ /^i/{print $2}' \
+        | grep -E '^(docker-buildx-plugin|docker-ce|docker-ce-cli|containerd\.io|docker-compose-plugin)$' | tr '\n' ' ' || true)"
     if [[ -e "$_docker_keyring" ]]; then
         _docker_keyring_backup="$_docker_bak_dir/docker.asc"
         if ! sudo cp -a "$_docker_keyring" "$_docker_keyring_backup"; then
@@ -1680,15 +2021,22 @@ _apt_install_docker_official_repo() {
     # containerd} and /usr/sbin/containerd, so installing them together
     # leaves dpkg half-configured. Match Docker's official upgrade
     # guide: remove the distro packages before installing docker-ce.
-    # Record WHICH of the trio are actually installed before removing them, so
+    # Debian's docker-buildx is in the list too: on trixie docker.io ->
+    # docker-cli Recommends docker-buildx, and Debian's docker-buildx owns
+    # /usr/libexec/docker/cli-plugins/docker-buildx -- the SAME path Docker's
+    # docker-buildx-plugin installs. Leaving it in place made apt hit "trying
+    # to overwrite ... which is also in package docker-buildx", roll back, and
+    # end with "Docker Compose v2 is unavailable" + an unreachable daemon
+    # (VM run 4).
+    # Record WHICH of these are actually installed before removing them, so
     # the failure paths below can put them back. The caller installs docker.io
     # moments before entering this fallback (trixie ships docker.io -- only the
     # compose plugin is missing, which is why we are here at all), so removing
     # them and then failing left the host with NO Docker at all: strictly worse
     # than before the installer ran.
-    _docker_removed_pkgs="$(dpkg -l docker.io containerd runc 2>/dev/null \
+    _docker_removed_pkgs="$(dpkg -l docker.io containerd runc docker-buildx 2>/dev/null \
         | awk '/^ii/{print $2}' \
-        | grep -E '^(docker\.io|containerd|runc)$' | tr '\n' ' ' || true)"
+        | grep -E '^(docker\.io|containerd|runc|docker-buildx)$' | tr '\n' ' ' || true)"
     if [[ -n "$_docker_removed_pkgs" ]]; then
         log "removing distro packages before installing docker-ce: $_docker_removed_pkgs"
         # shellcheck disable=SC2086
@@ -1700,7 +2048,7 @@ _apt_install_docker_official_repo() {
         warn "apt-get update failed after adding Docker's repo -- rolling back the partial repo config"
         _docker_apt_restore "$_docker_list" "$_docker_list_backup" "$_docker_created_list"
         _docker_apt_restore "$_docker_keyring" "$_docker_keyring_backup" "$_docker_created_keyring"
-        _docker_restore_distro_pkgs "$_docker_removed_pkgs"
+        _docker_restore_distro_pkgs "$_docker_removed_pkgs" "$_docker_repo_pkgs_before"
         return 1
     fi
     if ! sudo DEBIAN_FRONTEND=noninteractive apt-get "${APT_RETRY[@]}" install -y -qq \
@@ -1708,7 +2056,7 @@ _apt_install_docker_official_repo() {
         warn "apt install from Docker's repo failed -- see /var/log/apt/term.log -- rolling back the partial repo config"
         _docker_apt_restore "$_docker_list" "$_docker_list_backup" "$_docker_created_list"
         _docker_apt_restore "$_docker_keyring" "$_docker_keyring_backup" "$_docker_created_keyring"
-        _docker_restore_distro_pkgs "$_docker_removed_pkgs"
+        _docker_restore_distro_pkgs "$_docker_removed_pkgs" "$_docker_repo_pkgs_before"
         return 1
     fi
     log "Docker Engine + Compose v2 plugin installed via Docker's official repo"
@@ -1837,7 +2185,19 @@ ensure_docker_for_apps() {
 # cannot complete (WSL without systemd, minimal VMs, incus/docker iptables that
 # fail under set -e), warn and continue rather than aborting the whole install.
 ensure_container_runtime || warn "container runtime setup did not complete -- agent containers may be unavailable; continuing"
+
+# Capability check AFTER the install attempt: the chosen
+# runtime is installed by ensure_container_runtime above. verify_
+# container_runtime_available dies with a clear capability error ONLY when the
+# runtime was explicitly pinned and is STILL absent; with no pin (default) it
+# warns and continues, and it skips entirely on Darwin. A fresh host with no
+# flag gets incus installed here and passes.
+verify_container_runtime_available
+
 ensure_docker_for_apps || warn "Docker setup did not complete -- Store Docker apps will be unavailable; continuing"
+# Its Compose fallback swaps the Docker packages and can end without any, so a
+# chosen runtime is checked once more before it is written down as the pin.
+[[ "${RUNTIME_PINNED:-0}" != "1" ]] || verify_container_runtime_available
 
 # --- clone / update the repo ---------------------------------------------
 
@@ -2050,6 +2410,30 @@ _desktop_tree="$(_git_ro rev-parse HEAD:desktop 2>/dev/null || echo "")"
 # Try one prebuilt-bundle source ($1 = release download base URL, $2 = label
 # for logs). Returns 0 only when a tree-matching, checksum-verified bundle was
 # installed into static/desktop/.
+_publish_rename() {
+    # rename(2) semantics: publishing onto an existing non-empty directory
+    # fails instead of nesting the source inside it (which plain `mv` would do).
+    if command -v python3 >/dev/null 2>&1; then
+        python3 -c 'import os, sys; os.rename(sys.argv[1], sys.argv[2])' "$1" "$2"
+    else
+        mv -T "$1" "$2" 2>/dev/null
+    fi
+}
+
+_spa_deps_lock() {
+    command -v flock >/dev/null 2>&1 || return 0
+    mkdir -p "$INSTALL_DIR/static" 2>/dev/null || return 0
+    : >> "$INSTALL_DIR/static/.taos-deps-op.lock" 2>/dev/null || return 0
+    chmod 0666 "$INSTALL_DIR/static/.taos-deps-op.lock" 2>/dev/null || true
+    exec 8>>"$INSTALL_DIR/static/.taos-deps-op.lock" || return 0
+    flock 8 2>/dev/null || true
+}
+
+_spa_deps_unlock() {
+    if command -v flock >/dev/null 2>&1; then flock -u 8 2>/dev/null || true; fi
+    exec 8>&- || true
+}
+
 _try_prebuilt_bundle() {
     local _base="$1" _label="$2" _remote_tree _stage _tarball _exp_sha _sha_cmd _own _old
     _remote_tree="$(curl -fsSL --max-time 20 "$_base/desktop-tree.txt" 2>/dev/null | tr -d '[:space:]' || echo "")"
@@ -2096,26 +2480,38 @@ _try_prebuilt_bundle() {
         # desktop at all, which is what delete-then-move risked.
         _old=""
         if [[ -d "$INSTALL_DIR/static/desktop" ]]; then
-            _old="$_stage/desktop.old"
-            if ! mv "$INSTALL_DIR/static/desktop" "$_old"; then
+            _old="$(mktemp -d "$INSTALL_DIR/static/.desktop-shell-trash-XXXXXX" 2>/dev/null || true)"
+            [[ -n "$_old" ]] && { rmdir "$_old" 2>/dev/null || _old=""; }
+            if [[ -z "$_old" ]] || ! mv "$INSTALL_DIR/static/desktop" "$_old"; then
                 warn "could not move the current desktop aside — leaving it in place"
+                [[ -n "$_old" ]] && rm -rf "$_old"
                 rm -rf "$_stage" "$_tarball"
                 return 1
             fi
         fi
-        if ! mv "$_stage/desktop" "$INSTALL_DIR/static/desktop"; then
-            # Do not claim the restore worked unless it actually did: a failed
-            # rename-back would otherwise leave no desktop while saying otherwise.
-            if [[ -z "$_old" ]]; then
-                warn "installing the prebuilt bundle failed during the swap — no previous desktop existed; the local build below (or a re-run) will create static/desktop"
-            elif mv "$_old" "$INSTALL_DIR/static/desktop"; then
+        if ! _publish_rename "$_stage/desktop" "$INSTALL_DIR/static/desktop"; then
+            # Report the real state of static/desktop and never delete the only
+            # remaining copy of the previous bundle when restore fails.
+            if [[ -f "$INSTALL_DIR/static/desktop/index.html" ]]; then
+                [[ -n "$_old" ]] && rm -rf "$_old"
+                warn "installing the prebuilt bundle failed during the swap — another desktop bundle was published during the swap; prebuilt bundle discarded"
+            elif [[ -e "$INSTALL_DIR/static/desktop" ]]; then
+                if [[ -n "$_old" && -d "$_old" ]]; then
+                    warn "installing the prebuilt bundle failed during the swap — static/desktop exists without index.html (incomplete competing directory); previous desktop kept at $_old — remove the incomplete directory and restore it manually"
+                else
+                    warn "installing the prebuilt bundle failed during the swap — static/desktop exists without index.html (incomplete competing directory); no previous desktop existed"
+                fi
+            elif [[ -n "$_old" ]] && _publish_rename "$_old" "$INSTALL_DIR/static/desktop"; then
                 warn "installing the prebuilt bundle failed during the swap — previous desktop restored"
+            elif [[ -n "$_old" && -d "$_old" ]]; then
+                warn "installing the prebuilt bundle failed during the swap AND the previous desktop could not be restored — static/desktop is missing; previous desktop kept at $_old — restore it manually"
             else
-                warn "installing the prebuilt bundle failed during the swap AND the previous desktop could not be restored — static/desktop is missing; the local build below (or a re-run) will recreate it"
+                warn "installing the prebuilt bundle failed during the swap — no previous desktop existed; the local build below (or a re-run) will create static/desktop"
             fi
             rm -rf "$_stage" "$_tarball"
             return 1
         fi
+        [[ -n "$_old" ]] && rm -rf "$_old"
         # Match the repo owner so a later in-app rebuild (run as that user) can
         # still write here; only meaningful when installing as root. Trailing
         # colon sets the owner's primary group (do not assume a group named
@@ -2152,11 +2548,115 @@ if [[ "$_prebuilt_done" == "0" ]]; then
     if command -v npm >/dev/null 2>&1; then
         log "building desktop SPA locally (no matching prebuilt bundle for this source)"
         log "  note: the vite build needs roughly 2-4GB of free memory; on small boards close other services first"
-        if ! (cd "$INSTALL_DIR/desktop" && npm install --silent && npm run build); then
-            die "desktop SPA build failed. This almost always means the machine ran out of memory: the vite build needs roughly 2-4GB free. On WSL the Linux VM is capped at about half of Windows RAM by default, so add to C:\\Users\\<you>\\.wslconfig:
+        # An interrupted earlier swap may have moved static/desktop aside and
+        # never installed the replacement. Restore the newest complete bundle
+        # before staging another build.
+        if [[ ! -f "$INSTALL_DIR/static/desktop/index.html" && ! -e "$INSTALL_DIR/static/desktop" ]]; then
+            _spa_recover=""
+            for _spa_cand in "$INSTALL_DIR"/static/.desktop-shell-trash-*; do
+                [[ -f "$_spa_cand/index.html" ]] || continue
+                if [[ -z "$_spa_recover" || "$_spa_cand" -nt "$_spa_recover" ]]; then
+                    _spa_recover="$_spa_cand"
+                fi
+            done
+            if [[ -n "$_spa_recover" ]] && _publish_rename "$_spa_recover" "$INSTALL_DIR/static/desktop" 2>/dev/null; then
+                warn "restored a previous desktop bundle left by an interrupted swap"
+            fi
+        fi
+        _spa_deps_ok=1
+        _spa_deps_lock
+        # A still-running older service may have rebuilt the desktop during this
+        # update and written its own lock file over the released one.
+        _git_ro checkout -- desktop/package-lock.json >/dev/null 2>&1 \
+            || warn "could not restore desktop/package-lock.json before npm ci"
+        if ! (cd "$INSTALL_DIR/desktop" && npm ci --silent); then
+            warn "npm ci failed — falling back to npm install (the lockfile will be restored afterwards)"
+            rm -f "$INSTALL_DIR/desktop/node_modules/.taos-deps-shell-lock" 2>/dev/null || true
+            if ! (cd "$INSTALL_DIR/desktop" && npm install --silent); then
+                _spa_deps_ok=0
+            else
+                # npm install can rewrite desktop/package-lock.json (npm-version
+                # differences); restore the committed copy so the tree stays
+                # clean and the post-install rebuild service skips instead of
+                # rebuilding the SPA on every start. Use the owner-aware git
+                # helper: on a root upgrade of a taos-owned checkout plain
+                # `git -C` trips Git's dubious-ownership check.
+                _git_ro checkout -- desktop/package-lock.json >/dev/null 2>&1 \
+                    || warn "could not restore desktop/package-lock.json after npm install"
+            fi
+        fi
+        # Either install replaced node_modules; drop the shell marker so the
+        # next rebuild records a hash for what is actually installed.
+        rm -f "$INSTALL_DIR/desktop/node_modules/.taos-deps-shell-lock" 2>/dev/null || true
+        _spa_deps_unlock
+        if [[ "$_spa_deps_ok" == "0" ]]; then
+            die "desktop dependencies could not be installed (npm ci and npm install both failed) — see the npm output above. No UI bundle was built; on an upgrade the previous bundle keeps being served."
+        fi
+        # Build into a staging directory, then swap it in: vite empties --outDir
+        # at the start of a build, so building in place destroys an existing
+        # static/desktop before the new bundle is written. The stage/trash
+        # prefixes are shell-specific so the Python rebuild's cleanup
+        # (.desktop-build-* / desktop.trash-*) can never delete a live stage.
+        mkdir -p "$INSTALL_DIR/static" 2>/dev/null || true
+        _spa_stage="$(mktemp -d "$INSTALL_DIR/static/.desktop-shell-build-XXXXXX" 2>/dev/null || true)"
+        _spa_build_ok=1
+        if [[ -n "$_spa_stage" ]]; then
+            _spa_out="$(cd "$_spa_stage" && pwd)"
+            if ! (cd "$INSTALL_DIR/desktop" && npm run build -- --outDir "$_spa_out"); then
+                _spa_build_ok=0
+            elif [[ ! -f "$_spa_stage/index.html" ]]; then
+                _spa_build_ok=0
+                warn "the desktop build finished but produced no index.html in the staging directory"
+            fi
+        elif [[ -f "$INSTALL_DIR/static/desktop/index.html" ]]; then
+            die "could not create a staging directory under $INSTALL_DIR/static — refusing to build in place because an existing static/desktop bundle would be emptied. Fix permissions/space and re-run; the existing bundle is untouched."
+        else
+            warn "could not create a staging directory under $INSTALL_DIR/static — building in place (no existing bundle to preserve)"
+            (cd "$INSTALL_DIR/desktop" && npm run build) || _spa_build_ok=0
+        fi
+        if [[ "$_spa_build_ok" == "1" && -n "$_spa_stage" ]]; then
+            # mktemp -d is mode 0700; make the stage readable by the service
+            # account BEFORE publication, otherwise a root upgrade publishes a
+            # root-only static/desktop and /desktop 404s until a later chown.
+            chmod 0755 "$_spa_stage" 2>/dev/null || true
+            _spa_own="$(stat -c '%U' "$INSTALL_DIR" 2>/dev/null || stat -f '%Su' "$INSTALL_DIR" 2>/dev/null || echo "")"
+            if [[ "$(id -u)" == "0" && -n "$_spa_own" && "$_spa_own" != "root" ]]; then
+                chown -R "$_spa_own:" "$_spa_stage" 2>/dev/null || true
+            fi
+            _spa_trash="$(mktemp -d "$INSTALL_DIR/static/.desktop-shell-trash-XXXXXX" 2>/dev/null || true)"
+            [[ -n "$_spa_trash" ]] && { rmdir "$_spa_trash" 2>/dev/null || _spa_trash=""; }
+            if [[ -d "$INSTALL_DIR/static/desktop" ]] && { [[ -z "$_spa_trash" ]] || ! mv "$INSTALL_DIR/static/desktop" "$_spa_trash"; }; then
+                _spa_build_ok=0
+                warn "could not move the existing static/desktop aside — previous bundle kept"
+            elif ! _publish_rename "$_spa_stage" "$INSTALL_DIR/static/desktop"; then
+                if [[ -f "$INSTALL_DIR/static/desktop/index.html" ]]; then
+                    [[ -n "$_spa_trash" ]] && rm -rf "$_spa_trash"
+                    warn "another rebuild published a complete static/desktop during the swap — staged bundle and superseded backup discarded"
+                elif [[ -e "$INSTALL_DIR/static/desktop" ]]; then
+                    if [[ -d "$_spa_trash" ]]; then
+                        warn "could not swap the built desktop bundle into static/desktop — an incomplete competing directory (no index.html) exists; previous bundle kept at $_spa_trash — remove the incomplete directory and restore it manually"
+                    else
+                        warn "could not swap the built desktop bundle into static/desktop — an incomplete competing directory (no index.html) exists and no previous bundle remained"
+                    fi
+                elif [[ -d "$_spa_trash" ]] && _publish_rename "$_spa_trash" "$INSTALL_DIR/static/desktop"; then
+                    warn "could not swap the built desktop bundle into static/desktop — previous bundle restored"
+                elif [[ -d "$_spa_trash" ]]; then
+                    warn "could not swap the built desktop bundle into static/desktop AND could not restore the previous bundle; it remains at $_spa_trash — restore it manually"
+                else
+                    warn "could not swap the built desktop bundle into static/desktop — no previous bundle existed"
+                fi
+                _spa_build_ok=0
+            else
+                _spa_stage=""
+                [[ -n "$_spa_trash" ]] && rm -rf "$_spa_trash"
+            fi
+        fi
+        [[ -n "${_spa_stage:-}" ]] && rm -rf "$_spa_stage"
+        if [[ "$_spa_build_ok" != "1" ]]; then
+            die "desktop SPA build failed — see the build output above. A TypeScript/compile error is just as likely as the machine running out of memory: the vite build needs roughly 2-4GB free. On WSL the Linux VM is capped at about half of Windows RAM by default, so add to C:\\Users\\<you>\\.wslconfig:
     [wsl2]
     memory=12GB
-then run 'wsl --shutdown' in PowerShell, reopen, and re-run this installer. IMPORTANT: your UI was NOT updated -- the previous version keeps being served until the build succeeds."
+then run 'wsl --shutdown' in PowerShell, reopen, and re-run this installer. IMPORTANT: on an upgrade the previous UI bundle keeps being served until a build succeeds; on a fresh install no UI was built."
         fi
         log "desktop bundle built into static/desktop/"
     else
@@ -2231,10 +2731,13 @@ if [[ -z "${TAOS_SKIP_QMD:-}" ]]; then
             # just unfinished cleanup.
             npm_prefix=$(npm config get prefix 2>/dev/null || echo "/usr")
             partial_qmd="${npm_prefix}/lib/node_modules/@jaylfc/qmd"
-            if [[ -d "$partial_qmd" ]] && ! command -v qmd >/dev/null 2>&1; then
-                log "removing partial qmd install at $partial_qmd before retry"
-                sudo rm -rf "$partial_qmd"
-            fi
+            _install_qmd() { # <version>
+                if [[ -d "$partial_qmd" ]] && ! command -v qmd >/dev/null 2>&1; then
+                    log "removing partial qmd install at $partial_qmd before retry"
+                    sudo rm -rf "$partial_qmd"
+                fi
+                ( cd "$_qmd_cwd" && sudo HOME=/root npm install -g '--allow-scripts=better-sqlite3,node-llama-cpp,tree-sitter-*' "@jaylfc/qmd@$1" )
+            }
 
             # Capture npm stderr so we can diagnose the failure class.
             # The TAR_ENTRY_ERROR / "spawn sh ENOENT" combo is the canonical
@@ -2257,7 +2760,7 @@ if [[ -z "${TAOS_SKIP_QMD:-}" ]]; then
             qmd_install_log="${qmd_install_log}.log"
             _qmd_cwd="$(mktemp -d /tmp/taos-qmd-cwd.XXXXXX)"
             log "npm install -g @jaylfc/qmd@${qmd_npm_version} (log: $qmd_install_log)"
-            if ! ( cd "$_qmd_cwd" && sudo HOME=/root npm install -g '--allow-scripts=better-sqlite3,node-llama-cpp,tree-sitter-*' "@jaylfc/qmd@${qmd_npm_version}" ) >"$qmd_install_log" 2>&1; then
+            if ! retry 3 _install_qmd "$qmd_npm_version" >"$qmd_install_log" 2>&1; then
                 if grep -q "TAR_ENTRY_ERROR" "$qmd_install_log" \
                    && grep -q "spawn sh" "$qmd_install_log"; then
                     warn "npm install of qmd hit the node-llama-cpp tar-extraction"
@@ -2567,7 +3070,9 @@ install_linux_systemd_system() {
     # Inject bind host/port + proxy port into the unit's Environment block.
     # ExecStart now runs `python -m tinyagentos`, which reads these (rather
     # than uvicorn CLI args), so the dual-port browser-proxy origin starts.
-    $sudo_cmd sed -i "s|^Environment=PYTHONUNBUFFERED=1|Environment=PYTHONUNBUFFERED=1\nEnvironment=TAOS_HOST=0.0.0.0\nEnvironment=TAOS_PORT=$TAOS_PORT\nEnvironment=TAOS_BROWSER_PROXY_PORT=$TAOS_BROWSER_PROXY_PORT\nEnvironment=TAOS_SPA_DIR=$INSTALL_DIR/static/desktop|" "$unit"
+    # A chosen runtime (RUNTIME_PIN) is persisted as TAOS_CONTAINER_RUNTIME;
+    # with no choice the line is left out.
+    $sudo_cmd sed -i "s|^Environment=PYTHONUNBUFFERED=1|Environment=PYTHONUNBUFFERED=1\nEnvironment=TAOS_HOST=0.0.0.0\nEnvironment=TAOS_PORT=$TAOS_PORT\nEnvironment=TAOS_BROWSER_PROXY_PORT=$TAOS_BROWSER_PROXY_PORT\nEnvironment=TAOS_SPA_DIR=$INSTALL_DIR/static/desktop${RUNTIME_PIN:+\\nEnvironment=TAOS_CONTAINER_RUNTIME=$RUNTIME_PIN}|" "$unit"
     log "installed $unit (system unit, runs as 'taos')"
 
     # Install desktop-rebuild service (runs async after controller starts; taOS #807)
@@ -2593,7 +3098,10 @@ install_linux_systemd_system() {
     # Enable the desktop rebuild service before starting the controller so
     # systemd installs the WantedBy= symlink atomically (taOS #807).
     $sudo_cmd systemctl enable tinyagentos-rebuild-desktop.service
-    $sudo_cmd systemctl enable --now tinyagentos
+    # restart, not "enable --now": on a re-run the unit is already active and
+    # --now would leave the old process serving the old code.
+    $sudo_cmd systemctl enable tinyagentos
+    $sudo_cmd systemctl restart tinyagentos
     if [[ -f /etc/systemd/system/taos-pre-shutdown.service ]]; then
         $sudo_cmd systemctl enable taos-pre-shutdown.service
     fi
@@ -2634,7 +3142,8 @@ install_linux_systemd_user() {
     # Inject bind host/port + proxy port into the unit's Environment block.
     # ExecStart now runs `python -m tinyagentos`, which reads these (rather
     # than uvicorn CLI args), so the dual-port browser-proxy origin starts.
-    sed -i "s|^Environment=PYTHONUNBUFFERED=1|Environment=PYTHONUNBUFFERED=1\nEnvironment=TAOS_HOST=0.0.0.0\nEnvironment=TAOS_PORT=$TAOS_PORT\nEnvironment=TAOS_BROWSER_PROXY_PORT=$TAOS_BROWSER_PROXY_PORT\nEnvironment=TAOS_SPA_DIR=$INSTALL_DIR/static/desktop|" "$unit"
+    # TAOS_CONTAINER_RUNTIME is written only for a chosen runtime.
+    sed -i "s|^Environment=PYTHONUNBUFFERED=1|Environment=PYTHONUNBUFFERED=1\nEnvironment=TAOS_HOST=0.0.0.0\nEnvironment=TAOS_PORT=$TAOS_PORT\nEnvironment=TAOS_BROWSER_PROXY_PORT=$TAOS_BROWSER_PROXY_PORT\nEnvironment=TAOS_SPA_DIR=$INSTALL_DIR/static/desktop${RUNTIME_PIN:+\\nEnvironment=TAOS_CONTAINER_RUNTIME=$RUNTIME_PIN}|" "$unit"
     log "installed $unit (user unit fallback — sudo unavailable)"
 
     # Install desktop-rebuild service (runs async after controller starts; taOS #807)
@@ -2673,7 +3182,10 @@ install_linux_systemd_user() {
     # Enable the desktop rebuild service before starting the controller so
     # systemd --user installs the WantedBy= symlink atomically (taOS #807).
     systemctl --user enable tinyagentos-rebuild-desktop.service
-    systemctl --user enable --now tinyagentos
+    # restart, not "enable --now": on a re-run the unit is already active and
+    # --now would leave the old process serving the old code.
+    systemctl --user enable tinyagentos
+    systemctl --user restart tinyagentos
     log "controller running as user systemd service"
     log "check: systemctl --user status tinyagentos"
     log "logs:  journalctl --user -u tinyagentos -f"
@@ -2722,14 +3234,14 @@ if [ "\$(id -u)" = "0" ] && [ "\$(id -un)" != "$runuser" ]; then
     elif command -v sudo >/dev/null 2>&1; then exec sudo -u "$runuser" /bin/bash "\$0"
     elif command -v su >/dev/null 2>&1; then exec su -s /bin/bash "$runuser" -c "exec /bin/bash '\$0'"; fi
 fi
-export PYTHONUNBUFFERED=1 TAOS_HOST=0.0.0.0 TAOS_PORT=$TAOS_PORT TAOS_BROWSER_PROXY_PORT=$TAOS_BROWSER_PROXY_PORT TAOS_SPA_DIR="$INSTALL_DIR/static/desktop"
+export PYTHONUNBUFFERED=1 TAOS_HOST=0.0.0.0 TAOS_PORT=$TAOS_PORT TAOS_BROWSER_PROXY_PORT=$TAOS_BROWSER_PROXY_PORT TAOS_SPA_DIR="$INSTALL_DIR/static/desktop"${RUNTIME_PIN:+ TAOS_CONTAINER_RUNTIME=$RUNTIME_PIN}
 exec "$pyenv" -m tinyagentos
 EOF
     chmod +x "$runner"
     [[ "$runuser" != "$(id -un)" ]] && chown "$runuser": "$runner" 2>/dev/null || true
 
     log "systemd is not the init here (e.g. WSL without systemd) -- starting the controller directly"
-    local launch="cd '$INSTALL_DIR'; PYTHONUNBUFFERED=1 TAOS_HOST=0.0.0.0 TAOS_PORT=$TAOS_PORT TAOS_BROWSER_PROXY_PORT=$TAOS_BROWSER_PROXY_PORT TAOS_SPA_DIR='$INSTALL_DIR/static/desktop' nohup '$pyenv' -m tinyagentos >> '$logf' 2>&1 &"
+    local launch="cd '$INSTALL_DIR'; PYTHONUNBUFFERED=1 TAOS_HOST=0.0.0.0 TAOS_PORT=$TAOS_PORT TAOS_BROWSER_PROXY_PORT=$TAOS_BROWSER_PROXY_PORT TAOS_SPA_DIR='$INSTALL_DIR/static/desktop' ${RUNTIME_PIN:+TAOS_CONTAINER_RUNTIME=$RUNTIME_PIN }nohup '$pyenv' -m tinyagentos >> '$logf' 2>&1 &"
     if [[ "$runuser" != "$(id -un)" ]]; then
         # Drop to the service user without assuming sudo: minimal containers (a
         # target of this fallback) frequently run as root with no sudo binary.
@@ -2820,7 +3332,7 @@ EOF
 
 if [[ "$SERVICE_MODE" == "skip" ]]; then
     log "TAOS_SERVICE=skip — not installing a service unit"
-    log "run manually: cd $INSTALL_DIR && TAOS_BROWSER_PROXY_PORT=$TAOS_BROWSER_PROXY_PORT TAOS_SPA_DIR='$INSTALL_DIR/static/desktop' ./.venv/bin/python -m tinyagentos"
+    log "run manually: cd $INSTALL_DIR && ${RUNTIME_PIN:+TAOS_CONTAINER_RUNTIME=$RUNTIME_PIN }TAOS_BROWSER_PROXY_PORT=$TAOS_BROWSER_PROXY_PORT TAOS_SPA_DIR='$INSTALL_DIR/static/desktop' ./.venv/bin/python -m tinyagentos"
 else
     case "$os_name" in
         Linux)  install_linux_systemd ;;
@@ -2948,6 +3460,14 @@ verify_hardware_capabilities() {
     local local_token=""
     if [[ -r "$local_token_path" ]]; then
         local_token=$(cat "$local_token_path" 2>/dev/null || true)
+    else
+        # A non-root run has already tightened data/ to 0700 under the service
+        # user. Read as that owner, not as root: data/ is writable by it.
+        local data_owner
+        data_owner=$(stat -c %U "$INSTALL_DIR/data" 2>/dev/null || true)
+        if [[ -n "$data_owner" && "$data_owner" != "$(id -un)" ]]; then
+            local_token=$(sudo -u "$data_owner" cat -- "$local_token_path" 2>/dev/null || true)
+        fi
     fi
     if [[ -z "$local_token" ]]; then
         warn "local auth token not found at $local_token_path"
@@ -3165,10 +3685,42 @@ fi
 
 # --- success summary -----------------------------------------------------
 
-host_ip=""
-if command -v hostname >/dev/null 2>&1; then
-    host_ip="$(hostname -I 2>/dev/null | awk '{print $1}')" || host_ip="$(hostname)"
-fi
+# Print the IPv4 address other machines should use to reach the Web UI.
+# `hostname -I` lists every up interface in kernel order, so with Docker or
+# Incus installed it can print a bridge address (docker0 / incusbr0) first and
+# hand the user a URL that is unreachable from the LAN. Prefer the source
+# address of the default route, then the first non-bridge interface address,
+# then hostname -I, then the hostname.
+_detect_primary_ip() {
+    local ip="" cand dev
+    if command -v ip >/dev/null 2>&1; then
+        ip="$(ip -4 route get 1.1.1.1 2>/dev/null | awk '{for (i=1;i<=NF;i++) if ($i=="src") {print $(i+1); exit}}')"
+        case "$ip" in
+            127.*|169.254.*) ip="" ;;
+        esac
+    fi
+    if [[ -z "$ip" ]] && command -v hostname >/dev/null 2>&1; then
+        for cand in $(hostname -I 2>/dev/null); do
+            case "$cand" in
+                127.*|169.254.*|*:*) continue ;;
+            esac
+            if command -v ip >/dev/null 2>&1; then
+                dev="$(ip -o -4 addr show 2>/dev/null | awk -v a="$cand" 'index($4, a "/") == 1 {print $2; exit}')"
+                case "$dev" in
+                    docker*|incusbr*|lxcbr*|lxc*|veth*|virbr*|br-*|cni*|flannel*|podman*|weave*) continue ;;
+                esac
+            fi
+            ip="$cand"
+            break
+        done
+    fi
+    if [[ -z "$ip" ]] && command -v hostname >/dev/null 2>&1; then
+        ip="$(hostname 2>/dev/null || true)"
+    fi
+    printf '%s\n' "$ip"
+}
+
+host_ip="$(_detect_primary_ip)"
 [[ -z "$host_ip" ]] && host_ip="<host-ip>"
 
 log ""

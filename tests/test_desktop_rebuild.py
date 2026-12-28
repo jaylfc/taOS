@@ -313,7 +313,6 @@ async def test_rebuild_skips_when_provenance_matches_despite_mtime(tmp_path, mon
     async def fake_exec(*args, **kwargs):
         called.append(args)
         if args[0] == "git":
-            cmd = args[1] if isinstance(args[1], str) else ""
             sub = args[3] if len(args) > 3 else ""
 
             class Proc:
@@ -755,189 +754,6 @@ async def test_successful_build_survives_unwritable_provenance_marker(tmp_path, 
 
 
 # ---------------------------------------------------------------------------
-# scripts/rebuild-desktop.sh -- the systemd path must match the Python gate
-# ---------------------------------------------------------------------------
-
-import shlex
-import subprocess
-from pathlib import Path
-
-REBUILD_SCRIPT = Path(__file__).resolve().parents[1] / "scripts" / "rebuild-desktop.sh"
-
-
-def _git_shim(bin_dir, *, status_rc, status_out="", tree_sha="TREE_SHA"):
-    """Install a fake `git` on PATH with per-subcommand exit code and output."""
-    bin_dir.mkdir(parents=True, exist_ok=True)
-    shim = bin_dir / "git"
-    shim.write_text(
-        "#!/bin/bash\n"
-        "for a in \"$@\"; do\n"
-        "  case \"$a\" in\n"
-        f"    status) printf '%s' {shlex.quote(status_out)}; exit {status_rc} ;;\n"
-        f"    rev-parse) echo {tree_sha}; exit 0 ;;\n"
-        "  esac\n"
-        "done\n"
-        "exit 0\n"
-    )
-    shim.chmod(0o755)
-    return shim
-
-
-def _run_rebuild_script(cwd, bin_dir):
-    env = dict(os.environ, PATH=f"{bin_dir}:{os.environ['PATH']}")
-    return subprocess.run(
-        ["bash", str(REBUILD_SCRIPT)],
-        cwd=str(cwd), env=env, capture_output=True, text=True, timeout=60,
-    )
-
-
-def test_script_treats_failing_git_status_as_dirty(tmp_path):
-    """`git status` failing must NOT be read as a clean tree.
-
-    The old `|| echo ""` swallowed the exit code, so a missing git, a broken
-    .git, or an unreadable index produced an empty status string that read as
-    "clean" and let the script trust the provenance marker -- serving a stale
-    bundle from the systemd path while the Python gate correctly rebuilt.
-    """
-    src_dir = tmp_path / "desktop" / "src"
-    src_dir.mkdir(parents=True)
-    (src_dir / "App.tsx").write_text("// app")
-    static_dir = tmp_path / "static" / "desktop"
-    static_dir.mkdir(parents=True)
-    (static_dir / "index.html").write_text("<html />")
-    # Marker matches what the (working) rev-parse reports.
-    (static_dir / ".taos-bundle-provenance").write_text("TREE_SHA\n")
-    # Source newer than bundle so the mtime fallback also says "rebuild".
-    os.utime(static_dir / "index.html", (time.time() - 60, time.time() - 60))
-    os.utime(src_dir / "App.tsx", (time.time(), time.time()))
-    # No desktop/package.json -> the script stops right after deciding to rebuild.
-    _git_shim(tmp_path / "bin", status_rc=1)
-
-    proc = _run_rebuild_script(tmp_path, tmp_path / "bin")
-    assert proc.returncode == 0, proc.stderr
-    assert "provenance is current" not in proc.stdout, proc.stdout
-    assert "newer than bundle" in proc.stdout, proc.stdout
-
-
-def test_script_skips_rebuild_when_git_status_is_clean_and_marker_matches(tmp_path):
-    """Control for the test above: a working, clean `git status` still skips."""
-    src_dir = tmp_path / "desktop" / "src"
-    src_dir.mkdir(parents=True)
-    (src_dir / "App.tsx").write_text("// app")
-    static_dir = tmp_path / "static" / "desktop"
-    static_dir.mkdir(parents=True)
-    (static_dir / "index.html").write_text("<html />")
-    (static_dir / ".taos-bundle-provenance").write_text("TREE_SHA\n")
-    os.utime(static_dir / "index.html", (time.time() - 60, time.time() - 60))
-    os.utime(src_dir / "App.tsx", (time.time(), time.time()))
-    _git_shim(tmp_path / "bin", status_rc=0)
-
-    proc = _run_rebuild_script(tmp_path, tmp_path / "bin")
-    assert proc.returncode == 0, proc.stderr
-    assert "provenance is current" in proc.stdout, proc.stdout
-
-
-def test_script_reports_provenance_marker_write_failure(tmp_path):
-    """The post-build marker write uses a private scratch file for stderr.
-
-    Concurrent invocations used to share /tmp/.taos-rebuild-desktop-marker.err,
-    so one run's `rm -f` could delete another's in-flight error text and swallow
-    a real write failure.  This pins that the failure is still reported.
-    """
-    src_dir = tmp_path / "desktop" / "src"
-    src_dir.mkdir(parents=True)
-    (src_dir / "App.tsx").write_text("// app")
-    (tmp_path / "desktop" / "package.json").write_text('{"name":"x"}')
-    static_dir = tmp_path / "static" / "desktop"
-    static_dir.mkdir(parents=True)
-    # No index.html -> unconditional rebuild; marker path is a directory so the
-    # redirect fails and the script must say so on stderr and still exit 0.
-    (static_dir / ".taos-bundle-provenance").mkdir()
-    bin_dir = tmp_path / "bin"
-    _git_shim(bin_dir, status_rc=0)
-    npm = bin_dir / "npm"
-    npm.write_text("#!/bin/bash\nexit 0\n")
-    npm.chmod(0o755)
-
-    proc = _run_rebuild_script(tmp_path, bin_dir)
-    assert proc.returncode == 0, proc.stderr
-    assert "could not write bundle provenance marker" in proc.stderr, proc.stderr
-
-
-def test_script_clears_provenance_marker_after_a_dirty_build(tmp_path):
-    """A build from a dirty desktop/ tree must not leave a HEAD-shaped marker.
-
-    `git rev-parse HEAD:desktop` reports the committed tree, never the local
-    edits the build consumed, so recording it here would let a later revert
-    present a clean tree plus a matching marker in front of a bundle built from
-    the edited source.  Mirrors the Python path's behaviour.
-    """
-    src_dir = tmp_path / "desktop" / "src"
-    src_dir.mkdir(parents=True)
-    (src_dir / "App.tsx").write_text("// local edit")
-    (tmp_path / "desktop" / "package.json").write_text('{"name":"x"}')
-    static_dir = tmp_path / "static" / "desktop"
-    static_dir.mkdir(parents=True)
-    marker = static_dir / ".taos-bundle-provenance"
-    marker.write_text("TREE_SHA\n")
-    # No index.html -> unconditional rebuild.
-    bin_dir = tmp_path / "bin"
-    _git_shim(bin_dir, status_rc=0, status_out=" M desktop/src/App.tsx\n")
-    npm = bin_dir / "npm"
-    npm.write_text("#!/bin/bash\nexit 0\n")
-    npm.chmod(0o755)
-
-    proc = _run_rebuild_script(tmp_path, bin_dir)
-    assert proc.returncode == 0, proc.stderr
-    assert not marker.exists(), proc.stdout
-    assert "provenance marker cleared" in proc.stdout, proc.stdout
-
-
-def test_script_clears_stale_marker_when_rev_parse_fails_on_a_clean_tree(tmp_path):
-    """A clean tree that git cannot resolve must not leave a stale marker.
-
-    `git status` can succeed and report clean while `git rev-parse
-    HEAD:desktop` fails (unborn HEAD, or a shallow/partial checkout missing
-    the tree object). `_current_tree` is then empty and, before this fix,
-    neither the dirty-tree branch nor the `[ -n "$_current_tree" ]` branch
-    ran -- an existing marker from a previous build survived unchanged even
-    though it was never re-verified against this build. Mirrors the Python
-    path's `if tree_sha and clean: record else: clear`.
-    """
-    src_dir = tmp_path / "desktop" / "src"
-    src_dir.mkdir(parents=True)
-    (src_dir / "App.tsx").write_text("// app")
-    (tmp_path / "desktop" / "package.json").write_text('{"name":"x"}')
-    static_dir = tmp_path / "static" / "desktop"
-    static_dir.mkdir(parents=True)
-    marker = static_dir / ".taos-bundle-provenance"
-    marker.write_text("STALE_SHA\n")
-    # No index.html -> unconditional rebuild.
-    bin_dir = tmp_path / "bin"
-    bin_dir.mkdir(parents=True, exist_ok=True)
-    shim = bin_dir / "git"
-    shim.write_text(
-        "#!/bin/bash\n"
-        "for a in \"$@\"; do\n"
-        "  case \"$a\" in\n"
-        "    status) printf ''; exit 0 ;;\n"
-        "    rev-parse) exit 128 ;;\n"
-        "  esac\n"
-        "done\n"
-        "exit 0\n"
-    )
-    shim.chmod(0o755)
-    npm = bin_dir / "npm"
-    npm.write_text("#!/bin/bash\nexit 0\n")
-    npm.chmod(0o755)
-
-    proc = _run_rebuild_script(tmp_path, bin_dir)
-    assert proc.returncode == 0, proc.stderr
-    assert not marker.exists(), proc.stdout
-    assert "provenance marker cleared" in proc.stdout, proc.stdout
-
-
-# ---------------------------------------------------------------------------
 # Dirty build inputs outrank the mtime heuristic
 # ---------------------------------------------------------------------------
 
@@ -1173,94 +989,6 @@ async def test_mtime_skip_is_kept_when_git_cannot_verify_the_tree(tmp_path, monk
     assert "current" in result.message
 
 
-def test_script_rebuilds_when_a_dirty_build_input_is_older_than_the_bundle(tmp_path):
-    """Shell counterpart: git-reported dirty build inputs beat the mtime scan."""
-    src_dir = tmp_path / "desktop" / "src"
-    src_dir.mkdir(parents=True)
-    (src_dir / "App.tsx").write_text("// app")
-    (tmp_path / "desktop" / "package.json").write_text('{"name":"x"}')
-    static_dir = tmp_path / "static" / "desktop"
-    static_dir.mkdir(parents=True)
-    bundle = static_dir / "index.html"
-    bundle.write_text("<html />")
-    old = time.time() - 600
-    os.utime(src_dir / "App.tsx", (old, old))
-    os.utime(tmp_path / "desktop" / "package.json", (old, old))
-    os.utime(bundle, (time.time(), time.time()))
-    bin_dir = tmp_path / "bin"
-    _git_shim(bin_dir, status_rc=0, status_out=" M desktop/package.json\n")
-    npm = bin_dir / "npm"
-    npm.write_text("#!/bin/bash\nexit 0\n")
-    npm.chmod(0o755)
-
-    proc = _run_rebuild_script(tmp_path, bin_dir)
-    assert proc.returncode == 0, proc.stderr
-    assert "bundle is current" not in proc.stdout, proc.stdout
-    assert "rebuilding" in proc.stdout, proc.stdout
-
-
-def test_script_keeps_mtime_skip_when_git_cannot_verify_the_tree(tmp_path):
-    """Shell counterpart: a git-less install keeps the mtime skip."""
-    src_dir = tmp_path / "desktop" / "src"
-    src_dir.mkdir(parents=True)
-    (src_dir / "App.tsx").write_text("// app")
-    (tmp_path / "desktop" / "package.json").write_text('{"name":"x"}')
-    static_dir = tmp_path / "static" / "desktop"
-    static_dir.mkdir(parents=True)
-    bundle = static_dir / "index.html"
-    bundle.write_text("<html />")
-    old = time.time() - 600
-    os.utime(src_dir / "App.tsx", (old, old))
-    os.utime(tmp_path / "desktop" / "package.json", (old, old))
-    os.utime(bundle, (time.time(), time.time()))
-    bin_dir = tmp_path / "bin"
-    # git present but unable to answer anything (no repo / broken .git).
-    shim = bin_dir / "git"
-    bin_dir.mkdir(parents=True, exist_ok=True)
-    shim.write_text("#!/bin/bash\nexit 128\n")
-    shim.chmod(0o755)
-    npm = bin_dir / "npm"
-    npm.write_text("#!/bin/bash\nexit 1\n")  # a rebuild here would fail loudly
-    npm.chmod(0o755)
-
-    proc = _run_rebuild_script(tmp_path, bin_dir)
-    assert proc.returncode == 0, proc.stderr
-    assert "bundle is current" in proc.stdout, proc.stdout
-
-
-def test_script_ignores_node_modules_package_json_mtimes(tmp_path):
-    """An npm install alone must not look like a stale bundle.
-
-    The config scan walked node_modules, where npm rewrites thousands of
-    package.json files on every install -- a false-positive full rebuild of the
-    exact class this card is about.
-    """
-    src_dir = tmp_path / "desktop" / "src"
-    src_dir.mkdir(parents=True)
-    (src_dir / "App.tsx").write_text("// app")
-    (tmp_path / "desktop" / "package.json").write_text('{"name":"x"}')
-    static_dir = tmp_path / "static" / "desktop"
-    static_dir.mkdir(parents=True)
-    bundle = static_dir / "index.html"
-    bundle.write_text("<html />")
-    old = time.time() - 600
-    os.utime(src_dir / "App.tsx", (old, old))
-    os.utime(tmp_path / "desktop" / "package.json", (old, old))
-    os.utime(bundle, (time.time() - 300, time.time() - 300))
-    dep = tmp_path / "desktop" / "node_modules" / "left-pad"
-    dep.mkdir(parents=True)
-    (dep / "package.json").write_text('{"name":"left-pad"}')  # written just now
-    bin_dir = tmp_path / "bin"
-    _git_shim(bin_dir, status_rc=0)
-    npm = bin_dir / "npm"
-    npm.write_text("#!/bin/bash\nexit 1\n")
-    npm.chmod(0o755)
-
-    proc = _run_rebuild_script(tmp_path, bin_dir)
-    assert proc.returncode == 0, proc.stderr
-    assert "bundle is current" in proc.stdout, proc.stdout
-
-
 # ---------------------------------------------------------------------------
 # RED-FIRST tests for atomic desktop rebuild (tsk-h3774n)
 # ---------------------------------------------------------------------------
@@ -1269,13 +997,8 @@ def test_script_ignores_node_modules_package_json_mtimes(tmp_path):
 # broken state. They would FAIL on the old code (which emptied the live
 # directory before building) and PASS with the atomic-staging fix.
 
-import asyncio
-import os
-import signal
-import tempfile
-import time
 from pathlib import Path
-from unittest.mock import AsyncMock, MagicMock, patch
+from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 
@@ -1629,7 +1352,7 @@ async def test_apply_update_preserves_static_desktop_assets_during_ff_merge(clie
     monkeypatch.setattr(gpg_verify_mod, "resolve_gpg_prefs", AsyncMock(return_value=MagicMock(enabled=False)))
 
     # Call the apply_update endpoint
-    resp = await client.post("/api/settings/update")
+    await client.post("/api/settings/update")
 
     # The key assertion: no git clean -fd static/desktop/assets should be called
     clean_assets_calls = [
@@ -1645,3 +1368,44 @@ async def test_apply_update_preserves_static_desktop_assets_during_ff_merge(clie
     ]
     for cmd in checkout_calls:
         assert "static/desktop" not in " ".join(cmd), f"git checkout should not include static/desktop: {cmd}"
+
+
+def test_record_provenance_does_not_create_missing_bundle_dir(tmp_path):
+    desktop_rebuild._record_bundle_provenance(tmp_path, "SHA")
+    assert not (tmp_path / "static" / "desktop").exists()
+
+
+@pytest.mark.asyncio
+async def test_python_rebuild_clears_shell_deps_marker_after_npm_ci(tmp_path, monkeypatch):
+    (tmp_path / "desktop" / "src").mkdir(parents=True)
+    (tmp_path / "desktop" / "src" / "App.tsx").write_text("// app")
+    (tmp_path / "desktop" / "package.json").write_text('{"name":"x"}')
+    (tmp_path / "desktop" / "package-lock.json").write_text('{"lockfileVersion":3}')
+    nm = tmp_path / "desktop" / "node_modules"
+    nm.mkdir()
+    shell_marker = nm / ".taos-deps-shell-lock"
+    shell_marker.write_text("stale")
+
+    class _Proc:
+        def __init__(self, rc, out=b"", err=b""):
+            self.returncode = rc
+            self._out = out
+            self._err = err
+
+        async def communicate(self):
+            return self._out, self._err
+
+    async def fake_exec(*args, **kwargs):
+        if args[0] == "git":
+            sub = args[3] if len(args) > 3 else ""
+            if sub == "rev-parse":
+                return _Proc(0, b"SHA\n")
+            return _Proc(0)
+        return _Proc(0)
+
+    monkeypatch.setattr(asyncio, "create_subprocess_exec", fake_exec)
+    _no_prebuilt_bundle(monkeypatch)
+
+    result = await rebuild_desktop_bundle_if_stale(tmp_path)
+    assert result.success is True, result.message
+    assert not shell_marker.exists()

@@ -98,6 +98,22 @@ def test_existing_request_is_reused_after_restart(tmp_path):
     assert not [c for c in bus2.calls if c[0] == "POST"]
 
 
+def test_expired_request_is_cleared_and_refiled(tmp_path):
+    bus = FakeBus("expired")
+    gate = _gate(tmp_path, bus)
+    assert gate.check_once() == "pending"
+    s = _status(tmp_path)
+    assert s["online"] is False and "expired" in s["message"].lower()
+    assert bus_gate.status_file.load_request_id(tmp_path) == ""
+    assert len([c for c in bus.calls if c[0] == "POST"]) == 1
+
+    # The next check files a fresh request instead of polling the dead id.
+    bus.decision = "pending"
+    assert gate.check_once() == "pending"
+    assert len([c for c in bus.calls if c[0] == "POST"]) == 2
+    assert bus_gate.status_file.load_request_id(tmp_path) == "req-1"
+
+
 def test_token_never_in_status_file_or_logs(tmp_path, caplog):
     caplog.set_level(logging.DEBUG)
     with pytest.raises(GateStop):

@@ -1,0 +1,2 @@
+### Changed
+- Project ids carry the creation date (tsk-2r3uiy): `friendly_project_id` now returns `prj-<slug>-<ddmmyy>` (the creation day in UTC, e.g. `prj-tuiui-081226`) instead of `prj-<slug>-<yymm>`, so the id states the full creation date. On a same-day id clash the store walks `prj-<slug>-<ddmmyy>-2`, `-3`, ... up to `-99` before any random fallback, via the new `project_id_collision_sequence` helper. Existing ids are never rewritten; only new projects get the new format.
