@@ -58,7 +58,7 @@ Item {
         id: pop
         objectName: "mentionPopup"
         visible: root.candidates.length > 0
-        x: box.x
+        x: row.x + box.x
         width: Math.min(260, box.width)
         // a phone gives each suggestion a full target
         readonly property int rowHeight: Look.phoneRoom(Window.width) ? Look.minHit : 28
@@ -118,15 +118,15 @@ Item {
             implicitHeight: Math.max(44, Math.min(scroll.inputHeight, sixLines))
             radius: 22
             color: Look.control
-            border.width: area.activeFocus ? 2 : 0
-            border.color: Look.focusRing
 
             C.ScrollView {
                 id: scroll
                 activeFocusOnTab: false
                 C.ScrollBar.vertical.interactive: Look.phoneRoom(Window.width) ? false : undefined
                 C.ScrollBar.horizontal.policy: C.ScrollBar.AlwaysOff
-                anchors { fill: parent; leftMargin: 0; rightMargin: 0; topMargin: 1; bottomMargin: 1 }
+                // The full 44 px high, so the field is a whole touch target. The sides stand
+                // inside the 2 px focus ring; with the padding below the text is 18 px in.
+                anchors { fill: parent; leftMargin: 2; rightMargin: 2 }
                 property real inputHeight: area.implicitHeight
                 C.TextArea {
                     id: area
@@ -139,7 +139,8 @@ Item {
                     placeholderTextColor: Look.textTertiary
                     selectionColor: Look.selection
                     selectedTextColor: Look.text
-                    leftPadding: 18; rightPadding: 18; topPadding: 10; bottomPadding: 10
+                    leftPadding: 16; rightPadding: 16; topPadding: 10; bottomPadding: 10
+                    verticalAlignment: TextEdit.AlignVCenter   // one line stands in the middle of the 44 px
                     background: null
                     enabled: root.engine.selectedId !== ""
                     Accessible.name: qsTr("Message")
@@ -169,6 +170,17 @@ Item {
                         }
                     }
                 }
+            }
+
+            // the focus ring, over the text so that scrolled lines never cover it
+            Rectangle {
+                objectName: "fieldRing"
+                anchors.fill: parent
+                radius: box.radius
+                color: "transparent"
+                visible: area.activeFocus
+                border.width: 2
+                border.color: Look.focusRing
             }
         }
 

@@ -261,41 +261,41 @@ Item {
             Layout.leftMargin: Look.phoneRoom(Window.width) ? 12 : 36 + 32 + 10
             Layout.rightMargin: Look.phoneRoom(Window.width) ? 12 : 36
             spacing: 2
-                RowLayout {
-                    id: typingRow
-                    visible: root.engine.typingText !== ""
-                    width: parent.width
-                    spacing: 8
-                    Rectangle {
-                        id: typingDot
-                        Layout.preferredWidth: 8; Layout.preferredHeight: 8
-                        Layout.alignment: Qt.AlignVCenter
-                        radius: 4
-                        color: Look.success
-                    }
-                    TaosText {
-                        id: typingLine
-                        Layout.fillWidth: true
-                        text: root.engine.typingText
-                        font.pixelSize: Look.line; font.weight: Font.Medium; color: Look.textSecondary
-                        font.italic: false; wrapMode: Text.Wrap
-                        objectName: "typingLine"
-                        Accessible.ignored: false; Accessible.role: Accessible.StaticText; Accessible.name: text
-                    }
+            RowLayout {
+                id: typingRow
+                visible: root.engine.typingText !== ""
+                width: parent.width
+                spacing: 8
+                Rectangle {
+                    id: typingDot
+                    Layout.preferredWidth: 8; Layout.preferredHeight: 8
+                    Layout.alignment: Qt.AlignVCenter
+                    radius: 4
+                    color: Look.success
                 }
                 TaosText {
-                    visible: root.engine.stallText !== ""
-                    width: parent.width; text: root.engine.stallText; font.pixelSize: Look.small
-                    color: root.engine.stalled ? Look.warning : Look.textSecondary; wrapMode: Text.Wrap
-                    objectName: "stallLine"
+                    id: typingLine
+                    Layout.fillWidth: true
+                    text: root.engine.typingText
+                    font.pixelSize: Look.line; font.weight: Font.Medium; color: Look.textSecondary
+                    font.italic: false; wrapMode: Text.Wrap
+                    objectName: "typingLine"
                     Accessible.ignored: false; Accessible.role: Accessible.StaticText; Accessible.name: text
                 }
-                TaosText {
-                    visible: root.engine.sendError !== ""
-                    width: parent.width; text: root.engine.sendError; font.pixelSize: Look.small; color: Look.danger; wrapMode: Text.Wrap
-                    objectName: "sendError"
-                    Accessible.ignored: false; Accessible.role: Accessible.AlertMessage; Accessible.name: text
-                }
+            }
+            TaosText {
+                visible: root.engine.stallText !== ""
+                width: parent.width; text: root.engine.stallText; font.pixelSize: Look.small
+                color: root.engine.stalled ? Look.warning : Look.textSecondary; wrapMode: Text.Wrap
+                objectName: "stallLine"
+                Accessible.ignored: false; Accessible.role: Accessible.StaticText; Accessible.name: text
+            }
+            TaosText {
+                visible: root.engine.sendError !== ""
+                width: parent.width; text: root.engine.sendError; font.pixelSize: Look.small; color: Look.danger; wrapMode: Text.Wrap
+                objectName: "sendError"
+                Accessible.ignored: false; Accessible.role: Accessible.AlertMessage; Accessible.name: text
+            }
         }
 
         Composer {

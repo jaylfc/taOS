@@ -179,6 +179,20 @@ private Q_SLOTS:
         QVERIFY2(m_input->height() > m_field->height() + 1, "twenty lines did not scroll on a phone");
     }
 
+    void one_line_stands_in_the_middle_of_the_field()
+    {
+        for (const bool phone : {false, true}) {
+            openAt(phone);
+            for (const QString &text : {QString(), QStringLiteral("one")}) {
+                setText(text);
+                QRectF line;
+                QVERIFY(QMetaObject::invokeMethod(m_input, "positionToRectangle", Q_RETURN_ARG(QRectF, line), Q_ARG(int, 0)));
+                const qreal off = m_input->mapToItem(m_field, line.center()).y() - m_field->height() / 2;
+                QVERIFY2(qAbs(off) <= 1, qPrintable(QStringLiteral("the line is %1 px from the middle").arg(off)));
+            }
+        }
+    }
+
     void the_send_button_stays_at_the_foot()
     {
         openAt(false);
@@ -277,11 +291,10 @@ private Q_SLOTS:
 
     void a_desktop_does()
     {
-        qunsetenv("TAOS_PHONE_CHROME");
-        open();
-        reload();
-        m_input->forceActiveFocus();
-        // a conversation chosen on a desktop takes the focus (focusOnOpen sets it)
+        openAt(false);
+        // drop the focus first: only opening a conversation may bring it back
+        m_input->setFocus(false);
+        QVERIFY(!m_input->hasActiveFocus());
         m_engine->openChannel(qs("ch-build"));
         QVERIFY(waitFor([this] { return !m_engine->messagesLoading() && m_engine->messageModel()->count() > 0; }));
         m_input = named(qs("composerInput"));
@@ -290,16 +303,28 @@ private Q_SLOTS:
 
     void ctrl_l_sets_it_on_both()
     {
-        open();
-        setText(QStringLiteral(""));
-        phone();
-        reload();
-        QTest::keyClick(m_win, Qt::Key_L, Qt::ControlModifier);
-        QVERIFY2(m_input->hasActiveFocus(), "Ctrl+L did not focus on a phone");
-        desktop();
-        reload();
-        QTest::keyClick(m_win, Qt::Key_L, Qt::ControlModifier);
-        QVERIFY2(m_input->hasActiveFocus(), "Ctrl+L did not focus on a desktop");
+        for (const bool phone : {true, false}) {
+            openAt(phone);
+            m_input->setFocus(false);
+            QVERIFY(!m_input->hasActiveFocus());
+            QTest::keyClick(m_win, Qt::Key_L, Qt::ControlModifier);
+            QVERIFY2(m_input->hasActiveFocus(), phone ? "Ctrl+L did not focus on a phone" : "Ctrl+L did not focus on a desktop");
+        }
+    }
+
+    void the_list_of_names_opens_over_the_field()
+    {
+        for (const bool phone : {false, true}) {
+            openAt(phone);
+            m_input->forceActiveFocus();
+            setText(QStringLiteral("@a"));
+            m_input->setProperty(QByteArrayLiteral("cursorPosition"), 2);
+            QVERIFY(waitFor([this] { return named(qs("mentionPopup")) != nullptr; }));
+            QQuickItem *list = named(qs("mentionPopup"));
+            const QPointF at = list->mapToItem(m_field, QPointF(0, 0));
+            QVERIFY2(qAbs(at.x()) < 1, qPrintable(QStringLiteral("the list is %1 px from the field's left edge").arg(at.x())));
+            QVERIFY2(at.y() + list->height() <= 0.5, "the list is not over the field");
+        }
     }
 
     void the_paused_chip_shows_only_when_live_updates_stopped()
@@ -506,6 +531,7 @@ private Q_SLOTS:
         // without text the row takes no room: the composer is one line and nothing is added above it
         const qreal composerH = m_field->height();
         QCOMPARE(qRound(composerH), 44);
+        QCOMPARE(qRound(m_typing->parentItem()->parentItem()->height()), 0); // the column of status lines
         type(QStringLiteral("hello"));
         QCOMPARE(qRound(m_field->height()), 44); // typing in the field does not summon the activity row
         // with text the row appears above the composer and the composer keeps its height
@@ -520,6 +546,7 @@ private Q_SLOTS:
         QVERIFY2(m_typing && m_field, "the activity line or the field disappeared");
         QVERIFY2(m_typing->property(QByteArrayLiteral("visible")).toBool(), "the activity line did not appear");
         QCOMPARE(qRound(m_field->height()), 44); // the composer did not grow for the status row
+        QVERIFY(m_typing->parentItem()->parentItem()->height() > 0);
         // the line leads with the success dot and is not italic, at the bubble left edge
         QQuickItem *dot = nullptr;
         for (QQuickItem *c : m_typing->parentItem()->childItems())
