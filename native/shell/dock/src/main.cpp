@@ -17,6 +17,7 @@
 #include "dockmanager.h"
 #include "iconprovider.h"
 #include "livesources.h"
+#include "pillclient.h"
 #include "decisioncount.h"
 #include "audio.h"
 #include "battery.h"
@@ -125,11 +126,15 @@ int main(int argc, char **argv) {
     DisplayController display(&swayMsg, DisplayConfigFile());
     display.setSettleMs(400);
     PluginFaces plugins(PluginRegistry::Paths::defaults(), QDBusConnection::sessionBus());
+    PillClient pill(QDBusConnection::sessionBus());
+    dock.attachPill(&pill);
+    pill.start();
 
     qmlRegisterSingletonInstance("Taos.Dock", 1, 0, "Theme", &theme);
     qmlRegisterSingletonInstance("Taos.Dock", 1, 0, "Themes", &themes);
     qmlRegisterSingletonInstance("Taos.Dock", 1, 0, "Dock", &dock);
     qmlRegisterSingletonInstance("Taos.Dock", 1, 0, "DockSettings", dock.settings());
+    qmlRegisterSingletonInstance("Taos.Dock", 1, 0, "Pill", &pill);
     qmlRegisterSingletonInstance("Taos.Dock", 1, 0, "Network", &network);
     qmlRegisterSingletonInstance("Taos.Dock", 1, 0, "Wifi", &nm);
     qmlRegisterSingletonInstance("Taos.Dock", 1, 0, "Bluetooth", &bluez);
@@ -148,7 +153,7 @@ int main(int argc, char **argv) {
     qmlRegisterSingletonInstance("Taos.Bar", 1, 0, "Plugins", &plugins);
     QQmlEngine engine;
     engine.addImageProvider(QStringLiteral("dockicon"), new DockIconProvider(&theme));
-    DockManager mgr(&dock, &engine, &theme);
+    DockManager mgr(&dock, &engine, &theme, &pill);
     auto syncStatusSize = [&] {
         dock.setStatusIndicators(bluez.available() && bluez.powered(), battery.present());
     };

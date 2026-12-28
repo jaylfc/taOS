@@ -74,6 +74,16 @@ bool read(const QString &path, DockConfig *out, QString *error) {
             }
             out->appsFirstMigrated = true;
         }
+        out->pillMigrated = o.value(QStringLiteral("pillMigrated")).toBool(false);
+        if (!out->pillMigrated) {
+            const int si = DockZones::indexOf(out->zones, QStringLiteral("system"));
+            if (si >= 0 && !out->zones[si].items.contains(QStringLiteral("pill"))) {
+                const int st = out->zones[si].items.indexOf(QStringLiteral("status"));
+                if (st >= 0) out->zones[si].items.insert(st + 1, QStringLiteral("pill"));
+                else out->zones[si].items << QStringLiteral("pill");
+            }
+            out->pillMigrated = true;
+        }
     }
     const QString style = o.value(QStringLiteral("zoneStyle")).toString();
     if (DockZones::validStyle(style)) out->zoneStyle = style;
@@ -103,6 +113,7 @@ bool write(const QString &path, const DockConfig &c, QString *error) {
         o[QStringLiteral("zones")] = DockZones::toJson(c.zones);
         o[QStringLiteral("statusMigrated")] = true;
         o[QStringLiteral("appsFirstMigrated")] = true;
+        o[QStringLiteral("pillMigrated")] = true;
     }
     if (c.zoneStyle != QLatin1String("theme")) o[QStringLiteral("zoneStyle")] = c.zoneStyle;
     QSaveFile f(path);   // temp file next to the target, renamed over it on commit

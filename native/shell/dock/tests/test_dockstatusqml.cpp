@@ -429,12 +429,34 @@ private slots:
             QTRY_VERIFY(eth->isVisible() && !wifi->isVisible());
             QCOMPARE(eth->property("svgPath").toString(), nv.rootObject()->property("ethPath").toString());
             // 3. Wi-Fi: remove wired, add wlan0 -> wifi visible, eth & slash hidden.
+            // With strength 0 (unknown while on Wi-Fi), all three arcs are lit (matching bar/qml/NetworkIcon.qml).
             QDir(sysNet + QStringLiteral("/eth0")).removeRecursively();
             QVERIFY(QDir().mkpath(sysNet + QStringLiteral("/wlan0/wireless")));
             { QFile f(sysNet + QStringLiteral("/wlan0/operstate")); QVERIFY(f.open(QIODevice::WriteOnly)); f.write("up\n"); }
             network.refresh();
             QCOMPARE(network.kind(), Network::kindName(Network::Wifi));
+            QCOMPARE(network.strength(), 0);
             QTRY_VERIFY(!eth->isVisible() && wifi->isVisible() && !slash->isVisible());
+            QVERIFY(wifi->property("arc1On").toBool());
+            QVERIFY(wifi->property("arc2On").toBool());
+            QVERIFY(wifi->property("arc3On").toBool());
+
+            // 4. Wi-Fi strength steps (40 -> arc1 only; 80 -> all 3 arcs at >= 76) via FakeNm active AP.
+            const QString apPath = fakeNm.addAp(QStringLiteral("StrengthTest"), 40, false);
+            fakeNm.setProp(WIFIDEV, DEV, QStringLiteral("State"), 100u);
+            fakeNm.setProp(WIFIDEV, WL, QStringLiteral("ActiveAccessPoint"), opath(apPath));
+            QVERIFY(fakeSrvBus.registerService(NM));
+            QTRY_VERIFY_WITH_TIMEOUT(nm.available(), 3000);
+            QTRY_COMPARE_WITH_TIMEOUT(network.kind(), Network::kindName(Network::Wifi), 3000);
+            QTRY_COMPARE_WITH_TIMEOUT(network.strength(), 40, 3000);
+            QTRY_VERIFY(wifi->property("arc1On").toBool());
+            QTRY_VERIFY(!wifi->property("arc2On").toBool());
+            QTRY_VERIFY(!wifi->property("arc3On").toBool());
+            fakeNm.setProp(apPath, APIF, QStringLiteral("Strength"), uchar(80));
+            QTRY_COMPARE_WITH_TIMEOUT(network.strength(), 80, 3000);
+            QTRY_VERIFY(wifi->property("arc1On").toBool());
+            QTRY_VERIFY(wifi->property("arc2On").toBool());
+            QTRY_VERIFY(wifi->property("arc3On").toBool());
         }
     }
 };

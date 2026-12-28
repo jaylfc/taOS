@@ -12,6 +12,7 @@
 #include "dockpresence.h"
 #include "glasspanels.h"
 #include "glassregion.h"
+#include "pillclient.h"
 #include "theme.h"
 
 // The layer-shell scope. sway matches its effects on our own names. KWin reads the scope as the window type, and
@@ -22,8 +23,8 @@ static QString scope(const char *onSway) {
     return QFileInfo::exists(qEnvironmentVariable("SWAYSOCK")) ? QString::fromLatin1(onSway) : QStringLiteral("dock");
 }
 
-DockManager::DockManager(DockController *c, QQmlEngine *engine, Theme *theme, QObject *parent)
-    : QObject(parent), m_c(c), m_engine(engine), m_theme(theme) {}
+DockManager::DockManager(DockController *c, QQmlEngine *engine, Theme *theme, PillClient *pill, QObject *parent)
+    : QObject(parent), m_c(c), m_engine(engine), m_theme(theme), m_pill(pill) {}
 
 bool DockManager::taskbar() const { return m_theme && m_theme->dockMode() == QLatin1String("taskbar"); }   // "cells" is the floating dock, drawn differently
 
@@ -77,6 +78,8 @@ void DockManager::start() {
     connect(m_c, &DockController::layoutChanged, this, &DockManager::syncPresence);
     connect(m_c->model(), &QAbstractItemModel::modelReset, this, &DockManager::syncPresence);
     connect(m_c, &DockController::revealedChanged, this, &DockManager::apply);
+    connect(m_c, &DockController::revealedChanged, this, &DockManager::syncPresence);
+    if (m_pill) connect(m_pill, &PillClient::changed, this, &DockManager::syncPresence);
     connect(m_c, &DockController::menuRequested, this, &DockManager::openMenu);
     connect(m_c, &DockController::quickSettingsRequested, this, [this](qreal x, qreal y, const QString &outputName) {
         QScreen *target = nullptr;
@@ -107,7 +110,7 @@ void DockManager::start() {
             if (wanted(s) && !m_views.contains(s)) addScreen(s);
     });
     if (!m_presence) {
-        m_presence = new DockPresenceServer(QDBusConnection::sessionBus(), this);
+        m_presence = new DockPresenceServer(m_presenceBus, this);
         m_presence->start();
     }
     for (QScreen *s : QGuiApplication::screens()) addScreen(s);
@@ -119,17 +122,23 @@ bool DockManager::showsStatusIsland() const {
     return m_c && m_c->model() && m_c->model()->rowForKey(QStringLiteral("system:status")) >= 0;
 }
 
+bool DockManager::showsPillIsland() const {
+    if (taskbar()) return false;
+    if (m_theme && m_theme->dockMode() == QLatin1String("cells")) return false;
+    if (!m_c || m_c->vertical()) return false;
+    if (m_c->autohide() && !m_c->revealed()) return false;
+    if (!m_pill || !m_pill->connected()) return false;
+    return m_c->model() && m_c->model()->rowForKey(QStringLiteral("system:pill")) >= 0;
+}
+
 void DockManager::syncPresence() {
     if (!m_presence) return;
-    if (!showsStatusIsland()) {
-        m_presence->setActiveOutputs({});
-        return;
-    }
     QStringList outs;
     for (auto it = m_views.cbegin(); it != m_views.cend(); ++it) {
-        if (it.key()) outs << it.key()->name();
+        if (it.key()) outs << DockPresence::outputKey(it.key()->name());
     }
-    m_presence->setActiveOutputs(outs);
+    m_presence->setActiveOutputs(showsStatusIsland() ? outs : QStringList{});
+    m_presence->setPillOutputs(showsPillIsland() ? outs : QStringList{});
 }
 
 void DockManager::addScreen(QScreen *s) {
@@ -220,9 +229,9 @@ void DockManager::configure(QQuickView *v, QScreen *s) {
                                                           : LayerShellQt::Window::KeyboardInteractivityNone);
     }
     v->resize(size);
-    // Input mask: only the strip (plus the way down to the screen edge) receives pointer events, so transparent
-    // hover headroom and side shadow margins never steal clicks from the desktop or windows.
-    v->setMask(hidden ? QRegion(0, 0, size.width(), size.height()) : QRegion(l.inputRect()));
+    // Input mask: two separate rectangles (strip + expanded pill) so an expanded question never widens
+    // the hit area above the rest of the dock row.
+    v->setMask(hidden ? QRegion(0, 0, size.width(), size.height()) : l.inputRegion());
     updateBlur(v);
 }
 
@@ -282,7 +291,15 @@ void DockManager::updateBlur(QQuickView *v) {
             }
             const int zw = zm.value(QStringLiteral("width")).toInt();
             const int zh = zm.value(QStringLiteral("height")).toInt();
-            if (zw > 0 && zh > 0) rects.append(GlassRect{zx, zy, zw, zh, rTL, rTR, rBL, rBR});
+            if (zw > 0 && zh > 0) {
+                if (zName == QLatin1String("pill") && m_c->pillExpanded()) {
+                    const int pr = qRound(24 * (m_theme ? m_theme->radiusScale() : 1.0));
+                    rects.append(GlassRect{zx, zy, zw, zh, flatLeft ? 0 : pr, flatRight ? 0 : pr,
+                                           (flatLeft || flatBottom) ? 0 : pr, (flatRight || flatBottom) ? 0 : pr});
+                } else {
+                    rects.append(GlassRect{zx, zy, zw, zh, rTL, rTR, rBL, rBR});
+                }
+            }
         }
     }
     if (rects.isEmpty() && l.strip.width() > 0 && l.strip.height() > 0) {

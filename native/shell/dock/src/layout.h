@@ -3,6 +3,7 @@
 #include <QMargins>
 #include <QPoint>
 #include <QRect>
+#include <QRegion>
 #include <QSize>
 #include <QString>
 #include <QVector>
@@ -23,6 +24,9 @@ struct LayoutInput {
     QString zoneStyle = QStringLiteral("pills");   // pills | dividers | gaps | cells (a theme's cells mode)
     int gap = 14;                                  // floating: px between the strip and the screen edge
     QSize output = QSize(1920, 1080);              // logical size of the output
+    int pillZoneIndex = -1;                        // index into `zones` for the pill island (-1 if absent)
+    int pillWidthPx = 150;                         // desired outer width of the pill island in horizontal mode (>= 150)
+    int pillExtraCross = 0;                        // extra height above stripCross when pill is expanded (question)
 };
 
 struct Layout {
@@ -45,6 +49,9 @@ struct Layout {
     QVector<QRect> zoneRects;     // pills: each pill; dividers and gaps: the span of each zone's items
     QVector<QPoint> itemSlots;        // per item, in model order: (offset along the strip, length)
     QVector<int> dividers;        // dividers: the centre of each hairline between two zones
+    int pillZoneIndex = -1;
+    int pillExtraCross = 0;
+    QRect pillRect;               // in strip coordinates; grows upward when pillExtraCross > 0
     static constexpr int pillPadding = 14;     // inside a pill, at both ends
     static constexpr int pillGap = 9;          // between two pills
     static constexpr int pillItemGap = 9;      // between items inside a pill at small (32 slot + 9 gap = 41 pitch)
@@ -65,7 +72,9 @@ struct Layout {
     int slideDistance() const { return stripCross + gap + band + 2; }
     // Input region in surface coordinates: the strip plus the way down to the screen edge so edge clicks still hit an
     // icon, while transparent hover headroom and side shadow margins never steal clicks from the desktop or windows.
+    // When the pill expands upward (question), inputRegion() adds only the pill rectangle instead of widening the whole row.
     QRect inputRect() const;
+    QRegion inputRegion() const;
 };
 
 namespace DockLayout {

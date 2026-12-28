@@ -12,6 +12,7 @@
 #include <cstdio>
 
 #include "dockstripmenu.h"
+#include "pillclient.h"
 
 void DockController::setThemeStyle(const QString &dockZones, bool cells) {
     if (dockZones == m_themeZones && cells == m_cells) return;
@@ -27,6 +28,41 @@ void DockController::setStatusIndicators(bool bluetoothOn, bool batteryPresent) 
     relayout();
 }
 
+void DockController::setPillGeometry(int widthPx, bool expanded) {
+    const int clamped = std::max(150, widthPx);
+    if (m_pillWidthPx == clamped && m_pillExpanded == expanded) return;
+    m_pillWidthPx = clamped;
+    m_pillExpanded = expanded;
+    relayout();
+}
+
+void DockController::attachPill(PillClient *pill) {
+    if (!pill) return;
+    auto sync = [this, pill] {
+        const QString k = pill->kind();
+        int w = 166;
+        bool exp = false;
+        if (k == QLatin1String("volume") || k == QLatin1String("brightness")) {
+            w = 264;
+        } else if (k == QLatin1String("code")) {
+            w = 220;
+        } else if (k == QLatin1String("notification")) {
+            const int chars = std::max(pill->title().size(), pill->body().size());
+            w = std::clamp(132 + chars * 7, 220, 420);
+        } else if (k == QLatin1String("question")) {
+            const int textChars = std::max(pill->title().size(), pill->body().size());
+            const int actCount = pill->actions().size();
+            w = std::clamp(150 + textChars * 7 + actCount * 96, 360, 560);
+            exp = true;
+        } else if (k == QLatin1String("media") || k == QLatin1String("timer") || k == QLatin1String("timer_end")) {
+            w = 240;
+        }
+        setPillGeometry(w, exp);
+    };
+    connect(pill, &PillClient::changed, this, sync);
+    sync();
+}
+
 // The rows' lengths, zone by zone, in half cells: a clock is a cell and a half wide on a horizontal strip,
 // and the status island grows in half-cells to fit its visible indicators (net + volume, +Bluetooth, +Battery).
 void DockController::zoneInput(LayoutInput *in) {
@@ -34,11 +70,19 @@ void DockController::zoneInput(LayoutInput *in) {
     m_zoneStyle = style;
     in->zoneStyle = m_cells ? QStringLiteral("cells") : style;
     const bool vertical = m_settings.position() == QLatin1String("left") || m_settings.position() == QLatin1String("right");
-    const int nominalCell = int(std::lround(DockLayout::iconFor(m_settings.size()) * 32.0 / 28.0));
+    const int nominalIcon = DockLayout::iconFor(m_settings.size());
+    const int nominalCell = int(std::lround(nominalIcon * 32.0 / 28.0));
+    const int nominalCross = int(std::lround(nominalIcon * 20.0 / 28.0)) * 2;
     const int statusReqPx = 92 + (m_statusBtOn ? 28 : 0) + (m_statusBatteryPresent ? 62 : 0);
     const int statusHalves = vertical ? 2 : std::max(3, (statusReqPx * 2 + nominalCell - 1) / nominalCell);
     const auto &items = m_model.items();
-    for (const DockModel::ZoneRun &run : m_model.zoneRuns()) {
+    in->pillZoneIndex = -1;
+    in->pillWidthPx = m_pillWidthPx;
+    in->pillExtraCross = (!vertical && m_pillExpanded) ? std::max(0, 64 - nominalCross) : 0;
+    const QVector<DockModel::ZoneRun> runs = m_model.zoneRuns();
+    for (int zi = 0; zi < runs.size(); ++zi) {
+        const DockModel::ZoneRun &run = runs[zi];
+        if (run.zone == QLatin1String("pill")) in->pillZoneIndex = zi;
         QVector<int> lengths;
         for (int i = run.first; i < run.first + run.count; ++i) {
             if (items[i].itemId == QLatin1String("clock")) lengths << 3;

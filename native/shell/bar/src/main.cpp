@@ -217,6 +217,7 @@ int main(int argc, char **argv) {
     o.displayMenuUrl = QStringLiteral("qrc:/taos/bar/qml/DisplayMenu.qml");
     o.osdUrl = QStringLiteral("qrc:/taos/bar/qml/Osd.qml");
     o.host = &menuHost;
+    o.dockPresence = &dockPresence;
     BarManager mgr(o);
 
     fprintf(stderr, "taos-bar %s outputs=%s theme=%s/%s source=%s height=%d reduce-motion=%d\n", TAOS_BAR_VERSION,

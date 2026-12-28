@@ -118,9 +118,11 @@ private slots:
         QTest::keyClick(view, Qt::Key_Right, Qt::ControlModifier);
         QCOMPARE(dock->model()->items()[root->property("focusIndex").toInt()].key, QStringLiteral("system:status"));
         QTest::keyClick(view, Qt::Key_PageDown);
+        QCOMPARE(dock->model()->items()[root->property("focusIndex").toInt()].key, QStringLiteral("system:pill"));
+        QTest::keyClick(view, Qt::Key_PageDown);
         QCOMPARE(root->property("focusIndex").toInt(), 0);
         QTest::keyClick(view, Qt::Key_Left, Qt::ControlModifier);
-        QCOMPARE(dock->model()->items()[root->property("focusIndex").toInt()].key, QStringLiteral("system:status"));
+        QCOMPARE(dock->model()->items()[root->property("focusIndex").toInt()].key, QStringLiteral("system:pill"));
         QTest::keyClick(view, Qt::Key_Escape);                        // leaves
         QVERIFY(!dock->keyboardActive());
         QCOMPARE(root->property("focusIndex").toInt(), -1);
@@ -217,7 +219,7 @@ private slots:
             walk(root);
             return z;
         };
-        QTRY_COMPARE(pills(), (QStringList{QStringLiteral("apps"), QStringLiteral("system")}));
+        QTRY_COMPARE(pills(), (QStringList{QStringLiteral("apps"), QStringLiteral("system"), QStringLiteral("pill")}));
         // a right click between the two pills: the dock's own menu
         const QVariantList z = dock->zoneRects();
         const int gapX = (z[0].toMap().value(QStringLiteral("x")).toInt() + z[0].toMap().value(QStringLiteral("width")).toInt()
@@ -231,13 +233,13 @@ private slots:
         // dividers: one strip, no pills; an empty zone is not drawn
         QVERIFY(dock->settings()->set(QStringLiteral("zoneStyle"), QStringLiteral("dividers")));
         QTRY_VERIFY(pills().isEmpty());
-        QCOMPARE(dock->dividers().size(), 1);
+        QCOMPARE(dock->dividers().size(), 2);
         QVERIFY(dock->settings()->set(QStringLiteral("zoneStyle"), QStringLiteral("pills")));
         QVERIFY(dock->settings()->setZoneShown(QStringLiteral("system"), false));
         QTRY_COMPARE(pills().size(), 1);
         QVERIFY(dock->model()->rowForKey(QStringLiteral("system:status")) < 0);
         QVERIFY(dock->settings()->setZoneShown(QStringLiteral("system"), true));
-        QTRY_COMPARE(pills().size(), 2);
+        QTRY_COMPARE(pills().size(), 3);
         view->resize(dock->layout().surface);
     }
     void menuRowsEditTheZonesThroughTheSameFile() {

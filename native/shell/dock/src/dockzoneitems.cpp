@@ -31,6 +31,8 @@ DockItem make(const QString &zone, const QString &id, int notifications, int dow
         it.name = QObject::tr("Clock");
     } else if (id == QLatin1String("status")) {
         it.name = QObject::tr("Quick settings");
+    } else if (id == QLatin1String("pill")) {
+        it.name = QObject::tr("Pill");
     }
     return it;
 }
@@ -52,6 +54,7 @@ QString accessibleName(const DockItem &it) {
         return it.detail.isEmpty() ? QObject::tr("Downloads, %1").arg(n) : QObject::tr("Downloads, %1, newest %2").arg(n, it.detail);
     }
     if (id == QLatin1String("status")) return QObject::tr("Status and quick settings");
+    if (id == QLatin1String("pill")) return QObject::tr("Pill, live activity and notifications");
     return it.name;   // the clock: the face adds the time
 }
 

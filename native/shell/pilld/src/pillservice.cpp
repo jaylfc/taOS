@@ -98,9 +98,10 @@ void PillService::pushVolume(int percent, bool muted) { m_store->pushVolume(perc
 void PillService::pushBrightness(int percent) { m_store->pushBrightness(percent, currentSender()); }
 
 void PillService::pushNotification(quint32 notifyId, const QString &appName, const QString &title,
-                                   const QString &body, const QStringList &actions, bool isQuestion) {
+                                   const QString &body, const QStringList &actions, bool isQuestion,
+                                   const QString &appKey, const QString &urgency) {
     if (!requireNotifyd()) return;
-    m_store->ingestNotification(notifyId, appName, title, body, actions, isQuestion, currentSender());
+    m_store->ingestNotification(notifyId, appName, title, body, actions, isQuestion, currentSender(), appKey, urgency);
 }
 
 void PillService::closeNotification(quint32 notifyId) {

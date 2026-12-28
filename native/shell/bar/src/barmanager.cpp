@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 #include "barmanager.h"
 
+#include "dockpresence.h"
+
 #include <LayerShellQt/Window>
 #include "glasspanels.h"
 #include "glassregion.h"
@@ -142,6 +144,8 @@ void BarManager::openMenu(const QString &kind, const QString &output, qreal anch
     if (m_o.host) m_o.host->setOpen(true, kind);
 }
 
+bool BarManager::osdVisible() const { return m_osd && m_osd->isVisible(); }
+
 void BarManager::showOsd(const QString &kind, int percent, bool muted) {
     // Feed taos-pilld on the session bus (harmless no-op if taos-pilld is not running).
     QDBusConnection bus = m_o.pilldBusName.isEmpty() ? QDBusConnection::sessionBus()
@@ -160,9 +164,12 @@ void BarManager::showOsd(const QString &kind, int percent, bool muted) {
         }
     }
     if (m_o.osdUrl.isEmpty()) return;
+    QScreen *primary = QGuiApplication::primaryScreen();
+    if (!primary) return;
+    // Rule 6 of DESIGN.md section 5b: suppress the floating OSD only while the dock pill itself is live on this screen.
+    if (m_o.dockPresence && m_o.dockPresence->pillPresentOn(DockPresence::outputKey(primary->name()))) return;
     if (!m_osd) {
-        QScreen *s = QGuiApplication::primaryScreen();
-        if (!s) return;
+        QScreen *s = primary;
         auto *v = new QQuickView(&m_engine, nullptr);
         v->setScreen(s);
         v->setColor(Qt::transparent);

@@ -7,7 +7,7 @@ add_library(taospilld_core STATIC
     src/pillservice.h src/pillservice.cpp
 )
 target_include_directories(taospilld_core PUBLIC src ../common)
-target_link_libraries(taospilld_core PUBLIC Qt6::Core Qt6::DBus)
+target_link_libraries(taospilld_core PUBLIC taostoasts_core Qt6::Core Qt6::DBus)
 set_target_properties(taospilld_core PROPERTIES POSITION_INDEPENDENT_CODE ON)
 
 add_executable(taos-pilld src/main.cpp)

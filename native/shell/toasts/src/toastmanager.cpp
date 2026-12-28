@@ -10,6 +10,7 @@
 #include <QScreen>
 #include <cstdio>
 
+#include "dockpresence.h"
 #include "toastcontroller.h"
 #include "toastmodel.h"
 #include "toastsettings.h"
@@ -19,8 +20,9 @@ using namespace Qt::StringLiterals;
 constexpr int kEdgeMargin = 8; // from the screen edge (or from the bar or dock, whose exclusive zones are respected)
 // (sideways the stack says its own: none on a phone, where its padding alone is the distance from the screen edge)
 
-ToastManager::ToastManager(ToastController *ctl, ToastSettings *settings, QQmlEngine *engine, QObject *parent)
-    : QObject(parent), m_ctl(ctl), m_settings(settings), m_engine(engine) {}
+ToastManager::ToastManager(ToastController *ctl, ToastSettings *settings, QQmlEngine *engine,
+                           DockPresenceClient *dockPresence, QObject *parent)
+    : QObject(parent), m_ctl(ctl), m_settings(settings), m_engine(engine), m_dockPresence(dockPresence) {}
 
 ToastManager::~ToastManager()
 {
@@ -32,13 +34,46 @@ ToastManager::~ToastManager()
 
 bool ToastManager::wanted(QScreen *s) const
 {
+    // Suppress floating toasts only while the dock pill itself is live on this output, unless the person
+    // explicitly clicked "Open" in the pill to view a specific card on this output.
+    const QString outKey = s ? DockPresence::outputKey(s->name()) : QString();
+    if (m_dockPresence && !outKey.isEmpty() && m_dockPresence->pillPresentOn(outKey) && !m_openCards.contains(outKey))
+        return false;
     return m_settings->outputs() == u"all"_s || s == QGuiApplication::primaryScreen();
+}
+
+void ToastManager::openCard(quint32 notifyId, const QString &output)
+{
+    auto *model = qobject_cast<ToastModel *>(m_ctl->modelObject());
+    QString pinnedKey;
+    if (!model || !model->pinCard(notifyId, &pinnedKey))
+        return; // card not in model (expired, muted, DND, or unknown): set no override
+    QScreen *target = nullptr;
+    if (!output.isEmpty()) {
+        for (QScreen *s : QGuiApplication::screens()) {
+            if (DockPresence::outputKey(s->name()) == output || s->name() == output) {
+                target = s;
+                break;
+            }
+        }
+    }
+    if (!target)
+        target = QGuiApplication::primaryScreen();
+    if (!target)
+        return;
+    m_openCards.insert(DockPresence::outputKey(target->name()), pinnedKey);
+    syncScreens();
+    if (QQuickView *v = m_views.value(target))
+        fit(v);
+    m_ctl->requestFocus();
 }
 
 void ToastManager::start()
 {
     connect(m_settings, &ToastSettings::changed, this, [this] { syncScreens(); applyAll(); });
     connect(m_ctl, &ToastController::keyboardChanged, this, &ToastManager::applyAll);
+    if (m_dockPresence)
+        connect(m_dockPresence, &DockPresenceClient::changed, this, &ToastManager::syncScreens);
     connect(qGuiApp, &QGuiApplication::screenAdded, this, &ToastManager::syncScreens);
     connect(qGuiApp, &QGuiApplication::screenRemoved, this, &ToastManager::removeScreen);
     connect(qGuiApp, &QGuiApplication::primaryScreenChanged, this, &ToastManager::syncScreens);
@@ -51,6 +86,21 @@ void ToastManager::start()
         };
         connect(model, &QAbstractItemModel::rowsInserted, this, refit);
         connect(model, &QAbstractItemModel::modelReset, this, refit);
+        if (auto *tm = qobject_cast<ToastModel *>(model)) {
+            connect(tm, &ToastModel::pinnedCardClosed, this, [this](const QString &closedKey) {
+                bool changed = false;
+                for (auto it = m_openCards.begin(); it != m_openCards.end();) {
+                    if (it.value() == closedKey) {
+                        it = m_openCards.erase(it);
+                        changed = true;
+                    } else {
+                        ++it;
+                    }
+                }
+                if (changed)
+                    syncScreens();
+            });
+        }
     }
     syncScreens();
 }
