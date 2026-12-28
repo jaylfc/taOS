@@ -102,8 +102,9 @@ the desktop enforces it, for every app, with nothing set per app.
   stop the window list or the taOS keys.
 - **Install or remove on a running desktop** (no sign-out), from a checkout, in the desktop user's own session:
   `sudo native/kwin/install-window-fit.sh`, and `sudo native/kwin/install-window-fit.sh back` to undo. It changes
-  `bin/taos-kwin-bridge` and `share/kwin-scripts/window-fit.js` (keeping the old bridge beside it) and has the
-  session's supervisor restart the bridge. Windows already open are not changed.
+  `bin/taos-kwin-bridge` and `share/kwin-scripts/window-fit.js` (keeping the old bridge beside it), adds
+  `lib/taos_window_location.py` (`back` removes it again) and has the session's supervisor restart the bridge.
+  Windows already open are not changed.
 
 ## Display sleep, lock and sleep (`power/`)
 

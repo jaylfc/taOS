@@ -174,6 +174,16 @@ private slots:
         open({kHost, QStringLiteral("taos-webapp-mail")}, {{1, QStringLiteral("chrome-mail"), QStringLiteral("host")}});
         QCOMPARE(apps(), QStringList{QStringLiteral("taos-webapp-mail [Web] 1")});
     }
+    void toJsonAlwaysIncludesLocationKey() {
+        WindowInfo w;
+        w.id = 1;
+        w.appId = kHost;
+        const QJsonArray arr = QJsonDocument::fromJson(WindowJson::toJson({w})).array();
+        QCOMPARE(arr.size(), 1);
+        const QJsonObject obj = arr.first().toObject();
+        QVERIFY(obj.contains(QStringLiteral("location")));
+        QCOMPARE(obj.value(QStringLiteral("location")).toString(), QString());
+    }
 };
 
 QTEST_GUILESS_MAIN(DockWhere)

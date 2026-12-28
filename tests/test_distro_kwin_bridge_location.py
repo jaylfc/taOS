@@ -154,3 +154,10 @@ def test_an_unknown_answer_is_not_cached(session, capsys, monkeypatch):
     assert listed(session, capsys, monkeypatch, [60]) == {60: ""}
     proc.container(900, "appgroup-internet-apps")
     assert listed(session, capsys, monkeypatch, [60, 60]) == {60: "app-group:internet-apps"}
+
+
+def test_bool_pid_is_unknown(session):
+    mod, _, proc = session
+    loc = mod.window_location().Locator(str(proc.root))
+    assert loc.location(True) == ""
+    assert loc.location(False) == ""

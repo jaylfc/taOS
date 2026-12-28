@@ -108,7 +108,7 @@ if [ "$mode" = install ]; then
     put 755 "$here/bridge/taos-kwin-bridge" "$daemon"
 else
     mv -f "$backup" "$daemon"
-    rm -f "$rule"
+    rm -f "$rule" "$prefix/lib/taos_window_location.py"
 fi
 
 as_user "$mode" || die "the files are changed but the running bridge was not restarted properly. Signing out and in \
