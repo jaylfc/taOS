@@ -2,6 +2,7 @@
 #include "localstats.h"
 
 #include <QFile>
+#include <QPointer>
 #include <QSet>
 #include <QStorageInfo>
 #include <QSysInfo>
@@ -142,13 +143,16 @@ QVariantList LocalStats::readDisks() {
 void LocalStats::tickDisks() {
     if (m_diskBusy) return;
     m_diskBusy = true;
-    QThread *t = QThread::create([this] {
+    QPointer<LocalStats> self(this);
+    QThread *t = QThread::create([self] {
         const QVariantList d = readDisks();
-        QMetaObject::invokeMethod(this, [this, d] {
-            m_diskBusy = false;
-            if (d == m_disks) return;
-            m_disks = d;
-            emit disksChanged();
+        if (!self) return;
+        QMetaObject::invokeMethod(self, [self, d] {
+            if (!self) return;
+            self->m_diskBusy = false;
+            if (d == self->m_disks) return;
+            self->m_disks = d;
+            emit self->disksChanged();
         }, Qt::QueuedConnection);
     });
     connect(t, &QThread::finished, t, &QObject::deleteLater);

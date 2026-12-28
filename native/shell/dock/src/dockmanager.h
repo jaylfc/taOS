@@ -8,6 +8,7 @@
 
 class QQuickView;
 class QScreen;
+class DockMetrics;
 class DockPresenceServer;
 class GlassRegion;
 class PillClient;
@@ -17,7 +18,8 @@ class Theme;
 class DockManager : public QObject {
     Q_OBJECT
 public:
-    DockManager(DockController *c, QQmlEngine *engine, Theme *theme, PillClient *pill = nullptr, QObject *parent = nullptr);
+    DockManager(DockController *c, QQmlEngine *engine, Theme *theme, PillClient *pill = nullptr,
+                DockMetrics *metrics = nullptr, QObject *parent = nullptr);
     ~DockManager() override;
     void start();
     void openQuickSettingsPage(const QString &kind, const QString &outputName = QString());
@@ -46,6 +48,7 @@ private:
     QQmlEngine *m_engine;
     Theme *m_theme;
     PillClient *m_pill = nullptr;
+    DockMetrics *m_metrics = nullptr;
     DockPresenceServer *m_presence = nullptr;
     QHash<QScreen *, QQuickView *> m_views;
     QHash<QQuickView *, GlassRegion *> m_blurs;
