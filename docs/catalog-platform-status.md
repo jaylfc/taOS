@@ -180,13 +180,30 @@ GGUF-format models route through the resolver's `requires.backends` list — man
 
 ## Agent frameworks
 
+One status for all tiers: test results for frameworks are not recorded per hardware tier yet. 🔧 and ⏳ both mean that an install may fail.
+
 | Framework | Status | Notes |
 |---|---|---|
-| `smolagents` | ⏳ | catalog entry; install path not tested |
-| `pocketflow` | ⏳ | catalog entry |
 | `openclaw` | ✅ | active in production on Pi |
-| `langroid` | ⏳ | catalog entry |
-| `openai-agents-sdk` | ⏳ | catalog entry |
+| `hermes` | 🔧 | own installer; replies checked in a shared group chat, hardware tier not recorded |
+| `smolagents` | 🔧 | own installer; replies checked in a shared group chat, hardware tier not recorded |
+| `langroid` | 🔧 | own installer; replies checked in a shared group chat, hardware tier not recorded |
+| `pocketflow` | 🔧 | own installer; replies checked in a shared group chat, hardware tier not recorded |
+| `openai-agents-sdk` | 🔧 | own installer; replies checked in a shared group chat, hardware tier not recorded |
+| `agent-zero` | 🔧 | own installer; no hardware test recorded |
+| `deer-flow` | 🔧 | own installer; no hardware test recorded |
+| `grok-build` | 🔧 | own installer; no hardware test recorded; experimental |
+| `kilo` | 🔧 | own installer; no hardware test recorded; experimental |
+| `moltis` | 🔧 | own installer; no hardware test recorded |
+| `nanobot` | 🔧 | own installer; no hardware test recorded |
+| `picoclaw` | 🔧 | own installer; no hardware test recorded |
+| `thclaws` | 🔧 | own installer; no hardware test recorded |
+| `ironclaw` | ⏳ | catalog entry; generic pip install, no test recorded |
+| `microclaw` | ⏳ | catalog entry; generic pip install, no test recorded |
+| `nanoclaw` | ⏳ | catalog entry; generic pip install, no test recorded |
+| `nullclaw` | ⏳ | catalog entry; generic pip install, no test recorded |
+| `shibaclaw` | ⏳ | catalog entry; generic pip install, no test recorded |
+| `zeroclaw` | ⏳ | catalog entry; generic pip install, no test recorded |
 | `crewai` | — | (Pack 10) |
 | `langgraph` | — | (Pack 10) |
 | `autogen` | — | (Pack 10) |
