@@ -187,7 +187,11 @@ async def test_a_controller_set_back_gets_the_list_without_limits(rig, client, h
     _session(rig)
     # No heartbeat in the way and a back-off would be seen: only news makes it send.
     rig.start(limits=Limits(home), retry_after=30.0, heartbeat=30.0)
-    await _until(lambda: _limits_sent(rig), rig)
+    end = time.monotonic() + 30
+    while not (await client.get("/api/ai-limits")).json()["plans"]:  # answered, not only sent
+        assert time.monotonic() < end, rig.sent[-4:]
+        await asyncio.sleep(0.05)
+    await asyncio.sleep(0.2)
     set_back()
     seen = len(rig.sent)
     run_line(home, data=claude_input(week=(50, None)))
