@@ -34,8 +34,9 @@ ColumnLayout {
     }
     TaosText {
         visible: root.detail !== ""
-        Layout.fillWidth: true
         Layout.alignment: Qt.AlignHCenter
+        // without this the line is held at 320 px and widens a narrower column
+        Layout.fillWidth: true
         Layout.maximumWidth: 320
         horizontalAlignment: Text.AlignHCenter
         wrapMode: Text.Wrap

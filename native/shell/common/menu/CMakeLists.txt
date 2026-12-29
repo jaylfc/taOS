@@ -2,7 +2,9 @@
 add_library(taos_menu_core STATIC
     menucaps.h
     menumodel.h menumodel.cpp
-    dbusmenuclient.h dbusmenuclient.cpp)
+    dbusmenuclient.h dbusmenuclient.cpp
+    menuexporter.h menuexporter.cpp)
+set_target_properties(taos_menu_core PROPERTIES POSITION_INDEPENDENT_CODE ON AUTOMOC ON)
 target_include_directories(taos_menu_core PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
 target_link_libraries(taos_menu_core PUBLIC taos_common Qt6::Core Qt6::DBus)
 

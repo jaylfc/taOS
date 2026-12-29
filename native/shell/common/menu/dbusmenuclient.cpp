@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 #include "dbusmenuclient.h"
 
+#include <QDBusVariant>
 #include <QDBusMetaType>
 
 DBusMenuClient::DBusMenuClient(const QDBusConnection &bus, const QString &service, const QString &path, QObject *parent)
@@ -38,7 +39,7 @@ void DBusMenuClient::onGetLayoutReply(const QDBusPendingCall &pc, int parentId) 
     QDBusMessage reply = pc.reply();
     if (reply.type() != QDBusMessage::ReplyMessage) return;
     const QList<QVariant> args = reply.arguments();
-    if (args.size() < 2) return;
+    if (args.size() < 2 || reply.signature() != QLatin1String("u(ia{sv}av)")) return;  // not a menu
     uint revision = args.value(0).toUInt();
     const QDBusArgument &arg = args.value(1).value<QDBusArgument>();
     MenuLayoutItem item;
@@ -69,7 +70,7 @@ void DBusMenuClient::onGroupPropsReply(const QDBusPendingCall &pc) {
     QDBusMessage reply = pc.reply();
     if (reply.type() != QDBusMessage::ReplyMessage) return;
     const QList<QVariant> args = reply.arguments();
-    if (args.isEmpty()) return;
+    if (args.isEmpty() || !reply.signature().startsWith(QLatin1String("a(ia{sv})"))) return;
     QDBusArgument arr = args.value(0).value<QDBusArgument>();
     arr.beginArray();
     while (!arr.atEnd()) {
@@ -114,13 +115,14 @@ void DBusMenuClient::onAboutToShowReply(const QDBusPendingCall &pc, int parentId
     const QList<QVariant> args = reply.arguments();
     bool needUpdate = args.isEmpty() ? true : args.value(0).toBool();
     emit aboutToShowFinished(parentId, needUpdate);
-    if (needUpdate) getLayout(parentId, 1, QStringList());
+    if (needUpdate) getLayout(parentId, -1, QStringList());
 }
 
 void DBusMenuClient::sendEvent(int id, const QString &eventId, const QVariant &data, uint timestamp) {
     QDBusMessage msg = QDBusMessage::createMethodCall(m_service, m_path, QLatin1String(IFACE), QStringLiteral("Event"));
-    QVariant d = data.isValid() ? data : QVariant(QString());
-    msg.setArguments({id, eventId, d, timestamp});
+    // The data is a D-Bus variant ("v"): a bare string makes the signature "issu", which no toolkit answers to.
+    const QDBusVariant d(data.isValid() ? data : QVariant(QString()));
+    msg.setArguments({id, eventId, QVariant::fromValue(d), timestamp});
     QDBusPendingCall pc = m_bus.asyncCall(msg, MenuCaps::EventTimeoutMs);
     auto *w = new QDBusPendingCallWatcher(pc, this);
     connect(w, &QDBusPendingCallWatcher::finished, this, [this, w]() {
@@ -142,7 +144,7 @@ void DBusMenuClient::onLayoutUpdatedMsg(const QDBusMessage &m) {
 void DBusMenuClient::onItemsPropsMsg(const QDBusMessage &m) {
     const QList<QVariant> args = m.arguments();
     // args[0]: array of (id, dict); args[1]: removed ids
-    if (args.isEmpty()) return;
+    if (args.isEmpty() || !m.signature().startsWith(QLatin1String("a(ia{sv})"))) return;
     QDBusArgument arr = args.value(0).value<QDBusArgument>();
     arr.beginArray();
     while (!arr.atEnd()) {
@@ -159,7 +161,8 @@ void DBusMenuClient::onItemsPropsMsg(const QDBusMessage &m) {
 }
 
 void DBusMenuClient::scheduleCoalescedRefresh(int parent, uint revision) {
-    m_pendingParent = parent;
+    // Two different parents inside one pause: ask for the whole menu once.
+    m_pendingParent = m_coalesceTimer->isActive() && parent != m_pendingParent ? 0 : parent;
     if (revision >= m_pendingRevision) m_pendingRevision = revision;
     if (!m_coalesceTimer->isActive()) m_coalesceTimer->start(250);
 }
@@ -168,6 +171,6 @@ void DBusMenuClient::coalesceTimeout() {
     int p = m_pendingParent;
     uint r = m_pendingRevision;
     m_pendingRevision = 0;
-    getLayout(p, 1, QStringList());
+    getLayout(p, -1, QStringList());
     emit refreshCoalesced();
 }

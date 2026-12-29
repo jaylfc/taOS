@@ -14,6 +14,11 @@ if(Qt6Qml_FOUND AND Qt6Quick_FOUND)
   target_link_libraries(taosqt PRIVATE taos_window_core)
   target_link_libraries(taosqt PUBLIC Qt6::Qml PRIVATE Qt6::Quick)
   target_compile_definitions(taosqt PUBLIC TAOSQT_WITH_QML)
+  if(TARGET taos_menu_core)
+    # Every app window's menus, for the top bar (Taos.Style TaosAppMenu).
+    target_link_libraries(taosqt PRIVATE taos_menu_core)
+    target_compile_definitions(taosqt PRIVATE TAOSQT_WITH_MENU)
+  endif()
   if(TARGET taos_common)
     # The shell's Theme and Style (native/shell/common) back the QML TaosStyle.
     target_link_libraries(taosqt PRIVATE taos_common)
@@ -29,6 +34,7 @@ qt_add_resources(taosqt "taos_style" PREFIX "/taos/qml" BASE ${CMAKE_CURRENT_SOU
         ${CMAKE_CURRENT_SOURCE_DIR}/../style/Taos/Style/TaosStyle.qml
         ${CMAKE_CURRENT_SOURCE_DIR}/../style/Taos/Style/TaosWindow.qml
         ${CMAKE_CURRENT_SOURCE_DIR}/../style/Taos/Style/TaosTitleBar.qml
+        ${CMAKE_CURRENT_SOURCE_DIR}/../style/Taos/Style/TaosAppMenu.qml
         ${CMAKE_CURRENT_SOURCE_DIR}/../style/Taos/Style/TitleButton.qml
         ${CMAKE_CURRENT_SOURCE_DIR}/../style/Taos/Style/TouchTarget.qml
         ${CMAKE_CURRENT_SOURCE_DIR}/../style/Taos/Style/ResizeHandles.qml)

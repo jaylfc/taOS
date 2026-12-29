@@ -36,6 +36,51 @@ PageFrame {
         }
     }
     SettingGroup {
+        id: topBar
+        readonly property var bar: Settings.bar
+        heading: qsTr("Top bar")
+        SettingRow {
+            settingId: "desktop.barMenus"
+            TaosSwitch { label: qsTr("App menus in the top bar"); checked: topBar.bar.globalMenu; onFlipped: (on) => topBar.bar.globalMenu = on }
+        }
+        SettingRow {
+            settingId: "desktop.foreignMenus"
+            unavailable: !topBar.bar.globalMenu
+            TaosSwitch { label: qsTr("Menus of other programs too"); checked: topBar.bar.foreignMenus; onFlipped: (on) => topBar.bar.foreignMenus = on }
+        }
+        SettingRow {
+            settingId: "desktop.statusIcons"
+            TaosSwitch { label: qsTr("Status icons in the top bar"); checked: topBar.bar.statusIcons; onFlipped: (on) => topBar.bar.statusIcons = on }
+        }
+        // The order of the icons the bar has seen, first at the left.
+        Repeater {
+            model: topBar.bar.statusIcons ? topBar.bar.statusOrder : []
+            delegate: SettingRow {
+                id: place
+                required property string modelData
+                required property int index
+                // The program's name where it is known, its id otherwise.
+                readonly property string name: topBar.bar.statusNames[modelData] || modelData
+                title: name
+                Row {
+                    spacing: 6
+                    PillButton {
+                        text: qsTr("Earlier")
+                        Accessible.name: qsTr("Move %1 earlier").arg(place.name)
+                        enabled: place.index > 0
+                        onClicked: topBar.bar.move(topBar.bar.statusOrder, place.modelData, -1)
+                    }
+                    PillButton {
+                        text: qsTr("Later")
+                        Accessible.name: qsTr("Move %1 later").arg(place.name)
+                        enabled: place.index < topBar.bar.statusOrder.length - 1
+                        onClicked: topBar.bar.move(topBar.bar.statusOrder, place.modelData, 1)
+                    }
+                }
+            }
+        }
+    }
+    SettingGroup {
         id: keys
         settingId: "desktop.shortcuts"
         visible: page.shortcutsApply

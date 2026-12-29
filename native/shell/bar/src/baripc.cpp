@@ -45,6 +45,8 @@ QString BarIpc::run(const QString &line) {
         if (why == QLatin1String("unknown event")) return QStringLiteral("error: unknown event '%1'").arg(a.at(1));
         return why.isEmpty() ? QStringLiteral("ok") : QStringLiteral("ok silent: ") + why;
     }
+    if (a.value(0) == QLatin1String("menu") || a.value(0) == QLatin1String("status") || a.value(0) == QLatin1String("prefs"))
+        return m_menus ? m_menus(a) : QStringLiteral("error: this session's bar has no menus");
     QString cmd = a.value(0) == QLatin1String("volume") ? a.value(1) : a.value(0);
     if (cmd == QLatin1String("up")) m_audio->stepVolume(Audio::kStep);
     else if (cmd == QLatin1String("down")) m_audio->stepVolume(-Audio::kStep);
@@ -63,9 +65,11 @@ int BarIpc::send(const QStringList &args, const QString &path, QString *message)
     }
     s.write((args.join(QLatin1Char(' ')) + QLatin1Char('\n')).toUtf8());
     s.flush();
-    if (!s.waitForReadyRead(2000)) {
-        if (message) *message = QStringLiteral("taos-bar did not answer");
-        return 1;
+    while (!s.canReadLine()) {
+        if (!s.waitForReadyRead(2000)) {
+            if (message) *message = QStringLiteral("taos-bar did not answer");
+            return 1;
+        }
     }
     const QString reply = QString::fromUtf8(s.readLine()).trimmed();
     if (message) *message = reply;

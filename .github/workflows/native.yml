@@ -180,6 +180,13 @@ jobs:
           chmod -R a+rX .
           su tester -c 'TAOS_TEST_REQUIRE_KWIN=1 TAOS_TEST_REQUIRE_CHROMIUM=1 TAOS_TEST_CHROMIUM_ARGS=--no-sandbox \
             python3 native/kwin/tests/window-fit/test_window_fit_kwin.py'
+      - name: the top bar's menus with a real Qt program
+        run: |
+          cmake -S native/kwin/tests/bar-menus -B /tmp/build-barmenus -G Ninja -DCMAKE_BUILD_TYPE=Release
+          cmake --build /tmp/build-barmenus --parallel 2
+          chmod -R a+rX /tmp/build-barmenus
+          su tester -c 'TAOS_TEST_REQUIRE_KWIN=1 TAOS_BARMENUS_BUILD=/tmp/build-barmenus \
+            timeout 180 python3 native/kwin/tests/bar-menus/test_bar_menus_kwin.py'
       - name: the title bar under a real pointer (Islands, Glass, hideInactive hover)
         run: |
           su tester -c 'TAOS_TEST_REQUIRE_KWIN=1 TAOS_TEST_REQUIRE_CHROMIUM=1 TAOS_TEST_CHROMIUM_ARGS=--no-sandbox \
