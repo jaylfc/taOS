@@ -10,6 +10,8 @@ export interface PillTabItem {
 }
 
 export interface PillTabsProps {
+  /** Base of the tab ids (`<id>-tab-<tab id>`), for a panel's aria-labelledby. */
+  id?: string;
   /** Name of the tab bar. */
   label: string;
   tabs: ReadonlyArray<PillTabItem>;
@@ -20,15 +22,16 @@ export interface PillTabsProps {
 
 /** The pill-shaped tab bar. Left, Right, Home and End move and choose; it
  *  scrolls sideways when there is no room. */
-export function PillTabs({ label, tabs, active, onSelect, className }: PillTabsProps) {
-  const base = useId();
+export function PillTabs({ id, label, tabs, active, onSelect, className }: PillTabsProps) {
+  const own = useId();
+  const base = id ?? own;
   const list = useRef<HTMLDivElement>(null);
   const current = Math.max(0, tabs.findIndex((t) => t.id === active));
 
   // only the bar scrolls: scrollIntoView would also move the page under it
   useEffect(() => {
     const tab = list.current?.children[current] as HTMLElement | undefined;
-    const box = list.current?.parentElement;
+    const box = list.current;
     if (!tab || !box) return;
     const end = tab.offsetLeft + tab.offsetWidth;
     if (tab.offsetLeft < box.scrollLeft) box.scrollLeft = tab.offsetLeft;
@@ -49,14 +52,14 @@ export function PillTabs({ label, tabs, active, onSelect, className }: PillTabsP
   };
 
   return (
-    <div className={cn("relative max-w-full shrink-0 self-start overflow-x-auto [scrollbar-width:none]", className)}>
-      <div ref={list} role="tablist" aria-label={label} className="flex w-max gap-1 rounded-full bg-shell-surface-active p-[3px]">
+    <div className={cn("max-w-full shrink-0 self-start rounded-full bg-shell-surface-active p-[3px]", className)}>
+      <div ref={list} role="tablist" aria-label={label} className="relative flex gap-1 overflow-x-auto rounded-full [scrollbar-width:none]">
         {tabs.map((t, i) => (
           <button
             key={t.id}
             type="button"
             role="tab"
-            id={`${base}-${t.id}`}
+            id={`${base}-tab-${t.id}`}
             aria-selected={t.id === active}
             aria-controls={t.panelId}
             tabIndex={i === current ? 0 : -1}

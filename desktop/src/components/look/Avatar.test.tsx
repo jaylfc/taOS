@@ -11,6 +11,8 @@ describe("avatarColor", () => {
     expect(avatarColor("a")).toBe("teal");
     expect(avatarColor("b")).toBe("orange");
     expect(avatarColor("c")).toBe("pink");
+    // a long id, where a hash without the 31-bit mask would lose digits
+    expect(hashOf("agent-20261229-baker-01")).toBe(1512533033);
     expect(avatarColor("agent-1")).toBe(avatarColor("agent-1"));
   });
 });

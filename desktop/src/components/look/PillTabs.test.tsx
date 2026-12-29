@@ -21,6 +21,11 @@ describe("PillTabs", () => {
     expect(tabs[0]!.className).toContain("focus-visible:ring-2");
   });
 
+  it("gives the tabs ids a panel can point back to", () => {
+    render(<PillTabs id="agent" label="Views" tabs={TABS} active="a" onSelect={() => {}} />);
+    expect(screen.getByRole("tab", { name: "To do" })).toHaveAttribute("id", "agent-tab-b");
+  });
+
   it("moves with the arrow keys, Home and End, and wraps", () => {
     const onSelect = vi.fn();
     render(<Harness onSelect={onSelect} />);
@@ -34,9 +39,10 @@ describe("PillTabs", () => {
     expect(onSelect).toHaveBeenCalledTimes(5);
   });
 
-  it("keeps one tab reachable when none matches, and scrolls sideways when narrow", () => {
+  it("keeps one tab reachable when none matches, and scrolls sideways inside its pill", () => {
     const { container } = render(<PillTabs label="Views" tabs={TABS} active="zz" onSelect={() => {}} />);
     expect(screen.getAllByRole("tab").map((t) => t.tabIndex)).toEqual([0, -1, -1]);
-    expect(container.firstElementChild).toHaveClass("overflow-x-auto", "max-w-full");
+    expect(container.firstElementChild).toHaveClass("rounded-full", "max-w-full");
+    expect(screen.getByRole("tablist")).toHaveClass("overflow-x-auto");
   });
 });

@@ -1,5 +1,8 @@
 /** Classes every control of the look shares: the focus ring and calm motion. */
 export const FOCUS = "outline-none focus-visible:ring-2 focus-visible:ring-accent";
+/** For an accent fill, where a flush accent ring cannot be seen: it stands off the edge. */
+export const FOCUS_OFF_FILL =
+  "outline-none focus-visible:outline-solid focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent";
 /** For controls inside a scrolling box, where an outer ring would be cut off. */
 export const FOCUS_INSET = `${FOCUS} focus-visible:ring-inset`;
 export const MOTION =

@@ -13,7 +13,7 @@ states follow the native parts (`Taos.Apps`). Import from `@/components/look`.
 | `SearchField` | `value`, `onChange` | `label`, `onEscape`, `placeholder`, input props |
 | `AskCard` | `question`, `onApprove`, `onReject`, `onOpen` | `detail`, `onReply`, `approveLabel`, `rejectLabel`, `className` |
 | `SideList` | `title` | `actionIcon` + `actionLabel` + `onAction`, `query` + `onQueryChange`, `searchLabel`, `searchPlaceholder`, `filterIcon` + `filterLabel` + `onFilter` + `filterActive`, `children`, `className` |
-| `PillTabs` | `label`, `tabs` (`{id, label, panelId?}`), `active`, `onSelect` | `className` |
+| `PillTabs` | `label`, `tabs` (`{id, label, panelId?}`), `active`, `onSelect` | `id` (tab ids become `<id>-tab-<tab id>`), `className` |
 | `GroupCard` | `children` (one per row) | `label`, `className` |
 
 `avatarColor(id)` gives the steady colour name (`Tone`) for an id; the native
@@ -31,5 +31,7 @@ Rules:
 - `AskCard` shows the tick only when the question and detail are measured to
   fit in four lines. Otherwise it shows Open: handle `onOpen` by showing the
   whole request.
+- Tests run without layout, so there `AskCard` always shows Open. To test an
+  approve path, stub `offsetWidth` and `offsetHeight` as `AskCard.test.tsx` does.
 - `GroupCard` and `AskCard` take the width of their parent. On a very wide
   window the app gives them a maximum width.

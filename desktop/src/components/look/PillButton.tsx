@@ -1,7 +1,7 @@
 import { forwardRef, type ButtonHTMLAttributes } from "react";
 import type { LucideIcon } from "lucide-react";
 import { cn } from "@/lib/utils";
-import { DISABLED, FOCUS, MOTION, PRESS, QUIET, SOLID } from "./styles";
+import { DISABLED, FOCUS, FOCUS_OFF_FILL, MOTION, PRESS, QUIET, SOLID } from "./styles";
 
 export interface PillButtonProps extends ButtonHTMLAttributes<HTMLButtonElement> {
   /** "tint" (the quiet default) or "primary" (the accent). */
@@ -28,7 +28,8 @@ export const PillButton = forwardRef<HTMLButtonElement, PillButtonProps>(functio
         Icon && "px-3.5",
         variant === "primary" ? SOLID : QUIET,
         danger && variant !== "primary" && "text-shell-danger",
-        FOCUS, MOTION, PRESS, DISABLED, className,
+        variant === "primary" ? FOCUS_OFF_FILL : FOCUS,
+        MOTION, PRESS, DISABLED, className,
       )}
     >
       {Icon && <Icon aria-hidden="true" size={16} strokeWidth={2} />}

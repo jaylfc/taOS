@@ -15,7 +15,7 @@ describe("PillButton", () => {
     const { rerender } = render(<PillButton accessibleName="Reply: why">Reply</PillButton>);
     expect(screen.getByRole("button", { name: "Reply: why" })).toBeInTheDocument();
     rerender(<PillButton variant="primary">Go</PillButton>);
-    expect(screen.getByRole("button")).toHaveClass("bg-accent", "text-on-accent");
+    expect(screen.getByRole("button")).toHaveClass("bg-accent", "text-on-accent", "focus-visible:outline-offset-2");
     rerender(<PillButton danger>Remove</PillButton>);
     expect(screen.getByRole("button")).toHaveClass("text-shell-danger");
   });

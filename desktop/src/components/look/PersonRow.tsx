@@ -89,7 +89,8 @@ export function PersonRow({
             (problem || attention || newCount > 0) && "font-semibold",
             quiet ? "text-shell-text-secondary"
               : problem ? "text-shell-danger"
-              : attention || newCount > 0 ? "text-shell-text"
+              : attention ? "text-accent"
+              : newCount > 0 ? "text-shell-text"
               : "text-shell-text-secondary",
           )}>
             {status}

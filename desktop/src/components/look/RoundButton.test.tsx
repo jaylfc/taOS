@@ -18,7 +18,8 @@ describe("RoundButton", () => {
     fireEvent.click(b);
     expect(onClick).toHaveBeenCalledTimes(1);
     expect(b).toHaveClass("bg-accent");
-    expect(b.className).toContain("focus-visible:ring-2");
+    // on an accent fill a flush accent ring cannot be seen: it stands off the edge
+    expect(b).toHaveClass("focus-visible:outline-solid", "focus-visible:outline-offset-2");
     rerender(<RoundButton icon={Plus} label="x" disabled />);
     expect(screen.getByRole("button")).toBeDisabled();
   });

@@ -1,7 +1,7 @@
 import { forwardRef, type ButtonHTMLAttributes } from "react";
 import type { LucideIcon } from "lucide-react";
 import { cn } from "@/lib/utils";
-import { DISABLED, FOCUS, MOTION, PRESS, QUIET, SOLID } from "./styles";
+import { DISABLED, FOCUS, FOCUS_OFF_FILL, MOTION, PRESS, QUIET, SOLID } from "./styles";
 
 export interface RoundButtonProps extends Omit<ButtonHTMLAttributes<HTMLButtonElement>, "children" | "aria-label" | "title"> {
   icon: LucideIcon;
@@ -24,7 +24,8 @@ export const RoundButton = forwardRef<HTMLButtonElement, RoundButtonProps>(funct
       className={cn(
         "inline-flex size-9 shrink-0 items-center justify-center rounded-full max-md:size-11",
         primary ? SOLID : QUIET,
-        FOCUS, MOTION, PRESS, DISABLED, className,
+        primary ? FOCUS_OFF_FILL : FOCUS,
+        MOTION, PRESS, DISABLED, className,
       )}
     >
       <Icon aria-hidden="true" size={17} strokeWidth={2} />
