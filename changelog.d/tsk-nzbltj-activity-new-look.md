@@ -28,8 +28,9 @@
 
 ### Fixed
 
-- An open right-click menu closes when a window is minimised, in every app: it
-  stayed on the desktop after its window had gone.
+- An open right-click menu closes when its window is minimised, in every app: it
+  stayed on the desktop after its window had gone. Another window that is
+  minimised, by an agent for example, leaves it open.
 - Restarting AI services when none are installed now says there was nothing to
   restart, not that they were restarted. The dialog holds the focus, closes on
   Escape and gives the focus back.

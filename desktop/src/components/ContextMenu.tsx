@@ -1,7 +1,8 @@
-import { useEffect, useRef, useState } from "react";
+import { useContext, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { useIsMobile } from "@/hooks/use-is-mobile";
 import { useProcessStore } from "@/stores/process-store";
+import { WindowOwner } from "./window/owner";
 
 export interface MenuItem {
   label: string;
@@ -34,11 +35,15 @@ export function ContextMenu({ x, y, items, onClose }: Props) {
     return () => document.removeEventListener("mousedown", handler);
   }, [onClose]);
 
-  // The menu is on <body>, so it does not go away with a window that is minimised
-  useEffect(() => useProcessStore.subscribe((now, before) => {
-    const shown = new Set(before.windows.filter((w) => !w.minimized).map((w) => w.id));
-    if (now.windows.some((w) => w.minimized && shown.has(w.id))) onClose();
-  }), [onClose]);
+  // The menu is on <body>, so it does not go away with its window when that is minimised
+  const owner = useContext(WindowOwner);
+  useEffect(() => {
+    if (!owner) return;
+    const hidden = (windows: { id: string; minimized: boolean }[]) => windows.find((w) => w.id === owner)?.minimized;
+    return useProcessStore.subscribe((now, before) => {
+      if (hidden(now.windows) && !hidden(before.windows)) onClose();
+    });
+  }, [owner, onClose]);
 
   // Focus the first enabled menuitem on open, and refocus if items change while open
   useEffect(() => {

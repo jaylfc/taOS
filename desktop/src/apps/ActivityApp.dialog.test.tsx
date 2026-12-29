@@ -1,5 +1,6 @@
 import { screen, act, fireEvent, cleanup, render } from "@testing-library/react";
 import { describe, it, expect, vi, afterEach } from "vitest";
+import { WindowOwner } from "@/components/window/owner";
 import { useProcessStore } from "@/stores/process-store";
 import { ActivityApp } from "./ActivityApp";
 import { flush, stub } from "./activity/test-app";
@@ -23,7 +24,7 @@ async function openWindow() {
     return plain(url, init);
   });
   const id = useProcessStore.getState().openWindow("activity", { w: 900, h: 600 }, undefined, { inPage: true });
-  render(<ActivityApp windowId={id} />);
+  render(<WindowOwner.Provider value={id}><ActivityApp windowId={id} /></WindowOwner.Provider>);
   await flush();
   return {
     minimise: () => act(() => useProcessStore.getState().minimizeWindow(id)),

@@ -2,6 +2,7 @@ import { describe, it, expect, vi } from "vitest";
 import { act, render, screen, fireEvent } from "@testing-library/react";
 import { ContextMenu } from "./ContextMenu";
 import { useProcessStore } from "@/stores/process-store";
+import { WindowOwner } from "./window/owner";
 
 vi.mock("@/hooks/use-is-mobile", () => ({
   useIsMobile: () => false,
@@ -156,11 +157,15 @@ describe("ContextMenu", () => {
   });
 
   // the menu stands on the page, not in the window, so nothing else takes it away
-  it("closes when a window is minimised, not when another thing about it changes", () => {
+  it("closes when its window is minimised, not when another thing about it changes", () => {
     const { openWindow, focusWindow, minimizeWindow, closeWindow } = useProcessStore.getState();
     const id = openWindow("activity", { w: 800, h: 600 });
     const onClose = vi.fn();
-    render(<ContextMenu x={10} y={10} items={[{ label: "Copy", action: vi.fn() }]} onClose={onClose} />);
+    render(
+      <WindowOwner.Provider value={id}>
+        <ContextMenu x={10} y={10} items={[{ label: "Copy", action: vi.fn() }]} onClose={onClose} />
+      </WindowOwner.Provider>,
+    );
     act(() => focusWindow(id));
     expect(onClose).not.toHaveBeenCalled();
     act(() => minimizeWindow(id));
