@@ -49,7 +49,7 @@ function ThemeTile({ theme, active, previewing, onPreview }: { theme: InstalledT
 /** Themes beyond the colour sets: look at one live, then keep it or go back. */
 export function MoreThemes({ saving, previewId, onPreview }: { saving: ThemeSave; previewId: string | null; onPreview: Dispatch<SetStateAction<string | null>> }) {
   const { data, failed, reload } = useRead("/api/themes", (b) => (Array.isArray(b) ? (b as InstalledTheme[]) : null));
-  const [asking, setAsking] = useState(false);
+  const [asking, setAsking] = useState<string | null>(null);
   const activeThemeId = useThemeStore((s) => s.activeThemeId);
   const openPanel = useTaosAgentStore((s) => s.openPanel);
 
@@ -68,9 +68,9 @@ export function MoreThemes({ saving, previewId, onPreview }: { saving: ThemeSave
   const keep = async () => {
     const theme = themes.find((t) => t.theme_id === previewId);
     if (!theme) return;
-    setAsking(true);
+    setAsking(theme.theme_id);
     const saved = await saving.save("more", theme.theme_id, theme.config);
-    setAsking(false);
+    setAsking((id) => (id === theme.theme_id ? null : id));
     // another theme may be on show by now: its bar stays
     if (saved) onPreview((shown) => (shown === theme.theme_id ? null : shown));
   };
@@ -98,8 +98,8 @@ export function MoreThemes({ saving, previewId, onPreview }: { saving: ThemeSave
       {previewId && (
         <div role="region" aria-label="Theme preview controls" className="sticky bottom-3 mt-4 flex flex-wrap items-center gap-3 rounded-[20px] bg-shell-bg px-[18px] py-3 shadow-lg ring-1 ring-shell-border-strong">
           <span role="status" className="min-w-0 flex-1 text-sm">This is a preview. Keep this theme?</span>
-          <PillButton disabled={asking} onClick={revert} accessibleName="Revert">Go back</PillButton>
-          <PillButton variant="primary" disabled={asking} onClick={() => void keep()}>Keep</PillButton>
+          <PillButton disabled={asking === previewId} onClick={revert} accessibleName="Revert">Go back</PillButton>
+          <PillButton variant="primary" disabled={asking === previewId} onClick={() => void keep()}>Keep</PillButton>
         </div>
       )}
     </Spot>

@@ -77,7 +77,10 @@ describe("Keep in More themes", () => {
     expect(bar()).toBeNull();
   });
   it("saved: the bar goes, unless another theme is being looked at by then", async () => {
+    expect(screen.getByRole("button", { name: "Keep" })).toBeDisabled();
     press("Preview taOS Light theme");
+    // the slow save is the other theme's: this one can be kept or left
+    expect(screen.getByRole("button", { name: "Keep" })).toBeEnabled();
     await saves[0]!.answer(200);
     expect(bar()).toBeInTheDocument();
   });
