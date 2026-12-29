@@ -38,11 +38,12 @@ from tinyagentos.trace_search import (
     _Clock,
     _NO_KEY,
     _OutOfTime,
+    _clean_strings,
     _event,
-    _jsonl_event,
     _list_hours,
     _open_db,
     _open_text,
+    _parse_jsonl_event,
     _reason,
 )
 
@@ -259,6 +260,8 @@ class _FailureBucket:
         self.agent, self.hour, self.files, self.f = agent, hour, files, f
         self.clock = clock
         self.out = _Read()
+        self._db_ids: set[str] | None = None  # ids the database scan read, once it has read them
+        self._db_lookup_reported = False
 
     def read(self) -> _Read:
         db = None
@@ -299,7 +302,14 @@ class _FailureBucket:
     def _database(self, db: sqlite3.Connection) -> list[dict]:
         where, params = self.f.sql()
         rows = db.execute(f"SELECT t.* FROM trace_events t WHERE {where}", params)
-        return [e for e in map(_event, self._checked(rows)) if self.f.wants(e)]
+        scanned: set[str] = set()
+        events: list[dict] = []
+        for event in map(_event, self._checked(rows)):
+            scanned.add(event["id"])
+            if self.f.wants(event):
+                events.append(event)
+        self._db_ids = scanned
+        return events
 
     def _jsonl(self, path: Path, source: str, seen: set[str], db) -> list[dict]:
         broken = 0
@@ -312,14 +322,15 @@ class _FailureBucket:
                     if not line.strip():
                         continue
                     try:
-                        event = _jsonl_event(line)
+                        raw = _parse_jsonl_event(line)
                     except (ValueError, TypeError, KeyError, RecursionError):
                         broken += 1
                         continue
-                    known = event["id"] in seen or event["id"] in local
-                    local.add(event["id"])
+                    event = _clean_strings(raw)
+                    known = raw["id"] in seen or raw["id"] in local
+                    local.add(raw["id"])
                     # An event is written twice when a caller sends its id again: the first one counts.
-                    if not known and self.f.wants(event) and not self._in_db(db, event["id"]):
+                    if not known and self.f.wants(event) and not self._in_db(db, raw["id"]):
                         yield event
 
         try:
@@ -339,11 +350,27 @@ class _FailureBucket:
         if db is None:
             return False
         try:
+            event_id.encode("utf-8")
+        except UnicodeEncodeError:
+            # No database row can hold an id SQLite cannot encode, and
+            # looking up its cleaned form could match a different row.
+            return False
+        try:
             return db.execute("SELECT 1 FROM trace_events WHERE id = ?",
                               (event_id,)).fetchone() is not None
-        except sqlite3.Error:
+        except sqlite3.Error as exc:
             self.clock.check()
-            return False  # a broken database, reported already
+            # A failed lookup is not proof the event is absent: the scan of
+            # this database may already have counted its copy. Name the
+            # database unreadable (once) and trust the ids that scan read;
+            # without a completed scan, suppress the copy rather than
+            # count an event twice.
+            if not self._db_lookup_reported:
+                self._db_lookup_reported = True
+                self._report("db", _reason(exc))
+            if self._db_ids is not None:
+                return event_id in self._db_ids
+            return True
 
 
 # -- the walk --------------------------------------------------------------------
