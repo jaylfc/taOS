@@ -81,7 +81,7 @@ export function SecretsMobileList({
                   variant="ghost"
                   size="icon"
                   onClick={() => onDelete(secret.name)}
-                  disabled={deletingName === secret.name}
+                  disabled={deletingName !== null}
                   className="h-11 w-11 hover:text-red-400 hover:bg-red-500/15"
                   aria-label={`Delete ${secret.name}`}
                   title="Delete"

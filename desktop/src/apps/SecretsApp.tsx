@@ -1,11 +1,6 @@
 import { useState, useEffect, useCallback, useRef } from "react";
 import { KeyRound, Plus, Filter } from "lucide-react";
-import {
-  Button,
-  Card,
-  CardContent,
-  Switch,
-} from "@/components/ui";
+import { Button, Card, CardContent, Switch } from "@/components/ui";
 import { GitHubConnect } from "./secrets/GitHubConnect";
 import { ConfirmDialog } from "@/components/ConfirmDialog";
 import { useRefreshOnFocus } from "@/hooks/use-refresh-on-focus";
@@ -14,6 +9,7 @@ import { withCsrf } from "@/lib/csrf";
 import { AddEditDialog, MASKED } from "./secrets/AddEditDialog";
 import { SecretsMobileList } from "./secrets/SecretsMobileList";
 import { SecretsTable } from "./secrets/SecretsTable";
+import { clearAuditStateFor, fetchSecretMutation, isInvalidSecretName, INVALID_SECRET_NAME_MESSAGE, readError } from "./secrets/secret-requests";
 
 /* ------------------------------------------------------------------ */
 /*  Types                                                              */
@@ -70,6 +66,7 @@ export function SecretsApp({ windowId: _windowId }: { windowId: string }) {
   const [dialogError, setDialogError] = useState<string | null>(null);
   const [pendingDelete, setPendingDelete] = useState<string | null>(null);
   const [deletingName, setDeletingName] = useState<string | null>(null);
+  const [deleteError, setDeleteError] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
   const hasLoadedRef = useRef(false);
   const [auditOpenFor, setAuditOpenFor] = useState<string | null>(null);
@@ -79,6 +76,9 @@ export function SecretsApp({ windowId: _windowId }: { windowId: string }) {
   // Per-secret request generation: only the latest audit fetch for a
   // secret may apply its result or clear its loading state.
   const auditGenRef = useRef<Map<string, number>>(new Map());
+  // Per-secret reveal generation: bumping it on delete invalidates any
+  // in-flight reveal so a late answer cannot write into the list.
+  const revealGenRef = useRef<Map<string, number>>(new Map());
   // Cached entries only count when the name is an OWN key of the cache:
   // a secret named e.g. "constructor" must not read Object.prototype
   // members as if they were audit rows.
@@ -92,11 +92,18 @@ export function SecretsApp({ windowId: _windowId }: { windowId: string }) {
   // Guards overlapping retries: a response is only applied when its request id
   // is still the latest, so an older GET cannot overwrite a newer one.
   const keenableRequestId = useRef(0);
+  // Same guard for the secrets list: only the newest list request may apply
+  // its result, so a stale refresh cannot replace a newer list.
+  const listRequestId = useRef(0);
 
   const fetchSecrets = useCallback(async () => {
-    // 10s timeout via AbortController so a hung backend never leaves the
-    // panel stuck on "Loading..." forever. On timeout/abort we fall through
-    // to the empty state.
+    // Only the newest list request may change the list: a stale response
+    // (an overlapping refresh, or the initial GET landing after a post-save
+    // refresh) must not replace a newer list. 10s timeout via AbortController
+    // so a hung backend never leaves the panel stuck on "Loading..." forever.
+    const requestId = listRequestId.current + 1;
+    listRequestId.current = requestId;
+    const isCurrent = () => requestId === listRequestId.current;
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), 10_000);
     try {
@@ -104,6 +111,7 @@ export function SecretsApp({ windowId: _windowId }: { windowId: string }) {
         headers: { Accept: "application/json" },
         signal: controller.signal,
       });
+      if (!isCurrent()) return;
       if (res.ok) {
         const ct = res.headers.get("content-type") ?? "";
         if (ct.includes("application/json")) {
@@ -130,11 +138,12 @@ export function SecretsApp({ windowId: _windowId }: { windowId: string }) {
     finally {
       clearTimeout(timer);
     }
+    if (!isCurrent()) return;
     if (hasLoadedRef.current) {
       // Keep the last loaded list on re-fetch failure so the panel never looks empty.
       setActionError("Could not refresh secrets. Showing the last loaded list.");
     } else {
-      // Initial load failed — empty state, no mock secrets for security reasons.
+      // Initial load failed, empty state, no mock secrets for security reasons.
       setSecrets([]);
     }
     setLoading(false);
@@ -271,10 +280,17 @@ export function SecretsApp({ windowId: _windowId }: { windowId: string }) {
       return;
     }
 
+    // Per-name reveal generation: a late answer for a deleted (or recreated)
+    // secret is ignored instead of writing into the list.
+    const gen = (revealGenRef.current.get(name) ?? 0) + 1;
+    revealGenRef.current.set(name, gen);
+    const isCurrent = () => revealGenRef.current.get(name) === gen;
+
     try {
       const res = await fetch(`/api/secrets/${encodeURIComponent(name)}`, {
         headers: { Accept: "application/json" },
       });
+      if (!isCurrent()) return;
       if (res.ok) {
         const ct = res.headers.get("content-type") ?? "";
         if (ct.includes("application/json")) {
@@ -290,6 +306,7 @@ export function SecretsApp({ windowId: _windowId }: { windowId: string }) {
         }
       }
     } catch { /* ignore */ }
+    if (!isCurrent()) return;
     // If the API doesn't work, just show a placeholder
     setSecrets((prev) =>
       prev.map((s) =>
@@ -298,55 +315,46 @@ export function SecretsApp({ windowId: _windowId }: { windowId: string }) {
     );
   };
 
-  const readError = async (res: Response, fallback: string): Promise<string> => {
-    try {
-      const data = await res.json();
-      if (data && typeof data === "object") {
-        const msg = (data as Record<string, unknown>).error ?? (data as Record<string, unknown>).detail;
-        if (typeof msg === "string" && msg.trim()) return msg;
-      }
-    } catch { /* ignore parse errors */ }
-    return `${fallback} (${res.status})`;
-  };
-
   const handleDelete = async (name: string) => {
     if (deletingName) return;
+    if (isInvalidSecretName(name)) {
+      setDeleteError(INVALID_SECRET_NAME_MESSAGE);
+      return;
+    }
     setDeletingName(name);
+    setDeleteError(null);
     setActionError(null);
     try {
-      const res = await fetch(
+      const res = await fetchSecretMutation(
         `/api/secrets/${encodeURIComponent(name)}`,
         withCsrf({
           method: "DELETE",
           credentials: "include",
           headers: { Accept: "application/json" },
-        }),
+        })!,
       );
       if (!res.ok) {
-        setActionError(await readError(res, "Failed to delete secret"));
+        // Keep the dialog open with its own inline error and busy state so a
+        // failed delete is retryable from where it happened.
+        setDeleteError(await readError(res, "Failed to delete secret"));
         return;
       }
-      // Invalidate any in-flight audit fetch for this name and drop its
-      // cached panel state, so a secret recreated with the same name does
-      // not open with the deleted secret's access log already showing.
+      // Invalidate any in-flight reveal and audit fetch for this name, and
+      // drop the cached audit panel state, so a secret recreated with the
+      // same name does not inherit the deleted secret's late answers.
+      revealGenRef.current.set(name, (revealGenRef.current.get(name) ?? 0) + 1);
       auditGenRef.current.set(name, (auditGenRef.current.get(name) ?? 0) + 1);
-      setAuditOpenFor((cur) => (cur === name ? null : cur));
-      setAuditLoading((cur) => (cur === name ? null : cur));
-      setAuditEntries((prev) => {
-        if (!Object.hasOwn(prev, name)) return prev;
-        const next = { ...prev };
-        delete next[name];
-        return next;
+      clearAuditStateFor(name, {
+        setAuditOpenFor,
+        setAuditLoading,
+        setAuditEntries,
+        setAuditErrors,
       });
-      setAuditErrors((prev) => {
-        if (!prev.has(name)) return prev;
-        const next = new Set(prev);
-        next.delete(name);
-        return next;
-      });
+      setPendingDelete(null);
+      setDeleteError(null);
       await fetchSecrets();
     } catch {
-      setActionError("Failed to delete secret");
+      setDeleteError("Failed to delete secret");
     } finally {
       setDeletingName(null);
     }
@@ -354,6 +362,10 @@ export function SecretsApp({ windowId: _windowId }: { windowId: string }) {
 
   const handleSave = async (secret: Secret) => {
     if (dialogSaving) return;
+    if (isInvalidSecretName(secret.name)) {
+      setDialogError(INVALID_SECRET_NAME_MESSAGE);
+      return;
+    }
     setDialogSaving(true);
     setDialogError(null);
     try {
@@ -363,6 +375,10 @@ export function SecretsApp({ windowId: _windowId }: { windowId: string }) {
         : "/api/secrets";
       const payload = isEdit
         ? {
+            // The edit dialog starts with an empty replacement field, so a
+            // non-empty value here means the person typed a replacement.
+            // The mask and the failed-reveal placeholder never reach this
+            // point, and an unedited value is never resent.
             ...(secret.value ? { value: secret.value } : {}),
             category: secret.category,
             description: secret.description,
@@ -375,7 +391,7 @@ export function SecretsApp({ windowId: _windowId }: { windowId: string }) {
             description: secret.description,
             agents: secret.agents,
           };
-      const res = await fetch(
+      const res = await fetchSecretMutation(
         url,
         withCsrf({
           method: isEdit ? "PUT" : "POST",
@@ -385,7 +401,7 @@ export function SecretsApp({ windowId: _windowId }: { windowId: string }) {
             Accept: "application/json",
           },
           body: JSON.stringify(payload),
-        }),
+        })!,
       );
       if (!res.ok) {
         setDialogError(await readError(res, isEdit ? "Failed to update secret" : "Failed to add secret"));
@@ -567,10 +583,10 @@ export function SecretsApp({ windowId: _windowId }: { windowId: string }) {
         message="Agents that use this secret will lose access to it. This cannot be undone."
         confirmLabel="Delete"
         danger
+        busy={deletingName !== null}
+        error={deleteError}
         onConfirm={() => {
-          const name = pendingDelete;
-          setPendingDelete(null);
-          if (name) void handleDelete(name);
+          if (pendingDelete) void handleDelete(pendingDelete);
         }}
         onCancel={() => setPendingDelete(null)}
       />

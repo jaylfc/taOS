@@ -225,10 +225,14 @@ describe("SecretsApp CRUD persistence (tsk-q7lhrd)", () => {
       ([url, init]) => url === "/api/secrets/OPENAI_API_KEY" && (init?.method ?? "GET").toUpperCase() === "PUT",
     );
     expect(putCall).toBeTruthy();
-    expect(JSON.parse(String(putCall![1]?.body))).toMatchObject({
+    const body = JSON.parse(String(putCall![1]?.body));
+    expect(body).toMatchObject({
       category: "api-key",
       description: "Updated desc",
     });
+    // A metadata-only edit must not carry a value: the stored secret is
+    // masked in the list, so the field is a replacement box, not a copy.
+    expect(body).not.toHaveProperty("value");
     await waitFor(() => expect(screen.getByText("Updated desc")).toBeTruthy());
   });
 
