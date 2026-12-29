@@ -15,8 +15,8 @@ Item {
     readonly property int sidePadding: Math.round((12) * Theme.spacingFactor)
     readonly property int itemSpacing: Math.round((4) * Theme.spacingFactor)
 
-    // Filled later by the window tracker: focused app name and its group chip.
-    property string focusedAppName: ""
+    // The focused window's app name (AppMenu); its group chip comes later.
+    property string focusedAppName: typeof AppMenu !== "undefined" && AppMenu !== null ? AppMenu.appName : ""
     property string focusedGroup: ""
 
     implicitWidth: 1920
@@ -75,27 +75,14 @@ Item {
             onActivated: Launcher.launch()
             LauncherGlyph { anchors.verticalCenter: parent.verticalCenter }
         }
-        Item {
-            id: windowSlot
+        BarMenus {
             objectName: "windowSlot"
+            id: windowSlot
             height: parent.height
-            width: Math.max(120, Math.min(360, root.width * 0.28))
-            clip: true
-            Accessible.role: Accessible.StaticText
-            Accessible.name: text.text
-            Text {
-                id: text
-                anchors.verticalCenter: parent.verticalCenter
-                width: parent.width
-                elide: Text.ElideRight
-                text: root.focusedAppName
-                color: Theme.text
-                font.family: root.fontFamily
-                font.pixelSize: Theme.fontSize
-                font.weight: Font.Medium
-                renderType: Text.NativeRendering
-            }
-            // Group chip goes here later (app-model section 10); nothing is drawn while empty.
+            appName: root.focusedAppName
+            outputName: root.outputName
+            available: Math.max(120, (Theme.clockPlace === "center" ? root.width / 2 - 100 : rightRow.x - 16)
+                                     - leftRow.x - x - (Theme.clockPlace === "left" ? 180 : 0))
         }
         Loader { active: Theme.clockPlace === "left"; height: parent.height; sourceComponent: clockItem }
     }
@@ -176,6 +163,11 @@ Item {
                 renderType: Text.NativeRendering
                 anchors.verticalCenter: parent.verticalCenter
             }
+        }
+        StatusArea {
+            objectName: "statusArea"
+            height: parent.height
+            outputName: root.outputName
         }
         Loader { active: Theme.clockPlace === "right"; height: parent.height; sourceComponent: clockItem }
     }

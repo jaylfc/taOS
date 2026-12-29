@@ -35,7 +35,8 @@ void MenuHost::setOpen(bool on, const QString &kind) {
             m_bt->setScan(false);
             m_bt->setAgent(false);
         }
-    } else if (m_kind == QLatin1String("display") || m_kind == QLatin1String("system")) {
+    } else if (m_kind == QLatin1String("display") || m_kind == QLatin1String("system")
+               || m_kind == QLatin1String("app") || m_kind == QLatin1String("status")) {
         // Nothing to switch to live: these menus read when opened.
     } else {
         m_nm->setActive(on);
@@ -48,6 +49,22 @@ void MenuHost::openNetwork(const QString &output, qreal anchorRight) { emit open
 void MenuHost::openAudio(const QString &output, qreal anchorRight) { emit openRequested(QStringLiteral("audio"), output, anchorRight); }
 void MenuHost::openDisplay(const QString &output, qreal anchorRight) { emit openRequested(QStringLiteral("display"), output, anchorRight); }
 void MenuHost::openSystem(const QString &output, qreal anchorLeft) { emit openRequested(QStringLiteral("system"), output, anchorLeft); }
+void MenuHost::openApp(const QString &output, const QVariantList &titles, int index, int foldedFrom) {
+    m_asked = QStringLiteral("app");
+    m_titles = titles;
+    m_index = index;
+    m_folded = foldedFrom;
+    emit menuAsked();
+    emit openRequested(m_asked, output, 0);
+}
+void MenuHost::openStatus(const QString &output, qreal anchorRight, const QString &id) {
+    m_asked = QStringLiteral("status");
+    m_titles.clear();
+    m_index = 0;
+    m_statusId = id;
+    emit menuAsked();
+    emit openRequested(m_asked, output, anchorRight);
+}
 void MenuHost::finishClose() { emit closeFinished(); }
 
 void MenuHost::announce(QQuickItem *item, const QString &text) {

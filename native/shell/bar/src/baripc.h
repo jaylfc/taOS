@@ -2,6 +2,7 @@
 #pragma once
 #include <QLocalServer>
 #include <QObject>
+#include <functional>
 
 class Audio;
 class SoundEngine;
@@ -16,6 +17,8 @@ public:
     // `taos-bar sound <event>` (volume, notification, error, screenshot, deviceAdded, deviceRemoved, trash, login): other
     // parts of the shell ask for a system sound this way; the engine's rules still decide.
     void setSounds(SoundEngine *e) { m_sounds = e; }
+    // `taos-bar menu|status|prefs ...`: the focused app's menus, the status icons and their settings.
+    void setMenuCommands(std::function<QString(const QStringList &)> run) { m_menus = std::move(run); }
     // `path` empty: $TAOS_BAR_SOCKET, else $XDG_RUNTIME_DIR/taos-bar.sock.
     bool listen(const QString &path = QString());
     QString path() const { return m_server.fullServerName(); }
@@ -28,5 +31,6 @@ public:
 private:
     Audio *m_audio;
     SoundEngine *m_sounds = nullptr;
+    std::function<QString(const QStringList &)> m_menus;
     QLocalServer m_server;
 };
