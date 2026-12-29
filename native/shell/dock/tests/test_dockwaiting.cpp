@@ -5,6 +5,7 @@
 #include <QDBusConnection>
 #include <QGuiApplication>
 #include <QClipboard>
+#include <QMimeData>
 #include <QQmlEngine>
 #include <QQuickItem>
 #include <QQuickView>
@@ -220,19 +221,38 @@ private slots:
         QTRY_COMPARE_WITH_TIMEOUT(d.pill->kind(), u"rest"_s, 5000);
     }
 
+    void the_older_one_behind_is_answered_elsewhere_and_the_shown_one_stays() {
+        Desk d;
+        UP(d);
+        const quint32 a = d.ask(901, u"a"_s);
+        QTRY_VERIFY_WITH_TIMEOUT(d.item(u"pillAction:approve"_s), 3000); // the first one's buttons are drawn
+        d.view->grabWindow();
+        const quint32 b = d.ask(902, u"b"_s);
+        QTRY_COMPARE_WITH_TIMEOUT(d.pill->notifyId(), b, 3000);
+        d.r.fake.push({{u"type"_s, u"decision.withdrawn"_s}, {u"id"_s, u"ev-a"_s},
+                       {u"payload"_s, QJsonObject{{u"decision_id"_s, u"a"_s}, {u"status"_s, u"withdrawn"_s}}}});
+        QTRY_VERIFY_WITH_TIMEOUT(!d.r.hub.isLive(a), 5000);
+        QCOMPARE(d.pill->notifyId(), b);
+        d.click(u"pillAction:approve"_s);
+        QTRY_COMPARE_WITH_TIMEOUT(d.r.fake.get(u"/api/decisions/b"_s)[u"status"_s].toString(), u"answered"_s, 5000);
+        QTRY_COMPARE_WITH_TIMEOUT(d.pill->kind(), u"rest"_s, 5000);
+    }
+
     void a_code_outlives_its_popup_and_copy_puts_it_on_the_clipboard() {
         Desk d;
         UP(d);
         QGuiApplication::clipboard()->clear();
         // Offscreen never reports that the selection is held: the real clipboard is written and read back instead.
-        d.pill->setClipboard([](const QString &t) { QGuiApplication::clipboard()->setText(t); },
-                             [] { return QGuiApplication::clipboard()->text() == kCode; });
+        // The pill's own clipboard write; offscreen never reports the selection as held, so only that answer is made here.
+        d.pill->setClipboard({}, [] { return QGuiApplication::clipboard()->text() == kCode; });
         d.appNotifies(7, u"Sign in"_s, u"Your login code is "_s + kCode);
         QTRY_COMPARE_WITH_TIMEOUT(d.pill->kind(), u"code"_s, 3000);
         d.expire();
         QVERIFY2(d.pill->kind() == u"code"_s, qPrintable(d.pill->kind()));
         d.click(u"pillCodeCopy"_s);
         QTRY_VERIFY_WITH_TIMEOUT(QGuiApplication::clipboard()->text() == kCode, 3000);
+        // Marked so that clipboard histories leave it out.
+        QCOMPARE(QGuiApplication::clipboard()->mimeData()->data(u"x-kde-passwordManagerHint"_s), QByteArray("secret"));
         QTRY_COMPARE_WITH_TIMEOUT(d.pill->kind(), u"rest"_s, 3000);
     }
 

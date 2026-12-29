@@ -171,11 +171,14 @@ private Q_SLOTS:
         const quint32 a = ask(r, 901, u"a"_s);
         store(r, decision(u"a"_s, u"answered"_s));
         QVERIFY(r.fake.control(u"/__fake/config"_s, {{u"fail"_s, QJsonObject{{u"path"_s, u"/api/decisions/a"_s},
-            {u"status"_s, 503}, {u"times"_s, 1}}}}));
+            {u"status"_s, 503}, {u"times"_s, 1000}}}}));
         const int before = r.stat(u"sse_total"_s);
         QVERIFY(r.fake.control(u"/__fake/config"_s, {{u"drop_sse"_s, true}}));
         QTRY_VERIFY_WITH_TIMEOUT(r.stat(u"sse_total"_s) > before && r.feed->streaming(), 5000);
-        QTRY_VERIFY_WITH_TIMEOUT(!r.hub.isLive(a), 5000); // unknown is not gone: kept, then asked again
+        QTest::qWait(1500); // several rechecks, each refused
+        QVERIFY(r.hub.isLive(a)); // unknown is not gone
+        QVERIFY(r.fake.control(u"/__fake/config"_s, {{u"fail"_s, QJsonValue()}}));
+        QTRY_VERIFY_WITH_TIMEOUT(!r.hub.isLive(a), 5000); // and asked again until it is known
     }
 
     void a_question_replaced_by_a_newer_one_leaves()

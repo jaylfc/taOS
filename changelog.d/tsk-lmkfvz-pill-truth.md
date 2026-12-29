@@ -10,11 +10,15 @@
 - **A login code no longer vanishes with its pop-up.** The code used to leave the pill when its pop-up timed out, often
   before you could press Copy. It now stays until you copy it, for two minutes at most.
 
+- **With two questions waiting, the pill's buttons answer the one you see.** They could stay tied to the previous
+  question and then do nothing when pressed.
+
 ### Changed
 
 - A login code, the volume level and the brightness level are shown over a waiting question for as long as they last,
   then the question returns. While a question waits, the music and timer card does not open.
 
 Known limits: questions asked before you signed in, or before the desktop started, are still only counted on the
-Decisions icon and do not appear in the pill. A pairing or access request answered elsewhere only leaves this computer
-on a controller that announces archived notifications.
+Decisions icon and do not appear in the pill. A pairing or access request answered elsewhere can still stay here.
+While a question waits on a screen with the pill, other messages that arrive there are not shown by the pill or as a
+pop-up.

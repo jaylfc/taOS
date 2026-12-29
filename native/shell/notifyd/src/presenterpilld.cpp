@@ -63,7 +63,13 @@ void PresenterHub::closeInPilld(quint32 id, quint32 reason)
     QDBusMessage pm = QDBusMessage::createMethodCall(m_pilldUnique, u"/my/taos/Pilld"_s, u"my.taos.Pilld1"_s,
                                                      reason == 1 ? u"ExpireNotification"_s : u"CloseNotification"_s);
     pm.setArguments({id});
-    m_bus.asyncCall(pm);
+    auto *watch = new QDBusPendingCallWatcher(m_bus.asyncCall(pm), this);
+    connect(watch, &QDBusPendingCallWatcher::finished, this, [this, id, reason, watch] {
+        watch->deleteLater();
+        // A taos-pilld from before this one does not know ExpireNotification: the message must still leave.
+        if (reason == 1 && watch->isError())
+            closeInPilld(id, 2);
+    });
 }
 
 } // namespace Taos::Notifyd

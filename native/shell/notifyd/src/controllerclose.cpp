@@ -29,10 +29,14 @@ void ControllerFeed::onClosing(const QString &type, const QJsonObject &payload)
     closeDecision(payload[u"decision_id"_s].toString());
     if (!archived)
         return;
-    for (const QJsonValue &row : payload[u"ids"_s].toArray())
+    for (const QJsonValue &v : payload[u"ids"_s].toArray()) {
+        const qint64 row = v.toInteger();
+        if (row <= 0)
+            continue; // 0 is every item without a row of its own (a chat message)
         for (const quint32 id : m_items.keys())
-            if (m_items.value(id).rowId == row.toInteger())
+            if (m_items.value(id).rowId == row)
                 closeItem(id);
+    }
 }
 
 void ControllerFeed::closeDecision(const QString &decisionId)
@@ -63,8 +67,8 @@ void ControllerFeed::markRead(const QString &decisionId)
     for (const qint64 row : m_bellRows.take(decisionId)) {
         m_http->postJson(u"/api/notifications/"_s + QString::number(row) + u"/read"_s, {},
                          guarded([this, decisionId, row](int status, const QByteArray &) {
-            if (ok(status) || status == 404)
-                return;
+            if (status != 0 && status < 500)
+                return; // taken, or refused for good (404: the row is gone)
             fprintf(stderr, "taos-notifyd: a bell row was not marked read (%d), trying again later\n", status);
             m_bellRows[decisionId].append(row);
             m_recheck.start();
