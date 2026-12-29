@@ -19,7 +19,7 @@ from __future__ import annotations
 from fastapi import APIRouter, Request
 from fastapi.responses import JSONResponse
 
-from tinyagentos.auth_context import agent_bound_name
+from tinyagentos.auth_context import agent_bound_name, is_agent_caller
 from tinyagentos.routes.agent_list_support import (
     AddItemIn,
     BulkAddIn,
@@ -36,11 +36,10 @@ from tinyagentos.todo.agent_list_store import ConflictError
 router = APIRouter()
 
 
-def _added_by(request: Request) -> str:
-    """Who is making the change: the agent's bound name, else the session user."""
-    bound = agent_bound_name(request)
-    if bound:
-        return bound
+def _added_by(request: Request, canonical: str) -> str:
+    """Who is making the change: the agent (its name, or its registry id for a registry token), else the person."""
+    if is_agent_caller(request):
+        return agent_bound_name(request) or canonical
     user = session_user(request)
     return user.user_id if user else ""
 
@@ -80,7 +79,7 @@ async def add_item(agent_id: str, body: AddItemIn, request: Request):
     if err is not None:
         return err
 
-    added_by = _added_by(request)
+    added_by = _added_by(request, canonical)
     try:
         item = await store.add_item(
             agent_id=canonical,
@@ -93,7 +92,7 @@ async def add_item(agent_id: str, body: AddItemIn, request: Request):
         )
     except ValueError as exc:
         return JSONResponse({"error": str(exc)}, status_code=422)
-    owner = owner_of(record) or added_by
+    owner = owner_of(record)
     await emit_change(request, owner_id=owner, canonical=canonical,
                       item=item, what="added")
     return item
@@ -108,7 +107,7 @@ async def add_items_bulk(agent_id: str, body: BulkAddIn, request: Request):
         return auth
     canonical, record = auth
 
-    added_by = _added_by(request)
+    added_by = _added_by(request, canonical)
     entries = []
     for entry in body.items:
         err = await _check_project_membership(request, canonical, entry.project_id)
@@ -123,7 +122,7 @@ async def add_items_bulk(agent_id: str, body: BulkAddIn, request: Request):
         created = await store.add_items(entries, agent_id=canonical)
     except ValueError as exc:
         return JSONResponse({"error": str(exc)}, status_code=422)
-    owner = owner_of(record) or added_by
+    owner = owner_of(record)
     for item in created:
         await emit_change(request, owner_id=owner, canonical=canonical,
                           item=item, what="added")
@@ -158,7 +157,7 @@ async def change_item(agent_id: str, item_id: str, body: ChangeItemIn,
     if err is not None:
         return err
 
-    added_by = _added_by(request)
+    added_by = _added_by(request, canonical)
     try:
         updated = await store.change_item(
             item_id,
@@ -182,7 +181,7 @@ async def change_item(agent_id: str, item_id: str, body: ChangeItemIn,
     except KeyError:
         return JSONResponse({"error": "not found"}, status_code=404)
 
-    owner = owner_of(record) or added_by
+    owner = owner_of(record)
     await emit_change(request, owner_id=owner, canonical=canonical,
                       item=updated, what="changed")
     return updated
@@ -200,7 +199,7 @@ async def reorder_items(agent_id: str, body: ReorderIn, request: Request):
     if isinstance(auth, JSONResponse):
         return auth
     canonical, record = auth
-    added_by = _added_by(request)
+    added_by = _added_by(request, canonical)
 
     entries = [
         (e.id, e.position, added_by, e.base_version) for e in body.items
@@ -216,7 +215,7 @@ async def reorder_items(agent_id: str, body: ReorderIn, request: Request):
     except ValueError as exc:
         return JSONResponse({"error": str(exc)}, status_code=422)
 
-    owner = owner_of(record) or added_by
+    owner = owner_of(record)
     for item in moved:
         await emit_change(request, owner_id=owner, canonical=canonical,
                           item=item, what="reordered")
@@ -238,7 +237,9 @@ async def project_agent_lists(project_id: str, request: Request):
     if pstore is None:
         return JSONResponse({"error": "not found"}, status_code=404)
 
-    user = session_user(request)
+    # An agent's local token stands for its owner elsewhere; here it would show
+    # the agent every other agent's list, and an agent reads only its own.
+    user = None if is_agent_caller(request) else session_user(request)
     project = await pstore.get_project(project_id)
     if project is None:
         return JSONResponse({"error": "not found"}, status_code=404)
@@ -246,8 +247,10 @@ async def project_agent_lists(project_id: str, request: Request):
         return JSONResponse({"error": "not found"}, status_code=404)
 
     # The view gives only this project's items; no hint of the others.
+    # Only agents that are in the project now; an agent that left keeps its items on its own list.
+    members = {m["member_id"] for m in await pstore.list_members(project_id)}
     items = await store.list_items(project_id=project_id)
-    return {"items": items}
+    return {"items": [i for i in items if i["agent_id"] in members]}
 
 
 # ------------------------------------------------------------------ membership

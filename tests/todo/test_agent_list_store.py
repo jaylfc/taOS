@@ -320,3 +320,71 @@ async def test_old_todo_db_from_today_keeps_rows_and_gets_tables_started_twice(t
         )
         assert (await cur.fetchone()) is not None
     await s2.close()
+
+
+# --------------------------------------------- found while reading before merge
+
+@pytest.mark.asyncio
+async def test_a_second_start_leaves_the_history_table_alone(tmp_path):
+    first = AgentListStore(tmp_path / "todo.db")
+    await first.init()
+    item = await first.add_item(agent_id="agent-a", text="kept", added_by="u1")
+    await first.close()
+
+    second = AgentListStore(tmp_path / "todo.db")
+    statements: list[str] = []
+    real = second._post_init
+
+    async def _traced():
+        await second._db.set_trace_callback(statements.append)
+        await real()
+
+    second._post_init = _traced
+    await second.init()
+    try:
+        assert [s for s in statements if "DROP TABLE" in s.upper()] == []
+        assert len(await second.history_for_item(item["id"])) == 1
+    finally:
+        await second.close()
+
+
+@pytest.mark.asyncio
+async def test_a_retried_write_answers_each_item_once(store):
+    """A locked database runs the whole write again; the first try's ids must not stay in the answer."""
+    import sqlite3
+
+    real, tries = store._write_history, []
+
+    async def _locked_once(**kw):
+        tries.append(1)
+        if len(tries) == 1:
+            raise sqlite3.OperationalError("database is locked")
+        await real(**kw)
+
+    store._write_history = _locked_once
+    created = await store.add_items([("one", "", "u1", None, None, None)], agent_id="agent-a")
+    assert [i and i["text"] for i in created] == ["one"]
+
+    tries.clear()
+    moved = await store.reorder_items([(created[0]["id"], 4, "u1", 1)], agent_id="agent-a")
+    assert [(i["id"], i["position"]) for i in moved] == [(created[0]["id"], 4)]
+
+
+@pytest.mark.asyncio
+async def test_proof_and_reason_can_be_corrected_and_never_vanish(store):
+    item = await store.add_item(agent_id="agent-a", text="x", added_by="u1")
+    with pytest.raises(ValueError):  # not done yet: said, not silently dropped
+        await store.change_item(item["id"], proof="early", by="u1", base_version=1)
+    await store.change_item(item["id"], state="done", proof="first", by="u1", base_version=1)
+    fixed = await store.change_item(item["id"], proof="second", by="u1", base_version=2)
+    assert (fixed["proof"], fixed["version"]) == ("second", 3)
+    proofs = [h.get("proof") for h in await store.history_for_item(item["id"])]
+    assert proofs == [None, "first", "second"]
+
+
+@pytest.mark.asyncio
+async def test_a_stale_change_is_refused_even_when_it_changes_nothing(store):
+    item = await store.add_item(agent_id="agent-a", text="x", added_by="u1")
+    await store.change_item(item["id"], state="working", by="u1", base_version=1)
+    with pytest.raises(ConflictError):
+        await store.change_item(item["id"], state="working", by="u1", base_version=1)

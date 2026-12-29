@@ -40,46 +40,6 @@ class AgentListStore(AgentListHistoryMixin, BaseStore):
 
     SCHEMA = AGENT_LIST_SCHEMA
 
-    async def _post_init(self) -> None:
-        # An existing database from before the UNIQUE(item_id, version) constraint
-        # (point 5) is rebuilt to carry it; a fresh database already has it from
-        # SCHEMA and the rebuild keeps its rows. Guarded by a PRAGMA check so it
-        # runs at most once (the sanctioned retrofit pattern, not a migration).
-        await self._ensure_history_unique()
-
-    async def _ensure_history_unique(self) -> None:
-        cur = await self._db.execute(
-            "SELECT sql FROM sqlite_master WHERE type='table' "
-            "AND name='agent_list_history'"
-        )
-        raw = await cur.fetchone()
-        if raw is None:
-            return
-        ddl = raw[0] or ""
-        if "UNIQUE(item_id, version)" in ddl.replace(" ", ""):
-            return
-        await self._db.executescript(
-            """
-            CREATE TABLE agent_list_history_new (
-                id          TEXT PRIMARY KEY,
-                item_id     TEXT NOT NULL,
-                version     INTEGER NOT NULL,
-                who         TEXT NOT NULL DEFAULT '',
-                changed_at  REAL NOT NULL,
-                what        TEXT NOT NULL DEFAULT '{}',
-                UNIQUE(item_id, version)
-            );
-            INSERT OR IGNORE INTO agent_list_history_new
-                (id, item_id, version, who, changed_at, what)
-                SELECT id, item_id, version, who, changed_at, what FROM agent_list_history;
-            DROP TABLE agent_list_history;
-            ALTER TABLE agent_list_history_new RENAME TO agent_list_history;
-            CREATE INDEX IF NOT EXISTS idx_agent_list_history_item
-                ON agent_list_history(item_id, version);
-            """
-        )
-        await self._db.commit()
-
     # ------------------------------------------------------------------ items
 
     async def add_item(
@@ -122,6 +82,7 @@ class AgentListStore(AgentListHistoryMixin, BaseStore):
         ids: list[str] = []
 
         async def work():
+            ids.clear()  # a locked database runs this again
             # Position continues after the current maximum for this agent.
             cur = await self._db.execute(
                 "SELECT COALESCE(MAX(position), -1) FROM agent_list_items WHERE agent_id = ?",
@@ -219,6 +180,8 @@ class AgentListStore(AgentListHistoryMixin, BaseStore):
         existing = await self.get_item(item_id)
         if existing is None:
             raise KeyError(item_id)
+        if existing["version"] != base_version:
+            raise ConflictError(existing)
 
         sets, params, changes = self._collect_change(
             existing,

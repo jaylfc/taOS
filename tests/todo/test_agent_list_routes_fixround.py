@@ -108,7 +108,7 @@ async def env(tmp_path):
 
         # A project owned by 'owner'.
         pstore = app.state.project_store
-        project = await pstore.create_project("Alpha", "alpha", owner["id"])
+        project = await pstore.create_project("Alpha", "alpha", owner["id"], user_id=owner["id"])
 
         app.state._startup_complete = True
 
@@ -424,3 +424,32 @@ async def test_person_can_correct_text_but_not_asked(env):
         json={"asked": "new words", "base_version": 2},
     )
     assert resp.status_code == 403, resp.text
+
+# --------------------------------------------- found while reading before merge
+
+@pytest.mark.asyncio
+async def test_a_registry_seat_is_named_in_the_history(seat_env):
+    cid = seat_env["cid_a"]
+    r = await seat_env["a"].post(f"/api/agents/{cid}/list/items", json={"text": "mine"})
+    assert r.status_code == 200, r.text
+    assert r.json()["added_by"] == cid
+    history = await seat_env["store"].history_for_item(r.json()["id"])
+    assert [h["who"] for h in history] == [cid]
+
+
+@pytest.mark.asyncio
+async def test_an_agent_without_an_owner_sends_no_event(seat_env, monkeypatch):
+    from tinyagentos.routes import agent_list_support
+
+    sent = []
+
+    async def _emit(_state, event):
+        sent.append(event.targets)
+
+    monkeypatch.setattr(agent_list_support, "emit_event", _emit)
+    app = seat_env["app"]
+    lone = await app.state.agent_registry.register(framework="none", display_name="Lone", user_id="")
+    async with await _registry_client(app, lone["canonical_id"]) as client:
+        r = await client.post(f"/api/agents/{lone['canonical_id']}/list/items", json={"text": "x"})
+    assert r.status_code == 200, r.text
+    assert sent == []

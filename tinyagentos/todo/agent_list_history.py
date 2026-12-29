@@ -66,6 +66,25 @@ class AgentListHistoryMixin:
             params.append(state)
             changes["state"] = state
 
+        # Proof and reason can be corrected while the item is in the state they
+        # belong to; the earlier words stay in the history. Anywhere else they
+        # are refused, never dropped in silence.
+        after = state or existing["state"]
+        for field, value, home, limit in (
+            ("proof", proof, "done", PROOF_MAX), ("reason", reason, "dropped", REASON_MAX),
+        ):
+            if value is None or field in changes:
+                continue
+            if after != home:
+                raise ValueError(f"{field} belongs to the state {home}")
+            value = value.strip()
+            if not value or len(value) > limit:
+                raise ValueError(f"{field} must have 1..{limit} characters")
+            if value != existing[field]:
+                sets.append(f"{field} = ?")
+                params.append(value)
+                changes[field] = value
+
         if text is not None:
             text = (text or "").strip()
             if not text:
@@ -110,6 +129,7 @@ class AgentListHistoryMixin:
         updated_ids: list[str] = []
 
         async def work():
+            updated_ids.clear()  # a locked database runs this again
             for item_id, position, by, base_version in entries:
                 cur = await self._db.execute(
                     "SELECT agent_id, version FROM agent_list_items WHERE id = ?",
@@ -118,7 +138,7 @@ class AgentListHistoryMixin:
                 raw = await cur.fetchone()
                 if raw is None or raw[0] != agent_id:
                     raise KeyError(item_id)
-                if base_version is not None and raw[1] != base_version:
+                if raw[1] != base_version:
                     present = await self.get_item(item_id)
                     raise ConflictError(present)
                 new_version = raw[1] + 1

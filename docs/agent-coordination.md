@@ -4575,13 +4575,15 @@ every other identity path, so a suspended or superseded token is refused.
 - `PATCH /api/agents/{id}/list/items/{item_id}` — change (`state`, `proof`,
   `reason`, `text`, `position`, `project_id`, `card_id`, `question_id`,
   `base_version`). `base_version` is required. `text` is correctable and the
-  previous text goes to the history row.
+  previous text goes to the history row. `proof` and `reason` are correctable
+  while the item is `done` or `dropped`; in any other state they get 422.
 - `PUT /api/agents/{id}/list/items/reorder` — set positions in one transaction;
-  each entry carries the version it is based on, an event is emitted per moved
+  each entry must carry the version it is based on, an event is emitted per moved
   item, and "who" is recorded for a person too.
 - `GET /api/projects/{project_id}/agent-lists` — only that project's items,
   after the project's membership check; no hint of the others (no count,
-  title or order).
+  title or order). Only agents that are in the project now; an agent that left
+  keeps its items on its own list. For people only: an agent gets 404.
 
 Item fields: `text`; `asked` (the person's own words, written once at creation,
 never changed after); `state` (`open`, `working`, `asks`, `done`, `dropped`);

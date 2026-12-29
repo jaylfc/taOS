@@ -113,7 +113,7 @@ async def env(tmp_path):
 
         # A project owned by 'owner'.
         pstore = app.state.project_store
-        project = await pstore.create_project("Alpha", "alpha", owner["id"])
+        project = await pstore.create_project("Alpha", "alpha", owner["id"], user_id=owner["id"])
 
         app.state._startup_complete = True
 
@@ -388,3 +388,48 @@ async def test_data_folder_from_today_starts_and_gets_tables(env):
     row = await cur.fetchone()
     assert row is not None
 
+
+
+# --------------------------------------------- found while reading before merge
+
+@pytest.mark.asyncio
+async def test_an_agent_cannot_read_the_project_view(env):
+    """An agent's own token stands for its owner elsewhere; here it would show it every other agent's list."""
+    pid = env["project"]["id"]
+    await env["app"].state.project_store.add_member(pid, env["cid_a"], "native")
+    await env["app"].state.project_store.add_member(pid, env["cid_b"], "native")
+    r = await env["a"].post(
+        f"/api/agents/{env['cid_a']}/list/items", json={"text": "of agent a", "project_id": pid}
+    )
+    assert r.status_code == 200, r.text
+    resp = await env["b"].get(f"/api/projects/{pid}/agent-lists")
+    assert resp.status_code == 404, resp.text
+    assert "of agent a" not in resp.text
+
+
+@pytest.mark.asyncio
+async def test_project_view_leaves_out_an_agent_that_left(env):
+    pid, pstore = env["project"]["id"], env["app"].state.project_store
+    for key in ("cid_a", "cid_b"):
+        await pstore.add_member(pid, env[key], "native")
+    for who, key in (("a", "cid_a"), ("b", "cid_b")):
+        r = await env[who].post(
+            f"/api/agents/{env[key]}/list/items", json={"text": f"item of {who}", "project_id": pid}
+        )
+        assert r.status_code == 200, r.text
+    await pstore.remove_member(pid, env["cid_a"])
+    resp = await env["owner_client"].get(f"/api/projects/{pid}/agent-lists")
+    assert [i["text"] for i in resp.json()["items"]] == ["item of b"]
+    # nothing is lost: the agent's own list still has it
+    own = await env["a"].get(f"/api/agents/{env['cid_a']}/list")
+    assert [i["text"] for i in own.json()["items"]] == ["item of a"]
+
+
+@pytest.mark.asyncio
+async def test_reorder_without_a_version_is_422(env):
+    cid = env["cid_a"]
+    one = (await env["a"].post(f"/api/agents/{cid}/list/items", json={"text": "one"})).json()
+    resp = await env["a"].put(
+        f"/api/agents/{cid}/list/items/reorder", json={"items": [{"id": one["id"], "position": 3}]}
+    )
+    assert resp.status_code == 422, resp.text

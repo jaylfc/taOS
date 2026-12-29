@@ -66,7 +66,7 @@ class ChangeItemIn(BaseModel):
 class ReorderEntry(BaseModel):
     id: str = Field(..., min_length=1, max_length=100)
     position: int = Field(..., ge=0, le=1_000_000)
-    base_version: int | None = None
+    base_version: int
 
 
 class ReorderIn(BaseModel):
@@ -160,15 +160,6 @@ async def _registry_jwt_identity(request: Request) -> str | None:
         return await check_agent_identity(request)
     except Exception:  # noqa: BLE001 - 401/403 from a bad token
         return None
-
-
-def is_agent_caller(request: Request) -> bool:
-    """True when the caller is an agent (bound token or registry JWT)."""
-    return bool(agent_bound_name(request)) or getattr(request.state, "via", None) in (
-        "registry_jwt_candidate",
-        "registry_jwt_native_agent",
-        "registry_jwt_deployed_agent",
-    )
 
 
 def owner_of(record: dict | None) -> str | None:
