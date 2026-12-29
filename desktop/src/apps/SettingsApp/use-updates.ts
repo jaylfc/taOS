@@ -13,6 +13,14 @@ const URLS = {
 
 export type UpdatePart = "prefs" | "info" | "status" | "branches" | "apps";
 
+/** Whether an answer holds what its part is read for. */
+function usable(part: UpdatePart, data: any): boolean {
+  if (!data || typeof data !== "object") return false;
+  if (part === "info") return typeof data.current_version === "string";
+  if (part === "branches") return typeof data.current === "string";
+  return part !== "apps" || Array.isArray(data.apps);
+}
+
 export function useUpdates() {
   const [checking, setChecking] = useState(false);
   const [applying, setApplying] = useState(false);
@@ -47,37 +55,33 @@ export function useUpdates() {
   const take = useLatest();
   const saving = usePending();
   const load = useCallback(async (part: UpdatePart) => {
-    let ok = false;
     const newest = take(part);
+    let data = null;
     try {
       const res = await fetch(URLS[part]);
-      const data = res.ok ? await res.json() : null;
-      if (gone.current || !newest()) return;
-      if (data && typeof data === "object") {
-        if (part === "prefs") {
-          fullPrefsRef.current = data as AutoUpdatePrefs;
-          setPrefs({ check_enabled: data.check_enabled ?? true, update_ping_enabled: data.update_ping_enabled ?? true });
-          ok = true;
-        } else if (part === "info" && typeof data.current_version === "string") {
-          setInfo(data);
-          ok = true;
-        } else if (part === "status") {
-          setUpdateStatus(data);
-          ok = true;
-        } else if (part === "branches" && typeof data.current === "string") {
-          setBranchInfo(data);
-          if (!picked.current) {
-            setBranch(data.current);
-            setCustom(CHANNEL_OPTIONS.some((c) => c.branch === data.current) ? "" : data.current);
-          }
-          ok = true;
-        } else if (part === "apps" && Array.isArray(data.apps)) {
-          setOptionalCatalog(data.apps);
-          ok = true;
-        }
-      }
+      if (res.ok) data = await res.json();
     } catch { /* told through `failed` */ }
-    if (!gone.current && newest()) setFailed((now) => ({ ...now, [part]: !ok }));
+    const ok = usable(part, data);
+    // a failure is checked, but stands in no earlier answer's way
+    if (gone.current || !newest(ok)) return;
+    setFailed((now) => ({ ...now, [part]: !ok }));
+    if (!ok) return;
+    if (part === "prefs") {
+      fullPrefsRef.current = data as AutoUpdatePrefs;
+      setPrefs({ check_enabled: data.check_enabled ?? true, update_ping_enabled: data.update_ping_enabled ?? true });
+    } else if (part === "info") {
+      setInfo(data);
+    } else if (part === "status") {
+      setUpdateStatus(data);
+    } else if (part === "branches") {
+      setBranchInfo(data);
+      if (!picked.current) {
+        setBranch(data.current);
+        setCustom(CHANNEL_OPTIONS.some((c) => c.branch === data.current) ? "" : data.current);
+      }
+    } else {
+      setOptionalCatalog(data.apps);
+    }
   }, [take]);
 
   useEffect(() => {
@@ -116,8 +120,8 @@ export function useUpdates() {
     const newest = take("info");
     try {
       const res = await fetch("/api/settings/update-check");
-      if (res.ok) {
-        const data = (await res.json()) as UpdateInfo;
+      const data = res.ok ? ((await res.json()) as UpdateInfo) : null;
+      if (data && usable("info", data)) {
         if (newest()) {
           setInfo(data);
           setFailed((now) => ({ ...now, info: false }));

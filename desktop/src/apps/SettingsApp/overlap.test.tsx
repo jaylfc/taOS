@@ -172,6 +172,8 @@ describe("Software update, a read asked before something newer", () => {
     const { reads, puts, check } = await prefsReads();
     fireEvent.click(check);
     await reads[2]!({ check_enabled: true, update_ping_enabled: true });
+    // before the save is answered: its own answer would put it right anyway
+    expect(check).toHaveAttribute("aria-checked", "false");
     await puts[0]!();
     expect(check).toHaveAttribute("aria-checked", "false");
   });
