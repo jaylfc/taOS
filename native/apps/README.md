@@ -40,6 +40,9 @@ ctest --test-dir $HOME/lane-build/apps -R 'apps_registration' --output-on-failur
 
 `check.sh` runs tests whose names match `^(apps_|tst_apps)`.
 
+A test that loads an app's window more than once goes through `AppHost` (`tests/apphost.h`). It has Qt collect script
+garbage in one go: Qt 6.12 can crash in `~QQmlEngine` when an engine is deleted between two slices of a collection.
+
 ## Shared pieces for pages and sheets
 
 In `common/`: `FormSheet` (a sheet that asks for something), `CardGroup` and `CardRow` (one fact or setting per row on a rounded card), `NoteCard` (a state said in words, with one button) and `TaosSwitch`. Use these before drawing your own.
