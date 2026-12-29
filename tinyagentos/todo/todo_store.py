@@ -352,13 +352,17 @@ class TodoStore(BaseStore):
         return (await cur.fetchone()) is not None
 
     async def mark_reminded(
-        self, item_id: str, expected_remind_at: float, reminded_at: float
+        self, item_id: str, expected_gen: int, reminded_at: float
     ) -> None:
-        """Persist reminded_at after the notification row exists."""
+        """Persist reminded_at after the notification row exists.
+
+        Matches the reminder's generation: one that was cleared and set again
+        meanwhile, also to the same time, still has to be delivered.
+        """
         await self._db.execute(
             "UPDATE todo_items SET reminded_at = ?, claimed_at = NULL "
-            "WHERE id = ? AND remind_at = ?",
-            (reminded_at, item_id, expected_remind_at),
+            "WHERE id = ? AND remind_gen = ?",
+            (reminded_at, item_id, expected_gen),
         )
         await self._db.commit()
 

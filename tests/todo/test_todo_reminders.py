@@ -382,3 +382,29 @@ async def test_upgrade_rolls_back_on_interruption_between_alter_and_backfill(tmp
         assert item["reminded_at"] is not None
     finally:
         await recovered.close()
+
+
+@pytest.mark.asyncio
+async def test_a_reminder_set_again_during_delivery_is_still_delivered(env):
+    """Cleared and set to the same time while the old one is on its way: that is a new reminder."""
+    state, _todo_db, _notif_db = env
+    t0 = 1_800_000_000.0
+    doc = await state.todo_store.create_list("user-alice", "Again")
+    item = await state.todo_store.add_item(
+        doc["id"], "Call mum", author="user-alice", remind_at=t0 - 5.0
+    )
+    real_add = state.notifications.add
+
+    async def set_again_meanwhile(*args, **kwargs):
+        state.notifications.add = real_add
+        result = await real_add(*args, **kwargs)
+        await state.todo_store.patch_item(item["id"], remind_at=None)
+        await state.todo_store.patch_item(item["id"], remind_at=t0 - 5.0)
+        return result
+
+    state.notifications.add = set_again_meanwhile
+    assert await run_due_reminders_once(state, now=t0) == 1
+    assert (await state.todo_store.get_item(item["id"]))["reminded_at"] is None
+    assert await run_due_reminders_once(state, now=t0 + 30.0) == 1
+    assert await run_due_reminders_once(state, now=t0 + 60.0) == 0
+    assert len(await state.notifications.list(user_id="user-alice")) == 2

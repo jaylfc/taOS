@@ -72,7 +72,7 @@ async def run_due_reminders_once(app_state, now: float | None = None) -> int:
                     "due_at": item.get("due_at"),
                 },
             )
-            await todo_store.mark_reminded(item["id"], item["remind_at"], ts)
+            await todo_store.mark_reminded(item["id"], item["remind_gen"], ts)
             sent += 1
         except asyncio.CancelledError:
             # Leave claimed_at recoverable (5-min lease) and propagate cancellation.

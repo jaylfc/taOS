@@ -18,9 +18,11 @@ vi.mock("@/components/ui", () => ({
 }));
 
 import { TodoApp } from "./TodoApp";
-import { localInputToIsoOffset } from "./todo/dateUtils";
+import { localInputToIsoOffset, timestampToLocalInput } from "./todo/dateUtils";
 
 const NOW_TS = Math.floor(Date.now() / 1000);
+/** Never the time the item already has, on whatever day the tests run. */
+const OTHER_REMINDER = timestampToLocalInput(NOW_TS + 3 * 86400);
 const ISO_WITH_OFFSET_RE =
   /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:[+-]\d{2}:\d{2}|Z)$/;
 
@@ -169,7 +171,7 @@ describe("TodoApp due_at and remind_at fields", () => {
 
     // Change reminder and clear due date without changing text
     fireEvent.change(editDue, { target: { value: "" } });
-    fireEvent.change(editRemind, { target: { value: "2027-02-01T08:15" } });
+    fireEvent.change(editRemind, { target: { value: OTHER_REMINDER } });
     fireEvent.click(screen.getByLabelText("Save edit"));
 
     await waitFor(() => {
@@ -260,7 +262,7 @@ describe("TodoApp due_at and remind_at fields", () => {
     fireEvent.click(screen.getByLabelText("Edit task"));
     const editDue = screen.getByLabelText("Edit task due date") as HTMLInputElement;
     const editRemind = screen.getByLabelText("Edit task reminder") as HTMLInputElement;
-    fireEvent.change(editRemind, { target: { value: "2027-02-01T08:15" } });
+    fireEvent.change(editRemind, { target: { value: OTHER_REMINDER } });
     fireEvent.click(screen.getByLabelText("Save edit"));
 
     // While the PATCH is in flight the text, due and reminder inputs are
@@ -277,7 +279,7 @@ describe("TodoApp due_at and remind_at fields", () => {
       ok: true,
       json: async () => ({
         ...LIST_DETAIL.items[0],
-        remind_at: Date.parse("2027-02-01T08:15") / 1000,
+        remind_at: Date.parse(OTHER_REMINDER) / 1000,
       }),
     });
 
