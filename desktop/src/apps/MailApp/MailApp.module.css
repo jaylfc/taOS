@@ -28,7 +28,7 @@
   --ml-unread: var(--color-unread);
   --ml-topbar: var(--color-topbar-bg);
   --ml-flag: color-mix(in srgb, #ffb340 82%, var(--color-shell-text));
-  --ml-on-accent: #15161a;
+  --ml-on-accent: var(--color-on-accent);
   --ml-shadow: var(--shadow-card-hover);
   --ml-radius-lg: 16px;
   --ml-radius-md: 13px;

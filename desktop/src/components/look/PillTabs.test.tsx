@@ -86,4 +86,11 @@ describe("PillTabs", () => {
     expect(container.firstElementChild).toHaveClass("rounded-full", "max-w-full");
     expect(screen.getByRole("tablist")).toHaveClass("overflow-x-auto");
   });
+
+  it("draws a line round the chosen pill: its fill alone hardly shows in light", () => {
+    render(<PillTabs label="Views" tabs={TABS} active="b" onSelect={() => {}} />);
+    // inside the pill, or the scrolling bar would cut it off
+    expect(screen.getByRole("tab", { selected: true })).toHaveClass("ring-1", "ring-inset", "ring-shell-border-strong");
+    expect(screen.getByRole("tab", { name: "Talk" })).not.toHaveClass("ring-1");
+  });
 });

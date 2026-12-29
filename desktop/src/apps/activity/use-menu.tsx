@@ -17,13 +17,20 @@ export function useMenu() {
     // the menu key gives no pointer position: open at the thing itself
     const box = el.getBoundingClientRect();
     from.current = document.activeElement as HTMLElement | null;
+    home.current = el.closest<HTMLElement>("[data-focus-home]");
     setOpen({ x: x || box.left + 16, y: y || box.top + 16, items });
   }, []);
 
   const from = useRef<HTMLElement | null>(null);
+  const home = useRef<HTMLElement | null>(null);
   const close = useCallback(() => {
     setOpen(null);
-    from.current?.focus();
+    const [back, page] = [from.current, home.current];
+    back?.focus();
+    // what was chosen may have taken that thing away: stay in the app then
+    setTimeout(() => {
+      if (!back?.isConnected && document.activeElement === document.body) page?.focus();
+    });
   }, []);
 
   /** Opens under a button that is there to open it. */
@@ -52,8 +59,16 @@ export function useMenu() {
         }, HOLD_MS);
       },
       onPointerUp: stop,
-      onPointerCancel: stop,
+      // a cancelled touch is no press: nothing is left to swallow
+      onPointerCancel: () => {
+        stop();
+        held.current = false;
+      },
       onPointerLeave: stop,
+      // many touch screens send no click after a long press: a later Enter is its own
+      onKeyDownCapture: () => {
+        held.current = false;
+      },
       // the release after a long press is not also a click
       onClickCapture: (e: MouseEvent) => {
         if (!held.current) return;

@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { Palette } from "lucide-react";
 import { PillButton } from "@/components/look";
-import { keepTheme, previewTheme, useThemeStore } from "@/stores/theme-store";
+import { builtinConfig, keepTheme, previewTheme, useThemeStore, useUnsavedTheme } from "@/stores/theme-store";
 import { BUILTIN_THEMES } from "@/theme/builtin-themes";
 import type { ThemeConfig } from "@/theme/theme-config";
 
@@ -12,8 +12,11 @@ export function ThemesPage({ query }: { query: string }) {
   const [installed, setInstalled] = useState<Theme[]>([]);
   const [error, setError] = useState(false);
   const active = useThemeStore((s) => s.activeThemeId);
-  // the theme that is on the page but whose save failed: it keeps its Apply
-  const [unsaved, setUnsaved] = useState<string | null>(null);
+  // the theme that is on the page but whose save failed: it keeps its Apply,
+  // also after this page was left
+  const unsaved = useUnsavedTheme((s) => s.unsaved?.id ?? null);
+
+  const covered = useUnsavedTheme((s) => s.covered);
 
   useEffect(() => {
     let cancelled = false;
@@ -28,10 +31,13 @@ export function ThemesPage({ query }: { query: string }) {
   const themes: Theme[] = [...BUILTIN_THEMES, ...installed.filter((t) => !builtin.has(t.theme_id))];
   const q = query.toLowerCase();
   const rows = themes.filter((t) => t.name.toLowerCase().includes(q));
+  const failed = themes.find((t) => t.theme_id === unsaved);
   const apply = (t: Theme) => {
-    setUnsaved(null);
-    previewTheme(t.config, null);
-    void keepTheme(t.theme_id, t.config).then((saved) => { if (!saved) setUnsaved(t.theme_id); });
+    // one that was not saved is on the page already, and its way back with it
+    if (t.theme_id !== unsaved) {
+      previewTheme(t.config, builtinConfig(active) ?? themes.find((x) => x.theme_id === active)?.config ?? null);
+    }
+    void keepTheme(t.theme_id, t.config);
   };
 
   return (
@@ -39,9 +45,9 @@ export function ThemesPage({ query }: { query: string }) {
       <h2 className="m-0 text-2xl font-bold tracking-tight text-shell-text">Themes</h2>
       <p className="-mt-2 mb-0 text-sm text-shell-text/70">Pick the colours of taOS and its apps.</p>
       {error && <p role="alert" className="m-0 text-sm text-shell-hue-orange">Could not load installed themes. Showing built-in themes.</p>}
-      {unsaved && (
+      {failed && (
         <p role="alert" className="m-0 text-sm text-shell-hue-orange">
-          {themes.find((t) => t.theme_id === unsaved)?.name} is on for now but could not be saved. Apply it again to retry.
+          {failed.name} {covered ? "could not be saved" : "is on for now but could not be saved"}. Apply it again to retry.
         </p>
       )}
       {rows.length === 0 ? (

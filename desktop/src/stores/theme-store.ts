@@ -37,6 +37,8 @@ const WALLPAPERS: Wallpaper[] = [
     lightImage: "url('/static/wallpaper-graphite-light.png')",
     lightMobileImage: "url('/static/wallpaper-graphite-light-mobile.png')",
     lightFallback: "#eef0f3",
+    thumb: "url('/static/wallpaper-graphite-thumb.jpg')",
+    lightThumb: "url('/static/wallpaper-graphite-light-thumb.jpg')",
     kind: "image",
   },
   {
@@ -56,6 +58,7 @@ const WALLPAPERS: Wallpaper[] = [
     label: "Classic",
     image: "url('/static/wallpaper.png')",
     mobileImage: "url('/static/wallpaper-mobile.png')",
+    thumb: "url('/static/wallpaper-thumb.jpg')",
     fallback: "#1a1b2e",
   },
   {
@@ -524,4 +527,4 @@ export function resolveWallpaper(): string {
 }
 
 // Choosing, previewing and restoring a theme (theme-choice.ts).
-export { previewTheme, revertPreview, restoreActiveTheme, keepTheme, builtinConfig, onThemeKept } from "@/stores/theme-choice";
+export { previewTheme, revertPreview, restoreActiveTheme, keepTheme, builtinConfig, onThemeKept, useUnsavedTheme, dismissUnsavedTheme, showUnsaved } from "@/stores/theme-choice";

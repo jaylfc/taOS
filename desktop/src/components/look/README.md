@@ -16,6 +16,13 @@ states follow the native parts (`Taos.Apps`). Import from `@/components/look`.
 | `SideItem` | `icon`, `label` | `count`, `selected`, button props |
 | `PillTabs` | `label`, `tabs` (`{id, label, panelId?}`), `active`, `onSelect` | `id` (tab ids become `<id>-tab-<tab id>`), `className` |
 | `GroupCard` | `children` (one per row) | `label`, `className` |
+| `Toggle` | `label`, `checked`, `onChange` | button props |
+| `Segmented` | `label`, `options` (`{id, label, hint?}`), `value`, `onPick` | `disabled`, `className` |
+| `Dialog` | `title`, `onClose` | `children`, `actions`, `busy`, `label`, `className` |
+
+`useMenu(items)` gives a thing one menu for right-click, the menu key and a long
+press: spread `bind`, render `node`. `useCompact(ref)` is true on a phone and in
+a narrow window, where an app shows one page at a time.
 
 `avatarColor(id)` gives the steady colour name (`Tone`) for an id; the native
 apps work out the same one.

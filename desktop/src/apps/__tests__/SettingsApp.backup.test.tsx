@@ -161,8 +161,8 @@ describe("BackupSection createBackup download", () => {
 
     expect(screen.queryByText("Settings backup downloaded.")).not.toBeInTheDocument();
     const statusEl = screen.getByText("Empty response. No file downloaded.");
-    expect(statusEl.className).toContain("text-amber-400");
-    expect(statusEl.className).not.toContain("text-emerald-400");
+    expect(statusEl.className).toContain("text-shell-danger");
+    expect(statusEl.className).not.toContain("text-shell-ok");
   });
 
   it("(c) a 500 shows a failure and starts no download", async () => {

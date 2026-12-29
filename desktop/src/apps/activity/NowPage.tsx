@@ -27,8 +27,8 @@ function elapsed(t: SchedulerTask, now: number): string {
 }
 
 /** "In memory now" and "Working on", each gone when it has nothing to show. */
-export function NowLists({ models, modelsFailed, tasks, states, now, menu, onModel }: {
-  models: LoadedModel[]; modelsFailed: boolean; tasks: SchedulerTask[]; states: ModelStates; now: number;
+export function NowLists({ models, modelsFailed, tasks, tasksOld, states, now, menu, onModel }: {
+  models: LoadedModel[]; modelsFailed: boolean; tasks: SchedulerTask[]; tasksOld: boolean; states: ModelStates; now: number;
   menu: Menu; onModel: (name: string) => void;
 }) {
   const running = tasks.filter((t) => t.status === "running");
@@ -60,6 +60,9 @@ export function NowLists({ models, modelsFailed, tasks, states, now, menu, onMod
       {running.length > 0 && (
         <section aria-label="Working on" className="min-w-0">
           <Heading>Working on</Heading>
+          {tasksOld && (
+            <p role="status" className={`m-0 text-[13px] ${MUTED}`}>The jobs could not be read again. This list may be out of date.</p>
+          )}
           <div className="divide-y divide-shell-border">
             {running.map((t) => {
               const { text, kind } = job(t.capability);

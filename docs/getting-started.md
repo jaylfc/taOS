@@ -534,7 +534,7 @@ If both the `TAOS_DATA_DIR` environment variable and an explicit `--data-dir` ar
 
 When filing a bug, it helps to include:
 - Your hardware (e.g. "Orange Pi 5 Plus, 16 GB, Armbian 24.x")
-- The taOS version (visible in **Settings > System Info**)
+- The taOS version (visible in **Settings > About**)
 - What you expected to happen vs. what actually happened
 - Relevant log output from `journalctl -u tinyagentos -n 50`
 

@@ -1,7 +1,9 @@
-import { useState, useEffect, useRef, type FormEvent } from "react";
-import { AlertCircle, AlertTriangle, Loader2, Lock } from "lucide-react";
-import { Button, Card, Input, Label } from "@/components/ui";
+import { useCallback, useState, useEffect, useRef, type FormEvent } from "react";
+import { AlertTriangle } from "lucide-react";
+import { PillButton } from "@/components/look";
 import { withCsrf } from "@/lib/csrf";
+import { ChoiceRow } from "./ChoiceRow";
+import { Field, Group, Input, Loading, Problem, Spot } from "./parts";
 
 type Method = "swipe" | "pin" | "password";
 
@@ -40,25 +42,28 @@ export function LockScreenPanel() {
   const [error, setError] = useState<string | null>(null);
   const [status, setStatus] = useState("");
   const mounted = useRef(true);
-  useEffect(() => () => { mounted.current = false; }, []);
-
   useEffect(() => {
-    (async () => {
-      try {
-        const res = await fetch("/api/settings/lock", { credentials: "include" });
-        const body = await res.json().catch(() => null);
-        if (!mounted.current) return;
-        if (!res.ok || !body?.unlock_method) {
-          setLoadError("Could not load the lock screen setting.");
-          return;
-        }
-        setState(body);
-        setChoice(body.unlock_method);
-      } catch {
-        if (mounted.current) setLoadError("Could not reach taOS.");
-      }
-    })();
+    mounted.current = true;
+    return () => { mounted.current = false; };
   }, []);
+
+  const load = useCallback(async () => {
+    setLoadError(null);
+    try {
+      const res = await fetch("/api/settings/lock", { credentials: "include" });
+      const body = await res.json().catch(() => null);
+      if (!mounted.current) return;
+      if (!res.ok || !body?.unlock_method) {
+        setLoadError("Could not load the lock screen setting.");
+        return;
+      }
+      setState(body);
+      setChoice(body.unlock_method);
+    } catch {
+      if (mounted.current) setLoadError("Could not reach taOS.");
+    }
+  }, []);
+  useEffect(() => { void load(); }, [load]);
 
   const changing = state !== null && choice !== null && choice !== state.unlock_method;
   const needsPin = changing && choice === "pin" && !state?.has_pin;
@@ -123,104 +128,61 @@ export function LockScreenPanel() {
 
   return (
     <section aria-label="Lock screen settings">
-      <h2 className="text-lg font-semibold mb-2">Lock screen</h2>
-      <p className="text-sm text-shell-text-tertiary mb-5">
-        How this device's own screen unlocks. Over the network your password is
-        always required.
-      </p>
-
-      {loadError && (
-        <p role="alert" className="text-xs text-amber-400 flex items-center gap-1.5">
-          <AlertCircle size={12} /> {loadError}
-        </p>
-      )}
+      {loadError && <Problem onRetry={() => void load()}>{loadError}</Problem>}
+      {!state && !loadError && <Loading />}
 
       {state && (
-        <form onSubmit={save} className="space-y-3">
-          <fieldset className="space-y-2">
+        <form onSubmit={save}>
+          <fieldset className="m-0 min-w-0 border-0 p-0">
             <legend className="sr-only">Unlock method</legend>
-            {OPTIONS.map((opt) => {
-              const planned = opt.id === "pattern";
-              const noSwipe = opt.id === "swipe" && !state.swipe_available;
-              const disabled = planned || noSwipe || busy;
-              const id = `unlock-${opt.id}`;
-              return (
-                <Card key={opt.id} className={`p-4 flex items-start gap-3 ${disabled && !busy ? "opacity-60" : ""}`}>
-                  <input
-                    type="radio"
-                    id={id}
-                    name="unlock-method"
-                    value={opt.id}
-                    className="mt-1"
-                    checked={choice === opt.id}
-                    disabled={disabled}
-                    onChange={() => {
-                      if (planned) return;
-                      setChoice(opt.id as Method);
-                      setStatus("");
-                      reset();
-                    }}
-                  />
-                  <div className="min-w-0">
-                    <Label htmlFor={id} className="text-sm font-medium text-shell-text">
-                      {opt.label}
-                    </Label>
-                    <p className="text-xs text-shell-text-tertiary mt-0.5">
-                      {noSwipe ? "Only available when this device has a single account." : opt.desc}
-                    </p>
-                  </div>
-                </Card>
-              );
-            })}
+            <Spot id="lock.method">
+              <Group title="Unlock method" lead="For this device's own screen. Over the network your password is always needed.">
+                {OPTIONS.map((opt) => {
+                  const noSwipe = opt.id === "swipe" && !state.swipe_available;
+                  return (
+                    <ChoiceRow key={opt.id} id={`unlock-${opt.id}`} name="unlock-method" value={opt.id} label={opt.label}
+                      hint={noSwipe ? "Only available when this device has a single account." : opt.desc}
+                      checked={choice === opt.id} disabled={busy || noSwipe || opt.id === "pattern"}
+                      onPick={() => { setChoice(opt.id as Method); setStatus(""); reset(); }} />
+                  );
+                })}
+              </Group>
+            </Spot>
           </fieldset>
 
-          {changing && choice === "swipe" && (
-            <p role="note" className="text-xs text-amber-400 flex items-center gap-1.5">
-              <AlertTriangle size={12} /> {SWIPE_WARNING}
-            </p>
-          )}
-
           {changing && (
-            <Card className="p-4 space-y-3">
-              {needsPin && (
-                <>
-                  <div>
-                    <Label htmlFor="lock-pin-new">New PIN</Label>
-                    <Input id="lock-pin-new" type="password" inputMode="numeric" autoComplete="off"
-                           maxLength={PIN_MAX} value={pin}
-                           onChange={(e) => setPin(e.target.value.replace(/\D/g, ""))} />
-                  </div>
-                  <div>
-                    <Label htmlFor="lock-pin-confirm">Confirm PIN</Label>
-                    <Input id="lock-pin-confirm" type="password" inputMode="numeric" autoComplete="off"
-                           maxLength={PIN_MAX} value={confirm}
-                           onChange={(e) => setConfirm(e.target.value.replace(/\D/g, ""))} />
-                  </div>
-                </>
-              )}
-              <div>
-                <Label htmlFor="lock-current-password">Current password</Label>
-                <Input id="lock-current-password" type="password" autoComplete="current-password"
-                       value={password} onChange={(e) => setPassword(e.target.value)} />
+            <Group title={`Change to ${OPTIONS.find((o) => o.id === choice)!.label}`}>
+              <div className="flex min-w-0 flex-1 flex-col gap-3 py-1.5">
+                {choice === "swipe" && (
+                  <p role="note" className="m-0 flex items-center gap-2 text-[13px] text-warning-text">
+                    <AlertTriangle size={16} aria-hidden="true" className="shrink-0" /> {SWIPE_WARNING}
+                  </p>
+                )}
+                {needsPin && (
+                  <>
+                    <Field id="lock-pin-new" label="New PIN">
+                      <Input id="lock-pin-new" type="password" inputMode="numeric" autoComplete="off" maxLength={PIN_MAX} value={pin}
+                        onChange={(e) => setPin(e.target.value.replace(/\D/g, ""))} />
+                    </Field>
+                    <Field id="lock-pin-confirm" label="Confirm PIN">
+                      <Input id="lock-pin-confirm" type="password" inputMode="numeric" autoComplete="off" maxLength={PIN_MAX} value={confirm}
+                        onChange={(e) => setConfirm(e.target.value.replace(/\D/g, ""))} />
+                    </Field>
+                  </>
+                )}
+                <Field id="lock-current-password" label="Current password">
+                  <Input id="lock-current-password" type="password" autoComplete="current-password" value={password}
+                    onChange={(e) => setPassword(e.target.value)} />
+                </Field>
+                {error && <p role="alert" className="m-0 text-[13px] text-warning-text">{error}</p>}
+                <div className="flex justify-end gap-2">
+                  <PillButton disabled={busy} onClick={() => { setChoice(state.unlock_method); reset(); }}>Cancel</PillButton>
+                  <PillButton type="submit" variant="primary" disabled={busy}>{busy ? "Saving..." : "Save"}</PillButton>
+                </div>
               </div>
-              {error && (
-                <p className="text-xs text-amber-400 flex items-center gap-1.5" role="alert">
-                  <AlertCircle size={12} /> {error}
-                </p>
-              )}
-              <div className="flex gap-2">
-                <Button type="submit" size="sm" disabled={busy}>
-                  {busy ? <Loader2 size={14} className="animate-spin" /> : <><Lock size={14} /> Save</>}
-                </Button>
-                <Button type="button" size="sm" variant="outline" disabled={busy}
-                        onClick={() => { setChoice(state.unlock_method); reset(); }}>
-                  Cancel
-                </Button>
-              </div>
-            </Card>
+            </Group>
           )}
-
-          <p aria-live="polite" className="text-xs text-emerald-400">{status}</p>
+          <p aria-live="polite" className="m-0 text-[13px] text-shell-ok">{status}</p>
         </form>
       )}
     </section>

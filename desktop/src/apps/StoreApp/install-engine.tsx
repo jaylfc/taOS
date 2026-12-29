@@ -58,7 +58,7 @@ export function InstallProvider({ onInstall, onUninstall, children }: {
   }, []);
   const onSnap = useCallback((id: string, progress: ProgressSnap) => patch(id, { progress }), [patch]);
   const onPrefetch = useCallback(
-    (id: string, prefetch: string) => patch(id, { prefetch, prefetching: prefetch !== "done" && prefetch !== "failed" }),
+    (id: string, prefetch: string) => patch(id, { prefetch, prefetching: !["done", "failed", "unknown"].includes(prefetch) }),
     [patch],
   );
 

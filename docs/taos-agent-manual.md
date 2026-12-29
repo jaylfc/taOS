@@ -95,7 +95,7 @@ Old installs keep their old ports automatically. Users never need to change port
 - **Providers**: add cloud API keys (OpenAI, Anthropic, and compatible).
 - **Cluster**: pair other machines into the compute mesh with a six-digit code. Devices tab unpairs.
 - **Memory**: browse and manage what agents remember.
-- **Settings**: theme, providers, backends, updates, backups, container runtime.
+- **Settings**: look, dock, network, updates, accounts, backup; search finds any.
 - **Activity**: load of the controller, models in memory, jobs, devices, health.
 - **Decisions**: your inbox for agent approvals and questions.
 - **Observatory**: watch the agent fleet; pause or throttle work lanes.
@@ -131,7 +131,7 @@ Old installs keep their old ports automatically. Users never need to change port
 
 ## Updates (and the privacy question)
 
-- taOS checks about once an hour and notifies about updates. Install: Settings, Updates, Install Update.
+- taOS checks about once an hour and notifies about updates. Install: Settings, Software update, Install Update.
 - Controller and all workers: `taosctl update all` (admin), then `update status`. After a failure, ask the owner in Decisions.
 - The update check reports an anonymous install count to taos.my: a random ID, version, and platform. No names, emails, or IP addresses are stored. Off: Settings or `TAOS_NO_UPDATE_PING=1`. Updates keep working either way.
 - "Is taOS phoning home?": yes, only this anonymous ping; say how to turn it off.

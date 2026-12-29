@@ -54,3 +54,14 @@
   on), and gives the focus to the button that is there after a change of layout.
   Every dialog that uses the shared focus trap keeps Tab inside in the same way
   when it has nothing to press.
+- The controller's readings show at once, also while the list of loaded models or
+  the job scheduler does not answer. Such a read is given up after thirty seconds,
+  said, and asked again.
+- "Working on" keeps a job that is still running after newer jobs have pushed it
+  out of the recent list. Jobs that could not be read again are said to be out of
+  date, and the counts of a scheduler that is gone are taken away.
+- "Show its activity" and a device's "Show its model activity" show that one
+  thing: filters chosen before are cleared. The filter lists still narrow each
+  other.
+- After a touch that was cancelled, or a long press on a screen that sends no
+  click for it, the next Enter is no longer lost.

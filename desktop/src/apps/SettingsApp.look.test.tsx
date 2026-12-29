@@ -1,16 +1,16 @@
 import { describe, it, expect, beforeEach } from "vitest";
 import { render, screen, fireEvent, within } from "@testing-library/react";
-import { DesktopDockSection } from "./SettingsApp";
+import { DesktopSection } from "./SettingsApp/DesktopSection";
 import { useLookStore, LOOK_STORAGE_KEY } from "@/stores/look-store";
 
-describe("Settings DesktopDockSection Look card", () => {
+describe("Settings Desktop and windows Look card", () => {
   beforeEach(() => {
     localStorage.clear();
     useLookStore.setState({ look: "glass" });
   });
 
   it("shows Glass and Classic buttons, reflects aria-pressed, and persists choice", () => {
-    render(<DesktopDockSection />);
+    render(<DesktopSection />);
     const group = screen.getByRole("group", { name: "Look" });
     const glassBtn = within(group).getByRole("button", { name: "Glass" });
     const classicBtn = within(group).getByRole("button", { name: "Classic" });

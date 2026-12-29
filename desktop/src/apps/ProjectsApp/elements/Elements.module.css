@@ -17,7 +17,7 @@
 
 .addBtn {
   background: var(--color-accent-strong);
-  color: #fff;
+  color: var(--color-on-accent);
   border: none;
   border-radius: 8px;
   padding: 6px 12px;

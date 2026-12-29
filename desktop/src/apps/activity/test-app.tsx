@@ -30,10 +30,19 @@ const BASE: Record<string, unknown> = {
 /** An answer that arrives cut off: a good status, no readable JSON. */
 export const BROKEN = new Error("cut off");
 
+/** No answer at all, and an answer whose body never ends. A real fetch gives
+ *  both up when it is aborted, and so do these. */
+export const NEVER = Symbol("never");
+export const NEVER_BODY = Symbol("never a body");
+const hang = (signal?: AbortSignal | null) =>
+  new Promise<never>((_, reject) => signal?.addEventListener("abort", () => reject(new DOMException("aborted", "AbortError"))));
+
 export function stub(over: Record<string, unknown> = {}) {
   const table: Record<string, unknown> = { ...BASE, ...over };
-  const mock = vi.fn(async (url: string, _init?: RequestInit) => {
+  const mock = vi.fn(async (url: string, init?: RequestInit) => {
     const body = table[url];
+    if (body === NEVER) return hang(init?.signal);
+    if (body === NEVER_BODY) return { ok: true, status: 200, json: () => hang(init?.signal) };
     if (body === BROKEN) return { ok: true, status: 200, json: async () => { throw new SyntaxError("cut off"); } };
     if (body instanceof Error) throw body;
     if (typeof body === "number") return { ok: false, status: body, json: async () => ({}) };

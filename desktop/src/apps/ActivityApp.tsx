@@ -76,7 +76,7 @@ export function ActivityApp({ windowId }: { windowId: string }) {
 
   const onBack = compact ? back : undefined;
   const showModel = (name: string) => {
-    feed.setModel(name);
+    feed.showOnly({ model: name });
     setPage("models");
   };
 
@@ -131,14 +131,14 @@ export function ActivityApp({ windowId }: { windowId: string }) {
       case "jobs":
         return (
           <JobsPage data={data} scheduler={activity.scheduler} noScheduler={activity.noScheduler}
-            tasks={activity.tasks} workers={activity.workers ?? []} menu={menu} onBack={onBack} />
+            tasks={activity.tasks} outOfDate={activity.jobsFailed} workers={activity.workers ?? []} menu={menu} onBack={onBack} />
         );
       case "devices":
         return (
           <DevicesPage workers={activity.workers} failed={activity.workersFailed} menu={menu} onBack={onBack}
             onRefresh={fetchCluster}
             onActivity={(name) => {
-              feed.setWorker(name);
+              feed.showOnly({ worker: name });
               setPage("models");
             }} />
         );
@@ -151,7 +151,7 @@ export function ActivityApp({ windowId }: { windowId: string }) {
             <Meters data={data} history={activity.history} card={compact} menu={menu} />
             {compact && <PhoneRows lines={lines} onChoose={setPage} />}
             {!compact && (
-              <NowLists models={activity.models ?? []} modelsFailed={activity.modelsFailed} tasks={activity.tasks}
+              <NowLists models={activity.models ?? []} modelsFailed={activity.modelsFailed} tasks={activity.tasks} tasksOld={activity.jobsFailed}
                 states={states} now={now} menu={menu} onModel={showModel} />
             )}
           </>
@@ -170,7 +170,7 @@ export function ActivityApp({ windowId }: { windowId: string }) {
       }}
     >
       {!compact && <SideNav page={page} lines={lines} controller={controller} menu={menu} onChoose={setPage} />}
-      <main className="@container min-w-0 flex-1 overflow-y-auto">
+      <main data-focus-home tabIndex={-1} className="@container min-w-0 flex-1 overflow-y-auto outline-none">
         <div className={compact ? "flex flex-col gap-3 p-4" : "mx-auto flex max-w-[2200px] flex-col gap-5 px-6 py-6 @3xl:px-9"}>
           {data && failure && (
             <div role="alert" className="flex flex-wrap items-center gap-3 rounded-[20px] bg-shell-surface px-4 py-2.5">

@@ -3,6 +3,11 @@ import type { ProgressSnap } from "./install-types";
 
 const wait = () => new Promise((res) => setTimeout(res, 1500));
 
+/** Looks without a word about a download before giving up: a minute. An image
+ *  the controller already has leaves its status at "idle" for good, and a new
+ *  download may take a while to leave it. */
+const QUIET_LOOKS = 40;
+
 /** Asks how an install is going, only while one is running. */
 export function ProgressPoll({ appId, onSnap }: { appId: string; onSnap: (id: string, snap: ProgressSnap) => void }) {
   useEffect(() => {
@@ -34,16 +39,21 @@ export function PrefetchPoll({ appId, onStatus }: { appId: string; onStatus: (id
   useEffect(() => {
     let cancelled = false;
     void (async () => {
+      let quiet = 0;
       while (!cancelled) {
+        quiet += 1;
         try {
           const r = await fetch("/api/agent-image/status", { headers: { Accept: "application/json" } });
           if (r.ok) {
             const status = String((await r.json())?.status ?? "idle");
             if (cancelled) break;
+            if (status !== "idle") quiet = 0;
             onStatus(appId, status);
             if (status === "done" || status === "failed") break;
           }
         } catch { /* network blip */ }
+        // how it ended is not known, so nothing more is said about it
+        if (quiet >= QUIET_LOOKS && !cancelled) { onStatus(appId, "unknown"); break; }
         await wait();
       }
     })();
