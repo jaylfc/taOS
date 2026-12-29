@@ -2,8 +2,8 @@
 import QtQuick
 import Taos.Bar
 
-// One choice out of a few, as segments in a track (noise control, music or calls). The chosen one is filled
-// with the accent colour. Announced as radio buttons; Left and Right move, Enter or Space picks.
+// One choice out of a few, as segments in a track (noise control, music or calls). The chosen one is raised
+// in the track. Announced as radio buttons; Left and Right move, Enter or Space picks.
 // `options`: [{ value, label, short, name }]: `label` is shown, `short` replaces it when the labels do not all
 // fit, `name` (the full name, when it differs from what is shown) is spoken and shown on hover.
 // Segments are sized to their text: each gets at least an equal share, a longer label gets the room it
@@ -20,7 +20,7 @@ Rectangle {
     signal picked(string value)
 
     readonly property int pad: 10
-    FontMetrics { id: fm; font.family: seg.fontFamily; font.pixelSize: 11; font.weight: Font.DemiBold }
+    FontMetrics { id: fm; font.family: seg.fontFamily; font.pixelSize: Theme.fontSize; font.weight: Font.DemiBold }
     function shown(o, useShort) { return useShort && o.short ? o.short : o.label }
     function needs(useShort) { return seg.options.map(function (o) { return Math.ceil(fm.advanceWidth(seg.shown(o, useShort))) + 2 * seg.pad }) }
     function sum(a) { return a.reduce(function (x, y) { return x + y }, 0) }
@@ -43,19 +43,18 @@ Rectangle {
     readonly property bool useShort: sum(needs(false)) > rowItem.width
     readonly property var widths: layout(needs(useShort), rowItem.width)
 
-    implicitHeight: 40
-    radius: 10
-    color: Theme.hover
-    border.width: 1
-    border.color: Theme.stroke
+    readonly property bool fits: sum(needs(true)) <= rowItem.width   // else its owner shows pills that wrap
+    implicitHeight: 37
+    radius: Theme.radius(14)
+    color: Theme.track
     Accessible.role: Accessible.Grouping
     Accessible.name: label
 
     Row {
         id: rowItem
-        x: 2; y: 2
-        width: seg.width - 4
-        height: seg.height - 4
+        x: 3; y: 3
+        width: seg.width - 6
+        height: seg.height - 6
         Repeater {
             model: seg.options
             delegate: Item {
@@ -88,14 +87,14 @@ Rectangle {
                 HoverHandler { id: hover }
                 Rectangle {
                     anchors.fill: parent
-                    radius: 8
-                    color: opt.checked ? Theme.accent : tap.pressed ? Theme.pressed : hover.hovered ? Theme.hover : "transparent"
+                    radius: Theme.radius(11)
+                    color: opt.checked || tap.pressed ? Theme.pressed : hover.hovered ? Theme.hover : "transparent"
                     Behavior on color { enabled: !Theme.reduceMotion; ColorAnimation { duration: 150 } }
                 }
                 Rectangle {
                     anchors.fill: parent
                     anchors.margins: -1
-                    radius: 9
+                    radius: Theme.radius(12)
                     color: "transparent"
                     border.width: 1.5
                     border.color: Theme.focusRing
@@ -111,8 +110,8 @@ Rectangle {
                     elide: Text.ElideNone
                     horizontalAlignment: Text.AlignHCenter
                     verticalAlignment: Text.AlignVCenter
-                    color: opt.checked ? Theme.accentText : Theme.text
-                    font.family: seg.fontFamily; font.pixelSize: 11
+                    color: opt.checked ? Theme.text : Theme.textSecondary
+                    font.family: seg.fontFamily; font.pixelSize: Theme.fontSize
                     font.weight: opt.checked ? Font.DemiBold : Font.Medium
                     Accessible.ignored: true
                 }

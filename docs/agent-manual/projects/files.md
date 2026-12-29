@@ -22,7 +22,7 @@ status text with the project's file count.
 
 ## Actions
 
-The native app has the engine for New folder and Move to trash (`src/fileactions.*`), but the page does not use it yet:
+The native app has the engine for New folder and Move to trash (`native/apps/common/files/src/fileactions.*`), but the page does not use it yet:
 there is no menu or key for it on screen.
 
     POST /api/projects/{slug}/mkdir                 {"path": "<folder>/<name>"}   -> {path, status: "created"}

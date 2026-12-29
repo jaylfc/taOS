@@ -20,14 +20,16 @@ QString pick(const QString &dir, const QString &variant, const QSize &size, cons
     const QJsonDocument d = QJsonDocument::fromJson(f.read(1024 * 1024));
     if (!d.isObject()) return QString();
     const QString id = idIn.isEmpty() ? d.object().value(QStringLiteral("default")).toString() : idIn;
-    QJsonObject files;
+    // The person and the password field stand where the taOS name is, so the same picture without the
+    // name ("plainOf") is taken when there is one.
+    QJsonObject files, plain;
     for (const QJsonValue &v : d.object().value(QStringLiteral("wallpapers")).toArray()) {
         const QJsonObject o = v.toObject();
-        if (o.value(QStringLiteral("id")).toString() == id) {
-            files = o.value(QStringLiteral("files")).toObject().value(variant).toObject();
-            break;
-        }
+        const QJsonObject of = o.value(QStringLiteral("files")).toObject().value(variant).toObject();
+        if (files.isEmpty() && o.value(QStringLiteral("id")).toString() == id) files = of;
+        if (plain.isEmpty() && o.value(QStringLiteral("plainOf")).toString() == id) plain = of;
     }
+    if (!plain.isEmpty()) files = plain;
     const qint64 w = qMax(1, size.width()), h = qMax(1, size.height());
     QString best;
     QString bestScore;

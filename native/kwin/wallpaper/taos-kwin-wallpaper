@@ -226,6 +226,13 @@ def resolve_file(variant: str, size: str, wp_id: str, wp_file: str) -> str:
     return ""
 
 
+def without_name(path: str) -> str:
+    """The same picture without the taOS name (<id>-plain beside <id>), or *path* when there is none."""
+    folder, name = os.path.split(path)
+    plain = os.path.join(f"{folder}-plain", name)
+    return plain if os.access(plain, os.R_OK) else path
+
+
 def _atomic_symlink(link: str, target: str) -> None:
     parent = os.path.dirname(link)
     try:
@@ -293,8 +300,11 @@ def build_swaybg_args(bg: str) -> tuple[list[str], str, str, bool, float | None]
         else:
             args.extend(["-o", name, "-c", "#141415"])
 
-    # The lock screen uses fixed light text, so current-wallpaper always points at the dark variant.
+    # The lock screen uses fixed light text, so current-wallpaper always points at the dark variant. Its clock
+    # stands where the taOS name is, so it gets the picture without the name.
     lock_file = resolve_file("dark", fallback_size, wp_id, wp_file) or fallback_file
+    if not is_own:
+        lock_file = without_name(lock_file)
     return args, mode, lock_file, is_own, next_change_ts
 
 
@@ -428,6 +438,7 @@ def main() -> int:
     visible_argv: list[str] = []
     pending_proc: subprocess.Popen | None = None
     pending_argv: list[str] = []
+    pending_links: tuple[str, bool] = ("", False)  # what the lock screen shows once pending_proc is the visible one
     retire_old_at: float | None = None
     current_mode = ""
     next_change_ts: float | None = None
@@ -450,13 +461,14 @@ def main() -> int:
             pending_proc = None
             pending_argv = []
             retire_old_at = None
+            update_current_links(*pending_links)
             stop_proc(old_proc)
 
     def apply_now(force: bool = False) -> int | None:
         """Start new swaybg without dropping visible_proc until overlap_s passes.
         Returns an exit code only if the very first start exits."""
         nonlocal visible_proc, visible_argv, pending_proc, pending_argv, retire_old_at
-        nonlocal current_mode, next_change_ts
+        nonlocal current_mode, next_change_ts, pending_links
         retire_if_ready()
         argv, mode, lock_file, is_own, next_ts = build_swaybg_args(bg)
         current_mode = mode
@@ -484,8 +496,8 @@ def main() -> int:
             return None
 
         # Brief check to catch immediate exits (one-shot test stand-ins or startup failure).
-        # Only update the lock-screen symlinks after the new swaybg succeeds/survives startup,
-        # so a failed reload never moves the lock screen to a picture that failed.
+        # On a reload the lock-screen symlinks move when the new swaybg takes over (retire_if_ready): it can
+        # still fail until then, and the lock screen must never point at a picture that failed.
         deadline = time.monotonic() + 0.05
         while time.monotonic() < deadline:
             rc = new_proc.poll()
@@ -498,13 +510,14 @@ def main() -> int:
                 return None
             time.sleep(0.01)
 
-        update_current_links(lock_file, is_own)
         if visible_proc is None:
+            update_current_links(lock_file, is_own)
             visible_proc = new_proc
             visible_argv = argv
         else:
             pending_proc = new_proc
             pending_argv = argv
+            pending_links = (lock_file, is_own)
             retire_old_at = time.monotonic() + overlap_s
         return None
 
@@ -522,6 +535,7 @@ def main() -> int:
                     pending_proc = None
                     pending_argv = []
                     retire_old_at = None
+                    update_current_links(*pending_links)
                 else:
                     return visible_proc.returncode
 

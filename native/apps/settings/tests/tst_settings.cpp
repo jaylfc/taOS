@@ -423,6 +423,55 @@ private slots:
         qunsetenv("TAOS_WALLPAPER_DIR");
     }
 
+    // One tile per picture; the version without the taOS name is a choice beside it and stays chosen on the next picture.
+    void wallpaperWithAndWithoutTheName() {
+        QTemporaryDir tmp;
+        const QString dir = tmp.path();
+        QByteArray list;
+        for (const QByteArray &id : {QByteArray("neural"), QByteArray("dune"), QByteArray("fjord")}) {
+            for (const QByteArray &v : {id, QByteArray(id + "-plain")}) {
+                QDir().mkpath(dir + QLatin1Char('/') + QString::fromLatin1(v));
+                writeText(dir + QLatin1Char('/') + QString::fromLatin1(v) + QStringLiteral("/dark-3840x2160.jpg"), "picture");
+                list += "{\"id\":\"" + v + "\",\"title\":\"" + v + "\"," + (v == id ? QByteArray() : "\"plainOf\":\"" + id + "\",")
+                        + "\"variants\":[\"dark\"],\"files\":{\"dark\":{\"3840x2160\":\"" + v + "/dark-3840x2160.jpg\"}}},";
+            }
+        }
+        list += "{\"id\":\"single\",\"title\":\"single\",\"variants\":[\"dark\"],\"files\":{\"dark\":{\"3840x2160\":\"neural/dark-3840x2160.jpg\"}}}";
+        writeText(dir + QStringLiteral("/index.json"), "{\"default\":\"neural\",\"wallpapers\":[" + list + "]}");
+        qputenv("TAOS_WALLPAPER_DIR", dir.toUtf8());
+        Rig rig;
+        auto *t = rig.ctx->themes();
+        const auto shown = [&] {
+            QStringList out;
+            for (const QVariant &v : t->wallpapers()) {
+                const QVariantMap m = v.toMap();
+                out << m["picture"].toString() + QLatin1Char('=') + m["id"].toString() + (m["current"].toBool() ? QStringLiteral("*") : QString());
+            }
+            return out;
+        };
+        QVERIFY(t->wallpaperNamed());
+        QVERIFY(t->wallpaperNameChoice());
+        QCOMPARE(shown(), (QStringList{"neural=neural", "dune=dune", "fjord=fjord", "single=single"}));
+
+        QVERIFY(t->setWallpaper(QStringLiteral("dune")));
+        QVERIFY(t->setWallpaperNamed(false));
+        QCOMPARE(t->wallpaperChoice(), QStringLiteral("dune-plain"));
+        QVERIFY(!t->wallpaperNamed());
+        QCOMPARE(shown(), (QStringList{"neural=neural-plain", "dune=dune-plain*", "fjord=fjord-plain", "single=single"}));
+
+        QVERIFY(t->setWallpaperNamed(true));
+        QCOMPARE(t->wallpaperChoice(), QStringLiteral("dune"));
+
+        QVERIFY(t->setWallpaper(QStringLiteral("theme")));   // following the theme: its picture without the name
+        QVERIFY(t->setWallpaperNamed(false));
+        QCOMPARE(t->wallpaperChoice(), QStringLiteral("neural-plain"));
+
+        QVERIFY(t->setWallpaper(QStringLiteral("single")));
+        QVERIFY(!t->wallpaperNameChoice());
+        QVERIFY(!t->setWallpaperNamed(false));
+        QCOMPARE(t->wallpaperChoice(), QStringLiteral("single"));
+    }
+
     void wallpaperChooserQmlRolesKeyboardAndPhoneWidths() {
         QTemporaryDir wpTmp;
         QVERIFY(wpTmp.isValid());

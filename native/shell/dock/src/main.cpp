@@ -158,6 +158,7 @@ int main(int argc, char **argv) {
     qmlRegisterSingletonInstance("Taos.Dock", 1, 0, "Audio", &audio);
     qmlRegisterSingletonInstance("Taos.Dock", 1, 0, "Battery", &battery);
     qmlRegisterSingletonInstance("Taos.Dock", 1, 0, "Brightness", &brightness);
+    qmlRegisterSingletonInstance("Taos.Bar", 1, 0, "Brightness", &brightness);   // the display page
     qmlRegisterSingletonInstance("Taos.Dock", 1, 0, "Session", &session);
     qmlRegisterSingletonInstance("Taos.Dock", 1, 0, "Notify", &notifySettings);
     // Shared bar singletons so QuickSettings.qml embeds NetMenuBody, AudioMenuBody and DisplayMenuBody directly.

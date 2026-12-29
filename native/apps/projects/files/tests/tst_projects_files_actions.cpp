@@ -10,10 +10,10 @@
 #include <QTemporaryDir>
 
 #include "../../tests/shellhelpers.h"
-#include "../src/fileactions.h"
-#include "../src/filesengine.h"
+#include "fileactions.h"
+#include "filesengine.h"
 
-using Taos::ProjectsApp::FileActions;
+using Taos::FileParts::FileActions;
 
 class TstProjectsFilesActions : public QObject
 {
@@ -273,7 +273,7 @@ private Q_SLOTS:
         bare.setProperty("files", QVariant::fromValue<QObject *>(m_actions));
         QCOMPARE(bare.property("files").value<QObject *>(), nullptr);
         bare.newFolder(u"drafts"_s);
-        auto *own = new Taos::ProjectsApp::FilesEngine;
+        auto *own = new Taos::FileParts::FilesEngine;
         bare.setProperty("files", QVariant::fromValue<QObject *>(own));
         QCOMPARE(bare.property("files").value<QObject *>(), static_cast<QObject *>(own));
         delete own;

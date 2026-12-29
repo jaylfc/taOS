@@ -17,7 +17,7 @@ MenuFrame {
     Connections {
         target: Display
         function onTrialChanged() {
-            if (Display.trialActive && !body.confirmVisible) Qt.callLater(function () { body.focusConfirm() })
+            if (Display.trialActive) Qt.callLater(function () { body.focusConfirm() })
             else if (!Display.trialActive) Qt.callLater(root.focusFirst)
         }
     }

@@ -2,7 +2,7 @@
 import QtQuick
 import QtQuick.Controls.Basic as C
 import QtQuick.Layouts
-import Taos.Projects 1.0
+import Taos.FileParts 1.0
 import Taos.Apps 1.0
 
 // The Files tab: the project's files, live. FilesEngine holds the folder, the rows and the watch; this page shows
@@ -23,11 +23,13 @@ FocusScope {
     readonly property bool covered: (reader.item && reader.item.shown === true) || (opener.item && opener.item.shown === true)
     readonly property int edge: narrow ? Look.space3 : Look.space5
     readonly property int columnWidth: Math.min(width, 1200)
+    readonly property string parts: "qrc:/taos/qml/Taos/FileParts/"   // the shared parts (apps/common/files)
 
     FilesEngine {
         id: files
         objectName: "filesEngine"
-        slug: root.context.state === "ready" ? root.context.slug : ""
+        location: root.context.state === "ready" ? "project:" + root.context.slug : ""
+        placeName: qsTr("this project")
         active: root.active
         onOpenWanted: (entry) => root.openEntry(entry)
         onNoticeChanged: if (notice !== "") banner.Accessible.announce(notice)
@@ -70,7 +72,7 @@ FocusScope {
             }
             Loader {
                 id: actions
-                source: "FileActions.qml"
+                source: root.parts + "FileActions.qml"
                 visible: item !== null && item.ready
                 onLoaded: root.lend(item)
             }
@@ -121,8 +123,13 @@ FocusScope {
         part.active = Qt.binding(() => root.active)
         part.entry = Qt.binding(() => files.selected)
     }
-    Loader { id: upload; anchors.fill: parent; source: "UploadArea.qml"; visible: item !== null && item.ready; onLoaded: root.lend(item) }
-    Loader { id: grid; anchors.fill: parent; source: "FileGrid.qml"; visible: item !== null && item.ready; onLoaded: root.lend(item) }
-    Loader { id: opener; anchors.fill: parent; source: "FileOpener.qml"; visible: item !== null && item.shown === true; onLoaded: root.lend(item) }
-    Loader { id: reader; anchors.fill: parent; source: "DocView.qml"; visible: item !== null && item.shown === true; focus: visible; onLoaded: root.lend(item) }
+    Loader { id: upload; anchors.fill: parent; source: root.parts + "UploadArea.qml"; visible: item !== null && item.ready; onLoaded: root.lend(item) }
+    Loader { id: grid; anchors.fill: parent; source: root.parts + "FileGrid.qml"; visible: item !== null && item.ready; onLoaded: root.lend(item) }
+    Loader { id: opener; anchors.fill: parent; source: root.parts + "FileOpener.qml"; visible: item !== null && item.shown === true; onLoaded: root.lend(item) }
+    Loader { id: reader; anchors.fill: parent; source: root.parts + "DocView.qml"; visible: item !== null && item.shown === true; focus: visible
+             onLoaded: {
+                 root.lend(item)
+                 // an open document stays while the project is read again: it goes when the slug does
+                 item.location = Qt.binding(() => root.context.slug !== "" ? "project:" + root.context.slug : "")
+             } }
 }
