@@ -12,7 +12,7 @@
 - **Models**: see and pull local models; pin cloud models.
 - **Providers**: add cloud API keys (OpenAI, Anthropic, and compatible).
 - **Cluster**: pair other machines into the compute mesh with a six-digit code. Devices tab unpairs.
-- **Memory**: browse and manage what agents remember.
+- **Memory**: what agents remember. Pages: Overview, Sessions (by day or search, read one; times are UTC), How it works (sort a day, a range or rebuild), Agents and Settings. A member reads sessions; the rest is for an administrator. Nothing here deletes a memory.
 - **Settings**: look, dock, network, updates, accounts, backup; search finds any.
 - **Activity**: live feed of everything agents do (tool calls, model calls, errors).
 - **Decisions**: your inbox for agent approvals and questions.
