@@ -6,6 +6,7 @@
 #include <QDirIterator>
 
 #include "dockpreviews_rig.h"
+#include "lockwatch.h"
 
 class DockPreviewLimits : public QObject, PreviewRig {
     Q_OBJECT
@@ -15,6 +16,10 @@ class DockPreviewLimits : public QObject, PreviewRig {
         openOn(QStringLiteral("foot"));
         QTRY_VERIFY(shot->asked.contains(QStringLiteral("{uuid-1}")));
         QVERIFY(!previews->pictures().contains(QStringLiteral("1")));
+    }
+    void aboutToLock() {
+        service.send(QDBusMessage::createSignal(QStringLiteral("/org/freedesktop/ScreenSaver"),
+                                                QStringLiteral("org.kde.screensaver"), QStringLiteral("AboutToLock")));
     }
 private slots:
     void initTestCase() { start(); }
@@ -67,6 +72,29 @@ private slots:
         QCOMPARE(previews->store()->size(), 0);
         QVERIFY(previews->pictures().isEmpty());
         QCOMPARE(shot->asked.size(), 1);
+    }
+    // kscreenlocker says AboutToLock when a lock begins and ActiveChanged only once it stands, and answers
+    // GetActive with false in between: the dock must stop at the first of the two.
+    void aLockThatHasBegunAsksForNoFurtherPicture() {
+        openOn(QStringLiteral("foot"));
+        QTRY_COMPARE(previews->pictures().size(), 3);
+        aboutToLock();
+        QTRY_VERIFY(!previews->isOpen());
+        QCOMPARE(previews->store()->size(), 0);
+        const int asked = shot->asked.size();
+        over(QStringLiteral("foot"));
+        QTest::qWait(2600);   // longer than the panel's refresh
+        QVERIFY(!previews->isOpen());
+        QCOMPARE(shot->asked.size(), asked);
+        saver->set(true, service);
+    }
+    void aLockThatNeverStandsDoesNotStayLocked() {
+        Taos::Pairing::LockWatch watch(bus.connect(QStringLiteral("previews-watch")), 100);
+        watch.start();
+        QTRY_VERIFY(!watch.locked());
+        aboutToLock();
+        QTRY_VERIFY(watch.locked());
+        QTRY_VERIFY_WITH_TIMEOUT(!watch.locked(), 3000);   // GetActive still says no: the lock failed
     }
     void anUnknownLockStateAsksForNoPicture() {
         QVERIFY(service.unregisterService(QStringLiteral("org.freedesktop.ScreenSaver")));

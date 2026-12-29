@@ -14,5 +14,7 @@
 
 ### Fixed
 
+- Locking the screen now stops the pictures (and closes anything else that must not stay over a lock screen) as soon
+  as the lock begins, not about a second later when it stands.
 - A window that closed, or began to forbid capture, while its picture was still on the way no longer has that picture
   kept.

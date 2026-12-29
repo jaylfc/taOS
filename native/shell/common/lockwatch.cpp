@@ -21,12 +21,17 @@ LockWatch::LockWatch(const QDBusConnection &bus, int retryMs, QObject *parent) :
     m_retry.setSingleShot(true);
     m_retry.setInterval(retryMs);
     connect(&m_retry, &QTimer::timeout, this, &LockWatch::query);
+    m_locking.setSingleShot(true);
+    m_locking.setInterval(3 * retryMs);
+    connect(&m_locking, &QTimer::timeout, this, &LockWatch::query);
 }
 
 void LockWatch::start()
 {
-    for (const QString &path : {kPath, kOldPath})
+    for (const QString &path : {kPath, kOldPath}) {
         m_bus.connect(kService, path, kService, u"ActiveChanged"_s, this, SLOT(onActiveChanged(bool)));
+        m_bus.connect(kService, path, u"org.kde.screensaver"_s, u"AboutToLock"_s, this, SLOT(onAboutToLock()));
+    }
     auto *watcher = new QDBusServiceWatcher(kService, m_bus, QDBusServiceWatcher::WatchForOwnerChange, this);
     connect(watcher, &QDBusServiceWatcher::serviceOwnerChanged, this,
             [this](const QString &, const QString &, const QString &owner) {
@@ -56,9 +61,17 @@ void LockWatch::query()
     });
 }
 
+void LockWatch::onAboutToLock()
+{
+    ++m_asked;   // an answer still on its way was given before the lock began
+    set(true);
+    m_locking.start();
+}
+
 void LockWatch::onActiveChanged(bool active)
 {
     ++m_asked;
+    m_locking.stop();
     set(active);
 }
 
