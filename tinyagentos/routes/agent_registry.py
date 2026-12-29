@@ -954,6 +954,12 @@ async def patch_registry_entry(
         # The entry was revoked/removed between the get and the update; do not
         # emit a rename notification for a row that no longer exists.
         return JSONResponse({"error": "not found"}, status_code=404)
+    # Prefer the TRUE previous values the store read under its write lock; the
+    # pre-lock read above can be stale under a concurrent patch (tsk-mqkv4c).
+    prev_handle = getattr(updated, "previous_handle", None)
+    prev_name = getattr(updated, "previous_display_name", None)
+    old_handle = prev_handle if prev_handle is not None else old_handle
+    old_name = prev_name if prev_name is not None else old_name
     await notify_after_patch(
         request,
         canonical_id=canonical_id,

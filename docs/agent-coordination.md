@@ -1277,9 +1277,15 @@ JWT (identity only). There is no anonymous read.
 
 When a registry entry's `handle` (its readable alias, e.g. `@taOS-dev`) changes
 through `PATCH /api/agents/registry/{canonical_id}`, the controller emits one
-agent-targeted `agent.alias.changed` event on the EventBus addressed to the
-agent's canonical id. `EventBus.emit` routes it into `agent_messages`, so the
-agent picks the event up on its next poll and adopts its new alias; the payload
+`agent.alias.changed` event on the EventBus. `EventBus.emit` routes it into the
+agent's `agent_messages` inbox and to the owner's stream channel
+(`user:<owner_id>`); it never reaches the broadcast channel, and a record with no
+owner still writes only the agent inbox row (the event is private). The read path
+is `GET /api/agents/{id}/messages`, which an agent may call with its own
+credential: a bound local agent token, or a registry JWT whose `sub` equals the
+path id (the row must be active and pass the rotation cutoff). Any other id gets
+the same answer an unknown id does, so one agent cannot read another's mail. The
+agent therefore adopts its new alias by reading its own inbox; the payload
 carries `canonical_id`, `old_handle` and `new_handle`. A display-name change
 still raises the human "Agent renamed" notification instead. Both are
 best-effort: the patch has already persisted, so a notification or event failure

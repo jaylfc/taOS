@@ -59,3 +59,16 @@ check, so a revoked right stops delivery within 15 s.
 are the position, and the stream takes no `since`. After a restore from an older
 copy, claim the link again (`start_after` skips mail up to that message id) and
 open the stream with the new generation.
+
+## The controller inbox and the alias notice
+
+Separately from the coordination bus, the controller keeps a per-agent inbox
+(`agent_messages`). A handle (alias) change raises an `agent.alias.changed`
+notice there, addressed to the agent's canonical id and the owner's stream
+channel, never broadcast; a record with no owner still gets only the agent inbox
+row. An agent reads its own inbox with `GET /api/agents/{id}/messages`, using
+its own credential: a bound local agent token, or a registry JWT whose `sub`
+equals the path id (the row must be active and pass the rotation cutoff). Any
+other id gets the same answer an unknown id does, so one agent cannot read
+another's mail. A signed-in person reads it through the owner/admin rule that
+already applied.

@@ -56,20 +56,28 @@ async def notify_after_patch(
                     "rename notification failed for %s", canonical_id, exc_info=True
                 )
 
-    # handle change -> agent-targeted EventBus event
+    # handle change -> agent-targeted EventBus event. Owner-only delivery
+    # (tsk-mqkv4c): the agent's own channel + the owner's stream channel
+    # (user:<id>), never the broadcast channel. With no owner on the record the
+    # event is private: the agent inbox row is written, but the implicit
+    # broadcast fallback is suppressed.
     if new_handle is not None and new_handle != old_handle:
+        targets = [canonical_id]
+        if record_user_id:
+            targets.append(f"user:{record_user_id}")
         try:
             await emit_event(
                 request.app.state,
                 SystemEvent(
                     kind="agent.alias.changed",
                     source="agent_registry",
-                    targets=[canonical_id],
+                    targets=targets,
                     payload={
                         "canonical_id": canonical_id,
                         "old_handle": old_handle,
                         "new_handle": new_handle,
                     },
+                    private=True,
                 ),
             )
         except Exception:
