@@ -82,6 +82,7 @@ def stats(state):
 def handle(h, state, verb, path, query):
     if not path.startswith(PREFIX):
         return False
+    verb = h.command  # the controller fake hands PUT and PATCH on as DELETE
     body = h.body() if verb != "GET" else {}
     q = {k: v[0] for k, v in urllib.parse.parse_qs(query).items()}
     state["calendar_calls"].append({"method": verb, "path": path, "query": q, "body": body})
