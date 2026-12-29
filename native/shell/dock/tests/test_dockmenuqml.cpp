@@ -111,7 +111,7 @@ private slots:
         key(Qt::Key_Return);
         QTRY_COMPARE(lastCall(), QStringLiteral("fullscreen 5 on"));
         open(dock->model()->rowForKey(QStringLiteral("my.taos.dashboard")));
-        key(Qt::Key_Up);                                         // wraps to the last row (Dock settings), skipping separators
+        key(Qt::Key_Up);                                         // wraps to the last row (Customise the dock), skipping separators
         QVERIFY(!cur().isEmpty());
         QCOMPARE(cur().value(0).toInt(), dock->menuRows().size() - 1);
         key(Qt::Key_Down);                                       // and round to the first

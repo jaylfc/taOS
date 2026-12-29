@@ -282,7 +282,7 @@ private slots:
             dock.attachMetrics(&m);
             QCOMPARE(dock.visibleMetrics(), (QStringList{u"cpu"_s, u"disk"_s}));
 
-            // Switch off disk via DockSettings (same path as right-click menu and DockSettings.qml).
+            // Switch off disk via DockSettings (same path as right-click menu and the Customise screen).
             QVERIFY(dock.settings()->setMetricShown(u"disk"_s, false));
             QCOMPARE(dock.visibleMetrics(), QStringList{u"cpu"_s});
 

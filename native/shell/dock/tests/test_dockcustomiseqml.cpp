@@ -201,6 +201,43 @@ private slots:
         QTest::mouseClick(v.get(), Qt::LeftButton, {}, centre(undo));
         QCOMPARE(dock->sizePx(), 40);
     }
+    // Every choice the old settings panel had: click it here, read it in the file.
+    void everyLookChoiceReachesTheFile_data() {
+        QTest::addColumn<QString>("segment");
+        QTest::addColumn<QString>("key");
+        QTest::addColumn<QString>("json");
+        const auto row = [](const char *segment, const char *key, const char *json) {
+            QTest::newRow(segment) << QString::fromLatin1(segment) << QString::fromLatin1(key) << QString::fromLatin1(json);
+        };
+        row("dock-look-position:left", "position", "\"left\"");
+        row("dock-look-style:dividers", "zoneStyle", "\"dividers\"");
+        row("dock-look-edge:true", "attached", "true");
+        row("dock-look-screens:all", "outputs", "\"all\"");
+        row("dock-look-hide:always", "autohide", "true");
+        row("dock-look-hide:never", "hideInTiling", "false");
+        row("dock-look-apps:pinned", "zones", "false");
+        row("dock-look-apps:open", "zones", "false");
+    }
+    void everyLookChoiceReachesTheFile() {
+        QFETCH(QString, segment);
+        QFETCH(QString, key);
+        QFETCH(QString, json);
+        dock->beginEdit();
+        auto v = show("DockCustomise.qml", QSize(1920, 1080));
+        QQuickItem *s = find(v->rootObject(), segment);
+        QVERIFY(s);
+        QTest::mouseClick(v.get(), Qt::LeftButton, {}, centre(s));
+        const QJsonValue got = QJsonDocument::fromJson(bytes()).object().value(key);
+        if (key == QLatin1String("zones")) {
+            const QString zone = segment.section(QLatin1Char(':'), 1);
+            bool shown = true;
+            for (const QJsonValue &z : got.toArray())
+                if (z.toObject().value(QStringLiteral("id")).toString() == zone) shown = z.toObject().value(QStringLiteral("show")).toBool(true);
+            QVERIFY(!shown);
+        } else {
+            QCOMPARE(QString::fromUtf8(QJsonDocument(QJsonArray{got}).toJson(QJsonDocument::Compact)), QStringLiteral("[%1]").arg(json));
+        }
+    }
     void everyControlIsNamed() {
         dock->beginEdit();
         auto v = show("DockCustomise.qml", QSize(1920, 1080));

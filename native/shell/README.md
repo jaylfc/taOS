@@ -891,7 +891,7 @@ renders them offscreen.
 | `custom` | widgets | `downloads` (opens the Downloads folder; the tooltip shows the count and the newest file, no badge: a count of every file would sit there for good), `clock` |
 
 `dock.json` keeps them as `"zones": [{"id": "system", "show": true, "items": [...]}, ...]`. With no `zones` key the
-dock shows the four defaults (System with all four items, Custom with Downloads) and writes nothing; the first zone edit
+dock shows the four defaults (System with the live activity and Quick settings, Custom empty) and writes nothing; the first zone edit
 writes the key. A hidden zone is not drawn, and an empty zone (Custom with no items, Open with nothing running) is not
 drawn either. A hidden Pinned zone sends running pinned apps to Open, so no window loses its icon. A pinned
 Notifications app (`my.taos.notifications`) is the bell: it carries the unread badge and count, and the System zone's

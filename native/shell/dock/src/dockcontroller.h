@@ -178,7 +178,7 @@ public:
     // A row of a submenu: `path` is the index in the menu, then the index in its children, and so on.
     Q_INVOKABLE void invokePath(const QVariantList &path);
     Q_INVOKABLE void closeMenu();
-    Q_INVOKABLE void openSettings();        // the Dock settings popover
+    Q_INVOKABLE void openSettings();        // Customise the dock
     Q_INVOKABLE void setPointerInside(bool inside);
     QString hoveredZone() const { return m_hoveredZone; }
     Q_INVOKABLE void setHoveredZone(const QString &zone) {

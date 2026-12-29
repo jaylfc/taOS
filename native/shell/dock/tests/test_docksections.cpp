@@ -218,6 +218,14 @@ private slots:
         QVERIFY(r.call("editCancel"));
         QVERIFY(!r.ids("editSections").contains("clock"));
     }
+    void theCustomiseWordOpensTheScreen() {   // what Settings and `taos-dock customise` send
+        Rig r;
+        r.start();
+        QSignalSpy asked(r.dock.get(), SIGNAL(settingsRequested()));
+        r.dock->handleCommand(QStringLiteral("customise"));
+        QVERIFY(r.dock->editing());
+        QCOMPARE(asked.count(), 1);
+    }
     void windowsOpeningDoNotRebuildWhileEditing() {
         Rig r;
         r.start();
