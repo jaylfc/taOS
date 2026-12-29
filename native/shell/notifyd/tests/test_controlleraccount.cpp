@@ -85,7 +85,7 @@ private Q_SLOTS:
         QTRY_VERIFY_WITH_TIMEOUT(r.feed->streaming() && r.feed->chatting(), 5000);
         r.say(u"ch-alpha"_s, u"alex-dm"_s);
         r.fake.push(notificationFrame(u"tr-20"_s, {{u"id"_s, 920}, {u"title"_s, u"T"_s}, {u"message"_s, u"alex-news"_s}, {u"source"_s, u"tasks"_s}}));
-        QVERIFY(r.fake.control(u"/__fake/config"_s, {{u"add_decision"_s, QJsonObject{{u"id"_s, u"dec_t20"_s}, {u"type"_s, u"approve_deny"_s}}}}));
+        QVERIFY(r.fake.control(u"/__fake/config"_s, {{u"add_decision"_s, QJsonObject{{u"id"_s, u"dec_t20"_s}, {u"type"_s, u"approve_deny"_s}, {u"user_id"_s, u"usr_1"_s}}}}));
         r.fake.push(notificationFrame(u"tr-21"_s, decisionRow(921, u"dec_t20"_s)));
         QTRY_VERIFY_WITH_TIMEOUT(!r.find(u"alex-dm"_s).isEmpty() && !r.find(u"alex-news"_s).isEmpty()
                                  && !r.find(u"Ship the release"_s).isEmpty(), 5000);

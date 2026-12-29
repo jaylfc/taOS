@@ -36,6 +36,13 @@ grant_of_an_unlisted_inner_program_is_refused() {
     sed 's/^inner_pieces=.*/inner_pieces=""/' "$KWIN_DIR/../install-desktop.sh" >"$t/install-desktop.sh"
     "$CHECK" --root "$r" --tree "$t/kwin" --installer "$t/install-desktop.sh"; local rc=$?; rm -rf "$r" "$t"; [ "$rc" -ne 0 ]
 }
+# The same for a shell piece: the top bar.
+grant_of_an_unlisted_piece_is_refused() {
+    local r t; r=$(scratch); fake_root "$r"; t=$(tree_copy)
+    sed 's/^pieces="taos-bar /pieces="/' "$KWIN_DIR/../install-desktop.sh" >"$t/install-desktop.sh"
+    "$CHECK" --root "$r" --tree "$t/kwin" --installer "$t/install-desktop.sh" 2>&1 | grep -q 'my.taos.bar.desktop'
+    local rc=$?; rm -rf "$r" "$t"; return "$rc"
+}
 # A grant whose program the distribution provides (declared in
 # grants/distribution-deps.list) need not exist in the staging root: KWin and
 # Spectacle come from Debian on the target, not from the bundle. This is the
@@ -88,5 +95,6 @@ check non_absolute_grant_exec_is_refused non_absolute_grant_exec_is_refused
 check unknown_shell_component_is_refused unknown_shell_component_is_refused
 check layout_file_missing_from_tree_is_refused layout_file_missing_from_tree_is_refused
 check grant_of_an_unlisted_inner_program_is_refused grant_of_an_unlisted_inner_program_is_refused
+check grant_of_an_unlisted_piece_is_refused grant_of_an_unlisted_piece_is_refused
 check touches_nothing touches_nothing
 finish

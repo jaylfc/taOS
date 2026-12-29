@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 #include <QtTest>
+#include <QAccessible>
 #include <QDBusConnection>
 #include <QDBusMessage>
 #include <QGuiApplication>
@@ -166,6 +167,20 @@ private slots:
         QVERIFY(pillSlot != nullptr);
         auto *restLbl = findVisual(pillSlot, u"pillRestLabel"_s);
         QVERIFY(restLbl && restLbl->isVisible());
+        // The focused thing is the dock's slot, not the words inside it: a screen reader hears them there, and its
+        // press does what a press on the pill does.
+        {
+            QStringList run;
+            dock.setLauncherForTests([&](const QString &p, const QStringList &a) { run << (QStringList{p} + a).join(u' '); });
+            pill.setWaiting(3);
+            QAccessibleInterface *slot = QAccessible::queryAccessibleInterface(pillSlot);
+            QVERIFY(slot && slot->actionInterface());
+            QVERIFY2(slot->text(QAccessible::Name).endsWith(u"3 decisions waiting"_s), qPrintable(slot->text(QAccessible::Name)));
+            slot->actionInterface()->doAction(QAccessibleActionInterface::pressAction());
+            QTRY_COMPARE_WITH_TIMEOUT(run.size(), 1, 1000);
+            QVERIFY2(run.first().contains(u"decisions"_s), qPrintable(run.first()));
+        }
+        pill.setWaiting(0);
         QCOMPARE(restLbl->property("text").toString(), u"Nothing needs you"_s);
 
         // 2. Volume state from pilld.

@@ -93,11 +93,12 @@ Item {
     readonly property bool kbd: Dock.keyboardActive && host && host.focusIndex === index
     activeFocusOnTab: false
     Accessible.role: isClock ? Accessible.StaticText : Accessible.Button
-    Accessible.name: isClock ? accessibleText + ", " + clock.text : isMetric ? metricAccessibleName : accessibleText
+    Accessible.name: isClock ? accessibleText + ", " + clock.text : isMetric ? metricAccessibleName
+                     : isPill && pillFace.spokenRest !== "" ? accessibleText + ", " + pillFace.spokenRest : accessibleText
     Accessible.description: zoneLabel
     Accessible.focusable: true
     Accessible.focused: kbd
-    Accessible.onPressAction: Dock.activate(index)
+    Accessible.onPressAction: isPill ? activatePill() : Dock.activate(index)
     Keys.onReturnPressed: Dock.activate(index)
     Keys.onEnterPressed: Dock.activate(index)
     Keys.onSpacePressed: Dock.activate(index)

@@ -47,7 +47,13 @@ struct Fake
         if (!line.startsWith(kReady))
             return false;
         base = u"http://127.0.0.1:"_s + QString::fromLatin1(line.mid(kReady.size()));
-        return control(u"/__fake/chat"_s, {{u"seed"_s, true}}) && login();
+        return control(u"/__fake/chat"_s, {{u"seed"_s, true}}) && login() && nothingOpen();
+    }
+    /// The fixtures hold one open question, which the feed would fetch: the tests store their own.
+    bool nothingOpen()
+    {
+        return control(u"/__fake/config"_s, {{u"add_decision"_s, QJsonObject{{u"id"_s, u"dec_1"_s},
+                                                                             {u"status"_s, u"answered"_s}}}});
     }
     ~Fake()
     {

@@ -11,6 +11,8 @@
 // D-Bus face client for my.taos.Pilld (/my/taos/Pilld, my.taos.Pilld1).
 // Registers as a face at start and again on every restart of taos-pilld, keeps the highest-priority
 // pill item in QML-bindable PlainText properties, and forwards answer/dismiss actions back to pilld.
+class DecisionCountSource;
+
 class PillClient : public QObject {
     Q_OBJECT
     Q_PROPERTY(QString kind READ kind NOTIFY changed)
@@ -24,6 +26,10 @@ class PillClient : public QObject {
     Q_PROPERTY(bool locked READ locked NOTIFY changed)
     Q_PROPERTY(bool expanded READ expanded NOTIFY changed)
     Q_PROPERTY(bool cardShown READ cardShown NOTIFY changed)
+    // How much waits in Decisions (-1: unknown), what the resting pill says about it, and whether a press goes there.
+    Q_PROPERTY(int waiting READ waiting WRITE setWaiting NOTIFY changed)
+    Q_PROPERTY(QString restText READ restText NOTIFY changed)
+    Q_PROPERTY(bool decisionsWaiting READ decisionsWaiting NOTIFY changed)
     Q_PROPERTY(bool copyFailed READ copyFailed NOTIFY changed)
     Q_PROPERTY(QVariantMap media READ media NOTIFY changed)
     Q_PROPERTY(QVariantMap timer READ timer NOTIFY changed)
@@ -65,6 +71,11 @@ public:
     Q_INVOKABLE void setOpen(bool open);
     // Copy: the code goes on the clipboard, and is consumed only once that has held.
     Q_INVOKABLE void copyCode(const QString &id);
+    int waiting() const { return m_waiting; }
+    QString restText() const;
+    bool decisionsWaiting() const;
+    void setWaiting(int count);
+    void follow(DecisionCountSource *source);   // the count on the Decisions icon; null: stays unknown
     bool copyFailed() const { return m_copyFailed; }
     // Tests replace the desktop clipboard; an empty pair restores it.
     void setClipboard(std::function<void(const QString &)> set, std::function<bool()> held) {
@@ -103,6 +114,8 @@ private:
     bool m_connected = false;
     bool m_locked = false;
     QString m_kind = QStringLiteral("rest");
+    int m_waiting = -1;
+    bool m_lockKnown = false;
     QString m_itemId;
     quint32 m_notifyId = 0;
     QString m_title;

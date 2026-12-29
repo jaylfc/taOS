@@ -48,10 +48,15 @@ Item {
     readonly property real questionTextProbeW: Math.max(40, content.width - 38 - 12 - actionsReserveW)
     readonly property bool questionReadable: pf.actions.length > 0 && !qTitleProbe.truncated && !qBodyProbe.truncated
 
-    // Reset focused action index to primary (last) button whenever a new question arrives.
-    onActionsChanged: {
-        if (!cardShown) focusedActionIndex = actions.length > 0 ? actions.length - 1 : 0  // the card keeps its place
+    // A stray Enter must never approve: a new question starts on the refusing answer, else on the first. -1 (nothing
+    // but an approval) makes Enter open the question. The open card keeps its own place until it goes.
+    readonly property string actionsKey: actions.map(a => a.notifyId + ":" + a.key + ":" + a.role).join("|")
+    function safeStop() {
+        const no = actions.findIndex(a => a.role === "danger")
+        return no >= 0 ? no : actions.findIndex(a => a.role !== "primary")
     }
+    onActionsKeyChanged: if (!cardShown) focusedActionIndex = safeStop()
+    onCardShownChanged: if (!cardShown) focusedActionIndex = safeStop()
 
     function outputName() {
         return (typeof Screen !== "undefined" && Screen && Screen.name) ? Screen.name : ""
@@ -63,6 +68,12 @@ Item {
         focusedActionIndex = cardLoader.item ? cardLoader.item.firstStop() : 0
     }
 
+    // What the resting pill says, for the dock slot that holds the keyboard and screen reader focus.
+    readonly property string spokenRest: hasPill && kind === "rest" ? Pill.restText : ""
+    function openRest() {
+        if (hasPill && Pill.decisionsWaiting) Dock.openDecisionsApp()
+        else openCard()
+    }
     function activatePrimary() {
         if (!hasPill) return
         if (cardShown && cardLoader.item) {
@@ -70,12 +81,13 @@ Item {
             if (list.length > 0) list[Math.max(0, Math.min(focusedActionIndex, list.length - 1))].activated()
         } else if (kind === "media" && (locked || vertical)) {
             Pill.mediaControl("playpause")
-        } else if (kind === "rest" || kind === "media" || kind === "timer" || kind === "timer_end") {
+        } else if (kind === "rest") {
+            openRest()
+        } else if (kind === "media" || kind === "timer" || kind === "timer_end") {
             openCard()
         } else if (kind === "question") {
-            if (questionReadable) {
-                var idx = Math.max(0, Math.min(focusedActionIndex, actions.length - 1))
-                Pill.invokeAction(Pill.notifyId, actions[idx].key)
+            if (questionReadable && focusedActionIndex >= 0 && focusedActionIndex < actions.length) {
+                Pill.invokeAction(Pill.notifyId, actions[focusedActionIndex].key)
             } else {
                 Pill.openCard(Pill.notifyId, outputName())
             }
@@ -166,14 +178,27 @@ Item {
         visible: pf.vertical
         anchors.fill: parent
         PillGlyph {
+            objectName: "pillSideGlyph"
+            readonly property bool resting: pf.hasPill && pf.kind === "rest"
+            Accessible.role: resting && !pf.locked ? Accessible.Button : Accessible.StaticText
+            Accessible.name: resting ? Pill.restText : ""
+            Accessible.ignored: !resting
+            Accessible.onPressAction: if (resting && !pf.locked) pf.openRest()
             anchors.centerIn: parent
+            MouseArea {  // the side dock has no words to press
+                anchors.fill: parent
+                enabled: parent.resting && !pf.locked
+                cursorShape: Qt.PointingHandCursor
+                onClicked: pf.openRest()
+            }
             svgPath: pf.kind === "volume" ? (pf.hasPill && Pill.muted ? pf.sndMutedPath : pf.sndPath)
                    : pf.kind === "brightness" ? pf.sunPath
                    : pf.kind === "code" ? pf.keyPath
                    : pf.kind === "media" ? "M9 18V5l10-2v13M9 18a3 3 0 1 1-6 0 3 3 0 0 1 6 0zM19 16a3 3 0 1 1-6 0 3 3 0 0 1 6 0z"
                    : (pf.kind === "timer" || pf.kind === "timer_end") ? "M12 6a8 8 0 1 0 0 16 8 8 0 0 0 0-16zM12 10v4l2.5 2M9.5 2h5"
                    : pf.bellPath
-            color: pf.kind === "question" ? Theme.accent : (pf.kind === "rest" ? pf.mutedInk : pf.ink)
+            color: pf.kind === "question" || (pf.kind === "rest" && pf.hasPill && Pill.decisionsWaiting) ? Theme.accent
+                   : pf.kind === "rest" ? pf.mutedInk : pf.ink
         }
     }
 
@@ -182,36 +207,13 @@ Item {
         id: content
         visible: !pf.vertical
         anchors.fill: parent
-        anchors.topMargin: pf.cardShown ? 8 : (pf.expanded ? 10 : 0)
-        anchors.bottomMargin: pf.cardShown ? 8 : (pf.expanded ? 10 : 0)
+        anchors.topMargin: pf.cardShown ? 8 : (pf.expanded ? 6 : 0)
+        anchors.bottomMargin: pf.cardShown ? 8 : (pf.expanded ? 6 : 0)
         // the zone pads the sides already
         clip: true
 
-        // 1. Rest state: "Nothing needs you"
-        Text {
-            objectName: "pillRestLabel"
-            visible: !pf.cardShown && (pf.kind === "rest" || (pf.locked && pf.kind !== "volume" && pf.kind !== "media"))
-            anchors.centerIn: parent
-            width: Math.min(implicitWidth, parent.width)
-            text: qsTr("Nothing needs you")
-            textFormat: Text.PlainText
-            elide: Text.ElideRight
-            horizontalAlignment: Text.AlignHCenter
-            font.family: Theme.fontStack
-            font.pixelSize: pf.labelPx
-            font.weight: Font.Normal
-            color: pf.mutedInk
-            Accessible.role: pf.locked ? Accessible.StaticText : Accessible.Button
-            Accessible.name: text
-            Accessible.description: pf.locked ? "" : qsTr("Opens the timer")
-            Accessible.onPressAction: if (!pf.locked) pf.openCard()
-            MouseArea {  // press the resting pill to start a timer
-                anchors.fill: parent
-                enabled: !pf.locked && !pf.vertical
-                cursorShape: Qt.PointingHandCursor
-                onClicked: pf.openCard()
-            }
-        }
+        // 1. Rest state: PillRest.qml
+        PillRest { face: pf }
 
         // 2. Volume / Brightness state (1.5 s from taos-pilld)
         RowLayout {
@@ -435,7 +437,7 @@ Item {
                         // The question these buttons were made for, from the model and not from the pill's present
                         // item, so a swap under the pointer can never send an answer for the newly arrived question.
                         readonly property int boundNotifyId: modelData.notifyId
-                        readonly property bool isPrimary: index === pf.actions.length - 1
+                        readonly property bool isPrimary: modelData.role === "primary" && index === pf.actions.length - 1
                         readonly property bool isKbdFocus: pf.keyboardFocused && pf.focusedActionIndex === index
                         objectName: "pillAction:" + modelData.key
                         height: 34

@@ -30,9 +30,9 @@ BUILD = os.environ.get("TAOS_BARMENUS_BUILD", "")
 class Bar:
     """barprobe, asked over its stdin."""
 
-    def __init__(self, s):
+    def __init__(self, s, program=""):
         self.s = s
-        self.p = subprocess.Popen([os.path.join(BUILD, "barprobe")], env=s.env, stdin=subprocess.PIPE,
+        self.p = subprocess.Popen([program or os.path.join(BUILD, "barprobe")], env=s.env, stdin=subprocess.PIPE,
                                   stdout=subprocess.PIPE, text=True)
         s.procs.append(self.p)
 

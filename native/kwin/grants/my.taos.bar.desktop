@@ -1,0 +1,10 @@
+[Desktop Entry]
+# The top bar of taOS. It manages windows (the Window menu: close, minimise, full size, move to another desktop or
+# screen) through a KWin interface that KWin gives only to the programs a desktop file names: KWin follows the link in
+# Exec and matches the running program's real path, so a copy elsewhere, a script or another program gets nothing.
+# The bar asks for one window at a time, the focused one. Screen locked: it acts on none.
+Type=Application
+Name=taOS top bar
+Exec=/opt/taos/shell/bin/taos-bar
+NoDisplay=true
+X-KDE-Wayland-Interfaces=org_kde_plasma_window_management

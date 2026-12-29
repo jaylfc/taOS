@@ -21,7 +21,7 @@ add_library(taosdock_core STATIC
     src/dockipc.cpp src/dockipc.h src/dockvalues.h
     src/livesources.cpp src/livesources.h
     src/decisioncount.cpp src/decisioncount.h
-    src/pillclient.cpp src/pillclient.h
+    src/pillclient.cpp src/pillclient_rest.cpp src/pillclient.h
     src/dockmetrics.cpp src/dockmetrics_limits.cpp src/dockmetrics.h src/controllerrequest.h
     src/ailimits.cpp src/ailimits.h src/ailimits_pace.cpp src/ailimits_pace.h src/limitswarn.cpp src/limitswarn.h
     src/quicktools.cpp src/quicktools.h
@@ -111,6 +111,7 @@ qt_add_resources(taos-dock dock_resources
         qml/ClockFace.qml
         qml/StatusFace.qml
         qml/PillFace.qml
+        qml/PillRest.qml
         qml/PillGlyph.qml
         qml/PillKey.qml
         qml/PillCover.qml
@@ -241,7 +242,7 @@ qt_add_resources(test_quicksettings quicksettings_dock_resources PREFIX /taos/do
     qml/Dock.qml qml/Taskbar.qml qml/TaskbarButton.qml qml/DockItem.qml qml/DockMenu.qml qml/DockCustomise.qml qml/DockEditLayer.qml
     qml/DockAddList.qml qml/DockLook.qml qml/DockSegments.qml qml/DockButton.qml qml/DockSectionGlyph.qml qml/DockSliderRow.qml
     qml/Tip.qml qml/MenuGlyph.qml qml/MenuPanel.qml qml/DockGlass.qml qml/ItemFace.qml qml/ZoneGlyph.qml qml/ClockFace.qml
-    qml/StatusFace.qml qml/PillFace.qml qml/PillGlyph.qml qml/PillKey.qml qml/PillCover.qml qml/PillBars.qml qml/PillMedia.qml
+    qml/StatusFace.qml qml/PillFace.qml qml/PillRest.qml qml/PillGlyph.qml qml/PillKey.qml qml/PillCover.qml qml/PillBars.qml qml/PillMedia.qml
     qml/PillTransport.qml qml/PillTimerText.qml qml/PillTimerStatus.qml qml/PillCard.qml qml/PillSeek.qml qml/PillCode.qml
     qml/MetricFace.qml qml/RingGauge.qml qml/LimitsPanel.qml qml/LimitsCard.qml qml/QuickSettings.qml qml/QsTile.qml qml/QsAction.qml qml/QsGlyph.qml qml/QsFoot.qml qml/QsMain.qml)
 qt_add_resources(test_quicksettings quicksettings_bar_resources
@@ -260,7 +261,7 @@ qt_add_resources(test_dockpill dockpill_dock_resources
     BASE ${CMAKE_CURRENT_SOURCE_DIR}
     FILES qml/Dock.qml qml/Taskbar.qml qml/TaskbarButton.qml qml/DockItem.qml qml/DockMenu.qml
         qml/DockCustomise.qml qml/DockEditLayer.qml qml/DockAddList.qml qml/DockLook.qml qml/DockSegments.qml qml/DockButton.qml qml/DockSectionGlyph.qml qml/DockSliderRow.qml qml/Tip.qml qml/MenuGlyph.qml qml/MenuPanel.qml qml/DockGlass.qml
-        qml/ItemFace.qml qml/ZoneGlyph.qml qml/ClockFace.qml qml/StatusFace.qml qml/PillFace.qml
+        qml/ItemFace.qml qml/ZoneGlyph.qml qml/ClockFace.qml qml/StatusFace.qml qml/PillFace.qml qml/PillRest.qml
         qml/PillGlyph.qml qml/PillKey.qml qml/PillCover.qml qml/PillBars.qml qml/PillMedia.qml qml/PillTransport.qml
         qml/PillTimerText.qml qml/PillTimerStatus.qml qml/PillCard.qml qml/PillSeek.qml qml/PillCode.qml
         qml/MetricFace.qml qml/RingGauge.qml qml/LimitsPanel.qml qml/LimitsCard.qml qml/QuickSettings.qml
@@ -277,6 +278,21 @@ target_include_directories(test_dockpill PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../
 target_compile_definitions(test_dockpill PRIVATE TAOS_DOCK_FIXTURES="${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures"
     TAOS_DOCK_QML_DIR="${CMAKE_CURRENT_SOURCE_DIR}/qml" TAOS_BAR_QML_DIR="${CMAKE_CURRENT_SOURCE_DIR}/../bar/qml" TAOS_DBUS_DAEMON="dbus-daemon")
 add_test(NAME test_dockpill COMMAND test_dockpill)
+
+qt_add_executable(test_dockpillwaiting tests/test_dockpillwaiting.cpp)
+target_link_libraries(test_dockpillwaiting PRIVATE taosdock_core taosbar_core taospilld_core Qt6::Test Qt6::Quick Qt6::Qml Qt6::DBus)
+target_include_directories(test_dockpillwaiting PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../bar/tests)
+target_compile_definitions(test_dockpillwaiting PRIVATE TAOS_DOCK_FIXTURES="${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures"
+    TAOS_DOCK_QML_DIR="${CMAKE_CURRENT_SOURCE_DIR}/qml" TAOS_DBUS_DAEMON="dbus-daemon")
+add_test(NAME test_dockpillwaiting COMMAND test_dockpillwaiting)
+set_tests_properties(test_dockpillwaiting PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_QUICK_BACKEND=software;LC_ALL=C;QT_LINUX_ACCESSIBILITY_ALWAYS_ON=1" TIMEOUT 120)
+# The answers of a question in the pill: which is painted, in what order, and where Enter lands.
+qt_add_executable(test_dockpillanswers tests/test_dockpillanswers.cpp)
+target_link_libraries(test_dockpillanswers PRIVATE taosdock_core taosbar_core taospilld_core Qt6::Test Qt6::Quick Qt6::Qml Qt6::DBus)
+target_include_directories(test_dockpillanswers PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../bar/tests)
+target_compile_definitions(test_dockpillanswers PRIVATE TAOS_DOCK_QML_DIR="${CMAKE_CURRENT_SOURCE_DIR}/qml" TAOS_DBUS_DAEMON="dbus-daemon")
+add_test(NAME test_dockpillanswers COMMAND test_dockpillanswers)
+set_tests_properties(test_dockpillanswers PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_QUICK_BACKEND=software;LC_ALL=C.UTF-8" TIMEOUT 120)
 set_tests_properties(test_dockpill PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_QUICK_BACKEND=software;LC_ALL=C" TIMEOUT 120)
 
 qt_add_executable(test_dockmedia tests/test_dockmedia.cpp ../pilld/tests/fakeplayer.h)
@@ -292,7 +308,7 @@ qt_add_resources(test_dockcard dockcard_resources
     BASE ${CMAKE_CURRENT_SOURCE_DIR}
     FILES qml/Dock.qml qml/Taskbar.qml qml/TaskbarButton.qml qml/DockItem.qml qml/DockMenu.qml
         qml/DockCustomise.qml qml/DockEditLayer.qml qml/DockAddList.qml qml/DockLook.qml qml/DockSegments.qml qml/DockButton.qml qml/DockSectionGlyph.qml qml/DockSliderRow.qml qml/Tip.qml qml/MenuGlyph.qml qml/MenuPanel.qml qml/DockGlass.qml
-        qml/ItemFace.qml qml/ZoneGlyph.qml qml/ClockFace.qml qml/StatusFace.qml qml/PillFace.qml
+        qml/ItemFace.qml qml/ZoneGlyph.qml qml/ClockFace.qml qml/StatusFace.qml qml/PillFace.qml qml/PillRest.qml
         qml/PillGlyph.qml qml/PillKey.qml qml/PillCover.qml qml/PillBars.qml qml/PillMedia.qml qml/PillTransport.qml
         qml/PillTimerText.qml qml/PillTimerStatus.qml qml/PillCard.qml qml/PillSeek.qml qml/PillCode.qml
         qml/MetricFace.qml qml/RingGauge.qml qml/LimitsPanel.qml qml/LimitsCard.qml qml/QuickSettings.qml
@@ -338,7 +354,7 @@ foreach(_t test_dockagents test_dockailimitspanel)
         qml/Dock.qml qml/Taskbar.qml qml/TaskbarButton.qml qml/DockItem.qml qml/DockMenu.qml qml/DockCustomise.qml qml/DockEditLayer.qml
         qml/DockAddList.qml qml/DockLook.qml qml/DockSegments.qml qml/DockButton.qml qml/DockSectionGlyph.qml qml/DockSliderRow.qml
         qml/Tip.qml qml/MenuGlyph.qml qml/MenuPanel.qml qml/DockGlass.qml qml/ItemFace.qml qml/ZoneGlyph.qml qml/ClockFace.qml
-        qml/StatusFace.qml qml/PillFace.qml qml/PillGlyph.qml qml/PillKey.qml qml/PillCover.qml qml/PillBars.qml qml/PillMedia.qml
+        qml/StatusFace.qml qml/PillFace.qml qml/PillRest.qml qml/PillGlyph.qml qml/PillKey.qml qml/PillCover.qml qml/PillBars.qml qml/PillMedia.qml
         qml/PillTransport.qml qml/PillTimerText.qml qml/PillTimerStatus.qml qml/PillCard.qml qml/PillSeek.qml qml/PillCode.qml
         qml/MetricFace.qml qml/RingGauge.qml qml/LimitsPanel.qml qml/LimitsCard.qml qml/AgentsPanel.qml qml/AgentLine.qml qml/AgentsMenu.qml qml/AgentButton.qml)
     target_link_libraries(${_t} PRIVATE taosdock_core taosbar_core taostoasts_core taosplugins_core LayerShellQt::Interface Qt6::Test Qt6::Quick Qt6::Qml Qt6::DBus)

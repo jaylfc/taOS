@@ -17,5 +17,4 @@
 
 - A login code, the volume level, the brightness level, a new message and a finished timer are shown over a waiting
   question for as long as they last, then the question returns. While a question waits, the music and timer card does not open.
-- Known limits: questions asked before you signed in, or before the desktop started, are still only counted on the
-  Decisions icon and do not appear in the pill. A pairing or access request answered elsewhere can still stay here.
+- Known limits: a pairing or access request answered elsewhere can still stay here.

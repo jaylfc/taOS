@@ -8,6 +8,7 @@
 #include <QtQml>
 
 #include "appmenu/appmenucontroller.h"
+#include "appmenu/plasmawindows.h"
 #include "barmanager.h"
 #include "barprefs.h"
 #include "lockwatch.h"
@@ -29,6 +30,9 @@ BarShell::BarShell(Taos::Pairing::LockWatch *lock, MenuHost *host, QObject *pare
         bus, runtime.isEmpty() ? QString() : runtime + QStringLiteral("/taos-bar-menus.json"));
     m_menu = std::make_unique<AppMenuController>(m_windows.get(), m_registrar.get(), bus);
     m_menu->setLockProbe([lock] { return lock->locked(); });
+    m_actions = std::make_unique<PlasmaWindows>();
+    m_menu->setWindowActions(m_actions.get());
+    m_actions->start();
     connect(lock, &Taos::Pairing::LockWatch::lockedChanged, m_menu.get(), &AppMenuController::update);
     connect(host, &MenuHost::openChanged, this, [this] {
         m_menu->setOpen(m_host->isOpen() && m_host->menuKind() == QLatin1String("app"));
