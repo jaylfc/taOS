@@ -19,7 +19,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import pytest
 
 from tinyagentos.routes.store_install import _legacy_install
-from tests.test_routes_store_install import (
+from test_routes_store_install import (
     _make_installed_apps,
     _make_registry,
     _make_service_manifest,
