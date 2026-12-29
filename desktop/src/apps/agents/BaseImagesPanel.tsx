@@ -6,7 +6,7 @@ import {
   RefreshCw,
   HardDrive,
 } from "lucide-react";
-import { Card } from "@/components/ui";
+import { CARD } from "./look";
 import {
   parseBaseImagesResponse,
   formatBytes,
@@ -184,7 +184,7 @@ export function BaseImagesPanel({ page = false }: { page?: boolean } = {}) {
         </p>
 
         {/* Aggregate disk usage + prefetch toggle */}
-        <Card className="flex items-center justify-between gap-3 px-4 py-3">
+        <div className={`${CARD} flex items-center justify-between gap-3 px-4 py-3`}>
           <div className="flex items-center gap-2 min-w-0">
             <HardDrive size={16} className="text-accent shrink-0" aria-hidden />
             <div className="min-w-0">
@@ -205,7 +205,7 @@ export function BaseImagesPanel({ page = false }: { page?: boolean } = {}) {
               disabled={prefetchBusy}
             />
           </div>
-        </Card>
+        </div>
 
         {notice && (
           <p className="text-xs text-[var(--color-shell-hue-green)]" role="status">{notice}</p>

@@ -208,6 +208,7 @@ export function AssignAgentToProjectDialog({
 
             <fieldset className="m-0 rounded-[20px] border-0 bg-shell-surface px-4 py-2">
               <legend className={`${HEADING} float-left w-full py-1`}>Scopes</legend>
+              <div className="clear-both" />
               {SCOPE_PRESETS.map((s) => (
                 <label key={s.value} className="flex min-h-11 items-center gap-2 text-sm">
                   <input

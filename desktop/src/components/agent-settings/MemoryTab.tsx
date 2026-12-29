@@ -67,13 +67,13 @@ export function MemoryTab({ agent, onUpdated }: MemoryTabProps) {
   return (
     <div className="flex flex-col gap-4 p-4 h-full overflow-auto">
       {/* Plugin selector */}
-      <section>
+      <section className="shrink-0">
         <h3 className={`${HEADING} mb-2`}>Memory plugin</h3>
         <div className="flex flex-wrap items-center gap-3">
           <select
             value={plugin}
             onChange={(e) => changePlugin(e.target.value)}
-            className={`${FIELD} w-56`}
+            className={`${FIELD} !w-56`}
             aria-label="Memory plugin"
           >
             <option value="taosmd">taOSmd (built-in)</option>
@@ -143,7 +143,7 @@ export function MemoryTab({ agent, onUpdated }: MemoryTabProps) {
                 <select
                   value={librarian.fanout?.default || "low"}
                   onChange={(e) => patchLib({ fanout: e.target.value })}
-                  className={`${FIELD} w-32`}
+                  className={`${FIELD} !w-32`}
                   aria-label="Librarian fanout level"
                 >
                   {["off", "low", "med", "high"].map((l) => (

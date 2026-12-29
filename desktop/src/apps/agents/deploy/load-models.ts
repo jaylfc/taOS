@@ -64,7 +64,7 @@ export async function loadDeployModels(
         });
       } catch { complete = false; }
 
-      // Fetch cloud provider models from LiteLLM's /v1/models passthrough unknown
+      // Fetch cloud provider models from LiteLLM's /v1/models passthrough,
       // this is the authoritative list of what the proxy actually routes,
       // so it stays in sync with provider config reloads and catches models
       // that /api/providers misses (e.g. kilocode's "kilo-auto/free" alias
@@ -84,12 +84,12 @@ export async function loadDeployModels(
 
         // Build id → (provider-name, kind) map. We classify providers
         // into 'cloud' (CLOUD_PROVIDER_TYPES e.g. openai / anthropic /
-        // openrouter / kilocode / openai-compatible) and 'network' unknown
+        // openrouter / kilocode / openai-compatible) and 'network',
         // anything whose `source` field starts with `worker:` is a
         // remote worker / network-attached backend (remote ollama,
         // remote llama.cpp, etc., per ProvidersApp's classification).
         // Network providers map onto the picker's 'worker' source tab
-        // since that's what they conceptually are. Filed as #356 unknown
+        // since that's what they conceptually are. Filed as #356:
         // network providers were silently dropped before.
         // Three lanes: cloud, worker (network-attached, source starts
         // with "worker:"), and controller (everything else, backends

@@ -104,12 +104,12 @@ export function PermissionsTab({ agent, onUpdated }: PermissionsTabProps) {
     key: "filesystem" | "network" | "clipboard" | "camera" | "audio",
     options: string[],
   ) => (
-    <section className="flex min-h-11 flex-wrap items-center justify-between gap-3">
+    <section className="flex min-h-11 shrink-0 flex-wrap items-center justify-between gap-3">
       <h3 className={HEADING}>{label}</h3>
       <select
         value={form[key]}
         onChange={(e) => setField(key, e.target.value as PermissionsForm[typeof key])}
-        className={`${FIELD} w-48`}
+        className={`${FIELD} !w-48`}
         aria-label={label}
         disabled={saving}
       >
@@ -132,11 +132,11 @@ export function PermissionsTab({ agent, onUpdated }: PermissionsTabProps) {
       {field("Filesystem", "filesystem", FILESYSTEM_OPTIONS)}
       {field("Network", "network", NETWORK_OPTIONS)}
       {form.network === "allowlist" && (
-        <section>
+        <section className="shrink-0">
           <textarea
             value={form.network_allowlist ?? (declared.network_allowlist ?? []).join("\n")}
             onChange={(e) => setField("network_allowlist", e.target.value)}
-            className={AREA}
+            className={`${AREA} shrink-0`}
             rows={4}
             placeholder={"One host per line\nexample.com"}
             aria-label="Network allowlist"
