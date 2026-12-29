@@ -9,6 +9,7 @@ Item {
     required property var machines
     property string page: "machines"
     signal pageChosen(string id)
+    signal addAsked()
 
     SideList {
         anchors.fill: parent
@@ -29,6 +30,26 @@ Item {
                 {id: "devices", text: qsTr("Devices")}
             ]
             onActivated: function(id) { Qt.callLater(function() { root.pageChosen(id) }) }
+        }
+
+        StatusBanner {
+            objectName: "addNoticeBanner"
+            Layout.fillWidth: true
+            text: root.machines.addNotice
+            tone: "success"
+            glyph: "check-circle"
+        }
+
+        PillButton {
+            objectName: "addComputerBtn"
+            Layout.fillWidth: true
+            Layout.topMargin: Look.space3
+            Layout.bottomMargin: Look.space2
+            visible: root.machines.admin
+            big: true
+            glyph: "plus"
+            text: qsTr("Add a computer")
+            onClicked: root.addAsked()
         }
 
         StatusBanner {

@@ -218,6 +218,9 @@ pub struct Agent {
     /// The chat model.
     #[serde(default, deserialize_with = "null_default")]
     pub model: String,
+    /// Other models it may use; empty when none are listed.
+    #[serde(default, deserialize_with = "lenient_vec")]
+    pub permitted_models: Vec<String>,
     /// Stored status, before the live overlay.
     #[serde(default = "stopped")]
     pub status: StoredStatus,
