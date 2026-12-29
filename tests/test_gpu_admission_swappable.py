@@ -65,13 +65,33 @@ def _non_swappable_engine() -> EngineSpec:
     )
 
 
+class _LoadedAdapter:
+    """A swap candidate: an engine whose status() reports it loaded and holding
+    ``resident_mb`` (tsk-nu7htk round 3 reads the resident size from status().card,
+    not from memory_mib). The card match is by the spec's gpu field.
+    """
+
+    def __init__(self, spec: EngineSpec, resident_mb: int):
+        self.spec = spec
+        self._resident_mb = resident_mb
+
+    async def status(self) -> dict:
+        return {"state": "ready", "held": True, "holder": "job",
+                "card": {"used_mib": self._resident_mb, "total_mib": 24576}}
+
+
 def _mgr_with_card(engine_specs) -> ClusterManager:
+    """A manager whose one provider (tsk-nu7htk round 3) offers the specs as
+    loaded adapters, so the swap admission reads a real engine status. The
+    resident figure is the card's used memory (24092): the resident engine holds
+    the card, so the honest claim is covered without over-claiming.
+    """
     mgr = ClusterManager()
     w = _worker()
     from tinyagentos.cluster.gpu_devices import apply_device_report
     apply_device_report(w, CARD_ROWS, age_ms=0)
     mgr._workers["gpu-node"] = w
-    mgr._engine_specs = engine_specs
+    mgr._engine_provider = lambda: [_LoadedAdapter(s, 24092) for s in engine_specs]
     return mgr
 
 
@@ -153,8 +173,14 @@ async def test_claim_route_reports_swap_engine_and_device(client, app):
         gpu_devices_age_ms=0,
     )
     # A swappable exclusive default engine on that card, with an engine-ctl.
+    # tsk-nu7htk round 3: the provider reads the broker's adapters at claim time,
+    # so the adapter reports its own loaded status (resident size from status().card).
+    async def _loaded_status():
+        return {"state": "ready", "held": True, "holder": "job",
+                "card": {"used_mib": 24092, "total_mib": 24576}}
+
     app.state.gpu_broker = SimpleNamespace(adapters={
-        "strata-default": SimpleNamespace(spec=_swappable_engine()),
+        "strata-default": SimpleNamespace(spec=_swappable_engine(), status=_loaded_status),
     })
 
     auth = {"Authorization": f"Bearer {app.state.auth.get_local_token()}"}

@@ -14,3 +14,13 @@
   engine really holds is reclaimable (its stated or measured resident figure);
   memory another program holds is not, and an engine with no known resident
   figure is refused rather than assumed to free the whole card.
+- The reclaimable figure is the engine's own reported state, not the job's
+  stated memory: admission now reads the resident size from the engine's
+  status() (status().card), admits "with swap" only when the engine is loaded
+  now, and never reclaims more than the card's used memory. An engine that is
+  not loaded, whose status is unknown or stale, or whose status cannot be read
+  frees nothing.
+- The engine adapters admission swaps on come from ONE start-up source the
+  manager holds, read at claim time, so a claim made by the queue itself behaves
+  exactly like one through the HTTP route; the route no longer writes the
+  admission's engine list on each claim.

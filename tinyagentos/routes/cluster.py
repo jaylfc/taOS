@@ -1425,12 +1425,8 @@ async def claim_lease(request: Request, body: LeaseClaimRequest):
         caller = body.caller
     
     cluster = request.app.state.cluster_manager
-    # tsk-nu7htk: hand admission the controller's gpu_engines so a claim on a
-    # card held by a swappable resident engine is admitted "with swap" instead
-    # of 409. The broker may not be built; empty specs = no swap.
-    broker = getattr(request.app.state, "gpu_broker", None)
-    adapters = getattr(broker, "adapters", None) or {}
-    cluster._engine_specs = [a.spec for a in adapters.values() if getattr(a, "spec", None) is not None]
+    # The engine adapters admission swaps on are read from the one start-up
+    # provider the manager holds (tsk-nu7htk round 3); the route sets nothing.
     lease = await cluster.claim_lease(
         resource_id=body.resource_id,
         caller=caller,

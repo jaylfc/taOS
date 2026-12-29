@@ -2283,6 +2283,12 @@ def create_app(data_dir: Path | None = None, catalog_dir: Path | None = None) ->
     app.state.store_signing_pubkey = None  # set by lifespan
     app.state.hardware_profile = hardware_profile
     app.state.cluster_manager = cluster_manager
+    # tsk-nu7htk: admission swaps on the engine adapters the broker holds. ONE
+    # source for every claim (the queue's own included): read the present
+    # adapters at claim time, so a broker built later is picked up. The route
+    # sets nothing (round 3).
+    cluster_manager._engine_provider = lambda: list(
+        (getattr(getattr(app.state, "gpu_broker", None), "adapters", None) or {}).values())
     app.state.task_router = task_router
     app.state.capabilities = cap_checker
     app.state.training = training_manager

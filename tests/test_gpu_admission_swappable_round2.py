@@ -54,12 +54,29 @@ def _engine(worker: str | None = None, memory_mib: int | None = None) -> EngineS
     )
 
 
+class _ResidentAdapter:
+    """A swap candidate whose status() reports the engine loaded and holding the
+    spec's stated memory_mib as its resident size. tsk-nu7htk round 3 reads the
+    resident size from status().card, not from memory_mib, so the fixture states
+    the figure the way a real engine's status does (adapters.py:90). A spec with
+    memory_mib None reports no card figure: an unknown resident size.
+    """
+
+    def __init__(self, spec: EngineSpec):
+        self.spec = spec
+
+    async def status(self) -> dict:
+        resident = self.spec.memory_mib
+        card = {"used_mib": resident, "total_mib": 24576} if resident is not None else {}
+        return {"state": "ready", "held": True, "holder": "job", "card": card}
+
+
 def _mgr(worker: WorkerInfo, engine_specs) -> ClusterManager:
     mgr = ClusterManager()
     from tinyagentos.cluster.gpu_devices import apply_device_report
     apply_device_report(worker, CARD_ROWS, age_ms=0)
     mgr._workers[worker.name] = worker
-    mgr._engine_specs = engine_specs
+    mgr._engine_provider = lambda: [_ResidentAdapter(s) for s in engine_specs]
     return mgr
 
 

@@ -159,40 +159,6 @@ def _leasable(worker, name: str) -> bool:
     return name in resources if resources else name.startswith("gpu-")
 
 
-def swappable_engine_on_card(device: dict | None, engine_specs, worker_name: str):
-    """The resident engine the queue could unload to free a card, or None.
-
-    A card reads as nearly full when a resident engine holds its memory. That
-    memory is reclaimable only when an engine on the same card is one taOS can
-    unload: an ``exclusive`` or ``default`` gpu_engines entry with an engine-ctl
-    that can stop it (``restart_support`` True), on this worker. The engine's
-    ``gpu`` field names the card by index or uuid. Returns the EngineSpec or
-    None; the caller decides whether the freed memory covers the claim.
-    """
-    if not device or not engine_specs:
-        return None
-    from tinyagentos.gpu_broker.registry import restart_support
-    card_index = str(device.get("index", ""))
-    card_uuid = (device.get("uuid") or "").casefold()
-    # An engine without a worker field is hosted by THIS controller (registry.py:
-    # "None = this controller"). Map None/"" to the controller's own worker name
-    # ("local") so the engine is swappable only on the controller's card, not on
-    # any remote worker (tsk-nu7htk round 2, point 1).
-    controller_name = "local"  # card_source.LOCAL
-    for spec in engine_specs:
-        spec_worker = spec.worker if spec.worker not in (None, "") else controller_name
-        if spec_worker != worker_name:
-            continue
-        if not (spec.exclusive or spec.default):
-            continue
-        if restart_support(spec)[0] is not True:
-            continue
-        gpu = str(spec.gpu or "")
-        if gpu and (gpu == card_index or gpu.casefold() == card_uuid):
-            return spec
-    return None
-
-
 def pick_any(worker, required_mb: int, leased: set[str], now: float | None = None) -> str | None:
     """The card ``any`` resolves to: free, leasable, with the most room.
 
@@ -231,26 +197,158 @@ def resolve_resource(worker, name: str, required_mb: int, leased: set[str],
     return device["id"] if device is not None else name
 
 
-def vram_refusal(worker, resource: str, required_mb: int, leases, now: float | None = None,
-                 engine_specs=None):
-    """``(reason or None, device view or None, swap_engine or None)`` for a
-    claim of *required_mb*.
+def swap_candidates(worker_name: str, adapters):
+    """The engine adapters taOS could unload to free a card on *worker_name*.
+
+    An ``exclusive`` or ``default`` gpu_engines entry with an engine-ctl that
+    can stop it (``restart_support`` True), hosted on *worker_name*. An engine
+    without a ``worker`` field is hosted by THIS controller (registry.py:
+    "None = this controller"), mapped to "local" so it is swappable only on the
+    controller's own card. The card match (``gpu`` index/uuid against a device)
+    is left to the caller; this is the worker / exclusivity / restart filter.
+    Each item is an adapter with ``.spec`` and an async ``.status()``.
+    """
+    from tinyagentos.gpu_broker.registry import restart_support
+    controller_name = "local"  # card_source.LOCAL
+    out = []
+    for adapter in adapters or []:
+        spec = getattr(adapter, "spec", None)
+        if spec is None:
+            continue
+        spec_worker = spec.worker if spec.worker not in (None, "") else controller_name
+        if spec_worker != worker_name:
+            continue
+        if not (spec.exclusive or spec.default):
+            continue
+        if restart_support(spec)[0] is not True:
+            continue
+        out.append(adapter)
+    return out
+
+
+def _card_matches(spec, device: dict) -> bool:
+    """The engine's ``gpu`` field names the card by index or uuid."""
+    if not device:
+        return False
+    card_index = str(device.get("index", ""))
+    card_uuid = (device.get("uuid") or "").casefold()
+    gpu = str(spec.gpu or "")
+    return bool(gpu) and (gpu == card_index or gpu.casefold() == card_uuid)
+
+
+def resident_from_status(status) -> int | None:
+    """The engine's resident size from its own ``status()``, or None.
+
+    adapters.py:90: "the resident size is read from status().card". A missing,
+    non-integer or non-positive ``card.used_mib`` reads as unknown (None); the
+    caller refuses on unknown rather than assuming the engine frees the card.
+    """
+    if not isinstance(status, dict):
+        return None
+    card = status.get("card")
+    if not isinstance(card, dict):
+        return None
+    used = card.get("used_mib")
+    if isinstance(used, bool) or not isinstance(used, int) or used <= 0:
+        return None
+    return used
+
+
+def _status_loaded(status) -> bool:
+    """True when the engine is live now. strata-ctl reports "ready" when loaded
+    and holding; any other state (unloaded, loading, failed, unknown) is not.
+    """
+    return isinstance(status, dict) and status.get("state") == "ready"
+
+
+async def swap_admit(device: dict, required_mb: int, leases, candidates,
+                     now: float | None = None) -> str | None:
+    """The display label of a resident engine to unload, or None to refuse.
+
+    A claim on a card that reads too full may be admitted "with swap" when a
+    resident engine on THAT card is loaded and its own ``status()`` reports a
+    resident size that covers the shortfall (tsk-nu7htk round 3). Only what the
+    engine really holds is reclaimable -- never more than the card's used
+    memory -- and an engine that is not loaded, unknown or whose status cannot
+    be read is refused: the claim must not assume it frees the card.
+
+    Each candidate is an adapter with an async ``.status()`` (adapters.py:90:
+    the resident size is read from status().card).
+    """
+    now = time.time() if now is None else now
+    if not device or device.get("free_mb") is None or required_mb <= 0:
+        return None
+    sampled = device.get("_sampled_at")
+    held = sum(
+        lease.required_vram_mb for lease in leases
+        if lease.resource_id.partition(":")[2] == device.get("id")
+        and (sampled is None or lease.granted_at > sampled)
+        and lease.expires_at > now
+    )
+    free = device["free_mb"] - held
+    if required_mb <= free:
+        return None
+    card_used = device.get("used_mb")
+    for adapter in candidates:
+        spec = adapter.spec
+        if not _card_matches(spec, device):
+            continue
+        try:
+            status = await adapter.status()
+        except Exception:  # noqa: BLE001 - an unreadable engine is no swap
+            continue
+        if not _status_loaded(status):
+            continue
+        resident = resident_from_status(status)
+        if resident is None:
+            continue  # unknown resident figure: refuse, do not reclaim all
+        reclaim = resident
+        if card_used is not None:
+            reclaim = min(reclaim, card_used)  # never more than the card's used memory
+        if required_mb <= free + reclaim:
+            return spec.display_label
+    return None
+
+
+async def admit_claim(worker, resource: str, required_mb: int, leases, engine_provider):
+    """``(refusal, device, swap_engine)`` for one claim (tsk-nu7htk round 3).
+
+    The plain VRAM check (vram_refusal) runs first. When the card reads too
+    full, the swap decision reads the resident engine's LIVE status through the
+    ONE start-up provider (``engine_provider``: a callable returning the present
+    engine adapters), so a claim by the queue itself behaves like one through
+    the route. Not loaded, unknown or unreadable = no swap.
+    """
+    refusal, device = vram_refusal(worker, resource, required_mb, leases)
+    if refusal is None or device is None or engine_provider is None:
+        return refusal, device, None
+    try:
+        swap = await swap_admit(device, required_mb, leases,
+                                swap_candidates(worker.name, engine_provider()))
+    except Exception:  # noqa: BLE001 - an engine the status cannot read frees nothing
+        swap = None
+    return (None, device, swap) if swap is not None else (refusal, device, None)
+
+
+def vram_refusal(worker, resource: str, required_mb: int, leases, now: float | None = None):
+    """``(reason or None, device view or None)`` for a claim of *required_mb*.
 
     *leases* are the worker's active leases. With per-card rows the claim is
     checked against the named card only; without them (older worker) against
     the worker's single figure, as before.
 
-    *engine_specs* are the controller's gpu_engines entries. When the named
-    card reads as too full but a resident engine taOS could unload holds its
-    memory (tsk-nu7htk), the claim is admitted "with swap" and the engine's
-    name is returned as the third element; the claim itself unloads nothing.
+    The "with swap" admission (a resident engine taOS could unload frees the
+    card) needs the engine's LIVE status, which is read asynchronously, so it
+    is decided by :func:`swap_admit` on the caller, not here: this returns the
+    plain refusal for a card that reads too full.
     """
     now = time.time() if now is None else now
     views = device_views(worker, now)
     if views is not None:
         device = find_device(views, resource)
         if device is None or device["free_mb"] is None or required_mb <= 0:
-            return None, device, None
+            return None, device
+        device = {**device, "_sampled_at": worker.gpu_devices_sampled_at}
         sampled = worker.gpu_devices_sampled_at
         held = sum(
             lease.required_vram_mb for lease in leases
@@ -259,26 +357,10 @@ def vram_refusal(worker, resource: str, required_mb: int, leases, now: float | N
         )
         free = device["free_mb"] - held
         if required_mb > free:
-            # tsk-nu7htk: the card may read full only because a resident
-            # engine holds its memory. If taOS could unload that engine, the
-            # freed memory covers the claim: admit "with swap".
-            swap = swappable_engine_on_card(device, engine_specs, worker.name)
-            if swap is not None:
-                # (round 2, point 2) Count only what the engine REALLY holds,
-                # not all used memory of the card: another program may hold the
-                # rest, and that is not reclaimable. The engine's stated figure
-                # (memory_mib) is its resident size; a per-card resident reading
-                # (resident_mb on the device row) wins when present. Unknown =
-                # refuse: do not assume the engine frees the whole card.
-                held_by_engine = device.get("resident_mb")
-                if held_by_engine is None:
-                    held_by_engine = getattr(swap, "memory_mib", None)
-                if held_by_engine is not None and required_mb <= free + int(held_by_engine):
-                    return None, device, swap.display_label
-            return f"{resource} has {free} MiB free, needs {required_mb} MiB", device, None
-        return None, device, None
+            return f"{resource} has {free} MiB free, needs {required_mb} MiB", device
+        return None, device
     if required_mb <= 0 or worker.free_vram_mb is None:
-        return None, None, None
+        return None, None
     # free_vram_mb is the latest heartbeat-reported free VRAM, so a leased
     # workload's allocation is already absent from it once sampled. Only count
     # leases granted after the sample time (receipt time for older workers):
@@ -290,5 +372,5 @@ def vram_refusal(worker, resource: str, required_mb: int, leases, now: float | N
     held = sum(lease.required_vram_mb for lease in leases if lease.granted_at > sample_time)
     free = worker.free_vram_mb - held
     if required_mb > free:
-        return f"{worker.name} has {free} MiB free, needs {required_mb} MiB", None, None
-    return None, None, None
+        return f"{worker.name} has {free} MiB free, needs {required_mb} MiB", None
+    return None, None

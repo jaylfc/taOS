@@ -5,17 +5,17 @@ import json
 import logging
 import secrets
 import time
-from typing import TYPE_CHECKING, Coroutine
+from typing import TYPE_CHECKING, Callable, Coroutine
 
 from tinyagentos.cluster.monitor_error import RepeatedErrorLog
 from tinyagentos.cluster.offline_alert import offline_alert_text, offline_duration_prefix
 from tinyagentos.cluster.gpu_devices import (
+    admit_claim,
     apply_device_report,
     apply_vram_report,
     device_views,
     find_device,
     resolve_resource,
-    vram_refusal,
 )
 from tinyagentos.cluster.worker_protocol import (
     RESOURCE_CLASS_RE,
@@ -104,7 +104,7 @@ class ClusterManager:
         # Maximum number of leases a single worker can hold (prevents DoS)
         self._max_leases_per_worker = max_leases_per_worker
         self._lease_seq = 0
-        self._engine_specs: list = []  # tsk-nu7htk: gpu_engines for swap admission
+        self._engine_provider: "Callable[[], list] | None" = None  # one start-up source of the live engine adapters (tsk-nu7htk)
 
     def _spawn_background_task(self, coro: Coroutine) -> asyncio.Task:
         """Create a fire-and-forget task that survives garbage collection.
@@ -943,10 +943,9 @@ class ClusterManager:
                 )
                 return None
 
-            refusal, device, swap_engine = vram_refusal(
+            refusal, device, swap_engine = await admit_claim(
                 worker, resource_id.partition(":")[2], required_vram_mb,
-                self._active_worker_leases(worker.name), engine_specs=getattr(self, "_engine_specs", None),
-            )
+                self._active_worker_leases(worker.name), self._engine_provider)
             if refusal is not None:
                 logger.debug("claim_lease: %s refused: %s", caller, refusal)
                 return None
