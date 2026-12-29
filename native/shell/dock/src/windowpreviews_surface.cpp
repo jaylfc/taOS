@@ -5,7 +5,11 @@
 #include <QGuiApplication>
 #include <QQuickItem>
 #include <QScreen>
+#include <QTimer>
 #include <cstdio>
+#ifdef __GLIBC__
+#include <malloc.h>
+#endif
 
 #include "dockcontroller.h"
 #include "glassregion.h"
@@ -14,6 +18,7 @@
 
 namespace {
 constexpr int kEdge = 8, kGap = 12;
+constexpr int kTrimMs = 500;   // after the view is gone: its render thread ends a moment later
 }
 
 PreviewSurface::PreviewSurface(WindowPreviews *previews, DockController *dock, QQmlEngine *engine, Theme *theme, QObject *parent)
@@ -37,6 +42,10 @@ void PreviewSurface::destroy() {
     m_view = nullptr;
     m_geometry = QRect();
     v->hide();
+#ifdef __GLIBC__
+    // glibc keeps what was freed; the pictures and the view are megabytes that would stay the dock's until it ends.
+    connect(v, &QObject::destroyed, this, [this] { QTimer::singleShot(kTrimMs, this, [] { malloc_trim(0); }); });
+#endif
     v->deleteLater();   // the call may come from a click inside it
 }
 

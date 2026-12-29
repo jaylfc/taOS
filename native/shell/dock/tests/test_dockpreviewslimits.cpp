@@ -4,6 +4,9 @@
 // the grant that lets KWin answer at all cannot express them. (Closing and a locked screen with the panel open:
 // test_dockpreviews.cpp.)
 #include <QDirIterator>
+#include <cstring>
+#include <vector>
+#include <unistd.h>
 
 #include "dockpreviews_rig.h"
 #include "lockwatch.h"
@@ -16,6 +19,10 @@ class DockPreviewLimits : public QObject, PreviewRig {
         openOn(QStringLiteral("foot"));
         QTRY_VERIFY(shot->asked.contains(QStringLiteral("{uuid-1}")));
         QVERIFY(!previews->pictures().contains(QStringLiteral("1")));
+    }
+    static long residentKiB() {
+        QFile f(QStringLiteral("/proc/self/statm"));
+        return f.open(QIODevice::ReadOnly) ? f.readAll().split(' ').value(1).toLong() * (sysconf(_SC_PAGESIZE) / 1024) : 0;
     }
     void aboutToLock() {
         service.send(QDBusMessage::createSignal(QStringLiteral("/org/freedesktop/ScreenSaver"),
@@ -109,6 +116,23 @@ private slots:
         QTest::qWait(800);
         QCOMPARE(shot->asked.size(), 3);
         QVERIFY(previews->pictures().isEmpty());
+    }
+    // The panel's view and its pictures are freed on closing, but glibc keeps freed pages unless told to give them
+    // back: on a real desktop the dock stayed some 50 MB larger. 56 MB of holes between kept blocks stand in for them.
+    void closingThePanelGivesTheMemoryBack() {
+#ifdef __GLIBC__
+        openOn(QStringLiteral("foot"));
+        QTRY_COMPARE(previews->pictures().size(), 3);
+        std::vector<char *> blocks(2048);
+        for (char *&b : blocks) { b = static_cast<char *>(malloc(32 * 1024)); memset(b, 1, 32 * 1024); }
+        for (size_t i = 0; i < blocks.size(); ++i)
+            if (i % 8 != 7) free(blocks[i]);
+        const long held = residentKiB();
+        previews->dismiss();
+        const auto back = [held] { return held - residentKiB() > 40 * 1024; };
+        QTRY_VERIFY_WITH_TIMEOUT(back(), 4000);
+        for (size_t i = 7; i < blocks.size(); i += 8) free(blocks[i]);
+#endif
     }
     void anUnknownLockStateAsksForNoPicture() {
         QVERIFY(service.unregisterService(QStringLiteral("org.freedesktop.ScreenSaver")));
