@@ -124,7 +124,7 @@ async def test_probe_cli_cannot_start_is_said_plainly(tmp_path, monkeypatch):
     monkeypatch.setattr(guard.sys, "executable", str(tmp_path / "no-such-python"))
     status = await guard.probe(data)
     assert status.state == "unavailable" and status.exit_code is None and status.can_serve is False
-    assert "Nothing was changed" in status.message and "Updates" in status.message
+    assert "Nothing was changed" in status.message and "Software update" in status.message
 
 
 @pytest.mark.asyncio
