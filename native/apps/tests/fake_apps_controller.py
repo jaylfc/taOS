@@ -36,6 +36,12 @@ def now():
     return time.time()
 
 
+def yesterday(t):
+    """25 hours ago, but never the day before yesterday (between 00:00 and 01:00 it would be)."""
+    d = time.localtime(t)
+    return max(t - 90000, time.mktime((d.tm_year, d.tm_mon, d.tm_mday - 1, 0, 0, 1, 0, 0, -1)))
+
+
 def seed():
     t = now()
     fc.state["notifications"] = [
@@ -57,7 +63,7 @@ def seed():
              read=False, source="app.installed", user_id=None, data=None),
         dict(id=5, timestamp=t - 4000, level="error", title="Backend down", message="llama.cpp stopped",
              read=True, source="backend.down", user_id=None, data=None),
-        dict(id=6, timestamp=t - 90000, level="info", title="Update available", message="taOS 1.2",
+        dict(id=6, timestamp=yesterday(t), level="info", title="Update available", message="taOS 1.2",
              read=True, source="system.update", user_id=None, data=None),
     ]
     fc.state["auth_requests"] = [

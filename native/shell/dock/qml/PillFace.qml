@@ -7,7 +7,7 @@ import Taos.Dock
 // The dock's pill island: face of taos-pilld (my.taos.Pilld).
 // States: rest ("Nothing needs you"), volume/brightness (1.5 s level bar), notification (elided, never overflows),
 // agent question (expanded >= 60 px height, radius 24, 10x14 padding, robot icon, title/body, answer buttons),
-// login code, and basic media/timer/privacy fallback. All untrusted text uses Text.PlainText; colours from Theme only.
+// login code, music and timer (PillMedia, PillTimerStatus, the open PillCard) and a privacy fallback. All untrusted text uses Text.PlainText; colours from Theme only.
 Item {
     id: pf
     property bool vertical: false
@@ -19,6 +19,12 @@ Item {
     readonly property bool expanded: hasPill && Pill.expanded
     readonly property bool locked: hasPill && Pill.locked
     readonly property var actions: hasPill ? Pill.actions : []
+    readonly property bool cardShown: hasPill && Pill.cardShown
+    readonly property var media: hasPill ? Pill.media : ({})
+    readonly property var timer: hasPill ? Pill.timer : ({})
+    // Nothing moves and nothing ticks in a hidden window or a dock that has slid away.
+    readonly property bool onScreen: visible && Window.visibility !== Window.Hidden
+                                     && !(Dock.autohide === true && Dock.revealed === false)
     readonly property int labelPx: Math.max(11, Math.round(Theme.fontSize * 14 / 13))
     readonly property int subPx: Math.max(10, Math.round(Theme.fontSize * 12.5 / 13))
     readonly property color ink: Theme.text
@@ -43,16 +49,29 @@ Item {
 
     // Reset focused action index to primary (last) button whenever a new question arrives.
     onActionsChanged: {
-        focusedActionIndex = actions.length > 0 ? actions.length - 1 : 0
+        if (!cardShown) focusedActionIndex = actions.length > 0 ? actions.length - 1 : 0  // the card keeps its place
     }
 
     function outputName() {
         return (typeof Screen !== "undefined" && Screen && Screen.name) ? Screen.name : ""
     }
 
+    function openCard() {
+        if (!hasPill || vertical) return
+        Pill.setOpen(true)
+        focusedActionIndex = cardLoader.item ? cardLoader.item.firstStop() : 0
+    }
+
     function activatePrimary() {
         if (!hasPill) return
-        if (kind === "question") {
+        if (cardShown && cardLoader.item) {
+            var list = cardLoader.item.controls()
+            if (list.length > 0) list[Math.max(0, Math.min(focusedActionIndex, list.length - 1))].activated()
+        } else if (kind === "media" && (locked || vertical)) {
+            Pill.mediaControl("playpause")
+        } else if (kind === "rest" || kind === "media" || kind === "timer" || kind === "timer_end") {
+            openCard()
+        } else if (kind === "question") {
             if (questionReadable) {
                 var idx = Math.max(0, Math.min(focusedActionIndex, actions.length - 1))
                 Pill.invokeAction(Pill.notifyId, actions[idx].key)
@@ -60,41 +79,21 @@ Item {
                 Pill.openCard(Pill.notifyId, outputName())
             }
         } else if (kind === "code" && Pill.itemId !== "") {
-            Pill.consumeCode(Pill.itemId)
+            Pill.copyCode(Pill.itemId)
         } else if (kind === "notification" && Pill.notifyId > 0) {
             Pill.openCard(Pill.notifyId, outputName())
         }
     }
 
+    readonly property Item card: cardLoader.item
+
     function moveActionFocus(delta) {
-        if (actions.length <= 1) return false
+        var count = cardShown && cardLoader.item ? cardLoader.item.controls().length : actions.length
+        if (count <= 1) return false
         var next = focusedActionIndex + delta
-        if (next < 0 || next >= actions.length) return false
+        if (next < 0 || next >= count) return false
         focusedActionIndex = next
         return true
-    }
-
-    component PillGlyph: Item {
-        id: pg
-        property string svgPath: ""
-        property color color: pf.ink
-        width: 18
-        height: 18
-        Shape {
-            width: 24; height: 24
-            scale: pg.width / 24.0
-            transformOrigin: Item.TopLeft
-            antialiasing: true
-            preferredRendererType: Shape.CurveRenderer
-            ShapePath {
-                strokeColor: pg.color
-                strokeWidth: 1.6
-                fillColor: "transparent"
-                capStyle: ShapePath.RoundCap
-                joinStyle: ShapePath.RoundJoin
-                PathSvg { path: pg.svgPath }
-            }
-        }
     }
 
     // Offscreen probe measuring exact action button row width using the same font and padding (+30, min 54).
@@ -170,6 +169,8 @@ Item {
             svgPath: pf.kind === "volume" ? (pf.hasPill && Pill.muted ? pf.sndMutedPath : pf.sndPath)
                    : pf.kind === "brightness" ? pf.sunPath
                    : pf.kind === "code" ? pf.keyPath
+                   : pf.kind === "media" ? "M9 18V5l10-2v13M9 18a3 3 0 1 1-6 0 3 3 0 0 1 6 0zM19 16a3 3 0 1 1-6 0 3 3 0 0 1 6 0z"
+                   : (pf.kind === "timer" || pf.kind === "timer_end") ? "M12 6a8 8 0 1 0 0 16 8 8 0 0 0 0-16zM12 10v4l2.5 2M9.5 2h5"
                    : pf.bellPath
             color: pf.kind === "question" ? Theme.accent : (pf.kind === "rest" ? pf.mutedInk : pf.ink)
         }
@@ -180,14 +181,15 @@ Item {
         id: content
         visible: !pf.vertical
         anchors.fill: parent
-        anchors.topMargin: pf.expanded ? 10 : 0
-        anchors.bottomMargin: pf.expanded ? 10 : 0
+        anchors.topMargin: pf.cardShown ? 8 : (pf.expanded ? 10 : 0)
+        anchors.bottomMargin: pf.cardShown ? 8 : (pf.expanded ? 10 : 0)
+        // the zone pads the sides already
         clip: true
 
         // 1. Rest state: "Nothing needs you"
         Text {
             objectName: "pillRestLabel"
-            visible: pf.kind === "rest" || (pf.locked && pf.kind !== "volume" && pf.kind !== "media")
+            visible: !pf.cardShown && (pf.kind === "rest" || (pf.locked && pf.kind !== "volume" && pf.kind !== "media"))
             anchors.centerIn: parent
             width: Math.min(implicitWidth, parent.width)
             text: qsTr("Nothing needs you")
@@ -198,12 +200,22 @@ Item {
             font.pixelSize: pf.labelPx
             font.weight: Font.Normal
             color: pf.mutedInk
+            Accessible.role: pf.locked ? Accessible.StaticText : Accessible.Button
+            Accessible.name: text
+            Accessible.description: pf.locked ? "" : qsTr("Opens the timer")
+            Accessible.onPressAction: if (!pf.locked) pf.openCard()
+            MouseArea {  // press the resting pill to start a timer
+                anchors.fill: parent
+                enabled: !pf.locked && !pf.vertical
+                cursorShape: Qt.PointingHandCursor
+                onClicked: pf.openCard()
+            }
         }
 
         // 2. Volume / Brightness state (1.5 s from taos-pilld)
         RowLayout {
             objectName: "pillLevelRow"
-            visible: pf.kind === "volume" || pf.kind === "brightness"
+            visible: !pf.cardShown && (pf.kind === "volume" || pf.kind === "brightness")
             anchors.fill: parent
             spacing: 10
 
@@ -252,7 +264,7 @@ Item {
         // 3. Notification state (elided, never pushes the row off screen; click opens full toast card, X dismisses)
         Item {
             objectName: "pillNotificationRow"
-            visible: !pf.locked && pf.kind === "notification"
+            visible: !pf.locked && !pf.cardShown && pf.kind === "notification"
             anchors.fill: parent
 
             MouseArea {
@@ -460,75 +472,58 @@ Item {
             }
         }
 
-        // 5. Login code state (never displays raw code; ConsumeCode copies & clears on click)
-        RowLayout {
+        // 5. Login code state (never displays raw code; Copy puts it on the clipboard, then consumes it)
+        PillCode {
             objectName: "pillCodeRow"
-            visible: !pf.locked && pf.kind === "code"
+            visible: !pf.locked && !pf.cardShown && pf.kind === "code"
             anchors.fill: parent
-            spacing: 10
-
-            PillGlyph {
-                Layout.alignment: Qt.AlignVCenter
-                svgPath: pf.keyPath
-                color: Theme.accent
-            }
-            Text {
-                Layout.fillWidth: true
-                Layout.alignment: Qt.AlignVCenter
-                text: pf.hasPill && Pill.appName !== "" ? qsTr("Code from %1").arg(Pill.appName) : qsTr("Login code")
-                textFormat: Text.PlainText
-                elide: Text.ElideRight
-                font.family: Theme.fontStack
-                font.pixelSize: pf.labelPx
-                font.weight: Font.DemiBold
-                color: pf.ink
-            }
-            Rectangle {
-                objectName: "pillCodeCopy"
-                Layout.alignment: Qt.AlignVCenter
-                height: 28
-                width: copyLbl.implicitWidth + 20
-                radius: 14
-                color: Theme.accent
-                Accessible.role: Accessible.Button
-                Accessible.name: qsTr("Copy login code")
-                Accessible.onPressAction: if (pf.hasPill) Pill.consumeCode(Pill.itemId)
-                Text {
-                    id: copyLbl
-                    anchors.centerIn: parent
-                    text: qsTr("Copy")
-                    textFormat: Text.PlainText
-                    font.family: Theme.fontStack
-                    font.pixelSize: pf.subPx
-                    font.weight: Font.DemiBold
-                    color: Theme.accentText
-                }
-                MouseArea {
-                    anchors.fill: parent
-                    cursorShape: Qt.PointingHandCursor
-                    onClicked: if (pf.hasPill) Pill.consumeCode(Pill.itemId)
-                }
-            }
+            labelPx: pf.labelPx
+            subPx: pf.subPx
         }
 
-        // 6. Media / Timer / Privacy compact fallback
-        RowLayout {
-            objectName: "pillOtherRow"
-            visible: pf.kind === "media" || (!pf.locked && (pf.kind === "timer" || pf.kind === "timer_end" || pf.kind === "privacy"))
+        // 6. Music and timer at rest, the open card over both, and the privacy fallback
+        PillMedia {
+            id: restMedia
+            visible: !pf.cardShown && pf.kind === "media"
             anchors.fill: parent
-            spacing: 8
-            Text {
-                Layout.fillWidth: true
-                Layout.alignment: Qt.AlignVCenter
-                text: pf.locked ? qsTr("Playing") : (pf.hasPill && Pill.title !== "" ? Pill.title : pf.kind)
-                textFormat: Text.PlainText
-                elide: Text.ElideRight
-                horizontalAlignment: Text.AlignHCenter
-                font.family: Theme.fontStack
-                font.pixelSize: pf.labelPx
-                font.weight: Font.DemiBold
-                color: pf.ink
+            media: pf.media
+            locked: pf.locked
+            moving: pf.onScreen && visible
+            focusedControl: pf.locked && pf.keyboardFocused ? 1 : -1
+            onOpenRequested: pf.openCard()
+        }
+        PillTimerStatus {
+            visible: !pf.cardShown && !pf.locked && (pf.kind === "timer" || pf.kind === "timer_end")
+            anchors.fill: parent
+            timer: pf.timer
+            ticking: pf.onScreen && visible
+            onOpenRequested: pf.openCard()
+        }
+        Loader {
+            id: cardLoader
+            active: pf.cardShown && !pf.vertical
+            anchors.fill: parent
+            sourceComponent: PillCard {
+                media: pf.media
+                timer: pf.timer
+                ticking: pf.onScreen
+                focusedControl: pf.keyboardFocused ? pf.focusedActionIndex : -1
+                onCloseRequested: Pill.setOpen(false)
             }
+        }
+        Text {
+            objectName: "pillOtherRow"
+            visible: !pf.locked && !pf.cardShown && pf.kind === "privacy"
+            anchors.fill: parent
+            text: pf.hasPill && Pill.title !== "" ? Pill.title : pf.kind
+            textFormat: Text.PlainText
+            elide: Text.ElideRight
+            horizontalAlignment: Text.AlignHCenter
+            verticalAlignment: Text.AlignVCenter
+            font.family: Theme.fontStack
+            font.pixelSize: pf.labelPx
+            font.weight: Font.DemiBold
+            color: pf.ink
         }
     }
 }

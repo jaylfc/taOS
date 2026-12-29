@@ -7,7 +7,8 @@
 // (`taos-wallpaper path --variant V --size WxH`): the default id of
 // <dir>/index.json, the requested variant, the candidate of the same
 // orientation with the nearest aspect ratio that is at least as large as the
-// output (else the largest).
+// output (else the largest). Always without the taOS name when the picture
+// exists that way.
 namespace WallpaperProvider {
 // Returns the absolute file path, or an empty string when nothing matches.
 QString pick(const QString &dir, const QString &variant, const QSize &size, const QString &id = QString());

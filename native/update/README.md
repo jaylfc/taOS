@@ -32,6 +32,17 @@ The shell pieces with a supervisor, except the one-shot ones (`taos-session`, `t
 `taos-polkit-agent`): a clean exit is final for those, so they are neither restarted nor waited for and change
 over at the next sign-in. `taos-session sso` stopped by a signal ends by that signal, so it is started again.
 
+A piece is ours when its executable lies under `/opt/taos`, or when it is a script there that the system's Python or sh
+runs (`taos-power`, the window bridge, the session hook). The script must be a plain file, owned by root, not writable by
+others, and under `/opt/taos` after every link is followed. No piece is named in the code. The bridge and the hook are
+therefore restarted with the rest; restarting the bridge loads its KWin scripts again.
+
+**The updater that judges a new version is the one already installed**, and a desktop update does not replace the
+`taos-update` package. Updaters up to ffcf68c see only executables under `/opt/taos`, and `taos-power`. A piece they saw
+before the restart must be visible to them after it, or the update goes back: so a piece that was a program and becomes a
+script has to run through `taos-piece-host` ([its README](../shell/piecehost/README.md)), as the wallpaper does. After a
+Go back to a version without that program the wallpaper is left running until the next sign-in.
+
 ## Disk and layout
 
 `/opt/taos/versions/<sha7>-<build>/{shell,apps,qt}`, `/opt/taos/current` points at one, `/opt/taos/{shell,apps,qt}` point
@@ -118,4 +129,6 @@ ones opened before the first update were not pinned and should be reopened.
 
 Tests: `python3 -m pytest native/update/tests` (fake root, fake release server, fake cosign). Add
 `TAOS_UPDATE_PROCESS_TESTS=1` only in a throwaway container: those tests end processes. Run as root there to include
-the test with another user's files.
+the test with another user's files. `test_pieces_seen.py` fails when a piece named in a `kwin/profiles/*/shell.env` would
+not be seen; `test_upgrade_d621bf0.py` lets the updater published in d621bf0 (`tests/fixtures/updater-d621bf0`, unchanged)
+judge the pieces of this tree with real processes in a private root. They need a C compiler.

@@ -18,6 +18,10 @@
 #include <QFileInfo>
 #include <QIcon>
 #include <QImage>
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QJsonObject>
+#include <QUrl>
 #include <QLocale>
 #include <QQmlContext>
 #include <QQmlEngine>
@@ -71,6 +75,8 @@ static WindowInfo win(int id, const QString &app, const QString &title, bool foc
     w.floating = true;
     return w;
 }
+
+using namespace Qt::StringLiterals;
 
 int main(int argc, char **argv) {
     qputenv("QT_QPA_PLATFORM", qgetenv("QT_QPA_PLATFORM").isEmpty() ? QByteArray("offscreen") : qgetenv("QT_QPA_PLATFORM"));
@@ -173,6 +179,37 @@ int main(int argc, char **argv) {
         shotPill.applyItemsJson(QStringLiteral(R"([{"id":"q:1","kind":"question","priority":100,"notifyId":42,"appName":"Agents","title":"Mira asks","body":"May I delete the 14 old test files?","actions":[{"key":"no","label":"No"},{"key":"yes","label":"Yes, delete"}]}])"));
     } else if (pillMode == QLatin1String("code")) {
         shotPill.applyItemsJson(QStringLiteral(R"([{"id":"c:1","kind":"code","priority":90,"notifyId":9,"appName":"Messages","codeLength":6}])"));
+    } else if ((pillMode != QLatin1String("card-rest") && (pillMode.startsWith(QLatin1String("music")) || pillMode.startsWith(QLatin1String("card"))))) {
+        // music | music-paused | music-locked | card | card-timer | card-seek (keyboard on the position bar); --cover file.png is the track's picture
+        const bool paused = pillMode == QLatin1String("music-paused");
+        QJsonObject media{{u"id"_s, u"player:1"_s}, {u"kind"_s, u"media"_s}, {u"playing"_s, !paused},
+                          {u"canControl"_s, true}, {u"canPlayPause"_s, true}, {u"canNext"_s, true}, {u"canPrevious"_s, true}};
+        const bool locked = pillMode == QLatin1String("music-locked");
+        if (!locked) {
+            const QString cover = opt("--cover", QString());
+            media.insert(u"title"_s, u"Low Tide"_s);
+            media.insert(u"artist"_s, u"Harbour Lights"_s);
+            media.insert(u"artUrl"_s, cover.isEmpty() ? QString() : QUrl::fromLocalFile(QFileInfo(cover).absoluteFilePath()).toString());
+            media.insert(u"canSeek"_s, true);
+            media.insert(u"lengthMs"_s, 200000);
+            media.insert(u"positionMs"_s, 78000);
+        }
+        if (const QString icon = opt("--icon", QString()); !icon.isEmpty()) media.insert(u"icon"_s, icon);
+        QJsonArray items{media};
+        if (pillMode == QLatin1String("card-timer"))
+            items.append(QJsonObject{{u"id"_s, u"own-timer"_s}, {u"kind"_s, u"timer"_s}, {u"title"_s, u"Focus"_s},
+                                     {u"remainingMs"_s, 1472000}, {u"paused"_s, true}});
+        shotPill.setLockedState(locked);
+        shotPill.applyItemsJson(QString::fromUtf8(QJsonDocument(items).toJson()));
+        if (pillMode.startsWith(QLatin1String("card"))) shotPill.setOpen(true);
+    } else if (pillMode == QLatin1String("card-rest")) {
+        shotPill.applyItemsJson(QStringLiteral("[]"));
+        shotPill.setOpen(true);
+    } else if (pillMode == QLatin1String("timer") || pillMode == QLatin1String("timer-done")) {
+        const bool done = pillMode == QLatin1String("timer-done");
+        shotPill.applyItemsJson(QString::fromUtf8(QJsonDocument(QJsonArray{QJsonObject{
+            {u"id"_s, u"own-timer"_s}, {u"kind"_s, done ? u"timer_end"_s : u"timer"_s}, {u"title"_s, u"Timer"_s},
+            {u"ended"_s, done}, {u"remainingMs"_s, done ? 0 : 299000}, {u"paused"_s, !done}}}).toJson()));
     }
     qmlRegisterSingletonInstance("Taos.Dock", 1, 0, "Theme", &theme);
     qmlRegisterSingletonInstance("Taos.Dock", 1, 0, "Dock", &dock);
@@ -252,6 +289,14 @@ int main(int argc, char **argv) {
                 v.rootObject()->setProperty("ax", it->mapToItem(v.rootObject(), QPointF(it->width() / 2, 0)).x());
         });
     }
+    if (pillMode == QLatin1String("card-seek")) QTimer::singleShot(500, [&] {
+        std::function<bool(QQuickItem *)> ring = [&](QQuickItem *i) {
+            if (i->objectName() == QLatin1String("pillMediaSeek")) return i->setProperty("focusedByKeys", true);
+            for (QQuickItem *c : i->childItems()) if (ring(c)) return true;
+            return false;
+        };
+        if (!ring(v.rootObject())) fprintf(stderr, "no position bar to focus\n");
+    });
     QTimer::singleShot(900, [&] {
         const QImage img = v.grabWindow();
         if (!img.save(a.at(1))) { fprintf(stderr, "cannot save %s\n", qPrintable(a.at(1))); app.exit(1); return; }

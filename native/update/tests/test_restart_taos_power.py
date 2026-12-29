@@ -1,4 +1,5 @@
-"""taos-power is system Python plus a script. An update restarts that piece and no other Python program.
+"""Some pieces are a system Python or sh plus a script under /opt/taos (taos-power, the window bridge, the session
+hook). An update restarts those and no other program of the person. taos-power stands for all of them here.
 
 The fake /proc and the fake root are the ones the other restart tests use (the cfg fixture). Nothing is signalled
 for real: _term is either replaced, or pidfd_send_signal is, and the pidfd test borrows this process only as a
@@ -104,13 +105,58 @@ def test_another_uid_is_not_restarted(cfg):
     assert restart.running(cfg, 1000) == {}
 
 
-def test_another_python_piece_taos_kwin_bridge_is_not_restarted(cfg):
-    script = cfg.opt / "kwin/bin/taos-kwin-bridge"
-    piece(cfg, 1000, "taos-kwin-bridge", 11, script)
-    assert restart.running(cfg, 1000) == {}
-    for exe in ("/usr/local/bin/python3", "/usr/bin/python", "/usr/bin/python3.12.1"):
+def test_no_piece_is_known_by_name(cfg):
+    """The bridge is Python and the session hook is sh: the script decides, not a list."""
+    piece(cfg, 1000, "taos-kwin-bridge", 11, cfg.opt / "kwin/bin/taos-kwin-bridge")
+    hook = cfg.opt / "shell/bin/taos-window-session-hook"
+    piece(cfg, 1000, "taos-window-session-hook", 12, hook, exe="/usr/bin/dash",
+          cmdline=b"/bin/sh\0" + os.fsencode(hook) + b"\0watch\0")
+    piece(cfg, 1000, "taos-new-piece", 13, cfg.opt / "shell/bin/taos-new-piece", exe="/usr/bin/bash")
+    seen = {"taos-kwin-bridge": 11, "taos-window-session-hook": 12, "taos-new-piece": 13}
+    assert restart.running(cfg, 1000) == seen
+    assert restart.checkable(cfg, 1000) == seen
+
+
+def test_another_interpreter_is_not_taken(cfg):
+    for exe in ("/usr/local/bin/python3", "/usr/bin/python", "/usr/bin/python3.12.1", "/usr/bin/perl", "/usr/bin/dash2",
+                "/usr/bin/busybox", "/home/person/usr/bin/dash", "/usr/bin/sh/x"):
         piece(cfg, 1000, "taos-power", 12, cfg.opt / "kwin/bin/taos-power", exe=exe)
-        assert restart.running(cfg, 1000) == {}
+        assert restart.running(cfg, 1000) == {}, exe
+
+
+def test_a_trusted_path_that_is_not_what_runs_is_refused(cfg):
+    """`sh -c`, `sh -s` and `python3 -m` run something else; the path behind them is only a word."""
+    script = cfg.opt / "kwin/bin/taos-power"
+    named = os.fsencode(script)
+    for words in ((b"sh", b"-c", named), (b"sh", b"-ec", named), (b"sh", b"-s", named), (b"sh", b"--", named),
+                  (b"python3", b"-c", named), (b"python3", b"-Ic", named), (b"python3", b"-cimport os", named),
+                  (b"python3", b"-m", named), (b"python3", b"-", named), (b"python3", b"mine.py", named),
+                  (b"sh", b"mine.sh", named), (b"sh", b"/home/person/mine.sh", named)):
+        exe = "/usr/bin/dash" if words[0] == b"sh" else "/usr/bin/python3"
+        piece(cfg, 1000, "taos-power", 11, script, exe=exe, cmdline=b"\0".join(words) + b"\0")
+        assert restart.running(cfg, 1000) == {}, words
+
+
+def test_the_rules_for_a_script_hold_for_sh_too(cfg):
+    """Root's, not writable by others, a plain file, and under /opt/taos after every link is followed."""
+    def seen(script, **how):
+        piece(cfg, 1000, "taos-hook", 11, script, exe="/usr/bin/dash", **how)
+        return restart.running(cfg, 1000) != {}
+    inside = cfg.opt / "shell/bin/taos-hook"
+    assert seen(inside)
+    assert not seen(inside, mode=0o757), "others can write it"
+    inside.unlink()
+    assert not seen(cfg.root / "home/person/taos-hook"), "not under /opt/taos"
+    assert not seen(cfg.root / "opt/taos-other/taos-hook"), "a folder whose name only begins the same way"
+    os.symlink(cfg.root / "home/person/taos-hook", inside)
+    assert not seen(cfg.root / "home/person/taos-hook", invoke=inside), "a link that leaves /opt/taos"
+    assert not seen(cfg.root / "home/person/taos-hook",
+                    invoke=f"{cfg.opt}/../../home/person/taos-hook"), "a path that climbs out"
+    inside.unlink()
+    assert seen(inside) and not seen(cfg.opt / "shell/other", invoke=cfg.opt / "shell"), "a folder is no script"
+    assert not seen(inside, status_uid=1001), "another person's process"
+    cfg.owner += 1
+    assert not seen(inside), "not root's"
 
 
 def test_empty_or_unreadable_cmdline_is_not_and_does_not_raise(cfg):

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: AGPL-3.0-or-later
 """Verify >= 4.5 WCAG contrast for solid #EDEDEE lock screen ink over:
-1. The brightest 0.1% of all six built-in dark wallpapers in both 3840x2160 (desktop)
+1. The brightest 0.1% of all six built-in dark wallpapers, without the taOS name as the lock screen shows them, in both 3840x2160 (desktop)
    and 1080x2400 (mobile) behind the 25% #0B0B0C (#400B0B0C) scrim.
 2. Pure white (#FFFFFF) theme-own wallpaper behind the strong scrim (#A60B0B0C desktop,
    #AD0B0B0C mobile).
@@ -45,7 +45,7 @@ def check_builtin() -> None:
         ("1080x2400", (0x14 / 255.0, 0x14 / 255.0, 0x15 / 255.0), "mobile"),
     ):
         for wp in WALLPAPERS:
-            path = os.path.join(WP_ROOT, wp, f"dark-{size}.jpg")
+            path = os.path.join(WP_ROOT, f"{wp}-plain", f"dark-{size}.jpg")
             assert os.path.isfile(path), f"missing {path}"
             im = Image.open(path).convert("RGB")
             # Downsample slightly for speed while preserving distribution; check 99.9th percentile.

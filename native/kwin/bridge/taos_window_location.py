@@ -39,7 +39,7 @@ class Locator:
         return fields[19] if len(fields) > 19 else None
 
     def location(self, pid):
-        if not isinstance(pid, int) or pid <= 0:
+        if isinstance(pid, bool) or not isinstance(pid, int) or pid <= 0:
             return ""
         started = self._started(pid)
         if started is None:

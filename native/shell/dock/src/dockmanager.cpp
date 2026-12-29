@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 #include "dockmanager.h"
+#include "dockcard.h"
 
 #include <LayerShellQt/Window>
 #include <QFileInfo>
@@ -25,7 +26,10 @@ static QString scope(const char *onSway) {
 }
 
 DockManager::DockManager(DockController *c, QQmlEngine *engine, Theme *theme, PillClient *pill, DockMetrics *metrics, QObject *parent)
-    : QObject(parent), m_c(c), m_engine(engine), m_theme(theme), m_pill(pill), m_metrics(metrics) {}
+    : QObject(parent), m_c(c), m_engine(engine), m_theme(theme), m_pill(pill), m_metrics(metrics) {
+    m_card = new DockCard(c, pill, this);
+    connect(m_card, &DockCard::shownChanged, this, &DockManager::apply);
+}
 
 bool DockManager::taskbar() const { return m_theme && m_theme->dockMode() == QLatin1String("taskbar"); }   // "cells" is the floating dock, drawn differently
 
@@ -152,6 +156,7 @@ void DockManager::addScreen(QScreen *s) {
     v->setScreen(s);
     v->setColor(Qt::transparent);
     v->setFlag(Qt::FramelessWindowHint);
+    m_card->watch(v);
     v->setResizeMode(QQuickView::SizeRootObjectToView);
     v->setTitle(QStringLiteral("taos-dock"));
     m_c->setOutputSize(s->geometry().size());
@@ -229,8 +234,10 @@ void DockManager::configure(QQuickView *v, QScreen *s) {
 #ifdef TAOS_LSQ_NEW_WINDOW_API
         w->setDesiredSize(size);
 #endif
-        // Only Super+D takes the keyboard (until Escape); otherwise the dock never steals focus.
+        // Super+D takes the keyboard (until Escape). The open pill card may hold it, so that a click on a window
+        // closes the card (dockcard.h). Otherwise the dock never steals focus.
         w->setKeyboardInteractivity(m_c->keyboardActive() ? LayerShellQt::Window::KeyboardInteractivityExclusive
+                                    : m_card->shown()     ? LayerShellQt::Window::KeyboardInteractivityOnDemand
                                                           : LayerShellQt::Window::KeyboardInteractivityNone);
     }
     v->resize(size);

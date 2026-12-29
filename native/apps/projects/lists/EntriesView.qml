@@ -20,12 +20,16 @@ ListView {
     property bool focusBackNow: false
     property string editingId: ""
     property string menuKind: ""
+    property string draggingId: ""
+    property int dragFromIndex: -1
+    property int dragGap: -1
+    property real dragPointerY: -1
 
     clip: true
     spacing: 0
     boundsBehavior: Flickable.StopAtBounds
     keyNavigationEnabled: true
-    model: engine.entries
+    model: entryList.engine ? entryList.engine.visibleEntries : []
     C.ScrollBar.vertical: TaosScrollBar { interactive: Look.phoneRoom(Window.width) ? false : undefined }
     Accessible.role: Accessible.List
     Accessible.name: qsTr("Entries")
@@ -115,7 +119,16 @@ ListView {
             return
         entryList.entryFocusId = entry.id
         entryList.menuKind = kind
-        if (kind === "status") {
+        if (kind === "move") {
+            menu.objectName = "moveMenu-" + entry.id
+            menu.itemPrefix = "moveItem-" + entry.id + "-"
+            menu.heading = qsTr("Move")
+            menu.currentValue = ""
+            menu.options = [
+                { value: "up", text: qsTr("Move up") },
+                { value: "down", text: qsTr("Move down") }
+            ]
+        } else if (kind === "status") {
             menu.objectName = "statusMenu-" + entry.id
             menu.itemPrefix = "statusItem-" + entry.id + "-"
             menu.heading = qsTr("Status")
@@ -159,6 +172,40 @@ ListView {
                 editor.dismissBecauseGone = true
                 editor.close()
             }
+            if (entryList.draggingId !== "") {
+                const vis = entryList.engine ? entryList.engine.visibleEntries : []
+                let found = false
+                for (let i = 0; i < vis.length; ++i) {
+                    if (vis[i].id === entryList.draggingId) {
+                        found = true
+                        break
+                    }
+                }
+                if (!found)
+                    entryList.cancelDrag()
+            }
+        }
+    }
+    Shortcut {
+        sequence: "Escape"
+        enabled: entryList.draggingId !== ""
+        onActivated: entryList.cancelDrag()
+    }
+    Timer {
+        id: dragScrollTimer
+        interval: 32
+        repeat: true
+        running: entryList.draggingId !== "" && entryList.contentHeight > entryList.height
+        onTriggered: {
+            const edge = 36
+            const maxY = Math.max(0, entryList.contentHeight - entryList.height)
+            if (entryList.dragPointerY >= 0 && entryList.dragPointerY < edge && entryList.contentY > 0) {
+                entryList.contentY = Math.max(0, entryList.contentY - 10)
+                entryList.dragGap = entryList.dropGapForY(entryList.dragPointerY)
+            } else if (entryList.dragPointerY > entryList.height - edge && entryList.contentY < maxY) {
+                entryList.contentY = Math.min(maxY, entryList.contentY + 10)
+                entryList.dragGap = entryList.dropGapForY(entryList.dragPointerY)
+            }
         }
     }
     Timer {
@@ -186,6 +233,10 @@ ListView {
                 entryList.engine.setEntry(id, ({ status: value }))
             else if (entryList.menuKind === "category")
                 entryList.engine.setEntry(id, ({ category: value }))
+            else if (value === "up")
+                entryList.engine.moveEntry(id, true)
+            else if (value === "down")
+                entryList.engine.moveEntry(id, false)
         }
         onClosed: {
             entryList.focusBackNow = true
@@ -193,10 +244,48 @@ ListView {
         }
     }
 
+    function cancelDrag() {
+        entryList.draggingId = ""
+        entryList.dragFromIndex = -1
+        entryList.dragGap = -1
+        entryList.dragPointerY = -1
+    }
+
+    function dropGapForY(listY) {
+        const contentY = listY + entryList.contentY
+        for (let i = 0; i < entryList.count; ++i) {
+            const it = entryList.itemAtIndex(i)
+            if (!it)
+                continue
+            if (contentY < it.y + it.height / 2)
+                return i
+        }
+        return entryList.count
+    }
+
+    function finalIndexForGap(gap, fromIndex) {
+        if (gap < 0 || fromIndex < 0)
+            return fromIndex
+        if (gap === fromIndex || gap === fromIndex + 1)
+            return fromIndex
+        return gap > fromIndex ? gap - 1 : gap
+    }
+
     delegate: EntryRow {
         required property var modelData
+        required property int index
         entry: modelData
+        rowIndex: index
         narrow: entryList.narrow
+        isDragging: entryList.draggingId === modelData.id
+        dropHighlightTop: entryList.draggingId !== ""
+            && entryList.dragGap === index
+            && entryList.dragGap !== entryList.dragFromIndex
+            && entryList.dragGap !== entryList.dragFromIndex + 1
+        dropHighlightBottom: entryList.draggingId !== ""
+            && entryList.dragGap === entryList.count
+            && index === entryList.count - 1
+            && entryList.dragFromIndex !== entryList.count - 1
         onTickRequested: (done) => {
             entryList.entryFocusId = modelData.id
             entryList.entryFocusHeld = true
@@ -206,6 +295,31 @@ ListView {
         onEditAsked: entryList.openEditor(modelData)
         onStatusAsked: entryList.openMenu(modelData, "status")
         onCategoryAsked: entryList.openMenu(modelData, "category")
+        onMoveMenuAsked: entryList.openMenu(modelData, "move")
+        onMoveRequested: (up) => {
+            entryList.entryFocusId = modelData.id
+            entryList.entryFocusHeld = true
+            entryList.focusBackNow = true
+            entryList.engine.moveEntry(modelData.id, up)
+        }
+        onDragMoved: (listY) => {
+            entryList.draggingId = modelData.id
+            entryList.dragFromIndex = index
+            entryList.dragPointerY = listY
+            entryList.dragGap = entryList.dropGapForY(listY)
+        }
+        onDragDropped: (listY) => {
+            const gap = entryList.dropGapForY(listY)
+            const target = entryList.finalIndexForGap(gap, index)
+            entryList.cancelDrag()
+            if (target !== index) {
+                entryList.entryFocusId = modelData.id
+                entryList.entryFocusHeld = true
+                entryList.focusBackNow = true
+                entryList.engine.moveEntryTo(modelData.id, target)
+            }
+        }
+        onDragCancelled: entryList.cancelDrag()
         onFocusTaken: if (!entryList.entryFocusHeld) entryList.entryFocusId = modelData.id
     }
 }
