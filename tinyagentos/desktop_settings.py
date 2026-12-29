@@ -12,6 +12,10 @@ DEFAULT_SETTINGS = {
     # ("Classic") elsewhere in the catalog, so it cannot double as the
     # "nothing saved yet" sentinel without colliding with that choice.
     "wallpaper": "graphite",
+    # The lock screen shows the desktop's picture unless the owner picks one.
+    "lockOwn": False,
+    "lockWallpaper": "",
+    "wallpaperScheme": "dark",
     "dockMagnification": False,
     "topBarOpacity": 0.95,
 }

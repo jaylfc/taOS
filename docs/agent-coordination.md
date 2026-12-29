@@ -1708,6 +1708,15 @@ inline `<script>` on an auth page is silently refused by the browser and the
 page renders perfectly while doing nothing. `test_script_is_never_inlined`
 guards this. Never "fix" a broken auth-page script by adding `unsafe-inline`.
 
+### The lock screen's picture
+
+The console lock page shows the desktop's wallpaper, or an own one, from the
+desktop settings: `PUT /api/desktop/settings` (administrator session, not part of
+the scoped registry JWT surface) takes `wallpaper`, `wallpaperScheme`, `lockOwn`
+and `lockWallpaper`. Only built-in pictures are drawn, by a name checked against
+the files on disk, and only on the console: no other caller is told which picture
+is set. Ids and behaviour: `docs/agent-manual/repo/20-wallpapers-themes.md`.
+
 ### CSRF and the sign-in routes
 
 `verify_csrf` is attached **router-wide** in `tinyagentos/routes/__init__.py`
