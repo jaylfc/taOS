@@ -10,6 +10,14 @@ and the entries of the chosen list in their stored order, each with a done box.
 - New list: a name field in the rail; Enter or Create makes the list and opens it.
 - Delete list only after a confirm that names the list and how many entries go with it.
 - Entries in stored order (position, then creation). The done box ticks an entry off or on.
+- Reorder by dragging a row, or with Alt+Up / Alt+Down when a row has the focus, or from the row's Move menu
+  (Move up / Move down). One request sends the whole list's new order `{entries:[{id, position}]}`. When the
+  controller refuses, the order rolls back and a plain line says so. The new place is announced. The entries
+  shown are filtered by the status filter and by Hide done, but the reorder still sends every entry in the
+  list, so a hidden entry keeps its stored place.
+- Filter by status (All / new / seen / actioned / discuss) and Hide done, in a row above the entries. The two
+  are remembered per project. While a filter is on, reordering keeps the hidden entries in their place in the
+  order the controller stores; only the rows drawn are filtered.
 - Quick add under the list title: Enter adds the entry and keeps the focus, so several can be typed in a row.
 - An added entry and a tick show at once. When the controller refuses, the change rolls back and a plain
   sentence says so. A refused quick add puts the text back in the box while its list is still the chosen one;
@@ -37,11 +45,16 @@ and the entries of the chosen list in their stored order, each with a done box.
 - Phone: the rail is the first page, a list the second, with Back (Esc also goes back). The editor is a bottom
   sheet that stays above the on-screen keyboard. Text is on the first line, chips under it.
 - Loading shows skeletons, an empty project offers New list, a failed load offers Try again.
-- Logic is in `src/listsengine.cpp` and `src/listschanges.cpp` (`ListsEngine`), with shared helpers in
-  `src/listsrows.h`; the QML only presents. The entries are drawn by `EntriesView.qml`.
+- Logic is in `src/listsengine.cpp`, `src/listschanges.cpp`, `src/listsreorder.cpp` and `src/listorder.cpp`
+  (`ListsEngine`), with shared helpers in `src/listsrows.h`; the QML only presents. The entries are drawn by
+  `EntriesView.qml`.
 - Tests: `tests/tst_projects_lists.cpp`, `tests/tst_projects_lists_late.cpp` (answers that arrive late while
-  something is written, a refused add for a list no longer chosen, and the focus after Space), and
-  `tests/tst_projects_lists_edit.cpp` (partial writes, the one editor, a refused edit or rename, and the phone).
+  something is written, a refused add for a list no longer chosen, and the focus after Space),
+  `tests/tst_projects_lists_edit.cpp` (partial writes, the one editor, a refused edit or rename, and the phone),
+  and `tests/tst_projects_lists_order.cpp` (dragging, phone Move menu and filter, QSettings persistence, pending
+  rows, hidden middle neighbour, list switch during reorder, and rapid queued moves).
+  `tests/test_fake_lists.py` checks the fake itself: a write it still holds when the next test reseeds is
+  answered 410 and changes nothing.
 
 ## Routes
 
@@ -54,6 +67,10 @@ and the entries of the chosen list in their stored order, each with a done box.
 - `PATCH /api/projects/{id}/lists/{list_id}/entries/{entry_id}` - tick (`{"done": true|false}`), or an edit
   (`{"text"?, "status"?, "category"?}`). Only the fields that changed are sent. `"category": ""` clears it;
   a field left out stays as it is.
+- `POST /api/projects/{id}/lists/{list_id}/entries/reorder` - reorder the whole list in one request.
+  Body: `{"entries": [{"id": "...", "position": 0}, ...]}` with every entry of the list in its new order
+  (positions 0..n-1, hidden entries included). Returns `{"ok": true}`, or 400 when an entry is not in the list.
+  The page sends one request per move and rolls back the on-screen order when the controller answers 400.
 - `DELETE /api/projects/{id}/lists/{list_id}/entries/{entry_id}` - remove an entry
 
 The fake for tests is `tests/fake_lists.py`; it also answers PATCH on a list and the reorder route, which this
@@ -71,6 +88,8 @@ first part does not use yet.
 - `Rename` beside the open list's title - rename that list, on a desktop and on a phone
 - `Esc` - closes an editor or a confirm, or the new list field; on a phone, goes back to the rail
 - `F5` - refresh
+- `Alt+Up` / `Alt+Down` on an entry - move it up or down one place (one reorder request; rolls back if refused)
+- `Move up` / `Move down` in an entry's menu - the same move, chosen from the menu
 - `Tab` - moves through every control; the focused control shows a focus ring
 
 ## Parity
@@ -90,6 +109,7 @@ first part does not use yet.
 | Category | Done | A chip only when the entry has one. No category clears it. Otherwise it is set in the editor. |
 | Original text | Done | One button: Show original, which becomes Hide original. |
 | Rename a list | Done | F2 or a double click on the rail, or Rename beside the open list's title, on desktop and phone. |
-| Reorder entries | Not yet | The fake answers the route; the page does not use it yet. |
+| Reorder entries | Done | Drag a row, or Alt+Up / Alt+Down, or Move up / Move down in the menu. One request for the whole list; rolls back and announces when refused. |
+| Filter by status and Hide done | Done | Remembered per project. The reorder still sends every entry, so hidden ones keep their stored place. |
 | Phone two-page flow | Done | Rail, then list, with Back. The editor is a bottom sheet. |
 | Delete an entry after confirm | Done | Trash button or Delete key. |
