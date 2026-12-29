@@ -23,10 +23,9 @@ add_library(taosdock_core STATIC
     src/dockmetrics.cpp src/dockmetrics_limits.cpp src/dockmetrics.h src/controllerrequest.h
     src/ailimits.cpp src/ailimits.h
     src/quicktools.cpp src/quicktools.h
-    ../greeter/src/usermodel.cpp ../greeter/src/usermodel.h
     ../common/session/desktopcreds.cpp ../common/session/desktopcreds.h)
-target_include_directories(taosdock_core PUBLIC src ../common/session ../greeter/src)
-target_link_libraries(taosdock_core PUBLIC taos_common taos_iconwatch taos_localstats Qt6::Core Qt6::Gui Qt6::Network Qt6::DBus Qt6::Quick Qt6::Qml)
+target_include_directories(taosdock_core PUBLIC src ../common/session)
+target_link_libraries(taosdock_core PUBLIC taos_common taos_usermodel taos_iconwatch taos_localstats Qt6::Core Qt6::Gui Qt6::Network Qt6::DBus Qt6::Quick Qt6::Qml)
 target_compile_definitions(taosdock_core PUBLIC TAOS_DOCK_VERSION="${PROJECT_VERSION}")
 
 set(TAOS_DOCK_SHARED_BAR_QML
